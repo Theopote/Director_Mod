@@ -3006,5 +3006,19 @@
   "gui.director.actor.blend.out_of_range": "播放头在此片段范围外。",
   "gui.director.actor.blend.empty_channels": "当前通道或部位范围为空，动作层不生效。",
   "gui.director.actor.blend.envelope_hint": "时间线片段底部的青色曲线显示配置权重；最终姿态还取决于关键帧与其他动作。",
-  "gui.director.actor.blend.fade_invalid": "过渡时长必须是大于或等于 0 的有限数值。"
+  "gui.director.actor.blend.fade_invalid": "过渡时长必须是大于或等于 0 的有限数值。",
+  "gui.director.actor.constraints.grip.enabled": "双手抓握 IK",
+  "gui.director.actor.constraints.grip.weight": "抓握权重",
+  "gui.director.actor.constraints.grip.right": "右手抓握点（道具局部）",
+  "gui.director.actor.constraints.grip.left": "左手抓握点（道具局部）",
+  "gui.director.actor.constraints.grip.pole": "肘部偏向（演员局部）",
+  "gui.director.actor.constraints.grip.hint": "道具固定在身体锚点，双手跟随抓握点。仅支持带肘关节的人形骨架；不可达目标使用最接近姿态。",
+  "gui.director.actor.constraints.gaze.limit": "限制头部转角",
+  "gui.director.actor.constraints.gaze.yaw": "头部左右上限（度）",
+  "gui.director.actor.constraints.gaze.pitch": "头部俯仰上限（度）",
+  "gui.director.actor.constraints.gaze.body": "身体分担",
+  "gui.director.actor.constraints.gaze.hint": "身体最多转动 45°，头部在身体求解后继续跟随。关闭限位可保留自由头部动画。",
+  "gui.director.actor.constraints.source.offset": "源时间偏移（秒）",
+  "gui.director.actor.constraints.source.hint": "拖动片段会整体移动；左侧裁剪保留动作和事件的源时间；修改偏移可滑移源动作。",
+  "gui.director.actor.constraints.particles.preview_only": "粒子事件当前仅用于预览。导出前请静音包含该事件的动画层或演员轨道。"
 }

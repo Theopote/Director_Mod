@@ -140,7 +140,7 @@ public final class ActorBonePropertiesPanel {
         ImGui.textWrapped("当前编辑："+(embedded?"本片段的手工骨骼关键帧（预设上层）":"独立动画资产")+" · "+asset.id());
         int references=ActorAnimationAssetEditing.referenceCount(model,asset.id());
         if(references>1) ImGui.textWrapped("共享资产：当前有 "+references+" 个引用。编辑会影响全部引用；仅改本片段时请先制作独立副本。");
-        ImGui.textWrapped("已有通道显示资产局部值；新通道从当前可见姿态取初值，叠加模式从绑定姿态取中性值。编辑后点击应用并打帧。切换骨骼、演员或播放头会取消未应用的数值。共享资产的修改影响所有引用。世界中显示混合后的结果；低权重、淡入淡出或被排除的通道会减弱或隐藏修改。");
+        ImGui.textWrapped("已有通道显示资产局部值；新通道从下层动画取初值，不包含注视与接触约束，叠加模式从绑定姿态取中性值。编辑后点击应用并打帧。切换骨骼、演员或播放头会取消未应用的数值。共享资产的修改影响所有引用。世界中显示混合后的结果；低权重、淡入淡出或被排除的通道会减弱或隐藏修改。");
         if (ImGui.isKeyPressed(imgui.flag.ImGuiKey.Escape)) draft.reset();
         int changed = 0;
         if (bone.capabilities().translation()) {

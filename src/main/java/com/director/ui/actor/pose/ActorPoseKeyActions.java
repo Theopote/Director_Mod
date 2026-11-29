@@ -32,9 +32,7 @@ public final class ActorPoseKeyActions {
         var context=ActorAnimationEditContext.resolve(model,selection.getActorId());
         if(context!=null) return ActorEmbeddedAnimation.keyFromPreview(context,selection.getSelectedBoneIds(),mode,RigPose.ALL_CHANNELS);
         var owner=ActorAnimationAssetEditing.resolveActorTrack(model,selection.getActorId());
-        var entity=ActorPreviewManager.getInstance().getPreview(selection.getActorId());
-        var visible=entity instanceof ActorPosePreview preview?preview.getFinalRigPose():null;
-        return ActorEmbeddedAnimation.firstKeys(model,owner,selection.getSelectedBoneIds(),RigPose.ALL_CHANNELS,mode,visible);
+        return ActorEmbeddedAnimation.firstKeys(model,owner,selection.getSelectedBoneIds(),RigPose.ALL_CHANNELS,mode,null);
     }
 
     public static boolean seekSelected(TimelineModel model,boolean forward) {

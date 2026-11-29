@@ -64,6 +64,9 @@ class ActorAnimationCapabilitiesTest {
     @Test void exportExplicitlyDiagnosesParticlesAndHonorsMutedEvents() {
         var event=new AnimationEvent(.5f,new EntityActionEvent(EntityActionClip.ActionType.SPAWN_PARTICLE,Map.of()));spawn.getBoneAnimation().addEvent(event);
         assertThrows(IllegalStateException.class,()->ActorEffectExportDiagnostics.requireSupported(model,0,4));
+        var settings=new com.director.export.video.VideoExportSettings();settings.format=com.director.export.video.VideoExportSettings.FORMAT_PNG_STILL;
+        settings.stillTime=0;assertDoesNotThrow(()->ActorEffectExportDiagnostics.requireSupported(model,settings));
+        settings.stillTime=3;assertThrows(IllegalStateException.class,()->ActorEffectExportDiagnostics.requireSupported(model,settings));
         spawn.setBoneAnimationMuted(true);assertDoesNotThrow(()->ActorEffectExportDiagnostics.requireSupported(model,0,4));
     }
     @Test void modelPickingUsesBoneGeometryOutsideHostAndHandlesScaleRotation() {
@@ -118,5 +121,21 @@ class ActorAnimationCapabilitiesTest {
         var captured=(Map<?,?>)action.params().get("metadata");assertEquals(List.of(1,2),captured.get("values"));
         assertThrows(UnsupportedOperationException.class,()->captured.clear());
         assertThrows(UnsupportedOperationException.class,()->((List<?>)captured.get("values")).clear());
+    }
+    @Test void historicalGripLookupDuringFlightDoesNotRewindCurrentHeldProps() {
+        var animation=spawn.getBoneAnimation();
+        animation.addEvent(new AnimationEvent(0,new EntityActionEvent(EntityActionClip.ActionType.ATTACH_PROP,
+                Map.of("slot","MAIN_HAND","propId","stone"))));
+        animation.addEvent(new AnimationEvent(.25f,new EntityActionEvent(EntityActionClip.ActionType.THROW_PROP,
+                Map.of("slot","MAIN_HAND","targetX",2,"targetY",1,"targetZ",0,"flightTime",3))));
+        animation.addEvent(new AnimationEvent(.5f,new EntityActionEvent(EntityActionClip.ActionType.ATTACH_PROP,
+                Map.of("slot","OFF_HAND","propId","stone"))));
+        var snapshot=ActorPropTimelineSampler.sampleTransforms(track,2.5f,(time,slot,attachment)->{
+            var historical=ActorPropTimelineSampler.historicalHeldAt(track,java.lang.Math.nextDown(time));
+            assertTrue(historical.containsKey(ActorPropSlot.MAIN_HAND));assertFalse(historical.containsKey(ActorPropSlot.OFF_HAND));
+            return new Matrix4f();
+        });
+        assertEquals(1,snapshot.flights().size());assertEquals(Set.of(ActorPropSlot.OFF_HAND),snapshot.held().keySet());
+        assertEquals(snapshot.held(),ActorPropTimelineSampler.heldAt(track,2.5f));
     }
 }

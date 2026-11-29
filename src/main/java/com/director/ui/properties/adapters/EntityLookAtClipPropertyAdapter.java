@@ -103,19 +103,19 @@ public class EntityLookAtClipPropertyAdapter implements IPropertyAdapter<EntityL
             gesture.observe("strength", changed);
             if (ImGui.isItemHovered()) ImGui.setTooltip(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LookAt.STRENGTH_TOOLTIP));
             var settings=clip.getGazeSettings();
-            boolean limit=ImGui.checkbox("限制头部转角##gazeLimits",settings.limited())?!settings.limited():settings.limited();
+            boolean limit=ImGui.checkbox(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.constraints.gaze.limit")+"##gazeLimits",settings.limited())?!settings.limited():settings.limited();
             boolean limitsChanged=limit!=settings.limited();
             gesture.observe("gazeLimitToggle",limitsChanged);
             float[] yaw={settings.maxYaw()},pitch={settings.maxPitch()},body={settings.bodyShare()};
-            boolean yawChanged=ImGui.sliderFloat("头部左右上限（度）##gazeYaw",yaw,1,180);
+            boolean yawChanged=ImGui.sliderFloat(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.constraints.gaze.yaw")+"##gazeYaw",yaw,1,180);
             gesture.observe("gazeYaw",yawChanged);
-            boolean pitchChanged=ImGui.sliderFloat("头部俯仰上限（度）##gazePitch",pitch,1,90);
+            boolean pitchChanged=ImGui.sliderFloat(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.constraints.gaze.pitch")+"##gazePitch",pitch,1,90);
             gesture.observe("gazePitch",pitchChanged);
-            boolean bodyChanged=ImGui.sliderFloat("身体分担##gazeBody",body,0,1);
+            boolean bodyChanged=ImGui.sliderFloat(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.constraints.gaze.body")+"##gazeBody",body,0,1);
             gesture.observe("gazeBody",bodyChanged);
             if(limitsChanged || yawChanged || pitchChanged || bodyChanged)
                 clip.setGazeSettings(new com.director.actor.runtime.ActorGazeSettings(limit,yaw[0],pitch[0],body[0]));
-            ImGui.textWrapped("身体最多转动 45°，头部在身体求解后继续跟随。关闭限位可保留自由头部动画。");
+            ImGui.textWrapped(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.constraints.gaze.hint"));
         }
         Card.end();
         gesture.end();

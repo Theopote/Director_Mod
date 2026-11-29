@@ -3006,5 +3006,19 @@
   "gui.director.actor.blend.out_of_range": "Playhead is outside this clip's range.",
   "gui.director.actor.blend.empty_channels": "No active channels or bones — this blend layer has no effect.",
   "gui.director.actor.blend.envelope_hint": "The cyan curve at the bottom of the timeline clip shows the configured weight. The final pose also depends on keyframes and other actions.",
-  "gui.director.actor.blend.fade_invalid": "Fade duration must be a finite number greater than or equal to 0."
+  "gui.director.actor.blend.fade_invalid": "Fade duration must be a finite number greater than or equal to 0.",
+  "gui.director.actor.constraints.grip.enabled": "Two-hand grip IK",
+  "gui.director.actor.constraints.grip.weight": "Grip weight",
+  "gui.director.actor.constraints.grip.right": "Right grip point (prop local)",
+  "gui.director.actor.constraints.grip.left": "Left grip point (prop local)",
+  "gui.director.actor.constraints.grip.pole": "Elbow direction (actor local)",
+  "gui.director.actor.constraints.grip.hint": "The prop stays anchored to the body while both hands follow its grip points. Requires articulated humanoid arms; unreachable targets use the closest pose.",
+  "gui.director.actor.constraints.gaze.limit": "Limit head rotation",
+  "gui.director.actor.constraints.gaze.yaw": "Head yaw limit (degrees)",
+  "gui.director.actor.constraints.gaze.pitch": "Head pitch limit (degrees)",
+  "gui.director.actor.constraints.gaze.body": "Body contribution",
+  "gui.director.actor.constraints.gaze.hint": "The body turns up to 45 degrees, then the head follows from the updated body pose. Disable limits for unrestricted head animation.",
+  "gui.director.actor.constraints.source.offset": "Source offset (seconds)",
+  "gui.director.actor.constraints.source.hint": "Move the clip to move its content. Left trimming preserves source timing; edit the offset to slip source animation.",
+  "gui.director.actor.constraints.particles.preview_only": "Particle events currently support preview only. Mute their animation layer or actor track before exporting."
 }

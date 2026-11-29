@@ -49,7 +49,9 @@ public abstract class EntityClip implements TimelineSelectable, Comparable<Entit
     public float getSourceOffset() { return sourceOffset; }
     public float getSourceLength() { return sourceLength == null ? getLength() : sourceLength; }
     public Float getStoredSourceLength() { return sourceLength; }
-    public float sourceTime(float sceneTime) { return Math.max(0,sceneTime-getStartTime()+sourceOffset); }
+    public float sourceTime(float sceneTime) {
+        return (float)Math.clamp((double)sceneTime-getStartTime()+sourceOffset,0d,(double)Float.MAX_VALUE);
+    }
     protected final boolean isTrimming() { return trimming; }
     public void setSourceClock(float offset, Float length) {
         if (!Float.isFinite(offset) || offset<0 || length!=null && (!Float.isFinite(length) || length<0))

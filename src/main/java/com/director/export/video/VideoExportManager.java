@@ -107,9 +107,7 @@ public final class VideoExportManager {
                     checkCanceled();
                     TimelineModel model = TimelinePlaybackSampler.resolveModel();
                     if (model == null) model = PlaybackOrchestrator.get().getBoundModel();
-                    float from=snapshot.rangeMode==VideoExportSettings.RANGE_CUSTOM?snapshot.customStartTime:0;
-                    float to=snapshot.rangeMode==VideoExportSettings.RANGE_CUSTOM?snapshot.customEndTime:model==null?0:model.getDuration();
-                    ActorEffectExportDiagnostics.requireSupported(model,from,to);
+                    ActorEffectExportDiagnostics.requireSupported(model,snapshot);
                     savedPlaybackState.set(VideoExportPlaybackState.capture(model));
                     savedCameraState.set(com.director.timeline.playback.camera.TimelineCameraController.getInstance()
                             .saveStateForExport());

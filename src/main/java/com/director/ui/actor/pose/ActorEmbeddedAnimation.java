@@ -11,7 +11,7 @@ import java.util.*;
 public final class ActorEmbeddedAnimation {
     private ActorEmbeddedAnimation() {}
     /** The command owns detached state; an unbound Spawn itself retains no hidden data. */
-    public static ActorAnimationAssetCommand.Change bindingChange(EntitySpawnClip spawn,String id) {
+    static ActorAnimationAssetCommand.Change bindingChange(EntitySpawnClip spawn,String id) {
         EntityAnimationClip[] reference={null};
         return new ActorAnimationAssetCommand.Change(()->spawn.setBoneAnimationId(null),()->{
             if(reference[0]==null) {spawn.setBoneAnimationId(id);reference[0]=spawn.getBoneAnimation();}
@@ -60,7 +60,7 @@ public final class ActorEmbeddedAnimation {
         var spawn=com.director.ui.actor.gizmo.ActorTransformEditSession.resolveInitialSpawn(track.getActorTrackPayload(),model.getCurrentTime());
         return spawn!=null && ActorRootKeyframeEditing.editable(model,track,spawn)?spawn:null;
     }
-    /** New channels follow the visible pose; already-authored channels retain asset-local values. */
+    /** Input must be the lower animation layers, before constraints; existing channels keep asset-local values. */
     public static com.director.actor.rig.skeleton.RigPose seedNewChannels(AnimationAsset asset,float time,
             com.director.actor.rig.skeleton.PoseBlendSettings settings,com.director.actor.rig.skeleton.RigPose visible) {
         var pose=asset.sample(time,AnimationLoopMode.ONCE);
@@ -79,14 +79,9 @@ public final class ActorEmbeddedAnimation {
         return ActorAnimationAuthoringService.keyPose(context,
                 seedNewChannels(context.asset(),context.assetTime(),context.blendSettings(),visible),bones,mode,channels);
     }
-    /** UI entry: capture the pose the user currently sees, before creating any authored channel. */
+    /** UI entry: capture lower animation layers, before contact and gaze constraints. */
     public static boolean firstKeyFromPreview(TimelineModel model,TimelineTrack owner,String bone,int channel,InterpolationMode interpolation) {
-        com.director.actor.rig.skeleton.RigPose visible=null;
-        if(owner!=null && owner.getActorTrackPayload()!=null && owner.getActorTrackPayload().getActorRef()!=null) {
-            var entity=com.director.actor.preview.ActorPreviewManager.getInstance().getPreview(owner.getActorTrackPayload().getActorRef().getActorId());
-            if(entity instanceof com.director.actor.preview.ActorPosePreview preview) visible=preview.getFinalRigPose();
-        }
-        return firstKey(model,owner,bone,channel,interpolation,visible);
+        return firstKey(model,owner,bone,channel,interpolation);
     }
     public static boolean firstKey(TimelineModel model,TimelineTrack owner,String bone,int channel,InterpolationMode interpolation) {
         return firstKey(model,owner,bone,channel,interpolation,null);
@@ -96,7 +91,7 @@ public final class ActorEmbeddedAnimation {
         if(bone==null || channel!=1 && channel!=2 && channel!=4)return false;
         return firstKeys(model,owner,List.of(bone),channel,interpolation,visible);
     }
-    /** Create the selected channels and their binding as one undoable edit. */
+    /** Create keys and their binding in one edit. The legacy final-preview argument is never baked. */
     public static boolean firstKeys(TimelineModel model,TimelineTrack owner,Collection<String> bones,int channels,InterpolationMode interpolation,
             com.director.actor.rig.skeleton.RigPose visible) {
         if(bones==null || bones.isEmpty() || channels<=0 || (channels & ~7)!=0)return false;

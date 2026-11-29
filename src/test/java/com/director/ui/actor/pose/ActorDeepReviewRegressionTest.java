@@ -117,21 +117,23 @@ class ActorDeepReviewRegressionTest {
             var original=(EntityClipSampler)sf.get(first);
             original.sampleAt(0);assertEquals(1,original.sampleAt(3).actionEvents.size());
             assertTrue(original.sampleAt(3).actionEvents.isEmpty());
-            model.addTrack(new TimelineTrack("Unrelated",TrackType.CAMERA));
+            var camera=new TimelineTrack("Unrelated",TrackType.CAMERA);model.addTrack(camera);
             var replacement=(EntityClipSampler)sf.get(map.get(owner));
             assertSame(original,replacement);
             assertTrue(replacement.sampleAt(3).actionEvents.isEmpty());
+            model.moveTrack(0,1);assertSame(original,sf.get(map.get(owner)));
+            model.removeTrack(camera);assertSame(original,sf.get(map.get(owner)));
+            assertTrue(original.sampleAt(3).actionEvents.isEmpty());
         } finally {runtime.bind(null,null);}
     }
     @Test void lateMarkerKeepsOccurrenceTimeAndDoesNotRestartExpiredShake() {
         spawn.setBoneAnimationId("probe:shake");
         spawn.getBoneAnimation().addEvent(new AnimationEvent(.25f,new EntityActionEvent(EntityActionClip.ActionType.CAMERA_SHAKE,Map.of("duration",.35f))));
         var sampler=new EntityClipSampler(track);sampler.sampleAt(0);
-        var events=sampler.sampleAt(3).actionEvents;assertEquals(1,events.size());
+        var sample=sampler.sampleAt(3);var events=sample.actionEvents;assertEquals(1,events.size());
         var effects=ActorAnimationEventEffects.getInstance();effects.reset();
         try {
-            var occurrence=sampler.sampleAt(0).actionOccurrences;
-            var time=ActorEventSources.collect(track,0,3,t->true,true,false).getFirst().time();
+            var time=sample.actionOccurrences.getFirst().time();assertSame(events.getFirst(),sample.actionOccurrences.getFirst().action());
             assertEquals(1,time);effects.dispatch(null,events.get(0),time,actor.getActorId());
             var base=com.director.timeline.playback.camera.CameraSample.EMPTY;
             assertEquals(base,effects.decorate(base,3.1f));

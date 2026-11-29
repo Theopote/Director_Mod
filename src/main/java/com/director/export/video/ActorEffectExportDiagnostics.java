@@ -7,6 +7,13 @@ import com.director.timeline.model.entity.EntityActionClip.ActionType;
 /** Fail explicitly instead of silently omitting live-only actor particles from an export. */
 public final class ActorEffectExportDiagnostics {
     private ActorEffectExportDiagnostics() {}
+    public static void requireSupported(ActorTimelineSource source,VideoExportSettings settings) {
+        boolean still=settings.format==VideoExportSettings.FORMAT_PNG_STILL;
+        float from=still?settings.stillTime:settings.rangeMode==VideoExportSettings.RANGE_CUSTOM?settings.customStartTime:0;
+        float to=still?from:settings.rangeMode==VideoExportSettings.RANGE_CUSTOM?settings.customEndTime:
+                source instanceof com.director.timeline.model.TimelineModel model?model.getDuration():from;
+        requireSupported(source,from,to);
+    }
     public static void requireSupported(ActorTimelineSource source,float from,float to) {
         if(source==null) return;
         for(var owner:source.getTracks()) {

@@ -11,6 +11,24 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ActorClipPropertyEditSessionTest {
+    @Test void clearingEmbeddedReferenceRestoresItsEventsAndIdentityOnUndo() {
+        var spawn=new EntitySpawnClip("Spawn",0,10);attach(spawn);spawn.setBoneAnimationId("missing:original");
+        var child=spawn.getBoneAnimation();
+        child.addEvent(new AnimationEvent(.5f,new com.director.timeline.playback.entity.EntityActionEvent(
+                EntityActionClip.ActionType.CAMERA_SHAKE,java.util.Map.of("duration",.5f))));
+        var edit=new ActorClipPropertyEditSession(model,spawn);
+        ((EntitySpawnClip)edit.draft()).setBoneAnimationId(null);assertTrue(edit.commit());assertNull(spawn.getBoneAnimation());
+        assertTrue(history.undo());assertSame(child,spawn.getBoneAnimation());assertEquals(1,child.getEvents().size());
+        assertTrue(history.redo());assertNull(spawn.getBoneAnimation());
+        assertTrue(history.undo());assertSame(child,spawn.getBoneAnimation());
+    }
+    @Test void sourceSlipIsUndoableAndUpdatesTheEmbeddedClock() {
+        var spawn=new EntitySpawnClip("Spawn",0,10);attach(spawn);spawn.setBoneAnimationId("missing:original");
+        var edit=new ActorClipPropertyEditSession(model,spawn);((EntitySpawnClip)edit.draft()).setSourceClock(2,10f);
+        assertTrue(edit.commit());assertEquals(2,spawn.getBoneAnimation().getSourceOffset());
+        assertTrue(history.undo());assertEquals(0,spawn.getBoneAnimation().getSourceOffset());
+        assertTrue(history.redo());assertEquals(2,spawn.getBoneAnimation().getSourceOffset());
+    }
     @Test void staticPoseIsRejectedInEitherActionSlot() {
         var spawn = new EntitySpawnClip("Actor", 0, 10);
         attach(spawn);

@@ -8,16 +8,16 @@ public final class ActorGripControls {
     private ActorGripControls() {}
     public static void render(Map<String,Object> params) {
         String slot=String.valueOf(params.getOrDefault("newSlot",params.getOrDefault("slot","")));
-        if(!"BOTH_HANDS".equals(slot)) return;
+        if(!"BOTH_HANDS".equals(slot)) {params.remove("gripEnabled");return;}
         boolean enabled=Boolean.TRUE.equals(params.get("gripEnabled"));
-        if(ImGui.checkbox("双手抓握 IK##gripEnabled",enabled)) {enabled=!enabled;params.put("gripEnabled",enabled);}
+        if(ImGui.checkbox(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.constraints.grip.enabled")+"##gripEnabled",enabled)) {enabled=!enabled;params.put("gripEnabled",enabled);}
         if(!enabled) return;
         float[] weight={value(params,"gripWeight",1)};
-        if(ImGui.sliderFloat("抓握权重##gripWeight",weight,0,1)) params.put("gripWeight",weight[0]);
-        vector(params,"rightGrip","右手抓握点（道具局部）",-.25f,0,0);
-        vector(params,"leftGrip","左手抓握点（道具局部）",.25f,0,0);
-        vector(params,"elbowPole","肘部偏向（演员局部）",0,-1,-1);
-        ImGui.textWrapped("道具固定在身体锚点，双手跟随抓握点。仅支持带肘关节的人形骨架；不可达目标使用最接近姿态。");
+        if(ImGui.sliderFloat(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.constraints.grip.weight")+"##gripWeight",weight,0,1)) params.put("gripWeight",weight[0]);
+        vector(params,"rightGrip",com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.constraints.grip.right"),-.25f,0,0);
+        vector(params,"leftGrip",com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.constraints.grip.left"),.25f,0,0);
+        vector(params,"elbowPole",com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.constraints.grip.pole"),0,-1,-1);
+        ImGui.textWrapped(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.constraints.grip.hint"));
     }
     private static void vector(Map<String,Object> p,String key,String label,float x,float y,float z) {
         float[] v={value(p,key+"X",x),value(p,key+"Y",y),value(p,key+"Z",z)};

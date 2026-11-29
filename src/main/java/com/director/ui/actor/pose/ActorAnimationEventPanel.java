@@ -140,7 +140,7 @@ public final class ActorAnimationEventPanel {
                     if(ImGui.inputFloat(tr(key)+"##"+key,value)||!params.containsKey(key)) params.put(key,value.get());
                 }
             if(type==EntityActionClip.ActionType.SPAWN_PARTICLE)
-                ImGui.textWrapped("粒子事件当前仅用于预览。导出前请静音包含该事件的动画层或演员轨道。");
+                ImGui.textWrapped(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.constraints.particles.preview_only"));
             }
             if(ImGui.collapsingHeader(tr("advanced"))) params.forEach((key,value)->ImGui.textWrapped(key+"："+value));
             if(ImGui.button(tr("apply"))) {
