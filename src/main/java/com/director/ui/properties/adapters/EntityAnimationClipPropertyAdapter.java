@@ -55,6 +55,7 @@ public class EntityAnimationClipPropertyAdapter implements IPropertyAdapter<Enti
         PropertyRow.field(tr("speed"));
         changed=ImGui.sliderFloat("##entity_animation_clip_speed",speed,.01f,4);
         if(changed) clip.setSpeed(speed[0]); gesture.observe("speed",changed);
+        ActorSourceClockControls.render(clip,gesture);
         ActorAnimationBlendPropertyUI.render(source,clip.getBlendSettings(),clip::setBlendSettings,gesture);
         gesture.end(); events.render(com.director.core.DirectorServices.get().containerTimeline().getTimelineModel(),source); return false;
     }

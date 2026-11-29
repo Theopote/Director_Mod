@@ -17,7 +17,7 @@ public final class ActorPoseEvaluator {
     }
     public record Diagnostic(String stage,RigPoseComposer.Diagnostic detail) {}
     /** Pose is owned by the caller; layer inputs and samples are never modified. */
-    public record Result(RigPose pose,Map<String,Float> authoredWeights,List<Diagnostic> diagnostics,Map<ActorPoseSources.Channel,String> sources,List<ActorPoseStage> stages) {
+    public record Result(RigPose pose,Map<String,Float> authoredWeights,List<Diagnostic> diagnostics,Map<ActorPoseSources.Channel,String> sources,List<ActorPoseStage> stages,RigPose authoringInput) {
         public Result {authoredWeights=Map.copyOf(authoredWeights);diagnostics=List.copyOf(diagnostics);sources=Map.copyOf(sources);stages=List.copyOf(stages);}
     }
     public static Result evaluate(ActorType type,ActorRigProfile profile,RigDefinition rig,Pose base,
@@ -64,6 +64,7 @@ public final class ActorPoseEvaluator {
                     ActorPoseStage.status(ActorPoseStage.Kind.QUICK,ActorPoseStage.State.UNSUPPORTED,ActorPoseStage.Detail.UNSUPPORTED_QUICK));
         } else stages.add(ActorPoseStage.status(ActorPoseStage.Kind.QUICK,ActorPoseStage.State.ABSENT,ActorPoseStage.Detail.QUICK_ABSENT));
         int previousDiagnostics=diagnostics.size();
+        var authoringInput=pose.copy();
         pose=applyLayer(pose,manual,"pose-layer",weights,diagnostics);
         if(diagnostics.size()==previousDiagnostics) sources.layer(manual,"手工骨骼关键帧");
         stages.add(stage(ActorPoseStage.Kind.MANUAL,manual,diagnostics.size()==previousDiagnostics?null:diagnostics.getLast().detail().reason()));
@@ -73,7 +74,7 @@ public final class ActorPoseEvaluator {
         if(contact) ActorRouteFootContact.apply(pose,sample,profile,weights);
         sources.changed(before,pose,"路径脚底接触修正",true);
         stages.add(ActorPoseStage.contact(before,pose,contact));
-        return new Result(pose,weights,diagnostics,sources.snapshot(),stages);
+        return new Result(pose,weights,diagnostics,sources.snapshot(),stages,authoringInput);
     }
     /** Foot contact only when the actor type matches the rig's locomotor family. */
     static boolean supportsFootContact(ActorType type, RigDefinition rig) {

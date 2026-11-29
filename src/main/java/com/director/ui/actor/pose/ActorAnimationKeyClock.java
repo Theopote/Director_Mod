@@ -26,7 +26,7 @@ public final class ActorAnimationKeyClock {
             duration=asset==null || owner==null || owner.getActorTrackPayload()==null?0:asset.duration();
             mode=asset==null || !clip.isLoop()?AnimationLoopMode.ONCE:asset.loopMode();
             start=clip.getStartTime();end=clip.getEndTime();speed=clip.getSpeed();this.from=from;this.to=to;
-            source=duration>0 && asset.purpose()==com.director.actor.animation.AnimationData.Purpose.LOCOMOTION
+            source=duration>0 && (clip.getSourceOffset()!=0 || asset.purpose()==com.director.actor.animation.AnimationData.Purpose.LOCOMOTION)
                     ?AnimationEventClock.projection(owner.getActorTrackPayload(),clip,from,to):null;
         }
         public List<Float> times(float assetTime) {

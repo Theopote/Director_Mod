@@ -83,7 +83,7 @@ public final class ActorPoseGalleryEditing {
                     new ActorAnimationAssetCommand.Change(() -> library.remove(id),() -> {
                         if(!library.addIfAbsent(asset)) throw new IllegalArgumentException("动画资源冲突");
                     }),
-                    new ActorAnimationAssetCommand.Change(() -> spawn.setBoneAnimationId(null),() -> spawn.setBoneAnimationId(id)))));
+                    ActorEmbeddedAnimation.bindingChange(spawn,id))));
         return true;
     }
 

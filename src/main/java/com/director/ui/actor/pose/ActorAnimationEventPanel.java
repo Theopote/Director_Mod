@@ -129,6 +129,7 @@ public final class ActorAnimationEventPanel {
                     if(ImGui.inputFloat(tr(key)+"##"+key,value)) params.put(key,value.get());
                 }
                 String pose=params.get("itemPose") instanceof String text?text:"FIXED";
+                ActorGripControls.render(params);
                 if(ImGui.beginCombo(tr("orientation"),pose)) {for(String candidate:List.of("FIXED","HAND"))
                     if(ImGui.selectable(candidate,candidate.equals(pose))) params.put("itemPose",candidate);ImGui.endCombo();}
             }
@@ -138,6 +139,8 @@ public final class ActorAnimationEventPanel {
                     var value=new ImFloat(params.get(key) instanceof Number n?n.floatValue():fallback);
                     if(ImGui.inputFloat(tr(key)+"##"+key,value)||!params.containsKey(key)) params.put(key,value.get());
                 }
+            if(type==EntityActionClip.ActionType.SPAWN_PARTICLE)
+                ImGui.textWrapped("粒子事件当前仅用于预览。导出前请静音包含该事件的动画层或演员轨道。");
             }
             if(ImGui.collapsingHeader(tr("advanced"))) params.forEach((key,value)->ImGui.textWrapped(key+"："+value));
             if(ImGui.button(tr("apply"))) {

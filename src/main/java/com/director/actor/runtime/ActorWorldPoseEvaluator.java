@@ -30,8 +30,15 @@ public final class ActorWorldPoseEvaluator {
     }
 
     public static RigWorldPose resolve(RigPose pose,Vector3f position,float yaw,Vector3f scale,boolean player) {
-        if (player) return PlayerRenderWorldPose.resolve(pose,position,yaw,scale);
-        var basis = new Matrix4f().translate(position).rotateY((float)Math.toRadians(-yaw));
+        return resolve(pose, position, new Vector3f(yaw,0,0), scale, player);
+    }
+    public static RigWorldPose resolve(RigPose pose, com.director.actor.preview.ActorPosePreview preview) {
+        return resolve(pose, new Vector3f((float)preview.getX(),(float)preview.getY(),(float)preview.getZ()),
+                preview.getActorRootRotation(),preview.getActorTransformScale(),preview instanceof PreviewPlayerActorEntity);
+    }
+    public static RigWorldPose resolve(RigPose pose,Vector3f position,Vector3f rotation,Vector3f scale,boolean player) {
+        if (player) return PlayerRenderWorldPose.resolve(pose,position,rotation.x,rotation.y,rotation.z,scale);
+        var basis = ActorRootTransform.basis(position,rotation.x,rotation.y,rotation.z);
         // Villager/quadruped rest bones face -Z; align world overlay/sockets with LivingEntity forward.
         if (livingForwardRig(pose.rig())) basis.rotateY((float)Math.PI);
         return RigWorldPose.resolve(pose, basis.scale(scale));
@@ -67,10 +74,20 @@ public final class ActorWorldPoseEvaluator {
      */
     public static Result evaluate(RigPose input,Vector3f position,float yaw,Vector3f scale,
                                   boolean playerRender,boolean gazeLivingAxes,Vector3f target,float strength) {
-        var pose=input.copy();var world=resolve(pose,position,yaw,scale,playerRender);
-        boolean applied=target!=null && ActorGazeConstraint.apply(pose,world,target,gazeLivingAxes,strength);
+        return evaluate(input,position,new Vector3f(yaw,0,0),scale,playerRender,gazeLivingAxes,target,strength);
+    }
+    public static Result evaluate(RigPose input,Vector3f position,Vector3f rotation,Vector3f scale,
+                                  boolean playerRender,boolean gazeLivingAxes,Vector3f target,float strength) {
+        return evaluate(input,position,rotation,scale,playerRender,gazeLivingAxes,target,strength,ActorGazeSettings.DEFAULT);
+    }
+    public static Result evaluate(RigPose input,Vector3f position,Vector3f rotation,Vector3f scale,
+                                  boolean playerRender,boolean gazeLivingAxes,Vector3f target,float strength,ActorGazeSettings settings) {
+        var pose=input.copy();var world=resolve(pose,position,rotation,scale,playerRender);
+        if(ActorGazeConstraint.applyBody(pose,world,target,gazeLivingAxes,strength,settings))
+            world=resolve(pose,position,rotation,scale,playerRender);
+        boolean applied=target!=null && ActorGazeConstraint.apply(pose,world,target,gazeLivingAxes,strength,settings);
         if(applied)
-            world=resolve(pose,position,yaw,scale,playerRender);
+            world=resolve(pose,position,rotation,scale,playerRender);
         return new Result(pose,world,applied);
     }
 }

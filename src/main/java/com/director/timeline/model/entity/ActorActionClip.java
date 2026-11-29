@@ -46,7 +46,8 @@ public final class ActorActionClip extends EntityClip {
     private float intensity = 1.0f;
 
     /**
-     * 是否循环（如 DANCE / IDLE）
+     * Legacy persistence metadata. Procedural actions are interval-driven; this flag does not
+     * change their phase. Use an animation preset's loop mode for authored playback control.
      */
     private boolean loop = true;
 

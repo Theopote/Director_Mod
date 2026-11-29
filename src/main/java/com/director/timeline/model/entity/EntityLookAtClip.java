@@ -44,6 +44,11 @@ public class EntityLookAtClip extends EntityClip {
 
     /** 头部跟随强度（0-1） */
     private float strength = 1.0f;
+    private com.director.actor.runtime.ActorGazeSettings gazeSettings=com.director.actor.runtime.ActorGazeSettings.DEFAULT;
+    public com.director.actor.runtime.ActorGazeSettings getGazeSettings() { return gazeSettings; }
+    public void setGazeSettings(com.director.actor.runtime.ActorGazeSettings settings) {
+        gazeSettings=java.util.Objects.requireNonNull(settings);samplingChanged();
+    }
 
     /**
      * 构造函数

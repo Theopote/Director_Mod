@@ -661,6 +661,7 @@ public final class ActorGizmoController {
             }
             case ROTATE -> {
                 var to = editingClip.getToRot();
+                ActorPreviewManager.getInstance().setRootRotation(preview,to);
                 preview.refreshPositionAndAngles(
                         preview.getX(), preview.getY(), preview.getZ(),
                         to.x, to.y);
@@ -744,9 +745,12 @@ public final class ActorGizmoController {
                 if (sample != null && sample.enabled) {
                     preview.refreshPositionAndAngles(sample.position.x, sample.position.y, sample.position.z, sample.rotation.x, sample.rotation.y);
                     ActorPreviewManager.getInstance().setRootScale(preview, sample.scale);
+                    ActorPreviewManager.getInstance().setRootRotation(preview, sample.rotation);
                     if (preview instanceof com.director.actor.preview.ActorPosePreview previewEntity)
                         previewEntity.setActorTransformScale(sample.scale);
                 } else if (originalPosition != null && originalRotation != null) {
+                    ActorPreviewManager.getInstance().setRootRotation(preview,new org.joml.Vector3f(
+                            (float)originalRotation.x,(float)originalRotation.y,(float)originalRotation.z));
                     preview.refreshPositionAndAngles(originalPosition.x, originalPosition.y, originalPosition.z,
                             (float) originalRotation.x, (float) originalRotation.y);
                 }

@@ -40,7 +40,6 @@ public class EntityClipSampler {
     /** 要采样的演员轨道 */
     private final ActorTrack track;
     private final boolean resolveStateEvents;
-    private boolean warnedAboutEventBudget;
 
     // A sampler is thread-confined. Classification scratch is reused, never returned in a sample.
     private final List<EntityTransformClip> transformClips = new ArrayList<>();
@@ -125,7 +124,9 @@ public class EntityClipSampler {
         List<EntityClip> clipsAtTime = track.findClipsAt(timeSeconds);
         if (clipsAtTime.isEmpty()) {
             if (emitEvents) actionCache.clear();
-            return EntitySample.disabled();
+            var empty = EntitySample.disabled();
+            if (emitEvents) appendWindowEvents(empty, timeSeconds);
+            return empty;
         }
 
         // 创建初始采样（从 Spawn Clip 或默认值开始）
@@ -208,17 +209,17 @@ public class EntityClipSampler {
         applyAnimation(result, animationClips, timeSeconds,emitEvents);
         if (presetOwner != null && presetOwner.getSecondaryPreset() != null) {
             var binding = presetOwner.getSecondaryPreset();
-            float local = Math.max(0f, timeSeconds - presetOwner.getStartTime());
+            float local = presetOwner.sourceTime(timeSeconds);
             result.secondaryPresetAnimation = new ActorAnimationLayerSample(binding.animationId(), local, binding.loop(),
-                    binding.speed(), binding.blend(), binding.blend().envelopeAt(local, presetOwner.getLength()));
+                    binding.speed(), binding.blend(), binding.blend().envelopeAt(local, presetOwner.getSourceLength()));
         }
         if(presetOwner!=null && presetOwner.getPreset()!=null) {
             var binding=presetOwner.getPreset();
             result.animationIsPreset=true;
             result.animationId=binding.animationId();result.animationLoop=binding.loop();result.animationSpeed=binding.speed();
             result.animationBlendSettings=binding.blend();
-            result.animationLocalTime=Math.max(0,timeSeconds-presetOwner.getStartTime());
-            result.animationBlendEnvelope=binding.blend().envelopeAt(result.animationLocalTime,presetOwner.getLength());
+            result.animationLocalTime=presetOwner.sourceTime(timeSeconds);
+            result.animationBlendEnvelope=binding.blend().envelopeAt(result.animationLocalTime,presetOwner.getSourceLength());
         }
         var preset = result.animationId == null ? null : ActorAnimationLayerSample.from(result);
         if (presetOwner != null && presetOwner.getBoneAnimation() != null && !presetOwner.getBoneAnimation().isMuted())
@@ -249,7 +250,7 @@ public class EntityClipSampler {
 
         // ========== 处理 Action Clip（行为事件）==========
         // 规则：一次性触发（只在刚进入 Clip 时触发）
-        if(emitEvents) applyActions(result, actionClips);
+        if(emitEvents) applyActions(result, actionClips, timeSeconds);
 
         // ========== 处理 ActorAction Clip（动作语义）==========
         // 规则：last-wins（取 startTime 最大的那个）
@@ -271,7 +272,16 @@ public class EntityClipSampler {
         // ========== 自动动作推断（仅在未显式指定时生效）==========
         resolveAutoAction(result);
 
+        if (emitEvents) appendWindowEvents(result, timeSeconds);
         return result;
+    }
+
+    private void appendWindowEvents(EntitySample result, float time) {
+        for (var event : ActorEventSources.collect(track, eventFrom, time, type -> true, true, false))
+            if (event.time() > eventFrom) {
+                result.actionEvents.add(event.action());
+                result.actionOccurrences.add(event);
+            }
     }
 
     // ==========================================================
@@ -283,7 +293,7 @@ public class EntityClipSampler {
      */
     private void applySpawnClip(EntitySample result, EntitySpawnClip clip, float time) {
         // Spawn Clip 只在开始时生效，但这里我们始终应用位置和旋转作为基础
-        result.motionLocalTime=Math.max(0f,time-clip.getStartTime());
+        result.motionLocalTime=clip.sourceTime(time);
         result.position.set(clip.positionView());
         result.rotation.set(clip.getYawDeg(), clip.getPitchDeg(), clip.getRollDeg());
         result.scale.set(clip.scaleView());
@@ -461,8 +471,8 @@ public class EntityClipSampler {
         result.animationLoop = active.isLoop();
         result.animationSpeed = active.getSpeed();
         result.animationBlendSettings = active.getBlendSettings();
-        result.animationLocalTime = Math.max(0.0f, timeSeconds - active.getStartTime());
-        result.animationBlendEnvelope = result.animationBlendSettings.envelopeAt(result.animationLocalTime,active.getLength());
+        result.animationLocalTime = active.sourceTime(timeSeconds);
+        result.animationBlendEnvelope = result.animationBlendSettings.envelopeAt(result.animationLocalTime,active.getSourceLength());
 
         if (!active.hasEvents()) return;
         if (resolveStateEvents) {
@@ -482,16 +492,7 @@ public class EntityClipSampler {
             if (lastVisibility != null)
                 result.visibility = Boolean.TRUE.equals(lastVisibility.params().get("visible")) ? 1 : 0;
         }
-        if (emitEvents) {
-            var eventClock = AnimationEventClock.playbackProjection(track, active, eventFrom, timeSeconds);
-            for (var event : active.getEvents()) for (float at : eventClock.times(event))
-                if (at > eventFrom && at <= timeSeconds) result.actionEvents.add(event.getAction());
-            if (eventClock.isTruncated() && !warnedAboutEventBudget) {
-                warnedAboutEventBudget = true;
-                org.slf4j.LoggerFactory.getLogger(EntityClipSampler.class).warn(
-                        "Actor animation event budget exceeded in {}; dispatching the most recent crossings", active.getName());
-            }
-        }
+
     }
 
     /**
@@ -522,6 +523,7 @@ public class EntityClipSampler {
         result.lookAtPoint.set(best.getWorldPoint());
         result.lookAtEntityUuid = best.getTargetEntityUuid();
         result.lookAtStrength = best.getStrength();
+        result.gazeSettings=best.getGazeSettings();
     }
 
     /**
@@ -542,13 +544,14 @@ public class EntityClipSampler {
      * 应用 Action Clip（行为事件）。
      * 规则：一次性触发（只在刚进入 Clip 时触发）
      */
-    private void applyActions(EntitySample result, List<EntityActionClip> clips) {
+    private void applyActions(EntitySample result, List<EntityActionClip> clips, float time) {
+        if (!ActorEventSources.present(track,time)) { actionCache.clear(); return; }
         actionCache.retainActive(clips);
         for (EntityActionClip clip : clips) {
             if (actionCache.enter(clip)) {
-                result.actionEvents.add(
-                    new EntityActionEvent(clip.getActionType(), new java.util.HashMap<>(clip.getParams()))
-                );
+                var event = new EntityActionEvent(clip.getActionType(), clip.getParams());
+                result.actionEvents.add(event);
+                result.actionOccurrences.add(new ActorEventSources.Occurrence(clip.getId().toString(),clip.getStartTime(),event));
             }
         }
     }
@@ -668,7 +671,7 @@ public class EntityClipSampler {
         }
 
         float clipLength = Math.max(0.0001f, active.getLength());
-        float localTime = Math.max(0.0f, timeSeconds - active.getStartTime());
+        float localTime = active.sourceTime(timeSeconds);
         float curveLength = ActorRouteSampler.lengthOf(active);
         boolean fit = active.getLoopMode() == ActorRouteClip.LoopMode.ONCE;
         float effectiveSpeed = fit ? curveLength / clipLength : Math.max(0.05f, active.getSpeed());

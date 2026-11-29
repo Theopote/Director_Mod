@@ -174,9 +174,7 @@ public final class ActorLookAtVisualizer {
         if (actor instanceof ActorPosePreview preview && preview.getFinalRigPose() != null) {
             boolean player = actor instanceof PreviewPlayerActorEntity;
             var pose = preview.getFinalRigPose();
-            var world = ActorWorldPoseEvaluator.resolve(pose,
-                    new org.joml.Vector3f((float) actor.getX(), (float) actor.getY(), (float) actor.getZ()),
-                    actor.getYaw(), preview.getActorTransformScale(), player);
+            var world = ActorWorldPoseEvaluator.resolve(pose, preview);
             var eye = ActorWorldPoseEvaluator.eyePosition(pose, world, player);
             if (eye != null) return new Vec3d(eye.x, eye.y, eye.z);
         }

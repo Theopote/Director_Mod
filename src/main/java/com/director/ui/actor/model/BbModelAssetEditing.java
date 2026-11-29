@@ -52,6 +52,8 @@ public final class BbModelAssetEditing {
         BbModelImportResult result = BbModelImporter.importFile(
                 file, resolvedRigId, resolvedModelId, defaultBlockStateId);
 
+        Map<Path, byte[]> textureBytes = new java.util.LinkedHashMap<>();
+        for (Path texture : result.extractedTextures().values()) textureBytes.put(texture, Files.readAllBytes(texture));
         String previousRigId = actor == null ? null : actor.getCustomRigId();
         String previousModelId = actor == null ? null : actor.getCustomModelId();
         CustomRigLibrary rigLibrary = CustomRigLibrary.getInstance();
@@ -65,12 +67,32 @@ public final class BbModelAssetEditing {
                     deleteExtractedTextures(result.extractedTextures());
                 },
                 () -> {
+                    restoreTextures(textureBytes);
                     rigLibrary.register(result.rig());
                     modelLibrary.register(result.model());
                     bindImportedModel(actor, resolvedRigId, resolvedModelId);
                     buildClientResources(result);
                 }));
         return result;
+    }
+
+    private static void restoreTextures(Map<Path, byte[]> textures) {
+        try {
+            for (var entry : textures.entrySet()) {
+                Files.createDirectories(entry.getKey().getParent());
+                Path temporary = Files.createTempFile(entry.getKey().getParent(), "director-texture-", ".tmp");
+                try {
+                    Files.write(temporary, entry.getValue());
+                    try { Files.move(temporary, entry.getKey(), java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                            java.nio.file.StandardCopyOption.ATOMIC_MOVE); }
+                    catch (java.nio.file.AtomicMoveNotSupportedException unsupported) {
+                        Files.move(temporary, entry.getKey(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    }
+                } finally { Files.deleteIfExists(temporary); }
+            }
+        } catch (IOException failure) {
+            throw new java.io.UncheckedIOException("Unable to restore imported model textures", failure);
+        }
     }
 
     private static void buildClientResources(BbModelImportResult result) {

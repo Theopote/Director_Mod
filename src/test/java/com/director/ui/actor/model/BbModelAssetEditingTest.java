@@ -23,6 +23,23 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BbModelAssetEditingTest {
+    @Test void texturedImportUndoRedoRestoresPngWithoutOriginalSource() throws Exception {
+        com.director.util.WorldIdentifier.overrideWorldSavePathForTesting(tempDir);
+        try {
+            String png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1cAAAAASUVORK5CYII=";
+            String textured=MINIMAL.replace("\"elements\":", "\"textures\":[{\"id\":\"0\",\"source\":\"data:image/png;base64,"+png+"\"}],\"elements\":");
+            Path file=Files.writeString(tempDir.resolve("textured.bbmodel"),textured);
+            var model=new TimelineModel(new TimelineViewportState());model.setSuppressPersistenceWrites(true);
+            var history=new TimelineCommandHistory();TimelineCommandBridge.bind(history);
+            var result=BbModelAssetEditing.importFile(model,file,"project:png_rig","project:png_model",null);
+            Path texture=result.extractedTextures().get("0");assertTrue(Files.isRegularFile(texture));
+            byte[] original=Files.readAllBytes(texture);
+            assertTrue(history.undo());assertFalse(Files.exists(texture));Files.delete(file);
+            assertTrue(history.redo());org.junit.jupiter.api.Assertions.assertArrayEquals(original,Files.readAllBytes(texture));
+            assertTrue(history.undo());assertTrue(history.redo());
+            org.junit.jupiter.api.Assertions.assertArrayEquals(original,Files.readAllBytes(texture));
+        } finally { com.director.util.WorldIdentifier.overrideWorldSavePathForTesting(null); }
+    }
     private static final String MINIMAL = """
             {
               "elements": [

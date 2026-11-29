@@ -18,8 +18,6 @@ public final class ActorBoneWorldQuery {
         }
         RigPose pose = entity.getFinalRigPose();
         if (pose == null) return null;
-        return com.director.actor.runtime.ActorWorldPoseEvaluator.resolve(pose,
-                new org.joml.Vector3f((float)entity.getX(),(float)entity.getY(),(float)entity.getZ()),
-                entity.getYaw(),entity.getActorTransformScale(),entity instanceof com.director.actor.preview.PreviewPlayerActorEntity);
+        return com.director.actor.runtime.ActorWorldPoseEvaluator.resolve(pose, entity);
     }
 }

@@ -20,6 +20,8 @@ import java.util.UUID;
 public final class ActorAnimationEventEffects {
     private static final ActorAnimationEventEffects INSTANCE = new ActorAnimationEventEffects();
     private final List<Shake> shakes = new ArrayList<>();
+    private com.director.timeline.actor.ActorTimelineSource source;
+    public void bind(com.director.timeline.actor.ActorTimelineSource source) { this.source=source;reset(); }
     private record Shake(UUID ownerId, float start, float duration, float intensity, float frequency) {}
 
     private ActorAnimationEventEffects() {}
@@ -63,6 +65,7 @@ public final class ActorAnimationEventEffects {
 
     /** Sole camera-shake apply point; TimelineCameraController must call this when sampling. */
     public CameraSample decorate(CameraSample sample, float timelineTime) {
+        if(source!=null) return ActorCameraShakeSampler.sample(source,sample,timelineTime);
         if (sample == null || !TimelineSamplingContext.current().isPreview()) return sample;
         shakes.removeIf(s -> timelineTime < s.start() || timelineTime > s.start() + s.duration());
         if (shakes.isEmpty()) return sample;

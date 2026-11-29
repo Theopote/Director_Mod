@@ -121,15 +121,21 @@ class ActorAnimationAssetEditingTest {
                 com.director.actor.rig.skeleton.PoseBlendSettings.DEFAULT));
         payload.addClip(spawn);var wrapper=new com.director.timeline.model.entity.EntityTimelineClip(spawn,0);track.addClip(wrapper);
         var child=spawn.getBoneAnimation();var childWrapper=child.getTimelineClip();
+        child.setLoop(true); child.setSpeed(1.7f);
+        child.addEvent(new com.director.timeline.model.entity.AnimationEvent(.3f,
+                new com.director.timeline.playback.entity.EntityActionEvent(
+                        com.director.timeline.model.entity.EntityActionClip.ActionType.PLAY_SOUND,
+                        java.util.Map.of("soundId","minecraft:block.note_block.hat"))));
         var copy=ActorAnimationAssetEditing.makeIndependent(model,library,track,child,"project:copy","Copy");
-        assertEquals(copy.id(),spawn.getBoneAnimationId());assertNotSame(child,spawn.getBoneAnimation());
-        assertNotSame(childWrapper,spawn.getBoneAnimation().getTimelineClip());assertSame(wrapper,spawn.getTimelineClip());
+        assertEquals(copy.id(),spawn.getBoneAnimationId());assertSame(child,spawn.getBoneAnimation());
+        assertSame(childWrapper,spawn.getBoneAnimation().getTimelineClip());assertSame(wrapper,spawn.getTimelineClip());
         assertEquals(source.id(),spawn.getPreset().animationId());assertEquals(1,track.getClips().size());
         copy.getOrCreateBoneTrack("head").scale().put(1,new Vector3f(3),InterpolationMode.LINEAR);
         assertEquals(2,source.sample(1).localTransform("head").scale().x);
         assertThrows(IllegalArgumentException.class,()->ActorAnimationAssetEditing.delete(model,library,source.id()));
         assertTrue(history.undo());assertEquals(source.id(),spawn.getBoneAnimationId());assertFalse(library.contains(copy.id()));
-        assertTrue(history.redo());assertEquals(copy.id(),spawn.getBoneAnimationId());assertNotSame(child,spawn.getBoneAnimation());
+        assertTrue(history.redo());assertEquals(copy.id(),spawn.getBoneAnimationId());assertSame(child,spawn.getBoneAnimation());
+        assertEquals(1, child.getEvents().size()); assertTrue(child.isLoop()); assertEquals(1.7f, child.getSpeed());
         com.director.actor.ActorRegistryManager.setRegistry(null);
     }
 

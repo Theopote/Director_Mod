@@ -88,6 +88,26 @@ public final class ActorRuntimeController {
         return sampled;
     }
 
+    /** Pure lower-layer input for authoring; excludes manual keys, contact IK and gaze. */
+    public static com.director.actor.rig.skeleton.RigPose authoringInput(Actor actor, ActorTrack track, float time) {
+        if (actor == null || track == null || !Float.isFinite(time)) return null;
+        var sample = new EntityClipSampler(track).sampleSnapshot(time);
+        var rig = com.director.actor.rig.ActorRigCompatibility.resolveRig(actor).orElse(null);
+        if (sample == null || rig == null || actor.getRigProfile() == null) return null;
+        var definition = playerChassis(actor, rig);
+        var base = ActorRouteGait.settle(ActorRouteGait.sample(sample, actor.getRigProfile(), new ActorRuntime()).pose,
+                sample, actor.getRigProfile());
+        var preset = ActorPresetClock.resolve(sample.presetAnimation, sample, actor.getRigProfile());
+        var presetPose = preset == null ? null : promotePose(preset.sample(rig), definition);
+        if (sample.animationIsPreset && presetPose == null) {
+            preset = ActorPresetClock.resolve(com.director.timeline.playback.entity.ActorAnimationLayerSample.from(sample), sample, actor.getRigProfile());
+            presetPose = promotePose(preset.sample(rig), definition);
+        }
+        return ActorPoseEvaluator.evaluate(actor.getType(), actor.getRigProfile(), definition, base, sample,
+                presetPose == null ? null : new ActorPoseEvaluator.Layer(presetPose, preset.settings(), preset.envelope()),
+                secondaryLayer(sample, actor, definition), null, actor.getLimbBendMode()).authoringInput();
+    }
+
     private static com.director.actor.rig.skeleton.RigPose promotePose(
             com.director.actor.rig.skeleton.RigPose pose, com.director.actor.rig.skeleton.RigDefinition chassis) {
         if (pose == null || chassis == null) return pose;
@@ -103,8 +123,11 @@ public final class ActorRuntimeController {
         return com.director.actor.path.ActorPathLibraryManager.getInstance().geometryRevision();
     }
 
-    private static int appearanceStamp(Actor actor) {
-        return java.util.Objects.hash(actor.getType(), actor.getCustomRigId(), actor.getCustomModelId(), actor.getLimbBendMode());
+    static int appearanceStamp(Actor actor) {
+        return java.util.Objects.hash(actor.getType(), actor.getCustomRigId(), actor.getCustomModelId(), actor.getLimbBendMode(),
+                com.director.actor.model.CustomModelLibrary.getInstance().revision(),
+                com.director.actor.animation.AnimationLibrary.getInstance().revision(),
+                com.director.actor.rig.skeleton.CustomRigLibrary.getInstance().revision());
     }
 
     public static ActorRuntimeController getInstance() {
@@ -219,6 +242,8 @@ public final class ActorRuntimeController {
         // Root offsets must always start at the sampled world position, never the prior preview offset.
         entity.refreshPositionAndAngles(sample.position.x,sample.position.y,sample.position.z,sample.rotation.x,sample.rotation.y);
         target.applyRigProfile(sample,0,boneDraft);
+        target.gazeFrame.capture(entity instanceof com.director.actor.preview.ActorPosePreview preview
+                ? preview.getFinalRigPose() : null);
         target.updateGaze();
         target.syncVisualsAfterGaze();
         return true;
@@ -241,9 +266,13 @@ public final class ActorRuntimeController {
         if (this.timelineSource != null && trackStructureListener != null) {
             this.timelineSource.removeTrackStructureListener(trackStructureListener);
         }
+        if (this.timelineSource != source || this.actorRegistry != registry) {
+            runtimes.clear();
+            previewResources.clearProps();
+        }
         this.timelineSource = source;
         this.actorRegistry = registry;
-        ActorAnimationEventEffects.getInstance().reset();
+        ActorAnimationEventEffects.getInstance().bind(enabled?source:null);
         if (this.timelineSource != null) {
             trackStructureListener = this::rebuildRuntimes;
             this.timelineSource.addTrackStructureListener(trackStructureListener);
@@ -261,6 +290,7 @@ public final class ActorRuntimeController {
      */
     public void setEnabled(boolean enabled) {
         this.enabled = enabled;
+        ActorAnimationEventEffects.getInstance().bind(enabled?timelineSource:null);
         hasUpdateSnapshot = false;
         if (!enabled) {
             ActorAnimationEventEffects.getInstance().reset();
@@ -356,6 +386,7 @@ public final class ActorRuntimeController {
     private int appearanceFingerprint() {
         int hash = 1;
         for (TrackRuntime rt : runtimes.values()) {
+            hash = 31 * hash + Boolean.hashCode(rt.ownerTrack.isMuted());
             Actor a = rt.boundActor();
             if (a != null) hash = 31 * hash + appearanceStamp(a);
         }
@@ -390,9 +421,11 @@ public final class ActorRuntimeController {
             if(family==com.director.actor.rig.ActorRigCompatibility.Family.VILLAGER
                     || family==com.director.actor.rig.ActorRigCompatibility.Family.QUADRUPED) {
                 float eye=com.director.actor.ActorEyeHeight.scaled(sampled.actor().getType(),value.scale.y);
-                return new Vec3d(value.position.x,value.position.y+eye,value.position.z);
+                var anchor=ActorRootTransform.basis(value.position,value.rotation.x,value.rotation.y,value.rotation.z)
+                        .transformPosition(new org.joml.Vector3f(0,eye,0));
+                return new Vec3d(anchor.x,anchor.y,anchor.z);
             }
-            var world=ActorWorldPoseEvaluator.resolve(sampled.pose(),value.position,value.rotation.x,value.scale,player);
+            var world=ActorWorldPoseEvaluator.resolve(sampled.pose(),value.position,value.rotation,value.scale,player);
             var eye=ActorWorldPoseEvaluator.eyePosition(sampled.pose(),world,player);
             return eye==null?null:new Vec3d(eye.x,eye.y,eye.z);
         }
@@ -402,9 +435,9 @@ public final class ActorRuntimeController {
     private void rebuildRuntimes() {
         hasUpdateSnapshot = false;
         diagnostics.clear();
-        runtimes.clear();
+        runtimes.entrySet().removeIf(entry -> !isActorTrack(entry.getKey())
+                || entry.getKey().getActorTrackPayload() != entry.getValue().actorTrack);
         pruneDeadTracks();
-        previewResources.clearProps();
 
         if (timelineSource == null) {
             return;
@@ -416,7 +449,7 @@ public final class ActorRuntimeController {
                 ActorTrack actorTrack = track.getActorTrackPayload();
                 if (actorTrack != null) {
                     try {
-                        runtimes.put(track, new TrackRuntime(track));
+                        runtimes.computeIfAbsent(track, TrackRuntime::new);
                     } catch (IllegalArgumentException e) {
                         // 如果轨道没有有效的 ActorTrack payload，跳过它
                         LOGGER.warn("[ActorRuntime] 跳过无效的演员轨道: {} - {}", track.getName(), e.getMessage());
@@ -485,6 +518,7 @@ public final class ActorRuntimeController {
         /** 上一帧 Sample（用于 Action edge trigger） */
         private EntitySample lastSample;
         private ActorPoseFeedback poseFeedback;
+        private final ActorGazeFrame gazeFrame = new ActorGazeFrame();
 
         /** 上一帧时间（用于计算 deltaTime） */
         private float lastTime = -1f;
@@ -520,7 +554,7 @@ public final class ActorRuntimeController {
          * @param time 当前时间（秒）
          */
         private void resetWorldResources() {
-            spawned=false;lastSample=null;lastTime=-1;poseFeedback=null;
+            spawned=false;lastSample=null;lastTime=-1;poseFeedback=null;gazeFrame.capture(null);
             groundRoute=null;groundClip=null;groundWorld=null;groundDimensions=null;groundRevision=-1;
             sampleCache.clear();
             // Keep sampler event caches: loading a new world is not rewinding or replaying events.
@@ -601,6 +635,7 @@ public final class ActorRuntimeController {
             if (!spawned) {
                 previewResources.removeProps(actor.getActorId());
             }
+            applyActionEvents(sample, lastSample);
             lastSample = sample;
             lastTime = time;
         }
@@ -672,7 +707,7 @@ public final class ActorRuntimeController {
                 var sampledDefinition=asset.isPresent()?asset.get().rig():rig;
                 var definition=playerChassis(sourceActor,sampledDefinition);
                 var primaryClock=ActorPresetClock.resolve(com.director.timeline.playback.entity.ActorAnimationLayerSample.from(at),at,sourceActor.getRigProfile());
-                var authored=asset.isPresent()?asset.get().sample(primaryClock.localTime()*Math.max(.01f,primaryClock.speed()),
+                var authored=asset.isPresent()?asset.get().sampleScaled(primaryClock.localTime(),primaryClock.speed(),
                         primaryClock.loop()?asset.get().loopMode():com.director.actor.animation.asset.AnimationLoopMode.ONCE)
                         :AnimationDataSampler.sampleRig(primaryClock.id(),sampledDefinition,primaryClock.localTime(),primaryClock.loop(),primaryClock.speed());
                 authored=promotePose(authored,definition);
@@ -705,9 +740,17 @@ public final class ActorRuntimeController {
                     id->sampleHistoricalActorEye(id,time)):null;
             if(at.lookAtEnabled && at.lookAtStrength>0 && target==null) reportPlacement(sampled.actor().getActorId(),time,"gaze-history",false,
                     "历史注视目标无法在该时刻解析，已保留头部动画。");
-            var placed=ActorWorldPoseEvaluator.evaluate(pose,at.position,at.rotation.x,at.scale,player,
-                    target==null?null:new org.joml.Vector3f((float)target.x,(float)target.y,(float)target.z),at.lookAtStrength);
-            var socket=com.director.actor.prop.ActorPropSocketResolver.resolve(placed.world(),player,slot,
+            var placed=ActorWorldPoseEvaluator.evaluate(pose,at.position,at.rotation,at.scale,player,
+                    ActorWorldPoseEvaluator.usesLivingGazeAxes(sampled.actor().getType()),
+                    target==null?null:new org.joml.Vector3f((float)target.x,(float)target.y,(float)target.z),at.lookAtStrength,at.gazeSettings);
+            var launchPose=placed.pose();
+            var held=ActorPropTimelineSampler.historicalHeldAt(actorTrack,Math.nextDown(time)).get(ActorPropSlot.BOTH_HANDS);
+            if(held!=null && held.grip().enabled()) launchPose=ActorHandGripConstraint.apply(launchPose,at.position,at.rotation,at.scale,player,held);
+            var launchWorld=ActorWorldPoseEvaluator.resolve(launchPose,at.position,at.rotation,at.scale,player);
+            var socket=slot==ActorPropSlot.BOTH_HANDS && attachment.grip().enabled()
+                    ?com.director.actor.prop.ActorPropSocketResolver.gripSocket(launchWorld,player,
+                        new org.joml.Vector3f(attachment.x(),attachment.y(),attachment.z()),new org.joml.Vector3f(attachment.rx(),attachment.ry(),attachment.rz()))
+                    :com.director.actor.prop.ActorPropSocketResolver.resolve(launchWorld,player,slot,
                     new org.joml.Vector3f(attachment.x(),attachment.y(),attachment.z()),
                     new org.joml.Vector3f(attachment.rx(),attachment.ry(),attachment.rz()));
             return socket.orElse(null);
@@ -800,6 +843,7 @@ public final class ActorRuntimeController {
             boolean gizmoDragging = actorId != null && editor.isDraggingActor(actorId);
             var liveScale=editor.previewScale(actorId);
             ActorPreviewManager.getInstance().setRootScale(entity,liveScale==null ? s.scale : liveScale);
+            if (!gizmoDragging) ActorPreviewManager.getInstance().setRootRotation(entity,s.rotation);
             if (entity instanceof com.director.actor.preview.ActorPosePreview previewEntity) {
                 var scaleDraft = editor.previewScale(actorId);
                 previewEntity.setActorTransformScale(scaleDraft == null ? s.scale : scaleDraft);
@@ -832,13 +876,14 @@ public final class ActorRuntimeController {
 
             // === RigProfile：应用动作语义到 Runtime 表现 ===
             applyRigProfile(s, deltaTime);
+            gazeFrame.capture(entity instanceof com.director.actor.preview.ActorPosePreview preview
+                    ? preview.getFinalRigPose() : null);
             entity.lastYaw=entity.getYaw(); entity.lastPitch=entity.getPitch();
             if(entity instanceof net.minecraft.entity.LivingEntity living) {
                 living.lastBodyYaw=living.bodyYaw; living.lastHeadYaw=living.headYaw;
             }
 
-            // === Action（一次性触发）===
-            applyActionEvents(s, prev);
+
         }
 
         Actor boundActor() { return actor; }
@@ -854,6 +899,13 @@ public final class ActorRuntimeController {
             if (!spawned || actor == null || lastSample == null) return;
             Entity entity = ActorPreviewManager.getInstance().getPreview(actor.getActorId());
             if (entity == null) return;
+            if(entity instanceof com.director.actor.preview.ActorPosePreview preview && preview.getFinalRigPose()!=null) {
+                var held=ActorPropTimelineSampler.heldAt(actorTrack,timelineSource.getCurrentTime());
+                var grip=held.get(ActorPropSlot.BOTH_HANDS);
+                if(grip!=null && grip.grip().enabled()) preview.setFinalRigPose(ActorHandGripConstraint.apply(preview.getFinalRigPose(),
+                        new org.joml.Vector3f((float)entity.getX(),(float)entity.getY(),(float)entity.getZ()),
+                        preview.getActorRootRotation(),preview.getActorTransformScale(),entity instanceof com.director.actor.preview.PreviewPlayerActorEntity,grip));
+            }
             CustomModelPreviewRenderer.getInstance().syncActor(actor, entity, lastSample.visibility > 0.01f);
             float time = timelineSource.getCurrentTime();
             ActorPropRuntime propRuntime = previewResources.propsFor(actor.getActorId());
@@ -945,7 +997,7 @@ public final class ActorRuntimeController {
                     var asset=rigAsset.orElseThrow();
                     var mode=primaryClock.loop()?asset.loopMode():com.director.actor.animation.asset.AnimationLoopMode.ONCE;
                     authoredPose=promotePose(ActorEditorOverrides.get().previewAuthoredPose(
-                            actor.getActorId(),asset.id(),asset.sample(primaryClock.localTime()*Math.max(.01f,primaryClock.speed()),mode)),definition);
+                            actor.getActorId(),asset.id(),asset.sampleScaled(primaryClock.localTime(),primaryClock.speed(),mode)),definition);
                 }
                 String presetId=presetInput==null?null:presetInput.id();
                 var presetPose=presetInput==null?null:presetDraft!=null?presetDraft.authoredPose():presetInput.sample(sampledDefinition);
@@ -1043,7 +1095,7 @@ public final class ActorRuntimeController {
                 Vec3d base,float yaw,EntitySample sample,float time) {
             var mode=sample.routeClip!=null?ActorRootPlacementEvaluator.Mode.EXACT_ROUTE:ActorRootPlacementEvaluator.Mode.GROUND_CONSTRAINED;
             var terrain=ActorRootPlacementEvaluator.needsTerrain(pose,mode)?terrainFor(actorId,sample):null;
-            var result=ActorRootPlacementEvaluator.evaluate(pose,base,yaw,sample.scale,mode,terrain);
+            var result=ActorRootPlacementEvaluator.evaluate(pose,base,sample.rotation,sample.scale,mode,terrain);
             reportPlacement(actorId,time,"root",result.position()==null,result.warning());
             return result;
         }
@@ -1121,6 +1173,8 @@ public final class ActorRuntimeController {
         }
 
         private void applyLookAt(Entity entity, EntitySample s) {
+            if (entity instanceof com.director.actor.preview.ActorPosePreview preview && gazeFrame.pose() != null)
+                preview.setFinalRigPose(gazeFrame.pose());
             float strength=s.lookAtStrength;
             if(!Float.isFinite(strength) || strength<=0) { gazeFeedback("注视未生效：权重为零或无效",false,0); return; }
             strength=Math.clamp(strength,0,1);
@@ -1130,13 +1184,14 @@ public final class ActorRuntimeController {
             if(target==null) { gazeFeedback("注视未生效：目标不存在或无法解析",false,0); return; }
             if(entity instanceof com.director.actor.preview.ActorPosePreview preview) {
                 var pose=preview.getFinalRigPose();
+                if (gazeFrame.pose() == null) gazeFrame.capture(pose);
                 if(pose!=null && pose.rig().findBoneIndex(com.director.actor.rig.skeleton.HumanoidRig.HEAD)>=0) {
                     boolean playerRender=entity instanceof com.director.actor.preview.PreviewPlayerActorEntity;
                     boolean gazeAxes=ActorWorldPoseEvaluator.usesLivingGazeAxes(actor,entity);
                     var position=new org.joml.Vector3f((float)entity.getX(),(float)entity.getY(),(float)entity.getZ());
-                    var placed=ActorWorldPoseEvaluator.evaluate(pose,position,entity.getYaw(),preview.getActorTransformScale(),
+                    var placed=gazeFrame.solve(position,preview.getActorRootRotation(),preview.getActorTransformScale(),
                             playerRender,gazeAxes,
-                            new org.joml.Vector3f((float)target.x,(float)target.y,(float)target.z),strength);
+                            new org.joml.Vector3f((float)target.x,(float)target.y,(float)target.z),strength,s.gazeSettings);
                     preview.setFinalRigPose(placed.pose());
                     gazeFeedback(placed.gazeApplied()?"注视已生效":"注视未生效：目标过近或头部变换无效",placed.gazeApplied(),strength);
                     return;
@@ -1149,8 +1204,16 @@ public final class ActorRuntimeController {
             float yaw=(float)(Math.atan2(direction.z,direction.x)*180/Math.PI)-90;
             float pitch=(float)(-Math.asin(direction.y)*180/Math.PI);
             if(!Float.isFinite(yaw) || !Float.isFinite(pitch)) return;
-            entity.setHeadYaw(entity.getHeadYaw()+net.minecraft.util.math.MathHelper.wrapDegrees(yaw-entity.getHeadYaw())*strength);
-            entity.setPitch(entity.getPitch()+(pitch-entity.getPitch())*strength);
+            float relativeYaw=net.minecraft.util.math.MathHelper.wrapDegrees(yaw-s.rotation.x);
+            float bodyYaw=s.rotation.x+Math.clamp(relativeYaw*s.gazeSettings.bodyShare(),-45f,45f)*strength;
+            if(s.gazeSettings.bodyShare()>0) entity.setBodyYaw(bodyYaw);
+            relativeYaw=net.minecraft.util.math.MathHelper.wrapDegrees(yaw-bodyYaw);
+            if(s.gazeSettings.limited()) {
+                relativeYaw=Math.clamp(relativeYaw,-s.gazeSettings.maxYaw(),s.gazeSettings.maxYaw());
+                pitch=Math.clamp(pitch,-s.gazeSettings.maxPitch(),s.gazeSettings.maxPitch());
+            }
+            entity.setHeadYaw(bodyYaw+relativeYaw*strength);
+            entity.setPitch(s.rotation.y+(pitch-s.rotation.y)*strength);
         }
 
         /**
@@ -1185,7 +1248,12 @@ public final class ActorRuntimeController {
                     continue;
                 }
                 LOGGER.debug("[ActorRuntime] Actor {} 触发 Action: {}", actor.getName(), e.type());
-                ActorAnimationEventEffects.getInstance().dispatch(entity, e, timelineSource.getCurrentTime(),
+                float eventTime=s.actionOccurrences.stream().filter(o -> o.action() == e).findFirst()
+                        .map(com.director.timeline.playback.entity.ActorEventSources.Occurrence::time).orElse(timelineSource.getCurrentTime());
+                // Live one-shots do not catch up ancient audio/particles after a seek or late bind.
+                if ((e.type()==EntityActionClip.ActionType.PLAY_SOUND || e.type()==EntityActionClip.ActionType.SPAWN_PARTICLE)
+                        && timelineSource.getCurrentTime()-eventTime > .1f) continue;
+                ActorAnimationEventEffects.getInstance().dispatch(entity, e, eventTime,
                         actor.getActorId());
             }
         }

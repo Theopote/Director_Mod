@@ -51,6 +51,13 @@ public final class ActorPreviewManager {
     /** Entity ID 到 Actor ID 的反向映射（用于点击检测） */
     private final Map<Integer, UUID> entityToActor = new HashMap<>();
     private final java.util.Map<Entity, org.joml.Vector3f> rootScales = new java.util.WeakHashMap<>();
+    private final java.util.Map<Entity, org.joml.Vector3f> rootRotations = new java.util.WeakHashMap<>();
+    public void setRootRotation(Entity entity, org.joml.Vector3f rotation) {
+        if (entity != null && rotation != null && rotation.isFinite()) rootRotations.put(entity, new org.joml.Vector3f(rotation));
+    }
+    public org.joml.Vector3f rootRotation(Entity entity) {
+        return new org.joml.Vector3f(rootRotations.getOrDefault(entity, new org.joml.Vector3f()));
+    }
     public void setRootScale(Entity entity, org.joml.Vector3f scale) {
         if(entity!=null && scale!=null && scale.isFinite()) rootScales.put(entity,new org.joml.Vector3f(scale));
     }
@@ -117,6 +124,7 @@ public final class ActorPreviewManager {
                 // 清理反向映射
                 entityToActor.remove(entity.getId());
                 rootScales.remove(entity);
+                rootRotations.remove(entity);
                 entity.discard();
                 LOGGER.debug("[ActorPreviewManager] 移除预览实体: {}", actorId);
             } catch (RuntimeException e) {
@@ -175,6 +183,7 @@ public final class ActorPreviewManager {
         previews.clear();
         entityToActor.clear();
         rootScales.clear();
+        rootRotations.clear();
         com.director.actor.model.CustomModelPreviewRenderer.getInstance().clear();
         LOGGER.debug("[ActorPreviewManager] 清空所有预览实体");
     }

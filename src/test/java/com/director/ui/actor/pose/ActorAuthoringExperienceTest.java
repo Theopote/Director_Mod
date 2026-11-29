@@ -73,10 +73,10 @@ class ActorAuthoringExperienceTest {
         assertTrue(asset.boneTracks().isEmpty());assertEquals(0,history.getUndoSize());
     }
 
-    @Test void firstKeysForMultipleBonesCaptureVisiblePoseInOneUndo() {
+    @Test void firstKeysForMultipleBonesCaptureLowerLayersInOneUndo() {
         var spawn=add(new EntitySpawnClip("Spawn",0,5));model.setCurrentTime(2);
         var visible=new RigPose(ArticulatedPlayerRig.DEFINITION);
-        var rotation=new Quaternionf().rotateX(.7f);
+        var rotation=ActorEmbeddedAnimation.authoringInput(model,owner).localTransform("head").rotation();
         visible.setLocalTransform("head",visible.localTransform("head").withRotation(rotation));
         assertTrue(ActorEmbeddedAnimation.firstKeys(model,owner,List.of("head","right_arm"),RigPose.ALL_CHANNELS,InterpolationMode.LINEAR,visible));
         String id=spawn.getBoneAnimationId();assets.add(id);

@@ -53,11 +53,11 @@ class ActorRootKeyframeEditingTest {
         assertEquals(rotation,neutral.localTransform("head").rotation());
     }
 
-    @Test void firstRotationKeySeedsVisiblePoseAndAuthorsOnlyRequestedChannel() {
+    @Test void firstRotationKeySeedsLowerLayersAndAuthorsOnlyRequestedChannel() {
         var spawn=add(new EntitySpawnClip("Actor",0,5));model.setCurrentTime(2);
         var rig=com.director.actor.rig.skeleton.ArticulatedPlayerRig.DEFINITION;
         var visible=new com.director.actor.rig.skeleton.RigPose(rig);
-        var rotation=new org.joml.Quaternionf().rotateXYZ(.3f,.5f,-.2f);
+        var rotation=ActorEmbeddedAnimation.authoringInput(model,owner).localTransform("head").rotation();
         visible.setLocalTransform("head",visible.localTransform("head").withRotation(rotation));
         assertTrue(ActorEmbeddedAnimation.firstKey(model,owner,"head",2,
                 com.director.actor.animation.asset.InterpolationMode.LINEAR,visible));

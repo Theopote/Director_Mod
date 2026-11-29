@@ -37,8 +37,7 @@ public final class ActorLookAtTargetResolver {
                     var pose=rigPreview.getFinalRigPose();
                     if(pose!=null) {
                         boolean player=preview instanceof com.director.actor.preview.PreviewPlayerActorEntity;
-                        var world=ActorWorldPoseEvaluator.resolve(pose,new Vector3f((float)preview.getX(),(float)preview.getY(),(float)preview.getZ()),
-                                preview.getYaw(),rigPreview.getActorTransformScale(),player);
+                        var world=ActorWorldPoseEvaluator.resolve(pose,rigPreview);
                         var eye=ActorWorldPoseEvaluator.eyePosition(pose,world,player);
                         if(eye!=null) return new Vec3d(eye.x,eye.y,eye.z);
                     }

@@ -47,23 +47,48 @@ public class EntitySpawnClip extends EntityClip {
     private EntityAnimationClip boneAnimation;
     public String getBoneAnimationId() {return boneAnimationId;}
     public void setBoneAnimationId(String id) {
+        if (id == null || id.isBlank()) {
+            if (boneAnimation != null) boneAnimation.bindSamplingParent(null);
+            boneAnimation = null;
+            boneAnimationId = null;
+            samplingChanged();
+            return;
+        }
         boneAnimationId=id;
-        if(id!=null && (boneAnimation==null || !id.equals(boneAnimation.getAnimationId()))) {
+        if(id!=null && boneAnimation==null) {
             boneAnimation=new EntityAnimationClip("骨骼动作",getStartTime(),getEndTime());
             boneAnimation.setAnimationId(id);boneAnimation.setSource(EntityAnimationClip.AnimationSource.CUSTOM);boneAnimation.setLoop(false);
             new EntityTimelineClip(boneAnimation,0);
+        }
+        if (boneAnimation != null) {
+            boneAnimation.bindSamplingParent(this::samplingChanged);
+            if (id != null) boneAnimation.setAnimationId(id);
         }
         syncBoneAnimation();
         samplingChanged();
     }
     /** Pure read; derived state is synchronized when the owner changes. */
     public EntityAnimationClip getBoneAnimation() { return boneAnimationId==null?null:boneAnimation; }
+    /** Restore the persisted reference, including its identity and clip-local event data. */
+    public void restoreBoneAnimation(EntityAnimationClip animation) {
+        if (boneAnimation != null) boneAnimation.bindSamplingParent(null);
+        boneAnimation = java.util.Objects.requireNonNull(animation);
+        boneAnimationId = animation.getAnimationId();
+        boneAnimation.bindSamplingParent(this::samplingChanged);
+        if (boneAnimation.getTimelineClip() == null) new EntityTimelineClip(boneAnimation, 0);
+        syncBoneAnimation();
+        samplingChanged();
+    }
     void syncBoneAnimation() {
         if(boneAnimationId==null || boneAnimation==null) return;
         boneAnimation.setBlendSettings(blendSettings);
         boneAnimation.setTimeRange(getStartTime(),getEndTime());boneAnimation.setMuted(isMuted() || boneAnimationMuted);
+        boneAnimation.setSourceClock(getSourceOffset(),getStoredSourceLength());
         if(getTimelineClip()!=null && boneAnimation.getTimelineClip()!=null)
             boneAnimation.getTimelineClip().setParentTrack(getTimelineClip().getParentTrack());
+    }
+    @Override public void setSourceClock(float offset,Float length) {
+        super.setSourceClock(offset,length);syncBoneAnimation();
     }
     private final java.util.List<EntityLookAtClip> lookTargets = new java.util.ArrayList<>();
 
@@ -165,7 +190,7 @@ public class EntitySpawnClip extends EntityClip {
     }
 
     @Override public void setTimeRange(float start,float end) {
-        float delta = start - getStartTime();
+        float delta = isTrimming() ? 0 : start - getStartTime();
         boolean translated = Math.abs((end - start) - getLength()) < 1e-4f;
         super.setTimeRange(start,end);
         if (translated && delta != 0f) {

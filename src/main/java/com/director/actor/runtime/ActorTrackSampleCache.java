@@ -16,7 +16,7 @@ final class ActorTrackSampleCache {
 
     record CommittedPose(Actor actor, EntitySample sample, RigPose pose) {}
 
-    private record ClipEpoch(long trackRevision, long pathRevision) {}
+    private record ClipEpoch(long trackRevision, long pathRevision, long assetRevision, long builtinRevision, long rigRevision, int clockStyle) {}
     private record PoseEpoch(ClipEpoch clips, long globalRevision, long assetRevision, int appearance) {}
     private record PlaybackEntry(int time, ClipEpoch epoch, EntitySample sample) {}
     private record PropEntry(int time, PoseEpoch epoch, ActorPropTimelineSampler.Snapshot snapshot) {}
@@ -49,7 +49,7 @@ final class ActorTrackSampleCache {
 
     /** Cache the pre-relation sample without one-shot events or later placement changes. */
     EntitySample sampleClips(float time, long paths, boolean emitEvents) {
-        var epoch = new ClipEpoch(track.samplingRevision(), paths);
+        var epoch = clipEpoch(paths);
         int key = Float.floatToIntBits(time);
         if (playback != null && playback.time() == key && playback.epoch().equals(epoch)) {
             return playback.sample() == null ? null : playback.sample().copy();
@@ -65,7 +65,7 @@ final class ActorTrackSampleCache {
 
         var sampled = emitEvents ? sampler.sampleAt(time) : sampler.sampleSnapshot(time);
         var stored = sampled == null ? null : sampled.copy();
-        if (stored != null) stored.actionEvents.clear();
+        if (stored != null) { stored.actionEvents.clear(); stored.actionOccurrences.clear(); }
         if (emitEvents) playback = new PlaybackEntry(key, epoch, stored);
         else if (stored != null) historicalClips.put(key, stored);
         return sampled;
@@ -98,8 +98,15 @@ final class ActorTrackSampleCache {
         return snapshot;
     }
 
+    private ClipEpoch clipEpoch(long paths) {
+        return new ClipEpoch(track.samplingRevision(), paths, AnimationAssetLibrary.getInstance().revision(),
+                com.director.actor.animation.AnimationLibrary.getInstance().revision(),
+                com.director.actor.rig.skeleton.CustomRigLibrary.getInstance().revision(),
+                com.director.timeline.playback.entity.ActorEventSources.clockStyle(track));
+    }
+
     private PoseEpoch poseEpoch(long paths, int appearance) {
-        return new PoseEpoch(new ClipEpoch(track.samplingRevision(), paths), ActorTrack.globalSamplingRevision(),
+        return new PoseEpoch(clipEpoch(paths), ActorTrack.globalSamplingRevision(),
                 AnimationAssetLibrary.getInstance().revision(), appearance);
     }
 }

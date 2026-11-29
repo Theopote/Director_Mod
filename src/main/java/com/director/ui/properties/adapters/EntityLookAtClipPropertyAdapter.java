@@ -102,6 +102,20 @@ public class EntityLookAtClipPropertyAdapter implements IPropertyAdapter<EntityL
             if (changed) clip.setStrength(strength[0]);
             gesture.observe("strength", changed);
             if (ImGui.isItemHovered()) ImGui.setTooltip(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LookAt.STRENGTH_TOOLTIP));
+            var settings=clip.getGazeSettings();
+            boolean limit=ImGui.checkbox("限制头部转角##gazeLimits",settings.limited())?!settings.limited():settings.limited();
+            boolean limitsChanged=limit!=settings.limited();
+            gesture.observe("gazeLimitToggle",limitsChanged);
+            float[] yaw={settings.maxYaw()},pitch={settings.maxPitch()},body={settings.bodyShare()};
+            boolean yawChanged=ImGui.sliderFloat("头部左右上限（度）##gazeYaw",yaw,1,180);
+            gesture.observe("gazeYaw",yawChanged);
+            boolean pitchChanged=ImGui.sliderFloat("头部俯仰上限（度）##gazePitch",pitch,1,90);
+            gesture.observe("gazePitch",pitchChanged);
+            boolean bodyChanged=ImGui.sliderFloat("身体分担##gazeBody",body,0,1);
+            gesture.observe("gazeBody",bodyChanged);
+            if(limitsChanged || yawChanged || pitchChanged || bodyChanged)
+                clip.setGazeSettings(new com.director.actor.runtime.ActorGazeSettings(limit,yaw[0],pitch[0],body[0]));
+            ImGui.textWrapped("身体最多转动 45°，头部在身体求解后继续跟随。关闭限位可保留自由头部动画。");
         }
         Card.end();
         gesture.end();

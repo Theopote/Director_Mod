@@ -6,7 +6,10 @@ import org.joml.Vector3f;
 public final class PlayerRenderWorldPose {
     private PlayerRenderWorldPose() {}
     public static RigWorldPose resolve(RigPose pose,Vector3f position,float yaw,Vector3f scale) {
-        var world=new Matrix4f().translate(position).rotateY((float)Math.toRadians(-yaw));
+        return resolve(pose, position, yaw, 0, 0, scale);
+    }
+    public static RigWorldPose resolve(RigPose pose,Vector3f position,float yaw,float pitch,float roll,Vector3f scale) {
+        var world=com.director.actor.runtime.ActorRootTransform.basis(position,yaw,pitch,roll);
         var rootLocal=pose.localTransform(0);
         // Fold authored ROOT rotation/scale into the world basis (translation stays in entity placement).
         if(HumanoidRig.ROOT.equals(pose.rig().bone(0).id())) {

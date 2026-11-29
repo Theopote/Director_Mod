@@ -9,14 +9,17 @@ import java.util.function.Function;
 
 /** Pure replay of prop state. Events occur once at clip/marker time, independent of render history. */
 public final class ActorPropTimelineSampler {
-    public record Attachment(String propId, float x, float y, float z, float rx, float ry, float rz, float scale, String itemPose) {
+    public record Attachment(String propId, float x, float y, float z, float rx, float ry, float rz, float scale, String itemPose,ActorGripSettings grip) {
+        public Attachment(String propId,float x,float y,float z,float rx,float ry,float rz,float scale,String itemPose) {
+            this(propId,x,y,z,rx,ry,rz,scale,itemPose,ActorGripSettings.DEFAULT);
+        }
         public Attachment(String propId,float x,float y,float z,float rx,float ry,float rz) {
             this(propId,x,y,z,rx,ry,rz,1,"FIXED");
         }
         public RuntimeProp create(ActorPropSlot slot) {
             var prop = new RuntimeProp(PropRegistry.getInstance().get(propId).orElseThrow(),slot);
             prop.setLocalOffset(x,y,z); prop.setLocalRotation(rx,ry,rz);
-            prop.setVisualScale(scale); prop.setItemPose(itemPose); return prop;
+            prop.setVisualScale(scale); prop.setItemPose(itemPose); prop.setGripEnabled(grip.enabled()); return prop;
         }
     }
     public record Flight(String id, ActorPropSlot slot, Attachment attachment, Vec3d position, org.joml.Matrix4f transform) {
@@ -25,16 +28,18 @@ public final class ActorPropTimelineSampler {
     }
     public record Snapshot(Map<ActorPropSlot,Attachment> held, List<Flight> flights) {}
     private record Event(String id, float time, EntityActionEvent action) {}
+    private record Epoch(long clips, long assets, long builtins, long props, long paths, int style) {}
     private static final class CompiledEvents {
-        final ActorTrack track;
-        final long revision;
+        final Epoch epoch;
         final float compiledTo;
         final List<Event> events;
-        CompiledEvents(ActorTrack track, long revision, float compiledTo, List<Event> events) {
-            this.track = track; this.revision = revision; this.compiledTo = compiledTo; this.events = events;
+        final Replay replay;
+        CompiledEvents(Epoch epoch, float compiledTo, List<Event> events, Replay replay) {
+            this.epoch = epoch; this.compiledTo = compiledTo; this.events = events; this.replay = replay;
         }
     }
-    private static final ThreadLocal<CompiledEvents> CACHE = new ThreadLocal<>();
+    private static final ThreadLocal<Map<ActorTrack,CompiledEvents>> CACHE =
+            ThreadLocal.withInitial(WeakHashMap::new);
     private ActorPropTimelineSampler() {}
     @FunctionalInterface public interface LaunchOrigin {
         Vec3d resolve(float time, ActorPropSlot slot, Attachment attachment);
@@ -58,103 +63,115 @@ public final class ActorPropTimelineSampler {
     public static Snapshot sampleTransforms(ActorTrack track, float time, LaunchTransform launchTransform) {
         return sampleTransforms(track,time,launchTransform,(at,reason)->{});
     }
+    public static Map<ActorPropSlot,Attachment> heldAt(ActorTrack track,float time) {
+        return heldAt(track,time,false);
+    }
+    /** Independent cursor for launch-time constraints; never rewind the current replay. */
+    public static Map<ActorPropSlot,Attachment> historicalHeldAt(ActorTrack track,float time) {
+        return heldAt(track,time,true);
+    }
+    private static Map<ActorPropSlot,Attachment> heldAt(ActorTrack track,float time,boolean historical) {
+        if(!Float.isFinite(time) || time<0) return Map.of();
+        var compiled=eventsUpTo(track,time);if(compiled==null) return Map.of();
+        var replay=historical?new Replay():compiled.replay;
+        replay.advance(compiled.events,time);
+        return Collections.unmodifiableMap(new EnumMap<>(replay.held));
+    }
     public static Snapshot sampleTransforms(ActorTrack track, float time, LaunchTransform launchTransform,
             java.util.function.BiConsumer<Float,ActorDiagnosticReason> diagnostic) {
         if (!Float.isFinite(time) || time < 0) return new Snapshot(Map.of(),List.of());
-        var events = eventsUpTo(track, time);
-        int end = upperBound(events, time);
-        var held = new EnumMap<ActorPropSlot,Attachment>(ActorPropSlot.class);
+        var compiled = eventsUpTo(track, time);
+        if (compiled == null) return new Snapshot(Map.of(),List.of());
+        var state = compiled.replay;
+        state.advance(compiled.events, time);
+        var held=Collections.unmodifiableMap(new EnumMap<>(state.held));
+        for (var issue : state.issues) diagnostic.accept(issue.time(),issue.reason());
         var flights = new ArrayList<Flight>();
-        for (int i = 0; i < end; i++) {
-            var event = events.get(i);
-            var params=event.action.params(); var type=event.action.type();
-            try { PropEventParameters.validate(type,params); }
-            catch (IllegalArgumentException | NullPointerException malformed) { diagnostic.accept(event.time,ActorDiagnosticReason.PROP_PARAMETERS); continue; }
-            switch(type) {
-                case ATTACH_PROP -> held.put(PropEventParameters.slot(params,"slot"),attachment(params,"propId"));
-                case DETACH_PROP -> held.remove(PropEventParameters.slot(params,"slot"));
-                case SWITCH_PROP -> {
-                    if (params.containsKey("oldSlot")) held.remove(PropEventParameters.slot(params,"oldSlot"));
-                    held.put(PropEventParameters.slot(params,"newSlot"),attachment(params,"newPropId"));
-                }
-                case THROW_PROP -> {
-                    var slot=PropEventParameters.slot(params,"slot"); var attachment=held.remove(slot);
-                    if (attachment==null) { diagnostic.accept(event.time,ActorDiagnosticReason.PROP_EMPTY_SLOT); continue; }
-                    float duration=value(params,"flightTime",1), age=time-event.time;
-                    if (age>=duration) continue;
-                    var launch=launchTransform.resolve(event.time,slot,attachment);
-                    if (launch==null || !launch.isFinite()) { diagnostic.accept(event.time,ActorDiagnosticReason.PROP_LAUNCH); continue; }
-                    var start=launch.getTranslation(new org.joml.Vector3f());
-                    Vec3d origin=new Vec3d(start.x,start.y,start.z);
-                    var target=new Vec3d(PropEventParameters.number(params,"targetX"),PropEventParameters.number(params,"targetY"),PropEventParameters.number(params,"targetZ"));
-                    double progress=age/duration;
-                    var position=origin.lerp(target,progress).add(0,Math.sin(progress*Math.PI)*value(params,"arcHeight",1.5f),0);
-                    var transform=new org.joml.Matrix4f(launch).setTranslation((float)position.x,(float)position.y,(float)position.z);
-                    flights.add(new Flight(event.id,slot,attachment,position,transform));
-                }
-                default -> {}
-            }
+        for (var thrown : List.copyOf(state.thrown)) {
+            var event = thrown.event(); var attachment = thrown.attachment(); var slot = thrown.slot();
+            var params = event.action.params();
+            float duration=value(params,"flightTime",1), age=time-event.time;
+            if (age>=duration) continue;
+            var launch=launchTransform.resolve(event.time,slot,attachment);
+            if (launch==null || !launch.isFinite()) { diagnostic.accept(event.time,ActorDiagnosticReason.PROP_LAUNCH); continue; }
+            var start=launch.getTranslation(new org.joml.Vector3f());
+            Vec3d origin=new Vec3d(start.x,start.y,start.z);
+            var target=new Vec3d(PropEventParameters.number(params,"targetX"),PropEventParameters.number(params,"targetY"),PropEventParameters.number(params,"targetZ"));
+            double progress=age/duration;
+            var position=origin.lerp(target,progress).add(0,Math.sin(progress*Math.PI)*value(params,"arcHeight",1.5f),0);
+            var transform=new org.joml.Matrix4f(launch).setTranslation((float)position.x,(float)position.y,(float)position.z);
+            flights.add(new Flight(event.id,slot,attachment,position,transform));
         }
-        return new Snapshot(Collections.unmodifiableMap(held),List.copyOf(flights));
+        return new Snapshot(held,List.copyOf(flights));
     }
-    private static List<Event> eventsUpTo(ActorTrack track, float time) {
-        var cached = CACHE.get();
-        if (cached != null && cached.track == track && cached.revision == track.samplingRevision()
-                && time <= cached.compiledTo) {
-            return cached.events;
+    private record Thrown(Event event, ActorPropSlot slot, Attachment attachment) {}
+    private record Issue(float time, ActorDiagnosticReason reason) {}
+    /** Forward playback applies only new events. Rewinds rebuild deterministic state without visual side effects. */
+    private static final class Replay {
+        int cursor;
+        float time = -1;
+        final EnumMap<ActorPropSlot,Attachment> held = new EnumMap<>(ActorPropSlot.class);
+        final List<Thrown> thrown = new ArrayList<>();
+        final List<Issue> issues = new ArrayList<>();
+        void advance(List<Event> events, float at) {
+            if (at < time) { cursor=0; held.clear(); thrown.clear(); issues.clear(); }
+            time = at;
+            int end = upperBound(events, at);
+            while (cursor < end) {
+                var event = events.get(cursor++); var params = event.action.params(); var type = event.action.type();
+                try { PropEventParameters.validate(type,params); }
+                catch (IllegalArgumentException | NullPointerException malformed) {
+                    issues.add(new Issue(event.time,ActorDiagnosticReason.PROP_PARAMETERS)); continue;
+                }
+                switch(type) {
+                    case ATTACH_PROP -> held.put(PropEventParameters.slot(params,"slot"),attachment(params,"propId"));
+                    case DETACH_PROP -> held.remove(PropEventParameters.slot(params,"slot"));
+                    case SWITCH_PROP -> {
+                        if (params.containsKey("oldSlot")) held.remove(PropEventParameters.slot(params,"oldSlot"));
+                        held.put(PropEventParameters.slot(params,"newSlot"),attachment(params,"newPropId"));
+                    }
+                    case THROW_PROP -> {
+                        var slot = PropEventParameters.slot(params,"slot"); var attachment = held.remove(slot);
+                        if (attachment == null) issues.add(new Issue(event.time,ActorDiagnosticReason.PROP_EMPTY_SLOT));
+                        else thrown.add(new Thrown(event,slot,attachment));
+                    }
+                    default -> {}
+                }
+            }
+            thrown.removeIf(value -> at-value.event.time >= value(value.event.action.params(),"flightTime",1));
         }
-        float compileTo = cached != null && cached.track == track && cached.revision == track.samplingRevision()
-                ? Math.max(time, cached.compiledTo) : time;
-        var events = compileEvents(track, compileTo);
-        CACHE.set(new CompiledEvents(track, track.samplingRevision(), compileTo, events));
-        return events;
+    }
+    private static CompiledEvents eventsUpTo(ActorTrack track, float time) {
+        if (track == null || !track.isEnabled()) return null;
+        var epoch = new Epoch(track.samplingRevision(),
+                com.director.actor.animation.asset.AnimationAssetLibrary.getInstance().revision(),
+                com.director.actor.animation.AnimationLibrary.getInstance().revision(), PropRegistry.getInstance().revision(),
+                com.director.actor.path.ActorPathLibraryManager.getInstance().geometryRevision(),
+                com.director.timeline.playback.entity.ActorEventSources.clockStyle(track));
+        var cache = CACHE.get();
+        var cached = cache.get(track);
+        if (cached != null && cached.epoch.equals(epoch) && time <= cached.compiledTo) return cached;
+        // Compile a short look-ahead window, rather than rebuilding history on every render frame.
+        float horizon = (float)Math.min(Float.MAX_VALUE, (Math.floor((double)time / 5) + 1) * 5);
+        var events = compileEvents(track, horizon);
+        if (cache.size() >= 256 && !cache.containsKey(track)) cache.remove(cache.keySet().iterator().next());
+        var compiled = new CompiledEvents(epoch, horizon, events,
+                cached != null && cached.epoch.equals(epoch) && events.size() >= cached.events.size()
+                        && events.subList(0,cached.events.size()).equals(cached.events) ? cached.replay : new Replay());
+        cache.put(track, compiled);
+        return compiled;
     }
     private static List<Event> compileEvents(ActorTrack track, float time) {
         var events = new ArrayList<Event>();
-        var clips = track.getClips();
-        var animationWindows = animationWindows(clips);
-        for (var clip : clips) {
-            if (clip.isMuted() || !Float.isFinite(clip.getStartTime()) || !Float.isFinite(clip.getEndTime())
-                    || clip.getStartTime()<0 || clip.getEndTime()<clip.getStartTime()) continue;
-            if (clip instanceof EntityActionClip c && PropEventParameters.supports(c.getActionType()))
-                events.add(new Event(c.getId().toString(),c.getStartTime(),new EntityActionEvent(c.getActionType(),c.getParams())));
-            if (clip instanceof EntityAnimationClip c && c.hasAnimation()) {
-                var clock = com.director.timeline.playback.entity.AnimationEventClock.projection(
-                        track, c, c.getStartTime(), time);
-                int index=0;
-                for (var marker : c.getEvents()) {
-                    if(PropEventParameters.supports(marker.getAction().type()))
-                        for(float at:clock.times(marker))
-                            if(activeAnimation(animationWindows,at)==c) events.add(new Event(c.getId()+":"+index+":"+at,at,marker.getAction()));
-                    index++;
-                }
-            }
-        }
-        // Track storage is a TreeSet, so insertion order cannot define simultaneous events.
-        // Equip, switch, detach, then throw; IDs break ties between events of the same type.
+        for (var occurrence : com.director.timeline.playback.entity.ActorEventSources.collect(
+                track, 0, time, PropEventParameters::supports, false, true))
+            events.add(new Event(occurrence.id(), occurrence.time(), occurrence.action()));
+        // Simultaneous equipment operations precede throws; IDs give a stable final tie break.
         events.sort(Comparator.comparingDouble(Event::time)
                 .thenComparingInt(e -> switch(e.action.type()) {
                     case ATTACH_PROP -> 0; case SWITCH_PROP -> 1; case DETACH_PROP -> 2; default -> 3;
                 }).thenComparing(Event::id));
         return List.copyOf(events);
-    }
-    private static List<EntityAnimationClip> animationWindows(List<EntityClip> clips) {
-        var windows = new ArrayList<EntityAnimationClip>();
-        for (var clip : clips) {
-            if (clip instanceof EntityAnimationClip c && !c.isMuted() && c.hasAnimation()
-                    && Float.isFinite(c.getStartTime()) && Float.isFinite(c.getEndTime()))
-                windows.add(c);
-        }
-        windows.sort(Comparator.comparingDouble(EntityAnimationClip::getStartTime));
-        return windows;
-    }
-    private static EntityAnimationClip activeAnimation(List<EntityAnimationClip> windows, float time) {
-        EntityAnimationClip active = null;
-        for (var c : windows) {
-            if (time < c.getStartTime()) break;
-            if (time <= c.getEndTime()) active = c;
-        }
-        return active;
     }
     private static int upperBound(List<Event> events, float time) {
         int lo = 0, hi = events.size();
@@ -171,6 +188,6 @@ public final class ActorPropTimelineSampler {
     private static Attachment attachment(Map<String,Object> p,String id) {
         return new Attachment((String)p.get(id),value(p,"offsetX",0),value(p,"offsetY",0),value(p,"offsetZ",0),
                 value(p,"rotationX",0),value(p,"rotationY",0),value(p,"rotationZ",0),
-                value(p,"propScale",1),p.getOrDefault("itemPose","FIXED").toString());
+                value(p,"propScale",1),p.getOrDefault("itemPose","FIXED").toString(),ActorGripSettings.from(p));
     }
 }

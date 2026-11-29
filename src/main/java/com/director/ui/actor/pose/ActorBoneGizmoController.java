@@ -59,6 +59,8 @@ public final class ActorBoneGizmoController {
     private boolean hadBoneTrack;
     private GizmoMode requestedGestureMode;
     private float clipStart, clipSpeed, assetDuration;
+    private float animationSourceOffset;
+    private Float animationSourceLength;
     private boolean clipLoop;
     private UUID actorId;
     private String boneId;
@@ -375,7 +377,9 @@ public final class ActorBoneGizmoController {
 
     private boolean animationSourceUnchanged() {
         if (!animationGesture) return true;
-        if (Float.compare(clipStart, editingAnimationClip.getStartTime()) != 0
+        if (editingAnimationClip.getSourceOffset()!=animationSourceOffset
+                || !Objects.equals(editingAnimationClip.getStoredSourceLength(),animationSourceLength)
+                || Float.compare(clipStart, editingAnimationClip.getStartTime()) != 0
                 || Float.compare(animationClipEnd,editingAnimationClip.getEndTime()) != 0
                 || !Objects.equals(animationBlend,editingAnimationClip.getBlendSettings())
                 || animationOwner!=null && !Objects.equals(animationBlend,animationOwner.getBlendSettings())
@@ -480,9 +484,14 @@ public final class ActorBoneGizmoController {
         var actorRig = com.director.actor.ActorRegistryManager.getInstance().getActor(actorId)
                 .flatMap(com.director.actor.rig.ActorRigCompatibility::resolveRig).orElse(null);
         if (actorRig == null || !actorRig.id().equals(editingAsset.rigId())) { clearDraft(); return; }
-        animationKeyTime=context!=null?context.assetTime():editingAsset.normalizeTime((timelineTime-editingAnimationClip.getStartTime())*speed,
+        animationKeyTime=context!=null?context.assetTime():editingAsset.normalizeScaledTime(timelineTime-editingAnimationClip.getStartTime(),speed,
                 editingAnimationClip.isLoop()?editingAsset.loopMode():AnimationLoopMode.ONCE);
+        if (!Float.isFinite(animationKeyTime) || animationKeyTime>editingAsset.duration() && (context==null || !context.canExtend())) {
+            clearDraft();return;
+        }
         clipStart = editingAnimationClip.getStartTime();
+        animationSourceOffset=editingAnimationClip.getSourceOffset();
+        animationSourceLength=editingAnimationClip.getStoredSourceLength();
         animationClipEnd=editingAnimationClip.getEndTime();
         animationBlend=editingAnimationClip.getBlendSettings();
         clipSpeed = editingAnimationClip.getSpeed();
@@ -514,9 +523,7 @@ public final class ActorBoneGizmoController {
     }
 
     private BoneTransform resolveAnimationBaseTransform(AnimationAsset asset,float time) {
-        RigPose visible=null;
-        if(ActorPreviewManager.getInstance().getPreview(actorId) instanceof ActorPosePreview preview)
-            visible=preview.getFinalRigPose();
+        RigPose visible=ActorEmbeddedAnimation.authoringInput(gestureModel,timelineTrack);
         return ActorEmbeddedAnimation.seedNewChannels(asset,time,animationBlend,visible).localTransform(boneId);
     }
     private Quaternionf resolveAnimationBaseRotation(AnimationAsset asset,float time) {
@@ -584,6 +591,7 @@ public final class ActorBoneGizmoController {
         ChannelKeyframe<Vector3f> afterScale = draftTrack.scale().findAt(animationKeyTime).orElse(null);
         boolean scaling = animationBaseScale != null;
         float keyTime = animationKeyTime;
+        float beforeDuration=asset.duration(),afterDuration=Math.max(beforeDuration,keyTime);
         boolean addAsset = createdAsset;
         boolean addClip = createdAnimationBinding;
         var spawnOwner=animationOwner;
@@ -603,6 +611,7 @@ public final class ActorBoneGizmoController {
                     } else if (before == null) boneTrack.rotation().removeAt(keyTime);
                     else boneTrack.rotation().put(before.time(), before.value(), before.interpolation(), before.ease());
                     if (addBoneTrack && boneTrack.isEmpty()) asset.removeBoneTrack(targetBone);
+                    asset.setDuration(beforeDuration);
                     if (addClip && clip != null) {
                         spawnOwner.setBoneAnimationId(oldAnimationId);
                     }
@@ -610,8 +619,9 @@ public final class ActorBoneGizmoController {
                 },
                 () -> {
                     if (addAsset) AnimationAssetLibrary.getInstance().register(asset);
+                    asset.setDuration(afterDuration);
                     if (addBoneTrack) asset.attachBoneTrack(targetBone, boneTrack);
-                    if (addClip && clip != null) spawnOwner.setBoneAnimationId(asset.id());
+                    if (addClip && clip != null) spawnOwner.restoreBoneAnimation(clip);
                     if (scaling) boneTrack.scale().put(afterScale.time(), afterScale.value(), afterScale.interpolation(), afterScale.ease());
                     else if (translating) boneTrack.translation().put(afterTranslation.time(), afterTranslation.value(), afterTranslation.interpolation(), afterTranslation.ease());
                     else boneTrack.rotation().put(after.time(), after.value(), after.interpolation(), after.ease());

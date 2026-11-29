@@ -60,6 +60,7 @@ public class EntityClipKeyframe extends ClipKeyframe {
     }
 
     public void setPosition(float x, float y, float z) {
+        if (!Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(z)) return;
         this.position.set(x, y, z);
         touched();
     }
@@ -79,6 +80,7 @@ public class EntityClipKeyframe extends ClipKeyframe {
     }
 
     public void setScale(float x, float y, float z) {
+        if (!Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(z) || x <= 0 || y <= 0 || z <= 0) return;
         this.scale.set(x, y, z);
         touched();
     }

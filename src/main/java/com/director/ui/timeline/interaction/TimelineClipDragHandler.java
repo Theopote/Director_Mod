@@ -305,7 +305,12 @@ public final class TimelineClipDragHandler {
                 snappedStart = TimelineClipLayoutResolver.clampResizeStart(
                         occupied, snappedStart, originalEnd, minLength, 0f);
             }
-            handle.clip.setStartTime(snappedStart);
+            if (handle.clip instanceof com.director.timeline.model.entity.EntityTimelineClip entity
+                    && (entity.getEntityClip() instanceof com.director.timeline.model.entity.EntitySpawnClip
+                        || entity.getEntityClip() instanceof com.director.timeline.model.entity.EntityAnimationClip)) {
+                snappedStart=Math.max(snappedStart,handle.clip.getStartTime()-entity.getEntityClip().getSourceOffset());
+                entity.trimTimeRange(snappedStart,originalEnd);
+            } else handle.clip.setStartTime(snappedStart);
         } else {
             float candidateEnd = Math.max(originalStart + minLength, originalEnd + delta);
             TimelineSnapping.Result snap = TimelineSnapping.snapTime(

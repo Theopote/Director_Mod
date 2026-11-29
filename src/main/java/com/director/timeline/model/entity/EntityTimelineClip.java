@@ -33,6 +33,28 @@ public class EntityTimelineClip extends TimelineClip {
         return entityClip;
     }
 
+    @Override public TimelineClip snapshot() {
+        var copy=new EntityTimelineClip(com.director.timeline.persistence.TimelineModelPersistence.entityClipFromDTO(
+                com.director.timeline.persistence.TimelineModelPersistence.entityClipToDTO(entityClip)),getColor());
+        copy.restoreStateFrom(super.snapshot());
+        return copy;
+    }
+    @Override public void restoreStateFrom(TimelineClip source) {
+        float offset=entityClip.getSourceOffset();
+        Float length=entityClip.getStoredSourceLength();
+        if (source instanceof EntityTimelineClip other) {
+            offset=other.entityClip.getSourceOffset();length=other.entityClip.getStoredSourceLength();
+        }
+        boolean trim=Float.compare(offset,entityClip.getSourceOffset())!=0
+                || !Objects.equals(length,entityClip.getStoredSourceLength());
+        super.restoreStateFrom(source);
+        if(trim) entityClip.restoreSourceRange(source.getStartTime(),source.getEndTime(),offset,length);
+        else entityClip.setTimeRange(source.getStartTime(),source.getEndTime());
+        entityClip.setName(source.getLabel());
+    }
+
+    public void trimTimeRange(float start,float end) { entityClip.trimTimeRange(start,end); }
+
     /**
      * 获取视觉类型（委托给 EntityClip）
      * <p>用于 Timeline 渲染时区分不同的视觉风格

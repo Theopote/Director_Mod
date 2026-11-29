@@ -13,19 +13,24 @@ public final class CustomModelLibrary {
     private static final CustomModelLibrary INSTANCE = new CustomModelLibrary();
     private final Map<String, CustomModelDefinition> models = new LinkedHashMap<>();
 
+    private long revision;
+    public long revision() { return revision; }
+
     private CustomModelLibrary() {}
 
     public static CustomModelLibrary getInstance() { return INSTANCE; }
 
     public Optional<CustomModelDefinition> register(CustomModelDefinition model) {
         Objects.requireNonNull(model, "model");
-        return Optional.ofNullable(models.put(model.id(), model));
+        var previous = models.put(model.id(), model);
+        if (previous != model) revision++;
+        return Optional.ofNullable(previous);
     }
 
     public Optional<CustomModelDefinition> find(String id) { return Optional.ofNullable(models.get(id)); }
     public boolean contains(String id) { return models.containsKey(id); }
-    public boolean remove(String id) { return models.remove(id) != null; }
-    public void clear() { models.clear(); }
+    public boolean remove(String id) { if (models.remove(id) == null) return false; revision++; return true; }
+    public void clear() { if (!models.isEmpty()) { models.clear(); revision++; } }
     public List<CustomModelDefinition> all() { return Collections.unmodifiableList(new ArrayList<>(models.values())); }
     public List<CustomModelDefinition> forRig(String rigId) {
         return models.values().stream().filter(m -> m.rigId().equals(rigId)).toList();

@@ -21,6 +21,7 @@ public final class PropEventParameters {
     public static void validate(ActionType type, Map<String,Object> params) {
         if (!supports(type)) throw new IllegalArgumentException("此事件尚未接入演员运行时");
         requireFiniteMetadata(params,0);
+        ActorGripSettings.from(params);
         if (type == ActionType.SWITCH_PROP) {
             slot(params, "newSlot"); prop(params, "newPropId");
             if (params.containsKey("oldSlot")) slot(params, "oldSlot");
@@ -49,6 +50,14 @@ public final class PropEventParameters {
     }
     public static void validateActor(Actor actor, ActionType type, Map<String,Object> params) {
         validate(type,params);
+        if(ActorGripSettings.from(params).enabled()) {
+            var rig=actor==null?null:ActorRigCompatibility.resolveRig(actor).orElse(null);
+            String key=type==ActionType.SWITCH_PROP?"newSlot":"slot";
+            if(slot(params,key)!=ActorPropSlot.BOTH_HANDS || rig==null
+                    || rig.findBoneIndex(com.director.actor.rig.skeleton.ArticulatedPlayerRig.LEFT_FOREARM)<0
+                    || rig.findBoneIndex(com.director.actor.rig.skeleton.ArticulatedPlayerRig.RIGHT_FOREARM)<0)
+                throw new IllegalArgumentException("双手抓握需要双手槽位及带肘关节的骨架");
+        }
         for (String key : type == ActionType.SWITCH_PROP ? List.of("newSlot","oldSlot") : List.of("slot"))
             if (params.containsKey(key) && !supportsSlot(actor,slot(params,key),type))
                 throw new IllegalArgumentException("当前演员或事件不支持此道具槽位");

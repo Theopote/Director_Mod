@@ -131,9 +131,7 @@ public final class ActorBonePropertiesPanel {
         BoneDefinition bone = asset.rig().bone(asset.rig().requireBoneIndex(boneId));
         BoneTransform value = pose.localTransform(boneId);
         numericContext = NumericContext.capture(context,boneId);
-        RigPose visible=null;
-        var previewEntity=com.director.actor.preview.ActorPreviewManager.getInstance().getPreview(actorId);
-        if(previewEntity instanceof com.director.actor.preview.ActorPosePreview preview) visible=preview.getFinalRigPose();
+        RigPose visible=ActorEmbeddedAnimation.authoringInput(model,context.track());
         var seeded=ActorEmbeddedAnimation.seedNewChannels(asset,time,context.blendSettings(),visible).localTransform(boneId);
         if (draft.synchronize(numericContext, value, seeded)) message = "编辑对象或姿态已变化，未应用的数值已取消。";
         ImGui.textDisabled(asset.name() + " · " + String.format("%.3fs", time));

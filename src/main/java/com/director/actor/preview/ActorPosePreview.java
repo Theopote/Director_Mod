@@ -21,4 +21,10 @@ public interface ActorPosePreview {
     RigPose getFinalRigPose();
     void setActorTransformScale(Vector3f scale);
     Vector3f getActorTransformScale();
+    default Vector3f getActorRootRotation() {
+        var rotation = this instanceof net.minecraft.entity.Entity entity
+                ? ActorPreviewManager.getInstance().rootRotation(entity) : new Vector3f();
+        rotation.x = getYaw();
+        return rotation;
+    }
 }

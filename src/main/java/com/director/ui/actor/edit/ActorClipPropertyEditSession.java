@@ -31,10 +31,10 @@ public final class ActorClipPropertyEditSession {
                 throw new IllegalArgumentException("变换数值无效，缩放范围为 0.01–100");
         }
     }
-    private record Look(EntityLookAtClip.TargetMode mode, Vector3f point, UUID target, float strength) implements State {
+    private record Look(EntityLookAtClip.TargetMode mode, Vector3f point, UUID target, float strength, com.director.actor.runtime.ActorGazeSettings settings) implements State {
         public void apply(EntityClip clip) {
             var c = (EntityLookAtClip) clip; c.setMode(mode); c.setWorldPoint(point.x, point.y, point.z);
-            c.setTargetEntityUuid(target); c.setStrength(strength);
+            c.setTargetEntityUuid(target); c.setStrength(strength); c.setGazeSettings(settings);
         }
         public void validate() {
             if (mode == null || !point.isFinite() || !Float.isFinite(strength) || strength < 0 || strength > 1
@@ -71,10 +71,10 @@ public final class ActorClipPropertyEditSession {
         }
         public void validate() { PropEventParameters.validate(type,params); }
     }
-    private record Spawn(Vector3f position, float yaw, float pitch, float roll, Vector3f scale, boolean visible, float start, float end, String animationId, com.director.actor.rig.skeleton.PoseBlendSettings blend, ActorPresetBinding preset, ActorPresetBinding secondaryPreset, boolean boneMuted) implements State {
+    private record Spawn(Vector3f position, float yaw, float pitch, float roll, Vector3f scale, boolean visible, float start, float end, String animationId, com.director.actor.rig.skeleton.PoseBlendSettings blend, ActorPresetBinding preset, ActorPresetBinding secondaryPreset, boolean boneMuted, float sourceOffset, Float sourceLength) implements State {
         public void apply(EntityClip clip) {
             var c = (EntitySpawnClip) clip; c.setPosition(position.x,position.y,position.z);
-            c.setYawDeg(yaw); c.setPitchDeg(pitch); c.setRollDeg(roll); c.setScale(scale.x, scale.y, scale.z); c.setVisibleOnSpawn(visible); c.setTimeRange(start,end); c.setBoneAnimationId(animationId); c.setBlendSettings(blend); c.setPreset(preset); c.setSecondaryPreset(secondaryPreset); c.setBoneAnimationMuted(boneMuted);
+            c.setYawDeg(yaw); c.setPitchDeg(pitch); c.setRollDeg(roll); c.setScale(scale.x, scale.y, scale.z); c.setVisibleOnSpawn(visible); c.setTimeRange(start,end); c.setBoneAnimationId(animationId); c.setBlendSettings(blend); c.setPreset(preset); c.setSecondaryPreset(secondaryPreset); c.setBoneAnimationMuted(boneMuted); c.setSourceClock(sourceOffset,sourceLength);
         }
         public void validate() {
             if (!position.isFinite() || !Float.isFinite(yaw) || !Float.isFinite(pitch) || !Float.isFinite(roll) || !validScale(scale) || pitch < -90 || pitch > 90
@@ -83,10 +83,10 @@ public final class ActorClipPropertyEditSession {
         }
     }
     private record Animation(EntityAnimationClip.AnimationSource source, String id, boolean loop, float speed,
-                             com.director.actor.rig.skeleton.PoseBlendSettings blend) implements State {
+                             com.director.actor.rig.skeleton.PoseBlendSettings blend, float sourceOffset, Float sourceLength) implements State {
         public void apply(EntityClip clip) {
             var c=(EntityAnimationClip)clip; c.setSource(source); c.setAnimationId(id); c.setLoop(loop);
-            c.setSpeed(speed); c.setBlendSettings(blend);
+            c.setSpeed(speed); c.setBlendSettings(blend); c.setSourceClock(sourceOffset,sourceLength);
         }
         public void validate() {
             if(source==null || id==null || !Float.isFinite(speed) || speed<0 || speed>4)
@@ -164,6 +164,7 @@ public final class ActorClipPropertyEditSession {
     private final ActorRigProfile profile;
     private final String customRig;
     private final long contextRevision;
+    private final Map<String,EntityAnimationClip> boneReferences=new HashMap<>();
     private boolean finished;
 
     public ActorClipPropertyEditSession(TimelineModel model, EntityClip source) {
@@ -254,7 +255,17 @@ public final class ActorClipPropertyEditSession {
             throw new IllegalArgumentException("片段目标或源数据已变化，无法应用属性修改");
         validateBehavior(next, expected, forward);
         // Undo may restore an older, malformed value; validate new user input before constructing the command.
-        if (spawnOwner == null) next.apply(source);
+        if (spawnOwner == null) {
+            if(source instanceof EntitySpawnClip spawn && spawn.getBoneAnimation()!=null)
+                boneReferences.putIfAbsent(spawn.getBoneAnimationId(),spawn.getBoneAnimation());
+            next.apply(source);
+            if(source instanceof EntitySpawnClip spawn && spawn.getBoneAnimationId()!=null) {
+                var saved=boneReferences.get(spawn.getBoneAnimationId());
+                if(saved!=null) {
+                    saved.setAnimationId(spawn.getBoneAnimationId());spawn.restoreBoneAnimation(saved);
+                } else boneReferences.put(spawn.getBoneAnimationId(),spawn.getBoneAnimation());
+            }
+        }
         else if (source instanceof ActorActionClip action) spawnOwner.editActionInterval(action, next::apply);
         else if (source instanceof ActorPoseClip pose) spawnOwner.editPoseInterval(pose, next::apply);
         else if (source instanceof EntityLookAtClip look) spawnOwner.editLookTarget(look, next::apply);
@@ -266,16 +277,16 @@ public final class ActorClipPropertyEditSession {
         if (clip instanceof EntityTransformClip c) return new Transform(new Vector3f(c.getFromPos()), new Vector3f(c.getToPos()),
                 new Vector3f(c.getFromRot()), new Vector3f(c.getToRot()), new Vector3f(c.getFromScale()),
                 new Vector3f(c.getToScale()), c.getInterpolation(), c.getPathId(), c.isFollowPath());
-        if (clip instanceof EntityLookAtClip c) return new Look(c.getMode(), new Vector3f(c.getWorldPoint()), c.getTargetEntityUuid(), c.getStrength());
+        if (clip instanceof EntityLookAtClip c) return new Look(c.getMode(), new Vector3f(c.getWorldPoint()), c.getTargetEntityUuid(), c.getStrength(), c.getGazeSettings());
         if (clip instanceof ActorActionClip c) return new Action(c.getActionType(), c.getIntensity(), c.isLoop(), c.getStartTime(), c.getEndTime());
         if (clip instanceof ActorRelationClip c) return new Relation(c.getTargetActorId(), c.getRelationType(), c.getDistance(), c.getAngle(), c.getHeightOffset(), c.isMaintainLookAt());
         if (clip instanceof EntityActionClip c) return new Event(c.getActionType(),c.isTriggerOnce(),PropEventParameters.copy(c.getParams(),true));
-        if (clip instanceof EntitySpawnClip c) return new Spawn(new Vector3f(c.getPosition()),c.getYawDeg(),c.getPitchDeg(),c.getRollDeg(),new Vector3f(c.getScale()),c.isVisibleOnSpawn(),c.getStartTime(),c.getEndTime(),c.getBoneAnimationId(),c.getBlendSettings(),c.getPreset(),c.getSecondaryPreset(),c.isBoneAnimationMuted());
+        if (clip instanceof EntitySpawnClip c) return new Spawn(new Vector3f(c.getPosition()),c.getYawDeg(),c.getPitchDeg(),c.getRollDeg(),new Vector3f(c.getScale()),c.isVisibleOnSpawn(),c.getStartTime(),c.getEndTime(),c.getBoneAnimationId(),c.getBlendSettings(),c.getPreset(),c.getSecondaryPreset(),c.isBoneAnimationMuted(),c.getSourceOffset(),c.getStoredSourceLength());
         if (clip instanceof ActorPoseClip c) return new PoseState(List.of(c.isOverrideBody(),c.isOverrideHead(),c.isOverrideArms(),c.isOverrideLegs()),
                 List.of(c.getBodyPitch(),c.getBodyYaw(),c.getBodyRoll(),c.getHeadPitch(),c.getHeadYaw(),c.getLeftArmPitch(),c.getLeftArmYaw(),c.getLeftArmRoll(),c.getRightArmPitch(),c.getRightArmYaw(),c.getRightArmRoll(),c.getLeftLegPitch(),c.getRightLegPitch()));
         if (clip instanceof EntityStateClip c) return new Status(c.getSneakingOverride(), c.getSprintingOverride(),
                 c.getGlowingOverride(), c.getInvulnerableOverride(), c.getVisibilityOverride());
-        if (clip instanceof EntityAnimationClip c) return new Animation(c.getSource(),c.getAnimationId(),c.isLoop(),c.getSpeed(),c.getBlendSettings());
+        if (clip instanceof EntityAnimationClip c) return new Animation(c.getSource(),c.getAnimationId(),c.isLoop(),c.getSpeed(),c.getBlendSettings(),c.getSourceOffset(),c.getStoredSourceLength());
         if (clip instanceof EntityDespawnClip c) return new Despawn(c.getMode());
         throw new IllegalArgumentException("不支持此片段类型");
     }

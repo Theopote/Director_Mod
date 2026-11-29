@@ -100,6 +100,7 @@ public class EntitySpawnClipPropertyAdapter implements IPropertyAdapter<EntitySp
         if (changed) clip.setVisibleOnSpawn(!clip.isVisibleOnSpawn()); gesture.observe("visible",changed);
         com.director.ui.properties.actor.ActorSpawnPresetPropertyUI.render(source,clip,gesture);
         com.director.ui.properties.actor.ActorAnimationBlendPropertyUI.render(source,clip.getBlendSettings(),clip::setBlendSettings,gesture);
+        ActorSourceClockControls.render(clip,gesture);
         gesture.end();
         ownedIntervals.renderLookIntervals(source);
         renderStateIntervals(source);

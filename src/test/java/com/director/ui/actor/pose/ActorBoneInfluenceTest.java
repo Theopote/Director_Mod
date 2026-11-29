@@ -48,7 +48,8 @@ class ActorBoneInfluenceTest {
         assertSame(wrapper,ActorEmbeddedAnimation.visibleOwner(track,spawn.getBoneAnimation()));
         assertEquals(1,track.getClips().size());assertEquals(1,payload.getClips().size());
         var old=spawn.getBoneAnimation();spawn.setBoneAnimationId("test:new");
-        assertNull(ActorEmbeddedAnimation.visibleOwner(track,old));
+        assertSame(old,spawn.getBoneAnimation());
+        assertSame(wrapper,ActorEmbeddedAnimation.visibleOwner(track,old));
         assertSame(wrapper,ActorEmbeddedAnimation.visibleOwner(track,spawn.getBoneAnimation()));
     }
     @Test void locatingExplicitReferenceRejectsDetachedOrOtherTrackTargets() {

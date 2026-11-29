@@ -68,7 +68,11 @@ public class ResizeClipCommand extends BaseTimelineCommand {
                 TimelineAudioService.getInstance().remapAudioClipKeyframes(
                         clip, oldStartTime, oldEndTime, newStartTime, newEndTime);
             }
-            clip.setTimeRange(newStartTime, newEndTime);
+            if (clip instanceof com.director.timeline.model.entity.EntityTimelineClip entity
+                    && oldStartTime!=newStartTime && (entity.getEntityClip() instanceof com.director.timeline.model.entity.EntitySpawnClip
+                    || entity.getEntityClip() instanceof com.director.timeline.model.entity.EntityAnimationClip))
+                entity.trimTimeRange(newStartTime,newEndTime);
+            else clip.setTimeRange(newStartTime, newEndTime);
             newState = clip.snapshot();
         } else {
             clip.restoreStateFrom(newState);

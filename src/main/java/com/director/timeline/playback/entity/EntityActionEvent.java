@@ -19,5 +19,8 @@ public record EntityActionEvent(
         EntityActionClip.ActionType type,
         Map<String, Object> params
 ) {
+    public EntityActionEvent {
+        params = com.director.actor.prop.PropEventParameters.copy(params == null ? Map.of() : params, true);
+    }
 }
 

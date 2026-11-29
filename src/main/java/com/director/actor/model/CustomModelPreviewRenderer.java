@@ -49,6 +49,12 @@ public final class CustomModelPreviewRenderer {
 
     private final Map<UUID, List<SpawnedCuboid>> spawned = new HashMap<>();
     private final Map<UUID, CustomModelDefinition> spawnedModels = new HashMap<>();
+    private final Map<UUID, RigWorldPose> pickingPoses = new HashMap<>();
+    public boolean hasModel(UUID actorId) { return spawned.containsKey(actorId) && !spawned.get(actorId).isEmpty(); }
+    public java.util.Optional<net.minecraft.util.math.Vec3d> raycast(UUID actorId, net.minecraft.util.math.Vec3d start, net.minecraft.util.math.Vec3d end) {
+        var model=spawnedModels.get(actorId);var pose=pickingPoses.get(actorId);
+        return model==null || pose==null?java.util.Optional.empty():ActorModelPicking.raycast(model,pose,start,end);
+    }
 
     private CustomModelPreviewRenderer() {}
 
@@ -74,15 +80,14 @@ public final class CustomModelPreviewRenderer {
             var current = preview.getFinalRigPose();
             if (current != null && RigPoseComposer.sameLayout(current.rig(), rig)) pose = current;
             scale = preview.getActorTransformScale();
-            host.setInvisible(true);
         }
         if (!(host.getEntityWorld() instanceof ClientWorld world)) return;
         if (pose == null) pose = new RigPose(rig);
         if (scale == null || !scale.isFinite()) scale = new Vector3f(1);
-        var actorTransform = new Matrix4f()
-                .translate((float) host.getX(), (float) host.getY(), (float) host.getZ())
-                .rotateY((float) Math.toRadians(-host.getYaw()))
-                .scale(scale);
+        var rotation = com.director.actor.preview.ActorPreviewManager.getInstance().rootRotation(host);
+        var actorTransform = com.director.actor.runtime.ActorRootTransform.basis(
+                new Vector3f((float)host.getX(),(float)host.getY(),(float)host.getZ()),
+                host.getYaw(),rotation.y,rotation.z).scale(scale);
         sync(actorId, world, RigWorldPose.resolve(pose, actorTransform), model);
     }
 
@@ -106,6 +111,7 @@ public final class CustomModelPreviewRenderer {
             if (boneIndex < 0) continue;
             applyTransform(sc, worldPose.transform(boneIndex));
         }
+        pickingPoses.put(actorId,worldPose);
     }
 
     private void applyTransform(SpawnedCuboid sc, Matrix4f boneWorldMatrix) {
@@ -180,6 +186,7 @@ public final class CustomModelPreviewRenderer {
         if (actorId == null) return;
         List<SpawnedCuboid> list = spawned.remove(actorId);
         spawnedModels.remove(actorId);
+        pickingPoses.remove(actorId);
         if (list == null) return;
         for (SpawnedCuboid sc : list) {
             selectionTargets.remove(sc.entity());

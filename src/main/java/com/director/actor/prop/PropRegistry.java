@@ -40,6 +40,8 @@ public final class PropRegistry {
 
     /** 道具描述符映射（id -> descriptor） */
     private final Map<String, PropDescriptor> descriptors = new HashMap<>();
+    private long revision;
+    public long revision() { return revision; }
 
     private PropRegistry() {
         // 注册默认道具
@@ -62,6 +64,7 @@ public final class PropRegistry {
         }
 
         descriptors.put(descriptor.getId(), descriptor);
+        revision++;
         LOGGER.debug("[PropRegistry] 注册道具: {}", descriptor.getId());
     }
 

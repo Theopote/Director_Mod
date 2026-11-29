@@ -43,8 +43,8 @@ class ActorPropSpawnPropertyEditSessionTest {
         ((EntitySpawnClip)edit.draft()).setPosition(Float.NaN,0,0); assertThrows(IllegalArgumentException.class,edit::commit);
         edit = new ActorClipPropertyEditSession(model,source); ((EntitySpawnClip)edit.draft()).setPitchDeg(100);
         assertThrows(IllegalArgumentException.class,edit::commit);
-        edit = new ActorClipPropertyEditSession(model,source); edit.draft().setTimeRange(1,Float.POSITIVE_INFINITY);
-        assertThrows(IllegalArgumentException.class,edit::commit); assertEquals(3,source.getEndTime()); assertEquals(0,history.getUndoSize());
+        edit = new ActorClipPropertyEditSession(model,source); var invalidDraft=edit.draft();
+        assertThrows(IllegalArgumentException.class,()->invalidDraft.setTimeRange(1,Float.POSITIVE_INFINITY)); assertEquals(3,source.getEndTime()); assertEquals(0,history.getUndoSize());
     }
     @Test void spawnRangeConflictIsAtomicAndRedoRechecksIt() {
         var source = spawn(); var edit = new ActorClipPropertyEditSession(model,source); edit.draft().setTimeRange(1,5);

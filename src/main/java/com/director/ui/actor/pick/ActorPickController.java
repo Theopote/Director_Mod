@@ -186,11 +186,13 @@ public final class ActorPickController {
         for (Entity entity : ActorPreviewManager.getInstance().getPreviewEntities().stream()
                 .filter(e->e!=null && ActorPreviewManager.getInstance().getActorId(e)!=null)
                 .sorted(java.util.Comparator.comparing(e->ActorPreviewManager.getInstance().getActorId(e).toString())).toList()) {
-            if (entity == null || !entity.isAlive()) {
+            if (entity == null || !entity.isAlive() || entity.isInvisible()) {
                 continue;
             }
             Box box = entity.getBoundingBox().expand(0.05);
-            Optional<Vec3d> hitPos = box.raycast(start, end);
+            var models=com.director.actor.model.CustomModelPreviewRenderer.getInstance();
+            var actorId=ActorPreviewManager.getInstance().getActorId(entity);
+            Optional<Vec3d> hitPos = models.hasModel(actorId)?models.raycast(actorId,start,end):box.raycast(start, end);
             if (hitPos.isPresent()) {
                 double dist = start.squaredDistanceTo(hitPos.get());
                 if (dist < closestDist) {

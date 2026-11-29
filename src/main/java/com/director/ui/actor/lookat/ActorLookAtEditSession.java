@@ -108,16 +108,17 @@ public final class ActorLookAtEditSession {
     }
 
     private record State(EntityLookAtClip.TargetMode mode, Vector3f point, UUID target,
-                         float strength, float start, float end, boolean muted) {
+                         float strength, float start, float end, boolean muted,com.director.actor.runtime.ActorGazeSettings settings) {
         static State of(EntityLookAtClip clip) {
             return new State(clip.getMode(), new Vector3f(clip.getWorldPoint()), clip.getTargetEntityUuid(),
-                    clip.getStrength(), clip.getStartTime(), clip.getEndTime(), clip.isMuted());
+                    clip.getStrength(), clip.getStartTime(), clip.getEndTime(), clip.isMuted(),clip.getGazeSettings());
         }
         boolean valid() { return point.isFinite() && Float.isFinite(strength)
                 && Float.isFinite(start) && Float.isFinite(end) && start >= 0 && end >= start; }
         void apply(EntityLookAtClip clip) {
             clip.setMode(mode); clip.setWorldPoint(point.x, point.y, point.z);
             clip.setTargetEntityUuid(target); clip.setStrength(strength);
+            clip.setGazeSettings(settings);
             clip.setTimeRange(start, end); clip.setMuted(muted);
         }
     }

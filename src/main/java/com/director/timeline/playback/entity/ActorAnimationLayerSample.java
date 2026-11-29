@@ -14,6 +14,6 @@ public record ActorAnimationLayerSample(String id, float localTime, boolean loop
     public RigPose sample(RigDefinition fallbackRig) {
         var asset=AnimationAssetLibrary.getInstance().find(id).orElse(null);
         if(asset==null) return AnimationDataSampler.sampleRig(id,fallbackRig,localTime,loop,speed);
-        return asset.sample(localTime*Math.max(.01f,speed),loop?asset.loopMode():AnimationLoopMode.ONCE);
+        return asset.sampleScaled(localTime,speed,loop?asset.loopMode():AnimationLoopMode.ONCE);
     }
 }

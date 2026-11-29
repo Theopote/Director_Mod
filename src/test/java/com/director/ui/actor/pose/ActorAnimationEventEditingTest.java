@@ -50,7 +50,8 @@ class ActorAnimationEventEditingTest {
     AnimationEvent event(){return new AnimationEvent(.5f,new EntityActionEvent(EntityActionClip.ActionType.DETACH_PROP,new LinkedHashMap<>(Map.of("slot","MAIN_HAND"))),AnimationEvent.Timing.ANIMATION);}
     @Test void eventListsAreDetachedAndUndoRedoPreserveTiming() {
         var event=event();ActorAnimationEventEditing.replace(model,owner,clip,List.of(),List.of(event));
-        event.getAction().params().put("slot","OFF_HAND");
+        assertThrows(UnsupportedOperationException.class,()->event.getAction().params().put("slot","OFF_HAND"));
+        event.setAction(new EntityActionEvent(event.getAction().type(),Map.of("slot","OFF_HAND")));
         assertEquals("MAIN_HAND",clip.getEvents().getFirst().getAction().params().get("slot"));
         assertTrue(history.undo());assertTrue(clip.getEvents().isEmpty());assertTrue(history.redo());
         assertEquals(AnimationEvent.Timing.ANIMATION,clip.getEvents().getFirst().getTiming());

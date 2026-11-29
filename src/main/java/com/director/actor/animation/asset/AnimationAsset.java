@@ -90,18 +90,31 @@ public final class AnimationAsset {
         return normalizeTime(time, loopMode);
     }
 
+    public float normalizeScaledTime(float time, float speed, AnimationLoopMode playbackMode) {
+        if (!Float.isFinite(time) || !Float.isFinite(speed)) throw new IllegalArgumentException("Animation clock must be finite");
+        return normalizeTime((double)time * Math.max(.01d,speed),playbackMode);
+    }
+
+    public RigPose sampleScaled(float time, float speed, AnimationLoopMode playbackMode) {
+        return sample(normalizeScaledTime(time,speed,playbackMode),AnimationLoopMode.ONCE);
+    }
+
     public float normalizeTime(float time, AnimationLoopMode playbackMode) {
-        if (!Float.isFinite(time))
+        return normalizeTime((double)time,playbackMode);
+    }
+
+    private float normalizeTime(double time, AnimationLoopMode playbackMode) {
+        if (!Double.isFinite(time))
             throw new IllegalArgumentException("Animation time must be finite: " + time);
-        float safe = Math.max(0f, time);
+        double safe = Math.max(0d, time);
         if (duration <= 0f) return 0f;
         AnimationLoopMode mode = playbackMode == null ? loopMode : playbackMode;
         return switch (mode) {
-            case ONCE -> Math.min(safe, duration);
-            case LOOP -> safe % duration;
+            case ONCE -> (float)Math.min(safe, duration);
+            case LOOP -> (float)(safe % duration);
             case PING_PONG -> {
-                float cycle = safe % (duration * 2f);
-                yield cycle <= duration ? cycle : duration * 2f - cycle;
+                double cycle = safe % ((double)duration * 2);
+                yield (float)(cycle <= duration ? cycle : (double)duration * 2 - cycle);
             }
         };
     }

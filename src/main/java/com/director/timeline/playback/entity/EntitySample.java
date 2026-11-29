@@ -127,21 +127,23 @@ public class EntitySample {
 
     /** LookAt 强度（来自 EntityLookAtClip） */
     public float lookAtStrength = 0.0f;
+    public com.director.actor.runtime.ActorGazeSettings gazeSettings=com.director.actor.runtime.ActorGazeSettings.DEFAULT;
 
-    /** 状态：潜行（来自 EntityStateClip） */
+    /** Legacy state metadata; preview posing is driven by action/animation layers, not this flag. */
     public boolean sneaking = false;
 
-    /** 状态：冲刺（来自 EntityStateClip） */
+    /** Legacy state metadata; locomotion speed and the action layer determine the visual gait. */
     public boolean sprinting = false;
 
     /** 状态：发光（来自 EntityStateClip） */
     public boolean glowing = false;
 
-    /** 状态：无敌（来自 EntityStateClip） */
+    /** Legacy state metadata; client-only preview entities are always protected from gameplay damage. */
     public boolean invulnerable = false;
 
     /** Action 事件列表（本帧触发的事件） */
     public final java.util.List<EntityActionEvent> actionEvents = new java.util.ArrayList<>();
+    public final java.util.List<ActorEventSources.Occurrence> actionOccurrences = new java.util.ArrayList<>();
 
     // ========== ActorActionClip 扩展字段 ==========
 
@@ -317,12 +319,15 @@ public class EntitySample {
         lookAtEntityUuid = s.lookAtEntityUuid;
         lookAtEnabled = s.lookAtEnabled;
         lookAtStrength = s.lookAtStrength;
+        gazeSettings=s.gazeSettings;
         sneaking = s.sneaking;
         sprinting = s.sprinting;
         glowing = s.glowing;
         invulnerable = s.invulnerable;
         actionEvents.clear();
         actionEvents.addAll(s.actionEvents);
+        actionOccurrences.clear();
+        actionOccurrences.addAll(s.actionOccurrences);
 
         // ActorActionClip 扩展字段
         action = s.action;

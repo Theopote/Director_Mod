@@ -43,6 +43,32 @@ public abstract class EntityClip implements TimelineSelectable, Comparable<Entit
 
     private float startTime;
     private float endTime;
+    private float sourceOffset;
+    private Float sourceLength;
+    private transient boolean trimming;
+    public float getSourceOffset() { return sourceOffset; }
+    public float getSourceLength() { return sourceLength == null ? getLength() : sourceLength; }
+    public Float getStoredSourceLength() { return sourceLength; }
+    public float sourceTime(float sceneTime) { return Math.max(0,sceneTime-getStartTime()+sourceOffset); }
+    protected final boolean isTrimming() { return trimming; }
+    public void setSourceClock(float offset, Float length) {
+        if (!Float.isFinite(offset) || offset<0 || length!=null && (!Float.isFinite(length) || length<0))
+            throw new IllegalArgumentException("Invalid source clock");
+        sourceOffset=offset;sourceLength=length;samplingChanged();
+    }
+    /** Trim visible bounds while preserving source phase and absolute owned intervals. */
+    public void trimTimeRange(float start,float end) {
+        float offset=sourceOffset+start-getStartTime();
+        if (offset< -1e-5f) throw new IllegalArgumentException("Cannot trim before the source begins");
+        restoreSourceRange(start,end,Math.max(0,offset),getSourceLength());
+    }
+    public void restoreSourceRange(float start,float end,float offset,Float length) {
+        if(!Float.isFinite(start) || !Float.isFinite(end) || start<0 || end<start)
+            throw new IllegalArgumentException("Invalid trimmed range");
+        trimming=true;
+        try { setSourceClock(offset,length);setTimeRange(start,end); }
+        finally { trimming=false; }
+    }
 
     private boolean muted = false;
     private float weight = 1.0f; // 预留：叠加/混合权重
@@ -54,8 +80,11 @@ public abstract class EntityClip implements TimelineSelectable, Comparable<Entit
     private final transient Set<ActorTrack> owningTracks=Collections.newSetFromMap(new IdentityHashMap<>());
     void attachTrack(ActorTrack track) { owningTracks.add(track); }
     void detachTrack(ActorTrack track) { owningTracks.remove(track); }
+    private transient Runnable parentSamplingTouch = () -> {};
+    void bindSamplingParent(Runnable touch) { parentSamplingTouch = touch == null ? () -> {} : touch; }
     protected final void samplingChanged() {
         for (var track : owningTracks) track.bumpSamplingRevision();
+        parentSamplingTouch.run();
     }
 
     /** 关键帧列表（时间相对于 Clip 开始时间） */
@@ -81,8 +110,8 @@ public abstract class EntityClip implements TimelineSelectable, Comparable<Entit
      * @param endTime 结束时间（秒）
      */
     protected EntityClip(UUID id, String name, float startTime, float endTime) {
-        if (startTime > endTime) {
-            throw new IllegalArgumentException("startTime > endTime");
+        if (!Float.isFinite(startTime) || !Float.isFinite(endTime) || startTime < 0 || startTime > endTime) {
+            throw new IllegalArgumentException("Clip time range must be finite, non-negative and ordered");
         }
         this.id = Objects.requireNonNull(id, "id");
         this.name = (name == null || name.isBlank()) ? getType() : name;
@@ -153,8 +182,8 @@ public abstract class EntityClip implements TimelineSelectable, Comparable<Entit
      * @param endTime 结束时间（秒）
      */
     public void setTimeRange(float startTime, float endTime) {
-        if (startTime > endTime) {
-            throw new IllegalArgumentException("startTime > endTime");
+        if (!Float.isFinite(startTime) || !Float.isFinite(endTime) || startTime < 0 || startTime > endTime) {
+            throw new IllegalArgumentException("Clip time range must be finite, non-negative and ordered");
         }
         float delta=startTime-this.startTime;
         boolean translated=Math.abs((endTime-startTime)-(this.endTime-this.startTime))<1e-4f;

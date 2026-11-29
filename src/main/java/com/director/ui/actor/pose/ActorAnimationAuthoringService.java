@@ -56,10 +56,12 @@ public final class ActorAnimationAuthoringService {
                                  boolean overwrite, String description) {
         if (context == null || !context.isCurrent() || keys == null || keys.isEmpty()) return false;
         Draft draft = new Draft(context.asset());
+        if (context.assetTime() > context.duration() && context.canExtend() && Float.isFinite(context.assetTime()))
+            draft.duration = context.assetTime();
         List<Key> destinations = new ArrayList<>();
         boolean changed = false;
         for (Paste key : keys) {
-            if (key == null || !valid(context.asset(), new Key(key.boneId(), key.channel(), key.time()))
+            if (key == null || !valid(context.asset(), new Key(key.boneId(), key.channel(), key.time()), draft.duration)
                     || !validValue(key.channel(), key.value())) return false;
             Key destination = new Key(key.boneId(), key.channel(), key.time());
             if (destinations.stream().anyMatch(existing -> sameKey(existing, destination))) return false;
@@ -233,8 +235,11 @@ public final class ActorAnimationAuthoringService {
         return id != null && asset.rig().bones().stream().anyMatch(bone -> bone.id().equals(id));
     }
     private static boolean valid(AnimationAsset asset, Key key) {
+        return valid(asset, key, asset.duration());
+    }
+    private static boolean valid(AnimationAsset asset, Key key, float duration) {
         return key != null && key.channel() != null && Float.isFinite(key.time()) && key.time() >= 0
-                && key.time() <= asset.duration() && hasBone(asset, key.boneId())
+                && key.time() <= duration && hasBone(asset, key.boneId())
                 && supports(asset, key.boneId(), key.channel());
     }
     private static boolean supports(AnimationAsset asset, String id, Channel channel) {
@@ -285,10 +290,12 @@ public final class ActorAnimationAuthoringService {
     }
     private static final class Draft {
         private final AnimationAsset asset;
+        private final float beforeDuration;
+        private float duration;
         private final Map<String, BoneTrack> original = new LinkedHashMap<>();
         private final Map<String, BoneTrack> before = new LinkedHashMap<>();
         private final Map<String, BoneTrack> after = new LinkedHashMap<>();
-        Draft(AnimationAsset asset) { this.asset = asset; }
+        Draft(AnimationAsset asset) { this.asset = asset; beforeDuration = duration = asset.duration(); }
         BoneTrack track(String id) {
             return after.computeIfAbsent(id, ignored -> {
                 BoneTrack existing = asset.findBoneTrack(id).orElse(null);
@@ -298,8 +305,8 @@ public final class ActorAnimationAuthoringService {
             });
         }
         private void requireCommandSource(ActorAnimationEditContext context,Map<String,BoneTrack> expected,
-                                          Map<String,BoneTrack> identities) {
-            if(!context.isBound()) throw new IllegalArgumentException("Animation target changed or is read-only");
+                                          Map<String,BoneTrack> identities, float expectedDuration) {
+            if(!context.isBoundAtDuration(expectedDuration)) throw new IllegalArgumentException("Animation target changed or is read-only");
             for(String id:after.keySet()) {
                 var actual=asset.findBoneTrack(id).orElse(null);
                 var value=expected.get(id);
@@ -330,14 +337,15 @@ public final class ActorAnimationAuthoringService {
             Map<String, BoneTrack> targets = new LinkedHashMap<>();
             after.forEach((id, value) -> targets.put(id, original.get(id) == null ? new BoneTrack() : original.get(id)));
             TimelineCommandBridge.execute(new StateChangeCommand(context.model(), description,
-                    () -> { requireCommandSource(context,after,targets);
+                    () -> { requireCommandSource(context,after,targets,duration);
                         ActorAnimationEditingLifecycle.cancelTransientWork();
                         before.forEach((id, value) -> {
                         if (original.get(id) == null) asset.removeBoneTrack(id);
                         else { copyInto(value, targets.get(id)); asset.attachBoneTrack(id, targets.get(id)); }
-                    }); if(ownsSelection) restoreSelection(context,beforeKeys); },
-                    () -> { requireCommandSource(context,before,original);
+                    }); asset.setDuration(beforeDuration); if(ownsSelection) restoreSelection(context,beforeKeys); },
+                    () -> { requireCommandSource(context,before,original,beforeDuration);
                         if(!initial[0]) ActorAnimationEditingLifecycle.cancelTransientWork();
+                        asset.setDuration(duration);
                         after.forEach((id, value) -> {
                         copyInto(value, targets.get(id));
                         asset.attachBoneTrack(id, targets.get(id));

@@ -30,6 +30,8 @@ import org.slf4j.LoggerFactory;
  * @version 1.0
  */
 public final class RuntimeProp {
+    private boolean gripEnabled;
+    public void setGripEnabled(boolean value) { gripEnabled=value; }
 
     private static final Logger LOGGER = LoggerFactory.getLogger(RuntimeProp.class);
 
@@ -146,21 +148,22 @@ public final class RuntimeProp {
                     new com.director.actor.rig.skeleton.BoneTransform(new Vector3f(),root.rotation(),root.scale()));
         }
         if(pose==null) {worldPosition=null;worldTransform=null;return;}
-        var world=com.director.actor.runtime.ActorWorldPoseEvaluator.resolve(pose,
-                new Vector3f((float)actor.getX(),(float)actor.getY(),(float)actor.getZ()),actor.getYaw(),
-                preview.getActorTransformScale(),actor instanceof com.director.actor.preview.PreviewPlayerActorEntity);
+        var world=com.director.actor.runtime.ActorWorldPoseEvaluator.resolve(pose, preview);
         updateSocketTransform(world,actor instanceof com.director.actor.preview.PreviewPlayerActorEntity);
     }
 
     /** Pure matrix update, also usable without a Minecraft preview entity. */
     public void updateSocketTransform(com.director.actor.rig.skeleton.RigPose pose, org.joml.Matrix4f actorWorld) {
         if (!boundToActor) return;
-        var matrix = ActorPropSocketResolver.resolve(pose,actorWorld,slot,localOffset,localRotation);
+        var matrix = gripEnabled && slot==ActorPropSlot.BOTH_HANDS
+                ?ActorPropSocketResolver.gripSocket(com.director.actor.rig.skeleton.RigWorldPose.resolve(pose,actorWorld),false,localOffset,localRotation)
+                :ActorPropSocketResolver.resolve(pose,actorWorld,slot,localOffset,localRotation);
         setSocketResult(matrix);
     }
     public void updateSocketTransform(com.director.actor.rig.skeleton.RigWorldPose world,boolean player) {
         if(!boundToActor) return;
-        setSocketResult(ActorPropSocketResolver.resolve(world,player,slot,localOffset,localRotation));
+        setSocketResult(gripEnabled && slot==ActorPropSlot.BOTH_HANDS?ActorPropSocketResolver.gripSocket(world,player,localOffset,localRotation)
+                :ActorPropSocketResolver.resolve(world,player,slot,localOffset,localRotation));
     }
     private void setSocketResult(java.util.Optional<org.joml.Matrix4f> matrix) {
         worldTransform = matrix.orElse(null);

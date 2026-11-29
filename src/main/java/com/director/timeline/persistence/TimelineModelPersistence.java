@@ -201,6 +201,8 @@ public class TimelineModelPersistence {
      * EntityClip DTO（覆盖所有 7 种 clip 类型的全部字段）
      */
     public static final class EntityClipDTO {
+        public Float sourceOffset;
+        public Float sourceLength;
         // ===== 公共字段 =====
         public String id;               // UUID
         public String clipType;         // EntityClipType.name()
@@ -217,6 +219,7 @@ public class TimelineModelPersistence {
         public Float spawnX, spawnY, spawnZ;
         public Float yawDeg, pitchDeg;
         public String spawnBoneAnimationId;
+        public EntityClipDTO spawnBoneAnimation;
         public Boolean spawnBoneAnimationMuted;
         public EntityClipDTO spawnPreset;
         public EntityClipDTO spawnSecondaryPreset;
@@ -267,6 +270,7 @@ public class TimelineModelPersistence {
         public Vec3DTO lookAtWorldPoint;
         public String lookAtTargetEntityUuid;
         public Float lookAtStrength;
+        public com.director.actor.runtime.ActorGazeSettings gazeSettings;
 
         // ===== EntityAnimationClip =====
         public String animationSource;  // AnimationSource.name()
@@ -1504,6 +1508,8 @@ public class TimelineModelPersistence {
         cdto.id = clip.getId().toString();
         cdto.clipType = clip.getClipType().name();
         cdto.name = clip.getName();
+        cdto.sourceOffset = clip.getSourceOffset();
+        cdto.sourceLength = clip.getStoredSourceLength();
         cdto.startTime = clip.getStartTime();
         cdto.endTime = clip.getEndTime();
         cdto.muted = clip.isMuted();
@@ -1540,6 +1546,7 @@ public class TimelineModelPersistence {
                 cdto.yawDeg = sc.getYawDeg();
                 cdto.pitchDeg = sc.getPitchDeg();
                 cdto.spawnBoneAnimationId = sc.getBoneAnimationId();
+                if (sc.getBoneAnimation() != null) cdto.spawnBoneAnimation = entityClipToDTO(sc.getBoneAnimation());
                 cdto.spawnBoneAnimationMuted=sc.isBoneAnimationMuted();
                 cdto.spawnPreset = writeSpawnPreset(sc.getPreset());
                 cdto.spawnSecondaryPreset = writeSpawnPreset(sc.getSecondaryPreset());
@@ -1570,6 +1577,7 @@ public class TimelineModelPersistence {
                 cdto.lookAtWorldPoint = Vec3DTO.from(lc.getWorldPoint());
                 cdto.lookAtTargetEntityUuid = lc.getTargetEntityUuid() != null ? lc.getTargetEntityUuid().toString() : null;
                 cdto.lookAtStrength = lc.getStrength();
+                cdto.gazeSettings=lc.getGazeSettings();
             }
             case com.director.timeline.model.entity.EntityAnimationClip ac -> {
                 cdto.animationSource = ac.getSource() != null ? ac.getSource().name() : null;
@@ -1747,6 +1755,14 @@ public class TimelineModelPersistence {
                 if (cdto.yawDeg != null) sc.setYawDeg(cdto.yawDeg);
                 if (cdto.pitchDeg != null) sc.setPitchDeg(cdto.pitchDeg);
                 sc.setBoneAnimationId(cdto.spawnBoneAnimationId);
+                if (cdto.spawnBoneAnimation != null && "ANIMATION".equals(cdto.spawnBoneAnimation.clipType)) {
+                    try {
+                        sc.restoreBoneAnimation((com.director.timeline.model.entity.EntityAnimationClip)
+                                entityClipFromDTO(cdto.spawnBoneAnimation));
+                    } catch (RuntimeException invalid) {
+                        LOGGER.warn("Unable to restore embedded animation for spawn {}; retaining legacy reference", sc.getId(), invalid);
+                    }
+                }
                 sc.setBoneAnimationMuted(Boolean.TRUE.equals(cdto.spawnBoneAnimationMuted));
                 cdto.restorePoseBlend(sc);
                 restoreSpawnPresets(cdto, sc);
@@ -1793,6 +1809,7 @@ public class TimelineModelPersistence {
                     ParseUtils.setUuidIfValid(cdto.lookAtTargetEntityUuid, "lc.setTargetEntityUuid", lc::setTargetEntityUuid);
                 }
                 if (cdto.lookAtStrength != null) lc.setStrength(cdto.lookAtStrength);
+                if(cdto.gazeSettings!=null) lc.setGazeSettings(cdto.gazeSettings);
             }
             case com.director.timeline.model.entity.EntityAnimationClip ac -> {
                 if (cdto.animationSource != null) {
@@ -1934,6 +1951,7 @@ public class TimelineModelPersistence {
             case ACTOR_ROUTE -> new com.director.timeline.model.entity.ActorRouteClip(id, cname, cdto.startTime, cdto.endTime);
             case ACTOR_RELATION -> new com.director.timeline.model.entity.ActorRelationClip(id, cname, cdto.startTime, cdto.endTime);
         };
+        clip.setSourceClock(cdto.sourceOffset == null ? 0 : cdto.sourceOffset, cdto.sourceLength);
         clip.setMuted(cdto.muted);
         clip.setWeight(cdto.weight);
         return clip;

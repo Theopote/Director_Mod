@@ -77,6 +77,7 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
                 vector(params,"offset",tr("offset"),0); vector(params,"rotation",tr("rotation"),0);
                 number(params,"propScale",tr("scale"),1);
                 String pose=params.get("itemPose") instanceof String value?value:"FIXED";
+                com.director.ui.actor.pose.ActorGripControls.render(params);
                 PropertyRow.field(tr("item_pose"));
                 if (ImGui.beginCombo("##propItemPose",tr("pose_"+pose))) {
                     for (String choice : List.of("FIXED","HAND"))

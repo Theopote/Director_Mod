@@ -53,6 +53,7 @@ class AnimationEventClockTest {
     }
 
     private ActorRouteClip distanceRoute() {
+        track.addClip(new EntitySpawnClip("Spawn",0,4));
         ActorRegistryManager.setRegistry(new ActorRegistry());var actor=new Actor("Player",ActorType.PLAYER);
         ActorRegistryManager.getInstance().registerActor(actor);track.setActorRef(new ActorRef(actor.getActorId()));
         asset.setPurpose(AnimationData.Purpose.LOCOMOTION);

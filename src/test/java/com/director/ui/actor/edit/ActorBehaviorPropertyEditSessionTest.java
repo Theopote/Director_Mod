@@ -66,7 +66,7 @@ class ActorBehaviorPropertyEditSessionTest {
     }
     @Test void invalidAndOverlappingActionTimesAreAtomic() {
         var c = action(); var edit = new ActorClipPropertyEditSession(model,c);
-        ((ActorActionClip)edit.draft()).setTimeRange(-1,3); assertThrows(IllegalArgumentException.class,edit::commit);
+        var invalidDraft=edit.draft(); assertThrows(IllegalArgumentException.class,()->invalidDraft.setTimeRange(-1,3));
         attach(track,new ActorActionClip("Later",4,6)); edit = new ActorClipPropertyEditSession(model,c);
         ((ActorActionClip)edit.draft()).setTimeRange(1,5); ((ActorActionClip)edit.draft()).setIntensity(.5f);
         assertThrows(IllegalArgumentException.class,edit::commit); assertEquals(3,c.getEndTime()); assertEquals(1,c.getIntensity());

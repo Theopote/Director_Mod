@@ -8,6 +8,16 @@ import java.util.Optional;
 /** Humanoid sockets in bone-local block units. Both hands is a midpoint, not an IK constraint. */
 public final class ActorPropSocketResolver {
     private ActorPropSocketResolver() {}
+    /** Grip props are body-anchored so hand solving cannot move its own target. */
+    public static Optional<Matrix4f> gripSocket(RigWorldPose world,boolean player,Vector3f offset,Vector3f rotationDegrees) {
+        int body=world.rig().findBoneIndex(HumanoidRig.BODY);
+        if(body<0 || !offset.isFinite() || !rotationDegrees.isFinite()) return Optional.empty();
+        var socket=world.transform(body);
+        if(player) socket.scale(1,-1,-1);
+        socket.translate(offset).rotateXYZ((float)Math.toRadians(rotationDegrees.x),
+                (float)Math.toRadians(rotationDegrees.y),(float)Math.toRadians(rotationDegrees.z));
+        return socket.isFinite()?Optional.of(socket):Optional.empty();
+    }
     public static Optional<Matrix4f> resolve(RigPose pose, Matrix4f actorWorld, ActorPropSlot slot,
                                             Vector3f offset, Vector3f rotationDegrees) {
         if (pose==null || actorWorld==null || slot==null || !actorWorld.isFinite()

@@ -10,6 +10,20 @@ import java.util.*;
 /** Spawn owns the animation reference; no extra visible timeline clip is authored. */
 public final class ActorEmbeddedAnimation {
     private ActorEmbeddedAnimation() {}
+    /** The command owns detached state; an unbound Spawn itself retains no hidden data. */
+    public static ActorAnimationAssetCommand.Change bindingChange(EntitySpawnClip spawn,String id) {
+        EntityAnimationClip[] reference={null};
+        return new ActorAnimationAssetCommand.Change(()->spawn.setBoneAnimationId(null),()->{
+            if(reference[0]==null) {spawn.setBoneAnimationId(id);reference[0]=spawn.getBoneAnimation();}
+            else spawn.restoreBoneAnimation(reference[0]);
+        });
+    }
+    public static com.director.actor.rig.skeleton.RigPose authoringInput(TimelineModel model, TimelineTrack owner) {
+        if (model == null || owner == null || owner.getActorTrackPayload() == null
+                || owner.getActorTrackPayload().getActorRef() == null) return null;
+        var actor=ActorRegistryManager.getInstance().getActor(owner.getActorTrackPayload().getActorRef().getActorId()).orElse(null);
+        return com.director.actor.runtime.ActorRuntimeController.authoringInput(actor,owner.getActorTrackPayload(),model.getCurrentTime());
+    }
     /** Only the selected visible wrapper may own key commands; never fall back to an active clip. */
     public static EntityAnimationClip selectedReference(TimelineModel model,TimelineTrack track) {
         if(model==null || track==null) return null;
@@ -61,9 +75,7 @@ public final class ActorEmbeddedAnimation {
     public static boolean keyFromPreview(ActorAnimationEditContext context,Collection<String> bones,
             InterpolationMode mode,int channels) {
         if(context==null || !context.isCurrent()) return false;
-        com.director.actor.rig.skeleton.RigPose visible=null;
-        var entity=com.director.actor.preview.ActorPreviewManager.getInstance().getPreview(context.actorId());
-        if(entity instanceof com.director.actor.preview.ActorPosePreview preview) visible=preview.getFinalRigPose();
+        var visible=authoringInput(context.model(),context.track());
         return ActorAnimationAuthoringService.keyPose(context,
                 seedNewChannels(context.asset(),context.assetTime(),context.blendSettings(),visible),bones,mode,channels);
     }
@@ -93,13 +105,14 @@ public final class ActorEmbeddedAnimation {
         var rig=actor==null?null:ActorRigCompatibility.resolveRig(actor).orElse(null);
         if(rig==null || bones.stream().anyMatch(bone->bone==null || rig.findBoneIndex(bone)<0))return false;
         String id="project:actor_"+UUID.randomUUID();
-        var asset=new AnimationAsset(id,spawn.getName()+" 骨骼动作",rig,Math.max(.1f,spawn.getLength()),AnimationLoopMode.ONCE);
+        var asset=new AnimationAsset(id,spawn.getName()+" 骨骼动作",rig,Math.max(.1f,spawn.getSourceOffset()+spawn.getLength()),AnimationLoopMode.ONCE);
         var pose=asset.sample(0,AnimationLoopMode.ONCE);
-        // Additive keys store offsets relative to rest; seeding a visible absolute pose would double it.
+        // Final preview includes constraints. Only lower animation layers belong in new keys.
+        visible=authoringInput(model,owner);
         if(spawn.getBlendSettings().mode()==com.director.actor.rig.skeleton.PoseLayer.BlendMode.OVERRIDE
                 && visible!=null && com.director.actor.rig.skeleton.RigPoseComposer.sameLayout(rig,visible.rig()))
             pose=visible;
-        float time=model.getCurrentTime()-spawn.getStartTime();
+        float time=spawn.sourceTime(model.getCurrentTime());
         for(String bone:new LinkedHashSet<>(bones)) {
             var value=pose.localTransform(bone);
             for(int channel:new int[]{1,2,4}) if((channels & channel)!=0 && ActorBoneInspector.supports(rig,bone,channel)) {
@@ -114,7 +127,7 @@ public final class ActorEmbeddedAnimation {
         TimelineCommandBridge.execute(new ActorAnimationAssetCommand(model,"First actor bone keyframe",
                 ()->{if(!model.getAllTracks().contains(owner) || owner.isLocked() || owner.isMuted() || model.isPlaying() || model.isScrubbing() || !owner.getActorTrackPayload().getClips().contains(spawn) || spawn.getBoneAnimationId()!=null)throw new IllegalArgumentException("演员动画目标已变化");},
                 List.of(new ActorAnimationAssetCommand.Change(()->library.remove(id),()->{if(!library.addIfAbsent(asset))throw new IllegalArgumentException("动画资源冲突");}),
-                        new ActorAnimationAssetCommand.Change(()->spawn.setBoneAnimationId(null),()->spawn.setBoneAnimationId(id)))));
+                        bindingChange(spawn,id))));
         return true;
     }
 }

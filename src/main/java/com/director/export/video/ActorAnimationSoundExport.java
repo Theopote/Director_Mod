@@ -30,38 +30,17 @@ public final class ActorAnimationSoundExport {
             if (track == null || track.isMuted() || track.getType() != TrackType.ACTOR) continue;
             var payload = track.getActorTrackPayload();
             if (payload == null) continue;
-            for (var clip : payload.getClips()) {
-                if (clip == null || clip.isMuted()) continue;
-                if (clip instanceof EntityAnimationClip animation) {
-                    appendPlaySounds(payload, animation, startTimeSec, endTimeSec, result);
-                } else if (clip instanceof EntitySpawnClip spawn) {
-                    var bone = spawn.getBoneAnimation();
-                    if (bone != null && !bone.isMuted()) {
-                        appendPlaySounds(payload, bone, startTimeSec, endTimeSec, result);
-                    }
-                }
+            for (var event : com.director.timeline.playback.entity.ActorEventSources.collect(
+                    payload, startTimeSec, endTimeSec,
+                    type -> type == EntityActionClip.ActionType.PLAY_SOUND, false, true)) {
+                var params = event.action().params();
+                String soundId = params.get("soundId") instanceof String text ? text : "";
+                if (!soundId.isBlank()) result.add(new Cue(event.time(), soundId,
+                        number(params.get("volume"), .8f), number(params.get("pitch"), 1f)));
             }
         }
         result.sort(Comparator.comparingDouble(Cue::timeSec));
         return List.copyOf(result);
-    }
-
-    private static void appendPlaySounds(com.director.timeline.model.entity.ActorTrack track,
-                                         EntityAnimationClip clip,
-                                         float from, float to, List<Cue> out) {
-        if (clip == null || !clip.hasEvents()) return;
-        var clock = AnimationEventClock.projection(track, clip, from, to);
-        for (var event : clip.getEvents()) {
-            if (event == null || event.getAction() == null) continue;
-            if (event.getAction().type() != EntityActionClip.ActionType.PLAY_SOUND) continue;
-            var params = event.getAction().params();
-            String soundId = params.get("soundId") instanceof String text ? text : "";
-            if (soundId.isBlank()) continue;
-            float volume = number(params.get("volume"), .8f);
-            float pitch = number(params.get("pitch"), 1f);
-            // times(event) is already clipped to the projection [from, to] window.
-            for (float at : clock.times(event)) out.add(new Cue(at, soundId, volume, pitch));
-        }
     }
 
     private static float number(Object raw, float fallback) {

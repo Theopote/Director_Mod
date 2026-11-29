@@ -13,18 +13,23 @@ public final class CustomRigLibrary {
     private static final CustomRigLibrary INSTANCE = new CustomRigLibrary();
     private final Map<String, RigDefinition> rigs = new LinkedHashMap<>();
 
+    private long revision;
+    public long revision() { return revision; }
+
     private CustomRigLibrary() {}
 
     public static CustomRigLibrary getInstance() { return INSTANCE; }
 
     public Optional<RigDefinition> register(RigDefinition rig) {
         Objects.requireNonNull(rig, "rig");
-        return Optional.ofNullable(rigs.put(rig.id(), rig));
+        var previous = rigs.put(rig.id(), rig);
+        if (previous != rig) revision++;
+        return Optional.ofNullable(previous);
     }
 
     public Optional<RigDefinition> find(String id) { return Optional.ofNullable(rigs.get(id)); }
     public boolean contains(String id) { return rigs.containsKey(id); }
-    public boolean remove(String id) { return rigs.remove(id) != null; }
-    public void clear() { rigs.clear(); }
+    public boolean remove(String id) { if (rigs.remove(id) == null) return false; revision++; return true; }
+    public void clear() { if (!rigs.isEmpty()) { rigs.clear(); revision++; } }
     public List<RigDefinition> all() { return Collections.unmodifiableList(new ArrayList<>(rigs.values())); }
 }

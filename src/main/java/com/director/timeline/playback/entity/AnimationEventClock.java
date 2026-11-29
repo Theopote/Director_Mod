@@ -31,7 +31,7 @@ public final class AnimationEventClock {
         private static final int MAX_PHASE_SAMPLES = 4096, MAX_RESULTS = 128, BATCH_OCCURRENCE_LIMIT = 16384;
         private final ActorTrack track;
         private final String animationId;
-        private final float start,end,from,length,speed;
+        private final float start,end,from,length,speed,offset,sourceLength;
         private final boolean loop;
         private final java.util.function.Function<ActorTrack,EntityClipSampler> samplerFactory;
         private final Map<Float,Double> phases=new LinkedHashMap<>();
@@ -52,6 +52,7 @@ public final class AnimationEventClock {
                            java.util.function.Function<ActorTrack, EntityClipSampler> samplerFactory, int occurrenceLimit) {
             this.occurrenceLimit = occurrenceLimit;
             this.track=track;this.from=from;this.start=clip.getStartTime();this.end=Math.min(to,clip.getEndTime());
+            this.offset=clip.getSourceOffset();this.sourceLength=clip.getSourceLength();
             this.length=clip.getLength();this.speed=clip.getSpeed();this.loop=clip.isLoop();
             this.animationId=clip.getAnimationId();this.samplerFactory=samplerFactory;
         }
@@ -63,8 +64,8 @@ public final class AnimationEventClock {
         public List<Float> times(AnimationEvent event) {
             if(!valid() || !Float.isFinite(event.getNormalizedTime()))return List.of();
             if(event.getTiming()==AnimationEvent.Timing.CLIP) {
-                float at=start+event.getNormalizedTime()*length;
-                return at>=from && at<=end?List.of(at):List.of();
+                float at=start-offset+event.getNormalizedTime()*sourceLength;
+                return at>=Math.max(start,from) && at<=end?List.of(at):List.of();
             }
             return times(event.getNormalizedTime());
         }
@@ -76,8 +77,8 @@ public final class AnimationEventClock {
             float normalized = event.getNormalizedTime();
             if (!valid() || !Float.isFinite(normalized) || normalized < 0 || normalized > 1) return Optional.empty();
             if (event.getTiming() == AnimationEvent.Timing.CLIP) {
-                float at = start + normalized * length;
-                return at >= from && at <= end ? Optional.of(at) : Optional.empty();
+                float at = start-offset + normalized * sourceLength;
+                return at >= Math.max(start,from) && at <= end ? Optional.of(at) : Optional.empty();
             }
             if (segments == null) prepare();
             for (var segment : segments.reversed()) {
@@ -95,7 +96,7 @@ public final class AnimationEventClock {
             if (!valid() || !Float.isFinite(time) || time < Math.max(from, start) || time > end || length <= 0)
                 return Optional.empty();
             if (timing == AnimationEvent.Timing.CLIP)
-                return Optional.of(Math.clamp((time - start) / length, 0f, 1f));
+                return Optional.of(Math.clamp((time - start + offset) / Math.max(1e-6f,sourceLength), 0f, 1f));
             if (segments == null) prepare();
             for (var segment : segments) {
                 if (time < segment.start() || time > segment.end()) continue;
@@ -197,7 +198,7 @@ public final class AnimationEventClock {
             segments=new ArrayList<>();
             var asset=AnimationAssetLibrary.getInstance().find(animationId).orElse(null);
             var builtin=asset==null?AnimationLibrary.getInstance().get(animationId).orElse(null):null;
-            duration=asset!=null?asset.duration():builtin!=null?builtin.getDuration():length;
+            duration=asset!=null?asset.duration():builtin!=null?builtin.getDuration():sourceLength;
             if(!Float.isFinite(duration) || duration<=0)return;
             var mode=!loop?AnimationLoopMode.ONCE:asset!=null?asset.loopMode():AnimationLoopMode.LOOP;
             var actor=track==null || track.getActorRef()==null?null:ActorRegistryManager.getInstance().getActor(track.getActorRef().getActorId()).orElse(null);
@@ -226,7 +227,7 @@ public final class AnimationEventClock {
                 boolean distance=middle!=null && ActorPresetClock.followsDistance(animationId,middle);
                 if(distance)rememberPhase(midpoint,(double)(ActorRouteGait.phaseCycles(middle,profile)*duration));
                 java.util.function.DoubleUnaryOperator raw=t->{
-                    if(!distance)return Math.max(0,t-start)*Math.max(.01f,speed);
+                    if(!distance)return Math.max(0,t-start+offset)*Math.max(.01f,speed);
                     float time=(float)t;
                     var value=phases.get(time);
                     if(value==null) {
