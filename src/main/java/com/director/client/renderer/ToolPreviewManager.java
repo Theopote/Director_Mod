@@ -66,6 +66,9 @@ public class ToolPreviewManager {
 
     /** 当前选区预览包围盒 */
     private boolean selectionPreviewActive = false;
+    private LineSelectionPreview lineSelectionPreview;
+
+    private record LineSelectionPreview(BlockPos start, BlockPos end, BlockOutlineMeshCache.Mesh voxels) {}
     private Box selectionPreviewBox = null;
     private float[] selectionPreviewFillColor = {0.2f, 0.7f, 1.0f, 0.25f};
     private float[] selectionPreviewOutlineColor = {0.2f, 0.7f, 1.0f, 0.75f};
@@ -712,21 +715,22 @@ public class ToolPreviewManager {
                 LOGGER.debug("[ToolPreviewManager] selection preview fill unavailable");
             }
         }
-        // 轮廓线在 AFTER_ENTITIES 阶段由 renderSelectionPreviewBoxOutline 单独绘制，
+        // 轮廓线在 AFTER_ENTITIES 阶段由 renderSelectionPreviewOutlines 单独绘制，
         // 因为 RenderLayer.getLines() 在 END_MAIN (AFTER_TRANSLUCENT) 阶段不会被正确 flush。
     }
 
     /**
-     * 在 AFTER_ENTITIES 阶段绘制框选预览包围盒的轮廓线。
+     * 在 AFTER_ENTITIES 阶段绘制框选和线选预览轮廓。
      * 必须在 AFTER_ENTITIES（WorldRenderEvents.AFTER_ENTITIES）阶段调用，
      * 才能保证 RenderLayer.getLines() 被正确 flush 并渲染出来。
      */
-    public void renderSelectionPreviewBoxOutline(MatrixStack matrices, VertexConsumerProvider vertexConsumers) {
-        if (!selectionPreviewActive || selectionPreviewBox == null || vertexConsumers == null) {
+    public void renderSelectionPreviewOutlines(MatrixStack matrices, VertexConsumerProvider vertexConsumers) {
+        boolean hasBox = selectionPreviewActive && selectionPreviewBox != null;
+        LineSelectionPreview line = lineSelectionPreview;
+        if (vertexConsumers == null || (!hasBox && line == null)) {
             return;
         }
         Vec3d cameraPos = getCameraPosition();
-        Box adjusted = selectionPreviewBox.offset(-cameraPos.x, -cameraPos.y, -cameraPos.z);
         Matrix4f matrix = matrices.peek().getPositionMatrix();
         VertexConsumer lineConsumer = vertexConsumers.getBuffer(RenderLayers.getLineOverlay());
         GlStateManager._enableBlend();
@@ -735,9 +739,39 @@ public class ToolPreviewManager {
                 org.lwjgl.opengl.GL11.GL_ONE, org.lwjgl.opengl.GL11.GL_ONE_MINUS_SRC_ALPHA);
         GlStateManager._enableDepthTest();
         RenderSystem.lineWidth(2.0f);
-        // 使用全局渲染设置中的包围盒轮廓线色
-        drawSelectionPreviewEdges(lineConsumer, matrix, adjusted, settings.selection_bboxOutlineColor);
+        float[] color = settings.selection_bboxOutlineColor;
+        if (hasBox) {
+            Box adjusted = selectionPreviewBox.offset(-cameraPos.x, -cameraPos.y, -cameraPos.z);
+            drawSelectionPreviewEdges(lineConsumer, matrix, adjusted, color);
+        }
+        if (line != null) {
+            drawLineSelectionPreview(lineConsumer, matrix, cameraPos, line, color);
+        }
         RenderSystem.lineWidth(1.0f);
+    }
+
+    private void drawLineSelectionPreview(VertexConsumer consumer, Matrix4f matrix, Vec3d camera,
+                                          LineSelectionPreview line, float[] color) {
+        if (line.voxels() != null) {
+            for (BlockOutlineMeshCache.Line edge : line.voxels().lines()) {
+                renderLine(consumer, matrix,
+                    edge.x1() - camera.x, edge.y1() - camera.y, edge.z1() - camera.z,
+                    edge.x2() - camera.x, edge.y2() - camera.y, edge.z2() - camera.z, color);
+            }
+            return;
+        }
+        Vec3d start = Vec3d.ofCenter(line.start()).subtract(camera);
+        Vec3d end = Vec3d.ofCenter(line.end()).subtract(camera);
+        double markerSize = 0.505;
+        drawSelectionPreviewEdges(consumer, matrix,
+            new Box(start.x - markerSize, start.y - markerSize, start.z - markerSize,
+                start.x + markerSize, start.y + markerSize, start.z + markerSize), color);
+        if (!line.start().equals(line.end())) {
+            renderLine(consumer, matrix, start.x, start.y, start.z, end.x, end.y, end.z, color);
+            drawSelectionPreviewEdges(consumer, matrix,
+                new Box(end.x - markerSize, end.y - markerSize, end.z - markerSize,
+                    end.x + markerSize, end.y + markerSize, end.z + markerSize), color);
+        }
     }
 
     private void drawSelectionPreviewFill(VertexConsumer consumer, Matrix4f matrix, Box box, float[] color) {
@@ -1371,6 +1405,15 @@ public class ToolPreviewManager {
     public void setEnabled(boolean enabled) {
         this.enabled = enabled;
         LOGGER.info("[ToolPreviewManager] 预览管理器{}", enabled ? "启用" : "禁用");
+    }
+
+    public void setLineSelectionPreview(BlockPos start, BlockPos end, Set<BlockPos> voxels) {
+        BlockOutlineMeshCache.Mesh mesh = voxels.isEmpty() ? null : previewMeshCache.getOrCreateMesh(voxels);
+        lineSelectionPreview = new LineSelectionPreview(start.toImmutable(), end.toImmutable(), mesh);
+    }
+
+    public void clearLineSelectionPreview() {
+        lineSelectionPreview = null;
     }
 
     public void setPreviewBox(Box box) {

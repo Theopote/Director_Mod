@@ -102,11 +102,11 @@ public final class LineSelectTool implements SelectionTool, SelectionOperationSu
     private void updatePreview(BlockPos end) {
         ToolPreviewManager preview = ToolPreviewManager.getInstance();
         if (start.getSquaredDistance(end) > (double) MAX_LENGTH * MAX_LENGTH) end = start;
+        preview.setLineSelectionPreview(start, end,
+            radius == 0 ? LineSelectionGeometry.centerLine(start, end) : Set.of());
         if (radius == 0) {
             preview.clearPreview();
-            preview.updateFacePreview(LineSelectionGeometry.centerLine(start, end), ToolPreviewManager.FacePreviewTint.BASE);
         } else {
-            preview.clearFacePreview();
             preview.setPreviewBox(new Box(
                 Math.min(start.getX(), end.getX()), Math.min(start.getY(), end.getY()), Math.min(start.getZ(), end.getZ()),
                 Math.max(start.getX(), end.getX()) + 1, Math.max(start.getY(), end.getY()) + 1,
@@ -188,7 +188,7 @@ public final class LineSelectTool implements SelectionTool, SelectionOperationSu
         hover = null;
         scan = null;
         ToolPreviewManager preview = ToolPreviewManager.getInstance();
-        preview.clearFacePreview();
+        preview.clearLineSelectionPreview();
         preview.clearPreview();
     }
 

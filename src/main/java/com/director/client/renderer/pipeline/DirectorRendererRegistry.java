@@ -501,7 +501,7 @@ public final class DirectorRendererRegistry {
         if (matrices == null || consumers == null) {
             return;
         }
-        ToolPreviewManager.getInstance().renderSelectionPreviewBoxOutline(matrices, consumers);
+        ToolPreviewManager.getInstance().renderSelectionPreviewOutlines(matrices, consumers);
     }
 
     private static void renderContainerHighlight(WorldRenderContext context) {
