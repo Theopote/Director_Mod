@@ -2158,6 +2158,13 @@
   "gui.director.tool.face.tip.1": "按面扩散选择",
   "gui.director.tool.face.tip.2": "可在工具属性中调整匹配规则/步数",
 
+  "gui.director.tool.line.name": "线选工具",
+  "gui.director.tool.line.desc": "点击两个端点，选择其间的体素线或圆柱范围内的方块。",
+  "gui.director.tool.line.tip.1": "左键设置起点，再左键确定终点。",
+  "gui.director.tool.line.tip.2": "右键取消当前线选。Shift + 左键确定终点可加选。",
+  "gui.director.tool.line.radius": "线半径（0 为体素线）",
+  "gui.director.tool.line.too_long": "线段长度不能超过 %s 格",
+  "gui.director.tool.line.too_large": "线选范围超过 %s 个候选方块，请缩短线段或减小半径",
   "gui.director.tool.lasso.name": "套索选择工具",
   "gui.director.tool.lasso.desc": "自由绘制闭合路径，选中路径内部的方块区域。",
   "gui.director.tool.lasso.tip.1": "绘制套索路径进行选择",

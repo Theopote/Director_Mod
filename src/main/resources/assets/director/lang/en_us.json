@@ -2158,6 +2158,13 @@
   "gui.director.tool.face.tip.1": "Select by face and expand",
   "gui.director.tool.face.tip.2": "Adjust match rules and steps in tool properties",
 
+  "gui.director.tool.line.name": "Line Select",
+  "gui.director.tool.line.desc": "Select blocks along a line or within a radius of the segment.",
+  "gui.director.tool.line.tip.1": "Left-click to set each endpoint.",
+  "gui.director.tool.line.tip.2": "Right-click to cancel. Shift-click the second endpoint to add to the selection.",
+  "gui.director.tool.line.radius": "Line radius (0 for a voxel line)",
+  "gui.director.tool.line.too_long": "The line cannot exceed %s blocks in length",
+  "gui.director.tool.line.too_large": "Line selection exceeds %s candidate blocks. Shorten the line or reduce the radius.",
   "gui.director.tool.lasso.name": "Lasso Select",
   "gui.director.tool.lasso.desc": "Draw a closed path to select blocks inside the region.",
   "gui.director.tool.lasso.tip.1": "Draw a lasso path to select",

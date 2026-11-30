@@ -7,6 +7,8 @@ import com.director.core.selection.SelectionState;
 import com.director.core.selection.SelectionTool;
 import com.director.core.selection.tools.ClickSelectTool;
 import com.director.core.selection.tools.ContainerCullTool;
+import com.director.core.selection.tools.LineSelectTool;
+import com.director.i18n.DirectorI18n;
 import com.director.core.selection.tools.boxselecttool.BoxSelectTool;
 import com.director.core.selection.tools.brushselecttool.BrushSelectTool;
 import com.director.core.selection.tools.faceselecttool.FaceSelectConfig;
@@ -52,6 +54,7 @@ public final class ToolPropertyRendering {
         registerRenderer(new FloodFillToolRenderer());
         registerRenderer(new FaceSelectToolRenderer());
         registerRenderer(new LassoToolRenderer());
+        registerRenderer(new LineToolRenderer());
         LOGGER.info("[ToolPropertyRendering] 已注册 {} 个工具属性渲染器", RENDERERS.size());
     }
 
@@ -216,6 +219,23 @@ public final class ToolPropertyRendering {
         }
         @Override
         public Class<FaceSelectTool> getToolClass() { return FaceSelectTool.class; }
+    }
+
+    private static final class LineToolRenderer implements ToolPropertyRenderer<LineSelectTool> {
+        @Override
+        public void render(LineSelectTool tool, IToolPropertyRenderContext ctx) {
+            int[] value = ctx.getIntBuffer1();
+            value[0] = tool.getRadius();
+            if (ImGui.sliderInt(DirectorI18n.translate("gui.director.tool.line.radius") + "##lineRadius",
+                    value, 0, LineSelectTool.MAX_RADIUS)) {
+                tool.setRadius(value[0]);
+            }
+        }
+
+        @Override
+        public Class<LineSelectTool> getToolClass() {
+            return LineSelectTool.class;
+        }
     }
 
     private static final class LassoToolRenderer implements ToolPropertyRenderer<LassoSelectTool> {

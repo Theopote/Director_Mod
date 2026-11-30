@@ -88,6 +88,11 @@ public final class ToolRegistry {
                 ToolI18n.tipKey("lasso", 1),
                 ToolI18n.tipKey("lasso", 2)
         ));
+        META.put("line", ToolMetadata.of(
+                ToolGroup.SELECTION, 65,
+                ToolI18n.tipKey("line", 1),
+                ToolI18n.tipKey("line", 2)
+        ));
         META.put("container_cull", ToolMetadata.of(
                 ToolGroup.SELECTION, 70,
                 ToolI18n.tipKey("container_cull", 1),
