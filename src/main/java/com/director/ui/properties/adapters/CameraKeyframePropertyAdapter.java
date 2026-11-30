@@ -196,7 +196,7 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
             // ---- Capture 按钮 ----
             if (ImGui.button(Icons.CAMERA + " "
                     + CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.CAPTURE_FROM_VIEW), -1, 0)) {
-                boolean ok = TimelineCameraController.getInstance().captureFromCurrentCamera(kf);
+                boolean ok = com.director.ui.camera.path.CameraCaptureFeedback.capture(kf);
                 if (ok) {
                     changed.set(true);
                 }

@@ -606,13 +606,12 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
     }
 
 
-    /**
-     * 从当前游戏摄像机捕捉状态并写入关键帧。
-     * @return true 表示捕捉成功，false 表示由于非玩家模式或其他原因失败
-     */
-    public synchronized boolean captureFromCurrentCamera(CameraKeyframe keyframe) {
+    public enum CaptureResult { CAPTURED, CAMERA_CONTROLLED, UNAVAILABLE }
+
+    /** 从当前玩家摄像机捕捉状态并写入关键帧。 */
+    public synchronized CaptureResult captureFromCurrentCamera(CameraKeyframe keyframe) {
         if (keyframe == null)
-            return false;
+            return CaptureResult.UNAVAILABLE;
 
         CameraRuntime runtime = CameraRuntime.getInstance();
         MinecraftClient client = MinecraftClient.getInstance();
@@ -620,16 +619,16 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         // 只允许玩家模式下捕捉，避免时间线接管时错采样
         if (!runtime.isPlayerOwner()) {
             LOGGER.warn("[TimelineCameraController] 当前非玩家控制，忽略关键帧捕捉");
-            return false;
+            return CaptureResult.CAMERA_CONTROLLED;
         }
 
         CameraSample sample = CameraAccessor.sampleFromGameCamera(client);
         if (sample == null) {
             // 如果无法从游戏摄像机采样，尝试从 CameraRuntime 读取（降级方案）
             sample = runtime.getCurrentSample();
-            if (sample == null) {
+            if (sample == null || sample == CameraSample.EMPTY) {
                 LOGGER.warn("[TimelineCameraController] 无法获取当前相机状态，无法设置关键帧");
-                return false;
+                return CaptureResult.UNAVAILABLE;
             }
             LOGGER.warn("[TimelineCameraController] 从游戏摄像机采样失败，使用 CameraRuntime 中的状态（可能不是最新）");
         } else {
@@ -658,7 +657,7 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         keyframe.setAperture(sample.aperture());
 
         LOGGER.info("[TimelineCameraController] 捕捉当前视角到 CameraKeyframe@{}s", keyframe.getTime());
-        return true;
+        return CaptureResult.CAPTURED;
     }
 
     /**

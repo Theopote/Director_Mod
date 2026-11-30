@@ -1,4 +1,6 @@
 {
+  "gui.director.camera.capture_controlled": "Release timeline camera control before capturing a keyframe.",
+  "gui.director.camera.capture_unavailable": "The current camera view could not be captured.",
   "gui.director.camera.path_overlap": "Camera clips on the same track cannot overlap.",
   "gui.director.properties.adapter.actor.pose.arm_range_hint": "Arm sliders range from −90° to +90°.",
   "gui.director.actor.assets.copy_to_rig": "Copy to %s rig",

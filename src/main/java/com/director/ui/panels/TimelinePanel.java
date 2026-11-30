@@ -1484,7 +1484,7 @@ public class TimelinePanel extends AbstractPanel
         }
 
         CameraKeyframe keyframe = new CameraKeyframe("Camera @" + timeLabel, time);
-        if (!cameraController.captureFromCurrentCamera(keyframe)) {
+        if (!com.director.ui.camera.path.CameraCaptureFeedback.capture(keyframe)) {
             LOGGER.warn("[TimelinePanel] 摄像机状态捕获失败，取消添加关键帧");
             return true;
         }

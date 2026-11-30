@@ -892,7 +892,7 @@ public class TimelineContextMenuFactory {
                 String timeLabel = formatTime(currentTime);
                 CameraKeyframe keyframe = new CameraKeyframe(
                         tr(DirectorLang.Timeline.DefaultNames.CAMERA_AT, timeLabel), currentTime);
-                boolean captured = TimelineCameraController.getInstance().captureFromCurrentCamera(keyframe);
+                boolean captured = com.director.ui.camera.path.CameraCaptureFeedback.capture(keyframe);
                 if (!captured) {
                     LOGGER.warn("[TimelineContextMenu] 摄像机状态捕获失败（可能不在玩家模式），取消添加关键帧");
                     return;

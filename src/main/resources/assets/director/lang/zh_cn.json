@@ -1,4 +1,6 @@
 {
+  "gui.director.camera.capture_controlled": "请先释放时间线的摄像机控制，再捕捉关键帧。",
+  "gui.director.camera.capture_unavailable": "无法捕捉当前摄像机视角。",
   "gui.director.camera.path_overlap": "同一轨道上的摄像机片段不能重叠。",
   "gui.director.properties.adapter.actor.pose.arm_range_hint": "手臂滑块的调节范围为 −90° 至 +90°。",
   "gui.director.actor.assets.copy_to_rig": "复制到 %s 骨架",
