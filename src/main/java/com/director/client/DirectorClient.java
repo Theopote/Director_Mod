@@ -113,6 +113,7 @@ public class DirectorClient implements ClientModInitializer {
 
         // 注册客户端停止事件
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
+            com.director.client.camera.CameraDepthOfField.close();
             com.director.core.animation.StaticSectionMeshRenderer.release();
             // ImGui 清理现在由 ImGuiRenderer 统一处理
             com.director.actor.runtime.ActorRuntimeController.getInstance().clearWorldPreviews();

@@ -59,6 +59,16 @@ public class GameRendererMixin {
         }
     }
 
+    @Inject(method = "renderWorld", at = @At(value = "INVOKE", shift = At.Shift.AFTER,
+            target = "Lnet/minecraft/client/render/WorldRenderer;render(Lnet/minecraft/client/util/ObjectAllocator;"
+                    + "Lnet/minecraft/client/render/RenderTickCounter;ZLnet/minecraft/client/render/Camera;"
+                    + "Lorg/joml/Matrix4f;Lorg/joml/Matrix4f;Lorg/joml/Matrix4f;"
+                    + "Lcom/mojang/blaze3d/buffers/GpuBufferSlice;Lorg/joml/Vector4f;Z)V"))
+    private void director$applyDepthOfField(RenderTickCounter ticks, CallbackInfo ci) {
+        com.director.client.camera.CameraDepthOfField.render(
+                net.minecraft.client.MinecraftClient.getInstance().getFramebuffer());
+    }
+
     @Inject(method = "renderWorld", at = @At("TAIL"))
     private void director$onRenderWorldTail(RenderTickCounter tickCounter, CallbackInfo ci) {
         // 🎥 视频导出：在世界渲染结束后（HUD 之前）抓取画面到指定分辨率 offscreen framebuffer

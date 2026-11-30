@@ -24,6 +24,12 @@ public record CameraSample(
         return Float.isFinite(nearPlane) && Float.isFinite(farPlane) && nearPlane > 0f && farPlane > nearPlane;
     }
 
+    public boolean hasValidDepthOfField() {
+        return depthOfFieldEnabled && hasValidClippingPlanes()
+                && Float.isFinite(focusDistance) && focusDistance >= 0f
+                && Float.isFinite(aperture) && aperture > 0f;
+    }
+
     public static final CameraSample EMPTY = new CameraSample(
         Vec3d.ZERO,
         0.0f,

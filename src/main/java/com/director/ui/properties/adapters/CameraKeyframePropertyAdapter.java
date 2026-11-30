@@ -376,8 +376,6 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
         try {
 
 
-            ImGui.textDisabled(CameraPropertyAdapterI18n.tr("gui.director.camera.dof_unsupported"));
-            ImGui.beginDisabled();
             // 复用 ImBoolean 对象
             dofEnabled.set(kf.isDepthOfFieldEnabled());
             PropertyRow.label(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.DOF_ENABLED));
@@ -390,7 +388,6 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
             tooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.DOF_TOOLTIP));
 
             if (!dofEnabled.get()) {
-                ImGui.endDisabled();
 
                 return;
             }
@@ -417,7 +414,6 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
             if (ImGui.isItemDeactivatedAfterEdit()) changed.set(true);
             tooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.APERTURE_TOOLTIP));
 
-            ImGui.endDisabled();
 
         } finally {
             Card.end();
