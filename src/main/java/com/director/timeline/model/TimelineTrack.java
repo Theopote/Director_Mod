@@ -39,6 +39,10 @@ public class TimelineTrack {
     /** 所属模型；离线轨道在加入模型后也使用模型局部唯一性。 */
     private TimelineModel ownerModel;
     private final List<TimelineClip> clips = new ArrayList<>();
+    private final List<TimelineClip> clipsView = Collections.unmodifiableList(clips);
+    private final List<Float> clipEndPrefix = new ArrayList<>();
+    private boolean clipOrderDirty;
+    private boolean clipRangeIndexDirty = true;
     private final List<TimelineSelectable> automationKeyframes = new ArrayList<>();
     private boolean locked = false;
     private boolean visible = true;
@@ -120,6 +124,8 @@ public class TimelineTrack {
         this.clips.add(clip);
         clip.setParentTrack(this);
         clips.sort(Comparator.comparing(TimelineClip::getStartTime));
+        clipOrderDirty = false;
+        clipRangeIndexDirty = true;
         if (clip.getBoundContainerId() != null && type == TrackType.CONTAINER) {
             clipSoundCollector.collectAndAddSoundEvents(clip);
         }
@@ -167,6 +173,8 @@ public class TimelineTrack {
         this.clips.addAll(restored);
         for (TimelineClip clip : restored) clip.setParentTrack(this);
         clips.sort(Comparator.comparing(TimelineClip::getStartTime));
+        clipOrderDirty = false;
+        clipRangeIndexDirty = true;
     }
 
     private boolean isReplacementClipValid(TimelineClip clip, Set<UUID> boundContainers) {
@@ -184,6 +192,14 @@ public class TimelineTrack {
     public void removeClip(TimelineClip clip) {
         if (clip != null && this.clips.remove(clip)) {
             clip.setParentTrack(null); // 清除父引用
+            clipRangeIndexDirty = true;
+        }
+    }
+
+    void clipTimeChanged(TimelineClip clip) {
+        if (clip != null) {
+            clipOrderDirty = true;
+            clipRangeIndexDirty = true;
         }
     }
 
@@ -295,7 +311,96 @@ public class TimelineTrack {
     }
 
     public List<TimelineClip> getClips() {
-        return Collections.unmodifiableList(clips);
+        ensureClipOrder();
+        return clipsView;
+    }
+
+    /** 返回与闭区间 [startTime, endTime] 相交的片段。 */
+    public List<TimelineClip> getClipsInRange(float startTime, float endTime) {
+        if (clips.isEmpty() || startTime > endTime || Float.isNaN(startTime) || Float.isNaN(endTime)) {
+            return List.of();
+        }
+        ensureClipOrder();
+        ensureClipRangeIndex();
+        int first = lowerBoundClipStart(startTime);
+        int last = upperBoundClipStart(endTime);
+        int earliest = lowerBoundClipEndPrefix(startTime);
+        if (earliest >= last) {
+            return List.of();
+        }
+        List<TimelineClip> result = new ArrayList<>();
+        for (int i = earliest; i < last; i++) {
+            TimelineClip clip = clips.get(i);
+            if (clip != null && clip.getEndTime() >= startTime) {
+                result.add(clip);
+            }
+        }
+        return result;
+    }
+
+    private void ensureClipOrder() {
+        if (clipOrderDirty) {
+            clips.sort(Comparator.comparing(TimelineClip::getStartTime));
+            clipOrderDirty = false;
+            clipRangeIndexDirty = true;
+        }
+    }
+
+    private void ensureClipRangeIndex() {
+        if (!clipRangeIndexDirty) {
+            return;
+        }
+        clipEndPrefix.clear();
+        float maxEnd = Float.NEGATIVE_INFINITY;
+        for (TimelineClip clip : clips) {
+            if (clip != null) {
+                maxEnd = Math.max(maxEnd, clip.getEndTime());
+            }
+            clipEndPrefix.add(maxEnd);
+        }
+        clipRangeIndexDirty = false;
+    }
+
+    private int lowerBoundClipStart(float time) {
+        int low = 0;
+        int high = clips.size();
+        while (low < high) {
+            int mid = (low + high) >>> 1;
+            if (clips.get(mid).getStartTime() < time) {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        return low;
+    }
+
+    private int upperBoundClipStart(float time) {
+        int low = 0;
+        int high = clips.size();
+        while (low < high) {
+            int mid = (low + high) >>> 1;
+            if (clips.get(mid).getStartTime() <= time) {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        return low;
+    }
+
+    private int lowerBoundClipEndPrefix(float time) {
+        int low = 0;
+        int high = clipEndPrefix.size();
+        while (low < high) {
+            int mid = (low + high) >>> 1;
+            if (clipEndPrefix.get(mid) < time) {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        return low;
     }
 
     public boolean isLocked() {

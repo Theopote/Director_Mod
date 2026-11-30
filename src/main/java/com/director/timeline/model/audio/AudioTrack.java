@@ -36,8 +36,21 @@ import java.util.*;
  */
 public class AudioTrack extends TimelineTrack {
 
-    /** 本轨道所有声音事件 */
+    /** 本轨道所有声音事件，按时间排序 */
     private final List<AudioEvent> events = new ArrayList<>();
+    private final Map<UUID, AudioEvent> eventIndexById = new HashMap<>();
+    private final List<AudioEvent> eventsView = Collections.unmodifiableList(events);
+    private final List<TimelineSelectable> automationKeyframesView = new AbstractList<>() {
+        @Override
+        public TimelineSelectable get(int index) {
+            return events.get(index);
+        }
+
+        @Override
+        public int size() {
+            return events.size();
+        }
+    };
 
     /** 是否静音本轨道 */
     private boolean muted = false;
@@ -64,10 +77,28 @@ public class AudioTrack extends TimelineTrack {
      * @param event 音频事件
      */
     public void addEvent(AudioEvent event) {
-        if (event != null && !events.contains(event)) {
+        if (event != null && eventIndexById.putIfAbsent(event.getId(), event) == null) {
             events.add(event);
             sortEvents();
         }
+    }
+
+    /** 批量添加事件，全部追加完成后只排序一次。 */
+    public int addEvents(Collection<AudioEvent> newEvents) {
+        if (newEvents == null || newEvents.isEmpty()) {
+            return 0;
+        }
+        int added = 0;
+        for (AudioEvent event : newEvents) {
+            if (event != null && eventIndexById.putIfAbsent(event.getId(), event) == null) {
+                events.add(event);
+                added++;
+            }
+        }
+        if (added > 0) {
+            sortEvents();
+        }
+        return added;
     }
 
     /**
@@ -76,7 +107,10 @@ public class AudioTrack extends TimelineTrack {
      * @param id 事件ID
      */
     public void removeEvent(UUID id) {
-        events.removeIf(e -> e != null && e.getId().equals(id));
+        AudioEvent event = eventIndexById.remove(id);
+        if (event != null) {
+            events.remove(event);
+        }
     }
 
     /**
@@ -85,7 +119,10 @@ public class AudioTrack extends TimelineTrack {
      * @param event 音频事件
      */
     public void removeEvent(AudioEvent event) {
-        events.remove(event);
+        if (event != null && eventIndexById.get(event.getId()) == event) {
+            eventIndexById.remove(event.getId());
+            events.remove(event);
+        }
     }
 
     /**
@@ -94,7 +131,7 @@ public class AudioTrack extends TimelineTrack {
      * @return 不可修改的事件列表
      */
     public List<AudioEvent> getEvents() {
-        return Collections.unmodifiableList(events);
+        return eventsView;
     }
 
     /**
@@ -104,15 +141,7 @@ public class AudioTrack extends TimelineTrack {
      * @return 音频事件，如果不存在则返回 null
      */
     public AudioEvent getEventById(UUID id) {
-        if (id == null) {
-            return null;
-        }
-        for (AudioEvent e : events) {
-            if (e != null && e.getId().equals(id)) {
-                return e;
-            }
-        }
-        return null;
+        return id == null ? null : eventIndexById.get(id);
     }
 
     /**
@@ -123,17 +152,44 @@ public class AudioTrack extends TimelineTrack {
      * @return 时间范围内的事件列表
      */
     public List<AudioEvent> getEventsInRange(float startTime, float endTime) {
-        List<AudioEvent> result = new ArrayList<>();
-        for (AudioEvent event : events) {
-            if (event == null) {
-                continue;
-            }
-            float eventTime = event.getTime();
-            if (eventTime >= startTime && eventTime <= endTime) {
-                result.add(event);
+        if (events.isEmpty() || startTime > endTime || Float.isNaN(startTime) || Float.isNaN(endTime)) {
+            return new ArrayList<>();
+        }
+        int start = lowerBound(startTime);
+        int end = upperBound(endTime);
+        return new ArrayList<>(events.subList(start, end));
+    }
+
+    private int lowerBound(float time) {
+        int low = 0;
+        int high = events.size();
+        while (low < high) {
+            int mid = (low + high) >>> 1;
+            if (compareTimes(events.get(mid).getTime(), time) < 0) {
+                low = mid + 1;
+            } else {
+                high = mid;
             }
         }
-        return result;
+        return low;
+    }
+
+    private int upperBound(float time) {
+        int low = 0;
+        int high = events.size();
+        while (low < high) {
+            int mid = (low + high) >>> 1;
+            if (compareTimes(events.get(mid).getTime(), time) <= 0) {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        return low;
+    }
+
+    private static int compareTimes(float left, float right) {
+        return left == right ? 0 : Float.compare(left, right);
     }
 
     /**
@@ -141,6 +197,7 @@ public class AudioTrack extends TimelineTrack {
      */
     public void clearEvents() {
         events.clear();
+        eventIndexById.clear();
     }
 
     /**
@@ -169,8 +226,7 @@ public class AudioTrack extends TimelineTrack {
      */
     @Override
     public List<TimelineSelectable> getAutomationKeyframes() {
-        // AudioEvent 实现了 TimelineSelectable，需要显式转换为 List<TimelineSelectable>
-        return new ArrayList<>(events);
+        return automationKeyframesView;
     }
 
     /**

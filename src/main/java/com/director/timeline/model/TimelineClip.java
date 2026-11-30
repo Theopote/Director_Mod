@@ -131,6 +131,7 @@ public class TimelineClip {
         visibilityKeyframes.clear();
         for (var keyframe : source.visibilityKeyframes) visibilityKeyframes.add(keyframe.copy());
         cachedRestoreTime = null;
+        notifyParentTrackTimeChanged();
     }
 
     public boolean hasSameStateAs(TimelineClip other) {
@@ -168,6 +169,7 @@ public class TimelineClip {
         this.endTime = newEnd;
         invalidateRestoreTimeCache();
         pruneOrphanedKeyframes(); // 确保关键帧在范围内
+        notifyParentTrackTimeChanged();
     }
 
     /**
@@ -187,6 +189,7 @@ public class TimelineClip {
         this.startTime = newStart;
         this.endTime = newEnd;
         pruneOrphanedKeyframes(); // 确保关键帧在范围内
+        notifyParentTrackTimeChanged();
     }
 
     /**
@@ -214,6 +217,7 @@ public class TimelineClip {
             }
         }
         this.clipKeyframes.sort(java.util.Comparator.comparing(com.director.timeline.model.clip.ClipKeyframe::getTime));
+        notifyParentTrackTimeChanged();
     }
 
     public boolean containsTime(float time) {
@@ -270,6 +274,7 @@ public class TimelineClip {
         this.startTime = newStart;
         pruneOrphanedKeyframes();
         invalidateRestoreTimeCache();
+        notifyParentTrackTimeChanged();
     }
 
     public float getEndTime() { return endTime; }
@@ -281,6 +286,7 @@ public class TimelineClip {
         this.endTime = newEnd;
         pruneOrphanedKeyframes();
         invalidateRestoreTimeCache();
+        notifyParentTrackTimeChanged();
     }
 
     public int getColor() { return color; }
@@ -703,6 +709,12 @@ public class TimelineClip {
     }
 
     // ========== 私有辅助方法 ==========
+
+    private void notifyParentTrackTimeChanged() {
+        if (parentTrack != null) {
+            parentTrack.clipTimeChanged(this);
+        }
+    }
 
     /**
      * 移除所有落在当前 startTime 和 endTime 之外的关键帧，

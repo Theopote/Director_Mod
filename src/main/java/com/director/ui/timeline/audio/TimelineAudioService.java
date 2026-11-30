@@ -26,9 +26,11 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -61,7 +63,7 @@ public class TimelineAudioService implements ContainerClipAudioSync, TimelineCli
      *
      * <p>注意：当前时间线持久化未保存 AudioEvent，因此该链接关系也只在本次运行期间有效。</p>
      */
-    private final Map<TimelineClip, List<UUID>> linkedEventIdsByClip = new IdentityHashMap<>();
+    private final Map<TimelineClip, Set<UUID>> linkedEventIdsByClip = new IdentityHashMap<>();
     private final Map<UUID, TimelineClip> linkedClipByEventId = new HashMap<>();
     private record BlockSoundTiming(net.minecraft.util.math.BlockPos pos, float actionOffset) {}
     private final Map<UUID, BlockSoundTiming> blockSoundTimingByEventId = new HashMap<>();
@@ -395,7 +397,7 @@ public class TimelineAudioService implements ContainerClipAudioSync, TimelineCli
             return;
         }
 
-        List<UUID> existing = linkedEventIdsByClip.get(clip);
+        Set<UUID> existing = linkedEventIdsByClip.get(clip);
         if (existing != null && !existing.isEmpty()) {
             return;
         }
@@ -425,11 +427,11 @@ public class TimelineAudioService implements ContainerClipAudioSync, TimelineCli
         }
 
         if (config.isWholeContainer()) {
-            for (AudioEvent event : AnimationSoundCollector.getInstance().collectFromClip(clip, container, List.of())) {
-                audioTrack.addEvent(event);
+            List<AudioEvent> events = AnimationSoundCollector.getInstance().collectFromClip(clip, container, List.of());
+            audioTrack.addEvents(events);
+            for (AudioEvent event : events) {
                 linkEventToClip(clip, event);
             }
-            audioTrack.sortEvents();
             return;
         }
 
@@ -460,13 +462,12 @@ public class TimelineAudioService implements ContainerClipAudioSync, TimelineCli
         var clock = com.director.core.animation.PerBlockAnimationTiming.layout(config, clip.getStartTime(), clip.getEndTime());
         for (int i = 0; i < events.size(); i++) {
             AudioEvent event = events.get(i);
-            audioTrack.addEvent(event);
             linkEventToClip(clip, event);
             var entry = sequenceEntries.get(i);
             blockSoundTimingByEventId.put(event.getId(), new BlockSoundTiming(entry.getPos(),
                     event.getTime() - clock.window(entry.getNormalizedTime()).start()));
         }
-        audioTrack.sortEvents();
+        audioTrack.addEvents(events);
 
         if (LOGGER.isDebugEnabled()) {
             LOGGER.debug("[TimelineAudioService] ?????????{} ?????????????????? {} ???????????????",
@@ -501,10 +502,12 @@ public class TimelineAudioService implements ContainerClipAudioSync, TimelineCli
             containerClip = clip;
         }
 
-        List<UUID> ids = linkedEventIdsByClip.getOrDefault(containerClip, Collections.emptyList());
+        Set<UUID> ids = linkedEventIdsByClip.getOrDefault(containerClip, Collections.emptySet());
+        var blockStarts = isContainer && !ids.isEmpty()
+                ? perBlockStartTimes(containerClip, newStartTime, newEndTime)
+                : Map.<net.minecraft.util.math.BlockPos, Float>of();
         for (AudioTrack audioTrack : getAllAudioTracks()) {
             if (!ids.isEmpty()) {
-                var blockStarts = isContainer ? perBlockStartTimes(containerClip, newStartTime, newEndTime) : Map.<net.minecraft.util.math.BlockPos, Float>of();
                 for (UUID id : ids) {
                     AudioEvent ev = audioTrack.getEventById(id);
                     if (ev == null) {
@@ -561,7 +564,7 @@ public class TimelineAudioService implements ContainerClipAudioSync, TimelineCli
             return;
         }
 
-        List<UUID> ids = linkedEventIdsByClip.getOrDefault(containerClip, Collections.emptyList());
+        Set<UUID> ids = linkedEventIdsByClip.getOrDefault(containerClip, Collections.emptySet());
         if (ids.isEmpty()) {
             return;
         }
@@ -697,8 +700,7 @@ public class TimelineAudioService implements ContainerClipAudioSync, TimelineCli
             var ids = linkedEventIdsByClip.get(previous);
             if (ids != null) ids.remove(event.getId());
         }
-        var ids = linkedEventIdsByClip.computeIfAbsent(clip, c -> new ArrayList<>());
-        if (!ids.contains(event.getId())) ids.add(event.getId());
+        linkedEventIdsByClip.computeIfAbsent(clip, c -> new LinkedHashSet<>()).add(event.getId());
         linkedClipByEventId.put(event.getId(), clip);
     }
 
@@ -714,7 +716,7 @@ public class TimelineAudioService implements ContainerClipAudioSync, TimelineCli
             return;
         }
 
-        List<UUID> ids = linkedEventIdsByClip.getOrDefault(containerClip, Collections.emptyList());
+        Set<UUID> ids = linkedEventIdsByClip.getOrDefault(containerClip, Collections.emptySet());
         if (ids.isEmpty()) {
             return;
         }
@@ -744,10 +746,7 @@ public class TimelineAudioService implements ContainerClipAudioSync, TimelineCli
         }
 
         if (!eventsToMove.isEmpty()) {
-            for (AudioEvent ev : eventsToMove.values()) {
-                targetAudioTrack.addEvent(ev);
-            }
-            targetAudioTrack.sortEvents();
+            targetAudioTrack.addEvents(eventsToMove.values());
         }
     }
 
@@ -845,11 +844,11 @@ public class TimelineAudioService implements ContainerClipAudioSync, TimelineCli
         if (fromClip == null || toClip == null || fromClip == toClip) {
             return;
         }
-        List<UUID> ids = linkedEventIdsByClip.remove(fromClip);
+        Set<UUID> ids = linkedEventIdsByClip.remove(fromClip);
         if (ids == null || ids.isEmpty()) {
             return;
         }
-        linkedEventIdsByClip.computeIfAbsent(toClip, c -> new ArrayList<>()).addAll(ids);
+        linkedEventIdsByClip.computeIfAbsent(toClip, c -> new LinkedHashSet<>()).addAll(ids);
         for (UUID id : ids) {
             linkedClipByEventId.put(id, toClip);
         }
@@ -1279,9 +1278,7 @@ public class TimelineAudioService implements ContainerClipAudioSync, TimelineCli
         audioTrack.setZOrder(track.getZOrder());
         
         if (track instanceof AudioTrack sourceTrack) {
-            for (AudioEvent event : sourceTrack.getEvents()) {
-                audioTrack.addEvent(event);
-            }
+            audioTrack.addEvents(sourceTrack.getEvents());
         }
         
         // 替换轨道
@@ -1307,7 +1304,7 @@ public class TimelineAudioService implements ContainerClipAudioSync, TimelineCli
         TimelineClip owner = linkedContainer != null ? linkedContainer : clip;
         TimelineClip audio = linkedAudioClipsByClip.get(owner);
         TimelineTrack audioTrack = audio != null ? audio.getParentTrack() : null;
-        List<UUID> ids = new ArrayList<>(linkedEventIdsByClip.getOrDefault(owner, List.of()));
+        List<UUID> ids = new ArrayList<>(linkedEventIdsByClip.getOrDefault(owner, Set.of()));
         Map<AudioTrack, List<AudioEvent>> events = new IdentityHashMap<>();
         Map<UUID, BlockSoundTiming> timings = new HashMap<>();
         for (AudioTrack track : getAllAudioTracks()) {
@@ -1326,11 +1323,11 @@ public class TimelineAudioService implements ContainerClipAudioSync, TimelineCli
                 linkedAudioClipsByClip.put(owner, audio);
                 linkedContainerClipsByAudioClip.put(audio, owner);
             }
-            if (!ids.isEmpty()) linkedEventIdsByClip.put(owner, new ArrayList<>(ids));
+            if (!ids.isEmpty()) linkedEventIdsByClip.put(owner, new LinkedHashSet<>(ids));
             for (UUID id : ids) linkedClipByEventId.put(id, owner);
             blockSoundTimingByEventId.putAll(timings);
             if (signature != null) autoSoundSignatureByClip.put(owner, signature);
-            events.forEach((track, saved) -> { for (AudioEvent event : saved) track.addEvent(event); track.sortEvents(); });
+            events.forEach((track, saved) -> track.addEvents(saved));
         };
     }
 
@@ -1401,7 +1398,7 @@ public class TimelineAudioService implements ContainerClipAudioSync, TimelineCli
     public List<AudioEvent> captureClipEvents(TimelineClip clip) {
         TimelineClip owner = linkedContainerClipsByAudioClip.getOrDefault(clip, clip);
         List<AudioEvent> copies = new ArrayList<>();
-        for (UUID id : linkedEventIdsByClip.getOrDefault(owner, List.of())) {
+        for (UUID id : linkedEventIdsByClip.getOrDefault(owner, Set.of())) {
             for (AudioTrack track : getAllAudioTracks()) {
                 AudioEvent event = track.getEventById(id);
                 if (event != null) {
@@ -1471,7 +1468,7 @@ public class TimelineAudioService implements ContainerClipAudioSync, TimelineCli
         if (clip == null || timelineModel == null) {
             return;
         }
-        if (suppressAutoCreate && linkedEventIdsByClip.getOrDefault(clip, List.of()).isEmpty()) {
+        if (suppressAutoCreate && linkedEventIdsByClip.getOrDefault(clip, Set.of()).isEmpty()) {
             return;
         }
         if (!isContainerClip(clip)) {
@@ -1588,7 +1585,7 @@ public class TimelineAudioService implements ContainerClipAudioSync, TimelineCli
         }
 
         // 优先：按“链接关系”精确移除（避免仅靠时间范围误删/漏删）
-        List<UUID> linked = linkedEventIdsByClip.remove(clip);
+        Set<UUID> linked = linkedEventIdsByClip.remove(clip);
         int removed = 0;
         if (linked != null && !linked.isEmpty()) {
             for (UUID id : linked) {

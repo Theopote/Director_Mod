@@ -5,6 +5,7 @@ import com.director.timeline.model.TimelineClip;
 import com.director.timeline.model.TimelineModel;
 import com.director.timeline.model.TimelineSelectable;
 import com.director.timeline.model.TimelineTrack;
+import com.director.timeline.model.audio.AudioTrack;
 import com.director.ui.timeline.render.TimelineRenderer;
 
 import java.util.List;
@@ -175,8 +176,8 @@ public final class TimelineHitTest {
             float trackBottom,
             float timeAtMouse
     ) {
-        List<TimelineClip> clips = track.getClips();
-        if (clips == null || clips.isEmpty()) {
+        List<TimelineClip> clips = track.getClipsInRange(timeAtMouse, timeAtMouse);
+        if (clips.isEmpty()) {
             return TimelineHitResult.empty(timeAtMouse);
         }
 
@@ -218,20 +219,22 @@ public final class TimelineHitTest {
             float trackTop,
             float trackBottom
     ) {
-        List<TimelineClip> clips = track.getClips();
-        if (clips == null || clips.isEmpty()) {
-            return TimelineHitResult.none();
-        }
-
         float pps = model.getPixelsPerSecond();
         float scrollX = model.getScrollX();
+        float hitRadius = TimelineRenderer.getKeyframeHitRadius();
+        float mouseTime = renderer.xToTime(mouseX, contentX);
+        float timeRadius = hitRadius / Math.max(pps, 0.0001f);
+        List<TimelineClip> clips = track.getClipsInRange(mouseTime - timeRadius, mouseTime + timeRadius);
+        if (clips.isEmpty()) {
+            return TimelineHitResult.none();
+        }
 
         float bestDistSq = Float.MAX_VALUE;
         TimelineClip bestClip = null;
         com.director.timeline.model.clip.ClipKeyframe bestClipKeyframe = null;
+        float centerY = trackTop + (TimelineRenderer.getTrackHeight() / 2.0f);
 
         for (TimelineClip clip : clips) {
-            float centerY = trackTop + (TimelineRenderer.getTrackHeight() / 2.0f);
 
             if (clip instanceof com.director.timeline.model.entity.EntityTimelineClip) {
                 continue;
@@ -423,8 +426,14 @@ public final class TimelineHitTest {
         // ⭐ 音频轨道：使用更小的命中半径，让音频片段更容易被选中
         boolean isAudioTrack = track.getType() == com.director.timeline.model.TrackType.AUDIO;
         float hitRadius = isAudioTrack ? 3.0f : TimelineRenderer.getKeyframeHitRadius();
+        Iterable<? extends TimelineSelectable> keyframes = track.getAutomationKeyframes();
+        if (track instanceof AudioTrack audioTrack) {
+            float mouseTime = renderer.xToTime(mouseX, contentX);
+            float timeRadius = hitRadius / Math.max(pps, 0.0001f);
+            keyframes = audioTrack.getEventsInRange(mouseTime - timeRadius, mouseTime + timeRadius);
+        }
 
-        for (TimelineSelectable keyframe : track.getAutomationKeyframes()) {
+        for (TimelineSelectable keyframe : keyframes) {
             if (keyframe == null) continue;
 
             float keyTime = keyframe.getStartTime();

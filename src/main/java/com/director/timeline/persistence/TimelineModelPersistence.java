@@ -1100,6 +1100,7 @@ public class TimelineModelPersistence {
             model.addTrack(track);
 
             // 恢复轨道级自动化关键帧
+            List<AudioEvent> audioEvents = track instanceof AudioTrack ? new ArrayList<>() : null;
             if (trackDTO.automationKeyframes != null) {
                 for (AutomationKeyframeDTO kdto : trackDTO.automationKeyframes) {
                     if (kdto == null || kdto.type == null) continue;
@@ -1215,7 +1216,11 @@ public class TimelineModelPersistence {
                             }
                             case "AudioEvent" -> {
                                 AudioEvent ae = getAudioEvent(kdto);
-                                track.addAutomationKeyframe(ae);
+                                if (audioEvents != null) {
+                                    audioEvents.add(ae);
+                                } else {
+                                    track.addAutomationKeyframe(ae);
+                                }
                             }
                             default -> {
                                 // 未知类型：忽略，避免加载失败
@@ -1226,6 +1231,9 @@ public class TimelineModelPersistence {
                                 kdto.type, kdto.time, e.getMessage());
                     }
                 }
+            }
+            if (track instanceof AudioTrack audioTrack) {
+                audioTrack.addEvents(audioEvents);
             }
             
             // 恢复所有片段

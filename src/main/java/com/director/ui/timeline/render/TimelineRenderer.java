@@ -928,6 +928,8 @@ public class TimelineRenderer {
             int[] visibleRange = math.getVisibleTrackRange(trackCount);
             int startIndex = visibleRange[0];
             int endIndex = visibleRange[1];
+            float visibleStartTime = math.xToTime(contentX);
+            float visibleEndTime = math.xToTime(contentX + contentW);
 
             if (startIndex < 0) return;
 
@@ -953,7 +955,7 @@ public class TimelineRenderer {
                 // ★ 性能优化：在渲染所有 clip 前更新一次鼠标位置
                 clipRenderer.updateMousePosition();
                 drawList.pushClipRect(contentX, trackY, contentX + contentW, trackY + headerHeight, true);
-                for (TimelineClip clip : track.getClips()) {
+                for (TimelineClip clip : track.getClipsInRange(visibleStartTime, visibleEndTime)) {
                     float offset = clipBandOffset(clip, headerHeight);
                     clipRenderer.renderClip(drawList, clip, track, idx, contentX, trackY + offset,
                             clipBandHeight(headerHeight), contentW);
