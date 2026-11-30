@@ -108,6 +108,7 @@ public class DollyPathClipPropertyAdapter implements IPropertyAdapter<DollyPathC
         
         // ========== Advanced ==========
         modified |= renderAdvancedSection(clip);
+        modified |= CameraLookAtActorProperty.render(clip);
         
         // ⭐ 性能优化：如果值被外部修改，同步更新缓存
         if (!modified) {

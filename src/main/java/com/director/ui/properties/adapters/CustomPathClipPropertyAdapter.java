@@ -62,6 +62,7 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
         ImGui.separator();
 
         renderKeyframeSection(clip);
+        modified |= CameraLookAtActorProperty.render(clip);
 
         if (modified) {
             TimelineCameraController.getInstance().onKeyframeChanged();

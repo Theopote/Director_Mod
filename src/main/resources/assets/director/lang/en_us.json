@@ -1,4 +1,8 @@
 {
+  "gui.director.camera.look_at_actor": "Look at actor",
+  "gui.director.camera.look_at_actor_none": "Use shot orientation",
+  "gui.director.camera.look_at_actor_missing": "Actor unavailable",
+  "gui.director.camera.default_interpolation": "Default position interpolation",
   "gui.director.camera.capture_controlled": "Release timeline camera control before capturing a keyframe.",
   "gui.director.camera.capture_unavailable": "The current camera view could not be captured.",
   "gui.director.camera.path_overlap": "Camera clips on the same track cannot overlap.",
@@ -1285,7 +1289,7 @@
   "gui.director.properties.adapter.camera.keyframe.key_type": "Keyframe Type",
   "gui.director.properties.adapter.camera.keyframe.key_type_tooltip": "Controls corner behavior, handle requirements, and UI hints",
   "gui.director.properties.adapter.camera.keyframe.position_curve": "Position Curve",
-  "gui.director.properties.adapter.camera.keyframe.position_curve_tooltip": "Controls position interpolation:\n- Default: Catmull-Rom, or Bezier if either keyframe is set to Manual Bezier\n- Linear: straight line\n- Catmull-Rom: auto smooth\n- Bezier: editable handles\n- Step/Hold: hold previous keyframe",
+  "gui.director.properties.adapter.camera.keyframe.position_curve_tooltip": "Controls position interpolation:\n- Default: track interpolation, or Bezier if either keyframe is set to Manual Bezier\n- Linear: straight line\n- Catmull-Rom: auto smooth\n- Bezier: editable handles\n- Step/Hold: hold previous keyframe",
   "gui.director.properties.adapter.camera.keyframe.rotation_curve": "Rotation Curve",
   "gui.director.properties.adapter.camera.keyframe.rotation_curve_tooltip": "Controls camera rotation interpolation:\n- Default: derived from position curve\n- Linear: quaternion slerp\n- Bezier: ease in and out along the shortest rotation\n- Catmull-Rom: Squad using neighboring keys\n- Step: hold previous frame",
   "gui.director.properties.adapter.camera.keyframe.rotation_default": "Default (follow position curve)",

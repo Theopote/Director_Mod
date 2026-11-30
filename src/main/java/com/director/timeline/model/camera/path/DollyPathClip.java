@@ -361,6 +361,7 @@ public class DollyPathClip extends CameraPathClip {
             copy.setAlignStartToCurrentPosition(false);
         }
         copy.setEnabled(isEnabled());
+        copy.setLookAtActorId(getLookAtActorId());
         return copy;
     }
     

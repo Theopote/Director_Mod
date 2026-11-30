@@ -155,6 +155,7 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
         // ⭐ 实时预览：如果参数被修改且播放头在当前 clip 上，立即更新摄像机
         // 捕获视角时只写参数，不预览（否则会立刻用轨道采样覆盖玩家视角）
         modified |= editCommit.endFrame();
+        modified |= CameraLookAtActorProperty.render(clip);
         if ((modified || numericChanged) && isPlayheadOnClip && !suppressPreviewAfterCapture) {
             updateCameraPreview(clip);
         }

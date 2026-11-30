@@ -165,6 +165,7 @@ public class TimelineModelPersistence {
         /** 摄像机路径片段列表 */
         public List<PathClipDTO> pathClips = new ArrayList<>();
         public CameraViewportDTO cameraViewport;
+        public String cameraDefaultInterpolation;
         public boolean locked = false;
         public boolean visible = true;
         public int zOrder = 0;
@@ -531,6 +532,7 @@ public class TimelineModelPersistence {
      * 摄像机路径片段 DTO
      */
     public static final class PathClipDTO {
+        public String lookAtActorId;
         public String type; // CameraPathType.name() (ORBIT, DOLLY, CRANE, etc.)
         public String name;
         public float startTime;
@@ -713,8 +715,10 @@ public class TimelineModelPersistence {
             TrackDTO trackDTO = new TrackDTO();
             trackDTO.name = track.getName();
             trackDTO.typeName = track.getType() != null ? track.getType().name() : null;
-            if (track.getType() == TrackType.CAMERA)
+            if (track.getType() == TrackType.CAMERA) {
                 trackDTO.cameraViewport = CameraViewportDTO.from(track.getCameraViewportProfile());
+                trackDTO.cameraDefaultInterpolation = track.getCameraDefaultInterpolation().name();
+            }
             trackDTO.locked = track.isLocked();
             trackDTO.visible = track.isVisible();
             trackDTO.zOrder = track.getZOrder();
@@ -903,6 +907,8 @@ public class TimelineModelPersistence {
                 pathClipDTO.startTime = pathClip.getStartTime();
                 pathClipDTO.endTime = pathClip.getEndTime();
                 pathClipDTO.enabled = pathClip.isEnabled();
+                if (pathClip.getLookAtActorId() != null)
+                    pathClipDTO.lookAtActorId = pathClip.getLookAtActorId().toString();
                 
                 // 根据类型保存特定参数
                 switch (pathClip) {
@@ -1476,6 +1482,8 @@ public class TimelineModelPersistence {
                         
                         if (pathClip != null) {
                             pathClip.setEnabled(pathClipDTO.enabled);
+                            pathClip.setLookAtActorId(ParseUtils.uuidOrNull(pathClipDTO.lookAtActorId,
+                                    "CameraPathClip.lookAtActorId"));
                             track.addCameraPathClip(pathClip);
                         }
                     } catch (RuntimeException e) {
@@ -2163,8 +2171,12 @@ public class TimelineModelPersistence {
         } else {
             track = new TimelineTrack(trackDTO.name, type);
         }
-        if (type == TrackType.CAMERA && trackDTO.cameraViewport != null)
-            trackDTO.cameraViewport.applyTo(track.getCameraViewportProfile());
+        if (type == TrackType.CAMERA) {
+            if (trackDTO.cameraViewport != null) trackDTO.cameraViewport.applyTo(track.getCameraViewportProfile());
+            if (trackDTO.cameraDefaultInterpolation != null)
+                ParseUtils.setEnumIfValid(trackDTO.cameraDefaultInterpolation, CameraKeyframe.SegmentPathType.class,
+                        "CameraDefaultInterpolation", track::setCameraDefaultInterpolation);
+        }
         track.setLocked(trackDTO.locked);
         track.setVisible(trackDTO.visible);
         track.setZOrder(trackDTO.zOrder);

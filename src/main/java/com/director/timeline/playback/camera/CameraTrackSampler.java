@@ -13,6 +13,7 @@ import org.slf4j.LoggerFactory;
 
 import java.util.*;
 import java.util.function.DoubleSupplier;
+import java.util.function.BiFunction;
 
 /**
  * CameraTrackSampler v1.0
@@ -72,13 +73,19 @@ public final class CameraTrackSampler {
     }
 
     private final DoubleSupplier defaultFov;
+    private final BiFunction<UUID, Float, Vec3d> actorEyeAt;
 
     public CameraTrackSampler() {
         this(() -> CameraSample.EMPTY.fov());
     }
 
     CameraTrackSampler(DoubleSupplier defaultFov) {
+        this(defaultFov, (actorId, time) -> null);
+    }
+
+    CameraTrackSampler(DoubleSupplier defaultFov, BiFunction<UUID, Float, Vec3d> actorEyeAt) {
         this.defaultFov = defaultFov;
+        this.actorEyeAt = actorEyeAt;
     }
 
     /**
@@ -221,13 +228,15 @@ public final class CameraTrackSampler {
         // A custom shot is self-contained. A keys-only track likewise needs no clip entry state.
         var activeClip = source.findActivePathClip(time);
         if (activeClip instanceof CustomPathClip custom && !custom.getKeyframes().isEmpty()) {
-            return sampleDetachedKeys(custom.getKeyframes(), time);
+            return sampleDetachedKeys(custom.getKeyframes(), time, source.getCameraDefaultInterpolation())
+                    .map(sample -> aimAtActor(custom, sample, time));
         }
         if (!source.hasCameraPathClips()) {
-            return sampleDetachedKeys(frames, time);
+            return sampleDetachedKeys(frames, time, source.getCameraDefaultInterpolation());
         }
 
         var track=new TimelineTrack(source.getName(),com.director.timeline.model.TrackType.CAMERA);
+        track.setCameraDefaultInterpolation(source.getCameraDefaultInterpolation());
         for(var clip:source.getCameraPathClips()) {
             var copy=clip.copy();
             if(clip instanceof com.director.timeline.model.camera.path.DollyPathClip original && copy instanceof com.director.timeline.model.camera.path.DollyPathClip value)
@@ -236,15 +245,17 @@ public final class CameraTrackSampler {
                 value.setAlignStartToCurrentPosition(original.isAlignStartToCurrentPosition());
             track.addCameraPathClip(copy);
         }
-        var query=new CameraTrackSampler(defaultFov);query.setCameraTrack(track);
+        var query=new CameraTrackSampler(defaultFov, actorEyeAt);query.setCameraTrack(track);
         query.setKeyframes(frames.stream().map(CameraKeyframe::copy).toList());
         query.entrySeed=entrySeed;query.allowRuntimeSeed=false;
         return query.sample(time);
     }
 
-    private static Optional<CameraSample> sampleDetachedKeys(Collection<CameraKeyframe> frames, float time) {
+    private static Optional<CameraSample> sampleDetachedKeys(Collection<CameraKeyframe> frames, float time,
+                                                             CameraKeyframe.SegmentPathType interpolation) {
         if (frames.isEmpty()) return Optional.empty();
         var path = new TimelineCameraPathManager();
+        path.setDefaultInterpolation(interpolation);
         path.setKeyframes(frames.stream().map(CameraKeyframe::copy).toList());
         return path.sample(time);
     }
@@ -273,7 +284,17 @@ public final class CameraTrackSampler {
      * @param timeSeconds 时间（秒）
      * @return 如果成功采样则返回 CameraSample，否则返回 empty
      */
+    private CameraKeyframe.SegmentPathType trackInterpolation() {
+        return cameraTrack == null ? CameraKeyframe.SegmentPathType.CATMULL_ROM
+                : cameraTrack.getCameraDefaultInterpolation();
+    }
+
     private Optional<CameraSample> sampleAtTime(float timeSeconds) {
+        if (pathManager.setDefaultInterpolation(trackInterpolation())) {
+            entries.clear();
+            lastActivePathClip = null;
+            entryOrientationClip = null;
+        }
         // ⭐ 优先检查 Path Clip
         CameraPathClip activePathClip = null;
         if (cameraTrack != null && cameraTrack.hasCameraPathClips()) {
@@ -322,11 +343,11 @@ public final class CameraTrackSampler {
 
         if (activePathClip != null) {
             if (activePathClip instanceof CustomPathClip customPathClip) {
-                CameraSample customSample = customPathClip.sampleCamera(timeSeconds);
+                CameraSample customSample = customPathClip.sampleCamera(timeSeconds, trackInterpolation());
                 if (customSample != null) {
                     lastActivePathClip = activePathClip;
-                    lastSample = customSample;
-                    return Optional.of(customSample);
+                    lastSample = aimAtActor(activePathClip, customSample, timeSeconds);
+                    return Optional.of(lastSample);
                 }
             }
             // 使用 Path Clip 计算位置和朝向
@@ -486,9 +507,9 @@ public final class CameraTrackSampler {
         } else {
             lastActivePathClip = activePathClip;
         }
-        lastSample = result;
+        lastSample = aimAtActor(activePathClip, result, timeSeconds);
 
-        return Optional.of(result);
+        return Optional.of(lastSample);
     }
 
     /**
@@ -529,6 +550,20 @@ public final class CameraTrackSampler {
         } finally { resolving.remove(enteringClip); }
     }
 
+    private CameraSample aimAtActor(CameraPathClip clip, CameraSample sample, float time) {
+        if (clip == null || clip.getLookAtActorId() == null) return sample;
+        var eye = actorEyeAt.apply(clip.getLookAtActorId(), time);
+        if (eye == null) return sample;
+        var delta = eye.subtract(sample.position());
+        double lengthSquared = delta.lengthSquared();
+        if (!Double.isFinite(lengthSquared) || lengthSquared < 1e-10) return sample;
+        double horizontal = Math.hypot(delta.x, delta.z);
+        float yaw = horizontal < 1e-5 ? sample.yaw() : (float) Math.toDegrees(Math.atan2(-delta.x, delta.z));
+        float pitch = (float) Math.toDegrees(Math.atan2(-delta.y, horizontal));
+        return new CameraSample(sample.position(), yaw, pitch, sample.roll(), sample.fov(), sample.nearPlane(),
+                sample.farPlane(), sample.depthOfFieldEnabled(), sample.focusDistance(), sample.aperture());
+    }
+
     /** Holds the preceding shot only in gaps bounded by two enabled clips. */
     private Optional<CameraSample> sampleGap(float timeSeconds) {
         if (cameraTrack == null || !Float.isFinite(timeSeconds)) return Optional.empty();
@@ -543,9 +578,10 @@ public final class CameraTrackSampler {
                 previous = clip;
             }
         }
-        return hasFollowingClip && previous != null
-                ? samplePredecessorAt(previous.getEndTime(), previous)
-                : Optional.empty();
+        if (!hasFollowingClip || previous == null) return Optional.empty();
+        var heldClip = previous;
+        float endpoint = heldClip.getEndTime();
+        return samplePredecessorAt(endpoint, heldClip).map(sample -> aimAtActor(heldClip, sample, endpoint));
     }
 
     /**
@@ -562,7 +598,7 @@ public final class CameraTrackSampler {
         }
 
         if (activePathClip instanceof CustomPathClip customPathClip) {
-            CameraSample customSample = customPathClip.sampleCamera(timeSeconds);
+            CameraSample customSample = customPathClip.sampleCamera(timeSeconds, trackInterpolation());
             if (customSample != null) {
                 return Optional.of(customSample);
             }

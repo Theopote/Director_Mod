@@ -1,4 +1,8 @@
 {
+  "gui.director.camera.look_at_actor": "朝向演员",
+  "gui.director.camera.look_at_actor_none": "使用镜头原有朝向",
+  "gui.director.camera.look_at_actor_missing": "演员不可用",
+  "gui.director.camera.default_interpolation": "默认位置插值",
   "gui.director.camera.capture_controlled": "请先释放时间线的摄像机控制，再捕捉关键帧。",
   "gui.director.camera.capture_unavailable": "无法捕捉当前摄像机视角。",
   "gui.director.camera.path_overlap": "同一轨道上的摄像机片段不能重叠。",
@@ -1285,7 +1289,7 @@
   "gui.director.properties.adapter.camera.keyframe.key_type": "关键帧类型",
   "gui.director.properties.adapter.camera.keyframe.key_type_tooltip": "决定关键帧 UI、拐角行为、是否需要控制柄等",
   "gui.director.properties.adapter.camera.keyframe.position_curve": "位置曲线",
-  "gui.director.properties.adapter.camera.keyframe.position_curve_tooltip": "控制位置的插值方式：\n- Default：通常使用 Catmull-Rom，任一端为手动贝塞尔时使用 Bezier\n- Linear：直线\n- Catmull-Rom：自动平滑\n- Bezier：可用控制柄\n- Step/Hold：保持上一关键帧",
+  "gui.director.properties.adapter.camera.keyframe.position_curve_tooltip": "控制位置的插值方式：\n- Default：采用轨道默认插值，任一端为手动贝塞尔时使用 Bezier\n- Linear：直线\n- Catmull-Rom：自动平滑\n- Bezier：可用控制柄\n- Step/Hold：保持上一关键帧",
   "gui.director.properties.adapter.camera.keyframe.rotation_curve": "旋转曲线",
   "gui.director.properties.adapter.camera.keyframe.rotation_curve_tooltip": "控制摄像机旋转的插值：\n- Default：由位置曲线推导\n- Linear：四元数 Slerp\n- Bezier：沿最短旋转弧缓入缓出\n- Catmull-Rom：根据相邻关键帧进行 Squad 插值\n- Step：维持上一帧",
   "gui.director.properties.adapter.camera.keyframe.rotation_default": "Default（跟随位置曲线）",

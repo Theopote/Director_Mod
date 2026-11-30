@@ -10,6 +10,7 @@ import com.director.ui.theme.UITheme;
 import com.director.timeline.model.TrackType;
 import com.director.timeline.model.TimelineTrack;
 import com.director.timeline.model.camera.CameraViewportProfile;
+import com.director.timeline.model.camera.CameraKeyframe.SegmentPathType;
 import imgui.ImGui;
 import imgui.type.ImBoolean;
 import imgui.type.ImInt;
@@ -60,6 +61,17 @@ public class CameraTrackPropertyAdapter implements IPropertyAdapter<TimelineTrac
         UITheme.title(Icons.CAMERA + " "
                 + CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.TITLE));
         UITheme.spacingSmall();
+
+        var choices = new SegmentPathType[]{SegmentPathType.LINEAR, SegmentPathType.CATMULL_ROM,
+                SegmentPathType.BEZIER, SegmentPathType.STEP};
+        var currentInterpolation = new ImInt(java.util.Arrays.asList(choices)
+                .indexOf(track.getCameraDefaultInterpolation()));
+        String[] labels = java.util.Arrays.copyOfRange(CameraPropertyAdapterI18n.segmentPathTypeLabels(), 1, 5);
+        if (ImGui.combo(CameraPropertyAdapterI18n.tr("gui.director.camera.default_interpolation"),
+                currentInterpolation, labels)) {
+            track.setCameraDefaultInterpolation(choices[currentInterpolation.get()]);
+            modifiedRef[0] = true;
+        }
 
         if (Card.begin("camera.track.section_aspect", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.SECTION_ASPECT))) {
             renderAspectRatioSection(profile, modifiedRef);

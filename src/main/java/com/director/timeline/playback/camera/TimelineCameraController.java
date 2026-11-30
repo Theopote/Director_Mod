@@ -41,7 +41,9 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
     private static final TimelineCameraController INSTANCE = new TimelineCameraController();
 
     /** 每帧采样用的核心工具（仅对 activeTrack 的关键帧生效） */
-    private final CameraTrackSampler sampler = new CameraTrackSampler(CameraAccessor::configuredFov);
+    private final CameraTrackSampler sampler = new CameraTrackSampler(CameraAccessor::configuredFov,
+            (actorId, time) -> com.director.actor.runtime.ActorRuntimeController.getInstance()
+                    .sampleHistoricalActorEye(actorId, time));
 
     /** 用于 UI / 世界渲染的路径采样管理 */
     private final TimelineCameraPathManager pathManager = new TimelineCameraPathManager();
@@ -184,6 +186,7 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         List<CameraKeyframe> pathPreviewKeyframes = collectAllCameraKeyframes(activeTrack);
         sampler.setKeyframes(trackKeyframes);
         sampler.setCameraTrack(activeTrack);
+        pathManager.setDefaultInterpolation(activeTrack.getCameraDefaultInterpolation());
         pathManager.setKeyframes(pathPreviewKeyframes);
         pathManager.markPathDirty();
 

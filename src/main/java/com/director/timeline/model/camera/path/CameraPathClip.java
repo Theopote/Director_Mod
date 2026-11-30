@@ -40,6 +40,15 @@ public abstract class CameraPathClip implements TimelineSelectable {
     private float startTime;
     private float endTime;
     private boolean enabled = true;
+    private UUID lookAtActorId;
+
+    public UUID getLookAtActorId() {
+        return lookAtActorId;
+    }
+
+    public void setLookAtActorId(UUID actorId) {
+        lookAtActorId = actorId;
+    }
     
     public CameraPathClip(String name, float startTime, float endTime) {
         this.id = UUID.randomUUID();

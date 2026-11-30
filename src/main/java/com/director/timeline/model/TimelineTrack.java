@@ -65,6 +65,19 @@ public class TimelineTrack {
     // ========== 摄像机属性（仅对摄像机轨道有效）==========
     /** 摄像机视口配置（画幅比例、安全区、预览分辨率等） */
     private CameraViewportProfile cameraViewportProfile;
+    private CameraKeyframe.SegmentPathType cameraDefaultInterpolation = CameraKeyframe.SegmentPathType.CATMULL_ROM;
+
+    public CameraKeyframe.SegmentPathType getCameraDefaultInterpolation() {
+        return cameraDefaultInterpolation;
+    }
+
+    public void setCameraDefaultInterpolation(CameraKeyframe.SegmentPathType interpolation) {
+        cameraDefaultInterpolation = switch (interpolation == null ? CameraKeyframe.SegmentPathType.DEFAULT : interpolation) {
+            case DEFAULT -> CameraKeyframe.SegmentPathType.CATMULL_ROM;
+            case HOLD -> CameraKeyframe.SegmentPathType.STEP;
+            default -> interpolation;
+        };
+    }
     
     /** 摄像机路径片段列表（仅对摄像机轨道有效，用于程序化路径生成） */
     private final List<CameraPathClip> cameraPathClips = new ArrayList<>();

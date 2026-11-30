@@ -35,7 +35,20 @@ public final class TimelineCameraPathManager {
     private final List<CameraKeyframe> keyframes = new ArrayList<>();
 
     /** 全局默认轨迹类型 */
-    private static final SegmentInterpolation DEFAULT_INTERPOLATION = SegmentInterpolation.CATMULL_ROM;
+    private SegmentInterpolation defaultInterpolation = SegmentInterpolation.CATMULL_ROM;
+
+    public boolean setDefaultInterpolation(CameraKeyframe.SegmentPathType interpolation) {
+        var resolved = switch (interpolation) {
+            case LINEAR -> SegmentInterpolation.LINEAR;
+            case BEZIER -> SegmentInterpolation.BEZIER;
+            case STEP, HOLD -> SegmentInterpolation.STEP;
+            case CATMULL_ROM, DEFAULT -> SegmentInterpolation.CATMULL_ROM;
+        };
+        if (defaultInterpolation == resolved) return false;
+        defaultInterpolation = resolved;
+        markPathDirty();
+        return true;
+    }
 
     // ======================= 可视化采样缓存 =======================
     /** 调试轨迹采样点缓存（世界坐标）。仅用于可视化渲染，不参与实际采样。 */
@@ -88,10 +101,7 @@ public final class TimelineCameraPathManager {
         }
 
         // STEP 全局模式
-        if (DEFAULT_INTERPOLATION == SegmentInterpolation.STEP) {
-            CameraKeyframe stepKey = findStepKeyframe(timeSeconds);
-            return Optional.of(toSample(stepKey));
-        }
+
 
         // 找到 time 所在的关键帧区间 [prev, next]
         int nextIndex = findNextKeyframeIndex(timeSeconds);
@@ -120,7 +130,7 @@ public final class TimelineCameraPathManager {
 
         // ⭐ 每段使用"起始"关键帧（k0）的 SegmentPathType 决定插值方式
         // 每个关键帧可以独立设置插值类型（LINEAR / CATMULL_ROM / BEZIER / STEP / HOLD）
-        // 如果关键帧的 segmentType 为 DEFAULT，则使用全局 DEFAULT_INTERPOLATION（默认为 CATMULL_ROM）
+        // 如果关键帧的 segmentType 为 DEFAULT，则使用全局 defaultInterpolation（默认为 CATMULL_ROM）
         SegmentInterpolation segmentType = resolveSegmentType(k0, k1);
 
         // HOLD：从当前关键帧起，强制阶梯（保持当前值）
@@ -148,19 +158,6 @@ public final class TimelineCameraPathManager {
             }
         }
         return keyframes.size();
-    }
-
-    /** STEP 模式：落在哪个区间就使用前一个关键帧；在第一个关键帧之前，则使用第一个。 */
-    private CameraKeyframe findStepKeyframe(float timeSeconds) {
-        CameraKeyframe previous = keyframes.getFirst();
-        for (int i = 1; i < keyframes.size(); i++) {
-            CameraKeyframe current = keyframes.get(i);
-            if (timeSeconds < current.getTime()) {
-                break;
-            }
-            previous = current;
-        }
-        return previous;
     }
 
     private CameraSample sampleLinear(int prevIndex, int nextIndex, float t) {
@@ -387,7 +384,7 @@ public final class TimelineCameraPathManager {
     /**
      * ⭐ 解析关键帧的段类型
      * 
-     * <p>关键帧的 SegmentPathType 优先于全局 DEFAULT_INTERPOLATION：
+     * <p>关键帧的 SegmentPathType 优先于全局 defaultInterpolation：
      * <ul>
      *   <li>如果关键帧设置了 LINEAR / CATMULL_ROM / BEZIER / STEP / HOLD，使用该设置</li>
      *   <li>DEFAULT 段在任一端为手动贝塞尔时使用贝塞尔，否则使用全局默认类型</li>
@@ -396,11 +393,11 @@ public final class TimelineCameraPathManager {
      * <p>这确保了属性面板和右键菜单对插值类型的修改会立即生效。
      */
     private SegmentInterpolation resolveSegmentType(CameraKeyframe k0, CameraKeyframe k1) {
-        if (k0 == null) return DEFAULT_INTERPOLATION;
+        if (k0 == null) return defaultInterpolation;
         return switch (k0.getSegmentType()) {
             case DEFAULT -> safeKeyType(k0) == CameraKeyframe.KeyType.MANUAL_BEZIER
                     || safeKeyType(k1) == CameraKeyframe.KeyType.MANUAL_BEZIER
-                    ? SegmentInterpolation.BEZIER : DEFAULT_INTERPOLATION;
+                    ? SegmentInterpolation.BEZIER : defaultInterpolation;
             case LINEAR -> SegmentInterpolation.LINEAR;
             case CATMULL_ROM -> SegmentInterpolation.CATMULL_ROM;
             case BEZIER -> SegmentInterpolation.BEZIER;

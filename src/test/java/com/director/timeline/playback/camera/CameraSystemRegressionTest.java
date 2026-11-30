@@ -58,18 +58,23 @@ class CameraSystemRegressionTest {
         customProfile.setCustomAspectW(5);
         customProfile.setCustomAspectH(4);
         customProfile.setPreviewScalePolicy(CameraViewportProfile.PreviewScalePolicy.FILL);
+        custom.setCameraDefaultInterpolation(CameraKeyframe.SegmentPathType.STEP);
 
         var viewport = new TimelineViewportState();
         var persistence = new com.google.gson.Gson();
         var dto = com.director.timeline.persistence.TimelineModelPersistence.toDTO(
                 model(portrait, custom, new TimelineTrack("Legacy", TrackType.CAMERA)), viewport);
         dto.tracks.get(2).cameraViewport = null;
+        dto.tracks.get(2).cameraDefaultInterpolation = null;
         var decoded = persistence.fromJson(persistence.toJson(dto), dto.getClass());
         var restored = model();
         com.director.timeline.persistence.TimelineModelPersistence.fromDTO(decoded, restored, viewport);
         assertEquals(profile, restored.getTracks().get(0).getCameraViewportProfile());
         assertEquals(customProfile, restored.getTracks().get(1).getCameraViewportProfile());
         assertEquals(new CameraViewportProfile(), restored.getTracks().get(2).getCameraViewportProfile());
+        assertEquals(CameraKeyframe.SegmentPathType.STEP, restored.getTracks().get(1).getCameraDefaultInterpolation());
+        assertEquals(CameraKeyframe.SegmentPathType.CATMULL_ROM,
+                restored.getTracks().get(2).getCameraDefaultInterpolation());
     }
 
     @Test void restartingRelativeDollyUsesFreshEntryPosition() {
@@ -93,6 +98,29 @@ class CameraSystemRegressionTest {
         } finally {
             runtime.updateCurrentSample(previous);
         }
+    }
+
+    @Test void trackInterpolationAppliesToDefaultSegmentsInClipsAndTrackKeys() {
+        var track = new TimelineTrack("Camera", TrackType.CAMERA);
+        track.setCameraDefaultInterpolation(CameraKeyframe.SegmentPathType.STEP);
+        var start = key(0, 0);
+        start.setSegmentType(CameraKeyframe.SegmentPathType.DEFAULT);
+        var end = key(1, 100);
+        var sampler = new CameraTrackSampler();
+        sampler.setCameraTrack(track);
+        sampler.setKeyframes(List.of(start, end));
+        assertEquals(0, sampler.sample(.5f).orElseThrow().position().x);
+
+        var clip = new CustomPathClip("Shot", 0, 2);
+        clip.addKeyframe(start);
+        clip.addKeyframe(end);
+        track.addCameraPathClip(clip);
+        assertEquals(0, sampler.sample(.5f).orElseThrow().position().x);
+        assertEquals(0, sampler.sampleSnapshot(track, List.of(), .5f).orElseThrow().position().x);
+
+        start.setSegmentType(CameraKeyframe.SegmentPathType.LINEAR);
+        assertEquals(50, sampler.sample(.5f).orElseThrow().position().x);
+        assertEquals(50, sampler.sampleSnapshot(track, List.of(), .5f).orElseThrow().position().x);
     }
 
     @Test void stepReachesNextPositionAtExactKey() {
@@ -165,6 +193,38 @@ class CameraSystemRegressionTest {
         adjoining.undoResult();
         assertEquals(1, clip.getEndTime());
         assertEquals(.5f, clip.getKeyframes().getFirst().getStartTime());
+    }
+
+    @Test void actorAimUsesTimelineTimeAndPreservesPositionThroughSnapshotAndPersistence() {
+        var id = java.util.UUID.randomUUID();
+        var track = new TimelineTrack("Camera", TrackType.CAMERA);
+        var clip = new CustomPathClip("Shot", 0, 3);
+        var frame = key(0, 0);
+        frame.setRotation(new Vector3f(0, 15, 6));
+        clip.addKeyframe(frame);
+        clip.setLookAtActorId(id);
+        track.addCameraPathClip(clip);
+        assertEquals(id, clip.copy().getLookAtActorId());
+
+        var viewport = new TimelineViewportState();
+        var dto = com.director.timeline.persistence.TimelineModelPersistence.toDTO(model(track), viewport);
+        var restored = model();
+        com.director.timeline.persistence.TimelineModelPersistence.fromDTO(dto, restored, viewport);
+        var restoredTrack = restored.getTracks().getFirst();
+        assertEquals(id, restoredTrack.getCameraPathClips().getFirst().getLookAtActorId());
+
+        var sampler = new CameraTrackSampler(() -> 70, (actorId, time) -> {
+            assertEquals(id, actorId);
+            return time < 2 ? new Vec3d(time, 1, 1) : null;
+        });
+        sampler.setCameraTrack(restoredTrack);
+        var aimed = sampler.sample(1).orElseThrow();
+        assertEquals(-45, aimed.yaw(), 1e-4);
+        assertEquals(-35.26439, aimed.pitch(), 1e-4);
+        assertEquals(6, aimed.roll());
+        assertEquals(Vec3d.ZERO, aimed.position());
+        assertEquals(aimed, sampler.sampleSnapshot(restoredTrack, List.of(), 1).orElseThrow());
+        assertEquals(15, sampler.sample(2).orElseThrow().yaw());
     }
 
     @Test void adjoiningClipsChooseNextAtCut() {

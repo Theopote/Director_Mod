@@ -83,7 +83,12 @@ public class CustomPathClip extends CameraPathClip {
     }
 
     public CameraSample sampleCamera(float timeSeconds) {
+        return sampleCamera(timeSeconds, CameraKeyframe.SegmentPathType.CATMULL_ROM);
+    }
+
+    public CameraSample sampleCamera(float timeSeconds, CameraKeyframe.SegmentPathType interpolation) {
         rebuildIfDirty();
+        pathManager.setDefaultInterpolation(interpolation);
         return pathManager.sample(timeSeconds).orElse(null);
     }
 
@@ -140,6 +145,7 @@ public class CustomPathClip extends CameraPathClip {
             copy.addKeyframe(copyKeyframe(keyframe));
         }
         copy.setEnabled(isEnabled());
+        copy.setLookAtActorId(getLookAtActorId());
         return copy;
     }
 

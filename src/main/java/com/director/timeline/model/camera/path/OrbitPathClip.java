@@ -559,6 +559,7 @@ public class OrbitPathClip extends CameraPathClip {
             copy.setCachedHeight(cachedHeight);
         }
         copy.setEnabled(isEnabled());
+        copy.setLookAtActorId(getLookAtActorId());
         return copy;
     }
     
