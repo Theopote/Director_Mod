@@ -582,7 +582,8 @@ class ContainerTreeInteractionHandler {
         } else {
             boolean disabled = isTimelineControlled(container);
             boolean hidden = container.getState() == com.director.core.container.ContainerState.HIDDEN;
-            renderMenuItem(hidden ? tr(DirectorLang.ContainerPanel.ContextMenu.SHOW) : hideLabel, "V", disabled,
+            renderMenuItem(hidden ? tr(DirectorLang.ContainerPanel.ContextMenu.SHOW) : hideLabel, "V",
+                disabled || container.isLocked(),
                 () -> controller.toggleContainerState(container.getId()));
 
             boolean locked = container.isLocked();
@@ -644,7 +645,7 @@ class ContainerTreeInteractionHandler {
         return false;
     }
 
-    private boolean isTimelineControlled(Container container) {
+    boolean isTimelineControlled(Container container) {
         if (container == null) {
             return false;
         }

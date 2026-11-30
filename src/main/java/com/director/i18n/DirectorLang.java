@@ -1971,6 +1971,7 @@ public final class DirectorLang {
             public static final String UNLOCK_CONTAINER = "gui.director.container.tree.unlock_container";
             public static final String LOCK_CONTAINER = "gui.director.container.tree.lock_container";
             public static final String VISIBILITY_TIMELINE_TOOLTIP = "gui.director.container.tree.visibility_timeline_tooltip";
+            public static final String VISIBILITY_LOCKED_TOOLTIP = "gui.director.container.tree.visibility_locked_tooltip";
             public static final String SHOW_CONTAINER_TOOLTIP = "gui.director.container.tree.show_container_tooltip";
             public static final String HIDE_CONTAINER_TOOLTIP = "gui.director.container.tree.hide_container_tooltip";
             public static final String TOOLTIP_NAME = "gui.director.container.tree.tooltip_name";

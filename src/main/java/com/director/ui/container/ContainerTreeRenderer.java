@@ -485,28 +485,31 @@ class ContainerTreeRenderer {
             else ImGui.sameLine(iconRegionStart + ICON_BUTTON_SIZE + ImGui.getStyle().getItemSpacing().x);
             boolean isLocallyHidden = container.getState() == com.director.core.container.ContainerState.HIDDEN;
             String visIcon = isLocallyHidden ? Icons.INVISIBLE : Icons.VISIBLE;
-            int visColor = isLocallyHidden || !container.isEffectivelyVisible()
+            boolean visibilityTimelineControlled = interactionHandler.isTimelineControlled(container);
+            boolean visibilityDisabled = visibilityTimelineControlled || container.isLocked();
+            int visColor = visibilityDisabled || !container.isEffectivelyVisible()
                     ? VISIBLE_DISABLED_COLOR : VISIBLE_COLOR;
 
-            if (isOnTimeline) {
+            if (visibilityDisabled) {
                 ImGui.beginDisabled();
             }
             try {
                 ImGui.invisibleButton("vis_btn", ICON_BUTTON_SIZE, ICON_BUTTON_SIZE);
                 visMin = ImGui.getItemRectMin();
                 visMax = ImGui.getItemRectMax();
-                visibilityClicked = ImGui.isItemClicked(ImGuiMouseButton.Left)
-                    || (!isOnTimeline && ImGui.isMouseClicked(ImGuiMouseButton.Left) && rectContainsScreen(visMin, visMax, mx, my));
-                visibilityHovered = ImGui.isItemHovered();
+                visibilityClicked = !visibilityDisabled && (ImGui.isItemClicked(ImGuiMouseButton.Left)
+                    || (ImGui.isMouseClicked(ImGuiMouseButton.Left) && rectContainsScreen(visMin, visMax, mx, my)));
+                visibilityHovered = ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled);
             } finally {
-                if (isOnTimeline) {
+                if (visibilityDisabled) {
                     ImGui.endDisabled();
-                    visibilityClicked = false;
                 }
             }
             if (visibilityHovered) {
-                if (isOnTimeline) {
+                if (visibilityTimelineControlled) {
                     ImGui.setTooltip(DirectorI18n.translate(DirectorLang.ContainerPanel.Tree.VISIBILITY_TIMELINE_TOOLTIP));
+                } else if (container.isLocked()) {
+                    ImGui.setTooltip(DirectorI18n.translate(DirectorLang.ContainerPanel.Tree.VISIBILITY_LOCKED_TOOLTIP));
                 } else {
                     ImGui.setTooltip(DirectorI18n.translate(
                         isLocallyHidden
