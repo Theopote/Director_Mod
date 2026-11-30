@@ -237,7 +237,7 @@ public final class PlaybackOrchestrator {
             }
         });
         runSubsystem("TimelineCameraController", () ->
-                TimelineCameraController.getInstance().updateOwnerAndSample(renderDelta));
+                TimelineCameraController.getInstance().updateOwnerAndSample());
         runSubsystem("TimelineWorldController", () ->
                 com.director.timeline.playback.time.TimelineWorldController.getInstance().update());
         runSubsystem("TimelineAudioController", () ->

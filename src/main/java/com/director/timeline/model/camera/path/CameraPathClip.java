@@ -7,13 +7,13 @@ import java.util.UUID;
 /**
  * CameraPathClip - 摄像机路径片段（抽象基类）
  * 
- * <p>表示一段"摄像机路径生成规则"，在 [startTime, endTime] 区间内决定摄像机如何运动。
+ * <p>表示一段"摄像机路径生成规则"，在 [startTime, endTime) 区间内决定摄像机如何运动。
  * 
  * <p>设计原则：
  * <ul>
  *   <li>Path Clip ≠ Keyframe：Keyframe 定义状态，Path Clip 定义运动方式</li>
  *   <li>Path Clip 是"有时长的对象"：必须有 startTime/endTime，Timeline 上是一个"块"</li>
- *   <li>Path Clip 是"可替换策略"：支持 FREE、ORBIT、DOLLY、CRANE 等不同模式</li>
+ *   <li>Path Clip 是"可替换策略"：支持 CUSTOM、ORBIT、DOLLY、CRANE 四种模式</li>
  *   <li>播放时"只读，不修改关键帧"：Path Clip 在运行时生成位置，但不写回 Keyframe</li>
  * </ul>
  * 

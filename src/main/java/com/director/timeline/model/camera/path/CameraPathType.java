@@ -15,12 +15,9 @@ public enum CameraPathType {
     /** 围绕路径（Orbit - 围绕中心点旋转） */
     ORBIT,
     
-    /** 推拉路径（Dolly - 沿直线移动，未来） */
+    /** 推拉路径（Dolly - 沿直线移动） */
     DOLLY,
     
-    /** 升降路径（Crane - 垂直移动，未来） */
-    CRANE,
-    
-    /** 沿轨道路径（Rail - 沿预设路径移动，未来） */
-    RAIL
+    /** 升降路径（Crane - 垂直移动） */
+    CRANE
 }

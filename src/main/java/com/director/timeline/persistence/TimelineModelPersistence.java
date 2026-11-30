@@ -1405,7 +1405,7 @@ public class TimelineModelPersistence {
                         com.director.timeline.model.camera.path.CameraPathClip pathClip = null;
                         
                         switch (pathClipDTO.type) {
-                            case "CUSTOM", "FREE" -> {
+                            case "CUSTOM", "FREE" -> { // FREE 是旧存档中的 CUSTOM 别名
                                 CustomPathClip custom = new CustomPathClip(
                                     pathClipDTO.name != null ? pathClipDTO.name : "Custom Path",
                                     pathClipDTO.startTime,

@@ -150,10 +150,9 @@ public final class CameraTrackSampler {
      * 为了保持兼容性，这里只负责采样，不推进时间。未来可以重构让 tick() 完全负责时间推进。
      * 
      * @param timelineModel 时间轴模型（提供时间与播放状态）
-     * @param deltaSec      帧间隔（秒）。当前未使用，保留用于未来扩展（如果 tick() 负责推进时间）
      * @return 如果成功采样则返回 CameraSample，否则返回 empty
      */
-    public Optional<CameraSample> tick(TimelineModel timelineModel, float deltaSec) {
+    public Optional<CameraSample> tick(TimelineModel timelineModel) {
         if (timelineModel == null) {
             return Optional.empty();
         }

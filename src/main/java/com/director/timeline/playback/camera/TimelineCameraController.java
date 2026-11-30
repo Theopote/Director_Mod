@@ -63,7 +63,6 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
     // scrubbing 状态完全由 TimelineModel.isScrubbing() 管理
 
     /** 帧间隔计时器：用于计算精确的 delta seconds */
-    private long lastUpdateNanoTime = 0L;
 
     private TimelineCameraController() {
         super(LOGGER, true);
@@ -221,8 +220,8 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         this.previewing = false;
         this.previewSample = null;
         ensureCameraDataBuilt();
-        // ⭐ 使用 tick() 统一入口（deltaSec=0，因为 scrubbing 不推进时间）
-        updateOwnerAndSample(0f);
+        // ⭐ 按当前播放头时间采样
+        updateOwnerAndSample();
         LOGGER.debug("[TimelineCameraController] 开始 scrubbing @ {}s", String.format("%.2f", timeSeconds));
     }
 
@@ -245,8 +244,8 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         }
 
         ensureCameraDataBuilt();
-        // ⭐ 使用 tick() 统一入口（deltaSec=0，因为 scrubbing 不推进时间）
-        updateOwnerAndSample(0f);
+        // ⭐ 按当前播放头时间采样
+        updateOwnerAndSample();
     }
 
     /**
@@ -274,7 +273,7 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
     public void startPlayback() {
         clearPreviewState();
         ensureCameraDataBuilt();
-        updateOwnerAndSample(0f);
+        updateOwnerAndSample();
     }
 
     /**
@@ -334,7 +333,7 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
      * ⭐ 修复：添加 synchronized，与 setActiveCameraTrack / init 等保持一致，
      *   避免并发读写 activeCameraTrack / previewing / timelineModel 导致状态撕裂。
      */
-    public synchronized void updateOwnerAndSample(float deltaSeconds) {
+    public synchronized void updateOwnerAndSample() {
         if (timelineModel == null) {
             CameraRuntime.getInstance().reset();
             CameraRenderOverride.publishTimelineActive(false);
@@ -347,7 +346,7 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         if (isValidTrack(activeTrack) && (playing || scrubbing || previewing)) {
             ensureCameraDataBuilt();
             if (playing || scrubbing) {
-                sampled = sampler.tick(timelineModel, 0f).orElse(null);
+                sampled = sampler.tick(timelineModel).orElse(null);
             } else {
                 if (previewSample == null) previewSample = sampler.sample(previewTimeSeconds).orElse(null);
                 sampled = previewSample;
@@ -406,23 +405,8 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         releaseCameraToPlayer();
     }
 
-    /**
-     * 兼容旧接口：沿用 update 名称，但委托给 updateOwnerAndSample。
-     * ⭐ 使用 System.nanoTime() 计算真实帧间隔（delta seconds），
-     *   避免 getTickProgress 返回的 tick 位置（非增量）被误用为时间差。
-     */
-    public synchronized void update() {
-        long now = System.nanoTime();
-        float delta;
-        if (lastUpdateNanoTime == 0L) {
-            delta = 1f / 60f; // 首帧使用合理默认值
-        } else {
-            delta = (now - lastUpdateNanoTime) / 1_000_000_000f;
-        }
-        lastUpdateNanoTime = now;
-        // 限制在合理范围内（防止暂停后巨大跳变）
-        delta = Math.min(delta, 0.5f);
-        updateOwnerAndSample(delta);
+    public void update() {
+        updateOwnerAndSample();
     }
 
     // ================== 预览相关 ==================
@@ -576,7 +560,7 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
                 timelineModel.setPlaying(state.playing());
             }
         }
-        updateOwnerAndSample(0f);
+        updateOwnerAndSample();
     }
 
     public synchronized void preparePlayerCameraForExport() {

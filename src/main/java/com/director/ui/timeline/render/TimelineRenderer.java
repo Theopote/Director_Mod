@@ -1184,7 +1184,6 @@ public class TimelineRenderer {
                 case CUSTOM -> TimelineColors.rgba(210, 210, 210, 240); // 自定义路径（选中）
                 case DOLLY -> TimelineColors.rgba(120, 255, 195, 240);  // 绿色（选中）
                 case CRANE -> TimelineColors.rgba(255, 210, 120, 240);  // 橙色（选中）
-                case RAIL -> TimelineColors.rgba(230, 180, 255, 240);   // 紫色（选中）
                 default -> TimelineColors.rgba(180, 180, 180, 240);     // 灰色（选中）
             };
         } else if (hovering) {
@@ -1194,7 +1193,6 @@ public class TimelineRenderer {
                 case CUSTOM -> TimelineColors.rgba(200, 200, 200, 200); // 自定义路径（hover）
                 case DOLLY -> TimelineColors.rgba(90, 255, 180, 200);   // 绿色（hover）
                 case CRANE -> TimelineColors.rgba(255, 200, 120, 200);  // 橙色（hover）
-                case RAIL -> TimelineColors.rgba(220, 170, 255, 200);  // 紫色（hover）
                 default -> TimelineColors.rgba(170, 170, 170, 200);     // 灰色（hover）
             };
         } else {
@@ -1204,7 +1202,6 @@ public class TimelineRenderer {
                 case CUSTOM -> TimelineColors.rgba(180, 180, 180, 180); // 自定义路径
                 case DOLLY -> TimelineColors.rgba(100, 255, 150, 180);  // 绿色
                 case CRANE -> TimelineColors.rgba(255, 180, 100, 180);  // 橙色
-                case RAIL -> TimelineColors.rgba(200, 150, 255, 180);   // 紫色
                 default -> TimelineColors.rgba(150, 150, 150, 180);      // 灰色（FREE 或其他）
             };
         }
@@ -1220,7 +1217,6 @@ public class TimelineRenderer {
             case CUSTOM -> "CUSTOM";
             case DOLLY -> "DOLLY";
             case CRANE -> "CRANE";
-            case RAIL -> "RAIL";
             default -> "PATH";
         };
         

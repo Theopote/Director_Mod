@@ -191,7 +191,7 @@ class CameraSystemRegressionTest {
         var first=a.getCameraPathClips().getFirst();
         var old=((CustomPathClip)first).sampleCamera(1);
         controller.previewAt(1);
-        controller.setActiveCameraTrack(b); controller.updateOwnerAndSample(.016f);
+        controller.setActiveCameraTrack(b); controller.updateOwnerAndSample();
         assertEquals(b,controller.getActiveCameraTrack());
         assertEquals(100,controller.getCurrentSample().position().x);
     }
@@ -203,11 +203,11 @@ class CameraSystemRegressionTest {
         CameraRuntime.getInstance().setOwner(CameraRuntime.Owner.TIMELINE);
         var old=((CustomPathClip)clip).sampleCamera(1);
         CameraRuntime.getInstance().applyTimelineSample(old);
-        controller.updateOwnerAndSample(.016f);
+        controller.updateOwnerAndSample();
         assertTrue(CameraRuntime.getInstance().isPlayerOwner());
         assertSame(old,controller.getCurrentSample());
         clip.setEnabled(false); model.setCurrentTime(1.5f);
-        controller.updateOwnerAndSample(.016f);
+        controller.updateOwnerAndSample();
         assertTrue(CameraRuntime.getInstance().isPlayerOwner());
         assertSame(old,controller.getCurrentSample());
     }
@@ -222,7 +222,7 @@ class CameraSystemRegressionTest {
     @Test void detachingModelReleasesTimelineOwner() throws Exception {
         var controller=TimelineCameraController.getInstance(); controller.init(model(shot("A",100)));
         CameraRuntime.getInstance().setOwner(CameraRuntime.Owner.TIMELINE);
-        controller.init(null); controller.updateOwnerAndSample(.016f);
+        controller.init(null); controller.updateOwnerAndSample();
         assertTrue(CameraRuntime.getInstance().isPlayerOwner());
     }
 
@@ -238,7 +238,7 @@ class CameraSystemRegressionTest {
         controller.previewAt(1);
         controller.preparePlayerCameraForExport();
         assertTrue(CameraRuntime.getInstance().isPlayerOwner());
-        controller.updateOwnerAndSample(.016f);
+        controller.updateOwnerAndSample();
         assertTrue(CameraRuntime.getInstance().isPlayerOwner());
     }
     @Test void playbackStartsInGapWithoutTakingOwner() {
@@ -262,7 +262,7 @@ class CameraSystemRegressionTest {
     @Test void disablingActiveTrackBindingClearsStalePathReference() {
         var controller=TimelineCameraController.getInstance(); controller.init(model(shot("A",100)));
         controller.previewAt(1); controller.setActiveCameraTrack(null);
-        controller.updateOwnerAndSample(.016f);
+        controller.updateOwnerAndSample();
         assertTrue(CameraRuntime.getInstance().isPlayerOwner());
     }
 
@@ -298,7 +298,7 @@ class CameraSystemRegressionTest {
         var track=shot("A",10); var model=model(track);
         var controller=TimelineCameraController.getInstance(); controller.init(model);
         controller.previewKeyframeDirect(key(0,200));
-        controller.init(model); controller.setActiveCameraTrack(track); controller.updateOwnerAndSample(.016f);
+        controller.init(model); controller.setActiveCameraTrack(track); controller.updateOwnerAndSample();
         assertEquals(200,controller.getCurrentSample().position().x);
     }
     @Test void relativeCraneAfterDollyResolvesSameEntryOnSeek() {
@@ -317,10 +317,10 @@ class CameraSystemRegressionTest {
     @Test void closingPlayingTimelineDoesNotReacquirePreviewOnReopen() {
         var first=model(shot("A",10));
         var controller=TimelineCameraController.getInstance(); controller.init(first); first.setPlaying(true);
-        controller.onTimelineUiClosed(); controller.updateOwnerAndSample(.016f);
+        controller.onTimelineUiClosed(); controller.updateOwnerAndSample();
         assertTrue(CameraRuntime.getInstance().isPlayerOwner());
         assertFalse(controller.hasOverride());
-        var next=model(shot("B",100)); controller.init(next); controller.updateOwnerAndSample(.016f);
+        var next=model(shot("B",100)); controller.init(next); controller.updateOwnerAndSample();
         assertTrue(CameraRuntime.getInstance().isPlayerOwner());
     }
     @Test void historicalSnapshotDoesNotEnterOriginalPathsOrChangeCameraOwner() {
