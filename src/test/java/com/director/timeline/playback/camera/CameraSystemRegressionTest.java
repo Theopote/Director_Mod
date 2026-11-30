@@ -102,6 +102,40 @@ class CameraSystemRegressionTest {
         assertEquals(100,manager.sample(1).orElseThrow().position().x);
         assertEquals(100,manager.sample(1.001f).orElseThrow().position().x);
     }
+    @Test void bezierRotationEasesAlongShortestArcWithoutChangingPosition() {
+        var start = key(0, 0);
+        var end = key(1, 10);
+        start.setRotation(new Vector3f(0, 170, 0));
+        end.setRotation(new Vector3f(0, -170, 0));
+        var manager = new TimelineCameraPathManager();
+        manager.setKeyframes(List.of(start, end));
+
+        assertEquals(175, manager.sample(.25f).orElseThrow().yaw(), 1e-4);
+        start.setRotationInterpolation(CameraKeyframe.RotationInterpolation.BEZIER);
+        assertEquals(173.125, manager.sample(.25f).orElseThrow().yaw(), 1e-4);
+        assertEquals(-173.125, manager.sample(.75f).orElseThrow().yaw(), 1e-4);
+        assertEquals(2.5, manager.sample(.25f).orElseThrow().position().x, 1e-6);
+        assertEquals(-170, manager.sample(1).orElseThrow().yaw(), 1e-4);
+    }
+
+    @Test void catmullRomRotationUsesNeighborsWithLinearPositionInterpolation() {
+        var before = key(0, 0);
+        var start = key(1, 10);
+        var end = key(2, 20);
+        var after = key(3, 30);
+        end.setRotation(new Vector3f(0, 60, 0));
+        after.setRotation(new Vector3f(0, 60, 0));
+        var manager = new TimelineCameraPathManager();
+        manager.setKeyframes(List.of(before, start, end, after));
+
+        assertEquals(15, manager.sample(1.25f).orElseThrow().yaw(), 1e-4);
+        start.setRotationInterpolation(CameraKeyframe.RotationInterpolation.CATMULL_ROM);
+        var curved = manager.sample(1.25f).orElseThrow();
+        assertEquals(12.1875, curved.yaw(), 1e-4);
+        assertEquals(12.5, curved.position().x, 1e-6);
+        assertEquals(60, manager.sample(2).orElseThrow().yaw(), 1e-4);
+    }
+
     @Test void rotationStepReachesNextRotationAtExactKey() {
         var a=key(0,0); a.setRotationInterpolation(CameraKeyframe.RotationInterpolation.STEP);
         var b=key(1,100); b.setRotation(new Vector3f(0,90,0));
@@ -369,6 +403,27 @@ class CameraSystemRegressionTest {
         assertEquals(owner,CameraRuntime.getInstance().isTimelineOwner());assertEquals(current,CameraRuntime.getInstance().getCurrentSample());
         assertEquals(a,sampler.sample(1).orElseThrow());
     }
+    @Test void customShotSnapshotDoesNotCopyUnrelatedClipsAndReadsLatestKeyframe() {
+        var track = new TimelineTrack("Camera", TrackType.CAMERA);
+        var custom = new CustomPathClip("Custom", 0, 2);
+        var frame = key(0, 10);
+        custom.addKeyframe(frame);
+        track.addCameraPathClip(custom);
+        var copyCount = new java.util.concurrent.atomic.AtomicInteger();
+        track.addCameraPathClip(new DollyPathClip("Later", 3, 4) {
+            @Override public CameraPathClip copy() {
+                copyCount.incrementAndGet();
+                return super.copy();
+            }
+        });
+
+        var sampler = new CameraTrackSampler();
+        assertEquals(10, sampler.sampleSnapshot(track, List.of(), 1).orElseThrow().position().x);
+        frame.setPosition(new Vector3f(20, 0, 0));
+        assertEquals(20, sampler.sampleSnapshot(track, List.of(), 1).orElseThrow().position().x);
+        assertEquals(0, copyCount.get());
+    }
+
     @Test void controllerSnapshotLeavesPlayheadPreviewAndBindingUnchanged() {
         var track=shot("A",10);var model=model(track);model.setCurrentTime(1);
         var controller=TimelineCameraController.getInstance();controller.init(model);controller.previewAt(1);

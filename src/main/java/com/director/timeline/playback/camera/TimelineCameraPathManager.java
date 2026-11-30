@@ -131,7 +131,7 @@ public final class TimelineCameraPathManager {
         // ⭐ 根据关键帧的 SegmentPathType 选择不同的插值方法
         // 这确保了属性面板和右键菜单设置的插值类型会实际生效
         return switch (segmentType) {
-            case LINEAR -> Optional.of(sampleLinear(k0, k1, localT));
+            case LINEAR -> Optional.of(sampleLinear(prevIndex, nextIndex, localT));
             case CATMULL_ROM -> Optional.of(sampleCatmullRom(prevIndex, nextIndex, localT));
             case BEZIER -> Optional.of(sampleBezier(prevIndex, nextIndex, localT));
             default -> throw new IllegalStateException("Unexpected value: " + segmentType);
@@ -163,12 +163,16 @@ public final class TimelineCameraPathManager {
         return previous;
     }
 
-    private CameraSample sampleLinear(CameraKeyframe k0, CameraKeyframe k1, float t) {
+    private CameraSample sampleLinear(int prevIndex, int nextIndex, float t) {
+        CameraKeyframe k0 = keyframes.get(prevIndex);
+        CameraKeyframe k1 = keyframes.get(nextIndex);
         Vec3d p0 = vec(k0.getPosition());
         Vec3d p1 = vec(k1.getPosition());
         Vec3d pos = lerp(p0, p1, t);
 
-        Vector3f rot = interpolateRotation(k0, k1, t, resolveRotationInterpolation(k0, k1), null, null);
+        Vector3f rot = interpolateRotation(k0, k1, t, resolveRotationInterpolation(k0, k1),
+                keyframes.get(Math.max(0, prevIndex - 1)),
+                keyframes.get(Math.min(keyframes.size() - 1, nextIndex + 1)));
 
         float fov0 = safeFov(k0.getFov());
         float fov1 = safeFov(k1.getFov());
@@ -217,7 +221,7 @@ public final class TimelineCameraPathManager {
         Vec3d pos3 = vec(p3.getPosition());
         Vec3d pos = catmullRom(pos0, pos1, pos2, pos3, t);
 
-        // 旋转：目前仍用 Slerp，只是多参考 p0/p3，可在未来升级 Squad
+        // 旋转曲线独立选择，可使用相邻关键帧计算切线
         Vector3f rot = interpolateRotation(p1, p2, t, resolveRotationInterpolation(p1, p2), p0, p3);
 
         float fov1 = safeFov(p1.getFov());
@@ -515,13 +519,7 @@ public final class TimelineCameraPathManager {
 
     // ============= 旋转插值（四元数核心） =============
 
-    /**
-     * 统一的旋转插值入口。
-     * 目前实现：
-     *  - STEP        → 保持 k0.rotation
-     *  - 其他（LINEAR/BEZIER/CATMULL_ROM）→ 使用 Quaternion Slerp(k0, k1)
-     *    （未来可根据 neighbors 升级为 Squad）
-     */
+    /** Uses Squad for Catmull–Rom and a cubic ease along the shortest arc for Bezier. */
     private Vector3f interpolateRotation(CameraKeyframe k0,
                                          CameraKeyframe k1,
                                          float t,
@@ -534,15 +532,40 @@ public final class TimelineCameraPathManager {
             return new Vector3f(k0.getRotation());
         }
 
-        // 当前版本：统一使用 Slerp(k0, k1)
         Quaternionf q0 = eulerToQuat(k0.getRotation());
         Quaternionf q1 = eulerToQuat(k1.getRotation());
-        Quaternionf q = new Quaternionf(q0).slerp(q1, t);
-
-        // 未来可以在此使用 neighbors 做 Squad 插值
-        // if (mode == RotationInterpolation.BEZIER || mode == RotationInterpolation.CATMULL_ROM) { ... }
-
+        // Repeating each endpoint as its Bezier control gives zero angular speed at both ends.
+        float blend = mode == CameraKeyframe.RotationInterpolation.BEZIER ? t * t * (3f - 2f * t) : t;
+        Quaternionf q = new Quaternionf(q0).slerp(q1, blend);
+        if (mode == CameraKeyframe.RotationInterpolation.CATMULL_ROM) {
+            Quaternionf before = eulerToQuat(neighborPrev.getRotation());
+            Quaternionf after = eulerToQuat(neighborNext.getRotation());
+            Quaternionf startTangent = squadControl(before, q0, q1);
+            Quaternionf endTangent = squadControl(q0, q1, after);
+            q.slerp(startTangent.slerp(endTangent, t), 2f * t * (1f - t));
+        }
         return quatToEuler(q);
+    }
+
+    private static Quaternionf squadControl(Quaternionf before, Quaternionf center, Quaternionf after) {
+        Vector3f tangent = relativeRotationLog(center, before)
+                .add(relativeRotationLog(center, after)).mul(-.25f);
+        float angle = tangent.length();
+        if (angle < 1e-6f) return new Quaternionf(center);
+        float scale = (float) Math.sin(angle) / angle;
+        Quaternionf offset = new Quaternionf(tangent.x * scale, tangent.y * scale,
+                tangent.z * scale, (float) Math.cos(angle));
+        return new Quaternionf(center).mul(offset).normalize();
+    }
+
+    /** Quaternion log on the shortest arc from the reference to its neighbor. */
+    private static Vector3f relativeRotationLog(Quaternionf reference, Quaternionf neighbor) {
+        Quaternionf relative = new Quaternionf(reference).conjugate().mul(neighbor);
+        var axis = new Vector3f(relative.x, relative.y, relative.z);
+        if (relative.w < 0f) axis.negate();
+        float length = axis.length();
+        if (length < 1e-6f) return axis;
+        return axis.mul((float) Math.atan2(length, Math.abs(relative.w)) / length);
     }
 
     private Quaternionf eulerToQuat(Vector3f rotDeg) {

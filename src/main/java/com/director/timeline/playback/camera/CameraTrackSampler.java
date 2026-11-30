@@ -218,6 +218,15 @@ public final class CameraTrackSampler {
     /** Query on detached clips/keys; never consumes playback entry state or current camera. */
     public Optional<CameraSample> sampleSnapshot(TimelineTrack source,Collection<CameraKeyframe> frames,float time) {
         if(source==null || source.isMuted() || !Float.isFinite(time) || time<0) return Optional.empty();
+        // A custom shot is self-contained. A keys-only track likewise needs no clip entry state.
+        var activeClip = source.findActivePathClip(time);
+        if (activeClip instanceof CustomPathClip custom && !custom.getKeyframes().isEmpty()) {
+            return sampleDetachedKeys(custom.getKeyframes(), time);
+        }
+        if (!source.hasCameraPathClips()) {
+            return sampleDetachedKeys(frames, time);
+        }
+
         var track=new TimelineTrack(source.getName(),com.director.timeline.model.TrackType.CAMERA);
         for(var clip:source.getCameraPathClips()) {
             var copy=clip.copy();
@@ -231,6 +240,13 @@ public final class CameraTrackSampler {
         query.setKeyframes(frames.stream().map(CameraKeyframe::copy).toList());
         query.entrySeed=entrySeed;query.allowRuntimeSeed=false;
         return query.sample(time);
+    }
+
+    private static Optional<CameraSample> sampleDetachedKeys(Collection<CameraKeyframe> frames, float time) {
+        if (frames.isEmpty()) return Optional.empty();
+        var path = new TimelineCameraPathManager();
+        path.setKeyframes(frames.stream().map(CameraKeyframe::copy).toList());
+        return path.sample(time);
     }
 
     public Optional<CameraSample> sample(float timeSeconds) {

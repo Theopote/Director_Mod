@@ -49,8 +49,8 @@ public class CameraKeyframe implements TimelineSelectable {
      * 
      * - DEFAULT   : 跟随 SegmentPathType（Linear/Bezier/CatmullRom → 使用 Slerp；Step/Hold → Step）
      * - LINEAR    : 使用 Quaternion Slerp
-     * - BEZIER    : 预留（目前也是 Slerp，将来可升级为 Squad）
-     * - CATMULL_ROM: 预留（目前也是 Slerp，将来可升级为 Squad）
+     * - BEZIER    : 沿最短旋转弧进行三次贝塞尔缓入缓出
+     * - CATMULL_ROM: 使用相邻关键帧的四元数 Squad
      * - STEP      : 旋转不插值（保持上一帧）
      */
     public enum RotationInterpolation {
