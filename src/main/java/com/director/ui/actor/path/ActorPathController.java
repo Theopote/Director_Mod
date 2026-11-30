@@ -278,7 +278,7 @@ public final class ActorPathController {
         }
 
 
-        if (draggingNow || GizmoManager.get().isHot()) {
+        if (draggingNow) {
             boolean leftDown = isLeftMouseDown(client);
             boolean rightDown = isRightMouseDown(client);
             lastLeftMouseDown = leftDown;
@@ -290,9 +290,9 @@ public final class ActorPathController {
         boolean rightDown = isRightMouseDown(client);
 
         if (rightDown && !lastRightMouseDown) {
-            handleRightClick(client);
+            handleRightClick();
         }
-        if (leftDown && !lastLeftMouseDown) {
+        if (leftDown && !lastLeftMouseDown && !GizmoManager.get().isHot()) {
             handleLeftClick();
         }
 
@@ -332,11 +332,11 @@ public final class ActorPathController {
         }
     }
 
-    private void handleRightClick(MinecraftClient client) {
+    private void handleRightClick() {
         if (!drawing || pathPoints.isEmpty()) {
             beginNewDraft();
         }
-        handleAddPoint(client);
+        handleAddPoint();
     }
 
     private void handleLeftClick() {
@@ -366,10 +366,10 @@ public final class ActorPathController {
         clearAnchorSelection();
     }
 
-    private void handleAddPoint(MinecraftClient client) {
+    private void handleAddPoint() {
         if (isEditingLocked()) return;
         cancelAnchorDrag();
-        BlockHitResult hit = resolvePlacementHit(client);
+        BlockHitResult hit = resolvePlacementHit();
         if (hit == null) {
             return;
         }
@@ -710,15 +710,9 @@ public final class ActorPathController {
         );
     }
 
-    private BlockHitResult resolvePlacementHit(MinecraftClient client) {
-        BlockHitResult hit = DirectorInputSystem.getCurrentRay();
-        if (hit == null) {
-            hit = DirectorInputSystem.raycastFromImGui();
-        }
-        if (hit == null && client.crosshairTarget instanceof BlockHitResult crosshairHit
-                && crosshairHit.getType() == HitResult.Type.BLOCK) {
-            hit = crosshairHit;
-        }
+    private BlockHitResult resolvePlacementHit() {
+        // Actor tools suppress block hover rendering, so its last hit can be stale.
+        BlockHitResult hit = DirectorInputSystem.raycastFromImGui();
         if (hit != null && hit.getType() == HitResult.Type.BLOCK) {
             return hit;
         }

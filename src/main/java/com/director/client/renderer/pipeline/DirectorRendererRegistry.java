@@ -224,6 +224,10 @@ public final class DirectorRendererRegistry {
                 registerRenderer(RendererStage.INTERACTION_HINT, "SelectionPreviewOutline",
                     DirectorRendererRegistry::renderSelectionPreviewOutline,
                     hintOrder + 20);
+                // Actor path anchors and curves also use the line layer.
+                registerRenderer(RendererStage.INTERACTION_HINT, "ActorPath",
+                    ctx -> ActorPathRenderer.getInstance().render(ctx),
+                    hintOrder + 21);
             }
 
             if (RendererStage.SELECTION_OVERLAY.isEnabled()) {
@@ -262,9 +266,6 @@ public final class DirectorRendererRegistry {
                 registerRenderer(RendererStage.TOOL_PREVIEW, "PointLights",
                         com.director.lighting.PointLightMarkerRenderer::render,
                         RendererStage.TOOL_PREVIEW.getOrder() + 12);
-                registerRenderer(RendererStage.TOOL_PREVIEW, "ActorPath",
-                        ctx -> ActorPathRenderer.getInstance().render(ctx),
-                        RendererStage.TOOL_PREVIEW.getOrder() + 11);
             }
 
             // Actor LookAt 可视化（使用 INTERACTION_HINT 阶段，在实体渲染后显示视线和 Marker）
