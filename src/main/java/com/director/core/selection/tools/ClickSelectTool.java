@@ -6,10 +6,12 @@ import com.director.core.selection.SelectionOperation;
 import com.director.core.selection.SelectionOperationSupport;
 import com.director.core.selection.SelectionState;
 import com.director.core.selection.SelectionTool;
+import com.director.core.selection.algorithms.RegionSelectors.BoxScan;
 import com.director.ui.theme.Icons;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Direction;
 import net.minecraft.world.World;
 import org.slf4j.Logger;
@@ -39,6 +41,9 @@ public class ClickSelectTool implements SelectionTool, SelectionOperationSupport
     private boolean doubleClickExpandEnabled = true;
     private DoubleClickMode doubleClickMode = DoubleClickMode.CONNECTED_ALL;
     private int expansionRange = 24;
+    private PendingExpansion pendingExpansion;
+
+    private record PendingExpansion(BoxScan scan, SelectionOperation operation) {}
     private int maxSelectionCount = 8192;
     private boolean visibleOnlySelection = false;
     private DoubleClickPreset doubleClickPreset = DoubleClickPreset.PRECISE;
@@ -98,6 +103,7 @@ public class ClickSelectTool implements SelectionTool, SelectionOperationSupport
 
     @Override
     public void onClick(World world, BlockPos pos, boolean isShiftDown) {
+        pendingExpansion = null;
         LOGGER.info("[ClickSelectTool] ======= onClick 开始 =======");
         
         if (world == null || pos == null) {
@@ -176,10 +182,27 @@ public class ClickSelectTool implements SelectionTool, SelectionOperationSupport
             return;
         }
 
+        pendingExpansion = null;
+        SelectionOperation op = isShiftDown ? SelectionOperation.ADD : operation;
+        if (doubleClickMode == DoubleClickMode.GLOBAL_SAME_BLOCK) {
+            int range = expansionRange;
+            Block target = seedState.getBlock();
+            boolean visibleOnly = visibleOnlySelection;
+            Box bounds = new Box(
+                pos.getX() - range, pos.getY() - range, pos.getZ() - range,
+                pos.getX() + range + 1, pos.getY() + range + 1, pos.getZ() + range + 1);
+            var scan = new BoxScan(world, bounds, (scanWorld, candidate, state) ->
+                !state.isAir() && state.getBlock() == target && (!visibleOnly || isVisibleBlock(scanWorld, candidate)),
+                maxSelectionCount);
+            pendingExpansion = new PendingExpansion(scan, op);
+            tick(world);
+            return;
+        }
+
         Set<BlockPos> expanded = switch (doubleClickMode) {
             case CONNECTED_ALL -> collectConnected(world, pos, false);
             case CONNECTED_SAME_BLOCK -> collectConnected(world, pos, true);
-            case GLOBAL_SAME_BLOCK -> collectGlobalSame(world, pos, seedState.getBlock());
+            case GLOBAL_SAME_BLOCK -> throw new IllegalStateException("Range scan already scheduled");
         };
 
         if (expanded.isEmpty()) {
@@ -187,7 +210,6 @@ public class ClickSelectTool implements SelectionTool, SelectionOperationSupport
             return;
         }
 
-        SelectionOperation op = isShiftDown ? SelectionOperation.ADD : operation;
         applySelectionOperation(manager, op, expanded);
 
         LOGGER.info("[ClickSelectTool] 双击扩选完成，模式={}, 数量={}, 当前选区={}",
@@ -234,23 +256,18 @@ public class ClickSelectTool implements SelectionTool, SelectionOperationSupport
         return result;
     }
 
-    private Set<BlockPos> collectGlobalSame(World world, BlockPos seed, Block targetBlock) {
-        Set<BlockPos> result = new HashSet<>();
-        int range = expansionRange;
-        BlockPos.Mutable mutable = new BlockPos.Mutable();
-
-        for (int dx = -range; dx <= range && result.size() < maxSelectionCount; dx++) {
-            for (int dy = -range; dy <= range && result.size() < maxSelectionCount; dy++) {
-                for (int dz = -range; dz <= range && result.size() < maxSelectionCount; dz++) {
-                    mutable.set(seed.getX() + dx, seed.getY() + dy, seed.getZ() + dz);
-                    BlockState state = world.getBlockState(mutable);
-                    if (!state.isAir() && state.getBlock() == targetBlock && passesVisibilityFilter(world, mutable)) {
-                        result.add(mutable.toImmutable());
-                    }
-                }
+    @Override
+    public void tick(World world) {
+        if (pendingExpansion == null) return;
+        if (!pendingExpansion.scan().isForWorld(world)) {
+            pendingExpansion = null;
+        } else if (pendingExpansion.scan().advance()) {
+            PendingExpansion completed = pendingExpansion;
+            pendingExpansion = null;
+            if (!completed.scan().blocks().isEmpty()) {
+                applySelectionOperation(DirectorServices.get().selection(), completed.operation(), completed.scan().blocks());
             }
         }
-        return result;
     }
 
     private boolean passesVisibilityFilter(World world, BlockPos pos) {
@@ -306,6 +323,7 @@ public class ClickSelectTool implements SelectionTool, SelectionOperationSupport
 
     @Override
     public void clearSelection() {
+        pendingExpansion = null;
         SelectionManager manager = DirectorServices.get().selection();
         manager.clearSelection();
         LOGGER.debug("[ClickSelectTool] 清除选区");
@@ -324,6 +342,7 @@ public class ClickSelectTool implements SelectionTool, SelectionOperationSupport
 
     @Override
     public void onDeactivate(World world) {
+        pendingExpansion = null;
         LOGGER.debug("[ClickSelectTool] 工具停用");
     }
 

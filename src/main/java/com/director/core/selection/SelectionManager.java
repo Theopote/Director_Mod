@@ -309,6 +309,10 @@ public class SelectionManager {
      * 婵犵數濮烽弫鍛婃叏娴兼潙鍨傞柣鎾崇岸閺嬫牗绻涢幋鐐茬劰闁稿鎸搁～婵嬫偂鎼淬垻褰庢俊銈囧Х閸嬫盯宕婊勫床婵犻潧顑呴悙濠囨煏婵炲灝鍔楅柛瀣崌閹粓鎳為妷褍骞楅梻浣虹帛閺屻劑骞夐敍鍕偨闁告瑥顦伴崣蹇涙煥濠靛棙瀚呯€规悶鍎靛Λ浣瑰緞鐎ｎ剛鐦堟繝鐢靛Т閸婃悂寮搁妶澶嬬厱閹肩补鈧剚鍔夌紓?
      */
     public void handleClick(World world, BlockPos pos, boolean shift) {
+        handleClick(world, pos, shift, null);
+    }
+
+    public void handleClick(World world, BlockPos pos, boolean shift, BlockHitResult hit) {
         LOGGER.info("[SelectionManager] Handle click pos={} shift={} currentTool={}",
             pos, shift, currentTool != null ? currentTool.getId() : "null");
 
@@ -317,7 +321,8 @@ public class SelectionManager {
             getEventProcessorInternal().processToolClick(world, pos, shift, false);
 
             LOGGER.info("[SelectionManager] Executing tool click logic");
-            currentTool.onClick(world, pos, shift);
+            if (hit == null) currentTool.onClick(world, pos, shift);
+            else currentTool.onClickHit(world, hit, shift);
 
             LOGGER.info("[SelectionManager] Notifying selection change");
             notifySelectionChanged();

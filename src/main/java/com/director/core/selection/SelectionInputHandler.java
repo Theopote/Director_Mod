@@ -5,6 +5,7 @@ import com.director.core.DirectorServices;
 import com.director.client.gizmo.GizmoManager;
 import com.director.client.settings.RenderSettings;
 import com.director.core.selection.tools.ClickSelectTool;
+import com.director.core.selection.tools.brushselecttool.BrushSelectTool;
 import com.director.core.selection.tools.FaceHandleManager;
 import com.director.core.selection.tools.boxselecttool.BoxSelectTool;
 import net.minecraft.client.MinecraftClient;
@@ -188,7 +189,7 @@ public class SelectionInputHandler {
             selectionManager.handleDoubleClick(client.world, pos, isShiftDown);
         } else {
             LOGGER.info("[Click] ✅ 点击选中: {}", pos);
-            selectionManager.handleClick(client.world, pos, isShiftDown);
+            selectionManager.handleClick(client.world, pos, isShiftDown, hit);
         }
 
         lastClickPos = pos.toImmutable();
@@ -201,12 +202,8 @@ public class SelectionInputHandler {
     public void handleMouseRightClick() {
         if (selectionManager == null || !selectionManager.hasCurrentTool()) return;
 
-        SelectionTool currentTool = selectionManager.getCurrentTool();
-        if (currentTool != null) {
-            currentTool.clearSelection();
-        }
-        selectionManager.clearSelection();
-        LOGGER.debug("[RightClick] 已清空当前选区");
+        BlockHitResult hit = raycastFromMouse();
+        selectionManager.getCurrentTool().onRightClick(client.world, hit == null ? null : hit.getBlockPos());
     }
 
     /* -------------------- 拖拽开始 / 更新 / 结束 -------------------- */
@@ -302,9 +299,13 @@ public class SelectionInputHandler {
             double maxDist = client.options.getViewDistance().getValue() * 16.0;
             end = (ray != null) ? projectRayToHorizontalPlane(ray[0], ray[1], dragStart.getY(), maxDist) : null;
             if (end == null) end = dragStart;
+        } else if (selectionManager.getCurrentTool() instanceof BrushSelectTool) {
+            // The start was already sampled, so finishing off-block adds no new brush center.
+            end = dragStart;
         } else {
             isDragging = false;
             dragStart = null;
+            dragStartHit = null;
             LOGGER.debug("[Drag] 终点：射线未命中且非套索");
             return;
         }
@@ -324,11 +325,7 @@ public class SelectionInputHandler {
             if (selectionManager.hasCurrentTool()) {
                 SelectionTool currentTool = selectionManager.getCurrentTool();
                 BlockHitResult hit = raycastFromMouse();
-                if (hit != null && hit.getType() == HitResult.Type.BLOCK) {
-                    currentTool.onHover(client.world, hit.getBlockPos());
-                } else {
-                    currentTool.onHover(client.world, null);
-                }
+                currentTool.onHoverHit(client.world, hit);
 
                 updateFaceHandleInteraction();
             }

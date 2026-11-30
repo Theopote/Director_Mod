@@ -194,9 +194,6 @@ public class MagicWandTool implements SelectionTool, SelectionOperationSupport {
         
         // 2. 处理普通预览任务
         updatePreview(world);
-        
-        // 3. 处理执行任务
-        updateExecution();
     }
     
     // ==================== 核心方法：执行选择 ====================
@@ -219,11 +216,15 @@ public class MagicWandTool implements SelectionTool, SelectionOperationSupport {
         
         // 异步执行
         LOGGER.debug("[MagicWandTool] 开始执行分批泛洪填充...");
-        executionFuture = executeOnClientInBatches(task, STEPS_PER_FRAME);
+        var execution = executeOnClientInBatches(task, STEPS_PER_FRAME);
+        executionFuture = execution;
         
         // 完成后应用结果（在主线程中执行）
-        executionFuture.thenAcceptAsync(result -> {
-            if (result != null && !result.isEmpty()) {
+        execution.thenAcceptAsync(result -> {
+            if (executionFuture != execution) return;
+            executionFuture = null;
+            if (MinecraftClient.getInstance().world != world) return;
+            if (result != null && !result.cancelled() && (!result.isEmpty() || op == SelectionOperation.INTERSECT)) {
                 applyResult(result, op);
             } else {
                 LOGGER.debug("[MagicWandTool] 未找到匹配的方块");
@@ -261,13 +262,7 @@ public class MagicWandTool implements SelectionTool, SelectionOperationSupport {
                 }
             }
             case INTERSECT -> {
-                var current = manager.getSelectionSet().asUnmodifiableSet();
-                manager.clearSelection();
-                for (BlockPos pos : result.blocks()) {
-                    if (current.contains(pos)) {
-                        manager.addToSelection(pos);
-                    }
-                }
+                manager.getSelectionSet().removeIf(pos -> !result.blocks().contains(pos));
             }
         }
         
@@ -470,15 +465,6 @@ public class MagicWandTool implements SelectionTool, SelectionOperationSupport {
         return result;
     }
     
-    /**
-     * 更新执行任务
-     */
-    private void updateExecution() {
-        if (executionFuture != null && executionFuture.isDone()) {
-            // 任务已完成，清理 Future
-            executionFuture = null;
-        }
-    }
     
     /**
      * 获取预览结果（供渲染器使用）
@@ -560,6 +546,10 @@ public class MagicWandTool implements SelectionTool, SelectionOperationSupport {
 
     @Override
     public void clearSelection() {
+        if (executionFuture != null) {
+            executionFuture.cancel(false);
+            executionFuture = null;
+        }
         currentSelection.clear();
         DirectorServices.get().selection().clearSelection();
         LOGGER.debug("[MagicWandTool] 清除选择");

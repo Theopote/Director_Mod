@@ -91,6 +91,9 @@ public final class LassoSelectTool implements SelectionTool, SelectionOperationS
             return;
         }
 
+        if (!getEffectiveBlockFilter().test(world, pos, world.getBlockState(pos))) return;
+        cancelActiveTask();
+
         SelectionOperation op = isShiftDown ? SelectionOperation.ADD : operation;
         switch (op) {
             case NEW -> {

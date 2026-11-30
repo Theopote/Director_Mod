@@ -10,7 +10,7 @@ import net.minecraft.world.World;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -34,12 +34,16 @@ public final class BrushSelectTask implements Runnable {
     private final World world;
     private final BlockFilterPipeline pipeline;
     private final int stepSize;
-    private final List<BlockPos> candidates;
+    private final Iterator<BlockPos> centers;
+    private final GeometryShape shape;
+    private final double radius;
+    private final double height;
+    private final boolean hollow;
+    private Iterator<BlockPos> candidates = Collections.emptyIterator();
     private final Set<BlockPos> result = new LinkedHashSet<>();
     private final AtomicBoolean cancelled = new AtomicBoolean(false);
     private final Callback callback;
 
-    private int index = 0;
 
     public interface Callback {
         default void onCompleted(BrushSelectTask task, Set<BlockPos> result) {}
@@ -50,7 +54,7 @@ public final class BrushSelectTask implements Runnable {
     }
 
     private BrushSelectTask(World world,
-                            BlockPos center,
+                            Set<BlockPos> centers,
                             GeometryShape shape,
                             double radius,
                             double height,
@@ -62,26 +66,26 @@ public final class BrushSelectTask implements Runnable {
         this.pipeline = pipeline != null ? pipeline.clone() : null;
         this.stepSize = stepSize > 0 ? stepSize : DEFAULT_STEP_SIZE;
         this.callback = callback != null ? callback : new Callback() {};
-        BlockPos immutableCenter = center.toImmutable();
-        this.candidates = new ArrayList<>(generateGeometryCandidates(immutableCenter, shape, radius, height, hollow));
-
-        LOGGER.info("[BrushSelectTask] 初始化：中心={}, 形状={}, 半径={}, 高度={}, 空心={}, 候选方块数={}",
-            immutableCenter, shape, String.format("%.2f", radius), String.format("%.2f", height), hollow, candidates.size());
+        this.centers = List.copyOf(centers).iterator();
+        this.shape = shape;
+        this.radius = radius;
+        this.height = height;
+        this.hollow = hollow;
     }
 
     public static BrushSelectTask start(World world,
-                                        BlockPos center,
+                                        Set<BlockPos> centers,
                                         GeometryShape shape,
                                         double radius,
                                         double height,
                                         boolean hollow,
                                         BlockFilterPipeline pipeline,
                                         Callback callback) {
-        if (world == null || center == null || radius <= 0.0) {
+        if (world == null || centers.isEmpty() || radius <= 0.0) {
             return null;
         }
-        BrushSelectTask task = new BrushSelectTask(world, center, shape, radius, height, hollow, pipeline, DEFAULT_STEP_SIZE, callback);
-        ForkJoinPool.commonPool().execute(task);
+        BrushSelectTask task = new BrushSelectTask(world, centers, shape, radius, height, hollow, pipeline, DEFAULT_STEP_SIZE, callback);
+        task.scheduleBatch();
         return task;
     }
 
@@ -112,10 +116,13 @@ public final class BrushSelectTask implements Runnable {
 
         try {
             int processedThisRun = 0;
-            int total = candidates.size();
-
-            while (index < total && processedThisRun < stepSize && !cancelled.get()) {
-                BlockPos pos = candidates.get(index++);
+            boolean exhausted = false;
+            while (processedThisRun < stepSize && !cancelled.get()) {
+                if (!candidates.hasNext()) {
+                    exhausted = !centers.hasNext();
+                    break;
+                }
+                BlockPos pos = candidates.next();
                 processedThisRun++;
 
                 BlockState state = world.getBlockState(pos);
@@ -142,10 +149,10 @@ public final class BrushSelectTask implements Runnable {
                 return;
             }
 
-            if (index >= total) {
+            if (exhausted) {
                 notifyCompleted(Collections.unmodifiableSet(result));
             } else {
-                ForkJoinPool.commonPool().execute(this);
+                scheduleBatch();
             }
         } catch (RuntimeException t) {
             LOGGER.error("[BrushSelectTask] 任务执行出错", t);
@@ -153,11 +160,38 @@ public final class BrushSelectTask implements Runnable {
         }
     }
 
+    private void scheduleBatch() {
+        ForkJoinPool.commonPool().execute(() -> {
+            if (cancelled.get()) return;
+            try {
+                if (!candidates.hasNext() && centers.hasNext()) {
+                    candidates = generateGeometryCandidates(centers.next(), shape, radius, height, hollow).iterator();
+                    if (!candidates.hasNext()) {
+                        scheduleBatch();
+                        return;
+                    }
+                }
+                runOnClientThread(() -> {
+                    MinecraftClient client = MinecraftClient.getInstance();
+                    if (client != null && client.world == world) run();
+                    else notifyCancelled();
+                });
+            } catch (RuntimeException error) {
+                notifyError(error);
+            }
+        });
+    }
+
     private void notifyCompleted(Set<BlockPos> finalResult) {
         runOnClientThread(() -> {
             try {
                 LOGGER.info("[BrushSelectTask] 完成：共选择 {} 个方块", finalResult.size());
-                callback.onCompleted(this, finalResult);
+                MinecraftClient client = MinecraftClient.getInstance();
+                if (!cancelled.get() && client != null && client.world == world) {
+                    callback.onCompleted(this, finalResult);
+                } else {
+                    callback.onCancelled(this);
+                }
             } catch (RuntimeException t) {
                 LOGGER.error("[BrushSelectTask] onCompleted 回调出错", t);
             }

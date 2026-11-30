@@ -64,7 +64,10 @@ public final class ToolCommandsImpl implements ToolCommands {
 
     @Override
     public void clearSelection() {
-        DirectorServices.get().selection().clearSelection();
+        var selection = DirectorServices.get().selection();
+        var tool = selection.getCurrentTool();
+        if (tool != null) tool.clearSelection();
+        else selection.clearSelection();
         LOGGER.debug("[ToolCommands] 清除选择");
     }
 

@@ -163,6 +163,10 @@ public class ContainerCullTool implements SelectionTool {
             return;
         }
         
+        if (!DirectorServices.get().containers().requireEditable(targetContainer, "剔除方块")) {
+            return;
+        }
+
         if (selectedBlocks.isEmpty()) {
             LOGGER.info("[ContainerCullTool] 没有选中要剔除的方块");
             return;
@@ -289,10 +293,12 @@ public class ContainerCullTool implements SelectionTool {
         }
         if (active != targetContainer) {
             targetContainer = active;
-            if (targetContainer == null) {
-                LOGGER.warn("[ContainerCullTool] 当前无可用容器（未激活且未选中）");
+            if (targetContainer == null || !selectedBlocks.isEmpty()) {
                 selectedBlocks.clear();
                 syncToSelectionManager();
+            }
+            if (targetContainer == null) {
+                LOGGER.warn("[ContainerCullTool] 当前无可用容器（未激活且未选中）");
             } else {
                 LOGGER.info("[ContainerCullTool] 当前目标容器: {}", targetContainer.getName());
             }

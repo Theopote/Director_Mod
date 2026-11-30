@@ -59,6 +59,15 @@ public class FaceSelectTool implements SelectionTool, SelectionOperationSupport 
 
     @Override
     public void onClick(World world, BlockPos pos, boolean isShiftDown) {
+        selectFace(world, pos, isShiftDown, getClickedFace());
+    }
+
+    @Override
+    public void onClickHit(World world, BlockHitResult hit, boolean shift) {
+        selectFace(world, hit.getBlockPos(), shift, hit.getSide());
+    }
+
+    private void selectFace(World world, BlockPos pos, boolean isShiftDown, Direction hitSide) {
         if (world == null || pos == null) {
             clearHoverPreview();
             LOGGER.debug("[FaceSelectTool] 触发点击时 world/pos 为空");
@@ -72,7 +81,7 @@ public class FaceSelectTool implements SelectionTool, SelectionOperationSupport 
             return;
         }
 
-        Direction face = resolvePlaneFace(getClickedFace());
+        Direction face = resolvePlaneFace(hitSide);
         if (face == null) {
             clearHoverPreview();
             LOGGER.warn("[FaceSelectTool] 未能确定点击面");
@@ -121,12 +130,21 @@ public class FaceSelectTool implements SelectionTool, SelectionOperationSupport 
 
     @Override
     public void onHover(World world, BlockPos pos) {
+        previewFace(world, pos, getClickedFace());
+    }
+
+    @Override
+    public void onHoverHit(World world, BlockHitResult hit) {
+        previewFace(world, hit == null ? null : hit.getBlockPos(), hit == null ? null : hit.getSide());
+    }
+
+    private void previewFace(World world, BlockPos pos, Direction hitSide) {
         if (world == null || pos == null) {
             clearHoverPreview();
             return;
         }
 
-        Direction face = resolvePlaneFace(getClickedFace());
+        Direction face = resolvePlaneFace(hitSide);
         if (face == null) {
             clearHoverPreview();
             return;

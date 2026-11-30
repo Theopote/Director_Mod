@@ -18,6 +18,7 @@ import net.minecraft.world.World;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.LinkedHashSet;
 import java.util.Set;
 
 /**
@@ -46,6 +47,7 @@ public class BrushSelectTool implements SelectionTool, SelectionOperationSupport
     private GeometryShape shape = GeometryShape.SPHERE;
     private SelectionOperation operation = SelectionOperation.NEW;
     private boolean isPainting = false;
+    private final Set<BlockPos> strokeCenters = new LinkedHashSet<>();
 
     private volatile BrushSelectTask currentTask;
     private final Object taskLock = new Object();
@@ -196,8 +198,8 @@ public class BrushSelectTool implements SelectionTool, SelectionOperationSupport
         return now - lastTaskStartedAt >= TASK_COOLDOWN_MS;
     }
 
-    private void startBrushTask(World world, BlockPos pos, SelectionOperation effectiveOperation) {
-        if (world == null || pos == null) return;
+    private void startBrushTask(World world, Set<BlockPos> centers, SelectionOperation effectiveOperation) {
+        if (world == null || centers.isEmpty()) return;
 
         cancelCurrentTask();
 
@@ -206,7 +208,7 @@ public class BrushSelectTool implements SelectionTool, SelectionOperationSupport
             : new BlockFilterPipeline().add(BlockFilters.nonAir());
 
         BrushSelectTask task = BrushSelectTask.start(
-            world, pos, shape, radius, height, hollow, effective,
+            world, centers, shape, radius, height, hollow, effective,
             new BrushSelectTask.Callback() {
             @Override
             public void onCompleted(BrushSelectTask taskRef, Set<BlockPos> result) {
@@ -269,11 +271,11 @@ public class BrushSelectTool implements SelectionTool, SelectionOperationSupport
         // 点击时先更新预览形状，让玩家看到最终体积
         updateBrushPreview(pos);
         // 再启动异步刷选任务，真正计算并应用选区
-        startBrushTask(world, pos, effectiveOperation);
+        startBrushTask(world, Set.of(pos.toImmutable()), effectiveOperation);
     }
 
     private void applySelectionResult(Set<BlockPos> blocks, SelectionOperation op) {
-        if (blocks == null || blocks.isEmpty()) {
+        if (blocks == null || (blocks.isEmpty() && op != SelectionOperation.INTERSECT)) {
             LOGGER.warn("[BrushSelectTool] 刷选结果为空");
             return;
         }
@@ -307,13 +309,7 @@ public class BrushSelectTool implements SelectionTool, SelectionOperationSupport
                 LOGGER.info("[BrushSelectTool] 减选操作，移除 {} 个方块", removed);
             }
             case INTERSECT -> {
-                var current = set.asUnmodifiableSet();
-                set.clear();
-                for (BlockPos blockPos : blocks) {
-                    if (current.contains(blockPos)) {
-                        set.add(blockPos);
-                    }
-                }
+                set.removeIf(pos -> !blocks.contains(pos));
                 LOGGER.info("[BrushSelectTool] 交集操作，保留 {} 个方块", set.size());
             }
         }
@@ -321,12 +317,15 @@ public class BrushSelectTool implements SelectionTool, SelectionOperationSupport
 
     @Override
     public void onDragStart(World world, BlockPos start) {
+        cancelCurrentTask();
+        strokeCenters.clear();
         isPainting = true;
         LOGGER.debug("[BrushSelectTool] 开始刷选拖拽");
         if (start != null) {
+            strokeCenters.add(start.toImmutable());
             updateBrushPreview(start);
         }
-        lastTaskStartedAt = 0L;
+        lastTaskStartedAt = System.currentTimeMillis();
     }
 
     @Override
@@ -339,18 +338,22 @@ public class BrushSelectTool implements SelectionTool, SelectionOperationSupport
         updateBrushPreview(current);
 
         if (isPainting && canStartNewTask()) {
-            startBrushTask(world, current, this.operation);
+            strokeCenters.add(current.toImmutable());
+            lastTaskStartedAt = System.currentTimeMillis();
         }
     }
 
     @Override
     public void onDragEnd(World world, BlockPos end) {
+        if (!isPainting) return;
         isPainting = false;
         LOGGER.debug("[BrushSelectTool] 刷选拖拽结束");
         if (end != null) {
+            strokeCenters.add(end.toImmutable());
             updateBrushPreview(end);
         }
-        // 不立即清除预览，让玩家还能看见最后一次刷选范围
+        startBrushTask(world, strokeCenters, operation);
+        strokeCenters.clear();
     }
 
     @Override
@@ -372,6 +375,8 @@ public class BrushSelectTool implements SelectionTool, SelectionOperationSupport
 
     @Override
     public void clearSelection() {
+        isPainting = false;
+        strokeCenters.clear();
         cancelCurrentTask();
         SelectionManager manager = DirectorServices.get().selection();
         if (manager != null) {
@@ -395,6 +400,7 @@ public class BrushSelectTool implements SelectionTool, SelectionOperationSupport
 
     @Override
     public void onDeactivate(World world) {
+        strokeCenters.clear();
         LOGGER.debug("[BrushSelectTool] 工具停用");
         isPainting = false;
         cancelCurrentTask();

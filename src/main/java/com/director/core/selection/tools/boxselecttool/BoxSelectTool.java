@@ -6,9 +6,8 @@ import com.director.client.gizmo.GizmoType;
 import com.director.client.input.DirectorInputSystem;
 import com.director.client.renderer.ToolPreviewManager;
 import com.director.core.selection.*;
-import com.director.core.selection.algorithms.RegionSelectors;
+import com.director.core.selection.algorithms.RegionSelectors.BoxScan;
 import com.director.core.selection.events.SelectionEvents;
-import com.director.core.selection.block_filters.BlockFilters;
 import com.director.core.selection.history.SelectionHistoryManager;
 import com.director.core.selection.tools.FaceHandleManager;
 import com.director.core.selection.tools.SelectionPhase;
@@ -63,6 +62,9 @@ public class BoxSelectTool implements SelectionTool, SelectionOperationSupport {
 
     // ====================== 操作模式 ======================
     private SelectionOperation operation = SelectionOperation.NEW;
+    private PendingBox pendingBox;
+
+    private record PendingBox(BoxScan scan, Box bounds, SelectionOperation operation) {}
 
     @Override
     public String getId() {
@@ -88,6 +90,7 @@ public class BoxSelectTool implements SelectionTool, SelectionOperationSupport {
 
         // 两点式：第一次左键设置起点，第二次左键直接确认终点并应用
         if (firstCorner == null) {
+            pendingBox = null;
             firstCorner = pos.toImmutable();
             previewCorner = firstCorner;
             phase = SelectionPhase.FIRST_POINT_SET;
@@ -105,8 +108,11 @@ public class BoxSelectTool implements SelectionTool, SelectionOperationSupport {
         }
 
         Box box = makeInclusiveBlockBox(firstCorner, pos);
-        applyBoxSelection(world, box);
-        clearPreview();
+        SelectionManager manager = DirectorServices.get().selection();
+        BoxScan scan = new BoxScan(world, box, manager.getEffectiveFilterPipeline()::test, Integer.MAX_VALUE);
+        pendingBox = new PendingBox(scan, box, isShiftDown ? SelectionOperation.ADD : operation);
+        ToolPreviewManager.getInstance().setPreviewBox(box.expand(0.01));
+        advanceBoxSelection(world);
         LOGGER.info("[BoxSelectTool] ✅ 两点式建盒完成: {} -> {}", firstCorner, pos);
         firstCorner = null;
         previewCorner = null;
@@ -117,6 +123,10 @@ public class BoxSelectTool implements SelectionTool, SelectionOperationSupport {
     public void onRightClick(World world, BlockPos pos) {
         if (world == null) return;
 
+        if (pendingBox != null) {
+            pendingBox = null;
+            clearPreview();
+        }
         // 右键用于取消当前两点式框选（不参与确认第二角点）
         if (firstCorner != null) {
             clearPreview();
@@ -144,6 +154,7 @@ public class BoxSelectTool implements SelectionTool, SelectionOperationSupport {
 
     @Override
     public void tick(World world) {
+        advanceBoxSelection(world);
         // 两点式建盒：第一角点已设置时，用当前鼠标指向方块更新预览框
         if (phase == SelectionPhase.FIRST_POINT_SET && firstCorner != null && !faceHandleManager.isDragging()) {
             BlockPos hovered = getHoveredBlockPos();
@@ -197,6 +208,7 @@ public class BoxSelectTool implements SelectionTool, SelectionOperationSupport {
 
     @Override
     public void clearSelection() {
+        pendingBox = null;
         DirectorServices.get().selection().clearSelection();
         clearPreview();
         clearDrag();
@@ -235,6 +247,7 @@ public class BoxSelectTool implements SelectionTool, SelectionOperationSupport {
 
     @Override
     public void onDeactivate(World world) {
+        pendingBox = null;
         clearPreview();
         clearDrag();
         clearGizmo();
@@ -270,9 +283,20 @@ public class BoxSelectTool implements SelectionTool, SelectionOperationSupport {
     /**
      * 应用盒子选择：根据 operation 合并到 SelectionSet，触发事件，激活 Gizmo（Bounds）
      */
-    private void applyBoxSelection(World world, Box box) {
-        if (world == null || box == null) return;
+    private void advanceBoxSelection(World world) {
+        if (pendingBox == null) return;
+        if (!pendingBox.scan().isForWorld(world)) {
+            pendingBox = null;
+            clearPreview();
+        } else if (pendingBox.scan().advance()) {
+            PendingBox completed = pendingBox;
+            pendingBox = null;
+            clearPreview();
+            applyBoxSelection(completed.bounds(), completed.operation(), completed.scan().blocks());
+        }
+    }
 
+    private void applyBoxSelection(Box box, SelectionOperation operation, Set<BlockPos> found) {
         SelectionManager manager = DirectorServices.get().selection();
         SelectionSet set = manager.getSelectionSet();
 
@@ -284,10 +308,6 @@ public class BoxSelectTool implements SelectionTool, SelectionOperationSupport {
         
         // 📊 记录操作前状态（用于历史记录）
         SelectionState beforeState = SelectionState.of(set.asUnmodifiableSet(), getId());
-
-        // 框选工具：选中框内所有非空气方块，这样用户可以看到被选中的方块样式。
-        // 框选工具允许自由调整选框大小（不受方块分布影响），但最终选区只包含实际存在的方块。
-        Set<BlockPos> found = RegionSelectors.selectInBox(world, box, BlockFilters.nonAir());
 
         int beforeSize = set.size();
         

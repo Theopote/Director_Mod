@@ -43,9 +43,17 @@ public interface SelectionTool {
     /** 鼠标点击选择逻辑 */
     void onClick(World world, BlockPos pos, boolean isShiftDown);
     
+    default void onClickHit(World world, BlockHitResult hit, boolean shift) {
+        onClick(world, hit.getBlockPos(), shift);
+    }
+
+    default void onHoverHit(World world, BlockHitResult hit) {
+        onHover(world, hit == null ? null : hit.getBlockPos());
+    }
+
     /** 鼠标右键点击逻辑（可选，用于两点式建盒等） */
     default void onRightClick(World world, BlockPos pos) {
-        // 默认实现：无操作
+        clearSelection();
     }
 
     /** 鼠标悬停逻辑（可选，用于预览） */
