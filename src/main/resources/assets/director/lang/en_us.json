@@ -1,4 +1,5 @@
 {
+  "gui.director.camera.cut_marker": "Cut to %s at %s s",
   "gui.director.camera.cuts": "Camera cuts",
   "gui.director.camera.cut_at_playhead": "Cut to this camera at playhead",
   "gui.director.camera.cut_remove": "Remove",

@@ -975,6 +975,9 @@ public class TimelineRenderer {
                 
                 // ★ 渲染轨道级自动化关键帧（摄像机关键帧、天气关键帧等）
                 renderAutomationKeyframes(drawList, track, contentX, trackY, contentW);
+                if (track.getType() == TrackType.CAMERA && !track.getCameraCutTimes().isEmpty()) {
+                    renderCameraCuts(drawList, track, contentX, trackY, contentW);
+                }
                 
                 // ★ 渲染音频轨道的事件点（如果是音频轨道）
                 if (track.getType() == TrackType.AUDIO) {
@@ -1007,6 +1010,28 @@ public class TimelineRenderer {
      */
     private static final float PATH_CLIP_MIN_WIDTH_PX = 10f; // 太窄也要可点中
     
+    private void renderCameraCuts(ImDrawList drawList, TimelineTrack track, float contentX, float y, float contentW) {
+        float right = contentX + contentW;
+        float top = y + 2f;
+        float bottom = y + TRACK_HEIGHT - 2f;
+        int color = TimelineColors.COLOR_SELECTED_BORDER;
+        drawList.pushClipRect(contentX, y, right, y + TRACK_HEIGHT, true);
+        for (float time : track.getCameraCutTimes()) {
+            float x = math.timeToX(time);
+            if (x < contentX) continue;
+            if (x > right) break;
+            drawList.addLine(x, top, x, bottom, color);
+            drawList.addTriangleFilled(x - 4f, top, x + 4f, top, x, top + 6f, color);
+            if (ImGui.isMouseHoveringRect(Math.max(contentX, x - 5f), top,
+                    Math.min(right, x + 5f), top + 8f)) {
+                String seconds = String.format(java.util.Locale.ROOT, "%.3f", time);
+                ImGui.setTooltip(com.director.i18n.DirectorI18n.translate(
+                        "gui.director.camera.cut_marker", track.getName(), seconds));
+            }
+        }
+        drawList.popClipRect();
+    }
+
     private void renderCameraPathClips(ImDrawList drawList, TimelineTrack track,
                                       float contentX, float y, float contentW) {
         if (track == null || !track.hasCameraPathClips()) {

@@ -1,4 +1,5 @@
 {
+  "gui.director.camera.cut_marker": "%2$s 秒处切到 %1$s",
   "gui.director.camera.cuts": "摄像机切镜",
   "gui.director.camera.cut_at_playhead": "在播放头处切到此摄像机",
   "gui.director.camera.cut_remove": "删除",
