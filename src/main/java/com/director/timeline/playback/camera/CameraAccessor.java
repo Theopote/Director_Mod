@@ -17,7 +17,7 @@ public final class CameraAccessor {
     private CameraAccessor() {}
 
     /**
-     * 将 CameraSample 同步到玩家实体（补偿眼高），用于从时间线返回玩家控制时避免视角抬升。
+     * 将 CameraSample 同步到玩家实体（补偿眼高），用于显式移动玩家实体。
      */
     public static void applySampleToPlayerEntity(MinecraftClient client, CameraSample sample) {
         if (client == null || client.player == null || sample == null) {
@@ -30,6 +30,14 @@ public final class CameraAccessor {
         double pz = sample.position().z;
         client.player.refreshPositionAndAngles(px, py, pz, sample.yaw(), sample.pitch());
         client.player.setPos(px, py, pz);
+        applyOrientationToPlayer(client, sample);
+    }
+
+    /** Applies the camera heading while keeping the player's actual position. */
+    public static void applyOrientationToPlayer(MinecraftClient client, CameraSample sample) {
+        if (client == null || client.player == null || sample == null) {
+            return;
+        }
         client.player.setYaw(sample.yaw());
         client.player.setPitch(sample.pitch());
         client.player.setHeadYaw(sample.yaw());

@@ -121,7 +121,7 @@ public final class TimelineCameraPathManager {
         // ⭐ 每段使用"起始"关键帧（k0）的 SegmentPathType 决定插值方式
         // 每个关键帧可以独立设置插值类型（LINEAR / CATMULL_ROM / BEZIER / STEP / HOLD）
         // 如果关键帧的 segmentType 为 DEFAULT，则使用全局 pathType（默认为 CATMULL_ROM）
-        CameraPathType segmentType = resolveSegmentType(k0);
+        CameraPathType segmentType = resolveSegmentType(k0, k1);
 
         // HOLD：从当前关键帧起，强制阶梯（保持当前值）
         if (safeKeyType(k0) == CameraKeyframe.KeyType.HOLD || segmentType == CameraPathType.STEP) {
@@ -168,7 +168,7 @@ public final class TimelineCameraPathManager {
         Vec3d p1 = vec(k1.getPosition());
         Vec3d pos = lerp(p0, p1, t);
 
-        Vector3f rot = interpolateRotation(k0, k1, t, resolveRotationInterpolation(k0), null, null);
+        Vector3f rot = interpolateRotation(k0, k1, t, resolveRotationInterpolation(k0, k1), null, null);
 
         float fov0 = safeFov(k0.getFov());
         float fov1 = safeFov(k1.getFov());
@@ -218,7 +218,7 @@ public final class TimelineCameraPathManager {
         Vec3d pos = catmullRom(pos0, pos1, pos2, pos3, t);
 
         // 旋转：目前仍用 Slerp，只是多参考 p0/p3，可在未来升级 Squad
-        Vector3f rot = interpolateRotation(p1, p2, t, resolveRotationInterpolation(p1), p0, p3);
+        Vector3f rot = interpolateRotation(p1, p2, t, resolveRotationInterpolation(p1, p2), p0, p3);
 
         float fov1 = safeFov(p1.getFov());
         float fov2 = safeFov(p2.getFov());
@@ -287,7 +287,7 @@ public final class TimelineCameraPathManager {
         Vec3d pos = cubicBezier(P0, C1, C2, P3, t);
 
         // 旋转插值（使用四元数）
-        Vector3f rot = interpolateRotation(p1, p2, t, resolveRotationInterpolation(p1), p0, p3);
+        Vector3f rot = interpolateRotation(p1, p2, t, resolveRotationInterpolation(p1, p2), p0, p3);
 
         float fov0 = safeFov(p1.getFov());
         float fov1 = safeFov(p2.getFov());
@@ -355,7 +355,7 @@ public final class TimelineCameraPathManager {
         for (int i = 0; i < keyframes.size() - 1; i++) {
             CameraKeyframe k0 = keyframes.get(i);
             CameraKeyframe k1 = keyframes.get(i + 1);
-            CameraPathType seg = resolveSegmentType(k0);
+            CameraPathType seg = resolveSegmentType(k0, k1);
             if (seg != CameraPathType.BEZIER) {
                 continue;
             }
@@ -386,15 +386,17 @@ public final class TimelineCameraPathManager {
      * <p>关键帧的 SegmentPathType 优先于全局 pathType：
      * <ul>
      *   <li>如果关键帧设置了 LINEAR / CATMULL_ROM / BEZIER / STEP / HOLD，使用该设置</li>
-     *   <li>如果关键帧设置为 DEFAULT，则回退到全局 pathType（默认为 CATMULL_ROM）</li>
+     *   <li>DEFAULT 段在任一端为手动贝塞尔时使用贝塞尔，否则使用全局默认类型</li>
      * </ul>
      * 
      * <p>这确保了属性面板和右键菜单对插值类型的修改会立即生效。
      */
-    private CameraPathType resolveSegmentType(CameraKeyframe k0) {
+    private CameraPathType resolveSegmentType(CameraKeyframe k0, CameraKeyframe k1) {
         if (k0 == null) return pathType;
         return switch (k0.getSegmentType()) {
-            case DEFAULT -> this.pathType; // 使用全局默认类型
+            case DEFAULT -> safeKeyType(k0) == CameraKeyframe.KeyType.MANUAL_BEZIER
+                    || safeKeyType(k1) == CameraKeyframe.KeyType.MANUAL_BEZIER
+                    ? CameraPathType.BEZIER : pathType;
             case LINEAR -> CameraPathType.LINEAR;
             case CATMULL_ROM -> CameraPathType.CATMULL_ROM;
             case BEZIER -> CameraPathType.BEZIER;
@@ -423,13 +425,13 @@ public final class TimelineCameraPathManager {
      * 
      * <p>这确保了旋转插值与位置插值可以独立设置，也支持"跟随位置段类型"的默认行为。
      */
-    private CameraKeyframe.RotationInterpolation resolveRotationInterpolation(CameraKeyframe k0) {
+    private CameraKeyframe.RotationInterpolation resolveRotationInterpolation(CameraKeyframe k0, CameraKeyframe k1) {
         CameraKeyframe.RotationInterpolation t = safeRotType(k0);
         if (t != CameraKeyframe.RotationInterpolation.DEFAULT) {
             return t; // 关键帧明确设置了旋转插值类型
         }
         // 默认行为：跟随位置段类型（如位置用 LINEAR，旋转也用 LINEAR）
-        CameraPathType seg = resolveSegmentType(k0);
+        CameraPathType seg = resolveSegmentType(k0, k1);
         return switch (seg) {
             case STEP -> CameraKeyframe.RotationInterpolation.STEP;
             case LINEAR -> CameraKeyframe.RotationInterpolation.LINEAR;

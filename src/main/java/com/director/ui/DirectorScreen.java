@@ -781,7 +781,7 @@ public class DirectorScreen extends Screen {
         try {
             // 先恢复相机视角，再恢复世界时间与天气，尽量回到打开 UI 前状态。
             if (uiSessionState.cameraSample != null) {
-                com.director.timeline.playback.camera.CameraAccessor.applySampleToPlayerEntity(
+                com.director.timeline.playback.camera.CameraAccessor.applyOrientationToPlayer(
                     client, uiSessionState.cameraSample
                 );
                 com.director.timeline.playback.camera.CameraRuntime.getInstance()

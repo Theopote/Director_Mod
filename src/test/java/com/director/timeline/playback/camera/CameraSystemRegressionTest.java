@@ -17,6 +17,61 @@ class CameraSystemRegressionTest {
         k.setSegmentType(CameraKeyframe.SegmentPathType.LINEAR);
         return k;
     }
+    @Test void manualBezierHandlesApplyAtEitherEndOfDefaultSegment() {
+        var start = key(0, 0);
+        start.setSegmentType(CameraKeyframe.SegmentPathType.DEFAULT);
+        var end = key(1, 10);
+        var manager = new TimelineCameraPathManager();
+        manager.setKeyframes(List.of(start, end));
+
+        start.setKeyType(CameraKeyframe.KeyType.MANUAL_BEZIER);
+        start.setHandleMode(CameraKeyframe.HandleMode.FREE);
+        start.setBezierOutHandle(new Vector3f(0, 8, 0));
+        assertEquals(3, manager.sample(.5f).orElseThrow().position().y, 1e-6);
+        assertEquals(1, manager.getBezierSegmentsForDebug().size());
+
+        start.setKeyType(CameraKeyframe.KeyType.STANDARD);
+        end.setKeyType(CameraKeyframe.KeyType.MANUAL_BEZIER);
+        end.setHandleMode(CameraKeyframe.HandleMode.FREE);
+        end.setBezierInHandle(new Vector3f(0, 8, 0));
+        assertEquals(3, manager.sample(.5f).orElseThrow().position().y, 1e-6);
+
+        start.setSegmentType(CameraKeyframe.SegmentPathType.LINEAR);
+        assertEquals(0, manager.sample(.5f).orElseThrow().position().y, 1e-6);
+        assertTrue(manager.getBezierSegmentsForDebug().isEmpty());
+    }
+
+    @Test void viewportProfilesRoundTripAndLegacyTracksKeepDefaults() {
+        var portrait = new TimelineTrack("Portrait", TrackType.CAMERA);
+        var profile = portrait.getCameraViewportProfile();
+        profile.setAspectMode(CameraViewportProfile.AspectRatioMode.RATIO_9_16);
+        profile.setPreviewResolution(1080, 1920);
+        profile.setShowRuleOfThirds(true);
+        profile.setShowSafeAreas(false);
+        profile.setLetterboxAlpha(.4f);
+        profile.setActionSafe(.8f);
+        profile.setTitleSafe(.7f);
+
+        var custom = new TimelineTrack("Custom", TrackType.CAMERA);
+        var customProfile = custom.getCameraViewportProfile();
+        customProfile.setAspectMode(CameraViewportProfile.AspectRatioMode.CUSTOM);
+        customProfile.setCustomAspectW(5);
+        customProfile.setCustomAspectH(4);
+        customProfile.setPreviewScalePolicy(CameraViewportProfile.PreviewScalePolicy.FILL);
+
+        var viewport = new TimelineViewportState();
+        var persistence = new com.google.gson.Gson();
+        var dto = com.director.timeline.persistence.TimelineModelPersistence.toDTO(
+                model(portrait, custom, new TimelineTrack("Legacy", TrackType.CAMERA)), viewport);
+        dto.tracks.get(2).cameraViewport = null;
+        var decoded = persistence.fromJson(persistence.toJson(dto), dto.getClass());
+        var restored = model();
+        com.director.timeline.persistence.TimelineModelPersistence.fromDTO(decoded, restored, viewport);
+        assertEquals(profile, restored.getTracks().get(0).getCameraViewportProfile());
+        assertEquals(customProfile, restored.getTracks().get(1).getCameraViewportProfile());
+        assertEquals(new CameraViewportProfile(), restored.getTracks().get(2).getCameraViewportProfile());
+    }
+
     @Test void stepReachesNextPositionAtExactKey() {
         var a=key(0,0); a.setSegmentType(CameraKeyframe.SegmentPathType.STEP);
         var b=key(1,100);

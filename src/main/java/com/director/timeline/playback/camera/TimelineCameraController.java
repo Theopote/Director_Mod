@@ -442,7 +442,7 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
     public synchronized void releaseCameraToPlayer() {
         CameraRuntime runtime = CameraRuntime.getInstance();
         if (runtime.isTimelineOwner()) {
-            CameraAccessor.applySampleToPlayerEntity(MinecraftClient.getInstance(), runtime.getCurrentSample());
+            CameraAccessor.applyOrientationToPlayer(MinecraftClient.getInstance(), runtime.getCurrentSample());
             runtime.setOwner(CameraRuntime.Owner.PLAYER);
         }
         sampler.onStop();

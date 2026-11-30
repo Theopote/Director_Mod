@@ -21,6 +21,7 @@ import com.director.timeline.model.audio.AudioEvent;
 import com.director.timeline.model.audio.AudioTrack;
 import com.director.timeline.model.audio.AudioTimelineClip;
 import com.director.timeline.model.camera.CameraKeyframe;
+import com.director.timeline.model.camera.CameraViewportProfile;
 import com.director.timeline.model.camera.path.CranePathClip;
 import com.director.timeline.model.camera.path.CustomPathClip;
 import com.director.timeline.model.camera.path.OrbitPathClip;
@@ -163,6 +164,7 @@ public class TimelineModelPersistence {
         public List<AutomationKeyframeDTO> automationKeyframes = new ArrayList<>();
         /** 摄像机路径片段列表 */
         public List<PathClipDTO> pathClips = new ArrayList<>();
+        public CameraViewportDTO cameraViewport;
         public boolean locked = false;
         public boolean visible = true;
         public int zOrder = 0;
@@ -172,6 +174,65 @@ public class TimelineModelPersistence {
         public String boundContainerId;
         /** 演员轨道 payload（type=ACTOR 时有效） */
         public ActorTrackDTO actorTrackPayload;
+    }
+
+    public static final class CameraViewportDTO {
+        public Boolean autoClamp;
+        public String displayName;
+        public String aspectMode;
+        public Integer customAspectW;
+        public Integer customAspectH;
+        public Integer previewWidth;
+        public Integer previewHeight;
+        public String previewScalePolicy;
+        public Boolean showLetterboxMask;
+        public Float letterboxAlpha;
+        public Boolean showCenterCross;
+        public Boolean showRuleOfThirds;
+        public Boolean showSafeAreas;
+        public Float actionSafe;
+        public Float titleSafe;
+
+        static CameraViewportDTO from(CameraViewportProfile profile) {
+            var dto = new CameraViewportDTO();
+            dto.autoClamp = profile.isAutoClamp();
+            dto.displayName = profile.getDisplayName();
+            dto.aspectMode = profile.getAspectMode().name();
+            dto.customAspectW = profile.getCustomAspectW();
+            dto.customAspectH = profile.getCustomAspectH();
+            dto.previewWidth = profile.getPreviewWidth();
+            dto.previewHeight = profile.getPreviewHeight();
+            dto.previewScalePolicy = profile.getPreviewScalePolicy().name();
+            dto.showLetterboxMask = profile.isShowLetterboxMask();
+            dto.letterboxAlpha = profile.getLetterboxAlpha();
+            dto.showCenterCross = profile.isShowCenterCross();
+            dto.showRuleOfThirds = profile.isShowRuleOfThirds();
+            dto.showSafeAreas = profile.isShowSafeAreas();
+            dto.actionSafe = profile.getActionSafe();
+            dto.titleSafe = profile.getTitleSafe();
+            return dto;
+        }
+
+        void applyTo(CameraViewportProfile profile) {
+            profile.setAutoClamp(false);
+            if (displayName != null) profile.setDisplayName(displayName);
+            if (aspectMode != null) ParseUtils.setEnumIfValid(aspectMode, CameraViewportProfile.AspectRatioMode.class,
+                    "AspectMode", profile::setAspectMode);
+            if (customAspectW != null) profile.setCustomAspectW(customAspectW);
+            if (customAspectH != null) profile.setCustomAspectH(customAspectH);
+            if (previewWidth != null) profile.setPreviewWidth(previewWidth);
+            if (previewHeight != null) profile.setPreviewHeight(previewHeight);
+            if (previewScalePolicy != null) ParseUtils.setEnumIfValid(previewScalePolicy, CameraViewportProfile.PreviewScalePolicy.class,
+                    "PreviewScalePolicy", profile::setPreviewScalePolicy);
+            if (showLetterboxMask != null) profile.setShowLetterboxMask(showLetterboxMask);
+            if (letterboxAlpha != null && Float.isFinite(letterboxAlpha)) profile.setLetterboxAlpha(letterboxAlpha);
+            if (showCenterCross != null) profile.setShowCenterCross(showCenterCross);
+            if (showRuleOfThirds != null) profile.setShowRuleOfThirds(showRuleOfThirds);
+            if (showSafeAreas != null) profile.setShowSafeAreas(showSafeAreas);
+            if (actionSafe != null && Float.isFinite(actionSafe)) profile.setActionSafe(actionSafe);
+            if (titleSafe != null && Float.isFinite(titleSafe)) profile.setTitleSafe(titleSafe);
+            profile.setAutoClamp(autoClamp == null || autoClamp);
+        }
     }
 
     /**
@@ -652,6 +713,8 @@ public class TimelineModelPersistence {
             TrackDTO trackDTO = new TrackDTO();
             trackDTO.name = track.getName();
             trackDTO.typeName = track.getType() != null ? track.getType().name() : null;
+            if (track.getType() == TrackType.CAMERA)
+                trackDTO.cameraViewport = CameraViewportDTO.from(track.getCameraViewportProfile());
             trackDTO.locked = track.isLocked();
             trackDTO.visible = track.isVisible();
             trackDTO.zOrder = track.getZOrder();
@@ -2100,6 +2163,8 @@ public class TimelineModelPersistence {
         } else {
             track = new TimelineTrack(trackDTO.name, type);
         }
+        if (type == TrackType.CAMERA && trackDTO.cameraViewport != null)
+            trackDTO.cameraViewport.applyTo(track.getCameraViewportProfile());
         track.setLocked(trackDTO.locked);
         track.setVisible(trackDTO.visible);
         track.setZOrder(trackDTO.zOrder);
