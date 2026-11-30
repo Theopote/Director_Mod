@@ -1,4 +1,8 @@
 {
+  "gui.director.camera.cuts": "摄像机切镜",
+  "gui.director.camera.cut_at_playhead": "在播放头处切到此摄像机",
+  "gui.director.camera.cut_remove": "删除",
+  "gui.director.camera.follow_actor_movement": "跟随演员移动",
   "gui.director.camera.look_at_actor": "朝向演员",
   "gui.director.camera.look_at_actor_none": "使用镜头原有朝向",
   "gui.director.camera.look_at_actor_missing": "演员不可用",

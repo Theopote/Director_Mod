@@ -1,4 +1,8 @@
 {
+  "gui.director.camera.cuts": "Camera cuts",
+  "gui.director.camera.cut_at_playhead": "Cut to this camera at playhead",
+  "gui.director.camera.cut_remove": "Remove",
+  "gui.director.camera.follow_actor_movement": "Follow actor movement",
   "gui.director.camera.look_at_actor": "Look at actor",
   "gui.director.camera.look_at_actor_none": "Use shot orientation",
   "gui.director.camera.look_at_actor_missing": "Actor unavailable",

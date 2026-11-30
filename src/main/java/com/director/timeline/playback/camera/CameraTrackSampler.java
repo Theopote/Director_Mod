@@ -229,7 +229,7 @@ public final class CameraTrackSampler {
         var activeClip = source.findActivePathClip(time);
         if (activeClip instanceof CustomPathClip custom && !custom.getKeyframes().isEmpty()) {
             return sampleDetachedKeys(custom.getKeyframes(), time, source.getCameraDefaultInterpolation())
-                    .map(sample -> aimAtActor(custom, sample, time));
+                    .map(sample -> applyActorFraming(custom, sample, time));
         }
         if (!source.hasCameraPathClips()) {
             return sampleDetachedKeys(frames, time, source.getCameraDefaultInterpolation());
@@ -247,7 +247,7 @@ public final class CameraTrackSampler {
         }
         var query=new CameraTrackSampler(defaultFov, actorEyeAt);query.setCameraTrack(track);
         query.setKeyframes(frames.stream().map(CameraKeyframe::copy).toList());
-        query.entrySeed=entrySeed;query.allowRuntimeSeed=false;
+        query.entrySeed=source == cameraTrack ? entrySeed : null;query.allowRuntimeSeed=false;
         return query.sample(time);
     }
 
@@ -346,7 +346,7 @@ public final class CameraTrackSampler {
                 CameraSample customSample = customPathClip.sampleCamera(timeSeconds, trackInterpolation());
                 if (customSample != null) {
                     lastActivePathClip = activePathClip;
-                    lastSample = aimAtActor(activePathClip, customSample, timeSeconds);
+                    lastSample = applyActorFraming(activePathClip, customSample, timeSeconds);
                     return Optional.of(lastSample);
                 }
             }
@@ -507,7 +507,7 @@ public final class CameraTrackSampler {
         } else {
             lastActivePathClip = activePathClip;
         }
-        lastSample = aimAtActor(activePathClip, result, timeSeconds);
+        lastSample = applyActorFraming(activePathClip, result, timeSeconds);
 
         return Optional.of(lastSample);
     }
@@ -550,17 +550,28 @@ public final class CameraTrackSampler {
         } finally { resolving.remove(enteringClip); }
     }
 
-    private CameraSample aimAtActor(CameraPathClip clip, CameraSample sample, float time) {
+    private CameraSample applyActorFraming(CameraPathClip clip, CameraSample sample, float time) {
         if (clip == null || clip.getLookAtActorId() == null) return sample;
-        var eye = actorEyeAt.apply(clip.getLookAtActorId(), time);
-        if (eye == null) return sample;
-        var delta = eye.subtract(sample.position());
+        var actor = clip.getLookAtActorId();
+        var eye = actorEyeAt.apply(actor, time);
+        if (eye == null || !Double.isFinite(eye.lengthSquared())) return sample;
+        var position = sample.position();
+        if (clip.isFollowActorMovement() && time != clip.getStartTime()) {
+            var anchor = actorEyeAt.apply(actor, clip.getStartTime());
+            if (anchor != null && Double.isFinite(anchor.lengthSquared())) {
+                position = position.add(eye.subtract(anchor));
+            }
+        }
+        var delta = eye.subtract(position);
         double lengthSquared = delta.lengthSquared();
-        if (!Double.isFinite(lengthSquared) || lengthSquared < 1e-10) return sample;
-        double horizontal = Math.hypot(delta.x, delta.z);
-        float yaw = horizontal < 1e-5 ? sample.yaw() : (float) Math.toDegrees(Math.atan2(-delta.x, delta.z));
-        float pitch = (float) Math.toDegrees(Math.atan2(-delta.y, horizontal));
-        return new CameraSample(sample.position(), yaw, pitch, sample.roll(), sample.fov(), sample.nearPlane(),
+        float yaw = sample.yaw();
+        float pitch = sample.pitch();
+        if (Double.isFinite(lengthSquared) && lengthSquared >= 1e-10) {
+            double horizontal = Math.hypot(delta.x, delta.z);
+            if (horizontal >= 1e-5) yaw = (float) Math.toDegrees(Math.atan2(-delta.x, delta.z));
+            pitch = (float) Math.toDegrees(Math.atan2(-delta.y, horizontal));
+        }
+        return new CameraSample(position, yaw, pitch, sample.roll(), sample.fov(), sample.nearPlane(),
                 sample.farPlane(), sample.depthOfFieldEnabled(), sample.focusDistance(), sample.aperture());
     }
 
@@ -581,7 +592,7 @@ public final class CameraTrackSampler {
         if (!hasFollowingClip || previous == null) return Optional.empty();
         var heldClip = previous;
         float endpoint = heldClip.getEndTime();
-        return samplePredecessorAt(endpoint, heldClip).map(sample -> aimAtActor(heldClip, sample, endpoint));
+        return samplePredecessorAt(endpoint, heldClip).map(sample -> applyActorFraming(heldClip, sample, endpoint));
     }
 
     /**

@@ -166,6 +166,7 @@ public class TimelineModelPersistence {
         public List<PathClipDTO> pathClips = new ArrayList<>();
         public CameraViewportDTO cameraViewport;
         public String cameraDefaultInterpolation;
+        public List<Float> cameraCutTimes;
         public boolean locked = false;
         public boolean visible = true;
         public int zOrder = 0;
@@ -533,6 +534,7 @@ public class TimelineModelPersistence {
      */
     public static final class PathClipDTO {
         public String lookAtActorId;
+        public boolean followActorMovement;
         public String type; // CameraPathType.name() (ORBIT, DOLLY, CRANE, etc.)
         public String name;
         public float startTime;
@@ -718,6 +720,7 @@ public class TimelineModelPersistence {
             if (track.getType() == TrackType.CAMERA) {
                 trackDTO.cameraViewport = CameraViewportDTO.from(track.getCameraViewportProfile());
                 trackDTO.cameraDefaultInterpolation = track.getCameraDefaultInterpolation().name();
+                if (!track.getCameraCutTimes().isEmpty()) trackDTO.cameraCutTimes = track.getCameraCutTimes();
             }
             trackDTO.locked = track.isLocked();
             trackDTO.visible = track.isVisible();
@@ -907,6 +910,7 @@ public class TimelineModelPersistence {
                 pathClipDTO.startTime = pathClip.getStartTime();
                 pathClipDTO.endTime = pathClip.getEndTime();
                 pathClipDTO.enabled = pathClip.isEnabled();
+                pathClipDTO.followActorMovement = pathClip.isFollowActorMovement();
                 if (pathClip.getLookAtActorId() != null)
                     pathClipDTO.lookAtActorId = pathClip.getLookAtActorId().toString();
                 
@@ -1482,6 +1486,7 @@ public class TimelineModelPersistence {
                         
                         if (pathClip != null) {
                             pathClip.setEnabled(pathClipDTO.enabled);
+                            pathClip.setFollowActorMovement(pathClipDTO.followActorMovement);
                             pathClip.setLookAtActorId(ParseUtils.uuidOrNull(pathClipDTO.lookAtActorId,
                                     "CameraPathClip.lookAtActorId"));
                             track.addCameraPathClip(pathClip);
@@ -2173,6 +2178,7 @@ public class TimelineModelPersistence {
         }
         if (type == TrackType.CAMERA) {
             if (trackDTO.cameraViewport != null) trackDTO.cameraViewport.applyTo(track.getCameraViewportProfile());
+            track.setCameraCutTimes(trackDTO.cameraCutTimes);
             if (trackDTO.cameraDefaultInterpolation != null)
                 ParseUtils.setEnumIfValid(trackDTO.cameraDefaultInterpolation, CameraKeyframe.SegmentPathType.class,
                         "CameraDefaultInterpolation", track::setCameraDefaultInterpolation);

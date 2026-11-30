@@ -65,6 +65,17 @@ public class TimelineTrack {
     // ========== 摄像机属性（仅对摄像机轨道有效）==========
     /** 摄像机视口配置（画幅比例、安全区、预览分辨率等） */
     private CameraViewportProfile cameraViewportProfile;
+    private List<Float> cameraCutTimes = List.of();
+
+    public List<Float> getCameraCutTimes() {
+        return cameraCutTimes;
+    }
+
+    public void setCameraCutTimes(List<Float> times) {
+        cameraCutTimes = times == null ? List.of() : times.stream()
+                .filter(time -> time != null && Float.isFinite(time) && time >= 0)
+                .distinct().sorted().toList();
+    }
     private CameraKeyframe.SegmentPathType cameraDefaultInterpolation = CameraKeyframe.SegmentPathType.CATMULL_ROM;
 
     public CameraKeyframe.SegmentPathType getCameraDefaultInterpolation() {

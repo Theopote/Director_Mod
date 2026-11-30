@@ -1,6 +1,13 @@
 package com.director.ui.properties.adapters;
 
 import com.director.i18n.CameraPropertyAdapterI18n;
+import com.director.core.DirectorServices;
+import com.director.timeline.model.TimelineModel;
+import com.director.ui.timeline.commands.StateChangeCommand;
+import com.director.ui.timeline.commands.TimelineCommandBridge;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
 import com.director.i18n.DirectorLang;
 import com.director.ui.properties.IPropertyAdapter;
 import com.director.ui.properties.Card;
@@ -73,6 +80,8 @@ public class CameraTrackPropertyAdapter implements IPropertyAdapter<TimelineTrac
             modifiedRef[0] = true;
         }
 
+        renderCuts(track);
+
         if (Card.begin("camera.track.section_aspect", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.SECTION_ASPECT))) {
             renderAspectRatioSection(profile, modifiedRef);
         }
@@ -99,6 +108,54 @@ public class CameraTrackPropertyAdapter implements IPropertyAdapter<TimelineTrac
         Card.end();
 
         return modifiedRef[0];
+    }
+
+    private void renderCuts(TimelineTrack track) {
+        var model = DirectorServices.get().containerTimeline().getTimelineModel();
+        if (model == null || !model.getTracks().contains(track)) return;
+        if (Card.begin("camera.track.cuts", CameraPropertyAdapterI18n.tr("gui.director.camera.cuts"))) {
+            ImGui.beginDisabled(track.isLocked() || model.isPlaying() || model.isScrubbing());
+            try {
+                if (ImGui.button(CameraPropertyAdapterI18n.tr("gui.director.camera.cut_at_playhead"))) {
+                    addCut(model, track, model.getCurrentTime());
+                }
+                for (float cut : track.getCameraCutTimes()) {
+                    ImGui.text(String.format(java.util.Locale.ROOT, "%.3f s", cut));
+                    ImGui.sameLine();
+                    if (ImGui.smallButton(CameraPropertyAdapterI18n.tr("gui.director.camera.cut_remove") + "##cut" + cut)) {
+                        var before = track.getCameraCutTimes();
+                        var after = before.stream().filter(time -> time != cut).toList();
+                        TimelineCommandBridge.execute(new StateChangeCommand(model, "Remove camera cut",
+                                () -> track.setCameraCutTimes(before), () -> track.setCameraCutTimes(after)));
+                    }
+                }
+            } finally {
+                ImGui.endDisabled();
+            }
+        }
+        Card.end();
+    }
+
+    private void addCut(TimelineModel model, TimelineTrack target, float time) {
+        if (!Float.isFinite(time) || time < 0 || target.getCameraCutTimes().contains(time)) return;
+        var before = new LinkedHashMap<TimelineTrack, List<Float>>();
+        var after = new LinkedHashMap<TimelineTrack, List<Float>>();
+        for (var track : model.getTracks()) {
+            if (track.getType() != TrackType.CAMERA) continue;
+            var existing = track.getCameraCutTimes();
+            if (track != target && !existing.contains(time)) continue;
+            before.put(track, existing);
+            if (track == target) {
+                var next = new ArrayList<>(existing);
+                next.add(time);
+                after.put(track, List.copyOf(next));
+            } else {
+                after.put(track, existing.stream().filter(cut -> cut != time).toList());
+            }
+        }
+        TimelineCommandBridge.execute(new StateChangeCommand(model, "Set camera cut",
+                () -> before.forEach(TimelineTrack::setCameraCutTimes),
+                () -> after.forEach(TimelineTrack::setCameraCutTimes)));
     }
 
     private void renderAspectRatioSection(CameraViewportProfile profile, final boolean[] modifiedRef) {

@@ -17,9 +17,8 @@ final class CameraLookAtActorProperty {
         String label = selected == null ? none : registry.getActor(selected).map(Actor::getName)
                 .orElseGet(() -> CameraPropertyAdapterI18n.tr("gui.director.camera.look_at_actor_missing"));
         PropertyRow.field(CameraPropertyAdapterI18n.tr("gui.director.camera.look_at_actor"));
-        if (!ImGui.beginCombo("##cameraLookAtActor", label)) return false;
         boolean changed = false;
-        try {
+        if (ImGui.beginCombo("##cameraLookAtActor", label)) try {
             if (ImGui.selectable(none, selected == null) && selected != null) {
                 clip.setLookAtActorId(null);
                 changed = true;
@@ -34,6 +33,13 @@ final class CameraLookAtActorProperty {
             }
         } finally {
             ImGui.endCombo();
+        }
+        if (clip.getLookAtActorId() != null) {
+            var follow = new imgui.type.ImBoolean(clip.isFollowActorMovement());
+            if (ImGui.checkbox(CameraPropertyAdapterI18n.tr("gui.director.camera.follow_actor_movement"), follow)) {
+                clip.setFollowActorMovement(follow.get());
+                changed = true;
+            }
         }
         return changed;
     }

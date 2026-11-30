@@ -227,6 +227,72 @@ class CameraSystemRegressionTest {
         assertEquals(15, sampler.sample(2).orElseThrow().yaw());
     }
 
+    @Test void actorFollowAddsDisplacementFromShotStartWhenSeeking() {
+        var track = new TimelineTrack("Camera", TrackType.CAMERA);
+        var clip = new CustomPathClip("Shot", 1, 4);
+        clip.addKeyframe(key(1, 10));
+        clip.addKeyframe(key(3, 14));
+        clip.setLookAtActorId(java.util.UUID.randomUUID());
+        clip.setFollowActorMovement(true);
+        track.addCameraPathClip(clip);
+        assertTrue(clip.copy().isFollowActorMovement());
+
+        var viewport = new TimelineViewportState();
+        var dto = com.director.timeline.persistence.TimelineModelPersistence.toDTO(model(track), viewport);
+        var restored = model();
+        com.director.timeline.persistence.TimelineModelPersistence.fromDTO(dto, restored, viewport);
+        var loadedTrack = restored.getTracks().getFirst();
+        assertTrue(loadedTrack.getCameraPathClips().getFirst().isFollowActorMovement());
+
+        var sampler = new CameraTrackSampler(() -> 70, (actor, time) -> new Vec3d(3 * time, time, 5));
+        sampler.setCameraTrack(loadedTrack);
+        var at = sampler.sample(3).orElseThrow();
+        assertEquals(new Vec3d(20, 2, 0), at.position());
+        assertEquals(at, sampler.sampleSnapshot(loadedTrack, List.of(), 3).orElseThrow());
+        assertEquals(new Vec3d(10, 0, 0), sampler.sample(1).orElseThrow().position());
+        assertEquals(at, sampler.sample(3).orElseThrow());
+
+        var withoutAnchor = new CameraTrackSampler(() -> 70, (actor, time) ->
+                time == 1 ? null : new Vec3d(3 * time, time, 5));
+        withoutAnchor.setCameraTrack(loadedTrack);
+        assertEquals(new Vec3d(14, 0, 0), withoutAnchor.sample(3).orElseThrow().position());
+    }
+
+    @Test void cameraCutsRoundTripAndResolveForPlaybackExportAndHistoricalQueries() {
+        var first = shot("A", 10);
+        var second = shot("B", 20);
+        second.setCameraCutTimes(List.of(2f));
+        first.setCameraCutTimes(List.of(4f));
+
+        var viewport = new TimelineViewportState();
+        var dto = com.director.timeline.persistence.TimelineModelPersistence.toDTO(model(first, second), viewport);
+        var restored = model();
+        com.director.timeline.persistence.TimelineModelPersistence.fromDTO(dto, restored, viewport);
+        var controller = TimelineCameraController.getInstance();
+        controller.init(restored);
+        var selected = restored.getTracks().getFirst();
+        controller.setActiveCameraTrack(selected);
+        try {
+            assertEquals(10, controller.sampleSnapshot(1).orElseThrow().position().x);
+            assertEquals(20, controller.sampleSnapshot(2).orElseThrow().position().x);
+            assertEquals(10, controller.sampleSnapshot(4).orElseThrow().position().x);
+            controller.applySampleForExport(2);
+            assertEquals(20, controller.getCurrentSample().position().x);
+
+            restored.setCurrentTime(4);
+            restored.setPlaying(true);
+            controller.updateOwnerAndSample();
+            assertEquals(10, controller.getCurrentSample().position().x);
+            restored.setCurrentTime(2);
+            controller.updateOwnerAndSample();
+            assertEquals(20, controller.getCurrentSample().position().x);
+            assertSame(selected, controller.getActiveCameraTrack());
+        } finally {
+            restored.setPlaying(false);
+            controller.init(null);
+        }
+    }
+
     @Test void adjoiningClipsChooseNextAtCut() {
         var track=new TimelineTrack("camera",TrackType.CAMERA);
         var a=new CustomPathClip("a",0,1); a.addKeyframe(key(0,0));

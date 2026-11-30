@@ -56,6 +56,7 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
      * </p>
      */
     private boolean cameraDataDirty = true;
+    private TimelineTrack sampledTrack;
 
     /** 是否处于「单帧预览关键帧」的状态 */
     private boolean previewing = false;
@@ -87,6 +88,7 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
 
     @Override
     protected void onModelDetached() {
+        sampledTrack = null;
         sampler.setKeyframes(new ArrayList<>());
         pathManager.setKeyframes(new ArrayList<>());
         cameraDataDirty = false;
@@ -171,39 +173,49 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
 
     @Override
     public synchronized void rebuildFromActiveTrack() {
-        if (!isValidTrack(activeTrack)) {
-            sampler.setCameraTrack(null);
-            sampler.setKeyframes(new ArrayList<>());
-            previewSample = null;
-            pathManager.setKeyframes(new ArrayList<>());
-            cameraDataDirty = false;
-            return;
-        }
+        rebuildCameraData(activeTrack);
+    }
 
+    private void rebuildCameraData(TimelineTrack track) {
+        sampledTrack = track;
         previewSample = null;
-        markCustomPathClipsDirty(activeTrack);
-        List<CameraKeyframe> trackKeyframes = collectTrackCameraKeyframes(activeTrack);
-        List<CameraKeyframe> pathPreviewKeyframes = collectAllCameraKeyframes(activeTrack);
-        sampler.setKeyframes(trackKeyframes);
-        sampler.setCameraTrack(activeTrack);
-        pathManager.setDefaultInterpolation(activeTrack.getCameraDefaultInterpolation());
-        pathManager.setKeyframes(pathPreviewKeyframes);
-        pathManager.markPathDirty();
-
-        if (LOGGER.isDebugEnabled()) {
-            LOGGER.debug("[TimelineCamera] Rebuild from track '{}', fallback keyframes = {}, preview keyframes = {}",
-                    activeTrack.getName(), trackKeyframes.size(), pathPreviewKeyframes.size());
+        if (!isValidTrack(track)) {
+            sampler.setCameraTrack(null);
+            sampler.setKeyframes(List.of());
+            pathManager.setKeyframes(List.of());
+        } else {
+            markCustomPathClipsDirty(track);
+            sampler.setCameraTrack(track);
+            sampler.setKeyframes(collectTrackCameraKeyframes(track));
+            pathManager.setDefaultInterpolation(track.getCameraDefaultInterpolation());
+            pathManager.setKeyframes(collectAllCameraKeyframes(track));
         }
         cameraDataDirty = false;
     }
 
-    /**
-     * 在真正需要时才重建（避免播放时每帧 rebuild 造成 FPS 大幅下降）。
-     */
-    private synchronized void ensureCameraDataBuilt() {
-        if (cameraDataDirty) {
-            rebuildFromActiveTrack();
+    private void ensureCameraDataBuilt() {
+        ensureCameraDataBuilt(activeTrack);
+    }
+
+    private void ensureCameraDataBuilt(TimelineTrack track) {
+        if (cameraDataDirty || sampledTrack != track) rebuildCameraData(track);
+    }
+
+    private TimelineTrack resolveCutTrack(float time) {
+        if (timelineModel == null || !Float.isFinite(time)) return activeTrack;
+        TimelineTrack selected = activeTrack;
+        float latest = -1f;
+        for (var track : timelineModel.getTracks()) {
+            if (!isValidTrack(track)) continue;
+            for (float cut : track.getCameraCutTimes()) {
+                if (cut > time) break;
+                if (cut > latest) {
+                    latest = cut;
+                    selected = track;
+                }
+            }
         }
+        return selected;
     }
 
     // ================== 播放 / 拖动 / 预览 状态控制 ==================
@@ -346,8 +358,9 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         if (com.director.export.video.VideoExportManager.getInstance().isExporting()) return;
         boolean playing = timelineModel.isPlaying(), scrubbing = timelineModel.isScrubbing();
         CameraSample sampled = null;
-        if (isValidTrack(activeTrack) && (playing || scrubbing || previewing)) {
-            ensureCameraDataBuilt();
+        var track = playing || scrubbing ? resolveCutTrack(timelineModel.getCurrentTime()) : activeTrack;
+        if (isValidTrack(track) && (playing || scrubbing || previewing)) {
+            ensureCameraDataBuilt(track);
             if (playing || scrubbing) {
                 sampled = sampler.tick(timelineModel).orElse(null);
             } else {
@@ -394,8 +407,9 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
 
     /** Historical query without changing camera owner, playhead or playback path state. */
     public synchronized Optional<CameraSample> sampleSnapshot(float time) {
-        if(!isValidTrack(activeTrack)) return Optional.empty();
-        return sampler.sampleSnapshot(activeTrack,collectTrackCameraKeyframes(activeTrack),time);
+        var track = resolveCutTrack(time);
+        if (!isValidTrack(track)) return Optional.empty();
+        return sampler.sampleSnapshot(track, collectTrackCameraKeyframes(track), time);
     }
 
     @Override
@@ -577,8 +591,9 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
     /** Export owns the camera only when this frame has a valid shot. */
     public synchronized void applySampleForExport(float timeSeconds) {
         clearPreviewState();
-        ensureCameraDataBuilt();
-        CameraSample sample = isValidTrack(activeTrack) ? sampler.sample(timeSeconds).orElse(null) : null;
+        var track = resolveCutTrack(timeSeconds);
+        ensureCameraDataBuilt(track);
+        CameraSample sample = isValidTrack(track) ? sampler.sample(timeSeconds).orElse(null) : null;
         var runtime = CameraRuntime.getInstance();
         if (sample == null) {
             preparePlayerCameraForExport();

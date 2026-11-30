@@ -41,6 +41,15 @@ public abstract class CameraPathClip implements TimelineSelectable {
     private float endTime;
     private boolean enabled = true;
     private UUID lookAtActorId;
+    private boolean followActorMovement;
+
+    public boolean isFollowActorMovement() {
+        return followActorMovement;
+    }
+
+    public void setFollowActorMovement(boolean followActorMovement) {
+        this.followActorMovement = followActorMovement;
+    }
 
     public UUID getLookAtActorId() {
         return lookAtActorId;
