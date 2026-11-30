@@ -19,7 +19,7 @@ public final class ActorEffectExportDiagnostics {
         for(var owner:source.getTracks()) {
             var track=owner.getActorTrackPayload();
             if(owner.isMuted() || track==null) continue;
-            if(!ActorEventSources.collect(track,Math.max(0,from-10),to,t->t==ActionType.SPAWN_PARTICLE,false,true).isEmpty())
+            if(!ActorEventSources.collect(track,Math.max(0,from-10),to,t->t==ActionType.SPAWN_PARTICLE, true).isEmpty())
                 throw new IllegalStateException("演员轨道「"+owner.getName()+"」包含尚不支持离线重建的粒子事件。请静音该事件或轨道后导出。");
         }
     }

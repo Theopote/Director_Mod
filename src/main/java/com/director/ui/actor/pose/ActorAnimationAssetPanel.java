@@ -3,12 +3,14 @@ package com.director.ui.actor.pose;
 import com.director.actor.animation.AnimationData;
 import com.director.actor.animation.asset.AnimationAsset;
 import com.director.actor.animation.asset.AnimationAssetLibrary;
+import com.director.actor.animation.asset.AnimationMarker;
 import com.director.timeline.model.TimelineModel;
 import com.director.timeline.model.TimelineTrack;
 import com.director.timeline.model.entity.EntityAnimationClip;
 import net.minecraft.client.resource.language.I18n;
 import imgui.ImGui;
 import imgui.type.ImString;
+import imgui.type.ImFloat;
 import java.util.UUID;
 
 /** Project animation browser embedded in the Actor Pose tool. */
@@ -19,6 +21,10 @@ public final class ActorAnimationAssetPanel {
     private static final imgui.type.ImBoolean compatibleOnly = new imgui.type.ImBoolean(true);
     private static final imgui.type.ImInt purposeFilter = new imgui.type.ImInt(0);
     private static final ImString importId = new ImString(256);
+    private static final ImString soundId = new ImString(256);
+    private static final ImFloat soundTime = new ImFloat(0f);
+    private static final ImFloat soundVolume = new ImFloat(.8f);
+    private static final ImFloat soundPitch = new ImFloat(1f);
     private static AnimationAsset selected;
     private static String message = "";
     private static TimelineModel ownerModel;
@@ -102,6 +108,7 @@ public final class ActorAnimationAssetPanel {
             var purpose=new imgui.type.ImInt(selected.purpose().ordinal());
             if(ImGui.combo(I18n.translate("gui.director.actor.assets.purpose") + "##assetPurpose",purpose,java.util.Arrays.stream(purposes).map(item -> I18n.translate("gui.director.actor.assets.purpose_" + item.name().toLowerCase(java.util.Locale.ROOT))).toArray(String[]::new)))
                 run(()->ActorAnimationAssetEditing.setPurpose(model,library,selected.id(),purposes[purpose.get()]));
+            renderSounds(model, library, selected);
             ImGui.textWrapped("静态姿态取资产起点的旋转，应用到当前帧。表演按片段时间播放，循环步态沿路径时按行进距离推进。");
         }
         ImGui.inputText("名称##assetName", name);
@@ -223,6 +230,37 @@ public final class ActorAnimationAssetPanel {
         }
         if (!message.isEmpty()) ImGui.textWrapped(message);
         ImGui.treePop();
+    }
+
+    private static void renderSounds(TimelineModel model, AnimationAssetLibrary library, AnimationAsset asset) {
+        if (!ImGui.treeNode("预设音效##assetSounds")) return;
+        try {
+            var markers = asset.markers();
+            for (int i = 0; i < markers.size(); i++) {
+                var marker = markers.get(i);
+                if (marker.sound() == null) continue;
+                ImGui.text(marker.time() + " s · " + marker.sound().soundId()
+                        + " · 音量 " + marker.sound().volume() + " · 音调 " + marker.sound().pitch());
+                ImGui.sameLine();
+                if (ImGui.button("删除##assetSound" + i)) {
+                    int index = i;
+                    run(() -> ActorAnimationAssetEditing.changeSoundMarker(model, library, asset, index, null));
+                    break;
+                }
+            }
+            ImGui.inputText("声音 ID##assetSoundId", soundId);
+            ImGui.inputFloat("资产时间（秒）##assetSoundTime", soundTime);
+            ImGui.inputFloat("音量##assetSoundVolume", soundVolume);
+            ImGui.inputFloat("音调##assetSoundPitch", soundPitch);
+            if (ImGui.button("添加音效##assetAddSound")) run(() -> {
+                String id = soundId.get().trim();
+                var sound = new AnimationMarker.Sound(id, soundVolume.get(), soundPitch.get());
+                var marker = new AnimationMarker(soundTime.get(), id, sound);
+                ActorAnimationAssetEditing.changeSoundMarker(model, library, asset, -1, marker);
+            });
+        } finally {
+            ImGui.treePop();
+        }
     }
 
     private static void run(Runnable operation) {

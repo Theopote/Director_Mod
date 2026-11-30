@@ -277,7 +277,7 @@ public class EntityClipSampler {
     }
 
     private void appendWindowEvents(EntitySample result, float time) {
-        for (var event : ActorEventSources.collect(track, eventFrom, time, type -> true, true, false))
+        for (var event : ActorEventSources.collect(track, eventFrom, time, type -> true, false))
             if (event.time() > eventFrom) {
                 result.actionEvents.add(event.action());
                 result.actionOccurrences.add(event);

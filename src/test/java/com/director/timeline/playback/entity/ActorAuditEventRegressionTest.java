@@ -83,9 +83,9 @@ class ActorAuditEventRegressionTest {
         var child = spawn(track).getBoneAnimation();
         child.addEvent(new AnimationEvent(.5f,new EntityActionEvent(EntityActionClip.ActionType.PLAY_SOUND,Map.of("soundId","hat"))));
         var remove = new EntityDespawnClip("Remove",1,2); remove.setMode(EntityDespawnClip.DespawnMode.REMOVE); track.addClip(remove);
-        assertTrue(ActorEventSources.collect(track,0,10,t->true,false,true).isEmpty());
-        track.removeClip(remove.getId()); assertEquals(1,ActorEventSources.collect(track,0,10,t->true,false,true).size());
-        track.setEnabled(false); assertTrue(ActorEventSources.collect(track,0,10,t->true,false,true).isEmpty());
+        assertTrue(ActorEventSources.collect(track,0,10,t->true,true).isEmpty());
+        track.removeClip(remove.getId()); assertEquals(1,ActorEventSources.collect(track,0,10,t->true,true).size());
+        track.setEnabled(false); assertTrue(ActorEventSources.collect(track,0,10,t->true,true).isEmpty());
     }
     @Test void intervalActionsOutsideScenePresenceAreNotDispatched() {
         var track=new ActorTrack();track.setActorRef(new com.director.actor.ActorRef(UUID.randomUUID()));

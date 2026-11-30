@@ -181,7 +181,8 @@ class AnimationEventClockTest {
         var sampler = new EntityClipSampler(track);
         sampler.sampleAt(.1f);
         var events = sampler.sampleAt(200_005.5f).actionEvents;
-        assertEquals(256, events.size());
+        assertEquals(projection.times(event).size(), events.size());
+        assertEquals(16_384, events.size());
         assertTrue(sampler.sampleAt(200_005.5f).actionEvents.isEmpty());
     }
 

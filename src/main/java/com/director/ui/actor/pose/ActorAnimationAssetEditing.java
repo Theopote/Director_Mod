@@ -57,6 +57,26 @@ public final class ActorAnimationAssetEditing {
                     spawn.setPreset(after); model.invalidateActorEditContext(); }));
     }
 
+    static void changeSoundMarker(TimelineModel model, AnimationAssetLibrary library, AnimationAsset asset,
+                                  int index, com.director.actor.animation.asset.AnimationMarker marker) {
+        requireEditing(model);
+        requireIdentity(library, asset);
+        var before = java.util.List.copyOf(asset.markers());
+        var after = new java.util.ArrayList<>(before);
+        if (marker == null) after.remove(index);
+        else after.add(marker);
+        TimelineCommandBridge.execute(new StateChangeCommand(model, "Edit animation sound",
+                () -> applyMarkers(model, library, asset, before),
+                () -> applyMarkers(model, library, asset, after)));
+    }
+
+    private static void applyMarkers(TimelineModel model, AnimationAssetLibrary library, AnimationAsset asset,
+                                     java.util.List<com.director.actor.animation.asset.AnimationMarker> markers) {
+        requireIdentity(library, asset);
+        asset.setMarkers(markers);
+        model.invalidateActorEditContext();
+    }
+
     public static void setPurpose(TimelineModel model, AnimationAssetLibrary library, String id,
                                   com.director.actor.animation.AnimationData.Purpose purpose) {
         requireEditing(model); var asset=requireAsset(library,id); var before=asset.purpose();

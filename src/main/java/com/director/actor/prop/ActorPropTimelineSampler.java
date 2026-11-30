@@ -164,7 +164,7 @@ public final class ActorPropTimelineSampler {
     private static List<Event> compileEvents(ActorTrack track, float time) {
         var events = new ArrayList<Event>();
         for (var occurrence : com.director.timeline.playback.entity.ActorEventSources.collect(
-                track, 0, time, PropEventParameters::supports, false, true))
+                track, 0, time, PropEventParameters::supports, true))
             events.add(new Event(occurrence.id(), occurrence.time(), occurrence.action()));
         // Simultaneous equipment operations precede throws; IDs give a stable final tie break.
         events.sort(Comparator.comparingDouble(Event::time)

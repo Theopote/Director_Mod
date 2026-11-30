@@ -32,7 +32,7 @@ public final class ActorAnimationSoundExport {
             if (payload == null) continue;
             for (var event : com.director.timeline.playback.entity.ActorEventSources.collect(
                     payload, startTimeSec, endTimeSec,
-                    type -> type == EntityActionClip.ActionType.PLAY_SOUND, false, true)) {
+                    type -> type == EntityActionClip.ActionType.PLAY_SOUND, true)) {
                 var params = event.action().params();
                 String soundId = params.get("soundId") instanceof String text ? text : "";
                 if (!soundId.isBlank()) result.add(new Cue(event.time(), soundId,

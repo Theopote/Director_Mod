@@ -49,7 +49,7 @@ public final class ActorAnimationEventEffects {
             // Visibility is sticky in EntityClipSampler → sample.visibility; do not setInvisible here.
             case CAMERA_SHAKE -> {
                 // Export/headless sampling must not advance the shared preview shake state.
-                if (context.isPreview()) {
+                if (source == null && context.isPreview()) {
                     UUID id = ownerId != null ? ownerId : UUID.randomUUID();
                     shakes.removeIf(s -> id.equals(s.ownerId()));
                     float duration = Math.max(0.01f, number(event.params(), "duration", .35f));
@@ -63,7 +63,7 @@ public final class ActorAnimationEventEffects {
         }
     }
 
-    /** Sole camera-shake apply point; TimelineCameraController must call this when sampling. */
+    /** Samples the bound timeline in every mode; unbound preview uses dispatched shakes. */
     public CameraSample decorate(CameraSample sample, float timelineTime) {
         if(source!=null) return ActorCameraShakeSampler.sample(source,sample,timelineTime);
         if (sample == null || !TimelineSamplingContext.current().isPreview()) return sample;

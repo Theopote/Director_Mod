@@ -127,6 +127,16 @@ public final class AnimationAsset {
         metadataChanged();
     }
 
+    public void setMarkers(List<AnimationMarker> next) {
+        var ordered = new ArrayList<>(List.copyOf(next));
+        if (ordered.stream().anyMatch(marker -> marker.time() > duration))
+            throw new IllegalArgumentException("Marker lies beyond animation duration");
+        ordered.sort(java.util.Comparator.comparingDouble(AnimationMarker::time));
+        markers.clear();
+        markers.addAll(ordered);
+        metadataChanged();
+    }
+
     public int schemaVersion() { return CURRENT_SCHEMA_VERSION; }
     public String id() { return id; }
     public com.director.actor.animation.AnimationData.Purpose purpose() { return purpose; }

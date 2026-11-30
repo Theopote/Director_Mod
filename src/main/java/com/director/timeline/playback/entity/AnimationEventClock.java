@@ -23,12 +23,14 @@ public final class AnimationEventClock {
         return new Projection(track, clip, from, to, actorTrack -> new EntityClipSampler(actorTrack, false));
     }
 
-    static Projection playbackProjection(ActorTrack track, EntityAnimationClip clip, float from, float to) {
-        return new Projection(track, clip, from, to, actorTrack -> new EntityClipSampler(actorTrack, false), 256);
+    static Projection presetProjection(ActorTrack track, EntitySpawnClip spawn, ActorPresetBinding binding,
+                                       float from, float to, float duration) {
+        return new Projection(track, spawn, binding.animationId(), binding.loop(), binding.speed(),
+                duration, from, to, actorTrack -> new EntityClipSampler(actorTrack, false));
     }
 
     public static final class Projection {
-        private static final int MAX_PHASE_SAMPLES = 4096, MAX_RESULTS = 128, BATCH_OCCURRENCE_LIMIT = 16384;
+        private static final int MAX_PHASE_SAMPLES = 4096, MAX_CACHED_PHASE_RESULTS = 128, OCCURRENCE_LIMIT = 16384;
         private final ActorTrack track;
         private final String animationId;
         private final float start,end,from,length,speed,offset,sourceLength;
@@ -38,23 +40,23 @@ public final class AnimationEventClock {
         private final Map<Float,List<Float>> results=new LinkedHashMap<>();
         private List<Segment> segments;
         private float duration;
-        private final int occurrenceLimit;
         private boolean truncated;
         private record Segment(float start,float end,double lo,double hi,
                                java.util.function.DoubleUnaryOperator raw,AnimationLoopMode mode) {}
 
         Projection(ActorTrack track,EntityAnimationClip clip,float from,float to,
                    java.util.function.Function<ActorTrack,EntityClipSampler> samplerFactory) {
-            this(track, clip, from, to, samplerFactory, BATCH_OCCURRENCE_LIMIT);
+            this(track, clip, clip.getAnimationId(), clip.isLoop(), clip.getSpeed(),
+                    clip.getSourceLength(), from, to, samplerFactory);
         }
 
-        private Projection(ActorTrack track, EntityAnimationClip clip, float from, float to,
-                           java.util.function.Function<ActorTrack, EntityClipSampler> samplerFactory, int occurrenceLimit) {
-            this.occurrenceLimit = occurrenceLimit;
+        private Projection(ActorTrack track, EntityClip clip, String animationId, boolean loop, float speed,
+                           float sourceLength, float from, float to,
+                           java.util.function.Function<ActorTrack, EntityClipSampler> samplerFactory) {
             this.track=track;this.from=from;this.start=clip.getStartTime();this.end=Math.min(to,clip.getEndTime());
-            this.offset=clip.getSourceOffset();this.sourceLength=clip.getSourceLength();
-            this.length=clip.getLength();this.speed=clip.getSpeed();this.loop=clip.isLoop();
-            this.animationId=clip.getAnimationId();this.samplerFactory=samplerFactory;
+            this.offset=clip.getSourceOffset();this.sourceLength=sourceLength;
+            this.length=clip.getLength();this.speed=speed;this.loop=loop;
+            this.animationId=animationId;this.samplerFactory=samplerFactory;
         }
 
         /**
@@ -134,14 +136,14 @@ public final class AnimationEventClock {
                 add(result, segment, phase, period(segment.mode()));
                 if (segment.mode() == AnimationLoopMode.PING_PONG && phase > 0 && phase < duration)
                     add(result, segment, 2d * duration - phase, 2d * duration);
-                if (result.size() > occurrenceLimit) {
+                if (result.size() > OCCURRENCE_LIMIT) {
                     truncated = true;
-                    while (result.size() > occurrenceLimit) result.pollFirst();
+                    while (result.size() > OCCURRENCE_LIMIT) result.pollFirst();
                     break;
                 }
             }
             var answer=List.copyOf(result);
-            if(results.size()>=MAX_RESULTS)results.remove(results.keySet().iterator().next());
+            if(results.size()>=MAX_CACHED_PHASE_RESULTS)results.remove(results.keySet().iterator().next());
             results.put(normalized,answer);
             return answer;
         }
@@ -163,8 +165,8 @@ public final class AnimationEventClock {
             double first = Math.max(0, Math.ceil((segment.lo() - phase) / period));
             if (last < first) return;
             double count = last - first + 1;
-            if (count > occurrenceLimit) truncated = true;
-            int limit = (int) Math.min(count, occurrenceLimit);
+            if (count > OCCURRENCE_LIMIT) truncated = true;
+            int limit = (int) Math.min(count, OCCURRENCE_LIMIT);
             for (int offset = 0; offset < limit; offset++) {
                 double target = phase + (last - offset) * period;
                 if (target >= segment.lo() && target <= segment.hi()) result.add(timeAt(segment, target));

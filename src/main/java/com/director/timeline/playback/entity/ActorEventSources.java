@@ -42,26 +42,35 @@ public final class ActorEventSources {
 
     public static List<Occurrence> collect(ActorTrack track, float from, float to,
                                           Predicate<EntityActionClip.ActionType> types,
-                                          boolean playback, boolean includeActions) {
+                                          boolean includeActions) {
         if (track == null || !track.isEnabled() || Float.isNaN(from) || !Float.isFinite(to) || from > to)
             return List.of();
         var result = new ArrayList<Occurrence>();
         for (var animation : animations(track)) {
             if (animation.isMuted() || !animation.hasEvents() || animation.getEndTime() < from
                     || animation.getStartTime() > to) continue;
-            var clock = playback ? AnimationEventClock.playbackProjection(track, animation, from, to)
-                    : AnimationEventClock.projection(track, animation, from, to);
+            var clock = AnimationEventClock.projection(track, animation, from, to);
+            var selectionAtTime = new HashMap<Float, Boolean>();
             int index = 0;
             for (var marker : animation.getEvents()) {
                 if (types.test(marker.getAction().type())) for (float at : clock.times(marker)) {
-                    if (selected(track, animation, at)) result.add(new Occurrence(
-                            animation.getId() + ":" + index + ":" + at, at, marker.getAction()));
+                    if (selectionAtTime.computeIfAbsent(at, time -> selected(track, animation, time)))
+                        result.add(new Occurrence(
+                                animation.getId() + ":" + index + ":" + at, at, marker.getAction()));
                 }
                 index++;
             }
             if (clock.isTruncated() && WARNED.get().add(animation))
                 org.slf4j.LoggerFactory.getLogger(ActorEventSources.class).warn(
                         "Actor animation event budget exceeded in {}; using the most recent crossings", animation.getName());
+        }
+        if (types.test(EntityActionClip.ActionType.PLAY_SOUND)) {
+            for (var clip : track.getClips()) {
+                if (!(clip instanceof EntitySpawnClip spawn) || spawn.isMuted()
+                        || spawn.getEndTime() < from || spawn.getStartTime() > to) continue;
+                collectPresetSounds(result, track, spawn, spawn.getPreset(), "primary", from, to);
+                collectPresetSounds(result, track, spawn, spawn.getSecondaryPreset(), "secondary", from, to);
+            }
         }
         if (includeActions) for (var clip : track.getClips()) {
             if (clip instanceof EntityActionClip action && !action.isMuted() && types.test(action.getActionType())
@@ -73,6 +82,24 @@ public final class ActorEventSources {
         }
         result.sort(Comparator.comparingDouble(Occurrence::time).thenComparing(Occurrence::id));
         return List.copyOf(result);
+    }
+
+    private static void collectPresetSounds(List<Occurrence> result, ActorTrack track, EntitySpawnClip spawn,
+                                            ActorPresetBinding binding, String slot, float from, float to) {
+        if (binding == null) return;
+        var asset = com.director.actor.animation.asset.AnimationAssetLibrary.getInstance()
+                .find(binding.animationId()).orElse(null);
+        if (asset == null || asset.duration() <= 0 || asset.markers().isEmpty()) return;
+        var clock = AnimationEventClock.presetProjection(track, spawn, binding, from, to, asset.duration());
+        int index = 0;
+        for (var marker : asset.markers()) {
+            String id = spawn.getId() + ":" + slot + ":" + index++;
+            if (marker.sound() == null) continue;
+            for (float at : clock.times(marker.time() / asset.duration())) {
+                if (present(track, at) && track.findSpawnClipAt(at) == spawn)
+                    result.add(new Occurrence(id + ":" + at, at, marker.sound().action()));
+            }
+        }
     }
 
     /** Inputs used by distance-clock projection that are not contained in the clip revision. */

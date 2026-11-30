@@ -16,7 +16,7 @@ public final class ActorCameraShakeSampler {
             var track=owner.getActorTrackPayload();
             if(owner.isMuted() || track==null) continue;
             var key=track.getActorRef()==null?owner:track.getActorRef().getActorId();
-            for(var event:ActorEventSources.collect(track,Math.max(0,time-10),time,t->t==ActionType.CAMERA_SHAKE,false,true)) {
+            for(var event:ActorEventSources.collect(track,Math.max(0,time-10),time,t->t==ActionType.CAMERA_SHAKE, true)) {
                 var previous=active.get(key);
                 if(previous==null || previous.time()<=event.time()) active.put(key,event);
             }

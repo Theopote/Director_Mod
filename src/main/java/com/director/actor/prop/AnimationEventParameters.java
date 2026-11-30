@@ -9,9 +9,7 @@ import java.util.Set;
 
 /** Validation and capability vocabulary for events authored on actor animations. */
 public final class AnimationEventParameters {
-    /** Canonical particle ids; runtime maps these to ParticleEffect in {@link AnimationEventParticles}. */
-    public static final List<String> PARTICLE_IDS = List.of(
-            "CRIT", "POOF", "ENCHANT", "CLOUD", "ELECTRIC_SPARK", "END_ROD");
+    public static final List<String> PARTICLE_IDS = AnimationEventParticles.ids();
     public static final Set<String> PARTICLES = Set.copyOf(PARTICLE_IDS);
 
     private static final List<ActionType> SUPPORTED = List.of(

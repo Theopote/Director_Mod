@@ -3,6 +3,11 @@ package com.director.export.video;
 import com.director.actor.animation.asset.AnimationAsset;
 import com.director.actor.animation.asset.AnimationAssetLibrary;
 import com.director.actor.animation.asset.AnimationLoopMode;
+import com.director.actor.animation.asset.AnimationAssetPersistence;
+import com.director.actor.animation.asset.AnimationMarker;
+import com.director.actor.rig.skeleton.PoseBlendSettings;
+import com.director.timeline.model.entity.ActorPresetBinding;
+import com.director.timeline.playback.entity.EntityClipSampler;
 import com.director.actor.rig.skeleton.ArticulatedPlayerRig;
 import com.director.timeline.model.TimelineModel;
 import com.director.timeline.model.TimelineTrack;
@@ -108,6 +113,51 @@ class ActorAnimationSoundExportTest {
         assertEquals(1, cues.size());
         assertEquals(spawn.getStartTime() + .25f * spawn.getLength(), cues.getFirst().timeSec(), 1e-3);
         assertEquals("minecraft:block.note_block.hat", cues.getFirst().soundId());
+    }
+
+    @Test
+    void presetSoundRoundTripsAndUsesEachSlotsSourceClock(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
+            throws java.io.IOException {
+        var library = AnimationAssetLibrary.getInstance();
+        var asset = library.find(ASSET_ID).orElseThrow();
+        asset.setLoopMode(AnimationLoopMode.LOOP);
+        asset.addMarker(new AnimationMarker(.1f, "Legacy marker"));
+        var sound = new AnimationMarker.Sound("minecraft:block.note_block.hat", .5f, 1.2f);
+        asset.addMarker(new AnimationMarker(.25f, "Hat", sound));
+        var file = dir.resolve("asset.json");
+        AnimationAssetPersistence.exportAsset(file, asset);
+        var restored = AnimationAssetPersistence.importAsset(file);
+        assertEquals(asset.markers(), restored.markers());
+        library.register(restored);
+
+        var model = new TimelineModel(new TimelineViewportState());
+        model.setSuppressPersistenceWrites(true);
+        var owner = new TimelineTrack("Actor", TrackType.ACTOR);
+        var track = new ActorTrack();
+        owner.setActorTrackPayload(track);
+        model.addTrack(owner);
+        var spawn = new EntitySpawnClip("Spawn", 1, 2);
+        spawn.setSourceClock(.125f, 2f);
+        spawn.setPreset(new ActorPresetBinding(ASSET_ID, false, 1, PoseBlendSettings.DEFAULT));
+        spawn.setSecondaryPreset(new ActorPresetBinding(ASSET_ID, true, 2, PoseBlendSettings.DEFAULT));
+        track.addClip(spawn);
+
+        var cues = ActorAnimationSoundExport.collect(model, 1, 2);
+        assertEquals(4, cues.size());
+        assertEquals(1f, cues.get(0).timeSec(), 1e-5);
+        assertEquals(1.125f, cues.get(1).timeSec(), 1e-5);
+        assertEquals(1.5f, cues.get(2).timeSec(), 1e-5);
+        assertEquals(2f, cues.get(3).timeSec(), 1e-5);
+        assertTrue(cues.stream().allMatch(cue -> sound.soundId().equals(cue.soundId())
+                && cue.volume() == sound.volume() && cue.pitch() == sound.pitch()));
+
+        var sampler = new EntityClipSampler(track);
+        sampler.sampleAt(.9f);
+        var preview = sampler.sampleAt(2).actionOccurrences;
+        assertEquals(cues.stream().map(ActorAnimationSoundExport.Cue::timeSec).toList(),
+                preview.stream().map(occurrence -> occurrence.time()).toList());
+        assertEquals(4, preview.stream().map(occurrence -> occurrence.id()).distinct().count());
+        assertTrue(sampler.sampleAt(2).actionOccurrences.isEmpty());
     }
 
     @Test

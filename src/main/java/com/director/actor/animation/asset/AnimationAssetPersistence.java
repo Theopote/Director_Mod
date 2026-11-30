@@ -166,6 +166,7 @@ public final class AnimationAssetPersistence {
             JsonObject value = new JsonObject();
             value.addProperty("time", marker.time());
             value.addProperty("name", marker.name());
+            if (marker.sound() != null) value.add("sound", GSON.toJsonTree(marker.sound()));
             markers.add(value);
         }
         out.add("markers", markers);
@@ -215,7 +216,9 @@ public final class AnimationAssetPersistence {
         if (in.has("markers")) {
             for (JsonElement markerElement : in.getAsJsonArray("markers")) {
                 JsonObject marker = markerElement.getAsJsonObject();
-                asset.addMarker(new AnimationMarker(required(marker, "time").getAsFloat(), required(marker, "name").getAsString()));
+                var sound = GSON.fromJson(marker.get("sound"), AnimationMarker.Sound.class);
+                asset.addMarker(new AnimationMarker(required(marker, "time").getAsFloat(),
+                        required(marker, "name").getAsString(), sound));
             }
         }
         return asset;

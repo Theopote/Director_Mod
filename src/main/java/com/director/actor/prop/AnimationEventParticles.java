@@ -3,61 +3,42 @@ package com.director.actor.prop;
 import net.minecraft.particle.ParticleEffect;
 import net.minecraft.particle.ParticleTypes;
 
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Supplier;
 
-/**
- * Single runtime mapping from {@link AnimationEventParameters#PARTICLE_IDS} to ParticleEffect.
- * String id coverage is testable without bootstrapping particle registries; effect resolution is lazy.
- */
+/** Ordered particle definitions with lazy registry access. */
 public final class AnimationEventParticles {
-    /** Must stay in lockstep with the switch in {@link #resolve(String)}. */
-    private static final List<String> MAPPED_IDS = List.of(
-            "CRIT", "POOF", "ENCHANT", "CLOUD", "ELECTRIC_SPARK", "END_ROD");
-
-    private static volatile Map<String, ParticleEffect> byId;
+    private static final Map<String, Supplier<ParticleEffect>> DEFINITIONS = definitions();
+    private static final List<String> IDS = List.copyOf(DEFINITIONS.keySet());
 
     private AnimationEventParticles() {}
 
-    /** Ids the runtime switch knows about; used by unit tests without loading ParticleTypes. */
+    static List<String> ids() {
+        return IDS;
+    }
+
     public static Set<String> mappedIds() {
-        return Set.copyOf(MAPPED_IDS);
+        return DEFINITIONS.keySet();
     }
 
     public static Optional<ParticleEffect> get(String id) {
-        if (id == null || id.isBlank()) return Optional.empty();
-        return Optional.ofNullable(map().get(id));
+        var effect = DEFINITIONS.get(id);
+        return effect == null ? Optional.empty() : Optional.of(effect.get());
     }
 
-    private static Map<String, ParticleEffect> map() {
-        Map<String, ParticleEffect> local = byId;
-        if (local != null) return local;
-        synchronized (AnimationEventParticles.class) {
-            if (byId == null) byId = build();
-            return byId;
-        }
-    }
-
-    private static Map<String, ParticleEffect> build() {
-        var map = new LinkedHashMap<String, ParticleEffect>();
-        for (String id : AnimationEventParameters.PARTICLE_IDS) {
-            map.put(id, resolve(id));
-        }
-        return Map.copyOf(map);
-    }
-
-    private static ParticleEffect resolve(String id) {
-        return switch (id) {
-            case "CRIT" -> ParticleTypes.CRIT;
-            case "POOF" -> ParticleTypes.POOF;
-            case "ENCHANT" -> ParticleTypes.ENCHANT;
-            case "CLOUD" -> ParticleTypes.CLOUD;
-            case "ELECTRIC_SPARK" -> ParticleTypes.ELECTRIC_SPARK;
-            case "END_ROD" -> ParticleTypes.END_ROD;
-            default -> throw new IllegalStateException("PARTICLE_IDS missing runtime mapping: " + id);
-        };
+    private static Map<String, Supplier<ParticleEffect>> definitions() {
+        var effects = new LinkedHashMap<String, Supplier<ParticleEffect>>();
+        effects.put("CRIT", () -> ParticleTypes.CRIT);
+        effects.put("POOF", () -> ParticleTypes.POOF);
+        effects.put("ENCHANT", () -> ParticleTypes.ENCHANT);
+        effects.put("CLOUD", () -> ParticleTypes.CLOUD);
+        effects.put("ELECTRIC_SPARK", () -> ParticleTypes.ELECTRIC_SPARK);
+        effects.put("END_ROD", () -> ParticleTypes.END_ROD);
+        return Collections.unmodifiableMap(effects);
     }
 }
