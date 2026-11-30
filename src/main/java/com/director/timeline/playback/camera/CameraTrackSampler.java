@@ -12,6 +12,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.*;
+import java.util.function.DoubleSupplier;
 
 /**
  * CameraTrackSampler v1.0
@@ -70,7 +71,14 @@ public final class CameraTrackSampler {
         entryOrientationClip = null; lastSample = null; entrySeed = null;
     }
 
+    private final DoubleSupplier defaultFov;
+
     public CameraTrackSampler() {
+        this(() -> CameraSample.EMPTY.fov());
+    }
+
+    CameraTrackSampler(DoubleSupplier defaultFov) {
+        this.defaultFov = defaultFov;
     }
 
     /**
@@ -219,7 +227,7 @@ public final class CameraTrackSampler {
                 value.setAlignStartToCurrentPosition(original.isAlignStartToCurrentPosition());
             track.addCameraPathClip(copy);
         }
-        var query=new CameraTrackSampler();query.setCameraTrack(track);
+        var query=new CameraTrackSampler(defaultFov);query.setCameraTrack(track);
         query.setKeyframes(frames.stream().map(CameraKeyframe::copy).toList());
         query.entrySeed=entrySeed;query.allowRuntimeSeed=false;
         return query.sample(time);
@@ -387,8 +395,10 @@ public final class CameraTrackSampler {
             // 使用关键帧插值计算位置和朝向
             if (keyframes.isEmpty()) {
                 lastActivePathClip = null;
-                lastSample = null;
-                return Optional.empty();
+                entryOrientationClip = null;
+                var gapSample = sampleGap(timeSeconds);
+                lastSample = gapSample.orElse(null);
+                return gapSample;
             }
             Optional<CameraSample> keyframeSample = pathManager.sample(timeSeconds);
             if (keyframeSample.isEmpty()) {
@@ -405,7 +415,7 @@ public final class CameraTrackSampler {
 
         // FOV、Roll、DOF 等参数从关键帧获取（如果没有关键帧，使用默认值）
         float roll = 0f;
-        float fov = 70f;
+        float fov = (float) defaultFov.getAsDouble();
         float nearPlane = 0.1f;
         float farPlane = 1000f;
         boolean depthOfFieldEnabled = false;
@@ -503,6 +513,25 @@ public final class CameraTrackSampler {
         } finally { resolving.remove(enteringClip); }
     }
 
+    /** Holds the preceding shot only in gaps bounded by two enabled clips. */
+    private Optional<CameraSample> sampleGap(float timeSeconds) {
+        if (cameraTrack == null || !Float.isFinite(timeSeconds)) return Optional.empty();
+        CameraPathClip previous = null;
+        boolean hasFollowingClip = false;
+        for (var clip : cameraTrack.getCameraPathClips()) {
+            if (!clip.isEnabled() || clip.getEndTime() <= clip.getStartTime()) continue;
+            if (clip.getStartTime() > timeSeconds) {
+                hasFollowingClip = true;
+            } else if (clip.getEndTime() <= timeSeconds
+                    && (previous == null || clip.getEndTime() > previous.getEndTime())) {
+                previous = clip;
+            }
+        }
+        return hasFollowingClip && previous != null
+                ? samplePredecessorAt(previous.getEndTime(), previous)
+                : Optional.empty();
+    }
+
     /**
      * 按时间线递归初始化前序片段，并采样其边界值。
      */
@@ -562,7 +591,7 @@ public final class CameraTrackSampler {
 
     private CameraSample buildCameraSampleFromPath(Vec3d position, float yaw, float pitch, float timeSeconds) {
         float roll = 0f;
-        float fov = 70f;
+        float fov = (float) defaultFov.getAsDouble();
         float nearPlane = 0.1f;
         float farPlane = 1000f;
         boolean depthOfFieldEnabled = false;

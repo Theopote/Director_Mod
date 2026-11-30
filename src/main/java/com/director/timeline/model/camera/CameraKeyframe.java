@@ -25,12 +25,12 @@ public class CameraKeyframe implements TimelineSelectable {
         STANDARD,   // 菱形
         CORNER,     // 三角形（转折）
         HOLD,       // 方形（停顿/保持）
-        SMOOTH,     // 圆形（自动平滑）
+        SMOOTH,     // 圆形（与 STANDARD 使用相同插值）
         MANUAL_BEZIER // 六边形（手动贝塞尔）
     }
 
     public enum SegmentPathType {
-        DEFAULT,      // 使用全局路径类型
+        DEFAULT,      // 自动选择 Catmull-Rom 或手动 Bezier
         LINEAR,
         CATMULL_ROM,
         BEZIER,

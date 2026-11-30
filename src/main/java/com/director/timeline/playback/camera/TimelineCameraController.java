@@ -41,7 +41,7 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
     private static final TimelineCameraController INSTANCE = new TimelineCameraController();
 
     /** 每帧采样用的核心工具（仅对 activeTrack 的关键帧生效） */
-    private final CameraTrackSampler sampler = new CameraTrackSampler();
+    private final CameraTrackSampler sampler = new CameraTrackSampler(CameraAccessor::configuredFov);
 
     /** 用于 UI / 世界渲染的路径采样管理 */
     private final TimelineCameraPathManager pathManager = new TimelineCameraPathManager();

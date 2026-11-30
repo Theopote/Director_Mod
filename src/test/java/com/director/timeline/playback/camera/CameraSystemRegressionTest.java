@@ -195,6 +195,39 @@ class CameraSystemRegressionTest {
         assertEquals(b,controller.getActiveCameraTrack());
         assertEquals(100,controller.getCurrentSample().position().x);
     }
+    @Test void boundedGapHoldsPreviousEndpointWhenSeekingAndExporting() {
+        var track = new TimelineTrack("Camera", TrackType.CAMERA);
+        var first = new CustomPathClip("First", 1, 2);
+        first.addKeyframe(key(1, 10));
+        first.addKeyframe(key(2, 20));
+        var next = new CustomPathClip("Next", 3, 4);
+        next.addKeyframe(key(3, 30));
+        track.addCameraPathClip(first);
+        track.addCameraPathClip(next);
+        var sampler = new CameraTrackSampler();
+        sampler.setCameraTrack(track);
+
+        var held = sampler.sample(2.5f).orElseThrow();
+        assertEquals(20, held.position().x);
+        sampler.sample(1.5f).orElseThrow();
+        assertEquals(held, sampler.sample(2).orElseThrow());
+        assertEquals(held, sampler.sampleSnapshot(track, List.of(), 2.5f).orElseThrow());
+        assertEquals(30, sampler.sample(3).orElseThrow().position().x);
+        assertTrue(sampler.sample(4).isEmpty());
+
+        var controller = TimelineCameraController.getInstance();
+        controller.init(model(track));
+        try {
+            controller.applySampleForExport(2.5f);
+            assertEquals(20, controller.getCurrentSample().position().x);
+            assertTrue(CameraRuntime.getInstance().isTimelineOwner());
+        } finally {
+            controller.init(null);
+        }
+        next.setEnabled(false);
+        assertTrue(sampler.sample(2.5f).isEmpty());
+    }
+
     @Test void gapAndDisabledClipReleaseTimelineOwner() throws Exception {
         var track=shot("A",100); var clip=track.getCameraPathClips().getFirst();
         clip.setStartTime(1); clip.setEndTime(2);
@@ -355,9 +388,17 @@ class CameraSystemRegressionTest {
         var track=new TimelineTrack("fixed",TrackType.CAMERA);var dolly=new DollyPathClip("Dolly",0,2);
         dolly.setStartPosition(new Vec3d(10,20,30));dolly.setDollyDirection(new Vec3d(0,0,1));
         dolly.setAlignStartToCurrentPosition(false);dolly.setDistance(8);track.addCameraPathClip(dolly);
-        var sampler=new CameraTrackSampler();
-        var at=sampler.sampleSnapshot(track,List.of(),1).orElseThrow();
+        var sampler = new CameraTrackSampler(() -> 95);
+        var at = sampler.sampleSnapshot(track, List.of(), 1).orElseThrow();
         assertEquals(new Vec3d(10,20,34),at.position());
+        assertEquals(95, at.fov());
+        sampler.setCameraTrack(track);
+        assertEquals(95, sampler.sample(1).orElseThrow().fov());
+
+        var lensKey = key(0, 0);
+        lensKey.setFov(42);
+        sampler.setKeyframes(List.of(lensKey));
+        assertEquals(42, sampler.sample(1).orElseThrow().fov());
         assertEquals(new Vec3d(10,20,30),dolly.getStartPosition());
     }
 }

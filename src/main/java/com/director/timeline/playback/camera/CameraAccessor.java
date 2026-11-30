@@ -16,6 +16,12 @@ public final class CameraAccessor {
 
     private CameraAccessor() {}
 
+    static float configuredFov() {
+        var client = MinecraftClient.getInstance();
+        if (client == null || client.options == null) return CameraSample.EMPTY.fov();
+        return client.options.getFov().getValue();
+    }
+
     /**
      * 将 CameraSample 同步到玩家实体（补偿眼高），用于显式移动玩家实体。
      */
