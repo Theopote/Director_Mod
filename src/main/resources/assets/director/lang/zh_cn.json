@@ -1,4 +1,5 @@
 {
+  "gui.director.camera.path_overlap": "同一轨道上的摄像机片段不能重叠。",
   "gui.director.properties.adapter.actor.pose.arm_range_hint": "手臂滑块的调节范围为 −90° 至 +90°。",
   "gui.director.actor.assets.copy_to_rig": "复制到 %s 骨架",
   "gui.director.actor.assets.copy_to_rig_joint_keys": "此资产包含肘部或膝部关键帧。请保留可弯曲骨架以保留这些关键帧。",
@@ -1287,8 +1288,8 @@
   "gui.director.properties.adapter.camera.keyframe.rotation_curve_tooltip": "控制摄像机旋转的插值：\n- Default：由位置曲线推导\n- Linear：四元数 Slerp\n- Step：维持上一帧",
   "gui.director.properties.adapter.camera.keyframe.rotation_default": "Default（跟随位置曲线）",
   "gui.director.properties.adapter.camera.keyframe.rotation_linear": "Linear（Slerp）",
-  "gui.director.properties.adapter.camera.keyframe.rotation_bezier": "Bezier（预留 Squad）",
-  "gui.director.properties.adapter.camera.keyframe.rotation_catmull_rom": "Catmull-Rom（预留 Squad）",
+  "gui.director.properties.adapter.camera.keyframe.rotation_bezier": "Bezier（当前使用 Slerp）",
+  "gui.director.properties.adapter.camera.keyframe.rotation_catmull_rom": "Catmull-Rom（当前使用 Slerp）",
   "gui.director.properties.adapter.camera.keyframe.rotation_step": "Step（不插值）",
   "gui.director.properties.adapter.camera.keyframe.capture_tooltip": "从当前玩家视角记录到关键帧",
   "gui.director.properties.adapter.camera.keyframe.position": "位置 Position",

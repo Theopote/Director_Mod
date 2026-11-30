@@ -1,4 +1,5 @@
 {
+  "gui.director.camera.path_overlap": "Camera clips on the same track cannot overlap.",
   "gui.director.properties.adapter.actor.pose.arm_range_hint": "Arm sliders range from −90° to +90°.",
   "gui.director.actor.assets.copy_to_rig": "Copy to %s rig",
   "gui.director.actor.assets.copy_to_rig_joint_keys": "This asset has elbow or knee keyframes. Keep the articulated rig to preserve them.",
@@ -1287,8 +1288,8 @@
   "gui.director.properties.adapter.camera.keyframe.rotation_curve_tooltip": "Controls camera rotation interpolation:\n- Default: derived from position curve\n- Linear: quaternion slerp\n- Step: hold previous frame",
   "gui.director.properties.adapter.camera.keyframe.rotation_default": "Default (follow position curve)",
   "gui.director.properties.adapter.camera.keyframe.rotation_linear": "Linear (Slerp)",
-  "gui.director.properties.adapter.camera.keyframe.rotation_bezier": "Bezier (Squad reserved)",
-  "gui.director.properties.adapter.camera.keyframe.rotation_catmull_rom": "Catmull-Rom (Squad reserved)",
+  "gui.director.properties.adapter.camera.keyframe.rotation_bezier": "Bezier (currently uses Slerp)",
+  "gui.director.properties.adapter.camera.keyframe.rotation_catmull_rom": "Catmull-Rom (currently uses Slerp)",
   "gui.director.properties.adapter.camera.keyframe.rotation_step": "Step (no interpolation)",
   "gui.director.properties.adapter.camera.keyframe.capture_tooltip": "Record the current player view into this keyframe",
   "gui.director.properties.adapter.camera.keyframe.position": "Position",

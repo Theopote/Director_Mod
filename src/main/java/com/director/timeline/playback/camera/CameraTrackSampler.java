@@ -119,10 +119,11 @@ public final class CameraTrackSampler {
      * 这是解决"播放停止后再次播放时 PathClip 不响应"的关键方法
      */
     public void onStop() {
-        // ⭐ 清空 lastActivePathClip，确保下次进入 PathClip 时能触发 onEnter()
+        entries.clear();
+        entrySeed = null;
         lastActivePathClip = null;
         entryOrientationClip = null;
-        // 注意：保留 lastSample，因为可能立即进入另一个 PathClip
+        // Keep the previous sample for orientation fallback.
         active = false;
         if (LOGGER.isDebugEnabled()) {
             LOGGER.debug("[CameraTrackSampler] 停止播放，清空 PathClip 状态");

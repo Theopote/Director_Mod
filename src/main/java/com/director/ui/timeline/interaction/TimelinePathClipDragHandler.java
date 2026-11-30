@@ -208,7 +208,10 @@ public final class TimelinePathClipDragHandler {
         float snappedEnd = snappedStart + length;
 
         if (handle.track != null) {
-            snappedStart = handle.track.resolvePathClipStartTime(snappedStart, length, handle.clip);
+            if (handle.track.hasCameraPathOverlap(snappedStart, snappedEnd, handle.clip)) {
+                showOverlapHint();
+                snappedStart = handle.track.resolvePathClipStartTime(snappedStart, length, handle.clip);
+            }
             snappedEnd = snappedStart + length;
         }
         snapGuideState.update(snap);
@@ -252,6 +255,9 @@ public final class TimelinePathClipDragHandler {
                     model, candidateStart, handle.track, null, 0f, handle.clip);
             float snappedStart = Math.max(0f, Math.min(snap.snappedTime, originalEnd - minLength));
             if (handle.track != null) {
+                if (handle.track.hasCameraPathOverlap(snappedStart, originalEnd, handle.clip)) {
+                    showOverlapHint();
+                }
                 var occupied = TimelineClipLayoutResolver.pathClipIntervalsOnTrack(handle.track, handle.clip);
                 snappedStart = TimelineClipLayoutResolver.clampResizeStart(
                         occupied, snappedStart, originalEnd, minLength, 0f);
@@ -259,14 +265,15 @@ public final class TimelinePathClipDragHandler {
             snapGuideState.update(snap);
             handle.tempStart = snappedStart;
             handle.tempEnd = originalEnd;
-            handle.clip.setStartTime(snappedStart);
-            handle.clip.setEndTime(originalEnd);
         } else {
             float candidateEnd = Math.max(originalStart + minLength, originalEnd + delta);
             TimelineSnapping.Result snap = TimelineSnapping.snapTime(
                     model, candidateEnd, handle.track, null, 0f, handle.clip);
             float snappedEnd = Math.max(snap.snappedTime, originalStart + minLength);
             if (handle.track != null) {
+                if (handle.track.hasCameraPathOverlap(originalStart, snappedEnd, handle.clip)) {
+                    showOverlapHint();
+                }
                 var occupied = TimelineClipLayoutResolver.pathClipIntervalsOnTrack(handle.track, handle.clip);
                 snappedEnd = TimelineClipLayoutResolver.clampResizeEnd(
                         occupied, originalStart, snappedEnd, minLength);
@@ -274,8 +281,6 @@ public final class TimelinePathClipDragHandler {
             snapGuideState.update(snap);
             handle.tempStart = originalStart;
             handle.tempEnd = snappedEnd;
-            handle.clip.setStartTime(originalStart);
-            handle.clip.setEndTime(snappedEnd);
         }
 
         model.markDurationDirty();
@@ -345,7 +350,7 @@ public final class TimelinePathClipDragHandler {
         model.markDurationDirty();
     }
 
-    private static boolean hasPathClipOverlap(TimelineTrack track, float start, float end, CameraPathClip exclude) {
-        return track != null && track.hasCameraPathOverlap(start, end, exclude);
+    private static void showOverlapHint() {
+        ImGui.setTooltip(com.director.i18n.DirectorI18n.translate("gui.director.camera.path_overlap"));
     }
 }

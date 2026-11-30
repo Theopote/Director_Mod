@@ -44,6 +44,10 @@ public class ResizePathClipCommand extends BaseTimelineCommand {
             setResult(TimelineCommand.Result.NO_CHANGE);
             return;
         }
+        if (track.hasCameraPathOverlap(newStart, newEnd, clip)) {
+            setResult(TimelineCommand.Result.REJECTED);
+            return;
+        }
         apply(newStart, newEnd);
     }
 

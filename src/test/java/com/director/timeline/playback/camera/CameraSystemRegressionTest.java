@@ -72,6 +72,29 @@ class CameraSystemRegressionTest {
         assertEquals(new CameraViewportProfile(), restored.getTracks().get(2).getCameraViewportProfile());
     }
 
+    @Test void restartingRelativeDollyUsesFreshEntryPosition() {
+        var runtime = CameraRuntime.getInstance();
+        var previous = runtime.getCurrentSample();
+        runtime.reset();
+        try {
+            var track = new TimelineTrack("Relative", TrackType.CAMERA);
+            track.addCameraPathClip(new DollyPathClip("Dolly", 0, 2));
+            var sampler = new CameraTrackSampler();
+            sampler.setCameraTrack(track);
+
+            runtime.updateCurrentSample(CameraSample.EMPTY);
+            assertEquals(0, sampler.sample(0).orElseThrow().position().x);
+            sampler.onStop();
+
+            var playerView = new TimelineCameraPathManager();
+            playerView.setKeyframes(List.of(key(0, 30)));
+            runtime.updateCurrentSample(playerView.sample(0).orElseThrow());
+            assertEquals(30, sampler.sample(0).orElseThrow().position().x);
+        } finally {
+            runtime.updateCurrentSample(previous);
+        }
+    }
+
     @Test void stepReachesNextPositionAtExactKey() {
         var a=key(0,0); a.setSegmentType(CameraKeyframe.SegmentPathType.STEP);
         var b=key(1,100);
@@ -86,6 +109,30 @@ class CameraSystemRegressionTest {
         assertEquals(90,manager.sample(1).orElseThrow().yaw());
         assertEquals(90,manager.sample(1.001f).orElseThrow().yaw());
     }
+    @Test void moveAndResizeRejectOverlapAndAllowTouchingBoundary() {
+        var track = new TimelineTrack("Camera", TrackType.CAMERA);
+        var clip = new CustomPathClip("First", 0, 1);
+        clip.addKeyframe(key(.5f, 10));
+        track.addCameraPathClip(clip);
+        track.addCameraPathClip(new CustomPathClip("Second", 2, 3));
+        var model = model(track);
+        var move = new com.director.ui.timeline.commands.MovePathClipCommand(model, track, clip, 0, 1, 1.5f, 2.5f);
+        var resize = new com.director.ui.timeline.commands.ResizePathClipCommand(model, track, clip, 0, 1, 0, 2.5f);
+        var rejected = com.director.ui.timeline.commands.TimelineCommand.Result.REJECTED;
+        assertEquals(rejected, move.executeResult());
+        assertEquals(rejected, resize.executeResult());
+        assertEquals(1, clip.getEndTime());
+        assertEquals(.5f, clip.getKeyframes().getFirst().getStartTime());
+
+        var adjoining = new com.director.ui.timeline.commands.ResizePathClipCommand(model, track, clip, 0, 1, 0, 2);
+        adjoining.executeResult();
+        assertEquals(2, clip.getEndTime());
+        assertEquals(1, clip.getKeyframes().getFirst().getStartTime());
+        adjoining.undoResult();
+        assertEquals(1, clip.getEndTime());
+        assertEquals(.5f, clip.getKeyframes().getFirst().getStartTime());
+    }
+
     @Test void adjoiningClipsChooseNextAtCut() {
         var track=new TimelineTrack("camera",TrackType.CAMERA);
         var a=new CustomPathClip("a",0,1); a.addKeyframe(key(0,0));
