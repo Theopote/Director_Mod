@@ -57,6 +57,12 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
      */
     private boolean cameraDataDirty = true;
     private TimelineTrack sampledTrack;
+    private CameraCut sampledCut;
+    private CameraSample scheduledSeed;
+
+    private record CameraCut(TimelineTrack track, float time) {
+        boolean scheduled() { return time >= 0f; }
+    }
 
     /** 是否处于「单帧预览关键帧」的状态 */
     private boolean previewing = false;
@@ -178,6 +184,7 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
 
     private void rebuildCameraData(TimelineTrack track) {
         sampledTrack = track;
+        sampledCut = null;
         previewSample = null;
         if (!isValidTrack(track)) {
             sampler.setCameraTrack(null);
@@ -190,32 +197,61 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
             pathManager.setDefaultInterpolation(track.getCameraDefaultInterpolation());
             pathManager.setKeyframes(collectAllCameraKeyframes(track));
         }
+        sampler.setScheduledEntry(false, null);
         cameraDataDirty = false;
     }
 
     private void ensureCameraDataBuilt() {
-        ensureCameraDataBuilt(activeTrack);
+        ensureCameraDataBuilt(new CameraCut(activeTrack, -1f));
     }
 
     private void ensureCameraDataBuilt(TimelineTrack track) {
         if (cameraDataDirty || sampledTrack != track) rebuildCameraData(track);
     }
 
-    private TimelineTrack resolveCutTrack(float time) {
-        if (timelineModel == null || !Float.isFinite(time)) return activeTrack;
+    private void ensureCameraDataBuilt(CameraCut cut) {
+        ensureCameraDataBuilt(cut.track());
+        if (cut.equals(sampledCut)) return;
+        scheduledSeed = cut.scheduled() ? resolveCutSeed(cut) : null;
+        sampler.setScheduledEntry(cut.scheduled(), scheduledSeed);
+        sampledCut = cut;
+    }
+
+    private CameraCut resolveCameraCut(float time) {
         TimelineTrack selected = activeTrack;
         float latest = -1f;
-        for (var track : timelineModel.getTracks()) {
-            if (!isValidTrack(track)) continue;
-            for (float cut : track.getCameraCutTimes()) {
-                if (cut > time) break;
-                if (cut > latest) {
-                    latest = cut;
-                    selected = track;
+        if (timelineModel != null && Float.isFinite(time)) {
+            for (var track : timelineModel.getTracks()) {
+                if (!isValidTrack(track) || track.isMuted()) continue;
+                for (float cut : track.getCameraCutTimes()) {
+                    if (cut > time) break;
+                    if (cut > latest) {
+                        latest = cut;
+                        selected = track;
+                    }
                 }
             }
         }
-        return selected;
+        return new CameraCut(selected, latest);
+    }
+
+    /** Resolve previous shots in chronological order without borrowing playback state. */
+    private CameraSample resolveCutSeed(CameraCut target) {
+        var chain = new ArrayList<CameraCut>();
+        for (var cut = target; cut.scheduled(); cut = resolveCameraCut(Math.nextDown(cut.time()))) {
+            chain.add(cut);
+        }
+        CameraSample seed = null;
+        for (var cut : chain.reversed()) {
+            float before = Math.nextDown(cut.time());
+            var previous = resolveCameraCut(before).track();
+            if (!isValidTrack(previous) || before < 0f) {
+                seed = null;
+                continue;
+            }
+            seed = sampler.sampleSnapshot(previous, collectTrackCameraKeyframes(previous), before, seed).orElse(null);
+        }
+        return seed;
     }
 
     // ================== 播放 / 拖动 / 预览 状态控制 ==================
@@ -358,9 +394,9 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         if (com.director.export.video.VideoExportManager.getInstance().isExporting()) return;
         boolean playing = timelineModel.isPlaying(), scrubbing = timelineModel.isScrubbing();
         CameraSample sampled = null;
-        var track = playing || scrubbing ? resolveCutTrack(timelineModel.getCurrentTime()) : activeTrack;
-        if (isValidTrack(track) && (playing || scrubbing || previewing)) {
-            ensureCameraDataBuilt(track);
+        var cut = playing || scrubbing ? resolveCameraCut(timelineModel.getCurrentTime()) : new CameraCut(activeTrack, -1f);
+        if (isValidTrack(cut.track()) && (playing || scrubbing || previewing)) {
+            ensureCameraDataBuilt(cut);
             if (playing || scrubbing) {
                 sampled = sampler.tick(timelineModel).orElse(null);
             } else {
@@ -407,9 +443,13 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
 
     /** Historical query without changing camera owner, playhead or playback path state. */
     public synchronized Optional<CameraSample> sampleSnapshot(float time) {
-        var track = resolveCutTrack(time);
+        var cut = resolveCameraCut(time);
+        var track = cut.track();
         if (!isValidTrack(track)) return Optional.empty();
-        return sampler.sampleSnapshot(track, collectTrackCameraKeyframes(track), time);
+        var frames = collectTrackCameraKeyframes(track);
+        if (!cut.scheduled()) return sampler.sampleSnapshot(track, frames, time);
+        var seed = cut.equals(sampledCut) && !cameraDataDirty ? scheduledSeed : resolveCutSeed(cut);
+        return sampler.sampleSnapshot(track, frames, time, seed);
     }
 
     @Override
@@ -447,6 +487,7 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
             runtime.setOwner(CameraRuntime.Owner.PLAYER);
         }
         sampler.onStop();
+        sampledCut = null;
         this.previewing = false;
         this.previewSample = null;
         setCameraInputHidden(false);
@@ -591,9 +632,9 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
     /** Export owns the camera only when this frame has a valid shot. */
     public synchronized void applySampleForExport(float timeSeconds) {
         clearPreviewState();
-        var track = resolveCutTrack(timeSeconds);
-        ensureCameraDataBuilt(track);
-        CameraSample sample = isValidTrack(track) ? sampler.sample(timeSeconds).orElse(null) : null;
+        var cut = resolveCameraCut(timeSeconds);
+        ensureCameraDataBuilt(cut);
+        CameraSample sample = isValidTrack(cut.track()) ? sampler.sample(timeSeconds).orElse(null) : null;
         var runtime = CameraRuntime.getInstance();
         if (sample == null) {
             preparePlayerCameraForExport();

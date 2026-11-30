@@ -2,6 +2,8 @@ package com.director.mixin;
 
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import org.joml.Matrix4f;
 import com.director.client.DirectorClientController;
 import com.director.client.camera.CameraRenderOverride;
 import com.director.export.video.VideoRenderPipeline;
@@ -62,6 +64,20 @@ public class GameRendererMixin {
         // 🎥 视频导出：在世界渲染结束后（HUD 之前）抓取画面到指定分辨率 offscreen framebuffer
         com.director.lighting.PointLightRuntime.onWorldRendered();
         VideoRenderPipeline.getInstance().onRenderWorldTail();
+    }
+
+    @WrapOperation(method = "getBasicProjectionMatrix", at = @At(value = "INVOKE",
+            target = "Lorg/joml/Matrix4f;perspective(FFFF)Lorg/joml/Matrix4f;", remap = false))
+    private Matrix4f director$applyClippingPlanes(Matrix4f matrix, float fov, float aspect, float near, float far,
+                                                   Operation<Matrix4f> original) {
+        var state = CameraRenderOverride.get();
+        if (state.isTimelineOwner()) {
+            var sample = state.sample();
+            if (sample.hasValidClippingPlanes()) {
+                return original.call(matrix, fov, aspect, sample.nearPlane(), sample.farPlane());
+            }
+        }
+        return original.call(matrix, fov, aspect, near, far);
     }
 
     /**

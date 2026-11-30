@@ -1,4 +1,6 @@
 {
+  "gui.director.camera.cut_move_to_playhead": "移到播放头",
+  "gui.director.camera.cut_destination_occupied": "播放头位置已有摄像机切点。",
   "gui.director.camera.cut_marker": "%2$s 秒处切到 %1$s",
   "gui.director.camera.cuts": "摄像机切镜",
   "gui.director.camera.cut_at_playhead": "在播放头处切到此摄像机",
@@ -17,7 +19,6 @@
   "gui.director.container_panel.search": "搜索容器",
   "gui.director.container_panel.search_empty": "没有匹配的容器",
 
-  "gui.director.camera.projection_unsupported": "当前版本不支持自定义近远裁剪面；已有参数保留。",
   "gui.director.camera.dof_unsupported": "当前版本尚未实现景深渲染；已有参数保留。",
   "gui.director.light.animation_hint": "此片段由参数关键帧驱动。点击时间线上的关键帧，或在下面选择一帧，修改该帧参数；播放时自动过渡。",
   "gui.director.light.transition_hint": "插值方式控制当前关键帧到下一关键帧的过渡：线性为匀速变化，平滑为缓入缓出，阶梯为直接切换。",
@@ -1319,7 +1320,7 @@
   "gui.director.properties.adapter.camera.keyframe.near": "Near",
   "gui.director.properties.adapter.camera.keyframe.near_tooltip": "近裁剪平面距离",
   "gui.director.properties.adapter.camera.keyframe.far": "Far",
-  "gui.director.properties.adapter.camera.keyframe.far_tooltip": "远裁剪平面距离",
+  "gui.director.properties.adapter.camera.keyframe.far_tooltip": "远裁剪平面距离。调大该值不会加载更多区块。",
   "gui.director.properties.adapter.camera.keyframe.near_far_warning": "Near 应小于 Far",
   "gui.director.properties.adapter.camera.keyframe.dof_enabled": "启用景深",
   "gui.director.properties.adapter.camera.keyframe.dof_tooltip": "启用景深效果，模拟相机模糊",

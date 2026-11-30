@@ -222,8 +222,22 @@ public final class CameraTrackSampler {
         return false;
     }
 
+    void setScheduledEntry(boolean scheduled, CameraSample seed) {
+        allowRuntimeSeed = !scheduled;
+        entrySeed = seed;
+        lastSample = null;
+        entries.clear();
+        lastActivePathClip = null;
+        entryOrientationClip = null;
+    }
+
     /** Query on detached clips/keys; never consumes playback entry state or current camera. */
     public Optional<CameraSample> sampleSnapshot(TimelineTrack source,Collection<CameraKeyframe> frames,float time) {
+        return sampleSnapshot(source, frames, time, source == cameraTrack ? entrySeed : null);
+    }
+
+    Optional<CameraSample> sampleSnapshot(TimelineTrack source, Collection<CameraKeyframe> frames,
+                                          float time, CameraSample seed) {
         if(source==null || source.isMuted() || !Float.isFinite(time) || time<0) return Optional.empty();
         // A custom shot is self-contained. A keys-only track likewise needs no clip entry state.
         var activeClip = source.findActivePathClip(time);
@@ -247,7 +261,7 @@ public final class CameraTrackSampler {
         }
         var query=new CameraTrackSampler(defaultFov, actorEyeAt);query.setCameraTrack(track);
         query.setKeyframes(frames.stream().map(CameraKeyframe::copy).toList());
-        query.entrySeed=source == cameraTrack ? entrySeed : null;query.allowRuntimeSeed=false;
+        query.entrySeed=seed;query.allowRuntimeSeed=false;
         return query.sample(time);
     }
 

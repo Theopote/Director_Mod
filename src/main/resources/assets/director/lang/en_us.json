@@ -1,4 +1,6 @@
 {
+  "gui.director.camera.cut_move_to_playhead": "Move to playhead",
+  "gui.director.camera.cut_destination_occupied": "A camera cut already exists at the playhead.",
   "gui.director.camera.cut_marker": "Cut to %s at %s s",
   "gui.director.camera.cuts": "Camera cuts",
   "gui.director.camera.cut_at_playhead": "Cut to this camera at playhead",
@@ -17,7 +19,6 @@
   "gui.director.container_panel.search": "Search containers",
   "gui.director.container_panel.search_empty": "No matching containers",
 
-  "gui.director.camera.projection_unsupported": "Custom clipping planes are not supported in this version. Existing values are preserved.",
   "gui.director.camera.dof_unsupported": "Depth-of-field rendering is not implemented in this version. Existing values are preserved.",
   "gui.director.light.animation_hint": "This clip is animated by parameter keyframes. Select a timeline key or a row below to edit its values. Playback interpolates between keys.",
   "gui.director.light.transition_hint": "Interpolation controls the transition from this key to the next: linear, smooth ease-in/out, or a step switch.",
@@ -1319,7 +1320,7 @@
   "gui.director.properties.adapter.camera.keyframe.near": "Near",
   "gui.director.properties.adapter.camera.keyframe.near_tooltip": "Near clip plane distance",
   "gui.director.properties.adapter.camera.keyframe.far": "Far",
-  "gui.director.properties.adapter.camera.keyframe.far_tooltip": "Far clip plane distance",
+  "gui.director.properties.adapter.camera.keyframe.far_tooltip": "Far clip plane distance. Increasing it does not load more chunks.",
   "gui.director.properties.adapter.camera.keyframe.near_far_warning": "Near must be less than Far",
   "gui.director.properties.adapter.camera.keyframe.dof_enabled": "Enable Depth of Field",
   "gui.director.properties.adapter.camera.keyframe.dof_tooltip": "Enable depth-of-field blur",

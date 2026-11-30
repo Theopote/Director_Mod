@@ -119,8 +119,25 @@ public class CameraTrackPropertyAdapter implements IPropertyAdapter<TimelineTrac
                 if (ImGui.button(CameraPropertyAdapterI18n.tr("gui.director.camera.cut_at_playhead"))) {
                     addCut(model, track, model.getCurrentTime());
                 }
+                float playhead = model.getCurrentTime();
+                boolean destinationOccupied = model.getTracks().stream()
+                        .anyMatch(candidate -> candidate.getType() == TrackType.CAMERA
+                                && candidate.getCameraCutTimes().contains(playhead));
                 for (float cut : track.getCameraCutTimes()) {
                     ImGui.text(String.format(java.util.Locale.ROOT, "%.3f s", cut));
+                    ImGui.sameLine();
+                    ImGui.beginDisabled(destinationOccupied || !Float.isFinite(playhead) || playhead < 0f);
+                    if (ImGui.smallButton(CameraPropertyAdapterI18n.tr("gui.director.camera.cut_move_to_playhead")
+                            + "##moveCut" + cut)) {
+                        var before = track.getCameraCutTimes();
+                        var after = before.stream().map(time -> time == cut ? playhead : time).toList();
+                        TimelineCommandBridge.execute(new StateChangeCommand(model, "Move camera cut",
+                                () -> track.setCameraCutTimes(before), () -> track.setCameraCutTimes(after)));
+                    }
+                    ImGui.endDisabled();
+                    if (destinationOccupied && playhead != cut && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                        ImGui.setTooltip(CameraPropertyAdapterI18n.tr("gui.director.camera.cut_destination_occupied"));
+                    }
                     ImGui.sameLine();
                     if (ImGui.smallButton(CameraPropertyAdapterI18n.tr("gui.director.camera.cut_remove") + "##cut" + cut)) {
                         var before = track.getCameraCutTimes();

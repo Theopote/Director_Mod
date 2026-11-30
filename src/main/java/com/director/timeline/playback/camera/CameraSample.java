@@ -20,6 +20,10 @@ public record CameraSample(
     float focusDistance,
     float aperture
 ) {
+    public boolean hasValidClippingPlanes() {
+        return Float.isFinite(nearPlane) && Float.isFinite(farPlane) && nearPlane > 0f && farPlane > nearPlane;
+    }
+
     public static final CameraSample EMPTY = new CameraSample(
         Vec3d.ZERO,
         0.0f,

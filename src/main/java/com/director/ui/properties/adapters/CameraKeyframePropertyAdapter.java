@@ -335,8 +335,6 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
 
             ImGui.spacing();
 
-            ImGui.textDisabled(CameraPropertyAdapterI18n.tr("gui.director.camera.projection_unsupported"));
-            ImGui.beginDisabled();
             // near plane
             f1.set(kf.getNearPlane());
             if (dragFloat(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.NEAR),
@@ -364,7 +362,6 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
                 UITheme.label(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.NEAR_FAR_WARNING),
                         UITheme.DarkTheme.TEXT_WARNING);
             }
-            ImGui.endDisabled();
 
         } finally {
             Card.end();

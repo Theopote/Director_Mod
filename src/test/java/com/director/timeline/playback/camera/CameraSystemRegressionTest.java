@@ -258,6 +258,45 @@ class CameraSystemRegressionTest {
         assertEquals(new Vec3d(14, 0, 0), withoutAnchor.sample(3).orElseThrow().position());
     }
 
+    @Test void relativeCutsUsePreviousProgramShotInsteadOfRuntimeCamera() {
+        var first = shot("A", 10);
+        var second = new TimelineTrack("B", TrackType.CAMERA);
+        var dolly = new DollyPathClip("Relative", 2, 4);
+        dolly.setDistance(10);
+        second.addCameraPathClip(dolly);
+        second.setCameraCutTimes(List.of(2f));
+        var third = new TimelineTrack("C", TrackType.CAMERA);
+        var crane = new CranePathClip("Relative", 4, 6);
+        crane.setHeightDelta(8);
+        third.addCameraPathClip(crane);
+        third.setCameraCutTimes(List.of(4f));
+        var model = model(first, second, third);
+        var controller = TimelineCameraController.getInstance();
+        controller.init(model);
+        controller.setActiveCameraTrack(first);
+
+        var historic = controller.sampleSnapshot(5).orElseThrow();
+        assertEquals(10, historic.position().x, 1e-5);
+        assertEquals(4, historic.position().y, 1e-5);
+        assertEquals(10, historic.position().z, 1e-5);
+
+        controller.applySampleForExport(5);
+        assertEquals(historic, controller.getCurrentSample());
+        controller.applySampleForExport(1);
+        controller.applySampleForExport(3);
+        controller.applySampleForExport(5);
+        assertEquals(historic, controller.getCurrentSample());
+
+        model.setCurrentTime(5);
+        model.setPlaying(true);
+        try {
+            controller.updateOwnerAndSample();
+            assertEquals(historic, controller.getCurrentSample());
+        } finally {
+            model.setPlaying(false);
+        }
+    }
+
     @Test void cameraCutsRoundTripAndResolveForPlaybackExportAndHistoricalQueries() {
         var first = shot("A", 10);
         var second = shot("B", 20);
