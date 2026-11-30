@@ -4,6 +4,11 @@ import com.director.timeline.model.TimelineClip;
 import com.director.timeline.model.TimelineModel;
 import com.director.timeline.model.TimelineTrack;
 
+import java.util.ArrayList;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+
 /**
  * 时间线吸附工具类（Director 风格）
  *
@@ -87,6 +92,121 @@ public final class TimelineSnapping {
         return best.result();
     }
 
+    public static Cache createCache(TimelineModel model, Object excluded) {
+        return new Cache(model, excluded);
+    }
+
+    public static Result snapTimeCached(TimelineModel model, float rawTime, TimelineTrack track,
+                                        Cache cache, float pixelThreshold) {
+        if (model == null || cache == null || cache.model != model
+                || !model.getSnapSettings().isEnabled() || model.getPixelsPerSecond() <= 0.0001f) {
+            return new Result(rawTime, false, false, false);
+        }
+        float threshold = (pixelThreshold > 0 ? pixelThreshold : model.getSnapPixelThreshold()) / model.getPixelsPerSecond();
+        if (track != null) {
+            Candidate local = new Candidate(rawTime, threshold);
+            if (cache.forTrack(track).offerNearest(rawTime, local)) {
+                return local.result();
+            }
+        }
+        Candidate best = new Candidate(rawTime, threshold);
+        if (model.isSnapToGridEnabled()) best.offer(model.snapToGrid(rawTime), 1);
+        Candidate global = new Candidate(rawTime, threshold);
+        if (cache.global().offerNearest(rawTime, global) && global.distance < best.distance) {
+            best.time = global.time;
+            best.distance = global.distance;
+            best.kind = global.kind;
+        }
+        return best.result();
+    }
+
+    public static final class Cache {
+        private final TimelineModel model;
+        private final Object excluded;
+        private final TimelineClip activeClip;
+        private final boolean snapToClipEdges;
+        private final boolean snapToKeyframes;
+        private final Map<TimelineTrack, CandidateSet> candidatesByTrack = new IdentityHashMap<>();
+        private CandidateSet globalCandidates;
+
+        private Cache(TimelineModel model, Object excluded) {
+            this.model = model;
+            this.excluded = excluded;
+            this.activeClip = excluded instanceof TimelineClip clip ? clip : null;
+            this.snapToClipEdges = model.snapToClipEdges();
+            this.snapToKeyframes = model.snapToKeyframes();
+        }
+
+        public boolean isCompatible(TimelineModel model) {
+            return this.model == model && this.snapToClipEdges == model.snapToClipEdges()
+                    && this.snapToKeyframes == model.snapToKeyframes();
+        }
+
+        private CandidateSet forTrack(TimelineTrack track) {
+            return candidatesByTrack.computeIfAbsent(track, item -> collect(List.of(item)));
+        }
+
+        private CandidateSet global() {
+            if (globalCandidates == null) {
+                globalCandidates = collect(model.getAllTracks());
+            }
+            return globalCandidates;
+        }
+
+        private CandidateSet collect(List<TimelineTrack> tracks) {
+            List<SnapCandidate> candidates = new ArrayList<>();
+            for (TimelineTrack track : tracks) {
+                for (TimelineClip clip : track.getClips()) {
+                    if (clip == null) continue;
+                    if (snapToClipEdges && clip != activeClip && clip != excluded) {
+                        offer(candidates, clip.getStartTime(), 2);
+                        offer(candidates, clip.getEndTime(), 2);
+                    }
+                    if (snapToKeyframes && clip != excluded) {
+                        for (var key : clip.getClipKeyframes()) {
+                            if (key != excluded) offer(candidates, key.getTime(), 3);
+                        }
+                    }
+                    if (snapToClipEdges && clip != activeClip && clip != excluded
+                            && clip instanceof com.director.timeline.model.entity.EntityTimelineClip actor
+                            && actor.getEntityClip() instanceof com.director.timeline.model.entity.EntitySpawnClip spawn
+                            && !spawn.isMuted()) {
+                        for (var intervals : java.util.List.of(spawn.getActionIntervals(), spawn.getPoseIntervals(),
+                                spawn.getLookTargets(), spawn.getStateIntervals())) {
+                            for (var interval : intervals) {
+                                if (interval == excluded || interval.isMuted()) continue;
+                                float start = Math.max(interval.getStartTime(), spawn.getStartTime());
+                                float end = Math.min(interval.getEndTime(), spawn.getEndTime());
+                                if (end > start) {
+                                    offer(candidates, start, 2);
+                                    offer(candidates, end, 2);
+                                }
+                            }
+                        }
+                    }
+                }
+                if (snapToKeyframes) {
+                    for (var key : track.getAutomationKeyframes()) {
+                        if (key != excluded) offer(candidates, key.getStartTime(), 3);
+                    }
+                }
+                for (var path : track.getCameraPathClips()) {
+                    if (path == null || !path.isEnabled() || path == excluded) continue;
+                    if (snapToClipEdges) {
+                        offer(candidates, path.getStartTime(), 2);
+                        offer(candidates, path.getEndTime(), 2);
+                    }
+                    if (snapToKeyframes && path instanceof com.director.timeline.model.camera.path.CustomPathClip custom) {
+                        for (var key : custom.getKeyframes()) {
+                            if (key != excluded) offer(candidates, key.getTime(), 3);
+                        }
+                    }
+                }
+            }
+            return freeze(candidates);
+        }
+    }
+
     private static void collect(TimelineModel model, TimelineTrack track, TimelineClip activeClip,
                                 Object excluded, Candidate best) {
         for (TimelineClip clip : track.getClips()) {
@@ -122,12 +242,100 @@ public final class TimelineSnapping {
         }
     }
 
+    private static void offer(List<SnapCandidate> candidates, float time, int kind) {
+        candidates.add(new SnapCandidate(time, kind, candidates.size()));
+    }
+
+    private static CandidateSet freeze(List<SnapCandidate> candidates) {
+        candidates.sort((left, right) -> {
+            int timeOrder = left.time == right.time ? 0 : Float.compare(left.time, right.time);
+            return timeOrder != 0 ? timeOrder : Integer.compare(left.order, right.order);
+        });
+        float[] times = new float[candidates.size()];
+        int[] kinds = new int[candidates.size()];
+        int[] orders = new int[candidates.size()];
+        for (int i = 0; i < candidates.size(); i++) {
+            SnapCandidate candidate = candidates.get(i);
+            times[i] = candidate.time;
+            kinds[i] = candidate.kind;
+            orders[i] = candidate.order;
+        }
+        return new CandidateSet(times, kinds, orders);
+    }
+
+    private static final class SnapCandidate {
+        final float time;
+        final int kind;
+        final int order;
+
+        SnapCandidate(float time, int kind, int order) {
+            this.time = time;
+            this.kind = kind;
+            this.order = order;
+        }
+    }
+
+    private static final class CandidateSet {
+        final float[] times;
+        final int[] kinds;
+        final int[] orders;
+
+        CandidateSet(float[] times, int[] kinds, int[] orders) {
+            this.times = times;
+            this.kinds = kinds;
+            this.orders = orders;
+        }
+
+        boolean offerNearest(float raw, Candidate best) {
+            int upper = lowerBound(raw);
+            int lower = upper - 1;
+            if (lower >= 0) {
+                lower = lowerBound(times[lower]);
+            }
+            int chosen = -1;
+            float chosenDistance = Float.POSITIVE_INFINITY;
+            if (lower >= 0) {
+                float distance = Math.abs(times[lower] - raw);
+                if (distance <= best.threshold) {
+                    chosen = lower;
+                    chosenDistance = distance;
+                }
+            }
+            if (upper < times.length && upper != lower) {
+                float distance = Math.abs(times[upper] - raw);
+                if (distance <= best.threshold && (chosen < 0 || distance < chosenDistance
+                        || distance == chosenDistance && orders[upper] < orders[chosen])) {
+                    chosen = upper;
+                    chosenDistance = distance;
+                }
+            }
+            if (chosen < 0) return false;
+            best.time = times[chosen];
+            best.distance = chosenDistance;
+            best.kind = kinds[chosen];
+            best.order = orders[chosen];
+            return true;
+        }
+
+        private int lowerBound(float raw) {
+            int low = 0;
+            int high = times.length;
+            while (low < high) {
+                int mid = (low + high) >>> 1;
+                if (times[mid] < raw) low = mid + 1;
+                else high = mid;
+            }
+            return low;
+        }
+    }
+
     private static final class Candidate {
         final float raw;
         final float threshold;
         float time;
         float distance = Float.POSITIVE_INFINITY;
         int kind;
+        int order = Integer.MAX_VALUE;
         Candidate(float raw, float threshold) { this.raw = raw; this.time = raw; this.threshold = threshold; }
         void offer(float candidate, int type) {
             float delta = Math.abs(candidate - raw);

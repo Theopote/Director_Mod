@@ -5,6 +5,7 @@ import com.director.ui.timeline.commands.TimelineCommandHistory;
 import com.director.ui.timeline.interaction.TimelineDragHandles.ClipHandle;
 import com.director.ui.timeline.interaction.TimelineInteractionManager.InteractionMode;
 import com.director.timeline.layout.TimelineClipLayoutResolver;
+import com.director.timeline.layout.TimelineClipLayoutResolver.Interval;
 import com.director.timeline.model.TimelineClip;
 import com.director.timeline.model.TimelineModel;
 import com.director.timeline.model.TimelineTrack;
@@ -15,6 +16,10 @@ import imgui.ImGui;
 import imgui.flag.ImGuiMouseCursor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
 
 /**
  * 容器片段（TimelineClip）的点击、拖动与缩放逻辑。
@@ -42,6 +47,8 @@ public final class TimelineClipDragHandler {
     private final TimelineSnapGuideState snapGuideState;
     private final Callbacks callbacks;
     private final SelectionSync selectionSync;
+    private final Map<TimelineTrack, List<Interval>> gestureIntervals = new IdentityHashMap<>();
+    private TimelineSnapping.Cache gestureSnapCache;
 
     public TimelineClipDragHandler(
             TimelineModel model,
@@ -106,6 +113,7 @@ public final class TimelineClipDragHandler {
             nearRight = false;
         }
 
+        clearGestureCaches();
         var audioService = com.director.ui.timeline.audio.TimelineAudioService.getInstance();
         audioService.beginClipTimeRangePreview(clip, clip.getStartTime(), clip.getEndTime());
 
@@ -167,7 +175,10 @@ public final class TimelineClipDragHandler {
             return;
         }
 
-        TimelineTrack currentTrack = model.findTrackForClip(handle.clip);
+        TimelineTrack currentTrack = handle.clip.getParentTrack();
+        if (currentTrack == null) {
+            currentTrack = model.findTrackForClip(handle.clip);
+        }
         if (currentTrack == null) {
             currentTrack = handle.track;
         }
@@ -227,6 +238,7 @@ public final class TimelineClipDragHandler {
                             com.director.ui.timeline.audio.TimelineAudioService.getInstance()
                                     .moveLinkedEventsToTrack(handle.clip, newTrack);
                         }
+                        clearGestureCaches();
                         if (LOGGER.isDebugEnabled()) {
                             LOGGER.debug("[Timeline] 片段跨轨道移动: {} -> {} (片段: {})",
                                     currentTrack != null ? currentTrack.getName() : "null",
@@ -242,14 +254,15 @@ public final class TimelineClipDragHandler {
             snapGuideState.clear();
             snappedStart = Math.max(0f, start0);
         } else {
-            TimelineSnapping.Result snap = TimelineSnapping.snapTime(
-                    model, candidateStart, targetTrack, handle.clip, 0f);
+            TimelineSnapping.Result snap = TimelineSnapping.snapTimeCached(
+                    model, candidateStart, targetTrack, snappingCache(handle.clip), 0f);
             snapGuideState.update(snap);
             snappedStart = Math.max(0f, snap.snappedTime);
         }
 
         if (targetTrack != null && !isBoundAudioClip) {
-            snappedStart = targetTrack.resolveClipStartTime(snappedStart, length, handle.clip);
+            snappedStart = TimelineClipLayoutResolver.resolveNearestStartSorted(
+                    clipIntervals(targetTrack, handle.clip), snappedStart, length, 0f);
         }
 
         handle.clip.offsetTime(snappedStart - handle.clip.getStartTime());
@@ -301,7 +314,7 @@ public final class TimelineClipDragHandler {
             snapGuideState.update(snap);
             float snappedStart = Math.max(0f, Math.min(snap.snappedTime, handle.clip.getEndTime() - minLength));
             if (handle.track != null) {
-                var occupied = TimelineClipLayoutResolver.clipIntervalsOnTrack(handle.track, handle.clip);
+                var occupied = clipIntervals(handle.track, handle.clip);
                 snappedStart = TimelineClipLayoutResolver.clampResizeStart(
                         occupied, snappedStart, originalEnd, minLength, 0f);
             }
@@ -318,7 +331,7 @@ public final class TimelineClipDragHandler {
             snapGuideState.update(snap);
             float snappedEnd = Math.max(snap.snappedTime, handle.clip.getStartTime() + minLength);
             if (handle.track != null) {
-                var occupied = TimelineClipLayoutResolver.clipIntervalsOnTrack(handle.track, handle.clip);
+                var occupied = clipIntervals(handle.track, handle.clip);
                 snappedEnd = TimelineClipLayoutResolver.clampResizeEnd(
                         occupied, originalStart, snappedEnd, minLength);
             }
@@ -336,6 +349,7 @@ public final class TimelineClipDragHandler {
             return false;
         }
 
+        clearGestureCaches();
         return switch (mode) {
             case DRAG_CLIP -> {
                 float oldStart = interactionManager.getDragStartValue();
@@ -365,6 +379,7 @@ public final class TimelineClipDragHandler {
     }
 
     public void cancelSilently(ClipHandle handle) {
+        clearGestureCaches();
         TimelineTrack currentTrack = model.findTrackForClip(handle.clip);
         if (currentTrack != handle.track) {
             if (handle.track != null && !handle.track.canAddClip(handle.clip)) {
@@ -418,6 +433,26 @@ public final class TimelineClipDragHandler {
         com.director.ui.timeline.audio.TimelineAudioService.getInstance()
                 .endClipTimeRangePreview(handle.clip);
         callbacks.onDataChanged();
+    }
+
+    private TimelineSnapping.Cache snappingCache(TimelineClip clip) {
+        if (gestureSnapCache == null || !gestureSnapCache.isCompatible(model)) {
+            gestureSnapCache = TimelineSnapping.createCache(model, clip);
+        }
+        return gestureSnapCache;
+    }
+
+    private List<Interval> clipIntervals(TimelineTrack track, TimelineClip clip) {
+        if (track == null) {
+            return List.of();
+        }
+        return gestureIntervals.computeIfAbsent(track,
+                item -> TimelineClipLayoutResolver.clipIntervalsOnTrack(item, clip));
+    }
+
+    private void clearGestureCaches() {
+        gestureSnapCache = null;
+        gestureIntervals.clear();
     }
 
     private boolean isNearClipEdge(TimelineClip clip, float contentX, float mouseX) {

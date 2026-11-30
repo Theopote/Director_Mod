@@ -78,17 +78,25 @@ public final class TimelineClipLayoutResolver {
             float candidateStart,
             float length,
             float minStart) {
+        List<Interval> sorted = new ArrayList<>(occupied);
+        sorted.sort(Comparator.comparingDouble(Interval::start));
+        return resolveNearestStartSorted(sorted, candidateStart, length, minStart);
+    }
+
+    public static float resolveNearestStartSorted(
+            List<Interval> occupied,
+            float candidateStart,
+            float length,
+            float minStart) {
         if (length <= 0f) {
             return Math.max(minStart, candidateStart);
         }
 
         float desired = Math.max(minStart, candidateStart);
-        List<Interval> sorted = new ArrayList<>(occupied);
-        sorted.sort(Comparator.comparingDouble(Interval::start));
         float gapStart = minStart;
         float best = Float.NaN;
         float distance = Float.POSITIVE_INFINITY;
-        for (Interval interval : sorted) {
+        for (Interval interval : occupied) {
             if (interval.end <= gapStart) continue;
             float latest = interval.start - length;
             if (latest >= gapStart) {

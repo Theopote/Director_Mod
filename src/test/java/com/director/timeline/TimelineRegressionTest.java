@@ -217,6 +217,15 @@ class TimelineRegressionTest {
         assertFalse(TimelineClipLayoutResolver.overlapsAny(intervals, start, start + 2));
         assertEquals(3, TimelineClipLayoutResolver.resolveNearestStart(List.of(new Interval(0, 3), new Interval(6, 9)), 4, 3, 0));
     }
+    @Test void sortedLayoutResolutionMatchesGeneralResolverWithoutReSorting() {
+        var intervals = new ArrayList<Interval>();
+        for (int i = 0; i < 100; i++) intervals.add(new Interval(i * 3, i * 3 + 1));
+        for (int candidate = 0; candidate < 350; candidate++) {
+            float expected = TimelineClipLayoutResolver.resolveNearestStart(intervals, candidate, 2, 0);
+            float actual = TimelineClipLayoutResolver.resolveNearestStartSorted(intervals, candidate, 2, 0);
+            assertEquals(expected, actual, 0.000001f, "candidate " + candidate);
+        }
+    }
     @Test void snappingIncludesAutomationObjectKeysAndCustomPathsWithoutSelfSnapping() {
         var camera = new TimelineTrack("camera", TrackType.CAMERA); model.addTrack(camera);
         model.getSnapSettings().setSnapToGrid(false); model.getSnapSettings().setSnapToClipEdges(false);

@@ -322,7 +322,6 @@ public class TimelineTrack {
         }
         ensureClipOrder();
         ensureClipRangeIndex();
-        int first = lowerBoundClipStart(startTime);
         int last = upperBoundClipStart(endTime);
         int earliest = lowerBoundClipEndPrefix(startTime);
         if (earliest >= last) {
@@ -359,20 +358,6 @@ public class TimelineTrack {
             clipEndPrefix.add(maxEnd);
         }
         clipRangeIndexDirty = false;
-    }
-
-    private int lowerBoundClipStart(float time) {
-        int low = 0;
-        int high = clips.size();
-        while (low < high) {
-            int mid = (low + high) >>> 1;
-            if (clips.get(mid).getStartTime() < time) {
-                low = mid + 1;
-            } else {
-                high = mid;
-            }
-        }
-        return low;
     }
 
     private int upperBoundClipStart(float time) {

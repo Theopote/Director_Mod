@@ -502,7 +502,9 @@ public class TimelineRenderer {
             draw.popClipRect();
         }
 
-        for (var clip : track.getClips()) {
+        float visibleStart = math.xToTime(contentX);
+        float visibleEnd = math.xToTime(contentX + contentW);
+        for (var clip : track.getClipsInRange(visibleStart, visibleEnd)) {
             if (!(clip instanceof EntityTimelineClip owner) || !(owner.getEntityClip() instanceof EntitySpawnClip spawn)) continue;
             float y = top + 2;
             for (var action : spawn.getActionIntervals())
@@ -520,7 +522,9 @@ public class TimelineRenderer {
     private void renderActorIntervalSummaries(ImDrawList draw, TimelineTrack track, float contentX, float contentW,
                                               float trackY, float headerHeight) {
         float bandHeight = clipBandHeight(headerHeight);
-        for (var clip : track.getClips()) {
+        float visibleStart = math.xToTime(contentX);
+        float visibleEnd = math.xToTime(contentX + contentW);
+        for (var clip : track.getClipsInRange(visibleStart, visibleEnd)) {
             if (!(clip instanceof EntityTimelineClip owner) || !(owner.getEntityClip() instanceof EntitySpawnClip spawn)) continue;
             var poses = spawn.getPoseIntervals();
             var actions = spawn.getActionIntervals();
