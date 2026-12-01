@@ -200,6 +200,23 @@ public class SelectionManager {
     }
 
     /**
+     * Stops the active tool's transient work without discarding the selected tool.
+     * Reopening the Director UI can reactivate it through the normal tool lifecycle.
+     */
+    public void deactivateCurrentTool(World world) {
+        SelectionTool tool = currentTool;
+        if (tool == null) {
+            return;
+        }
+        try {
+            tool.onDeactivate(world);
+            getEventProcessorInternal().processToolDeactivation(tool.getId(), world);
+        } catch (Exception e) {
+            LOGGER.warn("[SelectionManager] 停用当前工具失败: {}", e.getMessage(), e);
+        }
+    }
+
+    /**
      * 闂傚倸鍊搁崐椋庣矆娓氣偓楠炲鏁嶉崟顒佹闂佸湱鍎ら崵姘洪鍛珖闂侀€炲苯澧撮柟顕€绠栭幃婊堟寠婢跺孩鎲伴梻渚€娼чˇ顓㈠磿閹跺壙鍥敃閿濆嫮绠氬銈嗗姧鐎靛矂寮抽幒妤佺厾闁告劘灏欓崺锝夋煙椤旀儳鍘存鐐达耿瀵剟濡烽敂缁樼秾闂傚倷绀佸﹢閬嶆惞鎼淬劌鍨傞柣妤€鐗忛々鏌ユ煟閹伴潧澧扮紒鐘荤畺閺岀喓鈧數顭堟禒锕傛煙椤栨艾顏╅棁澶嬬節婵犲倸顏柣顓烆儔閹妫冨☉鏍т划濡ょ姷鍋涘ú顓烆嚕閸撲焦宕夋い顓熷灦琚?
      */
     public void switchToNextTool(World world) {

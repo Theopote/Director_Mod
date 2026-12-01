@@ -19,6 +19,10 @@ public class ContainerTimelineService {
     private static ContainerTimelineService instance;
     private TimelineModel timelineModel;
     private ContainerClipAudioSync audioSync;
+    private final TimelineModel.ModelChangeListener timelineChangeListener =
+        ignored -> invalidateContainerIdCache();
+    private volatile Set<UUID> cachedContainerIds = Set.of();
+    private volatile boolean containerIdCacheValid;
     /** 原始重复 UUID -> 所有恢复目标（恢复后 UUID -> 容器名）。 */
     private Map<UUID, Map<UUID, String>> recoveryTargets = Map.of();
 
@@ -66,7 +70,14 @@ public class ContainerTimelineService {
      * 设置时间线模型（由TimelinePanel初始化时调用）
      */
     public void setTimelineModel(TimelineModel model) {
+        if (timelineModel != null) {
+            timelineModel.removeModelChangeListener(timelineChangeListener);
+        }
         this.timelineModel = model;
+        if (timelineModel != null) {
+            timelineModel.addModelChangeListener(timelineChangeListener);
+        }
+        invalidateContainerIdCache();
         remapContainerReferences(true);
     }
 
@@ -182,6 +193,9 @@ public class ContainerTimelineService {
         if (changedReferences > 0 && markDirty) {
             timelineModel.markDirty();
         }
+        if (changedReferences > 0) {
+            invalidateContainerIdCache();
+        }
         return changedReferences;
     }
 
@@ -241,29 +255,22 @@ public class ContainerTimelineService {
      * @return 如果容器在时间线上返回true，否则返回false
      */
     public boolean isContainerOnTimeline(UUID containerId) {
-        if (timelineModel == null || containerId == null) {
+        if (containerId == null) {
             return false;
         }
-
-        for (TimelineTrack track : timelineModel.getAllTracks()) {
-            if (track == null || track.getType() != TrackType.CONTAINER) {
-                continue;
-            }
-            for (TimelineClip clip : track.getClips()) {
-                if (containerId.equals(clip.getBoundContainerId())) {
-                    return true;
-                }
-            }
-        }
-        return false;
+        return getContainersOnTimeline().contains(containerId);
     }
 
     public Set<UUID> getContainersOnTimeline() {
-        if (timelineModel == null) {
+        TimelineModel model = timelineModel;
+        if (model == null) {
             return Set.of();
         }
+        if (containerIdCacheValid) {
+            return cachedContainerIds;
+        }
         Set<UUID> containerIds = new HashSet<>();
-        for (TimelineTrack track : timelineModel.getAllTracks()) {
+        for (TimelineTrack track : model.getAllTracks()) {
             if (track == null || track.getType() != TrackType.CONTAINER) {
                 continue;
             }
@@ -274,7 +281,14 @@ public class ContainerTimelineService {
                 }
             }
         }
-        return containerIds;
+        cachedContainerIds = Collections.unmodifiableSet(containerIds);
+        containerIdCacheValid = true;
+        return cachedContainerIds;
+    }
+
+    private void invalidateContainerIdCache() {
+        containerIdCacheValid = false;
+        cachedContainerIds = Set.of();
     }
 
     /**
@@ -372,6 +386,7 @@ public class ContainerTimelineService {
         }
 
         if (count > 0) {
+            invalidateContainerIdCache();
             timelineModel.markDirty();
             timelineModel.markDurationDirty();
             invalidateClipBlockController();

@@ -124,8 +124,16 @@ final class TimelineVisibilityWork {
             retryStates.remove(pos);
             return false;
         }
-        if (result == ApplyResult.WAITING) transientWaits++;
         RetryState state = retryStates.computeIfAbsent(pos, ignored -> new RetryState(visible));
+        if (result == ApplyResult.WAITING) {
+            transientWaits++;
+            // An unloaded chunk is a suspended dependency, not evidence of corruption
+            // or a write failure. Keep waiting for chunk load without exhausting the
+            // retry budget and quarantining an otherwise valid target.
+            state.attempts = 0;
+            state.nextAttemptTick = tick + 20;
+            return true;
+        }
         state.attempts++;
         if (state.attempts >= MAX_TRANSIENT_ATTEMPTS) {
             retriesExhausted++;
@@ -133,7 +141,7 @@ final class TimelineVisibilityWork {
             retryStates.remove(pos);
             return false;
         }
-        long delayTicks = result == ApplyResult.RETRY ? 1 : 1L << Math.min(state.attempts, 5);
+        long delayTicks = 1;
         state.nextAttemptTick = tick + delayTicks;
         return true;
     }

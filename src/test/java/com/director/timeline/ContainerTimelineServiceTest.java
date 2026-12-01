@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ContainerTimelineServiceTest {
@@ -75,6 +76,35 @@ class ContainerTimelineServiceTest {
 
         assertTrue(service.getContainersOnTimeline().isEmpty());
         assertFalse(service.isContainerOnTimeline(UUID.randomUUID()));
+    }
+
+    @Test
+    void reusesAndInvalidatesCachedContainerBindings() {
+        TimelineModel model = offlineModel();
+        service.setTimelineModel(model);
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+
+        Set<UUID> initial = service.getContainersOnTimeline();
+        assertSame(initial, service.getContainersOnTimeline());
+
+        TimelineTrack track = new TimelineTrack("containers", TrackType.CONTAINER);
+        track.addClip(boundClip(first, "first"));
+        model.addTrack(track);
+        assertEquals(Set.of(first), service.getContainersOnTimeline());
+
+        track.addClip(new TimelineClip("unbound", 5, 6, 0));
+        assertEquals(Set.of(first), service.getContainersOnTimeline(),
+            "unbound clips must not disturb the cached binding set");
+
+        TimelineClip secondClip = boundClip(second, "second");
+        TimelineTrack secondTrack = new TimelineTrack("more containers", TrackType.CONTAINER);
+        secondTrack.addClip(secondClip);
+        model.addTrack(secondTrack);
+        assertEquals(Set.of(first, second), service.getContainersOnTimeline());
+
+        model.removeTrack(secondTrack);
+        assertEquals(Set.of(first), service.getContainersOnTimeline());
     }
 
     @Test

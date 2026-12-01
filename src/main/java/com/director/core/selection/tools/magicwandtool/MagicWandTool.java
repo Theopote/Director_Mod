@@ -117,7 +117,7 @@ public class MagicWandTool implements SelectionTool, SelectionOperationSupport {
 
     @Override
     public void onClick(World world, BlockPos pos, boolean isShiftDown) {
-        if (world == null || pos == null) {
+        if (!isDirectorModeActive() || world == null || pos == null) {
             return;
         }
         
@@ -133,13 +133,17 @@ public class MagicWandTool implements SelectionTool, SelectionOperationSupport {
     
     @Override
     public void onHover(World world, BlockPos pos) {
+        if (!isDirectorModeActive()) {
+            cancelAllTasks();
+            return;
+        }
         onHoverBlock(pos);
     }
     
     @Override
     public void onRightClick(World world, BlockPos pos) {
         // 右键可以用来快速减选
-        if (world == null || pos == null) {
+        if (!isDirectorModeActive() || world == null || pos == null) {
             return;
         }
         
@@ -181,6 +185,10 @@ public class MagicWandTool implements SelectionTool, SelectionOperationSupport {
     
     @Override
     public void tick(World world) {
+        if (!isDirectorModeActive()) {
+            cancelAllTasks();
+            return;
+        }
         // 1. 检查渐进式预览状态（它在后台异步执行）
         if (progressiveController != null && !progressiveController.isRunning()) {
             // 渐进式预览完成
@@ -233,7 +241,7 @@ public class MagicWandTool implements SelectionTool, SelectionOperationSupport {
             // 确保在主线程（客户端线程）中执行
             net.minecraft.client.MinecraftClient.getInstance().execute(runnable);
         }).exceptionally(ex -> {
-            if (!(ex instanceof java.util.concurrent.CancellationException)) {
+            if (!isCancellation(ex)) {
                 LOGGER.error("[MagicWandTool] 执行失败", ex);
             }
             return null;
@@ -400,7 +408,7 @@ public class MagicWandTool implements SelectionTool, SelectionOperationSupport {
                     // 确保在主线程中执行
                     net.minecraft.client.MinecraftClient.getInstance().execute(runnable);
                 }).exceptionally(ex -> {
-                    if (!(ex instanceof java.util.concurrent.CancellationException)) {
+                    if (!isCancellation(ex)) {
                         LOGGER.error("[MagicWandTool] 预览失败", ex);
                     }
                     // 清除预览也要在主线程执行
@@ -573,6 +581,11 @@ public class MagicWandTool implements SelectionTool, SelectionOperationSupport {
 
     @Override
     public void onDeactivate(World world) {
+        cancelAllTasks();
+        LOGGER.info("[MagicWandTool] 魔棒工具停用");
+    }
+
+    private void cancelAllTasks() {
         // 取消所有任务
         if (previewFuture != null) {
             previewFuture.cancel(true);
@@ -597,8 +610,21 @@ public class MagicWandTool implements SelectionTool, SelectionOperationSupport {
         
         // 清除 ToolPreviewManager 的预览
         ToolPreviewManager.getInstance().clearMagicWandPreview();
-        
-        LOGGER.info("[MagicWandTool] 魔棒工具停用");
+    }
+
+    private static boolean isDirectorModeActive() {
+        return com.director.client.DirectorClientController.getInstance().isDirectorModeActive();
+    }
+
+    static boolean isCancellation(Throwable throwable) {
+        Throwable current = throwable;
+        while (current != null) {
+            if (current instanceof java.util.concurrent.CancellationException) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
     }
     
     /**

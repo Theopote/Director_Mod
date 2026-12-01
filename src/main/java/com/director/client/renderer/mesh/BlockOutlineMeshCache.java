@@ -29,6 +29,8 @@ import java.util.*;
  */
 public final class BlockOutlineMeshCache {
     private static final Logger LOGGER = LoggerFactory.getLogger(BlockOutlineMeshCache.class);
+    private static final long MAX_GREEDY_PLANE_AREA = 1L << 18;
+    private static final long MAX_GREEDY_SCAN_CELLS = 1L << 24;
 
     /* -------------------------------------------------------------------
      * 缓存机制
@@ -123,10 +125,78 @@ public final class BlockOutlineMeshCache {
             maxZ = Math.max(maxZ, p.getZ());
         }
 
-        List<Quad> quads = greedyQuadMerge(solid, minX, minY, minZ, maxX, maxY, maxZ);
+        long width = (long) maxX - minX + 1;
+        long height = (long) maxY - minY + 1;
+        long depth = (long) maxZ - minZ + 1;
+        boolean greedySafe = withinProductLimit(width, height, MAX_GREEDY_PLANE_AREA)
+            && withinProductLimit(width, depth, MAX_GREEDY_PLANE_AREA)
+            && withinProductLimit(height, depth, MAX_GREEDY_PLANE_AREA)
+            && withinVolumeLimit(width, height, depth, MAX_GREEDY_SCAN_CELLS);
+        List<Quad> quads = greedySafe
+                ? greedyQuadMerge(solid, minX, minY, minZ, maxX, maxY, maxZ)
+                : generateIndividualOuterFaces(solid);
         List<Line> lines = greedyLineMerge(quads);
 
         return new Mesh(quads, lines);
+    }
+
+    private static boolean withinProductLimit(long first, long second, long limit) {
+        return first <= limit / second;
+    }
+
+    private static boolean withinVolumeLimit(long first, long second, long third, long limit) {
+        return first <= limit / second && first * second <= limit / third;
+    }
+
+    /**
+     * Sparse selections can have a tiny block count but an enormous bounding box. The
+     * slice-mask greedy merger would otherwise allocate and scan that empty volume.
+     */
+    private static List<Quad> generateIndividualOuterFaces(Set<Long> solid) {
+        List<Quad> quads = new ArrayList<>(solid.size() * 3);
+        for (long packed : solid) {
+            BlockPos pos = BlockPos.fromLong(packed);
+            int x = pos.getX();
+            int y = pos.getY();
+            int z = pos.getZ();
+            for (Direction direction : Direction.values()) {
+                if (solid.contains(pos.offset(direction).asLong())) {
+                    continue;
+                }
+                BlockPos[] vertices = faceVertices(x, y, z, direction);
+                quads.add(new Quad(vertices[0], vertices[1], vertices[2], vertices[3], direction));
+            }
+        }
+        return quads;
+    }
+
+    private static BlockPos[] faceVertices(int x, int y, int z, Direction direction) {
+        return switch (direction) {
+            case DOWN -> new BlockPos[] {
+                new BlockPos(x, y, z), new BlockPos(x + 1, y, z),
+                new BlockPos(x + 1, y, z + 1), new BlockPos(x, y, z + 1)
+            };
+            case UP -> new BlockPos[] {
+                new BlockPos(x, y + 1, z), new BlockPos(x, y + 1, z + 1),
+                new BlockPos(x + 1, y + 1, z + 1), new BlockPos(x + 1, y + 1, z)
+            };
+            case NORTH -> new BlockPos[] {
+                new BlockPos(x, y, z), new BlockPos(x, y + 1, z),
+                new BlockPos(x + 1, y + 1, z), new BlockPos(x + 1, y, z)
+            };
+            case SOUTH -> new BlockPos[] {
+                new BlockPos(x, y, z + 1), new BlockPos(x + 1, y, z + 1),
+                new BlockPos(x + 1, y + 1, z + 1), new BlockPos(x, y + 1, z + 1)
+            };
+            case WEST -> new BlockPos[] {
+                new BlockPos(x, y, z), new BlockPos(x, y, z + 1),
+                new BlockPos(x, y + 1, z + 1), new BlockPos(x, y + 1, z)
+            };
+            case EAST -> new BlockPos[] {
+                new BlockPos(x + 1, y, z), new BlockPos(x + 1, y + 1, z),
+                new BlockPos(x + 1, y + 1, z + 1), new BlockPos(x + 1, y, z + 1)
+            };
+        };
     }
 
     /* -------------------------------------------------------------------

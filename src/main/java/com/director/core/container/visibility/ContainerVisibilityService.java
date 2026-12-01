@@ -160,9 +160,21 @@ public class ContainerVisibilityService {
         // 1) 优先处理 pendingTasks（hideContainer/showContainer 等整体操作）
         while (budget > 0 && !pendingTasks.isEmpty() && System.nanoTime() < deadline) {
             VisibilityTask task = pendingTasks.peekFirst();
+            if (task != null && !task.isForCurrentServerWorld()) {
+                pendingTasks.removeFirst();
+                LOGGER.debug("[Visibility] 丢弃已失效服务器世界的待处理任务: {} ({})",
+                        task.containerName, task.actionLabel);
+                continue;
+            }
             int consumed = 0;
             if (task != null) {
                 consumed = task.process(budget, deadline);
+            }
+            if (consumed <= 0) {
+                if (pendingTasks.size() > 1) {
+                    pendingTasks.addLast(pendingTasks.removeFirst());
+                }
+                break;
             }
             budget -= Math.max(1, consumed);
             if (task != null) {
@@ -913,8 +925,10 @@ public class ContainerVisibilityService {
         private final LongSet shown;
         private final LongOpenHashSet affectedChunks = new LongOpenHashSet();
         private final Deque<BlockPos> retries = new ArrayDeque<>();
+        private final Deque<BlockPos> waitingForChunks = new ArrayDeque<>();
         private final Map<Long, Integer> transientAttempts = new HashMap<>();
         private int index = 0;
+        private long nextChunkPollTick;
         private int changed = 0;
         private int permanentFailures;
 
@@ -945,6 +959,15 @@ public class ContainerVisibilityService {
                 processed++;
                 if (pos != null) applyOne(pos);
             }
+            if (processed < budget && tickSequence >= nextChunkPollTick) {
+                int pendingWaits = waitingForChunks.size();
+                while (processed < budget && pendingWaits-- > 0 && System.nanoTime() < deadline) {
+                    BlockPos pos = waitingForChunks.removeFirst();
+                    processed++;
+                    applyOne(pos);
+                }
+                nextChunkPollTick = tickSequence + 20;
+            }
             return processed;
         }
 
@@ -966,6 +989,11 @@ public class ContainerVisibilityService {
                 permanentFailures++;
                 return;
             }
+            if (result == TimelineVisibilityWork.ApplyResult.WAITING) {
+                transientAttempts.remove(pos.asLong());
+                waitingForChunks.addLast(pos);
+                return;
+            }
             int attempts = transientAttempts.merge(pos.asLong(), 1, Integer::sum);
             if (attempts >= TimelineVisibilityWork.MAX_TRANSIENT_ATTEMPTS) {
                 transientAttempts.remove(pos.asLong());
@@ -975,6 +1003,11 @@ public class ContainerVisibilityService {
             } else {
                 retries.addLast(pos);
             }
+        }
+
+        boolean isForCurrentServerWorld() {
+            RegistryKey<World> worldKey = container.getLevelKey();
+            return worldKey != null && server.getWorld(worldKey) == world;
         }
 
         private TimelineVisibilityWork.ApplyResult hideOne(BlockPos pos) {
@@ -999,8 +1032,12 @@ public class ContainerVisibilityService {
             return result;
         }
 
-        boolean isComplete() { return index >= positions.size() && retries.isEmpty(); }
-        int remaining() { return Math.max(0, positions.size() - index) + retries.size(); }
+        boolean isComplete() {
+            return index >= positions.size() && retries.isEmpty() && waitingForChunks.isEmpty();
+        }
+        int remaining() {
+            return Math.max(0, positions.size() - index) + retries.size() + waitingForChunks.size();
+        }
 
         void finish() {
             if (permanentFailures > 0) {

@@ -11,6 +11,11 @@ import org.slf4j.LoggerFactory;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.text.Normalizer;
+import java.util.HexFormat;
 
 /**
  * 世界标识工具类
@@ -151,12 +156,39 @@ public class WorldIdentifier {
         if (name == null || name.isEmpty()) {
             return "default";
         }
-        
-        // 移除或替换不适合文件名的字符
-        return name
+
+        String normalized = Normalizer.normalize(name, Normalizer.Form.NFKC).trim();
+        String legacy = normalized
             .replaceAll("[^a-zA-Z0-9_\\-]", "_")
             .replaceAll("_{2,}", "_")
             .toLowerCase();
+        if (normalized.isEmpty()) {
+            return "default";
+        }
+        if (normalized.equals(legacy) && normalized.matches("[a-z0-9_\\-]+")) {
+            return legacy;
+        }
+
+        String prefix = legacy.replaceAll("^_+|_+$", "");
+        if (prefix.isEmpty()) {
+            prefix = "world";
+        }
+        prefix = prefix.length() > 32 ? prefix.substring(0, 32) : prefix;
+        return prefix + "_" + shortHash(normalized);
+    }
+
+    private static String shortHash(String value) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                .digest(value.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest, 0, 8);
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException("SHA-256 is required by the Java runtime", impossible);
+        }
+    }
+
+    static String identifierForTesting(String name) {
+        return sanitizeWorldName(name);
     }
     
     /**

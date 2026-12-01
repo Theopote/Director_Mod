@@ -102,7 +102,7 @@ public final class DirectorServices {
     /**
      * 由 {@link com.director.core.container.visibility.ContainerServices#init} 在服务器启动时调用。
      */
-    public static void bindVisibilityService(ContainerVisibilityService service) {
+    public static void bindVisibilityService(@Nullable ContainerVisibilityService service) {
         get().visibilityService = service;
     }
 

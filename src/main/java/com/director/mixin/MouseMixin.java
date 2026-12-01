@@ -267,8 +267,11 @@ public abstract class MouseMixin {
      */
     @Inject(method = "tick", at = @At("HEAD"))
     private void onTick(CallbackInfo ci) {
+        if (client == null || !(client.currentScreen instanceof DirectorScreen)) {
+            return;
+        }
         // ✅ 保证只要 DirectorScreen 打开，就会初始化 SelectionInputHandler（hover/面手柄箭头依赖 tick 实时更新）
-        if (selectionInputHandler == null && client != null && client.currentScreen instanceof DirectorScreen) {
+        if (selectionInputHandler == null) {
             selectionInputHandler = new SelectionInputHandler();
         }
 

@@ -50,6 +50,7 @@
     "NativeBipedPoseMixin",
     "NativeZombiePoseMixin",
     "NativeQuadrupedPoseMixin",
+    "accessor.NativeQuadrupedModelAccessor",
     "NativeSheepPoseMixin",
     "NativeVillagerPoseMixin",
     "ArmorStandArmorModelMixin",

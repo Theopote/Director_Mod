@@ -13,7 +13,9 @@ class TimelineVisibilityWorkTest {
         work.process(10, Long.MAX_VALUE, (pos, visible) -> WAITING);
         assertFalse(work.isComplete());
         var attempts = new AtomicInteger();
-        work.process(10, Long.MAX_VALUE, (pos, visible) -> fail("retry is still backing off"));
+        for (int tick = 0; tick < 19; tick++) {
+            work.process(10, Long.MAX_VALUE, (pos, visible) -> fail("retry is still backing off"));
+        }
         work.process(10, Long.MAX_VALUE, (pos, visible) -> { attempts.incrementAndGet(); return SUCCESS; });
         assertEquals(1, attempts.get());
         assertTrue(work.isComplete());
@@ -160,7 +162,7 @@ class TimelineVisibilityWorkTest {
         assertEquals(0, work.pendingRetries());
     }
 
-    @Test void transientFailureBacksOffAndStopsAtRetryLimit() {
+    @Test void unloadedChunkWaitsWithoutExhaustingWriteRetries() {
         var shown = new LongOpenHashSet();
         var work = new TimelineVisibilityWork(shown, new LongOpenHashSet(new long[] {1}));
         var attempts = new AtomicInteger();
@@ -175,18 +177,22 @@ class TimelineVisibilityWorkTest {
         });
         assertEquals(1, attempts.get(), "retry must respect its backoff window");
 
-        int ticks = 0;
-        while (!work.isComplete() && ticks++ < 1000) {
+        for (int tick = 0; tick < TimelineVisibilityWork.MAX_TRANSIENT_ATTEMPTS * 25; tick++) {
             work.process(10, Long.MAX_VALUE, (pos, visible) -> {
                 attempts.incrementAndGet();
                 return WAITING;
             });
         }
-        assertTrue(work.isComplete());
-        assertTrue(work.hasFailures());
-        assertEquals(TimelineVisibilityWork.MAX_TRANSIENT_ATTEMPTS, attempts.get());
-        assertEquals(1, work.retriesExhausted());
-        assertEquals(0, work.pendingRetries());
+        assertFalse(work.isComplete());
+        assertFalse(work.hasFailures());
+        assertTrue(attempts.get() > TimelineVisibilityWork.MAX_TRANSIENT_ATTEMPTS);
+        assertEquals(0, work.retriesExhausted());
+        assertEquals(1, work.pendingRetries());
+
+        while (!work.isComplete()) {
+            work.process(10, Long.MAX_VALUE, (pos, visible) -> SUCCESS);
+        }
+        assertTrue(shown.contains(1));
     }
 
     @Test void seekingAwayDoesNotWaitForAnObsoleteUnloadedTarget() {

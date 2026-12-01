@@ -30,6 +30,7 @@ public class MergeContainersCommand implements ContainerCommand {
     private Container mergedContainer;
     private Container mergedParent;
     private int mergedInsertIndex = -1;
+    private boolean executed;
 
     public MergeContainersCommand(ContainerManager manager, Collection<Container> selection, String preferredName) {
         this.manager = manager;
@@ -41,6 +42,10 @@ public class MergeContainersCommand implements ContainerCommand {
     public void execute() {
         if (targets.size() < 2) {
             LOGGER.warn("[MergeCommand] 合并失败：需要至少两个容器");
+            return;
+        }
+        if (targets.stream().anyMatch(Container::isGroup)) {
+            LOGGER.warn("[MergeCommand] 拒绝合并组容器，避免丢失组内子树");
             return;
         }
 
@@ -136,6 +141,13 @@ public class MergeContainersCommand implements ContainerCommand {
         manager.removeContainers(removedContainers);
         syncMergedContainerVisibility();
         manager.selectContainer(mergedContainer);
+        executed = true;
+    }
+
+    @Override
+    public Result executeResult() {
+        execute();
+        return executed ? Result.APPLIED : Result.REJECTED;
     }
 
     @Override
@@ -170,6 +182,16 @@ public class MergeContainersCommand implements ContainerCommand {
         }
 
         manager.removeContainer(mergedContainer);
+        executed = false;
+    }
+
+    @Override
+    public Result undoResult() {
+        if (!executed) {
+            return Result.NO_CHANGE;
+        }
+        undo();
+        return executed ? Result.REJECTED : Result.APPLIED;
     }
 
     @Override

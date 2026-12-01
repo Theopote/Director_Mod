@@ -81,7 +81,7 @@ public class ProgressiveFloodController {
         cancelled.set(false);
         currentStep.set(0);
         
-        LOGGER.info("[ProgressiveFlood] 开始渐进式泛洪，步长: {}", stepsPerFrame);
+        LOGGER.debug("[ProgressiveFlood] 开始渐进式泛洪，步长: {}", stepsPerFrame);
         
         executionFuture = new CompletableFuture<>();
         scheduleNextStep();
@@ -149,7 +149,7 @@ public class ProgressiveFloodController {
             return;
         }
         
-        LOGGER.info("[ProgressiveFlood] 取消任务");
+        LOGGER.debug("[ProgressiveFlood] 取消任务");
         cancelled.set(true);
         task.cancel();
         

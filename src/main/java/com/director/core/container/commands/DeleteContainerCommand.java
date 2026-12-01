@@ -38,6 +38,12 @@ public class DeleteContainerCommand implements ContainerCommand {
     }
 
     @Override
+    public Result executeResult() {
+        execute();
+        return executed ? Result.APPLIED : Result.REJECTED;
+    }
+
+    @Override
     public void undo() {
         if (!executed || container.isLocked() || manager.getContainer(container.getId()) != null
                 || (parent != null && !manager.isEditable(parent))) {
@@ -46,6 +52,15 @@ public class DeleteContainerCommand implements ContainerCommand {
         manager.addContainer(container);
         manager.moveContainerToParent(container, parent, indexInParent);
         executed = false;
+    }
+
+    @Override
+    public Result undoResult() {
+        if (!executed) {
+            return Result.NO_CHANGE;
+        }
+        undo();
+        return executed ? Result.REJECTED : Result.APPLIED;
     }
     
     @Override

@@ -191,6 +191,10 @@ public class ContainerCommandService {
         if (hasTimelineControlledContainer(selection, "合并")) {
             return null;
         }
+        if (selection.stream().anyMatch(container -> container != null && container.isGroup())) {
+            LOGGER.warn("[ContainerCommandService] 拒绝合并组容器，避免丢失组内子树");
+            return null;
+        }
         MergeContainersCommand command = new MergeContainersCommand(containerManager, selection, mergeName);
         execute(command);
         return command.getMergedContainer();
@@ -304,28 +308,33 @@ public class ContainerCommandService {
         }
 
         List<Container> resolved = new ArrayList<>();
+        Set<Container> resolvedIdentity = Collections.newSetFromMap(new IdentityHashMap<>());
         for (UUID id : ids) {
             Container c = containerManager.getContainer(id);
-            if (c != null) {
+            if (c != null && resolvedIdentity.add(c)) {
                 resolved.add(c);
             }
+        }
+        if (resolved.isEmpty()) {
+            return;
         }
         // 锁定项不做静默过滤：任一项不可编辑则整批拒绝。
         for (Container c : resolved) {
             if (!containerManager.requireEditableTree(c, "批量移动")) {
                 return;
             }
+            if (isTimelineControlled(c, "批量移动")) {
+                return;
+            }
+            if (targetParent != null && (c == targetParent || targetParent.isDescendantOf(c))) {
+                LOGGER.warn("[ContainerCommandService] 拒绝批量移动：目标组 {} 是容器 {} 自身或其后代",
+                    targetParent.getName(), c.getName());
+                return;
+            }
         }
         if (targetParent != null && !containerManager.isEditable(targetParent)) {
             return;
         }
-        for (Container c : resolved) {
-            if (isTimelineControlled(c, "移动")) continue;
-            if (targetParent != null && (c == targetParent || targetParent.isDescendantOf(c))) {
-                continue;
-            }
-        }
-        if (resolved.isEmpty()) return;
 
         List<Container> topLevel = containerManager.getTopLevelSelection(resolved);
         if (topLevel.isEmpty()) return;

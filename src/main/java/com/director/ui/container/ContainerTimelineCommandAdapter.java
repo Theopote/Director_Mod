@@ -20,8 +20,26 @@ public class ContainerTimelineCommandAdapter implements TimelineCommand {
     }
 
     @Override
+    public Result executeResult() {
+        return switch (delegate.executeResult()) {
+            case APPLIED -> Result.APPLIED;
+            case NO_CHANGE -> Result.NO_CHANGE;
+            case REJECTED -> Result.REJECTED;
+        };
+    }
+
+    @Override
     public void undo() {
         delegate.undo();
+    }
+
+    @Override
+    public Result undoResult() {
+        return switch (delegate.undoResult()) {
+            case APPLIED -> Result.APPLIED;
+            case NO_CHANGE -> Result.NO_CHANGE;
+            case REJECTED -> Result.REJECTED;
+        };
     }
 
     @Override

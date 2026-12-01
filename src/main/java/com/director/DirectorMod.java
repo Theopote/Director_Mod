@@ -322,6 +322,10 @@ public class DirectorMod implements ModInitializer {
         
         // 服务器启动时初始化ContainerVisibilityService
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
+            // ContainerManager 是进程级单例；必须先按本次服务器存档替换数据，
+            // 再创建可见性服务并同步隐藏容器，避免上一存档状态泄漏。
+            com.director.core.container.persistence.ContainerPersistence.loadForCurrentWorld(
+                    DirectorServices.get().containers());
             ContainerServices.init(server);
             LOGGER.debug("[Director] ContainerVisibilityService初始化完成");
         });
@@ -330,10 +334,7 @@ public class DirectorMod implements ModInitializer {
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
             com.director.core.container.persistence.ContainerPersistence.flushPendingAutoSave(
                     DirectorServices.get().containers());
-            var visibilityService = DirectorServices.get().visibilityOrNull();
-            if (visibilityService != null) {
-                visibilityService.clearAll();
-            }
+            com.director.core.container.visibility.ContainerServices.shutdown();
             // 清理所有线程池，避免在服务器关闭时提交任务导致异常
             cleanupThreadPools();
         });

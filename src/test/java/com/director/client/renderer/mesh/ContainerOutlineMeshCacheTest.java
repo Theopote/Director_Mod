@@ -3,6 +3,7 @@ package com.director.client.renderer.mesh;
 import com.director.core.container.Container;
 import net.minecraft.util.math.BlockPos;
 import org.junit.jupiter.api.Test;
+import java.time.Duration;
 import java.util.List;
 import java.util.Set;
 import static org.junit.jupiter.api.Assertions.*;
@@ -38,5 +39,19 @@ class ContainerOutlineMeshCacheTest {
         assertTrue(cache.getOrCreateMesh(clone).quads().isEmpty());
         cache.clear();
         assertEquals(moved, cache.getOrCreateMesh(container));
+    }
+
+    @Test void sparseDistantBlocksDoNotAllocateTheBoundingBoxVolume() {
+        var container = new CountingContainer();
+        container.addBlocks(List.of(
+            BlockPos.ORIGIN,
+            new BlockPos(2_000, 0, 2_000)
+        ));
+
+        var mesh = assertTimeoutPreemptively(Duration.ofSeconds(2),
+            () -> new ContainerOutlineMeshCache().getOrCreateMesh(container));
+
+        assertEquals(12, mesh.quads().size());
+        assertFalse(mesh.lines().isEmpty());
     }
 }

@@ -1456,7 +1456,8 @@ public class ContainerManager {
      * 当前选中容器数量是否满足合并条件
      */
     public boolean canMergeSelection() {
-        return selectedContainers.size() >= 2;
+        return selectedContainers.size() >= 2
+            && selectedContainers.stream().noneMatch(Container::isGroup);
     }
 
     /**

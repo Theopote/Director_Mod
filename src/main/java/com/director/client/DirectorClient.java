@@ -103,6 +103,7 @@ public class DirectorClient implements ClientModInitializer {
         });
 
         net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            DirectorServices.get().selection().deactivateCurrentTool(client.world);
             com.director.core.container.visibility.ClientSectionInvalidation.getInstance().reset(null);
             com.director.actor.runtime.ActorRuntimeController.getInstance().clearWorldPreviews();
             client.execute(com.director.season.SeasonWorldEffects::clear);

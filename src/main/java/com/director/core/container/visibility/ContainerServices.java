@@ -28,6 +28,17 @@ public class ContainerServices {
         DirectorServices.bindVisibilityService(visibilityService);
         syncLoadedHiddenContainers();
     }
+
+    public static void shutdown() {
+        ContainerVisibilityService current = visibilityService;
+        visibilityService = null;
+        if (DirectorServices.get().visibilityOrNull() == current) {
+            DirectorServices.bindVisibilityService(null);
+        }
+        if (current != null) {
+            current.clearAll();
+        }
+    }
     
     /**
      * @deprecated 请使用 {@link DirectorServices#get()}{@code .visibilityOrNull()}

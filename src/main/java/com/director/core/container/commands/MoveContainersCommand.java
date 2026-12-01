@@ -80,6 +80,12 @@ public class MoveContainersCommand implements ContainerCommand {
     }
 
     @Override
+    public Result executeResult() {
+        execute();
+        return executed ? Result.APPLIED : Result.REJECTED;
+    }
+
+    @Override
     public void undo() {
         if (!executed) {
             return;
@@ -104,6 +110,15 @@ public class MoveContainersCommand implements ContainerCommand {
             c.setState(it.oldState);
         }
         executed = false;
+    }
+
+    @Override
+    public Result undoResult() {
+        if (!executed) {
+            return Result.NO_CHANGE;
+        }
+        undo();
+        return executed ? Result.REJECTED : Result.APPLIED;
     }
 
     @Override

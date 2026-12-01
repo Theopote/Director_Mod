@@ -81,6 +81,9 @@ public class DirectorClientController {
         
         try {
             directorModeActive = false;
+            if (com.director.core.DirectorServices.isInitialized()) {
+                com.director.core.DirectorServices.get().selection().deactivateCurrentTool(client.world);
+            }
             // 恢复输入系统默认状态
             DirectorInputSystem.restoreDefaults();
             
