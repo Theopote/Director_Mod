@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -102,6 +103,24 @@ class ContainerCommandRegressionTest {
         assertSame(sourceParent, moving.getParent());
         assertEquals(1, sourceParent.getChildCount());
         assertEquals(0, target.getChildCount());
+    }
+
+    @Test
+    void marqueeSelectionReplacesAndExtendsRegisteredContainers() {
+        Container first = register("marquee first", ContainerType.GENERAL);
+        Container second = register("marquee second", ContainerType.GENERAL);
+        manager.selectContainers(List.of(first), false);
+        assertEquals(Set.of(first), manager.getSelectedContainersView());
+
+        manager.selectContainers(List.of(second), true);
+        assertEquals(Set.of(first, second), manager.getSelectedContainersView());
+
+        manager.selectContainers(List.of(second), false);
+        assertEquals(Set.of(second), manager.getSelectedContainersView());
+        assertSame(second, manager.getSelectedContainer());
+
+        manager.selectContainers(List.of(first, new Container("stale")), false);
+        assertEquals(Set.of(first), manager.getSelectedContainersView());
     }
 
     @Test

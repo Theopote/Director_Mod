@@ -228,41 +228,42 @@ class ContainerTreeInteractionHandler {
             }
         }
 
-        void handleMarqueeSelection() {
-            if (!ImGui.isWindowHovered() || inlineRenamer.isEditing()) {
-                return;
-            }
-            var io = ImGui.getIO();
-            if (io.getKeyAlt() && ImGui.isMouseClicked(ImGuiMouseButton.Left)) {
-                marqueeActive = true;
-                marqueeStartX = io.getMousePosX();
-                marqueeStartY = io.getMousePosY();
-                marqueeAdditive = io.getKeyCtrl();
-            }
-            if (!marqueeActive) {
-                return;
-            }
-            float x1 = Math.min(marqueeStartX, io.getMousePosX());
-            float y1 = Math.min(marqueeStartY, io.getMousePosY());
-            float x2 = Math.max(marqueeStartX, io.getMousePosX());
-            float y2 = Math.max(marqueeStartY, io.getMousePosY());
+    }
 
-            ImDrawList drawList = ImGui.getWindowDrawList();
-            drawList.addRectFilled(x1, y1, x2, y2, 0x3F7AC7FF);
-            drawList.addRect(x1, y1, x2, y2, 0xFF7AC7FF, 0f, 0, 1f);
+    void handleMarqueeSelection() {
+        if (!ImGui.isWindowHovered() || inlineRenamer.isEditing()) {
+            return;
+        }
+        var io = ImGui.getIO();
+        if (io.getKeyAlt() && ImGui.isMouseClicked(ImGuiMouseButton.Left)) {
+            marqueeActive = true;
+            marqueeStartX = io.getMousePosX();
+            marqueeStartY = io.getMousePosY();
+            marqueeAdditive = io.getKeyCtrl();
+        }
+        if (!marqueeActive) {
+            return;
+        }
+        float x1 = Math.min(marqueeStartX, io.getMousePosX());
+        float y1 = Math.min(marqueeStartY, io.getMousePosY());
+        float x2 = Math.max(marqueeStartX, io.getMousePosX());
+        float y2 = Math.max(marqueeStartY, io.getMousePosY());
 
-            if (ImGui.isMouseReleased(ImGuiMouseButton.Left)) {
-                List<Container> selected = new ArrayList<>();
-                for (NodeRow row : nodeRows) {
-                    if (row.maxX > x1 && row.minX < x2 && row.maxY > y1 && row.minY < y2) {
-                        selected.add(row.container);
-                    }
+        ImDrawList drawList = ImGui.getWindowDrawList();
+        drawList.addRectFilled(x1, y1, x2, y2, 0x3F7AC7FF);
+        drawList.addRect(x1, y1, x2, y2, 0xFF7AC7FF, 0f, 0, 1f);
+
+        if (ImGui.isMouseReleased(ImGuiMouseButton.Left)) {
+            List<Container> selected = new ArrayList<>();
+            for (NodeRow row : nodeRows) {
+                if (row.maxX > x1 && row.minX < x2 && row.maxY > y1 && row.minY < y2) {
+                    selected.add(row.container);
                 }
-                controller.selectContainers(selected, marqueeAdditive);
-                marqueeActive = false;
-            } else if (!io.getKeyAlt()) {
-                marqueeActive = false;
             }
+            controller.selectContainers(selected, marqueeAdditive);
+            marqueeActive = false;
+        } else if (!io.getKeyAlt()) {
+            marqueeActive = false;
         }
     }
 
