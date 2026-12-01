@@ -37,10 +37,12 @@ public final class BlockOutlineMeshCache {
      * ------------------------------------------------------------------- */
     private Mesh cachedMesh;
     private int cachedHash;
+    private long cachedVersion = Long.MIN_VALUE;
 
     public void clear() {
         cachedMesh = null;
         cachedHash = 0;
+        cachedVersion = Long.MIN_VALUE;
     }
 
     /* -------------------------------------------------------------------
@@ -55,8 +57,16 @@ public final class BlockOutlineMeshCache {
      * 主入口：生成或获取 Mesh
      * ------------------------------------------------------------------- */
     public Mesh getOrCreateMesh(Collection<BlockPos> blocks) {
+        return getOrCreateMesh(blocks, Long.MIN_VALUE);
+    }
+
+    public Mesh getOrCreateMesh(Collection<BlockPos> blocks, long version) {
         if (blocks == null || blocks.isEmpty()) {
             return new Mesh(Collections.emptyList(), Collections.emptyList());
+        }
+
+        if (version != Long.MIN_VALUE && cachedMesh != null && cachedVersion == version) {
+            return cachedMesh;
         }
 
         // ✅ 命中时零分配：先用“稳定哈希”快速判断是否命中缓存；只有 miss 才构建 solid set 并生成网格。
@@ -70,6 +80,7 @@ public final class BlockOutlineMeshCache {
         Mesh mesh = generateMeshInternal(solid);
         cachedMesh = mesh;
         cachedHash = hash;
+        cachedVersion = version;
 
         if (LOGGER.isDebugEnabled()) {
             LOGGER.debug("[BlockOutlineMeshCache] Generated mesh: {} quads, {} lines",

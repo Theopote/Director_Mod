@@ -36,6 +36,11 @@ public class SelectionSet {
 
     /** 最近一次变化的时间戳（用于渲染端节流） */
     private volatile long lastChangeNanos = System.nanoTime();
+    private volatile long revision;
+    private Set<BlockPos> immutableSnapshot = Collections.emptySet();
+    private Box cachedBoundingBox;
+    private long snapshotRevision = -1;
+    private long boundsRevision = -1;
 
     // ---------- 基础操作 ----------
 
@@ -136,10 +141,25 @@ public class SelectionSet {
         return all.isEmpty(); 
     }
 
+    public long getRevision() {
+        return revision;
+    }
+
+    public Set<BlockPos> asImmutableSnapshot() {
+        if (snapshotRevision != revision) {
+            immutableSnapshot = all.isEmpty() ? Collections.emptySet() : Set.copyOf(all);
+            snapshotRevision = revision;
+        }
+        return immutableSnapshot;
+    }
+
     // ---------- 空间信息 ----------
 
     public Box getBoundingBox() {
         if (all.isEmpty()) return new Box(0, 0, 0, 1, 1, 1);
+        if (cachedBoundingBox != null && boundsRevision == revision) {
+            return cachedBoundingBox;
+        }
         int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
         int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
         for (BlockPos p : all) {
@@ -151,7 +171,9 @@ public class SelectionSet {
             if (p.getZ() > maxZ) maxZ = p.getZ();
         }
         // Box 的闭区间上界需要 +1（方块为单位体）
-        return new Box(minX, minY, minZ, maxX + 1, maxY + 1, maxZ + 1);
+        cachedBoundingBox = new Box(minX, minY, minZ, maxX + 1, maxY + 1, maxZ + 1);
+        boundsRevision = revision;
+        return cachedBoundingBox;
     }
 
     public BlockPos getCenterBlock() {
@@ -166,6 +188,9 @@ public class SelectionSet {
 
     private void notifyChanged() {
         lastChangeNanos = System.nanoTime();
+        revision++;
+        snapshotRevision = -1;
+        boundsRevision = -1;
         for (SelectionSetListener l : listeners) {
             try { 
                 l.onSelectionChanged(this); 

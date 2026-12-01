@@ -1010,19 +1010,9 @@ public class SelectionManager {
             return emptySelectionBounds != null ? copyBox(emptySelectionBounds) : null;
         }
         
-        int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
-        int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
-        
-        for (BlockPos pos : selectionSet.asUnmodifiableSet()) {
-            minX = Math.min(minX, pos.getX());
-            minY = Math.min(minY, pos.getY());
-            minZ = Math.min(minZ, pos.getZ());
-            maxX = Math.max(maxX, pos.getX());
-            maxY = Math.max(maxY, pos.getY());
-            maxZ = Math.max(maxZ, pos.getZ());
-        }
+        Box cached = selectionSet.getBoundingBox();
         
         // 闂傚倸鍊风粈渚€骞栭位鍥敃閿曗偓閻ょ偓绻濇繝鍌滃闁藉啰鍠栭弻鏇熺箾閸喖澹?Box闂傚倸鍊搁崐鐑芥倿閿旈敮鍋撶粭娑樻噽閻瑩鏌熸潏楣冩闁稿顑夐弻娑㈠焺閸愵亝鍠涢梺绋款儐閹瑰洤鐣疯ぐ鎺濇晝妞ゆ帒鍟犻崑鎾舵崉閵娿垹浜?min 闂?max+1 闂傚倸鍊搁崐鐑芥倿閿曞倹鍎戠憸鐗堝笒缁€澶屸偓鍏夊亾闁逞屽墴閸┾偓妞ゆ帊绀侀崵顒勬煕閵婏箑鈻曢柛鈹惧亾濡炪倖宸婚崑鎾绘煟韫囨柨鍝洪柟顔ㄥ洦鍋愰柤纰卞墯濞堥箖姊洪懖鈺婄劸闁诲繑姘ㄧ槐鐐哄炊椤掍胶鍘遍梺鍦亾椤ㄥ懘骞忕€ｎ€綁鎮滈懞銉㈡嫽婵炶揪缍€椤宕戦悩缁樼厱閹兼番鍊栭悵顏堟煙娓氬灝濡奸柣锝囧厴瀹曞爼濡搁妷顔荤穿?BlockPos 闂傚倸鍊搁崐椋庣矆娓氣偓楠炴牠顢曢妶鍌氫壕婵ê宕崢瀵糕偓瑙勬礀缂嶅﹪寮婚崱妤婂悑闁告侗鍠涚欢銏ゆ⒒娴ｇ懓顕滅紒璇插€胯棟妞ゆ牜鍋涢崙鐘层€掑锝呬壕闂佸搫澶囬崜婵嗩嚗閸曨厸鍋撻敐搴濇喚闁搞倕顑囩槐鎾诲磼濮樻瘷銏㈢磼缂佹﹫鑰跨€殿喖顭烽崹楣冨箛娴ｅ憡鍊梻浣告啞娓氭宕板璺何фい鎰╁€楃壕?
-        return new Box(minX, minY, minZ, maxX + 1, maxY + 1, maxZ + 1);
+        return cached;
     }
 }

@@ -52,6 +52,7 @@ public class ToolPreviewManager {
     // 防刷屏：同类渲染异常在低 FPS 场景下会被每帧触发，必须节流
     private long lastPreviewRenderErrorLogTime = 0;
     private static final long PREVIEW_RENDER_ERROR_LOG_INTERVAL_MS = 5000;
+    private static final int MAX_DETAILED_MAGIC_PREVIEW_BLOCKS = 5_000;
     
     /** 单例实例 */
     private static volatile ToolPreviewManager INSTANCE;
@@ -78,6 +79,7 @@ public class ToolPreviewManager {
     
     /** 魔棒工具的悬停预览方块（独立存储，用于hover预览） */
     private Set<BlockPos> magicWandHoverBlocks = new HashSet<>();
+    private Box magicWandPreviewBounds = null;
     
     /** 魔棒预览深度映射（用于渐变效果） */
     private Map<BlockPos, Integer> magicWandDepthMap = new HashMap<>();
@@ -197,12 +199,20 @@ public class ToolPreviewManager {
             this.magicWandHoverBlocks = new HashSet<>();
             this.magicWandDepthMap = new HashMap<>();
             this.magicWandMaxDepth = 0;
+            this.magicWandPreviewBounds = null;
             this.magicWandPreviewActive = false;
+        } else if (blocks.size() > MAX_DETAILED_MAGIC_PREVIEW_BLOCKS) {
+            this.magicWandHoverBlocks = new HashSet<>();
+            this.magicWandDepthMap = new HashMap<>();
+            this.magicWandMaxDepth = 0;
+            this.magicWandPreviewBounds = boundingBoxOf(blocks);
+            this.magicWandPreviewActive = true;
         } else {
             this.magicWandHoverBlocks = new HashSet<>(blocks);
             this.magicWandDepthMap = depthMap != null ? new HashMap<>(depthMap) : new HashMap<>();
             this.magicWandMaxDepth = this.magicWandDepthMap.values().stream()
                 .max(Integer::compareTo).orElse(0);
+            this.magicWandPreviewBounds = null;
             this.magicWandPreviewActive = true;
         }
         LOGGER.debug("[ToolPreviewManager] 更新魔棒预览: {} 个方块，最大深度={}", 
@@ -214,6 +224,7 @@ public class ToolPreviewManager {
      */
     public void clearMagicWandPreview() {
         this.magicWandHoverBlocks.clear();
+        this.magicWandPreviewBounds = null;
         this.magicWandPreviewActive = false;
         LOGGER.debug("[ToolPreviewManager] 清除魔棒预览");
     }
@@ -223,7 +234,8 @@ public class ToolPreviewManager {
      * 判断魔棒预览是否激活
      */
     public boolean isMagicWandPreviewActive() {
-        return magicWandPreviewActive && !magicWandHoverBlocks.isEmpty();
+        return magicWandPreviewActive
+            && (!magicWandHoverBlocks.isEmpty() || magicWandPreviewBounds != null);
     }
     
     /**
@@ -341,7 +353,7 @@ public class ToolPreviewManager {
      * 渲染魔棒悬停预览（支持渐变效果）
      */
     private void renderMagicWandPreview(Matrix4f matrix, VertexConsumerProvider vertexConsumers) {
-        if (vertexConsumers == null || magicWandHoverBlocks.isEmpty()) {
+        if (vertexConsumers == null || !isMagicWandPreviewActive()) {
             return;
         }
         if (!settings.tool_showOutline) {
@@ -352,6 +364,10 @@ public class ToolPreviewManager {
         float[] outlineBaseColor = {0.2f, 0.6f, 1.0f, 0.7f};
 
         VertexConsumer lineConsumer = vertexConsumers.getBuffer(RenderLayers.getLineOverlay());
+        if (magicWandPreviewBounds != null) {
+            renderBoundingBox(lineConsumer, matrix, magicWandPreviewBounds, outlineBaseColor);
+            return;
+        }
 
         boolean useGradient = magicWandMaxDepth > 0 && !magicWandDepthMap.isEmpty();
 
@@ -369,6 +385,45 @@ public class ToolPreviewManager {
         }
 
         // 注意：工具预览不需要包围盒
+    }
+
+    private void renderBoundingBox(VertexConsumer consumer, Matrix4f matrix, Box box, float[] color) {
+        float x1 = (float) box.minX;
+        float y1 = (float) box.minY;
+        float z1 = (float) box.minZ;
+        float x2 = (float) box.maxX;
+        float y2 = (float) box.maxY;
+        float z2 = (float) box.maxZ;
+        drawLine(consumer, matrix, x1, y1, z1, x2, y1, z1, color);
+        drawLine(consumer, matrix, x2, y1, z1, x2, y1, z2, color);
+        drawLine(consumer, matrix, x2, y1, z2, x1, y1, z2, color);
+        drawLine(consumer, matrix, x1, y1, z2, x1, y1, z1, color);
+        drawLine(consumer, matrix, x1, y2, z1, x2, y2, z1, color);
+        drawLine(consumer, matrix, x2, y2, z1, x2, y2, z2, color);
+        drawLine(consumer, matrix, x2, y2, z2, x1, y2, z2, color);
+        drawLine(consumer, matrix, x1, y2, z2, x1, y2, z1, color);
+        drawLine(consumer, matrix, x1, y1, z1, x1, y2, z1, color);
+        drawLine(consumer, matrix, x2, y1, z1, x2, y2, z1, color);
+        drawLine(consumer, matrix, x1, y1, z2, x1, y2, z2, color);
+        drawLine(consumer, matrix, x2, y1, z2, x2, y2, z2, color);
+    }
+
+    private static Box boundingBoxOf(Set<BlockPos> blocks) {
+        int minX = Integer.MAX_VALUE;
+        int minY = Integer.MAX_VALUE;
+        int minZ = Integer.MAX_VALUE;
+        int maxX = Integer.MIN_VALUE;
+        int maxY = Integer.MIN_VALUE;
+        int maxZ = Integer.MIN_VALUE;
+        for (BlockPos pos : blocks) {
+            minX = Math.min(minX, pos.getX());
+            minY = Math.min(minY, pos.getY());
+            minZ = Math.min(minZ, pos.getZ());
+            maxX = Math.max(maxX, pos.getX());
+            maxY = Math.max(maxY, pos.getY());
+            maxZ = Math.max(maxZ, pos.getZ());
+        }
+        return new Box(minX, minY, minZ, maxX + 1.0, maxY + 1.0, maxZ + 1.0);
     }
 
     /**

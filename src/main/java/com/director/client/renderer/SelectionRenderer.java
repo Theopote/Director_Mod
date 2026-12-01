@@ -4,7 +4,7 @@ import com.director.core.DirectorServices;
 import com.director.client.renderer.mesh.BlockOutlineMeshCache;
 import com.director.client.settings.RenderSettings;
 import com.director.core.selection.SelectionManager;
-import com.director.core.selection.SelectionState;
+import com.director.core.selection.SelectionSet;
 import com.mojang.blaze3d.opengl.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import net.minecraft.client.MinecraftClient;
@@ -20,6 +20,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * 🧊 SelectionRenderer v2.0 (Director) - Greedy Meshing Edition
@@ -88,13 +91,26 @@ public final class SelectionRenderer {
      * 当 SelectionManager 中的选区变化时，需要调用 invalidateCache()。
      */
     private final BlockOutlineMeshCache meshCache = new BlockOutlineMeshCache();
+    private static final int ASYNC_MESH_THRESHOLD = 5_000;
+    private static final int MAX_RENDERED_SELECTION_PRIMITIVES = 50_000;
+    private static final ExecutorService MESH_EXECUTOR = Executors.newSingleThreadExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "Director-SelectionMesh");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private volatile long asyncMeshRevision = -1;
+    private volatile long buildingMeshRevision = -1;
+    private volatile long meshGeneration;
+    private volatile BlockOutlineMeshCache.Mesh asyncMesh;
     
     // ✅ 贪婪合并设置已迁移到 RenderSettings（settings.selection_enableGreedy, settings.selection_greedyThreshold）
     
     /**
      * ✅ 渲染上下文记录类，用于减少重复的前置检查代码
      */
-    private record RenderContext(SelectionState state, net.minecraft.client.render.Camera camera, Vec3d camPos, Matrix4f matrix) {}
+    private record RenderContext(Set<BlockPos> blocks, long revision,
+                                 net.minecraft.client.render.Camera camera,
+                                 Vec3d camPos, Matrix4f matrix) {}
     
     private SelectionRenderer() {
     }
@@ -116,7 +132,51 @@ public final class SelectionRenderer {
      */
     public void invalidateCache() {
         meshCache.clear();
+        asyncMesh = null;
+        asyncMeshRevision = -1;
+        meshGeneration++;
         LOGGER.debug("[SelectionRenderer] Selection mesh cache invalidated.");
+    }
+
+    private BlockOutlineMeshCache.Mesh getMesh(Set<BlockPos> blocks, long revision) {
+        if (blocks.size() < ASYNC_MESH_THRESHOLD) {
+            return meshCache.getOrCreateMesh(blocks, revision);
+        }
+        if (asyncMeshRevision == revision && asyncMesh != null) {
+            return asyncMesh;
+        }
+        if (buildingMeshRevision != revision) {
+            buildingMeshRevision = revision;
+            long generation = meshGeneration;
+            CompletableFuture.supplyAsync(
+                    () -> new BlockOutlineMeshCache().getOrCreateMesh(blocks),
+                    MESH_EXECUTOR)
+                .whenComplete((mesh, error) -> {
+                    if (generation == meshGeneration && error == null && mesh != null) {
+                        asyncMesh = mesh;
+                        asyncMeshRevision = revision;
+                    } else if (generation == meshGeneration) {
+                        LOGGER.warn("[SelectionRenderer] 异步选区网格构建失败: {}",
+                            error != null ? error.toString() : "empty mesh");
+                    }
+                    if (buildingMeshRevision == revision) {
+                        buildingMeshRevision = -1;
+                    }
+                });
+        }
+        return null;
+    }
+
+    private void renderSelectionBoundsFallback(VertexConsumer consumer, Matrix4f matrix,
+                                              Vec3d camera, float[] color) {
+        SelectionManager manager = DirectorServices.get().selection();
+        if (manager == null || !settings.selection_showBoundingBox) {
+            return;
+        }
+        Box bounds = manager.getCurrentBounds();
+        if (bounds != null) {
+            drawBoundingBoxOutline(consumer, matrix, bounds.offset(-camera.x, -camera.y, -camera.z), color);
+        }
     }
 
     // ================================
@@ -148,9 +208,9 @@ public final class SelectionRenderer {
         SelectionManager manager = DirectorServices.get().selection();
         if (manager == null || !manager.hasCurrentTool()) return null;
 
-        SelectionState state = manager.getCurrentSelection();
-        if (state == null) return null;
-        if (state.isEmpty() && manager.getCurrentBounds() == null) return null;
+        SelectionSet selection = manager.getSelectionSet();
+        Set<BlockPos> blocks = selection.asImmutableSnapshot();
+        if (blocks.isEmpty() && manager.getCurrentBounds() == null) return null;
 
         // 检查是否需要渲染（填充或线框）- 直接从 settings 读取
         if (requireFill) {
@@ -163,7 +223,7 @@ public final class SelectionRenderer {
         Vec3d cam = camera.getPos();
         Matrix4f m = matrices.peek().getPositionMatrix();
 
-        return new RenderContext(state, camera, cam, m);
+        return new RenderContext(blocks, selection.getRevision(), camera, cam, m);
     }
     
     /**
@@ -176,7 +236,6 @@ public final class SelectionRenderer {
         RenderContext ctx = preRenderCheck(matrices, false, false);
         if (ctx == null) return;
 
-        SelectionState state = ctx.state();
         Vec3d cam = ctx.camPos();
         Matrix4f m = ctx.matrix();
 
@@ -189,7 +248,7 @@ public final class SelectionRenderer {
         float a = baseA * settings.selection_highlightIntensity;
         float[] color = new float[]{r, g, b, a}; // 只在需要修改alpha时创建新数组
 
-        Set<BlockPos> blocks = state.getSelectedBlocks();
+        Set<BlockPos> blocks = ctx.blocks();
         BlockPos camBlock = new BlockPos((int) Math.floor(cam.x), (int) Math.floor(cam.y), (int) Math.floor(cam.z));
 
         // ✅ 线框渲染状态设置（独立于填充，使用 try-finally 确保状态恢复）
@@ -208,7 +267,11 @@ public final class SelectionRenderer {
             boolean greedy = settings.selection_enableGreedy;
             if (greedy && !blocks.isEmpty()) {
                 // 使用贪婪合并算法；按最大渲染距离过滤（与逐方块分支一致）
-                BlockOutlineMeshCache.Mesh mesh = meshCache.getOrCreateMesh(blocks);
+                BlockOutlineMeshCache.Mesh mesh = getMesh(blocks, ctx.revision());
+                if (mesh == null || mesh.lines().size() > MAX_RENDERED_SELECTION_PRIMITIVES) {
+                    renderSelectionBoundsFallback(consumer, m, cam, color);
+                    return;
+                }
                 int maxDistSq = settings.selection_maxRenderDistance * settings.selection_maxRenderDistance;
                 int rendered = 0;
                 for (BlockOutlineMeshCache.Line line : mesh.lines()) {
@@ -329,11 +392,10 @@ public final class SelectionRenderer {
                 return;
             }
 
-            SelectionState state = ctx.state();
             Vec3d cam = ctx.camPos();
             Matrix4f posMat = ctx.matrix();
-            
-            LOGGER.debug("[SelectionRenderer] ✅ 开始渲染填充 - 方块数: {}", state.getSelectedBlocks().size());
+
+            LOGGER.debug("[SelectionRenderer] ✅ 开始渲染填充 - 方块数: {}", ctx.blocks().size());
 
             // ✅ 直接从全局设置读取（实时生效）
             float[] fillColorBase = settings.selection_fillColor;
@@ -344,7 +406,7 @@ public final class SelectionRenderer {
             float fillA = baseFillA * settings.selection_highlightIntensity;
             float[] fillColor = new float[]{fillR, fillG, fillB, fillA}; // 只在需要修改alpha时创建新数组
 
-            Set<BlockPos> blocks = state.getSelectedBlocks();
+            Set<BlockPos> blocks = ctx.blocks();
             BlockPos camBlock = new BlockPos((int) Math.floor(cam.x), (int) Math.floor(cam.y), (int) Math.floor(cam.z));
 
             // ✅ 填充渲染状态设置（使用 try-finally 确保恢复）
@@ -375,7 +437,15 @@ public final class SelectionRenderer {
                 int greedyThreshold = Math.max(1, settings.selection_greedyThreshold);
                 if (settings.selection_enableGreedy && blocks.size() >= greedyThreshold) {
                     // 使用贪婪合并算法；按最大渲染距离过滤（与逐方块分支一致）
-                    BlockOutlineMeshCache.Mesh mesh = meshCache.getOrCreateMesh(blocks);
+                    BlockOutlineMeshCache.Mesh mesh = getMesh(blocks, ctx.revision());
+                    if (mesh == null || mesh.quads().size() > MAX_RENDERED_SELECTION_PRIMITIVES) {
+                        SelectionManager mgr = DirectorServices.get().selection();
+                        Box worldBox = mgr != null ? mgr.getCurrentBounds() : null;
+                        if (worldBox != null) {
+                            drawBoundingBoxFill(fill, posMat, worldBox.offset(-cam.x, -cam.y, -cam.z), fillColor);
+                        }
+                        return;
+                    }
                     int maxDistSq = settings.selection_maxRenderDistance * settings.selection_maxRenderDistance;
                     int rendered = 0;
                     for (BlockOutlineMeshCache.Quad quad : mesh.quads()) {
@@ -404,15 +474,9 @@ public final class SelectionRenderer {
                                 worldBox = mgr.getBoundsGizmoMovePreviewBounds();
                             } else if (mgr.isFaceResizeActive() && mgr.getResizePreviewBounds() != null) {
                                 worldBox = mgr.getResizePreviewBounds();
-                            } else if (blocks.size() > 1 && state.getBoundingBox().isPresent()) {
-                                SelectionState.BoundingBox bbox = state.getBoundingBox().get();
-                                worldBox = new Box(bbox.getMinX(), bbox.getMinY(), bbox.getMinZ(),
-                                        bbox.getMaxX() + 1, bbox.getMaxY() + 1, bbox.getMaxZ() + 1);
+                            } else {
+                                worldBox = mgr.getCurrentBounds();
                             }
-                        } else if (blocks.size() > 1 && state.getBoundingBox().isPresent()) {
-                            SelectionState.BoundingBox bbox = state.getBoundingBox().get();
-                            worldBox = new Box(bbox.getMinX(), bbox.getMinY(), bbox.getMinZ(),
-                                    bbox.getMaxX() + 1, bbox.getMaxY() + 1, bbox.getMaxZ() + 1);
                         }
                         if (worldBox != null) {
                             Box box = worldBox.offset(-cam.x, -cam.y, -cam.z);

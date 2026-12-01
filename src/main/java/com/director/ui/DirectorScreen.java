@@ -59,6 +59,7 @@ public class DirectorScreen extends Screen {
     private long lastModeResyncMs = 0L;
     private boolean closeCleanupDone = false;
     private boolean detachedWindowClosePending = false;
+    private boolean deferredCloseRequested = false;
     private WorldSnapshotManager snapshotManager;
     private UISessionState uiSessionState;
     private static volatile PendingRestoreState pendingRestoreState;
@@ -422,6 +423,10 @@ public class DirectorScreen extends Screen {
     
     @Override
     public void close() {
+        if (com.director.ui.imgui.ImGuiStateChecker.getStackDepth() > 0) {
+            deferredCloseRequested = true;
+            return;
+        }
         performCloseCleanup("close");
         super.close();
     }
@@ -517,7 +522,6 @@ public class DirectorScreen extends Screen {
             // 关闭屏幕可能发生在一次 ImGui 帧的中途：强行清空会让后续正常的 End 误报。
             // 这里改为“检查+必要时清理”，避免制造新的 End 不匹配错误。
             com.director.ui.imgui.ImGuiStateChecker.checkStackState("DirectorScreen.close 清理");
-            com.director.ui.imgui.ImGuiStateChecker.forceCleanupStack("DirectorScreen.close 清理");
         } catch (Exception e) {
             LOGGER.warn("[Director] 清理 ImGui 状态时发生错误", e);
         }
@@ -879,6 +883,12 @@ public class DirectorScreen extends Screen {
     @Override
     public void tick() {
         super.tick();
+
+        if (deferredCloseRequested) {
+            deferredCloseRequested = false;
+            close();
+            return;
+        }
 
         if (detachedWindowClosePending) {
             detachedWindowClosePending = false;

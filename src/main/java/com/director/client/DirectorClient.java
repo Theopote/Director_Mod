@@ -18,7 +18,6 @@ import com.director.client.debug.DirectorDebugger;
 import com.director.client.renderer.pipeline.DirectorRendererRegistry;
 // ImGui 相关导入已移除，现在由 ImGuiRenderer 统一管理
 import com.director.client.input.DirectorKeyCategories;
-import net.minecraft.util.math.Vec3d;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.lwjgl.glfw.GLFW;

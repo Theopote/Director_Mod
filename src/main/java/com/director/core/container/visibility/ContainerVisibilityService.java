@@ -313,16 +313,6 @@ public class ContainerVisibilityService {
         return new TargetSignature(target.size(), sum, xor);
     }
 
-    private static TargetSignature targetSignature(LongSet target) {
-        if (target == null) return new TargetSignature(-1, 0, 0);
-        long sum = 0, xor = 0;
-        for (long value : target) {
-            sum += value;
-            xor ^= value;
-        }
-        return new TargetSignature(target.size(), sum, xor);
-    }
-
     private boolean quarantineMatches(UUID containerId, Container container, Set<BlockPos> target) {
         QuarantineSignature signature = quarantined.get(containerId);
         if (signature == null) return false;
