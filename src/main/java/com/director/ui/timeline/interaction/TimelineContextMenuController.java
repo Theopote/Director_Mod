@@ -75,13 +75,13 @@ public final class TimelineContextMenuController {
             return;
         }
 
-        LOGGER.info("[Timeline] 尝试打开上下文菜单，hit.type = {}, track = {}, clip = {}",
+        LOGGER.debug("[Timeline] 尝试打开上下文菜单，hit.type = {}, track = {}, clip = {}",
                 hit.type(), hit.track(), hit.clip());
 
         activeContextMenu = menuFactory.buildContextMenu(hit);
         if (activeContextMenu != null) {
             activeContextMenu.open();
-            LOGGER.info("[Timeline] 成功打开上下文菜单 {}", hit.type());
+            LOGGER.debug("[Timeline] 成功打开上下文菜单 {}", hit.type());
         } else {
             LOGGER.warn("[Timeline] buildContextMenu 返回 null，hit.type() = {}", hit.type());
         }

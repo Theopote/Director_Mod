@@ -659,19 +659,23 @@ public class TimelineInteractionHandler {
         // 使用 rightClickedOnCanvas 参数，因为 invisibleButton 会拦截右键事件
         // 右键：统一使用 ImGui 的点击检测
         if (ImGui.isMouseClicked(ImGuiMouseButton.Right)) {
+            boolean trackControlTarget = trackControlHit != null && trackControlHit.isHit();
+            if (!rightClickedOnCanvas && !trackControlTarget) {
+                return;
+            }
             if (interactionManager.isInteracting()) {
                 endInteractionIfNeeded();
                 return;
             }
             
-            LOGGER.info("[Timeline] 右键点击: hit.type = {}, rightClickedOnCanvas = {}, trackControlHit = {}",
+            LOGGER.debug("[Timeline] 右键点击: hit.type = {}, rightClickedOnCanvas = {}, trackControlHit = {}",
                     hit != null ? hit.type() : "null",
                     rightClickedOnCanvas,
                     (trackControlHit != null && trackControlHit.isHit()));
 
             // 1) 右键点击在轨道头控件上：预留给轨道头菜单（暂时拦截，不弹其他菜单）
             if (trackControlHit != null && trackControlHit.isHit()) {
-                LOGGER.info("[Timeline] 右键点击被轨道头控件拦截");
+                LOGGER.debug("[Timeline] 右键点击被轨道头控件拦截");
                 // 未来可以在这里加"轨道菜单"（静音、复制轨道等）
                 return;
             }

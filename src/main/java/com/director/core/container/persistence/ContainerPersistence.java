@@ -44,6 +44,7 @@ public final class ContainerPersistence {
     private static volatile long lastAutoSaveRequestMs = 0L;
     /** 恢复映射所属世界；同一世界重复加载时保留尚未被时间线消费的映射。 */
     private static Path recoveryMappingWorldPath = null;
+    private static Path lastLoadedWorldFile = null;
 
     private ContainerPersistence() {}
 
@@ -160,6 +161,7 @@ public final class ContainerPersistence {
             if (!Files.exists(file)) {
                 ContainerTimelineService.requireInitialized().clearContainerRecoveryMapping();
                 recoveryMappingWorldPath = null;
+                lastLoadedWorldFile = file.toAbsolutePath().normalize();
                 LOGGER.info("[ContainerPersistence] 未找到容器存档，使用默认容器 (世界: {})", WorldIdentifier.getCurrentWorldId());
                 return;
             }
@@ -187,6 +189,7 @@ public final class ContainerPersistence {
                     decoded.isolatedParentReferences());
             }
             LOGGER.info("[ContainerPersistence] 已加载 {} 个容器 (世界: {})", decoded.orderedContainers().size(), WorldIdentifier.getCurrentWorldId());
+            lastLoadedWorldFile = file.toAbsolutePath().normalize();
         } catch (Exception e) {
             ContainerTimelineService.requireInitialized().clearContainerRecoveryMapping();
             recoveryMappingWorldPath = null;
@@ -197,6 +200,18 @@ public final class ContainerPersistence {
         if (saveAfterLoad) {
             saveForCurrentWorld(manager);
         }
+    }
+
+    /**
+     * Loads only after the active world file changes. Useful at UI/server lifecycle
+     * boundaries where several components may request the same synchronization.
+     */
+    public static void loadForCurrentWorldIfChanged(ContainerManager manager) {
+        Path file = getContainerFile();
+        if (file != null && file.toAbsolutePath().normalize().equals(lastLoadedWorldFile)) {
+            return;
+        }
+        loadForCurrentWorld(manager);
     }
 
     public static boolean isLoading() {
@@ -403,6 +418,9 @@ public final class ContainerPersistence {
 
     static NbtCompound encodeContainer(Container c) {
         NbtCompound tag = getNbtCompound(c);
+        if (c.isGroup()) {
+            return tag;
+        }
 
         // 坐标集合
         NbtList blocks = new NbtList();
@@ -602,25 +620,29 @@ public final class ContainerPersistence {
         }
 
         // blocks
-        NbtList blocks = tag.getList("blocks").orElseGet(NbtList::new);
-        List<BlockPos> positions = new ArrayList<>(blocks.size());
-        for (NbtElement block : blocks) {
-            if (block instanceof NbtLong nl) {
-                positions.add(BlockPos.fromLong(nl.longValue()));
+        if (!c.isGroup()) {
+            NbtList blocks = tag.getList("blocks").orElseGet(NbtList::new);
+            List<BlockPos> positions = new ArrayList<>(blocks.size());
+            for (NbtElement block : blocks) {
+                if (block instanceof NbtLong nl) {
+                    positions.add(BlockPos.fromLong(nl.longValue()));
+                }
             }
+            c.addBlocks(positions);
         }
-        c.addBlocks(positions);
 
         // blockStore snapshots
-        NbtList snaps = tag.getList("snapshots").orElseGet(NbtList::new);
-        Map<BlockPos, BlockStore.Entry> store = c.getBlockStore().raw();
-        for (int i = 0; i < snaps.size(); i++) {
-            NbtCompound snap = snaps.getCompound(i).orElse(null);
-            if (snap == null) continue;
-            BlockPos pos = BlockPos.fromLong(snap.getLong("pos", 0L));
-            BlockState state = decodeBlockState(snap.getCompound("state").orElseGet(NbtCompound::new));
-            NbtCompound be = snap.getCompound("be").orElse(null);
-            store.put(pos, new BlockStore.Entry(state, be));
+        if (!c.isGroup()) {
+            NbtList snaps = tag.getList("snapshots").orElseGet(NbtList::new);
+            Map<BlockPos, BlockStore.Entry> store = c.getBlockStore().raw();
+            for (int i = 0; i < snaps.size(); i++) {
+                NbtCompound snap = snaps.getCompound(i).orElse(null);
+                if (snap == null) continue;
+                BlockPos pos = BlockPos.fromLong(snap.getLong("pos", 0L));
+                BlockState state = decodeBlockState(snap.getCompound("state").orElseGet(NbtCompound::new));
+                NbtCompound be = snap.getCompound("be").orElse(null);
+                store.put(pos, new BlockStore.Entry(state, be));
+            }
         }
         if (decodedState != c.getState()) {
             c.setState(decodedState);

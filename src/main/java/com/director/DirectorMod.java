@@ -93,10 +93,14 @@ public class DirectorMod implements ModInitializer {
             synchronized (DirectorMod.class) {
                 if (modVersion == null) {
                     try {
-                        modVersion = DirectorMod.class.getPackage().getImplementationVersion();
-                        if (modVersion == null) {
-                            modVersion = "开发版本";
-                        }
+                        modVersion = FabricLoader.getInstance()
+                            .getModContainer(MOD_ID)
+                            .map(container -> container.getMetadata().getVersion().getFriendlyString())
+                            .orElseGet(() -> {
+                                String implementationVersion =
+                                    DirectorMod.class.getPackage().getImplementationVersion();
+                                return implementationVersion != null ? implementationVersion : "开发版本";
+                            });
                     } catch (Exception e) {
                         modVersion = "未知版本";
                     }
@@ -175,12 +179,6 @@ public class DirectorMod implements ModInitializer {
     @Override
     public void onInitialize() {
         LOGGER.info("[Director] 开始初始化通用端...");
-        LOGGER.info("[Director] 模组版本: {}", getModVersion());
-        LOGGER.info("[Director] Minecraft 版本: {}", getMinecraftVersion());
-        LOGGER.info("[Director] Fabric Loader 版本: {}", getFabricLoaderVersion());
-        LOGGER.info("[Director] Fabric API 版本: {}", getFabricVersion());
-        LOGGER.info("[Director] Java 版本: {}", System.getProperty("java.version"));
-        LOGGER.info("[Director] 操作系统: {} {}", System.getProperty("os.name"), System.getProperty("os.arch"));
         
         // 防止重复初始化
         if (initialized.get()) {
@@ -324,7 +322,7 @@ public class DirectorMod implements ModInitializer {
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
             // ContainerManager 是进程级单例；必须先按本次服务器存档替换数据，
             // 再创建可见性服务并同步隐藏容器，避免上一存档状态泄漏。
-            com.director.core.container.persistence.ContainerPersistence.loadForCurrentWorld(
+            com.director.core.container.persistence.ContainerPersistence.loadForCurrentWorldIfChanged(
                     DirectorServices.get().containers());
             ContainerServices.init(server);
             LOGGER.debug("[Director] ContainerVisibilityService初始化完成");
@@ -455,7 +453,7 @@ public class DirectorMod implements ModInitializer {
                 DirectorMemoryRequirements.getRecommendedHeapMb());
         
         // 记录兼容性摘要
-        LOGGER.info("[Director] 模组兼容性: {}", ModCompatibilityChecker.getCompatibilitySummary());
+        LOGGER.debug("[Director] 模组兼容性: {}", ModCompatibilityChecker.getCompatibilitySummary());
 
         // 记录配置摘要
         if (DirectorConfig.getConfig() != null) {

@@ -136,11 +136,14 @@ public final class TimelineWorldController extends AbstractModelTimelinePlayback
      * 启用/禁用时间控制
      */
     public synchronized void setEnabled(boolean enabled) {
+        if (this.enabled == enabled) {
+            return;
+        }
         this.enabled = enabled;
         if (!enabled) {
             clear(); // 禁用时清除状态
         }
-        LOGGER.info("[TimelineWorld] 时间控制 {}",
+        LOGGER.debug("[TimelineWorld] 时间控制 {}",
                 enabled ? "已启用" : "已禁用");
     }
 
@@ -379,8 +382,16 @@ public final class TimelineWorldController extends AbstractModelTimelinePlayback
      * 清除状态缓存，恢复原版时间系统
      */
     public synchronized void clear() {
+        boolean hadOverride = hasCustomSample
+                || currentSample != null
+                || freezeTimeActive
+                || savedDoDaylightCycle != null;
         hasCustomSample = false;
         currentSample = null;
+
+        if (!hadOverride) {
+            return;
+        }
 
         // 恢复原版时间系统（注意：必须在清除 freezeTimeActive 前执行，否则 resume 会被短路）
         resumeMinecraftTime();
@@ -393,7 +404,7 @@ public final class TimelineWorldController extends AbstractModelTimelinePlayback
         savedDoDaylightCycle = null;
 
         commitState();
-        LOGGER.info("[TimelineWorld] Cleared time override state");
+        LOGGER.debug("[TimelineWorld] Cleared time override state");
     }
 
     public boolean isInternalTimeUpdate() {
@@ -708,7 +719,7 @@ public final class TimelineWorldController extends AbstractModelTimelinePlayback
                         internalTimeUpdate = false;
                         publishRenderSnapshot();
                     }
-                    LOGGER.info("[TimelineWorld] 已同步客户端时间与服务器 (服务器时间: {})", serverTime);
+                    LOGGER.debug("[TimelineWorld] 已同步客户端时间与服务器 (服务器时间: {})", serverTime);
                 } catch (Exception e) {
                     LOGGER.warn("[TimelineWorld] 客户端时间同步出错: {}", e.getMessage());
                 }

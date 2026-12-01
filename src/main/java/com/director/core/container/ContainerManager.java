@@ -72,7 +72,6 @@ public class ContainerManager {
         initializing = true;
         try {
             registerGlobalInstance(this);
-            createDefaultContainers();
             ContainerPersistence.loadForCurrentWorld(this);
             LOGGER.info("[ContainerManager] Initialized");
         } finally {
@@ -946,6 +945,55 @@ public class ContainerManager {
         return Collections.unmodifiableSet(getSelectedContainers());
     }
 
+    /**
+     * Replaces the current selection from a UI gesture such as marquee selection.
+     * Registered instances are accepted; stale references are ignored as a batch.
+     */
+    public void selectContainers(Collection<Container> containers, boolean additive) {
+        List<Container> valid = new ArrayList<>();
+        if (containers != null) {
+            Set<Container> unique = Collections.newSetFromMap(new IdentityHashMap<>());
+            for (Container container : containers) {
+                if (container != null && unique.add(container) && isRegistered(container)) {
+                    valid.add(container);
+                }
+            }
+        }
+        writeLock.lock();
+        boolean changed;
+        try {
+            LinkedHashSet<Container> next = new LinkedHashSet<>();
+            if (additive) {
+                next.addAll(selectedContainers);
+            }
+            next.addAll(valid);
+            changed = !next.equals(selectedContainers);
+            selectedContainers.clear();
+            selectedContainers.addAll(next);
+            if (selectedContainer == null || !selectedContainers.contains(selectedContainer)) {
+                selectedContainer = valid.isEmpty()
+                    ? (selectedContainers.isEmpty() ? null : lastElement(selectedContainers))
+                    : valid.getLast();
+            }
+            if (lastSelectedContainer == null || !selectedContainers.contains(lastSelectedContainer)) {
+                lastSelectedContainer = selectedContainer;
+            }
+        } finally {
+            writeLock.unlock();
+        }
+        if (changed) {
+            fireSelectionChanged();
+        }
+    }
+
+    private static <T> T lastElement(Collection<T> collection) {
+        T last = null;
+        for (T value : collection) {
+            last = value;
+        }
+        return last;
+    }
+
     public Container getLastSelectedContainer() {
         readLock.lock();
         try {
@@ -1572,15 +1620,6 @@ public class ContainerManager {
         if (selectionChanged) {
             fireSelectionChanged();
         }
-    }
-    
-    private void createDefaultContainers() {
-        createContainer("Scene Root", ContainerType.GROUP);
-        createContainer("City Core", ContainerType.GENERAL);
-        createContainer("Residential Zone", ContainerType.GENERAL);
-        createContainer("Tree Cluster", ContainerType.GENERAL);
-        
-        LOGGER.info("[ContainerManager] 创建默认容器");
     }
     
     // ========== 事件系统 ==========

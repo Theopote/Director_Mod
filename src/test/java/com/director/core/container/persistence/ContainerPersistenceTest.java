@@ -44,6 +44,21 @@ class ContainerPersistenceTest {
     Path tempDir;
 
     @Test
+    void groupPersistenceOmitsAndIgnoresBlockData() {
+        Container group = new Container("group", ContainerType.GROUP);
+        NbtCompound encoded = ContainerPersistence.encodeContainer(group);
+        assertFalse(encoded.contains("blocks"));
+        assertFalse(encoded.contains("snapshots"));
+
+        encoded.put("blocks", new NbtList());
+        encoded.put("snapshots", new NbtList());
+        Container restored = ContainerPersistence.decodeContainer(encoded);
+        assertTrue(restored.isGroup());
+        assertEquals(0, restored.getBlockCount());
+        assertTrue(restored.getBlockStore().isEmpty());
+    }
+
+    @Test
     void gzipNbtRoundTripPreservesMetadataPresetAndAuditTimestamps() throws IOException {
         UUID id = UUID.randomUUID();
         Container source = new Container(id, "Persisted container", ContainerType.GENERAL);

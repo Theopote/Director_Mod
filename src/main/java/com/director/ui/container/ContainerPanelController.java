@@ -75,10 +75,15 @@ public class ContainerPanelController {
 					.info("[ContainerPanelController] 选择其他容器 -> 结束激活容器的实时接收: {}", active.getName());
 				commandService.toggleIntake(active.getId());
 			}
+
             // Shift 范围选择：按「当前可见」线性顺序，折叠的子节点不参与
             java.util.List<Container> visibleOrder = rangeSelect ? getContainersInVisibleOrder() : null;
             containerManager.selectContainer(container, multiSelect, rangeSelect, visibleOrder);
         }
+    }
+
+    public void selectContainers(java.util.Collection<Container> containers, boolean additive) {
+        containerManager.selectContainers(containers, additive);
     }
 
     /** 按树的前序、仅包含当前可见节点（折叠的父节点其子不加入），用于 Shift 范围选择 */

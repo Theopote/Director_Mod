@@ -6,6 +6,7 @@ import com.director.core.container.ContainerType;
 import com.director.i18n.DirectorI18n;
 import com.director.i18n.DirectorLang;
 import imgui.ImGui;
+import imgui.ImDrawList;
 import imgui.flag.ImGuiMouseButton;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -53,6 +54,11 @@ class ContainerTreeInteractionHandler {
     private boolean anyNodeClickedThisFrame;
     private Set<UUID> timelineContainerIds = Set.of();
     private final Map<UUID, Boolean> timelineControlledCache = new HashMap<>();
+    private final List<NodeRow> nodeRows = new ArrayList<>();
+    private boolean marqueeActive;
+    private float marqueeStartX;
+    private float marqueeStartY;
+    private boolean marqueeAdditive;
 
     private final ContainerPanelController controller;
     private final ContainerPanelState state;
@@ -71,6 +77,13 @@ class ContainerTreeInteractionHandler {
         anyNodeClickedThisFrame = false;
         this.timelineContainerIds = timelineContainerIds;
         timelineControlledCache.clear();
+        nodeRows.clear();
+    }
+
+    void registerNodeRow(Container container, imgui.ImVec2 min, imgui.ImVec2 max) {
+        if (container != null && min != null && max != null) {
+            nodeRows.add(new NodeRow(container, min.x, min.y, max.x, max.y));
+        }
     }
 
     void handleNodeInteraction(Container container,
@@ -97,6 +110,9 @@ class ContainerTreeInteractionHandler {
         }
 
         if (isLeftClicked) {
+            if (ImGui.getIO().getKeyAlt()) {
+                return;
+            }
             anyNodeClickedThisFrame = true;
             // 诊断「组内点不中」：若点不中时此日志从不出现，说明 isItemClicked 未命中（ImGui/叠层）；若出现则问题在 selectContainer 或 SelectionModel
             if (container.getParent() != null) {
@@ -124,7 +140,8 @@ class ContainerTreeInteractionHandler {
         java.util.Collection<Container> selectedContainers = controller.getSelectedContainers();
         boolean isSelected = controller.isContainerSelected(container.getId());
         boolean hasMultipleSelection = selectedContainers.size() > 1 && isSelected;
-        boolean canDrag = !container.isGroup() && !container.isLocked();
+        boolean canDrag = !container.isGroup() && !container.isLocked()
+            && !ImGui.getIO().getKeyAlt();
         if (hasMultipleSelection) {
             canDrag &= selectedContainers.stream()
                     .allMatch(c -> c != null && !c.isGroup() && !c.isLocked());
@@ -173,10 +190,10 @@ class ContainerTreeInteractionHandler {
     }
 
     void handleRootDropArea() {
-        if (!ImGui.isWindowHovered()) {
+        if (!ImGui.isWindowHovered() || marqueeActive) {
             return;
         }
-        
+
         // 处理空白区域的左键点击：取消选中容器
         if (ImGui.isMouseClicked(ImGuiMouseButton.Left)
                 && !ImGui.isAnyItemHovered()
@@ -204,9 +221,47 @@ class ContainerTreeInteractionHandler {
                             LOGGER.info("[ContainerTreeInteractionHandler] 将 {} 个容器移动到根", ids.size());
                         }
                     }
+
                 }
             } finally {
                 ImGui.endDragDropTarget();
+            }
+        }
+
+        void handleMarqueeSelection() {
+            if (!ImGui.isWindowHovered() || inlineRenamer.isEditing()) {
+                return;
+            }
+            var io = ImGui.getIO();
+            if (io.getKeyAlt() && ImGui.isMouseClicked(ImGuiMouseButton.Left)) {
+                marqueeActive = true;
+                marqueeStartX = io.getMousePosX();
+                marqueeStartY = io.getMousePosY();
+                marqueeAdditive = io.getKeyCtrl();
+            }
+            if (!marqueeActive) {
+                return;
+            }
+            float x1 = Math.min(marqueeStartX, io.getMousePosX());
+            float y1 = Math.min(marqueeStartY, io.getMousePosY());
+            float x2 = Math.max(marqueeStartX, io.getMousePosX());
+            float y2 = Math.max(marqueeStartY, io.getMousePosY());
+
+            ImDrawList drawList = ImGui.getWindowDrawList();
+            drawList.addRectFilled(x1, y1, x2, y2, 0x3F7AC7FF);
+            drawList.addRect(x1, y1, x2, y2, 0xFF7AC7FF, 0f, 0, 1f);
+
+            if (ImGui.isMouseReleased(ImGuiMouseButton.Left)) {
+                List<Container> selected = new ArrayList<>();
+                for (NodeRow row : nodeRows) {
+                    if (row.maxX > x1 && row.minX < x2 && row.maxY > y1 && row.minY < y2) {
+                        selected.add(row.container);
+                    }
+                }
+                controller.selectContainers(selected, marqueeAdditive);
+                marqueeActive = false;
+            } else if (!io.getKeyAlt()) {
+                marqueeActive = false;
             }
         }
     }
@@ -219,7 +274,11 @@ class ContainerTreeInteractionHandler {
                 out.add(UUID.fromString(s.trim()));
             } catch (IllegalArgumentException ignored) { }
         }
+
         return out;
+    }
+
+    private record NodeRow(Container container, float minX, float minY, float maxX, float maxY) {
     }
 
     void handleCanvasContextMenu() {

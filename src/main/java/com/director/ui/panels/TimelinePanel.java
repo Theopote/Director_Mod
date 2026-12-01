@@ -169,8 +169,7 @@ public class TimelinePanel extends AbstractPanel
 
         // 1. 初始化核心组件
         this.viewportState = new TimelineViewportState();
-        this.model = new TimelineModel(viewportState);
-        com.director.actor.model.texture.CustomModelResourceWarmup.scheduleForCurrentWorld();
+        this.model = new TimelineModel(viewportState, false);
         this.renderer = new TimelineRenderer(model, viewportState);
         this.commandHistory = sharedCommandHistory != null ? sharedCommandHistory : new TimelineCommandHistory();
         com.director.ui.timeline.commands.TimelineCommandBridge.bind(this.commandHistory);
@@ -273,10 +272,6 @@ public class TimelinePanel extends AbstractPanel
         // ⭐ 注册季节轨道控制器，控制季节颜色和气候
         com.director.timeline.playback.season.TimelineSeasonController.getInstance().init(model);
         // ⭐ 演员轨道控制器 v2：绑定 TimelineModel 和 ActorRegistry
-        com.director.actor.ActorRegistry actorRegistry = 
-            com.director.actor.ActorRegistryManager.getInstance();
-        com.director.actor.runtime.ActorRuntimeController.getInstance().bind(model, actorRegistry);
-
         // ⭐ 天气轨道控制器：v1.0 不再需要 init()，改为通过 bindActiveTrack() 绑定轨道
         // 注册模型变更监听器，用于自动激活唯一的天气轨道
         model.addModelChangeListener(changeType -> com.director.timeline.playback.weather.TimelineWeatherController.getInstance().checkAndAutoActivate());

@@ -590,7 +590,11 @@ public class SeasonSnowManager {
         // 清空主线程任务队列（避免执行已过期的任务）
 
         
-        LOGGER.info("[SeasonSnowManager] 已立即清除所有积雪并恢复原始方块，共恢复 {} 个位置", restoredCount);
+        if (restoredCount > 0) {
+            LOGGER.info("[SeasonSnowManager] 已立即清除所有积雪并恢复原始方块，共恢复 {} 个位置", restoredCount);
+        } else {
+            LOGGER.debug("[SeasonSnowManager] 无需恢复积雪");
+        }
     }
 
     // ====================================================

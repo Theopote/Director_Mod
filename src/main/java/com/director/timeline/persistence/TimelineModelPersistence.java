@@ -2261,7 +2261,13 @@ public class TimelineModelPersistence {
 
             // 提交前读取文件元数据，避免提交后因 stat 失败而把一次成功加载报告为失败。
             Instant lastModified = Files.getLastModifiedTime(timelineFile).toInstant();
+            int persistedSchema = dto != null ? dto.schemaVersion : 0;
             fromDTO(dto, model, viewportState);
+            if (persistedSchema < CURRENT_SCHEMA_VERSION) {
+                if (!saveToFile(model, viewportState)) {
+                    LOGGER.warn("[TimelineModelPersistence] schema 迁移后未能立即落盘: {}", timelineFile);
+                }
+            }
             LOGGER.info("[TimelineModelPersistence] 时间线数据已加载: {}", timelineFile);
             return lastModified;
         } catch (IOException e) {

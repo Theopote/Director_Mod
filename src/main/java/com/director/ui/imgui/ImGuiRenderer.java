@@ -353,12 +353,13 @@ public class ImGuiRenderer {
         imGuiGlfw.keyCallback(window, key, scancode, action, mods);
     }
 
-    public void feedCharEvent(long window, int codepoint) {
+    public boolean feedCharEvent(long window, int codepoint) {
         if (!shouldFeedMinecraftInput(window) || codepoint <= 0) {
-            return;
+            return false;
         }
         activateDirectorContext();
         imGuiGlfw.charCallback(window, codepoint);
+        return true;
     }
 
     public void feedMouseButtonEvent(long window, int button, int action, int mods) {

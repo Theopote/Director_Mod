@@ -42,6 +42,7 @@ public class ContainerTreeView {
             interactionHandler.beginFrame(timelineContainerIds);
             List<Container> roots = new ArrayList<>(controller.getRootContainers());
             renderer.renderTree(roots, search.get(), timelineContainerIds);
+            interactionHandler.handleMarqueeSelection();
             interactionHandler.handleRootDropArea();
             interactionHandler.handleCanvasContextMenu();
         } finally {

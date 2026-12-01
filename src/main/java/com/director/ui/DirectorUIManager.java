@@ -509,7 +509,7 @@ public class DirectorUIManager {
 
     private void synchronizeWorldScopedState() {
         try {
-            com.director.core.container.persistence.ContainerPersistence.loadForCurrentWorld(
+            com.director.core.container.persistence.ContainerPersistence.loadForCurrentWorldIfChanged(
                 DirectorServices.get().containers());
         } catch (Exception e) {
             LOGGER.warn("[Director] 同步当前存档容器数据失败 (source={}): {}", "DirectorUIManager.init", e.getMessage(), e);
@@ -792,7 +792,7 @@ public class DirectorUIManager {
                             // 重置布局标志，以便在新世界中检查是否需要应用默认布局
                             isFirstLayout = true;
                             com.director.ui.layout.DockSpaceLayoutBuilder.resetLayoutState();
-                            com.director.core.container.persistence.ContainerPersistence.loadForCurrentWorld(
+                            com.director.core.container.persistence.ContainerPersistence.loadForCurrentWorldIfChanged(
                                 DirectorServices.get().containers());
 
                             // ⭐ 同步时间线：切档时不能把上一个存档的轨道/关键帧带过来

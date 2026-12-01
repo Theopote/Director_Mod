@@ -72,6 +72,7 @@ class ContainerTreeRenderer {
     private final ContainerPanelState state;
     private final ContainerTreeInteractionHandler interactionHandler;
     private final InlineRenamer inlineRenamer;
+    private final java.util.List<VisibleRow> visibleRows = new java.util.ArrayList<>();
 
     ContainerTreeRenderer(ContainerPanelController controller,
                           ContainerPanelState state,
@@ -115,16 +116,35 @@ class ContainerTreeRenderer {
                 ImGui.textDisabled(DirectorI18n.translate(DirectorLang.ContainerPanel.SEARCH_EMPTY));
                 return;
             }
+            visibleRows.clear();
             for (Container container : roots) {
-                renderContainerNode(container);
+                collectVisibleRows(container, 0);
             }
+            imgui.ImGuiListClipper.forEach(visibleRows.size(), new imgui.callback.ImListClipperCallback() {
+                @Override
+                public void accept(int index) {
+                    VisibleRow row = visibleRows.get(index);
+                    renderContainerNode(row.container(), row.depth());
+                }
+            });
         } finally {
             ImGui.popStyleVar();
         }
     }
 
-    private void renderContainerNode(Container container) {
-        if (searching && !searchMatches.contains(container.getId())) return;
+    private void collectVisibleRows(Container container, int depth) {
+        if (searching && !searchMatches.contains(container.getId())) {
+            return;
+        }
+        visibleRows.add(new VisibleRow(container, depth));
+        if (searching || state.isNodeExpanded(container.getId())) {
+            for (Container child : container.getChildrenView()) {
+                collectVisibleRows(child, depth + 1);
+            }
+        }
+    }
+
+    private void renderContainerNode(Container container, int depth) {
         // 内联重命名优先，直接占位这一行
         if (inlineRenamer.isRenaming(container)) {
             inlineRenamer.render(container);
@@ -138,6 +158,8 @@ class ContainerTreeRenderer {
         boolean innerSpacingPushed = false;
         boolean nodeOpen = false;
         try {
+            float indent = depth * 12.0f;
+            ImGui.indent(indent);
             // 减小树节点内部间距（箭头和文本之间），让布局更紧凑
             ImGui.pushStyleVar(ImGuiStyleVar.ItemInnerSpacing, TREE_NODE_INNER_SPACING, TREE_NODE_INNER_SPACING);
             innerSpacingPushed = true;
@@ -210,6 +232,7 @@ class ContainerTreeRenderer {
             // 记录这一行的矩形（用于让右侧按钮/分割线与背景垂直居中对齐）
             imgui.ImVec2 rowMin = ImGui.getItemRectMin();
             imgui.ImVec2 rowMax = ImGui.getItemRectMax();
+            interactionHandler.registerNodeRow(container, rowMin, rowMax);
             
             // 恢复树节点内部间距
             ImGui.popStyleVar();
@@ -296,14 +319,8 @@ class ContainerTreeRenderer {
             }
 
             if (nodeOpen) {
-                try {
-                    for (Container child : container.getChildren()) {
-                        renderContainerNode(child);
-                    }
-                } finally {
-                    nodeOpen = false;
-                    ImGui.treePop();
-                }
+                ImGui.treePop();
+                nodeOpen = false;
             }
         } finally {
             if (nodeOpen) {
@@ -314,6 +331,7 @@ class ContainerTreeRenderer {
                 ImGui.popStyleVar();
             }
             ImGui.popID();
+            ImGui.unindent();
         }
     }
 
@@ -586,5 +604,8 @@ class ContainerTreeRenderer {
     }
 
     private record IconClickState(boolean lockClicked, boolean visibilityClicked) {
+    }
+
+    private record VisibleRow(Container container, int depth) {
     }
 }

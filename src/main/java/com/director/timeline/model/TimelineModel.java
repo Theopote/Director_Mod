@@ -222,18 +222,20 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
     public TimelineModel(TimelineViewportState viewportState, boolean loadSavedData) {
         this.viewportState = viewportState != null ? viewportState : new TimelineViewportState();
 
-        com.director.actor.rig.skeleton.CustomRigPersistence.loadFromWorld(
-                com.director.actor.rig.skeleton.CustomRigLibrary.getInstance());
-        com.director.actor.rig.skeleton.BuiltInCustomRigs.registerDefaults();
-        // Animation decoding resolves rig IDs, so skeleton definitions must already exist.
-        com.director.actor.animation.asset.AnimationAssetPersistence.loadFromWorld(
-                com.director.actor.animation.asset.AnimationAssetLibrary.getInstance());
-        com.director.actor.model.CustomModelPersistence.loadFromWorld(
-                com.director.actor.model.CustomModelLibrary.getInstance());
-        com.director.actor.model.BuiltInCustomModels.registerDefaults();
-        // Clip preset validation needs the project's animation purposes.
-        if (loadSavedData && TimelineModelPersistence.hasSavedData()) {
-            lastTimelineSave = TimelineModelPersistence.loadFromFile(this, this.viewportState);
+        if (loadSavedData) {
+            com.director.actor.rig.skeleton.CustomRigPersistence.loadFromWorld(
+                    com.director.actor.rig.skeleton.CustomRigLibrary.getInstance());
+            com.director.actor.rig.skeleton.BuiltInCustomRigs.registerDefaults();
+            // Animation decoding resolves rig IDs, so skeleton definitions must already exist.
+            com.director.actor.animation.asset.AnimationAssetPersistence.loadFromWorld(
+                    com.director.actor.animation.asset.AnimationAssetLibrary.getInstance());
+            com.director.actor.model.CustomModelPersistence.loadFromWorld(
+                    com.director.actor.model.CustomModelLibrary.getInstance());
+            com.director.actor.model.BuiltInCustomModels.registerDefaults();
+            // Clip preset validation needs the project's animation purposes.
+            if (TimelineModelPersistence.hasSavedData()) {
+                lastTimelineSave = TimelineModelPersistence.loadFromFile(this, this.viewportState);
+            }
         }
         // 如果没有保存的数据，轨道列表已初始化为空，时间线为空
     }

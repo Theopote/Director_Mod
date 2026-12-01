@@ -96,7 +96,7 @@ public final class PropertyAdapterBootstrap {
      */
     public static synchronized void initialize() {
         if (initialized) {
-            LOGGER.warn("[PropertyAdapterBootstrap] 已初始化过，跳过重复注册");
+            LOGGER.debug("[PropertyAdapterBootstrap] 已初始化过，跳过重复注册");
             return;
         }
         

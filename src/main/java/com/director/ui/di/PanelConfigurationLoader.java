@@ -195,8 +195,8 @@ public class PanelConfigurationLoader {
         panels.add(new PanelConfiguration.PanelDefinition("SelectionFilterPanel", true, 80));
         panels.add(new PanelConfiguration.PanelDefinition("SelectionHistoryPanel", true, 90));
         
-        // 状态栏面板（优先级 -10，永远在最底部）
-        panels.add(new PanelConfiguration.PanelDefinition("StatusBarPanel", true, -10));
+        // 状态栏面板最后初始化并渲染。
+        panels.add(new PanelConfiguration.PanelDefinition("StatusBarPanel", true, 100));
         
         config.setPanels(panels);
         

@@ -128,13 +128,14 @@ public class KeyboardMixin {
     @Inject(method = "onChar", at = @At("HEAD"), cancellable = true)
     private void onChar(long window, CharInput input, CallbackInfo ci) {
         InputFocusManager focusManager = InputFocusManager.getInstance();
+        boolean forwardedToImGui = false;
 
         MinecraftClient client = MinecraftClient.getInstance();
         if (client != null && client.currentScreen instanceof DirectorScreen) {
             try {
                 ImGuiRenderer imgui = DirectorServices.get().imgui();
                 if (imgui != null && imgui.isInitialized() && input.isValidChar()) {
-                    imgui.feedCharEvent(window, input.codepoint());
+                    forwardedToImGui = imgui.feedCharEvent(window, input.codepoint());
                 }
             } catch (Exception e) {
                 if (DEBUG) {
@@ -143,7 +144,7 @@ public class KeyboardMixin {
             }
         }
 
-        if (focusManager.shouldCaptureKeyboard()) {
+        if (forwardedToImGui || focusManager.shouldCaptureKeyboard()) {
             if (DEBUG) {
                 LOGGER.debug("[KeyboardMixin] 拦截字符输入事件: codePoint={}", input.codepoint());
             }

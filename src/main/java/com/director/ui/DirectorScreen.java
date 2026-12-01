@@ -162,15 +162,7 @@ public class DirectorScreen extends Screen {
             this.isInitialized = true;
             LOGGER.info("[Director] UI 管理器初始化成功");
             
-            // 确保加载当前世界的布局（在UI初始化后，此时世界已加载）
-            try {
-                com.director.ui.layout.LayoutPersistenceManager layoutManager = 
-                    com.director.ui.layout.LayoutPersistenceManager.getInstance();
-                layoutManager.reloadForCurrentWorld("DirectorScreen.init()");
-                LOGGER.info("[Director] 已同步当前世界的布局配置");
-            } catch (Exception e) {
-                LOGGER.warn("[Director] 同步世界布局失败: {}", e.getMessage(), e);
-            }
+            // UIManager 创建阶段已经完成当前世界布局与工程数据同步。
         } catch (Exception e) {
             LOGGER.error("[Director] UI 管理器初始化失败: {}", e.getMessage(), e);
             this.uiManager = null;
