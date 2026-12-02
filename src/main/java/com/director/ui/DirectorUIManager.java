@@ -603,6 +603,7 @@ public class DirectorUIManager {
             if (actorAdapter instanceof com.director.ui.properties.adapters.ActorProjectPropertyAdapter actors) {
                 actors.renderDeleteConfirmPopup();
             }
+            com.director.ui.camera.path.CameraPathEditController.getInstance().renderDeleteConfirmation();
             VideoExportDialog.renderIfNeeded(this);
             com.director.ui.video.StillExportDialog.renderIfNeeded(this);
             videoExportProgressOverlay.render(this);

@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.concurrent.ConcurrentHashMap;
@@ -34,7 +35,7 @@ public final class AtomicFileWriter {
 
         Object lock = FILE_LOCKS.computeIfAbsent(absoluteTarget.toString(), ignored -> new Object());
         synchronized (lock) {
-            Path temp = absoluteTarget.resolveSibling(absoluteTarget.getFileName() + ".tmp");
+            Path temp = Files.createTempFile(parent, ".director-write-", ".tmp");
             Path backup = absoluteTarget.resolveSibling(absoluteTarget.getFileName() + ".bak");
             try {
                 writer.write(temp);
@@ -47,12 +48,18 @@ public final class AtomicFileWriter {
     }
 
     private static void backupExistingFile(Path target, Path backup) {
-        if (!Files.exists(target)) {
+        if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
             return;
         }
         try {
-            Files.deleteIfExists(backup);
-            Files.copy(target, backup, StandardCopyOption.COPY_ATTRIBUTES);
+            Path temp = Files.createTempFile(backup.getParent(), ".director-backup-", ".tmp");
+            try {
+                Files.copy(target, temp, LinkOption.NOFOLLOW_LINKS,
+                    StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES);
+                moveWithRetry(temp, backup);
+            } finally {
+                Files.deleteIfExists(temp);
+            }
         } catch (IOException ignored) {
             // Backup is best-effort; a locked .bak must not block the primary write.
         }

@@ -364,10 +364,7 @@ public class DirectorMod implements ModInitializer {
             
             // 清理 LassoSelectTask 的线程池
             try {
-                java.util.concurrent.ExecutorService executor = com.director.core.selection.tools.lassoselecttool.LassoSelectTask.EXECUTOR;
-                if (!executor.isShutdown()) {
-                    executor.shutdownNow();
-                }
+                com.director.core.selection.tools.lassoselecttool.LassoSelectTask.shutdown();
             } catch (Exception e) {
                 LOGGER.warn("[Director] 清理 LassoSelectTask 线程池失败", e);
             }

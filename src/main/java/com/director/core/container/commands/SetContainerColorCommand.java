@@ -24,19 +24,39 @@ public class SetContainerColorCommand implements ContainerCommand {
 
     @Override
     public void execute() {
+        executeResult();
+    }
+
+    @Override
+    public Result executeResult() {
         Container container = manager.getContainer(containerId);
-        if (manager.requireEditable(container, "修改颜色")) {
-            oldColor = container.getColor();
-            container.setColor(newColor);
+        if (!manager.requireEditable(container, "修改颜色")) {
+            return Result.REJECTED;
         }
+        oldColor = container.getColor();
+        if (container.getColor() == newColor) {
+            return Result.NO_CHANGE;
+        }
+        container.setColor(newColor);
+        return Result.APPLIED;
     }
 
     @Override
     public void undo() {
+        undoResult();
+    }
+
+    @Override
+    public Result undoResult() {
         Container container = manager.getContainer(containerId);
-        if (manager.requireEditable(container, "撤销颜色修改")) {
-            container.setColor(oldColor);
+        if (!manager.requireEditable(container, "撤销颜色修改")) {
+            return Result.REJECTED;
         }
+        if (container.getColor() == oldColor) {
+            return Result.NO_CHANGE;
+        }
+        container.setColor(oldColor);
+        return Result.APPLIED;
     }
 
     @Override

@@ -35,21 +35,40 @@ public final class LassoSelectTask implements Runnable {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(LassoSelectTask.class);
 
-    /** 异步线程池（供多个套索任务复用） */
-    public static final ExecutorService EXECUTOR = Executors.newFixedThreadPool(
-        Math.max(2, Runtime.getRuntime().availableProcessors() / 2),
-        runnable -> {
-            Thread thread = new Thread(runnable, "LassoSelectTask-Worker");
-            thread.setDaemon(true);
-            return thread;
+    private static ExecutorService executor;
+
+    private static synchronized void submitBatch(LassoSelectTask task) {
+        if (task.cancelled.get()) {
+            RUNNING_TASKS.remove(task);
+            return;
         }
-    );
+        if (executor == null) {
+            executor = Executors.newFixedThreadPool(
+                Math.max(2, Runtime.getRuntime().availableProcessors() / 2),
+                runnable -> {
+                    Thread thread = new Thread(runnable, "LassoSelectTask-Worker");
+                    thread.setDaemon(true);
+                    return thread;
+                });
+        }
+        executor.submit(() -> {
+            MinecraftClient client = MinecraftClient.getInstance();
+            if (client != null && !task.cancelled.get()) client.execute(task);
+            else RUNNING_TASKS.remove(task);
+        });
+    }
+
+    public static synchronized void shutdown() {
+        cancelAll();
+        if (executor != null) {
+            executor.shutdownNow();
+            executor = null;
+        }
+    }
 
     /** 当前正在执行的任务集合，用于 cancelAll() */
     private static final Set<LassoSelectTask> RUNNING_TASKS = ConcurrentHashMap.newKeySet();
 
-    /** 防御性限制，避免一次性选区过大耗尽内存 */
-    private static final int MAX_BLOCKS = com.director.core.selection.SelectionLimits.maxBlocks();
     private static final int BLOCKS_PER_BATCH = 4_096;
     private static final long BATCH_BUDGET_NANOS = 6_000_000L;
 
@@ -147,15 +166,7 @@ public final class LassoSelectTask implements Runnable {
     }
 
     private void scheduleNextBatch() {
-        if (cancelled.get()) {
-            RUNNING_TASKS.remove(this);
-            return;
-        }
-        EXECUTOR.submit(() -> {
-            MinecraftClient client = MinecraftClient.getInstance();
-            if (client != null && !cancelled.get()) client.execute(this);
-            else RUNNING_TASKS.remove(this);
-        });
+        submitBatch(this);
     }
 
     private boolean initializeScan() {
@@ -179,6 +190,7 @@ public final class LassoSelectTask implements Runnable {
     }
 
     private boolean scanBatch() {
+        int maxBlocks = com.director.core.selection.SelectionLimits.maxBlocks();
         long started = System.nanoTime();
         int processed = 0;
         while (cursorX <= bounds.maxX && !cancelled.get()) {
@@ -189,9 +201,9 @@ public final class LassoSelectTask implements Runnable {
             }
             advanceCursor();
             processed++;
-            if (result.size() >= MAX_BLOCKS) {
+            if (result.size() >= maxBlocks) {
                 reachedLimit = true;
-                LOGGER.warn("[LassoSelectTask] 选区达到上限 {}，提前停止", MAX_BLOCKS);
+                LOGGER.warn("[LassoSelectTask] 选区达到上限 {}，提前停止", maxBlocks);
                 return true;
             }
             if (processed >= BLOCKS_PER_BATCH || System.nanoTime() - started >= BATCH_BUDGET_NANOS) {

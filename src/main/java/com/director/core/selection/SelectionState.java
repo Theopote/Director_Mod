@@ -15,7 +15,6 @@ public class SelectionState {
     
     // ========== 选择数据 ==========
     private final Set<BlockPos> selectedBlocks = new HashSet<>();
-    private final Map<BlockPos, SelectionMetadata> blockMetadata = new HashMap<>();
     
     // ========== 选择属性 ==========
     private final String sourceToolId;
@@ -40,19 +39,13 @@ public class SelectionState {
     }
     
     public static SelectionState of(Set<BlockPos> blocks) {
-        SelectionState state = new SelectionState("unknown");
-        // 创建副本以避免并发修改异常
-        synchronized (blocks) {
-            state.addBlocks(new HashSet<>(blocks));
-        }
-        return state;
+        return of(blocks, "unknown");
     }
     
     public static SelectionState of(Set<BlockPos> blocks, String toolId) {
         SelectionState state = new SelectionState(toolId);
-        // 创建副本以避免并发修改异常
         synchronized (blocks) {
-            state.addBlocks(new HashSet<>(blocks));
+            state.addBlocks(blocks);
         }
         return state;
     }
@@ -64,21 +57,19 @@ public class SelectionState {
             return;
         }
         selectedBlocks.add(pos);
-        blockMetadata.put(pos, new SelectionMetadata());
     }
 
     public void addBlocks(Collection<BlockPos> blocks) {
+        int maxBlocks = SelectionLimits.maxBlocks();
         for (BlockPos pos : blocks) {
             if (pos == null) continue;
-            if (selectedBlocks.size() >= SelectionLimits.maxBlocks() && !selectedBlocks.contains(pos)) break;
+            if (selectedBlocks.size() >= maxBlocks) break;
             selectedBlocks.add(pos);
-            blockMetadata.putIfAbsent(pos, new SelectionMetadata());
         }
     }
 
     public void clear() {
         selectedBlocks.clear();
-        blockMetadata.clear();
     }
     
     public void addBoxSelection(BlockPos start, BlockPos end) {
@@ -90,10 +81,12 @@ public class SelectionState {
         int maxY = Math.max(start.getY(), end.getY());
         int maxZ = Math.max(start.getZ(), end.getZ());
         
+        int maxBlocks = SelectionLimits.maxBlocks();
         for (int x = minX; x <= maxX; x++) {
             for (int y = minY; y <= maxY; y++) {
                 for (int z = minZ; z <= maxZ; z++) {
-                    addBlock(new BlockPos(x, y, z));
+                    if (selectedBlocks.size() >= maxBlocks) return;
+                    selectedBlocks.add(new BlockPos(x, y, z));
                 }
             }
         }
@@ -158,19 +151,6 @@ public class SelectionState {
     }
     
     // ========== 内部类 ==========
-    
-    /**
-     * 选择元数据
-     */
-    public static class SelectionMetadata {
-
-        public SelectionMetadata() {
-            long selectedAt = System.currentTimeMillis();
-        }
-        
-        public int getPriority() {
-            return 0; }
-    }
     
     /**
      * 边界框

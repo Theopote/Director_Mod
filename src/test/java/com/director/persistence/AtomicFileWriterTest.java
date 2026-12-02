@@ -61,6 +61,8 @@ class AtomicFileWriterTest {
             throw new IOException("simulated failure");
         }));
         assertEquals("committed", Files.readString(target));
-        assertFalse(Files.exists(tempDir.resolve("containers.dat.tmp")));
+        try (var files = Files.list(tempDir)) {
+            assertEquals(java.util.List.of(target), files.toList());
+        }
     }
 }

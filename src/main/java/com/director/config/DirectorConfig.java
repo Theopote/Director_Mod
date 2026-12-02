@@ -1,6 +1,7 @@
 package com.director.config;
 
 import com.director.core.selection.SelectionLimits;
+import com.director.persistence.AtomicFileWriter;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -38,7 +39,7 @@ public class DirectorConfig {
     public static final float MIN_FRAME_RATE = 1.0f;
     public static final float MAX_FRAME_RATE = 240.0f;
     public static final boolean DEFAULT_AUTO_SAVE_ENABLED = true;
-    public static final int DEFAULT_AUTO_SAVE_INTERVAL_SECONDS = 5;
+    public static final int DEFAULT_AUTO_SAVE_INTERVAL_SECONDS = 60;
     public static final int MIN_AUTO_SAVE_INTERVAL_SECONDS = 1;
     public static final int MAX_AUTO_SAVE_INTERVAL_SECONDS = 3600;
     
@@ -146,13 +147,16 @@ public class DirectorConfig {
                 configJson.get("configVersion").getAsString() : "unknown";
             
             if (!"1.0".equals(version)) {
-                LOGGER.warn("[Director] 检测到旧版本配置文件 ({}), 将使用默认配置", version);
-                currentConfig = new ConfigData();
-                saveConfig();
-            } else {
-                currentConfig = GSON.fromJson(configJson, ConfigData.class);
-                LOGGER.info("[Director] 成功加载配置文件: {}", CONFIG_FILE);
+                LOGGER.warn("[Director] 配置版本 {} 与当前版本不同，尝试读取兼容字段", version);
             }
+            ConfigData loaded = GSON.fromJson(configJson, ConfigData.class);
+            ConfigData defaults = new ConfigData();
+            if (loaded.performance == null) loaded.performance = defaults.performance;
+            if (loaded.ui == null) loaded.ui = defaults.ui;
+            if (loaded.debug == null) loaded.debug = defaults.debug;
+            if (loaded.compatibility == null) loaded.compatibility = defaults.compatibility;
+            currentConfig = loaded;
+            LOGGER.info("[Director] 成功加载配置文件: {}", CONFIG_FILE);
         } else {
             // 创建默认配置文件
             LOGGER.info("[Director] 配置文件不存在，创建默认配置: {}", CONFIG_FILE);
@@ -167,7 +171,7 @@ public class DirectorConfig {
     public static boolean saveConfig() {
         try {
             String configJson = GSON.toJson(currentConfig);
-            Files.writeString(CONFIG_FILE, configJson);
+            AtomicFileWriter.writeString(CONFIG_FILE, configJson);
             LOGGER.debug("[Director] 配置文件已保存: {}", CONFIG_FILE);
             return true;
         } catch (IOException e) {

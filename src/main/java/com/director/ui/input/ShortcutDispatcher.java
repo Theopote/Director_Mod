@@ -1,6 +1,7 @@
 package com.director.ui.input;
 
 import com.director.ui.commands.UICommandFacade;
+import com.director.ui.camera.path.CameraPathEditController;
 import imgui.ImGui;
 import imgui.ImGuiIO;
 import org.lwjgl.glfw.GLFW;
@@ -133,6 +134,9 @@ public class ShortcutDispatcher {
                 shortcut = ShortcutAction.CONTAINER_DELETE;
             } else if (com.director.ui.panels.TimelinePanel.isFocused()) {
                 shortcut = ShortcutAction.TIMELINE_DELETE;
+            } else if (CameraPathEditController.getInstance().isActive() && !ImGui.isAnyItemActive()) {
+                CameraPathEditController.getInstance().requestDeleteSelectedKeyframes();
+                return;
             } else {
                 shortcut = null;
             }
@@ -140,7 +144,12 @@ public class ShortcutDispatcher {
             shortcut = ShortcutBindings.getAction(key, ctrlPressed, shiftPressed, altPressed);
         }
 
-        if (shortcut != null && requiresTimelineFocus(shortcut) && !com.director.ui.panels.TimelinePanel.isFocused()) {
+        boolean viewportHistory = (shortcut == ShortcutAction.TIMELINE_UNDO || shortcut == ShortcutAction.TIMELINE_REDO)
+                && CameraPathEditController.getInstance().isActive()
+                && !com.director.ui.panels.ContainerPanel.isContainerTreeFocused()
+                && !ImGui.isAnyItemActive();
+        if (shortcut != null && requiresTimelineFocus(shortcut)
+                && !com.director.ui.panels.TimelinePanel.isFocused() && !viewportHistory) {
             if (LOGGER.isDebugEnabled()) {
                 LOGGER.debug("[ShortcutDispatcher] 时间线快捷键需要 Timeline 焦点，已忽略: action={}", shortcut);
             }

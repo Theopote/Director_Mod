@@ -163,7 +163,7 @@ public class MenuBarPanel extends AbstractPanel implements IPanelRegistryAware, 
 
             ImGui.separator();
 
-            if (ImGui.menuItem(tr(DirectorLang.Menu.FILE_EXIT), "Alt+F4")) {
+            if (ImGui.menuItem(tr(DirectorLang.Menu.FILE_EXIT))) {
                 commands.project().exitApplication();
             }
 

@@ -671,8 +671,12 @@ public class BlockVisualStateManager {
     }
 
     public boolean hasRenderEntry(PositionKey key) {
+        return key != null && hasRenderEntry(key.level(), key.pos());
+    }
+
+    public boolean hasRenderEntry(RegistryKey<World> level, BlockPos pos) {
         syncWorld();
-        return key != null && renderByLevel.getOrDefault(key.level(), Collections.emptyMap()).containsKey(key.pos());
+        return renderByLevel.getOrDefault(level, Collections.emptyMap()).containsKey(pos);
     }
 
     public Set<BlockPos> getOverlayBlocks() {

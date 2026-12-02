@@ -267,7 +267,6 @@ public final class ShortcutBindings {
         file.add(formatShortcut(DirectorLang.Shortcuts.KEY_CTRL_N, DirectorLang.Shortcuts.DESC_PROJECT_NEW));
         file.add(formatShortcut(DirectorLang.Shortcuts.KEY_CTRL_O, DirectorLang.Shortcuts.DESC_PROJECT_RELOAD));
         file.add(formatShortcut(DirectorLang.Shortcuts.KEY_CTRL_S, DirectorLang.Shortcuts.DESC_PROJECT_SAVE));
-        file.add(formatShortcut(DirectorLang.Shortcuts.KEY_ALT_F4, DirectorLang.Shortcuts.DESC_PROJECT_EXIT));
         categories.put(tr(DirectorLang.Shortcuts.CATEGORY_FILE), file);
 
         List<String> playback = new ArrayList<>();

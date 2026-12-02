@@ -1,7 +1,10 @@
 package com.director.core.container;
 
 import com.director.core.DirectorServices;
+import com.director.core.container.commands.ContainerCommand;
+import com.director.core.container.commands.DeleteContainerCommand;
 import com.director.core.container.commands.DeleteContainersCommand;
+import com.director.core.container.commands.RenameContainerCommand;
 import com.director.core.container.commands.MergeContainersCommand;
 import com.director.core.container.commands.MoveContainersCommand;
 import com.director.core.container.visibility.ContainerVisibilityService;
@@ -278,6 +281,90 @@ class ContainerCommandRegressionTest {
         assertSame(child, manager.getSelectedContainer());
         assertSame(track, clip.getParentTrack());
         assertTrue(timelineService.isContainerOnTimeline(child.getId()));
+    }
+
+    @Test
+    void singleDeleteUndoRestoresActiveContainerAndSelectedTimelineClip() {
+        Container container = register("single delete", ContainerType.GENERAL);
+        manager.selectContainer(container);
+        manager.setActive(container);
+        TimelineModel model = timelineService.getTimelineModel();
+        TimelineTrack track = new TimelineTrack("single delete timeline", TrackType.CONTAINER);
+        TimelineClip clip = boundClip(container);
+        assertTrue(track.addClip(clip));
+        model.addTrack(track);
+        model.setSelectedClip(clip);
+
+        DeleteContainerCommand command = new DeleteContainerCommand(manager, container);
+        assertEquals(ContainerCommand.Result.APPLIED, command.executeResult());
+        assertNull(clip.getParentTrack());
+        assertEquals(ContainerCommand.Result.APPLIED, command.undoResult());
+
+        assertSame(container, manager.getActive());
+        assertSame(container, manager.getSelectedContainer());
+        assertSame(clip, model.getSelectedClip());
+        assertSame(track, clip.getParentTrack());
+    }
+
+    @Test
+    void mergeUndoRestoresSourceOrderAndTimelineClipsAfterRedo() {
+        Container group = register("merge parent", ContainerType.GROUP);
+        Container first = register("merge source first", ContainerType.GENERAL);
+        Container second = register("merge source second", ContainerType.GENERAL);
+        Container third = register("merge source third", ContainerType.GENERAL);
+        for (Container item : List.of(first, second, third)) {
+            manager.moveContainerToParent(item, group, -1);
+        }
+        manager.selectContainer(first);
+        manager.setActive(second);
+        TimelineModel model = timelineService.getTimelineModel();
+        TimelineTrack track = new TimelineTrack("merge timeline", TrackType.CONTAINER);
+        TimelineClip firstClip = boundClip(first);
+        TimelineClip thirdClip = new TimelineClip("third bound", 2, 3, 0);
+        thirdClip.bindToContainer(third.getId(), third.getName());
+        assertTrue(track.addClip(firstClip));
+        assertTrue(track.addClip(thirdClip));
+        model.addTrack(track);
+        model.setSelectedClip(firstClip);
+
+        MergeContainersCommand command = new MergeContainersCommand(manager, List.of(third, first, second), "merged");
+        for (int cycle = 0; cycle < 2; cycle++) {
+            assertEquals(ContainerCommand.Result.APPLIED, command.executeResult());
+            created.add(command.getMergedContainer());
+            assertNull(firstClip.getParentTrack());
+            assertNull(thirdClip.getParentTrack());
+
+            assertEquals(ContainerCommand.Result.APPLIED, command.undoResult());
+            assertEquals(List.of(first, second, third), group.getChildrenView());
+            assertSame(track, firstClip.getParentTrack());
+            assertSame(track, thirdClip.getParentTrack());
+            assertSame(firstClip, model.getSelectedClip());
+            assertSame(first, manager.getSelectedContainer());
+            assertSame(second, manager.getActive());
+        }
+    }
+
+    @Test
+    void rejectedAndUnchangedRenamePreserveRedo() {
+        Container container = register("rename original", ContainerType.GENERAL);
+        String originalName = container.getName();
+        TimelineCommandHistory history = new TimelineCommandHistory();
+        history.executeCommand(new ContainerTimelineCommandAdapter(
+                new RenameContainerCommand(manager, container, originalName + " updated")));
+        assertTrue(history.undo());
+
+        history.executeCommand(new ContainerTimelineCommandAdapter(
+                new RenameContainerCommand(manager, container, originalName)));
+        container.setLocked(true);
+        try {
+            history.executeCommand(new ContainerTimelineCommandAdapter(
+                    new RenameContainerCommand(manager, container, originalName + " rejected")));
+            assertEquals(originalName, container.getName());
+        } finally {
+            container.setLocked(false);
+        }
+        assertTrue(history.redo());
+        assertEquals(originalName + " updated", container.getName());
     }
 
     private Container register(String name, ContainerType type) {

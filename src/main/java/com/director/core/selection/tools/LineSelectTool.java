@@ -25,7 +25,6 @@ import java.util.Set;
 public final class LineSelectTool implements SelectionTool, SelectionOperationSupport {
     public static final String ID = "line";
     public static final int MAX_RADIUS = 32;
-    private static final int MAX_CANDIDATES = com.director.core.selection.SelectionLimits.maxBlocks();
     private static final int MAX_LENGTH = 4_096;
     private static final int BATCH_SIZE = 16_384;
     private static final long BATCH_BUDGET_NANOS = 2_000_000L;
@@ -122,6 +121,7 @@ public final class LineSelectTool implements SelectionTool, SelectionOperationSu
             return;
         }
         if (scan == null) return;
+        int maxCandidates = com.director.core.selection.SelectionLimits.maxBlocks();
         long deadline = System.nanoTime() + BATCH_BUDGET_NANOS;
         int visited = 0;
         while (scan.candidates.hasNext() && visited < BATCH_SIZE && System.nanoTime() < deadline) {
@@ -130,9 +130,9 @@ public final class LineSelectTool implements SelectionTool, SelectionOperationSu
             if (scan.radius > 0 && !LineSelectionGeometry.withinRadius(candidate, scan.start, scan.delta, scan.radius)) {
                 continue;
             }
-            if (++scan.matchedGeometry > MAX_CANDIDATES) {
+            if (++scan.matchedGeometry > maxCandidates) {
                 resetGesture();
-                showLimit("too_large", MAX_CANDIDATES);
+                showLimit("too_large", maxCandidates);
                 return;
             }
             if (scan.filter.test(world, candidate, world.getBlockState(candidate))) {

@@ -1,5 +1,7 @@
 package com.director.export.video;
 
+import com.director.i18n.DirectorI18n;
+
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
@@ -72,11 +74,6 @@ public class VideoExportSettings implements Cloneable {
      */
     public int x264Crf = 18;
 
-    // ==================== 质量（先做 UI 字段）====================
-
-    public int renderDistance = 12;
-    public boolean useAntiAliasing = true;
-
     // ==================== 音频（WAV -> FFmpeg 混流）====================
 
     /** 是否导出音频并混入 MP4（仅 MP4 有意义，PNG 序列会忽略） */
@@ -126,44 +123,49 @@ public class VideoExportSettings implements Cloneable {
     }
 
     public boolean validate() {
-        return validationError() == null;
+        return validationErrorKey() == null;
     }
 
     /** A user-facing reason, or null when the settings can be submitted. */
     public String validationError() {
+        String key = validationErrorKey();
+        return key == null ? null : DirectorI18n.translate(key);
+    }
+
+    String validationErrorKey() {
         if (width < 16 || height < 16 || width > 8192 || height > 8192)
-            return "分辨率宽高须在 16–8192 像素之间";
-        if (fps < 1 || fps > 240) return "FPS 须在 1–240 之间";
-        if (format != FORMAT_H264_MP4 && format != FORMAT_PNG_SEQUENCE && format != FORMAT_PNG_STILL) return "不支持的导出格式";
-        if (format == FORMAT_PNG_STILL && (!Float.isFinite(stillTime) || stillTime < 0)) return "静帧时间须为非负有限数值";
-        if (rangeMode != RANGE_TIMELINE && rangeMode != RANGE_CUSTOM) return "不支持的时间范围模式";
-        if (cameraMode != CAMERA_PLAYER && cameraMode != CAMERA_TRACK) return "不支持的摄像机模式";
+            return "gui.director.video_export.error.resolution";
+        if (fps < 1 || fps > 240) return "gui.director.video_export.error.fps";
+        if (format != FORMAT_H264_MP4 && format != FORMAT_PNG_SEQUENCE && format != FORMAT_PNG_STILL) return "gui.director.video_export.error.format";
+        if (format == FORMAT_PNG_STILL && (!Float.isFinite(stillTime) || stillTime < 0)) return "gui.director.video_export.error.still_time";
+        if (rangeMode != RANGE_TIMELINE && rangeMode != RANGE_CUSTOM) return "gui.director.video_export.error.range_mode";
+        if (cameraMode != CAMERA_PLAYER && cameraMode != CAMERA_TRACK) return "gui.director.video_export.error.camera_mode";
         if (rangeMode == RANGE_CUSTOM && format != FORMAT_PNG_STILL) {
             try {
                 frameCount(customStartTime, customEndTime, fps);
             } catch (IllegalArgumentException invalid) {
-                return invalid.getMessage();
+                return "gui.director.video_export.error.frame_range";
             }
         }
         if (format == FORMAT_H264_MP4) {
-            if ((width & 1) != 0 || (height & 1) != 0) return "MP4 的宽度和高度须为偶数";
-            if (x264Crf < 0 || x264Crf > 51) return "CRF 须在 0–51 之间";
+            if ((width & 1) != 0 || (height & 1) != 0) return "gui.director.video_export.error.mp4_dimensions";
+            if (x264Crf < 0 || x264Crf > 51) return "gui.director.video_export.error.crf";
             if (x264Preset == null || !java.util.Set.of("ultrafast", "superfast", "veryfast", "faster", "fast",
                     "medium", "slow", "slower", "veryslow", "placebo")
-                    .contains(x264Preset.trim().toLowerCase(java.util.Locale.ROOT))) return "不支持的 x264 preset";
+                    .contains(x264Preset.trim().toLowerCase(java.util.Locale.ROOT))) return "gui.director.video_export.error.preset";
             if (enableAudio) {
-                if (audioSampleRate < 8000 || audioSampleRate > 192000) return "音频采样率须在 8000–192000 Hz 之间";
-                if (audioChannels < 1 || audioChannels > 2) return "音频仅支持单声道或双声道";
+                if (audioSampleRate < 8000 || audioSampleRate > 192000) return "gui.director.video_export.error.sample_rate";
+                if (audioChannels < 1 || audioChannels > 2) return "gui.director.video_export.error.channels";
             }
         }
         Path path = getOutputPathAsPath();
-        if (path == null || path.getFileName() == null) return "请指定有效的输出路径";
+        if (path == null || path.getFileName() == null) return "gui.director.video_export.error.path";
         String name = path.getFileName().toString().toLowerCase(java.util.Locale.ROOT);
-        if (format == FORMAT_H264_MP4 && !name.endsWith(".mp4")) return "MP4 输出路径须以 .mp4 结尾";
-        if (format == FORMAT_PNG_STILL && !name.endsWith(".png")) return "静帧输出路径须以 .png 结尾";
+        if (format == FORMAT_H264_MP4 && !name.endsWith(".mp4")) return "gui.director.video_export.error.mp4_extension";
+        if (format == FORMAT_PNG_STILL && !name.endsWith(".png")) return "gui.director.video_export.error.png_extension";
         int dot = name.lastIndexOf('.');
         if (format == FORMAT_PNG_SEQUENCE && (name.isBlank() || dot == 0 || name.equals("..")))
-            return "请指定 PNG 序列的有效目录名称";
+            return "gui.director.video_export.error.sequence_directory";
         return null;
     }
 }

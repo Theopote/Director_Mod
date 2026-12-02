@@ -1,6 +1,7 @@
 package com.director.ui.video;
 
 import com.director.core.DirectorServices;
+import com.director.i18n.DirectorI18n;
 import net.fabricmc.loader.api.FabricLoader;
 import com.director.export.video.FFmpegLocator;
 import com.director.export.video.VideoExportSettings;
@@ -53,7 +54,6 @@ public final class VideoExportDialog {
     private static final ImFloat rangeEndFloat = new ImFloat(settings.customEndTime);
     private static final ImInt cameraModeInt = new ImInt(settings.cameraMode);
     private static final ImInt cameraTrackIndexInt = new ImInt(settings.cameraTrackIndex);
-    private static final ImInt renderDistanceInt = new ImInt(settings.renderDistance);
     private static final ImBoolean audioEnabledBool = new ImBoolean(settings.enableAudio);
     private static final ImInt x264PresetIndexInt = new ImInt(3); // slow default
     private static final ImInt x264CrfInt = new ImInt(settings.x264Crf);
@@ -63,7 +63,7 @@ public final class VideoExportDialog {
     private static int lastCameraTrackIndex = -1;
 
     // 覆盖确认弹窗状态
-    private static final String OVERWRITE_POPUP_ID = "##DirectorVideoExportOverwriteConfirm";
+    private static final String OVERWRITE_POPUP_ID = "###DirectorVideoExportOverwriteConfirm";
     private static VideoExportSettings pendingStartSettings = null;
     private static String pendingOverwriteWarning = null;
 
@@ -74,6 +74,14 @@ public final class VideoExportDialog {
     private static String ffmpegError = null;
 
     private VideoExportDialog() {}
+
+    private static String tr(String key, Object... args) {
+        return DirectorI18n.translate("gui.director.video_export." + key, args);
+    }
+
+    private static String overwritePopupTitle() {
+        return Icons.WARNING + " " + tr("exists_title") + OVERWRITE_POPUP_ID;
+    }
 
     public static void open() {
         shouldOpen = true;
@@ -93,7 +101,7 @@ public final class VideoExportDialog {
     }
 
     public static void renderIfNeeded(DirectorUIManager uiManager) {
-        final String popupId = Icons.VIDEO + " 视频导出设置##VideoExportDialog";
+        final String popupId = Icons.VIDEO + " " + tr("title") + "###VideoExportDialog";
 
         if (shouldOpen) {
             ImGui.openPopup(popupId);
@@ -123,22 +131,21 @@ public final class VideoExportDialog {
         rangeEndFloat.set(settings.customEndTime);
         cameraModeInt.set(settings.cameraMode);
         cameraTrackIndexInt.set(settings.cameraTrackIndex);
-        renderDistanceInt.set(settings.renderDistance);
         audioEnabledBool.set(settings.enableAudio);
         x264CrfInt.set(settings.x264Crf);
 
         // =============================
         // 输出文件
         // =============================
-        UITheme.subheading("输出");
+        UITheme.subheading(tr("output"));
 
         ImGui.pushItemWidth(UITheme.Spacing.INPUT_WIDTH_LARGE);
-        String outputHint = (settings.format == VideoExportSettings.FORMAT_H264_MP4) ? "输出文件 (.mp4)" : "输出基名（用于 PNG 序列目录命名）";
+        String outputHint = (settings.format == VideoExportSettings.FORMAT_H264_MP4) ? tr("mp4_path") : tr("png_path");
         ImGui.inputText(outputHint, outputPathBuffer, ImGuiInputTextFlags.ReadOnly);
         ImGui.popItemWidth();
 
         ImGui.sameLine();
-        if (ImGui.button("选择...")) {
+        if (ImGui.button(tr("browse"))) {
             openOutputPathDialog();
         }
 
@@ -147,18 +154,18 @@ public final class VideoExportDialog {
         // =============================
         // 分辨率 / FPS
         // =============================
-        UITheme.subheading("视频参数");
+        UITheme.subheading(tr("video_parameters"));
 
         // 同步分辨率到 ImInt（在摄像机选择变化后，这里的值会被自动更新）
         widthInt.set(settings.width);
         heightInt.set(settings.height);
         
-        ImGui.inputInt("宽度", widthInt);
-        ImGui.inputInt("高度", heightInt);
+        ImGui.inputInt(tr("width"), widthInt);
+        ImGui.inputInt(tr("height"), heightInt);
         
         // 分辨率预设快捷按钮（根据当前画幅比例计算）
         UITheme.spacingSmall();
-        ImGui.textDisabled("分辨率预设：");
+        ImGui.textDisabled(tr("presets"));
         ImGui.sameLine();
         
         // 计算当前画幅比例（用于预设按钮）
@@ -182,7 +189,7 @@ public final class VideoExportDialog {
         }
         
         if (ImGui.isItemHovered()) {
-            ImGui.setTooltip("根据当前画幅比例自动计算对应分辨率");
+            ImGui.setTooltip(tr("preset_hint"));
         }
         
         UITheme.spacingSmall();
@@ -197,11 +204,11 @@ public final class VideoExportDialog {
         // =============================
         // 格式
         // =============================
-        String[] formatOptions = { "H.264 (MP4)", "PNG 序列（预留）" };
-        if (ImGui.combo("导出格式", formatInt, formatOptions, formatOptions.length)) {
+        String[] formatOptions = { "H.264 (MP4)", tr("png_sequence") };
+        if (ImGui.combo(tr("format"), formatInt, formatOptions, formatOptions.length)) {
             settings.format = formatInt.get();
         }
-        ImGui.textDisabled("提示：MP4 依赖 ffmpeg（优先 -Ddirector.ffmpeg，其次 .minecraft 及子目录，最后系统 PATH）。PNG 序列为零依赖。");
+        ImGui.textDisabled(tr("format_hint"));
 
         if (settings.format == VideoExportSettings.FORMAT_H264_MP4) {
             renderFFmpegStatus();
@@ -213,7 +220,7 @@ public final class VideoExportDialog {
         // 编码（MP4 / x264）
         // =============================
         if (settings.format == VideoExportSettings.FORMAT_H264_MP4) {
-            UITheme.subheading("编码");
+            UITheme.subheading(tr("encoding"));
 
             // preset：速度 vs 压缩效率
             String[] presetOptions = { "ultrafast", "fast", "medium", "slow" };
@@ -226,13 +233,13 @@ public final class VideoExportDialog {
                 }
             }
             x264PresetIndexInt.set(presetIdx);
-            ImGui.combo("速度/压缩效率 (preset)", x264PresetIndexInt, presetOptions, presetOptions.length);
+            ImGui.combo(tr("preset_speed"), x264PresetIndexInt, presetOptions, presetOptions.length);
             settings.x264Preset = presetOptions[Math.clamp(x264PresetIndexInt.get(), 0, presetOptions.length - 1)];
 
             // CRF：质量 vs 体积（越低越清晰）
-            ImGui.sliderInt("质量 (CRF, 越低越清晰)", x264CrfInt.getData(), 0, 51);
+            ImGui.sliderInt(tr("crf"), x264CrfInt.getData(), 0, 51);
             settings.x264Crf = Math.clamp(x264CrfInt.get(), 0, 51);
-            ImGui.textDisabled("建议：预览 fast/medium + CRF 22~28；成片 slow + CRF 16~23。");
+            ImGui.textDisabled(tr("crf_hint"));
 
             UITheme.spacingSmall();
         }
@@ -240,20 +247,20 @@ public final class VideoExportDialog {
         // =============================
         // 导出范围
         // =============================
-        UITheme.subheading("导出范围");
+        UITheme.subheading(tr("range"));
 
-        String[] rangeOptions = { "使用时间线范围（预留）", "自定义区间", "整个工程（预留）" };
-        if (ImGui.combo("范围模式", rangeModeInt, rangeOptions, rangeOptions.length)) {
+        String[] rangeOptions = { tr("timeline_range"), tr("custom_range") };
+        if (ImGui.combo(tr("range_mode"), rangeModeInt, rangeOptions, rangeOptions.length)) {
             settings.rangeMode = rangeModeInt.get();
         }
 
         if (settings.rangeMode == VideoExportSettings.RANGE_CUSTOM) {
-            ImGui.inputFloat("开始时间 (s)", rangeStartFloat, 0.1f, 1.0f, "%.2f");
-            ImGui.inputFloat("结束时间 (s)", rangeEndFloat, 0.1f, 1.0f, "%.2f");
+            ImGui.inputFloat(tr("start_time"), rangeStartFloat, 0.1f, 1.0f, "%.2f");
+            ImGui.inputFloat(tr("end_time"), rangeEndFloat, 0.1f, 1.0f, "%.2f");
             settings.customStartTime = Math.max(0f, rangeStartFloat.get());
             settings.customEndTime = Math.max(settings.customStartTime, rangeEndFloat.get());
         } else {
-            ImGui.textDisabled("该范围模式将使用当前 TimelineModel 的工程时长。");
+            ImGui.textDisabled(tr("range_hint"));
         }
 
         UITheme.spacingSmall();
@@ -261,10 +268,10 @@ public final class VideoExportDialog {
         // =============================
         // 摄像机
         // =============================
-        UITheme.subheading("摄像机");
+        UITheme.subheading(tr("camera"));
 
-        String[] cameraOptions = { "玩家摄像机", "时间线摄像机轨道" };
-        if (ImGui.combo("来源", cameraModeInt, cameraOptions, cameraOptions.length)) {
+        String[] cameraOptions = { tr("player_camera"), tr("timeline_camera") };
+        if (ImGui.combo(tr("camera_source"), cameraModeInt, cameraOptions, cameraOptions.length)) {
             settings.cameraMode = cameraModeInt.get();
         }
 
@@ -272,20 +279,20 @@ public final class VideoExportDialog {
         if (settings.cameraMode == VideoExportSettings.CAMERA_TRACK) {
             if (cameraTracks.isEmpty()) {
                 UITheme.colored(UITheme.Semantic.WARNING,
-                        Icons.WARNING + " 当前工程没有摄像机轨道（TrackType.CAMERA）");
+                        Icons.WARNING + " " + tr("no_camera_track"));
                 settings.cameraTrackIndex = 0;
                 settings.cameraTrackName = "";
                 lastCameraTrackIndex = -1;
             } else {
                 String[] trackNames = cameraTracks.stream()
-                        .map(t -> t.getName() != null ? t.getName() : "(未命名轨道)")
+                        .map(t -> t.getName() != null ? t.getName() : tr("unnamed_track"))
                         .toArray(String[]::new);
                 
                 // 确保索引有效
                 cameraTrackIndexInt.set(Math.max(0, Math.min(settings.cameraTrackIndex, trackNames.length - 1)));
                 
                 // 使用下拉框选择摄像机轨道
-                if (ImGui.combo("摄像机轨道", cameraTrackIndexInt, trackNames, trackNames.length)) {
+                if (ImGui.combo(tr("camera_track"), cameraTrackIndexInt, trackNames, trackNames.length)) {
                     // 下拉框选择变化时，更新设置并触发自动填充分辨率
                     settings.cameraTrackIndex = cameraTrackIndexInt.get();
                     settings.cameraTrackName = trackNames[settings.cameraTrackIndex];
@@ -311,34 +318,24 @@ public final class VideoExportDialog {
         // =============================
         // 渲染质量（简化）
         // =============================
-        UITheme.subheading("渲染质量");
+        UITheme.subheading(tr("render_quality"));
 
-        if (ImGui.checkbox("按输出分辨率离屏渲染（实验性）", settings.nativeResolution))
+        if (ImGui.checkbox(tr("native_resolution"), settings.nativeResolution))
             settings.nativeResolution = !settings.nativeResolution;
         ImGui.textDisabled(settings.nativeResolution
-                ? "世界以输出分辨率渲染，使用当前游戏渲染距离。"
-                : "世界画面来自游戏窗口，再进行裁切缩放。");
-        ImGui.beginDisabled();
-        ImGui.sliderInt("渲染距离（预留）", renderDistanceInt.getData(), 2, 32);
-        settings.renderDistance = renderDistanceInt.get();
-
-        boolean aa = settings.useAntiAliasing;
-        if (ImGui.checkbox("开启抗锯齿（预留）", aa)) {
-            settings.useAntiAliasing = !aa;
-        }
-
-        ImGui.endDisabled();
+                ? tr("native_hint")
+                : tr("window_hint"));
         UITheme.spacingSmall();
 
         // =============================
         // 音频（MP4）
         // =============================
         if (settings.format == VideoExportSettings.FORMAT_H264_MP4) {
-            UITheme.subheading("音频");
+            UITheme.subheading(tr("audio"));
 
             settings.enableAudio = audioEnabledBool.get();
 
-            ImGui.textDisabled("采样率: " + settings.audioSampleRate + " Hz | 声道: " + settings.audioChannels);
+            ImGui.textDisabled(tr("audio_format", settings.audioSampleRate, settings.audioChannels));
             UITheme.spacingSmall();
         }
 
@@ -359,14 +356,14 @@ public final class VideoExportDialog {
         // 覆盖确认弹窗（嵌套在导出对话框内部）
         renderOverwriteConfirmPopupIfNeeded(uiManager);
 
-        if (ImGui.button(Icons.EXPORT + " 开始导出", 160, UITheme.Spacing.BUTTON_HEIGHT)) {
+        if (ImGui.button(Icons.EXPORT + " " + tr("start"), 160, UITheme.Spacing.BUTTON_HEIGHT)) {
             settings.outputPath = outputPathBuffer.get().trim();
             if (!settings.validate()) {
                 lastError = settings.validationError();
             } else if (settings.format == VideoExportSettings.FORMAT_H264_MP4 && !ensureFFmpegReady()) {
-                lastError = "FFmpeg 未就绪： " + (ffmpegError != null ? ffmpegError : "未知错误");
+                lastError = tr("ffmpeg_not_ready", ffmpegError != null ? ffmpegError : tr("unknown_error"));
             } else if (uiManager == null) {
-                lastError = "UIManager 未注入，无法启动导出任务。";
+                lastError = tr("ui_unavailable");
             } else {
                 // 目标存在性检查：同名文件/目录应提示用户
                 ExistingTarget existing = findExistingOutputTarget();
@@ -374,7 +371,7 @@ public final class VideoExportDialog {
                     pendingStartSettings = copySettings();
                     pendingOverwriteWarning = existing.warningMessage;
                     // 打开确认弹窗
-                    ImGui.openPopup(OVERWRITE_POPUP_ID);
+                    ImGui.openPopup(overwritePopupTitle());
                 } else {
                     lastError = null;
                     ImGui.closeCurrentPopup();
@@ -385,15 +382,15 @@ public final class VideoExportDialog {
 
         ImGui.sameLine();
 
-        if (ImGui.button("取消", 120, UITheme.Spacing.BUTTON_HEIGHT)) {
+        if (ImGui.button(tr("cancel"), 120, UITheme.Spacing.BUTTON_HEIGHT)) {
             lastError = null;
             ImGui.closeCurrentPopup();
         }
     }
 
     private static void renderOverwriteConfirmPopupIfNeeded(DirectorUIManager uiManager) {
-        if (ImGui.beginPopupModal(Icons.WARNING + " 文件已存在" + OVERWRITE_POPUP_ID, ImGuiWindowFlags.AlwaysAutoResize)) {
-            ImGui.text("检测到输出路径下已有同名文件/目录。");
+        if (ImGui.beginPopupModal(overwritePopupTitle(), ImGuiWindowFlags.AlwaysAutoResize)) {
+            ImGui.text(tr("existing_target"));
             if (pendingOverwriteWarning != null) {
                 UITheme.spacingSmall();
                 ImGui.textWrapped(pendingOverwriteWarning);
@@ -405,10 +402,10 @@ public final class VideoExportDialog {
             boolean canStart = (pendingStartSettings != null && uiManager != null);
 
             if (!canStart) {
-                ImGui.textDisabled("无法继续：导出设置或 UIManager 缺失。");
+                ImGui.textDisabled(tr("overwrite_unavailable"));
             }
 
-            if (ImGui.button(Icons.EXPORT + " 覆盖并导出", 160, UITheme.Spacing.BUTTON_HEIGHT) && canStart) {
+            if (ImGui.button(Icons.EXPORT + " " + tr("overwrite"), 160, UITheme.Spacing.BUTTON_HEIGHT) && canStart) {
                 lastError = null;
                 ImGui.closeCurrentPopup(); // 关闭覆盖确认弹窗
                 ImGui.closeCurrentPopup(); // 关闭导出设置弹窗
@@ -419,7 +416,7 @@ public final class VideoExportDialog {
 
             ImGui.sameLine();
 
-            if (ImGui.button("取消", 120, UITheme.Spacing.BUTTON_HEIGHT)) {
+            if (ImGui.button(tr("cancel"), 120, UITheme.Spacing.BUTTON_HEIGHT)) {
                 pendingStartSettings = null;
                 pendingOverwriteWarning = null;
                 ImGui.closeCurrentPopup();
@@ -441,7 +438,7 @@ public final class VideoExportDialog {
             if (VideoExportDialog.settings.format == VideoExportSettings.FORMAT_H264_MP4) {
                 Path out = VideoExportDialog.settings.getOutputPathAsPath();
                 if (out != null && Files.exists(out)) {
-                    return new ExistingTarget("输出文件已存在：\n" + out.toAbsolutePath());
+                    return new ExistingTarget(tr("existing_file", out.toAbsolutePath()));
                 }
                 return null;
             }
@@ -455,8 +452,7 @@ public final class VideoExportDialog {
             String baseName = stripExtension(outPath.getFileName() != null ? outPath.getFileName().toString() : "export");
             Path dir = parent.resolve(baseName);
             if (Files.exists(dir)) {
-                String msg = "PNG 序列输出目录已存在：\n" + dir.toAbsolutePath()
-                        + "\n\n新序列完成后替换旧序列；目录如含其他文件则不会覆盖。";
+                String msg = tr("existing_directory", dir.toAbsolutePath());
                 return new ExistingTarget(msg);
             }
         } catch (Exception ignore) {
@@ -586,12 +582,12 @@ public final class VideoExportDialog {
             ensureFFmpegReady();
         }
 
-        ImGui.text("FFmpeg 状态：");
+        ImGui.text(tr("ffmpeg_status"));
         ImGui.sameLine();
         if (ffmpegOk) {
-            UITheme.colored(UITheme.Semantic.SUCCESS, Icons.CHECK + " 已就绪");
+            UITheme.colored(UITheme.Semantic.SUCCESS, Icons.CHECK + " " + tr("ready"));
         } else {
-            UITheme.colored(UITheme.Semantic.DANGER, Icons.ERROR + " 不可用");
+            UITheme.colored(UITheme.Semantic.DANGER, Icons.ERROR + " " + tr("unavailable"));
         }
 
         if (ffmpegPath != null) {
@@ -601,7 +597,7 @@ public final class VideoExportDialog {
             ImGui.textDisabled(ffmpegError);
         }
 
-        if (ImGui.button(Icons.REFRESH + " 重新检测")) {
+        if (ImGui.button(Icons.REFRESH + " " + tr("check_again"))) {
             ffmpegChecked = false;
             ensureFFmpegReady();
         }
@@ -622,11 +618,11 @@ public final class VideoExportDialog {
         }
 
         if (result.isPathFallback()) {
-            ffmpegError = "未在 .minecraft（含子目录）找到 ffmpeg，且系统 PATH 不可用";
+            ffmpegError = tr("ffmpeg_not_found");
         } else if (ffmpegPath != null && Files.exists(Path.of(ffmpegPath))) {
-            ffmpegError = "路径存在但无法执行 ffmpeg -version（权限或文件损坏？）";
+            ffmpegError = tr("ffmpeg_cannot_run");
         } else {
-            ffmpegError = "找不到可执行的 ffmpeg: " + ffmpegPath;
+            ffmpegError = tr("ffmpeg_missing_path", ffmpegPath);
         }
         return false;
     }
@@ -654,17 +650,17 @@ public final class VideoExportDialog {
         }
 
         String title = (settings.format == VideoExportSettings.FORMAT_H264_MP4)
-                ? "选择导出 MP4 输出文件"
-                : "选择导出 PNG 序列输出基名";
+                ? tr("choose_mp4")
+                : tr("choose_png");
 
         String filterDesc;
         String pattern;
         if (settings.format == VideoExportSettings.FORMAT_H264_MP4) {
-            filterDesc = "MP4 文件 (*.mp4)";
+            filterDesc = tr("mp4_filter");
             pattern = "*.mp4";
         } else {
             // PNG 序列当前以 outputPath 的“文件名”作为目录基名，给用户一个直观的 *.png 选择
-            filterDesc = "PNG 文件 (*.png)";
+            filterDesc = tr("png_filter");
             pattern = "*.png";
         }
 
@@ -676,7 +672,8 @@ public final class VideoExportDialog {
             chosen = TinyFileDialogs.tinyfd_saveFileDialog(title, defaultPath, filters, filterDesc);
         } catch (Throwable t) {
             // tinyfd 为 JNI 原生对话框，可能抛出 Error；此处需兜底以免崩溃客户端
-            lastError = "打开系统文件选择器失败：" + t.getClass().getSimpleName() + (t.getMessage() != null ? (" - " + t.getMessage()) : "");
+            lastError = tr("file_picker_failed", t.getClass().getSimpleName()
+                + (t.getMessage() == null ? "" : " - " + t.getMessage()));
             return;
         }
 

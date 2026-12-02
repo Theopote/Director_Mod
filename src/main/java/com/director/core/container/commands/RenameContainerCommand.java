@@ -25,22 +25,43 @@ public class RenameContainerCommand implements ContainerCommand {
 
     @Override
     public void execute() {
+        executeResult();
+    }
+
+    @Override
+    public Result executeResult() {
         Container container = manager.getContainer(containerId);
-        if (container != null) {
-            oldName = container.getName();
-            if (appliedName == null) {
-                appliedName = resolveUniqueName(container, requestedName);
-            }
-            manager.renameContainer(container, appliedName);
+        if (!manager.requireEditable(container, "重命名")) {
+            return Result.REJECTED;
         }
+        oldName = container.getName();
+        if (appliedName == null) {
+            appliedName = resolveUniqueName(container, requestedName);
+        }
+        manager.renameContainer(container, appliedName);
+        return oldName.equals(container.getName()) ? Result.NO_CHANGE : Result.APPLIED;
     }
 
     @Override
     public void undo() {
+        undoResult();
+    }
+
+    @Override
+    public Result undoResult() {
         Container container = manager.getContainer(containerId);
-        if (container != null) {
-            manager.renameContainer(container, oldName);
+        if (!manager.requireEditable(container, "撤销重命名")) {
+            return Result.REJECTED;
         }
+        if (oldName.equals(container.getName())) {
+            return Result.NO_CHANGE;
+        }
+        Container existing = manager.getContainer(oldName);
+        if (existing != null && existing != container) {
+            return Result.REJECTED;
+        }
+        manager.renameContainer(container, oldName);
+        return oldName.equals(container.getName()) ? Result.APPLIED : Result.REJECTED;
     }
 
     @Override

@@ -13,6 +13,7 @@ import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 
@@ -53,11 +54,9 @@ public class DeleteContainersCommand implements ContainerCommand {
                 return;
             }
         }
-        if (!captured) {
-            captureSnapshot();
-        }
+        captureSnapshot();
         manager.removeContainers(targets);
-        executed = true;
+        executed = targets.stream().noneMatch(manager::isRegistered);
     }
 
     @Override
@@ -71,12 +70,8 @@ public class DeleteContainersCommand implements ContainerCommand {
         if (!captured || !executed) {
             return;
         }
-        for (ContainerStateSnapshot snapshot : states) {
-            if (snapshot.container.isLocked()) {
-                LOGGER.warn("[DeleteContainersCommand] 撤销删除失败：容器 {} 已被锁定",
-                    snapshot.container.getName());
-                return;
-            }
+        if (!canRestore()) {
+            return;
         }
 
         List<Container> items = new ArrayList<>();
@@ -120,7 +115,24 @@ public class DeleteContainersCommand implements ContainerCommand {
         return "删除容器 (" + targets.size() + ")";
     }
 
-    private void captureSnapshot() {
+    boolean canRestore() {
+        for (int i = 0; i < deletedTree.size(); i++) {
+            Container container = deletedTree.get(i);
+            Container parent = parents.get(i);
+            if (container.isLocked()
+                    || (parent != null && manager.isRegistered(parent) && !manager.isEditable(parent))) {
+                LOGGER.warn("[DeleteContainersCommand] 撤销删除失败：容器 {} 或其父容器已被锁定",
+                    container.getName());
+                return false;
+            }
+        }
+        return true;
+    }
+
+    void captureSnapshot() {
+        if (captured) {
+            return;
+        }
         Container active = manager.getActive();
         previousActiveId = active != null ? active.getId() : null;
         primarySelection = manager.getSelectedContainer();
@@ -133,23 +145,25 @@ public class DeleteContainersCommand implements ContainerCommand {
         indices.clear();
         states.clear();
         removedClips.clear();
-        for (Container target : targets) {
-            collectTree(target);
-        }
+        targets.stream().sorted(Comparator.comparingInt(this::indexInParent)).forEach(this::collectTree);
         captureTimelineClips();
         captured = true;
     }
 
     private void collectTree(Container container) {
         Container parent = container.getParent();
-        List<Container> rootView = manager.getRootContainersView();
         deletedTree.add(container);
         parents.add(parent);
-        indices.add(parent != null ? parent.indexOfChild(container) : rootView.indexOf(container));
+        indices.add(indexInParent(container));
         states.add(new ContainerStateSnapshot(container, container.getState()));
         for (Container child : container.getChildrenView()) {
             collectTree(child);
         }
+    }
+
+    private int indexInParent(Container container) {
+        Container parent = container.getParent();
+        return parent == null ? manager.getRootContainersView().indexOf(container) : parent.indexOfChild(container);
     }
 
     private void captureTimelineClips() {

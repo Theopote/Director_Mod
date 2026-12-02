@@ -25,23 +25,39 @@ public class SetContainerTypeCommand implements ContainerCommand {
 
     @Override
     public void execute() {
+        executeResult();
+    }
+
+    @Override
+    public Result executeResult() {
         Container container = manager.getContainer(containerId);
-        if (manager.requireEditable(container, "修改类型") && newType != null) {
-            // 不允许将类型改为 GROUP
-            if (newType == ContainerType.GROUP) {
-                return;
-            }
-            oldType = container.getType();
-            container.setType(newType);
+        if (!manager.requireEditable(container, "修改类型") || newType == null || newType == ContainerType.GROUP) {
+            return Result.REJECTED;
         }
+        oldType = container.getType();
+        if (container.getType() == newType) {
+            return Result.NO_CHANGE;
+        }
+        container.setType(newType);
+        return Result.APPLIED;
     }
 
     @Override
     public void undo() {
+        undoResult();
+    }
+
+    @Override
+    public Result undoResult() {
         Container container = manager.getContainer(containerId);
-        if (manager.requireEditable(container, "撤销类型修改") && oldType != null) {
-            container.setType(oldType);
+        if (!manager.requireEditable(container, "撤销类型修改")) {
+            return Result.REJECTED;
         }
+        if (container.getType() == oldType) {
+            return Result.NO_CHANGE;
+        }
+        container.setType(oldType);
+        return Result.APPLIED;
     }
 
     @Override

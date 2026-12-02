@@ -36,7 +36,7 @@ If you need collaborative editing across clients, that would require a separate 
 | Tool | Description |
 |------|-------------|
 | Camera Path Edit | Edit camera spline control points in 3D space |
-| Actor Select | Click or box-select actors in the world |
+| Actor Select | Click an actor in the world to select it |
 | Actor Path | Edit actor movement paths |
 
 ### UI
@@ -91,10 +91,10 @@ Use the in-game command or assigned keybind to open the Director panel. The UI c
 ### Camera Path Workflow
 
 1. Open the **Camera Path Edit** tool from the toolbar.
-2. **Left-click** in the viewport to add a new keyframe point.
+2. Create a custom path clip on the timeline and add the initial points there. **Double-click** an existing custom path curve in the viewport to insert a point.
 3. **Click** an existing point to select it; **drag** to move it with the axis gizmo.
 4. **Box-select** by dragging in empty space to select multiple points.
-5. Press **Delete** to remove selected points.
+5. Press **Delete** to remove selected points. Confirm when deleting multiple points. Use **Ctrl+Z** to restore them.
 6. Press **Play** in the timeline to preview the camera motion.
 
 ### Scene Containers

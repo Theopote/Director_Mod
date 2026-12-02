@@ -247,24 +247,19 @@ public final class TimeSample {
      * 将天空角度映射回时间（tick），用于等价于 /time set 的效果。
      */
     private static double skyAngleToTimeOfDay(float skyAngle) {
-        float target = skyAngle;
-        while (target < 0.0f) target += 1.0f;
-        while (target >= 1.0f) target -= 1.0f;
+        double target = skyAngle - Math.floor(skyAngle);
+        // Search the monotone part of the curve in normalized day phase, before wrapping the clock.
         double low = 0.0d;
-        double high = DAY_LENGTH_TICKS;
+        double high = 1.0d;
         for (int i = 0; i < 32; i++) {
-            double mid = (low + high) * 0.5d;
-            float angle = calculateVanillaSkyAngle(mid);
-            if (angle < target) {
-                low = mid;
+            double phase = (low + high) * 0.5d;
+            if (skyAngleForPhase(phase) < target) {
+                low = phase;
             } else {
-                high = mid;
+                high = phase;
             }
         }
-        double time = (low + high) * 0.5d;
-        time = time % DAY_LENGTH_TICKS;
-        if (time < 0.0d) time += DAY_LENGTH_TICKS;
-        return time;
+        return normalizeTimeOfDay(((low + high) * 0.5d + 0.25d) * DAY_LENGTH_TICKS);
     }
     
     /**
@@ -305,17 +300,13 @@ public final class TimeSample {
     }
 
     private static float calculateVanillaSkyAngle(double timeOfDay) {
-        double f = (timeOfDay / DAY_LENGTH_TICKS) - 0.25;
-        if (f < 0.0) {
-            f += 1.0;
-        }
-        if (f > 1.0) {
-            f -= 1.0;
-        }
-        double g = f;
-        f = 1.0 - (Math.cos(f * Math.PI) + 1.0) / 2.0;
-        f = g + (f - g) / 3.0;
-        return (float) f;
+        double phase = timeOfDay / DAY_LENGTH_TICKS - 0.25d;
+        return (float) skyAngleForPhase(phase - Math.floor(phase));
+    }
+
+    private static double skyAngleForPhase(double phase) {
+        double eased = (1.0d - Math.cos(phase * Math.PI)) * 0.5d;
+        return phase + (eased - phase) / 3.0d;
     }
 
     private static double normalizeTimeOfDay(double timeOfDay) {

@@ -27,18 +27,38 @@ public class SetContainerOpacityCommand implements ContainerCommand {
 
     @Override
     public void execute() {
+        executeResult();
+    }
+
+    @Override
+    public Result executeResult() {
         Container container = manager.getContainer(containerId);
-        if (manager.requireEditable(container, "设置不透明度")) {
-            container.setOpacity(newOpacity);
+        if (!manager.requireEditable(container, "设置不透明度")) {
+            return Result.REJECTED;
         }
+        if (container.getOpacity() == newOpacity) {
+            return Result.NO_CHANGE;
+        }
+        container.setOpacity(newOpacity);
+        return Result.APPLIED;
     }
 
     @Override
     public void undo() {
+        undoResult();
+    }
+
+    @Override
+    public Result undoResult() {
         Container container = manager.getContainer(containerId);
-        if (manager.requireEditable(container, "撤销不透明度修改")) {
-            container.setOpacity(oldOpacity);
+        if (!manager.requireEditable(container, "撤销不透明度修改")) {
+            return Result.REJECTED;
         }
+        if (container.getOpacity() == oldOpacity) {
+            return Result.NO_CHANGE;
+        }
+        container.setOpacity(oldOpacity);
+        return Result.APPLIED;
     }
 
     @Override

@@ -23,7 +23,7 @@ class VideoExportSettingsTest {
         var settings = settings();
         settings.width = 1919;
         assertFalse(settings.validate());
-        assertTrue(settings.validationError().contains("偶数"));
+        assertEquals("gui.director.video_export.error.mp4_dimensions", settings.validationErrorKey());
         settings.format = VideoExportSettings.FORMAT_PNG_SEQUENCE;
         assertTrue(settings.validate());
     }

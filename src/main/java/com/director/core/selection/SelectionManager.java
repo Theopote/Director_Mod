@@ -660,16 +660,7 @@ public class SelectionManager {
         }
 
         // Bounds Gizmo resize闂傚倸鍊烽悞锔锯偓绗涘懐鐭欓柟鐑橆殕閸ゅ矂鏌熺憴鍕濞存粌婀遍幉鍛婃償閿濆洨鐓旈梺鍛婎殘閸嬫劙寮ㄦ禒瀣厱妞ゆ劑鍊曢弸鎴︽煟閿濆骸澧存慨濠傤煼瀹曟帒顫濋崡鐐╁彙闂備胶顭堥鍥窗閺嶎厼鏄ラ柣鎰惈閸愨偓閻熸粍绮岄…鍥煛閸涱喚鍘搁梺鍛婂姧缁茶姤绂嶆ィ鍐┾拺闁告繂瀚悘閬嶆煕閻樺磭澧柣?
-        for (int x = minX; x <= maxX; x++) {
-            for (int y = minY; y <= maxY; y++) {
-                for (int z = minZ; z <= maxZ; z++) {
-                    BlockPos pos = new BlockPos(x, y, z);
-                    if (!world.isAir(pos)) {
-                        selectionSet.add(pos);
-                    }
-                }
-            }
-        }
+        selectNonAirBlocks(world, minX, maxX, minY, maxY, minZ, maxZ);
     }
 
     /**
@@ -707,16 +698,7 @@ public class SelectionManager {
         }
 
         // Bounds Gizmo resize闂傚倸鍊烽悞锔锯偓绗涘懐鐭欓柟鐑橆殕閸ゅ矂鏌熺憴鍕濞存粌婀遍幉鍛婃償閿濆洨鐓旈梺鍛婎殘閸嬫劙寮ㄦ禒瀣厱妞ゆ劑鍊曢弸鎴︽煟閿濆骸澧存慨濠傤煼瀹曟帒顫濋崡鐐╁彙闂備胶顭堥鍥窗閺嶎厼鏄ラ柣鎰惈閸愨偓閻熸粍绮岄…鍥煛閸涱喚鍘搁梺鍛婂姧缁茶姤绂嶆ィ鍐┾拺闁告繂瀚悘閬嶆煕閻樺磭澧柣?
-        for (int x = minX; x <= maxX; x++) {
-            for (int y = minY; y <= maxY; y++) {
-                for (int z = minZ; z <= maxZ; z++) {
-                    BlockPos pos = new BlockPos(x, y, z);
-                    if (!world.isAir(pos)) {
-                        selectionSet.add(pos);
-                    }
-                }
-            }
-        }
+        selectNonAirBlocks(world, minX, maxX, minY, maxY, minZ, maxZ);
 
         // 闂傚倸鍊搁崐椋庢閿熺姴纾婚柛鏇ㄥ瀬閸ヮ剦鏁嶆繝濞惧亾闁绘帒锕ラ妵鍕冀椤愵澀娌梺缁樻尭閸婂鍩€椤掆偓缁犲秹宕曢柆宥呯疇闁归偊鍠楅～鏇㈡煥閺囩偛鈧綊鎮￠弴鐔稿弿婵妫楁晶鎾煕濞嗗繐顏紒缁樼洴楠炴﹢宕樺顔芥闂備胶顢婄亸娆愭櫠濡ゅ懎绠柛娑卞灣妞规娊鎮楅敐搴濈凹闁哄棗绻戠换婵嬫偨闂堟稐娌梺鐟版憸椤牓顢氶敐澶婇唶闁哄洨鍠庢禍妤呮煟鎼搭垳绉甸柛鎾寸〒婢规洘绂掔€ｎ偆鍘甸梺璇″瀻閸滃啰绀婇梻浣告贡閺咁偅鎱ㄩ幘顔光偓锕傚锤濡も偓缁犳艾霉閸忓吋缍戦柟鐣屾暬濮婃椽宕崟顒€娅￠梺绋挎捣閺佽顕ｉ銏╁悑闁搞儻闄勯崟鍐⒑閸忛棿鑸柛搴ㄤ憾瀹曟粓濡搁埡鍌楁嫼闂佸憡绋戦敃銈囩箔濮樿埖鐓熼柣鏃€娼欓崝銉╂煏閸ャ劌濮嶇€殿喖顭锋俊鐑芥晝閳ь剙鈻撻幋锔解拺闁兼亽鍎嶉鍩跺洭顢涘В鎸庡笚瀵板嫰骞囬鐘插箺?闂傚倸鍊搁崐椋庢閿熺姴纾婚柛鏇ㄥ瀬閸ヮ剦鏁嶆繝濞惧亾闁绘帒锕ラ妵鍕冀閵娿儳鍔伴梺鍝勭焿缁犳捇寮诲澶婄厸濞达絽鎲″▓鑼磽娴ｉ缚妾搁柛銊ョ埣瀵鏁撻悩鑼紲濠电娀娼уΛ娑㈠礉閻戣姤鈷戦梺顐ゅ仜閼活垶宕㈤崨濠佺箚闁绘劖娼欑粭褏绱掗鍛箺鐎垫澘瀚悾婵嬪焵椤掑嫭鍎楁繛鍡樻尰閻撴洟鏌熼柇锕€鐏犻柣銊︽そ閺?闂傚倸鍊烽悞锕傛儑瑜版帒绀夌€光偓閳ь剟鍩€椤掍礁鍤柛銊ョ埣閺佹劙鎮欑喊妯轰壕闁挎繂楠告晶顖炴煕閻樺弶顥滄い顓℃硶閹瑰嫰鎼圭憴鍕潊闂備線鈧偛鑻晶顕€鏌涢悢鍛婂唉妤?
         invalidateRendererCache();
@@ -729,6 +711,22 @@ public class SelectionManager {
 
         // 闂傚倷娴囧畷鍨叏瀹曞洦濯奸柡灞诲劚閻ら箖鏌ｅΟ鐑樷枙闁绘帟妫勯湁闁稿繐鍚嬬紞鎴犵磼閻欌偓閸ㄥ爼寮婚垾鎰佸悑闁告劑鍔岄‖鍫濐渻閵堝懐绠伴柕鍫熸倐瀵鏁愭径濠勫幐闂佺鏈銊︾閹绢喗鈷戦悹鍥ｂ偓宕囦哗濡炪倧绠撳褔鎮鹃悜钘夌闁芥ê锛夐埡鍛厪闁割偅绻冨婵囦繆閹绘帞绠绘慨濠冩そ閹剝鎯旈敐鍡欌偓顔界節濞堝灝鏋旈柛濠冪箓椤曪綁顢曢妷锝勬睏闂佸湱鍎ら崹褰捤囬锔解拺闁告繂瀚峰Σ鎼佹煟韫囨梻绠樼紒杈╁仦缁楃喖鍩€椤掑嫬钃熸繛鎴欏灩閸愨偓闂侀潧臎閸愮偓顥夌紓鍌氬€峰ù鍥ㄣ仈閹间焦鍋￠柨鏂垮⒔閻瑥顭跨捄渚叕闁告艾顑夐弻娑㈠煛閸屾凹鍤嬪┑鐐跺皺閸犲酣鎮鹃悜鑺ユ櫜濠㈣泛锕﹂悿鍛節闂堟侗妲洪柣婵愭憻teGizmoPosition闂傚倸鍊烽悞锔锯偓绗涘懐鐭欓柟杈鹃檮閸庢鏌涚仦鍓р槈妞ゆ洟浜堕弻宥夊传閸曨剙娅ｇ紓浣插亾闁稿本澹曢崑鎾荤嵁閸喖濮庡┑鈽嗗亝椤ㄥ﹪骞冮棃娑掓闁靛骏绱曢崢鐢告⒒娴ｅ摜浠㈡い鎴濇嚇閹ɑ绻濋崶銊у幘闂佸壊鐓堥崑鍕倶鐎电硶鍋撳▓鍨珮闁告挾鍠栭妴浣割潨閳ь剚淇婂宀婃Ь濡?
         notifySelectionChanged();
+    }
+
+    private void selectNonAirBlocks(World world, int minX, int maxX, int minY, int maxY, int minZ, int maxZ) {
+        int remaining = SelectionLimits.remaining(selectionSet.size());
+        List<BlockPos> added = new ArrayList<>();
+        scan:
+        for (int x = minX; x <= maxX; x++) {
+            for (int y = minY; y <= maxY; y++) {
+                for (int z = minZ; z <= maxZ; z++) {
+                    if (added.size() >= remaining) break scan;
+                    BlockPos pos = new BlockPos(x, y, z);
+                    if (!world.isAir(pos)) added.add(pos);
+                }
+            }
+        }
+        selectionSet.addAll(added);
     }
 
     private Box adjustBounds(Box base, int faceIndex, double offset) {
@@ -823,9 +821,9 @@ public class SelectionManager {
         emptySelectionBounds = null;
 
         switch (axis) {
-            case X -> resizeAlongX(minX, maxX, minY, maxY, minZ, maxZ, isMaxFace, delta);
-            case Y -> resizeAlongY(minX, maxX, minY, maxY, minZ, maxZ, isMaxFace, delta);
-            case Z -> resizeAlongZ(minX, maxX, minY, maxY, minZ, maxZ, isMaxFace, delta);
+            case X -> resizeAlong(axis, minX, maxX, minY, maxY, minZ, maxZ, isMaxFace, delta);
+            case Y -> resizeAlong(axis, minY, maxY, minX, maxX, minZ, maxZ, isMaxFace, delta);
+            case Z -> resizeAlong(axis, minZ, maxZ, minX, maxX, minY, maxY, isMaxFace, delta);
         }
 
         LOGGER.info("[SelectionManager] {}-face resize axis={} delta={} size={}",
@@ -845,112 +843,44 @@ public class SelectionManager {
         }
     }
 
-    private void resizeAlongX(int minX, int maxX, int minY, int maxY, int minZ, int maxZ, boolean isMaxFace, int delta) {
+    private void resizeAlong(Axis axis, int min, int max, int minB, int maxB, int minC, int maxC,
+                             boolean isMaxFace, int delta) {
         if (delta == 0) return;
-        if (isMaxFace) {
-            if (delta > 0) {
-                for (int x = maxX + 1; x <= maxX + delta; x++) {
-                    for (int y = minY; y <= maxY; y++) {
-                        for (int z = minZ; z <= maxZ; z++) {
-                            selectionSet.add(new BlockPos(x, y, z));
-                        }
-                    }
-                }
-            } else {
-                for (int x = maxX; x > maxX + delta; x--) {
-                    final int removeX = x;
-                    selectionSet.removeIf(p -> p.getX() == removeX);
-                }
-            }
+        if (isMaxFace ? delta < 0 : delta > 0) {
+            long boundary = (long) (isMaxFace ? max : min) + delta;
+            selectionSet.removeIf(pos -> {
+                int value = switch (axis) {
+                    case X -> pos.getX();
+                    case Y -> pos.getY();
+                    case Z -> pos.getZ();
+                };
+                return isMaxFace ? value > boundary : value < boundary;
+            });
             return;
         }
 
-        if (delta > 0) {
-            for (int x = minX; x < minX + delta; x++) {
-                final int removeX = x;
-                selectionSet.removeIf(p -> p.getX() == removeX);
-            }
-        } else {
-            for (int x = minX - 1; x >= minX + delta; x--) {
-                for (int y = minY; y <= maxY; y++) {
-                    for (int z = minZ; z <= maxZ; z++) {
-                        selectionSet.add(new BlockPos(x, y, z));
-                    }
+        int remaining = SelectionLimits.remaining(selectionSet.size());
+        List<BlockPos> added = new ArrayList<>();
+        int step = isMaxFace ? 1 : -1;
+        long layers = Math.abs((long) delta);
+        int edge = isMaxFace ? max : min;
+        scan:
+        for (long offset = 1; offset <= layers; offset++) {
+            long next = edge + offset * step;
+            if (next < Integer.MIN_VALUE || next > Integer.MAX_VALUE) break;
+            int a = (int) next;
+            for (int b = minB; b <= maxB; b++) {
+                for (int c = minC; c <= maxC; c++) {
+                    if (added.size() >= remaining) break scan;
+                    added.add(switch (axis) {
+                        case X -> new BlockPos(a, b, c);
+                        case Y -> new BlockPos(b, a, c);
+                        case Z -> new BlockPos(b, c, a);
+                    });
                 }
             }
         }
-    }
-
-    private void resizeAlongY(int minX, int maxX, int minY, int maxY, int minZ, int maxZ, boolean isMaxFace, int delta) {
-        if (delta == 0) return;
-        if (isMaxFace) {
-            if (delta > 0) {
-                for (int y = maxY + 1; y <= maxY + delta; y++) {
-                    for (int x = minX; x <= maxX; x++) {
-                        for (int z = minZ; z <= maxZ; z++) {
-                            selectionSet.add(new BlockPos(x, y, z));
-                        }
-                    }
-                }
-            } else {
-                for (int y = maxY; y > maxY + delta; y--) {
-                    final int removeY = y;
-                    selectionSet.removeIf(p -> p.getY() == removeY);
-                }
-            }
-            return;
-        }
-
-        if (delta > 0) {
-            for (int y = minY; y < minY + delta; y++) {
-                final int removeY = y;
-                selectionSet.removeIf(p -> p.getY() == removeY);
-            }
-        } else {
-            for (int y = minY - 1; y >= minY + delta; y--) {
-                for (int x = minX; x <= maxX; x++) {
-                    for (int z = minZ; z <= maxZ; z++) {
-                        selectionSet.add(new BlockPos(x, y, z));
-                    }
-                }
-            }
-        }
-    }
-
-    private void resizeAlongZ(int minX, int maxX, int minY, int maxY, int minZ, int maxZ, boolean isMaxFace, int delta) {
-        if (delta == 0) return;
-        if (isMaxFace) {
-            if (delta > 0) {
-                for (int z = maxZ + 1; z <= maxZ + delta; z++) {
-                    for (int x = minX; x <= maxX; x++) {
-                        for (int y = minY; y <= maxY; y++) {
-                            selectionSet.add(new BlockPos(x, y, z));
-                        }
-                    }
-                }
-            } else {
-                for (int z = maxZ; z > maxZ + delta; z--) {
-                    final int removeZ = z;
-                    selectionSet.removeIf(p -> p.getZ() == removeZ);
-                }
-            }
-            return;
-        }
-
-        if (delta > 0) {
-            for (int z = minZ; z < minZ + delta; z++) {
-                final int removeZ = z;
-                selectionSet.removeIf(p -> p.getZ() == removeZ);
-            }
-        } else {
-            for (int z = minZ - 1; z >= minZ + delta; z--) {
-                for (int x = minX; x <= maxX; x++) {
-                    for (int y = minY; y <= maxY; y++) {
-                        selectionSet.add(new BlockPos(x, y, z));
-                    }
-                }
-            }
-        }
+        selectionSet.addAll(added);
     }
 
     /**

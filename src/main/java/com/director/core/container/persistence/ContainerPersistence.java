@@ -18,6 +18,7 @@ import net.minecraft.nbt.NbtElement;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.NbtList;
 import net.minecraft.nbt.NbtLong;
+import net.minecraft.nbt.NbtSizeTracker;
 import net.minecraft.registry.Registries;
 import net.minecraft.state.property.Property;
 import net.minecraft.util.Identifier;
@@ -38,6 +39,7 @@ import java.util.*;
 public final class ContainerPersistence {
     private static final Logger LOGGER = LoggerFactory.getLogger(ContainerPersistence.class);
     private static final Path CONFIG_DIR = Paths.get("config", "director", "containers");
+    private static final long MAX_TRACKED_NBT_BYTES = 512L * 1024 * 1024;
     private static final long AUTO_SAVE_DELAY_MS = 1200L;
     private static volatile boolean loading = false;
     private static volatile boolean pendingAutoSave = false;
@@ -45,6 +47,7 @@ public final class ContainerPersistence {
     /** 恢复映射所属世界；同一世界重复加载时保留尚未被时间线消费的映射。 */
     private static Path recoveryMappingWorldPath = null;
     private static Path lastLoadedWorldFile = null;
+    private static Path failedLoadFile = null;
 
     private ContainerPersistence() {}
 
@@ -90,6 +93,12 @@ public final class ContainerPersistence {
                 PersistenceSaveStatus.reportContainerResult(false);
                 return false;
             }
+            if (file.toAbsolutePath().normalize().equals(failedLoadFile)) {
+                pendingAutoSave = false;
+                PersistenceSaveStatus.reportContainerResult(false);
+                LOGGER.warn("[ContainerPersistence] 当前容器存档未成功加载，保留原文件: {}", file);
+                return false;
+            }
             if (!Files.exists(file.getParent())) {
                 Files.createDirectories(file.getParent());
             }
@@ -133,6 +142,7 @@ public final class ContainerPersistence {
         }
 
         // 加载期间置位，避免 clear() 触发时间线片段删除并回写覆盖存档。
+        Path worldFile = file.toAbsolutePath().normalize();
         loading = true;
         boolean saveAfterLoad = false;
         try {
@@ -161,12 +171,13 @@ public final class ContainerPersistence {
             if (!Files.exists(file)) {
                 ContainerTimelineService.requireInitialized().clearContainerRecoveryMapping();
                 recoveryMappingWorldPath = null;
-                lastLoadedWorldFile = file.toAbsolutePath().normalize();
+                lastLoadedWorldFile = worldFile;
+                failedLoadFile = null;
                 LOGGER.info("[ContainerPersistence] 未找到容器存档，使用默认容器 (世界: {})", WorldIdentifier.getCurrentWorldId());
                 return;
             }
 
-            NbtCompound root = NbtIo.readCompressed(file, net.minecraft.nbt.NbtSizeTracker.ofUnlimitedBytes());
+            NbtCompound root = NbtIo.readCompressed(file, NbtSizeTracker.of(MAX_TRACKED_NBT_BYTES));
             NbtList list = root.getList("containers").orElseGet(NbtList::new);
             DecodedContainers decoded = decodeContainers(list);
             Map<UUID, Map<UUID, String>> recoveryTargets = mergeRecoveryTargets(
@@ -189,8 +200,11 @@ public final class ContainerPersistence {
                     decoded.isolatedParentReferences());
             }
             LOGGER.info("[ContainerPersistence] 已加载 {} 个容器 (世界: {})", decoded.orderedContainers().size(), WorldIdentifier.getCurrentWorldId());
-            lastLoadedWorldFile = file.toAbsolutePath().normalize();
+            lastLoadedWorldFile = worldFile;
+            failedLoadFile = null;
         } catch (Exception e) {
+            failedLoadFile = worldFile;
+            lastLoadedWorldFile = null;
             ContainerTimelineService.requireInitialized().clearContainerRecoveryMapping();
             recoveryMappingWorldPath = null;
             LOGGER.warn("[ContainerPersistence] 加载容器数据失败: {}", e.getMessage(), e);

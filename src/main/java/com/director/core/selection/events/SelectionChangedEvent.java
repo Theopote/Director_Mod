@@ -40,7 +40,7 @@ public class SelectionChangedEvent extends SelectionEvent {
         return String.format("选择变化: +%d -%d 总计:%d (工具: %s)", 
             addedBlocks.size(), 
             removedBlocks.size(), 
-            selectionState.getSelectedBlocks().size(),
+            selectionState.size(),
             toolId);
     }
     
@@ -76,7 +76,7 @@ public class SelectionChangedEvent extends SelectionEvent {
      * 获取选择的总方块数
      */
     public int getTotalBlockCount() {
-        return selectionState.getSelectedBlocks().size();
+        return selectionState.size();
     }
     
     /**

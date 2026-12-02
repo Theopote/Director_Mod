@@ -6,6 +6,7 @@ import com.director.client.gizmo.GizmoManager;
 import com.director.client.gizmo.GizmoType;
 import com.director.client.input.DirectorInputSystem;
 import com.director.client.renderer.CameraPathRenderer;
+import com.director.i18n.DirectorI18n;
 import com.director.mixin.accessor.GameRendererAccessor;
 import com.director.timeline.model.TimelineModel;
 import com.director.timeline.model.TimelineSelectable;
@@ -20,9 +21,12 @@ import com.director.timeline.model.camera.path.OrbitPathClip;
 import com.director.timeline.playback.camera.CameraSample;
 import com.director.timeline.playback.camera.TimelineCameraController;
 import com.director.timeline.playback.camera.TimelineCameraPathManager;
+import com.director.ui.timeline.commands.AddCameraPathKeyframeCommand;
+import com.director.ui.timeline.commands.BatchDeleteSelectionCommand;
 import com.director.ui.timeline.commands.StateChangeCommand;
 import com.director.ui.timeline.commands.TimelineCommandBridge;
 import imgui.ImGui;
+import imgui.flag.ImGuiWindowFlags;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.render.Camera;
@@ -87,11 +91,12 @@ public final class CameraPathEditController {
     private Supplier<Runnable> pendingGizmoRedo;
     private BooleanSupplier pendingGizmoChanged;
     private String pendingGizmoDescription;
-    private boolean lastDeleteDown = false;
     private double dragStartX = 0.0;
     private double dragStartY = 0.0;
     private double dragCurrentX = 0.0;
     private double dragCurrentY = 0.0;
+    private PendingKeyframeDeletion pendingKeyframeDeletion;
+    private boolean openDeleteConfirmation;
     private long lastClickTimeMs = 0L;
     private double lastClickX = 0.0;
     private double lastClickY = 0.0;
@@ -118,7 +123,6 @@ public final class CameraPathEditController {
         boxDragging = false;
         gizmoMouseCaptured = false;
         wasGizmoDragging = false;
-        lastDeleteDown = false;
         lastGizmoPosition = null;
         lastClickTimeMs = 0L;
         previousPathRendererEnabled = CameraPathRenderer.getInstance().isEnabled();
@@ -139,12 +143,13 @@ public final class CameraPathEditController {
 
     public void deactivate() {
         active = false;
+        pendingKeyframeDeletion = null;
+        openDeleteConfirmation = false;
         lastLeftMouseDown = false;
         pendingWorldMouseDown = false;
         boxDragging = false;
         gizmoMouseCaptured = false;
         wasGizmoDragging = false;
-        lastDeleteDown = false;
         lastGizmoPosition = null;
         lastClickTimeMs = 0L;
         selectedKeyframe = null;
@@ -262,8 +267,6 @@ public final class CameraPathEditController {
         }
         wasGizmoDragging = draggingNow;
 
-        processDeleteShortcut(client);
-
         if (leftDown && !lastLeftMouseDown && GizmoManager.get().isHot()) {
             gizmoMouseCaptured = true;
         }
@@ -373,6 +376,13 @@ public final class CameraPathEditController {
     private void refreshCameraPathAfterUndo() {
         TimelineCameraController.getInstance().onKeyframeChanged();
         lastGizmoPosition = null;
+        if (active) {
+            if (selectedKeyframe != null && !containsActiveTrackKeyframe(selectedKeyframe)) {
+                selectedKeyframe = null;
+                GizmoManager.get().deactivate();
+            }
+            syncSelectionFromTimeline();
+        }
     }
 
     private void clearPendingGizmoTransaction() {
@@ -500,75 +510,99 @@ public final class CameraPathEditController {
         return GLFW.glfwGetMouseButton(client.getWindow().getHandle(), GLFW.GLFW_MOUSE_BUTTON_LEFT) == GLFW.GLFW_PRESS;
     }
 
-    private void processDeleteShortcut(MinecraftClient client) {
-        if (client == null || client.getWindow() == null) {
-            return;
-        }
-
-        boolean deleteDown = GLFW.glfwGetKey(client.getWindow().getHandle(), GLFW.GLFW_KEY_DELETE) == GLFW.GLFW_PRESS;
-        if (deleteDown && !lastDeleteDown) {
-            var imgui = DirectorServices.get().imgui();
-            boolean primaryItemActive = imgui.isPrimaryWindowInputActive() && ImGui.isAnyItemActive();
-            if (!(imgui.isPrimaryWindowTextInputActive() || primaryItemActive)) {
-                deleteSelectedKeyframes();
-            }
-        }
-        lastDeleteDown = deleteDown;
-    }
-
-    private void deleteSelectedKeyframes() {
+    public void requestDeleteSelectedKeyframes() {
+        TimelineModel model = getTimelineModel();
         TimelineTrack track = TimelineCameraController.getInstance().getActiveCameraTrack();
-        if (track == null || track.getType() != TrackType.CAMERA || track.isLocked()) {
+        if (!canDeleteKeyframes(model, track) || pendingKeyframeDeletion != null) {
             return;
         }
-
         Set<UUID> selectedIds = getSelectedCameraKeyframes().stream()
                 .map(CameraKeyframe::getId)
                 .collect(Collectors.toSet());
-        if (selectedIds.isEmpty()) {
-            return;
+        if (selectedIds.size() > 1) {
+            pendingKeyframeDeletion = new PendingKeyframeDeletion(model, track, selectedIds);
+            openDeleteConfirmation = true;
+        } else if (!selectedIds.isEmpty()) {
+            deleteKeyframes(model, track, selectedIds);
         }
-
-        int removed = 0;
-        for (TimelineSelectable selectable : new ArrayList<>(track.getAutomationKeyframes())) {
-            if (selectable == null || selectable.getId() == null || !selectedIds.contains(selectable.getId())) {
-                continue;
-            }
-            track.removeAutomationKeyframe(selectable.getId());
-            removed++;
-        }
-        for (com.director.timeline.model.camera.path.CameraPathClip pathClip : track.getCameraPathClips()) {
-            if (!(pathClip instanceof CustomPathClip customPathClip)) {
-                continue;
-            }
-            for (CameraKeyframe keyframe : new ArrayList<>(customPathClip.getKeyframes())) {
-                if (keyframe != null && selectedIds.contains(keyframe.getId())
-                        && customPathClip.removeKeyframe(keyframe.getId())) {
-                    removed++;
-                }
-            }
-        }
-
-        if (removed <= 0) {
-            return;
-        }
-
-        TimelineModel model = getTimelineModel();
-        if (model != null) {
-            model.clearSelection();
-            model.markDirty();
-        }
-        selectedKeyframe = null;
-        selectedOrbitClip = null;
-        selectedLinearClip = null;
-        selectedLinearEndpoint = null;
-        lastGizmoPosition = null;
-        if (GizmoManager.get().isActive()) {
-            GizmoManager.get().deactivate();
-        }
-        TimelineCameraController.getInstance().onKeyframeChanged();
-        LOGGER.info("[CameraPathEdit] Deleted {} selected camera keyframe(s)", removed);
     }
+
+    private boolean canDeleteKeyframes(TimelineModel model, TimelineTrack track) {
+        return active && model != null && model == getTimelineModel() && track != null
+                && track == TimelineCameraController.getInstance().getActiveCameraTrack()
+                && !track.isLocked() && !GizmoManager.get().isDraggingHandle();
+    }
+
+    public void renderDeleteConfirmation() {
+        String prefix = "gui.director.camera_path.delete.";
+        String popup = DirectorI18n.translate(prefix + "title") + "###CameraPathDeleteConfirmation";
+        if (openDeleteConfirmation) {
+            ImGui.openPopup(popup);
+            openDeleteConfirmation = false;
+        }
+        if (!ImGui.beginPopupModal(popup, ImGuiWindowFlags.AlwaysAutoResize)) {
+            pendingKeyframeDeletion = null;
+            return;
+        }
+        try {
+            PendingKeyframeDeletion pending = pendingKeyframeDeletion;
+            if (pending == null || !canDeleteKeyframes(pending.model(), pending.track())) {
+                pendingKeyframeDeletion = null;
+                ImGui.closeCurrentPopup();
+                return;
+            }
+            ImGui.text(DirectorI18n.translate(prefix + "message", pending.ids().size()));
+            if (ImGui.button(DirectorI18n.translate(prefix + "confirm"))) {
+                pendingKeyframeDeletion = null;
+                ImGui.closeCurrentPopup();
+                deleteKeyframes(pending.model(), pending.track(), pending.ids());
+                return;
+            }
+            ImGui.sameLine();
+            if (ImGui.button(DirectorI18n.translate(prefix + "cancel"))) {
+                pendingKeyframeDeletion = null;
+                ImGui.closeCurrentPopup();
+            }
+        } finally {
+            ImGui.endPopup();
+        }
+    }
+
+    private void deleteKeyframes(TimelineModel model, TimelineTrack track, Set<UUID> selectedIds) {
+        List<Object> keyframes = new ArrayList<>();
+        track.getAutomationKeyframes().stream()
+                .filter(keyframe -> keyframe != null && selectedIds.contains(keyframe.getId()))
+                .forEach(keyframes::add);
+        for (CameraPathClip path : track.getCameraPathClips()) {
+            if (path instanceof CustomPathClip custom) {
+                custom.getKeyframes().stream()
+                        .filter(keyframe -> selectedIds.contains(keyframe.getId()))
+                        .forEach(keyframes::add);
+            }
+        }
+        if (keyframes.isEmpty()) {
+            return;
+        }
+
+        List<Object> previousSelection = model.getSelectedItems();
+        TimelineCommandBridge.execute(new BatchDeleteSelectionCommand(model, keyframes) {
+            @Override
+            protected void doExecute() {
+                super.doExecute();
+                model.clearSelection();
+                refreshCameraPathAfterUndo();
+            }
+
+            @Override
+            protected void doUndo() {
+                super.doUndo();
+                model.addItemsToSelection(previousSelection, true);
+                refreshCameraPathAfterUndo();
+            }
+        });
+    }
+
+    private record PendingKeyframeDeletion(TimelineModel model, TimelineTrack track, Set<UUID> ids) {}
 
     private List<CameraKeyframe> getSelectedCameraKeyframes() {
         TimelineModel model = getTimelineModel();
@@ -883,7 +917,8 @@ public final class CameraPathEditController {
         }
 
         TimelineTrack track = TimelineCameraController.getInstance().getActiveCameraTrack();
-        if (track == null || track.getType() != TrackType.CAMERA) {
+        TimelineModel model = getTimelineModel();
+        if (model == null || track == null || track.getType() != TrackType.CAMERA || track.isLocked()) {
             return false;
         }
 
@@ -901,20 +936,22 @@ public final class CameraPathEditController {
 
         CameraKeyframe keyframe = getCameraKeyframe(hit, sample);
 
-        customPathClip.addKeyframe(keyframe);
-        TimelineCameraController.getInstance().onKeyframeChanged();
+        List<Object> previousSelection = model.getSelectedItems();
+        TimelineCommandBridge.execute(new AddCameraPathKeyframeCommand(model, customPathClip, keyframe) {
+            @Override
+            protected void doExecute() {
+                super.doExecute();
+                model.selectItem(keyframe, false);
+                syncSelectionFromTimeline();
+            }
 
-        TimelineModel model = getTimelineModel();
-        if (model != null) {
-            model.selectItem(keyframe, false);
-            model.markDirty();
-        }
-
-        selectedKeyframe = keyframe;
-        selectedOrbitClip = null;
-        selectedLinearClip = null;
-        selectedLinearEndpoint = null;
-        showGizmoFor(keyframe);
+            @Override
+            protected void doUndo() {
+                super.doUndo();
+                model.addItemsToSelection(previousSelection, true);
+                refreshCameraPathAfterUndo();
+            }
+        });
         return true;
     }
 

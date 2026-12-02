@@ -13,7 +13,8 @@ Panel 内仅保留**局部**快捷键（如 Timeline 内 Scrub、InlineRenamer �
 | Ctrl+Z | 撤销 | 已迁移 |
 | Ctrl+Y | 重做 | 已迁移 |
 | Delete | 删除选中 | 已迁移 |
-| 工具切换 (W/E/R 等) | 已迁移 |
+| 选择工具切换（1–5、V、B、Tab） | 已迁移 |
+| Gizmo 模式切换 | 使用工具栏 |
 
 ---
 

@@ -2187,7 +2187,6 @@ public final class DirectorLang {
         public static final String DESC_PROJECT_NEW = "gui.director.shortcuts.desc.project_new";
         public static final String DESC_PROJECT_RELOAD = "gui.director.shortcuts.desc.project_reload";
         public static final String DESC_PROJECT_SAVE = "gui.director.shortcuts.desc.project_save";
-        public static final String DESC_PROJECT_EXIT = "gui.director.shortcuts.desc.project_exit";
         public static final String DESC_PLAY_PAUSE = "gui.director.shortcuts.desc.play_pause";
         public static final String DESC_GO_TO_START = "gui.director.shortcuts.desc.go_to_start";
         public static final String DESC_GO_TO_END = "gui.director.shortcuts.desc.go_to_end";
@@ -2213,14 +2212,12 @@ public final class DirectorLang {
         public static final String DESC_GIZMO_ROTATE = "gui.director.shortcuts.desc.gizmo_rotate";
         public static final String DESC_GIZMO_SCALE = "gui.director.shortcuts.desc.gizmo_scale";
         public static final String DESC_GIZMO_LOOK_AT = "gui.director.shortcuts.desc.gizmo_look_at";
-        public static final String DESC_GIZMO_ACTOR_TOOLS = "gui.director.shortcuts.desc.gizmo_actor_tools";
         public static final String DESC_HELP_SHORTCUTS = "gui.director.shortcuts.desc.help_shortcuts";
         public static final String DESC_CANCEL_OR_CLEAR = "gui.director.shortcuts.desc.cancel_or_clear";
 
         public static final String KEY_CTRL_N = "gui.director.shortcuts.key.ctrl_n";
         public static final String KEY_CTRL_O = "gui.director.shortcuts.key.ctrl_o";
         public static final String KEY_CTRL_S = "gui.director.shortcuts.key.ctrl_s";
-        public static final String KEY_ALT_F4 = "gui.director.shortcuts.key.alt_f4";
         public static final String KEY_ENTER = "gui.director.shortcuts.key.enter";
         public static final String KEY_HOME = "gui.director.shortcuts.key.home";
         public static final String KEY_END = "gui.director.shortcuts.key.end";

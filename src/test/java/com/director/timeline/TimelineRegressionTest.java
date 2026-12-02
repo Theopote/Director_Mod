@@ -13,6 +13,7 @@ import com.director.timeline.model.entity.*;
 import com.director.timeline.model.camera.CameraKeyframe;
 import com.director.timeline.model.camera.path.CustomPathClip;
 import com.director.timeline.persistence.TimelineModelPersistence;
+import com.director.timeline.playback.time.TimeSample;
 import com.director.timeline.snapping.TimelineSnapping;
 import com.director.ui.timeline.audio.TimelineAudioService;
 import com.director.ui.timeline.commands.*;
@@ -39,6 +40,18 @@ class TimelineRegressionTest {
         TimelineCommandBridge.bind(history);
         TimelineAudioController.getInstance().setTimelineModel(model);
     }
+    @Test void sunElevationMapsToWorldTimeOnBothSidesOfTheDayWrap() {
+        for (float elevation : new float[] {-45f, 0f, 45f}) {
+            TimeSample rising = TimeSample.fromSunElevationAsTime(elevation, 90f);
+            TimeSample setting = TimeSample.fromSunElevationAsTime(elevation, 270f);
+
+            assertEquals(elevation, rising.getSunElevation(), 0.001f);
+            assertEquals(elevation, setting.getSunElevation(), 0.001f);
+            assertTrue(rising.getSkyAngle() < 0.5f);
+            assertTrue(setting.getSkyAngle() > 0.5f);
+        }
+    }
+
     @Test void timelineSchemaIsWrittenAndLegacyDtosAreMigrated() {
         var current = TimelineModelPersistence.toDTO(model, new TimelineViewportState());
         assertEquals(TimelineModelPersistence.CURRENT_SCHEMA_VERSION, current.schemaVersion);
