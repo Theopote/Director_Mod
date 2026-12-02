@@ -427,6 +427,51 @@ class CameraSystemRegressionTest {
         assertTrue(sampler.sample(2.5f).isEmpty());
     }
 
+    @Test void gapProbeDoesNotMutateRelativeOrbitClip() {
+        var track = new TimelineTrack("Camera", TrackType.CAMERA);
+        var orbit = new OrbitPathClip("Orbit", 0, 1, Vec3d.ZERO, 8, 0);
+        orbit.setRadiusMode(OrbitPathClip.RadiusMode.FROM_CURRENT_POSITION);
+        orbit.setStartAngleMode(OrbitPathClip.StartAngleMode.FROM_CURRENT_POSITION);
+        var next = new CustomPathClip("Next", 2, 3);
+        next.addKeyframe(key(2, 30));
+        track.addCameraPathClip(orbit);
+        track.addCameraPathClip(next);
+
+        var configuredRadius = orbit.getRadius();
+        var configuredAngle = orbit.getConfiguredStartAngle();
+        var runtime = CameraRuntime.getInstance();
+        var previous = runtime.getCurrentSample();
+        try {
+            runtime.updateCurrentSample(new CameraSample(new Vec3d(3, 0, 4), 0, 0, 0, 70,
+                    .1f, 1000, false, 10, 2.8f));
+            var sampler = new CameraTrackSampler();
+            sampler.setCameraTrack(track);
+            sampler.sample(1.5f).orElseThrow();
+            sampler.sample(1.75f).orElseThrow();
+            assertEquals(configuredRadius, orbit.getRadius());
+            assertEquals(configuredAngle, orbit.getConfiguredStartAngle());
+        } finally {
+            runtime.updateCurrentSample(previous);
+        }
+    }
+
+    @Test void actorFramingKeepsStableYawAtVerticalTarget() {
+        var id = java.util.UUID.randomUUID();
+        var track = new TimelineTrack("Camera", TrackType.CAMERA);
+        var clip = new CustomPathClip("Vertical", 0, 2);
+        var frame = key(0, 0);
+        frame.setRotation(new Vector3f(0, 33, 0));
+        clip.addKeyframe(frame);
+        clip.setLookAtActorId(id);
+        track.addCameraPathClip(clip);
+        var sampler = new CameraTrackSampler(() -> 70, (actor, time) -> new Vec3d(0, 10, 0));
+        sampler.setCameraTrack(track);
+
+        var sample = sampler.sample(1).orElseThrow();
+        assertEquals(33, sample.yaw(), 1e-4);
+        assertEquals(-89.5, sample.pitch(), 1e-4);
+    }
+
     @Test void gapAndDisabledClipReleaseTimelineOwner() throws Exception {
         var track=shot("A",100); var clip=track.getCameraPathClips().getFirst();
         clip.setStartTime(1); clip.setEndTime(2);

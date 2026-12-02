@@ -29,6 +29,11 @@ public final class CameraDepthOfField {
 
     private static SimpleFramebuffer colorCopy;
     private static GpuBuffer lensBuffer;
+    private static int cachedNearPlane;
+    private static int cachedFarPlane;
+    private static int cachedFocusDistance;
+    private static int cachedAperture;
+    private static boolean lensUploaded;
 
     private CameraDepthOfField() {}
 
@@ -47,14 +52,27 @@ public final class CameraDepthOfField {
         if (lensBuffer == null) {
             lensBuffer = device.createBuffer(() -> "Director DOF lens",
                     GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_COPY_DST, 16);
+            lensUploaded = false;
         }
 
         var encoder = device.createCommandEncoder();
-        try (var memory = MemoryStack.stackPush()) {
-            var lens = memory.malloc(16);
-            lens.putFloat(sample.nearPlane()).putFloat(sample.farPlane())
-                    .putFloat(sample.focusDistance()).putFloat(sample.aperture()).flip();
-            encoder.writeToBuffer(lensBuffer.slice(), lens);
+        int nearPlane = Float.floatToRawIntBits(sample.nearPlane());
+        int farPlane = Float.floatToRawIntBits(sample.farPlane());
+        int focusDistance = Float.floatToRawIntBits(sample.focusDistance());
+        int aperture = Float.floatToRawIntBits(sample.aperture());
+        if (!lensUploaded || nearPlane != cachedNearPlane || farPlane != cachedFarPlane
+                || focusDistance != cachedFocusDistance || aperture != cachedAperture) {
+            try (var memory = MemoryStack.stackPush()) {
+                var lens = memory.malloc(16);
+                lens.putFloat(sample.nearPlane()).putFloat(sample.farPlane())
+                        .putFloat(sample.focusDistance()).putFloat(sample.aperture()).flip();
+                encoder.writeToBuffer(lensBuffer.slice(), lens);
+            }
+            cachedNearPlane = nearPlane;
+            cachedFarPlane = farPlane;
+            cachedFocusDistance = focusDistance;
+            cachedAperture = aperture;
+            lensUploaded = true;
         }
         encoder.copyTextureToTexture(framebuffer.getColorAttachment(), colorCopy.getColorAttachment(),
                 0, 0, 0, 0, 0, width, height);
@@ -77,5 +95,6 @@ public final class CameraDepthOfField {
             lensBuffer.close();
             lensBuffer = null;
         }
+        lensUploaded = false;
     }
 }

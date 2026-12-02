@@ -582,8 +582,13 @@ public final class CameraTrackSampler {
         float pitch = sample.pitch();
         if (Double.isFinite(lengthSquared) && lengthSquared >= 1e-10) {
             double horizontal = Math.hypot(delta.x, delta.z);
-            if (horizontal >= 1e-5) yaw = (float) Math.toDegrees(Math.atan2(-delta.x, delta.z));
-            pitch = (float) Math.toDegrees(Math.atan2(-delta.y, horizontal));
+            if (horizontal >= 1e-5) {
+                yaw = (float) Math.toDegrees(Math.atan2(-delta.x, delta.z));
+                pitch = (float) Math.toDegrees(Math.atan2(-delta.y, horizontal));
+            } else {
+                yaw = lastSample != null ? lastSample.yaw() : sample.yaw();
+                pitch = Math.copySign(89.5f, (float) -delta.y);
+            }
         }
         return new CameraSample(position, yaw, pitch, sample.roll(), sample.fov(), sample.nearPlane(),
                 sample.farPlane(), sample.depthOfFieldEnabled(), sample.focusDistance(), sample.aperture());
@@ -613,7 +618,15 @@ public final class CameraTrackSampler {
      * 按时间线递归初始化前序片段，并采样其边界值。
      */
     private Optional<CameraSample> samplePredecessorAt(float timeSeconds, CameraPathClip predecessor) {
-        CameraPathClip activePathClip = predecessor;
+        CameraPathClip activePathClip = predecessor == null ? null : predecessor.copy();
+        if (predecessor instanceof com.director.timeline.model.camera.path.DollyPathClip original
+                && activePathClip instanceof com.director.timeline.model.camera.path.DollyPathClip copy) {
+            copy.setAlignStartToCurrentPosition(original.isAlignStartToCurrentPosition());
+        }
+        if (predecessor instanceof com.director.timeline.model.camera.path.CranePathClip original
+                && activePathClip instanceof com.director.timeline.model.camera.path.CranePathClip copy) {
+            copy.setAlignStartToCurrentPosition(original.isAlignStartToCurrentPosition());
+        }
 
         if (activePathClip == null) {
             if (keyframes.isEmpty()) {
