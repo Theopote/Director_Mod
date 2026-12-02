@@ -8,7 +8,9 @@ import net.minecraft.world.World;
 import net.minecraft.block.entity.BlockEntity;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * BlockStore：用于存储一个容器中的全部原始方块快照：
@@ -62,35 +64,12 @@ public class BlockStore {
      * 捕获某个 pos 当前世界中的方块 (state + be)
      */
     public void capture(World world, BlockPos pos) {
-        if (world == null || pos == null) {
+        if (world == null || pos == null || !isChunkLoaded(world, pos.getX() >> 4, pos.getZ() >> 4)) {
             return;
         }
-        
-        // 检查区块是否已加载
-        int chunkX = pos.getX() >> 4;
-        int chunkZ = pos.getZ() >> 4;
-        if (world instanceof net.minecraft.server.world.ServerWorld serverWorld) {
-            if (!serverWorld.getChunkManager().isChunkLoaded(chunkX, chunkZ)) {
-                return;
-            }
-        } else {
-            // 客户端世界使用 isChunkLoaded 检查
-            int chunkX2 = pos.getX() >> 4;
-            int chunkZ2 = pos.getZ() >> 4;
-            if (world.getChunkManager().getChunk(chunkX2, chunkZ2) == null) {
-                return;
-            }
-        }
-
-        BlockState state = world.getBlockState(pos);
-        NbtCompound tag = null;
-
-        BlockEntity be = world.getBlockEntity(pos);
-        if (be != null) {
-            tag = BlockEntityNbtIO.capture(world, be);
-        }
-
-        add(pos, new Entry(state, tag));
+        putCaptured(world, pos);
+        revision++;
+        com.director.core.container.visibility.ClientSectionInvalidation.getInstance().invalidateVisual(pos);
     }
 
     /** 
@@ -184,12 +163,49 @@ public class BlockStore {
      * 批量从世界中抓取方块快照（兼容旧代码）
      */
     public void addAllFromWorld(java.util.Collection<BlockPos> positions, World world) {
-        if (positions == null || world == null) {
+        if (positions == null || positions.isEmpty() || world == null) {
             return;
         }
+
+        Set<Long> loadedChunks = new HashSet<>();
+        Set<Long> missingChunks = new HashSet<>();
         for (BlockPos pos : positions) {
-            capture(world, pos);
+            if (pos == null) {
+                continue;
+            }
+            int chunkX = pos.getX() >> 4;
+            int chunkZ = pos.getZ() >> 4;
+            long chunkKey = (((long) chunkX) << 32) ^ (chunkZ & 0xffffffffL);
+            if (!loadedChunks.contains(chunkKey)) {
+                if (missingChunks.contains(chunkKey)) {
+                    continue;
+                }
+                if (!isChunkLoaded(world, chunkX, chunkZ)) {
+                    missingChunks.add(chunkKey);
+                    continue;
+                }
+                loadedChunks.add(chunkKey);
+            }
+            putCaptured(world, pos);
         }
+        if (!loadedChunks.isEmpty()) {
+            revision++;
+            com.director.core.container.visibility.ClientSectionInvalidation.getInstance().invalidateAllVisual();
+        }
+    }
+
+    private void putCaptured(World world, BlockPos pos) {
+        BlockState state = world.getBlockState(pos);
+        BlockEntity blockEntity = world.getBlockEntity(pos);
+        NbtCompound nbt = blockEntity != null ? BlockEntityNbtIO.capture(world, blockEntity) : null;
+        data.put(pos.toImmutable(), new Entry(state, nbt));
+    }
+
+    private static boolean isChunkLoaded(World world, int chunkX, int chunkZ) {
+        if (world instanceof net.minecraft.server.world.ServerWorld serverWorld) {
+            return serverWorld.getChunkManager().isChunkLoaded(chunkX, chunkZ);
+        }
+        return world.getChunkManager().getChunk(chunkX, chunkZ) != null;
     }
 
     /**

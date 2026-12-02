@@ -46,6 +46,10 @@ public class SelectionSet {
 
     public boolean add(BlockPos pos) {
         if (pos == null) return false;
+        if (all.size() >= SelectionLimits.maxBlocks()) {
+            warnLimitReached();
+            return false;
+        }
         boolean changed = all.add(pos);
         if (changed) notifyChanged();
         return changed;
@@ -53,6 +57,10 @@ public class SelectionSet {
 
     public boolean add(BlockPos pos, String layerKey) {
         if (pos == null) return false;
+        if (!all.contains(pos) && all.size() >= SelectionLimits.maxBlocks()) {
+            warnLimitReached();
+            return false;
+        }
         boolean changed = all.add(pos);
         if (layerKey != null) {
             layers.computeIfAbsent(layerKey, k -> new HashSet<>()).add(pos);
@@ -64,7 +72,16 @@ public class SelectionSet {
     public int addAll(Collection<BlockPos> positions) {
         if (positions == null || positions.isEmpty()) return 0;
         int before = all.size();
-        all.addAll(positions);
+        int remaining = SelectionLimits.remaining(before);
+        if (remaining == 0) {
+            warnLimitReached();
+            return 0;
+        }
+        for (BlockPos position : positions) {
+            if (position == null) continue;
+            if (all.add(position) && --remaining == 0) break;
+        }
+        if (remaining == 0) warnLimitReached();
         int added = all.size() - before;
         if (added > 0) notifyChanged();
         return added;
@@ -77,10 +94,15 @@ public class SelectionSet {
         if (layerKey != null) {
             layer = layers.computeIfAbsent(layerKey, k -> new HashSet<>());
         }
+        int remaining = SelectionLimits.remaining(all.size());
         for (BlockPos p : positions) {
             if (all.add(p)) {
                 added++;
                 if (layer != null) layer.add(p);
+                if (--remaining == 0) {
+                    warnLimitReached();
+                    break;
+                }
             }
         }
         if (added > 0) notifyChanged();
@@ -199,6 +221,17 @@ public class SelectionSet {
             } catch (RuntimeException e) {
                 LOGGER.warn("[SelectionSet] 选区监听器抛出异常，已忽略", e);
             }
+        }
+    }
+
+    private static volatile long lastLimitWarningNanos;
+
+    private static synchronized void warnLimitReached() {
+        long now = System.nanoTime();
+        if (now - lastLimitWarningNanos >= 5_000_000_000L) {
+            lastLimitWarningNanos = now;
+            LOGGER.warn("[SelectionSet] 选区已达到安全上限 {} 个方块，后续方块将被忽略",
+                    SelectionLimits.maxBlocks());
         }
     }
 

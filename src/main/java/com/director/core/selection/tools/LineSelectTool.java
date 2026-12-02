@@ -25,7 +25,7 @@ import java.util.Set;
 public final class LineSelectTool implements SelectionTool, SelectionOperationSupport {
     public static final String ID = "line";
     public static final int MAX_RADIUS = 32;
-    private static final int MAX_CANDIDATES = 500_000;
+    private static final int MAX_CANDIDATES = com.director.core.selection.SelectionLimits.maxBlocks();
     private static final int MAX_LENGTH = 4_096;
     private static final int BATCH_SIZE = 16_384;
     private static final long BATCH_BUDGET_NANOS = 2_000_000L;

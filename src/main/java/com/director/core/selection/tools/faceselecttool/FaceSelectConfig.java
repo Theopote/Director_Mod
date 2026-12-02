@@ -52,11 +52,12 @@ public final class FaceSelectConfig {
     private long frameBudgetNanos = DEFAULT_FRAME_BUDGET_NANOS;
 
     public int getMaxSelectionSize() {
-        return maxSelectionSize;
+        return Math.min(maxSelectionSize, com.director.core.selection.SelectionLimits.maxBlocks());
     }
 
     public void setMaxSelectionSize(int maxSelectionSize) {
-        this.maxSelectionSize = Math.max(1, Math.min(maxSelectionSize, 500_000));
+        this.maxSelectionSize = Math.max(1, Math.min(maxSelectionSize,
+                com.director.core.selection.SelectionLimits.maxBlocks()));
     }
 
     public boolean isIgnoreTransparent() {

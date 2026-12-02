@@ -49,7 +49,7 @@ public final class LassoSelectTask implements Runnable {
     private static final Set<LassoSelectTask> RUNNING_TASKS = ConcurrentHashMap.newKeySet();
 
     /** 防御性限制，避免一次性选区过大耗尽内存 */
-    private static final int MAX_BLOCKS = 500_000;
+    private static final int MAX_BLOCKS = com.director.core.selection.SelectionLimits.maxBlocks();
     private static final int BLOCKS_PER_BATCH = 4_096;
     private static final long BATCH_BUDGET_NANOS = 6_000_000L;
 

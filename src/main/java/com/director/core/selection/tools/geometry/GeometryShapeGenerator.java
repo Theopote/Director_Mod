@@ -13,15 +13,16 @@ public final class GeometryShapeGenerator {
     private GeometryShapeGenerator() {}
 
     public static Set<BlockPos> generate(BlockPos center, GeometryShape shape, GeometryConfig config) {
+        int limit = com.director.core.selection.SelectionLimits.maxBlocks();
         return switch (shape) {
-            case SPHERE -> fillSphere(center, config.getRadius(), config.isHollow());
-            case CYLINDER -> fillCylinder(center, config.getRadius(), config.getHeight(), config.isHollow());
-            case PYRAMID -> fillPyramid(center, config.getRadius(), config.getHeight(), config.isHollow());
-            case BOX -> fillBox(center, config.getRadius(), config.getHeight(), config.isHollow());
+            case SPHERE -> fillSphere(center, config.getRadius(), config.isHollow(), limit);
+            case CYLINDER -> fillCylinder(center, config.getRadius(), config.getHeight(), config.isHollow(), limit);
+            case PYRAMID -> fillPyramid(center, config.getRadius(), config.getHeight(), config.isHollow(), limit);
+            case BOX -> fillBox(center, config.getRadius(), config.getHeight(), config.isHollow(), limit);
         };
     }
 
-    private static Set<BlockPos> fillSphere(BlockPos center, double radius, boolean hollow) {
+    private static Set<BlockPos> fillSphere(BlockPos center, double radius, boolean hollow, int limit) {
         Set<BlockPos> result = new HashSet<>();
         int ri = (int) Math.ceil(radius);
         double radiusSq = radius * radius;
@@ -32,7 +33,7 @@ public final class GeometryShapeGenerator {
                 for (int dz = -ri; dz <= ri; dz++) {
                     double distanceSq = dx * dx + dy * dy + dz * dz;
                     if (distanceSq <= radiusSq && (!hollow || distanceSq >= innerSq)) {
-                        result.add(center.add(dx, dy, dz));
+                        if (!addLimited(result, center.add(dx, dy, dz), limit)) return result;
                     }
                 }
             }
@@ -40,7 +41,7 @@ public final class GeometryShapeGenerator {
         return result;
     }
 
-    private static Set<BlockPos> fillCylinder(BlockPos center, double radius, double height, boolean hollow) {
+    private static Set<BlockPos> fillCylinder(BlockPos center, double radius, double height, boolean hollow, int limit) {
         Set<BlockPos> result = new HashSet<>();
         int ri = (int) Math.ceil(radius);
         int hi = (int) Math.max(1, Math.floor(height / 2.0));
@@ -52,7 +53,7 @@ public final class GeometryShapeGenerator {
                 double distanceSq = dx * dx + dz * dz;
                 if (distanceSq <= radiusSq && (!hollow || distanceSq >= innerSq)) {
                     for (int dy = -hi; dy <= hi; dy++) {
-                        result.add(center.add(dx, dy, dz));
+                        if (!addLimited(result, center.add(dx, dy, dz), limit)) return result;
                     }
                 }
             }
@@ -60,7 +61,7 @@ public final class GeometryShapeGenerator {
         return result;
     }
 
-    private static Set<BlockPos> fillPyramid(BlockPos center, double radius, double height, boolean hollow) {
+    private static Set<BlockPos> fillPyramid(BlockPos center, double radius, double height, boolean hollow, int limit) {
         Set<BlockPos> result = new HashSet<>();
         int h = (int) Math.max(1, Math.ceil(height));
 
@@ -72,7 +73,7 @@ public final class GeometryShapeGenerator {
                     if (Math.abs(dx) <= layerRadius && Math.abs(dz) <= layerRadius) {
                         if (!hollow || dy == 0 || dy == h - 1
                             || Math.abs(dx) == ri || Math.abs(dz) == ri) {
-                            result.add(center.add(dx, dy, dz));
+                            if (!addLimited(result, center.add(dx, dy, dz), limit)) return result;
                         }
                     }
                 }
@@ -81,7 +82,7 @@ public final class GeometryShapeGenerator {
         return result;
     }
 
-    private static Set<BlockPos> fillBox(BlockPos center, double radius, double height, boolean hollow) {
+    private static Set<BlockPos> fillBox(BlockPos center, double radius, double height, boolean hollow, int limit) {
         Set<BlockPos> result = new HashSet<>();
         int r = (int) Math.ceil(radius);
         int halfHeight = (int) Math.max(1, Math.floor(height / 2.0));
@@ -90,11 +91,16 @@ public final class GeometryShapeGenerator {
             for (int dy = -halfHeight; dy <= halfHeight; dy++) {
                 for (int dz = -r; dz <= r; dz++) {
                     if (!hollow || Math.abs(dx) == r || Math.abs(dz) == r || Math.abs(dy) == halfHeight) {
-                        result.add(center.add(dx, dy, dz));
+                        if (!addLimited(result, center.add(dx, dy, dz), limit)) return result;
                     }
                 }
             }
         }
         return result;
+    }
+
+    private static boolean addLimited(Set<BlockPos> result, BlockPos position, int limit) {
+        result.add(position);
+        return result.size() < limit;
     }
 }

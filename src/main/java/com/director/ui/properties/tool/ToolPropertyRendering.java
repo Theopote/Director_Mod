@@ -182,7 +182,8 @@ public final class ToolPropertyRendering {
                 if (ImGui.isItemHovered()) ImGui.setTooltip("面选择在指定平面内扩散。自动模式由鼠标命中面决定。");
                 ctx.getIntBuffer1()[0] = tool.getMaxSelectionSize();
                 PropertyRow.field("最大方块数");
-                if (ImGui.sliderInt("##faceMaxBlocks", ctx.getIntBuffer1(), 100, 500_000))
+                if (ImGui.sliderInt("##faceMaxBlocks", ctx.getIntBuffer1(), 100,
+                        com.director.core.selection.SelectionLimits.maxBlocks()))
                     tool.setMaxSelectionSize(ctx.getIntBuffer1()[0]);
                 ctx.getIntBuffer2()[0] = tool.getStepSize();
                 PropertyRow.field("每帧步数");
@@ -378,7 +379,8 @@ public final class ToolPropertyRendering {
 
                     ctx.getIntBuffer2()[0] = tool.getMaxSelectionCount();
                     PropertyRow.field("最大选择数");
-                    if (ImGui.sliderInt("##clickMaxCount", ctx.getIntBuffer2(), 128, 200_000)) {
+                    if (ImGui.sliderInt("##clickMaxCount", ctx.getIntBuffer2(), 128,
+                            com.director.core.selection.SelectionLimits.maxBlocks())) {
                         tool.setMaxSelectionCount(ctx.getIntBuffer2()[0]);
                     }
                     if (ImGui.isItemHovered()) ImGui.setTooltip("限制单次双击扩选数量，避免大范围卡顿。");
@@ -556,7 +558,8 @@ public final class ToolPropertyRendering {
                 ImGui.indent();
                 ctx.getIntBuffer1()[0] = c.getMaxBlocks();
                 PropertyRow.field("最大方块数");
-                if (ImGui.sliderInt("##wandMaxBlocks", ctx.getIntBuffer1(), 100, 500_000)) { c.setMaxBlocks(ctx.getIntBuffer1()[0]); tool.requestPreviewRefresh(); }
+                if (ImGui.sliderInt("##wandMaxBlocks", ctx.getIntBuffer1(), 100,
+                        com.director.core.selection.SelectionLimits.maxBlocks())) { c.setMaxBlocks(ctx.getIntBuffer1()[0]); tool.requestPreviewRefresh(); }
                 if (ImGui.isItemHovered()) ImGui.setTooltip("防止选择过多方块影响性能");
                 
                 if (c.getSpreadMode() == MagicWandConfig.SpreadMode.CONNECTED_FLOOD) {

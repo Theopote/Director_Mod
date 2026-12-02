@@ -135,12 +135,20 @@ public final class BrushSelectTask implements Runnable {
                 if (pipeline == null) {
                     // 如果没有 pipeline，只检查非空气方块即可
                     result.add(pos);
+                    if (result.size() >= com.director.core.selection.SelectionLimits.maxBlocks()) {
+                        notifyCompleted(Collections.unmodifiableSet(result));
+                        return;
+                    }
                     continue;
                 }
 
                 // 如果有 pipeline，使用过滤器进一步筛选
                 if (pipeline.test(world, pos, state)) {
                     result.add(pos);
+                    if (result.size() >= com.director.core.selection.SelectionLimits.maxBlocks()) {
+                        notifyCompleted(Collections.unmodifiableSet(result));
+                        return;
+                    }
                 }
             }
 

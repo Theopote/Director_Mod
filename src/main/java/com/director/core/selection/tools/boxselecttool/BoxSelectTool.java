@@ -109,8 +109,12 @@ public class BoxSelectTool implements SelectionTool, SelectionOperationSupport {
 
         Box box = makeInclusiveBlockBox(firstCorner, pos);
         SelectionManager manager = DirectorServices.get().selection();
-        BoxScan scan = new BoxScan(world, box, manager.getEffectiveFilterPipeline()::test, Integer.MAX_VALUE);
-        pendingBox = new PendingBox(scan, box, isShiftDown ? SelectionOperation.ADD : operation);
+        SelectionOperation effectiveOperation = isShiftDown ? SelectionOperation.ADD : operation;
+        int scanLimit = effectiveOperation == SelectionOperation.ADD
+                ? SelectionLimits.remaining(manager.getSelectionSet().size())
+                : SelectionLimits.maxBlocks();
+        BoxScan scan = new BoxScan(world, box, manager.getEffectiveFilterPipeline()::test, scanLimit);
+        pendingBox = new PendingBox(scan, box, effectiveOperation);
         ToolPreviewManager.getInstance().setPreviewBox(box.expand(0.01));
         advanceBoxSelection(world);
         LOGGER.info("[BoxSelectTool] ✅ 两点式建盒完成: {} -> {}", firstCorner, pos);

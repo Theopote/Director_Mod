@@ -373,12 +373,13 @@ public class ClickSelectTool implements SelectionTool, SelectionOperationSupport
     }
 
     public int getMaxSelectionCount() {
-        return maxSelectionCount;
+        return Math.min(maxSelectionCount, com.director.core.selection.SelectionLimits.maxBlocks());
     }
 
     public void setMaxSelectionCount(int maxSelectionCount) {
         this.doubleClickPreset = DoubleClickPreset.CUSTOM;
-        this.maxSelectionCount = Math.max(128, Math.min(200_000, maxSelectionCount));
+        this.maxSelectionCount = Math.max(128, Math.min(
+                com.director.core.selection.SelectionLimits.maxBlocks(), maxSelectionCount));
     }
 
     public boolean isVisibleOnlySelection() {

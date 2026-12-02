@@ -38,7 +38,7 @@ public class ContainerDialogs {
 
     public void render() {
         if (state.isPendingDeletionRequested() && !ImGui.isPopupOpen("ConfirmDeletion")) {
-            LOGGER.info("[ContainerDialogs] pending deletion detected, opening ConfirmDeletion");
+            LOGGER.debug("[ContainerDialogs] pending deletion detected, opening ConfirmDeletion");
             ImGui.openPopup("ConfirmDeletion");
         }
         if (state.getPendingReleaseContainerId() != null && !ImGui.isPopupOpen("ConfirmRelease")) {
@@ -71,13 +71,9 @@ public class ContainerDialogs {
     }
 
     private void renderDeletionConfirmDialog() {
-        if (ImGui.isPopupOpen("ConfirmDeletion")) {
-            LOGGER.info("[ContainerDialogs] ConfirmDeletion requested");
-        }
         ImVec2 center = ImGui.getMainViewport().getCenter();
         ImGui.setNextWindowPos(center.x, center.y, ImGuiCond.Appearing, 0.5f, 0.5f);
         if (ImGui.beginPopupModal("ConfirmDeletion", ImGuiWindowFlags.AlwaysAutoResize)) {
-            LOGGER.info("[ContainerDialogs] ConfirmDeletion visible");
             ImGui.text(Icons.WARNING + " " + tr(DirectorLang.ContainerPanel.Dialog.DELETE_CONFIRM));
             ImGui.separator();
             if (ImGui.button(tr(DirectorLang.ContainerPanel.Dialog.CONFIRM_DELETE), 120, 0)) {

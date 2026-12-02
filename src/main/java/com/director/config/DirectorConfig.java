@@ -1,5 +1,7 @@
 package com.director.config;
 
+import com.director.core.selection.SelectionLimits;
+
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
@@ -66,6 +68,8 @@ public class DirectorConfig {
             public boolean enableOptimizations = true;
             public int warnBlocksPerContainer = 50000;
             public int maxBlocksPerContainer = 200000;
+            /** 选择工具生成的单个选区硬上限，超出后会安全截断。 */
+            public int maxSelectedBlocks = SelectionLimits.DEFAULT_MAX_BLOCKS;
             public int containerWorldBlocksPerTick = 3000;
             /** 推荐客户端 JVM 最大堆（MB）。低于此值仅提示，不阻止使用；大容器操作可能更卡。 */
             public int recommendedClientHeapMb = 8192;

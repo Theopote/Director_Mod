@@ -215,11 +215,12 @@ public final class MagicWandConfig {
     }
     
     public int getMaxBlocks() {
-        return maxBlocks;
+        return Math.min(maxBlocks, com.director.core.selection.SelectionLimits.maxBlocks());
     }
     
     public void setMaxBlocks(int maxBlocks) {
-        this.maxBlocks = Math.max(1, Math.min(maxBlocks, 1_000_000));
+        this.maxBlocks = Math.max(1, Math.min(maxBlocks,
+                com.director.core.selection.SelectionLimits.maxBlocks()));
     }
     
     public int getRange() {

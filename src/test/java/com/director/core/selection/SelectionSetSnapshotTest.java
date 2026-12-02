@@ -1,5 +1,6 @@
 package com.director.core.selection;
 
+import com.director.config.DirectorConfig;
 import net.minecraft.util.math.BlockPos;
 import org.junit.jupiter.api.Test;
 
@@ -60,6 +61,57 @@ class SelectionSetSnapshotTest {
         assertThrows(UnsupportedOperationException.class, () -> snapshot.clear());
         selection.clear();
         assertEquals(20_000, snapshot.size());
+    }
+
+    @Test
+    void capsSelectionAtConfiguredLimit() {
+        int previous = DirectorConfig.getConfig().performance.maxSelectedBlocks;
+        DirectorConfig.getConfig().performance.maxSelectedBlocks = 250;
+        try {
+            SelectionSet selection = new SelectionSet();
+            var blocks = new ArrayList<BlockPos>();
+            for (int x = 0; x < 500; x++) {
+                blocks.add(new BlockPos(x, 0, 0));
+            }
+            assertEquals(250, selection.addAll(blocks));
+            assertEquals(250, selection.size());
+            assertEquals(0, selection.addAll(blocks.subList(250, 500)));
+        } finally {
+            DirectorConfig.getConfig().performance.maxSelectedBlocks = previous;
+        }
+    }
+
+    @Test
+    void geometryGenerationStopsAtSelectionLimit() {
+        int previous = DirectorConfig.getConfig().performance.maxSelectedBlocks;
+        DirectorConfig.getConfig().performance.maxSelectedBlocks = 120;
+        try {
+            var config = new com.director.core.selection.tools.geometry.GeometryConfig();
+            config.setRadius(32);
+            config.setHeight(64);
+            var blocks = com.director.core.selection.tools.geometry.GeometryShapeGenerator.generate(
+                    BlockPos.ORIGIN,
+                    com.director.core.selection.tools.geometry.GeometryShape.BOX,
+                    config);
+            assertEquals(120, blocks.size());
+        } finally {
+            DirectorConfig.getConfig().performance.maxSelectedBlocks = previous;
+        }
+    }
+
+    @Test
+    void toolStateAlsoRespectsGlobalLimit() {
+        int previous = DirectorConfig.getConfig().performance.maxSelectedBlocks;
+        DirectorConfig.getConfig().performance.maxSelectedBlocks = 32;
+        try {
+            SelectionState state = SelectionState.empty();
+            for (int x = 0; x < 100; x++) {
+                state.addBlock(new BlockPos(x, 0, 0));
+            }
+            assertEquals(32, state.size());
+        } finally {
+            DirectorConfig.getConfig().performance.maxSelectedBlocks = previous;
+        }
     }
 
     private static final class CountingBlockPos extends BlockPos {

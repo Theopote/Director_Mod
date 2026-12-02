@@ -43,7 +43,7 @@ public class SelectionState {
         SelectionState state = new SelectionState("unknown");
         // 创建副本以避免并发修改异常
         synchronized (blocks) {
-            state.selectedBlocks.addAll(new HashSet<>(blocks));
+            state.addBlocks(new HashSet<>(blocks));
         }
         return state;
     }
@@ -52,7 +52,7 @@ public class SelectionState {
         SelectionState state = new SelectionState(toolId);
         // 创建副本以避免并发修改异常
         synchronized (blocks) {
-            state.selectedBlocks.addAll(new HashSet<>(blocks));
+            state.addBlocks(new HashSet<>(blocks));
         }
         return state;
     }
@@ -60,13 +60,18 @@ public class SelectionState {
     // ========== 方块管理 ==========
     
     public void addBlock(BlockPos pos) {
+        if (selectedBlocks.size() >= SelectionLimits.maxBlocks() && !selectedBlocks.contains(pos)) {
+            return;
+        }
         selectedBlocks.add(pos);
         blockMetadata.put(pos, new SelectionMetadata());
     }
 
     public void addBlocks(Collection<BlockPos> blocks) {
-        selectedBlocks.addAll(blocks);
         for (BlockPos pos : blocks) {
+            if (pos == null) continue;
+            if (selectedBlocks.size() >= SelectionLimits.maxBlocks() && !selectedBlocks.contains(pos)) break;
+            selectedBlocks.add(pos);
             blockMetadata.putIfAbsent(pos, new SelectionMetadata());
         }
     }
