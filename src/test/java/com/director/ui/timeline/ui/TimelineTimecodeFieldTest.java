@@ -1,5 +1,6 @@
 package com.director.ui.timeline.ui;
 
+import com.director.ui.theme.UITheme;
 import imgui.ImGui;
 import imgui.ImGuiIO;
 import imgui.flag.ImGuiKey;
@@ -45,11 +46,14 @@ class TimelineTimecodeFieldTest {
         ImGui.setNextWindowPos(0, 0);
         ImGui.setNextWindowSize(600, 400);
         ImGui.begin("timecode test", ImGuiWindowFlags.NoSavedSettings);
+        TimelineControlBar.pushControlBarStyle();
         ImGui.setNextItemWidth(200);
         boolean changed = slider ? field.slider("##time", value, 0, 86400)
                 : field.drag("##time", value, 0.5f, 0, 86400);
+        assertEquals(UITheme.Spacing.BUTTON_HEIGHT, ImGui.getItemRectSizeY(), 0.01f);
         x = (ImGui.getItemRectMinX() + ImGui.getItemRectMaxX()) / 2;
         y = (ImGui.getItemRectMinY() + ImGui.getItemRectMaxY()) / 2;
+        ImGui.popStyleVar(2);
         ImGui.end();
         ImGui.endFrame();
         return changed;

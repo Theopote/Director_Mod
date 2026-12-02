@@ -127,8 +127,7 @@ public class TimelineControlBar {
      * 渲染控制栏
      */
     public void render() {
-        ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing, UITheme.Spacing.ELEMENT_SPACING, UITheme.Spacing.ELEMENT_SPACING);
-        ImGui.pushStyleVar(ImGuiStyleVar.FramePadding, UITheme.Spacing.BUTTON_PADDING_X, UITheme.Spacing.BUTTON_PADDING_Y);
+        pushControlBarStyle();
 
         // ========== 轨道管理按钮 ==========
         if (ImGui.button(btnLabel(Icons.ADD, DirectorLang.Timeline.NEW_TRACK), 0, UITheme.Spacing.BUTTON_HEIGHT)) {
@@ -415,6 +414,12 @@ public class TimelineControlBar {
      */
     public void setCommands(com.director.ui.commands.UICommandFacade commands) {
         this.commands = commands;
+    }
+
+    static void pushControlBarStyle() {
+        ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing, UITheme.Spacing.ELEMENT_SPACING, UITheme.Spacing.ELEMENT_SPACING);
+        float paddingY = Math.max(0f, (UITheme.Spacing.BUTTON_HEIGHT - ImGui.getFontSize()) / 2f);
+        ImGui.pushStyleVar(ImGuiStyleVar.FramePadding, UITheme.Spacing.BUTTON_PADDING_X, paddingY);
     }
 
     private static float timecodeFieldWidth(float maxTime) {
