@@ -1,5 +1,6 @@
 package com.director.ui.video;
 
+import com.director.i18n.DirectorI18n;
 import com.director.ui.feedback.InlineNotice;
 import com.director.ui.theme.UITheme;
 import com.director.ui.DirectorUIManager;
@@ -17,7 +18,7 @@ public final class VideoExportProgressOverlay {
 
     private volatile boolean visible = false;
     private volatile float progress = 0f; // 0~1
-    private volatile String message = "准备中...";
+    private volatile String message = DirectorI18n.translate("gui.director.video_export.progress.preparing");
     private enum Status { RUNNING, CANCELING, SUCCEEDED, FAILED, CANCELED }
     private volatile Status status = Status.RUNNING;
     private volatile long startedAt;
@@ -30,7 +31,7 @@ public final class VideoExportProgressOverlay {
     public synchronized void show() {
         visible = true;
         progress = 0f;
-        message = "准备中...";
+        message = DirectorI18n.translate("gui.director.video_export.progress.preparing");
         startedAt = System.nanoTime();
         elapsedAtFinish = 0;
         status = Status.RUNNING;
@@ -56,14 +57,14 @@ public final class VideoExportProgressOverlay {
     }
 
     public synchronized void setCanceled(String message) {
-        this.message = message == null ? "导出已取消。" : message;
+        this.message = message == null ? DirectorI18n.translate("gui.director.video_export.progress.canceled") : message;
         elapsedAtFinish = System.nanoTime() - startedAt;
         status = Status.CANCELED;
     }
 
     private synchronized boolean beginCancel() {
         if (status != Status.RUNNING) return false;
-        message = "正在取消，清理临时输出...";
+        message = DirectorI18n.translate("gui.director.video_export.progress.cleanup");
         status = Status.CANCELING;
         return true;
     }
@@ -85,34 +86,35 @@ public final class VideoExportProgressOverlay {
 
         Status current = status;
         boolean finished = current == Status.SUCCEEDED || current == Status.FAILED || current == Status.CANCELED;
-        if (ImGui.begin(Icons.VIDEO + " 视频导出进度##VideoExportProgressOverlay", flags)) {
+        if (ImGui.begin(Icons.VIDEO + " " + DirectorI18n.translate("gui.director.video_export.progress.title") + "###VideoExportProgressOverlay", flags)) {
             if (!finished) {
-                ImGui.text("渲染进度：");
+                ImGui.text(DirectorI18n.translate("gui.director.video_export.progress.rendering"));
                 ImGui.progressBar(progress, -1, 0, String.format("%.0f%%", progress * 100f));
             } else {
                 if (current == Status.SUCCEEDED) {
-                    UITheme.colored(UITheme.Semantic.SUCCESS, Icons.CHECK + " 导出完成");
+                    UITheme.colored(UITheme.Semantic.SUCCESS, Icons.CHECK + " " + DirectorI18n.translate("gui.director.video_export.progress.status_done"));
                 } else if (current == Status.CANCELED) {
-                    InlineNotice.draw(InlineNotice.Level.WARNING, "导出已取消");
+                    InlineNotice.draw(InlineNotice.Level.WARNING, DirectorI18n.translate("gui.director.video_export.progress.status_canceled"));
                 } else {
-                    UITheme.colored(UITheme.Semantic.DANGER, Icons.ERROR + " 导出失败");
+                    UITheme.colored(UITheme.Semantic.DANGER, Icons.ERROR + " " + DirectorI18n.translate("gui.director.video_export.progress.status_failed"));
                 }
             }
             if (message != null && !message.isBlank()) {
                 ImGui.textWrapped(message);
             }
             long elapsed = finished ? elapsedAtFinish : System.nanoTime() - startedAt;
-            ImGui.textDisabled("已用时：" + java.util.concurrent.TimeUnit.NANOSECONDS.toSeconds(Math.max(0, elapsed)) + " 秒");
-            ImGui.textDisabled("导出期间镜头跟随采样；已锁定玩家移动、转向和场景点击。");
+            ImGui.textDisabled(DirectorI18n.translate("gui.director.video_export.progress.elapsed",
+                    java.util.concurrent.TimeUnit.NANOSECONDS.toSeconds(Math.max(0, elapsed))));
+            ImGui.textDisabled(DirectorI18n.translate("gui.director.video_export.progress.input_locked"));
 
             if (!finished) {
                 ImGui.beginDisabled(current == Status.CANCELING);
-                if (ImGui.button(current == Status.CANCELING ? "正在取消..." : Icons.CLOSE + " 取消导出")) {
+                if (ImGui.button(current == Status.CANCELING ? DirectorI18n.translate("gui.director.video_export.progress.canceling") : Icons.CLOSE + " " + DirectorI18n.translate("gui.director.video_export.progress.cancel"))) {
                     if (uiManager != null && beginCancel()) uiManager.requestCancelVideoExport();
                 }
                 ImGui.endDisabled();
             } else {
-                if (ImGui.button(Icons.CLOSE + " 关闭")) {
+                if (ImGui.button(Icons.CLOSE + " " + DirectorI18n.translate("gui.director.video_export.progress.close"))) {
                     hide();
                 }
             }

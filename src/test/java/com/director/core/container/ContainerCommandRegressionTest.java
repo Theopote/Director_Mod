@@ -388,6 +388,36 @@ class ContainerCommandRegressionTest {
         assertEquals(name + " renamed", container.getName());
     }
 
+    @Test
+    void swapRejectedAfterExecutionKeepsUndoAvailable() {
+        Container first = register("first swap", ContainerType.GENERAL);
+        Container second = register("second swap", ContainerType.GENERAL);
+        TimelineCommandHistory history = new TimelineCommandHistory();
+        history.executeCommand(new ContainerTimelineCommandAdapter(
+                new com.director.core.container.commands.SwapContainersCommand(manager, first.getId(), second.getId())));
+        second.setLocked(true);
+        try {
+            assertFalse(history.undo());
+            assertEquals(1, history.getUndoSize());
+        } finally {
+            second.setLocked(false);
+        }
+        assertTrue(history.undo());
+    }
+
+    @Test
+    void removeAndUndoBlockWithoutSnapshot() {
+        Container container = register("without snapshot", ContainerType.GENERAL);
+        container.addBlocks(List.of(BlockPos.ORIGIN));
+        var command = new com.director.core.container.commands.RemoveBlocksFromContainerCommand(
+                container, List.of(BlockPos.ORIGIN));
+        assertEquals(ContainerCommand.Result.APPLIED, command.executeResult());
+        assertFalse(container.containsBlock(BlockPos.ORIGIN));
+        assertEquals(ContainerCommand.Result.APPLIED, command.undoResult());
+        assertTrue(container.containsBlock(BlockPos.ORIGIN));
+        assertNull(container.getBlockStore().get(BlockPos.ORIGIN));
+    }
+
     private Container register(String name, ContainerType type) {
         Container container = manager.createContainer(name + "-" + System.nanoTime(), type);
         created.add(container);

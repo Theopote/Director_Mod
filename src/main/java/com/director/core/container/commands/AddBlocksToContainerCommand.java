@@ -39,6 +39,12 @@ public class AddBlocksToContainerCommand implements ContainerCommand {
     
     @Override
     public void execute() {
+        executeResult();
+    }
+
+    @Override
+    public Result executeResult() {
+        if (container.isLocked() || container.isGroup()) return Result.REJECTED;
         actuallyAdded.clear();
         Collection<BlockPos> acceptedBlocks = filterUnownedBlocks();
         ContainerManager manager = DirectorServices.get().containers();
@@ -55,9 +61,11 @@ public class AddBlocksToContainerCommand implements ContainerCommand {
         container.addBlocks(acceptedBlocks);
         actuallyAdded.removeIf(pos -> pos == null || !container.containsBlock(pos));
         
+        if (actuallyAdded.isEmpty()) return Result.NO_CHANGE;
+
         // 捕获方块快照
         if (world != null) {
-            container.getBlockStore().addAllFromWorld(acceptedBlocks, world);
+            container.getBlockStore().addAllFromWorld(actuallyAdded, world);
         }
 
         syncHiddenContainer();
@@ -65,10 +73,18 @@ public class AddBlocksToContainerCommand implements ContainerCommand {
         // v5.2: 如果容器是隐藏状态，可见性由ContainerVisibilityService管理
         LOGGER.debug("[AddBlocksToContainerCommand] 添加 {} 个方块到容器 {}", 
             blocksToAdd.size(), container.getName());
+        return Result.APPLIED;
     }
     
     @Override
     public void undo() {
+        undoResult();
+    }
+
+    @Override
+    public Result undoResult() {
+        if (container.isLocked()) return Result.REJECTED;
+        if (actuallyAdded.isEmpty()) return Result.NO_CHANGE;
         // 移除方块
         releaseFromHiddenContainer(actuallyAdded);
         for (BlockPos pos : actuallyAdded) {
@@ -78,6 +94,7 @@ public class AddBlocksToContainerCommand implements ContainerCommand {
         // v5.2: 如果容器是隐藏状态，可见性由ContainerVisibilityService管理
         LOGGER.debug("[AddBlocksToContainerCommand] 撤销：从容器 {} 移除 {} 个方块", 
             container.getName(), blocksToAdd.size());
+        return Result.APPLIED;
     }
     
     @Override

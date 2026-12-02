@@ -22,22 +22,32 @@ public class SwapContainersCommand implements ContainerCommand {
 
     @Override
     public void execute() {
+        executeResult();
+    }
+
+    @Override
+    public Result executeResult() {
         Container first = manager.getContainer(firstId);
         Container second = manager.getContainer(secondId);
         if (first == null || second == null || first == second) {
-            return;
+            return first == null || second == null ? Result.REJECTED : Result.NO_CHANGE;
         }
-        manager.swapContainers(first, second);
+        return manager.swapContainers(first, second) ? Result.APPLIED : Result.REJECTED;
     }
 
     @Override
     public void undo() {
+        undoResult();
+    }
+
+    @Override
+    public Result undoResult() {
         Container first = manager.getContainer(firstId);
         Container second = manager.getContainer(secondId);
         if (first == null || second == null || first == second) {
-            return;
+            return first == null || second == null ? Result.REJECTED : Result.NO_CHANGE;
         }
-        manager.swapContainers(first, second);
+        return manager.swapContainers(first, second) ? Result.APPLIED : Result.REJECTED;
     }
 
     @Override

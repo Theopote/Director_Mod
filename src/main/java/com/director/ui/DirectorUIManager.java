@@ -1,6 +1,7 @@
 package com.director.ui;
 
 import com.director.core.DirectorServices;
+import com.director.i18n.DirectorI18n;
 import com.director.ui.panels.IPanel;
 import com.director.ui.panels.MenuBarPanel;
 import com.director.ui.panels.ToolbarPanel;
@@ -680,7 +681,7 @@ public class DirectorUIManager {
         }
 
         videoExportProgressOverlay.show();
-        videoExportProgressOverlay.setProgress(0f, "已提交导出任务，准备中...");
+        videoExportProgressOverlay.setProgress(0f, DirectorI18n.translate("gui.director.video_export.progress.preparing"));
         LOGGER.info("[VideoExport] 用户请求开始导出：{}", settings.outputPath);
 
         VideoExportManager.getInstance().start(settings, new VideoExportManager.ProgressListener() {
@@ -698,10 +699,10 @@ public class DirectorUIManager {
             @Override
             public void onCompleted(boolean success, String errorMessage) {
                 if (success) {
-                    videoExportProgressOverlay.setFinished(true, "导出完成");
+                    videoExportProgressOverlay.setFinished(true, DirectorI18n.translate("gui.director.video_export.progress.status_done"));
                     LOGGER.info("[VideoExport] 导出完成: {}", settings.outputPath);
                 } else {
-                    String msg = errorMessage != null ? errorMessage : "导出失败";
+                    String msg = errorMessage != null ? errorMessage : DirectorI18n.translate("gui.director.video_export.progress.status_failed");
                     // 失败时不要立刻 hide，否则用户会感觉“点了没反应”
                     videoExportProgressOverlay.setFinished(false, msg);
                     LOGGER.warn("[VideoExport] {}", msg);

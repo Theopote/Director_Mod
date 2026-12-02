@@ -24,6 +24,7 @@ public class RemoveBlocksFromContainerCommand implements ContainerCommand {
     private static final Logger LOGGER = LoggerFactory.getLogger(RemoveBlocksFromContainerCommand.class);
     
     private final Container container;
+    private final java.util.Set<BlockPos> blocksToRemove;
     private final Map<BlockPos, BlockStore.Entry> removedBlocks;
     
     public RemoveBlocksFromContainerCommand(Container container, 
@@ -31,17 +32,24 @@ public class RemoveBlocksFromContainerCommand implements ContainerCommand {
         this.container = container;
         this.removedBlocks = new HashMap<>();
         
-        // 保存被移除方块的快照
-        for (BlockPos pos : blocksToRemove) {
-            BlockStore.Entry entry = container.getBlockStore().get(pos);
-            if (entry != null) {
-                removedBlocks.put(pos, entry);
-            }
-        }
+        this.blocksToRemove = new java.util.HashSet<>(blocksToRemove);
     }
     
     @Override
     public void execute() {
+        executeResult();
+    }
+
+    @Override
+    public Result executeResult() {
+        if (container.isLocked() || container.isGroup()) return Result.REJECTED;
+        removedBlocks.clear();
+        for (BlockPos pos : blocksToRemove) {
+            if (pos != null && container.containsBlock(pos)) {
+                removedBlocks.put(pos, container.getBlockStore().get(pos));
+            }
+        }
+        if (removedBlocks.isEmpty()) return Result.NO_CHANGE;
         releaseFromHiddenContainer();
 
         // 移除方块
@@ -52,10 +60,18 @@ public class RemoveBlocksFromContainerCommand implements ContainerCommand {
         // v5.2: 如果容器是隐藏状态，可见性由ContainerVisibilityService管理
         LOGGER.debug("[RemoveBlocksFromContainerCommand] 从容器 {} 移除 {} 个方块", 
             container.getName(), removedBlocks.size());
+        return Result.APPLIED;
     }
     
     @Override
     public void undo() {
+        undoResult();
+    }
+
+    @Override
+    public Result undoResult() {
+        if (container.isLocked() || container.isGroup()) return Result.REJECTED;
+        if (removedBlocks.isEmpty()) return Result.NO_CHANGE;
         // 恢复方块
         container.addBlocks(removedBlocks.keySet());
         
@@ -64,13 +80,14 @@ public class RemoveBlocksFromContainerCommand implements ContainerCommand {
         for (Map.Entry<BlockPos, BlockStore.Entry> entry : removedBlocks.entrySet()) {
             BlockStore.Entry snapshot = entry.getValue();
             // 直接使用 Entry 恢复
-            store.raw().put(entry.getKey(), snapshot);
+            if (snapshot != null) store.raw().put(entry.getKey(), snapshot);
         }
         syncHiddenContainer();
         
         // v5.2: 如果容器是隐藏状态，可见性由ContainerVisibilityService管理
         LOGGER.debug("[RemoveBlocksFromContainerCommand] 撤销：恢复容器 {} 的 {} 个方块", 
             container.getName(), removedBlocks.size());
+        return Result.APPLIED;
     }
     
     @Override

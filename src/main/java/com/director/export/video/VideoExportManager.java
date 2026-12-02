@@ -1,5 +1,6 @@
 package com.director.export.video;
 
+import com.director.i18n.DirectorI18n;
 import com.director.timeline.model.TimelineModel;
 import com.director.timeline.playback.TimelinePlaybackSampler;
 import com.director.ui.timeline.playback.PlaybackOrchestrator;
@@ -83,7 +84,7 @@ public final class VideoExportManager {
         if (exporting.get()) {
             LOGGER.warn("[VideoExport] 已有导出任务在运行，忽略 start()");
             // 重要：不要“静默忽略”，否则 UI 看起来像“点了没反应”
-            listener.onCompleted(false, "已有导出任务正在运行，请先取消或等待完成。");
+            listener.onCompleted(false, DirectorI18n.translate("gui.director.video_export.progress.busy"));
             return;
         }
         if (!settings.validate()) {
@@ -99,10 +100,10 @@ public final class VideoExportManager {
             var savedCameraState = new java.util.concurrent.atomic.AtomicReference<
                     com.director.timeline.playback.camera.TimelineCameraController.ExportState>();
             var savedPlaybackState = new java.util.concurrent.atomic.AtomicReference<VideoExportPlaybackState>();
-            var outcome = new java.util.concurrent.atomic.AtomicReference<>(new Outcome(false, false, "导出未完成"));
+            var outcome = new java.util.concurrent.atomic.AtomicReference<>(new Outcome(false, false, DirectorI18n.translate("gui.director.video_export.progress.incomplete")));
             try {
                 var client = net.minecraft.client.MinecraftClient.getInstance();
-                if (client == null) throw new IllegalStateException("客户端不可用");
+                if (client == null) throw new IllegalStateException(DirectorI18n.translate("gui.director.video_export.progress.client_unavailable"));
                 client.submit(() -> {
                     checkCanceled();
                     TimelineModel model = TimelinePlaybackSampler.resolveModel();
@@ -130,7 +131,7 @@ public final class VideoExportManager {
                 }, this).run();
             } catch (Exception e) {
                 LOGGER.error("[VideoExport] 导出任务异常", e);
-                outcome.set(new Outcome(false, isCancelRequested(), isCancelRequested() ? "导出已取消。" : "导出失败：" + e.getMessage()));
+                outcome.set(new Outcome(false, isCancelRequested(), isCancelRequested() ? DirectorI18n.translate("gui.director.video_export.progress.canceled") : DirectorI18n.translate("gui.director.video_export.progress.failed", e.getMessage())));
             } finally {
                 Runnable restore = () -> {
                     // Release ownership on the client thread, with admission locked until restoration ends.
@@ -171,7 +172,7 @@ public final class VideoExportManager {
                             LOGGER.error("[VideoExport] 重同步渲染覆盖失败", e);
                         }
                         if (restoreFailure != null) {
-                            outcome.set(new Outcome(false, false, "导出收尾失败：" + restoreFailure.getMessage()));
+                            outcome.set(new Outcome(false, false, DirectorI18n.translate("gui.director.video_export.progress.restore_failed", restoreFailure.getMessage())));
                         }
                     }
                     Outcome result = outcome.get();
@@ -184,7 +185,7 @@ public final class VideoExportManager {
                         client.execute(restore);
                     } catch (Exception e) {
                         LOGGER.error("[VideoExport] 无法提交客户端收尾任务", e);
-                        outcome.set(new Outcome(false, false, "导出收尾失败：" + e.getMessage()));
+                        outcome.set(new Outcome(false, false, DirectorI18n.translate("gui.director.video_export.progress.restore_failed", e.getMessage())));
                         exporting.set(false);
                         activeEncoder = null;
                         Outcome result = outcome.get();

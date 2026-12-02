@@ -717,24 +717,24 @@ public class ContainerManager {
         fireContainerMoved(container, newParent);
     }
 
-    public void swapContainers(Container first, Container second) {
+    public boolean swapContainers(Container first, Container second) {
         if (first == null || second == null || first == second) {
-            return;
+            return false;
         }
         if (!requireEditableTree(first, "交换") || !requireEditableTree(second, "交换")) {
-            return;
+            return false;
         }
         Container oldParentA = first.getParent();
         Container oldParentB = second.getParent();
         if ((oldParentA != null && !isEditable(oldParentA))
                 || (oldParentB != null && !isEditable(oldParentB))) {
             LOGGER.warn("[ContainerManager] 拒绝交换：源父容器未注册或已锁定");
-            return;
+            return false;
         }
         if (oldParentA != oldParentB
                 && (first.isDescendantOf(second) || second.isDescendantOf(first))) {
             LOGGER.warn("[ContainerManager] 拒绝交换祖先与后代容器：{} / {}", first.getName(), second.getName());
-            return;
+            return false;
         }
 
         Container parentA;
@@ -750,7 +750,7 @@ public class ContainerManager {
             indexA = parentA != null ? parentA.indexOfChild(first) : listA.indexOf(first);
             indexB = parentB != null ? parentB.indexOfChild(second) : listB.indexOf(second);
             if (indexA < 0 || indexB < 0) {
-                return;
+                return false;
             }
 
             if (listA == listB) {
@@ -783,6 +783,7 @@ public class ContainerManager {
 
         fireContainerMoved(first, parentB);
         fireContainerMoved(second, parentA);
+        return true;
     }
     
     // ========== 选中管理 ==========

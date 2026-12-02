@@ -32,9 +32,14 @@ public class BatchSetContainerStateCommand implements ContainerCommand {
 
     @Override
     public void execute() {
+        executeResult();
+    }
+
+    @Override
+    public Result executeResult() {
         List<Container> resolved = resolveEditableTargets("批量切换可见性");
         if (resolved == null || newState == null) {
-            return;
+            return Result.REJECTED;
         }
         oldStates.clear();
         Map<UUID, ContainerState> newStates = new LinkedHashMap<>();
@@ -42,12 +47,17 @@ public class BatchSetContainerStateCommand implements ContainerCommand {
             oldStates.put(container.getId(), container.getState());
             newStates.put(container.getId(), newState);
         }
-        applyStates(newStates, "批量切换可见性");
+        return applyStates(newStates, "批量切换可见性");
     }
 
     @Override
     public void undo() {
-        applyStates(oldStates, "撤销批量可见性修改");
+        undoResult();
+    }
+
+    @Override
+    public Result undoResult() {
+        return applyStates(oldStates, "撤销批量可见性修改");
     }
 
     private List<Container> resolveEditableTargets(String action) {
@@ -61,9 +71,9 @@ public class BatchSetContainerStateCommand implements ContainerCommand {
         return manager.requireAllEditable(resolved, action) ? resolved : null;
     }
 
-    private void applyStates(Map<UUID, ContainerState> states, String action) {
+    private Result applyStates(Map<UUID, ContainerState> states, String action) {
         if (states.isEmpty()) {
-            return;
+            return Result.NO_CHANGE;
         }
         List<Container> targets = new ArrayList<>();
         for (UUID id : states.keySet()) {
@@ -72,8 +82,12 @@ public class BatchSetContainerStateCommand implements ContainerCommand {
                 targets.add(container);
             }
         }
-        if (!manager.requireAllEditable(targets, action)) {
-            return;
+        if (targets.size() != states.size() || !manager.requireAllEditable(targets, action)) {
+            return Result.REJECTED;
+        }
+
+        if (targets.stream().noneMatch(container -> container.getState() != states.get(container.getId()))) {
+            return Result.NO_CHANGE;
         }
 
         Set<Container> affectedLeaves = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -85,6 +99,7 @@ public class BatchSetContainerStateCommand implements ContainerCommand {
             container.setState(states.get(container.getId()), false);
         }
         for (Container leaf : affectedLeaves) leaf.refreshEffectiveVisibility(oldVisibility.get(leaf));
+        return Result.APPLIED;
     }
 
     private static void collectLeaves(Container container, Set<Container> leaves) {

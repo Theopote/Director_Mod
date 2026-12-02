@@ -20,23 +20,46 @@ public class SetContainerPresetCommand implements ContainerCommand {
         this.manager = manager;
         this.containerId = container.getId();
         this.newPreset = newPreset != null ? newPreset.copy() : ContainerAnimationPreset.defaultPreset();
-        this.oldPreset = container.getDefaultAnimationPreset().copy();
     }
 
     @Override
     public void execute() {
+        executeResult();
+    }
+
+    @Override
+    public Result executeResult() {
         Container container = manager.getContainer(containerId);
-        if (manager.requireEditable(container, "修改默认预设")) {
-            container.setDefaultAnimationPreset(newPreset);
-        }
+        if (!manager.requireEditable(container, "修改默认预设")) return Result.REJECTED;
+        oldPreset = container.getDefaultAnimationPreset().copy();
+        if (samePreset(oldPreset, newPreset)) return Result.NO_CHANGE;
+        container.setDefaultAnimationPreset(newPreset);
+        return Result.APPLIED;
     }
 
     @Override
     public void undo() {
+        undoResult();
+    }
+
+    @Override
+    public Result undoResult() {
         Container container = manager.getContainer(containerId);
-        if (manager.requireEditable(container, "撤销默认预设修改")) {
-            container.setDefaultAnimationPreset(oldPreset);
+        if (!manager.requireEditable(container, "撤销默认预设修改")) return Result.REJECTED;
+        if (oldPreset == null || samePreset(container.getDefaultAnimationPreset(), oldPreset)) {
+            return Result.NO_CHANGE;
         }
+        container.setDefaultAnimationPreset(oldPreset);
+        return Result.APPLIED;
+    }
+
+    private static boolean samePreset(ContainerAnimationPreset first, ContainerAnimationPreset second) {
+        return first.getMode() == second.getMode()
+                && Float.compare(first.getSuggestedDuration(), second.getSuggestedDuration()) == 0
+                && Float.compare(first.getDelay(), second.getDelay()) == 0
+                && first.getEasing().equals(second.getEasing())
+                && first.getOrdering().equals(second.getOrdering())
+                && first.getParams().equals(second.getParams());
     }
 
     @Override

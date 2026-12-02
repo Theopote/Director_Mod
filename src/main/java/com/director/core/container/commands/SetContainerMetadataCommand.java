@@ -15,6 +15,7 @@ public class SetContainerMetadataCommand implements ContainerCommand {
     private final String key;
     private final Object newValue;
     private Object oldValue;
+    private boolean hadKey;
 
     public SetContainerMetadataCommand(ContainerManager manager, Container container, String key, Object newValue) {
         this.manager = manager;
@@ -26,22 +27,32 @@ public class SetContainerMetadataCommand implements ContainerCommand {
 
     @Override
     public void execute() {
+        executeResult();
+    }
+
+    @Override
+    public Result executeResult() {
         Container container = manager.getContainer(containerId);
-        if (manager.requireEditable(container, "修改元数据")) {
-            container.setMetadata(key, newValue);
-        }
+        if (!manager.requireEditable(container, "修改元数据")) return Result.REJECTED;
+        hadKey = container.hasMetadata(key);
+        oldValue = container.getMetadata(key);
+        if (hadKey && java.util.Objects.equals(oldValue, newValue)) return Result.NO_CHANGE;
+        container.setMetadata(key, newValue);
+        return Result.APPLIED;
     }
 
     @Override
     public void undo() {
+        undoResult();
+    }
+
+    @Override
+    public Result undoResult() {
         Container container = manager.getContainer(containerId);
-        if (manager.requireEditable(container, "撤销元数据修改")) {
-            if (oldValue == null) {
-                container.removeMetadata(key);
-            } else {
-                container.setMetadata(key, oldValue);
-            }
-        }
+        if (!manager.requireEditable(container, "修改元数据")) return Result.REJECTED;
+        if (hadKey) container.setMetadata(key, oldValue);
+        else container.removeMetadata(key);
+        return Result.APPLIED;
     }
 
     @Override

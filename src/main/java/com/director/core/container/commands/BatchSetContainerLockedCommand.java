@@ -30,6 +30,11 @@ public class BatchSetContainerLockedCommand implements ContainerCommand {
 
     @Override
     public void execute() {
+        executeResult();
+    }
+
+    @Override
+    public Result executeResult() {
         oldLockedStates.clear();
         List<Container> selected = new ArrayList<>();
         for (UUID id : containerIds) {
@@ -40,17 +45,30 @@ public class BatchSetContainerLockedCommand implements ContainerCommand {
         Set<Container> affected = Collections.newSetFromMap(new IdentityHashMap<>());
         for (Container root : roots) collectAffected(root, affected);
         for (Container container : affected) oldLockedStates.put(container.getId(), container.isLocked());
+        if (oldLockedStates.values().stream().noneMatch(locked -> locked != newLocked)) {
+            return Result.NO_CHANGE;
+        }
         for (Container root : roots) root.setLocked(newLocked);
+        return Result.APPLIED;
     }
 
     @Override
     public void undo() {
+        undoResult();
+    }
+
+    @Override
+    public Result undoResult() {
+        if (oldLockedStates.isEmpty()) return Result.NO_CHANGE;
+        if (oldLockedStates.keySet().stream().anyMatch(id -> manager.getContainer(id) == null)) {
+            return Result.REJECTED;
+        }
         for (Map.Entry<UUID, Boolean> entry : oldLockedStates.entrySet()) {
             UUID id = entry.getKey();
             Container container = manager.getContainer(id);
-            if (container == null) continue;
             container.setLocked(entry.getValue(), false);
         }
+        return Result.APPLIED;
     }
 
     @Override

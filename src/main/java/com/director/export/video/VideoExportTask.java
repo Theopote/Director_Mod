@@ -1,5 +1,6 @@
 package com.director.export.video;
 
+import com.director.i18n.DirectorI18n;
 import com.director.timeline.playback.TimelinePlaybackSampler;
 import net.minecraft.client.texture.NativeImage;
 import org.slf4j.Logger;
@@ -51,13 +52,13 @@ public final class VideoExportTask implements Runnable {
             float endTime = still ? startTime : resolveEndTime();
             int totalFrames = still ? 1 : VideoExportSettings.frameCount(startTime, endTime, settings.fps);
 
-            notifyProgress(0f, "准备导出，总帧数：" + totalFrames);
+            notifyProgress(0f, DirectorI18n.translate("gui.director.video_export.progress.total", totalFrames));
 
             // 1) 导出音频（可选，仅 MP4 有意义）
             if (settings.format == VideoExportSettings.FORMAT_H264_MP4 && settings.enableAudio) {
-                notifyProgress(0f, "导出音频轨道...");
+                notifyProgress(0f, DirectorI18n.translate("gui.director.video_export.progress.audio"));
                 AudioExporter audioExporter = new TimelineAudioExporter(manager::checkCanceled, progress ->
-                        notifyProgress(0f, "混音音频 " + Math.round(progress * 100) + "%"));
+                        notifyProgress(0f, DirectorI18n.translate("gui.director.video_export.progress.mix", Math.round(progress * 100))));
                 audioWav = audioExporter.exportWav(settings, startTime, endTime);
             }
 
@@ -94,28 +95,27 @@ public final class VideoExportTask implements Runnable {
                 float progress = (frameIndex + 1) / (float) totalFrames;
                 double seconds = Math.max(0.001, (System.nanoTime() - renderStarted) / 1_000_000_000.0);
                 double rate = (frameIndex + 1) / seconds;
-                notifyProgress(progress, String.format(java.util.Locale.ROOT,
-                        "渲染帧 %d / %d · %.1f 帧/秒 · 预计剩余 %.0f 秒",
+                notifyProgress(progress, DirectorI18n.translate("gui.director.video_export.progress.frame",
                         frameIndex + 1, totalFrames, rate, (totalFrames - frameIndex - 1) / rate));
             }
 
             manager.checkCanceled();
-            notifyProgress(1f, "正在完成编码...");
+            notifyProgress(1f, DirectorI18n.translate("gui.director.video_export.progress.encoding"));
             encoder.finish();
             // A successful publication is the completion point; a later cancel cannot undo it.
             success = true;
-            notifyProgress(1f, "导出完成。");
+            notifyProgress(1f, DirectorI18n.translate("gui.director.video_export.progress.done"));
 
         } catch (CancellationException ex) {
             canceled = true;
-            error = "导出已取消。";
+            error = DirectorI18n.translate("gui.director.video_export.progress.canceled");
         } catch (Exception ex) {
             canceled = manager.isCancelRequested();
             if (!canceled) LOGGER.error("[VideoExportTask] 导出失败", ex);
             Throwable cause = ex;
             while (cause instanceof java.util.concurrent.ExecutionException && cause.getCause() != null)
                 cause = cause.getCause();
-            error = canceled ? "导出已取消。" : "导出失败：" + cause.getMessage();
+            error = canceled ? DirectorI18n.translate("gui.director.video_export.progress.canceled") : DirectorI18n.translate("gui.director.video_export.progress.failed", cause.getMessage());
         } finally {
             // Abort on the worker only; this is also responsible for releasing encoder resources.
             if (!success && encoder != null) encoder.abort();
