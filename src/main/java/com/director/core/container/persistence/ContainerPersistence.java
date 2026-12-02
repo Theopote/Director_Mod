@@ -645,7 +645,7 @@ public final class ContainerPersistence {
             }
         }
         if (decodedState != c.getState()) {
-            c.setState(decodedState);
+            c.setState(decodedState, false);
         }
         c.setLocked(tag.getBoolean("locked", c.isLocked()));
         c.setIntakeEnabled(tag.getBoolean("intake", c.isIntakeEnabled()));

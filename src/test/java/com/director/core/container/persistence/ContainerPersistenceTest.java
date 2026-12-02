@@ -6,6 +6,8 @@ import com.director.core.container.Container;
 import com.director.core.container.ContainerAnimationPreset;
 import com.director.core.container.ContainerType;
 import com.director.core.container.ContainerManager;
+import com.director.core.container.ContainerState;
+import com.director.core.container.visibility.ContainerVisibilityService;
 import com.director.persistence.AtomicFileWriter;
 import com.director.timeline.container.ContainerTimelineService;
 import com.director.timeline.model.TimelineClip;
@@ -42,6 +44,46 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ContainerPersistenceTest {
     @TempDir
     Path tempDir;
+
+    @Test
+    void decodingHiddenContainerDefersVisibilityUntilAttached() {
+        DirectorServices.initialize();
+        ContainerVisibilityService previous = DirectorServices.get().visibilityOrNull();
+        List<Container> hidden = new ArrayList<>();
+        ContainerVisibilityService visibility = new ContainerVisibilityService(null) {
+            @Override
+            public void hideContainer(Container container) {
+                hidden.add(container);
+            }
+        };
+        DirectorServices.bindVisibilityService(visibility);
+        ContainerManager manager = DirectorServices.get().containers();
+        Container restored = null;
+        try {
+            NbtCompound tag = new NbtCompound();
+            tag.putString("name", "hidden decode");
+            tag.putString("state", ContainerState.HIDDEN.name());
+            NbtList blocks = new NbtList();
+            blocks.add(net.minecraft.nbt.NbtLong.of(net.minecraft.util.math.BlockPos.ORIGIN.asLong()));
+            tag.put("blocks", blocks);
+
+            restored = ContainerPersistence.decodeContainer(tag);
+            assertTrue(restored.isHidden());
+            assertTrue(hidden.isEmpty());
+
+            manager.restoreHierarchyBulk(List.of(restored));
+            assertEquals(List.of(restored), hidden);
+        } finally {
+            DirectorServices.bindVisibilityService(null);
+            try {
+                if (restored != null && manager.isRegistered(restored)) {
+                    manager.removeContainer(restored);
+                }
+            } finally {
+                DirectorServices.bindVisibilityService(previous);
+            }
+        }
+    }
 
     @Test
     void groupPersistenceOmitsAndIgnoresBlockData() {

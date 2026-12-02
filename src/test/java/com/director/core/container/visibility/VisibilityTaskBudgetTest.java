@@ -7,6 +7,43 @@ import java.util.Collections;
 import static org.junit.jupiter.api.Assertions.*;
 
 class VisibilityTaskBudgetTest {
+    @Test void waitingTasksDoNotBlockReadyTasksOrSpin() throws Exception {
+        var service = new ContainerVisibilityService(null);
+        var firstWaiting = new FakeTask(service, false);
+        var secondWaiting = new FakeTask(service, false);
+        var ready = new FakeTask(service, true);
+        var enqueue = ContainerVisibilityService.class.getDeclaredMethod(
+                "enqueueOrRun", ContainerVisibilityService.VisibilityTask.class);
+        enqueue.setAccessible(true);
+        enqueue.invoke(service, firstWaiting);
+        enqueue.invoke(service, secondWaiting);
+        enqueue.invoke(service, ready);
+
+        assertEquals(4, service.processPendingTasks(5, Long.MAX_VALUE));
+        assertTrue(ready.finished);
+        assertEquals(1, ready.calls);
+        assertEquals(2, firstWaiting.calls);
+        assertEquals(2, secondWaiting.calls);
+    }
+
+    private static class FakeTask extends ContainerVisibilityService.VisibilityTask {
+        final boolean ready;
+        int calls;
+        boolean finished;
+
+        FakeTask(ContainerVisibilityService service, boolean ready) {
+            service.super(new Container("task"), null, new BlockStore(),
+                    Collections.emptyList(), ContainerVisibilityService.TaskKind.HIDE, "hide");
+            this.ready = ready;
+        }
+
+        @Override boolean isForCurrentServerWorld() { return true; }
+        @Override int process(int budget, long deadline) { calls++; return ready ? 1 : 0; }
+        @Override boolean isComplete() { return ready && calls > 0; }
+        @Override int remaining() { return isComplete() ? 0 : 1; }
+        @Override void finish() { finished = true; }
+    }
+
     @Test void permanentFailureQuarantinesTheContainerInsteadOfReportingSuccess() throws Exception {
         var service = new ContainerVisibilityService(null);
         var taskClass = Class.forName(ContainerVisibilityService.class.getName() + "$VisibilityTask");

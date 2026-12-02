@@ -1384,7 +1384,15 @@ public class ContainerManager {
             return accepted;
         }
 
-        java.util.Set<net.minecraft.util.math.BlockPos> owned = new java.util.HashSet<>();
+        for (net.minecraft.util.math.BlockPos pos : positions) {
+            if (pos != null) {
+                accepted.add(pos);
+            }
+        }
+        if (accepted.isEmpty()) {
+            return accepted;
+        }
+
         readLock.lock();
         try {
             for (Container container : containers.values()) {
@@ -1397,16 +1405,19 @@ public class ContainerManager {
                 if (!sameWorldForOwnership(worldKey, container.getLevelKey())) {
                     continue;
                 }
-                owned.addAll(container.getBlocksView());
+                if (accepted.size() <= container.getBlockCount()) {
+                    accepted.removeIf(container::containsBlock);
+                } else {
+                    for (net.minecraft.util.math.BlockPos pos : container.getBlocksView()) {
+                        accepted.remove(pos);
+                    }
+                }
+                if (accepted.isEmpty()) {
+                    break;
+                }
             }
         } finally {
             readLock.unlock();
-        }
-
-        for (net.minecraft.util.math.BlockPos pos : positions) {
-            if (pos != null && !owned.contains(pos)) {
-                accepted.add(pos);
-            }
         }
         return accepted;
     }

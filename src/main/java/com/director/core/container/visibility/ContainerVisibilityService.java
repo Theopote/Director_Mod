@@ -157,35 +157,7 @@ public class ContainerVisibilityService {
             }
         }
 
-        // 1) 优先处理 pendingTasks（hideContainer/showContainer 等整体操作）
-        while (budget > 0 && !pendingTasks.isEmpty() && System.nanoTime() < deadline) {
-            VisibilityTask task = pendingTasks.peekFirst();
-            if (task != null && !task.isForCurrentServerWorld()) {
-                pendingTasks.removeFirst();
-                LOGGER.debug("[Visibility] 丢弃已失效服务器世界的待处理任务: {} ({})",
-                        task.containerName, task.actionLabel);
-                continue;
-            }
-            int consumed = 0;
-            if (task != null) {
-                consumed = task.process(budget, deadline);
-            }
-            if (consumed <= 0) {
-                if (pendingTasks.size() > 1) {
-                    pendingTasks.addLast(pendingTasks.removeFirst());
-                }
-                break;
-            }
-            budget -= Math.max(1, consumed);
-            if (task != null) {
-                ContainerVisibilityFeedback.onTaskProgress(
-                        task.containerName, task.actionLabel, task.remaining());
-            }
-            if (task != null && task.isComplete()) {
-                pendingTasks.removeFirst();
-                task.finish();
-            }
-        }
+        budget = processPendingTasks(budget, deadline);
 
         // Pausing playback never cancels the last requested world state.
         if (budget > 0 && !timelineWork.isEmpty()) {
@@ -269,6 +241,39 @@ public class ContainerVisibilityService {
                 perfMaxTickMs = 0;
             }
         }
+    }
+
+    int processPendingTasks(int budget, long deadline) {
+        int idleTasks = 0;
+        while (budget > 0 && !pendingTasks.isEmpty() && System.nanoTime() < deadline) {
+            VisibilityTask task = pendingTasks.peekFirst();
+            if (!task.isForCurrentServerWorld()) {
+                pendingTasks.removeFirst();
+                LOGGER.debug("[Visibility] 丢弃已失效服务器世界的待处理任务: {} ({})",
+                        task.containerName, task.actionLabel);
+                idleTasks = 0;
+                continue;
+            }
+            int consumed = task.process(budget, deadline);
+            if (consumed <= 0) {
+                if (pendingTasks.size() > 1) {
+                    pendingTasks.addLast(pendingTasks.removeFirst());
+                }
+                if (++idleTasks >= pendingTasks.size()) {
+                    break;
+                }
+                continue;
+            }
+            idleTasks = 0;
+            budget -= consumed;
+            ContainerVisibilityFeedback.onTaskProgress(
+                    task.containerName, task.actionLabel, task.remaining());
+            if (task.isComplete()) {
+                pendingTasks.removeFirst();
+                task.finish();
+            }
+        }
+        return budget;
     }
 
     // =========================================================================
@@ -902,7 +907,7 @@ public class ContainerVisibilityService {
     // VisibilityTask
     // =========================================================================
 
-    private final class VisibilityTask {
+    class VisibilityTask {
         final UUID containerId;
         final String containerName;
         final String actionLabel;
@@ -1051,5 +1056,5 @@ public class ContainerVisibilityService {
         }
     }
 
-    private enum TaskKind { HIDE, SHOW, RESTORE }
+    enum TaskKind { HIDE, SHOW, RESTORE }
 }

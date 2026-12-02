@@ -13,6 +13,10 @@ import com.director.timeline.model.TrackType;
 import com.director.ui.container.ContainerTimelineCommandAdapter;
 import com.director.ui.container.ContainerCommandService;
 import com.director.ui.timeline.commands.TimelineCommandHistory;
+import net.minecraft.registry.RegistryKey;
+import net.minecraft.registry.RegistryKeys;
+import net.minecraft.util.Identifier;
+import net.minecraft.util.math.BlockPos;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -48,6 +52,55 @@ class ContainerCommandRegressionTest {
             }
         }
         timelineService.setTimelineModel(previousModel);
+    }
+
+    @Test
+    void ownershipFilteringPreservesOrderAndWorldRules() {
+        Container first = register("ownership first", ContainerType.GENERAL);
+        Container second = register("ownership second", ContainerType.GENERAL);
+        RegistryKey<net.minecraft.world.World> firstWorld =
+                RegistryKey.of(RegistryKeys.WORLD, Identifier.of("test", "first"));
+        RegistryKey<net.minecraft.world.World> secondWorld =
+                RegistryKey.of(RegistryKeys.WORLD, Identifier.of("test", "second"));
+        first.setLevelKey(firstWorld);
+        second.setLevelKey(secondWorld);
+        BlockPos firstBlock = new BlockPos(1, 2, 3);
+        BlockPos otherDimensionBlock = new BlockPos(4, 5, 6);
+        BlockPos free = new BlockPos(7, 8, 9);
+        first.addBlocks(List.of(firstBlock));
+        second.addBlocks(List.of(otherDimensionBlock));
+
+        var candidates = java.util.Arrays.asList(free, firstBlock, null, otherDimensionBlock, free);
+        assertEquals(List.of(free, otherDimensionBlock),
+                new ArrayList<>(manager.filterUnownedBlocks(candidates, firstWorld, null)));
+        assertEquals(List.of(free, firstBlock, otherDimensionBlock),
+                new ArrayList<>(manager.filterUnownedBlocks(candidates, firstWorld, first.getId())));
+        assertEquals(List.of(free),
+                new ArrayList<>(manager.filterUnownedBlocks(candidates, null, null)));
+    }
+
+    @Test
+    void smallSelectionDoesNotTraverseLargeContainerGeometry() {
+        class CountingContainer extends Container {
+            int geometryReads;
+            CountingContainer() { super("ownership-count-" + System.nanoTime()); }
+            @Override
+            public Set<BlockPos> getBlocksView() {
+                geometryReads++;
+                return super.getBlocksView();
+            }
+        }
+        CountingContainer large = new CountingContainer();
+        large.addBlocks(java.util.stream.IntStream.range(0, 1000)
+                .mapToObj(x -> new BlockPos(x, 0, 0)).toList());
+        manager.addContainer(large);
+        created.add(large);
+        large.geometryReads = 0;
+
+        BlockPos free = new BlockPos(2000, 0, 0);
+        assertEquals(Set.of(free), manager.filterUnownedBlocks(
+                List.of(BlockPos.ORIGIN, free), null, null));
+        assertEquals(0, large.geometryReads);
     }
 
     @Test

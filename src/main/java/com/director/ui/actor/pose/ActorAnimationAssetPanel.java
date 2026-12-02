@@ -4,6 +4,7 @@ import com.director.actor.animation.AnimationData;
 import com.director.actor.animation.asset.AnimationAsset;
 import com.director.actor.animation.asset.AnimationAssetLibrary;
 import com.director.actor.animation.asset.AnimationMarker;
+import com.director.actor.rig.skeleton.BoneDefinition;
 import com.director.timeline.model.TimelineModel;
 import com.director.timeline.model.TimelineTrack;
 import com.director.timeline.model.entity.EntityAnimationClip;
@@ -11,6 +12,8 @@ import net.minecraft.client.resource.language.I18n;
 import imgui.ImGui;
 import imgui.type.ImString;
 import imgui.type.ImFloat;
+
+import java.util.List;
 import java.util.UUID;
 
 /** Project animation browser embedded in the Actor Pose tool. */
@@ -197,7 +200,10 @@ public final class ActorAnimationAssetPanel {
             if (staticPose) {
                 ImGui.beginDisabled(target == null || rig == null);
                 if (ImGui.button("应用姿态到当前帧##assetApplyPose")) run(() -> {
-                    var bones = rig.bones().stream().map(bone -> bone.id()).toList();
+                    List<String> bones = null;
+                    if (rig != null) {
+                        bones = rig.bones().stream().map(BoneDefinition::id).toList();
+                    }
                     if (!ActorPoseGalleryEditing.applyAssetPose(model, actorId, bones, selected.id()))
                         throw new IllegalArgumentException("姿态没有可应用的旋转，或目标当前不可编辑。");
                     com.director.actor.runtime.ActorRuntimeController.getInstance().refreshPosePreview(actorId);
