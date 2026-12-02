@@ -15,9 +15,13 @@ concurrency:
 
 jobs:
   build-and-test:
-    runs-on: ubuntu-latest
-    env:
-      DIRECTOR_TEST_FFMPEG: ffmpeg
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+    runs-on: ${{ matrix.os }}
 
     steps:
       - name: Check out repository
@@ -31,21 +35,32 @@ jobs:
           cache: gradle
 
       - name: Install FFmpeg
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install --yes ffmpeg
 
+      - name: Enable FFmpeg integration test
+        if: runner.os == 'Linux'
+        run: echo "DIRECTOR_TEST_FFMPEG=ffmpeg" >> "$GITHUB_ENV"
+
       - name: Make Gradle wrapper executable
+        if: runner.os == 'Linux'
         run: chmod +x ./gradlew
 
-      - name: Build and test
+      - name: Build and test (Linux)
+        if: runner.os == 'Linux'
         run: ./gradlew --no-daemon build
+
+      - name: Build and test (Windows)
+        if: runner.os == 'Windows'
+        run: .\gradlew.bat --no-daemon build
 
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: test-reports
+          name: test-reports-${{ matrix.os }}
           path: build/reports/tests/test/
           if-no-files-found: ignore
 
@@ -53,6 +68,6 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: director-mod
+          name: director-mod-${{ matrix.os }}
           path: build/libs/*.jar
           if-no-files-found: error
