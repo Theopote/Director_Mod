@@ -59,6 +59,9 @@ public class TimelineControlBar {
     private final float[] tempDuration = new float[1];
     private final float[] tempCurrentTime = new float[1];
     private final float[] tempPps = new float[1];
+    private final TimelineTimecodeField durationField = new TimelineTimecodeField();
+    private final TimelineTimecodeField jumpField = new TimelineTimecodeField();
+    private final TimelineTimecodeField scrubField = new TimelineTimecodeField();
     
     // ========== 布局和交互常量 ==========
     /** 总时长限制：最小时长（秒） */
@@ -223,7 +226,7 @@ public class TimelineControlBar {
         // ========== 当前时间显示 (只读) ==========
         ImGui.sameLine();
         ImGui.alignTextToFramePadding();
-        ImGui.text(String.format("%.2f", model.getCurrentTime()));
+        ImGui.textUnformatted(TimelineTimecode.format(model.getCurrentTime()));
         ImGui.sameLine();
         ImGui.text("/");
 
@@ -233,13 +236,13 @@ public class TimelineControlBar {
         // 数据同步：Model -> UI
         tempDuration[0] = model.getDuration();
         
-        ImGui.pushItemWidth(UITheme.Spacing.INPUT_WIDTH_MEDIUM);
+        ImGui.pushItemWidth(timecodeFieldWidth(MAX_DURATION));
         ImGui.pushStyleColor(ImGuiCol.FrameBg, 0.15f, 0.25f, 0.45f, 0.8f);
         ImGui.pushStyleColor(ImGuiCol.FrameBgHovered, 0.2f, 0.35f, 0.6f, 0.9f);
         ImGui.pushStyleColor(ImGuiCol.FrameBgActive, 0.25f, 0.4f, 0.7f, 1.0f);
         
         // 优化：扩大最大时长支持到 24小时 (86400s)
-        if (ImGui.dragFloat("##duration", tempDuration, DURATION_DRAG_STEP, MIN_DURATION, MAX_DURATION, "%.1fs")) {
+        if (durationField.drag("##duration", tempDuration, DURATION_DRAG_STEP, MIN_DURATION, MAX_DURATION)) {
             // 数据同步：UI -> Model
             float newDuration = Math.max(MIN_DURATION, Math.min(MAX_DURATION, tempDuration[0]));
             model.setDuration(newDuration);
@@ -248,12 +251,8 @@ public class TimelineControlBar {
         ImGui.popStyleColor(3);
         ImGui.popItemWidth();
 
-        if (ImGui.isItemHovered()) {
-            ImGui.beginTooltip();
-            ImGui.text(Icons.EDIT + " " + tr(DirectorLang.Timeline.DURATION_TOOLTIP_TITLE));
-            ImGui.textDisabled(tr(DirectorLang.Timeline.DURATION_TOOLTIP_HINT));
-            ImGui.endTooltip();
-        }
+        durationField.showTooltip(tr(DirectorLang.Timeline.DURATION_TOOLTIP_TITLE) + "\n"
+                + tr(DirectorLang.Timeline.DURATION_TOOLTIP_HINT), MIN_DURATION, MAX_DURATION);
 
         // ========== 精确时间输入 (跳转) ==========
         ImGui.sameLine();
@@ -268,13 +267,14 @@ public class TimelineControlBar {
         // 数据同步
         tempCurrentTime[0] = model.getCurrentTime();
         
-        ImGui.pushItemWidth(UITheme.Spacing.INPUT_WIDTH_SMALL);
-        if (ImGui.dragFloat("##currentTime", tempCurrentTime, TIME_JUMP_DRAG_STEP, 0, model.getDuration(), "%.2fs")) {
+        ImGui.pushItemWidth(timecodeFieldWidth(model.getDuration()));
+        if (jumpField.drag("##currentTime", tempCurrentTime, TIME_JUMP_DRAG_STEP, 0, model.getDuration())) {
             model.setCurrentTime(tempCurrentTime[0]);
             // ★ 功能：时间跳转时，立即更新片段方块显示状态
             com.director.timeline.playback.block.TimelineClipBlockController.getInstance().update();
         }
         ImGui.popItemWidth();
+        jumpField.showTooltip(tr(DirectorLang.Timeline.TIMECODE_EDIT_HINT), 0f, model.getDuration());
 
         ImGui.sameLine();
 
@@ -349,8 +349,7 @@ public class TimelineControlBar {
             
             ImGui.pushItemWidth(scrubberWidth);
             
-            String timeFormat = String.format("%.2fs", tempCurrentTime[0]);
-            if (ImGui.sliderFloat("##timePosition", tempCurrentTime, 0f, duration, timeFormat)) {
+            if (scrubField.slider("##timePosition", tempCurrentTime, 0f, duration)) {
                 float newTime = Math.max(0f, Math.min(duration, tempCurrentTime[0]));
                 // ⭐ Facade 架构：通过 Facade 统一处理 seek（包括时间更新、季节/天气/相机采样一致化）
                 if (commands != null && commands.playback() != null) {
@@ -364,9 +363,8 @@ public class TimelineControlBar {
                 ensurePlayheadVisible();
             }
             
-            if (ImGui.isItemHovered()) {
-                ImGui.setTooltip(tr(DirectorLang.Timeline.SCRUB_TOOLTIP));
-            }
+            scrubField.showTooltip(tr(DirectorLang.Timeline.SCRUB_TOOLTIP) + "\n"
+                    + tr(DirectorLang.Timeline.TIMECODE_EDIT_HINT), 0f, duration);
             
             ImGui.popItemWidth();
         }
@@ -417,6 +415,12 @@ public class TimelineControlBar {
      */
     public void setCommands(com.director.ui.commands.UICommandFacade commands) {
         this.commands = commands;
+    }
+
+    private static float timecodeFieldWidth(float maxTime) {
+        return Math.max(UITheme.Spacing.INPUT_WIDTH_MEDIUM,
+                ImGui.calcTextSize(TimelineTimecode.format(maxTime)).x
+                        + ImGui.getStyle().getFramePadding().x * 2f);
     }
 
     private boolean canDeleteSelection() {

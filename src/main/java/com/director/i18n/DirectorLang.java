@@ -78,6 +78,8 @@ public final class DirectorLang {
         public static final String TIME_LABEL = "gui.director.timeline.time_label";
         public static final String DURATION_TOOLTIP_TITLE = "gui.director.timeline.duration_tooltip_title";
         public static final String DURATION_TOOLTIP_HINT = "gui.director.timeline.duration_tooltip_hint";
+        public static final String TIMECODE_EDIT_HINT = "gui.director.timeline.timecode_edit_hint";
+        public static final String TIMECODE_INVALID = "gui.director.timeline.timecode_invalid";
         public static final String JUMP_LABEL = "gui.director.timeline.jump_label";
         public static final String SNAP = "gui.director.timeline.snap";
         public static final String SNAP_TOOLTIP = "gui.director.timeline.snap_tooltip";
