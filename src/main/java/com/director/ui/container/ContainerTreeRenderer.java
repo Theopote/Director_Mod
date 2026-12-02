@@ -157,9 +157,11 @@ class ContainerTreeRenderer {
         ImGui.pushID(container.getId().toString());
         boolean innerSpacingPushed = false;
         boolean nodeOpen = false;
+        float indent = depth * 12.0f;
         try {
-            float indent = depth * 12.0f;
-            ImGui.indent(indent);
+            if (indent > 0.0f) {
+                ImGui.indent(indent);
+            }
             // 减小树节点内部间距（箭头和文本之间），让布局更紧凑
             ImGui.pushStyleVar(ImGuiStyleVar.ItemInnerSpacing, TREE_NODE_INNER_SPACING, TREE_NODE_INNER_SPACING);
             innerSpacingPushed = true;
@@ -331,7 +333,9 @@ class ContainerTreeRenderer {
                 ImGui.popStyleVar();
             }
             ImGui.popID();
-            ImGui.unindent();
+            if (indent > 0.0f) {
+                ImGui.unindent(indent);
+            }
         }
     }
 
