@@ -97,6 +97,28 @@ class TimelineModelPersistenceAtomicLoadTest {
     }
 
     @Test
+    void unknownActorClipDoesNotBlockLoadAndOriginalIsPreserved() throws Exception {
+        TimelineDTO dto = validDto();
+        TrackDTO actor = track("actor", TrackType.ACTOR);
+        actor.actorTrackPayload = new TimelineModelPersistence.ActorTrackDTO();
+        var clip = new TimelineModelPersistence.EntityClipDTO();
+        clip.clipType = "FUTURE_ACTOR_CLIP";
+        actor.actorTrackPayload.clips = List.of(clip);
+        dto.tracks.add(actor);
+
+        Path file = tempDir.resolve("timeline.json");
+        String original = GSON.toJson(dto);
+        Files.writeString(file, original);
+        assertNotNull(TimelineModelPersistence.loadFromFile(model, viewport, file));
+        assertTrue(model.getTracks().stream().anyMatch(track -> "actor".equals(track.getName())));
+        try (var files = Files.list(tempDir)) {
+            Path preserved = files.filter(path -> path.getFileName().toString().contains(".unsupported-clips-"))
+                    .findFirst().orElseThrow();
+            assertEquals(original, Files.readString(preserved));
+        }
+    }
+
+    @Test
     void missingDtoIsRejectedWithoutChangingLiveModel() {
         assertFailureLeavesLiveModelUnchanged(
                 () -> TimelineModelPersistence.fromDTO(null, model, viewport));

@@ -1,9 +1,9 @@
 package com.director.actor.animation.asset;
 
+import com.director.persistence.WorldJsonFile;
 import com.director.actor.rig.skeleton.RigDefinition;
 import com.director.actor.rig.skeleton.RigDefinitions;
 import com.director.persistence.ActorLibrarySaveGuard;
-import com.director.persistence.AtomicFileWriter;
 import com.director.util.WorldIdentifier;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -44,7 +44,7 @@ public final class AnimationAssetPersistence {
         root.add("asset", writeAsset(asset));
         // Validate with the same decoder before writing a portable asset.
         readAsset(root.getAsJsonObject("asset"));
-        AtomicFileWriter.writeString(file, GSON.toJson(root));
+        WorldJsonFile.write(file, GSON.toJson(root));
     }
 
     /** Parse completely before the editor modifies its project library. */
@@ -96,7 +96,7 @@ public final class AnimationAssetPersistence {
         JsonArray assets = new JsonArray();
         for (AnimationAsset asset : library.all()) assets.add(writeAsset(asset));
         root.add("assets", assets);
-        AtomicFileWriter.writeString(file, GSON.toJson(root));
+        WorldJsonFile.write(file, GSON.toJson(root));
     }
 
     public static void load(Path file, AnimationAssetLibrary library) throws IOException {
@@ -104,7 +104,7 @@ public final class AnimationAssetPersistence {
         if (library == null) throw new IllegalArgumentException("library");
         try {
             try {
-                replaceFromJson(Files.readString(file, StandardCharsets.UTF_8), library);
+                replaceFromJson(WorldJsonFile.read(file), library);
             } catch (RuntimeException | IOException primary) {
                 Path backup = file.resolveSibling(file.getFileName() + ".bak");
                 if (!Files.exists(backup)) {
@@ -112,7 +112,7 @@ public final class AnimationAssetPersistence {
                     throw primary;
                 }
                 LOGGER.warn("[AnimationAssetPersistence] 主文件损坏，尝试备份: {}", backup, primary);
-                replaceFromJson(Files.readString(backup, StandardCharsets.UTF_8), library);
+                replaceFromJson(WorldJsonFile.read(backup), library);
             }
             SAVE_GUARD.loaded(file);
         } catch (IOException | RuntimeException failure) {

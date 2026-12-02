@@ -110,14 +110,16 @@ public class VideoExportSettings implements Cloneable {
         }
     }
 
+    public static final int MAX_EXPORT_FRAMES = 1_000_000;
+
     public static int frameCount(float start, float end, int fps) {
         double exactFrames = ((double) end - start) * fps;
         // Float timeline endpoints can lie just above an exact frame boundary.
         double nearest = Math.rint(exactFrames);
         double frames = Math.abs(exactFrames - nearest) <= 0.00001 ? nearest : Math.ceil(exactFrames);
         if (!Float.isFinite(start) || !Float.isFinite(end) || start < 0 || end <= start
-                || fps < 1 || fps > 240 || frames > Integer.MAX_VALUE) {
-            throw new IllegalArgumentException("导出时间范围或总帧数无效");
+                || fps < 1 || fps > 240 || frames > MAX_EXPORT_FRAMES) {
+            throw new IllegalArgumentException("Invalid export range or frame count (maximum " + MAX_EXPORT_FRAMES + " frames)");
         }
         return Math.max(1, (int) frames);
     }

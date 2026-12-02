@@ -72,6 +72,12 @@ public final class ActorPathController {
                 && (editingTarget == null || pathPoints.size() > 2) && !isEditingLocked();
     }
 
+    private SuspendedDraft suspendedDraft;
+    private net.minecraft.client.world.ClientWorld activeDraftWorld;
+
+    private record SuspendedDraft(java.lang.ref.WeakReference<net.minecraft.client.world.ClientWorld> world,
+                                  List<Vec3d> points, ActorRouteClip.InterpolationMode interpolation) {}
+
     private ActorPathController() {
     }
 
@@ -83,13 +89,29 @@ public final class ActorPathController {
         active = true;
         resetTransientInputState();
         beginNewDraft();
-        tryLoadSelectedRouteClip();
+        MinecraftClient client = MinecraftClient.getInstance();
+        activeDraftWorld = client == null ? null : client.world;
+        if (suspendedDraft != null && client != null && client.world != null
+                && suspendedDraft.world().get() == client.world) {
+            pathPoints.addAll(suspendedDraft.points());
+            interpolationMode = suspendedDraft.interpolation();
+            drawing = true;
+        } else {
+            tryLoadSelectedRouteClip();
+        }
+        suspendedDraft = null;
+        lastError = "";
         LOGGER.info("[ActorPath] Activated");
     }
 
     public void deactivate() {
         cancelAnchorDrag();
+        if (active && editingTarget == null && !pathPoints.isEmpty() && activeDraftWorld != null) {
+            suspendedDraft = new SuspendedDraft(new java.lang.ref.WeakReference<>(activeDraftWorld),
+                    List.copyOf(pathPoints), interpolationMode);
+        }
         active = false;
+        activeDraftWorld = null;
         clearGizmo();
         resetState();
         LOGGER.info("[ActorPath] Deactivated");
@@ -254,11 +276,21 @@ public final class ActorPathController {
             cancelAnchorDrag();
             return;
         }
+        if (activeDraftWorld != client.world) {
+            resetState();
+            activeDraftWorld = client.world;
+        }
         boolean escapeDown = isKeyPressed(client, GLFW.GLFW_KEY_ESCAPE)
                 && !DirectorServices.get().imgui().isPrimaryWindowTextInputActive();
         boolean escapePressed = escapeDown && !lastEscapeDown; lastEscapeDown = escapeDown;
         if (escapePressed) {
-            if (anchorDragActive) cancelAnchorDrag(); else beginNewDraft();
+            if (anchorDragActive) {
+                cancelAnchorDrag();
+            } else if (editingTarget != null || pathPoints.isEmpty()) {
+                beginNewDraft();
+            } else {
+                clearAnchorSelection();
+            }
             return;
         }
         boolean draggingNow = GizmoManager.get().isDraggingHandle();
@@ -319,7 +351,11 @@ public final class ActorPathController {
         if (model == null) return;
         try {
             var track = com.director.ui.actor.pose.ActorAnimationAssetEditing.resolveActorTrack(model, ActorSelectionHub.getSelectedActorId());
-            String name = editingLibraryPathId != null ? Objects.requireNonNull(ActorPathLibraryManager.getPath(editingLibraryPathId)).getName()
+            var sourcePath = editingLibraryPathId == null ? null : ActorPathLibraryManager.getPath(editingLibraryPathId);
+            if (editingLibraryPathId != null && sourcePath == null) {
+                throw new IllegalStateException("The selected library path no longer exists.");
+            }
+            String name = sourcePath != null ? sourcePath.getName()
                     : editingClip != null ? editingClip.getName() : "Actor route";
             var wrapper = ActorPathEditing.attach(model, track, getWaypointVectors(), interpolationMode, name, editingLibraryPathId);
             lastError = "";

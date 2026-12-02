@@ -1,9 +1,9 @@
 package com.director.actor.path.persistence;
 
+import com.director.persistence.WorldJsonFile;
 import com.director.actor.path.ActorPathDefinition;
 import com.director.actor.path.ActorPathLibrary;
 import com.director.persistence.ActorLibrarySaveGuard;
-import com.director.persistence.AtomicFileWriter;
 import com.director.timeline.model.entity.ActorRouteClip;
 import com.director.util.WorldIdentifier;
 import com.google.gson.Gson;
@@ -60,13 +60,13 @@ public final class ActorPathPersistence {
 
     public static void save(Path file, ActorPathLibrary library) throws IOException {
         SAVE_GUARD.requireWritable(file);
-        AtomicFileWriter.writeString(file, snapshot(library));
+        WorldJsonFile.write(file, snapshot(library));
     }
 
     public static boolean writeSnapshot(Path file, String snapshot) {
         try {
             SAVE_GUARD.requireWritable(file);
-            AtomicFileWriter.writeString(file, snapshot);
+            WorldJsonFile.write(file, snapshot);
             return true;
         } catch (IOException | RuntimeException failure) {
             LOGGER.error("[ActorPathPersistence] Unable to save {}", file, failure);
@@ -104,7 +104,7 @@ public final class ActorPathPersistence {
 
     public static void load(Path file, ActorPathLibrary library) throws IOException {
         try {
-            JsonObject root = GSON.fromJson(Files.readString(file), JsonObject.class);
+            JsonObject root = GSON.fromJson(WorldJsonFile.read(file), JsonObject.class);
             if (root == null || !root.has("paths")) throw new IllegalArgumentException("Missing actor paths");
             List<ActorPathDefinition> loaded = new ArrayList<>();
             var ids = new HashSet<UUID>();

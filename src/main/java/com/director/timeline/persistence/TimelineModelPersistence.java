@@ -1,7 +1,8 @@
 package com.director.timeline.persistence;
 
+import com.director.persistence.WorldJsonFile;
+import com.director.persistence.ActorLibrarySaveGuard;
 import com.director.core.animation.ClipAnimationConfig;
-import com.director.persistence.AtomicFileWriter;
 import com.director.core.container.AnimationMode;
 import com.director.core.animation.sequence.SequenceMode;
 import com.director.core.animation.sequence.SequenceParameters;
@@ -70,6 +71,7 @@ import java.util.UUID;
  */
 public class TimelineModelPersistence {
     public static final int CURRENT_SCHEMA_VERSION = 2;
+    private static final ActorLibrarySaveGuard SAVE_GUARD = new ActorLibrarySaveGuard();
     private static final Logger LOGGER = LoggerFactory.getLogger(TimelineModelPersistence.class);
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     
@@ -1538,6 +1540,11 @@ public class TimelineModelPersistence {
                             if (cdto == null || cdto.clipType == null) {
                                 throw new IllegalArgumentException("演员轨道 '" + trackDTO.name + "' 包含缺少类型的 EntityClip");
                             }
+                            if (!isKnownEntityClipType(cdto.clipType)) {
+                                LOGGER.warn("[TimelineModelPersistence] 跳过演员轨道 {} 中未知类型 {} 的片段 {}",
+                                        trackDTO.name, cdto.clipType, cdto.name);
+                                continue;
+                            }
                             int previousClipCount = actorTrack.getClipCount();
                             actorTrack.addClip(entityClipFromDTO(cdto));
                             if (actorTrack.getClipCount() == previousClipCount) {
@@ -1791,6 +1798,26 @@ public class TimelineModelPersistence {
             return null;
         }
         return binding;
+    }
+
+    private static boolean hasUnknownActorClips(TimelineDTO dto) {
+        if (dto == null || dto.tracks == null) return false;
+        for (TrackDTO track : dto.tracks) {
+            if (track == null || track.actorTrackPayload == null || track.actorTrackPayload.clips == null) continue;
+            for (EntityClipDTO clip : track.actorTrackPayload.clips) {
+                if (clip != null && clip.clipType != null && !isKnownEntityClipType(clip.clipType)) return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isKnownEntityClipType(String name) {
+        try {
+            com.director.timeline.model.entity.EntityClipType.valueOf(name);
+            return true;
+        } catch (IllegalArgumentException unknown) {
+            return false;
+        }
     }
 
     public static EntityClip entityClipFromDTO(EntityClipDTO cdto) {
@@ -2214,6 +2241,8 @@ public class TimelineModelPersistence {
                 return false;
             }
 
+            SAVE_GUARD.requireWritable(timelineFile);
+
             // 确保配置目录存在
             if (!Files.exists(timelineFile.getParent())) {
                 Files.createDirectories(timelineFile.getParent());
@@ -2222,7 +2251,7 @@ public class TimelineModelPersistence {
             // 转换为 DTO 并保存
             TimelineDTO dto = toDTO(model, viewportState);
             String json = GSON.toJson(dto);
-            AtomicFileWriter.writeString(timelineFile, json);
+            WorldJsonFile.write(timelineFile, json);
             return true;
         } catch (IOException e) {
             LOGGER.error("[TimelineModelPersistence] 保存时间线数据失败: {}", e.getMessage(), e);
@@ -2250,7 +2279,7 @@ public class TimelineModelPersistence {
             return null;
         }
         try {
-            String json = Files.readString(timelineFile);
+            String json = WorldJsonFile.read(timelineFile);
             TimelineDTO dto = GSON.fromJson(json, TimelineDTO.class);
 
             // ⚠️ 历史问题修复：之前把 “目录修改时间” 放进 fingerprint，会导致关游戏/自动保存后指纹改变，误判并删档。
@@ -2261,8 +2290,15 @@ public class TimelineModelPersistence {
 
             // 提交前读取文件元数据，避免提交后因 stat 失败而把一次成功加载报告为失败。
             Instant lastModified = Files.getLastModifiedTime(timelineFile).toInstant();
+            if (hasUnknownActorClips(dto)) {
+                Path recoveryCopy = timelineFile.resolveSibling(timelineFile.getFileName()
+                        + ".unsupported-clips-" + java.util.UUID.randomUUID() + ".json");
+                WorldJsonFile.write(recoveryCopy, json);
+                LOGGER.warn("[TimelineModelPersistence] 已保留包含未知演员片段的原始存档: {}", recoveryCopy);
+            }
             int persistedSchema = dto != null ? dto.schemaVersion : 0;
             fromDTO(dto, model, viewportState);
+            SAVE_GUARD.loaded(timelineFile);
             if (persistedSchema < CURRENT_SCHEMA_VERSION) {
                 if (!saveToFile(model, viewportState)) {
                     LOGGER.warn("[TimelineModelPersistence] schema 迁移后未能立即落盘: {}", timelineFile);
@@ -2271,7 +2307,11 @@ public class TimelineModelPersistence {
             LOGGER.info("[TimelineModelPersistence] 时间线数据已加载: {}", timelineFile);
             return lastModified;
         } catch (IOException e) {
+            SAVE_GUARD.loadFailed(timelineFile);
             throw new UncheckedIOException("读取时间线数据失败: " + timelineFile, e);
+        } catch (RuntimeException e) {
+            SAVE_GUARD.loadFailed(timelineFile);
+            throw e;
         }
     }
     

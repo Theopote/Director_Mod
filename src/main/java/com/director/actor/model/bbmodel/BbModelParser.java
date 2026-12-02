@@ -80,20 +80,23 @@ public final class BbModelParser {
 
     private record ParsedOutliner(List<BbModelFile.OutlinerGroup> groups, List<String> topLevelElementRefs) {}
 
-    private static ParsedOutliner parseOutliner(JsonArray array) {
+    private static ParsedOutliner parseOutliner(JsonArray array) throws BbModelImportException {
         List<BbModelFile.OutlinerGroup> groups = new ArrayList<>();
         List<String> topLevelElementRefs = new ArrayList<>();
         for (JsonElement element : array) {
             if (element.isJsonPrimitive() && element.getAsJsonPrimitive().isString()) {
                 topLevelElementRefs.add(element.getAsString());
             } else if (element.isJsonObject()) {
-                groups.add(parseGroup(element.getAsJsonObject()));
+                groups.add(parseGroup(element.getAsJsonObject(), 0));
             }
         }
         return new ParsedOutliner(groups, topLevelElementRefs);
     }
 
-    private static BbModelFile.OutlinerGroup parseGroup(JsonObject object) {
+    private static BbModelFile.OutlinerGroup parseGroup(JsonObject object, int depth) throws BbModelImportException {
+        if (depth >= 128) {
+            throw new BbModelImportException("bbmodel outliner exceeds 128 nested groups");
+        }
         BbModelFile.OutlinerGroup group = new BbModelFile.OutlinerGroup();
         group.name = stringOrNull(object, "name");
         group.uuid = stringOrNull(object, "uuid");
@@ -107,7 +110,7 @@ public final class BbModelParser {
                 if (child.isJsonPrimitive() && child.getAsJsonPrimitive().isString()) {
                     group.children.add(new BbModelFile.OutlinerElementRef(child.getAsString()));
                 } else if (child.isJsonObject()) {
-                    group.children.add(new BbModelFile.OutlinerGroupChild(parseGroup(child.getAsJsonObject())));
+                    group.children.add(new BbModelFile.OutlinerGroupChild(parseGroup(child.getAsJsonObject(), depth + 1)));
                 }
             }
         }

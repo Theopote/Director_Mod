@@ -3116,7 +3116,7 @@
   "gui.director.video_export.error.still_time": "Still frame time must be a finite number at or above zero.",
   "gui.director.video_export.error.range_mode": "Unsupported range mode.",
   "gui.director.video_export.error.camera_mode": "Unsupported camera mode.",
-  "gui.director.video_export.error.frame_range": "Invalid export range or frame count.",
+  "gui.director.video_export.error.frame_range": "Invalid export range or frame count. The limit is 1,000,000 frames.",
   "gui.director.video_export.error.mp4_dimensions": "MP4 width and height must be even numbers.",
   "gui.director.video_export.error.crf": "CRF must be between 0 and 51.",
   "gui.director.video_export.error.preset": "Unsupported x264 preset.",

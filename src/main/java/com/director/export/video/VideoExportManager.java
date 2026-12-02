@@ -104,7 +104,7 @@ public final class VideoExportManager {
             try {
                 var client = net.minecraft.client.MinecraftClient.getInstance();
                 if (client == null) throw new IllegalStateException(DirectorI18n.translate("gui.director.video_export.progress.client_unavailable"));
-                client.submit(() -> {
+                float timelineDuration = client.submit(() -> {
                     checkCanceled();
                     TimelineModel model = TimelinePlaybackSampler.resolveModel();
                     if (model == null) model = PlaybackOrchestrator.get().getBoundModel();
@@ -115,6 +115,12 @@ public final class VideoExportManager {
                     VideoExportPlaybackState playback = savedPlaybackState.get();
                     if (playback != null) playback.suspend();
                     PlaybackOrchestrator.get().onExportStarted();
+                    if (snapshot.format == VideoExportSettings.FORMAT_PNG_STILL
+                            || snapshot.rangeMode == VideoExportSettings.RANGE_CUSTOM || model == null) {
+                        return 10f;
+                    }
+                    float duration = model.getDuration();
+                    return duration > 0f ? duration : 10f;
                 }).get(10, java.util.concurrent.TimeUnit.SECONDS);
                 LOGGER.info("[VideoExport] 开始导出任务：{}x{} @{}fps, format={}, output={}",
                         snapshot.width, snapshot.height, snapshot.fps, snapshot.format, snapshot.outputPath);
@@ -128,7 +134,7 @@ public final class VideoExportManager {
                     @Override public void onCanceled(String message) {
                         outcome.set(new Outcome(false, true, message));
                     }
-                }, this).run();
+                }, this, timelineDuration).run();
             } catch (Exception e) {
                 LOGGER.error("[VideoExport] 导出任务异常", e);
                 outcome.set(new Outcome(false, isCancelRequested(), isCancelRequested() ? DirectorI18n.translate("gui.director.video_export.progress.canceled") : DirectorI18n.translate("gui.director.video_export.progress.failed", e.getMessage())));

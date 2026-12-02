@@ -30,7 +30,7 @@ If you need collaborative editing across clients, that would require a separate 
 - **Actor Tracks** — Attach keyframed animation data to Minecraft entities (actors).
 - **Actor Gizmo** — Select and transform actors in the 3D world using move/rotate gizmos.
 - **Path Visualization** — Visualise actor movement paths with cubic spline rendering.
-- **Entity Clip Sampler** — Record live entity motion and bake it into keyframe clips.
+- **Entity Clip Sampler** — Play back authored entity motion and action clips.
 
 ### Toolset
 | Tool | Description |

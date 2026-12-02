@@ -1,7 +1,6 @@
 package com.director.export.video;
 
 import com.director.i18n.DirectorI18n;
-import com.director.timeline.playback.TimelinePlaybackSampler;
 import net.minecraft.client.texture.NativeImage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -27,13 +26,15 @@ public final class VideoExportTask implements Runnable {
     private final VideoExportSettings settings;
     private final VideoExportManager.ProgressListener listener;
     private final VideoExportManager manager;
+    private final float timelineDuration;
 
     public VideoExportTask(VideoExportSettings settings,
             VideoExportManager.ProgressListener listener,
-            VideoExportManager manager) {
+            VideoExportManager manager, float timelineDuration) {
         this.settings = settings;
         this.listener = listener;
         this.manager = manager;
+        this.timelineDuration = timelineDuration;
     }
 
     @Override
@@ -151,11 +152,7 @@ public final class VideoExportTask implements Runnable {
         };
     }
 
-    private static final float DEFAULT_DURATION_FALLBACK_SEC = 10f;
-
     private float resolveEndTime() {
-        float timelineDuration = TimelinePlaybackSampler.resolveDuration(DEFAULT_DURATION_FALLBACK_SEC);
-
         return switch (settings.rangeMode) {
             case VideoExportSettings.RANGE_CUSTOM -> settings.customEndTime;
             case VideoExportSettings.RANGE_TIMELINE -> timelineDuration;

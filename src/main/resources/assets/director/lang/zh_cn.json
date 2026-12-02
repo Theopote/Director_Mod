@@ -3116,7 +3116,7 @@
   "gui.director.video_export.error.still_time": "静帧时间须为非负有限数值",
   "gui.director.video_export.error.range_mode": "不支持的时间范围模式",
   "gui.director.video_export.error.camera_mode": "不支持的摄像机模式",
-  "gui.director.video_export.error.frame_range": "导出时间范围或总帧数无效",
+  "gui.director.video_export.error.frame_range": "导出时间范围或总帧数无效，最多可导出 100 万帧。",
   "gui.director.video_export.error.mp4_dimensions": "MP4 的宽度和高度须为偶数",
   "gui.director.video_export.error.crf": "CRF 须在 0–51 之间",
   "gui.director.video_export.error.preset": "不支持的 x264 preset",

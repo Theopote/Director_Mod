@@ -86,5 +86,6 @@ class VideoExportSettingsTest {
         assertEquals(31, VideoExportSettings.frameCount(0, 1.01f, 30));
         assertEquals(1, VideoExportSettings.frameCount(0, 0.001f, 30));
         assertThrows(IllegalArgumentException.class, () -> VideoExportSettings.frameCount(0, Float.MAX_VALUE, 30));
+        assertThrows(IllegalArgumentException.class, () -> VideoExportSettings.frameCount(0, 86_400, 240));
     }
 }

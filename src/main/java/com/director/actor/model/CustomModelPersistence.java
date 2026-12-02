@@ -1,8 +1,8 @@
 package com.director.actor.model;
 
+import com.director.persistence.WorldJsonFile;
 import com.director.actor.model.texture.CuboidFaceUvs;
 import com.director.persistence.ActorLibrarySaveGuard;
-import com.director.persistence.AtomicFileWriter;
 import com.director.util.WorldIdentifier;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -39,7 +39,7 @@ public final class CustomModelPersistence {
         root.addProperty("schemaVersion", FILE_SCHEMA_VERSION);
         root.add("model", writeModel(model));
         readModel(root.getAsJsonObject("model"));
-        AtomicFileWriter.writeString(file, GSON.toJson(root));
+        WorldJsonFile.write(file, GSON.toJson(root));
     }
 
     public static CustomModelDefinition importModel(Path file) throws IOException {
@@ -88,12 +88,12 @@ public final class CustomModelPersistence {
         JsonArray models = new JsonArray();
         for (CustomModelDefinition model : library.all()) models.add(writeModel(model));
         root.add("models", models);
-        AtomicFileWriter.writeString(file, GSON.toJson(root));
+        WorldJsonFile.write(file, GSON.toJson(root));
     }
 
     public static void load(Path file, CustomModelLibrary library) throws IOException {
         try {
-            JsonObject root = JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8)).getAsJsonObject();
+            JsonObject root = JsonParser.parseString(WorldJsonFile.read(file)).getAsJsonObject();
             int version = required(root, "schemaVersion").getAsInt();
             if (version != FILE_SCHEMA_VERSION) throw new IllegalArgumentException("Unsupported custom model schema: " + version);
             var loaded = new LinkedHashMap<String, CustomModelDefinition>();

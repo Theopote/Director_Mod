@@ -1,7 +1,7 @@
 package com.director.actor.rig.skeleton;
 
+import com.director.persistence.WorldJsonFile;
 import com.director.persistence.ActorLibrarySaveGuard;
-import com.director.persistence.AtomicFileWriter;
 import com.director.util.WorldIdentifier;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -36,7 +36,7 @@ public final class CustomRigPersistence {
         root.addProperty("schemaVersion", FILE_SCHEMA_VERSION);
         root.add("rig", RigDefinitionPersistence.write(rig));
         RigDefinitionPersistence.read(root.getAsJsonObject("rig"));
-        AtomicFileWriter.writeString(file, GSON.toJson(root));
+        WorldJsonFile.write(file, GSON.toJson(root));
     }
 
     public static RigDefinition importRig(Path file) throws IOException {
@@ -85,12 +85,12 @@ public final class CustomRigPersistence {
         JsonArray rigs = new JsonArray();
         for (RigDefinition rig : library.all()) rigs.add(RigDefinitionPersistence.write(rig));
         root.add("rigs", rigs);
-        AtomicFileWriter.writeString(file, GSON.toJson(root));
+        WorldJsonFile.write(file, GSON.toJson(root));
     }
 
     public static void load(Path file, CustomRigLibrary library) throws IOException {
         try {
-            JsonObject root = JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8)).getAsJsonObject();
+            JsonObject root = JsonParser.parseString(WorldJsonFile.read(file)).getAsJsonObject();
             int version = required(root, "schemaVersion").getAsInt();
             if (version != FILE_SCHEMA_VERSION) throw new IllegalArgumentException("Unsupported custom rig schema: " + version);
             var loaded = new LinkedHashMap<String, RigDefinition>();

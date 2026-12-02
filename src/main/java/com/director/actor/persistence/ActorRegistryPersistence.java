@@ -1,12 +1,12 @@
 package com.director.actor.persistence;
 
+import com.director.persistence.WorldJsonFile;
 import com.director.actor.Actor;
 import com.director.actor.ActorGroup;
 import com.director.actor.ActorRegistry;
 import com.director.actor.ActorType;
 import com.director.actor.rig.RigProfileStyle;
 import com.director.persistence.ActorLibrarySaveGuard;
-import com.director.persistence.AtomicFileWriter;
 import com.director.util.WorldIdentifier;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -98,7 +98,7 @@ public class ActorRegistryPersistence {
     public static boolean writeSnapshot(Path file, String snapshot) {
         try {
             SAVE_GUARD.requireWritable(file);
-            AtomicFileWriter.writeString(file, snapshot);
+            WorldJsonFile.write(file, snapshot);
             return true;
         } catch (IOException | RuntimeException e) {
             LOGGER.error("[ActorRegistryPersistence] Unable to save {}", file, e);
@@ -179,7 +179,7 @@ public class ActorRegistryPersistence {
             return;
         }
         try {
-            String json = Files.readString(file);
+            String json = WorldJsonFile.read(file);
             JsonObject root = GSON.fromJson(json, JsonObject.class);
             if (root == null || !root.isJsonObject()) {
                 throw new IllegalArgumentException("Actor registry root must be a JSON object");
