@@ -171,7 +171,10 @@
   "gui.director.menu.file.save": "保存",
   "gui.director.menu.file.save_as": "另存为...",
   "gui.director.menu.file.export_video": "导出视频",
-  "gui.director.menu.file.exit": "退出",
+  "gui.director.menu.file.exit": "关闭 Director",
+  "gui.director.menu.file.retry_containers": "重试加载容器",
+  "gui.director.menu.file.retry_containers_warning": "加载成功后，未保存的容器编辑将被替换。",
+  "gui.director.menu.file.retry_cancel": "取消",
 
   "gui.director.menu.edit": "编辑",
   "gui.director.menu.edit.undo": "撤销",

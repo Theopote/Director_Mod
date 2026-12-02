@@ -39,28 +39,40 @@ public class ToggleContainerStateCommand implements ContainerCommand {
 
     @Override
     public void execute() {
+        executeResult();
+    }
+
+    @Override
+    public Result executeResult() {
         Container container = manager.getContainer(containerId);
         if (!manager.requireEditable(container, "切换可见性") || newState == null) {
-            return;
+            return Result.REJECTED;
         }
         // v5.2: setState() 会自动调用 ContainerVisibilityService
         container.setState(newState);
 
         LOGGER.debug("[ToggleContainerStateCommand] 容器 {} 状态: {} -> {}",
             containerName, oldState.getDisplayName(), newState.getDisplayName());
+        return Result.APPLIED;
     }
 
     @Override
     public void undo() {
+        undoResult();
+    }
+
+    @Override
+    public Result undoResult() {
         Container container = manager.getContainer(containerId);
         if (!manager.requireEditable(container, "撤销可见性修改") || oldState == null) {
-            return;
+            return Result.REJECTED;
         }
         // v5.2: setState() 会自动调用 ContainerVisibilityService
         container.setState(oldState);
 
         LOGGER.debug("[ToggleContainerStateCommand] 撤销：容器 {} 状态: {} -> {}",
             containerName, newState.getDisplayName(), oldState.getDisplayName());
+        return Result.APPLIED;
     }
 
     @Override

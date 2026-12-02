@@ -46,6 +46,17 @@ class ContainerPersistenceTest {
     Path tempDir;
 
     @Test
+    void rejectsTooManyContainersBeforeDecoding() {
+        NbtList list = new NbtList();
+        for (int i = 0; i <= 10_000; i++) {
+            list.add(new NbtCompound());
+        }
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> ContainerPersistence.decodeContainers(list));
+    }
+
+    @Test
     void decodingHiddenContainerDefersVisibilityUntilAttached() {
         DirectorServices.initialize();
         ContainerVisibilityService previous = DirectorServices.get().visibilityOrNull();

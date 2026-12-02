@@ -23,8 +23,13 @@ public class DuplicateContainersCommand implements ContainerCommand {
 
     @Override
     public void execute() {
+        executeResult();
+    }
+
+    @Override
+    public Result executeResult() {
         if (sources.isEmpty()) {
-            return;
+            return Result.REJECTED;
         }
         duplicates.clear();
 
@@ -45,12 +50,19 @@ public class DuplicateContainersCommand implements ContainerCommand {
         if (!duplicates.isEmpty()) {
             manager.selectContainer(duplicates.getLast());
         }
+        return duplicates.isEmpty() ? Result.NO_CHANGE : Result.APPLIED;
     }
 
     @Override
     public void undo() {
+        undoResult();
+    }
+
+    @Override
+    public Result undoResult() {
         manager.removeContainers(duplicates);
         duplicates.clear();
+        return duplicates.stream().anyMatch(manager::isRegistered) ? Result.REJECTED : Result.APPLIED;
     }
 
     @Override

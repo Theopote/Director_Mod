@@ -6,6 +6,7 @@ import com.director.core.container.commands.DeleteContainerCommand;
 import com.director.core.container.commands.DeleteContainersCommand;
 import com.director.core.container.commands.RenameContainerCommand;
 import com.director.core.container.commands.MergeContainersCommand;
+import com.director.core.container.commands.GroupContainersCommand;
 import com.director.core.container.commands.MoveContainersCommand;
 import com.director.core.container.visibility.ContainerVisibilityService;
 import com.director.timeline.container.ContainerTimelineService;
@@ -365,6 +366,26 @@ class ContainerCommandRegressionTest {
         }
         assertTrue(history.redo());
         assertEquals(originalName + " updated", container.getName());
+    }
+
+    @Test
+    void rejectedGroupDoesNotClearRedo() {
+        Container container = register("locked group target", ContainerType.GENERAL);
+        TimelineCommandHistory history = new TimelineCommandHistory();
+        String name = container.getName();
+        history.executeCommand(new ContainerTimelineCommandAdapter(
+                new RenameContainerCommand(manager, container, name + " renamed")));
+        assertTrue(history.undo());
+        container.setLocked(true);
+        try {
+            history.executeCommand(new ContainerTimelineCommandAdapter(
+                    new GroupContainersCommand(manager, List.of(container), "rejected group")));
+            assertEquals(0, history.getUndoSize());
+        } finally {
+            container.setLocked(false);
+        }
+        assertTrue(history.redo());
+        assertEquals(name + " renamed", container.getName());
     }
 
     private Container register(String name, ContainerType type) {

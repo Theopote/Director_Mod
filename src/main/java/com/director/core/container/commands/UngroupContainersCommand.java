@@ -29,14 +29,19 @@ public class UngroupContainersCommand implements ContainerCommand {
 
     @Override
     public void execute() {
+        executeResult();
+    }
+
+    @Override
+    public Result executeResult() {
         snapshots.clear();
         if (groups.isEmpty()) {
-            return;
+            return Result.REJECTED;
         }
         for (Container group : groups) {
             if (!manager.requireEditableTree(group, "解散组")
                     || (group.getParent() != null && !manager.isEditable(group.getParent()))) {
-                return;
+                return Result.REJECTED;
             }
         }
 
@@ -54,19 +59,25 @@ public class UngroupContainersCommand implements ContainerCommand {
             manager.moveContainersToParent(children, parent, index);
             manager.removeContainer(group);
         }
+        return Result.APPLIED;
     }
 
     @Override
     public void undo() {
+        undoResult();
+    }
+
+    @Override
+    public Result undoResult() {
         for (GroupSnapshot snapshot : snapshots) {
             if (snapshot.group.isLocked() || manager.getContainer(snapshot.group.getId()) != null
                     || (snapshot.parent != null && !manager.isEditable(snapshot.parent))) {
-                return;
+                return Result.REJECTED;
             }
             for (Container child : snapshot.children) {
                 if (!manager.requireEditableTree(child, "撤销解散组")
                         || (child.getParent() != null && !manager.isEditable(child.getParent()))) {
-                    return;
+                    return Result.REJECTED;
                 }
             }
         }
@@ -84,6 +95,7 @@ public class UngroupContainersCommand implements ContainerCommand {
                 child.setState(snapshot.childStates.get(j));
             }
         }
+        return snapshots.isEmpty() ? Result.NO_CHANGE : Result.APPLIED;
     }
 
     @Override

@@ -48,9 +48,14 @@ public class ToggleIntakeCommand implements ContainerCommand {
 
     @Override
     public void execute() {
+        executeResult();
+    }
+
+    @Override
+    public Result executeResult() {
         Container current = resolveRegisteredContainer();
         if (current == null || !canSetIntake(current, newState)) {
-            return;
+            return Result.REJECTED;
         }
         current.setIntakeEnabled(newState);
         if (newState) {
@@ -61,13 +66,19 @@ public class ToggleIntakeCommand implements ContainerCommand {
 
         LOGGER.info("[ToggleIntakeCommand] 容器 {} 实时接收: {} -> {}",
             current.getName(), oldState, newState);
+        return Result.APPLIED;
     }
 
     @Override
     public void undo() {
+        undoResult();
+    }
+
+    @Override
+    public Result undoResult() {
         Container current = resolveRegisteredContainer();
         if (current == null || !canSetIntake(current, oldState)) {
-            return;
+            return Result.REJECTED;
         }
         current.setIntakeEnabled(oldState);
         if (oldState) {
@@ -80,6 +91,7 @@ public class ToggleIntakeCommand implements ContainerCommand {
 
         LOGGER.info("[ToggleIntakeCommand] 撤销容器 {} 实时接收: {} -> {}",
             current.getName(), newState, oldState);
+        return Result.APPLIED;
     }
 
     private Container resolveRegisteredContainer() {

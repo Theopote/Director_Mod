@@ -30,21 +30,33 @@ public class CreateContainerCommand implements ContainerCommand {
     
     @Override
     public void execute() {
+        executeResult();
+    }
+
+    @Override
+    public Result executeResult() {
         Container safeParent = parent != null && parent.getType() == ContainerType.GROUP ? parent : null;
         if (safeParent != null && !manager.isEditable(safeParent)) {
-            return;
+            return Result.REJECTED;
         }
         createdContainer = manager.createContainer(name, type);
         if (safeParent != null) {
             manager.moveContainerToParent(createdContainer, safeParent);
         }
+        return Result.APPLIED;
     }
     
     @Override
     public void undo() {
+        undoResult();
+    }
+
+    @Override
+    public Result undoResult() {
         if (createdContainer != null) {
             manager.removeContainer(createdContainer);
         }
+        return createdContainer == null || manager.isRegistered(createdContainer) ? Result.REJECTED : Result.APPLIED;
     }
     
     @Override

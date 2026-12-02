@@ -36,11 +36,16 @@ public class PasteContainersCommand implements ContainerCommand {
 
     @Override
     public void execute() {
+        executeResult();
+    }
+
+    @Override
+    public Result executeResult() {
         if (templates.isEmpty()) {
-            return;
+            return Result.REJECTED;
         }
         if (targetParent != null && !manager.isEditable(targetParent)) {
-            return;
+            return Result.REJECTED;
         }
 
         pasted.clear();
@@ -62,12 +67,19 @@ public class PasteContainersCommand implements ContainerCommand {
         if (!pasted.isEmpty()) {
             manager.selectContainer(pasted.getLast());
         }
+        return pasted.isEmpty() ? Result.NO_CHANGE : Result.APPLIED;
     }
 
     @Override
     public void undo() {
+        undoResult();
+    }
+
+    @Override
+    public Result undoResult() {
         manager.removeContainers(pasted);
         pasted.clear();
+        return pasted.stream().anyMatch(manager::isRegistered) ? Result.REJECTED : Result.APPLIED;
     }
 
     @Override

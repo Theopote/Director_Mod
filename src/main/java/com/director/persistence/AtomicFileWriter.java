@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.PosixFileAttributeView;
 import java.util.concurrent.ConcurrentHashMap;
 
 /** Writes through a sibling temporary file and retains the previous committed version. */
@@ -39,11 +40,20 @@ public final class AtomicFileWriter {
             Path backup = absoluteTarget.resolveSibling(absoluteTarget.getFileName() + ".bak");
             try {
                 writer.write(temp);
+                preserveTargetPermissions(absoluteTarget, temp);
                 backupExistingFile(absoluteTarget, backup);
                 moveWithRetry(temp, absoluteTarget);
             } finally {
                 Files.deleteIfExists(temp);
             }
+        }
+    }
+
+    private static void preserveTargetPermissions(Path target, Path temp) throws IOException {
+        PosixFileAttributeView attributes = Files.getFileAttributeView(
+                target, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+        if (attributes != null && Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
+            Files.setPosixFilePermissions(temp, attributes.readAttributes().permissions());
         }
     }
 

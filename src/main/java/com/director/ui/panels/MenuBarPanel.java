@@ -1,6 +1,8 @@
 package com.director.ui.panels;
 
 import com.director.core.DirectorServices;
+import com.director.core.container.persistence.ContainerPersistence;
+import imgui.flag.ImGuiWindowFlags;
 import com.director.i18n.DirectorI18n;
 import com.director.i18n.DirectorLang;
 import com.director.i18n.PanelI18n;
@@ -94,6 +96,7 @@ public class MenuBarPanel extends AbstractPanel implements IPanelRegistryAware, 
 
         try {
             renderFileMenu();
+            renderContainerRetryConfirmation();
             renderEditMenu();
             renderTimelineMenu();
             renderPlaybackMenu();
@@ -132,6 +135,32 @@ public class MenuBarPanel extends AbstractPanel implements IPanelRegistryAware, 
 
     // ==================== File ====================
 
+    private boolean requestContainerRetry;
+
+    private void renderContainerRetryConfirmation() {
+        String popup = tr("gui.director.menu.file.retry_containers") + "###RetryContainerLoad";
+        if (requestContainerRetry) {
+            ImGui.openPopup(popup);
+            requestContainerRetry = false;
+        }
+        if (!ImGui.beginPopupModal(popup, ImGuiWindowFlags.AlwaysAutoResize)) return;
+        try {
+            ImGui.text(tr("gui.director.menu.file.retry_containers_warning"));
+            if (ImGui.button(tr("gui.director.menu.file.retry_containers"))) {
+                ImGui.closeCurrentPopup();
+                if (ContainerPersistence.hasFailedLoadForCurrentWorld()) {
+                    ContainerPersistence.loadForCurrentWorld(DirectorServices.get().containers());
+                }
+            }
+            ImGui.sameLine();
+            if (ImGui.button(tr("gui.director.menu.file.retry_cancel"))) {
+                ImGui.closeCurrentPopup();
+            }
+        } finally {
+            ImGui.endPopup();
+        }
+    }
+
     private void renderFileMenu() {
         if (commands == null) return;
 
@@ -143,6 +172,10 @@ public class MenuBarPanel extends AbstractPanel implements IPanelRegistryAware, 
                 commands.project().openProject();
             }
 
+            if (ContainerPersistence.hasFailedLoadForCurrentWorld()
+                    && ImGui.menuItem(tr("gui.director.menu.file.retry_containers"))) {
+                requestContainerRetry = true;
+            }
             ImGui.separator();
 
             if (ImGui.menuItem(tr(DirectorLang.Menu.FILE_SAVE), "Ctrl+S")) {

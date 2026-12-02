@@ -135,6 +135,8 @@ public class ShortcutDispatcher {
             } else if (com.director.ui.panels.TimelinePanel.isFocused()) {
                 shortcut = ShortcutAction.TIMELINE_DELETE;
             } else if (CameraPathEditController.getInstance().isActive() && !ImGui.isAnyItemActive()) {
+                lastProcessedKey = key;
+                lastProcessedTime = currentTime;
                 CameraPathEditController.getInstance().requestDeleteSelectedKeyframes();
                 return;
             } else {

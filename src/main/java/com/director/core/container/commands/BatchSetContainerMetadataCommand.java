@@ -38,9 +38,14 @@ public class BatchSetContainerMetadataCommand implements ContainerCommand {
 
     @Override
     public void execute() {
+        executeResult();
+    }
+
+    @Override
+    public Result executeResult() {
         List<Container> resolved = resolveEditableTargets("批量修改元数据");
         if (resolved == null) {
-            return;
+            return Result.REJECTED;
         }
 
         oldMetadata.clear();
@@ -56,10 +61,16 @@ public class BatchSetContainerMetadataCommand implements ContainerCommand {
                 container.setMetadata(key, newValue);
             }
         }
+        return resolved.isEmpty() ? Result.NO_CHANGE : Result.APPLIED;
     }
 
     @Override
     public void undo() {
+        undoResult();
+    }
+
+    @Override
+    public Result undoResult() {
         List<Container> resolved = new ArrayList<>();
         for (UUID containerId : containerIds) {
             Container container = manager.getContainer(containerId);
@@ -68,7 +79,7 @@ public class BatchSetContainerMetadataCommand implements ContainerCommand {
             }
         }
         if (!manager.requireAllEditable(resolved, "撤销批量元数据修改")) {
-            return;
+            return Result.REJECTED;
         }
         for (Container container : resolved) {
             MetadataSnapshot snapshot = oldMetadata.get(container.getId());
@@ -78,6 +89,7 @@ public class BatchSetContainerMetadataCommand implements ContainerCommand {
                 container.setMetadata(key, snapshot.oldValue);
             }
         }
+        return resolved.isEmpty() ? Result.NO_CHANGE : Result.APPLIED;
     }
 
     private List<Container> resolveEditableTargets(String action) {

@@ -38,9 +38,14 @@ public class GroupContainersCommand implements ContainerCommand {
 
     @Override
     public void execute() {
+        executeResult();
+    }
+
+    @Override
+    public Result executeResult() {
         if (targets.isEmpty()) {
             LOGGER.warn("[GroupCommand] 无可分组的目标容器");
-            return;
+            return Result.REJECTED;
         }
 
         originalParents.clear();
@@ -72,7 +77,7 @@ public class GroupContainersCommand implements ContainerCommand {
             if (!manager.requireEditableTree(target, "分组")
                     || (target.getParent() != null && !manager.isEditable(target.getParent()))
                     || (groupParent != null && !manager.isEditable(groupParent))) {
-                return;
+                return Result.REJECTED;
             }
         }
 
@@ -92,20 +97,26 @@ public class GroupContainersCommand implements ContainerCommand {
         manager.moveContainersToParent(toMove, groupContainer, 0);
 
         manager.selectContainer(groupContainer);
+        return Result.APPLIED;
     }
 
     @Override
     public void undo() {
+        undoResult();
+    }
+
+    @Override
+    public Result undoResult() {
         if (groupContainer == null || !manager.isRegistered(groupContainer)
                 || groupContainer.getChildCount() != targets.size()
                 || !manager.requireEditableTree(groupContainer, "撤销分组")) {
-            return;
+            return Result.REJECTED;
         }
         for (Container target : targets) {
             Container originalParent = originalParents.get(targets.indexOf(target));
             if (!manager.requireEditableTree(target, "撤销分组")
                     || (originalParent != null && !manager.isEditable(originalParent))) {
-                return;
+                return Result.REJECTED;
             }
         }
 
@@ -124,6 +135,7 @@ public class GroupContainersCommand implements ContainerCommand {
 
         // 移除新建的组容器
         manager.removeContainer(groupContainer);
+        return manager.isRegistered(groupContainer) ? Result.REJECTED : Result.APPLIED;
     }
 
     @Override

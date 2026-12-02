@@ -171,7 +171,10 @@
   "gui.director.menu.file.save": "Save",
   "gui.director.menu.file.save_as": "Save As...",
   "gui.director.menu.file.export_video": "Export Video",
-  "gui.director.menu.file.exit": "Exit",
+  "gui.director.menu.file.exit": "Close Director",
+  "gui.director.menu.file.retry_containers": "Retry loading containers",
+  "gui.director.menu.file.retry_containers_warning": "If loading succeeds, unsaved container edits will be replaced.",
+  "gui.director.menu.file.retry_cancel": "Cancel",
 
   "gui.director.menu.edit": "Edit",
   "gui.director.menu.edit.undo": "Undo",

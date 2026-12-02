@@ -35,9 +35,14 @@ public class BatchSetContainerColorsCommand implements ContainerCommand {
     
     @Override
     public void execute() {
+        executeResult();
+    }
+
+    @Override
+    public Result executeResult() {
         List<Container> resolved = resolveEditableTargets("批量修改颜色");
         if (resolved == null) {
-            return;
+            return Result.REJECTED;
         }
 
         oldTitleColors.clear();
@@ -63,10 +68,16 @@ public class BatchSetContainerColorsCommand implements ContainerCommand {
                 container.setMetadata("iconColor", iconColor);
             }
         }
+        return resolved.isEmpty() || (titleColor == null && iconColor == null) ? Result.NO_CHANGE : Result.APPLIED;
     }
     
     @Override
     public void undo() {
+        undoResult();
+    }
+
+    @Override
+    public Result undoResult() {
         List<Container> resolved = new ArrayList<>();
         for (UUID id : containerIds) {
             Container container = manager.getContainer(id);
@@ -75,7 +86,7 @@ public class BatchSetContainerColorsCommand implements ContainerCommand {
             }
         }
         if (!manager.requireAllEditable(resolved, "撤销批量颜色修改")) {
-            return;
+            return Result.REJECTED;
         }
 
         for (Container container : resolved) {
@@ -102,6 +113,7 @@ public class BatchSetContainerColorsCommand implements ContainerCommand {
                 }
             }
         }
+        return resolved.isEmpty() ? Result.NO_CHANGE : Result.APPLIED;
     }
     
     private List<Container> resolveEditableTargets(String action) {

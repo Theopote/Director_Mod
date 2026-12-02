@@ -39,6 +39,9 @@ import java.util.*;
 public final class ContainerPersistence {
     private static final Logger LOGGER = LoggerFactory.getLogger(ContainerPersistence.class);
     private static final Path CONFIG_DIR = Paths.get("config", "director", "containers");
+    private static final int MAX_CONTAINERS = 10_000;
+    private static final int MAX_ENTRIES_PER_CONTAINER = 1_000_000;
+    private static final long MAX_TOTAL_BLOCK_ENTRIES = 4_000_000;
     private static final long MAX_TRACKED_NBT_BYTES = 512L * 1024 * 1024;
     private static final long AUTO_SAVE_DELAY_MS = 1200L;
     private static volatile boolean loading = false;
@@ -108,6 +111,7 @@ public final class ContainerPersistence {
             for (Container c : collectContainersInHierarchyOrder(manager)) {
                 list.add(encodeContainer(c));
             }
+            validateDecodeBudget(list);
             root.put("containers", list);
             ContainerTimelineService.initialize();
             Map<UUID, Map<UUID, String>> recoveryTargets =
@@ -152,9 +156,10 @@ public final class ContainerPersistence {
                 ContainerTimelineService.requireInitialized().setContainerRecoveryMapping(Map.of());
                 recoveryMappingWorldPath = file;
             }
-            // 关键：先清空内存状态，再按当前存档加载。
-            // 即使目标存档没有文件，也不能保留上一个存档的容器数据。
-            manager.clear();
+            boolean retainingCurrentWorld = worldFile.equals(lastLoadedWorldFile) || worldFile.equals(failedLoadFile);
+            if (!retainingCurrentWorld) {
+                manager.clear();
+            }
 
             // 自动迁移：世界目录优先；若世界目录没有但旧 config 存在，迁移一次
             if (!Files.exists(file) && legacy != null && Files.exists(legacy) && !legacy.equals(file)) {
@@ -168,7 +173,12 @@ public final class ContainerPersistence {
                     LOGGER.warn("[ContainerPersistence] 迁移容器存档失败: {}", e.getMessage(), e);
                 }
             }
-            if (!Files.exists(file)) {
+            if (Files.notExists(file)) {
+                if (retainingCurrentWorld && worldFile.equals(failedLoadFile)) {
+                    LOGGER.warn("[ContainerPersistence] 待恢复的容器存档不存在: {}", file);
+                    return;
+                }
+                if (retainingCurrentWorld) manager.clear();
                 ContainerTimelineService.requireInitialized().clearContainerRecoveryMapping();
                 recoveryMappingWorldPath = null;
                 lastLoadedWorldFile = worldFile;
@@ -183,6 +193,7 @@ public final class ContainerPersistence {
             Map<UUID, Map<UUID, String>> recoveryTargets = mergeRecoveryTargets(
                 decodeRecoveryTargets(root.getCompound("uuidRecovery").orElseGet(NbtCompound::new)),
                 decoded.recoveryTargets());
+            if (retainingCurrentWorld) manager.clear();
             manager.restoreHierarchyBulk(decoded.roots());
 
             // 容器存档先于时间线加载。映射保留在服务中，时间线模型绑定或重载时再统一应用。
@@ -226,6 +237,11 @@ public final class ContainerPersistence {
             return;
         }
         loadForCurrentWorld(manager);
+    }
+
+    public static boolean hasFailedLoadForCurrentWorld() {
+        Path file = getContainerFile();
+        return file != null && file.toAbsolutePath().normalize().equals(failedLoadFile);
     }
 
     public static boolean isLoading() {
@@ -332,7 +348,28 @@ public final class ContainerPersistence {
      * <p>父引用只有 UUID，没有 occurrence 信息；若父 ID 重复，则无法唯一确定目标，
      * 因此将子节点隔离为根节点，而不是随机挂到某个同 ID 容器下。</p>
      */
+    private static void validateDecodeBudget(NbtList list) {
+        if (list.size() > MAX_CONTAINERS) {
+            throw new IllegalArgumentException("Too many containers in save: " + list.size());
+        }
+        long totalEntries = 0;
+        for (int i = 0; i < list.size(); i++) {
+            NbtCompound tag = list.getCompound(i).orElse(null);
+            if (tag == null) continue;
+            int blocks = tag.getList("blocks").map(NbtList::size).orElse(0);
+            int snapshots = tag.getList("snapshots").map(NbtList::size).orElse(0);
+            if (blocks > MAX_ENTRIES_PER_CONTAINER || snapshots > MAX_ENTRIES_PER_CONTAINER) {
+                throw new IllegalArgumentException("Too many entries in container " + i);
+            }
+            totalEntries += (long) blocks + snapshots;
+            if (totalEntries > MAX_TOTAL_BLOCK_ENTRIES) {
+                throw new IllegalArgumentException("Too many block entries in container save");
+            }
+        }
+    }
+
     static DecodedContainers decodeContainers(NbtList list) {
+        validateDecodeBudget(list);
         Map<UUID, Container> containersById = new LinkedHashMap<>();
         Map<UUID, List<Container>> occurrencesById = new LinkedHashMap<>();
         Map<UUID, UUID> parentById = new HashMap<>();
