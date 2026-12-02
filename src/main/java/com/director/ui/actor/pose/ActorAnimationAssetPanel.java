@@ -20,12 +20,14 @@ public final class ActorAnimationAssetPanel {
     private static final ImString search = new ImString(256);
     private static final imgui.type.ImBoolean compatibleOnly = new imgui.type.ImBoolean(true);
     private static final imgui.type.ImInt purposeFilter = new imgui.type.ImInt(0);
+    private static final imgui.type.ImInt sourceFilter = new imgui.type.ImInt(0);
     private static final ImString importId = new ImString(256);
     private static final ImString soundId = new ImString(256);
     private static final ImFloat soundTime = new ImFloat(0f);
     private static final ImFloat soundVolume = new ImFloat(.8f);
     private static final ImFloat soundPitch = new ImFloat(1f);
     private static AnimationAsset selected;
+    private static ActorAnimationCatalog.Entry selectedBuiltin;
     private static String message = "";
     private static TimelineModel ownerModel;
     private static UUID ownerActor;
@@ -48,12 +50,12 @@ public final class ActorAnimationAssetPanel {
         var settings = ActorAnimationAuthoringSettings.getInstance();
         if (ownerModel != model) {
             ownerModel = model;
-            selected = null; search.set(""); purposeFilter.set(0); compatibleOnly.set(true);
+            selected = null; selectedBuiltin=null; search.set(""); purposeFilter.set(0); sourceFilter.set(0); compatibleOnly.set(true);
             name.set(""); importId.set(""); message = "";
             targetId.set(ActorAnimationAssetEditing.uniqueId(library, "project:animation"));
         }
         if(!java.util.Objects.equals(ownerActor,actorId)) {
-            ownerActor=actorId; selected=null; search.set(""); purposeFilter.set(0);
+            ownerActor=actorId; selected=null; selectedBuiltin=null; search.set(""); purposeFilter.set(0); sourceFilter.set(0);
             compatibleOnly.set(true); name.set(""); importId.set(""); message="";
             targetId.set(ActorAnimationAssetEditing.uniqueId(library,"project:animation"));
         }
@@ -68,18 +70,28 @@ public final class ActorAnimationAssetPanel {
                 I18n.translate("gui.director.actor.assets.purpose_performance"),
                 I18n.translate("gui.director.actor.assets.purpose_locomotion"),
                 I18n.translate("gui.director.actor.assets.purpose_static_pose")});
+        ImGui.combo(I18n.translate("gui.director.actor.assets.source")+"##assetSourceFilter",sourceFilter,
+                new String[]{I18n.translate("gui.director.actor.assets.source_all"),
+                        I18n.translate("gui.director.actor.assets.source_project"),
+                        I18n.translate("gui.director.actor.assets.source_builtin")});
         if(actorId!=null) ImGui.checkbox("仅显示兼容当前演员##assetCompatible",compatibleOnly);
-        var catalog=catalogCache.entries(library,null,actor);
+        var catalog=catalogCache.entries(library,com.director.actor.animation.AnimationLibrary.getInstance(),actor);
         var filterPurposes=com.director.actor.animation.AnimationData.Purpose.values();
-        var visible=catalogCache.filter(catalog,search.get(),ActorAnimationCatalog.Source.PROJECT,
+        var source=sourceFilter.get()==1?ActorAnimationCatalog.Source.PROJECT:
+                sourceFilter.get()==2?ActorAnimationCatalog.Source.BUILTIN:null;
+        var visible=catalogCache.filter(catalog,search.get(),source,
                 purposeFilter.get()==0?null:filterPurposes[purposeFilter.get()-1],actorId!=null && compatibleOnly.get(),null);
         if(visible.isEmpty()) ImGui.textDisabled("没有匹配的动画；可清空搜索或调整用途、兼容筛选。");
         if(!visible.isEmpty()) {
             ImGui.beginChild("assetResults",0,Math.min(180,visible.size()*ImGui.getTextLineHeightWithSpacing()+8),true);
             for(var entry:visible) {
                 var asset=library.find(entry.id()).orElse(null);
-                if(ImGui.selectable(entry.name()+" · "+entry.purpose().label()+"##asset:"+entry.id(),selected==asset)) {
-                    selectAsset(asset,library);message="";
+                boolean isSelected=asset!=null?selected==asset:selectedBuiltin!=null
+                        && entry.id().equals(selectedBuiltin.id());
+                if(ImGui.selectable(entry.name()+" · "+entry.purpose().label()+"##asset:"+entry.id(),isSelected)) {
+                    if(asset!=null) {selectedBuiltin=null;selectAsset(asset,library);}
+                    else {selected=null;selectedBuiltin=entry;}
+                    message="";
                 }
                 if(ImGui.isItemHovered()) ImGui.setTooltip(entry.id()+" · "+entry.rigName()+(entry.compatible() || actorId==null?"":" · 与当前演员不兼容"));
             }
@@ -92,6 +104,25 @@ public final class ActorAnimationAssetPanel {
             ImGui.textDisabled(I18n.translate("gui.director.actor.assets.rig") + selected.rig().displayName());
             ImGui.textDisabled("时间线引用：" + ActorAnimationAssetEditing.referenceCount(model, selected.id()));
             ImGui.textWrapped("编辑此资产会影响所有引用它的片段。需要独立修改时，请先复制。");
+        }
+        if (selectedBuiltin != null) {
+            ImGui.textWrapped("内置动作："+selectedBuiltin.name()+"（只读）");
+            ImGui.textDisabled(selectedBuiltin.id()+" · "+selectedBuiltin.rigName()+" · "+selectedBuiltin.purpose().label());
+            if(selectedBuiltin.isPose()) ImGui.textWrapped("静态内置姿态请从姿态库应用到当前帧。");
+            else {
+                try {
+                    var owner=ActorAnimationAssetEditing.resolveActorTrack(model,actorId);
+                    var spawn=ActorEmbeddedAnimation.target(model,owner);
+                    ImGui.beginDisabled(spawn==null || model.isPlaying() || model.isScrubbing()
+                            || ActorBoneGizmoController.getInstance().isDragging()
+                            || ActorBonePropertiesPanel.hasNumericDraft());
+                    if(ImGui.button("绑定到当前演员片段##assetBuiltinBind"))
+                        run(()->ActorPoseGalleryEditing.bind(model,actorId,spawn,selectedBuiltin.id()));
+                    ImGui.endDisabled();
+                } catch(IllegalArgumentException failure) {
+                    ImGui.textWrapped(failure.getMessage());
+                }
+            }
         }
         boolean readOnly = model.isPlaying() || model.isScrubbing() || ActorBoneGizmoController.getInstance().isDragging()
                 || ActorBonePropertiesPanel.hasNumericDraft();

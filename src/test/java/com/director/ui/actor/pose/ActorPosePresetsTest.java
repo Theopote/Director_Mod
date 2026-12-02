@@ -7,6 +7,13 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ActorPosePresetsTest {
+    @Test void unsupportedRigPresetReturnsUnchangedCopy() {
+        var source = new RigPose(QuadrupedRig.DEFINITION);
+        var result = ActorPosePresets.apply(source, ActorPosePresets.Preset.RAISE_HAND,
+                List.of(QuadrupedRig.HEAD));
+        assertNotSame(source, result);
+        assertEquals(source.localTransform(QuadrupedRig.HEAD), result.localTransform(QuadrupedRig.HEAD));
+    }
     @Test void scopedPresetPreservesOtherBonesTranslationAndScale() {
         RigPose source = new RigPose(HumanoidRig.DEFINITION);
         source.setLocalTransform(HumanoidRig.RIGHT_ARM, new BoneTransform(new Vector3f(1,2,3),

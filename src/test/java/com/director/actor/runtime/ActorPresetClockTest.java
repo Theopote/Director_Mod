@@ -48,6 +48,14 @@ class ActorPresetClockTest {
         assertEquals(walk.blend(),wave.blend());assertEquals(walk.speed(),wave.speed());
         assertNull(ActorPresetBinding.select(null,wave));
     }
+    @Test void performanceSelectionDefaultsToUpperBodyOnHumanoids() {
+        var binding=ActorPresetBinding.select("wave",null,ArticulatedPlayerRig.DEFINITION);
+        assertTrue(PoseScope.UPPER.matches(binding.blend(),ArticulatedPlayerRig.DEFINITION));
+        assertFalse(binding.loop());
+        var locomotion=ActorPresetBinding.select("walk",binding,ArticulatedPlayerRig.DEFINITION);
+        assertTrue(locomotion.blend().allBones());
+        assertTrue(locomotion.loop());
+    }
     @Test void locomotionDistanceClockIgnoresPerformanceTimeAndRetainsBlendEnvelope() {
         var sample=moving();var profile=new HumanoidRigProfile();var input=input("walk");
         var resolved=ActorPresetClock.resolve(input,sample,profile);

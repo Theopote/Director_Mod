@@ -2,7 +2,6 @@ package com.director.timeline.model.entity;
 
 import com.director.actor.rig.skeleton.PoseBlendSettings;
 import com.director.actor.rig.skeleton.PoseLayer;
-import com.director.actor.rig.skeleton.RigPose;
 import java.util.Objects;
 
 /** A preset reference owned by a Spawn, with no visible timeline clip or asset ownership. */
@@ -15,16 +14,34 @@ public record ActorPresetBinding(String animationId, boolean loop, float speed, 
 
     public boolean fullyOverridesSameAction(String primaryId) {
         return animationId.equals(primaryId) && blend.mode() == PoseLayer.BlendMode.OVERRIDE
-                && blend.weight() == 1f && blend.allBones() && blend.channels() == RigPose.ALL_CHANNELS
-                && blend.fadeIn() == 0f && blend.fadeOut() == 0f;
+                && blend.weight() > 0f && blend.channels() != 0;
+    }
+    public boolean conflictsWith(ActorPresetBinding other) {
+        if(other==null || !animationId.equals(other.animationId())
+                || blend.mode()!=PoseLayer.BlendMode.OVERRIDE || other.blend().mode()!=PoseLayer.BlendMode.OVERRIDE
+                || blend.weight()<=0 || other.blend().weight()<=0 || (blend.channels()&other.blend().channels())==0)
+            return false;
+        if(blend.allBones() || other.blend().allBones()) return true;
+        return blend.boneIds().stream().anyMatch(other.blend().boneIds()::contains);
     }
     /** A new selection gets its own loop default; prior loop flags must not leak between purposes. */
     public static ActorPresetBinding select(String id,ActorPresetBinding previous) {
+        return select(id, previous, null);
+    }
+    public static ActorPresetBinding select(String id,ActorPresetBinding previous,
+                                           com.director.actor.rig.skeleton.RigDefinition rig) {
         if(id==null) return null;
         if(previous!=null && id.equals(previous.animationId())) return previous;
         var asset=com.director.actor.animation.asset.AnimationAssetLibrary.getInstance().find(id).orElse(null);
+        var purpose=asset!=null?asset.purpose():
+                com.director.actor.animation.AnimationLibrary.getInstance().get(id)
+                        .map(com.director.actor.animation.AnimationData::purpose).orElse(null);
         boolean loop=asset!=null?asset.loopMode()!=com.director.actor.animation.asset.AnimationLoopMode.ONCE:
-                com.director.actor.animation.AnimationLibrary.getInstance().get(id).map(a->a.purpose().defaultLoop()).orElse(false);
-        return new ActorPresetBinding(id,loop,1,PoseBlendSettings.DEFAULT);
+                purpose != null && purpose.defaultLoop();
+        var blend=PoseBlendSettings.DEFAULT;
+        if(purpose==com.director.actor.animation.AnimationData.Purpose.PERFORMANCE && rig!=null
+                && com.director.actor.rig.skeleton.PoseScope.UPPER.supported(rig))
+            blend=com.director.actor.rig.skeleton.PoseScope.UPPER.apply(blend,rig);
+        return new ActorPresetBinding(id,loop,1,blend);
     }
 }

@@ -94,7 +94,7 @@ public final class ActorPoseGalleryEditing {
         try {ActorPresetValidation.require(actor,target,AnimationAssetLibrary.getInstance(),animationId);}
         catch(IllegalArgumentException invalid) {return false;}
         var before = target.getPreset();
-        var after = ActorPresetBinding.select(animationId,before);
+        var after = ActorPresetBinding.select(animationId,before,ActorRigCompatibility.resolveRig(actor).orElse(null));
         if (after.equals(before)) return false;
         TimelineCommandBridge.execute(new StateChangeCommand(model,"Bind actor action",
                 () -> replace(model,owner,target,after,before),() -> replace(model,owner,target,before,after)));

@@ -5,21 +5,18 @@ import com.director.timeline.model.entity.ActorPresetBinding;
 
 /** Presentation labels for shared rig-domain scopes. */
 public enum ActorPresetScope {
-    FULL("全身",PoseScope.FULL), UPPER("仅上半身",PoseScope.UPPER), LOWER("仅双腿",PoseScope.LOWER);
-    private final String label;
+    FULL(PoseScope.FULL), UPPER(PoseScope.UPPER), LOWER(PoseScope.LOWER);
     private final PoseScope scope;
-    ActorPresetScope(String label,PoseScope scope) { this.label=label;this.scope=scope; }
-    public String label() { return label; }
+    ActorPresetScope(PoseScope scope) { this.scope=scope; }
     public boolean supported(RigDefinition rig) { return scope.supported(rig); }
     public boolean matches(ActorPresetBinding binding,RigDefinition rig) { return scope.matches(binding.blend(),rig); }
     public ActorPresetBinding apply(ActorPresetBinding binding,RigDefinition rig) {
         return new ActorPresetBinding(binding.animationId(),binding.loop(),binding.speed(),scope.apply(binding.blend(),rig));
     }
     public static String currentLabel(ActorPresetBinding binding,RigDefinition rig) {
-        if(FULL.matches(binding,rig)) return FULL.label;
-        if(UPPER.matches(binding,rig)) return UPPER.label;
-        if(LOWER.matches(binding,rig)) return LOWER.label;
-        return "自定义部位";
+        String key=FULL.matches(binding,rig)?"full":UPPER.matches(binding,rig)?"upper":
+                LOWER.matches(binding,rig)?"lower":"custom";
+        return com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.preset.scope_"+key);
     }
     public static ActorPresetBinding restoreChannelsAndBones(ActorPresetBinding binding) {
         var blend=binding.blend();

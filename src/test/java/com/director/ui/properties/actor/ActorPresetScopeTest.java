@@ -19,7 +19,7 @@ class ActorPresetScopeTest {
         assertEquals(before.blend().mode(),next.blend().mode());assertEquals(before.blend().channels(),next.blend().channels());
         assertEquals(before.blend().weight(),next.blend().weight());assertEquals(before.blend().fadeIn(),next.blend().fadeIn());assertEquals(before.blend().fadeOut(),next.blend().fadeOut());
         assertTrue(before.blend().allBones());
-        assertEquals("仅上半身",ActorPresetScope.currentLabel(next,ArticulatedPlayerRig.DEFINITION));
+        assertEquals("gui.director.actor.preset.scope_upper",ActorPresetScope.currentLabel(next,ArticulatedPlayerRig.DEFINITION));
     }
     @Test void lowerScopeHandlesRigidAndArticulatedLegsAndFullClearsOldMask() {
         var lower=ActorPresetScope.LOWER.apply(binding(),ArticulatedPlayerRig.DEFINITION);
@@ -27,7 +27,7 @@ class ActorPresetScopeTest {
         assertEquals(Set.of("left_leg","right_leg"),ActorPresetScope.LOWER.apply(binding(),HumanoidRig.DEFINITION).blend().boneIds());
         var full=ActorPresetScope.FULL.apply(lower,ArticulatedPlayerRig.DEFINITION);
         assertTrue(full.blend().allBones());assertTrue(full.blend().boneIds().isEmpty());
-        assertEquals("全身",ActorPresetScope.currentLabel(full,ArticulatedPlayerRig.DEFINITION));
+        assertEquals("gui.director.actor.preset.scope_full",ActorPresetScope.currentLabel(full,ArticulatedPlayerRig.DEFINITION));
     }
     @Test void unfamiliarSkeletonSupportsFullButNotHumanoidGuesswork() {
         var rig=new RigDefinition("test:single","Single",List.of(HumanoidRig.DEFINITION.bone(0)));

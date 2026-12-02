@@ -16,7 +16,8 @@ public final class ActorPresetValidation {
         if(spawn==null || id==null) throw new IllegalArgumentException("请选择演员片段和动作");
         requireAction(library, id);
         requireReference(actor, library, id, spawn.getBoneAnimationId());
-        requireDistinctFullOverride(id, spawn.getSecondaryPreset());
+        var rig=ActorRigCompatibility.resolveRig(actor).orElse(null);
+        requireDistinctOverride(ActorPresetBinding.select(id,null,rig), spawn.getSecondaryPreset(), id);
     }
 
     /**
@@ -30,6 +31,11 @@ public final class ActorPresetValidation {
         if (blend.mode() == PoseLayer.BlendMode.OVERRIDE && blend.weight() > 0f && blend.channels() != 0)
             throw new IllegalArgumentException(
                     "第二预设与主动作相同且为覆盖混合时会抢夺同一骨骼通道。请改用叠加、清空通道，或选择另一个动作。");
+    }
+    public static void requireDistinctOverride(ActorPresetBinding primary, ActorPresetBinding secondary, String primaryId) {
+        if(primary!=null && secondary!=null && secondary.conflictsWith(primary))
+            throw new IllegalArgumentException("主预设与第二预设使用同一动作覆盖相同骨骼和通道。请调整作用域、混合方式或动作。");
+        if(primary==null) requireDistinctFullOverride(primaryId,secondary);
     }
 
     public static void requireAction(AnimationAssetLibrary library, String id) {

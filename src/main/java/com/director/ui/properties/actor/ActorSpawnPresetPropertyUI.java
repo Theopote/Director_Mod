@@ -77,6 +77,19 @@ public final class ActorSpawnPresetPropertyUI {
         return result;
     }
 
+    private static ActorPresetBinding withWeight(ActorPresetBinding binding, float weight) {
+        var blend = binding.blend();
+        return new ActorPresetBinding(binding.animationId(), binding.loop(), binding.speed(),
+                new PoseBlendSettings(blend.mode(), weight, blend.channels(), blend.allBones(), blend.boneIds(),
+                        blend.fadeIn(), blend.fadeOut()));
+    }
+    private static ActorPresetBinding additive(ActorPresetBinding binding, float weight) {
+        var blend = binding.blend();
+        return new ActorPresetBinding(binding.animationId(), binding.loop(), binding.speed(),
+                new PoseBlendSettings(PoseLayer.BlendMode.ADDITIVE, weight, blend.channels(), blend.allBones(),
+                        blend.boneIds(), blend.fadeIn(), blend.fadeOut()));
+    }
+
     public static void render(EntitySpawnClip source,EntitySpawnClip draft,ActorClipInspectorGesture gesture) {
         boolean focus=focusRequest.consume(source);
         if(focus) ImGui.setNextItemOpen(true,imgui.flag.ImGuiCond.Always);
@@ -109,10 +122,11 @@ public final class ActorSpawnPresetPropertyUI {
                         for (var entry : catalog) {
                             if (entry.isPose() || !entry.compatible() || entry.id().equals(draft.getBoneAnimationId())) continue;
                             boolean selected = binding != null && entry.id().equals(binding.animationId());
-                            boolean blocked = secondary != null && secondary.fullyOverridesSameAction(entry.id());
+                            var candidate = ActorPresetBinding.select(entry.id(), binding, rig);
+                            boolean blocked = secondary != null && candidate != null && secondary.conflictsWith(candidate);
                             ImGui.beginDisabled(blocked);
                             if (ImGui.selectable(entry.name() + " · " + entry.rigName() + "##" + entry.id(), selected) && !selected) {
-                                binding = ActorPresetBinding.select(entry.id(), binding);
+                                binding = candidate;
                                 gesture.requestCommit();
                             }
                             ImGui.endDisabled();
@@ -254,12 +268,13 @@ public final class ActorSpawnPresetPropertyUI {
                         if (ImGui.selectable(entry.name() + "##" + entry.id(), entry.id().equals(id))
                                 && !entry.id().equals(id)) {
                             boolean first = binding == null;
-                            binding = ActorPresetBinding.select(entry.id(), binding);
+                            binding = ActorPresetBinding.select(entry.id(), binding, rig);
                             var primary = draft.getPreset();
-                            if (ActorPresetScope.UPPER.supported(rig) && (first
-                                    || primary != null && binding.fullyOverridesSameAction(primary.animationId())))
+                            if (ActorPresetScope.UPPER.supported(rig) && first)
                                 binding = ActorPresetScope.UPPER.apply(binding, rig);
+                            binding = withWeight(binding, .8f);
                             gesture.requestCommit();
+                            if (primary != null && binding.conflictsWith(primary)) binding = additive(binding, .5f);
                         }
                     }
                 } finally { ImGui.endCombo(); }

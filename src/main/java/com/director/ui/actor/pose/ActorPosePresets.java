@@ -15,8 +15,9 @@ public final class ActorPosePresets {
     private ActorPosePresets() {}
 
     public static RigPose apply(RigPose source, Preset preset, Collection<String> bones) {
-        if (source == null || preset == null || bones == null || !HumanoidTopology.matches(source.rig()))
-            throw new IllegalArgumentException("Pose presets require a humanoid rig and selected parts");
+        if (source == null || preset == null || bones == null)
+            throw new IllegalArgumentException("Pose preset requires a source, preset and selected parts");
+        if (!HumanoidTopology.matches(source.rig())) return source.copy();
         RigPose result = source.copy();
         for (String id : bones) {
             if (!ActorBoneInspector.supports(source.rig(), id, RigPose.ROTATION)) continue;

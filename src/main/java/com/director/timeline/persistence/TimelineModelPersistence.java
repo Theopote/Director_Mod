@@ -1768,8 +1768,8 @@ public class TimelineModelPersistence {
         var warnings = new ArrayList<>(spawn.getLoadWarnings());
         primary = validateLoadedPreset(primary, spawn.getBoneAnimationId(), warnings);
         secondary = validateLoadedPreset(secondary, spawn.getBoneAnimationId(), warnings);
-        if (primary != null && secondary != null && secondary.fullyOverridesSameAction(primary.animationId())) {
-            warnings.add("已移除完全覆盖同一主动作的第二预设：" + secondary.animationId());
+        if (primary != null && secondary != null && secondary.conflictsWith(primary)) {
+            warnings.add("已移除与主预设重叠驱动同一动作的第二预设：" + secondary.animationId());
             secondary = null;
         }
         spawn.setPreset(primary);

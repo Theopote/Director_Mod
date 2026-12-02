@@ -332,7 +332,8 @@ public final class ActorClipPropertyEditSession {
                 if (s.preset != null) com.director.ui.actor.pose.ActorPresetValidation.requireAction(library, s.preset.animationId());
                 if (s.secondaryPreset != null) com.director.ui.actor.pose.ActorPresetValidation.requireAction(library, s.secondaryPreset.animationId());
                 if (s.preset != null)
-                    com.director.ui.actor.pose.ActorPresetValidation.requireDistinctFullOverride(s.preset.animationId(), s.secondaryPreset);
+                    com.director.ui.actor.pose.ActorPresetValidation.requireDistinctOverride(
+                            s.preset, s.secondaryPreset, s.preset.animationId());
                 if (s.preset != null && (!Objects.equals(s.preset, old.preset) || manualChanged && s.preset.animationId().equals(s.animationId)))
                     com.director.ui.actor.pose.ActorPresetValidation.requireReference(currentActor, library, s.preset.animationId(), s.animationId);
                 if (s.secondaryPreset != null && (!Objects.equals(s.secondaryPreset, old.secondaryPreset)

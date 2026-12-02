@@ -39,4 +39,13 @@ class ActorPresetValidationTest {
                 new PoseBlendSettings(PoseLayer.BlendMode.OVERRIDE, 0f, RigPose.ALL_CHANNELS, true, Set.of()));
         assertDoesNotThrow(() -> ActorPresetValidation.requireDistinctFullOverride("walk", secondary));
     }
+
+    @Test
+    void sameActionCanUseDisjointOverrideScopes() {
+        var primary = new ActorPresetBinding("walk", false, 1f,
+                new PoseBlendSettings(PoseLayer.BlendMode.OVERRIDE, 1f, RigPose.ROTATION, false, Set.of("left_leg")));
+        var secondary = new ActorPresetBinding("walk", false, 1f,
+                new PoseBlendSettings(PoseLayer.BlendMode.OVERRIDE, .8f, RigPose.ROTATION, false, Set.of("head")));
+        assertDoesNotThrow(() -> ActorPresetValidation.requireDistinctOverride(primary, secondary, "walk"));
+    }
 }
