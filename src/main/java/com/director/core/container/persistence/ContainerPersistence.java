@@ -518,38 +518,48 @@ public final class ContainerPersistence {
      */
     private static NbtCompound encodeValue(Object value) {
         NbtCompound tag = new NbtCompound();
-        if (value == null) {
-            tag.putString("type", "null");
-        } else if (value instanceof String text) {
-            tag.putString("type", "string");
-            tag.putString("value", text);
-        } else if (value instanceof Boolean bool) {
-            tag.putString("type", "boolean");
-            tag.putByte("value", (byte) (bool ? 1 : 0));
-        } else if (value instanceof Byte number) {
-            tag.putString("type", "byte");
-            tag.putByte("value", number);
-        } else if (value instanceof Short number) {
-            tag.putString("type", "short");
-            tag.putShort("value", number);
-        } else if (value instanceof Integer number) {
-            tag.putString("type", "int");
-            tag.putInt("value", number);
-        } else if (value instanceof Long number) {
-            tag.putString("type", "long");
-            tag.putLong("value", number);
-        } else if (value instanceof Float number) {
-            tag.putString("type", "float");
-            tag.putFloat("value", number);
-        } else if (value instanceof Double number) {
-            tag.putString("type", "double");
-            tag.putDouble("value", number);
-        } else if (value instanceof UUID uuid) {
-            tag.putString("type", "uuid");
-            tag.putIntArray("value", Uuids.toIntArray(uuid));
-        } else {
-            LOGGER.warn("[ContainerPersistence] 跳过不支持类型的 metadata/preset 参数: {}", value.getClass().getName());
-            return null;
+        switch (value) {
+            case null -> tag.putString("type", "null");
+            case String text -> {
+                tag.putString("type", "string");
+                tag.putString("value", text);
+            }
+            case Boolean bool -> {
+                tag.putString("type", "boolean");
+                tag.putByte("value", (byte) (bool ? 1 : 0));
+            }
+            case Byte number -> {
+                tag.putString("type", "byte");
+                tag.putByte("value", number);
+            }
+            case Short number -> {
+                tag.putString("type", "short");
+                tag.putShort("value", number);
+            }
+            case Integer number -> {
+                tag.putString("type", "int");
+                tag.putInt("value", number);
+            }
+            case Long number -> {
+                tag.putString("type", "long");
+                tag.putLong("value", number);
+            }
+            case Float number -> {
+                tag.putString("type", "float");
+                tag.putFloat("value", number);
+            }
+            case Double number -> {
+                tag.putString("type", "double");
+                tag.putDouble("value", number);
+            }
+            case UUID uuid -> {
+                tag.putString("type", "uuid");
+                tag.putIntArray("value", Uuids.toIntArray(uuid));
+            }
+            default -> {
+                LOGGER.warn("[ContainerPersistence] 跳过不支持类型的 metadata/preset 参数: {}", value.getClass().getName());
+                return null;
+            }
         }
         return tag;
     }

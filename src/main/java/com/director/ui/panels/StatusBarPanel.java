@@ -19,6 +19,8 @@ import com.director.ui.theme.Icons;
 import com.director.ui.theme.UITheme;
 import com.director.core.container.ContainerManager;
 
+import java.util.Locale;
+
 /**
  * StatusBarPanel
  *
@@ -29,11 +31,6 @@ public class StatusBarPanel extends AbstractPanel implements IPanelRegistryAware
 
     private UICommandFacade commands;
     private IPanelRegistry panelRegistry;
-
-    // FPS smoothing
-    private long lastFrameTime = System.nanoTime();
-    private float fps = 60.0f;
-    private final float fpsSmoothing = 0.9f;
 
     // ==================== Meta ====================
 
@@ -120,14 +117,14 @@ public class StatusBarPanel extends AbstractPanel implements IPanelRegistryAware
     // ==================== Content ====================
 
     private void renderContent(float barHeight) {
-        updateFPS();
-
         float y = (barHeight - ImGui.getTextLineHeight()) * 0.5f;
         float padding = ImGui.getStyle().getFramePadding().x;
         float gap = UITheme.Spacing.LARGE;
-        String fpsText = DirectorI18n.translate(Status.FPS, fps);
-        int fpsColor = fps >= 60 ? UITheme.Semantic.SUCCESS
-                : fps >= 30 ? UITheme.Semantic.WARNING : UITheme.Semantic.DANGER;
+        float fps = ImGui.getIO().getFramerate();
+        int displayedFps = Math.round(fps);
+        String fpsText = formatFps(fps);
+        int fpsColor = displayedFps >= 60 ? UITheme.Semantic.SUCCESS
+                : displayedFps >= 30 ? UITheme.Semantic.WARNING : UITheme.Semantic.DANGER;
         String failureText = PersistenceSaveStatus.hasSaveFailure()
                 ? Icons.WARNING + " " + DirectorI18n.translate(Status.SAVE_FAILED) : null;
 
@@ -163,17 +160,15 @@ public class StatusBarPanel extends AbstractPanel implements IPanelRegistryAware
             segment(limit, icon + " " + DirectorI18n.translate(playing ? Status.PLAYING : Status.PAUSED),
                     playing ? UITheme.Semantic.SUCCESS : UITheme.DarkTheme.TEXT);
 
-            float total = playback.getTotalDuration();
-            String timeKey = total < 60f ? Status.TIME_PRECISE : Status.TIME_ROUNDED;
-            segment(limit, DirectorI18n.translate(timeKey, playback.getCurrentTime(), total), UITheme.DarkTheme.TEXT);
+            segment(limit, formatTime(playback.getCurrentTime(), playback.getTotalDuration()), UITheme.DarkTheme.TEXT);
 
             if (playback.hasInPoint() || playback.hasOutPoint()) {
-                segment(limit, DirectorI18n.translate(Status.RANGE, playback.getInPoint(), playback.getOutPoint()),
+                segment(limit, formatRange(playback.getInPoint(), playback.getOutPoint()),
                         UITheme.Semantic.INFO);
             }
             float speed = playback.getPlaybackSpeed();
             if (Math.abs(speed - 1f) > 0.01f) {
-                segment(limit, DirectorI18n.translate(Status.SPEED, speed), UITheme.DarkTheme.TEXT);
+                segment(limit, formatSpeed(speed), UITheme.DarkTheme.TEXT);
             }
             if (playback.isLooping()) {
                 segment(limit, Icons.LOOP + " " + DirectorI18n.translate(Status.LOOP), UITheme.Semantic.INFO);
@@ -231,15 +226,24 @@ public class StatusBarPanel extends AbstractPanel implements IPanelRegistryAware
 
     // ==================== Helpers ====================
 
-    private void updateFPS() {
-        long now = System.nanoTime();
-        float delta = (now - lastFrameTime) / 1_000_000_000f;
-        lastFrameTime = now;
+    static String formatFps(float value) {
+        return DirectorI18n.translate(Status.FPS, Math.round(value));
+    }
 
-        if (delta > 0 && delta < 1.0f) {
-            float current = 1.0f / delta;
-            fps = fps * fpsSmoothing + current * (1.0f - fpsSmoothing);
-        }
+    static String formatTime(float current, float total) {
+        return DirectorI18n.translate(Status.TIME_PRECISE, formatDecimal(current), formatDecimal(total));
+    }
+
+    static String formatRange(float start, float end) {
+        return DirectorI18n.translate(Status.RANGE, formatDecimal(start), formatDecimal(end));
+    }
+
+    static String formatSpeed(float speed) {
+        return DirectorI18n.translate(Status.SPEED, formatDecimal(speed));
+    }
+
+    private static String formatDecimal(float value) {
+        return String.format(Locale.ROOT, "%.2f", value);
     }
 
     private void renderSaveFailure(String label, boolean compact) {

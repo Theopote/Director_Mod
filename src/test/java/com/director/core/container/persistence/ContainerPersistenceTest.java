@@ -332,7 +332,7 @@ class ContainerPersistenceTest {
         tags.add(containerTag(parentId, "Unique parent", null, 1000L, 1500L));
         tags.add(containerTag(duplicateId, "Child B", parentId, 4000L, 5000L));
         NbtList list = new NbtList();
-        tags.forEach(list::add);
+        list.addAll(tags);
 
         ContainerPersistence.DecodedContainers decoded = ContainerPersistence.decodeContainers(list);
 

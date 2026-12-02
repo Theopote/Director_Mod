@@ -2268,6 +2268,7 @@ public final class DirectorLang {
         public static final String SAVE_TIMELINE_FAILED = "gui.director.status.save_timeline_failed";
         public static final String SAVE_ACTOR_FAILED = "gui.director.status.save_actor_failed";
         public static final String SAVE_CONTAINER_FAILED = "gui.director.status.save_container_failed";
+        public static final String VISIBILITY_QUEUED = "gui.director.status.visibility_queued";
         public static final String VISIBILITY_PROGRESS = "gui.director.status.visibility_progress";
         public static final String VISIBILITY_COMPLETE = "gui.director.status.visibility_complete";
         public static final String LARGE_CONTAINER_ADVISORY = "gui.director.status.large_container_advisory";

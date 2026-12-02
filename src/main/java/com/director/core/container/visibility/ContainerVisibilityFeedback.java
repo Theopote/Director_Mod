@@ -3,6 +3,8 @@ package com.director.core.container.visibility;
 import com.director.i18n.DirectorI18n;
 import com.director.i18n.DirectorLang;
 
+import java.util.UUID;
+
 /**
  * 容器可见性批量操作的瞬时 UI 反馈（供状态栏读取）。
  */
@@ -11,14 +13,10 @@ public final class ContainerVisibilityFeedback {
   private static final long COMPLETE_DISPLAY_MS = 2500L;
   private static final int FEEDBACK_BLOCK_THRESHOLD = 256;
 
-  private static volatile String containerName;
-  private static volatile String actionLabel;
-  private static volatile int totalBlocks;
-  private static volatile int remainingBlocks;
-  private static volatile boolean inProgress;
-  private static volatile long completeUntilMs;
-  private static volatile String completeContainerName;
-  private static volatile String completeActionLabel;
+  private record Message(UUID containerId, String name, String action, int total, int remaining,
+                         boolean inProgress, boolean started, long completeUntilMs) {}
+
+  private static volatile Message message;
 
   private ContainerVisibilityFeedback() {}
 
@@ -26,82 +24,73 @@ public final class ContainerVisibilityFeedback {
     return FEEDBACK_BLOCK_THRESHOLD;
   }
 
-  public static void onTaskQueued(String name, String action, int blockCount) {
+  public static void onTaskQueued(UUID containerId, String name, String action, int blockCount) {
     if (blockCount < FEEDBACK_BLOCK_THRESHOLD) {
       return;
     }
-    containerName = name;
-    actionLabel = action;
-    totalBlocks = blockCount;
-    remainingBlocks = blockCount;
-    inProgress = true;
-    completeUntilMs = 0L;
-    completeContainerName = null;
-    completeActionLabel = null;
+    message = new Message(containerId, name, action, blockCount, blockCount, true, false, 0L);
   }
 
-  public static void onTaskProgress(String name, String action, int remaining) {
-    if (!inProgress) {
+  public static void onTaskProgress(UUID containerId, int remaining) {
+    Message current = message;
+    if (current == null || !current.inProgress || !current.containerId.equals(containerId)) {
       return;
     }
-    if (name != null) {
-      containerName = name;
-    }
-    if (action != null) {
-      actionLabel = action;
-    }
-    remainingBlocks = Math.max(0, remaining);
+    message = new Message(current.containerId, current.name, current.action,
+        current.total, Math.max(0, remaining), true, true, 0L);
   }
 
-  public static void onTaskComplete(String name, String action) {
-    if (!inProgress && completeUntilMs <= System.currentTimeMillis()) {
+  public static void onTaskComplete(UUID containerId) {
+    Message current = message;
+    if (current == null || !current.inProgress || !current.containerId.equals(containerId)) {
       return;
     }
-    inProgress = false;
-    completeContainerName = name;
-    completeActionLabel = action;
-    completeUntilMs = System.currentTimeMillis() + COMPLETE_DISPLAY_MS;
-    containerName = null;
-    actionLabel = null;
-    totalBlocks = 0;
-    remainingBlocks = 0;
+    message = new Message(current.containerId, current.name, current.action, current.total, 0,
+        false, true, System.currentTimeMillis() + COMPLETE_DISPLAY_MS);
   }
 
   public static boolean hasMessage() {
-    long now = System.currentTimeMillis();
-    if (inProgress) {
-      return true;
-    }
-    return completeUntilMs > now && completeContainerName != null;
+    Message current = message;
+    return current != null && (current.inProgress || current.completeUntilMs > System.currentTimeMillis());
   }
 
   public static String getStatusMessage() {
-    if (inProgress) {
+    Message current = message;
+    if (current == null) {
+      return null;
+    }
+    if (current.inProgress) {
+      if (!current.started) {
+        return DirectorI18n.translate(
+            DirectorLang.Status.VISIBILITY_QUEUED,
+            current.name != null ? current.name : "?",
+            current.action != null ? current.action : "",
+            current.total);
+      }
       return DirectorI18n.translate(
           DirectorLang.Status.VISIBILITY_PROGRESS,
-          containerName != null ? containerName : "?",
-          actionLabel != null ? actionLabel : "",
-          remainingBlocks,
-          totalBlocks);
+          current.name != null ? current.name : "?",
+          current.action != null ? current.action : "",
+          current.remaining,
+          current.total);
     }
-    long now = System.currentTimeMillis();
-    if (completeUntilMs > now && completeContainerName != null) {
+    if (current.completeUntilMs > System.currentTimeMillis() && current.name != null) {
       return DirectorI18n.translate(
           DirectorLang.Status.VISIBILITY_COMPLETE,
-          completeContainerName,
-          completeActionLabel != null ? completeActionLabel : "");
+          current.name,
+          current.action != null ? current.action : "");
     }
     return null;
   }
 
+  public static void resetFor(UUID containerId) {
+    Message current = message;
+    if (current != null && current.containerId.equals(containerId)) {
+      reset();
+    }
+  }
+
   public static void reset() {
-    inProgress = false;
-    completeUntilMs = 0L;
-    containerName = null;
-    actionLabel = null;
-    completeContainerName = null;
-    completeActionLabel = null;
-    totalBlocks = 0;
-    remainingBlocks = 0;
+    message = null;
   }
 }

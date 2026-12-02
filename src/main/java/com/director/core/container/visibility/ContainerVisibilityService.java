@@ -247,14 +247,18 @@ public class ContainerVisibilityService {
         int idleTasks = 0;
         while (budget > 0 && !pendingTasks.isEmpty() && System.nanoTime() < deadline) {
             VisibilityTask task = pendingTasks.peekFirst();
-            if (!task.isForCurrentServerWorld()) {
+            if (task != null && !task.isForCurrentServerWorld()) {
                 pendingTasks.removeFirst();
+                ContainerVisibilityFeedback.resetFor(task.containerId);
                 LOGGER.debug("[Visibility] 丢弃已失效服务器世界的待处理任务: {} ({})",
                         task.containerName, task.actionLabel);
                 idleTasks = 0;
                 continue;
             }
-            int consumed = task.process(budget, deadline);
+            int consumed = 0;
+            if (task != null) {
+                consumed = task.process(budget, deadline);
+            }
             if (consumed <= 0) {
                 if (pendingTasks.size() > 1) {
                     pendingTasks.addLast(pendingTasks.removeFirst());
@@ -267,7 +271,7 @@ public class ContainerVisibilityService {
             idleTasks = 0;
             budget -= consumed;
             ContainerVisibilityFeedback.onTaskProgress(
-                    task.containerName, task.actionLabel, task.remaining());
+                    task.containerId, task.remaining());
             if (task.isComplete()) {
                 pendingTasks.removeFirst();
                 task.finish();
@@ -747,7 +751,7 @@ public class ContainerVisibilityService {
         preparedForTimeline.remove(task.containerId);
         quarantined.remove(task.containerId);
         int blockCount = task.remaining();
-        ContainerVisibilityFeedback.onTaskQueued(task.containerName, task.actionLabel, blockCount);
+        ContainerVisibilityFeedback.onTaskQueued(task.containerId, task.containerName, task.actionLabel, blockCount);
         pendingTasks.addLast(task);
         if (LOGGER.isDebugEnabled()) {
             LOGGER.debug("[Visibility] 容器 {} 的 {} 操作已入队: {} 个方块",
@@ -765,7 +769,7 @@ public class ContainerVisibilityService {
         if (containerId == null || pendingTasks.isEmpty()) return;
         boolean removed = pendingTasks.removeIf(task -> containerId.equals(task.containerId));
         if (removed) {
-            ContainerVisibilityFeedback.reset();
+            ContainerVisibilityFeedback.resetFor(containerId);
         }
     }
 
@@ -1036,12 +1040,12 @@ public class ContainerVisibilityService {
 
         void finish() {
             if (permanentFailures > 0) {
-                ContainerVisibilityFeedback.reset();
+                ContainerVisibilityFeedback.resetFor(containerId);
                 quarantine(container, positions, actionLabel + "失败（永久失败=" + permanentFailures + "）", false);
                 return;
             }
             flushLightingForChunks(world, affectedChunks);
-            ContainerVisibilityFeedback.onTaskComplete(containerName, actionLabel);
+            ContainerVisibilityFeedback.onTaskComplete(containerId);
             if (kind == TaskKind.SHOW) {
                 snapshots.remove(containerId);
                 lastShownBlocks.remove(containerId);
