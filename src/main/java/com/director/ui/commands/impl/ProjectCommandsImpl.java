@@ -75,15 +75,9 @@ public final class ProjectCommandsImpl implements ProjectCommands {
             }
 
             MinecraftClient client = MinecraftClient.getInstance();
-            if (client != null && client.currentScreen instanceof DirectorScreen) {
-                // Defer so ImGui DockSpace Begin/End can finish on the current frame.
-                client.execute(() -> {
-                    if (client.currentScreen instanceof DirectorScreen screen) {
-                        screen.close();
-                        client.setScreen(null);
-                        LOGGER.info("[Project] Director 窗口已关闭");
-                    }
-                });
+            if (client != null && client.currentScreen instanceof DirectorScreen screen) {
+                screen.close();
+                LOGGER.info("[Project] 已请求关闭 Director 窗口");
             } else if (client != null) {
                 client.execute(() -> client.setScreen(null));
             }

@@ -60,6 +60,8 @@ public class DirectorScreen extends Screen {
     private boolean closeCleanupDone = false;
     private boolean detachedWindowClosePending = false;
     private boolean deferredCloseRequested = false;
+    private boolean deferredRemovalCleanup = false;
+    private boolean frameInProgress = false;
     private WorldSnapshotManager snapshotManager;
     private UISessionState uiSessionState;
     private static volatile PendingRestoreState pendingRestoreState;
@@ -242,6 +244,7 @@ public class DirectorScreen extends Screen {
                 return;
             }
             frameStarted = true;
+            frameInProgress = true;
 
             if (uiManager != null) {
                 InputFocusManager.getInstance().beginFrame();
@@ -264,8 +267,16 @@ public class DirectorScreen extends Screen {
                 LOGGER.error("[Director] 清理ImGui状态时发生异常", cleanupException);
             }
         } finally {
-            if (frameStarted && imGuiRenderer != null) {
-                imGuiRenderer.endFrame();
+            try {
+                if (frameStarted && imGuiRenderer != null) {
+                    imGuiRenderer.endFrame();
+                }
+            } finally {
+                frameInProgress = false;
+                if (deferredRemovalCleanup) {
+                    deferredRemovalCleanup = false;
+                    performCloseCleanup("removed");
+                }
             }
         }
     }
@@ -326,7 +337,11 @@ public class DirectorScreen extends Screen {
     @Override
     public void removed() {
         super.removed();
-        performCloseCleanup("removed");
+        if (frameInProgress) {
+            deferredRemovalCleanup = true;
+        } else {
+            performCloseCleanup("removed");
+        }
     }
     
     @Override
@@ -415,7 +430,7 @@ public class DirectorScreen extends Screen {
     
     @Override
     public void close() {
-        if (com.director.ui.imgui.ImGuiStateChecker.getStackDepth() > 0) {
+        if (frameInProgress || com.director.ui.imgui.ImGuiStateChecker.getStackDepth() > 0) {
             deferredCloseRequested = true;
             return;
         }

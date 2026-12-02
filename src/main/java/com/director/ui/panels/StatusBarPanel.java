@@ -52,7 +52,7 @@ public class StatusBarPanel extends AbstractPanel implements IPanelRegistryAware
 
     @Override
     public int getPriority() {
-        return 100;
+        return 101;
     }
 
     // ==================== Injection ====================

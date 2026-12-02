@@ -4,6 +4,7 @@ import com.director.core.DirectorServices;
 import com.director.core.container.commands.DeleteContainersCommand;
 import com.director.core.container.commands.MergeContainersCommand;
 import com.director.core.container.commands.MoveContainersCommand;
+import com.director.core.container.visibility.ContainerVisibilityService;
 import com.director.timeline.container.ContainerTimelineService;
 import com.director.timeline.model.TimelineClip;
 import com.director.timeline.model.TimelineModel;
@@ -119,6 +120,81 @@ class ContainerCommandRegressionTest {
         assertTrue(manager.isRegistered(sibling));
         assertTrue(manager.isRegistered(child));
         assertSame(group, child.getParent());
+    }
+
+    @Test
+    void mergeBindsWorldBeforeHidingAndPreservesBlocks() {
+        Container first = register("merge first", ContainerType.GENERAL);
+        Container second = register("merge second", ContainerType.GENERAL);
+        Container group = register("merge hidden group", ContainerType.GROUP);
+        var world = RegistryKey.of(RegistryKeys.WORLD, Identifier.of("test", "merge"));
+        first.setLevelKey(world);
+        second.setLevelKey(world);
+        first.addBlocks(List.of(BlockPos.ORIGIN));
+        second.addBlocks(List.of(new BlockPos(1, 0, 0)));
+        manager.moveContainerToParent(first, group);
+        manager.moveContainerToParent(second, group);
+        MergeContainersCommand command = new MergeContainersCommand(manager, List.of(first, second), "merged");
+        var previousVisibility = DirectorServices.get().visibilityOrNull();
+        record HideRequest(Container container, RegistryKey<net.minecraft.world.World> world, int blocks) {}
+        List<HideRequest> hidden = new ArrayList<>();
+        DirectorServices.bindVisibilityService(new ContainerVisibilityService(null) {
+            @Override
+            public void hideContainer(Container container) {
+                hidden.add(new HideRequest(container, container.getLevelKey(), container.getBlockCount()));
+            }
+
+            @Override
+            public void showContainer(Container container) {}
+        });
+        try {
+            assertEquals(com.director.core.container.commands.ContainerCommand.Result.APPLIED, command.executeResult());
+            Container merged = command.getMergedContainer();
+            created.add(merged);
+            assertEquals(world, merged.getLevelKey());
+            assertTrue(merged.isHidden());
+            assertSame(group, merged.getParent());
+            assertEquals(Set.of(BlockPos.ORIGIN, new BlockPos(1, 0, 0)), merged.getBlocksView());
+            assertEquals(List.of(new HideRequest(merged, world, 2)), hidden);
+            command.undo();
+            assertTrue(manager.isRegistered(first));
+            assertTrue(manager.isRegistered(second));
+            assertSame(group, first.getParent());
+            assertSame(group, second.getParent());
+        } finally {
+            DirectorServices.bindVisibilityService(previousVisibility);
+        }
+    }
+
+    @Test
+    void mergeRejectsMixedOrUnboundWorldsWithoutChangingSources() {
+        Container first = register("merge dimension first", ContainerType.GENERAL);
+        Container second = register("merge dimension second", ContainerType.GENERAL);
+        first.setLevelKey(RegistryKey.of(RegistryKeys.WORLD, Identifier.of("test", "first")));
+        second.setLevelKey(RegistryKey.of(RegistryKeys.WORLD, Identifier.of("test", "second")));
+        first.addBlocks(List.of(BlockPos.ORIGIN));
+        second.addBlocks(List.of(new BlockPos(1, 0, 0)));
+
+        assertEquals(com.director.core.container.commands.ContainerCommand.Result.REJECTED,
+                new MergeContainersCommand(manager, List.of(first, second), "merged").executeResult());
+        second.setLevelKey(null);
+        assertEquals(com.director.core.container.commands.ContainerCommand.Result.REJECTED,
+                new MergeContainersCommand(manager, List.of(first, second), "merged").executeResult());
+        assertTrue(manager.isRegistered(first));
+        assertTrue(manager.isRegistered(second));
+    }
+
+    @Test
+    void mergeEmptyContainersPreservesAvailableWorldBinding() {
+        Container first = register("merge empty first", ContainerType.GENERAL);
+        Container second = register("merge empty second", ContainerType.GENERAL);
+        var world = RegistryKey.of(RegistryKeys.WORLD, Identifier.of("test", "empty_merge"));
+        second.setLevelKey(world);
+        MergeContainersCommand command = new MergeContainersCommand(manager, List.of(first, second), "merged empty");
+
+        assertEquals(com.director.core.container.commands.ContainerCommand.Result.APPLIED, command.executeResult());
+        created.add(command.getMergedContainer());
+        assertEquals(world, command.getMergedContainer().getLevelKey());
     }
 
     @Test

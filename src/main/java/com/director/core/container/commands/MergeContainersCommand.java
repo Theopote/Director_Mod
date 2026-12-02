@@ -5,7 +5,8 @@ import com.director.core.container.Container;
 import com.director.core.container.ContainerManager;
 import com.director.core.container.ContainerState;
 import com.director.core.container.ContainerType;
-import com.director.core.container.visibility.ContainerServices;
+import net.minecraft.registry.RegistryKey;
+import net.minecraft.world.World;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -71,6 +72,25 @@ public class MergeContainersCommand implements ContainerCommand {
             }
         }
 
+        RegistryKey<World> levelKey = null;
+        for (Container target : targets) {
+            if (target.getBlockCount() == 0) continue;
+            RegistryKey<World> targetLevel = target.getLevelKey();
+            if (targetLevel == null || (levelKey != null && !levelKey.equals(targetLevel))) {
+                LOGGER.warn("[MergeCommand] 拒绝合并：包含未绑定世界或不同维度的方块容器");
+                return;
+            }
+            levelKey = targetLevel;
+        }
+        if (levelKey == null) {
+            for (Container target : targets) {
+                if (target.getLevelKey() != null) {
+                    levelKey = target.getLevelKey();
+                    break;
+                }
+            }
+        }
+
         String baseName = (preferredName == null || preferredName.isBlank())
             ? targets.getFirst().getName() + "_合并"
             : preferredName.trim();
@@ -82,10 +102,11 @@ public class MergeContainersCommand implements ContainerCommand {
             resultType = ContainerType.GENERAL;
         }
         mergedContainer = manager.createContainer(uniqueName, resultType);
+        if (levelKey != null) {
+            mergedContainer.setLevelKey(levelKey);
+        }
+        mergedContainer.setState(ContainerState.HIDDEN, false);
         manager.moveContainerToParent(mergedContainer, mergedParent, mergedInsertIndex);
-
-        // 合并结果默认隐藏：先设置为 HIDDEN，再追加方块，确保可见性由服务统一管理
-        mergedContainer.setState(ContainerState.HIDDEN);
 
         for (Container container : targets) {
             if (container == mergedContainer) {
@@ -97,12 +118,10 @@ public class MergeContainersCommand implements ContainerCommand {
             mergedContainer.addBlocks(sourceBlocks);
 
             // 同步方块快照与世界归属，使可见性服务能在显示时正确还原方块
-            if (mergedContainer.getLevelKey() == null && container.getLevelKey() != null) {
-                mergedContainer.setLevelKey(container.getLevelKey());
-            }
             // 拷贝或补全方块快照：优先复用源容器快照，若缺失则尝试从当前世界读取补齐
             net.minecraft.client.MinecraftClient mc = net.minecraft.client.MinecraftClient.getInstance();
-            net.minecraft.world.World world = mc != null ? mc.world : null;
+            net.minecraft.world.World world = mc != null && mc.world != null
+                    && Objects.equals(mc.world.getRegistryKey(), levelKey) ? mc.world : null;
             List<net.minecraft.util.math.BlockPos> missingSnapshots = new ArrayList<>();
             for (net.minecraft.util.math.BlockPos pos : sourceBlocks) {
                 var entry = container.getBlockStore().get(pos);
@@ -233,7 +252,7 @@ public class MergeContainersCommand implements ContainerCommand {
     }
 
     private void syncMergedContainerVisibility() {
-        if (mergedContainer == null) {
+        if (mergedContainer == null || mergedContainer.getBlockCount() == 0) {
             return;
         }
 

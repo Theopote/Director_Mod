@@ -38,8 +38,7 @@ public final class HoverHighlightRenderer {
         BlockPos pos = hit.getBlockPos();
         var selectionManager = DirectorServices.get().selection();
         if (selectionManager != null
-            && selectionManager.getCurrentSelection() != null
-            && selectionManager.getCurrentSelection().getSelectedBlocks().contains(pos)) {
+            && selectionManager.getSelectionSet().contains(pos)) {
             return;
         }
 

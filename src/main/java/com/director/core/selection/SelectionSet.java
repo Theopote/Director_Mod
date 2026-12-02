@@ -147,7 +147,9 @@ public class SelectionSet {
 
     public Set<BlockPos> asImmutableSnapshot() {
         if (snapshotRevision != revision) {
-            immutableSnapshot = all.isEmpty() ? Collections.emptySet() : Set.copyOf(all);
+            // Set.copyOf's linear probing degenerates for dense, correlated BlockPos hashes.
+            immutableSnapshot = all.isEmpty() ? Collections.emptySet()
+                    : Collections.unmodifiableSet(new HashSet<>(all));
             snapshotRevision = revision;
         }
         return immutableSnapshot;

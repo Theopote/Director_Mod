@@ -41,10 +41,6 @@ public final class SelectionOverlayRenderer {
             return;
         }
 
-        if (manager.getCurrentSelection() == null || manager.getCurrentBounds() == null) {
-            return;
-        }
-
         // 当前无附加覆盖层元素；保留入口供渲染管线注册
     }
 }
