@@ -8,6 +8,27 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class EntityClipSamplerAnimationTest {
     @Test
+    void playbackCrossesShortActionsAndRestartsActionsAtLoopInPoint() {
+        ActorTrack track = new ActorTrack("actor");
+        var longAction = new com.director.timeline.model.entity.EntityActionClip("spanning", 0f, 5f);
+        var tail = new com.director.timeline.model.entity.EntityActionClip("tail", 3.75f, 3.8f);
+        var head = new com.director.timeline.model.entity.EntityActionClip("head", 1.1f, 1.15f);
+        track.addClip(longAction);
+        track.addClip(tail);
+        track.addClip(head);
+        var sampler = new EntityClipSampler(track);
+
+        var sample = sampler.samplePlayback(1.25f, java.util.List.of(
+                new ActorEventSources.PlaybackWindow(3.5f, 4f, false),
+                new ActorEventSources.PlaybackWindow(1f, 1.25f, true)));
+        assertEquals(java.util.List.of(tail.getId().toString(), longAction.getId().toString(), head.getId().toString()),
+                sample.actionOccurrences.stream().map(ActorEventSources.Occurrence::id).toList());
+        assertEquals(0, sampler.sampleAt(1.25f).actionOccurrences.size());
+        assertEquals(0, sampler.samplePlayback(1.5f, java.util.List.of(
+                new ActorEventSources.PlaybackWindow(1.25f, 1.5f, false))).actionOccurrences.size());
+    }
+
+    @Test
     void exposesAnimationTimeRelativeToClipStart() {
         ActorTrack track = new ActorTrack("actor");
         EntityAnimationClip clip = new EntityAnimationClip("walk", 2f, 6f);

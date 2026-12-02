@@ -44,8 +44,9 @@ public final class ActorLookAtTargetResolver {
                 }
                 return preview.getEyePos();
             }
-            // A project actor may temporarily have no visible preview; do not reinterpret its ID.
-            if (ActorRegistryManager.getInstance().contains(id)) return null;
+            if (ActorRegistryManager.getInstance().contains(id)) {
+                return ActorRuntimeController.getInstance().sampleActorEyeAtCurrentTime(id);
+            }
             var client = MinecraftClient.getInstance();
             if (client == null || client.world == null) return null;
             for (var entity : client.world.getEntities()) {

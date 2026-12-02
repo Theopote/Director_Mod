@@ -10,6 +10,9 @@ public final class ActorEventSources {
     private ActorEventSources() {}
     private static final ThreadLocal<Set<EntityAnimationClip>> WARNED = ThreadLocal.withInitial(
             () -> Collections.newSetFromMap(new WeakHashMap<>()));
+    /** A traversed interval. Loop starts include the left boundary. */
+    public record PlaybackWindow(float from, float to, boolean loopStart) {}
+
     public record Occurrence(String id, float time, EntityActionEvent action) {}
 
     public static List<EntityAnimationClip> animations(ActorTrack track) {
@@ -100,6 +103,24 @@ public final class ActorEventSources {
                     result.add(new Occurrence(id + ":" + at, at, marker.sound().action()));
             }
         }
+    }
+
+    public static List<Occurrence> collectPlayback(ActorTrack track, PlaybackWindow window) {
+        var result = new ArrayList<>(collect(track, window.from(), window.to(), type -> true, true));
+        if (!window.loopStart()) {
+            result.removeIf(event -> event.time() <= window.from());
+        } else if (track != null && present(track, window.from())) {
+            // An action spanning the loop in-point is entered once on every lap.
+            for (var clip : track.findClipsAt(window.from())) {
+                if (clip instanceof EntityActionClip action && !action.isMuted()
+                        && action.getStartTime() < window.from()) {
+                    result.add(new Occurrence(action.getId().toString(), window.from(),
+                            new EntityActionEvent(action.getActionType(), action.getParams())));
+                }
+            }
+            result.sort(Comparator.comparingDouble(Occurrence::time).thenComparing(Occurrence::id));
+        }
+        return result;
     }
 
     /** Inputs used by distance-clock projection that are not contained in the clip revision. */

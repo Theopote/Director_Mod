@@ -105,6 +105,25 @@ public class EntityClipSampler {
      */
     public EntitySample sampleAt(float timeSeconds) { return sampleAt(timeSeconds,true); }
 
+    public EntitySample samplePlayback(float time, List<ActorEventSources.PlaybackWindow> windows) {
+        EntitySample result = sampleSnapshot(time);
+        for (var window : windows) {
+            for (var occurrence : ActorEventSources.collectPlayback(track, window)) {
+                result.actionEvents.add(occurrence.action());
+                result.actionOccurrences.add(occurrence);
+            }
+        }
+        // Align the legacy cursor so subsequent non-playback samples cannot replay this interval.
+        lastEventSample = time;
+        actionCache.clear();
+        if (track != null && ActorEventSources.present(track, time)) {
+            for (var clip : track.findClipsAt(time)) {
+                if (clip instanceof EntityActionClip action && !action.isMuted()) actionCache.enter(action);
+            }
+        }
+        return result;
+    }
+
     /** Pure pose query: neither emits events nor consumes the playback trigger caches. */
     public EntitySample sampleSnapshot(float timeSeconds) { return sampleAt(timeSeconds,false); }
 

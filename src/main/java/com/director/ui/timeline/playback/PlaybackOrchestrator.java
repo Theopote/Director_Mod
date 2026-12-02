@@ -1,5 +1,8 @@
 package com.director.ui.timeline.playback;
 
+import com.director.timeline.playback.entity.ActorEventSources.PlaybackWindow;
+import java.util.ArrayList;
+import java.util.List;
 import com.director.export.video.VideoExportManager;
 import net.minecraft.client.MinecraftClient;
 import com.director.ui.coordinator.UIPlaybackBridge;
@@ -106,12 +109,10 @@ public final class PlaybackOrchestrator {
         lastPlaying = playing;
 
         // 1) 驱动"播放时间推进"（只有 playing 时推进）
-        if (playing) {
-            advanceTime(deltaSeconds);
-        }
+        List<PlaybackWindow> actorEvents = playing ? advanceTime(deltaSeconds) : List.of();
 
         // 2) 驱动"子系统更新"（每帧都跑：内部可根据 scrubbing/playing 自行决定行为）
-        driveSubsystems(deltaSeconds);
+        driveSubsystems(deltaSeconds, actorEvents);
     }
     
     /**
@@ -146,7 +147,8 @@ public final class PlaybackOrchestrator {
         }
     }
 
-    private void advanceTime(float deltaSeconds) {
+    private List<PlaybackWindow> advanceTime(float deltaSeconds) {
+        List<PlaybackWindow> actorEvents = new ArrayList<>();
         float speed = model.getPlaybackSpeed();
         float previousTime = model.getCurrentTime();
         float newTime = previousTime + deltaSeconds * speed;
@@ -163,14 +165,17 @@ public final class PlaybackOrchestrator {
             if (model.isLoopEnabled() && rangeEnd > rangeStart) {
                 var audio = TimelineAudioController.getInstance();
                 audio.playWindow(previousTime, rangeEnd, false);
+                actorEvents.add(new PlaybackWindow(previousTime, rangeEnd, false));
                 float remaining = newTime - rangeEnd;
                 float length = rangeEnd - rangeStart;
                 while (remaining > length) {
                     audio.playWindow(rangeStart, rangeEnd, true);
+                    actorEvents.add(new PlaybackWindow(rangeStart, rangeEnd, true));
                     remaining -= length;
                 }
                 newTime = rangeStart + remaining;
                 audio.playWindow(rangeStart, newTime, true);
+                actorEvents.add(new PlaybackWindow(rangeStart, newTime, true));
                 if (LOGGER.isTraceEnabled()) {
                     LOGGER.trace("[PlaybackOrchestrator] 播放循环，回到开始 (时间: {}s)", newTime);
                 }
@@ -188,6 +193,9 @@ public final class PlaybackOrchestrator {
 
         if (!wrapped && newTime >= previousTime && model.isPlaying())
             TimelineAudioController.getInstance().playWindow(previousTime, newTime, false);
+        if (!wrapped && newTime > previousTime) {
+            actorEvents.add(new PlaybackWindow(previousTime, newTime, false));
+        }
         model.advancePlaybackTime(newTime);
 
         float sampledTime = newTime;
@@ -195,6 +203,7 @@ public final class PlaybackOrchestrator {
                 .getInstance().onTimelineTick(sampledTime));
         runSubsystem("天气采样", () -> com.director.timeline.playback.weather.TimelineWeatherController
                 .getInstance().updateForPlayback(sampledTime));
+        return actorEvents;
     }
 
     /** Stops preview advancement and clears lifecycle/audio cursors before an export owns the timeline. */
@@ -226,7 +235,7 @@ public final class PlaybackOrchestrator {
         sampleAt(timeSeconds, TimelineSamplingContext.HEADLESS);
     }
 
-    private void driveSubsystems(float deltaSeconds) {
+    private void driveSubsystems(float deltaSeconds, List<PlaybackWindow> actorEvents) {
         com.director.lighting.PointLightRuntime.update(com.director.timeline.playback.TimelinePlaybackSampler.resolveModel());
         float renderDelta = getRenderDeltaFallback(deltaSeconds);
 
@@ -243,7 +252,7 @@ public final class PlaybackOrchestrator {
         runSubsystem("TimelineAudioController", () ->
                 com.director.ui.timeline.playback.TimelineAudioController.getInstance().update());
         runSubsystem("ActorRuntimeController", () ->
-                com.director.actor.runtime.ActorRuntimeController.getInstance().update());
+                com.director.actor.runtime.ActorRuntimeController.getInstance().update(actorEvents));
         // ActorGizmoController：改由 DirectorScreen.tick 驱动（与 Gizmo 交互同帧）
         runSubsystem("WeatherRenderer", () ->
                 com.director.client.renderer.weather.WeatherRenderer.get().tick());

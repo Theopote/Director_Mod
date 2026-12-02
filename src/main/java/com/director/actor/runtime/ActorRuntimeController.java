@@ -27,6 +27,8 @@ import org.slf4j.LoggerFactory;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.List;
+import com.director.timeline.playback.entity.ActorEventSources.PlaybackWindow;
 import java.util.UUID;
 
 /**
@@ -326,6 +328,10 @@ public final class ActorRuntimeController {
      * 每帧更新（由 TimelinePanel 调用）
      */
     public void update() {
+        update(java.util.List.of());
+    }
+
+    public void update(List<PlaybackWindow> windows) {
         synchronizePreviewWorld();
         if (!ActorPreviewManager.getInstance().hasWorld()) return;
         if (!enabled || timelineSource == null || actorRegistry == null) {
@@ -339,7 +345,7 @@ public final class ActorRuntimeController {
         long pathRevision = pathGeometryRevision();
         long assetRevision = com.director.actor.animation.asset.AnimationAssetLibrary.getInstance().revision();
         int appearance = appearanceFingerprint();
-        boolean frameDirty = !hasUpdateSnapshot
+        boolean frameDirty = !windows.isEmpty() || !hasUpdateSnapshot
                 || lastUpdateTimeBits != timeBits
                 || lastUpdateEditRevision != editRevision
                 || lastUpdateSamplingRevision != samplingRevision
@@ -375,7 +381,7 @@ public final class ActorRuntimeController {
 
         // ① Sample + root placement for every track.
         for (TrackRuntime rt : runtimes.values()) {
-            rt.update(time);
+            rt.update(time, windows);
         }
         // ② Gaze after every actor has a current-time root.
         for (TrackRuntime rt : runtimes.values()) rt.updateGaze();
@@ -404,6 +410,10 @@ public final class ActorRuntimeController {
     // =========================================================
     // Runtime 管理
     // =========================================================
+
+    Vec3d sampleActorEyeAtCurrentTime(UUID id) {
+        return timelineSource == null ? null : sampleHistoricalActorEye(id, timelineSource.getCurrentTime());
+    }
 
     /** Committed same-time eye anchor without spawning previews or resolving target gaze. */
     public Vec3d sampleHistoricalActorEye(UUID id,float time) {
@@ -564,7 +574,7 @@ public final class ActorRuntimeController {
             return sampleCache.sampleClips(time, pathGeometryRevision(), emitEvents);
         }
 
-        void update(float time) {
+        void update(float time, List<PlaybackWindow> windows) {
             if (ownerTrack.isMuted()) return;
             // 1️⃣ 解析 Actor
             ActorRef ref = actorTrack.getActorRef();
@@ -591,7 +601,7 @@ public final class ActorRuntimeController {
             }
 
             // 2️⃣ 采样
-            EntitySample sample = sampleClips(time, true);
+            EntitySample sample = sampleCache.sampleClips(time, pathGeometryRevision(), true, windows);
             if (sample == null) {
                 handleSpawnLifecycle(EntitySample.disabled());
                 previewResources.removeProps(actor.getActorId());
@@ -635,7 +645,7 @@ public final class ActorRuntimeController {
             if (!spawned) {
                 previewResources.removeProps(actor.getActorId());
             }
-            applyActionEvents(sample, lastSample);
+            applyActionEvents(sample, !windows.isEmpty());
             lastSample = sample;
             lastTime = time;
         }
@@ -828,7 +838,7 @@ public final class ActorRuntimeController {
          *
          * @param entity PreviewActorEntity
          * @param s 当前 Sample
-         * @param prev 上一帧 Sample
+         * @param traversedPlayback whether events came from actual playback intervals
          * @param deltaTime 时间增量（秒）
          */
         private void applySample(
@@ -1234,9 +1244,9 @@ public final class ActorRuntimeController {
          * 应用 Action 事件（一次性触发）
          *
          * @param s 当前 Sample
-         * @param prev 上一帧 Sample
+         * @param traversedPlayback whether events came from actual playback intervals
          */
-        private void applyActionEvents(EntitySample s, EntitySample prev) {
+        private void applyActionEvents(EntitySample s, boolean traversedPlayback) {
             if (s.actionEvents.isEmpty()) {
                 return;
             }
@@ -1251,7 +1261,7 @@ public final class ActorRuntimeController {
                 float eventTime=s.actionOccurrences.stream().filter(o -> o.action() == e).findFirst()
                         .map(com.director.timeline.playback.entity.ActorEventSources.Occurrence::time).orElse(timelineSource.getCurrentTime());
                 // Live one-shots do not catch up ancient audio/particles after a seek or late bind.
-                if ((e.type()==EntityActionClip.ActionType.PLAY_SOUND || e.type()==EntityActionClip.ActionType.SPAWN_PARTICLE)
+                if (!traversedPlayback && (e.type()==EntityActionClip.ActionType.PLAY_SOUND || e.type()==EntityActionClip.ActionType.SPAWN_PARTICLE)
                         && timelineSource.getCurrentTime()-eventTime > .1f) continue;
                 ActorAnimationEventEffects.getInstance().dispatch(entity, e, eventTime,
                         actor.getActorId());

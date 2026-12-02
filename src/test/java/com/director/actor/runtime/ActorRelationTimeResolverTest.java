@@ -20,6 +20,12 @@ class ActorRelationTimeResolverTest {
         var s=follower(b); s.relationAngle=90; s.relationHeightOffset=3;
         ActorRelationTimeResolver.resolveInto(a,s,1,(id,t)->base(4,0)); assertTrue(s.position.distance(new Vector3f(2,3,0))<.0001f);
     }
+    @Test void followAlignsBodyWithTargetHeading() {
+        var s=follower(b);
+        s.rotation.set(0,15,20);
+        ActorRelationTimeResolver.resolveInto(a,s,1,(id,t)->base(4,90));
+        assertEquals(new Vector3f(90,15,20), s.rotation);
+    }
     @Test void cyclesFallbackWithoutPartialSourceWrites() {
         var s=follower(b); ActorRelationTimeResolver.resolveInto(a,s,1,(id,t)->id.equals(b)?follower(a):follower(b));
         assertEquals(new Vector3f(10,0,0),s.position);

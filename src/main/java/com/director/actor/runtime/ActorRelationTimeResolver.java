@@ -47,6 +47,9 @@ public final class ActorRelationTimeResolver {
             position=constraint.project(actor,time,sample,position);
             if (position==null || !position.isFinite()) { sample.visibility=0; sample.speed=0; return; }
             sample.position.set(position);
+            if (type == ActorRelationClip.RelationType.FOLLOW) {
+                sample.rotation.x = yaw;
+            }
             if (sample.relationMaintainLookAt && type!=ActorRelationClip.RelationType.RELATIVE_POSITION) {
                 sample.lookAtEnabled=true; sample.lookAtMode="WORLD_POINT";
                 float eye = target.standingEyeHeight;

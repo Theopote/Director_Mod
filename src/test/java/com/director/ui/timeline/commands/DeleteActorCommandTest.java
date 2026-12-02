@@ -23,6 +23,37 @@ class DeleteActorCommandTest {
         model.addTrack(track);
         return track;
     }
+    @Test void deletionClearsCrossTrackReferencesAndUndoRestoresThem() {
+        var registry = new ActorRegistry();
+        var target = registry.createActor("Target", ActorType.COW);
+        var observer = registry.createActor("Observer", ActorType.VILLAGER);
+        var model = model();
+        track(model, target);
+        var owner = track(model, observer);
+        var relation = new com.director.timeline.model.entity.ActorRelationClip("Follow", 0, 5);
+        relation.setTargetActorId(target.getActorId());
+        owner.getActorTrackPayload().addClip(relation);
+        var lookAt = new com.director.timeline.model.entity.EntityLookAtClip("Gaze", 0, 5);
+        lookAt.setTargetEntityUuid(target.getActorId());
+        var spawn = (EntitySpawnClip) owner.getActorTrackPayload().getClips().getFirst();
+        spawn.addLookTarget(lookAt);
+        var camera = new TimelineTrack("Camera", TrackType.CAMERA);
+        var path = new com.director.timeline.model.camera.path.CustomPathClip("Path", 0, 5);
+        path.setLookAtActorId(target.getActorId());
+        camera.addCameraPathClip(path);
+        model.addTrack(camera);
+
+        var command = new DeleteActorCommand(model, registry, target.getActorId());
+        command.execute();
+        assertNull(relation.getTargetActorId());
+        assertNull(lookAt.getTargetEntityUuid());
+        assertNull(path.getLookAtActorId());
+        command.undo();
+        assertEquals(target.getActorId(), relation.getTargetActorId());
+        assertEquals(target.getActorId(), lookAt.getTargetEntityUuid());
+        assertEquals(target.getActorId(), path.getLookAtActorId());
+    }
+
     @Test void repeatedUndoRedoRestoresIdentitiesOrderingGroupsAndAppearance() {
         var registry = new ActorRegistry();
         var first = registry.createActor("First", ActorType.COW);

@@ -3,10 +3,17 @@ package com.director.ui.timeline.commands;
 import com.director.actor.*;
 import com.director.actor.query.ActorUsageQuery;
 import com.director.timeline.model.*;
+import com.director.timeline.model.entity.ActorRelationClip;
+import com.director.timeline.model.entity.EntityLookAtClip;
+import com.director.timeline.model.entity.EntitySpawnClip;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.*;
 
 /** Explicit project actor deletion. Keeps assets and object identity for undo. */
 public final class DeleteActorCommand extends BaseTimelineCommand {
+    private record TargetReference(Supplier<UUID> current, Consumer<UUID> set) {}
+
     private record TrackEntry(TimelineTrack track, int index) {}
     private final ActorRegistry registry;
     private final Actor actor;
@@ -15,6 +22,7 @@ public final class DeleteActorCommand extends BaseTimelineCommand {
     private final Map<ActorGroup, List<UUID>> groups = new LinkedHashMap<>();
     private final java.util.function.Consumer<Boolean> stateChanged;
     private boolean deleted;
+    private List<TargetReference> clearedTargets = List.of();
     private final List<Object> selectionBefore;
     private final boolean ownsSelection;
 
@@ -46,8 +54,10 @@ public final class DeleteActorCommand extends BaseTimelineCommand {
         for (TrackEntry entry : tracks) {
             if (!model.getAllTracks().contains(entry.track())) throw new IllegalStateException("演员轨道已变化");
         }
+        clearedTargets = findTargetReferences();
         if (ownsSelection) model.clearSelection();
         for (TrackEntry entry : tracks) model.removeTrack(entry.track());
+        for (TargetReference target : clearedTargets) target.set().accept(null);
         registry.removeActor(actor.getActorId());
         deleted = true;
     }
@@ -76,11 +86,42 @@ public final class DeleteActorCommand extends BaseTimelineCommand {
             model.addTrack(entry.track());
             model.moveTrack(model.getTrackIndex(entry.track()), Math.min(entry.index(), model.getAllTracks().size() - 1));
         }
+        for (TargetReference target : clearedTargets) {
+            if (target.current().get() == null) target.set().accept(actor.getActorId());
+        }
         if (ownsSelection) {
             model.clearSelection();
             for (Object item : selectionBefore) model.selectItem(item, true);
         }
         deleted = false;
+    }
+
+    private List<TargetReference> findTargetReferences() {
+        var references = new ArrayList<TargetReference>();
+        for (TimelineTrack track : model.getAllTracks()) {
+            if (tracks.stream().anyMatch(entry -> entry.track() == track)) continue;
+            for (var path : track.getCameraPathClips()) {
+                captureReference(references, path::getLookAtActorId, path::setLookAtActorId);
+            }
+            var payload = track.getActorTrackPayload();
+            if (payload == null) continue;
+            for (var clip : payload.getClips()) {
+                if (clip instanceof ActorRelationClip relation) {
+                    captureReference(references, relation::getTargetActorId, relation::setTargetActorId);
+                } else if (clip instanceof EntityLookAtClip lookAt) {
+                    captureReference(references, lookAt::getTargetEntityUuid, lookAt::setTargetEntityUuid);
+                } else if (clip instanceof EntitySpawnClip spawn) {
+                    for (var lookAt : spawn.getLookTargets()) {
+                        captureReference(references, lookAt::getTargetEntityUuid, lookAt::setTargetEntityUuid);
+                    }
+                }
+            }
+        }
+        return references;
+    }
+
+    private void captureReference(List<TargetReference> references, Supplier<UUID> current, Consumer<UUID> set) {
+        if (actor.getActorId().equals(current.get())) references.add(new TargetReference(current, set));
     }
 
     @Override protected void notifyModelChanged() {

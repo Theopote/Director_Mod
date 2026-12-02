@@ -7,6 +7,8 @@ import com.director.actor.rig.skeleton.RigPose;
 import com.director.timeline.model.entity.ActorTrack;
 import com.director.timeline.playback.entity.EntityClipSampler;
 import com.director.timeline.playback.entity.EntitySample;
+import com.director.timeline.playback.entity.ActorEventSources;
+import java.util.List;
 
 import java.util.function.Supplier;
 
@@ -49,9 +51,14 @@ final class ActorTrackSampleCache {
 
     /** Cache the pre-relation sample without one-shot events or later placement changes. */
     EntitySample sampleClips(float time, long paths, boolean emitEvents) {
+        return sampleClips(time, paths, emitEvents, List.of());
+    }
+
+    EntitySample sampleClips(float time, long paths, boolean emitEvents,
+                             List<ActorEventSources.PlaybackWindow> windows) {
         var epoch = clipEpoch(paths);
         int key = Float.floatToIntBits(time);
-        if (playback != null && playback.time() == key && playback.epoch().equals(epoch)) {
+        if (windows.isEmpty() && playback != null && playback.time() == key && playback.epoch().equals(epoch)) {
             return playback.sample() == null ? null : playback.sample().copy();
         }
         if (!emitEvents) {
@@ -63,7 +70,8 @@ final class ActorTrackSampleCache {
             if (stored != null) return stored.copy();
         }
 
-        var sampled = emitEvents ? sampler.sampleAt(time) : sampler.sampleSnapshot(time);
+        var sampled = !windows.isEmpty() ? sampler.samplePlayback(time, windows)
+                : emitEvents ? sampler.sampleAt(time) : sampler.sampleSnapshot(time);
         var stored = sampled == null ? null : sampled.copy();
         if (stored != null) { stored.actionEvents.clear(); stored.actionOccurrences.clear(); }
         if (emitEvents) playback = new PlaybackEntry(key, epoch, stored);
