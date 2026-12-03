@@ -117,6 +117,14 @@ class ActorRelationTimeResolverTest {
         assertEquals(6.6f,s.lookAtPoint.y,1e-4f);
         assertEquals(0f,s.lookAtPoint.z,1e-4f);
     }
+    @Test void relativeOffsetIsWorldAlignedButBodyMatchesTarget() {
+        var sample = follower(b);
+        sample.relationType = "RELATIVE_POSITION";
+        sample.relationAngle = 90;
+        ActorRelationTimeResolver.resolveInto(a,sample,0,(id,t)->base(4,125));
+        assertTrue(sample.position.distance(new Vector3f(2,0,0)) < .0001f);
+        assertEquals(125,sample.rotation.x);
+    }
     @Test void relativePositionDoesNotForceLookAt() {
         var s=follower(b); s.relationMaintainLookAt=true; s.relationType="RELATIVE_POSITION";
         ActorRelationTimeResolver.resolveInto(a,s,1,(id,t)->base(0,0)); assertFalse(s.lookAtEnabled);

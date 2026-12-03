@@ -356,6 +356,14 @@ public final class VideoExportDialog {
         // 覆盖确认弹窗（嵌套在导出对话框内部）
         renderOverwriteConfirmPopupIfNeeded(uiManager);
 
+        var gizmo = com.director.client.gizmo.GizmoManager.get();
+        if (gizmo.isDraggingHandle() && ImGui.button(tr("finish_current_drag"))) {
+            gizmo.getController().finishDrag();
+            var actorGizmo = com.director.ui.actor.gizmo.ActorGizmoController.getInstance();
+            if (actorGizmo.isDragging()) actorGizmo.handleGizmoDragEnd();
+            gizmo.endDrag();
+        }
+
         if (ImGui.button(Icons.EXPORT + " " + tr("start"), 160, UITheme.Spacing.BUTTON_HEIGHT)) {
             settings.outputPath = outputPathBuffer.get().trim();
             TimelineModel exportModel = DirectorServices.get().containerTimeline().getTimelineModel();

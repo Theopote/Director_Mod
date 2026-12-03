@@ -9,6 +9,13 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ActorPathControllerDraftTest {
+    @Test void rejectsNonFiniteDraftBeforeItCanBeCached() {
+        assertThrows(IllegalArgumentException.class, () -> ActorPathController.validateDraftPoints(
+                List.of(new Vector3f(Float.NaN,0,0)), ActorRouteClip.InterpolationMode.CATMULL_ROM));
+        assertDoesNotThrow(() -> ActorPathController.validateDraftPoints(
+                List.of(new Vector3f(), new Vector3f(1,2,3)), ActorRouteClip.InterpolationMode.CATMULL_ROM));
+    }
+
     private ActorPathController controller() throws Exception {
         var constructor = ActorPathController.class.getDeclaredConstructor(); constructor.setAccessible(true);
         return constructor.newInstance();

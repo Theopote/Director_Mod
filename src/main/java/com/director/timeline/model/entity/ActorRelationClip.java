@@ -83,7 +83,7 @@ public class ActorRelationClip extends EntityClip {
     public float getAngularSpeed() { return angularSpeed; }
 
     public void setAngularSpeed(float degreesPerSecond) {
-        if (!Float.isFinite(degreesPerSecond) || Math.abs(degreesPerSecond) > 3600f) throw new IllegalArgumentException("Angular speed must be finite");
+        if (!Float.isFinite(degreesPerSecond) || Math.abs(degreesPerSecond) > 3600f) throw new IllegalArgumentException("Angular speed must be finite and within ±3600 degrees per second");
         angularSpeed = degreesPerSecond;
         samplingChanged();
     }

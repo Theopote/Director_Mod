@@ -1021,6 +1021,11 @@ public class TimelineModelPersistence {
     }
 
     public static void fromDTO(TimelineDTO dto, TimelineModel liveModel, TimelineViewportState viewportState) {
+        restoreDTO(dto, liveModel, viewportState, false, () -> {});
+    }
+
+    private static void restoreDTO(TimelineDTO dto, TimelineModel liveModel, TimelineViewportState viewportState,
+                                   boolean recoverTracks, Runnable preserveOriginal) {
         if (dto == null) {
             throw new IllegalArgumentException("时间线 DTO 不能为空");
         }
@@ -1087,10 +1092,13 @@ public class TimelineModelPersistence {
         }
         
         int restoredTrackCount = 0;
+        int skippedTrackCount = 0;
 
         // 恢复所有轨道
         if (dto.tracks != null) {
         for (TrackDTO trackDTO : dto.tracks) {
+            TimelineTrack track = null;
+            try {
             if (trackDTO == null) {
                 throw new IllegalArgumentException("时间线轨道列表包含 null");
             }
@@ -1098,12 +1106,13 @@ public class TimelineModelPersistence {
             TrackType type = resolveTrackType(trackDTO);
             
             // 根据轨道类型创建正确的轨道实例
-            TimelineTrack track = getTimelineTrack(trackDTO, type);
+            TimelineTrack restoredTrack = getTimelineTrack(trackDTO, type);
+            track = restoredTrack;
             // 先挂到暂存模型，使片段唯一性只检查本次恢复的数据，而非 live/global model。
-            model.addTrack(track);
+            model.addTrack(restoredTrack);
 
             // 恢复轨道级自动化关键帧
-            List<AudioEvent> audioEvents = track instanceof AudioTrack ? new ArrayList<>() : null;
+            List<AudioEvent> audioEvents = restoredTrack instanceof AudioTrack ? new ArrayList<>() : null;
             if (trackDTO.automationKeyframes != null) {
                 for (AutomationKeyframeDTO kdto : trackDTO.automationKeyframes) {
                     if (kdto == null || kdto.type == null) continue;
@@ -1133,7 +1142,7 @@ public class TimelineModelPersistence {
                                 ck.setDepthOfFieldEnabled(kdto.dofEnabled);
                                 ck.setFocusDistance(kdto.focusDistance);
                                 ck.setAperture(kdto.aperture);
-                                track.addAutomationKeyframe(ck);
+                                restoredTrack.addAutomationKeyframe(ck);
                             }
                             case "TimeKeyframe" -> {
                                 TimeKeyframe tk = new TimeKeyframe(kdto.name != null ? kdto.name : "Time Keyframe", kdto.time);
@@ -1147,7 +1156,7 @@ public class TimelineModelPersistence {
                                 if (kdto.timeAngleInterpolation != null) {
                                     ParseUtils.setEnumIfValid(kdto.timeAngleInterpolation, TimeKeyframe.TimeInterpolation.class, "TimeInterpolation", tk::setAngleInterpolation);
                                 }
-                                track.addAutomationKeyframe(tk);
+                                restoredTrack.addAutomationKeyframe(tk);
                             }
                             case "WeatherKeyframe" -> {
                                 WeatherKeyframe wk = new WeatherKeyframe(kdto.name != null ? kdto.name : "Weather Keyframe", kdto.time);
@@ -1193,7 +1202,7 @@ public class TimelineModelPersistence {
                                 if (kdto.weatherType != null) {
                                     ParseUtils.setEnumIfValid(kdto.weatherType, WeatherKeyframe.WeatherType.class, "WeatherType", wk::setWeatherType);
                                 }
-                                track.addAutomationKeyframe(wk);
+                                restoredTrack.addAutomationKeyframe(wk);
                             }
                             case "SeasonKeyframe" -> {
                                 SeasonKeyframe sk = new SeasonKeyframe(kdto.name != null ? kdto.name : "Season Keyframe", kdto.time);
@@ -1215,14 +1224,14 @@ public class TimelineModelPersistence {
                                 if (kdto.seasonInterpolation != null) {
                                     ParseUtils.setEnumIfValid(kdto.seasonInterpolation, SeasonKeyframe.Interpolation.class, "Interpolation", sk::setInterpolation);
                                 }
-                                track.addAutomationKeyframe(sk);
+                                restoredTrack.addAutomationKeyframe(sk);
                             }
                             case "AudioEvent" -> {
                                 AudioEvent ae = getAudioEvent(kdto);
                                 if (audioEvents != null) {
                                     audioEvents.add(ae);
                                 } else {
-                                    track.addAutomationKeyframe(ae);
+                                    restoredTrack.addAutomationKeyframe(ae);
                                 }
                             }
                             default -> {
@@ -1235,7 +1244,7 @@ public class TimelineModelPersistence {
                     }
                 }
             }
-            if (track instanceof AudioTrack audioTrack) {
+            if (restoredTrack instanceof AudioTrack audioTrack) {
                 audioTrack.addEvents(audioEvents);
             }
             
@@ -1257,13 +1266,13 @@ public class TimelineModelPersistence {
                 }
                 // ✅ AUDIO 轨道上的片段必须是 AudioTimelineClip，否则会被轨道约束误判并拒绝加入轨道，导致“重启后音频面板丢失”。
                 java.util.UUID lightId=ParseUtils.uuidOrNull(clipDTO.lightId,"LightClip.id");
-                if(track.getType()==TrackType.LIGHT && (lightId==null || model.getPointLight(lightId)==null)) {
+                if(restoredTrack.getType()==TrackType.LIGHT && (lightId==null || model.getPointLight(lightId)==null)) {
                     throw new IllegalArgumentException("轨道 '" + trackDTO.name + "' 的灯光片段 '"
                             + clipDTO.label + "' 引用了不存在的灯光");
                 }
-                TimelineClip clip = track.getType()==TrackType.LIGHT
+                TimelineClip clip = restoredTrack.getType()==TrackType.LIGHT
                         ? new com.director.lighting.LightTimelineClip(clipDTO.label,clipDTO.startTime,clipDTO.endTime,lightId)
-                        : (track.getType() == TrackType.AUDIO)
+                        : (restoredTrack.getType() == TrackType.AUDIO)
                         ? new AudioTimelineClip(clipDTO.label, clipDTO.startTime, clipDTO.endTime, clipDTO.color)
                         : new TimelineClip(clipDTO.label, clipDTO.startTime, clipDTO.endTime, clipDTO.color);
                 clip.setAutoFadePreviousClips(clipDTO.autoFadePreviousClips);
@@ -1380,10 +1389,10 @@ public class TimelineModelPersistence {
                             interp = ParseUtils.enumOr(ckfdto.interpolation, TimelineInterpolation.class, interp, "TimelineInterpolation");
                         }
                         ClipKeyframe ckf;
-                        if (track.getType()==TrackType.LIGHT) {
+                        if (restoredTrack.getType()==TrackType.LIGHT) {
                             if(ckfdto.lightValue==null || !ckfdto.lightValue.id().equals(lightId)) continue;
                             ckf=new com.director.lighting.LightKeyframe(ckfdto.time,ckfdto.lightValue);ckf.setInterpolation(interp);
-                        } else if (track.getType() == TrackType.AUDIO || ckfdto.audioVolume != null) {
+                        } else if (restoredTrack.getType() == TrackType.AUDIO || ckfdto.audioVolume != null) {
                             float volume = ckfdto.audioVolume != null ? ckfdto.audioVolume : 1.0f;
                             ckf = new AudioClipKeyframe(ckfdto.time, interp, volume);
                         } else {
@@ -1410,8 +1419,8 @@ public class TimelineModelPersistence {
                     }
                 }
                 
-                if (!track.addClip(clip)) {
-                    throw new IllegalArgumentException("无法恢复轨道 '" + track.getName()
+                if (!restoredTrack.addClip(clip)) {
+                    throw new IllegalArgumentException("无法恢复轨道 '" + restoredTrack.getName()
                             + "' 的片段 '" + clipDTO.label + "'：轨道约束拒绝添加");
                 }
             }
@@ -1500,7 +1509,7 @@ public class TimelineModelPersistence {
                             pathClip.setFollowActorMovement(pathClipDTO.followActorMovement);
                             pathClip.setLookAtActorId(ParseUtils.uuidOrNull(pathClipDTO.lookAtActorId,
                                     "CameraPathClip.lookAtActorId"));
-                            track.addCameraPathClip(pathClip);
+                            restoredTrack.addCameraPathClip(pathClip);
                         }
                     } catch (RuntimeException e) {
                         throw new IllegalArgumentException("恢复轨道 '" + trackDTO.name
@@ -1561,12 +1570,12 @@ public class TimelineModelPersistence {
                         }
                     }
 
-                    track.setActorTrackPayload(actorTrack);
+                    restoredTrack.setActorTrackPayload(actorTrack);
                     // Actor payload is authoritative; generic deserialized clips cannot edit it.
-                    for(var stale:new java.util.ArrayList<>(track.getClips()))track.removeClip(stale);
+                    for(var stale:new java.util.ArrayList<>(restoredTrack.getClips()))restoredTrack.removeClip(stale);
                     for(var entity:actorTrack.getClips()) {
                         var wrapper = new com.director.timeline.model.entity.EntityTimelineClip(entity,actorTrack.getColorRgba());
-                        if (!track.addClip(wrapper)) {
+                        if (!restoredTrack.addClip(wrapper)) {
                             throw new IllegalArgumentException("演员轨道 '" + trackDTO.name
                                     + "' 的 EntityClip '" + entity.getName() + "' 被轨道约束拒绝添加");
                         }
@@ -1577,6 +1586,13 @@ public class TimelineModelPersistence {
             }
 
             restoredTrackCount++;
+            } catch (RuntimeException invalidTrack) {
+                if (!recoverTracks) throw invalidTrack;
+                if (track != null && model.getTracks().contains(track)) model.removeTrack(track);
+                skippedTrackCount++;
+                LOGGER.warn("[TimelineModelPersistence] 跳过损坏轨道 {}",
+                        trackDTO == null ? "(null)" : trackDTO.name, invalidTrack);
+            }
         }
         }
 
@@ -1591,15 +1607,27 @@ public class TimelineModelPersistence {
         
         LOGGER.info("[TimelineModelPersistence] 成功恢复 {} 条轨道", restoredTrackCount);
 
-        // DTO 校验、轨道/片段恢复和灯光清理全部成功后，才替换 live model。
+        // A partial recovery may commit only after its complete source is durably preserved.
+        if (skippedTrackCount > 0) preserveOriginal.run();
         liveModel.commitRestoredState(model, viewportState);
         // 链接重建期间继续保持 suppressed，避免加载动作生成音频片段或事件。
         audioHook.setTimelineModel(liveModel);
+        if (skippedTrackCount > 0) {
+            notifyTrackRecovery(skippedTrackCount);
+        }
         } finally {
             audioHook.setSuppressAutoCreate(prevSuppress);
         }
     }
 
+
+    private static void notifyTrackRecovery(int skipped) {
+        var client = net.minecraft.client.MinecraftClient.getInstance();
+        if (client != null) client.execute(() -> {
+            if (client.player != null) client.player.sendMessage(net.minecraft.text.Text.literal(
+                    com.director.i18n.DirectorI18n.translate("gui.director.timeline.recovered_tracks", skipped)), false);
+        });
+    }
 
     public static EntityClipDTO entityClipToDTO(EntityClip clip) {
         EntityClipDTO cdto = new EntityClipDTO();
@@ -2315,7 +2343,16 @@ public class TimelineModelPersistence {
                 LOGGER.warn("[TimelineModelPersistence] 已保留包含未知演员片段的原始存档: {}", recoveryCopy);
             }
             int persistedSchema = dto != null ? dto.schemaVersion : 0;
-            fromDTO(dto, model, viewportState);
+            restoreDTO(dto, model, viewportState, true, () -> {
+                Path recoveryCopy = timelineFile.resolveSibling(timelineFile.getFileName()
+                        + ".recovered-tracks-" + java.util.UUID.randomUUID() + ".json");
+                try {
+                    WorldJsonFile.write(recoveryCopy, json);
+                } catch (IOException failure) {
+                    throw new UncheckedIOException("Cannot preserve damaged timeline before recovery", failure);
+                }
+                LOGGER.warn("[TimelineModelPersistence] 原始轨道存档已保留: {}", recoveryCopy);
+            });
             SAVE_GUARD.loaded(timelineFile);
             if (persistedSchema < CURRENT_SCHEMA_VERSION) {
                 if (!saveToFile(model, viewportState)) {

@@ -222,7 +222,7 @@ class TimelineModelPersistenceAtomicLoadTest {
     }
 
     @Test
-    void invalidDtoFileIsReportedAndLeavesLiveModelUnchanged() throws Exception {
+    void invalidTrackInFileIsSkippedAndOriginalIsPreserved() throws Exception {
         TimelineDTO dto = validDto();
         TrackDTO damaged = track("damaged", TrackType.CONTAINER);
         ClipDTO badClip = clip("bad", 1, 3);
@@ -232,8 +232,15 @@ class TimelineModelPersistenceAtomicLoadTest {
         Path file = tempDir.resolve("timeline_model.json");
         Files.writeString(file, GSON.toJson(dto));
 
-        assertFailureLeavesLiveModelUnchanged(
-                () -> TimelineModelPersistence.loadFromFile(model, viewport, file));
+        String original = Files.readString(file);
+        assertNotNull(TimelineModelPersistence.loadFromFile(model, viewport, file));
+        assertFalse(model.getTracks().stream().anyMatch(track -> "damaged".equals(track.getName())));
+        assertEquals(1, model.getTracks().size());
+        try (var files = Files.list(tempDir)) {
+            Path backup = files.filter(path -> path.getFileName().toString().contains(".recovered-tracks-"))
+                    .findFirst().orElseThrow();
+            assertEquals(original, Files.readString(backup));
+        }
     }
 
     @Test

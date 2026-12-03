@@ -11,6 +11,24 @@ class GizmoInteractionControllerTest {
     Vec3d origin=new Vec3d(0,0,5);
     Vec3d ray(double x,double y) { return new Vec3d(x,y,0).subtract(origin).normalize(); }
     void rings() { controller.setRotationHandles(List.of(new RotationHandle(Vec3d.ZERO,2,Axis.Z))); }
+    @Test void explicitFinishClosesUndoSessionExactlyOnce() {
+        class Capture extends TransformApplier {
+            int ended;
+            Capture() { super(null); }
+            @Override public void endDragSession() { ended++; }
+        }
+        var capture = new Capture();
+        controller.setTransformApplier(capture);
+        rings();
+        context.setMode(GizmoMode.ROTATE);
+        controller.update(origin,ray(2,0),true,false);
+        assertNotNull(controller.getActiveRotationHandle());
+        controller.finishDrag();
+        controller.finishDrag();
+        assertNull(controller.getActiveRotationHandle());
+        assertEquals(1,capture.ended);
+    }
+
     @Test void translateAndScaleDoNotHoverOrPromoteRotationRings() {
         rings();
         for(var mode:List.of(GizmoMode.TRANSLATE,GizmoMode.SCALE,GizmoMode.LOOK_AT)) {

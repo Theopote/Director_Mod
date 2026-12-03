@@ -275,6 +275,13 @@ public class GizmoInteractionController {
      * 结束拖拽。
      * <p>实时联动流程：结束拖拽状态；从 SelectionManager 同步 Box；（可选）清除或保持预览框显示。
      */
+    /** Finish through the normal release path so the active applier closes its undo transaction. */
+    public void finishDrag() {
+        if (state == GizmoState.DRAGGING || activeHandle != null || activeRotationHandle != null) endDrag();
+        previousMouseDown = false;
+        actorDragSnap.reset();
+    }
+
     private void endDrag() {
         if (activeRotationHandle != null) {
             activeRotationHandle.endRotation();

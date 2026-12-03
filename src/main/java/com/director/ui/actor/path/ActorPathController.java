@@ -102,20 +102,22 @@ public final class ActorPathController {
                 return;
             }
             StoredDraft draft = new StoredDraft(getWaypointVectors(), interpolationMode);
-            memoryDrafts.put(draftFile, draft);
+            validateDraftPoints(draft.points(), draft.interpolation());
             String json = new com.google.gson.Gson().toJson(draft);
+            memoryDrafts.put(draftFile, draft);
             if (!json.equals(savedDraftJson)) {
                 com.director.persistence.WorldJsonFile.write(draftFile, json);
                 savedDraftJson = json;
                 draftFailureNotified = false;
             }
-        } catch (java.io.IOException failure) {
+        } catch (java.io.IOException | RuntimeException failure) {
             LOGGER.warn("[ActorPath] 无法保存路径草稿", failure);
             reportDraftFailure();
         }
     }
 
     private boolean loadLocalDraft() {
+        boolean fromDisk = false;
         try {
             var worldPath = com.director.util.WorldIdentifier.getWorldSavePath();
             draftFile = worldPath == null ? null : worldPath.resolve("director/actor-path-draft.json");
@@ -125,13 +127,12 @@ public final class ActorPathController {
             String json = null;
             if (draft == null) {
                 if (!java.nio.file.Files.exists(draftFile)) return false;
+                fromDisk = true;
                 json = com.director.persistence.WorldJsonFile.read(draftFile);
                 draft = new com.google.gson.Gson().fromJson(json, StoredDraft.class);
             }
-            if (draft == null || draft.points() == null || draft.points().size() > 8192
-                    || draft.interpolation() == null || draft.points().stream().anyMatch(point -> point == null || !point.isFinite())) {
-                throw new IllegalArgumentException("Invalid path draft");
-            }
+            if (draft == null) throw new IllegalArgumentException("Missing path draft");
+            validateDraftPoints(draft.points(), draft.interpolation());
             for (Vector3f point : draft.points()) pathPoints.add(new Vec3d(point.x, point.y, point.z));
             interpolationMode = draft.interpolation();
             drawing = !pathPoints.isEmpty();
@@ -140,7 +141,10 @@ public final class ActorPathController {
         } catch (java.io.IOException | RuntimeException failure) {
             LOGGER.warn("[ActorPath] 无法恢复路径草稿", failure);
             reportDraftFailure();
-            if (draftFile != null) {
+            if (!fromDisk && draftFile != null && memoryDrafts.remove(draftFile) != null) {
+                return loadLocalDraft();
+            }
+            if (fromDisk && draftFile != null) {
                 try {
                     if (java.nio.file.Files.exists(draftFile)) {
                         java.nio.file.Files.move(draftFile, draftFile.resolveSibling(
@@ -152,6 +156,13 @@ public final class ActorPathController {
                 }
             }
             return false;
+        }
+    }
+
+    static void validateDraftPoints(List<Vector3f> points, ActorRouteClip.InterpolationMode interpolation) {
+        if (points == null || points.size() > 8192 || interpolation == null
+                || points.stream().anyMatch(point -> point == null || !point.isFinite())) {
+            throw new IllegalArgumentException("Invalid path draft");
         }
     }
 
