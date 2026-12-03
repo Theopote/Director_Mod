@@ -1,11 +1,8 @@
 package com.director.ui.input;
 
-import com.director.client.gizmo.GizmoMode;
-import com.director.ui.actor.gizmo.ActorGizmoController;
 import com.director.ui.commands.UICommandFacade;
 import com.director.ui.PanelId;
 import com.director.core.selection.SelectionOperation;
-import com.director.ui.tools.ToolRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -117,18 +114,6 @@ public final class ShortcutActions {
                     commands.tools().activateTool("face");
                     LOGGER.debug("[ShortcutActions] 执行: TOOL_FACE");
                 }
-                case TOOL_MOVE -> {
-                    activateActorSelectWithGizmoMode(GizmoMode.TRANSLATE, commands);
-                    LOGGER.debug("[ShortcutActions] 执行: TOOL_MOVE -> actor_select TRANSLATE");
-                }
-                case TOOL_ROTATE -> {
-                    activateActorSelectWithGizmoMode(GizmoMode.ROTATE, commands);
-                    LOGGER.debug("[ShortcutActions] 执行: TOOL_ROTATE -> actor_select ROTATE");
-                }
-                case TOOL_SCALE -> {
-                    activateActorSelectWithGizmoMode(GizmoMode.SCALE, commands);
-                    LOGGER.debug("[ShortcutActions] 执行: TOOL_SCALE -> actor_select SCALE");
-                }
                 case TOOL_NEXT -> {
                     commands.tools().switchToNextTool();
                     LOGGER.debug("[ShortcutActions] 执行: TOOL_NEXT");
@@ -209,57 +194,11 @@ public final class ShortcutActions {
                     LOGGER.debug("[ShortcutActions] 执行: CONTAINER_DELETE");
                 }
                 
-                // ==================== Actor Gizmo 操作 ====================
-                case GIZMO_MOVE -> {
-                    if (isActorTransformGizmoToolActive()) {
-                        ActorGizmoController.getInstance().setPreferredMode(GizmoMode.TRANSLATE);
-                    } else if (isActorToolActive()) {
-                        ActorGizmoController.getInstance().setPreferredMode(GizmoMode.TRANSLATE);
-                    }
-                    LOGGER.debug("[ShortcutActions] 执行: GIZMO_MOVE");
-                }
-                case GIZMO_ROTATE -> {
-                    if (isActorTransformGizmoToolActive()) {
-                        ActorGizmoController.getInstance().setPreferredMode(GizmoMode.ROTATE);
-                    } else if (isActorToolActive()) {
-                        ActorGizmoController.getInstance().setPreferredMode(GizmoMode.ROTATE);
-                    }
-                    LOGGER.debug("[ShortcutActions] 执行: GIZMO_ROTATE");
-                }
-                case GIZMO_SCALE -> {
-                    if (isActorTransformGizmoToolActive()) {
-                        ActorGizmoController.getInstance().setPreferredMode(GizmoMode.SCALE);
-                    } else {
-                        activateActorSelectWithGizmoMode(GizmoMode.SCALE, commands);
-                    }
-                    LOGGER.debug("[ShortcutActions] 执行: GIZMO_SCALE");
-                }
-                case GIZMO_LOOK_AT -> {
-                    if (isActorTransformGizmoToolActive()) {
-                        ActorGizmoController.getInstance().setPreferredMode(GizmoMode.LOOK_AT);
-                    } else {
-                        activateActorSelectWithGizmoMode(GizmoMode.LOOK_AT, commands);
-                    }
-                    LOGGER.debug("[ShortcutActions] 执行: GIZMO_LOOK_AT");
-                }
+
             }
         } catch (Exception e) {
             LOGGER.error("[ShortcutActions] 执行快捷键动作失败: action={}", action, e);
         }
     }
 
-    private static void activateActorSelectWithGizmoMode(GizmoMode mode, UICommandFacade commands) {
-        commands.tools().activateTool(ToolRegistry.ACTOR_SELECT_TOOL_ID);
-        ActorGizmoController.getInstance().setPreferredMode(mode);
-    }
-
-    private static boolean isActorToolActive() {
-        return ToolRegistry.isActorToolId(
-                ToolRegistry.get().getActiveNonSelectionToolId());
-    }
-
-    private static boolean isActorTransformGizmoToolActive() {
-        return ToolRegistry.isActorTransformGizmoToolId(
-                ToolRegistry.get().getActiveNonSelectionToolId());
-    }
 }

@@ -35,6 +35,16 @@ class ActorRelationTimeResolverTest {
         var s=follower(b); ActorRelationTimeResolver.resolveInto(a,s,1,(id,t)->null); assertEquals(10,s.position.x);
         var target=base(4,0); target.active=false; ActorRelationTimeResolver.resolveInto(a,s,1,(id,t)->target); assertEquals(10,s.position.x);
     }
+    @Test void unsupportedRelationReportsDiagnosticWithoutMovingActor() {
+        var messages = new ArrayList<String>();
+        var sample = follower(b);
+        sample.relationType = "MIRROR";
+        ActorRelationTimeResolver.resolveInto(a, sample, 1, (id, time) -> base(4, 0),
+                (id, time, value, requested) -> requested,
+                (id, message) -> messages.add(message));
+        assertEquals(10, sample.position.x);
+        assertEquals(1, messages.size());
+    }
     @Test void unsupportedRelationDoesNotRewritePosition() {
         var s=follower(b); s.relationType="PASS_OBJECT"; ActorRelationTimeResolver.resolveInto(a,s,1,(id,t)->base(4,0)); assertEquals(10,s.position.x);
     }

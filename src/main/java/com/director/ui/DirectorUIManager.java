@@ -566,6 +566,11 @@ public class DirectorUIManager {
         // 这里保留 no-op 调用用于向后兼容（不会触发重复渲染）。
         VideoRenderPipeline.getInstance().processPendingCaptures();
 
+        if (VideoExportManager.getInstance().isExporting()) {
+            videoExportProgressOverlay.render(this);
+            return;
+        }
+
         // 预检查：由 PanelManager 判定是否满足最小条件，Shell 只调用不决定
         if (!panelManager.hasMinimumPanels()) {
             panelManager.renderEmptyState();

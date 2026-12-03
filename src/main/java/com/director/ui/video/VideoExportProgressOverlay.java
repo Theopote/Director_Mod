@@ -88,6 +88,7 @@ public final class VideoExportProgressOverlay {
         boolean finished = current == Status.SUCCEEDED || current == Status.FAILED || current == Status.CANCELED;
         if (ImGui.begin(Icons.VIDEO + " " + DirectorI18n.translate("gui.director.video_export.progress.title") + "###VideoExportProgressOverlay", flags)) {
             if (!finished) {
+                ImGui.textWrapped(DirectorI18n.translate("gui.director.video_export.editing_paused"));
                 ImGui.text(DirectorI18n.translate("gui.director.video_export.progress.rendering"));
                 ImGui.progressBar(progress, -1, 0, String.format("%.0f%%", progress * 100f));
             } else {

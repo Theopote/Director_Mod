@@ -49,14 +49,16 @@ public class KeyboardMixin {
             return;
         }
 
-        if (!textInputActive && input.key() == GLFW.GLFW_KEY_ESCAPE
+        if (!com.director.export.video.VideoExportManager.getInstance().isExporting()
+                && !textInputActive && input.key() == GLFW.GLFW_KEY_ESCAPE
                 && MinecraftClient.getInstance().currentScreen instanceof DirectorScreen
                 && com.director.ui.lighting.PointLightController.get().isActive()) {
             com.director.ui.lighting.PointLightController.get().stop();
             ci.cancel();
             return;
         }
-        if (!textInputActive
+        if (!com.director.export.video.VideoExportManager.getInstance().isExporting()
+                && !textInputActive
                 && MinecraftClient.getInstance().currentScreen instanceof DirectorScreen
                 && DirectorServices.get().imgui().isPrimaryWindowInputActive()) {
             if ((input.modifiers() & GLFW.GLFW_MOD_CONTROL) != 0

@@ -30,8 +30,15 @@ public final class ActorRelationTimeResolver {
             if (!sample.relationEnabled || sample.relationTargetActorId==null || sample.relationType==null) return;
             ActorRelationClip.RelationType type;
             try { type=ActorRelationClip.RelationType.valueOf(sample.relationType); }
-            catch(IllegalArgumentException invalid) { return; }
-            if (!ActorBehaviorCapabilities.supportsRelation(type) || !Float.isFinite(sample.relationDistance) || sample.relationDistance < .1f
+            catch(IllegalArgumentException invalid) {
+                diagnostic.accept(actor,"无法识别的关系类型，已使用自身轨道位置");
+                return;
+            }
+            if (!ActorBehaviorCapabilities.supportsRelation(type)) {
+                diagnostic.accept(actor,"关系类型尚未实现，已使用自身轨道位置");
+                return;
+            }
+            if (!Float.isFinite(sample.relationDistance) || sample.relationDistance < .1f
                     || !Float.isFinite(sample.relationAngle) || !Float.isFinite(sample.relationHeightOffset)) return;
             var target=source.apply(sample.relationTargetActorId,time);
             if (target==null || !target.active || target.visibility<=.01f || !target.position.isFinite() || !target.rotation.isFinite()) {

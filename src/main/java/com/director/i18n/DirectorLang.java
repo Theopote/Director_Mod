@@ -2196,8 +2196,6 @@ public final class DirectorLang {
         public static final String DESC_TOOL_WAND = "gui.director.shortcuts.desc.tool_wand";
         public static final String DESC_TOOL_BRUSH = "gui.director.shortcuts.desc.tool_brush";
         public static final String DESC_TOOL_FACE = "gui.director.shortcuts.desc.tool_face";
-        public static final String DESC_TOOL_MOVE = "gui.director.shortcuts.desc.tool_move";
-        public static final String DESC_TOOL_ROTATE = "gui.director.shortcuts.desc.tool_rotate";
         public static final String DESC_TOOL_NEXT = "gui.director.shortcuts.desc.tool_next";
         public static final String DESC_SELECTION_ADD = "gui.director.shortcuts.desc.selection_add";
         public static final String DESC_SELECTION_SUBTRACT = "gui.director.shortcuts.desc.selection_subtract";
@@ -2209,9 +2207,6 @@ public final class DirectorLang {
         public static final String DESC_TIMELINE_PASTE = "gui.director.shortcuts.desc.timeline_paste";
         public static final String DESC_DELETE_FOCUS_ROUTED = "gui.director.shortcuts.desc.delete_focus_routed";
         public static final String DESC_TIMELINE_DELETE_MODIFIED = "gui.director.shortcuts.desc.timeline_delete_modified";
-        public static final String DESC_GIZMO_ROTATE = "gui.director.shortcuts.desc.gizmo_rotate";
-        public static final String DESC_GIZMO_SCALE = "gui.director.shortcuts.desc.gizmo_scale";
-        public static final String DESC_GIZMO_LOOK_AT = "gui.director.shortcuts.desc.gizmo_look_at";
         public static final String DESC_HELP_SHORTCUTS = "gui.director.shortcuts.desc.help_shortcuts";
         public static final String DESC_CANCEL_OR_CLEAR = "gui.director.shortcuts.desc.cancel_or_clear";
 
@@ -2227,10 +2222,6 @@ public final class DirectorLang {
         public static final String KEY_3 = "gui.director.shortcuts.key.3";
         public static final String KEY_4 = "gui.director.shortcuts.key.4";
         public static final String KEY_5 = "gui.director.shortcuts.key.5";
-        public static final String KEY_G = "gui.director.shortcuts.key.g";
-        public static final String KEY_R = "gui.director.shortcuts.key.r";
-        public static final String KEY_S = "gui.director.shortcuts.key.s";
-        public static final String KEY_T = "gui.director.shortcuts.key.t";
         public static final String KEY_TAB = "gui.director.shortcuts.key.tab";
         public static final String KEY_PLUS = "gui.director.shortcuts.key.plus";
         public static final String KEY_MINUS = "gui.director.shortcuts.key.minus";
@@ -2242,8 +2233,6 @@ public final class DirectorLang {
         public static final String KEY_CTRL_V = "gui.director.shortcuts.key.ctrl_v";
         public static final String KEY_DELETE = "gui.director.shortcuts.key.delete";
         public static final String KEY_CTRL_DELETE = "gui.director.shortcuts.key.ctrl_delete";
-        public static final String KEY_E = "gui.director.shortcuts.key.e";
-        public static final String KEY_G_R = "gui.director.shortcuts.key.g_r";
         public static final String KEY_F1 = "gui.director.shortcuts.key.f1";
         public static final String KEY_ESC = "gui.director.shortcuts.key.esc";
 

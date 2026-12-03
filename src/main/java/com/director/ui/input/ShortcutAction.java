@@ -70,16 +70,10 @@ public enum ShortcutAction {
     /** 面选择工具 */
     TOOL_FACE,
     
-    /** 移动工具 */
-    TOOL_MOVE,
-    
-    /** 旋转工具 */
+/** 旋转工具 */
     TOOL_ROTATE,
     
-    /** 缩放工具 */
-    TOOL_SCALE,
-    
-    /** 下一个工具 */
+/** 下一个工具 */
     TOOL_NEXT,
     
     /** 上一个工具 */
@@ -136,20 +130,6 @@ public enum ShortcutAction {
     /** 请求删除选中的容器（弹出确认，仅当容器树焦点时） */
     CONTAINER_DELETE,
     
-    // ==================== Actor Gizmo 操作 ====================
-    
-    /** Gizmo 移动模式 */
-    GIZMO_MOVE,
-    
-    /** Gizmo 旋转模式 */
-    GIZMO_ROTATE,
-    
-    /** Gizmo 缩放模式 */
-    GIZMO_SCALE,
-
-    /** Gizmo 朝向（LookAt）模式 */
-    GIZMO_LOOK_AT,
-
     /** Key the selected actor bones without deleting existing keys. */
     ACTOR_KEY_POSE,
     ACTOR_KEY_PREVIOUS,

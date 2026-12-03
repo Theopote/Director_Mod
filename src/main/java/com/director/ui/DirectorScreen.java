@@ -257,7 +257,9 @@ public class DirectorScreen extends Screen {
 
             InputFocusManager.getInstance().update();
             com.director.ui.lighting.PointLightController.get().update();
-            com.director.client.gizmo.GizmoRenderEvents.frameInteraction();
+            if (!com.director.export.video.VideoExportManager.getInstance().isExporting()) {
+                com.director.client.gizmo.GizmoRenderEvents.frameInteraction();
+            }
             ImGuiCursorController.get().applyToImGui();
         } catch (Exception e) {
             LOGGER.error("[Director] UI渲染异常", e);
@@ -923,6 +925,8 @@ public class DirectorScreen extends Screen {
             LOGGER.warn("[Director] 渲染注册表失效，尝试补挂载");
             registry.ensureInitialized();
         }
+
+        if (com.director.export.video.VideoExportManager.getInstance().isExporting()) return;
 
         com.director.ui.lighting.PointLightController.get().update();
         if (com.director.ui.lighting.PointLightController.get().isActive()) {
