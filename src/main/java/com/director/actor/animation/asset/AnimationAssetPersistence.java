@@ -137,6 +137,10 @@ public final class AnimationAssetPersistence {
         for (AnimationAsset asset : parsed) library.register(asset);
     }
 
+    public static AnimationAsset copy(AnimationAsset source) {
+        return readAsset(writeAsset(source));
+    }
+
     private static JsonObject writeAsset(AnimationAsset asset) {
         float latest = asset.latestAuthoredTime();
         if (asset.duration() < latest) {

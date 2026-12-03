@@ -1,0 +1,80 @@
+package com.director.export.video;
+
+import com.director.actor.*;
+import com.director.actor.animation.asset.*;
+import com.director.actor.rig.skeleton.HumanoidRig;
+import org.joml.Vector3f;
+import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
+
+class ExportActorResourcesTest {
+    @Test void rigAndModelRemovalCannotInvalidateFrozenLookups() {
+        var rigs = com.director.actor.rig.skeleton.CustomRigLibrary.getInstance();
+        var models = com.director.actor.model.CustomModelLibrary.getInstance();
+        var rig = new com.director.actor.rig.skeleton.RigDefinition("test:export-rig", "Export rig",
+                HumanoidRig.DEFINITION.bones());
+        var cuboid = new com.director.actor.model.BoneCuboid("root", new Vector3f(),
+                new Vector3f(1), "minecraft:stone");
+        var model = new com.director.actor.model.CustomModelDefinition("test:export-model", "Export model",
+                rig.id(), java.util.List.of(cuboid));
+        var oldRig = rigs.register(rig);
+        var oldModel = models.register(model);
+        try {
+            var snapshot = ExportActorResources.capture();
+            rigs.remove(rig.id());
+            models.remove(model.id());
+            try (var view = ExportResourceViews.install(snapshot)) {
+                var frozenRig = com.director.actor.rig.skeleton.CustomRigLibrary.getInstance()
+                        .find(rig.id()).orElseThrow();
+                var frozenModel = com.director.actor.model.CustomModelLibrary.getInstance()
+                        .find(model.id()).orElseThrow();
+                assertNotSame(rig, frozenRig);
+                assertNotSame(model, frozenModel);
+                assertEquals("Export rig", frozenRig.displayName());
+                assertEquals(1, frozenModel.cuboids().size());
+            }
+            assertSame(rigs, com.director.actor.rig.skeleton.CustomRigLibrary.getInstance());
+        } finally {
+            rigs.remove(rig.id());
+            models.remove(model.id());
+            oldRig.ifPresent(rigs::register);
+            oldModel.ifPresent(models::register);
+        }
+    }
+
+    @Test void editorMutationsDoNotReachExportAndClosingRestoresEditorResources() {
+        var registry = ActorRegistryManager.getInstance();
+        var actor = registry.createActor("Original actor", ActorType.PLAYER);
+        var library = AnimationAssetLibrary.getInstance();
+        var asset = new AnimationAsset("test:export-resource", "Original animation", HumanoidRig.DEFINITION,
+                1, AnimationLoopMode.ONCE);
+        asset.getOrCreateBoneTrack("root").translation().put(0, new Vector3f(1,2,3), InterpolationMode.LINEAR);
+        var previous = library.register(asset);
+        try {
+            var snapshot = ExportActorResources.capture();
+            actor.setName("Edited actor");
+            asset.setName("Edited animation");
+            asset.getOrCreateBoneTrack("root").translation().put(0, new Vector3f(9,9,9), InterpolationMode.LINEAR);
+            registry.removeActor(actor.getActorId());
+            library.remove(asset.id());
+
+            try (var view = ExportResourceViews.install(snapshot)) {
+                assertEquals("Original actor", ActorRegistryManager.getInstance()
+                        .getActor(actor.getActorId()).orElseThrow().getName());
+                var frozenAsset = AnimationAssetLibrary.getInstance().find(asset.id()).orElseThrow();
+                assertEquals("Original animation", frozenAsset.name());
+                assertEquals(new Vector3f(1,2,3), frozenAsset.findBoneTrack("root").orElseThrow()
+                        .translation().keyframes().getFirst().value());
+                assertThrows(IllegalStateException.class, () -> ExportResourceViews.install(snapshot));
+            }
+            assertSame(registry, ActorRegistryManager.getInstance());
+            assertSame(library, AnimationAssetLibrary.getInstance());
+            assertFalse(registry.contains(actor.getActorId()));
+            assertFalse(library.contains(asset.id()));
+        } finally {
+            registry.removeActor(actor.getActorId());
+            library.remove(asset.id());
+            previous.ifPresent(library::register);
+        }
+    }
+}

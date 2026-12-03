@@ -16,9 +16,9 @@ public final class CustomRigLibrary {
     private long revision;
     public long revision() { return revision; }
 
-    private CustomRigLibrary() {}
+    public CustomRigLibrary() {}
 
-    public static CustomRigLibrary getInstance() { return INSTANCE; }
+    public static CustomRigLibrary getInstance() { return com.director.export.video.ExportResourceViews.resolve(CustomRigLibrary.class, INSTANCE); }
 
     public Optional<RigDefinition> register(RigDefinition rig) {
         Objects.requireNonNull(rig, "rig");

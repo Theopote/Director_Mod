@@ -18,7 +18,7 @@ public final class ActorRegistryManager {
 
     public static synchronized ActorRegistry getInstance() {
         if (registry == null) load(new ActorRegistry());
-        return registry;
+        return com.director.export.video.ExportResourceViews.resolve(ActorRegistry.class, registry);
     }
 
     public static synchronized ActorRegistry createNewRegistry() {

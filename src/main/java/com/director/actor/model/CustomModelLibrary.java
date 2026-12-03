@@ -16,9 +16,9 @@ public final class CustomModelLibrary {
     private long revision;
     public long revision() { return revision; }
 
-    private CustomModelLibrary() {}
+    public CustomModelLibrary() {}
 
-    public static CustomModelLibrary getInstance() { return INSTANCE; }
+    public static CustomModelLibrary getInstance() { return com.director.export.video.ExportResourceViews.resolve(CustomModelLibrary.class, INSTANCE); }
 
     public Optional<CustomModelDefinition> register(CustomModelDefinition model) {
         Objects.requireNonNull(model, "model");

@@ -208,6 +208,15 @@ public class ActorRegistryPersistence {
         }
     }
 
+    public static ActorRegistry copy(ActorRegistry source) {
+        ActorRegistry copy = new ActorRegistry();
+        loadFromJson(copy, GSON.fromJson(snapshot(source), JsonObject.class));
+        if (copy.size() != source.size() || copy.groupSize() != source.groupSize()) {
+            throw new IllegalArgumentException("Unable to snapshot the complete actor registry");
+        }
+        return copy;
+    }
+
     static void loadFromJson(ActorRegistry registry, JsonObject root) {
         String version = root.has("version") ? root.get("version").getAsString() : "1.0";
         LOGGER.debug("[ActorRegistryPersistence] 加载 ActorRegistry 版本: {}", version);

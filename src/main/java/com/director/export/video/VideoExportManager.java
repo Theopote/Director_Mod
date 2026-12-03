@@ -224,6 +224,8 @@ public final class VideoExportManager {
                     try {
                         client.execute(restore);
                     } catch (Exception e) {
+                        var frozen = frozenTimeline.get();
+                        if (frozen != null) frozen.releaseResources();
                         LOGGER.error("[VideoExport] 无法提交客户端收尾任务", e);
                         outcome.set(new Outcome(false, false, DirectorI18n.translate("gui.director.video_export.progress.restore_failed", e.getMessage())));
                         exporting.set(false);
@@ -233,6 +235,8 @@ public final class VideoExportManager {
                         else listener.onCompleted(result.success(), result.error());
                     }
                 } else {
+                    var frozen = frozenTimeline.get();
+                    if (frozen != null) frozen.releaseResources();
                     exporting.set(false);
                     activeEncoder = null;
                     Outcome result = outcome.get();

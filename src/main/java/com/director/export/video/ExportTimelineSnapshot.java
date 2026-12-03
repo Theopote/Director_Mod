@@ -23,6 +23,8 @@ final class ExportTimelineSnapshot implements AutoCloseable {
     private final TimelineTrack seasonTrack;
     private final TimelineTrack weatherTrack;
     private boolean closed;
+    private final java.util.Map<Class<?>, Object> resourceSnapshot;
+    private ExportResourceViews resourceViews;
 
     static TimelineModel copy(TimelineModel source) {
         var gson = new Gson();
@@ -41,6 +43,7 @@ final class ExportTimelineSnapshot implements AutoCloseable {
     ExportTimelineSnapshot(TimelineModel original) {
         this.original = original;
         this.frozen = copy(original);
+        this.resourceSnapshot = ExportActorResources.capture();
         timeTrack = TimelineWorldController.getInstance().getActiveTimeTrack();
         seasonTrack = TimelineSeasonController.getInstance().getActiveSeasonTrack();
         weatherTrack = TimelineWeatherController.getInstance().getActiveWeatherTrack();
@@ -50,6 +53,7 @@ final class ExportTimelineSnapshot implements AutoCloseable {
 
     void install() {
         try {
+            resourceViews = ExportResourceViews.install(resourceSnapshot);
             bind(frozen, matching(timeTrack), matching(seasonTrack), matching(weatherTrack));
         } catch (RuntimeException failure) {
             try { close(); } catch (RuntimeException restore) { failure.addSuppressed(restore); }
@@ -86,10 +90,15 @@ final class ExportTimelineSnapshot implements AutoCloseable {
         if (failure != null) throw failure;
     }
 
+    void releaseResources() {
+        if (resourceViews != null) resourceViews.close();
+    }
+
     @Override public void close() {
         if (closed) return;
         closed = true;
         // A world/project replacement owns its own bindings and must not be overwritten.
+        releaseResources();
         var current = DirectorServices.get().containerTimeline().getTimelineModel();
         if (current != frozen && current != original) return;
         bind(original, timeTrack, seasonTrack, weatherTrack);

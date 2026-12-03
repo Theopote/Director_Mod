@@ -29,12 +29,14 @@ public class AnimationLibrary {
     private long revision;
     public long revision() { return revision; }
 
-    private AnimationLibrary() {
-        BuiltInAnimations.registerInto(this);
+    private AnimationLibrary() { this(true); }
+
+    public AnimationLibrary(boolean includeBuiltIns) {
+        if (includeBuiltIns) BuiltInAnimations.registerInto(this);
     }
 
     public static AnimationLibrary getInstance() {
-        return INSTANCE;
+        return com.director.export.video.ExportResourceViews.resolve(AnimationLibrary.class, INSTANCE);
     }
 
     /**

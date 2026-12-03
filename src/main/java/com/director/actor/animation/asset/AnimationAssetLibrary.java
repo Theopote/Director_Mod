@@ -20,7 +20,7 @@ public final class AnimationAssetLibrary {
     }
     public long revision() { return revision; }
 
-    public static AnimationAssetLibrary getInstance() { return INSTANCE; }
+    public static AnimationAssetLibrary getInstance() { return com.director.export.video.ExportResourceViews.resolve(AnimationAssetLibrary.class, INSTANCE); }
 
     public Optional<AnimationAsset> register(AnimationAsset asset) {
         Objects.requireNonNull(asset, "asset");
