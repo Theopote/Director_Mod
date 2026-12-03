@@ -17,6 +17,7 @@ class EntityClipSamplerAnimationTest {
         track.addClip(tail);
         track.addClip(head);
         var sampler = new EntityClipSampler(track);
+        sampler.sampleAt(3.5f);
 
         var sample = sampler.samplePlayback(1.25f, java.util.List.of(
                 new ActorEventSources.PlaybackWindow(3.5f, 4f, false),
@@ -26,6 +27,17 @@ class EntityClipSamplerAnimationTest {
         assertEquals(0, sampler.sampleAt(1.25f).actionOccurrences.size());
         assertEquals(0, sampler.samplePlayback(1.5f, java.util.List.of(
                 new ActorEventSources.PlaybackWindow(1.25f, 1.5f, false))).actionOccurrences.size());
+    }
+
+    @Test
+    void freshPlaybackIncludesAnActionAtTheFirstFrame() {
+        ActorTrack track = new ActorTrack("actor");
+        track.addClip(new com.director.timeline.model.entity.EntityActionClip("cue", 0f, 0.05f));
+        var sampler = new EntityClipSampler(track);
+        var sample = sampler.samplePlayback(0.2f, java.util.List.of(
+                new ActorEventSources.PlaybackWindow(0f, 0.2f, false)));
+        assertEquals(java.util.List.of(0f),
+                sample.actionOccurrences.stream().map(ActorEventSources.Occurrence::time).toList());
     }
 
     @Test

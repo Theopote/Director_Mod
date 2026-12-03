@@ -35,7 +35,7 @@ class DeleteActorCommandTest {
         owner.getActorTrackPayload().addClip(relation);
         var lookAt = new com.director.timeline.model.entity.EntityLookAtClip("Gaze", 0, 5);
         lookAt.setTargetEntityUuid(target.getActorId());
-        var spawn = (EntitySpawnClip) owner.getActorTrackPayload().getClips().getFirst();
+        var spawn = owner.getActorTrackPayload().findSpawnClipAt(0f);
         spawn.addLookTarget(lookAt);
         var camera = new TimelineTrack("Camera", TrackType.CAMERA);
         var path = new com.director.timeline.model.camera.path.CustomPathClip("Path", 0, 5);

@@ -107,8 +107,12 @@ public class EntityClipSampler {
 
     public EntitySample samplePlayback(float time, List<ActorEventSources.PlaybackWindow> windows) {
         EntitySample result = sampleSnapshot(time);
+        boolean firstSample = !Float.isFinite(lastEventSample);
         for (var window : windows) {
-            for (var occurrence : ActorEventSources.collectPlayback(track, window)) {
+            var interval = firstSample && !window.loopStart()
+                    ? new ActorEventSources.PlaybackWindow(window.from(), window.to(), true) : window;
+            firstSample = false;
+            for (var occurrence : ActorEventSources.collectPlayback(track, interval)) {
                 result.actionEvents.add(occurrence.action());
                 result.actionOccurrences.add(occurrence);
             }

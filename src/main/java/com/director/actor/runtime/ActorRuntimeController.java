@@ -1247,19 +1247,17 @@ public final class ActorRuntimeController {
          * @param traversedPlayback whether events came from actual playback intervals
          */
         private void applyActionEvents(EntitySample s, boolean traversedPlayback) {
-            if (s.actionEvents.isEmpty()) {
-                return;
-            }
+            if (s.actionOccurrences.isEmpty()) return;
 
             Entity entity = ActorPreviewManager.getInstance().getPreview(actor.getActorId());
-            for (EntityActionEvent e : s.actionEvents) {
+            for (var occurrence : s.actionOccurrences) {
+                EntityActionEvent e = occurrence.action();
                 // Particles need a live entity; sound / shake / visibility do not.
                 if (entity == null && e.type() == EntityActionClip.ActionType.SPAWN_PARTICLE) {
                     continue;
                 }
                 LOGGER.debug("[ActorRuntime] Actor {} 触发 Action: {}", actor.getName(), e.type());
-                float eventTime=s.actionOccurrences.stream().filter(o -> o.action() == e).findFirst()
-                        .map(com.director.timeline.playback.entity.ActorEventSources.Occurrence::time).orElse(timelineSource.getCurrentTime());
+                float eventTime = occurrence.time();
                 // Live one-shots do not catch up ancient audio/particles after a seek or late bind.
                 if (!traversedPlayback && (e.type()==EntityActionClip.ActionType.PLAY_SOUND || e.type()==EntityActionClip.ActionType.SPAWN_PARTICLE)
                         && timelineSource.getCurrentTime()-eventTime > .1f) continue;
