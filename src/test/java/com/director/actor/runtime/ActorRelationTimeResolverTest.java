@@ -9,16 +9,16 @@ class ActorRelationTimeResolverTest {
     UUID a=UUID.randomUUID(),b=UUID.randomUUID(),c=UUID.randomUUID();
     EntitySample base(float x,float yaw) { var s=new EntitySample(); s.position.set(x,0,0); s.rotation.x=yaw; return s; }
     EntitySample follower(UUID target) { var s=base(10,0); s.relationEnabled=true; s.relationType="FOLLOW"; s.relationTargetActorId=target; s.relationDistance=2; s.relationMaintainLookAt=false; return s; }
-    @Test void legacyCircleLoadsStationaryAndNewCirclesDefaultToThirtyDegrees() {
+    @Test void relationDefaultsToThirtyDegreesAndValidatesSpeed() {
         var dto = new com.director.timeline.persistence.TimelineModelPersistence.EntityClipDTO();
         dto.clipType = "ACTOR_RELATION";
-        dto.name = "legacy";
+        dto.name = "circle";
         dto.startTime = 0;
         dto.endTime = 5;
         dto.relationType = "CIRCLE_AROUND";
         var loaded = (com.director.timeline.model.entity.ActorRelationClip)
                 com.director.timeline.persistence.TimelineModelPersistence.entityClipFromDTO(dto);
-        assertEquals(0, loaded.getAngularSpeed());
+        assertEquals(30, loaded.getAngularSpeed());
         assertEquals(30, new com.director.timeline.model.entity.ActorRelationClip("new",0,5).getAngularSpeed());
         assertThrows(IllegalArgumentException.class, () -> loaded.setAngularSpeed(3601));
     }

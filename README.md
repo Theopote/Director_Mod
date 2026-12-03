@@ -135,12 +135,3 @@ Contributions are welcome. Please follow these guidelines:
 ## License
 
 This project is licensed under the **Apache License 2.0**. See [LICENSE](LICENSE) for the full text.
-
-
-### Actor relation compatibility
-
-New circle-around clips default to 30 degrees per second. Clips saved before angular speed
-was introduced load at zero speed to keep their fixed offset. Follow now places actors behind
-the target, face-to-face places them in front, and relative position uses a world-space angle.
-Existing nonzero angles on follow and face-to-face clips are retained in the save data, while
-placement follows the selected relation type. Review camera framing when opening older projects.
