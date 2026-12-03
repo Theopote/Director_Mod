@@ -257,11 +257,11 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
         }
         boolean actorOk = com.director.actor.ActorRegistryManager.save();
         boolean animationAssetOk = com.director.actor.animation.asset.AnimationAssetPersistence.saveToWorld(
-                com.director.actor.animation.asset.AnimationAssetLibrary.getInstance());
+                com.director.actor.animation.asset.AnimationAssetLibrary.getEditorInstance());
         boolean customRigOk = com.director.actor.rig.skeleton.CustomRigPersistence.saveToWorld(
-                com.director.actor.rig.skeleton.CustomRigLibrary.getInstance());
+                com.director.actor.rig.skeleton.CustomRigLibrary.getEditorInstance());
         boolean customModelOk = com.director.actor.model.CustomModelPersistence.saveToWorld(
-                com.director.actor.model.CustomModelLibrary.getInstance());
+                com.director.actor.model.CustomModelLibrary.getEditorInstance());
         PersistenceSaveStatus.reportTimelineResult(timelineOk);
         return timelineOk && actorOk && animationAssetOk && customRigOk && customModelOk;
     }

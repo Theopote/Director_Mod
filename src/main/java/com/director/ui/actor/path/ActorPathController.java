@@ -75,7 +75,13 @@ public final class ActorPathController {
     private SuspendedDraft suspendedDraft;
     private java.nio.file.Path draftFile;
     private String savedDraftJson;
-    private final java.util.Map<java.nio.file.Path, StoredDraft> memoryDrafts = new java.util.HashMap<>();
+    private final java.util.Map<java.nio.file.Path, StoredDraft> memoryDrafts = new java.util.LinkedHashMap<>(16, .75f, true) {
+        @Override protected boolean removeEldestEntry(java.util.Map.Entry<java.nio.file.Path, StoredDraft> entry) {
+            if (size() <= 16) return false;
+            LOGGER.warn("[ActorPath] 草稿内存缓存已满，释放最久未使用的未落盘草稿 {}", entry.getKey());
+            return true;
+        }
+    };
     private boolean draftFailureNotified;
 
     private void reportDraftFailure() {
@@ -95,6 +101,7 @@ public final class ActorPathController {
             return;
         }
         try {
+            // Existing paths persist through their editing target; this file holds new, unsaved paths only.
             if (editingTarget != null || pathPoints.isEmpty()) {
                 java.nio.file.Files.deleteIfExists(draftFile);
                 savedDraftJson = null;
@@ -110,6 +117,7 @@ public final class ActorPathController {
                 savedDraftJson = json;
                 draftFailureNotified = false;
             }
+            memoryDrafts.remove(draftFile); // Only failed writes need the bounded in-memory fallback.
         } catch (java.io.IOException | RuntimeException failure) {
             LOGGER.warn("[ActorPath] 无法保存路径草稿", failure);
             reportDraftFailure();
@@ -140,10 +148,12 @@ public final class ActorPathController {
             return drawing;
         } catch (java.io.IOException | RuntimeException failure) {
             LOGGER.warn("[ActorPath] 无法恢复路径草稿", failure);
-            reportDraftFailure();
             if (!fromDisk && draftFile != null && memoryDrafts.remove(draftFile) != null) {
-                return loadLocalDraft();
+                boolean recovered = loadLocalDraft();
+                if (!recovered) reportDraftFailure();
+                return recovered;
             }
+            reportDraftFailure();
             if (fromDisk && draftFile != null) {
                 try {
                     if (java.nio.file.Files.exists(draftFile)) {
@@ -375,6 +385,7 @@ public final class ActorPathController {
             return;
         }
         if (activeDraftWorld != client.world) {
+            // saveLocalDraft retains failed writes by world path, so returning to this world can recover them.
             saveLocalDraft();
             resetState();
             activeDraftWorld = client.world;

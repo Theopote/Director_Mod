@@ -73,4 +73,60 @@ class ActorPathControllerDraftTest {
         assertEquals(new Vector3f(4,0,0), source.getWaypoints().getLast()); controller.finishAnchorDrag();
         assertEquals(new Vector3f(4,0,0), source.getWaypoints().getLast());
     }
+
+    private Object invoke(ActorPathController controller, String name) throws Exception {
+        var method = ActorPathController.class.getDeclaredMethod(name);
+        method.setAccessible(true); return method.invoke(controller);
+    }
+
+    @Test void draftsPersistAndRecoverSeparatelyAcrossWorldPaths(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        var c = controller();
+        try {
+            for (String world : List.of("one", "two")) {
+                var path = java.nio.file.Files.createDirectories(dir.resolve(world));
+                com.director.util.WorldIdentifier.overrideWorldSavePathForTesting(path);
+                points(c).clear(); invoke(c, "loadLocalDraft");
+                points(c).add(new Vec3d(world.equals("one") ? 1 : 2, 0, 0));
+                invoke(c, "saveLocalDraft");
+                assertTrue(java.nio.file.Files.exists(path.resolve("director/actor-path-draft.json")));
+            }
+            com.director.util.WorldIdentifier.overrideWorldSavePathForTesting(dir.resolve("one"));
+            points(c).clear(); assertEquals(true, invoke(c, "loadLocalDraft"));
+            assertEquals(new Vec3d(1,0,0), points(c).getFirst());
+        } finally { com.director.util.WorldIdentifier.overrideWorldSavePathForTesting(null); }
+    }
+
+    @Test void failedDiskWriteRecoversFromMemory(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        var c = controller();
+        try {
+            com.director.util.WorldIdentifier.overrideWorldSavePathForTesting(dir);
+            invoke(c, "loadLocalDraft");
+            java.nio.file.Files.writeString(dir.resolve("director"), "blocks directory creation");
+            points(c).add(new Vec3d(3,4,5)); invoke(c, "saveLocalDraft");
+            points(c).clear(); assertEquals(true, invoke(c, "loadLocalDraft"));
+            assertEquals(new Vec3d(3,4,5), points(c).getFirst());
+        } finally { com.director.util.WorldIdentifier.overrideWorldSavePathForTesting(null); }
+    }
+
+
+    @Test void corruptMemoryFallsBackToDiskWithoutFailureNotice(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        var c = controller();
+        try {
+            com.director.util.WorldIdentifier.overrideWorldSavePathForTesting(dir);
+            invoke(c, "loadLocalDraft"); points(c).add(new Vec3d(1,2,3)); invoke(c, "saveLocalDraft");
+            var field = ActorPathController.class.getDeclaredField("memoryDrafts"); field.setAccessible(true);
+            @SuppressWarnings("unchecked") var drafts = (java.util.Map<java.nio.file.Path, Object>) field.get(c);
+            var type = Class.forName(ActorPathController.class.getName() + "$StoredDraft");
+            var ctor = type.getDeclaredConstructors()[0]; ctor.setAccessible(true);
+            drafts.put(dir.resolve("director/actor-path-draft.json"), ctor.newInstance(
+                    List.of(new Vector3f(Float.NaN,0,0)), ActorRouteClip.InterpolationMode.CATMULL_ROM));
+            points(c).clear(); assertEquals(true, invoke(c, "loadLocalDraft"));
+            assertEquals(new Vec3d(1,2,3), points(c).getFirst());
+            var notified = ActorPathController.class.getDeclaredField("draftFailureNotified"); notified.setAccessible(true);
+            assertFalse(notified.getBoolean(c));
+            try (var files = java.nio.file.Files.list(dir.resolve("director"))) {
+                assertEquals(1, files.count());
+            }
+        } finally { com.director.util.WorldIdentifier.overrideWorldSavePathForTesting(null); }
+    }
 }

@@ -78,4 +78,20 @@ class EntityClipSamplerAnimationTest {
         assertEquals("walk", sample.animationId);
         assertEquals(1.25f, sample.animationLocalTime, 1.0e-5f);
     }
+
+    @Test void changingPlaybackStepsAndInterleavedSamplesDoNotReplayLeftBoundary() {
+        ActorTrack track = new ActorTrack("actor");
+        track.addClip(new com.director.timeline.model.entity.EntityActionClip("boundary", .25f, .26f));
+        track.addClip(new com.director.timeline.model.entity.EntityActionClip("fast", .75f, .76f));
+        var sampler = new EntityClipSampler(track);
+        assertEquals(1, sampler.samplePlayback(.25f, java.util.List.of(
+                new ActorEventSources.PlaybackWindow(0,.25f,false))).actionOccurrences.size());
+        sampler.sampleAt(.3f);
+        assertEquals(1, sampler.samplePlayback(1, java.util.List.of(
+                new ActorEventSources.PlaybackWindow(.25f,1,false))).actionOccurrences.size());
+        sampler.sampleSnapshot(5);
+        assertEquals(0, sampler.samplePlayback(1.125f, java.util.List.of(
+                new ActorEventSources.PlaybackWindow(1,1.125f,false))).actionOccurrences.size());
+    }
+
 }

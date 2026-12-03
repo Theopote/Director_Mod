@@ -20,6 +20,9 @@ public final class AnimationAssetLibrary {
     }
     public long revision() { return revision; }
 
+    /** Persistence must bypass the export-sensitive rendering view. */
+    public static AnimationAssetLibrary getEditorInstance() { return INSTANCE; }
+
     public static AnimationAssetLibrary getInstance() { return com.director.export.video.ExportResourceViews.resolve(AnimationAssetLibrary.class, INSTANCE); }
 
     public Optional<AnimationAsset> register(AnimationAsset asset) {

@@ -225,6 +225,7 @@ public final class VideoExportManager {
                         client.execute(restore);
                     } catch (Exception e) {
                         var frozen = frozenTimeline.get();
+                        // Binding restoration requires the client thread, which is unavailable here.
                         if (frozen != null) frozen.releaseResources();
                         LOGGER.error("[VideoExport] 无法提交客户端收尾任务", e);
                         outcome.set(new Outcome(false, false, DirectorI18n.translate("gui.director.video_export.progress.restore_failed", e.getMessage())));
@@ -236,6 +237,7 @@ public final class VideoExportManager {
                     }
                 } else {
                     var frozen = frozenTimeline.get();
+                    // No client remains to restore controller bindings.
                     if (frozen != null) frozen.releaseResources();
                     exporting.set(false);
                     activeEncoder = null;

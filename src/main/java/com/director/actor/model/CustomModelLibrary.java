@@ -18,6 +18,9 @@ public final class CustomModelLibrary {
 
     public CustomModelLibrary() {}
 
+    /** Persistence must bypass the export-sensitive rendering view. */
+    public static CustomModelLibrary getEditorInstance() { return INSTANCE; }
+
     public static CustomModelLibrary getInstance() { return com.director.export.video.ExportResourceViews.resolve(CustomModelLibrary.class, INSTANCE); }
 
     public Optional<CustomModelDefinition> register(CustomModelDefinition model) {

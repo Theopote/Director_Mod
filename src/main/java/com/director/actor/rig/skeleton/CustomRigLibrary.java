@@ -18,6 +18,9 @@ public final class CustomRigLibrary {
 
     public CustomRigLibrary() {}
 
+    /** Persistence must bypass the export-sensitive rendering view. */
+    public static CustomRigLibrary getEditorInstance() { return INSTANCE; }
+
     public static CustomRigLibrary getInstance() { return com.director.export.video.ExportResourceViews.resolve(CustomRigLibrary.class, INSTANCE); }
 
     public Optional<RigDefinition> register(RigDefinition rig) {

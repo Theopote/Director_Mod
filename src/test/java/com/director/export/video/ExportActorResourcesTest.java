@@ -77,4 +77,35 @@ class ExportActorResourcesTest {
             previous.ifPresent(library::register);
         }
     }
+
+    @Test void invalidAssetReportsNameIdAndRigBeforeExport() {
+        var library = AnimationAssetLibrary.getEditorInstance();
+        var asset = new AnimationAsset("test:bad-export", "Broken animation", HumanoidRig.DEFINITION,
+                1, AnimationLoopMode.ONCE);
+        asset.getOrCreateBoneTrack("root").translation().put(2, new Vector3f(), InterpolationMode.LINEAR);
+        var previous = library.register(asset);
+        try {
+            var error = assertThrows(IllegalArgumentException.class, ExportActorResources::capture);
+            assertTrue(error.getMessage().contains(asset.name()));
+            assertTrue(error.getMessage().contains(asset.id()));
+            assertTrue(error.getMessage().contains(asset.rigId()));
+        } finally {
+            library.remove(asset.id()); previous.ifPresent(library::register);
+        }
+    }
+
+    @Test void persistenceAccessBypassesAllFrozenLibraries() {
+        var animations = AnimationAssetLibrary.getEditorInstance();
+        var rigs = com.director.actor.rig.skeleton.CustomRigLibrary.getEditorInstance();
+        var models = com.director.actor.model.CustomModelLibrary.getEditorInstance();
+        try (var view = ExportResourceViews.install(ExportActorResources.capture())) {
+            assertNotSame(animations, AnimationAssetLibrary.getInstance());
+            assertNotSame(rigs, com.director.actor.rig.skeleton.CustomRigLibrary.getInstance());
+            assertNotSame(models, com.director.actor.model.CustomModelLibrary.getInstance());
+            assertSame(animations, AnimationAssetLibrary.getEditorInstance());
+            assertSame(rigs, com.director.actor.rig.skeleton.CustomRigLibrary.getEditorInstance());
+            assertSame(models, com.director.actor.model.CustomModelLibrary.getEditorInstance());
+        }
+    }
+
 }

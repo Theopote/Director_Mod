@@ -62,6 +62,7 @@ public class EntityClipSampler {
 
     /** 用于 AnimationEvent 的"已触发记录"（防止重复触发） */
     private float eventFrom=Float.NaN, lastEventSample=Float.NaN;
+    private float lastPlaybackSample = Float.NaN;
 
     /**
      * 动作推断阈值（blocks/second）
@@ -107,8 +108,11 @@ public class EntityClipSampler {
 
     public EntitySample samplePlayback(float time, List<ActorEventSources.PlaybackWindow> windows) {
         EntitySample result = sampleSnapshot(time);
-        boolean firstSample = !Float.isFinite(lastEventSample)
-                || (!windows.isEmpty() && Float.compare(windows.getFirst().from(), lastEventSample) != 0);
+        // Viewport samples may move the legacy cursor between contiguous playback windows.
+        boolean continuesPlayback = !windows.isEmpty() && Float.isFinite(lastPlaybackSample)
+                && Float.compare(windows.getFirst().from(), lastPlaybackSample) == 0;
+        boolean firstSample = !continuesPlayback && (!Float.isFinite(lastEventSample)
+                || (!windows.isEmpty() && Float.compare(windows.getFirst().from(), lastEventSample) != 0));
         for (var window : windows) {
             var interval = firstSample && !window.loopStart()
                     ? new ActorEventSources.PlaybackWindow(window.from(), window.to(), true) : window;
@@ -120,6 +124,7 @@ public class EntityClipSampler {
         }
         // Align the legacy cursor so subsequent non-playback samples cannot replay this interval.
         lastEventSample = time;
+        lastPlaybackSample = time;
         actionCache.clear();
         if (track != null && ActorEventSources.present(track, time)) {
             for (var clip : track.findClipsAt(time)) {
@@ -860,6 +865,7 @@ public class EntityClipSampler {
      */
     public void clearAnimationEventCache() {
         lastEventSample = Float.NaN;
+        lastPlaybackSample = Float.NaN;
     }
 
     /**
@@ -868,6 +874,7 @@ public class EntityClipSampler {
     public void clearAllCaches() {
         actionCache.clear();
         lastEventSample = Float.NaN;
+        lastPlaybackSample = Float.NaN;
     }
 
     /**

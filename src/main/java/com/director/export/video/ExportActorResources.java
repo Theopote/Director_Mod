@@ -26,7 +26,13 @@ final class ExportActorResources {
         }
         var animations = new AnimationAssetLibrary();
         for (var asset : AnimationAssetLibrary.getInstance().all()) {
-            animations.register(AnimationAssetPersistence.copy(asset));
+            try {
+                animations.register(AnimationAssetPersistence.copy(asset));
+            } catch (RuntimeException invalidAsset) {
+                throw new IllegalArgumentException("Cannot export animation asset \"" + asset.name()
+                        + "\" (" + asset.id() + ", rig " + asset.rigId() + "): "
+                        + invalidAsset.getMessage(), invalidAsset);
+            }
         }
         var builtIns = new AnimationLibrary(false);
         for (var animation : AnimationLibrary.getInstance().getAllAnimations()) {
