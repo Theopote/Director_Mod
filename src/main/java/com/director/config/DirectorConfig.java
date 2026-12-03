@@ -139,7 +139,7 @@ public class DirectorConfig {
     private static void loadConfig() throws IOException {
         if (Files.exists(CONFIG_FILE)) {
             // 加载现有配置
-            String configContent = Files.readString(CONFIG_FILE);
+            String configContent = com.director.persistence.WorldJsonFile.read(CONFIG_FILE);
             JsonObject configJson = JsonParser.parseString(configContent).getAsJsonObject();
             
             // 检查配置版本

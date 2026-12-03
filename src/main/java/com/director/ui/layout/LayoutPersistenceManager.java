@@ -289,7 +289,7 @@ public class LayoutPersistenceManager {
             }
             
             if (Files.exists(layoutFile)) {
-                String layoutContent = Files.readString(layoutFile);
+                String layoutContent = com.director.persistence.WorldJsonFile.read(layoutFile);
                 JsonObject layoutJson = JsonParser.parseString(layoutContent).getAsJsonObject();
                 
                 // 检查布局版本
@@ -593,7 +593,7 @@ public class LayoutPersistenceManager {
 
     private LayoutData readLayout(Path file) {
         try {
-            return GSON.fromJson(Files.readString(file), LayoutData.class);
+            return GSON.fromJson(com.director.persistence.WorldJsonFile.read(file), LayoutData.class);
         } catch (Exception e) {
             LOGGER.warn("[LayoutPersistence] 无法读取布局文件: {} ({})", file, e.getMessage());
             return null;

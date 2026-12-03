@@ -9,6 +9,42 @@ class ActorRelationTimeResolverTest {
     UUID a=UUID.randomUUID(),b=UUID.randomUUID(),c=UUID.randomUUID();
     EntitySample base(float x,float yaw) { var s=new EntitySample(); s.position.set(x,0,0); s.rotation.x=yaw; return s; }
     EntitySample follower(UUID target) { var s=base(10,0); s.relationEnabled=true; s.relationType="FOLLOW"; s.relationTargetActorId=target; s.relationDistance=2; s.relationMaintainLookAt=false; return s; }
+    @Test void legacyCircleLoadsStationaryAndNewCirclesDefaultToThirtyDegrees() {
+        var dto = new com.director.timeline.persistence.TimelineModelPersistence.EntityClipDTO();
+        dto.clipType = "ACTOR_RELATION";
+        dto.name = "legacy";
+        dto.startTime = 0;
+        dto.endTime = 5;
+        dto.relationType = "CIRCLE_AROUND";
+        var loaded = (com.director.timeline.model.entity.ActorRelationClip)
+                com.director.timeline.persistence.TimelineModelPersistence.entityClipFromDTO(dto);
+        assertEquals(0, loaded.getAngularSpeed());
+        assertEquals(30, new com.director.timeline.model.entity.ActorRelationClip("new",0,5).getAngularSpeed());
+        assertThrows(IllegalArgumentException.class, () -> loaded.setAngularSpeed(3601));
+    }
+
+    @Test void negativeAndStationaryCircleHaveBoundedHeading() {
+        var sample = follower(b);
+        sample.relationType = "CIRCLE_AROUND";
+        sample.relationAngularSpeed = -90;
+        sample.relationLocalTime = 1001;
+        ActorRelationTimeResolver.resolveInto(a,sample,1001,(id,t)->base(0,0));
+        assertTrue(sample.rotation.x >= 0 && sample.rotation.x < 360);
+        sample.relationAngularSpeed = 0;
+        sample.rotation.x = 25;
+        ActorRelationTimeResolver.resolveInto(a,sample,0,(id,t)->base(0,0));
+        assertEquals(25,sample.rotation.x);
+    }
+    @Test void invalidSpeedReportsSpecificParameter() {
+        var sample = follower(b);
+        sample.relationAngularSpeed = Float.NaN;
+        var messages = new ArrayList<String>();
+        ActorRelationTimeResolver.resolveInto(a,sample,0,(id,t)->base(0,0),
+                (id,t,value,requested)->requested,(id,message)->messages.add(message));
+        assertEquals(1,messages.size());
+        assertTrue(messages.getFirst().contains("angularSpeed=NaN"));
+    }
+
     @Test void targetIsSampledAtExplicitTimeAndRewindRecomputes() {
         for(float time:new float[]{5,1,5}) { var s=follower(b); ActorRelationTimeResolver.resolveInto(a,s,time,(id,t)->base(t,0)); assertEquals(new Vector3f(time,0,-2),s.position); }
     }
@@ -30,7 +66,7 @@ class ActorRelationTimeResolverTest {
             double angle = Math.toRadians(time * 90);
             assertEquals(-Math.sin(angle)*2, sample.position.x, .0001);
             assertEquals(Math.cos(angle)*2, sample.position.z, .0001);
-            assertEquals(time*90+90, sample.rotation.x, .0001);
+            assertEquals((time*90+90)%360, sample.rotation.x, .0001);
         }
     }
     @Test void faceToFaceFacesTheTarget() {

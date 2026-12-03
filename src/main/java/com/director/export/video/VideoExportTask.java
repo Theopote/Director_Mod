@@ -53,7 +53,7 @@ public final class VideoExportTask implements Runnable {
             float endTime = still ? startTime : resolveEndTime();
             int totalFrames = still ? 1 : VideoExportSettings.frameCount(startTime, endTime, settings.fps);
 
-            requireOutputSpace(totalFrames, endTime - startTime);
+            ExportDiskSpace.require(settings, timelineDuration);
             notifyProgress(0f, DirectorI18n.translate("gui.director.video_export.progress.total", totalFrames));
 
             // 1) 导出音频（可选，仅 MP4 有意义）
@@ -143,21 +143,6 @@ public final class VideoExportTask implements Runnable {
     private void notifyProgress(float progress, String msg) {
         if (listener != null) {
             listener.onProgress(progress, msg);
-        }
-    }
-
-    private void requireOutputSpace(int frames, float duration) throws java.io.IOException {
-        Path directory = settings.getOutputPathAsPath().toAbsolutePath().getParent();
-        while (directory != null && !Files.exists(directory)) directory = directory.getParent();
-        if (directory == null) throw new java.io.IOException("Output directory is unavailable");
-        long rawFrame = (long) settings.width * settings.height * 4;
-        long required = settings.format == VideoExportSettings.FORMAT_H264_MP4 ? rawFrame : rawFrame * frames;
-        if (settings.enableAudio && settings.format == VideoExportSettings.FORMAT_H264_MP4) {
-            required += (long) Math.ceil(Math.max(0, duration) * settings.audioSampleRate * settings.audioChannels * 2d);
-        }
-        required += 64L * 1024 * 1024;
-        if (Files.getFileStore(directory).getUsableSpace() < required) {
-            throw new java.io.IOException("Insufficient disk space for export staging (estimated " + required + " bytes)");
         }
     }
 

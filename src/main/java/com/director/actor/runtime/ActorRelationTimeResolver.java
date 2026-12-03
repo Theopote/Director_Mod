@@ -38,10 +38,16 @@ public final class ActorRelationTimeResolver {
                 diagnostic.accept(actor,"关系类型尚未实现，已使用自身轨道位置");
                 return;
             }
-            if (!Float.isFinite(sample.relationDistance) || sample.relationDistance < .1f
-                    || !Float.isFinite(sample.relationAngle) || !Float.isFinite(sample.relationHeightOffset)
-                    || !Float.isFinite(sample.relationAngularSpeed) || !Float.isFinite(sample.relationLocalTime)) {
-                diagnostic.accept(actor,"关系距离、角度、高度或角速度无效，已使用自身轨道位置");
+            String invalid = null;
+            if (!Float.isFinite(sample.relationDistance) || sample.relationDistance < .1f)
+                invalid = "distance=" + sample.relationDistance;
+            else if (!Float.isFinite(sample.relationAngle)) invalid = "angle=" + sample.relationAngle;
+            else if (!Float.isFinite(sample.relationHeightOffset)) invalid = "height=" + sample.relationHeightOffset;
+            else if (!Float.isFinite(sample.relationAngularSpeed) || Math.abs(sample.relationAngularSpeed) > 3600f)
+                invalid = "angularSpeed=" + sample.relationAngularSpeed;
+            else if (!Float.isFinite(sample.relationLocalTime)) invalid = "localTime=" + sample.relationLocalTime;
+            if (invalid != null) {
+                diagnostic.accept(actor, "关系参数无效（" + invalid + "），已使用自身轨道位置");
                 return;
             }
             var target=source.apply(sample.relationTargetActorId,time);
@@ -57,12 +63,19 @@ public final class ActorRelationTimeResolver {
                 case RELATIVE_POSITION -> sample.relationAngle;
                 case CIRCLE_AROUND -> sample.relationAngle
                         + (double) sample.relationAngularSpeed * sample.relationLocalTime;
-                default -> throw new IllegalStateException("Unsupported relation");
+                default -> Double.NaN;
             };
+            if (!Double.isFinite(angle)) {
+                diagnostic.accept(actor, "关系类型缺少位置解析实现：" + type);
+                return;
+            }
             double radians=Math.toRadians(angle % 360d);
             var position=new org.joml.Vector3f(target.position.x-(float)Math.sin(radians)*sample.relationDistance,
                     target.position.y+sample.relationHeightOffset,target.position.z+(float)Math.cos(radians)*sample.relationDistance);
-            if (!position.isFinite()) return;
+            if (!position.isFinite()) {
+                diagnostic.accept(actor, "关系计算位置超出有限坐标范围");
+                return;
+            }
             position=constraint.project(actor,time,sample,position);
             if (position==null || !position.isFinite()) { sample.visibility=0; sample.speed=0; return; }
             sample.position.set(position);
@@ -70,9 +83,11 @@ public final class ActorRelationTimeResolver {
                 case FOLLOW -> yaw;
                 case FACE_TO_FACE -> yaw + 180f;
                 case RELATIVE_POSITION -> target.rotation.x;
-                case CIRCLE_AROUND -> (float) angle + (sample.relationAngularSpeed < 0 ? -90f : 90f);
+                case CIRCLE_AROUND -> sample.relationAngularSpeed == 0 ? sample.rotation.x
+                        : (float) (angle % 360d) + (sample.relationAngularSpeed < 0 ? -90f : 90f);
                 default -> sample.rotation.x;
             };
+            sample.rotation.x = (sample.rotation.x % 360f + 360f) % 360f;
             if (sample.relationMaintainLookAt && type!=ActorRelationClip.RelationType.RELATIVE_POSITION) {
                 sample.lookAtEnabled=true; sample.lookAtMode="WORLD_POINT";
                 float eye = target.standingEyeHeight;

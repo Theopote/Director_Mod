@@ -360,6 +360,10 @@ public final class VideoExportDialog {
             settings.outputPath = outputPathBuffer.get().trim();
             TimelineModel exportModel = DirectorServices.get().containerTimeline().getTimelineModel();
             String validation = settings.validationError(exportModel == null ? 10f : exportModel.getDuration());
+            if (validation == null) {
+                validation = com.director.export.video.ExportDiskSpace.error(settings,
+                        exportModel == null ? 10f : exportModel.getDuration());
+            }
             if (validation != null) {
                 lastError = validation;
             } else if (settings.format == VideoExportSettings.FORMAT_H264_MP4 && !ensureFFmpegReady()) {

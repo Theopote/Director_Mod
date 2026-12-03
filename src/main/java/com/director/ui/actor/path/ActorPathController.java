@@ -75,24 +75,43 @@ public final class ActorPathController {
     private SuspendedDraft suspendedDraft;
     private java.nio.file.Path draftFile;
     private String savedDraftJson;
+    private final java.util.Map<java.nio.file.Path, StoredDraft> memoryDrafts = new java.util.HashMap<>();
+    private boolean draftFailureNotified;
+
+    private void reportDraftFailure() {
+        lastError = com.director.i18n.DirectorI18n.translate("gui.director.actor.path.draft_save_failed");
+        if (draftFailureNotified) return;
+        draftFailureNotified = true;
+        var client = MinecraftClient.getInstance();
+        if (client != null && client.player != null) {
+            client.player.sendMessage(net.minecraft.text.Text.literal(lastError), false);
+        }
+    }
     private record StoredDraft(List<Vector3f> points, ActorRouteClip.InterpolationMode interpolation) {}
 
     private void saveLocalDraft() {
-        if (draftFile == null) return;
+        if (draftFile == null) {
+            if (editingTarget == null && !pathPoints.isEmpty()) reportDraftFailure();
+            return;
+        }
         try {
             if (editingTarget != null || pathPoints.isEmpty()) {
                 java.nio.file.Files.deleteIfExists(draftFile);
                 savedDraftJson = null;
+                memoryDrafts.remove(draftFile);
                 return;
             }
-            String json = new com.google.gson.Gson().toJson(new StoredDraft(getWaypointVectors(), interpolationMode));
+            StoredDraft draft = new StoredDraft(getWaypointVectors(), interpolationMode);
+            memoryDrafts.put(draftFile, draft);
+            String json = new com.google.gson.Gson().toJson(draft);
             if (!json.equals(savedDraftJson)) {
                 com.director.persistence.WorldJsonFile.write(draftFile, json);
                 savedDraftJson = json;
+                draftFailureNotified = false;
             }
         } catch (java.io.IOException failure) {
             LOGGER.warn("[ActorPath] 无法保存路径草稿", failure);
-            lastError = "Could not save the path draft.";
+            reportDraftFailure();
         }
     }
 
@@ -101,9 +120,14 @@ public final class ActorPathController {
             var worldPath = com.director.util.WorldIdentifier.getWorldSavePath();
             draftFile = worldPath == null ? null : worldPath.resolve("director/actor-path-draft.json");
             savedDraftJson = null;
-            if (draftFile == null || !java.nio.file.Files.exists(draftFile)) return false;
-            String json = com.director.persistence.WorldJsonFile.read(draftFile);
-            StoredDraft draft = new com.google.gson.Gson().fromJson(json, StoredDraft.class);
+            if (draftFile == null) return false;
+            StoredDraft draft = memoryDrafts.get(draftFile);
+            String json = null;
+            if (draft == null) {
+                if (!java.nio.file.Files.exists(draftFile)) return false;
+                json = com.director.persistence.WorldJsonFile.read(draftFile);
+                draft = new com.google.gson.Gson().fromJson(json, StoredDraft.class);
+            }
             if (draft == null || draft.points() == null || draft.points().size() > 8192
                     || draft.interpolation() == null || draft.points().stream().anyMatch(point -> point == null || !point.isFinite())) {
                 throw new IllegalArgumentException("Invalid path draft");
@@ -115,7 +139,18 @@ public final class ActorPathController {
             return drawing;
         } catch (java.io.IOException | RuntimeException failure) {
             LOGGER.warn("[ActorPath] 无法恢复路径草稿", failure);
-            draftFile = null;
+            reportDraftFailure();
+            if (draftFile != null) {
+                try {
+                    if (java.nio.file.Files.exists(draftFile)) {
+                        java.nio.file.Files.move(draftFile, draftFile.resolveSibling(
+                                draftFile.getFileName() + ".damaged-" + java.util.UUID.randomUUID()));
+                    }
+                } catch (java.io.IOException backupFailure) {
+                    LOGGER.warn("[ActorPath] 无法保留损坏草稿", backupFailure);
+                    draftFile = null;
+                }
+            }
             return false;
         }
     }
@@ -147,11 +182,11 @@ public final class ActorPathController {
             tryLoadSelectedRouteClip();
         }
         suspendedDraft = null;
-        if (draftFile == null) {
+        if (draftFile == null && !draftFailureNotified) {
             var worldPath = com.director.util.WorldIdentifier.getWorldSavePath();
             draftFile = worldPath == null ? null : worldPath.resolve("director/actor-path-draft.json");
         }
-        lastError = "";
+        if (!draftFailureNotified) lastError = "";
         LOGGER.info("[ActorPath] Activated");
     }
 

@@ -2041,7 +2041,12 @@ public class TimelineModelPersistence {
                 }
                 if (cdto.relationDistance != null) rel.setDistance(cdto.relationDistance);
                 if (cdto.relationAngle != null) rel.setAngle(cdto.relationAngle);
-                if (cdto.relationAngularSpeed != null) rel.setAngularSpeed(cdto.relationAngularSpeed);
+                if (cdto.relationAngularSpeed != null) {
+                    rel.setAngularSpeed(cdto.relationAngularSpeed);
+                } else {
+                    rel.setAngularSpeed(0f);
+                    LOGGER.warn("[TimelineModelPersistence] 旧关系片段 {} 保持零角速度；跟随与相对位置采用新的关系语义", cdto.name);
+                }
                 if (cdto.relationHeightOffset != null) rel.setHeightOffset(cdto.relationHeightOffset);
                 if (cdto.relationMaintainLookAt != null) rel.setMaintainLookAt(cdto.relationMaintainLookAt);
             }

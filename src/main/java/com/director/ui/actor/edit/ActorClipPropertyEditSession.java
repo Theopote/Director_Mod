@@ -345,6 +345,8 @@ public final class ActorClipPropertyEditSession {
                         && other.getEndTime() > s.start && other.getStartTime() < s.end)
                     throw new IllegalArgumentException("出生片段时间范围与已有出生片段重叠");
         } else if (next instanceof Relation r) {
+            if (!Float.isFinite(r.angularSpeed) || Math.abs(r.angularSpeed) > 3600f)
+                throw new IllegalArgumentException("Angular speed must be within ±3600 degrees per second");
             if (forward && !ActorBehaviorCapabilities.supportsRelation(r.type))
                 throw new IllegalArgumentException("此关系尚未实现，请选择可用关系类型");
             if (ActorBehaviorCapabilities.supportsRelation(r.type))
