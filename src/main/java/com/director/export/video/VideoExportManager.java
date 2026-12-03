@@ -120,6 +120,7 @@ public final class VideoExportManager {
         workerThread = new Thread(() -> {
             var savedCameraState = new java.util.concurrent.atomic.AtomicReference<
                     com.director.timeline.playback.camera.TimelineCameraController.ExportState>();
+            var frozenTimeline = new java.util.concurrent.atomic.AtomicReference<ExportTimelineSnapshot>();
             var savedPlaybackState = new java.util.concurrent.atomic.AtomicReference<VideoExportPlaybackState>();
             var outcome = new java.util.concurrent.atomic.AtomicReference<>(new Outcome(false, false, DirectorI18n.translate("gui.director.video_export.progress.incomplete")));
             try {
@@ -129,12 +130,17 @@ public final class VideoExportManager {
                     checkCanceled();
                     TimelineModel model = TimelinePlaybackSampler.resolveModel();
                     if (model == null) model = PlaybackOrchestrator.get().getBoundModel();
-                    ActorEffectExportDiagnostics.requireSupported(model,snapshot);
+                    if (model == null) throw new IllegalStateException("Timeline is unavailable");
+                    var frozen = new ExportTimelineSnapshot(model);
+                    ActorEffectExportDiagnostics.requireSupported(frozen.model(),snapshot);
                     savedPlaybackState.set(VideoExportPlaybackState.capture(model));
                     savedCameraState.set(com.director.timeline.playback.camera.TimelineCameraController.getInstance()
                             .saveStateForExport());
                     VideoExportPlaybackState playback = savedPlaybackState.get();
                     if (playback != null) playback.suspend();
+                    frozenTimeline.set(frozen);
+                    frozen.install();
+                    model = frozen.model();
                     PlaybackOrchestrator.get().onExportStarted();
                     if (snapshot.format == VideoExportSettings.FORMAT_PNG_STILL
                             || snapshot.rangeMode == VideoExportSettings.RANGE_CUSTOM || model == null) {
@@ -171,6 +177,13 @@ public final class VideoExportManager {
                         } catch (RuntimeException cleanup) {
                             restoreFailure = cleanup;
                             LOGGER.warn("[VideoExport] 离屏渲染目标清理失败", cleanup);
+                        }
+                        try {
+                            var frozen = frozenTimeline.get();
+                            if (frozen != null) frozen.close();
+                        } catch (Exception e) {
+                            if (restoreFailure == null) restoreFailure = e;
+                            LOGGER.error("[VideoExport] 恢复原工程绑定失败", e);
                         }
                         try {
                             com.director.timeline.playback.camera.TimelineCameraController.getInstance()

@@ -20,11 +20,9 @@ import com.director.timeline.playback.entity.EntitySample;
 import com.director.timeline.model.entity.EntityActionClip;
 import com.director.timeline.playback.entity.EntityActionEvent;
 import net.minecraft.util.math.Vec3d;
-import org.joml.Vector3f;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.List;
@@ -575,7 +573,6 @@ public final class ActorRuntimeController {
         /**
          * 更新运行时（每帧调用）
          *
-         * @param time 当前时间（秒）
          */
         private void resetWorldResources() {
             spawned=false;lastSample=null;lastTime=-1;poseFeedback=null;gazeFrame.capture(null);
@@ -852,7 +849,7 @@ public final class ActorRuntimeController {
          *
          * @param entity PreviewActorEntity
          * @param s 当前 Sample
-         * @param traversedPlayback whether events came from actual playback intervals
+         * @param prev whether events came from actual playback intervals
          * @param deltaTime 时间增量（秒）
          */
         private void applySample(
@@ -1216,6 +1213,7 @@ public final class ActorRuntimeController {
                     var placed=gazeFrame.solve(position,preview.getActorRootRotation(),preview.getActorTransformScale(),
                             playerRender,gazeAxes,
                             new org.joml.Vector3f((float)target.x,(float)target.y,(float)target.z),strength,s.gazeSettings);
+                    assert placed != null;
                     preview.setFinalRigPose(placed.pose());
                     gazeFeedback(placed.gazeApplied()?"注视已生效":"注视未生效：目标过近或头部变换无效",placed.gazeApplied(),strength);
                     return;
