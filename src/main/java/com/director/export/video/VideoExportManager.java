@@ -52,6 +52,22 @@ public final class VideoExportManager {
 
     private VideoExportManager() {}
 
+    private boolean editingNoticeSent;
+
+    public boolean blockEditingDuringExport() {
+        if (!isExporting()) return false;
+        synchronized (this) {
+            if (editingNoticeSent) return true;
+            editingNoticeSent = true;
+        }
+        var client = net.minecraft.client.MinecraftClient.getInstance();
+        if (client != null) client.execute(() -> {
+            if (client.player != null) client.player.sendMessage(net.minecraft.text.Text.literal(
+                    DirectorI18n.translate("gui.director.video_export.editing_paused")), true);
+        });
+        return true;
+    }
+
     public boolean isExporting() {
         return exporting.get();
     }
@@ -87,12 +103,17 @@ public final class VideoExportManager {
             listener.onCompleted(false, DirectorI18n.translate("gui.director.video_export.progress.busy"));
             return;
         }
+        if (com.director.client.gizmo.GizmoManager.get().isDraggingHandle()) {
+            listener.onCompleted(false, DirectorI18n.translate("gui.director.video_export.finish_drag"));
+            return;
+        }
         if (!settings.validate()) {
             listener.onCompleted(false, settings.validationError());
             return;
         }
 
         final VideoExportSettings snapshot = settings.copy();
+        editingNoticeSent = false;
         cancelRequested.set(false);
         exporting.set(true);
 

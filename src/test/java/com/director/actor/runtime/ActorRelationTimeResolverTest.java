@@ -10,15 +10,35 @@ class ActorRelationTimeResolverTest {
     EntitySample base(float x,float yaw) { var s=new EntitySample(); s.position.set(x,0,0); s.rotation.x=yaw; return s; }
     EntitySample follower(UUID target) { var s=base(10,0); s.relationEnabled=true; s.relationType="FOLLOW"; s.relationTargetActorId=target; s.relationDistance=2; s.relationMaintainLookAt=false; return s; }
     @Test void targetIsSampledAtExplicitTimeAndRewindRecomputes() {
-        for(float time:new float[]{5,1,5}) { var s=follower(b); ActorRelationTimeResolver.resolveInto(a,s,time,(id,t)->base(t,0)); assertEquals(new Vector3f(time,0,2),s.position); }
+        for(float time:new float[]{5,1,5}) { var s=follower(b); ActorRelationTimeResolver.resolveInto(a,s,time,(id,t)->base(t,0)); assertEquals(new Vector3f(time,0,-2),s.position); }
     }
     @Test void nestedRelationsResolveWithoutPreviewOrder() {
         var s=follower(b); ActorRelationTimeResolver.resolveInto(a,s,3,(id,t)->id.equals(b)?follower(c):base(t,0));
-        assertEquals(new Vector3f(3,0,4),s.position);
+        assertEquals(new Vector3f(3,0,-4),s.position);
     }
     @Test void targetYawAndOffsetsAreApplied() {
-        var s=follower(b); s.relationAngle=90; s.relationHeightOffset=3;
+        var s=follower(b); s.relationType="RELATIVE_POSITION"; s.relationAngle=90; s.relationHeightOffset=3;
         ActorRelationTimeResolver.resolveInto(a,s,1,(id,t)->base(4,0)); assertTrue(s.position.distance(new Vector3f(2,3,0))<.0001f);
+    }
+    @Test void circleUsesClipTimeAndSignedAngularSpeed() {
+        for (float time : new float[]{0, 1, 2, 1}) {
+            var sample = follower(b);
+            sample.relationType = "CIRCLE_AROUND";
+            sample.relationAngularSpeed = 90;
+            sample.relationLocalTime = time;
+            ActorRelationTimeResolver.resolveInto(a, sample, time, (id,t) -> base(0,0));
+            double angle = Math.toRadians(time * 90);
+            assertEquals(-Math.sin(angle)*2, sample.position.x, .0001);
+            assertEquals(Math.cos(angle)*2, sample.position.z, .0001);
+            assertEquals(time*90+90, sample.rotation.x, .0001);
+        }
+    }
+    @Test void faceToFaceFacesTheTarget() {
+        var sample = follower(b);
+        sample.relationType = "FACE_TO_FACE";
+        ActorRelationTimeResolver.resolveInto(a,sample,0,(id,t)->base(0,0));
+        assertEquals(new Vector3f(0,0,2), sample.position);
+        assertEquals(180,sample.rotation.x);
     }
     @Test void followAlignsBodyWithTargetHeading() {
         var s=follower(b);
@@ -72,7 +92,7 @@ class ActorRelationTimeResolverTest {
         var s=follower(b);
         ActorRelationTimeResolver.resolveInto(a,s,3,(id,t)->id.equals(b)?follower(c):base(3,0),
                 (id,t,value,requested)->new Vector3f(requested.x,1,requested.z));
-        assertEquals(new Vector3f(3,1,4),s.position);
+        assertEquals(new Vector3f(3,1,-4),s.position);
     }
     @Test void unsafePlacementHidesSourceAndPreventsFloatingPreview() {
         var s=follower(b); ActorRelationTimeResolver.resolveInto(a,s,1,(id,t)->base(0,0),(id,t,value,requested)->null);

@@ -71,7 +71,7 @@ public class ShortcutDispatcher {
      * @param modifiers 修饰键（Ctrl, Shift, Alt）
      */
     public void handleGLFWKeyEvent(int key, int action, int modifiers) {
-        if (com.director.export.video.VideoExportManager.getInstance().isExporting()) return;
+        if (com.director.export.video.VideoExportManager.getInstance().blockEditingDuringExport()) return;
         // 只处理按下事件，忽略释放和重复
         if (action != GLFW.GLFW_PRESS) {
             return;

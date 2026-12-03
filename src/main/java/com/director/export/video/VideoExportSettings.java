@@ -134,6 +134,19 @@ public class VideoExportSettings implements Cloneable {
         return key == null ? null : DirectorI18n.translate(key);
     }
 
+    public String validationError(float timelineDuration) {
+        String basic = validationError();
+        if (basic != null) return basic;
+        if (rangeMode == RANGE_TIMELINE && format != FORMAT_PNG_STILL) {
+            try {
+                frameCount(0f, timelineDuration, fps);
+            } catch (IllegalArgumentException invalid) {
+                return DirectorI18n.translate("gui.director.video_export.error.frame_range");
+            }
+        }
+        return null;
+    }
+
     String validationErrorKey() {
         if (width < 16 || height < 16 || width > 8192 || height > 8192)
             return "gui.director.video_export.error.resolution";

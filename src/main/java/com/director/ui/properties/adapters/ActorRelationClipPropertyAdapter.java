@@ -121,6 +121,14 @@ public final class ActorRelationClipPropertyAdapter implements IPropertyAdapter<
                 changed = false;
             }
 
+            if (relationType == ActorRelationClip.RelationType.CIRCLE_AROUND) {
+                float[] speed = {clip.getAngularSpeed()};
+                PropertyRow.field(ActorPropertyAdapterI18n.tr("gui.director.actor.behavior.angular_speed"));
+                boolean speedChanged = ImGui.sliderFloat("##relationAngularSpeed", speed, -360f, 360f, "%.1f deg/s");
+                if (speedChanged) clip.setAngularSpeed(speed[0]);
+                gesture.observe("angularSpeed", speedChanged);
+            }
+
             if (showHeight) {
                 float[] height = {clip.getHeightOffset()};
                 PropertyRow.field(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Relation.HEIGHT_OFFSET));

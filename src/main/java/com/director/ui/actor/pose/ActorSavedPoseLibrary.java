@@ -128,7 +128,7 @@ public final class ActorSavedPoseLibrary {
     public static List<Saved> read(Path file) throws IOException {
         if (!Files.exists(file)) return List.of();
         try {
-            Saved[] values = new Gson().fromJson(Files.readString(file),Saved[].class);
+            Saved[] values = new Gson().fromJson(com.director.persistence.WorldJsonFile.read(file),Saved[].class);
             if (values == null) throw new IllegalArgumentException("Empty pose library");
             Set<String> names = new HashSet<>();
             for (var value : values) if (value == null || !names.add(value.name()))

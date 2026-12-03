@@ -56,7 +56,7 @@ public class TimelineCommandHistory {
      * ⭐ 性能优化：BaseTimelineCommand 已经会调用 markDirty()，这里不需要重复调用
      */
     public void executeCommand(TimelineCommand command) {
-        if (com.director.export.video.VideoExportManager.getInstance().isExporting()) return;
+        if (com.director.export.video.VideoExportManager.getInstance().blockEditingDuringExport()) return;
         TimelineCommand.Result result = command.executeResult();
         if (result != TimelineCommand.Result.APPLIED) {
             LOGGER.debug("[Timeline] 跳过未生效命令: {} ({})", command.getDescription(), result);
@@ -93,7 +93,7 @@ public class TimelineCommandHistory {
     }
 
     public boolean undo() {
-        if (com.director.export.video.VideoExportManager.getInstance().isExporting()) return false;
+        if (com.director.export.video.VideoExportManager.getInstance().blockEditingDuringExport()) return false;
         if (undoStack.isEmpty()) {
             LOGGER.debug("[Timeline] 无可撤销的命令");
             return false;
@@ -124,7 +124,7 @@ public class TimelineCommandHistory {
      * ⭐ 性能优化：BaseTimelineCommand 已经会调用 markDirty()，这里不需要重复调用
      */
     public boolean redo() {
-        if (com.director.export.video.VideoExportManager.getInstance().isExporting()) return false;
+        if (com.director.export.video.VideoExportManager.getInstance().blockEditingDuringExport()) return false;
         if (redoStack.isEmpty()) {
             LOGGER.debug("[Timeline] 无可重做的命令");
             return false;

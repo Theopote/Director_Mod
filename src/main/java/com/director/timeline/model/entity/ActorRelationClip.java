@@ -22,6 +22,7 @@ public class ActorRelationClip extends EntityClip {
     private RelationType relationType = RelationType.FACE_TO_FACE;
     private float distance = 2.0f;
     private float angle = 0f;
+    private float angularSpeed = 30f;
     private float heightOffset = 0f;
     private boolean maintainLookAt = true;
 
@@ -76,6 +77,14 @@ public class ActorRelationClip extends EntityClip {
 
     public void setAngle(float angle) {
         this.angle = angle;
+        samplingChanged();
+    }
+
+    public float getAngularSpeed() { return angularSpeed; }
+
+    public void setAngularSpeed(float degreesPerSecond) {
+        if (!Float.isFinite(degreesPerSecond)) throw new IllegalArgumentException("Angular speed must be finite");
+        angularSpeed = degreesPerSecond;
         samplingChanged();
     }
 

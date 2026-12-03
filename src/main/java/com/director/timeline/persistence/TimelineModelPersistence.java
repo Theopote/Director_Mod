@@ -391,6 +391,7 @@ public class TimelineModelPersistence {
         public String relationType;
         public Float relationDistance;
         public Float relationAngle;
+        public Float relationAngularSpeed;
         public Float relationHeightOffset;
         public Boolean relationMaintainLookAt;
     }
@@ -1538,18 +1539,24 @@ public class TimelineModelPersistence {
                     if (etDTO.clips != null) {
                         for (EntityClipDTO cdto : etDTO.clips) {
                             if (cdto == null || cdto.clipType == null) {
-                                throw new IllegalArgumentException("演员轨道 '" + trackDTO.name + "' 包含缺少类型的 EntityClip");
+                                LOGGER.warn("[TimelineModelPersistence] 跳过演员轨道 {} 中缺少类型的片段", trackDTO.name);
+                                continue;
                             }
                             if (!isKnownEntityClipType(cdto.clipType)) {
                                 LOGGER.warn("[TimelineModelPersistence] 跳过演员轨道 {} 中未知类型 {} 的片段 {}",
                                         trackDTO.name, cdto.clipType, cdto.name);
                                 continue;
                             }
+                            try {
                             int previousClipCount = actorTrack.getClipCount();
                             actorTrack.addClip(entityClipFromDTO(cdto));
                             if (actorTrack.getClipCount() == previousClipCount) {
                                 throw new IllegalArgumentException("演员轨道 '" + trackDTO.name
                                         + "' 的 EntityClip '" + cdto.name + "' 被拒绝添加或 ID 重复");
+                            }
+                            } catch (RuntimeException invalidClip) {
+                                LOGGER.warn("[TimelineModelPersistence] 跳过演员轨道 {} 中损坏的片段 {}",
+                                        trackDTO.name, cdto.name, invalidClip);
                             }
                         }
                     }
@@ -1735,6 +1742,7 @@ public class TimelineModelPersistence {
                 cdto.relationType = rel.getRelationType() != null ? rel.getRelationType().name() : null;
                 cdto.relationDistance = rel.getDistance();
                 cdto.relationAngle = rel.getAngle();
+                cdto.relationAngularSpeed = rel.getAngularSpeed();
                 cdto.relationHeightOffset = rel.getHeightOffset();
                 cdto.relationMaintainLookAt = rel.isMaintainLookAt();
             }
@@ -1804,8 +1812,15 @@ public class TimelineModelPersistence {
         if (dto == null || dto.tracks == null) return false;
         for (TrackDTO track : dto.tracks) {
             if (track == null || track.actorTrackPayload == null || track.actorTrackPayload.clips == null) continue;
+            var ids = new java.util.HashSet<java.util.UUID>();
             for (EntityClipDTO clip : track.actorTrackPayload.clips) {
-                if (clip != null && clip.clipType != null && !isKnownEntityClipType(clip.clipType)) return true;
+                if (clip == null || clip.clipType == null || !isKnownEntityClipType(clip.clipType)) return true;
+                try {
+                    EntityClip decoded = entityClipFromDTO(clip);
+                    if (!ids.add(decoded.getId())) return true;
+                } catch (RuntimeException invalid) {
+                    return true;
+                }
             }
         }
         return false;
@@ -2026,6 +2041,7 @@ public class TimelineModelPersistence {
                 }
                 if (cdto.relationDistance != null) rel.setDistance(cdto.relationDistance);
                 if (cdto.relationAngle != null) rel.setAngle(cdto.relationAngle);
+                if (cdto.relationAngularSpeed != null) rel.setAngularSpeed(cdto.relationAngularSpeed);
                 if (cdto.relationHeightOffset != null) rel.setHeightOffset(cdto.relationHeightOffset);
                 if (cdto.relationMaintainLookAt != null) rel.setMaintainLookAt(cdto.relationMaintainLookAt);
             }

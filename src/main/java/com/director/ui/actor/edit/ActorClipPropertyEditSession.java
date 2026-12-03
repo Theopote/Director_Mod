@@ -52,11 +52,11 @@ public final class ActorClipPropertyEditSession {
                 throw new IllegalArgumentException("动作强度或时间范围无效");
         }
     }
-    private record Relation(UUID target, ActorRelationClip.RelationType type, float distance, float angle,
+    private record Relation(UUID target, ActorRelationClip.RelationType type, float distance, float angle, float angularSpeed,
                             float height, boolean look) implements State {
         public void apply(EntityClip clip) {
             var c = (ActorRelationClip) clip; c.setTargetActorId(target); c.setRelationType(type); c.setDistance(distance);
-            c.setAngle(angle); c.setHeightOffset(height); c.setMaintainLookAt(look);
+            c.setAngle(angle); c.setAngularSpeed(angularSpeed); c.setHeightOffset(height); c.setMaintainLookAt(look);
         }
         public void validate() {
             if (type == null || !Float.isFinite(distance) || distance < .1f || !Float.isFinite(angle) || !Float.isFinite(height))
@@ -279,7 +279,7 @@ public final class ActorClipPropertyEditSession {
                 new Vector3f(c.getToScale()), c.getInterpolation(), c.getPathId(), c.isFollowPath());
         if (clip instanceof EntityLookAtClip c) return new Look(c.getMode(), new Vector3f(c.getWorldPoint()), c.getTargetEntityUuid(), c.getStrength(), c.getGazeSettings());
         if (clip instanceof ActorActionClip c) return new Action(c.getActionType(), c.getIntensity(), c.isLoop(), c.getStartTime(), c.getEndTime());
-        if (clip instanceof ActorRelationClip c) return new Relation(c.getTargetActorId(), c.getRelationType(), c.getDistance(), c.getAngle(), c.getHeightOffset(), c.isMaintainLookAt());
+        if (clip instanceof ActorRelationClip c) return new Relation(c.getTargetActorId(), c.getRelationType(), c.getDistance(), c.getAngle(), c.getAngularSpeed(), c.getHeightOffset(), c.isMaintainLookAt());
         if (clip instanceof EntityActionClip c) return new Event(c.getActionType(),c.isTriggerOnce(),PropEventParameters.copy(c.getParams(),true));
         if (clip instanceof EntitySpawnClip c) return new Spawn(new Vector3f(c.getPosition()),c.getYawDeg(),c.getPitchDeg(),c.getRollDeg(),new Vector3f(c.getScale()),c.isVisibleOnSpawn(),c.getStartTime(),c.getEndTime(),c.getBoneAnimationId(),c.getBlendSettings(),c.getPreset(),c.getSecondaryPreset(),c.isBoneAnimationMuted(),c.getSourceOffset(),c.getStoredSourceLength());
         if (clip instanceof ActorPoseClip c) return new PoseState(List.of(c.isOverrideBody(),c.isOverrideHead(),c.isOverrideArms(),c.isOverrideLegs()),

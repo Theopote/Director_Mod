@@ -73,6 +73,53 @@ public final class ActorPathController {
     }
 
     private SuspendedDraft suspendedDraft;
+    private java.nio.file.Path draftFile;
+    private String savedDraftJson;
+    private record StoredDraft(List<Vector3f> points, ActorRouteClip.InterpolationMode interpolation) {}
+
+    private void saveLocalDraft() {
+        if (draftFile == null) return;
+        try {
+            if (editingTarget != null || pathPoints.isEmpty()) {
+                java.nio.file.Files.deleteIfExists(draftFile);
+                savedDraftJson = null;
+                return;
+            }
+            String json = new com.google.gson.Gson().toJson(new StoredDraft(getWaypointVectors(), interpolationMode));
+            if (!json.equals(savedDraftJson)) {
+                com.director.persistence.WorldJsonFile.write(draftFile, json);
+                savedDraftJson = json;
+            }
+        } catch (java.io.IOException failure) {
+            LOGGER.warn("[ActorPath] 无法保存路径草稿", failure);
+            lastError = "Could not save the path draft.";
+        }
+    }
+
+    private boolean loadLocalDraft() {
+        try {
+            var worldPath = com.director.util.WorldIdentifier.getWorldSavePath();
+            draftFile = worldPath == null ? null : worldPath.resolve("director/actor-path-draft.json");
+            savedDraftJson = null;
+            if (draftFile == null || !java.nio.file.Files.exists(draftFile)) return false;
+            String json = com.director.persistence.WorldJsonFile.read(draftFile);
+            StoredDraft draft = new com.google.gson.Gson().fromJson(json, StoredDraft.class);
+            if (draft == null || draft.points() == null || draft.points().size() > 8192
+                    || draft.interpolation() == null || draft.points().stream().anyMatch(point -> point == null || !point.isFinite())) {
+                throw new IllegalArgumentException("Invalid path draft");
+            }
+            for (Vector3f point : draft.points()) pathPoints.add(new Vec3d(point.x, point.y, point.z));
+            interpolationMode = draft.interpolation();
+            drawing = !pathPoints.isEmpty();
+            savedDraftJson = json;
+            return drawing;
+        } catch (java.io.IOException | RuntimeException failure) {
+            LOGGER.warn("[ActorPath] 无法恢复路径草稿", failure);
+            draftFile = null;
+            return false;
+        }
+    }
+
     private net.minecraft.client.world.ClientWorld activeDraftWorld;
 
     private record SuspendedDraft(java.lang.ref.WeakReference<net.minecraft.client.world.ClientWorld> world,
@@ -96,16 +143,21 @@ public final class ActorPathController {
             pathPoints.addAll(suspendedDraft.points());
             interpolationMode = suspendedDraft.interpolation();
             drawing = true;
-        } else {
+        } else if (!loadLocalDraft()) {
             tryLoadSelectedRouteClip();
         }
         suspendedDraft = null;
+        if (draftFile == null) {
+            var worldPath = com.director.util.WorldIdentifier.getWorldSavePath();
+            draftFile = worldPath == null ? null : worldPath.resolve("director/actor-path-draft.json");
+        }
         lastError = "";
         LOGGER.info("[ActorPath] Activated");
     }
 
     public void deactivate() {
         cancelAnchorDrag();
+        saveLocalDraft();
         if (active && editingTarget == null && !pathPoints.isEmpty() && activeDraftWorld != null) {
             suspendedDraft = new SuspendedDraft(new java.lang.ref.WeakReference<>(activeDraftWorld),
                     List.copyOf(pathPoints), interpolationMode);
@@ -277,8 +329,11 @@ public final class ActorPathController {
             return;
         }
         if (activeDraftWorld != client.world) {
+            saveLocalDraft();
             resetState();
             activeDraftWorld = client.world;
+            draftFile = null;
+            loadLocalDraft();
         }
         boolean escapeDown = isKeyPressed(client, GLFW.GLFW_KEY_ESCAPE)
                 && !DirectorServices.get().imgui().isPrimaryWindowTextInputActive();
@@ -330,6 +385,7 @@ public final class ActorPathController {
 
         lastLeftMouseDown = leftDown;
         lastRightMouseDown = rightDown;
+        saveLocalDraft();
     }
 
     public void finalizePath() {

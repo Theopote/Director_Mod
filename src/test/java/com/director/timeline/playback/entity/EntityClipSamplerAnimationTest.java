@@ -7,6 +7,19 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class EntityClipSamplerAnimationTest {
+    @Test void seekAndReplayIncludeTheActionAtTheNewStart() {
+        ActorTrack track = new ActorTrack("actor");
+        track.addClip(new com.director.timeline.model.entity.EntityActionClip("start", 0f, .1f));
+        track.addClip(new com.director.timeline.model.entity.EntityActionClip("seek", 2f, 2.1f));
+        var sampler = new EntityClipSampler(track);
+        sampler.sampleAt(3);
+        assertEquals(1, sampler.samplePlayback(.2f, java.util.List.of(
+                new ActorEventSources.PlaybackWindow(0,.2f,false))).actionOccurrences.size());
+        sampler.sampleAt(3);
+        assertEquals(1, sampler.samplePlayback(2.2f, java.util.List.of(
+                new ActorEventSources.PlaybackWindow(2,2.2f,false))).actionOccurrences.size());
+    }
+
     @Test
     void playbackCrossesShortActionsAndRestartsActionsAtLoopInPoint() {
         ActorTrack track = new ActorTrack("actor");

@@ -82,7 +82,7 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
     private TimelinePlaybackLifecycle playbackLifecycle = TimelinePlaybackLifecycle.NOOP;
     
     // ========== 轨道数据 ==========
-    private final List<TimelineTrack> tracks = new ArrayList<>();
+    private final List<TimelineTrack> tracks = new CopyOnWriteArrayList<>();
     private final List<com.director.lighting.PointLight> pointLights = new ArrayList<>();
     
     // ========== 标记数据（全局标记，不属于任何轨道）==========

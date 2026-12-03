@@ -107,7 +107,8 @@ public class EntityClipSampler {
 
     public EntitySample samplePlayback(float time, List<ActorEventSources.PlaybackWindow> windows) {
         EntitySample result = sampleSnapshot(time);
-        boolean firstSample = !Float.isFinite(lastEventSample);
+        boolean firstSample = !Float.isFinite(lastEventSample)
+                || (!windows.isEmpty() && Float.compare(windows.getFirst().from(), lastEventSample) != 0);
         for (var window : windows) {
             var interval = firstSample && !window.loopStart()
                     ? new ActorEventSources.PlaybackWindow(window.from(), window.to(), true) : window;
@@ -744,6 +745,8 @@ public class EntityClipSampler {
         result.relationTargetActorId = active.getTargetActorId();
         result.relationDistance = active.getDistance();
         result.relationAngle = active.getAngle();
+        result.relationAngularSpeed = active.getAngularSpeed();
+        result.relationLocalTime = Math.max(0f, timeSeconds - active.getStartTime());
         result.relationHeightOffset = active.getHeightOffset();
         result.relationMaintainLookAt = active.isMaintainLookAt();
     }

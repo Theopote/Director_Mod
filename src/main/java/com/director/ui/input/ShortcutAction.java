@@ -70,10 +70,8 @@ public enum ShortcutAction {
     /** 面选择工具 */
     TOOL_FACE,
     
-/** 旋转工具 */
-    TOOL_ROTATE,
     
-/** 下一个工具 */
+    /** 下一个工具 */
     TOOL_NEXT,
     
     /** 上一个工具 */

@@ -1617,7 +1617,7 @@
   "gui.director.properties.adapter.actor.relation.target_recent_prefix": "最近",
   "gui.director.properties.adapter.actor.relation.type_face_to_face": "面对面",
   "gui.director.properties.adapter.actor.relation.type_follow": "跟随",
-  "gui.director.properties.adapter.actor.relation.type_circle_around": "固定角度偏移",
+  "gui.director.properties.adapter.actor.relation.type_circle_around": "环绕",
   "gui.director.properties.adapter.actor.relation.type_mirror": "镜像",
   "gui.director.properties.adapter.actor.relation.type_pass_object": "传递物品",
   "gui.director.properties.adapter.actor.relation.type_relative_position": "相对定位",
@@ -2478,7 +2478,7 @@
   "gui.director.actor.coordination.summary_active": "本帧生效",
   "gui.director.actor.coordination.summary_inactive": "本帧未生效",
   "gui.director.actor.behavior.invalid_time": "动作起点必须非负，片段时长至少为 0.1 秒。",
-  "gui.director.actor.behavior.relation_runtime_hint": "关系按目标演员的相对偏移定位。固定角度偏移会保持设定角度；镜像和物品传递尚未实现。",
+  "gui.director.actor.behavior.relation_runtime_hint": "面对面位于目标正前方并转向目标；跟随位于后方并对齐朝向；环绕按片段时间与角速度旋转；相对位置使用世界方向偏移并对齐目标身体朝向。镜像和物品传递尚未实现。",
   "gui.director.actor.prop_event.title": "道具事件",
   "gui.director.actor.prop_event.type": "事件类型",
   "gui.director.actor.prop_event.preview_hint": "已接入兼容人形骨架的方块、物品道具预览；方块默认显示半格大小。偏移使用挂点局部坐标，旋转单位为度；双手槽位取手部中点，不自动摆臂。自定义道具模型尚未接入。",
@@ -3143,5 +3143,7 @@
   "gui.director.video_export.progress.incomplete": "导出未完成",
   "gui.director.video_export.progress.client_unavailable": "客户端不可用",
   "gui.director.video_export.progress.restore_failed": "导出收尾失败（%s）",
-  "gui.director.video_export.editing_paused": "导出期间已暂停工程编辑，可在进度窗口取消导出。"
+  "gui.director.video_export.editing_paused": "导出期间已暂停工程编辑，可在进度窗口取消导出。",
+  "gui.director.actor.behavior.angular_speed": "角速度（度/秒）",
+  "gui.director.video_export.finish_drag": "请先完成或取消当前 Gizmo 拖拽，再开始导出。"
 }

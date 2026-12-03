@@ -358,8 +358,10 @@ public final class VideoExportDialog {
 
         if (ImGui.button(Icons.EXPORT + " " + tr("start"), 160, UITheme.Spacing.BUTTON_HEIGHT)) {
             settings.outputPath = outputPathBuffer.get().trim();
-            if (!settings.validate()) {
-                lastError = settings.validationError();
+            TimelineModel exportModel = DirectorServices.get().containerTimeline().getTimelineModel();
+            String validation = settings.validationError(exportModel == null ? 10f : exportModel.getDuration());
+            if (validation != null) {
+                lastError = validation;
             } else if (settings.format == VideoExportSettings.FORMAT_H264_MP4 && !ensureFFmpegReady()) {
                 lastError = tr("ffmpeg_not_ready", ffmpegError != null ? ffmpegError : tr("unknown_error"));
             } else if (uiManager == null) {

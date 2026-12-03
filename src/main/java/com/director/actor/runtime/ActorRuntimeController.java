@@ -149,6 +149,7 @@ public final class ActorRuntimeController {
     /** 上一帧时间（用于计算 deltaTime） */
     private float lastUpdateTime = 0f;
     private int lastUpdateTimeBits;
+    private long lastEventSeekRevision = Long.MIN_VALUE;
     private long lastUpdateEditRevision = Long.MIN_VALUE;
     private long lastUpdateSamplingRevision = Long.MIN_VALUE;
     private long lastUpdatePathRevision = Long.MIN_VALUE;
@@ -338,6 +339,15 @@ public final class ActorRuntimeController {
             diagnostics.clear(); return;
         }
 
+        long seekRevision = timelineSource instanceof com.director.timeline.model.TimelineModel model
+                ? model.getAudioSeekRevision() : 0;
+        if (!windows.isEmpty() && seekRevision != lastEventSeekRevision) {
+            for (TrackRuntime runtime : runtimes.values()) {
+                runtime.sampler.clearAllCaches();
+                runtime.sampleCache.clear();
+            }
+            lastEventSeekRevision = seekRevision;
+        }
         float time = timelineSource.getCurrentTime();
         int timeBits = Float.floatToIntBits(time);
         long editRevision = timelineSource.getActorEditContextRevision();

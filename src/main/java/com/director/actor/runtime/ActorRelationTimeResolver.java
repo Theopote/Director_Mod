@@ -39,7 +39,11 @@ public final class ActorRelationTimeResolver {
                 return;
             }
             if (!Float.isFinite(sample.relationDistance) || sample.relationDistance < .1f
-                    || !Float.isFinite(sample.relationAngle) || !Float.isFinite(sample.relationHeightOffset)) return;
+                    || !Float.isFinite(sample.relationAngle) || !Float.isFinite(sample.relationHeightOffset)
+                    || !Float.isFinite(sample.relationAngularSpeed) || !Float.isFinite(sample.relationLocalTime)) {
+                diagnostic.accept(actor,"关系距离、角度、高度或角速度无效，已使用自身轨道位置");
+                return;
+            }
             var target=source.apply(sample.relationTargetActorId,time);
             if (target==null || !target.active || target.visibility<=.01f || !target.position.isFinite() || !target.rotation.isFinite()) {
                 diagnostic.accept(actor,"关系目标缺失、未激活或无法显示，已使用自身轨道位置"); return;
@@ -47,16 +51,28 @@ public final class ActorRelationTimeResolver {
             resolve(sample.relationTargetActorId,target,time,source,constraint,diagnostic,visiting);
             if (target.visibility<=.01f) { sample.visibility=0; sample.speed=0; return; }
             float yaw=worldLookYaw(target);
-            double radians=Math.toRadians(yaw+sample.relationAngle);
+            double angle = switch (type) {
+                case FACE_TO_FACE -> yaw;
+                case FOLLOW -> yaw + 180d;
+                case RELATIVE_POSITION -> sample.relationAngle;
+                case CIRCLE_AROUND -> sample.relationAngle
+                        + (double) sample.relationAngularSpeed * sample.relationLocalTime;
+                default -> throw new IllegalStateException("Unsupported relation");
+            };
+            double radians=Math.toRadians(angle % 360d);
             var position=new org.joml.Vector3f(target.position.x-(float)Math.sin(radians)*sample.relationDistance,
                     target.position.y+sample.relationHeightOffset,target.position.z+(float)Math.cos(radians)*sample.relationDistance);
             if (!position.isFinite()) return;
             position=constraint.project(actor,time,sample,position);
             if (position==null || !position.isFinite()) { sample.visibility=0; sample.speed=0; return; }
             sample.position.set(position);
-            if (type == ActorRelationClip.RelationType.FOLLOW) {
-                sample.rotation.x = yaw;
-            }
+            sample.rotation.x = switch (type) {
+                case FOLLOW -> yaw;
+                case FACE_TO_FACE -> yaw + 180f;
+                case RELATIVE_POSITION -> target.rotation.x;
+                case CIRCLE_AROUND -> (float) angle + (sample.relationAngularSpeed < 0 ? -90f : 90f);
+                default -> sample.rotation.x;
+            };
             if (sample.relationMaintainLookAt && type!=ActorRelationClip.RelationType.RELATIVE_POSITION) {
                 sample.lookAtEnabled=true; sample.lookAtMode="WORLD_POINT";
                 float eye = target.standingEyeHeight;

@@ -106,6 +106,8 @@ public class EntitySample {
 
     /** 关系角度 */
     public float relationAngle = 0f;
+    public float relationAngularSpeed = 30f;
+    public float relationLocalTime;
 
     /** 高度偏移 */
     public float relationHeightOffset = 0f;
@@ -312,6 +314,8 @@ public class EntitySample {
         relationTargetActorId = s.relationTargetActorId;
         relationDistance = s.relationDistance;
         relationAngle = s.relationAngle;
+        relationAngularSpeed = s.relationAngularSpeed;
+        relationLocalTime = s.relationLocalTime;
         relationHeightOffset = s.relationHeightOffset;
         relationMaintainLookAt = s.relationMaintainLookAt;
         lookAtMode = s.lookAtMode;

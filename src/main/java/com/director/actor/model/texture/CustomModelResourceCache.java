@@ -59,7 +59,7 @@ public final class CustomModelResourceCache {
             return;
         }
         try {
-            JsonObject root = JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8)).getAsJsonObject();
+            JsonObject root = JsonParser.parseString(com.director.persistence.WorldJsonFile.read(file)).getAsJsonObject();
             if (required(root, "schemaVersion").getAsInt() != FILE_SCHEMA_VERSION) {
                 LOGGER.warn("[CustomModelResourceCache] 不支持的缓存版本: {}", file);
                 return;
@@ -125,7 +125,13 @@ public final class CustomModelResourceCache {
     }
 
     public static String hashFile(Path file) throws IOException {
-        return sha256(Files.readAllBytes(file));
+        final int limit = 64 * 1024 * 1024;
+        if (Files.size(file) > limit) throw new IOException("Texture exceeds 64 MiB");
+        try (var input = Files.newInputStream(file)) {
+            byte[] bytes = input.readNBytes(limit + 1);
+            if (bytes.length > limit) throw new IOException("Texture exceeds 64 MiB");
+            return sha256(bytes);
+        }
     }
 
     public static String itemModelId(String pieceKey) {
