@@ -270,6 +270,7 @@ public final class ActorRuntimeController {
             this.timelineSource.removeTrackStructureListener(trackStructureListener);
         }
         if (this.timelineSource != source || this.actorRegistry != registry) {
+            lastEventSeekRevision = Long.MIN_VALUE;
             runtimes.clear();
             previewResources.clearProps();
         }
@@ -339,15 +340,7 @@ public final class ActorRuntimeController {
             diagnostics.clear(); return;
         }
 
-        long seekRevision = timelineSource instanceof com.director.timeline.model.TimelineModel model
-                ? model.getAudioSeekRevision() : 0;
-        if (!windows.isEmpty() && seekRevision != lastEventSeekRevision) {
-            for (TrackRuntime runtime : runtimes.values()) {
-                runtime.sampler.clearAllCaches();
-                runtime.sampleCache.clear();
-            }
-            lastEventSeekRevision = seekRevision;
-        }
+        preparePlaybackEvents(windows);
         float time = timelineSource.getCurrentTime();
         int timeBits = Float.floatToIntBits(time);
         long editRevision = timelineSource.getActorEditContextRevision();
@@ -397,6 +390,17 @@ public final class ActorRuntimeController {
         for (TrackRuntime rt : runtimes.values()) rt.updateGaze();
         // ③ Custom models + props see post-gaze poses.
         for (TrackRuntime rt : runtimes.values()) rt.syncVisualsAfterGaze();
+    }
+
+    void preparePlaybackEvents(List<PlaybackWindow> windows) {
+        if (timelineSource == null || windows.isEmpty()) return;
+        long seekRevision = timelineSource.getEventSeekRevision();
+        if (seekRevision == lastEventSeekRevision) return;
+        for (TrackRuntime runtime : runtimes.values()) {
+            runtime.sampler.clearAllCaches();
+            runtime.sampleCache.clear();
+        }
+        lastEventSeekRevision = seekRevision;
     }
 
     private int appearanceFingerprint() {

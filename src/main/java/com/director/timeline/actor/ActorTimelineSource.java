@@ -14,6 +14,9 @@ public interface ActorTimelineSource {
 
     float getCurrentTime();
 
+    /** Changes on explicit seeks, but stays constant during normal playback advancement. */
+    default long getEventSeekRevision() { return 0; }
+
     default long getActorEditContextRevision() { return 0; }
 
     /** World-owned previews changed; pending editor gestures must not cross this boundary. */

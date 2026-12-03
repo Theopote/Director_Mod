@@ -54,6 +54,7 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
     private float currentTime = 0f;
     private long audioSeekRevision;
     public long getAudioSeekRevision() { return audioSeekRevision; }
+    @Override public long getEventSeekRevision() { return audioSeekRevision; }
 
     /** Playback progression is distinct from an editor seek. */
     public void advancePlaybackTime(float time) {
