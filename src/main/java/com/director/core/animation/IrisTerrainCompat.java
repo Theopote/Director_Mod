@@ -66,9 +66,15 @@ final class IrisTerrainCompat {
         private final Method copyPipeline;
 
         Bridge(Class<?> apiClass, Class<?> pipelinesClass) throws ReflectiveOperationException {
-            api = java.util.Objects.requireNonNull(apiClass.getMethod("getInstance").invoke(null), "Iris API unavailable");
+            Method factory = apiClass.getMethod("getInstance");
+            if (!java.lang.reflect.Modifier.isStatic(factory.getModifiers()))
+                throw new NoSuchMethodException("Iris getInstance must be static");
+            api = java.util.Objects.requireNonNull(factory.invoke(null), "Iris API unavailable");
             shaderPackInUse = apiClass.getMethod("isShaderPackInUse");
             copyPipeline = pipelinesClass.getMethod("copyPipeline", RenderPipeline.class, RenderPipeline.class);
+            if (!java.lang.reflect.Modifier.isStatic(copyPipeline.getModifiers())
+                    || shaderPackInUse.getReturnType() != boolean.class)
+                throw new NoSuchMethodException("Unsupported Iris terrain API signature");
         }
 
         boolean shaderPackInUse() throws ReflectiveOperationException {

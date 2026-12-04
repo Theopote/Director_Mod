@@ -79,4 +79,16 @@ class IrisTerrainCompatTest {
                 .withBlend(BlendFunction.TRANSLUCENT).withDepthWrite(depth)
                 .withShaderDefine("ALPHA_CUTOUT", 0.01f).build();
     }
+
+    public static class InstancePipelines {
+        public void copyPipeline(RenderPipeline source, RenderPipeline target) {}
+    }
+    public static class ChangedApi {
+        public static ChangedApi getInstance() { return new ChangedApi(); }
+        public String isShaderPackInUse() { return "yes"; }
+    }
+    @Test void changedReflectionContractsAreRejectedDuringDiscovery() {
+        assertThrows(NoSuchMethodException.class,()->new IrisTerrainCompat.Bridge(Api.class,InstancePipelines.class));
+        assertThrows(NoSuchMethodException.class,()->new IrisTerrainCompat.Bridge(ChangedApi.class,Pipelines.class));
+    }
 }
