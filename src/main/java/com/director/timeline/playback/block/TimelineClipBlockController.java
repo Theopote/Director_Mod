@@ -357,11 +357,11 @@ public class TimelineClipBlockController {
     private record VisualWrite(BlockPos pos, BlockVisualStateManager.BlockVisualState state) {}
     private record WholeRenderCache(ClipAnimationConfig config, long geometryRevision, float opacity,
                                     Set<BlockPos> visible, com.director.core.animation.WholeContainerAnimation.Frame frame,
-                                    net.minecraft.util.math.Vec3d pivot, long sectionRevision,
+                                    net.minecraft.util.math.Vec3d pivot, long sectionFingerprint,
                                     RegistryKey<World> level, List<VisualWrite> writes,
                                     List<BlockVisualStateManager.RenderEntry> entries) {}
     private record PerBlockRenderCache(ClipAnimationConfig config, long geometryRevision, float opacity,
-                                       Set<BlockPos> visible, int staticBucket, long sectionRevision,
+                                       Set<BlockPos> visible, int staticBucket, long sectionFingerprint,
                                        RegistryKey<World> level, List<VisualWrite> writes,
                                        List<BlockVisualStateManager.RenderEntry> entries) {}
 
@@ -369,6 +369,8 @@ public class TimelineClipBlockController {
     private final Map<TimelineClip, Integer> lastStaticBucketByClip = new IdentityHashMap<>();
     private final Map<UUID, WholeRenderCache> wholeRenderCacheByContainer = new HashMap<>();
     private final Map<UUID, PerBlockRenderCache> perBlockRenderCacheByContainer = new HashMap<>();
+    /** 已绑定容器上次观察的 section 指纹。无关 section 失效时用它跳过整表重采样。 */
+    private final Map<UUID, Long> sectionFingerprintByContainer = new HashMap<>();
 
     private final class PreviewFrameState {
         final Map<UUID, Set<BlockPos>> visibleBlocks = new HashMap<>(lastFrameVisibleBlocks);
@@ -378,6 +380,7 @@ public class TimelineClipBlockController {
         final Map<TimelineClip, Integer> staticBuckets = new IdentityHashMap<>(lastStaticBucketByClip);
         final Map<UUID, WholeRenderCache> wholeRenderCache = new HashMap<>(wholeRenderCacheByContainer);
         final Map<UUID, PerBlockRenderCache> perBlockRenderCache = new HashMap<>(perBlockRenderCacheByContainer);
+        final Map<UUID, Long> sectionFingerprints = new HashMap<>(sectionFingerprintByContainer);
         final Set<UUID> retries = new HashSet<>(containersNeedingRetry);
         final boolean wasScrubbing = TimelineClipBlockController.this.wasScrubbing;
         final boolean timelineDrivingPaused = TimelineClipBlockController.this.timelineDrivingPaused;
@@ -403,6 +406,7 @@ public class TimelineClipBlockController {
             restoreMap(lastStaticBucketByClip, staticBuckets);
             restoreMap(wholeRenderCacheByContainer, wholeRenderCache);
             restoreMap(perBlockRenderCacheByContainer, perBlockRenderCache);
+            restoreMap(sectionFingerprintByContainer, sectionFingerprints);
             containersNeedingRetry.clear();
             containersNeedingRetry.addAll(retries);
             TimelineClipBlockController.this.wasScrubbing = wasScrubbing;
@@ -618,8 +622,12 @@ public class TimelineClipBlockController {
         if (model.isScrubbing()) return true;
         if (!containersNeedingRetry.isEmpty()) return true;
         if (worldHandoffPending || TimelinePlacementBudget.isCatchUp()) return true;
-        if (lastHandledSectionRevision != com.director.core.container.visibility.ClientSectionInvalidation.getInstance().revision())
-            return true;
+        var sectionChanges = com.director.core.container.visibility.ClientSectionInvalidation.getInstance();
+        if (lastHandledSectionRevision != sectionChanges.revision()) {
+            // 没有已绑定容器时仍要醒来（空时间线的 section 写入测试）。有绑定容器且指纹没变则采纳这次 revision。
+            if (!boundSectionFingerprintsUnchanged(model)) return true;
+            lastHandledSectionRevision = sectionChanges.revision();
+        }
         if (timelineRevision != lastHandledRevision || playing != lastObservedPlaying) return true;
 
         float currentTime = model.getCurrentTime();
@@ -645,6 +653,49 @@ public class TimelineClipBlockController {
         if (timeChanged) return true;
         // A paused timeline may still owe the visibility service one final pause call.
         return !timelineDrivingPaused;
+    }
+
+    /**
+     * 已绑定容器的 section 指纹都与上次观察一致时返回 true，并丢掉已解绑的记录。
+     * 没有绑定容器、容器缺失或任一指纹变化时返回 false，且不改写已保存的指纹。
+     */
+    private boolean boundSectionFingerprintsUnchanged(TimelineModel model) {
+        Map<UUID, Long> next = new HashMap<>();
+        for (TimelineTrack track : model.getAllTracks()) {
+            if (track == null || !isBlockTrackType(track.getType())) continue;
+            for (TimelineClip clip : track.getClips()) {
+                if (clip == null || clip.getBoundContainerId() == null) continue;
+                UUID id = clip.getBoundContainerId();
+                if (next.containsKey(id)) continue;
+                Container container = DirectorServices.get().containers().getContainer(id);
+                if (container == null) return false;
+                long fingerprint = container.sectionFingerprint();
+                Long previous = sectionFingerprintByContainer.get(id);
+                if (previous == null || previous.longValue() != fingerprint) return false;
+                next.put(id, fingerprint);
+            }
+        }
+        if (next.isEmpty()) return false;
+        sectionFingerprintByContainer.clear();
+        sectionFingerprintByContainer.putAll(next);
+        return true;
+    }
+
+    private void rememberBoundSectionFingerprints(TimelineModel model) {
+        if (model == null) return;
+        Map<UUID, Long> next = new HashMap<>();
+        for (TimelineTrack track : model.getAllTracks()) {
+            if (track == null || !isBlockTrackType(track.getType())) continue;
+            for (TimelineClip clip : track.getClips()) {
+                if (clip == null || clip.getBoundContainerId() == null) continue;
+                UUID id = clip.getBoundContainerId();
+                Container container = DirectorServices.get().containers().getContainer(id);
+                if (container == null) continue;
+                next.put(id, container.sectionFingerprint());
+            }
+        }
+        sectionFingerprintByContainer.clear();
+        sectionFingerprintByContainer.putAll(next);
     }
 
     /** -1 means dynamic; nonnegative values identify stable before/disabled/delayed/after phases. */
@@ -814,6 +865,11 @@ public class TimelineClipBlockController {
         boolean previewTimeChanged = Float.isNaN(lastHandledPreviewTime)
                 || Math.abs(currentTime - lastHandledPreviewTime) > com.director.core.animation.AnimationConstants.TIME_EPSILON;
 
+        if (preview && sectionRevision != lastHandledSectionRevision
+                && boundSectionFingerprintsUnchanged(activeModel)) {
+            lastHandledSectionRevision = sectionRevision;
+        }
+
         if (preview && !playing
                 && !scrubbing
                 && playing == lastObservedPlaying
@@ -832,6 +888,7 @@ public class TimelineClipBlockController {
             worldHandoffPending = false;
             // Changes made during this update receive a follow-up pass, including overlapping containers.
             lastHandledSectionRevision = sectionRevision;
+            rememberBoundSectionFingerprints(activeModel);
         }
         frameSequenceVisits = 0;
         frameSettledChecks = frameSettledSkipped = 0;
@@ -1701,14 +1758,14 @@ public class TimelineClipBlockController {
         var pivot = com.director.core.animation.WholeContainerAnimation.pivot(
                 container.getBoundingBox(), config.getWholeContainer());
         long geometry = container.getGeometryRevision();
-        long sectionRevision = com.director.core.container.visibility.ClientSectionInvalidation.getInstance().revision();
+        long sectionFingerprint = container.sectionFingerprint();
         RegistryKey<World> level = container.getLevelKey();
         WholeRenderCache cached = wholeRenderCacheByContainer.get(container.getId());
         boolean same = cached != null && cached.config.hasSameValues(config)
                 && cached.geometryRevision == geometry && Float.compare(cached.opacity, opacity) == 0
                 && (cached.visible == visibleBlocks || cached.visible.equals(visibleBlocks))
                 && cached.frame.equals(frame) && cached.pivot.equals(pivot)
-                && cached.sectionRevision == sectionRevision && Objects.equals(cached.level, level);
+                && cached.sectionFingerprint == sectionFingerprint && Objects.equals(cached.level, level);
         if (same) {
             manager.setBlocksState(getCachedContainerBlocks(container),
                     BlockVisualStateManager.BlockVisualState.hidden().withSuppressWorldRendering(true),
@@ -1759,7 +1816,7 @@ public class TimelineClipBlockController {
             manager.addRenderEntry(renderEntry, container.getId(), level);
         }
         wholeRenderCacheByContainer.put(container.getId(), new WholeRenderCache(config.copy(), geometry, opacity,
-                visibleBlocks, frame, pivot, sectionRevision, level, List.copyOf(writes), List.copyOf(entries)));
+                visibleBlocks, frame, pivot, sectionFingerprint, level, List.copyOf(writes), List.copyOf(entries)));
         // Rebuild old uploaded meshes before the next world draw, including large selections.
         var world = MinecraftClient.getInstance().world;
         for (var pos : all) {
@@ -1885,13 +1942,13 @@ public class TimelineClipBlockController {
         }
 
         long geometryRevision = container.getGeometryRevision();
-        long sectionRevision = com.director.core.container.visibility.ClientSectionInvalidation.getInstance().revision();
+        long sectionFingerprint = container.sectionFingerprint();
         RegistryKey<World> level = container.getLevelKey();
         PerBlockRenderCache cached = perBlockRenderCacheByContainer.get(container.getId());
         boolean cacheHit = staticBucket >= 0 && cached != null && cached.config.hasSameValues(config)
                 && cached.geometryRevision == geometryRevision && Float.compare(cached.opacity, opacity) == 0
                 && (cached.visible == visibleBlocks || cached.visible.equals(visibleBlocks))
-                && cached.staticBucket == staticBucket && cached.sectionRevision == sectionRevision
+                && cached.staticBucket == staticBucket && cached.sectionFingerprint == sectionFingerprint
                 && Objects.equals(cached.level, level);
         if (cacheHit) {
             if (!previewMode) perBlockEffectSampleTime.put(clip, currentTime);
@@ -2105,7 +2162,7 @@ public class TimelineClipBlockController {
 
         if (staticWrites != null) {
             perBlockRenderCacheByContainer.put(container.getId(), new PerBlockRenderCache(config.copy(),
-                    geometryRevision, opacity, visibleBlocks, staticBucket, sectionRevision, level,
+                    geometryRevision, opacity, visibleBlocks, staticBucket, sectionFingerprint, level,
                     List.copyOf(staticWrites), List.copyOf(staticEntries)));
         }
         if (LOGGER.isTraceEnabled()) {

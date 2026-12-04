@@ -22,7 +22,7 @@ final class OcclusionSurfaceRenderer {
     private static java.lang.ref.WeakReference<ClientWorld> cachedWorld = new java.lang.ref.WeakReference<>(null);
     private static List<Input> cachedInputs = List.of();
     private static Prepared cachedPrepared;
-    private static long cachedBucket, cachedRevision;
+    private static long cachedBucket, cachedSectionFingerprint;
 
     private record Vertex(float x, float y, float z, int color, float u, float v, int light,
                           float nx, float ny, float nz) {}
@@ -70,9 +70,12 @@ final class OcclusionSurfaceRenderer {
         for (var entry : entries) if (accepts(entry)) inputs.add(new Input(entry.clip(), entry.pos(),
                 entry.blockState(), entry.visualState().getAlphaMultiplier()));
         long bucket = System.nanoTime() / 50_000_000L;
-        long revision = com.director.core.container.visibility.ClientSectionInvalidation.getInstance().revision();
+        var positions = new ArrayList<BlockPos>(inputs.size());
+        for (var input : inputs) positions.add(input.pos());
+        long sectionFingerprint = com.director.core.container.visibility.ClientSectionInvalidation.getInstance()
+                .fingerprintPositions(positions);
         if (cachedPrepared != null && cachedWorld.get() == world && bucket == cachedBucket
-                && revision == cachedRevision && cachedInputs.equals(inputs)) return cachedPrepared;
+                && sectionFingerprint == cachedSectionFingerprint && cachedInputs.equals(inputs)) return cachedPrepared;
         cachedPrepared = null;
         cachedInputs = List.of();
         var groups = new IdentityHashMap<Object, List<BlockVisualStateManager.RenderEntry>>();
@@ -124,7 +127,7 @@ final class OcclusionSurfaceRenderer {
         var prepared = new Prepared(handled, nativeFaces, mergedFaces);
         if (inputs.size() <= 8192) {
             cachedWorld = new java.lang.ref.WeakReference<>(world);
-            cachedBucket = bucket; cachedRevision = revision;
+            cachedBucket = bucket; cachedSectionFingerprint = sectionFingerprint;
             cachedInputs = List.copyOf(inputs); cachedPrepared = prepared;
         }
         return prepared;

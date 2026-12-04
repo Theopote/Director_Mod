@@ -44,6 +44,11 @@ public final class ContainerPersistence {
     private static final long MAX_TOTAL_BLOCK_ENTRIES = 4_000_000;
     private static final long MAX_TRACKED_NBT_BYTES = 512L * 1024 * 1024;
     private static final long AUTO_SAVE_DELAY_MS = 1200L;
+    /** 单次服务端 tick 用于补齐脏容器编码的时间。一个脏容器仍会在本次 tick 里编码完。 */
+    private static final long ENCODE_BUDGET_NS = 2_000_000L;
+    private static final Object ENCODE_LOCK = new Object();
+    private static final Map<UUID, EncodedContainer> encodedContainers = new HashMap<>();
+    private static int encodedCompoundBuilds;
     private static volatile boolean loading = false;
     private static volatile boolean pendingAutoSave = false;
     private static volatile long lastAutoSaveRequestMs = 0L;
@@ -86,6 +91,13 @@ public final class ContainerPersistence {
      * @return 是否成功写入当前存档目录；跳过保存时视为无失败
      */
     public static boolean saveForCurrentWorld(ContainerManager manager) {
+        return saveForCurrentWorld(manager, -1L);
+    }
+
+    /**
+     * @param encodeBudgetNanos 小于 0 时把所有脏容器编码完。非负时，编完一个容器后若已超过预算且后面还有脏容器，则留到下一 tick。
+     */
+    private static boolean saveForCurrentWorld(ContainerManager manager, long encodeBudgetNanos) {
         if (manager == null || loading) {
             return true;
         }
@@ -105,11 +117,15 @@ public final class ContainerPersistence {
             if (!Files.exists(file.getParent())) {
                 Files.createDirectories(file.getParent());
             }
+            List<Container> ordered = collectContainersInHierarchyOrder(manager);
+            if (!encodeDirtyWithinBudget(ordered, encodeBudgetNanos)) {
+                return false;
+            }
             NbtCompound root = new NbtCompound();
             root.putLong("timestamp", System.currentTimeMillis());
             NbtList list = new NbtList();
-            for (Container c : collectContainersInHierarchyOrder(manager)) {
-                list.add(encodeContainer(c));
+            for (Container c : ordered) {
+                list.add(compoundForSave(c));
             }
             validateDecodeBudget(list);
             root.put("containers", list);
@@ -147,6 +163,7 @@ public final class ContainerPersistence {
 
         // 加载期间置位，避免 clear() 触发时间线片段删除并回写覆盖存档。
         Path worldFile = file.toAbsolutePath().normalize();
+        clearEncodedCache();
         loading = true;
         boolean saveAfterLoad = false;
         try {
@@ -268,7 +285,7 @@ public final class ContainerPersistence {
         if (now - lastAutoSaveRequestMs < AUTO_SAVE_DELAY_MS) {
             return;
         }
-        saveForCurrentWorld(manager);
+        saveForCurrentWorld(manager, ENCODE_BUDGET_NS);
     }
 
     public static void flushPendingAutoSave(ContainerManager manager) {
@@ -465,6 +482,73 @@ public final class ContainerPersistence {
         for (Container child : container.getChildren()) {
             collectPreOrder(child, out);
         }
+    }
+
+    private record EncodedContainer(long modifiedTime, long editGeneration, long geometryRevision,
+                                    long storeRevision, UUID parentId, int blockCount, NbtCompound compound) {}
+
+    static void clearEncodedCache() {
+        synchronized (ENCODE_LOCK) {
+            encodedContainers.clear();
+        }
+    }
+
+    static int encodedCompoundBuilds() {
+        synchronized (ENCODE_LOCK) {
+            return encodedCompoundBuilds;
+        }
+    }
+
+    /** 印章未变时返回上一次编码出的化合物，不重新遍历方块。 */
+    static NbtCompound compoundForSave(Container container) {
+        synchronized (ENCODE_LOCK) {
+            return compoundForSaveLocked(container);
+        }
+    }
+
+    /**
+     * @return 列表里的每个容器都已有与当前印章一致的编码
+     */
+    static boolean encodeDirtyWithinBudget(List<Container> containers, long budgetNanos) {
+        synchronized (ENCODE_LOCK) {
+            if (containers == null) return true;
+            Set<UUID> live = new HashSet<>();
+            boolean budgetUsed = false;
+            long start = System.nanoTime();
+            for (Container container : containers) {
+                if (container == null) continue;
+                live.add(container.getId());
+                EncodedContainer cached = encodedContainers.get(container.getId());
+                if (cached != null && stampMatches(container, cached)) continue;
+                if (budgetUsed) return false;
+                compoundForSaveLocked(container);
+                if (budgetNanos >= 0 && System.nanoTime() - start >= budgetNanos) budgetUsed = true;
+            }
+            encodedContainers.keySet().retainAll(live);
+            return true;
+        }
+    }
+
+    private static NbtCompound compoundForSaveLocked(Container container) {
+        EncodedContainer cached = encodedContainers.get(container.getId());
+        if (cached != null && stampMatches(container, cached)) return cached.compound;
+        NbtCompound compound = encodeContainer(container);
+        encodedCompoundBuilds++;
+        UUID parentId = container.getParent() == null ? null : container.getParent().getId();
+        encodedContainers.put(container.getId(), new EncodedContainer(
+                container.getModifiedTime(), container.getEditGeneration(), container.getGeometryRevision(),
+                container.getBlockStore().getRevision(), parentId, container.getBlockCount(), compound));
+        return compound;
+    }
+
+    private static boolean stampMatches(Container container, EncodedContainer cached) {
+        UUID parentId = container.getParent() == null ? null : container.getParent().getId();
+        return cached.modifiedTime == container.getModifiedTime()
+                && cached.editGeneration == container.getEditGeneration()
+                && cached.geometryRevision == container.getGeometryRevision()
+                && cached.storeRevision == container.getBlockStore().getRevision()
+                && cached.blockCount == container.getBlockCount()
+                && java.util.Objects.equals(cached.parentId, parentId);
     }
 
     static NbtCompound encodeContainer(Container c) {

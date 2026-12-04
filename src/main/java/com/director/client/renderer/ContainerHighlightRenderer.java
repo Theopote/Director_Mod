@@ -75,7 +75,6 @@ public final class ContainerHighlightRenderer {
         }
 
         if (selectedContainer.getBlockCount() == 0) {
-            meshCache.clear();
             return;
         }
 
@@ -220,15 +219,17 @@ public final class ContainerHighlightRenderer {
     }
 
     private boolean isQuadInRange(BlockOutlineMeshCache.Quad quad, Vec3d cameraPos, int maxDistSq) {
-        for (BlockPos p : new BlockPos[]{quad.p1(), quad.p2(), quad.p3(), quad.p4()}) {
-            double dSq = (p.getX() - cameraPos.x) * (p.getX() - cameraPos.x)
-                + (p.getY() - cameraPos.y) * (p.getY() - cameraPos.y)
-                + (p.getZ() - cameraPos.z) * (p.getZ() - cameraPos.z);
-            if (dSq <= maxDistSq) {
-                return true;
-            }
-        }
-        return false;
+        return cornerInRange(quad.p1(), cameraPos, maxDistSq)
+            || cornerInRange(quad.p2(), cameraPos, maxDistSq)
+            || cornerInRange(quad.p3(), cameraPos, maxDistSq)
+            || cornerInRange(quad.p4(), cameraPos, maxDistSq);
+    }
+
+    private static boolean cornerInRange(BlockPos pos, Vec3d cameraPos, int maxDistSq) {
+        double dx = pos.getX() - cameraPos.x;
+        double dy = pos.getY() - cameraPos.y;
+        double dz = pos.getZ() - cameraPos.z;
+        return dx * dx + dy * dy + dz * dz <= maxDistSq;
     }
 
     private static double getDistSqToBox(Vec3d cameraPos, Container.BoundingBox bbox) {

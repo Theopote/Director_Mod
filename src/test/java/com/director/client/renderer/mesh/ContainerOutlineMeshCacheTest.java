@@ -54,4 +54,21 @@ class ContainerOutlineMeshCacheTest {
         assertEquals(12, mesh.quads().size());
         assertFalse(mesh.lines().isEmpty());
     }
+
+    @Test void switchingSelectionReusesTheMeshForAnUnchangedContainer() {
+        Container first = new Container("first");
+        first.addBlocks(List.of(BlockPos.ORIGIN, new BlockPos(1, 0, 0)));
+        Container second = new Container("second");
+        second.addBlocks(List.of(new BlockPos(4, 0, 0), new BlockPos(5, 0, 0)));
+        var cache = new ContainerOutlineMeshCache();
+        var firstMesh = cache.getOrCreateMesh(first);
+        var secondMesh = cache.getOrCreateMesh(second);
+        assertNotSame(firstMesh, secondMesh);
+        assertSame(firstMesh, cache.getOrCreateMesh(first));
+        assertSame(secondMesh, cache.getOrCreateMesh(second));
+        first.addBlocks(List.of(new BlockPos(2, 0, 0)));
+        assertNotSame(firstMesh, cache.getOrCreateMesh(first));
+        cache.clear();
+        assertNotSame(secondMesh, cache.getOrCreateMesh(second));
+    }
 }

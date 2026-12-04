@@ -1,6 +1,11 @@
 package com.director.timeline.playback.block;
 
+import com.director.core.DirectorServices;
+import com.director.core.container.Container;
 import com.director.core.container.visibility.ClientSectionInvalidation;
+import com.director.timeline.model.TimelineClip;
+import com.director.timeline.model.TimelineTrack;
+import com.director.timeline.model.TrackType;
 import net.minecraft.util.math.BlockPos;
 import org.junit.jupiter.api.Test;
 import java.util.*;
@@ -27,6 +32,53 @@ class SettledBlockSectionsTest {
             assertTrue(controller.needsClipBlockUpdate(model));
         } finally {
             budget.setInt(null, previousCatchUp); tracker.reset(null);
+        }
+    }
+
+    @Test void unrelatedSectionChangeDoesNotWakeABoundContainer() throws Exception {
+        DirectorServices.initialize();
+        var manager = DirectorServices.get().containers();
+        var container = new Container("timeline-sections");
+        container.addBlocks(List.of(BlockPos.ORIGIN));
+        manager.addContainer(container);
+        var constructor = TimelineClipBlockController.class.getDeclaredConstructor();
+        constructor.setAccessible(true);
+        var controller = constructor.newInstance();
+        var model = new com.director.timeline.model.TimelineModel(new com.director.timeline.model.TimelineViewportState());
+        model.setSuppressPersistenceWrites(true);
+        var track = new TimelineTrack("blocks", TrackType.CONTAINER);
+        model.addTrack(track);
+        var clip = new TimelineClip("clip", 0, 4, 0);
+        clip.setBoundContainerId(container.getId());
+        assertTrue(track.addClip(clip));
+        var tracker = ClientSectionInvalidation.getInstance();
+        var world = new Object();
+        tracker.reset(world);
+        var budget = TimelinePlacementBudget.class.getDeclaredField("catchUpFramesRemaining");
+        budget.setAccessible(true);
+        int previousCatchUp = budget.getInt(null);
+        budget.setInt(null, 0);
+        try {
+            for (var value : Map.<String, Object>of("lastHandledRevision", 1L, "lastHandledSectionRevision", tracker.revision(),
+                    "lastHandledPreviewTime", model.getCurrentTime(), "timelineDrivingPaused", true).entrySet()) {
+                var field = TimelineClipBlockController.class.getDeclaredField(value.getKey());
+                field.setAccessible(true);
+                field.set(controller, value.getValue());
+            }
+            var fingerprintField = TimelineClipBlockController.class.getDeclaredField("sectionFingerprintByContainer");
+            fingerprintField.setAccessible(true);
+            @SuppressWarnings("unchecked")
+            var fingerprints = (Map<UUID, Long>) fingerprintField.get(controller);
+            fingerprints.put(container.getId(), container.sectionFingerprint());
+            assertFalse(controller.needsClipBlockUpdate(model));
+            tracker.invalidateBlock(world, new BlockPos(1000, 0, 0));
+            assertFalse(controller.needsClipBlockUpdate(model));
+            tracker.invalidateBlock(world, BlockPos.ORIGIN);
+            assertTrue(controller.needsClipBlockUpdate(model));
+        } finally {
+            budget.setInt(null, previousCatchUp);
+            tracker.reset(null);
+            if (manager.isRegistered(container)) manager.removeContainer(container);
         }
     }
 

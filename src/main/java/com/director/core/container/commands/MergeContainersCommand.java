@@ -96,29 +96,28 @@ public class MergeContainersCommand implements ContainerCommand {
         mergedContainer.setState(ContainerState.HIDDEN, false);
         manager.moveContainerToParent(mergedContainer, mergedParent, mergedInsertIndex);
 
+        net.minecraft.client.MinecraftClient mc = net.minecraft.client.MinecraftClient.getInstance();
+        net.minecraft.world.World world = mc != null && mc.world != null
+                && Objects.equals(mc.world.getRegistryKey(), levelKey) ? mc.world : null;
+        Map<net.minecraft.util.math.BlockPos, com.director.core.container.BlockStore.Entry> copied = new LinkedHashMap<>();
+        List<net.minecraft.util.math.BlockPos> missingSnapshots = new ArrayList<>();
         for (Container container : targets) {
-            // 并入方块集合
             Set<net.minecraft.util.math.BlockPos> sourceBlocks = container.getBlocksView();
             mergedContainer.addBlocks(sourceBlocks);
-
-            // 同步方块快照与世界归属，使可见性服务能在显示时正确还原方块
-            // 拷贝或补全方块快照：优先复用源容器快照，若缺失则尝试从当前世界读取补齐
-            net.minecraft.client.MinecraftClient mc = net.minecraft.client.MinecraftClient.getInstance();
-            net.minecraft.world.World world = mc != null && mc.world != null
-                    && Objects.equals(mc.world.getRegistryKey(), levelKey) ? mc.world : null;
-            List<net.minecraft.util.math.BlockPos> missingSnapshots = new ArrayList<>();
             for (net.minecraft.util.math.BlockPos pos : sourceBlocks) {
                 var entry = container.getBlockStore().get(pos);
                 if (entry != null) {
-                    mergedContainer.getBlockStore().add(pos, entry.copy());
+                    copied.put(pos, entry.copy());
                 } else if (world != null) {
                     missingSnapshots.add(pos);
                 }
             }
-            if (!missingSnapshots.isEmpty()) {
-                mergedContainer.getBlockStore().addAllFromWorld(missingSnapshots, world);
-            }
-            
+        }
+        if (!copied.isEmpty()) {
+            mergedContainer.getBlockStore().addAll(copied);
+        }
+        if (!missingSnapshots.isEmpty()) {
+            mergedContainer.getBlockStore().addAllFromWorld(missingSnapshots, world);
         }
 
         if (deleteSources.executeResult() != Result.APPLIED) {

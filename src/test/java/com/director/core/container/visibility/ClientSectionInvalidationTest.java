@@ -1,9 +1,11 @@
 package com.director.core.container.visibility;
 
 import com.director.core.container.BlockStore;
+import com.director.core.container.Container;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.ChunkSectionPos;
 import org.junit.jupiter.api.Test;
+import java.util.HashMap;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ClientSectionInvalidationTest {
@@ -74,5 +76,43 @@ class ClientSectionInvalidationTest {
         assertTrue(store.getRevision() > before);
         assertFalse(tracker.unchanged(world, section, token));
         tracker.reset(null);
+    }
+
+    @Test void batchedSnapshotWritesLeaveUnrelatedSectionsAndFingerprints() {
+        var tracker = ClientSectionInvalidation.getInstance();
+        var world = new Object();
+        tracker.reset(world);
+        try {
+            BlockPos farPos = new BlockPos(1000, 0, 0);
+            long far = ClientSectionInvalidation.section(farPos);
+            long near = ClientSectionInvalidation.section(BlockPos.ORIGIN);
+            var farToken = tracker.token(world, far);
+            long farFingerprint = tracker.fingerprint(new long[] {far});
+            long nearFingerprint = tracker.fingerprint(new long[] {near});
+            var store = new BlockStore();
+            var batch = new HashMap<BlockPos, BlockStore.Entry>();
+            for (int x = 0; x < 32; x++) batch.put(new BlockPos(x, 0, 0), new BlockStore.Entry(null, null));
+            long storeRevision = store.getRevision();
+            long revision = tracker.revision();
+            store.addAll(batch);
+            assertEquals(storeRevision + 1, store.getRevision());
+            assertEquals(revision + 1, tracker.revision());
+            assertTrue(tracker.unchanged(world, far, farToken));
+            assertEquals(farFingerprint, tracker.fingerprint(new long[] {far}));
+            assertNotEquals(nearFingerprint, tracker.fingerprint(new long[] {near}));
+
+            Container other = new Container("far-container");
+            other.addBlocks(java.util.List.of(farPos));
+            long otherFingerprint = other.sectionFingerprint();
+            store.clear();
+            assertEquals(storeRevision + 2, store.getRevision());
+            assertEquals(otherFingerprint, other.sectionFingerprint());
+            assertTrue(tracker.unchanged(world, far, farToken));
+            tracker.invalidateAllVisual();
+            assertNotEquals(otherFingerprint, other.sectionFingerprint());
+            assertFalse(tracker.unchanged(world, far, farToken));
+        } finally {
+            tracker.reset(null);
+        }
     }
 }

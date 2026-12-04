@@ -7,8 +7,10 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 import net.minecraft.block.entity.BlockEntity;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -47,7 +49,7 @@ public class BlockStore {
     public void clear() {
         if (!data.isEmpty()) {
             revision++;
-            com.director.core.container.visibility.ClientSectionInvalidation.getInstance().invalidateAllVisual();
+            com.director.core.container.visibility.ClientSectionInvalidation.getInstance().invalidatePositions(data.keySet());
         }
         data.clear();
     }
@@ -169,6 +171,7 @@ public class BlockStore {
 
         Set<Long> loadedChunks = new HashSet<>();
         Set<Long> missingChunks = new HashSet<>();
+        List<BlockPos> written = new ArrayList<>();
         for (BlockPos pos : positions) {
             if (pos == null) {
                 continue;
@@ -186,19 +189,40 @@ public class BlockStore {
                 }
                 loadedChunks.add(chunkKey);
             }
-            putCaptured(world, pos);
+            written.add(putCaptured(world, pos));
         }
-        if (!loadedChunks.isEmpty()) {
+        if (!written.isEmpty()) {
             revision++;
-            com.director.core.container.visibility.ClientSectionInvalidation.getInstance().invalidateAllVisual();
+            com.director.core.container.visibility.ClientSectionInvalidation.getInstance().invalidatePositions(written);
         }
     }
 
-    private void putCaptured(World world, BlockPos pos) {
+    /**
+     * 写入一整批快照后只失效被写入的 section 一次。
+     */
+    public void addAll(Map<BlockPos, Entry> entries) {
+        if (entries == null || entries.isEmpty()) return;
+        List<BlockPos> written = new ArrayList<>(entries.size());
+        for (Map.Entry<BlockPos, Entry> entry : entries.entrySet()) {
+            BlockPos pos = entry.getKey();
+            Entry value = entry.getValue();
+            if (pos == null || value == null) continue;
+            BlockPos stored = pos.toImmutable();
+            data.put(stored, value);
+            written.add(stored);
+        }
+        if (written.isEmpty()) return;
+        revision++;
+        com.director.core.container.visibility.ClientSectionInvalidation.getInstance().invalidatePositions(written);
+    }
+
+    private BlockPos putCaptured(World world, BlockPos pos) {
         BlockState state = world.getBlockState(pos);
         BlockEntity blockEntity = world.getBlockEntity(pos);
         NbtCompound nbt = blockEntity != null ? BlockEntityNbtIO.capture(world, blockEntity) : null;
-        data.put(pos.toImmutable(), new Entry(state, nbt));
+        BlockPos stored = pos.toImmutable();
+        data.put(stored, new Entry(state, nbt));
+        return stored;
     }
 
     private static boolean isChunkLoaded(World world, int chunkX, int chunkZ) {

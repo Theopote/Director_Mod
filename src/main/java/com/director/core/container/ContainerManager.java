@@ -41,6 +41,9 @@ public class ContainerManager {
     private final ReadWriteLock lock = new ReentrantReadWriteLock();
     private final java.util.concurrent.locks.Lock readLock = lock.readLock();
     private final java.util.concurrent.locks.Lock writeLock = lock.writeLock();
+    private final ContainerOwnershipIndex ownership = new ContainerOwnershipIndex(this);
+
+    ContainerOwnershipIndex ownership() { return ownership; }
     
     // ========== 选中状态 ==========
     private Container selectedContainer = null;
@@ -250,6 +253,7 @@ public class ContainerManager {
             }
         }
         restored.add(node);
+        ownership.bindAndIndex(node);
         for (Container child : new java.util.ArrayList<>(node.getChildrenInternal())) {
             attachHierarchyInternal(child, node, restored, recoveryTargets, preserveExistingNameIndex);
         }
@@ -315,6 +319,7 @@ public class ContainerManager {
                     rootContainers.add(applied, c);
                 }
                 restored.add(c);
+                ownership.bindAndIndex(c);
                 for (Container child : new java.util.ArrayList<>(c.getChildrenInternal())) {
                     attachHierarchyInternal(child, c, restored, recoveryTargets, true);
                 }
@@ -374,6 +379,7 @@ public class ContainerManager {
     private void removeContainerIdIfOwned(Container container) {
         if (containers.get(container.getId()) == container) {
             containers.remove(container.getId());
+            ownership.unindexAndUnbind(container);
         }
     }
 
@@ -1396,27 +1402,7 @@ public class ContainerManager {
 
         readLock.lock();
         try {
-            for (Container container : containers.values()) {
-                if (container == null || container.isGroup()) {
-                    continue;
-                }
-                if (excludingContainerId != null && excludingContainerId.equals(container.getId())) {
-                    continue;
-                }
-                if (!sameWorldForOwnership(worldKey, container.getLevelKey())) {
-                    continue;
-                }
-                if (accepted.size() <= container.getBlockCount()) {
-                    accepted.removeIf(container::containsBlock);
-                } else {
-                    for (net.minecraft.util.math.BlockPos pos : container.getBlocksView()) {
-                        accepted.remove(pos);
-                    }
-                }
-                if (accepted.isEmpty()) {
-                    break;
-                }
-            }
+            ownership.removeOwned(accepted, worldKey, excludingContainerId);
         } finally {
             readLock.unlock();
         }
@@ -1457,14 +1443,6 @@ public class ContainerManager {
         }
         warnIfLargeContainer("容器 " + container.getName(), finalCount);
         return limited;
-    }
-
-    private boolean sameWorldForOwnership(RegistryKey<net.minecraft.world.World> target,
-                                          RegistryKey<net.minecraft.world.World> owner) {
-        if (target != null && owner != null) {
-            return target.equals(owner);
-        }
-        return true;
     }
 
     private int getWarnBlocksPerContainer() {
@@ -1569,6 +1547,7 @@ public class ContainerManager {
         writeLock.lock();
         try {
             removedContainers = new ArrayList<>(containers.values());
+            ownership.clearAndUnbind(removedContainers);
             containers.clear();
             containersByName.clear();
             rootContainers.clear();

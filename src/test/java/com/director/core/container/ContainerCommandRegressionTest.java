@@ -418,6 +418,52 @@ class ContainerCommandRegressionTest {
         assertNull(container.getBlockStore().get(BlockPos.ORIGIN));
     }
 
+    @Test
+    void sameCoordinatesInDifferentWorldsStayIndependent() {
+        Container first = register("shared first", ContainerType.GENERAL);
+        Container second = register("shared second", ContainerType.GENERAL);
+        Container unbound = register("shared unbound", ContainerType.GENERAL);
+        RegistryKey<net.minecraft.world.World> firstWorld =
+                RegistryKey.of(RegistryKeys.WORLD, Identifier.of("test", "shared-first"));
+        RegistryKey<net.minecraft.world.World> secondWorld =
+                RegistryKey.of(RegistryKeys.WORLD, Identifier.of("test", "shared-second"));
+        first.setLevelKey(firstWorld);
+        second.setLevelKey(secondWorld);
+        BlockPos shared = new BlockPos(3, 3, 3);
+        BlockPos nullWorldBlock = new BlockPos(9, 9, 9);
+        first.addBlocks(List.of(shared));
+        second.addBlocks(List.of(shared));
+        unbound.addBlocks(List.of(nullWorldBlock));
+
+        assertEquals(List.of(), new ArrayList<>(manager.filterUnownedBlocks(List.of(shared), firstWorld, null)));
+        assertEquals(List.of(), new ArrayList<>(manager.filterUnownedBlocks(List.of(shared), secondWorld, null)));
+        assertEquals(List.of(), new ArrayList<>(manager.filterUnownedBlocks(List.of(shared), null, null)));
+        assertEquals(List.of(shared), new ArrayList<>(manager.filterUnownedBlocks(List.of(shared), firstWorld, first.getId())));
+        assertEquals(List.of(), new ArrayList<>(manager.filterUnownedBlocks(List.of(nullWorldBlock), firstWorld, null)));
+        assertEquals(List.of(nullWorldBlock),
+                new ArrayList<>(manager.filterUnownedBlocks(List.of(nullWorldBlock), firstWorld, unbound.getId())));
+
+        manager.removeContainer(first);
+        created.remove(first);
+        assertEquals(List.of(shared), new ArrayList<>(manager.filterUnownedBlocks(List.of(shared), firstWorld, null)));
+        assertEquals(List.of(), new ArrayList<>(manager.filterUnownedBlocks(List.of(shared), secondWorld, null)));
+    }
+
+    @Test
+    void centerIsTheIntegerAverageAndIsStableUntilGeometryChanges() {
+        Container container = new Container("center");
+        assertNull(container.getCenter());
+        container.addBlocks(List.of(new BlockPos(-5, 0, 0), new BlockPos(0, 0, 0)));
+        container.addBlocks(List.of(new BlockPos(-1, 4, 8), new BlockPos(2, -2, -3)));
+        BlockPos center = container.getCenter();
+        assertEquals(new BlockPos(-1, 0, 1), center);
+        assertSame(center, container.getCenter());
+        container.removeBlock(new BlockPos(2, -2, -3));
+        assertEquals(new BlockPos(-2, 1, 2), container.getCenter());
+        container.clearBlocks();
+        assertNull(container.getCenter());
+    }
+
     private Container register(String name, ContainerType type) {
         Container container = manager.createContainer(name + "-" + System.nanoTime(), type);
         created.add(container);

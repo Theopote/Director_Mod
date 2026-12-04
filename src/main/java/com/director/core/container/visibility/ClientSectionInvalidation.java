@@ -2,6 +2,10 @@ package com.director.core.container.visibility;
 
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.ChunkSectionPos;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -14,8 +18,11 @@ public final class ClientSectionInvalidation {
             return size() > MAX_SECTIONS;
         }
     };
+    private final Map<Long, Long> sectionEpochs = new HashMap<>();
     private Object world;
     private long revision;
+    /** 全表清空或换世界时推进。每个容器指纹都混入它，所以一次全局失效仍会让全部预览失效。 */
+    private long fullEpoch;
 
     public static ClientSectionInvalidation getInstance() { return INSTANCE; }
 
@@ -24,7 +31,8 @@ public final class ClientSectionInvalidation {
     public synchronized void reset(Object currentWorld) {
         world = currentWorld;
         tokens.clear();
-        revision++;
+        sectionEpochs.clear();
+        fullEpoch = ++revision;
     }
 
     public synchronized Object token(Object currentWorld, long section) {
@@ -41,7 +49,7 @@ public final class ClientSectionInvalidation {
         if (currentWorld == null || world != currentWorld) return;
         tokens.remove(section);
         // Wake stationary previews too, including proofs conservatively evicted from the LRU.
-        revision++;
+        sectionEpochs.put(section, ++revision);
     }
 
     public void invalidateBlock(Object currentWorld, BlockPos pos) {
@@ -49,21 +57,71 @@ public final class ClientSectionInvalidation {
     }
 
     public synchronized void invalidateVisual(BlockPos pos) {
-        if (world == null) return;
-        tokens.remove(section(pos));
-        revision++;
+        if (world == null || pos == null) return;
+        long section = section(pos);
+        tokens.remove(section);
+        sectionEpochs.put(section, ++revision);
+    }
+
+    /** 一批写入只推进一次 revision，并且只丢掉这些坐标所在的 section 证明。 */
+    public synchronized void invalidatePositions(Iterable<BlockPos> positions) {
+        if (world == null || positions == null) return;
+        HashSet<Long> sections = new HashSet<>();
+        for (BlockPos pos : positions) {
+            if (pos != null) sections.add(section(pos));
+        }
+        if (sections.isEmpty()) return;
+        long epoch = ++revision;
+        for (long section : sections) {
+            tokens.remove(section);
+            sectionEpochs.put(section, epoch);
+        }
     }
 
     public synchronized void invalidateAllVisual() {
         if (world == null) return;
         tokens.clear();
-        revision++;
+        sectionEpochs.clear();
+        fullEpoch = ++revision;
     }
 
     public synchronized void invalidateChunk(Object currentWorld, int x, int z, int bottom, int top) {
         if (currentWorld == null || world != currentWorld) return;
-        for (int y = bottom; y < top; y++) tokens.remove(ChunkSectionPos.asLong(x, y, z));
-        revision++;
+        long epoch = ++revision;
+        for (int y = bottom; y < top; y++) {
+            long section = ChunkSectionPos.asLong(x, y, z);
+            tokens.remove(section);
+            sectionEpochs.put(section, epoch);
+        }
+    }
+
+    /** 容器或遮挡输入占用的 section。顺序必须稳定，所以调用方应先排序。 */
+    public synchronized long fingerprint(long[] sections) {
+        long hash = fullEpoch;
+        if (sections == null) return hash;
+        for (long section : sections) {
+            hash = mix(hash, section);
+            Long epoch = sectionEpochs.get(section);
+            hash = mix(hash, epoch == null ? 0L : epoch);
+        }
+        return hash;
+    }
+
+    public synchronized long fingerprintPositions(Collection<BlockPos> positions) {
+        if (positions == null || positions.isEmpty()) return fingerprint(null);
+        HashSet<Long> unique = new HashSet<>();
+        for (BlockPos pos : positions) {
+            if (pos != null) unique.add(section(pos));
+        }
+        long[] keys = new long[unique.size()];
+        int index = 0;
+        for (Long key : unique) keys[index++] = key;
+        Arrays.sort(keys);
+        return fingerprint(keys);
+    }
+
+    private static long mix(long hash, long value) {
+        return hash ^ (value + 0x9E3779B97F4A7C15L + (hash << 6) + (hash >>> 2));
     }
 
     public static long section(BlockPos pos) {

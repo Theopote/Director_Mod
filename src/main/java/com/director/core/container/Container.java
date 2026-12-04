@@ -33,7 +33,11 @@ public class Container {
     private final Set<BlockPos> blocks = new HashSet<>();
     // Runtime position version, independent of names, colors and millisecond timestamps.
     private long geometryRevision;
-    private BlockPos center;  // 中心点（用于变换）
+    private long sectionKeyGeometry = Long.MIN_VALUE;
+    private long[] sectionKeys = new long[0];
+    private BlockPos center;  // 中心点（用于变换）；几何变化后为空，读取时再算
+    /** 登记到某个管理器后，方块变化才写入该管理器的归属索引。 */
+    private ContainerManager registeredManager;
     private final BlockStore blockStore = new BlockStore();  // 方块快照存储（v5.0）
     private BoundingBox cachedBounds = null;  // 缓存的边界框（v5.0）
     private Integer cachedTotalBlockCount = null;
@@ -57,6 +61,8 @@ public class Container {
     private final Map<String, Object> metadata = new HashMap<>();
     private long createdTime;
     private long modifiedTime;
+    /** 每次 markModified 加一。同一毫秒内的改名也能让自动保存重新编码这一份容器。 */
+    private long editGeneration;
     
     public Container(String name) {
         this(UUID.randomUUID(), name, ContainerType.GENERAL);
@@ -152,14 +158,21 @@ public class Container {
             LOGGER.warn("[Container] 容器 {} 已锁定，禁止 addBlocks 操作", name);
             return;
         }
-        if (blocks.addAll(positions)) {
+        boolean changed = false;
+        java.util.ArrayList<BlockPos> added = null;
+        for (BlockPos pos : positions) {
+            if (!blocks.add(pos)) continue;
+            changed = true;
+            if (pos == null) continue;
+            if (added == null) added = new java.util.ArrayList<>();
+            added.add(pos);
+        }
+        if (changed) {
             geometryRevision++;
-            cachedBounds = null;  // 清除边界框缓存
-            updateCenter();
+            cachedBounds = null;
+            center = null;
+            if (added != null) notifyBlocksAdded(added);
             markModified();
-            
-            // v5.2: 如果容器是隐藏状态，可见性由ContainerVisibilityService管理
-            // 新添加的方块会在下次状态切换时自动处理
         }
     }
     
@@ -173,9 +186,12 @@ public class Container {
         }
         if (blocks.remove(pos)) {
             geometryRevision++;
-            cachedBounds = null;  // 清除边界框缓存
-            blockStore.remove(pos);  // 同步移除快照
-            updateCenter();
+            cachedBounds = null;
+            blockStore.remove(pos);
+            center = null;
+            if (pos != null && registeredManager != null) {
+                registeredManager.ownership().unindexPosition(this, pos);
+            }
             markModified();
         }
     }
@@ -198,10 +214,13 @@ public class Container {
                 LOGGER.warn("[Container] 清空隐藏容器 {} 前释放方块失败: {}", name, e.getMessage());
             }
         }
+        if (!blocks.isEmpty() && registeredManager != null) {
+            registeredManager.ownership().unindexAll(this);
+        }
         if (!blocks.isEmpty()) geometryRevision++;
         blocks.clear();
-        blockStore.clear();  // 清除快照存储
-        cachedBounds = null;  // 清除边界框缓存
+        blockStore.clear();
+        cachedBounds = null;
         center = null;
         markModified();
     }
@@ -211,6 +230,9 @@ public class Container {
      * <p>用于复制/粘贴容器时保留结构和属性，但避免多个容器持有同一批 Minecraft 方块坐标。
      */
     public void clearBlockReferencesForClone() {
+        if (!blocks.isEmpty() && registeredManager != null) {
+            registeredManager.ownership().unindexAll(this);
+        }
         if (!blocks.isEmpty()) geometryRevision++;
         blocks.clear();
         blockStore.clear();
@@ -326,6 +348,7 @@ public class Container {
     
     private void markModified() {
         this.modifiedTime = System.currentTimeMillis();
+        this.editGeneration++;
         invalidateTotalBlockCountCache();
         try {
             com.director.core.container.persistence.ContainerPersistence.requestAutoSave();
@@ -355,11 +378,15 @@ public class Container {
         copy.locked = this.locked;
         copy.color = this.color;
         copy.metadata.putAll(this.metadata);
+        Map<BlockPos, BlockStore.Entry> snapshots = new HashMap<>();
         for (Map.Entry<BlockPos, BlockStore.Entry> entry : this.blockStore.raw().entrySet()) {
             BlockStore.Entry value = entry.getValue();
             if (entry.getKey() != null && value != null) {
-                copy.blockStore.add(entry.getKey(), value.copy());
+                snapshots.put(entry.getKey(), value.copy());
             }
+        }
+        if (!snapshots.isEmpty()) {
+            copy.blockStore.addAll(snapshots);
         }
         
         // 递归克隆子容器
@@ -420,9 +447,14 @@ public class Container {
     public ContainerType getType() { return type; }
     public void setType(ContainerType type) {
         if (this.type != type) {
+            boolean wasGroup = isGroup();
             this.type = type;
             if (isGroup()) {
                 setIntakeEnabled(false);
+            }
+            if (registeredManager != null && wasGroup != isGroup()) {
+                if (isGroup()) registeredManager.ownership().unindexAll(this);
+                else registeredManager.ownership().reindex(this);
             }
             markModified();
         }
@@ -447,10 +479,57 @@ public class Container {
     /** Changes only when this container's owned positions change; not a snapshot version. */
     public long getGeometryRevision() { return geometryRevision; }
     
-    public BlockPos getCenter() { return center; }
+    public BlockPos getCenter() {
+        if (center == null && !blocks.isEmpty()) updateCenter();
+        return center;
+    }
     public void setCenter(BlockPos center) { 
         this.center = center; 
         markModified();
+    }
+
+    public long getEditGeneration() { return editGeneration; }
+
+    /**
+     * 这个容器占用的区块键混合全局全量失效和各 section 的失效代数。
+     * 几何不变时不重新扫描方块。
+     */
+    public long sectionFingerprint() {
+        return com.director.core.container.visibility.ClientSectionInvalidation.getInstance()
+                .fingerprint(currentSectionKeys());
+    }
+
+    private long[] currentSectionKeys() {
+        if (sectionKeyGeometry == geometryRevision) return sectionKeys;
+        java.util.HashSet<Long> unique = new java.util.HashSet<>();
+        for (BlockPos pos : blocks) {
+            if (pos != null) {
+                unique.add(com.director.core.container.visibility.ClientSectionInvalidation.section(pos));
+            }
+        }
+        long[] keys = new long[unique.size()];
+        int index = 0;
+        for (Long key : unique) keys[index++] = key;
+        java.util.Arrays.sort(keys);
+        sectionKeys = keys;
+        sectionKeyGeometry = geometryRevision;
+        return sectionKeys;
+    }
+
+    void bindRegisteredManager(ContainerManager manager) {
+        this.registeredManager = manager;
+    }
+
+    void unbindRegisteredManager(ContainerManager manager) {
+        if (this.registeredManager == manager) this.registeredManager = null;
+    }
+
+    boolean isBoundTo(ContainerManager manager) {
+        return this.registeredManager == manager;
+    }
+
+    private void notifyBlocksAdded(Collection<BlockPos> added) {
+        if (registeredManager != null) registeredManager.ownership().indexAdded(this, added);
     }
     
     public ContainerAnimationPreset getDefaultAnimationPreset() {
@@ -519,7 +598,9 @@ public class Container {
     }
     
     public void setLevelKey(RegistryKey<World> levelKey) {
+        boolean changed = !java.util.Objects.equals(this.levelKey, levelKey);
         this.levelKey = levelKey;
+        if (changed && registeredManager != null) registeredManager.ownership().reindex(this);
         markModified();
     }
     
