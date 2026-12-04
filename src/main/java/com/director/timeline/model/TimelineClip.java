@@ -421,7 +421,6 @@ public class TimelineClip {
         config.setDuration(Math.max(config.getDuration(), preset.getSuggestedDuration()));
         config.setDelay(preset.getDelay());
         config.setEasing(preset.getEasing());
-        config.setOrdering(preset.getOrdering());
         config.getParams().clear();
         config.getParams().putAll(preset.getParams());
     }

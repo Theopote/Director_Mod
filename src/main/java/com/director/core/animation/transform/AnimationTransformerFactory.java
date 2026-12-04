@@ -55,13 +55,6 @@ public class AnimationTransformerFactory {
         register(AnimationMode.GRAVITY_FALL, new GravityFallTransformer());
         register(AnimationMode.FLY_OUT, new FlyOutTransformer());
 
-        // 旧排序策略模式仅保留 InstantTransformer 回退（Sequence Behavior 才是正式排序入口）
-        IAnimationTransformer instant = registry.get(AnimationMode.INSTANT);
-        register(AnimationMode.GROW_DOWN, instant);
-        register(AnimationMode.SLICE, instant);
-        register(AnimationMode.RANDOM, instant);
-        register(AnimationMode.WAVE, instant);
-        register(AnimationMode.SPIRAL, instant);
     }
     
     /**

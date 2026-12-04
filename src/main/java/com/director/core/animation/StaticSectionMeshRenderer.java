@@ -194,6 +194,13 @@ public final class StaticSectionMeshRenderer {
         return Math.min(60_000_000_000L, 5_000_000_000L << Math.clamp(attempts - 1, 0, 4));
     }
 
+    static org.joml.FrustumIntersection activeFrustum(MatrixStack matrices) {
+        if (activeProjection == null) return null;
+        return new org.joml.FrustumIntersection(new org.joml.Matrix4f(activeProjection)
+                .mul(com.mojang.blaze3d.systems.RenderSystem.getModelViewMatrix())
+                .mul(matrices.peek().getPositionMatrix()));
+    }
+
     static boolean sectionVisible(org.joml.FrustumIntersection frustum, long section) {
         var origin = ChunkSectionPos.from(section).getMinPos();
         // Allow block models that protrude slightly beyond their section boundary.

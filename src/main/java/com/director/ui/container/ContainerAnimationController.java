@@ -31,7 +31,4 @@ public class ContainerAnimationController {
         commandService.setPresetEasing(containerId, easing);
     }
 
-    public void setPresetOrdering(UUID containerId, String ordering) {
-        commandService.setPresetOrdering(containerId, ordering);
-    }
 }

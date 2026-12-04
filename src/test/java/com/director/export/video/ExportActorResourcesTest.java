@@ -85,6 +85,13 @@ class ExportActorResourcesTest {
         asset.getOrCreateBoneTrack("root").translation().put(2, new Vector3f(), InterpolationMode.LINEAR);
         var previous = library.register(asset);
         try {
+            var timeline = new com.director.timeline.model.TimelineModel(new com.director.timeline.model.TimelineViewportState(), false);
+            assertDoesNotThrow(() -> ExportActorResources.capture(timeline));
+            var owner = new com.director.timeline.model.TimelineTrack("actor", com.director.timeline.model.TrackType.ACTOR);
+            timeline.addTrack(owner);
+            var clip = new com.director.timeline.model.entity.EntityAnimationClip("bad",0,1);
+            clip.setAnimationId(asset.id());owner.getOrCreateActorTrackPayload().addClip(clip);
+            assertThrows(IllegalArgumentException.class, () -> ExportActorResources.capture(timeline));
             var error = assertThrows(IllegalArgumentException.class, ExportActorResources::capture);
             assertTrue(error.getMessage().contains(asset.name()));
             assertTrue(error.getMessage().contains(asset.id()));

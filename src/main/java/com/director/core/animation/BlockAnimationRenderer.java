@@ -110,7 +110,8 @@ public class BlockAnimationRenderer {
         matrices.push();
         matrices.translate(-cameraPos.x, -cameraPos.y, -cameraPos.z);
         try {
-            var shell = OcclusionSurfaceRenderer.prepare(world, entries);
+            var shell = OcclusionSurfaceRenderer.prepare(world, entries, IrisTerrainCompat.shaderPackInUse(),
+                    StaticSectionMeshRenderer.activeFrustum(matrices));
             var cached = StaticSectionMeshRenderer.draw(world, matrices, entries, staticAssemblies, staticViews,
                     shell.handled(), BlockAnimationRenderer::isStaticOpaqueEntry);
             for (BlockVisualStateManager.RenderEntry entry : entries) {

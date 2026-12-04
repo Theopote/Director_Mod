@@ -300,9 +300,6 @@ public class ContainerPanelController {
 		animationController.setPresetEasing(containerId, easing);
     }
 
-    public void setPresetOrdering(UUID containerId, String ordering) {
-		animationController.setPresetOrdering(containerId, ordering);
-    }
 
     public void setMetadata(UUID containerId, String key, Object value) {
         commandService.setMetadata(containerId, key, value);

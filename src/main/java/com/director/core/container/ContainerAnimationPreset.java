@@ -21,7 +21,6 @@ public final class ContainerAnimationPreset implements Serializable, Cloneable {
     private float suggestedDuration;
     private float delay;
     private String easing;
-    private String ordering;
     private final Map<String, Object> params = new HashMap<>();
 
     /** 建议动画时长默认值（秒） */
@@ -33,19 +32,17 @@ public final class ContainerAnimationPreset implements Serializable, Cloneable {
 
     public ContainerAnimationPreset() {
         this(AnimationMode.INSTANT, DEFAULT_SUGGESTED_DURATION, 0.0f,
-                com.director.core.animation.easing.EasingFunction.LINEAR.name(), "Sequential");
+                com.director.core.animation.easing.EasingFunction.LINEAR.name());
     }
 
     public ContainerAnimationPreset(AnimationMode mode,
                                     float suggestedDuration,
                                     float delay,
-                                    String easing,
-                                    String ordering) {
+                                    String easing) {
         this.mode = Objects.requireNonNullElse(mode, AnimationMode.INSTANT);
         this.suggestedDuration = clampSuggestedDuration(suggestedDuration);
         this.delay = Float.isFinite(delay) ? Math.max(0.0f, delay) : 0.0f;
         this.easing = com.director.core.animation.easing.EasingFunction.require(easing).name();
-        this.ordering = ordering != null ? ordering : "Sequential";
     }
 
     public static ContainerAnimationPreset defaultPreset() {
@@ -53,7 +50,7 @@ public final class ContainerAnimationPreset implements Serializable, Cloneable {
     }
 
     public ContainerAnimationPreset copy() {
-        ContainerAnimationPreset clone = new ContainerAnimationPreset(mode, suggestedDuration, delay, easing, ordering);
+        ContainerAnimationPreset clone = new ContainerAnimationPreset(mode, suggestedDuration, delay, easing);
         clone.params.putAll(this.params);
         return clone;
     }
@@ -97,13 +94,6 @@ public final class ContainerAnimationPreset implements Serializable, Cloneable {
         this.easing = com.director.core.animation.easing.EasingFunction.require(easing).name();
     }
 
-    public String getOrdering() {
-        return ordering;
-    }
-
-    public void setOrdering(String ordering) {
-        this.ordering = ordering != null ? ordering : "Sequential";
-    }
 
     public Map<String, Object> getParams() {
         return params;

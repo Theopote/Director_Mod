@@ -284,7 +284,7 @@ public final class ContainerDropCommand extends BaseTimelineCommand {
         }
         float animationDuration = Math.min(preset.getSuggestedDuration(), clip.getLength());
         ClipAnimationConfig config = ClipAnimationConfig.fromPreset(
-                preset.getMode(), animationDuration, preset.getDelay(), preset.getEasing(), preset.getOrdering());
+                preset.getMode(), animationDuration, preset.getDelay(), preset.getEasing());
         config.getParams().putAll(preset.getParams());
         applySafetyDefaults(config, container, clip.getLength());
         clip.setAnimationConfig(config);

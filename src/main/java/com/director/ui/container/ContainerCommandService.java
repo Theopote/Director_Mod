@@ -513,9 +513,6 @@ public class ContainerCommandService {
 		updatePreset(containerId, preset -> preset.setEasing(easing));
     }
 
-    public void setPresetOrdering(UUID containerId, String ordering) {
-		updatePreset(containerId, preset -> preset.setOrdering(ordering));
-    }
 
 	/**
 	 * 统一的预设更新入口：基于当前默认预设复制一份，应用修改函数后下发命令。

@@ -50,6 +50,19 @@ public final class BlockSequenceGenerator {
             items.add(item);
         }
 
+        if (params.getFillType() == FillType.RASTER && !items.isEmpty()) {
+            double min = items.stream().mapToDouble(BlockSequenceItem::getFillScore).min().orElse(0);
+            double max = items.stream().mapToDouble(BlockSequenceItem::getFillScore).max().orElse(min);
+            double span = max - min;
+            for (var item : items) {
+                double fill = item.getFillScore();
+                double weightedFlow = (params.isReverse() ? -item.getScore() : item.getScore()) - fill;
+                double normalized = span > 0 ? (fill - min) / span : 0;
+                double score = weightedFlow + normalized;
+                item.setScore(params.isReverse() ? -score : score);
+            }
+        }
+
         // FLOOD 后处理：用 BFS 波前距离替换 fillScore
         if (params.getFillType() == FillType.FLOOD) {
             applyFloodBFS(items, params, bbox);

@@ -58,7 +58,6 @@ public class SetContainerPresetCommand implements ContainerCommand {
                 && Float.compare(first.getSuggestedDuration(), second.getSuggestedDuration()) == 0
                 && Float.compare(first.getDelay(), second.getDelay()) == 0
                 && first.getEasing().equals(second.getEasing())
-                && first.getOrdering().equals(second.getOrdering())
                 && first.getParams().equals(second.getParams());
     }
 

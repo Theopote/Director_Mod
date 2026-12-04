@@ -135,3 +135,11 @@ Contributions are welcome. Please follow these guidelines:
 ## License
 
 This project is licensed under the **Apache License 2.0**. See [LICENSE](LICENSE) for the full text.
+
+
+## 开发阶段功能边界
+
+- 演员运动当前通过时间线片段和关键帧编排，尚未提供游戏实体运动录制功能。
+- 排序由序列的 Flow、Fill、权重等参数控制；旧的 ordering 自由文本不参与播放。
+- 导出仅复制时间线引用的项目动画资产。被引用资产无效时点名失败，避免生成缺失动画的成片。
+- MP4 磁盘检查按 1080p30 约 50 Mbps 缩放估算，另计音频和余量。这是保守规划值，实际 CRF 文件体积随场景变化，不保证固定码率。

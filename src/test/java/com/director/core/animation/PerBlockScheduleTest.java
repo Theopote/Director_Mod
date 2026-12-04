@@ -240,4 +240,15 @@ class PerBlockScheduleTest {
         for(int x=0;x<=10;x++) scores.add(evaluator.evaluate(new BlockPos(x,100,0),container.getBoundingBox(),params).fillScore());
         assertEquals(11,scores.size());
     }
+
+    @Test void rasterFillCannotOverwhelmModerateFlowWeight() {
+        var container=new Container("raster-weight");
+        var lower=new BlockPos(0,0,100);var upper=new BlockPos(0,1,0);
+        container.addBlocks(List.of(lower,upper));
+        var params=new SequenceParameters();
+        params.setFillType(com.director.core.animation.sequence.evaluator.FillType.RASTER);
+        params.setFlowType(com.director.core.animation.sequence.evaluator.FlowType.PLANAR);
+        params.setPlanePitch(90);params.setPlaneYaw(0);params.setPriorityWeight(20);
+        assertEquals(lower,BlockSequenceGenerator.generate(null,container,params).getFirst().getPos());
+    }
 }

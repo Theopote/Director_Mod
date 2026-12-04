@@ -56,7 +56,6 @@ public final class ClipAnimationConfig implements Serializable, Cloneable {
     private float duration;
     private float delay;
     private String easing; // 缓动函数名称（如 "EASE_OUT_BOUNCE"）
-    private String ordering; // 保留向后兼容，但建议使用 sequenceMode
     
     // ========== 序列策略配置（新增）==========
     private SequenceMode sequenceMode;
@@ -77,15 +76,13 @@ public final class ClipAnimationConfig implements Serializable, Cloneable {
     private ClipAnimationConfig(AnimationMode mode,
                                 float duration,
                                 float delay,
-                                String easing,
-                                String ordering) {
+                                String easing) {
         this.mode = Objects.requireNonNullElse(mode, AnimationMode.INSTANT);
         this.phase = AnimationPhase.ENTER;
         this.duration = Math.max(0.05f, duration);
         this.delay = Math.max(0.0f, delay);
         // 统一内部存储为 EasingFunction 枚举名（仍然兼容旧存档 "Linear"）
         this.easing = easing != null ? easing : com.director.core.animation.easing.EasingFunction.LINEAR.name();
-        this.ordering = ordering != null ? ordering : "Sequential";
         this.sequenceMode = SequenceMode.EVALUATOR_BASED;
         this.sequenceParameters = new SequenceParameters();
     }
@@ -96,7 +93,7 @@ public final class ClipAnimationConfig implements Serializable, Cloneable {
      * @return 默认配置实例（瞬间出现，时长2秒）
      */
     public static ClipAnimationConfig defaultConfig() {
-        return new ClipAnimationConfig(AnimationMode.INSTANT, 2.0f, 0.0f, com.director.core.animation.easing.EasingFunction.LINEAR.name(), "Sequential");
+        return new ClipAnimationConfig(AnimationMode.INSTANT, 2.0f, 0.0f, com.director.core.animation.easing.EasingFunction.LINEAR.name());
     }
 
     /**
@@ -106,15 +103,13 @@ public final class ClipAnimationConfig implements Serializable, Cloneable {
      * @param suggestedDuration 建议的动画时长
      * @param delay 延迟
      * @param easing 缓动曲线
-     * @param ordering 播放顺序
      * @return 配置实例
      */
     public static ClipAnimationConfig fromPreset(AnimationMode mode,
                                                  float suggestedDuration,
                                                  float delay,
-                                                 String easing,
-                                                 String ordering) {
-        return new ClipAnimationConfig(mode, suggestedDuration, delay, easing, ordering);
+                                                 String easing) {
+        return new ClipAnimationConfig(mode, suggestedDuration, delay, easing);
     }
 
     /**
@@ -123,7 +118,7 @@ public final class ClipAnimationConfig implements Serializable, Cloneable {
      * @return 新的配置实例，包含相同的值
      */
     public ClipAnimationConfig copy() {
-        ClipAnimationConfig clone = new ClipAnimationConfig(mode, duration, delay, easing, ordering);
+        ClipAnimationConfig clone = new ClipAnimationConfig(mode, duration, delay, easing);
         clone.duration = this.duration;
         clone.params.putAll(this.params);
         clone.phase = this.phase;
@@ -157,7 +152,6 @@ public final class ClipAnimationConfig implements Serializable, Cloneable {
         duration = source.duration;
         delay = source.delay;
         easing = source.easing;
-        ordering = source.ordering;
         sequenceMode = source.sequenceMode;
         occlusionTransparencyEnabled = source.occlusionTransparencyEnabled;
         params.clear();
@@ -183,7 +177,7 @@ public final class ClipAnimationConfig implements Serializable, Cloneable {
                 && getPhase() == other.getPhase()
                 && Float.compare(duration, other.duration) == 0
                 && Float.compare(delay, other.delay) == 0
-                && Objects.equals(easing, other.easing) && Objects.equals(ordering, other.ordering)
+                && Objects.equals(easing, other.easing)
                 && getSequenceMode() == other.getSequenceMode()
                 && occlusionTransparencyEnabled == other.occlusionTransparencyEnabled
                 && params.equals(other.params)
@@ -258,13 +252,6 @@ public final class ClipAnimationConfig implements Serializable, Cloneable {
         this.easing = easing != null ? easing : com.director.core.animation.easing.EasingFunction.LINEAR.name();
     }
 
-    public String getOrdering() {
-        return ordering;
-    }
-
-    public void setOrdering(String ordering) {
-        this.ordering = ordering != null ? ordering : "Sequential";
-    }
 
     public Map<String, Object> getParams() {
         return params;

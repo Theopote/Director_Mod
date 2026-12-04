@@ -18,7 +18,7 @@ import java.util.*;
 
 /** Settled ghost blocks use a textured shell; independently moving blocks retain their animation path. */
 final class OcclusionSurfaceRenderer {
-    private record Input(Object clip, BlockPos pos, BlockState state, float alpha) {}
+    private record Input(Object clip, BlockPos pos, BlockState state, float alpha, boolean visible) {}
     private static java.lang.ref.WeakReference<ClientWorld> cachedWorld = new java.lang.ref.WeakReference<>(null);
     private static List<Input> cachedInputs = List.of();
     private static Prepared cachedPrepared;
@@ -60,6 +60,11 @@ final class OcclusionSurfaceRenderer {
 
     static Prepared prepare(ClientWorld world, Collection<BlockVisualStateManager.RenderEntry> entries,
                             boolean shaderPackInUse) {
+        return prepare(world, entries, shaderPackInUse, null);
+    }
+
+    static Prepared prepare(ClientWorld world, Collection<BlockVisualStateManager.RenderEntry> entries,
+                            boolean shaderPackInUse, org.joml.FrustumIntersection frustum) {
         // The tiled shader encodes sprite bounds in normal/overlay attributes. Iris replaces
         // that shader, so let the regular terrain tessellator emit original UVs and metadata.
         // Re-evaluate each pass: toggling/reloading a pack must not keep stale handled blocks.
@@ -68,7 +73,10 @@ final class OcclusionSurfaceRenderer {
         // same 50 ms interval, but invalidate immediately on section/light rebuilds or input edits.
         var inputs = new ArrayList<Input>();
         for (var entry : entries) if (accepts(entry)) inputs.add(new Input(entry.clip(), entry.pos(),
-                entry.blockState(), entry.visualState().getAlphaMultiplier()));
+                entry.blockState(), entry.visualState().getAlphaMultiplier(), frustum == null
+                        || StaticSectionMeshRenderer.sectionVisible(frustum,
+                        net.minecraft.util.math.ChunkSectionPos.asLong(entry.pos().getX() >> 4,
+                                entry.pos().getY() >> 4, entry.pos().getZ() >> 4))));
         long bucket = System.nanoTime() / 50_000_000L;
         var positions = new ArrayList<BlockPos>(inputs.size());
         for (var input : inputs) positions.add(input.pos());
@@ -78,6 +86,8 @@ final class OcclusionSurfaceRenderer {
                 && sectionFingerprint == cachedSectionFingerprint && cachedInputs.equals(inputs)) return cachedPrepared;
         cachedPrepared = null;
         cachedInputs = List.of();
+        var clipped = new HashSet<BlockPos>();
+        for (var input : inputs) if (!input.visible()) clipped.add(input.pos());
         var groups = new IdentityHashMap<Object, List<BlockVisualStateManager.RenderEntry>>();
         for (var entry : entries) if (accepts(entry))
             groups.computeIfAbsent(entry.clip(), key -> new ArrayList<>()).add(entry);
@@ -91,6 +101,7 @@ final class OcclusionSurfaceRenderer {
             var view = new WholeContainerRenderView(world, states, group.getFirst().pos(), new Matrix4f());
             var slices = new HashMap<Slice, Map<GreedySurfaceMesher.Cell, Material>>();
             for (var entry : group) {
+                if (clipped.contains(entry.pos())) { handled.add(entry.pos()); continue; }
                 var parts = new ArrayList<BlockModelPart>();
                 manager.getModel(entry.blockState()).addParts(Random.create(entry.blockState().getRenderingSeed(entry.pos())), parts);
                 var collector = new Collector();

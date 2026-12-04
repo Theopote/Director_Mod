@@ -610,7 +610,6 @@ public final class ContainerPersistence {
         tag.putFloat("suggestedDuration", value.getSuggestedDuration());
         tag.putFloat("delay", value.getDelay());
         tag.putString("easing", value.getEasing());
-        tag.putString("ordering", value.getOrdering());
         tag.put("params", encodeValues(value.getParams()));
         return tag;
     }
@@ -628,8 +627,7 @@ public final class ContainerPersistence {
             mode,
             tag.getFloat("suggestedDuration", ContainerAnimationPreset.DEFAULT_SUGGESTED_DURATION),
             tag.getFloat("delay", 0.0f),
-            com.director.core.animation.easing.EasingFunction.fromString(tag.getString("easing", "LINEAR")).name(),
-            tag.getString("ordering", "Sequential"));
+            com.director.core.animation.easing.EasingFunction.fromString(tag.getString("easing", "LINEAR")).name());
         decodeValues(tag.getCompound("params").orElseGet(NbtCompound::new)).forEach(preset::setParam);
         return preset;
     }

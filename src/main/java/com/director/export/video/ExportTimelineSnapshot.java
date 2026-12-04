@@ -43,7 +43,7 @@ final class ExportTimelineSnapshot implements AutoCloseable {
     ExportTimelineSnapshot(TimelineModel original) {
         this.original = original;
         this.frozen = copy(original);
-        this.resourceSnapshot = ExportActorResources.capture();
+        this.resourceSnapshot = ExportActorResources.capture(frozen);
         timeTrack = TimelineWorldController.getInstance().getActiveTimeTrack();
         seasonTrack = TimelineSeasonController.getInstance().getActiveSeasonTrack();
         weatherTrack = TimelineWeatherController.getInstance().getActiveWeatherTrack();

@@ -136,7 +136,7 @@ class ContainerPersistenceTest {
         metadata.forEach(source::setMetadata);
 
         ContainerAnimationPreset preset = new ContainerAnimationPreset(
-            AnimationMode.FLY_IN, 1.75f, 0.25f, "EASE_IN_OUT_CUBIC", "Parallel");
+            AnimationMode.FLY_IN, 1.75f, 0.25f, "EASE_IN_OUT_CUBIC");
         preset.setParam("distance", 12.5f);
         preset.setParam("enabled", Boolean.TRUE);
         preset.setParam("repeat", Integer.valueOf(3));
@@ -176,7 +176,7 @@ class ContainerPersistenceTest {
         assertEquals(1.75f, restoredPreset.getSuggestedDuration());
         assertEquals(0.25f, restoredPreset.getDelay());
         assertEquals("EASE_IN_OUT_CUBIC", restoredPreset.getEasing());
-        assertEquals("Parallel", restoredPreset.getOrdering());
+        assertEquals("EASE_IN_OUT_CUBIC", restoredPreset.getEasing());
         assertEquals(preset.getParams(), restoredPreset.getParams());
 
         // The committed NBT is a snapshot, independent of later in-memory preset/metadata edits.

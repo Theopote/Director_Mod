@@ -487,7 +487,6 @@ public class TimelineModelPersistence {
         public float animationDuration = 2.0f;
         public float animationDelay = 0.0f;
         public String animationEasing = "Linear";
-        public String animationOrdering = "Sequential";
         public Map<String, Object> animationParams = new HashMap<>();
         // 序列策略配置
         public String sequenceMode; // SequenceMode.name() (只支持 EVALUATOR_BASED)
@@ -864,7 +863,6 @@ public class TimelineModelPersistence {
                 clipDTO.animationDuration = config.getDuration();
                 clipDTO.animationDelay = config.getDelay();
                 clipDTO.animationEasing = config.getEasing();
-                clipDTO.animationOrdering = config.getOrdering();
                 clipDTO.animationParams.putAll(config.getParams());
                 // 序列策略配置
                 clipDTO.sequenceMode = config.getSequenceMode().name();
@@ -1307,9 +1305,6 @@ public class TimelineModelPersistence {
                 config.setDelay(Math.max(0.0f, clipDTO.animationDelay));
                 if (clipDTO.animationEasing != null) {
                     config.setEasing(clipDTO.animationEasing);
-                }
-                if (clipDTO.animationOrdering != null) {
-                    config.setOrdering(clipDTO.animationOrdering);
                 }
                 if (clipDTO.animationParams != null && !clipDTO.animationParams.isEmpty()) {
                     config.getParams().clear();
