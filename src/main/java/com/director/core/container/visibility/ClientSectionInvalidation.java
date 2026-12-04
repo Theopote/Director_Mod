@@ -49,7 +49,7 @@ public final class ClientSectionInvalidation {
         if (currentWorld == null || world != currentWorld) return;
         tokens.remove(section);
         // Wake stationary previews too, including proofs conservatively evicted from the LRU.
-        sectionEpochs.put(section, ++revision);
+        recordEpoch(section, ++revision);
     }
 
     public void invalidateBlock(Object currentWorld, BlockPos pos) {
@@ -60,7 +60,7 @@ public final class ClientSectionInvalidation {
         if (world == null || pos == null) return;
         long section = section(pos);
         tokens.remove(section);
-        sectionEpochs.put(section, ++revision);
+        recordEpoch(section, ++revision);
     }
 
     /** 一批写入只推进一次 revision，并且只丢掉这些坐标所在的 section 证明。 */
@@ -74,7 +74,7 @@ public final class ClientSectionInvalidation {
         long epoch = ++revision;
         for (long section : sections) {
             tokens.remove(section);
-            sectionEpochs.put(section, epoch);
+            recordEpoch(section, epoch);
         }
     }
 
@@ -91,7 +91,7 @@ public final class ClientSectionInvalidation {
         for (int y = bottom; y < top; y++) {
             long section = ChunkSectionPos.asLong(x, y, z);
             tokens.remove(section);
-            sectionEpochs.put(section, epoch);
+            recordEpoch(section, epoch);
         }
     }
 
@@ -118,6 +118,17 @@ public final class ClientSectionInvalidation {
         for (Long key : unique) keys[index++] = key;
         Arrays.sort(keys);
         return fingerprint(keys);
+    }
+
+    private void recordEpoch(long section, long epoch) {
+        if (!sectionEpochs.containsKey(section) && sectionEpochs.size() >= MAX_SECTIONS) {
+            // Dropping history alone could recreate a fingerprint that predates an edit.
+            // Advance the global generation before compacting so every old proof expires.
+            sectionEpochs.clear();
+            tokens.clear();
+            fullEpoch = ++revision;
+        }
+        sectionEpochs.put(section, epoch);
     }
 
     private static long mix(long hash, long value) {

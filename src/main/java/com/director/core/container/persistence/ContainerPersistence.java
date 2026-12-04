@@ -628,7 +628,7 @@ public final class ContainerPersistence {
             mode,
             tag.getFloat("suggestedDuration", ContainerAnimationPreset.DEFAULT_SUGGESTED_DURATION),
             tag.getFloat("delay", 0.0f),
-            tag.getString("easing", com.director.core.animation.easing.EasingFunction.LINEAR.name()),
+            com.director.core.animation.easing.EasingFunction.fromString(tag.getString("easing", "LINEAR")).name(),
             tag.getString("ordering", "Sequential"));
         decodeValues(tag.getCompound("params").orElseGet(NbtCompound::new)).forEach(preset::setParam);
         return preset;

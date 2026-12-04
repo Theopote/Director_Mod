@@ -9,6 +9,7 @@ public final class BlockParticleBudget {
     private static boolean wave;
     private static int waveShare;
     private static int emitterUsed;
+    private static int waveEmitters = 1;
     private BlockParticleBudget() {}
     public static boolean acquire(net.minecraft.client.world.ClientWorld current) {
         return current != null && acquire(current, System.nanoTime() / 50_000_000L);
@@ -18,6 +19,7 @@ public final class BlockParticleBudget {
             world = new java.lang.ref.WeakReference<>(current);
             tick = now;
             used = 0;
+            if (wave) waveShare = Math.max(1, LIMIT / waveEmitters);
             emitterUsed = 0;
         }
         if (used >= LIMIT) {
@@ -36,6 +38,7 @@ public final class BlockParticleBudget {
     /** Share the particles still left in this window across emitters that have not run yet. */
     public static void nextEmitter(int emittersLeftIncludingThis) {
         int left = Math.max(1, emittersLeftIncludingThis);
+        waveEmitters = left;
         int remaining = Math.max(0, LIMIT - Math.min(used, LIMIT));
         waveShare = Math.max(1, remaining / left);
         emitterUsed = 0;

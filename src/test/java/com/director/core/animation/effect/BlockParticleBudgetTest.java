@@ -38,4 +38,14 @@ class BlockParticleBudgetTest {
         params.put("intensity", 1e30f);
         assertEquals(5f, com.director.core.animation.effect.ui.EffectUIUtils.getFloat(params,"intensity",1f,0f,5f));
     }
+
+    @Test void waveShareIsRecomputedWhenTimeWindowChanges() {
+        var world=new Object();BlockParticleBudget.endWave();BlockParticleBudget.acquire(world,100);
+        try {
+            for(int i=1;i<2000;i++) BlockParticleBudget.acquire(world,100);
+            BlockParticleBudget.nextEmitter(4);
+            int count=0;while(BlockParticleBudget.acquire(world,101)) count++;
+            assertEquals(BlockParticleBudget.LIMIT/4,count);
+        } finally {BlockParticleBudget.endWave();}
+    }
 }

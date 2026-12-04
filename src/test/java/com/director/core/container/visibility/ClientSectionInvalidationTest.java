@@ -115,4 +115,19 @@ class ClientSectionInvalidationTest {
             tracker.reset(null);
         }
     }
+
+    @Test void epochHistoryCompactionIsBoundedAndNeverResurrectsOldProofs() throws Exception {
+        var tracker=new ClientSectionInvalidation();var world=new Object();
+        long untouched=999999;
+        var proof=tracker.token(world,untouched);
+        long initial=tracker.fingerprint(new long[]{0});
+        tracker.invalidate(world,0);
+        for(long i=1;i<=8192;i++) tracker.invalidate(world,i);
+        var field=ClientSectionInvalidation.class.getDeclaredField("sectionEpochs");field.setAccessible(true);
+        assertTrue(((java.util.Map<?,?>)field.get(tracker)).size()<=8192);
+        assertNotEquals(initial,tracker.fingerprint(new long[]{0}));
+        assertFalse(tracker.unchanged(world,untouched,proof));
+        var fresh=tracker.token(world,untouched);
+        assertTrue(tracker.unchanged(world,untouched,fresh));
+    }
 }

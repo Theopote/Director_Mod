@@ -1838,9 +1838,8 @@ public class TimelineClipBlockController {
                 getCachedContainerBlocks(container), config.getWholeContainer(), container.getId().hashCode());
         int index = 0;
         for (var particle : particles) {
-            // A debris sample can emit both debris and smoke; reserve both slots.
-            if (!com.director.core.animation.effect.BlockParticleBudget.acquire(client.world)
-                    || !com.director.core.animation.effect.BlockParticleBudget.acquire(client.world)) break;
+            // Every branch emits one primary particle; impact dust alone adds a second.
+            if (!com.director.core.animation.effect.BlockParticleBudget.acquire(client.world)) break;
             if (config.getWholeContainer().getDustPreset()
                     == com.director.core.animation.WholeContainerAnimationConfig.DustPreset.DEBRIS_CLOUD) {
                 BlockState source = resolveBlockStateForRender(container, particle.source());
@@ -1871,6 +1870,7 @@ public class TimelineClipBlockController {
                     particle.x(), particle.y(), particle.z(), particle.vx(), particle.vy(), particle.vz());
             if (config.getWholeContainer().getDustPreset()
                     != com.director.core.animation.WholeContainerAnimationConfig.DustPreset.IMPACT_DUST) continue;
+            if (!com.director.core.animation.effect.BlockParticleBudget.acquire(client.world)) break;
             client.particleManager.addParticle(effect, particle.x(), particle.y(), particle.z(),
                     particle.vx(), particle.vy(), particle.vz());
         }

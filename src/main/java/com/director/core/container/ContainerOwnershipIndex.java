@@ -14,15 +14,13 @@ import java.util.concurrent.locks.ReentrantLock;
 /**
  * 选区归属：按打包坐标和世界键查找容器。
  * 同一坐标可以在不同世界各有一个主人。世界键为空的主人匹配任何查询世界；
- * 查询世界为空时匹配任何主人。同一槽位先登记的容器保留所有权。
+ * 查询世界为空时匹配任何主人。重叠槽位保留全部主人。
  */
 final class ContainerOwnershipIndex {
     private final ContainerManager manager;
     private final ReentrantLock lock = new ReentrantLock();
-    /** 世界键为空的主人。匹配每一个查询世界。 */
-    private final Map<Long, Container> nullWorldOwners = new HashMap<>();
-    /** 打包坐标 → 世界 → 主人。 */
-    private final Map<Long, Map<RegistryKey<World>, Container>> worldOwners = new HashMap<>();
+    /** Retain every owner so removal of one cannot hide a surviving overlapping container. */
+    private final Map<Long, Set<Container>> owners = new HashMap<>();
 
     ContainerOwnershipIndex(ContainerManager manager) {
         this.manager = manager;
@@ -58,8 +56,7 @@ final class ContainerOwnershipIndex {
                     if (container != null) container.unbindRegisteredManager(manager);
                 }
             }
-            nullWorldOwners.clear();
-            worldOwners.clear();
+            owners.clear();
         } finally {
             lock.unlock();
         }
@@ -136,38 +133,24 @@ final class ContainerOwnershipIndex {
     }
 
     private void indexIfAbsentLocked(long packed, Container container) {
-        RegistryKey<World> level = container.getLevelKey();
-        if (level == null) {
-            nullWorldOwners.putIfAbsent(packed, container);
-            return;
-        }
-        worldOwners.computeIfAbsent(packed, key -> new HashMap<>()).putIfAbsent(level, container);
+        owners.computeIfAbsent(packed, key -> java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>())).add(container);
     }
 
     private void removeIfOwnerLocked(long packed, Container container) {
-        if (nullWorldOwners.get(packed) == container) {
-            nullWorldOwners.remove(packed);
-        }
-        Map<RegistryKey<World>, Container> byWorld = worldOwners.get(packed);
-        if (byWorld == null) return;
-        byWorld.entrySet().removeIf(entry -> entry.getValue() == container);
-        if (byWorld.isEmpty()) worldOwners.remove(packed);
+        var at = owners.get(packed);
+        if (at == null) return;
+        at.remove(container);
+        if (at.isEmpty()) owners.remove(packed);
     }
 
     private boolean isOwnedLocked(long packed, RegistryKey<World> query, UUID excludingContainerId) {
-        if (rejects(nullWorldOwners.get(packed), excludingContainerId)) return true;
-        Map<RegistryKey<World>, Container> byWorld = worldOwners.get(packed);
-        if (byWorld == null || byWorld.isEmpty()) return false;
-        if (query == null) {
-            for (Container owner : byWorld.values()) {
-                if (rejects(owner, excludingContainerId)) return true;
-            }
-            return false;
+        var at = owners.get(packed);
+        if (at == null) return false;
+        for (var owner : at) {
+            if (excludingContainerId != null && excludingContainerId.equals(owner.getId())) continue;
+            var level = owner.getLevelKey();
+            if (query == null || level == null || query.equals(level)) return true;
         }
-        return rejects(byWorld.get(query), excludingContainerId);
-    }
-
-    private static boolean rejects(Container owner, UUID excludingContainerId) {
-        return owner != null && (excludingContainerId == null || !excludingContainerId.equals(owner.getId()));
+        return false;
     }
 }

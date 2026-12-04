@@ -230,11 +230,13 @@ public class ContainerPropertiesPanel {
                 controller.setPresetDelay(container.getId(), delayBuf[0]);
             }
 
-            if (ImGui.beginCombo(tr(DirectorLang.Properties.EmbeddedContainer.EASING_CURVE), easingBuffer.get())) {
+            if (ImGui.beginCombo(tr(DirectorLang.Properties.EmbeddedContainer.EASING_CURVE), com.director.core.animation.easing.EasingFunction.fromString(easingBuffer.get()).getDisplayName())) {
                 try {
                     for (var easing : com.director.core.animation.easing.EasingFunction.values()) {
-                        if (ImGui.selectable(easing.getDisplayName(), easing.name().equals(easingBuffer.get())))
+                        if (ImGui.selectable(easing.getDisplayName(), easing.name().equals(easingBuffer.get()))) {
                             controller.setPresetEasing(container.getId(), easing.name());
+                            easingBuffer.set(easing.name());
+                        }
                     }
                 } finally { ImGui.endCombo(); }
             }

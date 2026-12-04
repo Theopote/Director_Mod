@@ -32,6 +32,7 @@ public final class StaticSectionMeshRenderer {
     private long hits, builds, lastLog;
     private long stableSince;
     private boolean failed;
+    private long failureTime, failureRevision;
 
     private static final class Assembly {
         final Map<BlockPos, BlockState> states;
@@ -73,6 +74,12 @@ public final class StaticSectionMeshRenderer {
             Map<TimelineClip, Map<BlockPos, BlockState>> states, Map<TimelineClip, WholeContainerRenderView> views,
             Set<BlockPos> excluded, Predicate<RenderEntry> stationaryOpaque) {
         long currentEpoch = INVALIDATION.get();
+        if (failed && (System.nanoTime() - failureTime >= 5_000_000_000L
+                || System.nanoTime() - failureTime >= 1_000_000_000L
+                && com.director.core.container.visibility.ClientSectionInvalidation.getInstance().revision() != failureRevision)) {
+            // Retry through the normal rebuild path, with a cooldown for persistent GPU failures.
+            currentEpoch = INVALIDATION.incrementAndGet();
+        }
         if (world != currentWorld || epoch != currentEpoch) {
             gpu.close(); assemblies.clear(); retainedPositions = 0;
             world = currentWorld; epoch = currentEpoch;
@@ -142,8 +149,10 @@ public final class StaticSectionMeshRenderer {
                         mesh = build(clip, assembly, section.getKey(), section.getValue(), views.get(clip), layer);
                     } catch (RuntimeException failure) {
                         failed = true;
+                        failureTime = System.nanoTime();
+                        failureRevision = com.director.core.container.visibility.ClientSectionInvalidation.getInstance().revision();
                         org.slf4j.LoggerFactory.getLogger("DirectorSectionMeshes").warn(
-                                "Section mesh upload failed; using native rendering until invalidated", failure);
+                                "Section mesh upload failed; using native rendering before a delayed retry", failure);
                         return handled;
                     }
                     built++; builds++;
@@ -160,8 +169,10 @@ public final class StaticSectionMeshRenderer {
                         for (var entry : section.getValue()) handled.add(entry.pos());
                 } catch (RuntimeException failure) {
                     failed = true;
+                        failureTime = System.nanoTime();
+                        failureRevision = com.director.core.container.visibility.ClientSectionInvalidation.getInstance().revision();
                     org.slf4j.LoggerFactory.getLogger("DirectorSectionMeshes").warn(
-                            "Section mesh draw failed; using native rendering until invalidated", failure);
+                            "Section mesh draw failed; using native rendering before a delayed retry", failure);
                     return handled;
                 }
             }

@@ -45,7 +45,7 @@ public final class BlockEffectRegistry {
         java.util.Objects.requireNonNull(effect, "effect");
         var previous = EFFECTS.put(type, effect);
         if (previous != null && previous != effect)
-            org.slf4j.LoggerFactory.getLogger(BlockEffectRegistry.class).warn("Replacing block effect {}", type);
+            org.slf4j.LoggerFactory.getLogger(BlockEffectRegistry.class).warn("Replacing block effect {}: {} -> {}", type, previous.getClass().getName(), effect.getClass().getName());
     }
 
     @Nullable
