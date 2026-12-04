@@ -218,6 +218,19 @@ public final class VideoRenderPipeline {
         TimelinePlaybackSampler.sampleWorldForExport(timeSeconds);
     }
 
+    static TimelineTrack requireCameraTrack(TimelineModel model, VideoExportSettings settings) {
+        if (model == null) throw new IllegalStateException("Timeline is unavailable");
+        var tracks = getCameraTracks(model);
+        int index = settings.cameraTrackIndex;
+        if (index < 0 || index >= tracks.size())
+            throw new IllegalStateException("Selected timeline camera track is unavailable");
+        var track = tracks.get(index);
+        if (settings.cameraTrackName != null && !settings.cameraTrackName.isBlank()
+                && !settings.cameraTrackName.equals(track.getName()))
+            throw new IllegalStateException("Selected timeline camera track changed");
+        return track;
+    }
+
     private void applyCamera(float timeSeconds, VideoExportSettings settings) {
         if (settings.cameraMode == VideoExportSettings.CAMERA_PLAYER) {
             TimelineCameraController.getInstance().preparePlayerCameraForExport();
@@ -225,18 +238,7 @@ public final class VideoRenderPipeline {
         }
 
         TimelineModel model = com.director.core.DirectorServices.get().containerTimeline().getTimelineModel();
-        if (model == null) {
-            return;
-        }
-
-        List<TimelineTrack> cameraTracks = getCameraTracks(model);
-        if (cameraTracks.isEmpty()) {
-            TimelineCameraController.getInstance().preparePlayerCameraForExport();
-            return;
-        }
-
-        int idx = Math.max(0, Math.min(settings.cameraTrackIndex, cameraTracks.size() - 1));
-        TimelineTrack track = cameraTracks.get(idx);
+        TimelineTrack track = requireCameraTrack(model, settings);
 
         TimelineCameraController cameraController = TimelineCameraController.getInstance();
         cameraController.init(model); // 确保已绑定（重复调用安全）
@@ -280,8 +282,7 @@ public final class VideoRenderPipeline {
             if (model != null) {
                 List<TimelineTrack> cameraTracks = getCameraTracks(model);
                 if (!cameraTracks.isEmpty()) {
-                    int idx = Math.max(0, Math.min(req.settings.cameraTrackIndex, cameraTracks.size() - 1));
-                    TimelineTrack track = cameraTracks.get(idx);
+                    TimelineTrack track = requireCameraTrack(model, req.settings);
                     if (track != null) {
                         profile = track.getCameraViewportProfile();
                     }

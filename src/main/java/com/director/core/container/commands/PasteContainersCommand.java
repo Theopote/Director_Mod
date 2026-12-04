@@ -77,9 +77,13 @@ public class PasteContainersCommand implements ContainerCommand {
 
     @Override
     public Result undoResult() {
+        if (pasted.isEmpty()) return Result.NO_CHANGE;
+        if (pasted.stream().anyMatch(c -> manager.isRegistered(c) && !manager.isEditable(c)))
+            return Result.REJECTED;
         manager.removeContainers(pasted);
+        if (pasted.stream().anyMatch(manager::isRegistered)) return Result.REJECTED;
         pasted.clear();
-        return pasted.stream().anyMatch(manager::isRegistered) ? Result.REJECTED : Result.APPLIED;
+        return Result.APPLIED;
     }
 
     @Override

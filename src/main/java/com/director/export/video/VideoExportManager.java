@@ -131,6 +131,8 @@ public final class VideoExportManager {
                     TimelineModel model = TimelinePlaybackSampler.resolveModel();
                     if (model == null) model = PlaybackOrchestrator.get().getBoundModel();
                     if (model == null) throw new IllegalStateException("Timeline is unavailable");
+                    if (snapshot.cameraMode == VideoExportSettings.CAMERA_TRACK)
+                        VideoRenderPipeline.requireCameraTrack(model, snapshot);
                     var frozen = new ExportTimelineSnapshot(model);
                     ActorEffectExportDiagnostics.requireSupported(frozen.model(),snapshot);
                     savedPlaybackState.set(VideoExportPlaybackState.capture(model));
