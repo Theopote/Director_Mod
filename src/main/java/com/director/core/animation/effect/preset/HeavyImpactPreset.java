@@ -52,7 +52,7 @@ public class HeavyImpactPreset implements EffectPreset {
         // 1. 强力烟尘
         EffectInstance dust = new EffectInstance(EffectType.DUST_BURST);
         // 如果是进入动画，延迟到动画结束（落地）触发
-        dust.setStartOffset(0.0f);
+        dust.setStartOffset(0.95f);
         dust.setDuration(0.3f);
         dust.setEnabled(true);
         dust.setTriggerMode(EffectInstance.TriggerMode.ONE_SHOT);
@@ -67,7 +67,7 @@ public class HeavyImpactPreset implements EffectPreset {
 
         // 2. 落地涟漪
         EffectInstance ripple = new EffectInstance(EffectType.IMPACT_RIPPLE);
-        ripple.setStartOffset(0.0f);
+        ripple.setStartOffset(0.95f);
         ripple.setDuration(0.4f);
         ripple.setEnabled(true);
         ripple.setTriggerMode(EffectInstance.TriggerMode.ONE_SHOT);

@@ -3150,5 +3150,6 @@
   "gui.director.actor.path.draft_save_failed": "路径草稿保存或恢复失败，请保留编辑器并检查世界目录权限。",
   "gui.director.video_export.finish_current_drag": "完成当前拖拽",
   "gui.director.timeline.recovered_tracks": "时间线已恢复，跳过 %d 条损坏轨道。完整原档已另存为 recovered-tracks 副本。",
-  "gui.director.animation_assets.recovered": "已恢复动画库，跳过 %s 个损坏资产，原始文件已保留。"
+  "gui.director.animation_assets.recovered": "已恢复动画库，跳过 %s 个损坏资产，原始文件已保留。",
+  "gui.director.video_export.error.block_particles": "轨道「%s」的片段「%s」包含尚不支持离线重建的方块粒子，请关闭该特效后导出。"
 }

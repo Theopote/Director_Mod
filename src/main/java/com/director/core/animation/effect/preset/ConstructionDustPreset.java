@@ -42,7 +42,7 @@ public class ConstructionDustPreset implements EffectPreset {
     @Override
     public void applyTo(ClipAnimationConfig config) {
         EffectInstance burst = new EffectInstance(EffectType.DUST_BURST);
-        burst.setStartOffset(0.05f);
+        burst.setStartOffset(0.95f);
         burst.setDuration(0.2f);
         burst.setEnabled(true);
         burst.setTriggerMode(EffectInstance.TriggerMode.ONE_SHOT);

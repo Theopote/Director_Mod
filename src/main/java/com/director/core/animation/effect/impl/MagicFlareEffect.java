@@ -29,12 +29,16 @@ import java.util.Random;
  * </p>
  * <ul>
  * <li>intensity (float, 默认 1.0) - 粒子数量倍率</li>
- * <li>radius (float, 默认 0.55) - 环绕半径</li>
- * <li>height (float, 默认 0.55) - 竖直抖动范围</li>
- * <li>spinSpeed (float, 默认 1.5) - 旋转速度（圈/秒，近似）</li>
+ * <li>radius (float, 默认 0.45) - 环绕半径</li>
+ * <li>height (float, 默认 0.45) - 竖直抖动范围</li>
+ * <li>spinSpeed (float, 默认 1.2) - 旋转速度（圈/秒，近似）</li>
  * </ul>
  */
 public class MagicFlareEffect implements IBlockEffect {
+    private static final float DEFAULT_SPINSPEED = 1.2f;
+    private static final float DEFAULT_HEIGHT = 0.45f;
+    private static final float DEFAULT_RADIUS = 0.5f;
+    private static final float DEFAULT_INTENSITY = 0.6f;
 
     @Override
     public void render(ClientWorld world, BlockAnimationSnapshot snapshot, float t, EffectInstance inst,
@@ -49,10 +53,10 @@ public class MagicFlareEffect implements IBlockEffect {
         long seed = pos.asLong() ^ (long) (t * 1000000L);
         Random deterministicRandom = new Random(seed);
 
-        float intensity = EffectUIUtils.getFloat(inst.getParams(), "intensity", 0.6f, 0f, 5f);
-        float radius = EffectUIUtils.getFloat(inst.getParams(), "radius", 0.5f);
-        float height = EffectUIUtils.getFloat(inst.getParams(), "height", 0.45f);
-        float spinSpeed = EffectUIUtils.getFloat(inst.getParams(), "spinSpeed", 1.2f);
+        float intensity = EffectUIUtils.getFloat(inst.getParams(), "intensity", DEFAULT_INTENSITY, 0f, 5f);
+        float radius = EffectUIUtils.getFloat(inst.getParams(), "radius", DEFAULT_RADIUS);
+        float height = EffectUIUtils.getFloat(inst.getParams(), "height", DEFAULT_HEIGHT);
+        float spinSpeed = EffectUIUtils.getFloat(inst.getParams(), "spinSpeed", DEFAULT_SPINSPEED);
 
         // 轻量：每帧只刷少量粒子（连续触发也不会炸）
         int count = Math.clamp(Math.max(1, Math.min(3, (int) Math.ceil(1.5f * intensity))), 0, 40);
@@ -94,10 +98,10 @@ public class MagicFlareEffect implements IBlockEffect {
     public Map<String, Object> getDefaultParams() {
         Map<String, Object> params = new HashMap<>();
         // 默认更“克制”：强度更低、半径更小、抖动更少
-        params.put("intensity", 0.6f);
-        params.put("radius", 0.5f);
-        params.put("height", 0.45f);
-        params.put("spinSpeed", 1.2f);
+        params.put("intensity", DEFAULT_INTENSITY);
+        params.put("radius", DEFAULT_RADIUS);
+        params.put("height", DEFAULT_HEIGHT);
+        params.put("spinSpeed", DEFAULT_SPINSPEED);
         return params;
     }
 
@@ -110,28 +114,28 @@ public class MagicFlareEffect implements IBlockEffect {
 
         EffectUIHelper.label(EffectUiI18n.section(EffectType.MAGIC_FLARE));
 
-        float intensity = EffectUIUtils.getFloat(params, "intensity", 1.0f, 0f, 5f);
+        float intensity = EffectUIUtils.getFloat(params, "intensity", DEFAULT_INTENSITY, 0f, 5f);
         float[] intensityArr = { intensity };
         if (EffectUIHelper.dragFloat(EffectUiI18n.intensity(), intensityArr, 0.1f, 0.0f, 5.0f, "%.1f")) {
             params.put("intensity", intensityArr[0]);
             modified = true;
         }
 
-        float radius = EffectUIUtils.getFloat(params, "radius", 0.55f);
+        float radius = EffectUIUtils.getFloat(params, "radius", DEFAULT_RADIUS);
         float[] radiusArr = { radius };
         if (EffectUIHelper.dragFloat(EffectUiI18n.radius(), radiusArr, 0.02f, 0.05f, 2.0f, "%.2f")) {
             params.put("radius", radiusArr[0]);
             modified = true;
         }
 
-        float height = EffectUIUtils.getFloat(params, "height", 0.55f);
+        float height = EffectUIUtils.getFloat(params, "height", DEFAULT_HEIGHT);
         float[] heightArr = { height };
         if (EffectUIHelper.dragFloat(EffectUiI18n.heightJitter(), heightArr, 0.02f, 0.0f, 2.0f, "%.2f")) {
             params.put("height", heightArr[0]);
             modified = true;
         }
 
-        float spinSpeed = EffectUIUtils.getFloat(params, "spinSpeed", 1.5f);
+        float spinSpeed = EffectUIUtils.getFloat(params, "spinSpeed", DEFAULT_SPINSPEED);
         float[] speedArr = { spinSpeed };
         if (EffectUIHelper.dragFloat(EffectUiI18n.spinSpeed(), speedArr, 0.1f, 0.0f, 10.0f, "%.1f")) {
             params.put("spinSpeed", speedArr[0]);

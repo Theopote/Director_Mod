@@ -46,7 +46,8 @@ public class ImpactRippleEffect implements IBlockEffect {
         float heightOffset = EffectUIUtils.getFloat(inst.getParams(), "heightOffset", 0.05f);
 
         // 涟漪半径随时间扩张：0 -> 1.0
-        float currentRadius = radius * t;
+        boolean burst = inst.getTriggerMode() == EffectInstance.TriggerMode.ONE_SHOT;
+        float currentRadius = radius * (burst ? .15f : t);
 
         // 强度随时间衰减：t=0 时最密，t=1.0 时几乎消失
         float fade = 1.0f - t;
@@ -73,8 +74,8 @@ public class ImpactRippleEffect implements IBlockEffect {
             double oz = cz + Math.sin(angle) * r;
 
             // 涟漪粒子基本不动，或轻微向外漂移
-            double vx = Math.cos(angle) * 0.01;
-            double vz = Math.sin(angle) * 0.01;
+            double vx = Math.cos(angle) * (burst ? radius * .15 : .01);
+            double vz = Math.sin(angle) * (burst ? radius * .15 : .01);
             double vy = 0.01;
 
             if (com.director.core.animation.effect.BlockParticleBudget.acquire(world)) particleManager.addParticle(ParticleTypes.CLOUD, ox, cy, oz, vx, vy, vz);

@@ -17,6 +17,19 @@ public final class ActorEffectExportDiagnostics {
     public static void requireSupported(ActorTimelineSource source,float from,float to) {
         if(source==null) return;
         for(var owner:source.getTracks()) {
+            if (!owner.isMuted() && owner.isVisible()) {
+                for (var clip : owner.getClips()) {
+                    if (clip.getBoundContainerId() == null) continue;
+                    var config = clip.getAnimationConfig();
+                    float end = clip.getEndTime() + config.getDuration();
+                    if (clip.getStartTime() > to || end < from) continue;
+                    boolean particles = config.isWholeContainer()
+                            ? config.getWholeContainer().isDustEnabled()
+                            : config.getEffectsView().stream().anyMatch(e -> e != null && e.isEnabled());
+                    if (particles) throw new IllegalStateException(com.director.i18n.DirectorI18n.translate(
+                            "gui.director.video_export.error.block_particles", owner.getName(), clip.getLabel()));
+                }
+            }
             var track=owner.getActorTrackPayload();
             if(owner.isMuted() || track==null) continue;
             if(!ActorEventSources.collect(track,Math.max(0,from-10),to,t->t==ActionType.SPAWN_PARTICLE, true).isEmpty())

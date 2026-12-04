@@ -35,6 +35,10 @@ import java.util.Random;
  * </ul>
  */
 public class GlowPulseEffect implements IBlockEffect {
+    private static final boolean DEFAULT_CLOUD = false;
+    private static final int DEFAULT_PULSECOUNT = 2;
+    private static final float DEFAULT_RADIUS = 0.45f;
+    private static final float DEFAULT_INTENSITY = 0.6f;
 
     @Override
     public void render(ClientWorld world, BlockAnimationSnapshot snapshot, float t, EffectInstance inst,
@@ -49,14 +53,14 @@ public class GlowPulseEffect implements IBlockEffect {
         long seed = pos.asLong() ^ (long) (t * 1000000L);
         Random deterministicRandom = new Random(seed);
 
-        float intensity = EffectUIUtils.getFloat(inst.getParams(), "intensity", 0.6f, 0f, 5f);
-        float radius = EffectUIUtils.getFloat(inst.getParams(), "radius", 0.45f);
-        int pulseCount = Math.max(1, EffectUIUtils.getInt(inst.getParams(), "pulseCount", 2));
-        boolean cloud = EffectUIUtils.getBoolean(inst.getParams(), "cloud", false);
+        float intensity = EffectUIUtils.getFloat(inst.getParams(), "intensity", DEFAULT_INTENSITY, 0f, 5f);
+        float radius = EffectUIUtils.getFloat(inst.getParams(), "radius", DEFAULT_RADIUS);
+        int pulseCount = Math.max(1, EffectUIUtils.getInt(inst.getParams(), "pulseCount", DEFAULT_PULSECOUNT));
+        boolean cloud = EffectUIUtils.getBoolean(inst.getParams(), "cloud", DEFAULT_CLOUD);
 
         // 脉冲：0..1 内做 pulseCount 次 sin 波
         double wave = Math.sin(t * Math.PI * 2.0 * pulseCount);
-        double pulse = Math.max(0.0, wave); // 只取正半波，让“亮→暗”更明确
+        double pulse = inst.getTriggerMode() == EffectInstance.TriggerMode.ONE_SHOT ? 1 : Math.max(0.0, wave); // 只取正半波，让“亮→暗”更明确
 
         // 强度随脉冲衰减：避免持续刷
         int base = (int) Math.round((2.0 + 5.0 * pulse) * intensity);
@@ -102,10 +106,10 @@ public class GlowPulseEffect implements IBlockEffect {
     public Map<String, Object> getDefaultParams() {
         Map<String, Object> params = new HashMap<>();
         // 默认更“克制”：强度更低，且默认不附加 CLOUD
-        params.put("intensity", 0.6f);
-        params.put("radius", 0.45f);
-        params.put("pulseCount", 2);
-        params.put("cloud", false);
+        params.put("intensity", DEFAULT_INTENSITY);
+        params.put("radius", DEFAULT_RADIUS);
+        params.put("pulseCount", DEFAULT_PULSECOUNT);
+        params.put("cloud", DEFAULT_CLOUD);
         return params;
     }
 
@@ -118,28 +122,28 @@ public class GlowPulseEffect implements IBlockEffect {
 
         EffectUIHelper.label(EffectUiI18n.section(EffectType.GLOW_PULSE));
 
-        float intensity = EffectUIUtils.getFloat(params, "intensity", 1.0f, 0f, 5f);
+        float intensity = EffectUIUtils.getFloat(params, "intensity", DEFAULT_INTENSITY, 0f, 5f);
         float[] intensityArr = { intensity };
         if (EffectUIHelper.dragFloat(EffectUiI18n.intensity(), intensityArr, 0.1f, 0.0f, 5.0f, "%.1f")) {
             params.put("intensity", intensityArr[0]);
             modified = true;
         }
 
-        float radius = EffectUIUtils.getFloat(params, "radius", 0.45f);
+        float radius = EffectUIUtils.getFloat(params, "radius", DEFAULT_RADIUS);
         float[] radiusArr = { radius };
         if (EffectUIHelper.dragFloat(EffectUiI18n.radius(), radiusArr, 0.02f, 0.05f, 2.0f, "%.2f")) {
             params.put("radius", radiusArr[0]);
             modified = true;
         }
 
-        int pulseCount = Math.max(1, EffectUIUtils.getInt(params, "pulseCount", 2));
+        int pulseCount = Math.max(1, EffectUIUtils.getInt(params, "pulseCount", DEFAULT_PULSECOUNT));
         float[] pulseAsFloat = { (float) pulseCount };
         if (EffectUIHelper.dragFloat(EffectUiI18n.pulseCount(), pulseAsFloat, 1.0f, 1.0f, 10.0f, "%.0f")) {
             params.put("pulseCount", Math.max(1, Math.round(pulseAsFloat[0])));
             modified = true;
         }
 
-        boolean cloud = EffectUIUtils.getBoolean(params, "cloud", true);
+        boolean cloud = EffectUIUtils.getBoolean(params, "cloud", DEFAULT_CLOUD);
         boolean[] cloudArr = { cloud };
         if (EffectUIHelper.checkbox(EffectUiI18n.cloud(), cloudArr)) {
             params.put("cloud", cloudArr[0]);

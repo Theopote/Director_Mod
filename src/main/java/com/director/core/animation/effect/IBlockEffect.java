@@ -11,19 +11,21 @@ import java.util.Random;
  * 单个方块特效的接口。
  * 
  * <p>
- * 注意：render 在每一帧都会被调用，需要自行控制粒子数量/开销。
+ * CONTINUOUS 在窗口内逐帧调用；ONE_SHOT 每次越过阈值仅调用一次，t 为 0。
  * 
  * @author Director Team
  * @version 1.0
  */
 public interface IBlockEffect {
+    // ONE_SHOT is called once per threshold crossing with t=0. Implementations emit a complete
+    // burst whose particles carry their own motion. CONTINUOUS receives window progress 0..1.
 
     /**
      * 执行特效渲染/粒子生成逻辑。
      * 
      * @param world    客户端世界
      * @param snapshot 当前方块的动画采样快照（包含位置、状态、变换矩阵等）
-     * @param t        特效自身的内部进度 (0.0 -> 1.0)，由 startOffset 和 duration 映射得到
+     * @param t        CONTINUOUS 的窗口进度 (0..1)；ONE_SHOT 固定为 0，由粒子自身完成后续运动
      * @param inst     当前特效实例的配置（参数、ID等）
      * @param random   每个方块、每个特效实例独立的随机源
      */
