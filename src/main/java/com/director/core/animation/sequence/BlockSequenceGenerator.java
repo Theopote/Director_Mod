@@ -163,6 +163,7 @@ public final class BlockSequenceGenerator {
 
         FloodSeedMode seedMode = params.getFloodSeedMode();
         boolean reverse = params.isReverse();
+        boolean alternating = params.isAlternating();
         float weight = Math.max(0f, params.getPriorityWeight());
 
         // 1. 按 groupId 分组
@@ -247,16 +248,14 @@ public final class BlockSequenceGenerator {
                 componentOffset = maxDistInComponent + 1;
             }
 
-            // 4. 用 BFS 距离设置新 score
-            // 所有方块都应该被访问到了，不再需要 unreachableDist
+            // 4. 用 BFS 距离设置新 score。奇数层交替只翻转距离；倒序只翻转最终分一次。
+            // fillScore 留给 priorityWeight>=100 的比较器，倒序由比较器自己反向，不能再写进 fillScore。
             for (BlockSequenceItem item : groupItems) {
                 int dist = bfsDistance.getOrDefault(item.getPos(), 0); // 不应该发生
                 float bfsScore = (float) dist;
-                // 重新计算 finalScore = flowScore(groupId) * weight + bfsScore
+                if (alternating && (groupId & 1) != 0) bfsScore = -bfsScore;
                 float finalScore = (float) groupId * weight + bfsScore;
-                if (reverse) {
-                    finalScore = -finalScore;
-                }
+                if (reverse) finalScore = -finalScore;
                 item.setScore(finalScore);
                 item.setFillScore(bfsScore);
             }

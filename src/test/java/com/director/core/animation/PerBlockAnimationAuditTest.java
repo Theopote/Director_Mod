@@ -188,6 +188,59 @@ class PerBlockAnimationAuditTest {
         BlockAnimationEngine.resetEffects();
     }
 
+    @Test void instantExitOneShotSeesCompletedProgressAfterPrime() throws Exception {
+        BlockAnimationEngine.resetEffects();
+        var config = ClipAnimationConfig.defaultConfig();
+        config.setMode(AnimationMode.INSTANT);
+        config.setPhase(ClipAnimationConfig.AnimationPhase.EXIT);
+        var effect = new EffectInstance(EffectType.DUST_BURST);
+        effect.setTriggerMode(EffectInstance.TriggerMode.ONE_SHOT);
+        effect.setPhase(EffectInstance.EffectPhase.EXIT);
+        effect.setStartOffset(0.85f);
+        config.addEffect(effect);
+        assertFalse(BlockAnimationEngine.oneShotsArmed(BlockPos.ORIGIN, config));
+        BlockAnimationEngine.primeEffectsBeforeStart(BlockPos.ORIGIN, config, 0);
+        assertTrue(BlockAnimationEngine.oneShotsArmed(BlockPos.ORIGIN, config));
+        assertEquals(-1f, gateProgress(), 0f);
+        var entry = new BlockSequenceEntry(BlockPos.ORIGIN, 0, 0, 0);
+        var snapshot = BlockAnimationEngine.sample(BlockPos.ORIGIN, null, config, entry, 0, 2, 0, 1);
+        assertFalse(snapshot.isVisible());
+        assertEquals(1f, snapshot.getRawProgress(), 0f);
+        assertEquals(1f, gateProgress(), 0f);
+        BlockAnimationEngine.resetEffects();
+    }
+
+    @Test void instantExitLeavesEnterPhaseGatesUntouched() throws Exception {
+        BlockAnimationEngine.resetEffects();
+        var config = ClipAnimationConfig.defaultConfig();
+        config.setMode(AnimationMode.INSTANT);
+        config.setPhase(ClipAnimationConfig.AnimationPhase.EXIT);
+        var effect = new EffectInstance(EffectType.FLASH_WHITE);
+        effect.setTriggerMode(EffectInstance.TriggerMode.ONE_SHOT);
+        effect.setPhase(EffectInstance.EffectPhase.ENTER);
+        config.addEffect(effect);
+        BlockAnimationEngine.primeEffectsBeforeStart(BlockPos.ORIGIN, config, 0);
+        var entry = new BlockSequenceEntry(BlockPos.ORIGIN, 0, 0, 0);
+        BlockAnimationEngine.sample(BlockPos.ORIGIN, null, config, entry, 0, 2, 0, 1);
+        assertEquals(-1f, gateProgress(), 0f);
+        effect.setEnabled(false);
+        assertTrue(BlockAnimationEngine.oneShotsArmed(BlockPos.ORIGIN, config));
+        assertTrue(BlockAnimationEngine.oneShotsArmed(BlockPos.ORIGIN, ClipAnimationConfig.defaultConfig()));
+        BlockAnimationEngine.resetEffects();
+    }
+
+    private static float gateProgress() throws Exception {
+        var gate = Class.forName(BlockAnimationEngine.class.getName() + "$EffectRuntimeGate");
+        var statesField = gate.getDeclaredField("STATES");
+        statesField.setAccessible(true);
+        var states = (Map<?, ?>) statesField.get(null);
+        assertEquals(1, states.size());
+        var state = states.values().iterator().next();
+        var progress = state.getClass().getDeclaredField("lastTRaw");
+        progress.setAccessible(true);
+        return progress.getFloat(state);
+    }
+
     @Test void resettingEffectsRearmsGatesAndTimelineCleanupClock() throws Exception {
         var gate = Class.forName(BlockAnimationEngine.class.getName() + "$EffectRuntimeGate");
         var get = gate.getDeclaredMethod("get", long.class, java.util.UUID.class, float.class); get.setAccessible(true);

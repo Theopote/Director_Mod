@@ -1,6 +1,10 @@
 package com.director.core.animation;
 
 import com.director.core.animation.sequence.*;
+import com.director.core.animation.sequence.evaluator.FillType;
+import com.director.core.animation.sequence.evaluator.FloodSeedMode;
+import com.director.core.animation.sequence.evaluator.FlowType;
+import com.director.core.animation.sequence.evaluator.OriginType;
 import com.director.core.container.AnimationMode;
 import com.director.core.container.Container;
 import com.director.timeline.model.TimelineClip;
@@ -139,6 +143,56 @@ class PerBlockScheduleTest {
         params.setReverse(true);
         ordered = BlockSequenceGenerator.generate(null, container, params);
         assertEquals(List.of(upperLayer, lowerLayer), ordered.stream().map(BlockSequenceEntry::getPos).toList());
+    }
+
+    @Test void floodAlternatingReversesOddLayersOnce() {
+        var floor = new BlockPos(0, 0, 0);
+        var west = new BlockPos(0, 1, 0);
+        var center = new BlockPos(1, 1, 0);
+        var east = new BlockPos(2, 1, 0);
+        var container = new Container("flood");
+        container.addBlocks(List.of(floor, west, center, east));
+        var params = new SequenceParameters();
+        params.setFlowType(FlowType.PLANAR);
+        params.setFillType(FillType.FLOOD);
+        params.setFloodSeedMode(FloodSeedMode.LAYER_CENTER);
+        params.setOriginType(OriginType.BOTTOM_CENTER);
+        params.setPlaneYaw(0);
+        params.setPlanePitch(90);
+        params.setPriorityWeight(20);
+
+        var forward = positions(container, params);
+        assertEquals(floor, forward.getFirst());
+        assertTrue(forward.indexOf(center) < forward.indexOf(west));
+        assertTrue(forward.indexOf(center) < forward.indexOf(east));
+
+        params.setAlternating(true);
+        var alternating = positions(container, params);
+        assertEquals(floor, alternating.getFirst());
+        assertTrue(alternating.indexOf(center) > alternating.indexOf(west));
+        assertTrue(alternating.indexOf(center) > alternating.indexOf(east));
+
+        params.setReverse(true);
+        var reversed = positions(container, params);
+        assertTrue(reversed.indexOf(center) < reversed.indexOf(west));
+        assertTrue(reversed.indexOf(center) < reversed.indexOf(east));
+        assertTrue(reversed.indexOf(floor) > reversed.indexOf(center));
+
+        params.setPriorityWeight(100);
+        params.setReverse(false);
+        var strict = positions(container, params);
+        assertEquals(floor, strict.getFirst());
+        assertTrue(strict.indexOf(center) > strict.indexOf(west));
+
+        params.setReverse(true);
+        var strictReverse = positions(container, params);
+        assertTrue(strictReverse.indexOf(center) < strictReverse.indexOf(west));
+        assertTrue(strictReverse.indexOf(center) < strictReverse.indexOf(east));
+        assertTrue(strictReverse.indexOf(floor) > strictReverse.indexOf(center));
+    }
+
+    private static List<BlockPos> positions(Container container, SequenceParameters params) {
+        return BlockSequenceGenerator.generate(null, container, params).stream().map(BlockSequenceEntry::getPos).toList();
     }
 
     @Test void spiralFillAdvancesOutwardAndAroundTheOrigin() {

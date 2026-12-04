@@ -101,6 +101,22 @@ public final class BlockAnimationEngine {
         }
     }
 
+    /**
+     * True when every enabled one-shot already has a gate, or when the clip has none.
+     * An unarmed opening frame may still prime; an armed one must not prime again.
+     */
+    public static boolean oneShotsArmed(BlockPos pos, ClipAnimationConfig config) {
+        if (pos == null || config == null || config.getEffects().isEmpty()) return true;
+        long posLong = pos.asLong();
+        for (var effect : config.getEffects()) {
+            if (effect == null || !effect.isEnabled()
+                    || effect.getTriggerMode() != EffectInstance.TriggerMode.ONE_SHOT) continue;
+            var state = EffectRuntimeGate.STATES.get(new EffectRuntimeGate.Key(posLong, effect.getId()));
+            if (state == null || !state.initialized) return false;
+        }
+        return true;
+    }
+
     /** Clear frame-dependent effects when switching projects, seeking backward or restarting playback. */
     public static void resetEffects() {
         EffectRuntimeGate.STATES.clear();
@@ -170,12 +186,19 @@ public final class BlockAnimationEngine {
                 // EXIT：在 blockStartTime 之前完全可见，之后隐藏（由上层移除）
                 if (now >= blockStartTime) {
                     snapshot.markHidden();
+                    // The hidden pose is progress 0. One-shots still need the completed exit progress.
+                    snapshot.setRawProgress(1.0f);
+                    snapshot.setEasedProgress(1.0f);
+                    snapshot.setAnimationFinished(true);
+                    snapshot.setSequenceNormalizedTime(seqNormalizedTime);
+                    if (emitEffects && TimelineSamplingContext.current().allowsParticles()) {
+                        applyEffectsSafe(snapshot, config, now, randomSeed);
+                    }
                 } else {
                     snapshot.markFullyVisible();
                     snapshot.setSequenceNormalizedTime(seqNormalizedTime);
                     snapshot.setTransform(null); // null = identity
                     snapshot.setAlpha(1.0f);
-                    // EXIT 阶段不应用特效（因为方块即将被移除）
                 }
             } else {
                 // ENTER：在 blockStartTime 之前隐藏，之后完全可见

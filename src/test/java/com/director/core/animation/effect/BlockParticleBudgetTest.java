@@ -3,11 +3,31 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 class BlockParticleBudgetTest {
     @Test void capsAllEffectsTogetherAndResetsOnTickOrWorldChange() {
+        BlockParticleBudget.endWave();
         Object world = new Object();
         for (int i=0;i<BlockParticleBudget.LIMIT;i++) assertTrue(BlockParticleBudget.acquire(world, 1));
         assertFalse(BlockParticleBudget.acquire(world, 1));
         assertTrue(BlockParticleBudget.acquire(world, 2));
         assertTrue(BlockParticleBudget.acquire(new Object(), 2));
+    }
+
+    @Test void simultaneousEmittersShareTheWindowAndReleaseIt() {
+        Object world = new Object();
+        try {
+            BlockParticleBudget.nextEmitter(100);
+            int first = 0;
+            while (BlockParticleBudget.acquire(world, 9)) first++;
+            assertEquals(20, first);
+            BlockParticleBudget.nextEmitter(99);
+            int second = 0;
+            while (BlockParticleBudget.acquire(world, 9)) second++;
+            assertEquals(20, second);
+            BlockParticleBudget.endWave();
+            assertTrue(BlockParticleBudget.acquire(world, 9));
+            assertTrue(BlockParticleBudget.acquire(world, 9));
+        } finally {
+            BlockParticleBudget.endWave();
+        }
     }
     @Test void parametersRejectNonFiniteAndClampHugeIntensity() {
         var params = new java.util.HashMap<String,Object>();

@@ -435,12 +435,61 @@ public class TimelineClipBlockController {
     private long lastPerfLogMs = 0L;
     private float lastPerBlockEffectTime = Float.NaN;
     private boolean perBlockEffectsPlaying;
+    /** Anchor used when a playback run has no stored effect sample yet. NaN on later frames. */
+    private float effectsStepFrom = Float.NaN;
 
     private void resetPerBlockEffects() {
         BlockAnimationEngine.resetEffects();
         perBlockEffectSampleTime.clear();
         lastPerBlockEffectTime = Float.NaN;
         perBlockEffectsPlaying = false;
+    }
+
+    /** Prime when playback reaches a block start, including an opening frame parked on that start. */
+    static boolean shouldPrimePerBlockEffects(float previous, float current, float start, boolean armed) {
+        if (!Float.isFinite(previous) || !Float.isFinite(current) || !Float.isFinite(start)) return false;
+        return current >= start && (previous < start || previous <= start && !armed);
+    }
+
+    /** Sample a skipped end. An instant opening also samples when this iteration just primed it. */
+    static boolean shouldSampleEffectEdge(float previous, float current, float end, boolean instant, boolean primedNow) {
+        if (!Float.isFinite(previous) || !Float.isFinite(current) || !Float.isFinite(end)) return false;
+        return current >= end && (previous < end || instant && primedNow);
+    }
+
+    record EffectSamplePlan(boolean prime, boolean edge) {}
+
+    /** Prime only when this same visit also samples, so a one-shot gate is not consumed unused. */
+    static EffectSamplePlan effectSamplePlan(float previous, float current, float start, float end,
+            boolean instant, boolean armed, boolean renderSamples) {
+        boolean wantPrime = shouldPrimePerBlockEffects(previous, current, start, armed);
+        boolean crossedEnd = shouldSampleEffectEdge(previous, current, end, instant, wantPrime);
+        return new EffectSamplePlan(wantPrime && (crossedEnd || renderSamples), crossedEnd && !renderSamples);
+    }
+
+    private static boolean blockRendersEffectSample(Set<BlockPos> visibleBlocks, BlockPos pos, float current,
+            float start, float end, boolean instant) {
+        if (visibleBlocks == null || pos == null || !visibleBlocks.contains(pos)) return false;
+        if (instant) return Math.abs(current - start) <= com.director.core.animation.AnimationConstants.TIME_EPSILON;
+        return current >= start && current < end;
+    }
+
+    private static int countParticleEmitters(List<BlockSequenceEntry> entries, List<PerBlockFrameRanges.Range> ranges,
+            com.director.core.animation.PerBlockAnimationTiming.Layout timing, Set<BlockPos> visibleBlocks,
+            Float previousEffectsTime, float currentTime, boolean instant, ClipAnimationConfig config) {
+        int count = 0;
+        for (var range : ranges) for (int index = range.from(); index < range.to(); index++) {
+            var entry = entries.get(index);
+            if (entry == null || entry.getPos() == null) continue;
+            var window = timing.window(entry.getNormalizedTime());
+            boolean renderSamples = blockRendersEffectSample(visibleBlocks, entry.getPos(), currentTime,
+                    window.start(), window.end(), instant);
+            float anchor = previousEffectsTime == null ? Float.NaN : previousEffectsTime;
+            boolean armed = previousEffectsTime != null && BlockAnimationEngine.oneShotsArmed(entry.getPos(), config);
+            var plan = effectSamplePlan(anchor, currentTime, window.start(), window.end(), instant, armed, renderSamples);
+            if (plan.edge() || renderSamples) count++;
+        }
+        return count;
     }
 
     private TimelineClipBlockController() {
@@ -744,6 +793,11 @@ public class TimelineClipBlockController {
             if (wholeEffectCursor.shouldClearEffects(scrubbing))
                 com.director.core.animation.WholeContainerImpactRingPlayer.clear();
             // Stateless poses can seek freely; particle gates belong to one forward playback run.
+            // A pause or loop clears the stored sample. Keep a parked time that is still
+            // behind the playhead; after a rewind the anchor is this frame, not the future time.
+            float parkedEffectTime = lastPerBlockEffectTime;
+            boolean wasPlayingEffects = perBlockEffectsPlaying;
+            boolean rewound = Float.isFinite(parkedEffectTime) && currentTime < parkedEffectTime;
             boolean finalAdvancingFrame = perBlockEffectsPlaying && currentTime > lastPerBlockEffectTime;
             effectsFrame = !scrubbing && (playing || finalAdvancingFrame);
             if (!effectsFrame || !perBlockEffectsPlaying || currentTime < lastPerBlockEffectTime) {
@@ -751,6 +805,10 @@ public class TimelineClipBlockController {
             }
             lastPerBlockEffectTime = currentTime;
             perBlockEffectsPlaying = playing && !scrubbing;
+            boolean openingRun = effectsFrame && (!wasPlayingEffects || rewound);
+            effectsStepFrom = openingRun
+                    ? (Float.isFinite(parkedEffectTime) && parkedEffectTime <= currentTime ? parkedEffectTime : currentTime)
+                    : Float.NaN;
         }
         boolean previewMode = !effectsFrame;
         boolean previewTimeChanged = Float.isNaN(lastHandledPreviewTime)
@@ -1860,18 +1918,31 @@ public class TimelineClipBlockController {
         ClipAnimationConfig.AnimationPhase phase = config.getPhase();
         var timing = com.director.core.animation.PerBlockAnimationTiming.layout(config, clipStart, clipEnd, sequenceEntries.getFirst());
         Float previousEffectsTime = previewMode ? null : perBlockEffectSampleTime.put(clip, currentTime);
+        if (previousEffectsTime == null && !previewMode && Float.isFinite(effectsStepFrom)) {
+            previousEffectsTime = effectsStepFrom;
+        }
         boolean isInstant = config.getMode() == com.director.core.container.AnimationMode.INSTANT;
         int[] visibleRange = null;
         var cache = sequenceCacheByClip.get(clip);
         if (cache != null && cache.entries == sequenceEntries)
             visibleRange = cache.visibility.entryRange(visibleBlocks);
+        // An opening frame parked on a boundary still has to visit that boundary.
+        Float rangePrevious = previousEffectsTime;
+        if (rangePrevious != null && !(currentTime > rangePrevious)) rangePrevious = Math.nextDown(currentTime);
+        boolean hasEffects = !config.getEffects().isEmpty();
         var ranges = PerBlockFrameRanges.select(sequenceEntries, timing, currentTime,
-                config.getEffects().isEmpty() ? null : previousEffectsTime,
+                hasEffects ? rangePrevious : null,
                 phase == ClipAnimationConfig.AnimationPhase.EXIT, isInstant,
                 visibleRange != null ? visibleRange[0] : 0,
                 visibleRange != null ? visibleRange[1] : sequenceEntries.size());
         int registeredEntries = 0;
         for (var range : ranges) frameSequenceVisits += range.to() - range.from();
+        boolean shareParticles = !previewMode && hasEffects;
+        int emittersLeft = shareParticles
+                ? countParticleEmitters(sequenceEntries, ranges, timing, visibleBlocks, previousEffectsTime,
+                        currentTime, isInstant, config)
+                : 0;
+        try {
         // Merge render and event ranges so each position keeps its original event/sample ordering.
         for (var range : ranges) for (int index = range.from(); index < range.to(); index++) {
             BlockSequenceEntry entry = sequenceEntries.get(index);
@@ -1879,12 +1950,20 @@ public class TimelineClipBlockController {
                 continue;
             }
             BlockPos pos = entry.getPos();
-            if (pos != null && !config.getEffects().isEmpty() && previousEffectsTime != null) {
+            if (pos != null && hasEffects) {
                 var effectWindow = timing.window(entry.getNormalizedTime());
-                if (previousEffectsTime < effectWindow.start() && currentTime >= effectWindow.start())
-                    BlockAnimationEngine.primeEffectsBeforeStart(pos, config, currentTime);
-                var end = effectWindow.end();
-                if (previousEffectsTime < end && currentTime >= end) {
+                float blockStart = effectWindow.start();
+                float blockEnd = effectWindow.end();
+                boolean renderSamples = blockRendersEffectSample(visibleBlocks, pos, currentTime, blockStart, blockEnd, isInstant);
+                float anchor = previousEffectsTime == null ? Float.NaN : previousEffectsTime;
+                boolean armed = previousEffectsTime != null && BlockAnimationEngine.oneShotsArmed(pos, config);
+                var plan = effectSamplePlan(anchor, currentTime, blockStart, blockEnd, isInstant, armed, renderSamples);
+                if (shareParticles && (plan.edge() || renderSamples)) {
+                    com.director.core.animation.effect.BlockParticleBudget.nextEmitter(emittersLeft);
+                    emittersLeft = Math.max(1, emittersLeft - 1);
+                }
+                if (plan.prime()) BlockAnimationEngine.primeEffectsBeforeStart(pos, config, currentTime);
+                if (plan.edge()) {
                     var source = resolveBlockStateForRender(container, pos);
                     if (source != null)
                         BlockAnimationEngine.sample(pos, source, config, entry, clipStart, clipEnd, currentTime,
@@ -2019,6 +2098,9 @@ public class TimelineClipBlockController {
             visualStateManager.addRenderEntry(renderEntry, container.getId(), level);
             if (staticEntries != null) staticEntries.add(renderEntry);
             registeredEntries++;
+        }
+        } finally {
+            if (shareParticles) com.director.core.animation.effect.BlockParticleBudget.endWave();
         }
 
         if (staticWrites != null) {
