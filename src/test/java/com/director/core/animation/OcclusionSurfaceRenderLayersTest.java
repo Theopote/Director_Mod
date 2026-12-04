@@ -19,4 +19,10 @@ class OcclusionSurfaceRenderLayersTest {
         assertSame(VertexFormats.POSITION_COLOR_TEXTURE_LIGHT_NORMAL, nativeLayer.getVertexFormat());
         assertEquals(Identifier.ofVanilla("core/terrain"), nativeLayer.getRenderPipeline().getVertexShader());
     }
+
+    @Test void fadedLayersParticipateInNativeQuadSorting() {
+        assertTrue(WholeContainerRenderLayers.FADED.isTranslucent());
+        assertTrue(WholeContainerRenderLayers.FADED_NO_DEPTH.isTranslucent());
+        assertFalse(WholeContainerRenderLayers.FADED_NO_DEPTH.getRenderPipeline().isWriteDepth());
+    }
 }

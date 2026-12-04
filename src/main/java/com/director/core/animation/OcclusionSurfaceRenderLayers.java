@@ -8,6 +8,7 @@ import net.minecraft.client.render.*;
 import net.minecraft.util.Identifier;
 
 /** Tile metadata uses the otherwise unused overlay/normal attributes; color and light remain native. */
+// Keep translucent=true: Immediate.draw uses it to sort quads with the active projection sorter.
 final class OcclusionSurfaceRenderLayers {
     private static final RenderLayer TILED_DEPTH = create(true, true);
     private static final RenderLayer TILED_NO_DEPTH = create(true, false);

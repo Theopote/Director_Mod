@@ -61,7 +61,10 @@ public abstract class WorldRendererMixin {
 
     @Inject(method = "scheduleChunkRender(IIIZ)V", at = @At("HEAD"))
     private void director$invalidateCachedLight(int x, int y, int z, boolean important, CallbackInfo ci) {
-        com.director.core.animation.StaticSectionMeshRenderer.invalidate();
+        var invalidation = com.director.core.container.visibility.ClientSectionInvalidation.getInstance();
+        // Neighbor lighting/AO can affect faces across a section boundary.
+        for (int dx=-1;dx<=1;dx++) for (int dy=-1;dy<=1;dy++) for (int dz=-1;dz<=1;dz++)
+            invalidation.invalidate(world, net.minecraft.util.math.ChunkSectionPos.asLong(x+dx,y+dy,z+dz));
     }
 
     @Inject(method = "updateChunks", at = @At("HEAD"))

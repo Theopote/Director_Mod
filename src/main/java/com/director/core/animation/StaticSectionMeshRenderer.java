@@ -37,6 +37,7 @@ public final class StaticSectionMeshRenderer {
         final Map<BlockPos, BlockState> states;
         final Map<Long, List<RenderEntry>> sections = new LinkedHashMap<>();
         final Map<Long, Mesh> meshes = new HashMap<>();
+        final Map<Long, Object> lightTokens = new HashMap<>();
         StaticMeshMembership membership;
         final long version;
         Assembly(Map<BlockPos, BlockState> states, long version) { this.states = states; this.version = version; }
@@ -124,6 +125,12 @@ public final class StaticSectionMeshRenderer {
                     continue;
                 }
                 var mesh = assembly.meshes.get(section.getKey());
+                var invalidation = com.director.core.container.visibility.ClientSectionInvalidation.getInstance();
+                if (mesh != null && !invalidation.unchanged(currentWorld, section.getKey(),
+                        assembly.lightTokens.get(section.getKey()))) {
+                    gpu.invalidate(mesh.key()); assembly.meshes.remove(section.getKey());
+                    assembly.lightTokens.remove(section.getKey()); mesh = null;
+                }
                 if (mesh != null && mesh.indices() < 0) {
                     if (!gpu.hasCapacity(mesh.bytes())) continue;
                     mesh = null;
@@ -142,6 +149,7 @@ public final class StaticSectionMeshRenderer {
                     built++; builds++;
                     if (mesh == null) continue;
                     assembly.meshes.put(section.getKey(), mesh);
+                    assembly.lightTokens.put(section.getKey(), invalidation.token(currentWorld, section.getKey()));
                 } else hits++;
                 if (mesh.indices() < 0) continue;
                 var origin = ChunkSectionPos.from(section.getKey()).getMinPos();
