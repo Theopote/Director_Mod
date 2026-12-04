@@ -3147,5 +3147,6 @@
   "gui.director.actor.look_at.clear": "清除注视目标",
   "gui.director.animation.fall.fade_in": "下落时淡入",
   "gui.director.help.link_failed": "无法打开浏览器，请手动访问：%s",
-  "gui.director.timeline.container_drop_rejected": "无法放入该轨道：请暂停播放，并检查轨道类型、锁定状态和容器是否已绑定。"
+  "gui.director.timeline.container_drop_rejected": "无法放入该轨道：请暂停播放，并检查轨道类型、锁定状态和容器是否已绑定。",
+  "gui.director.video_export.ffmpeg_checking": "正在后台检测 FFmpeg…"
 }

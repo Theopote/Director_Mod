@@ -64,7 +64,7 @@ final class StagedVideoOutput implements AutoCloseable {
             throw new IOException("输出目标不是普通文件：" + target);
     }
 
-    private static void validateFramesDirectory(Path directory) throws IOException {
+    static void validateFramesDirectory(Path directory) throws IOException {
         if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS))
             throw new IOException("PNG 序列输出目标不是普通目录：" + directory);
         try (var files = Files.list(directory)) {

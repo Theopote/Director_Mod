@@ -3147,5 +3147,6 @@
   "gui.director.actor.look_at.clear": "Clear look target",
   "gui.director.animation.fall.fade_in": "Fade in while falling",
   "gui.director.help.link_failed": "Could not open the browser. Open this address manually: %s",
-  "gui.director.timeline.container_drop_rejected": "Cannot drop here. Pause playback and check track type, locks, and existing container bindings."
+  "gui.director.timeline.container_drop_rejected": "Cannot drop here. Pause playback and check track type, locks, and existing container bindings.",
+  "gui.director.video_export.ffmpeg_checking": "Checking FFmpeg in the background…"
 }

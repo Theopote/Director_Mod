@@ -68,6 +68,8 @@ public final class VideoExportDialog {
     private static String pendingOverwriteWarning = null;
 
     // FFmpeg 状态缓存（仅用于 UI 展示/校验）
+    private record FFmpegProbe(FFmpegLocator.Result result, boolean executable) {}
+    private static java.util.concurrent.CompletableFuture<FFmpegProbe> ffmpegProbe;
     private static boolean ffmpegChecked = false;
     private static boolean ffmpegOk = false;
     private static String ffmpegPath = null;
@@ -87,6 +89,7 @@ public final class VideoExportDialog {
         shouldOpen = true;
         lastError = null;
         ffmpegChecked = false;
+        ffmpegProbe = null;
         ffmpegOk = false;
         ffmpegPath = null;
         ffmpegError = null;
@@ -372,6 +375,10 @@ public final class VideoExportDialog {
                 validation = com.director.export.video.ExportDiskSpace.error(settings,
                         exportModel == null ? 10f : exportModel.getDuration());
             }
+            if (validation == null && settings.format == VideoExportSettings.FORMAT_PNG_SEQUENCE) {
+                try { com.director.export.video.PngSequenceEncoder.validateExistingTarget(settings.getOutputPathAsPath()); }
+                catch (java.io.IOException | RuntimeException failure) { validation = failure.getMessage(); }
+            }
             if (validation != null) {
                 lastError = validation;
             } else if (settings.format == VideoExportSettings.FORMAT_H264_MP4 && !ensureFFmpegReady()) {
@@ -600,6 +607,8 @@ public final class VideoExportDialog {
         ImGui.sameLine();
         if (ffmpegOk) {
             UITheme.colored(UITheme.Semantic.SUCCESS, Icons.CHECK + " " + tr("ready"));
+        } else if (!ffmpegChecked) {
+            UITheme.colored(UITheme.Semantic.INFO, tr("ffmpeg_checking"));
         } else {
             UITheme.colored(UITheme.Semantic.DANGER, Icons.ERROR + " " + tr("unavailable"));
         }
@@ -611,25 +620,33 @@ public final class VideoExportDialog {
             ImGui.textDisabled(ffmpegError);
         }
 
+        ImGui.beginDisabled(!ffmpegChecked);
         if (ImGui.button(Icons.REFRESH + " " + tr("check_again"))) {
             ffmpegChecked = false;
+            ffmpegProbe = null;
             ensureFFmpegReady();
         }
+        ImGui.endDisabled();
     }
 
     private static boolean ensureFFmpegReady() {
-        ffmpegChecked = true;
-        ffmpegOk = false;
-        ffmpegPath = null;
-        ffmpegError = null;
-
-        FFmpegLocator.Result result = FFmpegLocator.resolve();
-        ffmpegPath = result.path();
-
-        if (FFmpegLocator.verifyExecutable(ffmpegPath)) {
-            ffmpegOk = true;
-            return true;
+        if (ffmpegChecked) return ffmpegOk;
+        if (ffmpegProbe == null) {
+            ffmpegError = tr("ffmpeg_checking");
+            ffmpegProbe = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                var result = FFmpegLocator.resolve();
+                return new FFmpegProbe(result, FFmpegLocator.verifyExecutable(result.path()));
+            });
         }
+        if (!ffmpegProbe.isDone()) return false;
+        ffmpegChecked = true;
+        final FFmpegProbe probe;
+        try { probe = ffmpegProbe.join(); }
+        catch (RuntimeException failure) { ffmpegOk = false; ffmpegError = tr("ffmpeg_cannot_run"); return false; }
+        var result = probe.result();
+        ffmpegPath = result.path();
+        ffmpegOk = probe.executable();
+        if (ffmpegOk) { ffmpegError = null; return true; }
 
         if (result.isPathFallback()) {
             ffmpegError = tr("ffmpeg_not_found");

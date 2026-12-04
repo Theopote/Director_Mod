@@ -21,6 +21,7 @@ public class AddPathClipCommand extends BaseTimelineCommand {
     private final TimelineTrack track;
     private final CameraPathClip clip;
     private boolean added;
+    private com.director.timeline.model.camera.CameraKeyframe entryKey;
     
     public AddPathClipCommand(TimelineModel model, TimelineTrack track, CameraPathClip clip) {
         super(model, "path_clip_added");
@@ -57,9 +58,25 @@ public class AddPathClipCommand extends BaseTimelineCommand {
             }
         }
         
+        if (track.getCameraPathClips().isEmpty() && !track.hasAutomationKeyframes()
+                && !(clip instanceof com.director.timeline.model.camera.path.CustomPathClip)) {
+            if (entryKey == null) {
+                var seed = com.director.timeline.playback.camera.CameraRuntime.getInstance().getCurrentSample();
+                if (seed == null) seed = com.director.timeline.playback.camera.CameraSample.EMPTY;
+                entryKey = new com.director.timeline.model.camera.CameraKeyframe("Camera entry",clip.getStartTime());
+                var position = seed.position();
+                entryKey.setPosition(new org.joml.Vector3f((float)position.x,(float)position.y,(float)position.z));
+                entryKey.setRotation(new org.joml.Vector3f(seed.yaw(),seed.pitch(),seed.roll()));
+                entryKey.setFov(seed.fov());entryKey.setNearPlane(seed.nearPlane());entryKey.setFarPlane(seed.farPlane());
+                entryKey.setDepthOfFieldEnabled(seed.depthOfFieldEnabled());entryKey.setFocusDistance(seed.focusDistance());entryKey.setAperture(seed.aperture());
+                com.director.timeline.playback.camera.TimelineCameraController.getInstance().captureFromCurrentCamera(entryKey);
+            }
+            track.addAutomationKeyframe(entryKey);
+        }
         track.addCameraPathClip(clip);
         added = track.getCameraPathClips().contains(clip);
         if (!added) {
+            if (entryKey != null) track.removeAutomationKeyframe(entryKey.getId());
             setResult(TimelineCommand.Result.NO_CHANGE);
         }
         
@@ -75,6 +92,7 @@ public class AddPathClipCommand extends BaseTimelineCommand {
         }
 
         track.removeCameraPathClip(clip);
+        if (entryKey != null) track.removeAutomationKeyframe(entryKey.getId());
         added = false;
         
         // ⭐ 性能优化：BaseTimelineCommand.undo() 已经会调用 notifyModelChanged() → markDirty()

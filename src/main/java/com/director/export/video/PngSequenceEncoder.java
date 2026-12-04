@@ -25,6 +25,12 @@ public final class PngSequenceEncoder implements VideoEncoder {
     private int encodedFrames;
     private int padWidth = 5;
 
+    public static void validateExistingTarget(Path requested) throws IOException {
+        Path target = StagedVideoOutput.sequenceTarget(requested);
+        if (java.nio.file.Files.exists(target, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+            StagedVideoOutput.validateFramesDirectory(target);
+    }
+
     @Override
     public void init(VideoExportSettings settings, int totalFrames) throws IOException {
         if (settings == null || settings.outputPath == null || settings.outputPath.isBlank()) {

@@ -56,11 +56,12 @@ public final class VideoExportTask implements Runnable {
             ExportDiskSpace.require(settings, timelineDuration);
             notifyProgress(0f, DirectorI18n.translate("gui.director.video_export.progress.total", totalFrames));
 
+            float audioWeight = settings.format == VideoExportSettings.FORMAT_H264_MP4 && settings.enableAudio ? .1f : 0f;
             // 1) 导出音频（可选，仅 MP4 有意义）
             if (settings.format == VideoExportSettings.FORMAT_H264_MP4 && settings.enableAudio) {
                 notifyProgress(0f, DirectorI18n.translate("gui.director.video_export.progress.audio"));
                 AudioExporter audioExporter = new TimelineAudioExporter(manager::checkCanceled, progress ->
-                        notifyProgress(0f, DirectorI18n.translate("gui.director.video_export.progress.mix", Math.round(progress * 100))));
+                        notifyProgress((float)Math.clamp(progress,0d,1d) * audioWeight, DirectorI18n.translate("gui.director.video_export.progress.mix", Math.round(progress * 100))));
                 audioWav = audioExporter.exportWav(settings, startTime, endTime);
             }
 
@@ -97,7 +98,7 @@ public final class VideoExportTask implements Runnable {
                 float progress = (frameIndex + 1) / (float) totalFrames;
                 double seconds = Math.max(0.001, (System.nanoTime() - renderStarted) / 1_000_000_000.0);
                 double rate = (frameIndex + 1) / seconds;
-                notifyProgress(progress, DirectorI18n.translate("gui.director.video_export.progress.frame",
+                notifyProgress(audioWeight + (1-audioWeight)*progress, DirectorI18n.translate("gui.director.video_export.progress.frame",
                         frameIndex + 1, totalFrames, rate, (totalFrames - frameIndex - 1) / rate));
             }
 
