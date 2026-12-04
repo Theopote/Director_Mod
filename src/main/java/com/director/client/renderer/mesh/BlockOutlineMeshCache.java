@@ -38,11 +38,13 @@ public final class BlockOutlineMeshCache {
     private Mesh cachedMesh;
     private int cachedHash;
     private long cachedVersion = Long.MIN_VALUE;
+    private java.lang.ref.WeakReference<Collection<BlockPos>> cachedSource = new java.lang.ref.WeakReference<>(null);
 
     public void clear() {
         cachedMesh = null;
         cachedHash = 0;
         cachedVersion = Long.MIN_VALUE;
+        cachedSource.clear();
     }
 
     /* -------------------------------------------------------------------
@@ -62,10 +64,11 @@ public final class BlockOutlineMeshCache {
 
     public Mesh getOrCreateMesh(Collection<BlockPos> blocks, long version) {
         if (blocks == null || blocks.isEmpty()) {
+            clear();
             return new Mesh(Collections.emptyList(), Collections.emptyList());
         }
 
-        if (version != Long.MIN_VALUE && cachedMesh != null && cachedVersion == version) {
+        if (version != Long.MIN_VALUE && cachedMesh != null && cachedVersion == version && cachedSource.get() == blocks) {
             return cachedMesh;
         }
 
@@ -73,6 +76,8 @@ public final class BlockOutlineMeshCache {
         // 重要：blocks 在我们体系中通常是 Set<BlockPos>（无重复），因此可直接用 asLong 的 xor/sum 计算稳定哈希。
         int hash = computeStableHash(blocks);
         if (cachedMesh != null && cachedHash == hash) {
+            cachedVersion = version;
+            cachedSource = new java.lang.ref.WeakReference<>(blocks);
             return cachedMesh;
         }
 
@@ -81,6 +86,7 @@ public final class BlockOutlineMeshCache {
         cachedMesh = mesh;
         cachedHash = hash;
         cachedVersion = version;
+        cachedSource = new java.lang.ref.WeakReference<>(blocks);
 
         if (LOGGER.isDebugEnabled()) {
             LOGGER.debug("[BlockOutlineMeshCache] Generated mesh: {} quads, {} lines",
