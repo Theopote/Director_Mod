@@ -69,10 +69,10 @@ public class TimelineTrackController {
     /**
      * 创建新轨道。
      * 
-     * <p>⭐ v3.5：如果是时间轨道且是第一条，自动激活
+     * <p>通过 AddTrackCommand 创建，并统一处理首条控制轨道激活与撤销。
      * <p>⭐ v1.0：如果是音频轨道，使用 AudioTrack 类
      */
-    private void createNewTrack(TrackType type) {
+    void createNewTrack(TrackType type) {
         long sameTypeCount = model.getTracks().stream()
                 .filter(t -> t.getType() == type)
                 .count();
@@ -90,29 +90,8 @@ public class TimelineTrackController {
             }
         }
         
-        model.addTrack(newTrack);
-
-        // ⭐ v3.5：如果是时间轨道且是第一条（创建后只有一条），自动激活
-        if (type == TrackType.TIME && sameTypeCount == 0) {
-            com.director.timeline.playback.time.TimelineWorldController.getInstance()
-                    .setActiveTimeTrack(newTrack);
-            LOGGER.info("[TrackController] 创建第一条时间轨道，自动激活: {}", trackName);
-        }
-        
-        // ⭐ v1.0：如果是季节轨道且是第一条，自动激活
-        if (type == TrackType.SEASON && sameTypeCount == 0) {
-            com.director.timeline.playback.season.TimelineSeasonController.getInstance()
-                    .setActiveSeasonTrack(newTrack);
-            LOGGER.info("[TrackController] 创建第一条季节轨道，自动激活: {}", trackName);
-        }
-        
-        // ⭐ v1.0：如果是天气轨道且是第一条，自动激活
-        if (type == TrackType.WEATHER && sameTypeCount == 0) {
-            com.director.timeline.playback.weather.TimelineWeatherController.getInstance()
-                    .bindActiveTrack(newTrack);
-            LOGGER.info("[TrackController] 创建第一条天气轨道，自动激活: {}", trackName);
-        }
-        
+        commandHistory.executeCommand(new com.director.ui.timeline.commands.AddTrackCommand(model, newTrack));
+        if (!model.getTracks().contains(newTrack)) return;
 
         onDataChangedCallback.run();
         LOGGER.info("[TrackController] 创建新轨道 {} (类型: {}, 同类型第 {} 个)",

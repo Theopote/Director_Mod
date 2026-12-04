@@ -110,8 +110,8 @@ public class EntityTimelineClip extends TimelineClip {
 
     @Override
     public void offsetTime(float delta) {
-        super.offsetTime(delta);
-        syncEntityTimeRange();
+        if (!Float.isFinite(delta)) throw new IllegalArgumentException("Non-finite offset");
+        entityClip.setTimeRange(entityClip.getStartTime()+delta, entityClip.getEndTime()+delta);
     }
 
     private void syncEntityName() {
@@ -138,6 +138,29 @@ public class EntityTimelineClip extends TimelineClip {
         }
     }
 
+    @Override public void addKeyframe(float time) {
+        if (!containsTime(time) || entityClip.findKeyframeAt(time, .0001f) != null) return;
+        addKeyframe(new EntityClipKeyframe(time));
+    }
+    @Override public void addKeyframe(ClipKeyframe key) {
+        if (syncingFromEntity) { super.addKeyframe(key); return; }
+        if (key == null) return;
+        EntityClipKeyframe actorKey;
+        if (key instanceof EntityClipKeyframe existing) actorKey = existing;
+        else {
+            actorKey = new EntityClipKeyframe(key.getId(), key.getTime());
+            actorKey.setInterpolation(key.getInterpolation());
+        }
+        entityClip.addKeyframe(actorKey);
+    }
+    @Override public boolean removeKeyframe(java.util.UUID id) {
+        return syncingFromEntity ? super.removeKeyframe(id) : entityClip.removeKeyframe(id);
+    }
+    @Override public boolean removeKeyframe(float time) {
+        var key = entityClip.findKeyframeAt(time, .0001f);
+        return key != null && entityClip.removeKeyframe(key.getId());
+    }
+
     /**
      * 同步 EntityClip 的关键帧到 TimelineClip
      * <p>将 EntityClip 的 EntityClipKeyframe 同步为 TimelineClip 的 ClipKeyframe
@@ -154,17 +177,12 @@ public class EntityTimelineClip extends TimelineClip {
             List<ClipKeyframe> toRemove =
                 new java.util.ArrayList<>(this.getClipKeyframes());
             for (com.director.timeline.model.clip.ClipKeyframe kf : toRemove) {
-                this.removeKeyframe(kf.getId());
+                super.removeKeyframe(kf.getId());
             }
             
             // 添加 EntityClip 的关键帧（时间已经是全局时间）
             for (EntityClipKeyframe ekf : source.getKeyframes()) {
-                com.director.timeline.model.clip.ClipKeyframe kf = 
-                    new com.director.timeline.model.clip.ClipKeyframe(
-                        ekf.getTime(), 
-                        ekf.getInterpolation()
-                    );
-                this.addKeyframe(kf);
+                super.addKeyframe(ekf);
             }
         } finally {
             syncingFromEntity = false;

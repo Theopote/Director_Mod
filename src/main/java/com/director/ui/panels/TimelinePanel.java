@@ -1170,7 +1170,9 @@ public class TimelinePanel extends AbstractPanel
             
             if (existing != null) {
                 // 删除关键帧
-                entityClip.removeKeyframe(existing.getId());
+                commandHistory.executeCommand(new com.director.ui.timeline.commands.StateChangeCommand(model,
+                        "Remove actor keyframe", () -> entityClip.restoreKeyframe(existing),
+                        () -> entityClip.removeKeyframe(existing.getId())));
                 markDataChanged();
                 LOGGER.debug("[TimelinePanel] 删除 EntityClipKeyframe at {}s (片段: {})",
                         String.format("%.2f", clickTime), clip.getLabel());
@@ -1178,7 +1180,9 @@ public class TimelinePanel extends AbstractPanel
                 // 创建 EntityClipKeyframe
                 EntityClipKeyframe keyframe = getEntityClipKeyframe(clickTime, track);
 
-                entityClip.addKeyframe(keyframe);
+                commandHistory.executeCommand(new com.director.ui.timeline.commands.StateChangeCommand(model,
+                        "Add actor keyframe", () -> entityClip.removeKeyframe(keyframe.getId()),
+                        () -> entityClip.addKeyframe(keyframe)));
                 markDataChanged();
                 LOGGER.debug("[TimelinePanel] 添加 EntityClipKeyframe at {}s (片段: {})",
                         String.format("%.2f", clickTime), clip.getLabel());

@@ -85,12 +85,14 @@ public abstract class EntityClip implements TimelineSelectable, Comparable<Entit
     private transient Runnable parentSamplingTouch = () -> {};
     void bindSamplingParent(Runnable touch) { parentSamplingTouch = touch == null ? () -> {} : touch; }
     protected final void samplingChanged() {
+        orderedKeys = null;
         for (var track : owningTracks) track.bumpSamplingRevision();
         parentSamplingTouch.run();
     }
 
     /** 关键帧列表（时间相对于 Clip 开始时间） */
     private final List<EntityClipKeyframe> keyframes = new ArrayList<>();
+    private List<EntityClipKeyframe> orderedKeys;
 
     /**
      * 构造函数
@@ -334,7 +336,9 @@ public abstract class EntityClip implements TimelineSelectable, Comparable<Entit
      * @return 关键帧列表（按时间排序）
      */
     public List<EntityClipKeyframe> getKeyframes() {
-        return Collections.unmodifiableList(keyframes);
+        if (orderedKeys == null) orderedKeys = keyframes.stream()
+                .sorted(Comparator.comparing(EntityClipKeyframe::getTime)).toList();
+        return orderedKeys;
     }
 
     /**
@@ -369,6 +373,7 @@ public abstract class EntityClip implements TimelineSelectable, Comparable<Entit
      * 同步关键帧到 TimelineClip
      */
     private void syncKeyframesToTimelineClip() {
+        orderedKeys = null;
         if (timelineClip != null) {
             timelineClip.syncKeyframesFromEntityClip(this);
         }
