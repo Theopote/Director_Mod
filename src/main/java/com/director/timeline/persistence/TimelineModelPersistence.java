@@ -1093,6 +1093,7 @@ public class TimelineModelPersistence {
         
         int restoredTrackCount = 0;
         int skippedTrackCount = 0;
+        int skippedActorClips = 0;
         boolean skippedClipKeyframes = false;
 
         // 恢复所有轨道
@@ -1583,13 +1584,7 @@ public class TimelineModelPersistence {
                     restoredTrack.setActorTrackPayload(actorTrack);
                     // Actor payload is authoritative; generic deserialized clips cannot edit it.
                     for(var stale:new java.util.ArrayList<>(restoredTrack.getClips()))restoredTrack.removeClip(stale);
-                    for(var entity:actorTrack.getClips()) {
-                        var wrapper = new com.director.timeline.model.entity.EntityTimelineClip(entity,actorTrack.getColorRgba());
-                        if (!restoredTrack.addClip(wrapper)) {
-                            throw new IllegalArgumentException("演员轨道 '" + trackDTO.name
-                                    + "' 的 EntityClip '" + entity.getName() + "' 被轨道约束拒绝添加");
-                        }
-                    }
+                    skippedActorClips += restoreActorWrappers(restoredTrack, recoverTracks);
                 } catch (RuntimeException e) {
                     throw new IllegalArgumentException("恢复演员轨道 '" + trackDTO.name + "' 失败", e);
                 }
@@ -1618,8 +1613,16 @@ public class TimelineModelPersistence {
         LOGGER.info("[TimelineModelPersistence] 成功恢复 {} 条轨道", restoredTrackCount);
 
         // A partial recovery may commit only after its complete source is durably preserved.
-        if (skippedTrackCount > 0 || skippedClipKeyframes) preserveOriginal.run();
+        if (skippedTrackCount > 0 || skippedClipKeyframes || skippedActorClips > 0) preserveOriginal.run();
         liveModel.commitRestoredState(model, viewportState);
+        if (skippedActorClips > 0) {
+            var client = net.minecraft.client.MinecraftClient.getInstance();
+            final int count = skippedActorClips;
+            if (client != null) client.execute(() -> {
+                if (client.player != null) client.player.sendMessage(net.minecraft.text.Text.translatable(
+                        "gui.director.timeline.recovered_actor_clips", count), false);
+            });
+        }
         // 链接重建期间继续保持 suppressed，避免加载动作生成音频片段或事件。
         audioHook.setTimelineModel(liveModel);
         if (skippedTrackCount > 0) {
@@ -1630,6 +1633,26 @@ public class TimelineModelPersistence {
         }
     }
 
+
+    static int restoreActorWrappers(TimelineTrack track, boolean recover) {
+        var payload = track.getActorTrackPayload();
+        int skipped = 0;
+        for (var entity : new java.util.ArrayList<>(payload.getClips())) {
+            com.director.timeline.model.entity.EntityTimelineClip wrapper = null;
+            try {
+                wrapper = new com.director.timeline.model.entity.EntityTimelineClip(entity, payload.getColorRgba());
+                if (!track.addClip(wrapper)) throw new IllegalArgumentException("Actor clip wrapper rejected: " + entity.getName());
+            } catch (RuntimeException invalid) {
+                if (!recover) throw invalid;
+                if (wrapper != null) track.removeClip(wrapper);
+                entity.setTimelineClip(null);
+                payload.removeClip(entity.getId());
+                skipped++;
+                LOGGER.warn("Skipping actor clip {} in track {}", entity.getName(), track.getName(), invalid);
+            }
+        }
+        return skipped;
+    }
 
     private static void notifyTrackRecovery(int skipped) {
         var client = net.minecraft.client.MinecraftClient.getInstance();

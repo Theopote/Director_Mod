@@ -3151,5 +3151,6 @@
   "gui.director.video_export.finish_current_drag": "Finish current drag",
   "gui.director.timeline.recovered_tracks": "Timeline recovered with %d damaged tracks skipped. The complete original was saved as a recovered-tracks copy.",
   "gui.director.animation_assets.recovered": "Recovered animation library, skipped %s invalid assets. The original file has been preserved.",
-  "gui.director.video_export.error.block_particles": "Track \"%s\", clip \"%s\" contains block particles that cannot yet be rebuilt offline. Disable the effect before exporting."
+  "gui.director.video_export.error.block_particles": "Track \"%s\", clip \"%s\" contains block particles that cannot yet be rebuilt offline. Disable the effect before exporting.",
+  "gui.director.timeline.recovered_actor_clips": "Recovered timeline, skipped %s rejected actor clips. The original file has been preserved."
 }
