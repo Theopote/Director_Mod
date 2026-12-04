@@ -18,6 +18,12 @@ import java.util.*;
 
 /** Settled ghost blocks use a textured shell; independently moving blocks retain their animation path. */
 final class OcclusionSurfaceRenderer {
+    private record Input(Object clip, BlockPos pos, BlockState state, float alpha) {}
+    private static java.lang.ref.WeakReference<ClientWorld> cachedWorld = new java.lang.ref.WeakReference<>(null);
+    private static List<Input> cachedInputs = List.of();
+    private static Prepared cachedPrepared;
+    private static long cachedBucket, cachedRevision;
+
     private record Vertex(float x, float y, float z, int color, float u, float v, int light,
                           float nx, float ny, float nz) {}
     private record Quad(Sprite sprite, Direction direction, List<Vertex> vertices) {}
@@ -58,6 +64,17 @@ final class OcclusionSurfaceRenderer {
         // that shader, so let the regular terrain tessellator emit original UVs and metadata.
         // Re-evaluate each pass: toggling/reloading a pack must not keep stale handled blocks.
         if (shaderPackInUse) return new Prepared(Set.of(), List.of(), List.of());
+        // Bound both retention and staleness. Reuse model baking between render passes in the
+        // same 50 ms interval, but invalidate immediately on section/light rebuilds or input edits.
+        var inputs = new ArrayList<Input>();
+        for (var entry : entries) if (accepts(entry)) inputs.add(new Input(entry.clip(), entry.pos(),
+                entry.blockState(), entry.visualState().getAlphaMultiplier()));
+        long bucket = System.nanoTime() / 50_000_000L;
+        long revision = com.director.core.container.visibility.ClientSectionInvalidation.getInstance().revision();
+        if (cachedPrepared != null && cachedWorld.get() == world && bucket == cachedBucket
+                && revision == cachedRevision && cachedInputs.equals(inputs)) return cachedPrepared;
+        cachedPrepared = null;
+        cachedInputs = List.of();
         var groups = new IdentityHashMap<Object, List<BlockVisualStateManager.RenderEntry>>();
         for (var entry : entries) if (accepts(entry))
             groups.computeIfAbsent(entry.clip(), key -> new ArrayList<>()).add(entry);
@@ -104,7 +121,13 @@ final class OcclusionSurfaceRenderer {
                 for (var rect : GreedySurfaceMesher.merge(slice.getValue()))
                     mergedFaces.add(new MergedFace(slice.getKey(), rect));
         }
-        return new Prepared(handled, nativeFaces, mergedFaces);
+        var prepared = new Prepared(handled, nativeFaces, mergedFaces);
+        if (inputs.size() <= 8192) {
+            cachedWorld = new java.lang.ref.WeakReference<>(world);
+            cachedBucket = bucket; cachedRevision = revision;
+            cachedInputs = List.copyOf(inputs); cachedPrepared = prepared;
+        }
+        return prepared;
     }
 
     private static Material material(Quad quad, float alpha, boolean depth) {
