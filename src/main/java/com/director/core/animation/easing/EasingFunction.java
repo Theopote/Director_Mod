@@ -32,7 +32,7 @@ public enum EasingFunction {
         LOOKUP_BY_NAME = new java.util.HashMap<>(vals.length * 2);
         for (EasingFunction func : vals) {
             LOOKUP_BY_NAME.put(func.name(), func);
-            LOOKUP_BY_NAME.put(func.name().toLowerCase(), func);
+            LOOKUP_BY_NAME.put(func.name().toLowerCase(java.util.Locale.ROOT), func);
         }
     }
 
@@ -100,14 +100,26 @@ public enum EasingFunction {
     /**
      * 从字符串名称获取缓动函数（支持枚举名、当前语言显示名、旧版中文显示名）。
      */
+    private static final java.util.Set<String> WARNED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     public static EasingFunction fromString(String name) {
+        try { return require(name); }
+        catch (IllegalArgumentException invalid) {
+            if (WARNED.size() < 128 && WARNED.add(name))
+                org.slf4j.LoggerFactory.getLogger(EasingFunction.class).warn("Unknown easing '{}'; using LINEAR", name);
+            return LINEAR;
+        }
+    }
+
+    /** Authoring input must resolve exactly; do not silently save a misspelled curve. */
+    public static EasingFunction require(String name) {
         if (name == null || name.isEmpty()) {
             return LINEAR;
         }
 
         EasingFunction result = LOOKUP_BY_NAME.get(name);
         if (result != null) return result;
-        result = LOOKUP_BY_NAME.get(name.toUpperCase());
+        result = LOOKUP_BY_NAME.get(name.toUpperCase(java.util.Locale.ROOT));
         if (result != null) return result;
 
         result = EasingFunctionI18n.fromLegacyDisplayName(name);
@@ -115,11 +127,11 @@ public enum EasingFunction {
 
         for (EasingFunction func : values()) {
             String displayName = func.getDisplayName();
-            if (displayName.equals(name) || displayName.contains(name)) {
+            if (displayName.equals(name)) {
                 return func;
             }
         }
 
-        return LINEAR;
+        throw new IllegalArgumentException("Unknown easing: " + name);
     }
 }

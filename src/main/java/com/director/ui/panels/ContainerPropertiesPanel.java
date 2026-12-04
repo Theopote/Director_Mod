@@ -32,7 +32,6 @@ public class ContainerPropertiesPanel {
     private final ImInt animModeIndex = new ImInt(0);
     private final float[] tagColorBuffer = new float[4];
     private final ImString easingBuffer = new ImString(64);
-    private final ImString orderingBuffer = new ImString(64);
 
     private static final ContainerType[] AVAILABLE_TYPES;
 
@@ -137,7 +136,6 @@ public class ContainerPropertiesPanel {
         ContainerAnimationPreset syncPreset = container.getDefaultAnimationPreset();
         animModeIndex.set(syncPreset.getMode().ordinal());
         easingBuffer.set(syncPreset.getEasing() != null ? syncPreset.getEasing() : "");
-        orderingBuffer.set(syncPreset.getOrdering() != null ? syncPreset.getOrdering() : "");
     }
 
     private void renderEmptyState() {
@@ -232,12 +230,13 @@ public class ContainerPropertiesPanel {
                 controller.setPresetDelay(container.getId(), delayBuf[0]);
             }
 
-            if (ImGui.inputText(tr(DirectorLang.Properties.EmbeddedContainer.EASING_CURVE), easingBuffer)) {
-                controller.setPresetEasing(container.getId(), easingBuffer.get());
-            }
-
-            if (ImGui.inputText(tr(DirectorLang.Properties.EmbeddedContainer.PLAY_ORDERING), orderingBuffer)) {
-                controller.setPresetOrdering(container.getId(), orderingBuffer.get());
+            if (ImGui.beginCombo(tr(DirectorLang.Properties.EmbeddedContainer.EASING_CURVE), easingBuffer.get())) {
+                try {
+                    for (var easing : com.director.core.animation.easing.EasingFunction.values()) {
+                        if (ImGui.selectable(easing.getDisplayName(), easing.name().equals(easingBuffer.get())))
+                            controller.setPresetEasing(container.getId(), easing.name());
+                    }
+                } finally { ImGui.endCombo(); }
             }
 
             ImGui.spacing();
