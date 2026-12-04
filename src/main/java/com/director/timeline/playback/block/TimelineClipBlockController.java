@@ -478,11 +478,15 @@ public class TimelineClipBlockController {
         return current >= start && current < end;
     }
 
+    // One byte per sequence slot, reused across clips/frames on the client thread.
+    private byte[] particlePlans = new byte[0];
+
     private static int countParticleEmitters(List<BlockSequenceEntry> entries, List<PerBlockFrameRanges.Range> ranges,
             com.director.core.animation.PerBlockAnimationTiming.Layout timing, Set<BlockPos> visibleBlocks,
-            Float previousEffectsTime, float currentTime, boolean instant, ClipAnimationConfig config) {
+            Float previousEffectsTime, float currentTime, boolean instant, ClipAnimationConfig config, byte[] plans) {
         int count = 0;
         for (var range : ranges) for (int index = range.from(); index < range.to(); index++) {
+            plans[index] = 0;
             var entry = entries.get(index);
             if (entry == null || entry.getPos() == null) continue;
             var window = timing.window(entry.getNormalizedTime());
@@ -491,6 +495,7 @@ public class TimelineClipBlockController {
             float anchor = previousEffectsTime == null ? Float.NaN : previousEffectsTime;
             boolean armed = previousEffectsTime != null && BlockAnimationEngine.oneShotsArmed(entry.getPos(), config);
             var plan = effectSamplePlan(anchor, currentTime, window.start(), window.end(), instant, armed, renderSamples);
+            plans[index] = (byte)((plan.prime() ? 1 : 0) | (plan.edge() ? 2 : 0) | (renderSamples ? 4 : 0));
             if (plan.edge() || renderSamples) count++;
         }
         return count;
@@ -1995,9 +2000,11 @@ public class TimelineClipBlockController {
         int registeredEntries = 0;
         for (var range : ranges) frameSequenceVisits += range.to() - range.from();
         boolean shareParticles = !previewMode && hasEffects;
+        if (shareParticles && particlePlans.length < sequenceEntries.size())
+            particlePlans = new byte[sequenceEntries.size()];
         int emittersLeft = shareParticles
                 ? countParticleEmitters(sequenceEntries, ranges, timing, visibleBlocks, previousEffectsTime,
-                        currentTime, isInstant, config)
+                        currentTime, isInstant, config, particlePlans)
                 : 0;
         try {
         // Merge render and event ranges so each position keeps its original event/sample ordering.
@@ -2008,13 +2015,21 @@ public class TimelineClipBlockController {
             }
             BlockPos pos = entry.getPos();
             if (pos != null && hasEffects) {
-                var effectWindow = timing.window(entry.getNormalizedTime());
-                float blockStart = effectWindow.start();
-                float blockEnd = effectWindow.end();
-                boolean renderSamples = blockRendersEffectSample(visibleBlocks, pos, currentTime, blockStart, blockEnd, isInstant);
-                float anchor = previousEffectsTime == null ? Float.NaN : previousEffectsTime;
-                boolean armed = previousEffectsTime != null && BlockAnimationEngine.oneShotsArmed(pos, config);
-                var plan = effectSamplePlan(anchor, currentTime, blockStart, blockEnd, isInstant, armed, renderSamples);
+                boolean renderSamples;
+                EffectSamplePlan plan;
+                if (shareParticles) {
+                    byte flags = particlePlans[index];
+                    renderSamples = (flags & 4) != 0;
+                    plan = new EffectSamplePlan((flags & 1) != 0, (flags & 2) != 0);
+                } else {
+                    var effectWindow = timing.window(entry.getNormalizedTime());
+                    renderSamples = blockRendersEffectSample(visibleBlocks, pos, currentTime,
+                            effectWindow.start(), effectWindow.end(), isInstant);
+                    float anchor = previousEffectsTime == null ? Float.NaN : previousEffectsTime;
+                    boolean armed = previousEffectsTime != null && BlockAnimationEngine.oneShotsArmed(pos, config);
+                    plan = effectSamplePlan(anchor, currentTime, effectWindow.start(), effectWindow.end(),
+                            isInstant, armed, renderSamples);
+                }
                 if (shareParticles && (plan.edge() || renderSamples)) {
                     com.director.core.animation.effect.BlockParticleBudget.nextEmitter(emittersLeft);
                     emittersLeft = Math.max(1, emittersLeft - 1);
