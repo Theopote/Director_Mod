@@ -858,6 +858,8 @@ public class EntityClipSampler {
      */
     public void clearActionCache() {
         actionCache.clear();
+        lastEventSample = Float.NaN;
+        lastPlaybackSample = Float.NaN;
     }
 
     /**

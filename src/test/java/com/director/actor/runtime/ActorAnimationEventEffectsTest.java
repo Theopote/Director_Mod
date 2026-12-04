@@ -92,4 +92,15 @@ class ActorAnimationEventEffectsTest {
         assertEquals(before,effects.decorate(CameraSample.EMPTY,1.1f));
     }
 
+
+    @Test void anonymousShakeHistoryIsBoundedAndRecentEventsRemainSeekable() throws Exception {
+        var effects=ActorAnimationEventEffects.getInstance();effects.bind(null);
+        var event=new EntityActionEvent(EntityActionClip.ActionType.CAMERA_SHAKE,Map.of("duration",1f));
+        for(int i=0;i<1100;i++) effects.dispatch(null,event,i);
+        var field=ActorAnimationEventEffects.class.getDeclaredField("shakes");field.setAccessible(true);
+        assertEquals(1024,((java.util.List<?>)field.get(effects)).size());
+        var before=effects.decorate(CameraSample.EMPTY,1099.1f);
+        effects.decorate(CameraSample.EMPTY,1200);
+        assertEquals(before,effects.decorate(CameraSample.EMPTY,1099.1f));
+    }
 }

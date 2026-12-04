@@ -72,6 +72,7 @@ public final class WholeContainerImpactRingPlayer {
                 && tick - burst.start >= burst.waves.get(burst.next).delayTicks()) {
             var wave = burst.waves.get(burst.next++);
             for (var point : wave.particles()) {
+                if (!com.director.core.animation.effect.BlockParticleBudget.acquire(client.world)) break;
                 Particle particle = client.particleManager.addParticle(ParticleTypes.END_ROD,
                         point.x(), point.y(), point.z(), point.vx(), point.vy(), point.vz());
                 if (particle == null) continue;

@@ -29,7 +29,7 @@ import java.util.Random;
  * </p>
  * <ul>
  * <li>intensity (float, 默认 1.0) - 粒子数量倍率</li>
- * <li>radius (float, 默认 0.45) - 环绕半径</li>
+ * <li>radius (float, 默认 0.5) - 环绕半径</li>
  * <li>height (float, 默认 0.45) - 竖直抖动范围</li>
  * <li>spinSpeed (float, 默认 1.2) - 旋转速度（圈/秒，近似）</li>
  * </ul>

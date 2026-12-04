@@ -168,9 +168,6 @@ public final class PropertyAdapterBootstrap {
             
             LOGGER.info("  ========== 扩展系统适配器 ==========");
             
-            // ✅ 特效适配器
-
-            registeredCount++;
             
             // ✅ 项目环境适配器
             registerAdapter(new ProjectEnvironmentPropertyAdapter(), "ProjectEnvironment");

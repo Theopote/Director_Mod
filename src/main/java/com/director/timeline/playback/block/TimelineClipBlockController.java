@@ -1733,6 +1733,9 @@ public class TimelineClipBlockController {
                 getCachedContainerBlocks(container), config.getWholeContainer(), container.getId().hashCode());
         int index = 0;
         for (var particle : particles) {
+            // A debris sample can emit both debris and smoke; reserve both slots.
+            if (!com.director.core.animation.effect.BlockParticleBudget.acquire(client.world)
+                    || !com.director.core.animation.effect.BlockParticleBudget.acquire(client.world)) break;
             if (config.getWholeContainer().getDustPreset()
                     == com.director.core.animation.WholeContainerAnimationConfig.DustPreset.DEBRIS_CLOUD) {
                 BlockState source = resolveBlockStateForRender(container, particle.source());

@@ -53,6 +53,8 @@ public final class ActorAnimationEventEffects {
                     UUID id = ownerId != null ? ownerId : UUID.randomUUID();
                     shakes.removeIf(s -> id.equals(s.ownerId()));
                     float duration = Math.max(0.01f, number(event.params(), "duration", .35f));
+                    // Retain recent history for seek reconstruction without unbounded session growth.
+                    if (shakes.size() >= 1024) shakes.remove(0);
                     shakes.add(new Shake(id, timelineTime, duration,
                             number(event.params(), "intensity", .25f),
                             number(event.params(), "frequency", 14f)));
@@ -111,6 +113,7 @@ public final class ActorAnimationEventEffects {
         float speed = number(params, "speed", .02f);
         var random = client.world.getRandom();
         for (int i = 0; i < count; i++) {
+            if (!com.director.core.animation.effect.BlockParticleBudget.acquire(client.world)) break;
             client.particleManager.addParticle(effect,
                     entity.getX() + (random.nextDouble() * 2 - 1) * spread,
                     entity.getY() + entity.getHeight() * .65 + (random.nextDouble() * 2 - 1) * spread,
