@@ -133,6 +133,7 @@ public abstract class WorldRendererMixin {
             boolean thickFog,
             CallbackInfo ci
     ) {
+        com.director.core.animation.StaticSectionMeshRenderer.setActiveProjection(projectionMatrix);
         WorldRenderOverride state = WorldRenderOverride.get();
         if (state.hasTimeOverride()) {
             TimeSample sample = state.timeSample();

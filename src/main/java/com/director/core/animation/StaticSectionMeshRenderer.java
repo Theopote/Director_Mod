@@ -18,6 +18,10 @@ import java.util.function.Predicate;
 
 /** Persistent opaque, stationary overlay geometry; unsupported entries keep the native path. */
 public final class StaticSectionMeshRenderer {
+    private static org.joml.Matrix4f activeProjection;
+    public static void setActiveProjection(org.joml.Matrix4f projection) {
+        activeProjection = new org.joml.Matrix4f(projection);
+    }
     private static final AtomicLong INVALIDATION = new AtomicLong();
     private static StaticSectionMeshRenderer instance;
     private final SectionGpuBufferCache gpu = new SectionGpuBufferCache(64L * 1024 * 1024);
@@ -94,6 +98,11 @@ public final class StaticSectionMeshRenderer {
         int built = 0;
         long deadline = System.nanoTime() + 2_000_000L;
         var layer = RenderLayer.getSolid();
+        // Use the active pass matrices, including offline export cameras.
+        var clipMatrix = new org.joml.Matrix4f(activeProjection != null ? activeProjection : new org.joml.Matrix4f())
+                .mul(com.mojang.blaze3d.systems.RenderSystem.getModelViewMatrix())
+                .mul(matrices.peek().getPositionMatrix());
+        var frustum = new org.joml.FrustumIntersection(clipMatrix);
         for (var group : groups.entrySet()) {
             var clip = group.getKey();
             var snapshot = states.get(clip);
@@ -109,6 +118,11 @@ public final class StaticSectionMeshRenderer {
                 assemblies.put(clip, assembly); retainedPositions += snapshot.size();
             }
             for (var section : assembly.sections.entrySet()) {
+                if (activeProjection != null && !sectionVisible(frustum, section.getKey())) {
+                    // Suppress the native fallback too; it would redraw the culled section.
+                    for (var entry : section.getValue()) handled.add(entry.pos());
+                    continue;
+                }
                 var mesh = assembly.meshes.get(section.getKey());
                 if (mesh != null && mesh.indices() < 0) {
                     if (!gpu.hasCapacity(mesh.bytes())) continue;
@@ -151,6 +165,13 @@ public final class StaticSectionMeshRenderer {
             hits = builds = 0; lastLog = now;
         }
         return handled;
+    }
+
+    static boolean sectionVisible(org.joml.FrustumIntersection frustum, long section) {
+        var origin = ChunkSectionPos.from(section).getMinPos();
+        // Allow block models that protrude slightly beyond their section boundary.
+        return frustum.testAab(origin.getX()-1, origin.getY()-1, origin.getZ()-1,
+                origin.getX()+17, origin.getY()+17, origin.getZ()+17);
     }
 
     static org.joml.Matrix4f sectionTransform(org.joml.Matrix4f renderView,
