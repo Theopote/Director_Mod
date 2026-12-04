@@ -153,8 +153,17 @@ public final class AnimationAssetPersistence {
             }
             Path recovery = file.resolveSibling(file.getFileName() + ".recovered-" + hash + ".json");
             if (!Files.exists(recovery)) WorldJsonFile.write(recovery, json);
-            else if (!WorldJsonFile.read(recovery).equals(json))
-                throw new IOException("Recovery copy differs from source: " + recovery);
+            else {
+                boolean matches;
+                try { matches = WorldJsonFile.read(recovery).equals(json); }
+                catch (IOException | RuntimeException unreadable) { matches = false; }
+                if (!matches) {
+                    // Preserve the anomalous copy too; it must not prevent safe recovery.
+                    Path alternate = recovery.resolveSibling(recovery.getFileName() + "." + java.util.UUID.randomUUID() + ".json");
+                    WorldJsonFile.write(alternate, json);
+                    LOGGER.warn("Recovery copy could not be reused: {}; preserved source at {}", recovery, alternate);
+                }
+            }
         }
         library.clear();
         for (AnimationAsset asset : parsed) library.register(asset);

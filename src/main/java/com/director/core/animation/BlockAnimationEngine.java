@@ -299,7 +299,7 @@ public final class BlockAnimationEngine {
         try {
             easing = EasingFunction.fromString(config.getEasing());
         } catch (Exception e) {
-            LOGGER.warn("Could not resolve easing {}", config.getEasing(), e);
+            // fromString already reports unknown names with bounded, deduplicated warnings.
         }
         float tEased = easing.apply(tRaw);
 

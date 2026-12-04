@@ -33,6 +33,7 @@ public final class StaticSectionMeshRenderer {
     private long stableSince;
     private boolean failed;
     private long failureTime, failureRevision;
+    private int failureAttempts;
 
     private static final class Assembly {
         final Map<BlockPos, BlockState> states;
@@ -74,8 +75,8 @@ public final class StaticSectionMeshRenderer {
             Map<TimelineClip, Map<BlockPos, BlockState>> states, Map<TimelineClip, WholeContainerRenderView> views,
             Set<BlockPos> excluded, Predicate<RenderEntry> stationaryOpaque) {
         long currentEpoch = INVALIDATION.get();
-        if (failed && (System.nanoTime() - failureTime >= 5_000_000_000L
-                || System.nanoTime() - failureTime >= 1_000_000_000L
+        if (failed && (System.nanoTime() - failureTime >= retryDelayNanos(failureAttempts)
+                || failureAttempts <= 1 && System.nanoTime() - failureTime >= 1_000_000_000L
                 && com.director.core.container.visibility.ClientSectionInvalidation.getInstance().revision() != failureRevision)) {
             // Retry through the normal rebuild path, with a cooldown for persistent GPU failures.
             currentEpoch = INVALIDATION.incrementAndGet();
@@ -149,6 +150,7 @@ public final class StaticSectionMeshRenderer {
                         mesh = build(clip, assembly, section.getKey(), section.getValue(), views.get(clip), layer);
                     } catch (RuntimeException failure) {
                         failed = true;
+                        failureAttempts++;
                         failureTime = System.nanoTime();
                         failureRevision = com.director.core.container.visibility.ClientSectionInvalidation.getInstance().revision();
                         org.slf4j.LoggerFactory.getLogger("DirectorSectionMeshes").warn(
@@ -169,6 +171,7 @@ public final class StaticSectionMeshRenderer {
                         for (var entry : section.getValue()) handled.add(entry.pos());
                 } catch (RuntimeException failure) {
                     failed = true;
+                        failureAttempts++;
                         failureTime = System.nanoTime();
                         failureRevision = com.director.core.container.visibility.ClientSectionInvalidation.getInstance().revision();
                     org.slf4j.LoggerFactory.getLogger("DirectorSectionMeshes").warn(
@@ -177,6 +180,7 @@ public final class StaticSectionMeshRenderer {
                 }
             }
         }
+        failureAttempts = 0;
         long now = System.nanoTime();
         if (now - lastLog > 5_000_000_000L) {
             org.slf4j.LoggerFactory.getLogger("DirectorSectionMeshes").info(
@@ -184,6 +188,10 @@ public final class StaticSectionMeshRenderer {
             hits = builds = 0; lastLog = now;
         }
         return handled;
+    }
+
+    static long retryDelayNanos(int attempts) {
+        return Math.min(60_000_000_000L, 5_000_000_000L << Math.clamp(attempts - 1, 0, 4));
     }
 
     static boolean sectionVisible(org.joml.FrustumIntersection frustum, long section) {

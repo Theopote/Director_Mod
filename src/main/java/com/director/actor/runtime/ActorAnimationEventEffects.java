@@ -54,7 +54,17 @@ public final class ActorAnimationEventEffects {
                     shakes.removeIf(s -> id.equals(s.ownerId()));
                     float duration = Math.max(0.01f, number(event.params(), "duration", .35f));
                     // Retain recent history for seek reconstruction without unbounded session growth.
-                    if (shakes.size() >= 1024) shakes.remove(0);
+                    if (shakes.size() >= 1024) {
+                        // Ended short events should not evict an earlier, still-running long shake.
+                        int earliest = 0;
+                        for (int i=1; i<shakes.size(); i++) {
+                            var candidate = shakes.get(i);
+                            var current = shakes.get(earliest);
+                            if ((double)candidate.start() + candidate.duration()
+                                    < (double)current.start() + current.duration()) earliest = i;
+                        }
+                        shakes.remove(earliest);
+                    }
                     shakes.add(new Shake(id, timelineTime, duration,
                             number(event.params(), "intensity", .25f),
                             number(event.params(), "frequency", 14f)));

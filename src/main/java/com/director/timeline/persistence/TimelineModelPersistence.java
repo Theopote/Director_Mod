@@ -1636,6 +1636,7 @@ public class TimelineModelPersistence {
 
     static int restoreActorWrappers(TimelineTrack track, boolean recover) {
         var payload = track.getActorTrackPayload();
+        if (payload == null) return 0;
         int skipped = 0;
         for (var entity : new java.util.ArrayList<>(payload.getClips())) {
             com.director.timeline.model.entity.EntityTimelineClip wrapper = null;

@@ -98,4 +98,22 @@ class AnimationAssetImportValidationTest {
         AnimationAssetPersistence.save(file,library);
         assertTrue(Files.readString(file).contains("project:test"));
     }
+
+    @Test void tamperedRecoveryCopyDoesNotBlockLibraryRecovery() throws Exception {
+        var root=portable();root.getAsJsonObject("asset").addProperty("rigId","missing:rig");
+        var project=new JsonObject();project.addProperty("schemaVersion",1);
+        var assets=new JsonArray();assets.add(root.get("asset"));project.add("assets",assets);
+        var file=temp.resolve("damaged.json");Files.writeString(file,project.toString());
+        var library=new AnimationAssetLibrary();AnimationAssetPersistence.load(file,library);
+        Path recovery;
+        try(var files=Files.list(temp)) {
+            recovery=files.filter(path->path.getFileName().toString().startsWith("damaged.json.recovered-")).findFirst().orElseThrow();
+        }
+        Files.writeString(recovery,"tampered");
+        assertDoesNotThrow(()->AnimationAssetPersistence.load(file,library));
+        assertEquals("tampered",Files.readString(recovery));
+        try(var files=Files.list(temp)) {
+            assertEquals(2,files.filter(path->path.getFileName().toString().startsWith("damaged.json.recovered-")).count());
+        }
+    }
 }

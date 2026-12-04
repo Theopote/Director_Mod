@@ -71,4 +71,23 @@ class ContainerOutlineMeshCacheTest {
         cache.clear();
         assertNotSame(secondMesh, cache.getOrCreateMesh(second));
     }
+
+    @Test void oversizedMeshIsRenderedButNotRetained() {
+        var container=new CountingContainer();container.addBlocks(List.of(BlockPos.ORIGIN));
+        var cache=new ContainerOutlineMeshCache(1);
+        var first=cache.getOrCreateMesh(container);
+        assertFalse(first.quads().isEmpty());
+        assertNotSame(first,cache.getOrCreateMesh(container));
+        assertEquals(2,container.reads);
+    }
+    @Test void memoryPressureEvictsOldestMeshBeforeCountLimit() {
+        var a=new Container("a");a.addBlocks(List.of(BlockPos.ORIGIN));
+        var b=new Container("b");b.addBlocks(List.of(new BlockPos(10,0,0)));
+        var measure=new ContainerOutlineMeshCache();
+        long bytes=ContainerOutlineMeshCache.estimatedBytes(measure.getOrCreateMesh(a));
+        var cache=new ContainerOutlineMeshCache(bytes);
+        var first=cache.getOrCreateMesh(a);
+        cache.getOrCreateMesh(b);
+        assertNotSame(first,cache.getOrCreateMesh(a));
+    }
 }

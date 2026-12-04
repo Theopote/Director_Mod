@@ -103,4 +103,15 @@ class ActorAnimationEventEffectsTest {
         effects.decorate(CameraSample.EMPTY,1200);
         assertEquals(before,effects.decorate(CameraSample.EMPTY,1099.1f));
     }
+
+    @Test void shortExpiredEventsCannotEvictALongRunningShake() {
+        var effects=ActorAnimationEventEffects.getInstance();effects.bind(null);
+        effects.dispatch(null,new EntityActionEvent(EntityActionClip.ActionType.CAMERA_SHAKE,
+                Map.of("duration",10000f,"intensity",.7f)),0);
+        var expected=effects.decorate(CameraSample.EMPTY,5000.1f);
+        assertNotSame(CameraSample.EMPTY,expected);
+        for(int i=1;i<=1100;i++) effects.dispatch(null,new EntityActionEvent(
+                EntityActionClip.ActionType.CAMERA_SHAKE,Map.of("duration",.1f)),i);
+        assertEquals(expected,effects.decorate(CameraSample.EMPTY,5000.1f));
+    }
 }

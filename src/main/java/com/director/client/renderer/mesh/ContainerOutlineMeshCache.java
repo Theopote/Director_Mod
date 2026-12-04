@@ -10,12 +10,17 @@ import java.util.UUID;
 public final class ContainerOutlineMeshCache {
     private static final int MAX_ENTRIES = 8;
     private final BlockOutlineMeshCache builder = new BlockOutlineMeshCache();
-    private final Map<OutlineKey, BlockOutlineMeshCache.Mesh> meshes = new LinkedHashMap<>(8, 0.75f, true) {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<OutlineKey, BlockOutlineMeshCache.Mesh> eldest) {
-            return size() > MAX_ENTRIES;
-        }
-    };
+    private static final long DEFAULT_BUDGET = 64L * 1024 * 1024;
+    private final long budget;
+    private final Map<OutlineKey, BlockOutlineMeshCache.Mesh> meshes = new LinkedHashMap<>(8, 0.75f, true);
+
+    public ContainerOutlineMeshCache() { this(DEFAULT_BUDGET); }
+    ContainerOutlineMeshCache(long budget) { this.budget = Math.max(0, budget); }
+
+    // Conservative object/coordinate/list-reference estimate, not a JVM layout guarantee.
+    static long estimatedBytes(BlockOutlineMeshCache.Mesh mesh) {
+        return 64L + mesh.quads().size() * 192L + mesh.lines().size() * 80L;
+    }
 
     public BlockOutlineMeshCache.Mesh getOrCreateMesh(Container source) {
         OutlineKey key = new OutlineKey(source.getId(), source.getGeometryRevision());
@@ -24,6 +29,16 @@ public final class ContainerOutlineMeshCache {
         // 共享 builder 在版本号相同时会直接交还上一份网格，换容器前必须清掉。
         builder.clear();
         BlockOutlineMeshCache.Mesh mesh = builder.getOrCreateMesh(source.getBlocksView(), source.getGeometryRevision());
+        builder.clear(); // Do not retain a second, unbudgeted reference to an oversized mesh.
+        meshes.keySet().removeIf(old -> old.id().equals(key.id()));
+        long bytes = estimatedBytes(mesh);
+        if (bytes > budget) return mesh;
+        long resident = meshes.values().stream().mapToLong(ContainerOutlineMeshCache::estimatedBytes).sum();
+        var oldest = meshes.entrySet().iterator();
+        while (oldest.hasNext() && (meshes.size() >= MAX_ENTRIES || resident + bytes > budget)) {
+            resident -= estimatedBytes(oldest.next().getValue());
+            oldest.remove();
+        }
         meshes.put(key, mesh);
         return mesh;
     }

@@ -26,4 +26,10 @@ class StaticSectionFrustumTest {
         assertTrue(StaticSectionMeshRenderer.sectionVisible(frustum,net.minecraft.util.math.ChunkSectionPos.asLong(10,0,0)));
         assertFalse(StaticSectionMeshRenderer.sectionVisible(frustum,net.minecraft.util.math.ChunkSectionPos.asLong(0,0,0)));
     }
+
+    @Test void persistentFailuresBackOffToOneMinute() {
+        assertEquals(5_000_000_000L,StaticSectionMeshRenderer.retryDelayNanos(1));
+        assertEquals(10_000_000_000L,StaticSectionMeshRenderer.retryDelayNanos(2));
+        assertEquals(60_000_000_000L,StaticSectionMeshRenderer.retryDelayNanos(100));
+    }
 }
