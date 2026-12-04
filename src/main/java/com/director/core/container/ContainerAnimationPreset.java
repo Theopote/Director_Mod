@@ -43,7 +43,7 @@ public final class ContainerAnimationPreset implements Serializable, Cloneable {
                                     String ordering) {
         this.mode = Objects.requireNonNullElse(mode, AnimationMode.INSTANT);
         this.suggestedDuration = clampSuggestedDuration(suggestedDuration);
-        this.delay = Math.max(0.0f, delay);
+        this.delay = Float.isFinite(delay) ? Math.max(0.0f, delay) : 0.0f;
         this.easing = easing != null ? easing : com.director.core.animation.easing.EasingFunction.LINEAR.name();
         this.ordering = ordering != null ? ordering : "Sequential";
     }
@@ -86,7 +86,7 @@ public final class ContainerAnimationPreset implements Serializable, Cloneable {
     }
 
     public void setDelay(float delay) {
-        this.delay = Math.max(0.0f, delay);
+        this.delay = Float.isFinite(delay) ? Math.max(0.0f, delay) : 0.0f;
     }
 
     public String getEasing() {

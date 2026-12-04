@@ -32,6 +32,9 @@ public final class BlockEffectRegistry {
         register(EffectType.GLOW_PULSE, new GlowPulseEffect());
         register(EffectType.IMPACT_RIPPLE, new ImpactRippleEffect());
         register(EffectType.MOTION_TRAIL, new MotionTrailEffect());
+        for (var type : EffectType.values()) {
+            if (!EFFECTS.containsKey(type)) throw new IllegalStateException("Missing block effect: " + type);
+        }
     }
 
     private BlockEffectRegistry() {
@@ -40,7 +43,9 @@ public final class BlockEffectRegistry {
     public static void register(EffectType type, IBlockEffect effect) {
         java.util.Objects.requireNonNull(type, "type");
         java.util.Objects.requireNonNull(effect, "effect");
-        EFFECTS.put(type, effect);
+        var previous = EFFECTS.put(type, effect);
+        if (previous != null && previous != effect)
+            org.slf4j.LoggerFactory.getLogger(BlockEffectRegistry.class).warn("Replacing block effect {}", type);
     }
 
     @Nullable

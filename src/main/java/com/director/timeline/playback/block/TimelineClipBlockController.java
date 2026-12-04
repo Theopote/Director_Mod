@@ -158,7 +158,7 @@ public class TimelineClipBlockController {
     private final Map<Container, ContainerBlocksCache> blocksCacheByContainer = new IdentityHashMap<>();
     private final Map<TimelineClip, ClipSequenceCache> sequenceCacheByClip = new java.util.LinkedHashMap<>(16, .75f, true);
     // ⭐ 新增：可见方块结果缓存
-    private final Map<TimelineClip, VisibleBlocksCache> visibleBlocksCacheByClip = new IdentityHashMap<>();
+    private final Map<TimelineClip, VisibleBlocksCache> visibleBlocksCacheByClip = new java.util.LinkedHashMap<>(16, .75f, true);
 
     private List<BlockPos> getCachedContainerBlocks(Container container) {
         if (container == null) {
@@ -521,16 +521,6 @@ public class TimelineClipBlockController {
             visibleBlocksCacheByClip.remove(entry.getKey());
             oldest.remove();
         }
-        if (sequenceCacheByClip.size() > MAX_CLIP_CACHE_SIZE) {
-            int toRemove = sequenceCacheByClip.size() - MAX_CLIP_CACHE_SIZE;
-            Iterator<TimelineClip> iter = sequenceCacheByClip.keySet().iterator();
-            for (int i = 0; i < toRemove && iter.hasNext(); i++) {
-                iter.next();
-                iter.remove();
-            }
-            LOGGER.debug("[TimelineClipBlockController] 片段序列缓存超限，已清理 {} 条", toRemove);
-        }
-
         // 清理可见方块缓存
         if (visibleBlocksCacheByClip.size() > MAX_CLIP_CACHE_SIZE) {
             int toRemove = visibleBlocksCacheByClip.size() - MAX_CLIP_CACHE_SIZE;
