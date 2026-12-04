@@ -154,10 +154,10 @@ class PerBlockScheduleTest {
         params.setOriginType(com.director.core.animation.sequence.evaluator.OriginType.CENTER);
         var evaluator = new SequenceEvaluator();
 
-        float eastScore = evaluator.evaluate(east, container.getBoundingBox(), params).fillScore();
-        float southScore = evaluator.evaluate(south, container.getBoundingBox(), params).fillScore();
-        float westScore = evaluator.evaluate(west, container.getBoundingBox(), params).fillScore();
-        float northScore = evaluator.evaluate(north, container.getBoundingBox(), params).fillScore();
+        double eastScore = evaluator.evaluate(east, container.getBoundingBox(), params).fillScore();
+        double southScore = evaluator.evaluate(south, container.getBoundingBox(), params).fillScore();
+        double westScore = evaluator.evaluate(west, container.getBoundingBox(), params).fillScore();
+        double northScore = evaluator.evaluate(north, container.getBoundingBox(), params).fillScore();
         assertTrue(eastScore < southScore);
         assertTrue(southScore < westScore);
         assertTrue(westScore < northScore);
@@ -173,5 +173,17 @@ class PerBlockScheduleTest {
         var restored = gson.fromJson(gson.toJson(config), ClipAnimationConfig.class);
         assertEquals(0.001f, restored.getDuration());
         assertEquals(0.001f, PerBlockAnimationTiming.layout(restored, 0, 1).duration(), 0.000001);
+    }
+
+    @Test void rasterKeepsDistinctColumnsAboveRowSeventeen() {
+        var container = new Container("tall-raster");
+        container.addBlocks(List.of(new BlockPos(0,0,0),new BlockPos(10,100,0)));
+        var params = new SequenceParameters();
+        params.setFillType(com.director.core.animation.sequence.evaluator.FillType.RASTER);
+        params.setPlaneYaw(0); params.setPlanePitch(0);
+        var evaluator = new SequenceEvaluator();
+        var scores = new java.util.HashSet<Double>();
+        for(int x=0;x<=10;x++) scores.add(evaluator.evaluate(new BlockPos(x,100,0),container.getBoundingBox(),params).fillScore());
+        assertEquals(11,scores.size());
     }
 }

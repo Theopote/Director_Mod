@@ -61,7 +61,10 @@ public final class BbModelAssetEditing {
 
         TimelineCommandBridge.execute(new StateChangeCommand(model, "Import Blockbench model",
                 () -> {
-                    rigLibrary.remove(resolvedRigId);
+                    // Authored animations may outlive the model import command.
+                    if (com.director.actor.animation.asset.AnimationAssetLibrary.getInstance().all().stream()
+                            .noneMatch(asset -> resolvedRigId.equals(asset.rigId())))
+                        rigLibrary.remove(resolvedRigId);
                     modelLibrary.remove(resolvedModelId);
                     restoreActorBinding(actor, previousRigId, previousModelId);
                     deleteExtractedTextures(result.extractedTextures());

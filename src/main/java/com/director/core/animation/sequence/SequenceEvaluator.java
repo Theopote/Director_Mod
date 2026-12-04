@@ -12,9 +12,10 @@ import net.minecraft.util.math.Vec3d;
  */
 public final class SequenceEvaluator {
 
-    private static final float RASTER_ROW_SCALE = 1_000_000.0f;
+    // Separate rows from columns without losing column precision in tall containers.
+    private static final double RASTER_ROW_SCALE = 1_000_000.0;
 
-    public record Evaluation(float flowScore, float fillScore, float finalScore, int layerIndex) {
+    public record Evaluation(float flowScore, double fillScore, double finalScore, int layerIndex) {
     }
 
     /**
@@ -37,7 +38,7 @@ public final class SequenceEvaluator {
         float flowScoreRaw = computeFlowScore(rel, flow, params);
         float layerStep = params.getLayerStep();
         float flowScore = flowScoreRaw / layerStep;
-        float fillScore;
+        double fillScore;
         if (fill == FillType.RASTER) {
             fillScore = computeRasterFillScore(pos, bounds, params, rel);
         } else {
@@ -49,7 +50,7 @@ public final class SequenceEvaluator {
             fillScore = -fillScore;
         }
 
-        float finalScore = flowScore * Math.max(0f, params.getPriorityWeight()) + fillScore;
+        double finalScore = flowScore * Math.max(0f, params.getPriorityWeight()) + fillScore;
         if (params.isReverse()) {
             finalScore = -finalScore;
         }
@@ -138,7 +139,7 @@ public final class SequenceEvaluator {
         return 0f; // unreachable
     }
 
-    private float computeRasterFillScore(BlockPos pos, Container.BoundingBox bounds, SequenceParameters params, Vec3d rel) {
+    private double computeRasterFillScore(BlockPos pos, Container.BoundingBox bounds, SequenceParameters params, Vec3d rel) {
         if (pos == null || bounds == null || params == null) {
             return 0f;
         }

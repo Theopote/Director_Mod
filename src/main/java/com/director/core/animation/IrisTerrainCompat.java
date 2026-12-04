@@ -22,7 +22,7 @@ final class IrisTerrainCompat {
         try {
             return new Bridge(Class.forName("net.irisshaders.iris.api.v0.IrisApi"),
                     Class.forName("net.irisshaders.iris.pipeline.IrisPipelines"));
-        } catch (ReflectiveOperationException | LinkageError e) {
+        } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
             LOGGER.warn("[Director] Iris terrain integration unavailable; using native translucent pipelines", e);
             return null;
         }
@@ -40,7 +40,7 @@ final class IrisTerrainCompat {
             // inherits both main and shadow mappings while preserving our blend/depth state.
             bridge.copy(RenderPipelines.TRANSLUCENT, pipeline);
             return pipeline;
-        } catch (ReflectiveOperationException | LinkageError e) {
+        } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
             LOGGER.warn("[Director] Could not map {} into Iris; using native translucent pipeline",
                     pipeline.getLocation(), e);
             return RenderPipelines.TRANSLUCENT;
@@ -52,7 +52,7 @@ final class IrisTerrainCompat {
         if (BRIDGE == null || queryFailed) return true;
         try {
             return BRIDGE.shaderPackInUse();
-        } catch (ReflectiveOperationException | LinkageError e) {
+        } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
             queryFailed = true;
             LOGGER.warn("[Director] Could not query Iris shader state; disabling custom tiled terrain shaders", e);
             return true;
@@ -66,7 +66,7 @@ final class IrisTerrainCompat {
         private final Method copyPipeline;
 
         Bridge(Class<?> apiClass, Class<?> pipelinesClass) throws ReflectiveOperationException {
-            api = apiClass.getMethod("getInstance").invoke(null);
+            api = java.util.Objects.requireNonNull(apiClass.getMethod("getInstance").invoke(null), "Iris API unavailable");
             shaderPackInUse = apiClass.getMethod("isShaderPackInUse");
             copyPipeline = pipelinesClass.getMethod("copyPipeline", RenderPipeline.class, RenderPipeline.class);
         }

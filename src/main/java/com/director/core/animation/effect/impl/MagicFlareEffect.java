@@ -49,15 +49,15 @@ public class MagicFlareEffect implements IBlockEffect {
         long seed = pos.asLong() ^ (long) (t * 1000000L);
         Random deterministicRandom = new Random(seed);
 
-        float intensity = EffectUIUtils.getFloat(inst.getParams(), "intensity", 0.6f);
+        float intensity = EffectUIUtils.getFloat(inst.getParams(), "intensity", 0.6f, 0f, 5f);
         float radius = EffectUIUtils.getFloat(inst.getParams(), "radius", 0.5f);
         float height = EffectUIUtils.getFloat(inst.getParams(), "height", 0.45f);
         float spinSpeed = EffectUIUtils.getFloat(inst.getParams(), "spinSpeed", 1.2f);
 
         // 轻量：每帧只刷少量粒子（连续触发也不会炸）
-        int count = Math.max(1, Math.min(3, (int) Math.ceil(1.5f * intensity)));
+        int count = Math.clamp(Math.max(1, Math.min(3, (int) Math.ceil(1.5f * intensity))), 0, 40);
 
-        // ✅ 修复：使用 particleManager.addParticle() 而不是 addParticleClient()
+        // ✅ 修复：使用 if (com.director.core.animation.effect.BlockParticleBudget.acquire(world)) particleManager.addParticle() 而不是 addParticleClient()
         MinecraftClient client = MinecraftClient.getInstance();
         if (client == null || client.particleManager == null) {
             return;
@@ -86,7 +86,7 @@ public class MagicFlareEffect implements IBlockEffect {
             double vy = 0.01 + deterministicRandom.nextDouble() * 0.01;
 
             // ✅ 修复：使用 ENCHANT 粒子来模拟魔法光焰效果（紫色魔法粒子）
-            particleManager.addParticle(ParticleTypes.ENCHANT, ox, oy, oz, vx, vy, vz);
+            if (com.director.core.animation.effect.BlockParticleBudget.acquire(world)) particleManager.addParticle(ParticleTypes.ENCHANT, ox, oy, oz, vx, vy, vz);
         }
     }
 
@@ -110,7 +110,7 @@ public class MagicFlareEffect implements IBlockEffect {
 
         EffectUIHelper.label(EffectUiI18n.section(EffectType.MAGIC_FLARE));
 
-        float intensity = EffectUIUtils.getFloat(params, "intensity", 1.0f);
+        float intensity = EffectUIUtils.getFloat(params, "intensity", 1.0f, 0f, 5f);
         float[] intensityArr = { intensity };
         if (EffectUIHelper.dragFloat(EffectUiI18n.intensity(), intensityArr, 0.1f, 0.0f, 5.0f, "%.1f")) {
             params.put("intensity", intensityArr[0]);

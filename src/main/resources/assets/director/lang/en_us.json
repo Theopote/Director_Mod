@@ -3149,5 +3149,6 @@
   "gui.director.video_export.error.disk_space": "Insufficient disk space. Estimated free space required is at least %d MiB.",
   "gui.director.actor.path.draft_save_failed": "Could not save or restore the path draft. Keep the editor open and check the world folder permissions.",
   "gui.director.video_export.finish_current_drag": "Finish current drag",
-  "gui.director.timeline.recovered_tracks": "Timeline recovered with %d damaged tracks skipped. The complete original was saved as a recovered-tracks copy."
+  "gui.director.timeline.recovered_tracks": "Timeline recovered with %d damaged tracks skipped. The complete original was saved as a recovered-tracks copy.",
+  "gui.director.animation_assets.recovered": "Recovered animation library, skipped %s invalid assets. The original file has been preserved."
 }

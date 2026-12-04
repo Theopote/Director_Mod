@@ -57,7 +57,7 @@ import org.slf4j.LoggerFactory;
  *   <li>  - ContainerPropertyAdapter - 容器编辑器</li>
  *   <li>  - TimelineClipPropertyAdapter - 容器片段编辑器</li>
  *   <li><b>扩展系统（6个）</b></li>
- *   <li>  - EffectPropertyAdapter - 特效编辑器</li>
+
  *   <li>  - ProjectEnvironmentPropertyAdapter - 环境编辑器</li>
  *   <li>  - MaterialLibraryPropertyAdapter - 材质库编辑器</li>
  *   <li>  - CameraPropertyAdapter - 相机编辑器</li>
@@ -169,7 +169,7 @@ public final class PropertyAdapterBootstrap {
             LOGGER.info("  ========== 扩展系统适配器 ==========");
             
             // ✅ 特效适配器
-            registerAdapter(new EffectPropertyAdapter(), "Effect");
+
             registeredCount++;
             
             // ✅ 项目环境适配器

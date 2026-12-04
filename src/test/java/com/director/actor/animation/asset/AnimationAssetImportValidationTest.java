@@ -66,10 +66,32 @@ class AnimationAssetImportValidationTest {
             var rigFile = temp.resolve("rigs.json"); CustomRigPersistence.save(rigFile, rigs);
             var file = temp.resolve("animations.json"); AnimationAssetPersistence.save(file, animations);
             rigs.remove(rig.id()); animations.clear();
-            assertThrows(IllegalArgumentException.class, () -> AnimationAssetPersistence.load(file, animations));
+            assertDoesNotThrow(() -> AnimationAssetPersistence.load(file, animations));
+            assertEquals(0, animations.size());
+            try (var files = Files.list(temp)) {
+                assertTrue(files.anyMatch(path -> path.getFileName().toString().startsWith("animations.json.recovered-")));
+            }
+            assertDoesNotThrow(() -> AnimationAssetPersistence.save(temp.resolve("recovered.json"), animations));
             CustomRigPersistence.load(rigFile, rigs); AnimationAssetPersistence.load(file, animations);
             assertEquals(rig.id(), animations.find(source.id()).orElseThrow().rigId());
             assertTrue(animations.find(source.id()).orElseThrow().findBoneTrack("custom_root").orElseThrow().rotation().findAt(1).isPresent());
         } finally { rigs.remove(rig.id()); }
+    }
+
+    @Test void missingRigDoesNotPreventHealthyAssetsFromLoadingAndSourceIsPreserved() throws Exception {
+        var root = portable(); var project = new JsonObject(); project.addProperty("schemaVersion", 1);
+        var assets = new JsonArray(); assets.add(root.get("asset"));
+        var broken = root.getAsJsonObject("asset").deepCopy();
+        broken.addProperty("id", "project:missing-rig"); broken.addProperty("rigId", "missing:rig");
+        assets.add(broken); project.add("assets",assets);
+        var file = temp.resolve("mixed.json"); String original = project.toString(); Files.writeString(file,original);
+        var library = new AnimationAssetLibrary(); AnimationAssetPersistence.load(file,library);
+        assertEquals(1,library.size()); assertTrue(library.contains("project:test"));
+        try(var files=Files.list(temp)) {
+            var backup=files.filter(path->path.getFileName().toString().startsWith("mixed.json.recovered-")).findFirst().orElseThrow();
+            assertEquals(original,Files.readString(backup));
+        }
+        AnimationAssetPersistence.save(file,library);
+        assertTrue(Files.readString(file).contains("project:test"));
     }
 }

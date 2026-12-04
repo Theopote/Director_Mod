@@ -104,7 +104,7 @@ public final class AnimationAssetPersistence {
         if (library == null) throw new IllegalArgumentException("library");
         try {
             try {
-                replaceFromJson(WorldJsonFile.read(file), library);
+                replaceRecovering(file, library);
             } catch (RuntimeException | IOException primary) {
                 Path backup = file.resolveSibling(file.getFileName() + ".bak");
                 if (!Files.exists(backup)) {
@@ -112,7 +112,7 @@ public final class AnimationAssetPersistence {
                     throw primary;
                 }
                 LOGGER.warn("[AnimationAssetPersistence] 主文件损坏，尝试备份: {}", backup, primary);
-                replaceFromJson(WorldJsonFile.read(backup), library);
+                replaceRecovering(backup, library);
             }
             SAVE_GUARD.loaded(file);
         } catch (IOException | RuntimeException failure) {
@@ -121,20 +121,40 @@ public final class AnimationAssetPersistence {
         }
     }
 
-    private static void replaceFromJson(String json, AnimationAssetLibrary library) {
+    private static void replaceRecovering(Path file, AnimationAssetLibrary library) throws IOException {
+        String json = WorldJsonFile.read(file);
         JsonObject root = JsonParser.parseString(json).getAsJsonObject();
         int version = required(root, "schemaVersion").getAsInt();
         if (version != FILE_SCHEMA_VERSION) throw new IllegalArgumentException("Unsupported animation asset schema: " + version);
         JsonArray array = required(root, "assets").getAsJsonArray();
         List<AnimationAsset> parsed = new ArrayList<>();
         Set<String> ids = new HashSet<>();
+        int skipped = 0;
         for (JsonElement element : array) {
-            AnimationAsset asset = readAsset(element.getAsJsonObject());
-            if (!ids.add(asset.id())) throw new IllegalArgumentException("Duplicate animation asset ID: " + asset.id());
-            parsed.add(asset);
+            try {
+                AnimationAsset asset = readAsset(element.getAsJsonObject());
+                parsed.add(asset);
+            } catch (RuntimeException invalid) {
+                skipped++;
+                LOGGER.warn("[AnimationAssetPersistence] Skipping invalid animation asset {}", element, invalid);
+            }
         }
+        for (AnimationAsset asset : parsed) {
+            if (!ids.add(asset.id())) throw new IllegalArgumentException("Duplicate animation asset ID: " + asset.id());
+        }
+        // Preserve the complete source before allowing a recovered library to replace it.
+        if (skipped > 0) WorldJsonFile.write(file.resolveSibling(file.getFileName()
+                + ".recovered-" + java.util.UUID.randomUUID() + ".json"), json);
         library.clear();
         for (AnimationAsset asset : parsed) library.register(asset);
+        if (skipped > 0) {
+            var client = net.minecraft.client.MinecraftClient.getInstance();
+            final int count = skipped;
+            if (client != null) client.execute(() -> {
+                if (client.player != null) client.player.sendMessage(net.minecraft.text.Text.translatable(
+                        "gui.director.animation_assets.recovered", count), false);
+            });
+        }
     }
 
     public static AnimationAsset copy(AnimationAsset source) {

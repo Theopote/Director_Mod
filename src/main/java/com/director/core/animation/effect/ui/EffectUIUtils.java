@@ -18,6 +18,12 @@ public final class EffectUIUtils {
     private static final Logger LOGGER = LoggerFactory.getLogger(EffectUIUtils.class);
     
     private EffectUIUtils() {}
+    private static float finite(float value, float fallback) {
+        return Float.isFinite(value) ? value : fallback;
+    }
+    public static float getFloat(Map<String, Object> params, String key, float def, float min, float max) {
+        return Math.clamp(getFloat(params, key, def), min, max);
+    }
     
     /**
      * 安全获取浮点参数
@@ -35,11 +41,11 @@ public final class EffectUIUtils {
                 return def;
             }
             case Number n -> {
-                return n.floatValue();
+                return finite(n.floatValue(), def);
             }
             case String s -> {
                 try {
-                    return Float.parseFloat(s);
+                    return finite(Float.parseFloat(s), def);
                 } catch (NumberFormatException e) {
                     LOGGER.warn("Effect param {} parse float failed: {}", key, s);
                     return def;

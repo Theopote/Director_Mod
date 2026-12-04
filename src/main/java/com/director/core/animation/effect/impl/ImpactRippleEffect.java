@@ -42,7 +42,7 @@ public class ImpactRippleEffect implements IBlockEffect {
         BlockPos pos = snapshot.getPos();
 
         float radius = EffectUIUtils.getFloat(inst.getParams(), "radius", 0.8f);
-        float intensity = EffectUIUtils.getFloat(inst.getParams(), "intensity", 1.0f);
+        float intensity = EffectUIUtils.getFloat(inst.getParams(), "intensity", 1.0f, 0f, 5f);
         float heightOffset = EffectUIUtils.getFloat(inst.getParams(), "heightOffset", 0.05f);
 
         // 涟漪半径随时间扩张：0 -> 1.0
@@ -50,7 +50,7 @@ public class ImpactRippleEffect implements IBlockEffect {
 
         // 强度随时间衰减：t=0 时最密，t=1.0 时几乎消失
         float fade = 1.0f - t;
-        int count = (int) (12 * intensity * fade);
+        int count = Math.clamp((int) (12 * intensity * fade), 0, 40);
         if (count <= 0)
             return;
 
@@ -77,7 +77,7 @@ public class ImpactRippleEffect implements IBlockEffect {
             double vz = Math.sin(angle) * 0.01;
             double vy = 0.01;
 
-            particleManager.addParticle(ParticleTypes.CLOUD, ox, cy, oz, vx, vy, vz);
+            if (com.director.core.animation.effect.BlockParticleBudget.acquire(world)) particleManager.addParticle(ParticleTypes.CLOUD, ox, cy, oz, vx, vy, vz);
         }
     }
 
@@ -105,7 +105,7 @@ public class ImpactRippleEffect implements IBlockEffect {
             modified = true;
         }
 
-        float intensity = EffectUIUtils.getFloat(params, "intensity", 1.0f);
+        float intensity = EffectUIUtils.getFloat(params, "intensity", 1.0f, 0f, 5f);
         float[] iArr = { intensity };
         if (EffectUIHelper.dragFloat(EffectUiI18n.intensity(), iArr, 0.1f, 0.0f, 5.0f, "%.1f")) {
             params.put("intensity", iArr[0]);

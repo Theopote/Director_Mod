@@ -1,0 +1,21 @@
+package com.director.core.animation.effect;
+import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
+class BlockParticleBudgetTest {
+    @Test void capsAllEffectsTogetherAndResetsOnTickOrWorldChange() {
+        Object world = new Object();
+        for (int i=0;i<BlockParticleBudget.LIMIT;i++) assertTrue(BlockParticleBudget.acquire(world, 1));
+        assertFalse(BlockParticleBudget.acquire(world, 1));
+        assertTrue(BlockParticleBudget.acquire(world, 2));
+        assertTrue(BlockParticleBudget.acquire(new Object(), 2));
+    }
+    @Test void parametersRejectNonFiniteAndClampHugeIntensity() {
+        var params = new java.util.HashMap<String,Object>();
+        for (Object value : new Object[]{Float.NaN, Float.POSITIVE_INFINITY, "Infinity"}) {
+            params.put("intensity", value);
+            assertEquals(1f, com.director.core.animation.effect.ui.EffectUIUtils.getFloat(params,"intensity",1f,0f,5f));
+        }
+        params.put("intensity", 1e30f);
+        assertEquals(5f, com.director.core.animation.effect.ui.EffectUIUtils.getFloat(params,"intensity",1f,0f,5f));
+    }
+}

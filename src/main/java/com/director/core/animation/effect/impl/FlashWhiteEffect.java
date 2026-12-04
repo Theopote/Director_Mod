@@ -50,15 +50,15 @@ public class FlashWhiteEffect implements IBlockEffect {
         long seed = pos.asLong() ^ (long) (t * 1000000L);
         Random deterministicRandom = new Random(seed);
 
-        float intensity = EffectUIUtils.getFloat(inst.getParams(), "intensity", 1.0f);
+        float intensity = EffectUIUtils.getFloat(inst.getParams(), "intensity", 1.0f, 0f, 5f);
         // t 越接近 0，闪得越猛
         float fade = 1.0f - (t / 0.3f);
         if (fade < 0)
             fade = 0;
 
-        int baseCount = Math.max(1, (int) (4 * intensity * fade));
+        int baseCount = Math.clamp(Math.max(1, (int) (4 * intensity * fade)), 0, 40);
 
-        // ✅ 修复：使用 particleManager.addParticle() 而不是 addParticleClient()
+        // ✅ 修复：使用 if (com.director.core.animation.effect.BlockParticleBudget.acquire(world)) particleManager.addParticle() 而不是 addParticleClient()
         MinecraftClient client = MinecraftClient.getInstance();
         if (client == null || client.particleManager == null) {
             return;
@@ -71,7 +71,7 @@ public class FlashWhiteEffect implements IBlockEffect {
             double oz = pos.getZ() + 0.5 + (deterministicRandom.nextDouble() - 0.5) * 0.6;
 
             // ✅ 修复：使用 CRIT 粒子来模拟闪白光效果（更明显的白色闪光）
-            particleManager.addParticle(
+            if (com.director.core.animation.effect.BlockParticleBudget.acquire(world)) particleManager.addParticle(
                     ParticleTypes.CRIT,
                     ox, oy, oz,
                     0.0, 0.02, 0.0);
@@ -95,7 +95,7 @@ public class FlashWhiteEffect implements IBlockEffect {
 
         EffectUIHelper.label(EffectUiI18n.section(EffectType.FLASH_WHITE));
 
-        float intensity = EffectUIUtils.getFloat(params, "intensity", 1.0f);
+        float intensity = EffectUIUtils.getFloat(params, "intensity", 1.0f, 0f, 5f);
         float[] intensityArr = { intensity };
         if (EffectUIHelper.dragFloat(EffectUiI18n.intensity(), intensityArr, 0.1f, 0.0f, 5.0f, "%.1f")) {
             params.put("intensity", intensityArr[0]);

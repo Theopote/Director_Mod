@@ -38,6 +38,8 @@ public final class BlockEffectRegistry {
     }
 
     public static void register(EffectType type, IBlockEffect effect) {
+        java.util.Objects.requireNonNull(type, "type");
+        java.util.Objects.requireNonNull(effect, "effect");
         EFFECTS.put(type, effect);
     }
 

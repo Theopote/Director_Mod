@@ -39,7 +39,7 @@ public class MotionTrailEffect implements IBlockEffect {
         long seed = snapshot.getPos().asLong() ^ (long) (t * 1000000L);
         Random deterministicRandom = new Random(seed);
 
-        float intensity = EffectUIUtils.getFloat(inst.getParams(), "intensity", 1.0f);
+        float intensity = EffectUIUtils.getFloat(inst.getParams(), "intensity", 1.0f, 0f, 5f);
         float density = EffectUIUtils.getFloat(inst.getParams(), "density", 1.0f);
 
         // 只有当方块可见且 alpha 足够时才生成
@@ -67,7 +67,7 @@ public class MotionTrailEffect implements IBlockEffect {
             worldZ = basePos.getZ() + 0.5;
         }
 
-        int count = (int) (3 * intensity * density);
+        int count = Math.clamp((int) (3 * intensity * density), 0, 12);
         if (count <= 0)
             return;
 
@@ -87,9 +87,9 @@ public class MotionTrailEffect implements IBlockEffect {
             double vy = (deterministicRandom.nextDouble() - 0.5) * 0.02;
             double vz = (deterministicRandom.nextDouble() - 0.5) * 0.02;
 
-            particleManager.addParticle(ParticleTypes.ELECTRIC_SPARK, ox, oy, oz, vx, vy, vz);
+            if (com.director.core.animation.effect.BlockParticleBudget.acquire(world)) particleManager.addParticle(ParticleTypes.ELECTRIC_SPARK, ox, oy, oz, vx, vy, vz);
             if (deterministicRandom.nextDouble() < 0.3) {
-                particleManager.addParticle(ParticleTypes.ASH, ox, oy, oz, 0, 0.01, 0);
+                if (com.director.core.animation.effect.BlockParticleBudget.acquire(world)) particleManager.addParticle(ParticleTypes.ASH, ox, oy, oz, 0, 0.01, 0);
             }
         }
     }
@@ -110,7 +110,7 @@ public class MotionTrailEffect implements IBlockEffect {
 
         EffectUIHelper.label(EffectUiI18n.section(EffectType.MOTION_TRAIL));
 
-        float intensity = EffectUIUtils.getFloat(params, "intensity", 1.0f);
+        float intensity = EffectUIUtils.getFloat(params, "intensity", 1.0f, 0f, 5f);
         float[] iArr = { intensity };
         if (EffectUIHelper.dragFloat(EffectUiI18n.intensity(), iArr, 0.1f, 0.0f, 5.0f, "%.1f")) {
             params.put("intensity", iArr[0]);

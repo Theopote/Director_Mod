@@ -107,7 +107,7 @@ public final class ActorEmbeddedAnimation {
         if(spawn.getBlendSettings().mode()==com.director.actor.rig.skeleton.PoseLayer.BlendMode.OVERRIDE
                 && visible!=null && com.director.actor.rig.skeleton.RigPoseComposer.sameLayout(rig,visible.rig()))
             pose=visible;
-        float time=spawn.sourceTime(model.getCurrentTime());
+        float time=Math.clamp(spawn.sourceTime(model.getCurrentTime()),0f,asset.duration());
         for(String bone:new LinkedHashSet<>(bones)) {
             var value=pose.localTransform(bone);
             for(int channel:new int[]{1,2,4}) if((channels & channel)!=0 && ActorBoneInspector.supports(rig,bone,channel)) {

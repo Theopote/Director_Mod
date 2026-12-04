@@ -67,8 +67,8 @@ public final class ActorPoseGalleryEditing {
         if (spawn == null || spawn.getBoneAnimationId() != null) return false;
         var pose = operation.apply(new RigPose(rig));
         String id = "project:actor_"+UUID.randomUUID();
-        var asset = new AnimationAsset(id,spawn.getName()+" 骨骼动作",rig,Math.max(.1f,spawn.getLength()),AnimationLoopMode.ONCE);
-        float time = model.getCurrentTime()-spawn.getStartTime();
+        var asset = new AnimationAsset(id,spawn.getName()+" 骨骼动作",rig,Math.max(.1f,spawn.getSourceOffset()+spawn.getLength()),AnimationLoopMode.ONCE);
+        float time = Math.clamp(spawn.sourceTime(model.getCurrentTime()),0f,asset.duration());
         for (String bone : bones)
             asset.getOrCreateBoneTrack(bone).rotation().put(time,pose.localTransform(bone).rotation(),mode);
         var library = AnimationAssetLibrary.getInstance();

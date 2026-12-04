@@ -49,7 +49,7 @@ public class GlowPulseEffect implements IBlockEffect {
         long seed = pos.asLong() ^ (long) (t * 1000000L);
         Random deterministicRandom = new Random(seed);
 
-        float intensity = EffectUIUtils.getFloat(inst.getParams(), "intensity", 0.6f);
+        float intensity = EffectUIUtils.getFloat(inst.getParams(), "intensity", 0.6f, 0f, 5f);
         float radius = EffectUIUtils.getFloat(inst.getParams(), "radius", 0.45f);
         int pulseCount = Math.max(1, EffectUIUtils.getInt(inst.getParams(), "pulseCount", 2));
         boolean cloud = EffectUIUtils.getBoolean(inst.getParams(), "cloud", false);
@@ -60,9 +60,9 @@ public class GlowPulseEffect implements IBlockEffect {
 
         // 强度随脉冲衰减：避免持续刷
         int base = (int) Math.round((2.0 + 5.0 * pulse) * intensity);
-        int count = Math.max(1, Math.min(base, 12)); // 上限更低：默认更克制
+        int count = Math.clamp(Math.max(1, Math.min(base, 12)), 0, 40); // 上限更低：默认更克制
 
-        // ✅ 修复：使用 particleManager.addParticle() 而不是 addParticleClient()
+        // ✅ 修复：使用 if (com.director.core.animation.effect.BlockParticleBudget.acquire(world)) particleManager.addParticle() 而不是 addParticleClient()
         MinecraftClient client = MinecraftClient.getInstance();
         if (client == null || client.particleManager == null) {
             return;
@@ -83,7 +83,7 @@ public class GlowPulseEffect implements IBlockEffect {
             double vz = (deterministicRandom.nextDouble() - 0.5) * 0.01;
 
             // ✅ 修复：使用 TOTEM_OF_UNDYING 粒子来模拟脉冲发光效果（绿色发光粒子，更适合脉冲效果）
-            particleManager.addParticle(ParticleTypes.TOTEM_OF_UNDYING, ox, oy, oz, vx, vy, vz);
+            if (com.director.core.animation.effect.BlockParticleBudget.acquire(world)) particleManager.addParticle(ParticleTypes.TOTEM_OF_UNDYING, ox, oy, oz, vx, vy, vz);
         }
 
         // 额外雾化：非常克制
@@ -93,7 +93,7 @@ public class GlowPulseEffect implements IBlockEffect {
                 double ox = cx + (deterministicRandom.nextDouble() - 0.5) * 0.3;
                 double oy = cy + (deterministicRandom.nextDouble() - 0.5) * 0.3;
                 double oz = cz + (deterministicRandom.nextDouble() - 0.5) * 0.3;
-                particleManager.addParticle(ParticleTypes.CLOUD, ox, oy, oz, 0.0, 0.0, 0.0);
+                if (com.director.core.animation.effect.BlockParticleBudget.acquire(world)) particleManager.addParticle(ParticleTypes.CLOUD, ox, oy, oz, 0.0, 0.0, 0.0);
             }
         }
     }
@@ -118,7 +118,7 @@ public class GlowPulseEffect implements IBlockEffect {
 
         EffectUIHelper.label(EffectUiI18n.section(EffectType.GLOW_PULSE));
 
-        float intensity = EffectUIUtils.getFloat(params, "intensity", 1.0f);
+        float intensity = EffectUIUtils.getFloat(params, "intensity", 1.0f, 0f, 5f);
         float[] intensityArr = { intensity };
         if (EffectUIHelper.dragFloat(EffectUiI18n.intensity(), intensityArr, 0.1f, 0.0f, 5.0f, "%.1f")) {
             params.put("intensity", intensityArr[0]);

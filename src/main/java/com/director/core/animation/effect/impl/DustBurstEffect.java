@@ -69,7 +69,7 @@ public class DustBurstEffect implements IBlockEffect {
             }
         }
 
-        float intensity = EffectUIUtils.getFloat(inst.getParams(), "intensity", 1.0f);
+        float intensity = EffectUIUtils.getFloat(inst.getParams(), "intensity", 1.0f, 0f, 5f);
         float radius = EffectUIUtils.getFloat(inst.getParams(), "radius", 0.6f);
 
         // t 越小爆得越猛
@@ -78,7 +78,7 @@ public class DustBurstEffect implements IBlockEffect {
         if (burstPhase < 0)
             burstPhase = 0;
 
-        int count = Math.max(2, (int) (12 * intensity * burstPhase));
+        int count = Math.clamp(Math.max(2, (int) (12 * intensity * burstPhase)), 0, 40);
 
         // ✅ 调试：记录粒子数量和参数
         if (LOGGER.isDebugEnabled()) {
@@ -100,7 +100,7 @@ public class DustBurstEffect implements IBlockEffect {
             effect = ParticleTypes.POOF;
         }
 
-        // ✅ 修复：使用 particleManager.addParticle() 而不是 addParticleClient()
+        // ✅ 修复：使用 if (com.director.core.animation.effect.BlockParticleBudget.acquire(world)) particleManager.addParticle() 而不是 addParticleClient()
         MinecraftClient client = MinecraftClient.getInstance();
         if (client == null || client.particleManager == null) {
             LOGGER.warn("[DustBurstEffect] 无法获取 particleManager");
@@ -124,8 +124,8 @@ public class DustBurstEffect implements IBlockEffect {
             double vy = 0.1 + deterministicRandom.nextDouble() * 0.1;
             double vz = (oz - baseZ) * 0.15;
 
-            // ✅ 修复：使用 particleManager.addParticle() 添加粒子
-            particleManager.addParticle(effect, ox, oy, oz, vx, vy, vz);
+            // ✅ 修复：使用 if (com.director.core.animation.effect.BlockParticleBudget.acquire(world)) particleManager.addParticle() 添加粒子
+            if (com.director.core.animation.effect.BlockParticleBudget.acquire(world)) particleManager.addParticle(effect, ox, oy, oz, vx, vy, vz);
         }
     }
 
@@ -148,7 +148,7 @@ public class DustBurstEffect implements IBlockEffect {
         EffectUIHelper.label(EffectUiI18n.section(EffectType.DUST_BURST));
 
         // 强度参数
-        float intensity = EffectUIUtils.getFloat(params, "intensity", 1.0f);
+        float intensity = EffectUIUtils.getFloat(params, "intensity", 1.0f, 0f, 5f);
         float[] intensityArr = { intensity };
         if (EffectUIHelper.dragFloat(EffectUiI18n.intensity(), intensityArr, 0.1f, 0.0f, 5.0f, "%.1f")) {
             params.put("intensity", intensityArr[0]);

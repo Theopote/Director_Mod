@@ -1,0 +1,19 @@
+package com.director.core.animation.effect;
+
+/** Shared per-world-tick budget, covering all block effects and render passes. Client thread only. */
+public final class BlockParticleBudget {
+    public static final int LIMIT = 2048;
+    private static java.lang.ref.WeakReference<Object> world = new java.lang.ref.WeakReference<>(null);
+    private static long tick;
+    private static int used;
+    private BlockParticleBudget() {}
+    public static boolean acquire(net.minecraft.client.world.ClientWorld current) {
+        return current != null && acquire(current, current.getTime());
+    }
+    static boolean acquire(Object current, long now) {
+        if (current != world.get() || tick != now) { world = new java.lang.ref.WeakReference<>(current); tick = now; used = 0; }
+        if (used >= LIMIT) return false;
+        used++;
+        return true;
+    }
+}

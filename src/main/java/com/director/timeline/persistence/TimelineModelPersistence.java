@@ -1093,6 +1093,7 @@ public class TimelineModelPersistence {
         
         int restoredTrackCount = 0;
         int skippedTrackCount = 0;
+        boolean skippedClipKeyframes = false;
 
         // 恢复所有轨道
         if (dto.tracks != null) {
@@ -1384,6 +1385,7 @@ public class TimelineModelPersistence {
                 if (clipDTO.clipKeyframes != null) {
                     for (ClipKeyframeDTO ckfdto : clipDTO.clipKeyframes) {
                         if (ckfdto == null) continue;
+                        try {
                         TimelineInterpolation interp = TimelineInterpolation.LINEAR;
                         if (ckfdto.interpolation != null) {
                             interp = ParseUtils.enumOr(ckfdto.interpolation, TimelineInterpolation.class, interp, "TimelineInterpolation");
@@ -1399,6 +1401,12 @@ public class TimelineModelPersistence {
                             ckf = new ClipKeyframe(ckfdto.time, interp);
                         }
                         clip.addKeyframe(ckf);
+                        } catch (RuntimeException invalidKey) {
+                            if (!recoverTracks) throw invalidKey;
+                            skippedClipKeyframes = true;
+                            LOGGER.warn("[TimelineModelPersistence] 跳过片段 {} 中损坏的关键帧 {}",
+                                    clipDTO.label, ckfdto.time, invalidKey);
+                        }
                     }
                 }
 
@@ -1608,7 +1616,7 @@ public class TimelineModelPersistence {
         LOGGER.info("[TimelineModelPersistence] 成功恢复 {} 条轨道", restoredTrackCount);
 
         // A partial recovery may commit only after its complete source is durably preserved.
-        if (skippedTrackCount > 0) preserveOriginal.run();
+        if (skippedTrackCount > 0 || skippedClipKeyframes) preserveOriginal.run();
         liveModel.commitRestoredState(model, viewportState);
         // 链接重建期间继续保持 suppressed，避免加载动作生成音频片段或事件。
         audioHook.setTimelineModel(liveModel);
