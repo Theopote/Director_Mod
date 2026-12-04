@@ -212,4 +212,11 @@ class ActorLookAtEditSessionTest {
         var trimmed = ActorOwnedIntervalEditing.dragRange(original, bounds, ActorOwnedIntervalEditing.DragMode.START, 10);
         assertEquals(0.01f, trimmed.end() - trimmed.start(), 1e-5f);
     }
+
+    @Test void clearingLookTargetIsUndoableAndRestoresTheExactInterval() {
+        var clip=create();var session=new ActorLookAtEditSession(model,track);
+        assertTrue(session.clear());assertTrue(spawn.getLookTargets().isEmpty());
+        assertTrue(history.undo());assertSame(clip,spawn.getLookTargets().getFirst());
+        assertTrue(history.redo());assertTrue(spawn.getLookTargets().isEmpty());
+    }
 }

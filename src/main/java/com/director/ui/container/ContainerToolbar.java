@@ -89,6 +89,7 @@ public class ContainerToolbar {
             controller.createNewGroupContainer();
         }
 
+        ImGui.beginDisabled(!ContainerSelectionUtil.hasMinecraftSelection());
         String generateContainer = tr(DirectorLang.ContainerPanel.Toolbar.GENERATE_CONTAINER);
         sameLineOrWrap(Icons.CONTAINER, generateContainer);
         if (toolbarButton("container_generate", Icons.CONTAINER, generateContainer,
@@ -102,6 +103,7 @@ public class ContainerToolbar {
                 tr(DirectorLang.ContainerPanel.Toolbar.GENERATE_DEMOLITION_TOOLTIP))) {
             controller.generateDemolitionContainerFromSelection();
         }
+        ImGui.endDisabled();
     }
 
     private void renderContainerControlButtons() {

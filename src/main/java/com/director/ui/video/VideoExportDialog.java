@@ -96,8 +96,7 @@ public final class VideoExportDialog {
         } else {
             outputPathBuffer.set("");
         }
-        // ⭐ 重置摄像机轨道索引跟踪，确保首次打开时也会自动填充分辨率
-        lastCameraTrackIndex = -1;
+        // Keep the last selected framing; reopening must not overwrite manual resolution.
     }
 
     public static void renderIfNeeded(DirectorUIManager uiManager) {
@@ -367,7 +366,8 @@ public final class VideoExportDialog {
         if (ImGui.button(Icons.EXPORT + " " + tr("start"), 160, UITheme.Spacing.BUTTON_HEIGHT)) {
             settings.outputPath = outputPathBuffer.get().trim();
             TimelineModel exportModel = DirectorServices.get().containerTimeline().getTimelineModel();
-            String validation = settings.validationError(exportModel == null ? 10f : exportModel.getDuration());
+            String validation = net.minecraft.client.MinecraftClient.getInstance().world == null
+                    ? tr("world_unavailable") : settings.validationError(exportModel == null ? 10f : exportModel.getDuration());
             if (validation == null) {
                 validation = com.director.export.video.ExportDiskSpace.error(settings,
                         exportModel == null ? 10f : exportModel.getDuration());

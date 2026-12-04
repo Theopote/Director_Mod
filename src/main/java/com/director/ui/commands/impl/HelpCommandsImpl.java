@@ -27,9 +27,10 @@ public final class HelpCommandsImpl implements HelpCommands {
     public void openUserManual() {
         LOGGER.info("[Help] Open user manual");
         try {
-            Desktop.getDesktop().browse(new URI("https://director.github.io/docs"));
+            Desktop.getDesktop().browse(new URI("https://github.com/Theopote/Director_Mod#readme"));
         } catch (Exception e) {
             LOGGER.error("[Help] 打开用户手册失败: {}", e.getMessage(), e);
+            showLinkFailure("https://github.com/Theopote/Director_Mod#readme");
         }
     }
 
@@ -40,12 +41,20 @@ public final class HelpCommandsImpl implements HelpCommands {
             Desktop.getDesktop().browse(new URI("https://www.youtube.com/@theopote"));
         } catch (Exception e) {
             LOGGER.error("[Help] 打开视频教程失败: {}", e.getMessage(), e);
+            showLinkFailure("https://www.youtube.com/@theopote");
         }
     }
 
     @Override
     public void reportBug() {
-        LOGGER.info("[Help] Report bug");
+        try { Desktop.getDesktop().browse(new URI("https://github.com/Theopote/Director_Mod/issues")); }
+        catch (Exception failure) { LOGGER.error("Could not open issue tracker", failure); showLinkFailure("https://github.com/Theopote/Director_Mod/issues"); }
+    }
+
+    private static void showLinkFailure(String url) {
+        var client = net.minecraft.client.MinecraftClient.getInstance();
+        if (client != null && client.player != null) client.player.sendMessage(
+                net.minecraft.text.Text.translatable("gui.director.help.link_failed", url), false);
     }
 
     @Override

@@ -3141,5 +3141,11 @@
   "gui.director.timeline.recovered_tracks": "时间线已恢复，跳过 %d 条损坏轨道。完整原档已另存为 recovered-tracks 副本。",
   "gui.director.animation_assets.recovered": "已恢复动画库，跳过 %s 个损坏资产，原始文件已保留。",
   "gui.director.video_export.error.block_particles": "轨道「%s」的片段「%s」包含尚不支持离线重建的方块粒子，请关闭该特效后导出。",
-  "gui.director.timeline.recovered_actor_clips": "已恢复时间线，跳过 %s 个无法包装的演员片段，原始文件已保留。"
+  "gui.director.timeline.recovered_actor_clips": "已恢复时间线，跳过 %s 个无法包装的演员片段，原始文件已保留。",
+  "gui.director.container.context.copy": "复制容器",
+  "gui.director.video_export.world_unavailable": "请先加载世界再导出。",
+  "gui.director.actor.look_at.clear": "清除注视目标",
+  "gui.director.animation.fall.fade_in": "下落时淡入",
+  "gui.director.help.link_failed": "无法打开浏览器，请手动访问：%s",
+  "gui.director.timeline.container_drop_rejected": "无法放入该轨道：请暂停播放，并检查轨道类型、锁定状态和容器是否已绑定。"
 }

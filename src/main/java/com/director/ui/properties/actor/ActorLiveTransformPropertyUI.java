@@ -159,6 +159,12 @@ public final class ActorLiveTransformPropertyUI {
         if (Card.begin("liveTransform.TARGET", Icons.TARGET + " " + ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LiveTransform.SECTION_LOOK_AT))) {
             var lookSource=target==null?null:com.director.ui.actor.lookat.ActorLookAtEditSession.resolveSource(model,target.timelineTrack());
             if(lookSource!=null) {
+                if (ImGui.button(ActorPropertyAdapterI18n.tr("gui.director.actor.look_at.clear") + "##clearLiveLook")) {
+                    try {
+                        finishGesture();
+                        new com.director.ui.actor.lookat.ActorLookAtEditSession(model,target.timelineTrack()).clear();
+                    } catch (RuntimeException failure) { failGesture(failure); }
+                }
                 ImGui.textWrapped(ActorPropertyAdapterI18n.tr("gui.director.actor.live.look_clip", lookSource.getName()));
                 if(time<lookSource.getStartTime() || time>lookSource.getEndTime())
                     ImGui.textWrapped(ActorPropertyAdapterI18n.tr("gui.director.actor.live.look_outside"));

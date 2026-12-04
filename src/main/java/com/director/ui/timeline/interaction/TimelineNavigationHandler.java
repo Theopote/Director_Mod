@@ -27,6 +27,7 @@ public class TimelineNavigationHandler {
     
     private final TimelineModel model;
     private final TimelineViewportState viewportState;
+    private float contentWidth;
     
     // ========== 交互常量 ==========
     /** 滚轮检测阈值，小于此值忽略滚轮事件 */
@@ -55,6 +56,7 @@ public class TimelineNavigationHandler {
      * @param trackViewportHeight 轨道视口高度
      */
     public void handleMouseWheel(float winX, float winY, float winW, float headerHeight, float trackViewportHeight) {
+        contentWidth = Math.max(0,winW-TimelineRenderer.getLeftLabelWidth());
         float wheel = ImGui.getIO().getMouseWheel();
         if (Math.abs(wheel) < WHEEL_THRESHOLD) {
             return;
@@ -128,6 +130,7 @@ public class TimelineNavigationHandler {
      * @param availableWidth 可用宽度（窗口宽度 - 左侧标签宽度）
      */
     public void fitToView(float availableWidth) {
+        contentWidth = Math.max(0,availableWidth);
         float duration = model.getDuration();
         if (duration <= 0) {
             duration = 10.0f; // 默认时长
@@ -158,6 +161,7 @@ public class TimelineNavigationHandler {
      * @param margin 边距（像素），播放头距离可见区域边缘的最小距离
      */
     public void ensurePlayheadVisible(float contentX, float contentW, float margin) {
+        contentWidth = Math.max(0,contentW);
         if (contentW <= 0) {
             return; // 无效区域
         }
@@ -208,14 +212,14 @@ public class TimelineNavigationHandler {
         }
         
         // 计算允许的最大滚动值
-        // 允许滚动到：总时长 + 额外空白，而不是 strict 的 totalWidth - contentW
+        // 允许右侧到达总时长 + 额外空白，因此滚动上限需要扣除视口宽度
         // 这样可以方便用户在时间线末尾拖放素材
         float duration = model.getDuration();
         float pps = viewportState.getPixelsPerSecond();
         float totalWidth = duration * pps;
         
         // 允许滚动超过末尾，至少保留固定的额外空间
-        float maxScrollX = totalWidth + END_PADDING_PIXELS;
+        float maxScrollX = Math.max(0,totalWidth + END_PADDING_PIXELS-contentWidth);
         
         if (targetScrollX > maxScrollX) {
             targetScrollX = maxScrollX;

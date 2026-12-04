@@ -2298,6 +2298,10 @@ public class TimelineClipPropertyUi {
                         modified = true;
                     }
 
+                    imgui.type.ImBoolean fade = new imgui.type.ImBoolean(com.director.core.animation.effect.ui.EffectUIUtils.getBoolean(params,"fadeIn",false));
+                    if (ImGui.checkbox(ClipPropertyUiI18n.tr("gui.director.animation.fall.fade_in"), fade)) {
+                        params.put("fadeIn",fade.get()); modified = true;
+                    }
                     // 回弹力度
                     float bounciness = getFloatParam(params, "bounciness", 0.3f);
                     float[] bouncinessArray = { bounciness };

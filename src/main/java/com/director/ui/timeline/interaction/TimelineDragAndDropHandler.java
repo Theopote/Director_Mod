@@ -56,6 +56,7 @@ public class TimelineDragAndDropHandler {
                         handleContainerDropToTrack(containerId, targetTrackIndex, mouseX, contentX);
                     } else {
                         LOGGER.warn("[DragDrop] Reject drop: target track is unavailable for containers");
+                        notifyRejected();
                     }
                 }
 
@@ -95,6 +96,7 @@ public class TimelineDragAndDropHandler {
                 Container container = DirectorServices.get().containers().getContainer(id);
                 if (container == null || container.getType() == ContainerType.GROUP || container.isLocked()) {
                     LOGGER.warn("[DragDrop] Reject drop: container is missing, grouped or locked: {}", id);
+                    notifyRejected();
                     return;
                 }
                 containers.add(container);
@@ -105,9 +107,16 @@ public class TimelineDragAndDropHandler {
                     model, targetTrack, containers, dropTime, onDataChangedCallback));
         } catch (IllegalArgumentException | IllegalStateException e) {
             LOGGER.warn("[DragDrop] Reject container drop: {}", e.getMessage());
+            notifyRejected();
         } catch (Exception e) {
             LOGGER.error("[DragDrop] Failed to drop containers", e);
+            notifyRejected();
         }
+    }
+
+    private static void notifyRejected() {
+        var client = net.minecraft.client.MinecraftClient.getInstance();
+        if (client != null && client.player != null) client.player.sendMessage(net.minecraft.text.Text.translatable("gui.director.timeline.container_drop_rejected"), true);
     }
 
     private static List<UUID> parsePayload(String payload) {

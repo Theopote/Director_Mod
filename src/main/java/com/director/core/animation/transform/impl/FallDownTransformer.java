@@ -23,6 +23,13 @@ public class FallDownTransformer extends AbstractModeTransformer {
         super(AnimationMode.FALL_DOWN);
     }
     
+    static float fallOffset(float height, float progress, Map<String,Object> params) {
+        float t = Math.clamp(progress, 0f, 1f);
+        float bounce = com.director.core.animation.effect.ui.EffectUIUtils.getFloat(params,"bounciness",.3f,0f,1f);
+        float tail = Math.max(0f, (t-.75f)/.25f);
+        return height * (1-t) + height * .15f * bounce * (float)Math.sin(Math.PI*tail);
+    }
+
     @Override
     public TransformResult transform(float progress, Map<String, Object> params, Random random) {
         TransformResult result = new TransformResult();
@@ -33,7 +40,7 @@ public class FallDownTransformer extends AbstractModeTransformer {
         float tumbleIntensity = getFloatParam(params, "tumbleIntensity", 1.0f);
         
         // 计算 Y 位移：从 startHeight 到 0
-        result.translateY = startHeight * (1.0f - progress);
+        result.translateY = fallOffset(startHeight, progress, params);
         
         // 计算旋转（翻滚效果）
         if (tumble && progress < 0.95f) { // 落地前旋转
@@ -124,6 +131,10 @@ public class FallDownTransformer extends AbstractModeTransformer {
             modified = true;
         }
         
+        boolean[] fade = {getBooleanParam(params, "fadeIn", false)};
+        if (UIHelper.checkbox(com.director.i18n.DirectorI18n.translate("gui.director.animation.fall.fade_in"), fade)) {
+            params.put("fadeIn",fade[0]); modified = true;
+        }
         // 回弹力度
         float bounciness = getFloatParam(params, "bounciness", 0.3f);
         float[] bouncinessArray = {bounciness};
@@ -165,7 +176,7 @@ public class FallDownTransformer extends AbstractModeTransformer {
         float tumbleIntensity = getFloatParam(params, "tumbleIntensity", 1.0f);
         
         // 计算 Y 位移：从 height 到 0
-        float dy = height * (1.0f - easedT);
+        float dy = fallOffset(height, easedT, params);
         
         params.put("dx", 0f);
         params.put("dy", dy);

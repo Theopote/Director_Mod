@@ -305,13 +305,13 @@ class ContainerTreeInteractionHandler {
 
                 boolean hasSelection = controller.hasSelection();
                 boolean timelineSelection = hasTimelineControlledSelection();
-                renderMenuItem(tr(DirectorLang.ContainerPanel.ContextMenu.GROUP_SELECTED), "Ctrl+G", !hasSelection || timelineSelection, controller::groupSelectedContainers);
+                renderMenuItem(tr(DirectorLang.ContainerPanel.ContextMenu.GROUP_SELECTED), "", !hasSelection || timelineSelection, controller::groupSelectedContainers);
                 renderMenuItem(tr(DirectorLang.ContainerPanel.ContextMenu.UNGROUP_SELECTED), "", !controller.canUngroupSelection() || timelineSelection, controller::ungroupSelectedContainers);
-                renderMenuItem(tr(DirectorLang.ContainerPanel.ContextMenu.MERGE_SELECTED), "Ctrl+M", !controller.canMergeSelection() || timelineSelection, () -> controller.mergeSelection(null));
+                renderMenuItem(tr(DirectorLang.ContainerPanel.ContextMenu.MERGE_SELECTED), "", !controller.canMergeSelection() || timelineSelection, () -> controller.mergeSelection(null));
                 renderContextMenu_MoveToFromGroup();
 
                 boolean clipboardEmpty = controller.isClipboardEmpty();
-                renderMenuItem(tr(DirectorLang.ContainerPanel.ContextMenu.PASTE_AS_ROOT), "Ctrl+V", clipboardEmpty, () -> controller.pasteClipboard(null, -1));
+                renderMenuItem(tr(DirectorLang.ContainerPanel.ContextMenu.PASTE_AS_ROOT), "", clipboardEmpty, () -> controller.pasteClipboard(null, -1));
 
                 ImGui.separator();
 
@@ -377,7 +377,7 @@ class ContainerTreeInteractionHandler {
         // 组特有：粘贴为子容器
         boolean clipboardEmpty = controller.isClipboardEmpty();
         boolean timelineControlled = isTimelineControlled(container);
-        if (ImGui.menuItem(tr(DirectorLang.ContainerPanel.ContextMenu.PASTE_AS_CHILD), "Ctrl+Shift+V", false, !clipboardEmpty && !timelineControlled)) {
+        if (ImGui.menuItem(tr(DirectorLang.ContainerPanel.ContextMenu.PASTE_AS_CHILD), "", false, !clipboardEmpty && !timelineControlled)) {
             controller.pasteClipboard(container.getId(), -1);
         }
 
@@ -414,10 +414,10 @@ class ContainerTreeInteractionHandler {
         if (ImGui.menuItem(container.isIntakeEnabled()
                 ? tr(DirectorLang.ContainerPanel.ContextMenu.STOP_LIVE_INTAKE)
                 : tr(DirectorLang.ContainerPanel.ContextMenu.START_LIVE_INTAKE),
-                "I", false, !timelineControlled)) {
+                "", false, !timelineControlled)) {
             controller.toggleIntake(container.getId());
         }
-        if (ImGui.menuItem(tr(DirectorLang.ContainerPanel.ContextMenu.RELEASE_CONTAINER), "R", false, !timelineControlled)) {
+        if (ImGui.menuItem(tr(DirectorLang.ContainerPanel.ContextMenu.RELEASE_CONTAINER), "", false, !timelineControlled)) {
             controller.getState().setPendingReleaseContainerId(container.getId());
             ImGui.openPopup("ConfirmRelease");
             ImGui.closeCurrentPopup();
@@ -510,7 +510,9 @@ class ContainerTreeInteractionHandler {
     }
 
     private void renderContextMenu_CommonEditActions(Container container) {
-        renderMenuItem(tr(DirectorLang.ContainerPanel.ContextMenu.RENAME), "F2", isTimelineControlled(container), () -> {
+        renderMenuItem(tr("gui.director.container.context.copy"), "", false,
+                () -> controller.copyContainerToClipboard(container.getId()));
+        renderMenuItem(tr(DirectorLang.ContainerPanel.ContextMenu.RENAME), "", isTimelineControlled(container), () -> {
             inlineRenamer.startRenaming(container);
         });
     }
@@ -518,9 +520,9 @@ class ContainerTreeInteractionHandler {
     private void renderContextMenu_CommonOrganizationActions() {
         boolean hasSelection = controller.hasSelection();
         boolean timelineSelection = hasTimelineControlledSelection();
-        renderMenuItem(tr(DirectorLang.ContainerPanel.ContextMenu.GROUP_SELECTED), "Ctrl+G", !hasSelection || timelineSelection, controller::groupSelectedContainers);
+        renderMenuItem(tr(DirectorLang.ContainerPanel.ContextMenu.GROUP_SELECTED), "", !hasSelection || timelineSelection, controller::groupSelectedContainers);
         renderMenuItem(tr(DirectorLang.ContainerPanel.ContextMenu.UNGROUP_SELECTED), "", !controller.canUngroupSelection() || timelineSelection, controller::ungroupSelectedContainers);
-        renderMenuItem(tr(DirectorLang.ContainerPanel.ContextMenu.MERGE_SELECTED), "Ctrl+M", !controller.canMergeSelection() || timelineSelection, () -> controller.mergeSelection(null));
+        renderMenuItem(tr(DirectorLang.ContainerPanel.ContextMenu.MERGE_SELECTED), "", !controller.canMergeSelection() || timelineSelection, () -> controller.mergeSelection(null));
         renderMenuItem(tr(DirectorLang.ContainerPanel.ContextMenu.DELETE), "Del", timelineSelection, () -> {
             LOGGER.info("[ContainerTreeInteractionHandler] 点击删除，标记待打开删除确认弹窗");
             controller.getState().setPendingDeletionRequested(true);
@@ -602,9 +604,9 @@ class ContainerTreeInteractionHandler {
     private void renderContextMenu_CommonMovementActions(Container container) {
         // 「移到顶层」已由「从组中移出」+ 拖到空白区 覆盖，故移除
         boolean disabled = isTimelineControlled(container);
-        renderMenuItem(tr(DirectorLang.ContainerPanel.ContextMenu.MOVE_UP), "Ctrl+Up", disabled,
+        renderMenuItem(tr(DirectorLang.ContainerPanel.ContextMenu.MOVE_UP), "", disabled,
             () -> controller.moveContainerByOffset(container.getId(), -1));
-        renderMenuItem(tr(DirectorLang.ContainerPanel.ContextMenu.MOVE_DOWN), "Ctrl+Down", disabled,
+        renderMenuItem(tr(DirectorLang.ContainerPanel.ContextMenu.MOVE_DOWN), "", disabled,
             () -> controller.moveContainerByOffset(container.getId(), 1));
     }
 
@@ -642,7 +644,7 @@ class ContainerTreeInteractionHandler {
         } else {
             boolean disabled = isTimelineControlled(container);
             boolean hidden = container.getState() == com.director.core.container.ContainerState.HIDDEN;
-            renderMenuItem(hidden ? tr(DirectorLang.ContainerPanel.ContextMenu.SHOW) : hideLabel, "V",
+            renderMenuItem(hidden ? tr(DirectorLang.ContainerPanel.ContextMenu.SHOW) : hideLabel, "",
                 disabled || container.isLocked(),
                 () -> controller.toggleContainerState(container.getId()));
 
@@ -650,7 +652,7 @@ class ContainerTreeInteractionHandler {
             renderMenuItem(locked
                     ? tr(DirectorLang.ContainerPanel.ContextMenu.UNLOCK)
                     : tr(DirectorLang.ContainerPanel.ContextMenu.LOCK),
-                "L", disabled,
+                "", disabled,
                 () -> controller.setContainerLocked(container.getId(), !locked));
         }
     }

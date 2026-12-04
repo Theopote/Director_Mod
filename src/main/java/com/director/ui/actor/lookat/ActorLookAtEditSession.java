@@ -91,6 +91,14 @@ public final class ActorLookAtEditSession {
     public UUID actorId() { return actorId; }
     public void cancel() { finished = true; }
 
+    public boolean clear() {
+        if (!isCurrent() || source == null) { cancel(); return false; }
+        finished = true;
+        TimelineCommandBridge.execute(new StateChangeCommand(model, "Clear actor look target",
+                () -> spawn.addLookTarget(source), () -> spawn.removeLookTarget(source)));
+        return true;
+    }
+
     public EntityLookAtClip commit() {
         if (!isCurrent()) { cancel(); return null; }
         State after = State.of(draft);

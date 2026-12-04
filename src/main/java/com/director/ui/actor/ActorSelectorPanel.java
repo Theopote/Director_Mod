@@ -191,9 +191,7 @@ public final class ActorSelectorPanel {
             if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.SAVE))) {
                 String newName = editingActorName.get();
                 if (newName != null && !newName.trim().isEmpty()) {
-                    editingActor.setName(newName.trim());
-                    updateActorTrackDisplayName(editingActor);
-                    timelineModel.markDirty();
+                    ActorPropertyEditing.rename(timelineModel, editingActor, newName);
                     LOGGER.info("[ActorSelector] 已更新 Actor 名称: {}", newName);
                 }
                 ImGui.closeCurrentPopup();

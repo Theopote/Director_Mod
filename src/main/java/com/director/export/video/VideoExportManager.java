@@ -128,6 +128,7 @@ public final class VideoExportManager {
                 if (client == null) throw new IllegalStateException(DirectorI18n.translate("gui.director.video_export.progress.client_unavailable"));
                 float timelineDuration = client.submit(() -> {
                     checkCanceled();
+                    if (client.world == null) throw new IllegalStateException(DirectorI18n.translate("gui.director.video_export.world_unavailable"));
                     TimelineModel model = TimelinePlaybackSampler.resolveModel();
                     if (model == null) model = PlaybackOrchestrator.get().getBoundModel();
                     if (model == null) throw new IllegalStateException("Timeline is unavailable");
@@ -166,7 +167,7 @@ public final class VideoExportManager {
                 }, this, timelineDuration).run();
             } catch (Exception e) {
                 LOGGER.error("[VideoExport] 导出任务异常", e);
-                outcome.set(new Outcome(false, isCancelRequested(), isCancelRequested() ? DirectorI18n.translate("gui.director.video_export.progress.canceled") : DirectorI18n.translate("gui.director.video_export.progress.failed", e.getMessage())));
+                outcome.set(new Outcome(false, isCancelRequested(), isCancelRequested() ? DirectorI18n.translate("gui.director.video_export.progress.canceled") : DirectorI18n.translate("gui.director.video_export.progress.failed", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage())));
             } finally {
                 Runnable restore = () -> {
                     // Release ownership on the client thread, with admission locked until restoration ends.
@@ -214,7 +215,7 @@ public final class VideoExportManager {
                             LOGGER.error("[VideoExport] 重同步渲染覆盖失败", e);
                         }
                         if (restoreFailure != null) {
-                            outcome.set(new Outcome(false, false, DirectorI18n.translate("gui.director.video_export.progress.restore_failed", restoreFailure.getMessage())));
+                            outcome.set(new Outcome(false, false, DirectorI18n.translate("gui.director.video_export.progress.restore_failed", restoreFailure.getMessage() == null ? restoreFailure.getClass().getSimpleName() : restoreFailure.getMessage())));
                         }
                     }
                     Outcome result = outcome.get();
@@ -230,7 +231,7 @@ public final class VideoExportManager {
                         // Binding restoration requires the client thread, which is unavailable here.
                         if (frozen != null) frozen.releaseResources();
                         LOGGER.error("[VideoExport] 无法提交客户端收尾任务", e);
-                        outcome.set(new Outcome(false, false, DirectorI18n.translate("gui.director.video_export.progress.restore_failed", e.getMessage())));
+                        outcome.set(new Outcome(false, false, DirectorI18n.translate("gui.director.video_export.progress.restore_failed", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage())));
                         exporting.set(false);
                         activeEncoder = null;
                         Outcome result = outcome.get();

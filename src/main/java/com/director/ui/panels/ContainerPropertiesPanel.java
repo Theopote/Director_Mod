@@ -70,8 +70,7 @@ public class ContainerPropertiesPanel {
         return names;
     }
 
-    private static String[] buildAnimationModeNames() {
-        AnimationMode[] modes = AnimationMode.values();
+    private static String[] buildAnimationModeNames(AnimationMode[] modes) {
         String[] names = new String[modes.length];
         for (int i = 0; i < modes.length; i++) {
             names[i] = modes[i].getDisplayName();
@@ -200,10 +199,14 @@ public class ContainerPropertiesPanel {
         try {
 
             ContainerAnimationPreset preset = container.getDefaultAnimationPreset();
-            AnimationMode[] modes = AnimationMode.values();
+            var variant = container.getType() == ContainerType.DEMOLITION
+                    ? com.director.ui.properties.adapters.TimelineClipUiVariant.DEMOLITION
+                    : com.director.ui.properties.adapters.TimelineClipUiVariant.CONTAINER;
+            AnimationMode[] modes = com.director.ui.properties.adapters.TimelineClipAnimationPolicy.forVariant(variant).availableModes();
 
-            animModeIndex.set(preset.getMode().ordinal());
-            if (ImGui.combo(tr(DirectorLang.Properties.EmbeddedContainer.APPEAR_MODE), animModeIndex, buildAnimationModeNames())) {
+            animModeIndex.set(0);
+            for (int i=0;i<modes.length;i++) if (modes[i]==preset.getMode()) animModeIndex.set(i);
+            if (ImGui.combo(tr(DirectorLang.Properties.EmbeddedContainer.APPEAR_MODE), animModeIndex, buildAnimationModeNames(modes))) {
                 AnimationMode newMode = modes[animModeIndex.get()];
                 controller.setPresetMode(container.getId(), newMode);
             }

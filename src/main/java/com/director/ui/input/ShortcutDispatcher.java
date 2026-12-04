@@ -45,9 +45,6 @@ public class ShortcutDispatcher {
     private final com.director.ui.di.IPanelRegistry panelRegistry;
     
     // ⭐ 防抖：防止同一按键被重复处理（历史遗留的双入口已合并，保留作安全网）
-    private static int lastProcessedKey = -1;
-    private static long lastProcessedTime = 0;
-    private static final long DEBOUNCE_MS = 300; // 300ms 防抖时间（增加到300ms以更好地防止重复触发）
     
     /**
      * 构造函数
@@ -77,17 +74,8 @@ public class ShortcutDispatcher {
             return;
         }
         
-        // ⭐ 防抖机制：防止同一按键在短时间内被重复处理
-        // 注意：防抖检查必须在所有其他检查之前，确保即使上下文检查失败也能防止重复触发
-        long currentTime = System.currentTimeMillis();
-        if (key == lastProcessedKey && (currentTime - lastProcessedTime) < DEBOUNCE_MS) {
-            if (LOGGER.isDebugEnabled()) {
-                LOGGER.debug("[ShortcutDispatcher] 按键防抖：忽略重复按键 key={}, 距离上次处理 {}ms", 
-                    key, currentTime - lastProcessedTime);
-            }
-            return;
-        }
-        
+        // GLFW_REPEAT is filtered above; distinct presses must remain responsive.
+
         // ⭐ 添加日志：记录所有按键事件（便于调试）
         if (LOGGER.isDebugEnabled()) {
             LOGGER.debug("[ShortcutDispatcher] 收到按键事件: key={} (GLFW), action=PRESS, modifiers={}", key, modifiers);
@@ -104,8 +92,6 @@ public class ShortcutDispatcher {
             LOGGER.debug("[ShortcutDispatcher] 快捷键被上下文检查拒绝: key={} (GLFW), textInput={}, timelineVisible={}, timelineFocused={}", 
                 key, textInput, timelineVisible, timelineFocused);
             // ⚠️ 注意：即使上下文检查失败，也要更新防抖状态，防止重复触发
-            lastProcessedKey = key;
-            lastProcessedTime = currentTime;
             return;
         }
         
@@ -136,8 +122,6 @@ public class ShortcutDispatcher {
             } else if (com.director.ui.panels.TimelinePanel.isFocused()) {
                 shortcut = ShortcutAction.TIMELINE_DELETE;
             } else if (CameraPathEditController.getInstance().isActive() && !ImGui.isAnyItemActive()) {
-                lastProcessedKey = key;
-                lastProcessedTime = currentTime;
                 CameraPathEditController.getInstance().requestDeleteSelectedKeyframes();
                 return;
             } else {
@@ -156,8 +140,6 @@ public class ShortcutDispatcher {
             if (LOGGER.isDebugEnabled()) {
                 LOGGER.debug("[ShortcutDispatcher] 时间线快捷键需要 Timeline 焦点，已忽略: action={}", shortcut);
             }
-            lastProcessedKey = key;
-            lastProcessedTime = currentTime;
             return;
         }
         
@@ -167,14 +149,10 @@ public class ShortcutDispatcher {
                     key, ctrlPressed, shiftPressed, altPressed);
             }
             // ⚠️ 注意：即使没有找到快捷键绑定，也要更新防抖状态，防止重复触发
-            lastProcessedKey = key;
-            lastProcessedTime = currentTime;
             return;
         }
         
         // 更新防抖状态（在分发之前更新，确保即使分发失败也能防止重复触发）
-        lastProcessedKey = key;
-        lastProcessedTime = currentTime;
         
         LOGGER.info("[ShortcutDispatcher] ✅ 处理快捷键: action={}, key={} (GLFW)", shortcut, key);
         

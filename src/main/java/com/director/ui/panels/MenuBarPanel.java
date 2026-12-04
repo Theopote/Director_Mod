@@ -181,9 +181,6 @@ public class MenuBarPanel extends AbstractPanel implements IPanelRegistryAware, 
             if (ImGui.menuItem(tr(DirectorLang.Menu.FILE_SAVE), "Ctrl+S")) {
                 commands.project().saveProject();
             }
-            if (ImGui.menuItem(tr(DirectorLang.Menu.FILE_SAVE_AS), "", false, false)) {
-                commands.project().saveProjectAs();
-            }
 
             ImGui.separator();
 
@@ -439,7 +436,7 @@ public class MenuBarPanel extends AbstractPanel implements IPanelRegistryAware, 
 
             ImGui.separator();
 
-            if (ImGui.menuItem(tr(DirectorLang.Menu.HELP_REPORT_BUG), "", false, false)) {
+            if (ImGui.menuItem(tr(DirectorLang.Menu.HELP_REPORT_BUG))) {
                 commands.help().reportBug();
             }
             if (ImGui.menuItem(tr(DirectorLang.Menu.HELP_ABOUT))) {
