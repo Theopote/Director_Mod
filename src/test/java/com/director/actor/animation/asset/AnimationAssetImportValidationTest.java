@@ -91,6 +91,10 @@ class AnimationAssetImportValidationTest {
             var backup=files.filter(path->path.getFileName().toString().startsWith("mixed.json.recovered-")).findFirst().orElseThrow();
             assertEquals(original,Files.readString(backup));
         }
+        AnimationAssetPersistence.load(file,library);
+        try (var files=Files.list(temp)) {
+            assertEquals(1,files.filter(path->path.getFileName().toString().startsWith("mixed.json.recovered-")).count());
+        }
         AnimationAssetPersistence.save(file,library);
         assertTrue(Files.readString(file).contains("project:test"));
     }

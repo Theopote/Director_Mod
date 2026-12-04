@@ -56,7 +56,7 @@ import org.slf4j.LoggerFactory;
  *   <li>  - KeyframePropertyAdapter - 关键帧编辑器</li>
  *   <li>  - ContainerPropertyAdapter - 容器编辑器</li>
  *   <li>  - TimelineClipPropertyAdapter - 容器片段编辑器</li>
- *   <li><b>扩展系统（6个）</b></li>
+ *   <li><b>扩展系统</b></li>
 
  *   <li>  - ProjectEnvironmentPropertyAdapter - 环境编辑器</li>
  *   <li>  - MaterialLibraryPropertyAdapter - 材质库编辑器</li>

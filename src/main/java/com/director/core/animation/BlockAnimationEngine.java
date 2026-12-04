@@ -299,7 +299,7 @@ public final class BlockAnimationEngine {
         try {
             easing = EasingFunction.fromString(config.getEasing());
         } catch (Exception e) {
-            // 保持 LINEAR 即可，不需要打日志避免刷屏
+            LOGGER.warn("Could not resolve easing {}", config.getEasing(), e);
         }
         float tEased = easing.apply(tRaw);
 

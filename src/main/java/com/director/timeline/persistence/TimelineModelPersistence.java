@@ -1400,6 +1400,8 @@ public class TimelineModelPersistence {
                         } else {
                             ckf = new ClipKeyframe(ckfdto.time, interp);
                         }
+                        if (!Float.isFinite(ckfdto.time) || !clip.containsTime(ckfdto.time))
+                            throw new IllegalArgumentException("Keyframe outside clip range: " + ckfdto.time);
                         clip.addKeyframe(ckf);
                         } catch (RuntimeException invalidKey) {
                             if (!recoverTracks) throw invalidKey;

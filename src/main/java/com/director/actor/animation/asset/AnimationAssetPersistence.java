@@ -143,8 +143,19 @@ public final class AnimationAssetPersistence {
             if (!ids.add(asset.id())) throw new IllegalArgumentException("Duplicate animation asset ID: " + asset.id());
         }
         // Preserve the complete source before allowing a recovered library to replace it.
-        if (skipped > 0) WorldJsonFile.write(file.resolveSibling(file.getFileName()
-                + ".recovered-" + java.util.UUID.randomUUID() + ".json"), json);
+        if (skipped > 0) {
+            final String hash;
+            try {
+                hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                        .digest(json.getBytes(StandardCharsets.UTF_8)));
+            } catch (java.security.NoSuchAlgorithmException impossible) {
+                throw new IllegalStateException(impossible);
+            }
+            Path recovery = file.resolveSibling(file.getFileName() + ".recovered-" + hash + ".json");
+            if (!Files.exists(recovery)) WorldJsonFile.write(recovery, json);
+            else if (!WorldJsonFile.read(recovery).equals(json))
+                throw new IOException("Recovery copy differs from source: " + recovery);
+        }
         library.clear();
         for (AnimationAsset asset : parsed) library.register(asset);
         if (skipped > 0) {
