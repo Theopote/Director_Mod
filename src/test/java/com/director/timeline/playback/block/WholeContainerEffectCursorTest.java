@@ -64,4 +64,23 @@ class WholeContainerEffectCursorTest {
         c.beginFrame(3, false, true); assertTrue(c.shouldClearEffects(true));
         c.reset(); c.beginFrame(0, true, false); assertFalse(c.shouldClearEffects(false));
     }
+
+    @Test void resumingAtConsumedBoundaryDoesNotReplayIt() {
+        var c = new WholeContainerEffectCursor();
+        c.beginFrame(0,false,false); c.beginFrame(2,true,false); assertTrue(c.crosses(2));
+        c.beginFrame(2,false,false); c.beginFrame(2,true,false); c.beginFrame(3,true,false);
+        assertFalse(c.crosses(2)); assertTrue(c.crosses(2.5f));
+    }
+
+
+    @Test void wrapWindowsKeepTailAndHeadEventsEvenWhenNoEndFrameWasRendered() {
+        var c = new WholeContainerEffectCursor();
+        c.beginFrame(0,false,false); c.beginFrame(3.9f,true,false);
+        c.beginFrame(.1f,true,false,java.util.List.of(
+                new com.director.timeline.playback.entity.ActorEventSources.PlaybackWindow(3.9f,4,false),
+                new com.director.timeline.playback.entity.ActorEventSources.PlaybackWindow(0,.1f,true)));
+        assertTrue(c.crosses(3.95f));assertTrue(c.crosses(4));assertTrue(c.crosses(0));
+        assertFalse(c.crosses(2)); assertFalse(c.crosses(3.9f));
+        c.beginFrame(.2f,true,false); assertFalse(c.crosses(.1f));assertFalse(c.crosses(3.95f));assertFalse(c.crosses(0));
+    }
 }

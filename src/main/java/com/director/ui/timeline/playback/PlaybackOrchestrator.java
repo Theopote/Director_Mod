@@ -242,7 +242,7 @@ public final class PlaybackOrchestrator {
         runSubsystem("TimelineClipBlockController", () -> {
             var clipController = com.director.timeline.playback.block.TimelineClipBlockController.getInstance();
             if (clipController.needsClipBlockUpdate(model)) {
-                clipController.update();
+                clipController.update(actorEvents);
             }
         });
         runSubsystem("TimelineCameraController", () ->

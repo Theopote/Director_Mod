@@ -80,4 +80,16 @@ class ActorAnimationEventEffectsTest {
         assertEquals(expected.yaw(), decorated.yaw(), 1e-5);
         assertEquals(expected.pitch(), decorated.pitch(), 1e-5);
     }
+
+    @Test void seekingOutsideWindowDoesNotDestroyUnboundShake() {
+        var effects = ActorAnimationEventEffects.getInstance(); effects.bind(null);
+        effects.dispatch(null,new EntityActionEvent(EntityActionClip.ActionType.CAMERA_SHAKE,
+                Map.of("duration",1f,"intensity",.5f)),1f);
+        var before=effects.decorate(CameraSample.EMPTY,1.1f);
+        assertNotEquals(CameraSample.EMPTY.yaw(),before.yaw());
+        assertSame(CameraSample.EMPTY,effects.decorate(CameraSample.EMPTY,0));
+        assertSame(CameraSample.EMPTY,effects.decorate(CameraSample.EMPTY,3));
+        assertEquals(before,effects.decorate(CameraSample.EMPTY,1.1f));
+    }
+
 }

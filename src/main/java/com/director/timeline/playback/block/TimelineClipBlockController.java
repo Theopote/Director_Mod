@@ -156,7 +156,7 @@ public class TimelineClipBlockController {
     }
 
     private final Map<Container, ContainerBlocksCache> blocksCacheByContainer = new IdentityHashMap<>();
-    private final Map<TimelineClip, ClipSequenceCache> sequenceCacheByClip = new IdentityHashMap<>();
+    private final Map<TimelineClip, ClipSequenceCache> sequenceCacheByClip = new java.util.LinkedHashMap<>(16, .75f, true);
     // ⭐ 新增：可见方块结果缓存
     private final Map<TimelineClip, VisibleBlocksCache> visibleBlocksCacheByClip = new IdentityHashMap<>();
 
@@ -265,6 +265,7 @@ public class TimelineClipBlockController {
         next.entries = (generated != null) ? generated : List.of();
         next.visibility = new SequenceVisibility(next.entries, getCachedAllBlocks(container));
         sequenceCacheByClip.put(clip, next);
+        enforceClipCacheLimit();
 
         return next.entries;
     }
@@ -489,7 +490,7 @@ public class TimelineClipBlockController {
     /**
      * 强制执行容器缓存容量限制
      * <p>
-     * 当缓存超过最大容量时，移除最老的条目（简单FIFO策略）
+     * 序列缓存同时限制条目数和累计方块数，按最近访问顺序驱逐。
      */
     private void enforceContainerCacheLimit() {
         if (blocksCacheByContainer.size() > MAX_CONTAINER_CACHE_SIZE) {
@@ -506,10 +507,20 @@ public class TimelineClipBlockController {
     /**
      * 强制执行片段缓存容量限制
      * <p>
-     * 当缓存超过最大容量时，移除最老的条目（简单FIFO策略）
+     * 序列缓存同时限制条目数和累计方块数，按最近访问顺序驱逐。
      */
     private void enforceClipCacheLimit() {
         // 清理序列缓存
+        // Roughly bounds the two entry lists and visibility maps to ~160 MiB.
+        long cachedBlocks = sequenceCacheByClip.values().stream().mapToLong(c -> c.entries.size()).sum();
+        var oldest = sequenceCacheByClip.entrySet().iterator();
+        while (sequenceCacheByClip.size() > 1 && (cachedBlocks > 1_000_000
+                || sequenceCacheByClip.size() > MAX_CLIP_CACHE_SIZE) && oldest.hasNext()) {
+            var entry = oldest.next();
+            cachedBlocks -= entry.getValue().entries.size();
+            visibleBlocksCacheByClip.remove(entry.getKey());
+            oldest.remove();
+        }
         if (sequenceCacheByClip.size() > MAX_CLIP_CACHE_SIZE) {
             int toRemove = sequenceCacheByClip.size() - MAX_CLIP_CACHE_SIZE;
             Iterator<TimelineClip> iter = sequenceCacheByClip.keySet().iterator();
@@ -711,7 +722,9 @@ public class TimelineClipBlockController {
      * <p>
      * 注意：每个容器有且只有一个片段，所以逻辑可以简化
      */
-    public void update() {
+    public void update() { update(java.util.List.of()); }
+
+    public void update(java.util.List<com.director.timeline.playback.entity.ActorEventSources.PlaybackWindow> windows) {
         TimelineModel activeModel = resolveActiveModel();
         if (activeModel == null) {
             if (TimelineSamplingContext.current().isPreview()) {
@@ -737,7 +750,7 @@ public class TimelineClipBlockController {
         boolean scrubbing = preview && activeModel.isScrubbing();
         boolean effectsFrame = false;
         if (preview) {
-            wholeEffectCursor.beginFrame(currentTime, playing, scrubbing);
+            wholeEffectCursor.beginFrame(currentTime, playing, scrubbing, windows);
             if (wholeEffectCursor.shouldClearEffects(scrubbing))
                 com.director.core.animation.WholeContainerImpactRingPlayer.clear();
             // Stateless poses can seek freely; particle gates belong to one forward playback run.

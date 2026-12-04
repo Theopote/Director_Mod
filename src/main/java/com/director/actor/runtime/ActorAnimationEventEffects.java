@@ -67,12 +67,14 @@ public final class ActorAnimationEventEffects {
     public CameraSample decorate(CameraSample sample, float timelineTime) {
         if(source!=null) return ActorCameraShakeSampler.sample(source,sample,timelineTime);
         if (sample == null || !TimelineSamplingContext.current().isPreview()) return sample;
-        shakes.removeIf(s -> timelineTime < s.start() || timelineTime > s.start() + s.duration());
-        if (shakes.isEmpty()) return sample;
+        // Querying another time must not destroy events needed when seeking back.
+        var active = shakes.stream().filter(s -> timelineTime >= s.start()
+                && timelineTime <= s.start() + s.duration()).toList();
+        if (active.isEmpty()) return sample;
 
-        double norm = 1.0 / Math.sqrt(shakes.size());
+        double norm = 1.0 / Math.sqrt(active.size());
         float yaw = 0, pitch = 0, roll = 0;
-        for (var shake : shakes) {
+        for (var shake : active) {
             float elapsed = timelineTime - shake.start();
             float fade = 1 - elapsed / shake.duration();
             double phase = elapsed * shake.frequency() * Math.PI * 2;
