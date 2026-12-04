@@ -74,6 +74,7 @@ public final class StaticSectionMeshRenderer {
     private Set<BlockPos> render(ClientWorld currentWorld, MatrixStack matrices, Collection<RenderEntry> entries,
             Map<TimelineClip, Map<BlockPos, BlockState>> states, Map<TimelineClip, WholeContainerRenderView> views,
             Set<BlockPos> excluded, Predicate<RenderEntry> stationaryOpaque) {
+        if (world != currentWorld) failureAttempts = 0;
         long currentEpoch = INVALIDATION.get();
         if (failed && (System.nanoTime() - failureTime >= retryDelayNanos(failureAttempts)
                 || failureAttempts <= 1 && System.nanoTime() - failureTime >= 1_000_000_000L

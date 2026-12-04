@@ -251,4 +251,19 @@ class PerBlockScheduleTest {
         params.setPlanePitch(90);params.setPlaneYaw(0);params.setPriorityWeight(20);
         assertEquals(lower,BlockSequenceGenerator.generate(null,container,params).getFirst().getPos());
     }
+
+    @Test void rasterReverseIsTheInverseOrderWithOrWithoutAlternatingLayers() {
+        var container=new Container("reverse-raster");
+        container.addBlocks(List.of(new BlockPos(0,0,100),new BlockPos(0,1,0),new BlockPos(1,0,50),new BlockPos(2,1,20)));
+        for(boolean alternating:new boolean[]{false,true}) {
+            var params=new SequenceParameters();
+            params.setFillType(com.director.core.animation.sequence.evaluator.FillType.RASTER);
+            params.setFlowType(com.director.core.animation.sequence.evaluator.FlowType.PLANAR);
+            params.setPlanePitch(90);params.setPlaneYaw(0);params.setPriorityWeight(20);params.setAlternating(alternating);
+            var forward=BlockSequenceGenerator.generate(null,container,params).stream().map(e->e.getPos()).toList();
+            params.setReverse(true);
+            var backward=BlockSequenceGenerator.generate(null,container,params).stream().map(e->e.getPos()).toList();
+            assertEquals(forward.reversed(),backward);
+        }
+    }
 }

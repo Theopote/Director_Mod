@@ -507,7 +507,6 @@ public final class DirectorLang {
             public static final String SUGGESTED_DURATION_TOOLTIP = "gui.director.properties.embedded.container.suggested_duration_tooltip";
             public static final String DEFAULT_DELAY = "gui.director.properties.embedded.container.default_delay";
             public static final String EASING_CURVE = "gui.director.properties.embedded.container.easing_curve";
-            public static final String PLAY_ORDERING = "gui.director.properties.embedded.container.play_ordering";
             public static final String PRESET_HINT = "gui.director.properties.embedded.container.preset_hint";
             public static final String CONTAINER_PROPERTIES = "gui.director.properties.embedded.container.container_properties";
             public static final String UI_TAG_COLOR = "gui.director.properties.embedded.container.ui_tag_color";

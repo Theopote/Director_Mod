@@ -77,6 +77,10 @@ final class OcclusionSurfaceRenderer {
                         || StaticSectionMeshRenderer.sectionVisible(frustum,
                         net.minecraft.util.math.ChunkSectionPos.asLong(entry.pos().getX() >> 4,
                                 entry.pos().getY() >> 4, entry.pos().getZ() >> 4))));
+        if (inputs.size() > 8192) {
+            cachedPrepared = null; cachedInputs = List.of();
+            return new Prepared(Set.of(), List.of(), List.of());
+        }
         long bucket = System.nanoTime() / 50_000_000L;
         var positions = new ArrayList<BlockPos>(inputs.size());
         for (var input : inputs) positions.add(input.pos());
