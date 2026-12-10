@@ -379,6 +379,12 @@ public final class VideoExportDialog {
                 try { com.director.export.video.PngSequenceEncoder.validateExistingTarget(settings.getOutputPathAsPath()); }
                 catch (java.io.IOException | RuntimeException failure) { validation = failure.getMessage(); }
             }
+            if (validation == null && settings.format == VideoExportSettings.FORMAT_H264_MP4) {
+                try { com.director.export.video.FFmpegVideoEncoder.validateExistingTarget(settings.getOutputPathAsPath()); }
+                catch (java.io.IOException | RuntimeException failure) {
+                    validation = failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage();
+                }
+            }
             if (validation != null) {
                 lastError = validation;
             } else if (settings.format == VideoExportSettings.FORMAT_H264_MP4 && !ensureFFmpegReady()) {

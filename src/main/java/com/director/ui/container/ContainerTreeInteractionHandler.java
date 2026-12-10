@@ -264,8 +264,6 @@ class ContainerTreeInteractionHandler {
             }
             controller.selectContainers(selected, marqueeAdditive);
             marqueeActive = false;
-        } else if (!io.getKeyAlt()) {
-            marqueeActive = false;
         }
     }
 

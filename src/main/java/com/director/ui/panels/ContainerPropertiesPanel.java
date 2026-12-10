@@ -204,12 +204,16 @@ public class ContainerPropertiesPanel {
                     : com.director.ui.properties.adapters.TimelineClipUiVariant.CONTAINER;
             AnimationMode[] modes = com.director.ui.properties.adapters.TimelineClipAnimationPolicy.forVariant(variant).availableModes();
 
-            animModeIndex.set(0);
-            for (int i=0;i<modes.length;i++) if (modes[i]==preset.getMode()) animModeIndex.set(i);
-            if (ImGui.combo(tr(DirectorLang.Properties.EmbeddedContainer.APPEAR_MODE), animModeIndex, buildAnimationModeNames(modes))) {
-                AnimationMode newMode = modes[animModeIndex.get()];
-                controller.setPresetMode(container.getId(), newMode);
+            boolean valid = java.util.Arrays.asList(modes).contains(preset.getMode());
+            if (ImGui.beginCombo(tr(DirectorLang.Properties.EmbeddedContainer.APPEAR_MODE), preset.getMode().getDisplayName())) {
+                try {
+                    for (AnimationMode mode : modes) {
+                        if (ImGui.selectable(mode.getDisplayName(), mode == preset.getMode()))
+                            controller.setPresetMode(container.getId(), mode);
+                    }
+                } finally { ImGui.endCombo(); }
             }
+            if (!valid) ImGui.textWrapped(tr("gui.director.container.preset_mode_invalid"));
 
             ImGui.pushStyleColor(ImGuiCol.Text, 0.6f, 0.6f, 0.6f, 1.0f);
             ImGui.textWrapped(preset.getMode().getDescription());

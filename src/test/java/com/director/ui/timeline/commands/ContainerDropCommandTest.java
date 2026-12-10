@@ -185,6 +185,18 @@ class ContainerDropCommandTest {
         assertTrue(target.getClips().isEmpty());
     }
 
+    @Test void demolitionRetainsSupportedPresetModeAndFallsBackForEntryModes() {
+        var target = track("Demolition");
+        var first = container("explode"); first.setType(ContainerType.DEMOLITION);
+        var firstPreset = first.getDefaultAnimationPreset(); firstPreset.setMode(com.director.core.container.AnimationMode.EXPLODE); first.setDefaultAnimationPreset(firstPreset);
+        new ContainerDropCommand(model,target,List.of(first),0,()->{}).execute();
+        assertEquals(com.director.core.container.AnimationMode.EXPLODE,target.getClips().getFirst().getAnimationConfig().getMode());
+        var second = container("invalid"); second.setType(ContainerType.DEMOLITION);
+        var secondPreset = second.getDefaultAnimationPreset(); secondPreset.setMode(com.director.core.container.AnimationMode.FALL_DOWN); second.setDefaultAnimationPreset(secondPreset);
+        new ContainerDropCommand(model,target,List.of(second),4,()->{}).execute();
+        assertEquals(com.director.core.container.AnimationMode.FADE_OUT,target.getClips().getLast().getAnimationConfig().getMode());
+    }
+
     private Container container(String name) {
         Container container = manager.createContainer(name, ContainerType.GENERAL);
         created.add(container);

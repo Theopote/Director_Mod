@@ -118,7 +118,7 @@ public final class VideoExportTask implements Runnable {
             Throwable cause = ex;
             while (cause instanceof java.util.concurrent.ExecutionException && cause.getCause() != null)
                 cause = cause.getCause();
-            error = canceled ? DirectorI18n.translate("gui.director.video_export.progress.canceled") : DirectorI18n.translate("gui.director.video_export.progress.failed", cause.getMessage());
+            error = canceled ? DirectorI18n.translate("gui.director.video_export.progress.canceled") : DirectorI18n.translate("gui.director.video_export.progress.failed", cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage());
         } finally {
             // Abort on the worker only; this is also responsible for releasing encoder resources.
             if (!success && encoder != null) encoder.abort();

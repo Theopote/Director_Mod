@@ -107,7 +107,7 @@ public class TimelineTrackController {
         }
 
         if (!track.getClips().isEmpty()) {
-            LOGGER.warn("[TrackController] 轨道 '{}' 包含 {} 个片段，确认删除",
+            LOGGER.warn("[TrackController] 轨道 '{}' 包含 {} 个片段，执行可撤销删除",
                     track.getName(), track.getClips().size());
         }
 

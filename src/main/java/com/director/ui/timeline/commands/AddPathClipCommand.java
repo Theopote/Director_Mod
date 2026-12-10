@@ -58,21 +58,27 @@ public class AddPathClipCommand extends BaseTimelineCommand {
             }
         }
         
-        if (track.getCameraPathClips().isEmpty() && !track.hasAutomationKeyframes()
+        if (entryKey == null && track.getCameraPathClips().isEmpty() && !track.hasAutomationKeyframes()
                 && !(clip instanceof com.director.timeline.model.camera.path.CustomPathClip)) {
-            if (entryKey == null) {
+            var candidate = new com.director.timeline.model.camera.CameraKeyframe("Camera entry", clip.getStartTime());
+            var capture = com.director.timeline.playback.camera.TimelineCameraController.getInstance().captureFromCurrentCamera(candidate);
+            if (capture != com.director.timeline.playback.camera.TimelineCameraController.CaptureResult.CAPTURED) {
                 var seed = com.director.timeline.playback.camera.CameraRuntime.getInstance().getCurrentSample();
-                if (seed == null) seed = com.director.timeline.playback.camera.CameraSample.EMPTY;
-                entryKey = new com.director.timeline.model.camera.CameraKeyframe("Camera entry",clip.getStartTime());
+                if (seed == null || seed == com.director.timeline.playback.camera.CameraSample.EMPTY) {
+                    LOGGER.warn("[AddPathClipCommand] Cannot create procedural shot without a camera entry sample ({})", capture);
+                    setResult(TimelineCommand.Result.REJECTED);
+                    return;
+                }
                 var position = seed.position();
-                entryKey.setPosition(new org.joml.Vector3f((float)position.x,(float)position.y,(float)position.z));
-                entryKey.setRotation(new org.joml.Vector3f(seed.yaw(),seed.pitch(),seed.roll()));
-                entryKey.setFov(seed.fov());entryKey.setNearPlane(seed.nearPlane());entryKey.setFarPlane(seed.farPlane());
-                entryKey.setDepthOfFieldEnabled(seed.depthOfFieldEnabled());entryKey.setFocusDistance(seed.focusDistance());entryKey.setAperture(seed.aperture());
-                com.director.timeline.playback.camera.TimelineCameraController.getInstance().captureFromCurrentCamera(entryKey);
+                candidate.setPosition(new org.joml.Vector3f((float)position.x,(float)position.y,(float)position.z));
+                candidate.setRotation(new org.joml.Vector3f(seed.pitch(),seed.yaw(),seed.roll()));
+                candidate.setFov(seed.fov());candidate.setNearPlane(seed.nearPlane());candidate.setFarPlane(seed.farPlane());
+                candidate.setDepthOfFieldEnabled(seed.depthOfFieldEnabled());candidate.setFocusDistance(seed.focusDistance());candidate.setAperture(seed.aperture());
             }
-            track.addAutomationKeyframe(entryKey);
+            entryKey = candidate;
         }
+        if (entryKey != null && track.getAutomationKeyframes().stream().noneMatch(key -> key.getId().equals(entryKey.getId())))
+            track.addAutomationKeyframe(entryKey);
         track.addCameraPathClip(clip);
         added = track.getCameraPathClips().contains(clip);
         if (!added) {

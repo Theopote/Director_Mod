@@ -259,7 +259,6 @@ public final class ContainerDropCommand extends BaseTimelineCommand {
         if (container.getType() == ContainerType.DEMOLITION) {
             ClipAnimationConfig config = clip.getAnimationConfigForEditing();
             config.setPhase(ClipAnimationConfig.AnimationPhase.EXIT);
-            config.setMode(AnimationMode.FADE_OUT);
             clip.setAnimationConfig(config);
         }
         return clip;
@@ -283,8 +282,14 @@ public final class ContainerDropCommand extends BaseTimelineCommand {
             preset = ContainerAnimationPreset.defaultPreset();
         }
         float animationDuration = Math.min(preset.getSuggestedDuration(), clip.getLength());
+        var policy = com.director.ui.properties.adapters.TimelineClipAnimationPolicy.forVariant(
+                container.getType() == ContainerType.DEMOLITION
+                        ? com.director.ui.properties.adapters.TimelineClipUiVariant.DEMOLITION
+                        : com.director.ui.properties.adapters.TimelineClipUiVariant.CONTAINER);
+        AnimationMode mode = java.util.Arrays.asList(policy.availableModes()).contains(preset.getMode())
+                ? preset.getMode() : policy.invalidModeFallback();
         ClipAnimationConfig config = ClipAnimationConfig.fromPreset(
-                preset.getMode(), animationDuration, preset.getDelay(), preset.getEasing());
+                mode, animationDuration, preset.getDelay(), preset.getEasing());
         config.getParams().putAll(preset.getParams());
         applySafetyDefaults(config, container, clip.getLength());
         clip.setAnimationConfig(config);

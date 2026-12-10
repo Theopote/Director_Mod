@@ -44,7 +44,6 @@ public class ShortcutDispatcher {
     private final UICommandFacade commands;
     private final com.director.ui.di.IPanelRegistry panelRegistry;
     
-    // ⭐ 防抖：防止同一按键被重复处理（历史遗留的双入口已合并，保留作安全网）
     
     /**
      * 构造函数
@@ -91,7 +90,6 @@ public class ShortcutDispatcher {
             boolean timelineVisible = panelRegistry != null && panelRegistry.getPanel(com.director.ui.panels.TimelinePanel.class) != null && panelRegistry.getPanel(com.director.ui.panels.TimelinePanel.class).isVisible();
             LOGGER.debug("[ShortcutDispatcher] 快捷键被上下文检查拒绝: key={} (GLFW), textInput={}, timelineVisible={}, timelineFocused={}", 
                 key, textInput, timelineVisible, timelineFocused);
-            // ⚠️ 注意：即使上下文检查失败，也要更新防抖状态，防止重复触发
             return;
         }
         
@@ -148,11 +146,9 @@ public class ShortcutDispatcher {
                 LOGGER.debug("[ShortcutDispatcher] 未找到快捷键绑定: key={}, ctrl={}, shift={}, alt={}", 
                     key, ctrlPressed, shiftPressed, altPressed);
             }
-            // ⚠️ 注意：即使没有找到快捷键绑定，也要更新防抖状态，防止重复触发
             return;
         }
         
-        // 更新防抖状态（在分发之前更新，确保即使分发失败也能防止重复触发）
         
         LOGGER.info("[ShortcutDispatcher] ✅ 处理快捷键: action={}, key={} (GLFW)", shortcut, key);
         

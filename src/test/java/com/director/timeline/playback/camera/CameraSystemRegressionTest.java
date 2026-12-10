@@ -507,7 +507,7 @@ class CameraSystemRegressionTest {
         var controller=TimelineCameraController.getInstance(); controller.init(model(shot("A",100)));
         controller.previewAt(1);
         assertTrue(CameraRuntime.getInstance().isTimelineOwner());
-        controller.applySampleForExport(6);
+        assertThrows(IllegalStateException.class, () -> controller.applySampleForExport(6));
         assertTrue(CameraRuntime.getInstance().isPlayerOwner());
     }
     @Test void playerExportReleasesStaticPreviewWithoutMovingPlayer() {

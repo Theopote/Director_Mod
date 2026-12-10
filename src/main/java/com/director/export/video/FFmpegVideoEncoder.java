@@ -25,6 +25,12 @@ import java.util.function.Supplier;
 
 /** Streams borrowed RGBA frames to FFmpeg and publishes the MP4 only after a successful exit. */
 public final class FFmpegVideoEncoder implements VideoEncoder {
+    public static void validateExistingTarget(Path target) throws IOException {
+        if (Files.exists(target, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                && !Files.isRegularFile(target, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("输出目标不是普通文件：" + target);
+    }
+
     private static final Logger LOGGER = LoggerFactory.getLogger(FFmpegVideoEncoder.class);
     private final Supplier<String> binaryResolver;
     private final ProcessStarter processStarter;

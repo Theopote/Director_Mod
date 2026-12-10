@@ -638,7 +638,7 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         var runtime = CameraRuntime.getInstance();
         if (sample == null) {
             preparePlayerCameraForExport();
-            return;
+            throw new IllegalStateException("Selected timeline camera has no sample at " + timeSeconds + "s");
         }
         runtime.applyTimelineSample(com.director.actor.runtime.ActorAnimationEventEffects.getInstance()
                 .decorate(sample, timeSeconds));

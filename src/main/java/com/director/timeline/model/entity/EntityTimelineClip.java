@@ -51,6 +51,7 @@ public class EntityTimelineClip extends TimelineClip {
         if(trim) entityClip.restoreSourceRange(source.getStartTime(),source.getEndTime(),offset,length);
         else entityClip.setTimeRange(source.getStartTime(),source.getEndTime());
         entityClip.setName(source.getLabel());
+        syncKeyframesFromEntityClip(entityClip);
     }
 
     public void trimTimeRange(float start,float end) { entityClip.trimTimeRange(start,end); }

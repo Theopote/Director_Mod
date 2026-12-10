@@ -84,14 +84,16 @@ public class EntityLookAtClipPropertyAdapter implements IPropertyAdapter<EntityL
                     ImGui.endCombo();
                 }
             }
-            PropertyRow.field(ActorPropertyAdapterI18n.tr("gui.director.actor.clip_inspector.entity_uuid"));
-            ImGui.inputText("##lookClipEntityUuid", entityUuid);
-            if (ImGui.button(ActorPropertyAdapterI18n.tr("gui.director.actor.clip_inspector.apply_entity") + "##lookClipApplyEntity")) {
-                try {
-                    String text = entityUuid.get().trim(); UUID parsed = UUID.fromString(text);
-                    if (!parsed.toString().equalsIgnoreCase(text)) throw new IllegalArgumentException();
-                    clip.setTargetEntityUuid(parsed); clip.setMode(EntityLookAtClip.TargetMode.ENTITY_UUID); gesture.requestCommit();
-                } catch (IllegalArgumentException invalid) { gesture.report(ActorPropertyAdapterI18n.tr("gui.director.actor.clip_inspector.invalid_uuid")); }
+            if (clip.getMode() == EntityLookAtClip.TargetMode.ENTITY_UUID) {
+                PropertyRow.field(ActorPropertyAdapterI18n.tr("gui.director.actor.clip_inspector.entity_uuid"));
+                ImGui.inputText("##lookClipEntityUuid", entityUuid);
+                if (ImGui.button(ActorPropertyAdapterI18n.tr("gui.director.actor.clip_inspector.apply_entity") + "##lookClipApplyEntity")) {
+                    try {
+                        String text = entityUuid.get().trim(); UUID parsed = UUID.fromString(text);
+                        if (!parsed.toString().equalsIgnoreCase(text)) throw new IllegalArgumentException();
+                        clip.setTargetEntityUuid(parsed); gesture.requestCommit();
+                    } catch (IllegalArgumentException invalid) { gesture.report(ActorPropertyAdapterI18n.tr("gui.director.actor.clip_inspector.invalid_uuid")); }
+                }
             }
         }
         Card.end();

@@ -3153,5 +3153,6 @@
   "gui.director.shortcuts.pose_key_help": "Ctrl+Q — Key selected body parts (pose tool)",
   "gui.director.shortcuts.pose_navigation_help": "Ctrl+[ / Ctrl+] — Previous / next pose keyframe (pose tool)",
   "gui.director.container.drop_into_group": "Move into group: %s",
-  "gui.director.container.drop_before": "Insert before: %s"
+  "gui.director.container.drop_before": "Insert before: %s",
+  "gui.director.container.preset_mode_invalid": "This preset mode does not apply to this container type. Select a supported mode; new clips use the type default until then."
 }
