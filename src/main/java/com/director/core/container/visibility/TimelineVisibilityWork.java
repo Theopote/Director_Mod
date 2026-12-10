@@ -1,6 +1,5 @@
 package com.director.core.container.visibility;
 
-import it.unimi.dsi.fastutil.longs.Long2ObjectFunction;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
@@ -32,7 +31,7 @@ final class TimelineVisibilityWork {
     private LongIterator shows;
     private final LongArrayFIFOQueue retry = new LongArrayFIFOQueue();
     private final Long2ObjectMap<RetryState> retryStates = new Long2ObjectOpenHashMap<>();
-    private final Long2ObjectMap<Boolean> terminalFailures = new Long2ObjectOpenHashMap<>();
+    private final Long2ObjectOpenHashMap<Boolean> terminalFailures = new Long2ObjectOpenHashMap<>();
     private long tick;
     private long transientWaits;
     private long permanentFailures;
@@ -147,7 +146,7 @@ final class TimelineVisibilityWork {
     }
 
     private void recordTerminalFailure(long pos, boolean visible) {
-        ((Long2ObjectFunction<Boolean>) terminalFailures).put(Long.valueOf(pos), Boolean.valueOf(visible));
+        terminalFailures.put(pos, Boolean.valueOf(visible));
     }
 
     boolean isComplete() {

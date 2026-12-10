@@ -4,6 +4,7 @@ import com.director.config.DirectorConfig;
 import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.loader.api.ModContainer;
 import net.fabricmc.loader.api.SemanticVersion;
+import net.fabricmc.loader.api.Version;
 import net.fabricmc.loader.api.VersionParsingException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -264,7 +265,10 @@ public class ModCompatibilityChecker {
     private static int compareVersions(String version1, String version2) throws VersionParsingException {
         // Fabric API includes Minecraft's version as build metadata (e.g. +1.21.10).
         // Loader's parser ignores that metadata for precedence and handles prereleases.
-        return SemanticVersion.parse(version1).compareTo(SemanticVersion.parse(version2));
+        // Assign to Version so compareTo(Version) is used, not the deprecated SemanticVersion overload.
+        Version left = SemanticVersion.parse(version1);
+        Version right = SemanticVersion.parse(version2);
+        return left.compareTo(right);
     }
     
     /**

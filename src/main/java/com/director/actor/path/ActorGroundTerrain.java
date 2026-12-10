@@ -31,7 +31,7 @@ public final class ActorGroundTerrain implements GroundRoute.Terrain {
                 int minZ=BlockPos.ofFloored(box.minX,0,box.minZ).getZ()>>4;
                 int maxZ=BlockPos.ofFloored(box.maxX,0,box.maxZ).getZ()>>4;
                 for(int x=minX;x<=maxX;x++) for(int z=minZ;z<=maxZ;z++)
-                    if(!world.isChunkLoaded(new BlockPos(x*16,0,z*16))) return false;
+                    if(!world.getChunkManager().isChunkLoaded(x,z)) return false;
                 return true;
             }
             public Iterable<Box> collisions(Box box) {
