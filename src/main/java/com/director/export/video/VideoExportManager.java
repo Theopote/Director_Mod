@@ -93,6 +93,19 @@ public final class VideoExportManager {
         }
     }
 
+    static boolean hasActiveEditorInteraction() {
+        if (com.director.client.gizmo.GizmoManager.get().isDraggingHandle()
+                || com.director.ui.actor.gizmo.ActorGizmoController.getInstance().isDragging()
+                || com.director.ui.actor.pose.ActorBoneGizmoController.getInstance().isDragging()) return true;
+        var client = net.minecraft.client.MinecraftClient.getInstance();
+        if (client != null && client.currentScreen instanceof com.director.ui.DirectorScreen screen) {
+            var ui = screen.getUIManager();
+            var panel = ui == null ? null : ui.getPanelRegistry().getPanel(com.director.ui.panels.TimelinePanel.class);
+            return panel != null && panel.isInteractionActive();
+        }
+        return false;
+    }
+
     public synchronized void start(VideoExportSettings settings, ProgressListener listener) {
         Objects.requireNonNull(settings, "settings");
         Objects.requireNonNull(listener, "listener");
@@ -103,7 +116,7 @@ public final class VideoExportManager {
             listener.onCompleted(false, DirectorI18n.translate("gui.director.video_export.progress.busy"));
             return;
         }
-        if (com.director.client.gizmo.GizmoManager.get().isDraggingHandle()) {
+        if (hasActiveEditorInteraction()) {
             listener.onCompleted(false, DirectorI18n.translate("gui.director.video_export.finish_drag"));
             return;
         }
@@ -128,6 +141,8 @@ public final class VideoExportManager {
                 if (client == null) throw new IllegalStateException(DirectorI18n.translate("gui.director.video_export.progress.client_unavailable"));
                 float timelineDuration = client.submit(() -> {
                     checkCanceled();
+                    if (hasActiveEditorInteraction()) throw new IllegalStateException(
+                            DirectorI18n.translate("gui.director.video_export.finish_drag"));
                     if (client.world == null) throw new IllegalStateException(DirectorI18n.translate("gui.director.video_export.world_unavailable"));
                     TimelineModel model = TimelinePlaybackSampler.resolveModel();
                     if (model == null) model = PlaybackOrchestrator.get().getBoundModel();

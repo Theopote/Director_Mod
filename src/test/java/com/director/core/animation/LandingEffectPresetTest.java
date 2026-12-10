@@ -14,4 +14,15 @@ class LandingEffectPresetTest {
             }
         }
     }
+    @Test void openingPresetsKeepTheirDepartureBurstInBothPhases() {
+        for(var preset:java.util.List.of(new EarthRisePreset(),new MagicSummonPreset(),new SciFiAssemblePreset()))
+            for(var phase:ClipAnimationConfig.AnimationPhase.values()) {
+                var config=ClipAnimationConfig.defaultConfig();config.setPhase(phase);preset.applyTo(config);
+                assertTrue(config.getEffectsView().stream().anyMatch(effect->effect.getStartOffset()==0));
+                assertTrue(config.getEffectsView().stream().allMatch(effect->
+                        effect.getPhase()==(phase==ClipAnimationConfig.AnimationPhase.EXIT
+                                ? com.director.core.animation.effect.EffectInstance.EffectPhase.EXIT
+                                : com.director.core.animation.effect.EffectInstance.EffectPhase.ENTER)));
+            }
+    }
 }

@@ -499,10 +499,22 @@ public final class BlockAnimationEngine {
      * <p>
      * 注意：这里仅负责「触发」粒子等效果，不改变方块几何。
      */
+    @FunctionalInterface
+    interface EffectRenderer {
+        void render(IBlockEffect effect, BlockAnimationSnapshot snapshot, float progress, EffectInstance instance, long seed);
+    }
+
+    private static final EffectRenderer LIVE_EFFECT_RENDERER = BlockAnimationEngine::renderLiveEffect;
+
     private static void applyEffects(BlockAnimationSnapshot snapshot,
             ClipAnimationConfig config,
             float now,
             long randomSeed) {
+        applyEffects(snapshot, config, now, randomSeed, LIVE_EFFECT_RENDERER);
+    }
+
+    static void applyEffects(BlockAnimationSnapshot snapshot, ClipAnimationConfig config,
+                             float now, long randomSeed, EffectRenderer renderer) {
 
         if (config == null || config.getEffects().isEmpty()) {
             return;
@@ -594,26 +606,7 @@ public final class BlockAnimationEngine {
             }
 
             try {
-                net.minecraft.client.world.ClientWorld world = MinecraftClient.getInstance().world;
-                if (world != null && snapshot != null) {
-
-
-                    if (LOGGER.isDebugEnabled()) {
-                        LOGGER.debug(
-                                "[BlockAnimationEngine] 触发特效: type={} pos={} tRaw={} effectT={} startNorm={} endNorm={} triggerMode={}",
-                                inst.getType(), snapshot.getPos(), tRaw, effectT, startNorm, endNorm,
-                                inst.getTriggerMode());
-                    }
-
-                    effectImpl.render(
-                            world,
-                            snapshot,
-                            effectT,
-                            inst,
-                            new java.util.Random(
-                                    randomSeed
-                                            ^ inst.getId().getLeastSignificantBits()));
-                }
+                renderer.render(effectImpl, snapshot, effectT, inst, randomSeed);
             } catch (Exception e) {
                 LOGGER.error("应用特效失败: type={} pos={} err={}",
                         inst.getType(),
@@ -621,5 +614,12 @@ public final class BlockAnimationEngine {
                         e.getMessage(), e);
             }
         }
+    }
+    private static void renderLiveEffect(IBlockEffect effect, BlockAnimationSnapshot snapshot,
+                                         float progress, EffectInstance instance, long seed) {
+        var client = MinecraftClient.getInstance();
+        if (client != null && client.world != null && snapshot != null)
+            effect.render(client.world, snapshot, progress, instance,
+                    new java.util.Random(seed ^ instance.getId().getLeastSignificantBits()));
     }
 }

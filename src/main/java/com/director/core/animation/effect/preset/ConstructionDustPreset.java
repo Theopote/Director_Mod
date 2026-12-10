@@ -13,7 +13,7 @@ import java.util.List;
  * 
  * <p>效果组合：
  * <ul>
- *   <li>轻微尘土效果</li>
+ *   <li>小范围方块碎屑／烟尘爆裂</li>
  *   <li>落地时小爆裂</li>
  * </ul>
  * 
@@ -31,7 +31,7 @@ public class ConstructionDustPreset implements EffectPreset {
     
     @Override
     public String getDescription() {
-        return "建筑工地风格：轻微尘土 + 落地时小爆裂。";
+        return "在单块动画接近完成时触发小范围方块碎屑／烟尘爆裂，适合建筑落地场景。";
     }
     
     @Override

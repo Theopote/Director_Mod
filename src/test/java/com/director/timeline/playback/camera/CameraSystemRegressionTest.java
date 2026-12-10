@@ -666,4 +666,25 @@ class CameraSystemRegressionTest {
         assertEquals(42, sampler.sample(1).orElseThrow().fov());
         assertEquals(new Vec3d(10,20,30),dolly.getStartPosition());
     }
+    @Test void exportCameraAppliesBoundShakeDeterministicallyAcrossSeeksAndMute() {
+        var camera=shot("Camera",10);
+        var actor=new TimelineTrack("Shake",TrackType.ACTOR);
+        var action=new com.director.timeline.model.entity.EntityActionClip("shake",1,2);
+        action.setActionType(com.director.timeline.model.entity.EntityActionClip.ActionType.CAMERA_SHAKE);
+        action.setParams(java.util.Map.of("duration",1f,"intensity",.7f,"frequency",3f));
+        actor.getOrCreateActorTrackPayload().addClip(action);
+        var model=model(camera,actor);var controller=TimelineCameraController.getInstance();controller.init(model);
+        var effects=com.director.actor.runtime.ActorAnimationEventEffects.getInstance();effects.bind(model);
+        try {
+            var base=controller.sampleSnapshot(1.1f).orElseThrow();
+            var expected=com.director.actor.runtime.ActorCameraShakeSampler.sample(model,base,1.1f);
+            assertNotEquals(base,expected);
+            try(var context=com.director.timeline.playback.TimelineSamplingContext.open(com.director.timeline.playback.TimelineSamplingContext.EXPORT)) {
+                controller.applySampleForExport(1.1f);assertEquals(expected,controller.getCurrentSample());
+                controller.applySampleForExport(3);controller.applySampleForExport(1.1f);
+                assertEquals(expected,controller.getCurrentSample());
+                actor.setMuted(true);controller.applySampleForExport(1.1f);assertEquals(base,controller.getCurrentSample());
+            }
+        } finally {effects.bind(null);}
+    }
 }

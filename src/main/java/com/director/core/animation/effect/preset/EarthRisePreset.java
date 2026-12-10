@@ -13,8 +13,8 @@ import java.util.List;
  * 
  * <p>效果组合：
  * <ul>
- *   <li>强烈的泥土粒子爆裂</li>
- *   <li>大范围的烟尘效果</li>
+ *   <li>较大范围的方块材质碎屑／烟尘爆裂</li>
+ *   <li>材质不可用时使用普通烟尘，不固定为泥土材质</li>
  * </ul>
  * 
  * <p>适合场景：地形变形、土元素魔法、火山喷发
@@ -31,7 +31,7 @@ public class EarthRisePreset implements EffectPreset {
     
     @Override
     public String getDescription() {
-        return "模拟地面隆起/火山喷发的沉重感，适合地形变形、土元素魔法。";
+        return "在单块动画开场触发较大范围的方块碎屑／烟尘爆裂，适合地面隆起、喷发和土元素魔法。";
     }
     
     @Override
