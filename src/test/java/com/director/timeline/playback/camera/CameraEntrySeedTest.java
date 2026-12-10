@@ -47,4 +47,11 @@ class CameraEntrySeedTest {
         assertTrue(track.getAutomationKeyframes().isEmpty());
         assertTrue(track.getCameraPathClips().isEmpty());
     }
+    @Test void customPathDoesNotCreateAProceduralEntrySeed() {
+        var model=new TimelineModel(new TimelineViewportState(),false);
+        var track=new TimelineTrack("camera",TrackType.CAMERA);model.addTrack(track);
+        assertEquals(TimelineCommand.Result.APPLIED,new AddPathClipCommand(model,track,new CustomPathClip("custom",0,2)).executeResult());
+        assertTrue(track.getAutomationKeyframes().isEmpty());
+        assertEquals(1,track.getCameraPathClips().size());
+    }
 }

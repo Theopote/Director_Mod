@@ -28,7 +28,7 @@ import java.util.Random;
  * 参数：
  * </p>
  * <ul>
- * <li>intensity (float, 默认 1.0) - 强度（粒子数量倍率）</li>
+ * <li>intensity (float, 默认 0.6) - 强度（粒子数量倍率）</li>
  * <li>radius (float, 默认 0.45) - 扩散半径</li>
  * <li>pulseCount (int, 默认 2) - 一个窗口内脉冲次数</li>
  * <li>cloud (boolean, 默认 false) - 是否附加少量 CLOUD 粒子增强“发光雾”</li>

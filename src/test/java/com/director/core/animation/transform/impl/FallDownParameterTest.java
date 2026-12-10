@@ -11,4 +11,14 @@ class FallDownParameterTest {
         assertEquals(10,FallDownTransformer.fallOffset(10,0,yes),1e-5);
         assertEquals(0,FallDownTransformer.fallOffset(10,1,yes),1e-5);
     }
+    @Test void fadeInControlsBothApiOpacitiesAtStartMiddleAndEnd() {
+        var transformer=new FallDownTransformer();
+        for(boolean fade:new boolean[]{false,true}) for(float time:new float[]{0,.5f,1}) {
+            var params=new java.util.HashMap<String,Object>(transformer.getDefaultParams());params.put("fadeIn",fade);
+            var visual=transformer.transform(time,params,new java.util.Random(1));
+            transformer.apply(time,params,new java.util.Random(1));
+            assertEquals(fade?time:1,visual.opacity,1e-5);
+            assertEquals(visual.opacity,((Number)params.get("alpha")).floatValue(),1e-5);
+        }
+    }
 }

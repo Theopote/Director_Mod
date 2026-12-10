@@ -115,4 +115,36 @@ class ExportActorResourcesTest {
         }
     }
 
+    @Test void onlyReferencedModelsAndTheirRigsAreFrozenAndBrokenOnesAreNamed() throws Exception {
+        var rigs=com.director.actor.rig.skeleton.CustomRigLibrary.getEditorInstance();
+        var models=com.director.actor.model.CustomModelLibrary.getEditorInstance();
+        var rig=new com.director.actor.rig.skeleton.RigDefinition("test:dependency-rig","Dependency rig",HumanoidRig.DEFINITION.bones());
+        var model=new com.director.actor.model.CustomModelDefinition("test:dependency-model","Dependency model",rig.id(),java.util.List.of());
+        var oldRig=rigs.register(rig);var oldModel=models.register(model);
+        var registry=ActorRegistryManager.getInstance();var actor=registry.createActor("Dependency actor",ActorType.CUSTOM);
+        actor.setCustomRigId(rig.id());actor.setCustomModelId(model.id());
+        var timeline=new com.director.timeline.model.TimelineModel(new com.director.timeline.model.TimelineViewportState(),false);
+        try {
+            var empty=ExportActorResources.capture(timeline);
+            assertFalse(((com.director.actor.rig.skeleton.CustomRigLibrary)empty.get(com.director.actor.rig.skeleton.CustomRigLibrary.class)).contains(rig.id()));
+            assertFalse(((com.director.actor.model.CustomModelLibrary)empty.get(com.director.actor.model.CustomModelLibrary.class)).contains(model.id()));
+            var owner=new com.director.timeline.model.TimelineTrack("actor",com.director.timeline.model.TrackType.ACTOR);timeline.addTrack(owner);
+            owner.getOrCreateActorTrackPayload().setActorRef(new ActorRef(actor.getActorId()));
+            var snapshot=ExportActorResources.capture(timeline);
+            assertTrue(((com.director.actor.rig.skeleton.CustomRigLibrary)snapshot.get(com.director.actor.rig.skeleton.CustomRigLibrary.class)).contains(rig.id()));
+            assertTrue(((com.director.actor.model.CustomModelLibrary)snapshot.get(com.director.actor.model.CustomModelLibrary.class)).contains(model.id()));
+            var field=com.director.actor.model.CustomModelDefinition.class.getDeclaredField("cuboids");field.setAccessible(true);field.set(model,null);
+            var invalid=assertThrows(IllegalArgumentException.class,()->ExportActorResources.capture(timeline));
+            assertTrue(invalid.getMessage().contains(model.id()));assertTrue(invalid.getMessage().contains(model.displayName()));
+            owner.getOrCreateActorTrackPayload().setActorRef(null);
+            assertDoesNotThrow(()->ExportActorResources.capture(timeline));
+            var bones=com.director.actor.rig.skeleton.RigDefinition.class.getDeclaredField("bones");bones.setAccessible(true);bones.set(rig,null);
+            owner.getOrCreateActorTrackPayload().setActorRef(new ActorRef(actor.getActorId()));
+            invalid=assertThrows(IllegalArgumentException.class,()->ExportActorResources.capture(timeline));
+            assertTrue(invalid.getMessage().contains(rig.id()));assertTrue(invalid.getMessage().contains(rig.displayName()));
+        } finally {
+            registry.removeActor(actor.getActorId());rigs.remove(rig.id());models.remove(model.id());
+            oldRig.ifPresent(rigs::register);oldModel.ifPresent(models::register);
+        }
+    }
 }

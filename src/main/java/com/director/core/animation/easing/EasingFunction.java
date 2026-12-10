@@ -127,7 +127,7 @@ public enum EasingFunction {
 
         for (EasingFunction func : values()) {
             String displayName = func.getDisplayName();
-            if (displayName.equals(name)) {
+            if (displayName.equalsIgnoreCase(name)) {
                 return func;
             }
         }

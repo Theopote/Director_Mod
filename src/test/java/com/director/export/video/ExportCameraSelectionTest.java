@@ -13,4 +13,11 @@ class ExportCameraSelectionTest {
         settings.cameraTrackIndex=0;camera.setName("Other");
         assertThrows(IllegalStateException.class,()->VideoRenderPipeline.requireCameraTrack(model,settings));
     }
+    @Test void nullModelIsRejectedButBlankNameAllowsIndexSelection() {
+        var settings=new VideoExportSettings();
+        assertThrows(IllegalStateException.class,()->VideoRenderPipeline.requireCameraTrack(null,settings));
+        var model=new TimelineModel(new TimelineViewportState(),false);var camera=new TimelineTrack("Camera",TrackType.CAMERA);model.addTrack(camera);
+        settings.cameraTrackIndex=0;settings.cameraTrackName="  ";
+        assertSame(camera,VideoRenderPipeline.requireCameraTrack(model,settings));
+    }
 }

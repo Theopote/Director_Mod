@@ -28,4 +28,28 @@ class TimelineTrackCreationTest {
         assertNotNull(model.getTracks().getLast().getActorTrackPayload());
         assertTrue(history.undo());assertEquals(1,model.getTracks().size());
     }
+    @Test void firstEnvironmentTracksActivateAndUndoRedoRetainsTheCreatedTrack() {
+        var model=new TimelineModel(new TimelineViewportState(),false);
+        var time=com.director.timeline.playback.time.TimelineWorldController.getInstance();
+        var season=com.director.timeline.playback.season.TimelineSeasonController.getInstance();
+        var weather=com.director.timeline.playback.weather.TimelineWeatherController.getInstance();
+        var oldWeather=weather.getActiveWeatherTrack();
+        boolean oldEnabled=weather.isEnabled();
+        time.init(model);season.init(model);weather.bindActiveTrack(null);
+        try {
+            var history=new TimelineCommandHistory();var controller=new TimelineTrackController(model,history,()->{});
+            for(var type:java.util.List.of(TrackType.TIME,TrackType.SEASON,TrackType.WEATHER)) {
+                controller.createNewTrack(type);var created=model.getTracks().getLast();
+                java.util.function.Supplier<TimelineTrack> active=switch(type) {
+                    case TIME -> time::getActiveTimeTrack;
+                    case SEASON -> season::getActiveSeasonTrack;
+                    case WEATHER -> weather::getActiveWeatherTrack;
+                    default -> throw new AssertionError();
+                };
+                assertSame(created,active.get());
+                assertTrue(history.undo());assertFalse(model.getTracks().contains(created));assertNotSame(created,active.get());
+                assertTrue(history.redo());assertSame(created,active.get());
+            }
+        } finally {time.init(null);season.init(null);weather.bindActiveTrack(oldWeather);weather.setEnabled(oldEnabled);}
+    }
 }

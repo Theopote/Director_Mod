@@ -26,15 +26,15 @@ public class ExpandTransformer extends AbstractModeTransformer {
     @Override
     public TransformResult transform(float progress, Map<String, Object> params, Random random) {
         TransformResult result = new TransformResult();
-        
-        // 扩散效果主要通过序列行为实现（Flow + Fill）
-        // 这里只提供基础的缩放或位移效果
-        
-        // 可以添加从中心点的缩放效果
-        result.scaleX = progress;
-        result.scaleY = progress;
-        result.scaleZ = progress;
-        
+        float effectiveT = effectiveTime(progress, params);
+        float radius = radius(params);
+        if (getBooleanParam(params)) {
+            float angle = random.nextFloat() * 360f;
+            result.translateX = (float)(Math.cos(Math.toRadians(angle)) * radius * (1f - effectiveT));
+            result.translateZ = (float)(Math.sin(Math.toRadians(angle)) * radius * (1f - effectiveT));
+        }
+        result.scaleX = result.scaleY = result.scaleZ = effectiveT;
+        result.opacity = effectiveT;
         return result;
     }
     
@@ -124,34 +124,33 @@ public class ExpandTransformer extends AbstractModeTransformer {
      */
     @Override
     public void apply(float easedT, Map<String, Object> params, Random random) {
-        float radius = getFloatParam(params, "radius", 0.5f);
-        
-        // 如果参数中有 expandSpeed，调整扩散速度
-        float expandSpeed = getFloatParam(params, "expandSpeed", 1.0f);
-        float effectiveT = Math.min(1.0f, easedT * expandSpeed);
-
-        // ✅ 修复：读取 useDistance 参数。启用时方块从随机方向向内收拢，
-        // 禁用时只做纯缩放（无位移）。
-        boolean useDistance = getBooleanParam(params);
-
+        float effectiveT = effectiveTime(easedT, params);
         float dx = 0f, dz = 0f;
-        if (useDistance) {
-            // 随机方向（使用 sequenceEntry.seed，确保稳定）
+        if (getBooleanParam(params)) {
             float angle = random.nextFloat() * 360f;
-            dx = (float) (Math.cos(Math.toRadians(angle)) * radius * (1.0f - effectiveT));
-            dz = (float) (Math.sin(Math.toRadians(angle)) * radius * (1.0f - effectiveT));
+            float radius = radius(params);
+            dx = (float)(Math.cos(Math.toRadians(angle)) * radius * (1f - effectiveT));
+            dz = (float)(Math.sin(Math.toRadians(angle)) * radius * (1f - effectiveT));
         }
-        
         params.put("dx", dx);
         params.put("dy", 0f);
         params.put("dz", dz);
-        
         params.put("yaw", 0f);
         params.put("pitch", 0f);
         params.put("roll", 0f);
-        
-        params.put("scale", effectiveT);      // 扩散过程中逐渐变大
-        params.put("alpha", effectiveT);      // 逐渐变清晰
+        params.put("scale", effectiveT);
+        params.put("alpha", effectiveT);
+    }
+    private float effectiveTime(float progress, Map<String,Object> params) {
+        float speed = getFloatParam(params, "expandSpeed", 1f);
+        if (!Float.isFinite(speed)) speed = 1f;
+        float t = Float.isFinite(progress) ? Math.clamp(progress, 0f, 1f) : 0f;
+        return Math.min(1f, t * Math.clamp(speed, .1f, 5f));
+    }
+
+    private float radius(Map<String,Object> params) {
+        float radius = getFloatParam(params, "radius", .5f);
+        return Float.isFinite(radius) ? radius : .5f;
     }
 }
 

@@ -18,4 +18,12 @@ class EasingValidationTest {
             assertEquals(EasingFunction.EASE_IN_CUBIC,EasingFunction.require("ease_in_cubic"));
         } finally {java.util.Locale.setDefault(old);}
     }
+    @Test void completeDisplayNamesIgnoreCaseButRejectPartialOrDecoratedNames() {
+        for (var curve:EasingFunction.values()) {
+            var display=curve.getDisplayName();
+            assertEquals(curve,EasingFunction.require(display.toUpperCase(java.util.Locale.ROOT)));
+            assertEquals(curve,EasingFunction.require(display.toLowerCase(java.util.Locale.ROOT)));
+            assertThrows(IllegalArgumentException.class,()->EasingFunction.require(display+" invalid"));
+        }
+    }
 }
