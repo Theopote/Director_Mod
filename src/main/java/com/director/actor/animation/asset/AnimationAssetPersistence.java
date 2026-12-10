@@ -103,8 +103,9 @@ public final class AnimationAssetPersistence {
         if (file == null) throw new IllegalArgumentException("file");
         if (library == null) throw new IllegalArgumentException("library");
         try {
+            boolean writable;
             try {
-                replaceRecovering(file, library);
+                writable = replaceRecovering(file, library);
             } catch (RuntimeException | IOException primary) {
                 Path backup = file.resolveSibling(file.getFileName() + ".bak");
                 if (!Files.exists(backup)) {
@@ -112,16 +113,17 @@ public final class AnimationAssetPersistence {
                     throw primary;
                 }
                 LOGGER.warn("[AnimationAssetPersistence] 主文件损坏，尝试备份: {}", backup, primary);
-                replaceRecovering(backup, library);
+                writable = replaceRecovering(backup, library);
             }
-            SAVE_GUARD.loaded(file);
+            if (writable) SAVE_GUARD.loaded(file);
+            else SAVE_GUARD.loadFailed(file);
         } catch (IOException | RuntimeException failure) {
             SAVE_GUARD.loadFailed(file);
             throw failure;
         }
     }
 
-    private static void replaceRecovering(Path file, AnimationAssetLibrary library) throws IOException {
+    private static boolean replaceRecovering(Path file, AnimationAssetLibrary library) throws IOException {
         String json = WorldJsonFile.read(file);
         JsonObject root = JsonParser.parseString(json).getAsJsonObject();
         int version = required(root, "schemaVersion").getAsInt();
@@ -142,27 +144,13 @@ public final class AnimationAssetPersistence {
         for (AnimationAsset asset : parsed) {
             if (!ids.add(asset.id())) throw new IllegalArgumentException("Duplicate animation asset ID: " + asset.id());
         }
-        // Preserve the complete source before allowing a recovered library to replace it.
+        // A failed preservation may still expose valid assets, but must never unlock saving.
+        boolean writable = true;
         if (skipped > 0) {
-            final String hash;
-            try {
-                hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
-                        .digest(json.getBytes(StandardCharsets.UTF_8)));
-            } catch (java.security.NoSuchAlgorithmException impossible) {
-                throw new IllegalStateException(impossible);
-            }
-            Path recovery = file.resolveSibling(file.getFileName() + ".recovered-" + hash + ".json");
-            if (!Files.exists(recovery)) WorldJsonFile.write(recovery, json);
-            else {
-                boolean matches;
-                try { matches = WorldJsonFile.read(recovery).equals(json); }
-                catch (IOException | RuntimeException unreadable) { matches = false; }
-                if (!matches) {
-                    // Preserve the anomalous copy too; it must not prevent safe recovery.
-                    Path alternate = recovery.resolveSibling(recovery.getFileName() + "." + java.util.UUID.randomUUID() + ".json");
-                    WorldJsonFile.write(alternate, json);
-                    LOGGER.warn("Recovery copy could not be reused: {}; preserved source at {}", recovery, alternate);
-                }
+            try { preserveRecovery(file, json); }
+            catch (IOException | RuntimeException failure) {
+                writable = false;
+                LOGGER.error("[AnimationAssetPersistence] Recovery copy unavailable; loaded valid assets read-only: {}", file, failure);
             }
         }
         library.clear();
@@ -170,11 +158,35 @@ public final class AnimationAssetPersistence {
         if (skipped > 0) {
             var client = net.minecraft.client.MinecraftClient.getInstance();
             final int count = skipped;
+            final boolean readOnly = !writable;
             if (client != null) client.execute(() -> {
                 if (client.player != null) client.player.sendMessage(net.minecraft.text.Text.translatable(
-                        "gui.director.animation_assets.recovered", count), false);
+                        readOnly ? "gui.director.animation_assets.recovered_read_only"
+                                : "gui.director.animation_assets.recovered", count), false);
             });
         }
+        return writable;
+    }
+
+    private static void preserveRecovery(Path file, String json) throws IOException {
+        final String hash;
+        try {
+            hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(json.getBytes(StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
+        Path recovery = file.resolveSibling(file.getFileName() + ".recovered-" + hash + ".json");
+        if (preserveExactCopy(recovery, json)) return;
+        // Keep an anomalous copy intact. A fixed second slot prevents UUID growth on every reload.
+        Path alternate = recovery.resolveSibling(recovery.getFileName() + ".source.json");
+        if (!preserveExactCopy(alternate, json))
+            throw new IOException("Both recovery copies differ from the source: " + recovery);
+        LOGGER.warn("Recovery copy could not be reused: {}; preserved source at {}", recovery, alternate);
+    }
+
+    private static boolean preserveExactCopy(Path file, String json) throws IOException {
+        if (!Files.exists(file)) { WorldJsonFile.write(file, json); return true; }
+        try { return WorldJsonFile.read(file).equals(json); }
+        catch (IOException | RuntimeException unreadable) { return false; }
     }
 
     public static AnimationAsset copy(AnimationAsset source) {

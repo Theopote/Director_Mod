@@ -479,10 +479,15 @@ public class Container {
     /** Changes only when this container's owned positions change; not a snapshot version. */
     public long getGeometryRevision() { return geometryRevision; }
     
+    /**
+     * Mean of owned block coordinates, truncated toward zero on each axis (not the bounding-box
+     * midpoint). Computed lazily after geometry changes; an empty container returns null.
+     */
     public BlockPos getCenter() {
         if (center == null && !blocks.isEmpty()) updateCenter();
         return center;
     }
+    /** Supplies a cached center until the next geometry edit; this is not a persistent pivot. */
     public void setCenter(BlockPos center) { 
         this.center = center; 
         markModified();

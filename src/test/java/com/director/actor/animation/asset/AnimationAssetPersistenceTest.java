@@ -135,4 +135,41 @@ class AnimationAssetPersistenceTest {
     private static AnimationAsset asset(String id, String name) {
         return new AnimationAsset(id, name, HumanoidRig.DEFINITION, 1f, AnimationLoopMode.LOOP);
     }
+    @Test void unavailableRecoveryCopiesLoadValidAssetsReadOnlyWithoutTouchingSource() throws Exception {
+        library.register(asset("project:valid", "Valid"));
+        Path file=tempDir.resolve("readonly.json");AnimationAssetPersistence.save(file,library);
+        var root=com.google.gson.JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+        root.getAsJsonArray("assets").add(new com.google.gson.JsonObject());
+        String source=root.toString();Files.writeString(file,source);
+        var hash=java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(source.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        Path recovery=file.resolveSibling(file.getFileName()+".recovered-"+hash+".json");
+        Path alternate=recovery.resolveSibling(recovery.getFileName()+".source.json");
+        Files.createDirectory(recovery);Files.createDirectory(alternate);
+        library.clear();AnimationAssetPersistence.load(file,library);
+        assertTrue(library.contains("project:valid"));assertEquals(1,library.size());
+        assertThrows(IOException.class,()->AnimationAssetPersistence.save(file,library));
+        assertEquals(source,Files.readString(file));
+        // Fixing the preservation path and reloading explicitly releases the save guard.
+        Files.delete(alternate);AnimationAssetPersistence.load(file,library);
+        assertEquals(source,Files.readString(alternate));
+        AnimationAssetPersistence.save(file,library);
+    }
+
+    @Test void anomalousRecoveryUsesOneStableAlternateAcrossRepeatedLoads() throws Exception {
+        library.register(asset("project:valid", "Valid"));
+        Path file=tempDir.resolve("stable.json");AnimationAssetPersistence.save(file,library);
+        var root=com.google.gson.JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+        root.getAsJsonArray("assets").add(new com.google.gson.JsonObject());
+        String source=root.toString();Files.writeString(file,source);
+        AnimationAssetPersistence.load(file,library);
+        Path recovery;
+        try(var paths=Files.list(tempDir)) { recovery=paths.filter(f->f.getFileName().toString().contains(".recovered-")).findFirst().orElseThrow(); }
+        Files.writeString(recovery,"keep anomalous evidence");
+        for(int n=0;n<3;n++) AnimationAssetPersistence.load(file,library);
+        assertEquals("keep anomalous evidence",Files.readString(recovery));
+        Path alternate=recovery.resolveSibling(recovery.getFileName()+".source.json");
+        assertEquals(source,Files.readString(alternate));
+        try(var paths=Files.list(tempDir)) { assertEquals(2,paths.filter(f->f.getFileName().toString().contains(".recovered-")).count()); }
+    }
 }

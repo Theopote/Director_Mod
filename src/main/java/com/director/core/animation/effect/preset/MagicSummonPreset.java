@@ -13,7 +13,7 @@ import java.util.List;
  * 
  * <p>效果组合：
  * <ul>
- *   <li>蓝色粒子凝聚（烟尘爆裂，小半径）</li>
+ *   <li>小范围方块碎屑／烟尘爆裂</li>
  *   <li>出场闪白光（延迟触发）</li>
  * </ul>
  * 
@@ -31,7 +31,7 @@ public class MagicSummonPreset implements EffectPreset {
     
     @Override
     public String getDescription() {
-        return "蓝色粒子凝聚 + 闪光 + 爆裂，适合魔法、传送门、召唤场景。";
+        return "小范围方块碎屑／烟尘爆裂 + 延迟闪白，适合魔法、传送门、召唤场景。";
     }
     
     @Override

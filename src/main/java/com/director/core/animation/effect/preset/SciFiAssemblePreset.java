@@ -31,7 +31,7 @@ public class SciFiAssemblePreset implements EffectPreset {
     
     @Override
     public String getDescription() {
-        return "科幻扫描线 + 蓝色粒子，适合科技、生化舱、机器人组装场景。";
+        return "小范围方块碎屑／烟尘点亮 + 短暂闪白，适合科技、生化舱、机器人组装场景。";
     }
     
     @Override

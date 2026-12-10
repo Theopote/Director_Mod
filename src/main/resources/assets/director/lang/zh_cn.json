@@ -3154,5 +3154,6 @@
   "gui.director.shortcuts.pose_navigation_help": "Ctrl+[ / Ctrl+] — 上一个／下一个姿态关键帧（姿态工具）",
   "gui.director.container.drop_into_group": "移入组：%s",
   "gui.director.container.drop_before": "插入此容器之前：%s",
-  "gui.director.container.preset_mode_invalid": "当前预设模式不适用于此容器类型，请选择支持的模式；在此之前，新片段使用该类型的默认模式。"
+  "gui.director.container.preset_mode_invalid": "当前预设模式不适用于此容器类型，请选择支持的模式；在此之前，新片段使用该类型的默认模式。",
+  "gui.director.animation_assets.recovered_read_only": "已加载有效动画，跳过 %s 项。恢复副本保存失败，动画库已设为只读；请修复文件或写入权限后重新加载。"
 }

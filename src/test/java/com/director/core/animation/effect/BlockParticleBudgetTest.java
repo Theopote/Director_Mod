@@ -48,4 +48,26 @@ class BlockParticleBudgetTest {
             assertEquals(BlockParticleBudget.LIMIT/4,count);
         } finally {BlockParticleBudget.endWave();}
     }
+    @Test void integerRemainderIsRedistributedAndGlobalLimitStillHolds() {
+        var world=new Object();BlockParticleBudget.endWave();
+        try {
+            int emitted=0;
+            for(int left=100;left>=1;left--) {
+                BlockParticleBudget.nextEmitter(left);
+                while(BlockParticleBudget.acquire(world,300)) emitted++;
+            }
+            assertEquals(BlockParticleBudget.LIMIT,emitted);
+            assertFalse(BlockParticleBudget.acquire(world,300));
+        } finally {BlockParticleBudget.endWave();}
+    }
+    @Test void unusedSharesRemainAvailableForALaterEmitter() {
+        var world=new Object();BlockParticleBudget.endWave();
+        try {
+            BlockParticleBudget.nextEmitter(10000);
+            assertTrue(BlockParticleBudget.acquire(world,400));
+            BlockParticleBudget.nextEmitter(1);
+            int remainder=0;while(BlockParticleBudget.acquire(world,400)) remainder++;
+            assertEquals(BlockParticleBudget.LIMIT-1,remainder);
+        } finally {BlockParticleBudget.endWave();}
+    }
 }
