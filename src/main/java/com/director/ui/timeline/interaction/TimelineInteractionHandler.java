@@ -406,6 +406,7 @@ public class TimelineInteractionHandler {
                                          float viewportH,
                                          float scrollY,
                                          boolean rightClickedOnCanvas) {
+        if (com.director.export.video.VideoExportManager.getInstance().blockEditingDuringExport()) return;
         ImGuiIO io = ImGui.getIO();
         float mouseX = io.getMousePosX();
         float mouseY = io.getMousePosY();

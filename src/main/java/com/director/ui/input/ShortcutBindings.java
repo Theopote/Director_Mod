@@ -292,8 +292,8 @@ public final class ShortcutBindings {
         categories.put(tr(DirectorLang.Shortcuts.CATEGORY_SELECTION_MODE), selection);
 
         List<String> timeline = new ArrayList<>();
-        timeline.add("Ctrl+Q               - 所选身体部位打帧（姿态工具）");
-        timeline.add("Ctrl+[ / Ctrl+]      - 上一个／下一个姿态关键帧（姿态工具）");
+        timeline.add(tr("gui.director.shortcuts.pose_key_help"));
+        timeline.add(tr("gui.director.shortcuts.pose_navigation_help"));
         timeline.add(formatShortcut(DirectorLang.Shortcuts.KEY_CTRL_Z, DirectorLang.Shortcuts.DESC_TIMELINE_UNDO));
         timeline.add(formatShortcut(DirectorLang.Shortcuts.KEY_CTRL_Y, DirectorLang.Shortcuts.DESC_TIMELINE_REDO));
         timeline.add(formatShortcut(DirectorLang.Shortcuts.KEY_CTRL_X, DirectorLang.Shortcuts.DESC_TIMELINE_CUT));

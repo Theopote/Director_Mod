@@ -3148,5 +3148,10 @@
   "gui.director.animation.fall.fade_in": "Fade in while falling",
   "gui.director.help.link_failed": "Could not open the browser. Open this address manually: %s",
   "gui.director.timeline.container_drop_rejected": "Cannot drop here. Pause playback and check track type, locks, and existing container bindings.",
-  "gui.director.video_export.ffmpeg_checking": "Checking FFmpeg in the background…"
+  "gui.director.video_export.ffmpeg_checking": "Checking FFmpeg in the background…",
+  "gui.director.container.load_failed_visible": "Container data failed to load. Automatic saving is paused to protect the original file. Check the save or recovery copy, then reload.",
+  "gui.director.shortcuts.pose_key_help": "Ctrl+Q — Key selected body parts (pose tool)",
+  "gui.director.shortcuts.pose_navigation_help": "Ctrl+[ / Ctrl+] — Previous / next pose keyframe (pose tool)",
+  "gui.director.container.drop_into_group": "Move into group: %s",
+  "gui.director.container.drop_before": "Insert before: %s"
 }

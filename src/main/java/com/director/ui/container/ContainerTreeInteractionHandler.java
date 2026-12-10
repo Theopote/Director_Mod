@@ -174,6 +174,8 @@ class ContainerTreeInteractionHandler {
 
         if (ImGui.beginDragDropTarget()) {
             try {
+                ImGui.setTooltip(DirectorI18n.translate(container.getType() == ContainerType.GROUP
+                        ? "gui.director.container.drop_into_group" : "gui.director.container.drop_before", container.getName()));
                 Object payload = ImGui.acceptDragDropPayload(DND_PAYLOAD_TYPE);
                 if (payload != null) {
                     String raw = (payload instanceof String) ? (String) payload : null;

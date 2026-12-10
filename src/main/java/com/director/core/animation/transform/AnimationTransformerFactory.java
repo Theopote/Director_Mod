@@ -23,6 +23,9 @@ public class AnimationTransformerFactory {
     
     private AnimationTransformerFactory() {
         registerTransformers();
+        for (var mode : AnimationMode.values()) {
+            if (!registry.containsKey(mode)) throw new IllegalStateException("Missing animation transformer: " + mode);
+        }
     }
     
     /**
@@ -70,7 +73,7 @@ public class AnimationTransformerFactory {
      * 根据动画模式获取对应的变换器实例
      * 
      * @param mode 动画模式
-     * @return 动画变换器实例，如果模式不支持则返回默认变换器（INSTANT）
+     * @return 动画变换器实例，null 表示 INSTANT；漏注册模式会明确失败
      */
     public IAnimationTransformer getTransformer(AnimationMode mode) {
         if (mode == null) {
@@ -78,9 +81,7 @@ public class AnimationTransformerFactory {
         }
         IAnimationTransformer transformer = registry.get(mode);
         if (transformer == null) {
-            org.slf4j.LoggerFactory.getLogger(AnimationTransformerFactory.class)
-                    .warn("[AnimationTransformerFactory] 未注册的动画模式 {}，回退到 INSTANT", mode);
-            transformer = registry.get(AnimationMode.INSTANT);
+            throw new IllegalStateException("Missing animation transformer: " + mode);
         }
         return transformer;
     }

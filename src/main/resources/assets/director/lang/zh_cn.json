@@ -3148,5 +3148,10 @@
   "gui.director.animation.fall.fade_in": "下落时淡入",
   "gui.director.help.link_failed": "无法打开浏览器，请手动访问：%s",
   "gui.director.timeline.container_drop_rejected": "无法放入该轨道：请暂停播放，并检查轨道类型、锁定状态和容器是否已绑定。",
-  "gui.director.video_export.ffmpeg_checking": "正在后台检测 FFmpeg…"
+  "gui.director.video_export.ffmpeg_checking": "正在后台检测 FFmpeg…",
+  "gui.director.container.load_failed_visible": "容器数据加载失败，自动保存已暂停以保护原文件。请检查存档或恢复副本后重新加载。",
+  "gui.director.shortcuts.pose_key_help": "Ctrl+Q — 所选身体部位打帧（姿态工具）",
+  "gui.director.shortcuts.pose_navigation_help": "Ctrl+[ / Ctrl+] — 上一个／下一个姿态关键帧（姿态工具）",
+  "gui.director.container.drop_into_group": "移入组：%s",
+  "gui.director.container.drop_before": "插入此容器之前：%s"
 }

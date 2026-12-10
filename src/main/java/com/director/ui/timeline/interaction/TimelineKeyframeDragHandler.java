@@ -158,7 +158,7 @@ public final class TimelineKeyframeDragHandler {
         }
 
         if (isDoubleClick) {
-            LOGGER.debug("[Timeline] 双击自动化关键帧，但当前未实现删除功能");
+            deleteAutomationKeyframe(track, keyframe);
             return;
         }
 
@@ -346,6 +346,15 @@ public final class TimelineKeyframeDragHandler {
         }
 
         return false;
+    }
+
+    boolean deleteAutomationKeyframe(TimelineTrack track, TimelineSelectable keyframe) {
+        if (track == null || keyframe == null || track.isLocked() || model.isPlaying() || model.isScrubbing()
+                || !model.getTracks().contains(track) || !track.getAutomationKeyframes().contains(keyframe)
+                || !isActiveTrackForKeyframe(track)) return false;
+        commandHistory.executeCommand(new com.director.ui.timeline.commands.RemoveAutomationKeyframeCommand(model,track,keyframe));
+        if (callbacks != null) callbacks.onDataChanged();
+        return !track.getAutomationKeyframes().contains(keyframe);
     }
 
     private boolean isActiveTrackForKeyframe(TimelineTrack track) {

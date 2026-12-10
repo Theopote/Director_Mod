@@ -115,6 +115,9 @@ public class ContainerPanel extends AbstractPanel implements ContainerManager.Co
     }
 
     private void renderHeader() {
+        if (com.director.core.container.persistence.ContainerPersistence.hasFailedLoadForCurrentWorld()) {
+            ImGui.textWrapped(DirectorI18n.translate("gui.director.container.load_failed_visible"));
+        }
         ImGui.textDisabled(DirectorI18n.translate(DirectorLang.ContainerPanel.HEADER_COUNT,
                 containerManager.getContainerCount()));
 
