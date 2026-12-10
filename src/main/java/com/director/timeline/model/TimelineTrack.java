@@ -49,7 +49,6 @@ public class TimelineTrack {
     private int zOrder = 0;  // Z 轴排序
     private boolean muted = false;  // 静音（对音频轨道有效）
     private boolean solo = false;   // 独奏（只播放此轨道）
-    private boolean collapsed = false;  // 折叠状态（用于 UI 显示）
     private String boundContainerName;
     private String boundContainerId;
     
@@ -439,14 +438,6 @@ public class TimelineTrack {
 
     public void setSolo(boolean solo) {
         this.solo = solo;
-    }
-
-    public boolean isCollapsed() {
-        return collapsed;
-    }
-
-    public void setCollapsed(boolean collapsed) {
-        this.collapsed = collapsed;
     }
 
     public String getBoundContainerName() {

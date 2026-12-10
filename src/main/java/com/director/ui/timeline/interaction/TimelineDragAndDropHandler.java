@@ -83,11 +83,13 @@ public class TimelineDragAndDropHandler {
         try {
             List<UUID> ids = parsePayload(payload);
             if (ids.isEmpty()) {
+                notifyRejected();
                 return;
             }
             TimelineTrack targetTrack = model.getTrackAt(trackIndex);
             if (targetTrack == null || targetTrack.getType() != TrackType.CONTAINER
                     || targetTrack.isLocked() || model.isPlaying() || model.isScrubbing()) {
+                notifyRejected();
                 return;
             }
 
@@ -103,8 +105,9 @@ public class TimelineDragAndDropHandler {
             }
 
             float dropTime = model.screenToTime(mouseX, contentX);
-            TimelineCommandBridge.execute(new ContainerDropCommand(
+            var result = TimelineCommandBridge.execute(new ContainerDropCommand(
                     model, targetTrack, containers, dropTime, onDataChangedCallback));
+            if (result != com.director.ui.timeline.commands.TimelineCommand.Result.APPLIED) notifyRejected();
         } catch (IllegalArgumentException | IllegalStateException e) {
             LOGGER.warn("[DragDrop] Reject container drop: {}", e.getMessage());
             notifyRejected();

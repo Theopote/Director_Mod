@@ -10,13 +10,13 @@ public final class TimelineCommandBridge {
         history = commandHistory;
     }
 
-    public static void execute(TimelineCommand command) {
-        if (command == null) return;
+    public static TimelineCommand.Result execute(TimelineCommand command) {
+        if (command == null) return TimelineCommand.Result.NO_CHANGE;
         TimelineCommandHistory current = history;
         if (current == null) {
             throw new IllegalStateException(
                     "Timeline command history is not bound: " + command.getDescription());
         }
-        current.executeCommand(command);
+        return current.executeCommand(command);
     }
 }

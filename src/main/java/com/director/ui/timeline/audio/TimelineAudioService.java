@@ -1274,7 +1274,6 @@ public class TimelineAudioService implements ContainerClipAudioSync, TimelineCli
         audioTrack.setVisible(track.isVisible());
         audioTrack.setMuted(track.isMuted());
         audioTrack.setSolo(track.isSolo());
-        audioTrack.setCollapsed(track.isCollapsed());
         audioTrack.setZOrder(track.getZOrder());
         
         if (track instanceof AudioTrack sourceTrack) {

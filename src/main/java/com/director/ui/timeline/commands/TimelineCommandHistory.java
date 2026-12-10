@@ -55,12 +55,12 @@ public class TimelineCommandHistory {
      * 如果设置了 TimelineModel，会自动触发模型更新事件。
      * ⭐ 性能优化：BaseTimelineCommand 已经会调用 markDirty()，这里不需要重复调用
      */
-    public void executeCommand(TimelineCommand command) {
-        if (com.director.export.video.VideoExportManager.getInstance().blockEditingDuringExport()) return;
+    public TimelineCommand.Result executeCommand(TimelineCommand command) {
+        if (com.director.export.video.VideoExportManager.getInstance().blockEditingDuringExport()) return TimelineCommand.Result.REJECTED;
         TimelineCommand.Result result = command.executeResult();
         if (result != TimelineCommand.Result.APPLIED) {
             LOGGER.debug("[Timeline] 跳过未生效命令: {} ({})", command.getDescription(), result);
-            return;
+            return result;
         }
 
         redoStack.clear();
@@ -79,6 +79,7 @@ public class TimelineCommandHistory {
         if (!(command instanceof BaseTimelineCommand)) {
             notifyModelChanged("command_executed");
         }
+        return result;
     }
 
     /**
