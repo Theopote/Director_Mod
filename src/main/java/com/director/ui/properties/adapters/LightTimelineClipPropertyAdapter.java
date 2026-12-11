@@ -32,6 +32,14 @@ public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<
                 () -> {clip.restoreState(before);PointLightRuntime.update(model);},
                 () -> {clip.restoreState(after);PointLightRuntime.update(model);}));
         }
+        if (clip.turnOn() != null) {
+            ImGui.textWrapped(LightsPanel.tr("turn_on_time", clip.turnOn().start(), clip.turnOn().end()));
+            if (ImGui.button(LightsPanel.tr("clear_clip_turn_on"))) {
+                PointLightParameterEditing.finish();
+                TimelineCommandBridge.execute(StaggerLightCommand.clear(model,
+                        java.util.List.of(new StaggerLightCommand.Target(clip, base))));
+            }
+        }
         ImGui.endDisabled();
         float time=model.getCurrentTime();
         ImGui.beginDisabled(locked || time<clip.getStartTime() || time>clip.getEndTime());

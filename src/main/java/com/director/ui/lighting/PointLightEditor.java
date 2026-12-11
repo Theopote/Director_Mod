@@ -8,6 +8,7 @@ import com.director.ui.properties.PropertyContextService;
 import com.director.ui.selection.SelectionType;
 import com.director.ui.timeline.commands.StateChangeCommand;
 import com.director.ui.timeline.commands.TimelineCommandBridge;
+import java.util.List;
 import java.util.UUID;
 
 /** All edits share the timeline undo stack and the scene persistence transaction. */
@@ -30,6 +31,19 @@ public final class PointLightEditor {
         PointLightParameterEditing.finish();
         DirectorServices.get().uiSelection().setSelection(SelectionType.LIGHT,light.id());
         PropertyContextService.get().onWorldSelectionChanged(light.id());
+    }
+    public static void assignGroup(TimelineModel model, List<PointLight> lights, String group) {
+        PointLightParameterEditing.finish();
+        var before = lights.stream().map(light -> model.getPointLight(light.id()))
+                .filter(java.util.Objects::nonNull).filter(light -> !light.group().equals(group)).toList();
+        if (before.isEmpty()) return;
+        var after = before.stream().map(light -> light.inGroup(group)).toList();
+        TimelineCommandBridge.execute(new StateChangeCommand(model, "Assign light group",
+                () -> replaceLights(model, before), () -> replaceLights(model, after)));
+    }
+    private static void replaceLights(TimelineModel model, List<PointLight> lights) {
+        lights.forEach(light -> model.replacePointLight(light.id(), light));
+        if (model() == model) PointLightRuntime.update(model);
     }
     public static void change(TimelineModel model, PointLight before, PointLight after) {
         PointLightParameterEditing.finish();

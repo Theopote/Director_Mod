@@ -5,19 +5,36 @@ import java.util.UUID;
 import java.util.Objects;
 public final class LightTimelineClip extends TimelineClip {
     private final UUID lightId;
+    private LightTurnOn turnOn;
     public LightTimelineClip(String label,float start,float end,UUID id) {
         super(label,start,end,TrackType.LIGHT.getClipColor());lightId=Objects.requireNonNull(id);
     }
-    public LightTimelineClip(LightTimelineClip other) { super(other);lightId=other.lightId; }
+    public LightTimelineClip(LightTimelineClip other) {
+        super(other);
+        lightId = other.lightId;
+        turnOn = other.turnOn;
+    }
+    public LightTurnOn turnOn() { return turnOn; }
+    public void setTurnOn(LightTurnOn turnOn) { this.turnOn = turnOn; }
+    @Override public boolean hasSameStateAs(TimelineClip other) {
+        return other instanceof LightTimelineClip light && lightId.equals(light.lightId)
+                && Objects.equals(turnOn, light.turnOn) && super.hasSameStateAs(other);
+    }
+    @Override public void offsetTime(float delta) {
+        LightTurnOn shifted = turnOn == null ? null : turnOn.offset(delta);
+        super.offsetTime(delta);
+        turnOn = shifted;
+    }
     public record KeyState(LightKeyframe key,float time,PointLight value,TimelineInterpolation interpolation) {}
-    public record State(float start,float end,java.util.List<KeyState> keys) {}
+    public record State(float start,float end,java.util.List<KeyState> keys,LightTurnOn turnOn) {}
     public State captureState() {
         return new State(getStartTime(),getEndTime(),getClipKeyframes().stream().map(k -> {
             var light=(LightKeyframe)k;return new KeyState(light,light.getTime(),light.value(),light.getInterpolation());
-        }).toList());
+        }).toList(), turnOn);
     }
     public void restoreState(State state) {
         clearKeyframes();super.setTimeRange(state.start(),state.end());
+        turnOn = state.turnOn();
         for(var item:state.keys()) {
             item.key().setTime(item.time());item.key().setValue(item.value());item.key().setInterpolation(item.interpolation());addKeyframe(item.key());
         }
@@ -60,7 +77,7 @@ public final class LightTimelineClip extends TimelineClip {
         float yaw=a.yaw()+(float)t*angleDelta(a.yaw(),b.yaw());
         return new PointLight(a.id(),a.name(),u*a.x()+t*b.x(),u*a.y()+t*b.y(),u*a.z()+t*b.z(),
                 (float)(u*a.brightness()+t*b.brightness()),(float)(u*a.range()+t*b.range()),(float)(u*a.falloff()+t*b.falloff()),
-                t<1?a.enabled():b.enabled(),a.type(),anchors,(float)(u*a.width()+t*b.width()),(float)(u*a.height()+t*b.height()),yaw,(float)(u*a.pitch()+t*b.pitch()));
+                t<1?a.enabled():b.enabled(),a.type(),anchors,(float)(u*a.width()+t*b.width()),(float)(u*a.height()+t*b.height()),yaw,(float)(u*a.pitch()+t*b.pitch()),a.group());
     }
     private static float angleDelta(float a,float b) { return (float)(((b-a+180)%360+360)%360-180); }
     @Override public void setTimeRange(float start,float end) {

@@ -166,4 +166,105 @@ class LightTimelineTest {
         assertTrue(m.getPointLights().isEmpty());
         assertTrue(LightTimelineSampler.sample(m,1).isEmpty());
     }
+
+    @Test void staggerMultipliesAnimatedBrightnessAndUndoesTheWholeGroup() {
+        var m = model();
+        var first = point().inGroup("Street");
+        var next = point().at(10, 0, 0).inGroup("Street");
+        var a = schedule(m, first, 0, 10);
+        var b = schedule(m, next, 0, 10);
+        var key = new LightKeyframe(0, first.settings(8, 8, 1, true));
+        a.addKeyframe(key);
+        var targets = StaggerLightCommand.targetsAt(m, "Street", 1);
+        var history = new TimelineCommandHistory();
+        history.executeCommand(StaggerLightCommand.apply(m, targets, first, 1, 3,
+                StaggerLightCommand.Order.DISTANCE, 0, true));
+
+        assertEquals(1, history.getUndoSize());
+        assertTrue(LightTimelineSampler.sample(m, .5f).isEmpty());
+        var halfway = LightTimelineSampler.sample(m, 1.3f);
+        assertEquals(1, halfway.size());
+        assertEquals(4, halfway.getFirst().brightness(), .0001);
+        assertEquals(8, LightTimelineSampler.sample(m, 2).getFirst().brightness());
+        assertEquals(2, LightTimelineSampler.sample(m, 4).size());
+        assertSame(key, a.getClipKeyframes().getFirst());
+        history.undo();
+        assertNull(a.turnOn());
+        assertNull(b.turnOn());
+        assertEquals(2, LightTimelineSampler.sample(m, .5f).size());
+        history.redo();
+        assertEquals(4, b.turnOn().end());
+        history.executeCommand(StaggerLightCommand.clear(m, targets));
+        assertNull(b.turnOn());
+        history.undo();
+        assertEquals(4, b.turnOn().end());
+    }
+
+    @Test void staggerUsesTheWinningVisibleClipAndRespectsLocksAndSolo() {
+        var m = model();
+        var lamp = point().inGroup("Street");
+        var early = schedule(m, lamp, 0, 12);
+        var late = schedule(m, lamp, 2, 8);
+        schedule(m, point().inGroup("Other"), 0, 12);
+        assertEquals(List.of(new StaggerLightCommand.Target(late, lamp)),
+                StaggerLightCommand.targetsAt(m, "Street", 3));
+        assertFalse(StaggerLightCommand.fits(StaggerLightCommand.targetsAt(m, "Street", 3), 3, 5));
+        var track = m.findTrackForClip(late);
+        track.setLocked(true);
+        assertTrue(StaggerLightCommand.targetsAt(m, "Street", 3).isEmpty());
+        track.setMuted(true);
+        assertEquals(List.of(new StaggerLightCommand.Target(early, lamp)),
+                StaggerLightCommand.targetsAt(m, "Street", 3));
+        m.getTracks().stream().filter(t -> t.getClips().stream().anyMatch(c ->
+                c instanceof LightTimelineClip light && !light.lightId().equals(lamp.id()))).findFirst().orElseThrow().setSolo(true);
+        assertTrue(StaggerLightCommand.targetsAt(m, "Street", 3).isEmpty());
+    }
+
+    @Test void staggerShuffleIsRepeatableAndStepTurnsOnAtTheBoundary() {
+        var m = model();
+        var origin = point().at(0, 10, 0).inGroup("Street");
+        var ground = point().inGroup("Street");
+        var roof = schedule(m, origin, 0, 8);
+        var lower = schedule(m, ground, 0, 8);
+        var targets = StaggerLightCommand.targetsAt(m, "Street", 1);
+        var history = new TimelineCommandHistory();
+        history.executeCommand(StaggerLightCommand.apply(m, targets, origin, 1, 3,
+                StaggerLightCommand.Order.HEIGHT, 0, false));
+        assertEquals(new LightTurnOn(1, 1), lower.turnOn());
+        assertEquals(new LightTurnOn(4, 4), roof.turnOn());
+        assertEquals(List.of(ground), LightTimelineSampler.sample(m, Math.nextDown(4f)));
+        assertEquals(2, LightTimelineSampler.sample(m, 4).size());
+        history.executeCommand(StaggerLightCommand.apply(m, targets, origin, 1, 3,
+                StaggerLightCommand.Order.SHUFFLE, 19, false));
+        var order = List.of(roof.turnOn(), lower.turnOn());
+        history.undo();
+        history.executeCommand(StaggerLightCommand.apply(m, targets.reversed(), origin, 1, 3,
+                StaggerLightCommand.Order.SHUFFLE, 19, false));
+        assertEquals(order, List.of(roof.turnOn(), lower.turnOn()));
+    }
+
+    @Test void groupsAndTurnOnSurvivePersistenceCopyAndClipEdits() {
+        var m = model();
+        var lamp = line().inGroup(" Street ").at(2, 0, 0).withAnchor(1, new LightPoint(5, 1, 0));
+        var clip = schedule(m, lamp, 0, 10);
+        clip.setTurnOn(new LightTurnOn(2, 4));
+        assertEquals("Street", lamp.group());
+        var copy = (LightTimelineClip) TimelineClipCopies.copy(clip);
+        assertEquals(clip.turnOn(), copy.turnOn());
+        copy.offsetTime(10);
+        assertEquals(new LightTurnOn(12, 14), copy.turnOn());
+        var state = clip.captureState();
+        clip.setTimeRange(3, 9);
+        assertEquals(7.5f, LightTimelineSampler.sample(m, 3).getFirst().brightness());
+        clip.restoreState(state);
+        assertEquals(new LightTurnOn(2, 4), clip.turnOn());
+
+        var g = new Gson();
+        var dto = g.fromJson(g.toJson(TimelineModelPersistence.toDTO(m, null)), TimelineModelPersistence.TimelineDTO.class);
+        var restored = model();
+        TimelineModelPersistence.fromDTO(dto, restored, null);
+        assertEquals(lamp, restored.getPointLight(lamp.id()));
+        assertTrue(LightTimelineSampler.sample(restored, 1).isEmpty());
+        assertEquals(LightTimelineSampler.sample(m, 3), LightTimelineSampler.sample(restored, 3));
+    }
 }

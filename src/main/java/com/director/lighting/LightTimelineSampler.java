@@ -5,6 +5,20 @@ public final class LightTimelineSampler {
     private LightTimelineSampler() {}
     public static List<PointLight> sample(TimelineModel model,float time) {
         if(model==null || !Float.isFinite(time)) return List.of();
+        List<PointLight> result=new ArrayList<>();
+        for(var clip:activeClips(model,time)) {
+            var base=model.getPointLight(clip.lightId());if(base==null || !base.enabled()) continue;
+            var value=clip.sample(base,time);
+            if(!value.enabled() || value.brightness()==0) continue;
+            float multiplier=clip.turnOn()==null ? 1 : clip.turnOn().multiplierAt(time);
+            float brightness=value.brightness()*multiplier;
+            if(brightness>0) result.add(multiplier==1 ? value : value.settings(brightness,value.range(),value.falloff(),true));
+        }
+        return List.copyOf(result);
+    }
+
+    public static List<LightTimelineClip> activeClips(TimelineModel model,float time) {
+        if(model==null || !Float.isFinite(time)) return List.of();
         boolean solo=model.getTracks().stream().anyMatch(t -> t.getType()==TrackType.LIGHT && t.isSolo() && t.isVisible() && !t.isMuted());
         Map<UUID,LightTimelineClip> active=new LinkedHashMap<>();
         for(var track:model.getTracks()) {
@@ -14,11 +28,6 @@ public final class LightTimelineSampler {
                 if(previous==null || previous.getStartTime()<clip.getStartTime()) active.put(light.lightId(),light);
             }
         }
-        List<PointLight> result=new ArrayList<>();
-        for(var clip:active.values()) {
-            var base=model.getPointLight(clip.lightId());if(base==null || !base.enabled()) continue;
-            var value=clip.sample(base,time);if(value.enabled() && value.brightness()>0) result.add(value);
-        }
-        return List.copyOf(result);
+        return List.copyOf(active.values());
     }
 }

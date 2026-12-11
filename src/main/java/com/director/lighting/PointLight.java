@@ -7,10 +7,16 @@ import java.util.UUID;
 public record PointLight(UUID id, String name, double x, double y, double z,
                          float brightness, float range, float falloff, boolean enabled,
                          LightType type, java.util.List<LightPoint> anchors,
-                         float width, float height, float yaw, float pitch) {
+                         float width, float height, float yaw, float pitch, String group) {
     /** Compatibility constructor for the original point-light scene format. */
     public PointLight(UUID id,String name,double x,double y,double z,float brightness,float range,float falloff,boolean enabled) {
         this(id,name,x,y,z,brightness,range,falloff,enabled,LightType.POINT,java.util.List.of(),2,2,0,0);
+    }
+    public PointLight(UUID id, String name, double x, double y, double z,
+                      float brightness, float range, float falloff, boolean enabled,
+                      LightType type, java.util.List<LightPoint> anchors,
+                      float width, float height, float yaw, float pitch) {
+        this(id, name, x, y, z, brightness, range, falloff, enabled, type, anchors, width, height, yaw, pitch, "");
     }
     public PointLight {
         Objects.requireNonNull(id, "id");
@@ -23,6 +29,7 @@ public record PointLight(UUID id, String name, double x, double y, double z,
         if (type==LightType.LINE && (anchors.size()<2 || anchors.size()>128))
             throw new IllegalArgumentException("Line lights require 2..128 anchors");
         name = name == null || name.isBlank() ? "Point light" : name;
+        group = group == null ? "" : group.strip();
         if (!Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(z)
                 || Math.abs(x) > 30_000_000 || Math.abs(z) > 30_000_000 || Math.abs(y) > 30_000_000)
             throw new IllegalArgumentException("Invalid light position");
@@ -35,13 +42,17 @@ public record PointLight(UUID id, String name, double x, double y, double z,
         return new PointLight(UUID.randomUUID(), "Point light", x, y, z, 15, 8, 1, true);
     }
     public PointLight at(double x, double y, double z) {
-        return new PointLight(id, name, x, y, z, brightness, range, falloff, enabled,type,anchors,width,height,yaw,pitch);
+        return new PointLight(id, name, x, y, z, brightness, range, falloff, enabled,type,anchors,width,height,yaw,pitch,group);
     }
     public PointLight settings(float brightness,float range,float falloff,boolean enabled) {
-        return new PointLight(id,name,x,y,z,brightness,range,falloff,enabled,type,anchors,width,height,yaw,pitch);
+        return new PointLight(id,name,x,y,z,brightness,range,falloff,enabled,type,anchors,width,height,yaw,pitch,group);
     }
     public PointLight area(float width,float height,float yaw,float pitch) {
-        return new PointLight(id,name,x,y,z,brightness,range,falloff,enabled,type,anchors,width,height,yaw,pitch);
+        return new PointLight(id,name,x,y,z,brightness,range,falloff,enabled,type,anchors,width,height,yaw,pitch,group);
+    }
+    public PointLight inGroup(String group) {
+        return new PointLight(id, name, x, y, z, brightness, range, falloff, enabled, type, anchors,
+                width, height, yaw, pitch, group);
     }
     public static PointLight createArea(double x,double y,double z,float yaw,float pitch) {
         return new PointLight(UUID.randomUUID(),"Area light",x,y,z,15,8,1,true,LightType.AREA,java.util.List.of(),2,2,yaw,pitch);
@@ -54,6 +65,6 @@ public record PointLight(UUID id, String name, double x, double y, double z,
     public PointLight withAnchor(int index,LightPoint world) {
         var copy=new java.util.ArrayList<>(anchors);
         copy.set(index,new LightPoint(world.x()-x,world.y()-y,world.z()-z));
-        return new PointLight(id,name,x,y,z,brightness,range,falloff,enabled,type,copy,width,height,yaw,pitch);
+        return new PointLight(id,name,x,y,z,brightness,range,falloff,enabled,type,copy,width,height,yaw,pitch,group);
     }
 }

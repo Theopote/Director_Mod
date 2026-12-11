@@ -467,6 +467,7 @@ public class TimelineModelPersistence {
      */
     public static class ClipDTO {
         public String lightId;
+        public com.director.lighting.LightTurnOn lightTurnOn;
         public String label;
         public float startTime;
         public float endTime;
@@ -822,7 +823,10 @@ public class TimelineModelPersistence {
             // 保存轨道的所有片段
             for (TimelineClip clip : track.getClips()) {
                 ClipDTO clipDTO = new ClipDTO();
-                if(clip instanceof com.director.lighting.LightTimelineClip light) clipDTO.lightId=light.lightId().toString();
+                if (clip instanceof com.director.lighting.LightTimelineClip light) {
+                    clipDTO.lightId = light.lightId().toString();
+                    clipDTO.lightTurnOn = light.turnOn();
+                }
                 clipDTO.label = clip.getLabel();
                 clipDTO.startTime = clip.getStartTime();
                 clipDTO.endTime = clip.getEndTime();
@@ -1275,6 +1279,9 @@ public class TimelineModelPersistence {
                         : (restoredTrack.getType() == TrackType.AUDIO)
                         ? new AudioTimelineClip(clipDTO.label, clipDTO.startTime, clipDTO.endTime, clipDTO.color)
                         : new TimelineClip(clipDTO.label, clipDTO.startTime, clipDTO.endTime, clipDTO.color);
+                if (clip instanceof com.director.lighting.LightTimelineClip light) {
+                    light.setTurnOn(clipDTO.lightTurnOn);
+                }
                 clip.setAutoFadePreviousClips(clipDTO.autoFadePreviousClips);
                 clip.setAutoFadeOpacity(clipDTO.autoFadeOpacity);
                 ClipAnimationConfig config = clip.getAnimationConfigForEditing();
