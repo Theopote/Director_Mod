@@ -14,6 +14,10 @@ final class OffscreenVideoRenderer implements AutoCloseable {
 
     void render(int width, int height, RenderTickCounter ticks, Runnable worldRender) {
         RenderSystem.assertOnRenderThread();
+        int maximum = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL11.GL_MAX_TEXTURE_SIZE);
+        if (width > maximum || height > maximum)
+            throw new IllegalArgumentException(com.director.i18n.DirectorI18n.translate(
+                    "gui.director.video_export.error.gpu_dimensions", width, height, maximum));
         MinecraftClient client = MinecraftClient.getInstance();
         MinecraftClientAccessor main = (MinecraftClientAccessor) client;
         VideoWorldRendererAccessor world = (VideoWorldRendererAccessor) client.worldRenderer;

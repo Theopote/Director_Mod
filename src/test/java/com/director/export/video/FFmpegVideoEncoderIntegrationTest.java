@@ -19,6 +19,29 @@ import static org.junit.jupiter.api.Assertions.*;
 class FFmpegVideoEncoderIntegrationTest {
     @TempDir Path directory;
 
+    @Test void sixtyFpsOutputKeepsEveryFrameWhenInputArrivesAtFortyFps() throws Exception {
+        String binary = System.getenv("DIRECTOR_TEST_FFMPEG");
+        var settings = new VideoExportSettings();
+        settings.width = 16; settings.height = 16; settings.fps = 60;
+        settings.enableAudio = false; settings.x264Preset = "ultrafast";
+        settings.outputPath = directory.resolve("slow-input.mp4").toString();
+        var encoder = new FFmpegVideoEncoder(() -> binary,
+                args -> new ProcessBuilder(args).redirectErrorStream(true).start(), 10000);
+        try {
+            encoder.init(settings, 60);
+            ExportFrameSequence.render(0, 60, 60, (index, time) -> {
+                Thread.sleep(25);
+                encoder.encodeRgbaFrame(ByteBuffer.allocate(16 * 16 * 4), index);
+            });
+            encoder.finish();
+        } finally { encoder.abort(); }
+        Path checksums = directory.resolve("slow-input.framemd5");
+        run(binary, List.of("-i", settings.outputPath, "-map", "0:v:0", "-f", "framemd5", checksums.toString()));
+        String decoded = Files.readString(checksums);
+        assertTrue(decoded.contains("#tb 0: 1/60"), decoded);
+        assertEquals(60, decoded.lines().filter(line -> !line.isBlank() && !line.startsWith("#")).count());
+    }
+
     @Test void actualH264AacRoundTripPreservesFrameCountPadsAudioAndWritesFaststartMetadata() throws Exception {
         String binary = System.getenv("DIRECTOR_TEST_FFMPEG");
         Path wav = directory.resolve("short-audio.wav");

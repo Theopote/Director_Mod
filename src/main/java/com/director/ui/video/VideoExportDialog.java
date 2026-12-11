@@ -196,6 +196,7 @@ public final class VideoExportDialog {
         
         UITheme.spacingSmall();
         ImGui.sliderInt("FPS", fpsInt.getData(), 1, 240);
+        ImGui.textDisabled(tr("offline_hint"));
 
         settings.width = Math.max(16, widthInt.get());
         settings.height = Math.max(16, heightInt.get());
@@ -324,9 +325,22 @@ public final class VideoExportDialog {
 
         if (ImGui.checkbox(tr("native_resolution"), settings.nativeResolution))
             settings.nativeResolution = !settings.nativeResolution;
-        ImGui.textDisabled(settings.nativeResolution
+        ImGui.textDisabled(settings.usesOffscreenRendering()
                 ? tr("native_hint")
                 : tr("window_hint"));
+        ImInt sampling = new ImInt(settings.supersampling == 2f ? 2 : settings.supersampling == 1.5f ? 1 : 0);
+        if (ImGui.combo(tr("supersampling"), sampling, new String[] {tr("sampling_off"), "1.5×", "2×"}, 3))
+            settings.supersampling = new float[] {1f, 1.5f, 2f}[sampling.get()];
+        ImGui.textDisabled(tr("supersampling_hint"));
+        if (settings.usesOffscreenRendering())
+            ImGui.textDisabled(tr("render_size", settings.renderWidth(), settings.renderHeight()));
+        if (ImGui.checkbox(tr("wait_scene"), settings.waitForScene)) settings.waitForScene = !settings.waitForScene;
+        ImGui.textDisabled(tr("wait_scene_hint"));
+        if (settings.waitForScene) {
+            ImInt timeout = new ImInt(settings.sceneTimeoutSeconds);
+            ImGui.sliderInt(tr("scene_timeout"), timeout.getData(), 10, 300);
+            settings.sceneTimeoutSeconds = timeout.get();
+        }
         UITheme.spacingSmall();
 
         // =============================

@@ -4,6 +4,33 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class VideoExportSettingsTest {
+    @Test void supersamplingUsesOffscreenDimensionsWithoutChangingOutput() {
+        var settings = settings();
+        assertFalse(settings.usesOffscreenRendering());
+        settings.supersampling = 1.5f;
+        assertTrue(settings.validate());
+        assertTrue(settings.usesOffscreenRendering());
+        assertEquals(2880, settings.renderWidth()); assertEquals(1620, settings.renderHeight());
+        assertEquals(1920, settings.width); assertEquals(1080, settings.height);
+        settings.supersampling = 2;
+        settings.waitForScene = true; settings.sceneTimeoutSeconds = 120;
+        var snapshot = settings.copy();
+        settings.supersampling = 1; settings.waitForScene = false;
+        assertEquals(3840, snapshot.renderWidth()); assertTrue(snapshot.waitForScene);
+        assertEquals(120, snapshot.sceneTimeoutSeconds);
+    }
+
+    @Test void rejectsUnsafeRenderScalesDimensionsAndTimeouts() {
+        var settings = settings();
+        for (float scale : new float[] {0, -1, Float.NaN, Float.POSITIVE_INFINITY, 3}) {
+            settings.supersampling = scale; assertFalse(settings.validate());
+        }
+        settings.supersampling = 2; settings.width = 8192;
+        assertEquals("gui.director.video_export.error.render_dimensions", settings.validationErrorKey());
+        settings.width = 4096; assertTrue(settings.validate());
+        settings.sceneTimeoutSeconds = 0; assertFalse(settings.validate());
+        settings.sceneTimeoutSeconds = 301; assertFalse(settings.validate());
+    }
     @Test void stillHasExactTimeAndIndependentPngValidation() {
         var settings=settings();settings.format=VideoExportSettings.FORMAT_PNG_STILL;
         settings.outputPath="frame.png";settings.width=1919;settings.stillTime=123.456f;

@@ -27,6 +27,15 @@ public class VideoExportSettings implements Cloneable {
     /** Opt-in until native-resolution rendering has been validated on the client GPU. */
     public boolean nativeResolution = false;
 
+    /** Linear render scale. Output dimensions and encoder FPS remain unchanged. */
+    public float supersampling = 1f;
+    public boolean waitForScene = false;
+    public int sceneTimeoutSeconds = 60;
+
+    public boolean usesOffscreenRendering() { return nativeResolution || supersampling > 1f; }
+    public int renderWidth() { return (int) Math.ceil(width * (double) supersampling); }
+    public int renderHeight() { return (int) Math.ceil(height * (double) supersampling); }
+
     // ==================== 导出范围 ====================
 
     public static final int RANGE_TIMELINE = 0;
@@ -150,6 +159,12 @@ public class VideoExportSettings implements Cloneable {
     String validationErrorKey() {
         if (width < 16 || height < 16 || width > 8192 || height > 8192)
             return "gui.director.video_export.error.resolution";
+        if (supersampling != 1f && supersampling != 1.5f && supersampling != 2f)
+            return "gui.director.video_export.error.supersampling";
+        if (renderWidth() > 8192 || renderHeight() > 8192)
+            return "gui.director.video_export.error.render_dimensions";
+        if (sceneTimeoutSeconds < 10 || sceneTimeoutSeconds > 300)
+            return "gui.director.video_export.error.scene_timeout";
         if (fps < 1 || fps > 240) return "gui.director.video_export.error.fps";
         if (format != FORMAT_H264_MP4 && format != FORMAT_PNG_SEQUENCE && format != FORMAT_PNG_STILL) return "gui.director.video_export.error.format";
         if (format == FORMAT_PNG_STILL && (!Float.isFinite(stillTime) || stillTime < 0)) return "gui.director.video_export.error.still_time";

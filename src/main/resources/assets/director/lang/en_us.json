@@ -3200,5 +3200,22 @@
   "gui.director.container.drop_into_group": "Move into group: %s",
   "gui.director.container.drop_before": "Insert before: %s",
   "gui.director.container.preset_mode_invalid": "This preset mode does not apply to this container type. Select a supported mode; new clips use the type default until then.",
-  "gui.director.animation_assets.recovered_read_only": "Loaded valid animations, skipping %s entries. Recovery backup failed; the animation library is read-only. Repair the file or write permissions, then reload."
+  "gui.director.animation_assets.recovered_read_only": "Loaded valid animations, skipping %s entries. Recovery backup failed; the animation library is read-only. Repair the file or write permissions, then reload.",
+  "gui.director.video_export.offline_hint": "Frames use the selected FPS; live frame rate affects export time only.",
+  "gui.director.video_export.supersampling": "Supersampling (width/height scale)",
+  "gui.director.video_export.sampling_off": "Off",
+  "gui.director.video_export.supersampling_hint": "Automatically uses offscreen rendering; 2× processes about four times as many pixels.",
+  "gui.director.video_export.render_size": "Render size: %s × %s",
+  "gui.director.video_export.wait_scene": "Wait for scene readiness each frame",
+  "gui.director.video_export.wait_scene_hint": "Waits for received chunks and terrain within render distance; distant chunks require server delivery.",
+  "gui.director.video_export.scene_timeout": "Per-frame timeout (seconds)",
+  "gui.director.video_export.error.supersampling": "Supersampling must be 1, 1.5, or 2.",
+  "gui.director.video_export.error.render_dimensions": "Supersampled dimensions must not exceed 8192. Reduce the scale or output resolution.",
+  "gui.director.video_export.error.scene_timeout": "Per-frame timeout must be 10–300 seconds.",
+  "gui.director.video_export.error.gpu_dimensions": "Render size %s × %s exceeds this GPU texture dimension limit of %s.",
+  "gui.director.video_export.error.capture_timeout": "Frame timed out after %s seconds: %s. Check world rendering, server chunk coverage, or increase the timeout.",
+  "gui.director.video_export.progress.wait_render": "Waiting for world rendering and capture…",
+  "gui.director.video_export.progress.wait_chunks": "Waiting for chunks near the camera (%s missing)…",
+  "gui.director.video_export.progress.wait_terrain": "Waiting for terrain rebuilds and uploads…",
+  "gui.director.video_export.progress.wait_stable": "Waiting for consecutive stable world passes…"
 }

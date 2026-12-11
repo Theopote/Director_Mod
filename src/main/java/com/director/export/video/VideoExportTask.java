@@ -84,15 +84,15 @@ public final class VideoExportTask implements Runnable {
             VideoRenderPipeline pipeline = VideoRenderPipeline.getInstance();
 
             long renderStarted = System.nanoTime();
-            for (int frameIndex = 0; frameIndex < totalFrames; frameIndex++) {
+            VideoEncoder frameEncoder = encoder;
+            ExportFrameSequence.render(startTime, totalFrames, settings.fps, (frameIndex, t) -> {
                 manager.checkCanceled();
 
-                float t = startTime + (frameIndex / (float) settings.fps);
-
                 // Each capture transfers ownership to this worker.
-                try (NativeImage image = pipeline.renderFrame(t, settings)) {
+                try (NativeImage image = pipeline.renderFrame(t, settings, message ->
+                        notifyProgress(audioWeight + (1-audioWeight) * frameIndex / totalFrames, message))) {
                     manager.checkCanceled();
-                    encoder.encodeFrame(image, frameIndex);
+                    frameEncoder.encodeFrame(image, frameIndex);
                 }
 
                 float progress = (frameIndex + 1) / (float) totalFrames;
@@ -100,7 +100,7 @@ public final class VideoExportTask implements Runnable {
                 double rate = (frameIndex + 1) / seconds;
                 notifyProgress(audioWeight + (1-audioWeight)*progress, DirectorI18n.translate("gui.director.video_export.progress.frame",
                         frameIndex + 1, totalFrames, rate, (totalFrames - frameIndex - 1) / rate));
-            }
+            });
 
             manager.checkCanceled();
             notifyProgress(1f, DirectorI18n.translate("gui.director.video_export.progress.encoding"));

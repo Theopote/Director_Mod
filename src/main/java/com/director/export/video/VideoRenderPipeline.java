@@ -51,6 +51,9 @@ public final class VideoRenderPipeline {
         final VideoExportSettings settings;
         final CompletableFuture<CapturedVideoFrame> future = new CompletableFuture<>();
         CompletableFuture<Void> renderPass;
+        final ExportSceneReadiness readiness = new ExportSceneReadiness();
+        volatile String waitingKey = "gui.director.video_export.progress.wait_render";
+        volatile int missingChunks;
 
 
         CaptureRequest(float timeSeconds, VideoExportSettings settings) {
@@ -85,8 +88,8 @@ public final class VideoRenderPipeline {
             world[1] = true;
         };
         try {
-            if (request.settings.nativeResolution)
-                offscreen.render(request.settings.width, request.settings.height, ticks, render);
+            if (request.settings.usesOffscreenRendering())
+                offscreen.render(request.settings.renderWidth(), request.settings.renderHeight(), ticks, render);
             else render.run();
             pass.complete(null);
         } catch (RuntimeException failure) {
@@ -123,18 +126,30 @@ public final class VideoRenderPipeline {
      */
     public NativeImage renderFrame(float timeSeconds, VideoExportSettings settings)
             throws ExecutionException, InterruptedException {
+        return renderFrame(timeSeconds, settings, message -> {});
+    }
+
+    public NativeImage renderFrame(float timeSeconds, VideoExportSettings settings, Consumer<String> onWaiting)
+            throws ExecutionException, InterruptedException {
         Objects.requireNonNull(settings, "settings");
 
         CaptureRequest req = new CaptureRequest(timeSeconds, settings);
         queue.add(req);
 
         boolean delivered = false;
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        int timeout = settings.waitForScene ? settings.sceneTimeoutSeconds : 10;
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeout);
+        long lastNotice = 0;
         try {
             while (true) {
                 VideoExportManager.getInstance().checkCanceled();
                 long remaining = deadline - System.nanoTime();
-                if (remaining <= 0) throw new TimeoutException("渲染抓帧超时（10s）");
+                if (remaining <= 0) throw new TimeoutException();
+                long now = System.nanoTime();
+                if (now - lastNotice >= TimeUnit.SECONDS.toNanos(1)) {
+                    onWaiting.accept(com.director.i18n.DirectorI18n.translate(req.waitingKey, req.missingChunks));
+                    lastNotice = now;
+                }
                 try {
                     try (CapturedVideoFrame frame = req.future.get(
                             Math.min(remaining, TimeUnit.MILLISECONDS.toNanos(100)), TimeUnit.NANOSECONDS)) {
@@ -147,7 +162,9 @@ public final class VideoRenderPipeline {
                 }
             }
         } catch (TimeoutException te) {
-            throw new ExecutionException("渲染抓帧超时（10s），请检查世界渲染是否仍在运行。", te);
+            throw new ExecutionException(new IllegalStateException(com.director.i18n.DirectorI18n.translate(
+                    "gui.director.video_export.error.capture_timeout", timeout,
+                    com.director.i18n.DirectorI18n.translate(req.waitingKey, req.missingChunks)), te));
         } finally {
             queue.remove(req);
             if (!delivered) {
@@ -196,11 +213,36 @@ public final class VideoRenderPipeline {
             queue.remove(head);
             return;
         }
+        MinecraftClient client = MinecraftClient.getInstance();
+        if (client.world == null) {
+            head.future.completeExceptionally(new IllegalStateException(com.director.i18n.DirectorI18n.translate(
+                    "gui.director.video_export.world_unavailable")));
+            queue.remove(head);
+            return;
+        }
 
         // Light changes (including switching off) are baked into terrain meshes.
         // Wait at the requested time until visible rebuilds/uploads settle.
-        if (com.director.lighting.PointLightRuntime.awaitTerrain()) return;
-        if (com.director.season.SeasonWorldEffects.awaitTerrain()) return;
+        boolean terrainPending = com.director.lighting.PointLightRuntime.awaitTerrain();
+        terrainPending |= com.director.season.SeasonWorldEffects.awaitTerrain();
+        if (head.settings.waitForScene) {
+            var position = client.gameRenderer.getCamera().getPos();
+            // Only received chunks can be inspected; this cannot request chunks from a remote server.
+            // Leave the outer two streaming-border rings out of the readiness requirement.
+            int radius = Math.max(0, client.options.getViewDistance().getValue() - 2);
+            int missing = ExportSceneReadiness.missingChunks(position.x, position.z, radius,
+                    (x, z) -> client.world.getChunkManager().isChunkLoaded(x, z));
+            terrainPending |= com.director.core.animation.WholeContainerRenderSections.getInstance()
+                    .pendingCount(client.world) > 0;
+            head.missingChunks = missing;
+            head.waitingKey = missing > 0 ? "gui.director.video_export.progress.wait_chunks"
+                    : terrainPending ? "gui.director.video_export.progress.wait_terrain"
+                    : "gui.director.video_export.progress.wait_stable";
+            if (!head.readiness.ready(missing, terrainPending)) return;
+        } else if (terrainPending) {
+            head.waitingKey = "gui.director.video_export.progress.wait_terrain";
+            return;
+        }
         try {
             captureMainFramebuffer(head);
         } catch (Exception e) {
