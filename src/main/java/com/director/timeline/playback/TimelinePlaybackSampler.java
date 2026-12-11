@@ -56,8 +56,8 @@ public final class TimelinePlaybackSampler {
                     ? HeadlessPlaybackState.captureAndSuspend(model) : null;
             try {
                 model.setCurrentTime(timeSeconds);
-                policy.run("点光源", timeSeconds, () -> com.director.lighting.PointLightRuntime.update(model));
                 driveSubsystems(timeSeconds, policy);
+                policy.run("点光源", timeSeconds, () -> com.director.lighting.PointLightRuntime.update(model));
                 policy.run("方块片段", timeSeconds, () -> TimelineClipBlockController.getInstance().update());
             } finally {
                 if (headlessState != null) headlessState.restore(model);

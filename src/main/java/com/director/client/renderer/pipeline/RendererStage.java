@@ -28,6 +28,7 @@ import java.util.Optional;
  *  - prettyPrint() 调试输出
  */
 public enum RendererStage {
+    LIGHT_EMITTERS("light_emitters", "LightEmitters", 50, 0xFFFFFF, true, WorldRenderPhase.AFTER_TRANSLUCENT),
 
     // === 🟦 选区渲染 ===
     SELECTION_BASE(

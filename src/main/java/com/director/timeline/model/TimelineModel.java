@@ -309,7 +309,9 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
             }
         }
         pointLights.clear();
+        lightGroups.clear();
         pointLights.addAll(restoredLights);
+        lightGroups.putAll(restored.lightGroups);
         markers.clear();
         markers.addAll(restoredMarkers);
 
@@ -453,6 +455,7 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
         }
         tracks.clear();
         pointLights.clear();
+        lightGroups.clear();
         audioSeekRevision++;
         notifyModelChanged("timeline_reset");
         markers.clear();
@@ -1138,6 +1141,13 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
     public void setScrollX(float scrollX) { viewportState.setScrollX(scrollX); }
 
     
+    private final java.util.Map<String,com.director.lighting.LightGroup> lightGroups = new java.util.LinkedHashMap<>();
+    public java.util.Map<String,com.director.lighting.LightGroup> getLightGroups() { return java.util.Map.copyOf(lightGroups); }
+    public com.director.lighting.LightGroup getLightGroup(String name) { return lightGroups.getOrDefault(name,com.director.lighting.LightGroup.DEFAULT); }
+    public void setLightGroup(String name,com.director.lighting.LightGroup value) {
+        if (value == null || value.equals(com.director.lighting.LightGroup.DEFAULT)) lightGroups.remove(name);
+        else lightGroups.put(name,value);
+    }
     public List<com.director.lighting.PointLight> getPointLights() { return List.copyOf(pointLights); }
     public com.director.lighting.PointLight getPointLight(java.util.UUID id) {
         return pointLights.stream().filter(light -> light.id().equals(id)).findFirst().orElse(null);

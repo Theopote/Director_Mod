@@ -12,6 +12,9 @@ import com.director.ui.lighting.PointLightEditor;
 import com.director.ui.lighting.PointLightParameterEditing;
 import com.director.ui.lighting.StaggerLightCommand;
 import com.director.ui.timeline.commands.TimelineCommandBridge;
+import com.director.ui.timeline.commands.StateChangeCommand;
+import com.director.ui.lighting.LightEffectControls;
+import com.director.lighting.*;
 import imgui.ImGui;
 import imgui.flag.ImGuiTreeNodeFlags;
 import imgui.type.ImBoolean;
@@ -36,6 +39,12 @@ public final class LightsPanel extends AbstractPanel {
     private final float[] duration = {3};
     private TimelineModel owner;
     private long revision;
+    private final ImString search=new ImString(256);
+    private final ImBoolean groupEnabled=new ImBoolean(true);
+    private final float[] groupGain={1};
+    private LightGroup groupSource;
+    private String editedGroup;
+    private LightEffectControls groupEffects=new LightEffectControls();
 
     public LightsPanel() { setVisible(false); }
     @Override public String getPanelName() { return PanelId.LIGHTS; }
@@ -55,6 +64,7 @@ public final class LightsPanel extends AbstractPanel {
             revision = model.getActorEditContextRevision();
             checked.clear();
             groupName.set("");
+            groupSource=null;
         }
         checked.removeIf(id -> model.getPointLight(id) == null);
         var controller = PointLightController.get();
@@ -68,17 +78,29 @@ public final class LightsPanel extends AbstractPanel {
                     ? (controller.placementType() == LightType.LINE ? "line_hint" : "placement_hint") : "selection_hint"));
         }
         ImGui.separator();
+        ImGui.inputTextWithHint("##light_search",tr("search"),search);
         renderGroups(model, controller);
         var selected = PointLightEditor.selected();
         var base = selected == null ? null : model.getPointLight(selected.id());
         renderGroupAssignment(model, base);
+        if(base!=null && ImGui.button(tr("duplicate"))) {
+            controller.cancelDrag();
+            var copy=new PointLight(UUID.randomUUID(),base.name()+" "+tr("copy"),base.x()+1,base.y(),base.z(),
+                    base.brightness(),base.range(),base.falloff(),base.enabled(),base.type(),base.anchors(),
+                    base.width(),base.height(),base.yaw(),base.pitch(),base.group(),base.rig());
+            PointLightEditor.change(model,null,copy);
+            controller.select(copy);
+        }
         if (base != null && ImGui.button(tr("delete"))) {
             controller.cancelDrag();
             PointLightEditor.change(model, model.getPointLight(base.id()), null);
             checked.remove(base.id());
         } else if (base != null && !base.group().isEmpty()) {
+            renderGroupControls(model,base.group());
             renderStagger(model, base);
         }
+        var stats=PointLightRuntime.diagnostics();
+        ImGui.textDisabled(tr("diagnostics",stats.lights(),stats.sections(),stats.sampleMillis(),stats.pendingMillis()));
         ImGui.endDisabled();
     }
 
@@ -86,16 +108,39 @@ public final class LightsPanel extends AbstractPanel {
         var selected = PointLightEditor.selected();
         Map<String, List<PointLight>> groups = new TreeMap<>();
         for (var light : model.getPointLights()) {
+            String query=search.get().strip().toLowerCase(Locale.ROOT);
+            if(!query.isEmpty() && !(light.name()+" "+light.group()).toLowerCase(Locale.ROOT).contains(query)) continue;
             groups.computeIfAbsent(light.group(), name -> new ArrayList<>()).add(light);
         }
         for (var entry : groups.entrySet()) {
             String name = entry.getKey().isEmpty() ? tr("ungrouped") : visibleLabel(entry.getKey());
             ImGui.pushID(entry.getKey().isEmpty() ? "ungrouped" : "group:" + name);
             if (ImGui.collapsingHeader(name + " (" + entry.getValue().size() + ")###lights", ImGuiTreeNodeFlags.DefaultOpen)) {
+                if(ImGui.smallButton(tr("check_group"))) entry.getValue().forEach(light -> checked.add(light.id()));
                 for (var light : entry.getValue()) renderLight(light, selected, controller);
             }
             ImGui.popID();
         }
+    }
+    private void renderGroupControls(TimelineModel model,String group) {
+        LightGroup current=model.getLightGroup(group);
+        if(!group.equals(editedGroup) || !current.equals(groupSource)) {
+            editedGroup=group;groupSource=current;groupEnabled.set(current.enabled());groupGain[0]=current.gain();
+            groupEffects=new LightEffectControls();
+        }
+        if(!ImGui.collapsingHeader(tr("group_controls"))) return;
+        ImGui.pushID("group_controls");
+        ImGui.checkbox(tr("enabled"),groupEnabled);
+        ImGui.sliderFloat(tr("group_gain"),groupGain,0,2);
+        var effect=groupEffects.render(current.effect());
+        if(ImGui.button(tr("apply_group"))) {
+            PointLightParameterEditing.finish();
+            var next=new LightGroup(groupEnabled.get(),groupGain[0],effect);
+            if(!next.equals(current)) TimelineCommandBridge.execute(new StateChangeCommand(model,"Edit light group",
+                    () -> {model.setLightGroup(group,current);PointLightRuntime.update(model);},
+                    () -> {model.setLightGroup(group,next);PointLightRuntime.update(model);}));
+        }
+        ImGui.popID();
     }
 
     private void renderLight(PointLight light, PointLight selected, PointLightController controller) {

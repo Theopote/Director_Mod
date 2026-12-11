@@ -25,6 +25,7 @@ public final class PointLightMarkerRenderer {
         var sampled=new java.util.HashMap<java.util.UUID,PointLight>();
         for(var value:LightTimelineSampler.sample(model,model.getCurrentTime())) sampled.put(value.id(),value);
         for(var asset:model.getPointLights()) {
+            if(asset.rig().actorId()!=null) continue;
             var light=selected!=null && selected.id().equals(asset.id())?selected:sampled.getOrDefault(asset.id(),asset);
             Vec3d p=PointLightController.position(light).subtract(camera);
             if(p.lengthSquared()>256*256) continue;

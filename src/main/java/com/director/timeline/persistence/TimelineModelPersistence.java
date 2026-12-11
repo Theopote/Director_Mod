@@ -127,6 +127,7 @@ public class TimelineModelPersistence {
         public int schemaVersion;
         public List<TrackDTO> tracks = new ArrayList<>();
         public List<com.director.lighting.PointLight> pointLights = new ArrayList<>();
+        public java.util.Map<String,com.director.lighting.LightGroup> lightGroups = new java.util.LinkedHashMap<>();
         public int lightingVersion;
         public float pixelsPerSecond = 80.0f;
         public float scrollX = 0f;
@@ -468,6 +469,7 @@ public class TimelineModelPersistence {
     public static class ClipDTO {
         public String lightId;
         public com.director.lighting.LightTurnOn lightTurnOn;
+        public com.director.lighting.LightEffect lightEffect;
         public String label;
         public float startTime;
         public float endTime;
@@ -678,6 +680,7 @@ public class TimelineModelPersistence {
         TimelineDTO dto = new TimelineDTO();
         dto.schemaVersion = CURRENT_SCHEMA_VERSION;
         dto.pointLights.addAll(model.getPointLights());
+        dto.lightGroups.putAll(model.getLightGroups());
         dto.lightingVersion=1;
         
         // 保存视图状态
@@ -826,6 +829,7 @@ public class TimelineModelPersistence {
                 if (clip instanceof com.director.lighting.LightTimelineClip light) {
                     clipDTO.lightId = light.lightId().toString();
                     clipDTO.lightTurnOn = light.turnOn();
+                    clipDTO.lightEffect = light.effect();
                 }
                 clipDTO.label = clip.getLabel();
                 clipDTO.startTime = clip.getStartTime();
@@ -1062,6 +1066,8 @@ public class TimelineModelPersistence {
         
         // Replace scene lights too, including loading older files without lights.
         for (var light:model.getPointLights()) model.replacePointLight(light.id(),null);
+        for (var group : model.getLightGroups().keySet()) model.setLightGroup(group,null);
+        if (dto.lightGroups != null) dto.lightGroups.forEach(model::setLightGroup);
         if (dto.pointLights != null) for (var light:dto.pointLights) {
             if (light != null) model.replacePointLight(light.id(),light);
         }
@@ -1281,6 +1287,7 @@ public class TimelineModelPersistence {
                         : new TimelineClip(clipDTO.label, clipDTO.startTime, clipDTO.endTime, clipDTO.color);
                 if (clip instanceof com.director.lighting.LightTimelineClip light) {
                     light.setTurnOn(clipDTO.lightTurnOn);
+                    if (clipDTO.lightEffect != null) light.setEffect(clipDTO.lightEffect);
                 }
                 clip.setAutoFadePreviousClips(clipDTO.autoFadePreviousClips);
                 clip.setAutoFadeOpacity(clipDTO.autoFadeOpacity);

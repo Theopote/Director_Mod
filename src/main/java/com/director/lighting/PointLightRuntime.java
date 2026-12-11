@@ -13,6 +13,13 @@ public final class PointLightRuntime {
     private static final LightBuildSnapshots builds = new LightBuildSnapshots();
     private static ClientWorld world;
     private static final LightTerrainRefresh refresh = new LightTerrainRefresh(builds);
+    private static long sampleNanos,pendingSince;
+    private static int rebuiltSections;
+    public record Diagnostics(int lights,int sections,double sampleMillis,double pendingMillis) {}
+    public static Diagnostics diagnostics() {
+        return new Diagnostics(refresh.requested().size(),rebuiltSections,sampleNanos/1e6,
+                pendingSince==0?0:(System.nanoTime()-pendingSince)/1e6);
+    }
     private PointLightRuntime() {}
     public static LightBuildSnapshots buildSnapshots() { return builds; }
     public static int sample(int vanilla, double x, double y, double z) {
@@ -22,14 +29,19 @@ public final class PointLightRuntime {
         return builds.sampling(refresh.requested()).stream().anyMatch(light -> light.enabled() && light.brightness() > 0);
     }
     public static void update(TimelineModel model) {
+        long started=System.nanoTime();
         var client = MinecraftClient.getInstance();
         if (client == null) return;
         if (world != client.world) {
             world = client.world;
             refresh.reset();
+            pendingSince=0;rebuiltSections=0;
         }
         refresh.request(client.world == null || model == null ? List.of()
-                : LightTimelineSampler.sample(model, model.getCurrentTime()));
+                : LightTimelineSampler.sample(model, model.getCurrentTime()).stream()
+                    .map(light -> LightAttachments.resolve(model,light)).filter(java.util.Objects::nonNull).toList());
+        sampleNanos=System.nanoTime()-started;
+        if(refresh.hasTerrainWork() && pendingSince==0) pendingSince=System.nanoTime();
         flush(client);
     }
     public static void clear() {
@@ -40,10 +52,14 @@ public final class PointLightRuntime {
             refresh.reset();
         } else flush(client);
     }
+    public static List<PointLight> visibleLights() { return refresh.requested(); }
     /** Called before export capture: newly dirtied terrain must be drawn at least once. */
     public static void onWorldRendered() {
         refresh.rendered();
-        flush(MinecraftClient.getInstance());
+        var client=MinecraftClient.getInstance();
+        flush(client);
+        if(pendingSince!=0 && client!=null && client.world!=null && client.worldRenderer!=null
+                && !refresh.awaiting(settled(client))) pendingSince=0;
     }
     public static boolean awaitTerrain() {
         var client = MinecraftClient.getInstance();
@@ -65,6 +81,7 @@ public final class PointLightRuntime {
                 || !refresh.pending()) return;
         var changed = refresh.publish(settled(client));
         if (changed == null || changed.isEmpty()) return;
+        rebuiltSections=0;
         var storage = ((LightWorldRendererAccessor) client.worldRenderer).director$getLightChunkStorage();
         if (storage == null) return; // New storage builds with the published snapshot when created.
         // Iterate resident sections once, including sections outside the current camera frustum.
@@ -75,6 +92,7 @@ public final class PointLightRuntime {
             for (var bounds : changed) {
                 if (LightSectionBounds.intersects(bounds, x, y, z)) {
                     chunk.scheduleRebuild(false);
+                    rebuiltSections++;
                     refresh.requireRender();
                     break;
                 }

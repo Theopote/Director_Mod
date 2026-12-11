@@ -153,6 +153,8 @@ public final class DirectorRendererRegistry {
     }
 
     public void initialize() {
+        registerRenderer(RendererStage.LIGHT_EMITTERS, "LightEmitters",
+                com.director.lighting.LightEmitterRenderer::render, 50);
         hookFabricWorldEvents();
         registerDefaultRenderers();
     }

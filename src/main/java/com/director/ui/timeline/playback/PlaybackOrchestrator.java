@@ -236,7 +236,6 @@ public final class PlaybackOrchestrator {
     }
 
     private void driveSubsystems(float deltaSeconds, List<PlaybackWindow> actorEvents) {
-        com.director.lighting.PointLightRuntime.update(com.director.timeline.playback.TimelinePlaybackSampler.resolveModel());
         float renderDelta = getRenderDeltaFallback(deltaSeconds);
 
         runSubsystem("TimelineClipBlockController", () -> {
@@ -253,6 +252,8 @@ public final class PlaybackOrchestrator {
                 com.director.ui.timeline.playback.TimelineAudioController.getInstance().update());
         runSubsystem("ActorRuntimeController", () ->
                 com.director.actor.runtime.ActorRuntimeController.getInstance().update(actorEvents));
+        runSubsystem("PointLightRuntime", () ->
+                com.director.lighting.PointLightRuntime.update(com.director.timeline.playback.TimelinePlaybackSampler.resolveModel()));
         // ActorGizmoController：改由 DirectorScreen.tick 驱动（与 Gizmo 交互同帧）
         runSubsystem("WeatherRenderer", () ->
                 com.director.client.renderer.weather.WeatherRenderer.get().tick());

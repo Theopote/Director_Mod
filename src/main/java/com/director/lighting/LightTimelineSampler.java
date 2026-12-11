@@ -8,10 +8,15 @@ public final class LightTimelineSampler {
         List<PointLight> result=new ArrayList<>();
         for(var clip:activeClips(model,time)) {
             var base=model.getPointLight(clip.lightId());if(base==null || !base.enabled()) continue;
+            var group=base.group().isEmpty()?LightGroup.DEFAULT:model.getLightGroup(base.group());
+            if(!group.enabled()) continue;
             var value=clip.sample(base,time);
+            value=value.inGroup(base.group()).withRig(base.rig());
             if(!value.enabled() || value.brightness()==0) continue;
             float multiplier=clip.turnOn()==null ? 1 : clip.turnOn().multiplierAt(time);
-            float brightness=value.brightness()*multiplier;
+            double localTime=(double)time-clip.getStartTime();
+            multiplier*=clip.effect().multiplier(localTime,base.id())*group.gain()*group.effect().multiplier(time,base.id());
+            float brightness=Math.min(15,value.brightness()*multiplier);
             if(brightness>0) result.add(multiplier==1 ? value : value.settings(brightness,value.range(),value.falloff(),true));
         }
         return List.copyOf(result);

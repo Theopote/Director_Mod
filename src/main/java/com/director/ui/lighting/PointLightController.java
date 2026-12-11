@@ -106,6 +106,7 @@ public final class PointLightController {
             PointLight nearest=null;int nearestAnchor=-1; double distance=Double.POSITIVE_INFINITY;
             for (PointLight asset:owner.getPointLights()) {
                 PointLight candidate=light!=null && light.id().equals(asset.id())?light:asset;
+                if(asset.rig().actorId()!=null) continue;
                 var points=candidate.type()==LightType.LINE?LightGeometry.vertices(candidate):List.of(new LightPoint(candidate.x(),candidate.y(),candidate.z()));
                 for(int i=0;i<points.size();i++) {
                     var vertex=points.get(i);Vec3d p=new Vec3d(vertex.x(),vertex.y(),vertex.z());
@@ -125,6 +126,11 @@ public final class PointLightController {
         }
     }
     private void attach(PointLight light) {
+        var asset=owner==null?null:owner.getPointLight(light.id());
+        if(asset!=null && asset.rig().actorId()!=null) {
+            if(ownsGizmo()) GizmoManager.get().deactivate();
+            return;
+        }
         var gm=GizmoManager.get();
         if (gm.isDraggingHandle()) return;
         if (!ownsGizmo()) {

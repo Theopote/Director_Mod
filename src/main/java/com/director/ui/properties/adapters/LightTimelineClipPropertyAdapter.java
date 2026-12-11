@@ -10,6 +10,9 @@ import imgui.ImGui;
 /** Clip interval plus scene defaults; keyframes have their own property target. */
 public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<LightTimelineClip> {
     private final PointLightPropertyAdapter baseProperties=new PointLightPropertyAdapter();
+    private LightEffectControls effects=new LightEffectControls();
+    private LightTimelineClip effectOwner;
+    private final LightRigControls rigControls=new LightRigControls();
     @Override public String getAdapterName() {return LightsPanel.tr("clip_properties");}
     @Override public Class<LightTimelineClip> getTargetType() {return LightTimelineClip.class;}
     @Override public boolean renderProperties(LightTimelineClip clip) {
@@ -18,6 +21,17 @@ public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<
         var base=model.getPointLight(clip.lightId());if(base==null) return false;
         boolean locked=track.isLocked() || com.director.export.video.VideoExportManager.getInstance().isExporting();
         ImGui.beginDisabled(locked);
+        if(effectOwner!=clip) {effectOwner=clip;effects=new LightEffectControls();}
+        ImGui.pushID(System.identityHashCode(clip));
+        var nextEffect=effects.render(clip.effect());
+        if(ImGui.button(LightsPanel.tr("apply_effect")) && !nextEffect.equals(clip.effect())) {
+            PointLightParameterEditing.finish();
+            var beforeEffect=clip.effect();
+            TimelineCommandBridge.execute(new StateChangeCommand(model,"Edit light effect",
+                    () -> {clip.setEffect(beforeEffect);PointLightRuntime.update(model);},
+                    () -> {clip.setEffect(nextEffect);PointLightRuntime.update(model);}));
+        }
+        ImGui.popID();
         float[] start={clip.getStartTime()},end={clip.getEndTime()};
         PropertyRow.field(LightsPanel.tr("start"));
         boolean changed=ImGui.dragFloat("##light_start",start,.01f);
@@ -59,6 +73,7 @@ public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<
             baseProperties.renderProperties(base);
             ImGui.endDisabled();
         } else {
+            rigControls.render(base,locked);
             ImGui.textWrapped(LightsPanel.tr("animation_hint"));
             for(var item:keys) {
                 var key=(LightKeyframe)item;

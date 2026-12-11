@@ -36,7 +36,7 @@ final class LightParameterControls {
         PropertyRow.field(LightsPanel.tr("falloff"));
         changed |= ImGui.sliderFloat("##light_falloff", falloff, .25f, 4);
         active |= ImGui.isItemActive(); finished |= ImGui.isItemDeactivatedAfterEdit();
-        if(current.type()==com.director.lighting.LightType.AREA) {
+        if(current.type()==com.director.lighting.LightType.AREA || current.rig().spotlight()) {
             PropertyRow.field(LightsPanel.tr("width"));
             changed |= ImGui.sliderFloat("##light_width",width,.1f,64);
             active |= ImGui.isItemActive();
@@ -68,7 +68,7 @@ final class LightParameterControls {
             range[0] = bounded(range[0], 1, 32, current.range());
             falloff[0] = bounded(falloff[0], .25f, 4, current.falloff());
             next = next.settings(brightness[0], range[0], falloff[0], enabled.get());
-            if(current.type()==com.director.lighting.LightType.AREA)
+            if(current.type()==com.director.lighting.LightType.AREA || current.rig().spotlight())
                 next=next.area(bounded(width[0],.1f,64,current.width()),bounded(height[0],.1f,64,current.height()),
                     bounded(yaw[0],-180,180,current.yaw()),bounded(pitch[0],-90,90,current.pitch()));
             preview.accept(next);

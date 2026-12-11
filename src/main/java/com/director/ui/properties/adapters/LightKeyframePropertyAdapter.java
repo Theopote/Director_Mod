@@ -36,7 +36,9 @@ public final class LightKeyframePropertyAdapter implements IPropertyAdapter<Ligh
         }
         ImGui.textWrapped(LightsPanel.tr("transition_hint"));
         ImGui.endDisabled();
-        controls.render(key.value(),locked,value -> PointLightParameterEditing.previewKey(model,clip,key,value),PointLightParameterEditing::finish);
+        var sceneLight=model.getPointLight(key.value().id());
+        var editable=sceneLight==null?key.value():key.value().withRig(sceneLight.rig()).inGroup(sceneLight.group());
+        controls.render(editable,locked,value -> PointLightParameterEditing.previewKey(model,clip,key,value),PointLightParameterEditing::finish);
         return false;
     }
 }
