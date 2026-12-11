@@ -236,7 +236,7 @@ public class TimelineControlBar {
             ImGui.setTooltip(tr(DirectorLang.Timeline.CAMERA_PATH_TOOLTIP));
         }
 
-        ImGui.newLine();
+        ImGui.sameLine();
         ImGui.alignTextToFramePadding();
         ImGui.text(tr(DirectorLang.Timeline.TIME_LABEL));
 
