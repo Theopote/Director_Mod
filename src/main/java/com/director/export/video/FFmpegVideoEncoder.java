@@ -83,7 +83,7 @@ public final class FFmpegVideoEncoder implements VideoEncoder {
     @Override public void init(VideoExportSettings settings, int totalFrames) throws IOException {
         checkCanceled();
         if (initialized) throw new IOException("编码器不能重复初始化");
-        if (!settings.validate() || settings.format != VideoExportSettings.FORMAT_H264_MP4 || totalFrames <= 0)
+        if (!settings.validate() || !settings.isVideo() || totalFrames <= 0)
             throw new IOException("MP4 导出设置或总帧数无效");
         initialized = true;
         width = settings.width;
@@ -92,7 +92,7 @@ public final class FFmpegVideoEncoder implements VideoEncoder {
         if (audioWavPath != null && !Files.isRegularFile(audioWavPath))
             throw new IOException("音频文件不存在：" + audioWavPath);
         try {
-            output = StagedVideoOutput.video(settings.getOutputPathAsPath());
+            output = StagedVideoOutput.video(settings.getOutputPathAsPath(), settings.format == VideoExportSettings.FORMAT_WEBM ? ".webm" : ".mp4");
             List<String> command = buildCommand(settings, totalFrames, output.path());
             checkCanceled();
             LOGGER.info("[FFmpeg] Starting: {}", String.join(" ", command));
@@ -127,12 +127,16 @@ public final class FFmpegVideoEncoder implements VideoEncoder {
         if (audioWavPath != null) command.addAll(List.of("-i", audioWavPath.toAbsolutePath().toString(),
                 "-map", "0:v:0", "-map", "1:a:0"));
         else command.add("-an");
-        command.addAll(List.of("-c:v", "libx264", "-preset",
+        boolean webm = settings.format == VideoExportSettings.FORMAT_WEBM;
+        if (webm) command.addAll(List.of("-c:v", "libvpx-vp9", "-b:v", "0", "-crf",
+                Integer.toString(settings.x264Crf), "-pix_fmt", settings.transparentBackground ? "yuva420p" : "yuv420p"));
+        else command.addAll(List.of("-c:v", "libx264", "-preset",
                 settings.x264Preset.trim().toLowerCase(java.util.Locale.ROOT),
                 "-crf", Integer.toString(settings.x264Crf), "-pix_fmt", "yuv420p"));
-        if (audioWavPath != null) command.addAll(List.of("-c:a", "aac", "-b:a", "192k", "-af", "apad",
+        if (audioWavPath != null) command.addAll(List.of("-c:a", webm ? "libopus" : "aac", "-b:a", "192k", "-af", "apad",
                 "-t", Double.toString(totalFrames / (double) settings.fps)));
-        command.addAll(List.of("-movflags", "+faststart", destination.toString()));
+        if (!webm) command.addAll(List.of("-movflags", "+faststart"));
+        command.add(destination.toString());
         return command;
     }
 

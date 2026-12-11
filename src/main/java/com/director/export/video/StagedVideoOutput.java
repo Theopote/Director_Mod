@@ -36,6 +36,9 @@ final class StagedVideoOutput implements AutoCloseable {
     static StagedVideoOutput video(Path target) throws IOException {
         return new StagedVideoOutput(target, false);
     }
+    static StagedVideoOutput video(Path target, String suffix) throws IOException {
+        return new StagedVideoOutput(target, false, suffix);
+    }
 
     static StagedVideoOutput still(Path target) throws IOException {
         return new StagedVideoOutput(target,false,".png");
