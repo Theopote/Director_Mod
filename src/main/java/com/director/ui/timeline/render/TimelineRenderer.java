@@ -110,6 +110,15 @@ public class TimelineRenderer {
 
     private final java.util.WeakHashMap<TimelineTrack, Integer> actorHeightSteps = new java.util.WeakHashMap<>();
 
+    public boolean isActorRowExpanded(TimelineTrack track) {
+        return track != null && actorHeightSteps.getOrDefault(track, 0) > 0;
+    }
+
+    public void toggleActorRowHeight(TimelineTrack track) {
+        if (track == null || track.getType() != com.director.timeline.model.TrackType.ACTOR) return;
+        actorHeightSteps.put(track, isActorRowExpanded(track) ? 0 : 1);
+    }
+
     public boolean resizeActorRow(float contentY, float wheel) {
         var layout = math.getRowLayout();
         int row = layout == null ? -1 : layout.ownerAt(contentY);
@@ -946,14 +955,15 @@ public class TimelineRenderer {
                 float headerHeight = trackHeight(idx);
                 
                 // 使用 TimelineTrackRenderer 渲染轨道
-                trackRenderer.renderTrack(drawList, track, idx, winX, contentX, trackY, contentW, actorBoneRows.supports(track), headerHeight);
+                trackRenderer.renderTrack(drawList, track, idx, winX, contentX, trackY, contentW,
+                        actorBoneRows.supports(track), headerHeight, isActorRowExpanded(track));
                 if (track.getType() == TrackType.ACTOR && hasActorHeaderBehaviorRows(headerHeight))
                     renderActorHeaderBands(drawList, winX, contentX, contentX + contentW, trackY, headerHeight);
                 actorBoneRows.render(drawList, track, winX, contentX, contentX + contentW, trackY, headerHeight, TRACK_GAP, math);
                 renderActorBehaviorRows(drawList, track, winX, contentX, contentW, trackY, headerHeight);
                 
                 // 注册控制区域（使用 TimelineTrackControlHit）
-                trackControlHit.registerTrackControlAreas(track, winX, trackY, labelWidth);
+                trackControlHit.registerTrackControlAreas(track, winX, trackY, labelWidth, actorBoneRows.supports(track));
                 
                 // 渲染 Clip 内容（使用 TimelineClipRenderer）
                 // ★ 性能优化：在渲染所有 clip 前更新一次鼠标位置

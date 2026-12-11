@@ -36,6 +36,8 @@ import com.director.timeline.playback.season.TimelineSeasonController;
 import com.director.timeline.playback.time.TimelineWorldController;
 import com.director.timeline.playback.weather.TimelineWeatherController;
 import com.director.timeline.model.camera.path.CustomPathClip;
+import com.director.timeline.navigation.TimelineViewRange;
+import com.director.timeline.snapping.TimelineSnapping;
 import net.minecraft.client.MinecraftClient;
 import imgui.ImGui;
 import imgui.flag.ImGuiCond;
@@ -124,6 +126,14 @@ public class TimelinePanel extends AbstractPanel
     private final CameraGraphEditor cameraGraphEditor = new CameraGraphEditor();
     private boolean cameraGraphOpen;
     private boolean historyOpen;
+    private boolean playheadFollow = true;
+    private enum RangeDrag { NONE, IN, OUT }
+    private RangeDrag rangeDrag = RangeDrag.NONE;
+    private float rangeDragTime;
+    private Float rangeDragIn;
+    private Float rangeDragOut;
+    private float rangeDragPlayhead;
+    private float rangeDragOriginX;
     private final TimelineAudioService audioService = TimelineAudioService.getInstance();
     
     // ⭐ Facade 架构：命令门面（用于控制命令，如播放/暂停/跳转）
@@ -439,7 +449,10 @@ public class TimelinePanel extends AbstractPanel
     private void renderDetachedEditors() {
         renderDetachedWindow(cameraGraphOpen, com.director.i18n.DirectorLang.Timeline.CAMERA_GRAPH,
                 "###DirectorCameraGraph", 640f, 280f, 24f, 40f, open -> cameraGraphOpen = open,
-                () -> cameraGraphEditor.render(model, commandHistory));
+                () -> cameraGraphEditor.render(model, commandHistory,
+                        TimelineViewRange.start(viewportState.getScrollX(), viewportState.getPixelsPerSecond()),
+                        TimelineViewRange.end(viewportState.getScrollX(), cachedContentW,
+                                viewportState.getPixelsPerSecond(), model.getDuration())));
         renderDetachedWindow(historyOpen, com.director.i18n.DirectorLang.Timeline.COMMAND_HISTORY,
                 "###DirectorTimelineHistory", 420f, 320f, 24f, 340f, open -> historyOpen = open,
                 () -> historyStrip.render(commandHistory));
@@ -714,7 +727,7 @@ public class TimelinePanel extends AbstractPanel
         renderer.updateLeftSectionWidth(layout.winX(), layout.winY(), layout.availH(), skipDividerDrag);
         cachedContentX = layout.contentX();
         cachedContentW = layout.contentW();
-        if (isPlaybackActive()) {
+        if (playheadFollow && isPlaybackActive()) {
             ensurePlayheadVisible();
         }
         renderer.beginFrame(layout.winX(), layout.winY(), layout.winW(), layout.availH());
@@ -886,8 +899,8 @@ public class TimelinePanel extends AbstractPanel
             return;
         }
 
-        float inPoint = model.getInPoint();
-        float outPoint = model.getOutPoint();
+        float inPoint = rangeDrag == RangeDrag.IN ? rangeDragTime : model.getInPoint();
+        float outPoint = rangeDrag == RangeDrag.OUT ? rangeDragTime : model.getOutPoint();
         boolean overlap = hasIn && hasOut && Math.abs(inPoint - outPoint) < 0.001f;
         if (model.isLoopEnabled() && hasIn && hasOut && !overlap) {
             float left = clamp(renderer.timeToX(Math.min(inPoint, outPoint), contentX), contentX, contentX + contentW);
@@ -1017,6 +1030,17 @@ public class TimelinePanel extends AbstractPanel
 
         // ⭐ 修复：区分点击时间标尺和拖动播放头
         if (ImGui.isMouseClicked(ImGuiMouseButton.Left) && (isInRulerArea || hovered)) {
+            RangeDrag handle = hitRangeHandle(mouseX, mouseY, contentX, winY, contentW);
+            if (handle != RangeDrag.NONE && !com.director.export.video.VideoExportManager.getInstance().isExporting()) {
+                rangeDrag = handle;
+                rangeDragIn = model.hasInPoint() ? model.getInPoint() : null;
+                rangeDragOut = model.hasOutPoint() ? model.getOutPoint() : null;
+                rangeDragPlayhead = model.getCurrentTime();
+                rangeDragTime = handle == RangeDrag.IN ? model.getInPoint() : model.getOutPoint();
+                rangeDragOriginX = mouseX;
+                rulerClickStartX = -1f;
+                rulerClickStartY = -1f;
+            } else {
             // 记录点击位置，用于后续判断是否真的拖动
             rulerClickStartX = mouseX;
             rulerClickStartY = mouseY;
@@ -1026,6 +1050,17 @@ public class TimelinePanel extends AbstractPanel
             if (commands != null && commands.playback() != null && commands.playback().isPlaying()) {
                 commands.playback().pause();
             }
+            }
+        }
+
+        if (rangeDrag != RangeDrag.NONE && ImGui.isMouseDown(ImGuiMouseButton.Left)
+                && Math.abs(mouseX - rangeDragOriginX) > DRAG_THRESHOLD) {
+            float raw = renderer.xToTime(mouseX, contentX);
+            TimelineSnapping.Result snap = TimelineSnapping.snapTime(model, raw, null, null, 0f);
+            float time = clamp(snap.snappedTime, 0f, model.getDuration());
+            if (rangeDrag == RangeDrag.IN && model.hasOutPoint()) time = Math.min(time, model.getOutPoint());
+            if (rangeDrag == RangeDrag.OUT && model.hasInPoint()) time = Math.max(time, model.getInPoint());
+            rangeDragTime = time;
         }
         
         // 检测是否真的拖动（鼠标移动超过阈值）
@@ -1046,7 +1081,9 @@ public class TimelinePanel extends AbstractPanel
         
         // 左键松开时处理
         if (ImGui.isMouseReleased(ImGuiMouseButton.Left)) {
-            if (rulerClickStartX >= 0f) {
+            if (rangeDrag != RangeDrag.NONE) {
+                commitRangeDrag();
+            } else if (rulerClickStartX >= 0f) {
                 // 如果点击位置还在，说明是点击而不是拖动
                 float clickTime = renderer.xToTime(rulerClickStartX, contentX);
                 // ⭐ Facade 架构：通过 Facade 统一处理 seek（包括时间更新、季节/天气/相机采样一致化）
@@ -1663,6 +1700,10 @@ public class TimelinePanel extends AbstractPanel
     }
 
     @Override
+    public void onToggleActorRowHeight(TimelineTrack track) {
+        renderer.toggleActorRowHeight(track);
+    }
+
     public void onToggleTrackVisible(TimelineTrack track) {
         if (track == null) return;
         if (track.getType() == TrackType.ACTOR) {
@@ -1704,6 +1745,12 @@ public class TimelinePanel extends AbstractPanel
 
     @Override
     public void onHistoryToggled() { historyOpen = !historyOpen; }
+
+    @Override
+    public boolean isPlayheadFollowEnabled() { return playheadFollow; }
+
+    @Override
+    public void onPlayheadFollowToggled() { playheadFollow = !playheadFollow; }
     
     /**
      * 设置命令门面（供依赖注入使用）
@@ -1765,6 +1812,98 @@ public class TimelinePanel extends AbstractPanel
     }
 
     // ========== 工具方法 ==========
+
+    /** Tag or ruler line of an existing in/out point. The closer handle wins. */
+    private RangeDrag hitRangeHandle(float mouseX, float mouseY, float contentX, float winY, float contentW) {
+        if (model == null || contentW <= 0f || (!model.hasInPoint() && !model.hasOutPoint())) {
+            return RangeDrag.NONE;
+        }
+        float rulerBottom = winY + TimelineRenderer.getRulerHeight();
+        boolean inRuler = mouseY >= winY && mouseY <= rulerBottom;
+        float inPoint = model.getInPoint();
+        float outPoint = model.getOutPoint();
+        boolean overlap = model.hasInPoint() && model.hasOutPoint() && Math.abs(inPoint - outPoint) < 0.001f;
+        RangeDrag best = RangeDrag.NONE;
+        float bestDistance = Float.MAX_VALUE;
+        if (model.hasInPoint()) {
+            float distance = rangeHandleDistance(mouseX, mouseY, contentX, contentW, winY, inPoint, true, 0f, inRuler);
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                best = RangeDrag.IN;
+            }
+        }
+        if (model.hasOutPoint()) {
+            float offset = overlap ? RANGE_TAG_HEIGHT + 2f : 0f;
+            float distance = rangeHandleDistance(mouseX, mouseY, contentX, contentW, winY, outPoint, false, offset, inRuler);
+            if (distance < bestDistance) {
+                best = RangeDrag.OUT;
+            }
+        }
+        return best;
+    }
+
+    private float rangeHandleDistance(
+            float mouseX,
+            float mouseY,
+            float contentX,
+            float contentW,
+            float rulerTop,
+            float time,
+            boolean placeRight,
+            float tagYOffset,
+            boolean inRuler
+    ) {
+        float x = renderer.timeToX(time, contentX);
+        float maxX = contentX + contentW;
+        if (x < contentX - 2f || x > maxX + 2f) {
+            return Float.MAX_VALUE;
+        }
+        float xAligned = (float) Math.floor(x) + 0.5f;
+        float tagTop = rulerTop + 2f + tagYOffset;
+        float tagBottom = tagTop + RANGE_TAG_HEIGHT;
+        float tagLeft = placeRight
+                ? xAligned + RANGE_TAG_GAP
+                : xAligned - RANGE_TAG_GAP - RANGE_TAG_WIDTH;
+        tagLeft = clamp(tagLeft, contentX, maxX - RANGE_TAG_WIDTH);
+        float tagRight = tagLeft + RANGE_TAG_WIDTH;
+        if (mouseX >= tagLeft && mouseX <= tagRight && mouseY >= tagTop && mouseY <= tagBottom) {
+            return 0f;
+        }
+        float lineDistance = Math.abs(mouseX - xAligned);
+        if (inRuler && lineDistance <= 5f) {
+            return lineDistance;
+        }
+        return Float.MAX_VALUE;
+    }
+
+    /** One undo step. A click that does not move the point is not recorded. */
+    private void commitRangeDrag() {
+        RangeDrag kind = rangeDrag;
+        float time = rangeDragTime;
+        Float beforeIn = rangeDragIn;
+        Float beforeOut = rangeDragOut;
+        float playhead = rangeDragPlayhead;
+        rangeDrag = RangeDrag.NONE;
+        if (model == null || kind == RangeDrag.NONE) {
+            return;
+        }
+        float original = kind == RangeDrag.IN
+                ? (beforeIn != null ? beforeIn : time)
+                : (beforeOut != null ? beforeOut : time);
+        if (Math.abs(time - original) < 0.0001f) {
+            return;
+        }
+        String description = kind == RangeDrag.IN ? "移动入点" : "移动出点";
+        executeCommand(new StateChangeCommand(model, description, () -> {
+            model.clearInOut();
+            if (beforeIn != null) model.setInPoint(beforeIn);
+            if (beforeOut != null) model.setOutPoint(beforeOut);
+            model.setCurrentTime(playhead);
+        }, () -> {
+            if (kind == RangeDrag.IN) model.setInPoint(time);
+            else model.setOutPoint(time);
+        }));
+    }
 
     private float clamp(float v, float a, float b) {
         return Math.max(a, Math.min(b, v));

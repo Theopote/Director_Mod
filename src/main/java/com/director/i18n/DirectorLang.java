@@ -76,7 +76,15 @@ public final class DirectorLang {
         public static final String CAMERA_PATH = "gui.director.timeline.camera_path";
         public static final String CAMERA_PATH_TOOLTIP = "gui.director.timeline.camera_path_tooltip";
         public static final String CAMERA_GRAPH = "gui.director.timeline.camera_graph";
+        public static final String CAMERA_GRAPH_EMPTY = "gui.director.timeline.camera_graph.empty";
+        public static final String CAMERA_GRAPH_ALL = "gui.director.timeline.camera_graph.all";
         public static final String COMMAND_HISTORY = "gui.director.timeline.command_history";
+        public static final String HISTORY_CAN_UNDO = "gui.director.timeline.history.can_undo";
+        public static final String HISTORY_NOTHING = "gui.director.timeline.history.nothing";
+        public static final String HISTORY_EMPTY = "gui.director.timeline.history.empty";
+        public static final String HISTORY_FILTER = "gui.director.timeline.history.filter";
+        public static final String FOLLOW_PLAYHEAD = "gui.director.timeline.follow_playhead";
+        public static final String FOLLOW_PLAYHEAD_TOOLTIP = "gui.director.timeline.follow_playhead_tooltip";
         public static final String TIME_LABEL = "gui.director.timeline.time_label";
         public static final String DURATION_TOOLTIP_TITLE = "gui.director.timeline.duration_tooltip_title";
         public static final String DURATION_TOOLTIP_HINT = "gui.director.timeline.duration_tooltip_hint";
@@ -161,6 +169,7 @@ public final class DirectorLang {
             public static final String TIME_AT = "gui.director.timeline.context.time_at";
             public static final String NEW_TRACK_SUBMENU = "gui.director.timeline.context.new_track_submenu";
             public static final String ADD_MARKER_AT_PLAYHEAD = "gui.director.timeline.context.add_marker_at_playhead";
+            public static final String SPLIT_AT_PLAYHEAD = "gui.director.timeline.context.split_at_playhead";
             public static final String CAMERA_PROPERTIES = "gui.director.timeline.context.camera_properties";
             public static final String CAMERA_PATH_SUBMENU = "gui.director.timeline.context.camera_path_submenu";
             public static final String CREATE_CUSTOM_PATH = "gui.director.timeline.context.create_custom_path";
@@ -206,6 +215,8 @@ public final class DirectorLang {
             public static final String LOCK_TRACK = "gui.director.timeline.track_control.lock_track";
             public static final String HIDE_TRACK = "gui.director.timeline.track_control.hide_track";
             public static final String SHOW_TRACK = "gui.director.timeline.track_control.show_track";
+            public static final String ACTOR_BANDS_EXPAND = "gui.director.timeline.track_control.actor_bands_expand";
+            public static final String ACTOR_BANDS_COLLAPSE = "gui.director.timeline.track_control.actor_bands_collapse";
 
             private TrackControl() {
             }
@@ -2195,6 +2206,11 @@ public final class DirectorLang {
         public static final String DESC_SET_IN = "gui.director.shortcuts.desc.set_in";
         public static final String DESC_SET_OUT = "gui.director.shortcuts.desc.set_out";
         public static final String DESC_TIMELINE_ZOOM = "gui.director.shortcuts.desc.timeline_zoom";
+        public static final String DESC_STEP_FRAME = "gui.director.shortcuts.desc.step_frame";
+        public static final String DESC_JUMP_EDIT = "gui.director.shortcuts.desc.jump_edit";
+        public static final String DESC_MOVE_TRACK = "gui.director.shortcuts.desc.move_track";
+        public static final String DESC_ACTOR_ROW_HEIGHT = "gui.director.shortcuts.desc.actor_row_height";
+        public static final String DESC_SPLIT_CLIP = "gui.director.shortcuts.desc.split_clip";
         public static final String DESC_TOOL_SELECT = "gui.director.shortcuts.desc.tool_select";
         public static final String DESC_TOOL_BOX_SELECT = "gui.director.shortcuts.desc.tool_box_select";
         public static final String DESC_TOOL_WAND = "gui.director.shortcuts.desc.tool_wand";
@@ -2224,6 +2240,11 @@ public final class DirectorLang {
         public static final String KEY_I = "gui.director.shortcuts.key.i";
         public static final String KEY_O = "gui.director.shortcuts.key.o";
         public static final String KEY_EQUALS_MINUS = "gui.director.shortcuts.key.equals_minus";
+        public static final String KEY_LEFT_RIGHT = "gui.director.shortcuts.key.left_right";
+        public static final String KEY_SHIFT_LEFT_RIGHT = "gui.director.shortcuts.key.shift_left_right";
+        public static final String KEY_ALT_UP_DOWN = "gui.director.shortcuts.key.alt_up_down";
+        public static final String KEY_ALT_WHEEL = "gui.director.shortcuts.key.alt_wheel";
+        public static final String KEY_CTRL_K = "gui.director.shortcuts.key.ctrl_k";
         public static final String KEY_1_OR_V = "gui.director.shortcuts.key.1_or_v";
         public static final String KEY_2_OR_B = "gui.director.shortcuts.key.2_or_b";
         public static final String KEY_3 = "gui.director.shortcuts.key.3";

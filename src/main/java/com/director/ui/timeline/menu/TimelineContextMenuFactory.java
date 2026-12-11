@@ -159,6 +159,7 @@ public class TimelineContextMenuFactory {
         if(clip instanceof com.director.lighting.LightTimelineClip lightClip) {
             builder.command(tr(DirectorLang.Timeline.ContextMenu.DUPLICATE_CLIP),new DuplicateClipCommand(model,track,clip),"Ctrl+D")
                 .item(tr(DirectorLang.Timeline.ContextMenu.DELETE_CLIP), () -> deleteClipAndClearSelection(deleteCmd, clip), "Del");
+            appendSplit(builder, clip);
             builder.item(com.director.ui.panels.LightsPanel.tr("add_key"),() -> {
                 float time=model.getCurrentTime();var base=model.getPointLight(lightClip.lightId());
                 if(track.isLocked() || base==null || time<clip.getStartTime() || time>clip.getEndTime()) return;
@@ -178,8 +179,9 @@ public class TimelineContextMenuFactory {
         // ⭐ 音频片段：简化菜单（只保留基本操作）
         if (track.getType() == TrackType.AUDIO) {
             builder.command(tr(DirectorLang.Timeline.ContextMenu.DUPLICATE_CLIP), new DuplicateClipCommand(model, track, clip), "Ctrl+D")
-                   .item(tr(DirectorLang.Timeline.ContextMenu.DELETE_CLIP), () -> deleteClipAndClearSelection(deleteCmd, clip), "Del")
-                   .separator();
+                   .item(tr(DirectorLang.Timeline.ContextMenu.DELETE_CLIP), () -> deleteClipAndClearSelection(deleteCmd, clip), "Del");
+            appendSplit(builder, clip);
+            builder.separator();
 
             if (panel != null) {
                 builder.item(tr(DirectorLang.Timeline.ContextMenu.RENAME_CLIP), () -> panel.requestClipRename(clip));
@@ -190,8 +192,9 @@ public class TimelineContextMenuFactory {
 
         // ⭐ 容器片段和其他片段：完整菜单
         builder.command(tr(DirectorLang.Timeline.ContextMenu.DUPLICATE_CLIP), new DuplicateClipCommand(model, track, clip), "Ctrl+D")
-               .item(tr(DirectorLang.Timeline.ContextMenu.DELETE_CLIP), () -> deleteClipAndClearSelection(deleteCmd, clip), "Del")
-               .separator()
+               .item(tr(DirectorLang.Timeline.ContextMenu.DELETE_CLIP), () -> deleteClipAndClearSelection(deleteCmd, clip), "Del");
+        appendSplit(builder, clip);
+        builder.separator()
                .command(tr(DirectorLang.Timeline.ContextMenu.SET_DURATION_1S), new SetClipLengthCommand(model, clip, 1.0f))
                .command(tr(DirectorLang.Timeline.ContextMenu.SET_DURATION_2S), new SetClipLengthCommand(model, clip, 2.0f))
                .command(tr(DirectorLang.Timeline.ContextMenu.SET_DURATION_5S), new SetClipLengthCommand(model, clip, 5.0f))
@@ -445,6 +448,13 @@ public class TimelineContextMenuFactory {
                         new com.director.ui.timeline.commands.RemoveAutomationKeyframeCommand(model, track, keyframe),
                         "Del")
                 .build();  // ⭐⭐ 修复：使用 build() 而不是 open()，由 openContextMenuForHit 统一打开
+    }
+
+    private void appendSplit(TimelineContextMenuBuilder builder, TimelineClip clip) {
+        if (!com.director.ui.timeline.commands.SplitClipCommand.canSplit(clip, model.getCurrentTime())) return;
+        builder.command(tr(DirectorLang.Timeline.ContextMenu.SPLIT_AT_PLAYHEAD),
+                new com.director.ui.timeline.commands.SplitClipCommand(model, clip.getParentTrack(), clip, model.getCurrentTime()),
+                "Ctrl+K");
     }
 
     private TimelineContextMenu createTrackHeaderMenu(TimelineTrack track, int trackIndex) {

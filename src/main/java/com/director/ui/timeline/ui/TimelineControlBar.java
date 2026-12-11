@@ -14,6 +14,7 @@ import com.director.ui.theme.UITheme;
 import imgui.ImGui;
 import imgui.flag.ImGuiCol;
 import imgui.flag.ImGuiStyleVar;
+import imgui.type.ImBoolean;
 
 /**
  * 时间线控制栏 (v8.1 修复版)
@@ -114,6 +115,8 @@ public class TimelineControlBar {
         void onCameraGraphToggled();
         boolean isHistoryOpen();
         void onHistoryToggled();
+        boolean isPlayheadFollowEnabled();
+        void onPlayheadFollowToggled();
     }
 
     public TimelineControlBar(TimelineModel model,
@@ -232,8 +235,8 @@ public class TimelineControlBar {
         if (ImGui.isItemHovered()) {
             ImGui.setTooltip(tr(DirectorLang.Timeline.CAMERA_PATH_TOOLTIP));
         }
-        ImGui.sameLine();
-        
+
+        ImGui.newLine();
         ImGui.alignTextToFramePadding();
         ImGui.text(tr(DirectorLang.Timeline.TIME_LABEL));
 
@@ -299,6 +302,22 @@ public class TimelineControlBar {
         }
         if (ImGui.isItemHovered()) {
             ImGui.setTooltip(tr(DirectorLang.Timeline.SNAP_TOOLTIP));
+        }
+        ImGui.sameLine();
+        if (ImGui.button(Icons.CHEVRON_DOWN + "##snapTargets", UITheme.Spacing.BUTTON_HEIGHT, UITheme.Spacing.BUTTON_HEIGHT)) {
+            ImGui.openPopup("##directorSnapTargets");
+        }
+        if (ImGui.isItemHovered()) {
+            ImGui.setTooltip(tr(DirectorLang.SystemDialog.TimelineSettings.SNAP_GROUP));
+        }
+        renderSnapTargetsPopup();
+        ImGui.sameLine();
+        boolean follow = callbacks.isPlayheadFollowEnabled();
+        if (ImGui.checkbox(tr(DirectorLang.Timeline.FOLLOW_PLAYHEAD), follow)) {
+            callbacks.onPlayheadFollowToggled();
+        }
+        if (ImGui.isItemHovered()) {
+            ImGui.setTooltip(tr(DirectorLang.Timeline.FOLLOW_PLAYHEAD_TOOLTIP));
         }
         ImGui.sameLine();
         
@@ -477,6 +496,32 @@ public class TimelineControlBar {
      * 
      * <p>封装了分隔符的渲染逻辑，使主逻辑更易读。
      */
+    private void renderSnapTargetsPopup() {
+        if (!ImGui.beginPopup("##directorSnapTargets")) return;
+        var settings = model.getSnapSettings();
+        ImBoolean grid = new ImBoolean(settings.isSnapToGrid());
+        if (ImGui.checkbox(tr(DirectorLang.SystemDialog.TimelineSettings.SNAP_TO_GRID), grid)) {
+            settings.setSnapToGrid(grid.get());
+        }
+        float[] interval = {settings.getGridInterval()};
+        if (ImGui.dragFloat(tr(DirectorLang.SystemDialog.TimelineSettings.GRID_INTERVAL), interval, 0.01f, 0.001f, 10f, "%.3f")) {
+            settings.setGridInterval(interval[0]);
+        }
+        ImBoolean edges = new ImBoolean(settings.isSnapToClipEdges());
+        if (ImGui.checkbox(tr(DirectorLang.SystemDialog.TimelineSettings.SNAP_TO_CLIP_EDGES), edges)) {
+            settings.setSnapToClipEdges(edges.get());
+        }
+        ImBoolean keys = new ImBoolean(settings.isSnapToKeyframes());
+        if (ImGui.checkbox(tr(DirectorLang.SystemDialog.TimelineSettings.SNAP_TO_KEYFRAMES), keys)) {
+            settings.setSnapToKeyframes(keys.get());
+        }
+        float[] threshold = {settings.getPixelThreshold()};
+        if (ImGui.dragFloat(tr(DirectorLang.SystemDialog.TimelineSettings.PIXEL_THRESHOLD), threshold, 1f, 1f, 50f, "%.0f")) {
+            settings.setPixelThreshold(threshold[0]);
+        }
+        ImGui.endPopup();
+    }
+
     private void renderToolToggle(String label, boolean open, Runnable action) {
         if (open) {
             float[] color = UITheme.toFloatArrayPublic(UITheme.DarkTheme.BUTTON_ACTIVE);

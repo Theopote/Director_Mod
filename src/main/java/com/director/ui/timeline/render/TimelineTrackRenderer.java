@@ -65,11 +65,17 @@ public final class TimelineTrackRenderer {
      */
     public void renderTrack(ImDrawList drawList, TimelineTrack track, int trackIndex, float winX,
                              float contentX, float y, float contentW) {
-        renderTrack(drawList, track, trackIndex, winX, contentX, y, contentW, false, TRACK_HEIGHT);
+        renderTrack(drawList, track, trackIndex, winX, contentX, y, contentW, false, TRACK_HEIGHT, false);
     }
 
     public void renderTrack(ImDrawList drawList, TimelineTrack track, int trackIndex, float winX,
                             float contentX, float y, float contentW, boolean expandable, float height) {
+        renderTrack(drawList, track, trackIndex, winX, contentX, y, contentW, expandable, height, false);
+    }
+
+    public void renderTrack(ImDrawList drawList, TimelineTrack track, int trackIndex, float winX,
+                            float contentX, float y, float contentW, boolean expandable, float height,
+                            boolean actorBandsExpanded) {
         // 1. 准备颜色和状态
         TrackType type = track.getType();
         boolean isEven = (trackIndex % 2 == 0);
@@ -105,6 +111,12 @@ public final class TimelineTrackRenderer {
         
         // 7. 绘制文字和图标（名称会被裁剪到分割位置）
         float labelX = winX + TRACK_LABEL_TEXT_OFFSET + (expandable ? 20f : 0f);
+        if (type == TrackType.ACTOR) {
+            float bandX = winX + (expandable ? 28f : 8f);
+            drawList.addText(bandX, y + TRACK_ICON_OFFSET_Y, TimelineColors.COLOR_TEXT_LIGHT,
+                    actorBandsExpanded ? Icons.CHEVRON_DOWN : Icons.CHEVRON_RIGHT);
+            labelX += 16f;
+        }
         if (type != null) {
             String icon = type.getIcon();
             if (icon != null) {

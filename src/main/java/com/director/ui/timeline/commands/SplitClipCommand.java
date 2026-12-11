@@ -1,0 +1,97 @@
+package com.director.ui.timeline.commands;
+
+import com.director.timeline.model.TimelineClip;
+import com.director.timeline.model.TimelineClipCopies;
+import com.director.timeline.model.TimelineModel;
+import com.director.timeline.model.TimelineTrack;
+import com.director.timeline.model.TrackType;
+import com.director.timeline.model.clip.ClipKeyframe;
+import com.director.timeline.model.entity.EntityTimelineClip;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Splits one ordinary clip at a time. Both sides stay at least {@link #MIN_SIDE} seconds.
+ * Container clips and actor clips are refused so their internal clocks stay intact.
+ */
+public final class SplitClipCommand extends BaseTimelineCommand {
+    public static final float MIN_SIDE = 0.05f;
+
+    private final TimelineTrack track;
+    private final TimelineClip clip;
+    private final float time;
+    private final float originalEnd;
+    private final List<ClipKeyframe> originalKeys;
+    private TimelineClip right;
+    private boolean applied;
+
+    public SplitClipCommand(TimelineModel model, TimelineTrack track, TimelineClip clip, float time) {
+        super(model, "clip_split");
+        this.track = track;
+        this.clip = clip;
+        this.time = time;
+        this.originalEnd = clip != null ? clip.getEndTime() : 0f;
+        this.originalKeys = clip == null ? List.of() : new ArrayList<>(clip.getClipKeyframes());
+    }
+
+    public static boolean canSplit(TimelineClip clip, float time) {
+        if (clip == null || clip instanceof EntityTimelineClip || clip.getBoundContainerId() != null) return false;
+        TimelineTrack parent = clip.getParentTrack();
+        if (parent != null && (parent.isLocked() || parent.getType() == TrackType.CONTAINER || parent.getType() == TrackType.ACTOR)) {
+            return false;
+        }
+        return time >= clip.getStartTime() + MIN_SIDE && time <= clip.getEndTime() - MIN_SIDE;
+    }
+
+    @Override
+    protected void doExecute() {
+        if (track == null || !canSplit(clip, time) || clip.getParentTrack() != track) {
+            setResult(TimelineCommand.Result.NO_CHANGE);
+            return;
+        }
+        if (right == null) {
+            right = TimelineClipCopies.copy(clip);
+            right.setStartTime(time);
+        }
+        clip.setEndTime(time);
+        if (!track.addClip(right)) {
+            restoreOriginal();
+            right = null;
+            setResult(TimelineCommand.Result.NO_CHANGE);
+            return;
+        }
+        applied = true;
+    }
+
+    @Override
+    protected void doUndo() {
+        if (!applied || right == null) {
+            setResult(TimelineCommand.Result.NO_CHANGE);
+            return;
+        }
+        track.removeClip(right);
+        restoreOriginal();
+        applied = false;
+    }
+
+    @Override
+    public boolean canUndo() {
+        return applied && right != null;
+    }
+
+    @Override
+    public String getDescription() {
+        return "在播放头拆分片段";
+    }
+
+    public TimelineClip rightClip() {
+        return right;
+    }
+
+    private void restoreOriginal() {
+        clip.setEndTime(originalEnd);
+        clip.clearKeyframes();
+        for (ClipKeyframe key : originalKeys) clip.addKeyframe(key);
+    }
+}

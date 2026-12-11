@@ -96,6 +96,13 @@ public final class ShortcutActions {
                 case SET_OUT_POINT -> commands.playback().setOutPoint();
                 case TIMELINE_ZOOM_IN -> commands.timeline().zoomBy(1f);
                 case TIMELINE_ZOOM_OUT -> commands.timeline().zoomBy(-1f);
+                case TIMELINE_STEP_BACK -> commands.playback().stepFrame(false);
+                case TIMELINE_STEP_FORWARD -> commands.playback().stepFrame(true);
+                case TIMELINE_PREVIOUS_EDIT -> commands.playback().jumpToEditPoint(false);
+                case TIMELINE_NEXT_EDIT -> commands.playback().jumpToEditPoint(true);
+                case TIMELINE_MOVE_TRACK_UP -> commands.timeline().moveSelectedTrack(true);
+                case TIMELINE_MOVE_TRACK_DOWN -> commands.timeline().moveSelectedTrack(false);
+                case TIMELINE_SPLIT_CLIP -> commands.timeline().splitSelectedClip();
                 
                 // ==================== 工具切换 ====================
                 case TOOL_SELECT -> {

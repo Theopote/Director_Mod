@@ -64,6 +64,27 @@ public enum ShortcutAction {
 
     /** 时间线聚焦时缩小 */
     TIMELINE_ZOOM_OUT,
+
+    /** 时间线聚焦时后退一帧 */
+    TIMELINE_STEP_BACK,
+
+    /** 时间线聚焦时前进一帧 */
+    TIMELINE_STEP_FORWARD,
+
+    /** 时间线聚焦时跳到上一个编辑点 */
+    TIMELINE_PREVIOUS_EDIT,
+
+    /** 时间线聚焦时跳到下一个编辑点 */
+    TIMELINE_NEXT_EDIT,
+
+    /** 时间线聚焦时上移当前轨道 */
+    TIMELINE_MOVE_TRACK_UP,
+
+    /** 时间线聚焦时下移当前轨道 */
+    TIMELINE_MOVE_TRACK_DOWN,
+
+    /** 时间线聚焦时在播放头拆分选中片段 */
+    TIMELINE_SPLIT_CLIP,
     
     // ==================== 工具切换 ====================
     

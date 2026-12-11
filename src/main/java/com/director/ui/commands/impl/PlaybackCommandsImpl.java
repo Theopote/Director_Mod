@@ -4,6 +4,7 @@ import com.director.ui.commands.PlaybackCommands;
 import com.director.timeline.model.TimelineModel;
 import com.director.ui.timeline.playback.PlaybackOrchestrator;
 import com.director.timeline.playback.block.TimelineClipBlockController;
+import com.director.timeline.navigation.TimelineNavigationPoints;
 import com.director.timeline.playback.camera.TimelineCameraController;
 import com.director.timeline.playback.season.TimelineSeasonController;
 import com.director.timeline.playback.weather.TimelineWeatherController;
@@ -218,6 +219,29 @@ public final class PlaybackCommandsImpl implements PlaybackCommands {
         } else {
             LOGGER.warn("[PlaybackCommands] seek skipped: TimelineModel unavailable");
         }
+    }
+
+    @Override
+    public void stepFrame(boolean forward) {
+        TimelineModel model = resolvePlaybackModel();
+        if (model == null) return;
+        float current = model.getCurrentTime();
+        float next = TimelineNavigationPoints.shift(current, model.getDuration(),
+                TimelineNavigationPoints.stepSeconds(model.getFrameRate(), model.getTimeUnit()), forward);
+        if (Math.abs(next - current) < 0.0000001f) return;
+        model.setPlaying(false);
+        seek(next);
+    }
+
+    @Override
+    public void jumpToEditPoint(boolean forward) {
+        TimelineModel model = resolvePlaybackModel();
+        if (model == null) return;
+        Float target = TimelineNavigationPoints.neighbor(model.getCurrentTime(),
+                TimelineNavigationPoints.editPoints(model, TimelineNavigationPoints.trackForSelection(model)), forward);
+        if (target == null) return;
+        model.setPlaying(false);
+        seek(target);
     }
 
     @Override

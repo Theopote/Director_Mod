@@ -69,7 +69,10 @@ public class ShortcutDispatcher {
     public void handleGLFWKeyEvent(int key, int action, int modifiers) {
         if (com.director.export.video.VideoExportManager.getInstance().blockEditingDuringExport()) return;
         // 只处理按下事件，忽略释放和重复
-        if (action != GLFW.GLFW_PRESS) {
+        boolean navigationRepeat = action == GLFW.GLFW_REPEAT
+                && (key == GLFW.GLFW_KEY_LEFT || key == GLFW.GLFW_KEY_RIGHT
+                    || key == GLFW.GLFW_KEY_UP || key == GLFW.GLFW_KEY_DOWN);
+        if (action != GLFW.GLFW_PRESS && !navigationRepeat) {
             return;
         }
         
@@ -170,7 +173,9 @@ public class ShortcutDispatcher {
         return switch (action) {
             case TIMELINE_UNDO, TIMELINE_REDO, TIMELINE_DELETE, TIMELINE_CUT, TIMELINE_COPY, TIMELINE_PASTE,
                  TIMELINE_CANCEL_INTERACTION, PLAY_PAUSE, GO_TO_START, GO_TO_END,
-                 SET_IN_POINT, SET_OUT_POINT, TIMELINE_ZOOM_IN, TIMELINE_ZOOM_OUT -> true;
+                 SET_IN_POINT, SET_OUT_POINT, TIMELINE_ZOOM_IN, TIMELINE_ZOOM_OUT,
+                 TIMELINE_STEP_BACK, TIMELINE_STEP_FORWARD, TIMELINE_PREVIOUS_EDIT, TIMELINE_NEXT_EDIT,
+                 TIMELINE_MOVE_TRACK_UP, TIMELINE_MOVE_TRACK_DOWN, TIMELINE_SPLIT_CLIP -> true;
             default -> false;
         };
     }

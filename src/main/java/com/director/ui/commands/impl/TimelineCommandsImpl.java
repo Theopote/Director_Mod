@@ -3,7 +3,10 @@ package com.director.ui.commands.impl;
 import com.director.ui.commands.TimelineCommands;
 import com.director.ui.dialogs.DialogManager;
 import com.director.ui.panels.TimelinePanel;
+import com.director.timeline.navigation.TimelineNavigationPoints;
 import com.director.ui.timeline.commands.AddTrackCommand;
+import com.director.ui.timeline.commands.MoveTrackCommand;
+import com.director.ui.timeline.commands.SplitClipCommand;
 import com.director.timeline.model.TimelineModel;
 import com.director.timeline.model.TimelineTrack;
 import com.director.timeline.model.TrackType;
@@ -215,6 +218,28 @@ public final class TimelineCommandsImpl implements TimelineCommands {
         } else {
             LOGGER.warn("[TimelineCommands] TimelinePanel 不可用，无法粘贴");
         }
+    }
+
+    @Override
+    public void moveSelectedTrack(boolean up) {
+        if (timelineModel == null) return;
+        TimelineTrack track = TimelineNavigationPoints.trackForSelection(timelineModel);
+        if (track == null) return;
+        int index = timelineModel.getTracks().indexOf(track);
+        int target = up ? index - 1 : index + 1;
+        MoveTrackCommand command = new MoveTrackCommand(timelineModel, index, target);
+        if (timelinePanel != null) timelinePanel.executeCommand(command);
+        else command.execute();
+    }
+
+    @Override
+    public void splitSelectedClip() {
+        if (timelineModel == null) return;
+        var clip = timelineModel.getSelectedClip();
+        if (clip == null || !SplitClipCommand.canSplit(clip, timelineModel.getCurrentTime())) return;
+        SplitClipCommand command = new SplitClipCommand(timelineModel, clip.getParentTrack(), clip, timelineModel.getCurrentTime());
+        if (timelinePanel != null) timelinePanel.executeCommand(command);
+        else command.execute();
     }
 
     @Override

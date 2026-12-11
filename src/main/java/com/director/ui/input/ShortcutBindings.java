@@ -68,6 +68,13 @@ public final class ShortcutBindings {
         KEY_BINDINGS.put(GLFW.GLFW_KEY_HOME, ShortcutAction.GO_TO_START);
         KEY_BINDINGS.put(GLFW.GLFW_KEY_END, ShortcutAction.GO_TO_END);
         KEY_BINDINGS.put(GLFW.GLFW_KEY_L, ShortcutAction.TOGGLE_LOOP);
+        KEY_BINDINGS.put(GLFW.GLFW_KEY_LEFT, ShortcutAction.TIMELINE_STEP_BACK);
+        KEY_BINDINGS.put(GLFW.GLFW_KEY_RIGHT, ShortcutAction.TIMELINE_STEP_FORWARD);
+        registerModifierBinding(GLFW.GLFW_KEY_LEFT, 2, ShortcutAction.TIMELINE_PREVIOUS_EDIT);
+        registerModifierBinding(GLFW.GLFW_KEY_RIGHT, 2, ShortcutAction.TIMELINE_NEXT_EDIT);
+        registerModifierBinding(GLFW.GLFW_KEY_UP, 4, ShortcutAction.TIMELINE_MOVE_TRACK_UP);
+        registerModifierBinding(GLFW.GLFW_KEY_DOWN, 4, ShortcutAction.TIMELINE_MOVE_TRACK_DOWN);
+        registerModifierBinding(GLFW.GLFW_KEY_K, 1, ShortcutAction.TIMELINE_SPLIT_CLIP);
         
         // ==================== 工具切换 ====================
         KEY_BINDINGS.put(GLFW.GLFW_KEY_1, ShortcutAction.TOOL_SELECT);
@@ -276,6 +283,8 @@ public final class ShortcutBindings {
         playback.add(formatShortcut(DirectorLang.Shortcuts.KEY_L, DirectorLang.Shortcuts.DESC_TOGGLE_LOOP));
         playback.add(formatShortcut(DirectorLang.Shortcuts.KEY_I, DirectorLang.Shortcuts.DESC_SET_IN));
         playback.add(formatShortcut(DirectorLang.Shortcuts.KEY_O, DirectorLang.Shortcuts.DESC_SET_OUT));
+        playback.add(formatShortcut(DirectorLang.Shortcuts.KEY_LEFT_RIGHT, DirectorLang.Shortcuts.DESC_STEP_FRAME));
+        playback.add(formatShortcut(DirectorLang.Shortcuts.KEY_SHIFT_LEFT_RIGHT, DirectorLang.Shortcuts.DESC_JUMP_EDIT));
         categories.put(tr(DirectorLang.Shortcuts.CATEGORY_PLAYBACK), playback);
 
         List<String> tools = new ArrayList<>();
@@ -297,6 +306,9 @@ public final class ShortcutBindings {
         timeline.add(tr("gui.director.shortcuts.pose_key_help"));
         timeline.add(tr("gui.director.shortcuts.pose_navigation_help"));
         timeline.add(formatShortcut(DirectorLang.Shortcuts.KEY_EQUALS_MINUS, DirectorLang.Shortcuts.DESC_TIMELINE_ZOOM));
+        timeline.add(formatShortcut(DirectorLang.Shortcuts.KEY_ALT_UP_DOWN, DirectorLang.Shortcuts.DESC_MOVE_TRACK));
+        timeline.add(formatShortcut(DirectorLang.Shortcuts.KEY_ALT_WHEEL, DirectorLang.Shortcuts.DESC_ACTOR_ROW_HEIGHT));
+        timeline.add(formatShortcut(DirectorLang.Shortcuts.KEY_CTRL_K, DirectorLang.Shortcuts.DESC_SPLIT_CLIP));
         timeline.add(formatShortcut(DirectorLang.Shortcuts.KEY_CTRL_Z, DirectorLang.Shortcuts.DESC_TIMELINE_UNDO));
         timeline.add(formatShortcut(DirectorLang.Shortcuts.KEY_CTRL_Y, DirectorLang.Shortcuts.DESC_TIMELINE_REDO));
         timeline.add(formatShortcut(DirectorLang.Shortcuts.KEY_CTRL_X, DirectorLang.Shortcuts.DESC_TIMELINE_CUT));

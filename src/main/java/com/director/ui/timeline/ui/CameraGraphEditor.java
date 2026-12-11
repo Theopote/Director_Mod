@@ -15,6 +15,8 @@ import com.director.ui.timeline.commands.ChangeBezierHandleCommand;
 import com.director.ui.timeline.commands.RemoveAutomationKeyframeCommand;
 import com.director.ui.timeline.commands.RemoveCameraPathKeyframeCommand;
 import com.director.ui.timeline.commands.SetCameraKeyframeChannelCommand;
+import com.director.i18n.DirectorI18n;
+import com.director.i18n.DirectorLang;
 import com.director.ui.timeline.commands.TimelineCommandHistory;
 import imgui.ImDrawList;
 import imgui.ImGui;
@@ -37,16 +39,20 @@ public final class CameraGraphEditor {
     private CameraKeyframe dragKey;
     private CameraCurveChannels dragChannel;
     private float dragValue;
+    private float viewStart;
+    private float viewSpan = 1f;
 
-    public void render(TimelineModel model, TimelineCommandHistory history) {
+    public void render(TimelineModel model, TimelineCommandHistory history, float visibleStart, float visibleEnd) {
         if (model == null || history == null) return;
+        viewStart = Math.max(0f, visibleStart);
+        viewSpan = Math.max(0.001f, visibleEnd - viewStart);
         TimelineTrack track = activeTrack(model);
         if (track == null) {
-            ImGui.textDisabled("没有摄像机轨道");
+            ImGui.textDisabled(DirectorI18n.translate(DirectorLang.Timeline.CAMERA_GRAPH_EMPTY));
             return;
         }
         String[] labels = new String[CHANNELS.length + 1];
-        labels[0] = "All";
+        labels[0] = DirectorI18n.translate(DirectorLang.Timeline.CAMERA_GRAPH_ALL);
         for (int i = 0; i < CHANNELS.length; i++) labels[i + 1] = CHANNELS[i].label();
         channelIndex = Math.clamp(channelIndex, 0, labels.length - 1);
         if (ImGui.beginCombo("##cameraChannel", labels[channelIndex])) {
@@ -58,7 +64,6 @@ public final class CameraGraphEditor {
         List<CameraKeyframe> keys = CameraCurveChannels.collect(track);
         var sampler = new TimelineCameraPathManager();
         sampler.setKeyframes(keys);
-        float duration = Math.max(0.001f, model.getDuration());
         float plotX = ImGui.getCursorScreenPosX();
         float plotY = ImGui.getCursorScreenPosY();
         float plotW = Math.max(20f, ImGui.getContentRegionAvailX());
@@ -68,22 +73,24 @@ public final class CameraGraphEditor {
         draw.addRectFilled(plotX, plotY, plotX + plotW, plotY + plotH, 0xFF1A1D22);
         int lanes = channelIndex == 0 ? CHANNELS.length : 1;
         float laneH = plotH / lanes;
+        draw.pushClipRect(plotX, plotY, plotX + plotW, plotY + plotH, true);
         for (int lane = 0; lane < lanes; lane++) {
             CameraCurveChannels channel = channelIndex == 0 ? CHANNELS[lane] : CHANNELS[channelIndex - 1];
-            drawLane(draw, sampler, keys, channel, duration, plotX, plotY + lane * laneH, plotW, laneH, model.getCurrentTime());
+            drawLane(draw, sampler, keys, channel, plotX, plotY + lane * laneH, plotW, laneH, model.getCurrentTime());
         }
-        if (ImGui.isItemHovered()) interact(history, model, track, sampler, keys, duration, plotX, plotY, plotW, laneH, lanes);
+        draw.popClipRect();
+        if (ImGui.isItemHovered()) interact(history, model, track, sampler, keys, plotX, plotY, plotW, laneH, lanes);
         if (drag != Drag.NONE && ImGui.isMouseReleased(ImGuiMouseButton.Left)) commit(history, model);
     }
 
     private void drawLane(ImDrawList draw, TimelineCameraPathManager sampler, List<CameraKeyframe> keys,
-                          CameraCurveChannels channel, float duration, float x, float y, float w, float h, float playhead) {
-        Range range = range(sampler, keys, channel, duration);
+                          CameraCurveChannels channel, float x, float y, float w, float h, float playhead) {
+        Range range = range(sampler, keys, channel);
         float previousX = x;
-        float previousY = toY(y, h, range, valueAt(sampler, channel, 0f));
+        float previousY = toY(y, h, range, valueAt(sampler, channel, viewStart));
         for (int i = 0; i <= SAMPLES; i++) {
-            float t = duration * i / SAMPLES;
-            float px = x + w * (t / duration);
+            float t = viewStart + viewSpan * i / SAMPLES;
+            float px = toX(x, w, t);
             float py = toY(y, h, range, valueAt(sampler, channel, t));
             if (i > 0) draw.addLine(previousX, previousY, px, py, color(channel), 1.5f);
             previousX = px;
@@ -91,44 +98,46 @@ public final class CameraGraphEditor {
         }
         for (int i = 0; i < keys.size(); i++) {
             CameraKeyframe key = keys.get(i);
-            float kx = toX(x, w, duration, key.getTime());
+            float kx = toX(x, w, key.getTime());
             float ky = toY(y, h, range, pointValue(key, channel));
             draw.addCircleFilled(kx, ky, 4f, color(channel));
             if (position(channel) && manual(key)) {
-                if (i > 0) handle(draw, kx, ky, x, w, y, h, duration, range, lerp(keys.get(i - 1).getTime(), key.getTime(), 2f / 3f), handleComponent(key, channel, false));
-                if (i + 1 < keys.size()) handle(draw, kx, ky, x, w, y, h, duration, range, lerp(key.getTime(), keys.get(i + 1).getTime(), 1f / 3f), handleComponent(key, channel, true));
+                if (i > 0) handle(draw, kx, ky, x, w, y, h, range, lerp(keys.get(i - 1).getTime(), key.getTime(), 2f / 3f), handleComponent(key, channel, false));
+                if (i + 1 < keys.size()) handle(draw, kx, ky, x, w, y, h, range, lerp(key.getTime(), keys.get(i + 1).getTime(), 1f / 3f), handleComponent(key, channel, true));
             }
         }
-        float playX = toX(x, w, duration, Math.max(0f, Math.min(duration, playhead)));
-        draw.addLine(playX, y, playX, y + h, 0x88FFFFFF, 1f);
+        if (playhead >= viewStart && playhead <= viewStart + viewSpan) {
+            float playX = toX(x, w, playhead);
+            draw.addLine(playX, y, playX, y + h, 0x88FFFFFF, 1f);
+        }
         draw.addText(x + 4f, y + 2f, 0xFFCCCCCC, channel.label());
     }
 
-    private void handle(ImDrawList draw, float kx, float ky, float x, float w, float y, float h, float duration, Range range, float time, float value) {
-        float hx = toX(x, w, duration, time);
+    private void handle(ImDrawList draw, float kx, float ky, float x, float w, float y, float h, Range range, float time, float value) {
+        float hx = toX(x, w, time);
         float hy = toY(y, h, range, value);
         draw.addLine(kx, ky, hx, hy, 0x88FFCC66, 1f);
         draw.addCircle(hx, hy, 3.5f, 0xFFFFCC66, 0, 1.5f);
     }
 
     private void interact(TimelineCommandHistory history, TimelineModel model, TimelineTrack track, TimelineCameraPathManager sampler,
-                          List<CameraKeyframe> keys, float duration, float x, float y, float w, float laneH, int lanes) {
+                          List<CameraKeyframe> keys, float x, float y, float w, float laneH, int lanes) {
         float mouseX = ImGui.getMousePosX();
         float mouseY = ImGui.getMousePosY();
         int lane = (int) ((mouseY - y) / laneH);
         if (lane < 0 || lane >= lanes) return;
         CameraCurveChannels channel = channelIndex == 0 ? CHANNELS[lane] : CHANNELS[channelIndex - 1];
         float top = y + lane * laneH;
-        Range range = range(sampler, keys, channel, duration);
+        Range range = range(sampler, keys, channel);
         if (drag != Drag.NONE && dragChannel == channel && ImGui.isMouseDown(ImGuiMouseButton.Left)) {
             dragValue = range.max - ((mouseY - top - 2f) / Math.max(1f, laneH - 4f)) * (range.max - range.min);
             return;
         }
         if (!ImGui.isMouseClicked(ImGuiMouseButton.Left) || drag != Drag.NONE) return;
-        Target target = pick(keys, channel, duration, x, top, w, laneH, range, mouseX, mouseY);
+        Target target = pick(keys, channel, x, top, w, laneH, range, mouseX, mouseY);
         if (ImGui.isMouseDoubleClicked(ImGuiMouseButton.Left)) {
             if (target != null && target.drag == Drag.VALUE) remove(history, model, track, target.key);
-            else if (target == null) add(history, model, track, sampler, (mouseX - x) / w * duration);
+            else if (target == null) add(history, model, track, sampler, viewStart + (mouseX - x) / w * viewSpan);
             return;
         }
         if (target == null) return;
@@ -160,13 +169,13 @@ public final class CameraGraphEditor {
         history.executeCommand(new ChangeBezierHandleCommand(model, track, key, in, out));
     }
 
-    private Target pick(List<CameraKeyframe> keys, CameraCurveChannels channel, float duration, float x, float y, float w, float h,
+    private Target pick(List<CameraKeyframe> keys, CameraCurveChannels channel, float x, float y, float w, float h,
                         Range range, float mouseX, float mouseY) {
         Target best = null;
         double bestDistance = 8.0;
         for (int i = 0; i < keys.size(); i++) {
             CameraKeyframe key = keys.get(i);
-            double keyDistance = Math.hypot(mouseX - toX(x, w, duration, key.getTime()), mouseY - toY(y, h, range, pointValue(key, channel)));
+            double keyDistance = Math.hypot(mouseX - toX(x, w, key.getTime()), mouseY - toY(y, h, range, pointValue(key, channel)));
             if (keyDistance <= bestDistance) {
                 best = new Target(key, Drag.VALUE, pointValue(key, channel));
                 bestDistance = keyDistance;
@@ -175,7 +184,7 @@ public final class CameraGraphEditor {
             if (i > 0) {
                 float time = lerp(keys.get(i - 1).getTime(), key.getTime(), 2f / 3f);
                 float value = handleComponent(key, channel, false);
-                double handleDistance = Math.hypot(mouseX - toX(x, w, duration, time), mouseY - toY(y, h, range, value));
+                double handleDistance = Math.hypot(mouseX - toX(x, w, time), mouseY - toY(y, h, range, value));
                 if (handleDistance <= bestDistance) {
                     best = new Target(key, Drag.IN, value);
                     bestDistance = handleDistance;
@@ -184,7 +193,7 @@ public final class CameraGraphEditor {
             if (i + 1 < keys.size()) {
                 float time = lerp(key.getTime(), keys.get(i + 1).getTime(), 1f / 3f);
                 float value = handleComponent(key, channel, true);
-                double handleDistance = Math.hypot(mouseX - toX(x, w, duration, time), mouseY - toY(y, h, range, value));
+                double handleDistance = Math.hypot(mouseX - toX(x, w, time), mouseY - toY(y, h, range, value));
                 if (handleDistance <= bestDistance) {
                     best = new Target(key, Drag.OUT, value);
                     bestDistance = handleDistance;
@@ -225,15 +234,17 @@ public final class CameraGraphEditor {
     private record Target(CameraKeyframe key, Drag drag, float value) {}
     private record Range(float min, float max) {}
 
-    private static Range range(TimelineCameraPathManager sampler, List<CameraKeyframe> keys, CameraCurveChannels channel, float duration) {
+    private Range range(TimelineCameraPathManager sampler, List<CameraKeyframe> keys, CameraCurveChannels channel) {
         float min = Float.POSITIVE_INFINITY;
         float max = Float.NEGATIVE_INFINITY;
+        float viewEnd = viewStart + viewSpan;
         for (int i = 0; i <= SAMPLES; i++) {
-            float value = valueAt(sampler, channel, duration * i / SAMPLES);
+            float value = valueAt(sampler, channel, viewStart + viewSpan * i / SAMPLES);
             min = Math.min(min, value);
             max = Math.max(max, value);
         }
         for (CameraKeyframe key : keys) {
+            if (key.getTime() < viewStart - 0.001f || key.getTime() > viewEnd + 0.001f) continue;
             min = Math.min(min, channel.read(key));
             max = Math.max(max, channel.read(key));
         }
@@ -246,8 +257,8 @@ public final class CameraGraphEditor {
         return sampler.sample(time).map(channel::read).orElse(0f);
     }
 
-    private static float toX(float x, float w, float duration, float time) {
-        return x + w * (time / duration);
+    private float toX(float x, float w, float time) {
+        return x + w * ((time - viewStart) / viewSpan);
     }
 
     private static float toY(float y, float h, Range range, float value) {

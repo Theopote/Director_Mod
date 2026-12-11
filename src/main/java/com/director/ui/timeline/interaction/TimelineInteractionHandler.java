@@ -80,6 +80,7 @@ public class TimelineInteractionHandler {
         void onAddKeyframeToTrack(TimelineTrack track);
         void onToggleTrackLock(TimelineTrack track);
         void onToggleTrackVisible(TimelineTrack track);
+        void onToggleActorRowHeight(TimelineTrack track);
     }
     
     public TimelineInteractionHandler(TimelineModel model,
@@ -502,6 +503,28 @@ public class TimelineInteractionHandler {
         return selection;
     }
 
+    private void seekMarker(com.director.timeline.model.TimelineMarker marker) {
+        model.setPlaying(false);
+        float time = marker.getTime();
+        model.setCurrentTime(time);
+        try {
+            com.director.timeline.playback.season.TimelineSeasonController.getInstance().onTimelineTick(time);
+        } catch (RuntimeException ignored) {
+        }
+        try {
+            com.director.timeline.playback.weather.TimelineWeatherController.getInstance().previewAt(time);
+        } catch (RuntimeException ignored) {
+        }
+        try {
+            com.director.timeline.playback.camera.TimelineCameraController.getInstance().jumpToTimeAsPlayer(time);
+        } catch (RuntimeException ignored) {
+        }
+        try {
+            com.director.timeline.playback.block.TimelineClipBlockController.getInstance().update();
+        } catch (RuntimeException ignored) {
+        }
+    }
+
     private void syncClipSelection(TimelineClip clip) {
         if (clip == null) {
             return;
@@ -577,6 +600,9 @@ public class TimelineInteractionHandler {
                     : track.isVisible()
                     ? DirectorI18n.translate(DirectorLang.Timeline.TrackControl.HIDE_TRACK)
                     : DirectorI18n.translate(DirectorLang.Timeline.TrackControl.SHOW_TRACK);
+            case ACTOR_BANDS -> tooltip = renderer.isActorRowExpanded(track)
+                    ? DirectorI18n.translate(DirectorLang.Timeline.TrackControl.ACTOR_BANDS_COLLAPSE)
+                    : DirectorI18n.translate(DirectorLang.Timeline.TrackControl.ACTOR_BANDS_EXPAND);
         }
         
         if (tooltip != null) {
@@ -610,6 +636,11 @@ public class TimelineInteractionHandler {
                     case ADD_KEYFRAME -> callbacks.onAddKeyframeToTrack(track);
                     case LOCK -> callbacks.onToggleTrackLock(track);
                     case VISIBILITY -> callbacks.onToggleTrackVisible(track);
+                    case ACTOR_BANDS -> {
+                        if (!com.director.export.video.VideoExportManager.getInstance().isExporting()) {
+                            callbacks.onToggleActorRowHeight(track);
+                        }
+                    }
                     case ACTIVE_CAMERA -> // ⭐ v5.0：设置激活摄像机轨道
                     com.director.timeline.playback.camera.TimelineCameraController.getInstance()
                             .setActiveCameraTrack(track);
@@ -649,6 +680,7 @@ public class TimelineInteractionHandler {
                     if (marker != null) {
                         model.selectItem(marker, false);
                         syncPropertiesSelection(marker);
+                        if (isDoubleClick) seekMarker(marker);
                     }
                 }
                 case EMPTY -> marqueeSelector.startCandidate(mouseX, mouseY);

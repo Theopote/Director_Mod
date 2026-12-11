@@ -34,7 +34,8 @@ public final class TimelineTrackControlHit {
         ACTIVE_CAMERA,  // ⭐ v5.0：激活摄像机轨道按钮（仅 CAMERA 轨道）
         ACTIVE_TIME,    // ⭐ v3.5：激活时间轨道按钮（仅 TIME 轨道）
         ACTIVE_SEASON,  // ⭐ v1.1：激活季节轨道按钮（仅 SEASON 轨道）
-        ACTIVE_WEATHER  // ⭐ v1.0：激活天气轨道按钮（仅 WEATHER 轨道）
+        ACTIVE_WEATHER, // ⭐ v1.0：激活天气轨道按钮（仅 WEATHER 轨道）
+        ACTOR_BANDS     // 演员轨道在一行和展开行为带之间切换
     }
 
     /**
@@ -101,6 +102,10 @@ public final class TimelineTrackControlHit {
      * @param leftLabelWidth 左侧标签宽度
      */
     public void registerTrackControlAreas(TimelineTrack track, float winX, float y, float leftLabelWidth) {
+        registerTrackControlAreas(track, winX, y, leftLabelWidth, false);
+    }
+
+    public void registerTrackControlAreas(TimelineTrack track, float winX, float y, float leftLabelWidth, boolean boneChevron) {
         TrackType type = track != null ? track.getType() : null;
         boolean supportsKeyframes = type != null && type.supportsKeyframes();
 
@@ -192,6 +197,10 @@ public final class TimelineTrackControlHit {
         }
         // 使用池化方法获取对象
         addHitToPool(track, TrackControlType.LOCK, lockX1, y + 2f, lockX2, y2);
+        if (type == TrackType.ACTOR) {
+            float bandX = winX + (boneChevron ? 28f : 8f);
+            addHitToPool(track, TrackControlType.ACTOR_BANDS, bandX, y + 2f, bandX + CONTROL_ICON_SIZE, y2);
+        }
         
         // ⭐ v5.0：摄像机轨道不注册隐藏/显示按钮
         // ⭐ v3.5：时间轨道不注册隐藏/显示按钮

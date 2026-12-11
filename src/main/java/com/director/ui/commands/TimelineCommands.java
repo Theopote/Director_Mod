@@ -85,4 +85,10 @@ public interface TimelineCommands {
 
     /** Seek the selected parts' nearest key occurrence in the current clip. */
     void seekActorKey(boolean forward);
+
+    /** Move the track that owns the current selection. */
+    void moveSelectedTrack(boolean up);
+
+    /** Split the selected ordinary clip at the playhead. */
+    void splitSelectedClip();
 }
