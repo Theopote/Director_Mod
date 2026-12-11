@@ -3134,7 +3134,7 @@
   "gui.director.video_export.progress.restore_failed": "导出收尾失败（%s）",
   "gui.director.video_export.editing_paused": "导出期间已暂停工程编辑，可在进度窗口取消导出。",
   "gui.director.actor.behavior.angular_speed": "角速度（度/秒）",
-  "gui.director.video_export.finish_drag": "请先完成或取消当前 Gizmo 拖拽，再开始导出。",
+  "gui.director.video_export.finish_drag": "请先完成或取消当前时间线或演员编辑，再开始导出。",
   "gui.director.video_export.error.disk_space": "磁盘可用空间不足，预计至少需要 %d MiB。",
   "gui.director.actor.path.draft_save_failed": "路径草稿保存或恢复失败，请保留编辑器并检查世界目录权限。",
   "gui.director.video_export.finish_current_drag": "完成当前拖拽",
