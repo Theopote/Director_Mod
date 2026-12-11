@@ -3207,7 +3207,7 @@
   "gui.director.video_export.supersampling_hint": "超采样自动使用离屏渲染；2× 约需处理四倍像素。",
   "gui.director.video_export.render_size": "实际渲染尺寸：%s × %s",
   "gui.director.video_export.wait_scene": "每帧等待场景就绪",
-  "gui.director.video_export.wait_scene_hint": "等待渲染距离内的已接收区块与地形稳定；远处区块须由服务器提供。",
+  "gui.director.video_export.wait_scene_hint": "等待有效视距内的区块、地形与模型资源；远处区块须由服务器提供。",
   "gui.director.video_export.scene_timeout": "单帧等待上限（秒）",
   "gui.director.video_export.error.supersampling": "超采样倍率须为 1、1.5 或 2。",
   "gui.director.video_export.error.render_dimensions": "超采样后的渲染宽高不能超过 8192；请降低倍率或输出分辨率。",
@@ -3217,5 +3217,7 @@
   "gui.director.video_export.progress.wait_render": "等待世界渲染与抓帧…",
   "gui.director.video_export.progress.wait_chunks": "等待相机附近区块（尚缺 %s 个）…",
   "gui.director.video_export.progress.wait_terrain": "等待地形重建与上传…",
-  "gui.director.video_export.progress.wait_stable": "等待连续画面稳定…"
+  "gui.director.video_export.progress.wait_stable": "等待连续画面稳定…",
+  "gui.director.video_export.progress.wait_resources": "等待自定义模型资源重载…",
+  "gui.director.video_export.error.resource_reload": "自定义模型资源重载失败，请修复资源或重新加载后再导出。"
 }

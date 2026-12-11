@@ -7,6 +7,16 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RenderStateScopeTest {
+    @Test void supersamplingRoundingDoesNotChangeProjectionAspect() {
+        // Odd PNG dimensions at 1.5× cannot preserve the pixel aspect exactly.
+        float outputAspect = 17f / 31;
+        try (var scope = ExportRenderDimensions.enter(26, 47, outputAspect)) {
+            assertEquals(outputAspect, ExportRenderDimensions.current().projectionAspect());
+            assertNotEquals(26f / 47, ExportRenderDimensions.current().projectionAspect());
+        }
+        assertNull(ExportRenderDimensions.current());
+        assertThrows(IllegalArgumentException.class, () -> ExportRenderDimensions.enter(26, 47, Float.NaN));
+    }
     @Test void restoresFramebufferOutlineAndDimensionsInReverseOrder() {
         var main = new AtomicReference<>("window");
         var outline = new AtomicReference<>("original-outline");

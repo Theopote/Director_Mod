@@ -6,6 +6,15 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class VideoFrameScalerTest {
+    @Test void roundedSupersampledPixelsUseTheActualProjectionForCameraFraming() {
+        for (var policy : PreviewScalePolicy.values()) {
+            var plan = VideoFrameScaler.layout(26, 47, 17, 31, 17f / 31, policy, 17f / 31);
+            assertEquals(26, plan.cropWidth()); assertEquals(47, plan.cropHeight());
+            assertEquals(17, plan.width()); assertEquals(31, plan.height());
+            var cropped = VideoFrameScaler.layout(26, 47, 17, 31, 1, policy, 17f / 31);
+            assertEquals(26, cropped.cropWidth()); assertEquals(26, cropped.cropHeight());
+        }
+    }
     @Test void sameSizeCopyPreservesEveryRgbaChannelAndDoesNotCloseSource() {
         try (var source = new NativeImage(4, 4, false)) {
             for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++)

@@ -80,6 +80,8 @@ public class GameRendererMixin {
             target = "Lorg/joml/Matrix4f;perspective(FFFF)Lorg/joml/Matrix4f;", remap = false))
     private Matrix4f director$applyClippingPlanes(Matrix4f matrix, float fov, float aspect, float near, float far,
                                                    Operation<Matrix4f> original) {
+        var dimensions = com.director.export.video.ExportRenderDimensions.current();
+        if (dimensions != null) aspect = dimensions.projectionAspect();
         var state = CameraRenderOverride.get();
         if (state.isTimelineOwner()) {
             var sample = state.sample();
@@ -103,6 +105,11 @@ public class GameRendererMixin {
                                           float tickDelta,
                                           boolean changingFov,
                                           CallbackInfoReturnable<Float> cir) {
+        Float frozen = VideoRenderPipeline.getInstance().frozenPlayerFov();
+        if (frozen != null) {
+            cir.setReturnValue(frozen);
+            return;
+        }
         CameraRenderOverride state = CameraRenderOverride.get();
 
         if (!state.isTimelineOwner()) {

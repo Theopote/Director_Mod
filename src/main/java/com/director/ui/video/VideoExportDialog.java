@@ -323,8 +323,10 @@ public final class VideoExportDialog {
         // =============================
         UITheme.subheading(tr("render_quality"));
 
-        if (ImGui.checkbox(tr("native_resolution"), settings.nativeResolution))
+        ImGui.beginDisabled(settings.supersampling > 1f);
+        if (ImGui.checkbox(tr("native_resolution"), settings.usesOffscreenRendering()))
             settings.nativeResolution = !settings.nativeResolution;
+        ImGui.endDisabled();
         ImGui.textDisabled(settings.usesOffscreenRendering()
                 ? tr("native_hint")
                 : tr("window_hint"));

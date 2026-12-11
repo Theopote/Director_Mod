@@ -12,7 +12,7 @@ final class OffscreenVideoRenderer implements AutoCloseable {
     private Framebuffer target;
     private Framebuffer outline;
 
-    void render(int width, int height, RenderTickCounter ticks, Runnable worldRender) {
+    void render(int width, int height, float projectionAspect, RenderTickCounter ticks, Runnable worldRender) {
         RenderSystem.assertOnRenderThread();
         int maximum = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL11.GL_MAX_TEXTURE_SIZE);
         if (width > maximum || height > maximum)
@@ -30,7 +30,7 @@ final class OffscreenVideoRenderer implements AutoCloseable {
             state.replace(main::director$getFramebufferField, main::director$setFramebufferField, target);
             if (world.director$getEntityOutlineFramebuffer() != null)
                 state.replace(world::director$getEntityOutlineFramebuffer, world::director$setEntityOutlineFramebuffer, outline);
-            ExportRenderDimensions.Scope dimensions = ExportRenderDimensions.enter(width, height);
+            ExportRenderDimensions.Scope dimensions = ExportRenderDimensions.enter(width, height, projectionAspect);
             state.restoreWith(dimensions::close);
             if (client.getWindow().getFramebufferWidth() != width || client.getWindow().getFramebufferHeight() != height)
                 throw new IllegalStateException("离屏尺寸钩子未生效，已停止导出以避免错误投影");

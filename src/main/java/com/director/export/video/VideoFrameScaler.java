@@ -14,14 +14,21 @@ final class VideoFrameScaler {
 
     static Layout layout(int sourceWidth, int sourceHeight, int targetWidth, int targetHeight,
             float aspect, PreviewScalePolicy policy) {
+        return layout(sourceWidth, sourceHeight, targetWidth, targetHeight, aspect, policy, 0);
+    }
+
+    static Layout layout(int sourceWidth, int sourceHeight, int targetWidth, int targetHeight,
+            float aspect, PreviewScalePolicy policy, float sourceAspect) {
         if (sourceWidth <= 0 || sourceHeight <= 0 || targetWidth <= 0 || targetHeight <= 0
                 || sourceWidth > 32768 || sourceHeight > 32768 || targetWidth > 8192 || targetHeight > 8192)
             throw new IllegalArgumentException("缩放尺寸无效");
         double cameraAspect = Float.isFinite(aspect) && aspect > 0 ? aspect : targetWidth / (double) targetHeight;
+        double renderedAspect = Float.isFinite(sourceAspect) && sourceAspect > 0
+                ? sourceAspect : sourceWidth / (double) sourceHeight;
         int cropW = sourceWidth, cropH = sourceHeight;
-        if (sourceWidth / (double) sourceHeight > cameraAspect)
-            cropW = (int) Math.max(1, Math.min(sourceWidth, Math.round(sourceHeight * cameraAspect)));
-        else cropH = (int) Math.max(1, Math.min(sourceHeight, Math.round(sourceWidth / cameraAspect)));
+        if (renderedAspect > cameraAspect)
+            cropW = (int) Math.max(1, Math.min(sourceWidth, Math.round(sourceWidth * cameraAspect / renderedAspect)));
+        else cropH = (int) Math.max(1, Math.min(sourceHeight, Math.round(sourceHeight * renderedAspect / cameraAspect)));
         double virtualW, virtualH;
         boolean fit = policy != PreviewScalePolicy.FILL;
         if ((cameraAspect > targetWidth / (double) targetHeight) == fit) {
@@ -48,9 +55,14 @@ final class VideoFrameScaler {
 
     static NativeImage scale(NativeImage source, int targetWidth, int targetHeight,
             float cameraAspect, PreviewScalePolicy policy) {
+        return scale(source, targetWidth, targetHeight, cameraAspect, policy, 0);
+    }
+
+    static NativeImage scale(NativeImage source, int targetWidth, int targetHeight,
+            float cameraAspect, PreviewScalePolicy policy, float sourceAspect) {
         if (source.getFormat() != NativeImage.Format.RGBA || source.imageId() == 0)
             throw new IllegalArgumentException("缩放源必须是未关闭的 RGBA 图像");
-        Layout layout = layout(source.getWidth(), source.getHeight(), targetWidth, targetHeight, cameraAspect, policy);
+        Layout layout = layout(source.getWidth(), source.getHeight(), targetWidth, targetHeight, cameraAspect, policy, sourceAspect);
         NativeImage target = new NativeImage(targetWidth, targetHeight, false);
         try {
             int inputStride = source.getWidth() * 4, outputStride = targetWidth * 4;

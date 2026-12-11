@@ -38,6 +38,10 @@ public final class DirectorRuntimeResourcePack {
 
     private static volatile Path rootDirectory;
     private static volatile ScheduledFuture<?> pendingReload;
+    private static final ResourceReloadReadiness reloadReadiness = new ResourceReloadReadiness();
+    private static long pendingRequest;
+
+    public static boolean awaitingReload() { return reloadReadiness.awaiting(); }
 
     private DirectorRuntimeResourcePack() {}
 
@@ -157,29 +161,38 @@ public final class DirectorRuntimeResourcePack {
         ScheduledFuture<?> previous = pendingReload;
         if (previous != null) {
             previous.cancel(false);
+            reloadReadiness.completed(pendingRequest, null);
         }
+        long request = reloadReadiness.requested();
+        pendingRequest = request;
         pendingReload = RELOAD_DEBOUNCE.schedule(
-                DirectorRuntimeResourcePack::reloadOnClientThread,
+                () -> reloadOnClientThread(request),
                 RELOAD_DEBOUNCE_MS,
                 TimeUnit.MILLISECONDS);
     }
 
-    private static void reloadOnClientThread() {
+    private static void reloadOnClientThread(long request) {
+        synchronized (DirectorRuntimeResourcePack.class) {
+            if (request != pendingRequest) return;
+            pendingReload = null;
+        }
         MinecraftClient client = MinecraftClient.getInstance();
         if (client == null) {
+            reloadReadiness.completed(request, new IllegalStateException("Client unavailable"));
             return;
         }
-        client.execute(() -> {
+        try { client.execute(() -> {
             try {
                 ResourcePackProfile profile = client.getResourcePackManager().getProfile(PACK_ID);
                 if (profile != null) {
                     client.getResourcePackManager().enable(PACK_ID);
                 }
-                client.reloadResources();
+                client.reloadResources().whenComplete((unused, failure) -> reloadReadiness.completed(request, failure));
             } catch (RuntimeException e) {
+                reloadReadiness.completed(request, e);
                 LOGGER.warn("[DirectorRuntimeResourcePack] 资源重载失败", e);
             }
-        });
+        }); } catch (RuntimeException failure) { reloadReadiness.completed(request, failure); }
     }
 
     private static Path assetsRoot() {

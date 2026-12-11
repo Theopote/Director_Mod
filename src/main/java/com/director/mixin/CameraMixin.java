@@ -45,11 +45,13 @@ public abstract class CameraMixin {
         }
         CameraRenderOverride.reportPlayerView(pos, yaw, pitch, fov);
 
-        if (state.isPlayerOwner()) {
+        CameraSample frozen = com.director.export.video.VideoRenderPipeline.getInstance()
+                .freezePlayerCamera(pos, yaw, pitch, fov);
+        if (state.isPlayerOwner() && frozen == null) {
             return;
         }
 
-        CameraSample sample = state.sample();
+        CameraSample sample = frozen != null ? frozen : state.sample();
         if (sample == null) {
             return;
         }

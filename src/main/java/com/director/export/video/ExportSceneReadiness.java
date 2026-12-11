@@ -15,7 +15,10 @@ final class ExportSceneReadiness {
         int cx = (int) Math.floor(x / 16), cz = (int) Math.floor(z / 16), missing = 0;
         for (int dx = -radius; dx <= radius; dx++)
             for (int dz = -radius; dz <= radius; dz++)
-                if (!loaded.test(cx + dx, cz + dz)) missing++;
+                // Server chunk delivery is circular; square corners may never be sent.
+                if (dx * dx + dz * dz <= radius * radius && !loaded.test(cx + dx, cz + dz)) missing++;
         return missing;
     }
+
+    static int radius(int effectiveViewDistance) { return Math.max(0, effectiveViewDistance - 2); }
 }

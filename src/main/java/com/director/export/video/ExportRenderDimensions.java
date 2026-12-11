@@ -2,17 +2,23 @@ package com.director.export.video;
 
 /** Overrides physical framebuffer dimensions only on the render thread inside an export pass. */
 public final class ExportRenderDimensions {
-    public record Size(int width, int height) {}
+    public record Size(int width, int height, float projectionAspect) {}
     private static final ThreadLocal<Size> CURRENT = new ThreadLocal<>();
     private ExportRenderDimensions() {}
 
     public static Size current() { return CURRENT.get(); }
 
     static Scope enter(int width, int height) {
+        return enter(width, height, width / (float) height);
+    }
+
+    static Scope enter(int width, int height, float projectionAspect) {
         if (width < 16 || height < 16 || width > 8192 || height > 8192)
             throw new IllegalArgumentException("离屏渲染尺寸无效");
+        if (!Float.isFinite(projectionAspect) || projectionAspect <= 0)
+            throw new IllegalArgumentException("离屏投影比例无效");
         Size previous = CURRENT.get();
-        CURRENT.set(new Size(width, height));
+        CURRENT.set(new Size(width, height, projectionAspect));
         return new Scope(previous);
     }
 

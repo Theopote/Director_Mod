@@ -66,6 +66,20 @@ public final class VideoRenderPipeline {
 
     private final OffscreenVideoRenderer offscreen = new OffscreenVideoRenderer();
     private CaptureRequest activeWorldRequest;
+    private final ExportPlayerCamera playerCamera = new ExportPlayerCamera();
+
+    /** Pin the actual native player view after Camera.update, including third-person offsets. */
+    public com.director.timeline.playback.camera.CameraSample freezePlayerCamera(
+            net.minecraft.util.math.Vec3d position, float yaw, float pitch, float fov) {
+        if (activeWorldRequest == null || activeWorldRequest.settings.cameraMode != VideoExportSettings.CAMERA_PLAYER)
+            return null;
+        return playerCamera.capture(position, yaw, pitch, fov);
+    }
+
+    public Float frozenPlayerFov() {
+        return activeWorldRequest != null && activeWorldRequest.settings.cameraMode == VideoExportSettings.CAMERA_PLAYER
+                && playerCamera.sample() != null ? playerCamera.sample().fov() : null;
+    }
 
     private VideoRenderPipeline() {
     }
@@ -89,7 +103,8 @@ public final class VideoRenderPipeline {
         };
         try {
             if (request.settings.usesOffscreenRendering())
-                offscreen.render(request.settings.renderWidth(), request.settings.renderHeight(), ticks, render);
+                offscreen.render(request.settings.renderWidth(), request.settings.renderHeight(),
+                        request.settings.width / (float) request.settings.height, ticks, render);
             else render.run();
             pass.complete(null);
         } catch (RuntimeException failure) {
@@ -111,6 +126,7 @@ public final class VideoRenderPipeline {
     }
 
     public void releaseRenderTargets() {
+        playerCamera.clear();
         offscreen.close();
     }
 
@@ -138,28 +154,13 @@ public final class VideoRenderPipeline {
 
         boolean delivered = false;
         int timeout = settings.waitForScene ? settings.sceneTimeoutSeconds : 10;
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeout);
-        long lastNotice = 0;
         try {
-            while (true) {
+            try (CapturedVideoFrame frame = ExportCaptureWait.await(req.future, TimeUnit.SECONDS.toNanos(timeout),
+                    VideoExportManager.getInstance()::checkCanceled,
+                    () -> onWaiting.accept(com.director.i18n.DirectorI18n.translate(req.waitingKey, req.missingChunks)))) {
+                delivered = true;
                 VideoExportManager.getInstance().checkCanceled();
-                long remaining = deadline - System.nanoTime();
-                if (remaining <= 0) throw new TimeoutException();
-                long now = System.nanoTime();
-                if (now - lastNotice >= TimeUnit.SECONDS.toNanos(1)) {
-                    onWaiting.accept(com.director.i18n.DirectorI18n.translate(req.waitingKey, req.missingChunks));
-                    lastNotice = now;
-                }
-                try {
-                    try (CapturedVideoFrame frame = req.future.get(
-                            Math.min(remaining, TimeUnit.MILLISECONDS.toNanos(100)), TimeUnit.NANOSECONDS)) {
-                        delivered = true;
-                        VideoExportManager.getInstance().checkCanceled();
-                        return frame.takeImage();
-                    }
-                } catch (TimeoutException polling) {
-                    if (System.nanoTime() >= deadline) throw polling;
-                }
+                return frame.takeImage();
             }
         } catch (TimeoutException te) {
             throw new ExecutionException(new IllegalStateException(com.director.i18n.DirectorI18n.translate(
@@ -221,39 +222,50 @@ public final class VideoRenderPipeline {
             return;
         }
 
+        boolean waiting = false;
+        try {
+            waiting = awaitScene(head, client);
+            if (waiting || head.future.isDone()) return;
+            captureMainFramebuffer(head);
+        } catch (Exception e) {
+            head.future.completeExceptionally(e);
+        } finally {
+            if (!waiting) queue.remove(head);
+        }
+    }
+
+    private boolean awaitScene(CaptureRequest head, MinecraftClient client) {
         // Light changes (including switching off) are baked into terrain meshes.
         // Wait at the requested time until visible rebuilds/uploads settle.
         boolean terrainPending = com.director.lighting.PointLightRuntime.awaitTerrain();
         terrainPending |= com.director.season.SeasonWorldEffects.awaitTerrain();
         if (head.settings.waitForScene) {
+            boolean resourcesPending;
+            try { resourcesPending = com.director.actor.model.texture.DirectorRuntimeResourcePack.awaitingReload(); }
+            catch (IllegalStateException failure) {
+                throw new IllegalStateException(com.director.i18n.DirectorI18n.translate(
+                        "gui.director.video_export.error.resource_reload"), failure);
+            }
+            terrainPending |= resourcesPending;
             var position = client.gameRenderer.getCamera().getPos();
             // Only received chunks can be inspected; this cannot request chunks from a remote server.
             // Leave the outer two streaming-border rings out of the readiness requirement.
-            int radius = Math.max(0, client.options.getViewDistance().getValue() - 2);
+            int radius = ExportSceneReadiness.radius(client.options.getClampedViewDistance());
             int missing = ExportSceneReadiness.missingChunks(position.x, position.z, radius,
                     (x, z) -> client.world.getChunkManager().isChunkLoaded(x, z));
             terrainPending |= com.director.core.animation.WholeContainerRenderSections.getInstance()
                     .pendingCount(client.world) > 0;
             head.missingChunks = missing;
             head.waitingKey = missing > 0 ? "gui.director.video_export.progress.wait_chunks"
+                    : resourcesPending ? "gui.director.video_export.progress.wait_resources"
                     : terrainPending ? "gui.director.video_export.progress.wait_terrain"
                     : "gui.director.video_export.progress.wait_stable";
-            if (!head.readiness.ready(missing, terrainPending)) return;
+            return !head.readiness.ready(missing, terrainPending);
         } else if (terrainPending) {
             head.waitingKey = "gui.director.video_export.progress.wait_terrain";
-            return;
+            return true;
         }
-        try {
-            captureMainFramebuffer(head);
-        } catch (Exception e) {
-            head.future.completeExceptionally(e);
-        } finally {
-            if (LOGGER.isDebugEnabled()) {
-                LOGGER.debug("[VideoExport] frame captured from main framebuffer ({}x{})",
-                        head.settings.width, head.settings.height);
-            }
-            queue.remove(head);
-        }
+        return false;
     }
 
     private void applyTimelineTime(float timeSeconds) {
@@ -338,7 +350,8 @@ public final class VideoRenderPipeline {
 
         CompletableFuture<Void> renderPass = req.renderPass;
         return (NativeImage img) -> {
-            CapturedVideoFrame captured = new CapturedVideoFrame(img, targetW, targetH, cameraAspect, scalePolicy);
+            CapturedVideoFrame captured = new CapturedVideoFrame(img, targetW, targetH, cameraAspect, scalePolicy,
+                    req.settings.usesOffscreenRendering() ? targetW / (float) targetH : 0);
             RenderPassHandoff.completeAfter(req.future, renderPass, captured, CapturedVideoFrame::close);
         };
     }
