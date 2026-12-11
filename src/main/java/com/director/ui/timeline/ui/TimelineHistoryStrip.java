@@ -6,15 +6,11 @@ import imgui.flag.ImGuiCol;
 
 /** Lists the recent undo stack and the grayed redo future. Clicking a row jumps there. */
 public final class TimelineHistoryStrip {
-    private boolean open;
-
     public void render(TimelineCommandHistory history) {
         if (history == null) return;
-        if (ImGui.smallButton(open ? "历史 ▾" : "历史 ▸")) open = !open;
-        ImGui.sameLine();
         ImGui.textDisabled(history.canUndo() ? "当前可撤销" : "没有可撤销操作");
-        if (!open) return;
-        if (!ImGui.beginChild("##timelineHistory", 0f, 132f, true)) {
+        float height = Math.max(20f, ImGui.getContentRegionAvailY());
+        if (!ImGui.beginChild("##timelineHistory", 0f, height, true)) {
             ImGui.endChild();
             return;
         }

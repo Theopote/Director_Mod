@@ -75,6 +75,8 @@ public final class DirectorLang {
         public static final String NEW_TRACK = "gui.director.timeline.new_track";
         public static final String CAMERA_PATH = "gui.director.timeline.camera_path";
         public static final String CAMERA_PATH_TOOLTIP = "gui.director.timeline.camera_path_tooltip";
+        public static final String CAMERA_GRAPH = "gui.director.timeline.camera_graph";
+        public static final String COMMAND_HISTORY = "gui.director.timeline.command_history";
         public static final String TIME_LABEL = "gui.director.timeline.time_label";
         public static final String DURATION_TOOLTIP_TITLE = "gui.director.timeline.duration_tooltip_title";
         public static final String DURATION_TOOLTIP_HINT = "gui.director.timeline.duration_tooltip_hint";

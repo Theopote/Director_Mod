@@ -1971,6 +1971,8 @@
 
   "gui.director.timeline.tracks_header": "Tracks",
   "gui.director.timeline.new_track": "New Track",
+  "gui.director.timeline.camera_graph": "Curves",
+  "gui.director.timeline.command_history": "History",
   "gui.director.timeline.camera_path": "Path",
   "gui.director.timeline.camera_path_tooltip": "Show camera path in the world",
   "gui.director.timeline.time_label": "Time:",

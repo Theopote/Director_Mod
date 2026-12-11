@@ -1971,6 +1971,8 @@
 
   "gui.director.timeline.tracks_header": "轨道",
   "gui.director.timeline.new_track": "新建轨道",
+  "gui.director.timeline.camera_graph": "曲线",
+  "gui.director.timeline.command_history": "历史",
   "gui.director.timeline.camera_path": "轨迹",
   "gui.director.timeline.camera_path_tooltip": "在世界中显示摄像机路径",
   "gui.director.timeline.time_label": "时间:",

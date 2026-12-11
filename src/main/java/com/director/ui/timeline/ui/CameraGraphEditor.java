@@ -32,7 +32,6 @@ public final class CameraGraphEditor {
     private static final int SAMPLES = 48;
     private enum Drag { NONE, VALUE, IN, OUT }
 
-    private boolean open;
     private int channelIndex;
     private Drag drag = Drag.NONE;
     private CameraKeyframe dragKey;
@@ -40,16 +39,10 @@ public final class CameraGraphEditor {
     private float dragValue;
 
     public void render(TimelineModel model, TimelineCommandHistory history) {
-        if (ImGui.smallButton(open ? "曲线 ▾" : "曲线 ▸")) open = !open;
-        if (!open || model == null || history == null) return;
+        if (model == null || history == null) return;
         TimelineTrack track = activeTrack(model);
-        if (!ImGui.beginChild("##cameraGraph", 0f, 168f, true)) {
-            ImGui.endChild();
-            return;
-        }
         if (track == null) {
             ImGui.textDisabled("没有摄像机轨道");
-            ImGui.endChild();
             return;
         }
         String[] labels = new String[CHANNELS.length + 1];
@@ -81,7 +74,6 @@ public final class CameraGraphEditor {
         }
         if (ImGui.isItemHovered()) interact(history, model, track, sampler, keys, duration, plotX, plotY, plotW, laneH, lanes);
         if (drag != Drag.NONE && ImGui.isMouseReleased(ImGuiMouseButton.Left)) commit(history, model);
-        ImGui.endChild();
     }
 
     private void drawLane(ImDrawList draw, TimelineCameraPathManager sampler, List<CameraKeyframe> keys,

@@ -38,6 +38,8 @@ import com.director.timeline.playback.weather.TimelineWeatherController;
 import com.director.timeline.model.camera.path.CustomPathClip;
 import net.minecraft.client.MinecraftClient;
 import imgui.ImGui;
+import imgui.flag.ImGuiCond;
+import imgui.type.ImBoolean;
 import imgui.ImDrawList;
 import imgui.flag.ImGuiKey;
 import imgui.flag.ImGuiMouseButton;
@@ -120,6 +122,8 @@ public class TimelinePanel extends AbstractPanel
     private final TimelineControlBar controlBar;
     private final TimelineHistoryStrip historyStrip = new TimelineHistoryStrip();
     private final CameraGraphEditor cameraGraphEditor = new CameraGraphEditor();
+    private boolean cameraGraphOpen;
+    private boolean historyOpen;
     private final TimelineAudioService audioService = TimelineAudioService.getInstance();
     
     // ⭐ Facade 架构：命令门面（用于控制命令，如播放/暂停/跳转）
@@ -417,15 +421,6 @@ public class TimelinePanel extends AbstractPanel
         //ImGui.dummy(0f, UITheme.Spacing.ELEMENT_SPACING); // 4px: 分隔线到时间刻度栏的间距
         ImGui.popStyleVar(); // 恢复 ItemSpacing
 
-        boolean exporting = com.director.export.video.VideoExportManager.getInstance().isExporting();
-        if (exporting) ImGui.beginDisabled();
-        try {
-            cameraGraphEditor.render(model, commandHistory);
-            historyStrip.render(commandHistory);
-        } finally {
-            if (exporting) ImGui.endDisabled();
-        }
-
         // 4. 渲染时间线画布
         renderTimelineCanvas();
 
@@ -435,8 +430,46 @@ public class TimelinePanel extends AbstractPanel
         // 6. 上下文菜单现在在子窗口内渲染（见 renderTimelineCanvas 方法）
         // 这样可以确保 popup 在正确的窗口上下文中间显示
 
+        renderDetachedEditors();
+
         // 7. 自动保存：开关和间隔统一从 DirectorConfig 读取
         autoSave.tick();
+    }
+
+    private void renderDetachedEditors() {
+        renderDetachedWindow(cameraGraphOpen, com.director.i18n.DirectorLang.Timeline.CAMERA_GRAPH,
+                "###DirectorCameraGraph", 640f, 280f, 24f, 40f, open -> cameraGraphOpen = open,
+                () -> cameraGraphEditor.render(model, commandHistory));
+        renderDetachedWindow(historyOpen, com.director.i18n.DirectorLang.Timeline.COMMAND_HISTORY,
+                "###DirectorTimelineHistory", 420f, 320f, 24f, 340f, open -> historyOpen = open,
+                () -> historyStrip.render(commandHistory));
+    }
+
+    /** A movable window. It is not a child of the timeline, so the timeline keeps its own height. */
+    private void renderDetachedWindow(boolean open, String titleKey, String windowId, float width, float height,
+                                      float xOffset, float yOffset, java.util.function.Consumer<Boolean> setOpen,
+                                      Runnable content) {
+        if (!open) return;
+        String title = com.director.i18n.DirectorI18n.translate(titleKey) + windowId;
+        ImGui.setNextWindowSize(width, height, ImGuiCond.FirstUseEver);
+        ImGui.setNextWindowPos(ImGui.getWindowPosX() + xOffset, ImGui.getWindowPosY() + yOffset, ImGuiCond.FirstUseEver);
+        ImBoolean close = new ImBoolean(true);
+        com.director.ui.imgui.ImGuiStateChecker.recordBegin("Panel", title);
+        try {
+            if (ImGui.begin(title, close, 0)) {
+                boolean exporting = com.director.export.video.VideoExportManager.getInstance().isExporting();
+                if (exporting) ImGui.beginDisabled();
+                try {
+                    content.run();
+                } finally {
+                    if (exporting) ImGui.endDisabled();
+                }
+            }
+        } finally {
+            ImGui.end();
+            com.director.ui.imgui.ImGuiStateChecker.recordEnd("Panel", title);
+        }
+        if (!close.get()) setOpen.accept(false);
     }
 
     // ⚠️ updatePlayback() 方法已迁移到 PlaybackCommandsImpl.tick()（Facade 架构）
@@ -1659,6 +1692,18 @@ public class TimelinePanel extends AbstractPanel
         float availableWidth = ImGui.getContentRegionAvailX() - TimelineRenderer.getLeftLabelWidth();
         navigationHandler.fitToView(availableWidth);
     }
+
+    @Override
+    public boolean isCameraGraphOpen() { return cameraGraphOpen; }
+
+    @Override
+    public void onCameraGraphToggled() { cameraGraphOpen = !cameraGraphOpen; }
+
+    @Override
+    public boolean isHistoryOpen() { return historyOpen; }
+
+    @Override
+    public void onHistoryToggled() { historyOpen = !historyOpen; }
     
     /**
      * 设置命令门面（供依赖注入使用）

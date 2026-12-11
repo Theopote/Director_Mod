@@ -110,6 +110,10 @@ public class TimelineControlBar {
         void onAddTrackClicked();
         void onDeleteSelectedClicked();
         void onFitToViewClicked();
+        boolean isCameraGraphOpen();
+        void onCameraGraphToggled();
+        boolean isHistoryOpen();
+        void onHistoryToggled();
     }
 
     public TimelineControlBar(TimelineModel model,
@@ -175,6 +179,13 @@ public class TimelineControlBar {
             commandHistory.getRedoSize()), UITheme.DarkTheme.TEXT_DISABLED);
 
         renderSeparator();
+
+        renderToolToggle(btnLabel(Icons.CURVE, DirectorLang.Timeline.CAMERA_GRAPH), callbacks.isCameraGraphOpen(),
+                callbacks::onCameraGraphToggled);
+        ImGui.sameLine();
+        renderToolToggle(btnLabel(Icons.CLIPBOARD, DirectorLang.Timeline.COMMAND_HISTORY), callbacks.isHistoryOpen(),
+                callbacks::onHistoryToggled);
+        ImGui.sameLine();
 
         ImGui.pushStyleVar(ImGuiStyleVar.FramePadding, UITheme.Spacing.ICON_BUTTON_PADDING_X, UITheme.Spacing.ICON_BUTTON_PADDING_Y);
 
@@ -466,6 +477,15 @@ public class TimelineControlBar {
      * 
      * <p>封装了分隔符的渲染逻辑，使主逻辑更易读。
      */
+    private void renderToolToggle(String label, boolean open, Runnable action) {
+        if (open) {
+            float[] color = UITheme.toFloatArrayPublic(UITheme.DarkTheme.BUTTON_ACTIVE);
+            ImGui.pushStyleColor(ImGuiCol.Button, color[0], color[1], color[2], color[3]);
+        }
+        if (ImGui.button(label, 0, UITheme.Spacing.BUTTON_HEIGHT)) action.run();
+        if (open) ImGui.popStyleColor();
+    }
+
     private void renderSeparator() {
         ImGui.sameLine();
         UITheme.spacingSmall();
