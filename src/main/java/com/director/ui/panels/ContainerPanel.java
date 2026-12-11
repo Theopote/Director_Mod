@@ -1,5 +1,6 @@
 package com.director.ui.panels;
 
+import com.director.export.video.VideoExportManager;
 import com.director.i18n.DirectorI18n;
 import com.director.i18n.DirectorLang;
 import com.director.ui.PanelId;
@@ -103,14 +104,19 @@ public class ContainerPanel extends AbstractPanel implements ContainerManager.Co
     @Override
     protected void doRender() {
         _containerTreeFocused = ImGui.isWindowFocused(ImGuiFocusedFlags.RootAndChildWindows);
-        handleKeyboardShortcuts();
+        boolean exporting = VideoExportManager.getInstance().isExporting();
+        if (!exporting) handleKeyboardShortcuts();
 
-        renderHeader();
-        ImGui.separator();
-        toolbar.render();
-        ImGui.separator();
-
-        renderResizableLayout();
+        if (exporting) ImGui.beginDisabled();
+        try {
+            renderHeader();
+            ImGui.separator();
+            toolbar.render();
+            ImGui.separator();
+            renderResizableLayout();
+        } finally {
+            if (exporting) ImGui.endDisabled();
+        }
         dialogs.render();
     }
 

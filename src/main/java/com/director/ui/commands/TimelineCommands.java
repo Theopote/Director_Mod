@@ -21,6 +21,9 @@ public interface TimelineCommands {
      * 缩放到全部内容
      */
     void zoomToFit();
+
+    /** 围绕当前视图中心缩放。正值放大，负值缩小。 */
+    void zoomBy(float wheel);
     
     /**
      * 滚动到播放头

@@ -4,6 +4,7 @@ import com.director.timeline.model.TimelineModel;
 import com.director.timeline.model.TimelineViewportState;
 import com.director.ui.timeline.render.TimelineRenderer;
 import imgui.ImGui;
+import imgui.flag.ImGuiMouseButton;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -28,6 +29,9 @@ public class TimelineNavigationHandler {
     private final TimelineModel model;
     private final TimelineViewportState viewportState;
     private float contentWidth;
+    private boolean middlePanning;
+    private float middleLastX;
+    private float middleLastY;
     
     // ========== 交互常量 ==========
     /** 滚轮检测阈值，小于此值忽略滚轮事件 */
@@ -75,15 +79,47 @@ public class TimelineNavigationHandler {
         boolean ctrl = ImGui.getIO().getKeyCtrl();
         boolean shift = ImGui.getIO().getKeyShift();
         float contentX = winX + TimelineRenderer.getLeftLabelWidth();
+        boolean overRuler = mouseY >= winY && mouseY <= winY + headerHeight;
 
-        if (ctrl) {
-            // Ctrl + 滚轮：缩放（以鼠标所在时间为中心）
+        if (ctrl || overRuler) {
+            // 标尺滚轮，以及 Ctrl + 滚轮：围绕鼠标缩放。轨道区域的普通滚轮仍留给纵向滚动。
             performZoom(wheel, mouseX, contentX);
         } else if (shift) {
-            // Shift + 滚轮：水平滚动
             performHorizontalScroll(wheel);
         }
-        // 普通滚轮交给子窗口做垂直滚动，不在这里处理
+    }
+
+    /** Keyboard zoom (= / -) around the view center. */
+    public void zoomByWheel(float wheel, float mouseX, float contentX) {
+        if (Math.abs(wheel) < WHEEL_THRESHOLD) return;
+        if (contentWidth <= 0f) contentWidth = 400f;
+        performZoom(wheel, mouseX, contentX);
+    }
+
+    /** Middle-button pan. Positive mouse deltas move the timeline with the cursor. */
+    public void pan(float deltaX, float deltaY) {
+        if (contentWidth <= 0f) contentWidth = 400f;
+        setScrollXClamped(viewportState.getScrollX() - deltaX);
+        viewportState.setScrollY(Math.max(0f, viewportState.getScrollY() - deltaY));
+    }
+
+    public void handleMiddlePan(float winX, float winY, float winW, float totalHeight) {
+        float mouseX = ImGui.getIO().getMousePosX();
+        float mouseY = ImGui.getIO().getMousePosY();
+        boolean inside = mouseX >= winX && mouseX <= winX + winW && mouseY >= winY && mouseY <= winY + totalHeight;
+        if (!inside || !ImGui.isMouseDown(ImGuiMouseButton.Middle)) {
+            middlePanning = false;
+            return;
+        }
+        if (!middlePanning) {
+            middlePanning = true;
+            middleLastX = mouseX;
+            middleLastY = mouseY;
+            return;
+        }
+        pan(mouseX - middleLastX, mouseY - middleLastY);
+        middleLastX = mouseX;
+        middleLastY = mouseY;
     }
 
     /**

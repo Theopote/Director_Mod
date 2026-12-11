@@ -269,6 +269,7 @@ public final class ActorPathController {
     }
 
     boolean beginAnchorDrag() {
+        if (com.director.export.video.VideoExportManager.getInstance().rejectDragDuringExport()) return false;
         if (!active || isEditingLocked() || selectedAnchorIndex < 0 || selectedAnchorIndex >= pathPoints.size()) return false;
         dragModel = DirectorServices.get().containerTimeline().getTimelineModel();
         if (dragModel == null) return false;

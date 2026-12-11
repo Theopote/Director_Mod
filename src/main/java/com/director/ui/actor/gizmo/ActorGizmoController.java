@@ -379,6 +379,10 @@ public final class ActorGizmoController {
      * <p>由 GizmoInteractionController 在拖动开始时调用
      */
     public void handleGizmoDragStart() {
+        if (com.director.export.video.VideoExportManager.getInstance().rejectDragDuringExport()) {
+            dragging = false;
+            return;
+        }
         if (dragging) return;
         resolveTargetTrack();
         if (targetActorId == null) {

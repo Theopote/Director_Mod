@@ -93,8 +93,7 @@ public class MoveClipKeyframeCommand extends BaseTimelineCommand {
 
     @Override
     public String getDescription() {
-        return String.format("移动关键帧: %s @ %.2fs -> %.2fs", 
-                clip != null ? clip.getLabel() : "未知", oldTime, newTime);
+        return com.director.ui.timeline.interaction.TimelineKeyframeMoves.describe(1, newTime - oldTime);
     }
 
     @Override

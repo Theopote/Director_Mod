@@ -2190,6 +2190,9 @@ public final class DirectorLang {
         public static final String DESC_GO_TO_START = "gui.director.shortcuts.desc.go_to_start";
         public static final String DESC_GO_TO_END = "gui.director.shortcuts.desc.go_to_end";
         public static final String DESC_TOGGLE_LOOP = "gui.director.shortcuts.desc.toggle_loop";
+        public static final String DESC_SET_IN = "gui.director.shortcuts.desc.set_in";
+        public static final String DESC_SET_OUT = "gui.director.shortcuts.desc.set_out";
+        public static final String DESC_TIMELINE_ZOOM = "gui.director.shortcuts.desc.timeline_zoom";
         public static final String DESC_TOOL_SELECT = "gui.director.shortcuts.desc.tool_select";
         public static final String DESC_TOOL_BOX_SELECT = "gui.director.shortcuts.desc.tool_box_select";
         public static final String DESC_TOOL_WAND = "gui.director.shortcuts.desc.tool_wand";
@@ -2216,6 +2219,9 @@ public final class DirectorLang {
         public static final String KEY_HOME = "gui.director.shortcuts.key.home";
         public static final String KEY_END = "gui.director.shortcuts.key.end";
         public static final String KEY_L = "gui.director.shortcuts.key.l";
+        public static final String KEY_I = "gui.director.shortcuts.key.i";
+        public static final String KEY_O = "gui.director.shortcuts.key.o";
+        public static final String KEY_EQUALS_MINUS = "gui.director.shortcuts.key.equals_minus";
         public static final String KEY_1_OR_V = "gui.director.shortcuts.key.1_or_v";
         public static final String KEY_2_OR_B = "gui.director.shortcuts.key.2_or_b";
         public static final String KEY_3 = "gui.director.shortcuts.key.3";
@@ -2248,6 +2254,7 @@ public final class DirectorLang {
         public static final String RANGE = "gui.director.status.range";
         public static final String SPEED = "gui.director.status.speed";
         public static final String LOOP = "gui.director.status.loop";
+        public static final String EXPORTING = "gui.director.status.exporting";
         public static final String PANELS = "gui.director.status.panels";
         public static final String CONTAINERS = "gui.director.status.containers";
         public static final String SAVE_FAILED = "gui.director.status.save_failed";

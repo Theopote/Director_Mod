@@ -229,6 +229,7 @@ public final class ActorBoneGizmoController {
     }
 
     void beginRotationGesture() {
+        if (com.director.export.video.VideoExportManager.getInstance().rejectDragDuringExport()) return;
         if (pending) cancelDraft();
         if (actorId == null || boneId == null
                 || ("root".equals(boneId) && activeBoneMode == GizmoMode.ROTATE)) return;

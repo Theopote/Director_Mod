@@ -49,6 +49,11 @@ public final class TimelineCommandsImpl implements TimelineCommands {
     }
 
     @Override
+    public void zoomBy(float wheel) {
+        if (timelinePanel != null) timelinePanel.zoomBySteps(wheel);
+    }
+
+    @Override
     public void scrollToPlayhead() {
         if (timelinePanel != null) {
             timelinePanel.scrollToPlayhead();

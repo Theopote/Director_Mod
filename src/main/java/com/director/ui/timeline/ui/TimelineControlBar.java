@@ -1,5 +1,6 @@
 package com.director.ui.timeline.ui;
 
+import com.director.export.video.VideoExportManager;
 import com.director.i18n.DirectorI18n;
 import com.director.i18n.DirectorLang;
 import com.director.ui.timeline.commands.TimelineCommandHistory;
@@ -127,6 +128,9 @@ public class TimelineControlBar {
      * 渲染控制栏
      */
     public void render() {
+        boolean exporting = VideoExportManager.getInstance().isExporting();
+        if (exporting) ImGui.beginDisabled();
+        try {
         pushControlBarStyle();
 
         // ========== 轨道管理按钮 ==========
@@ -407,6 +411,9 @@ public class TimelineControlBar {
         }
 
         ImGui.popStyleVar(2);
+        } finally {
+            if (exporting) ImGui.endDisabled();
+        }
     }
     
     /**

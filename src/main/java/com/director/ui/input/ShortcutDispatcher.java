@@ -114,6 +114,16 @@ public class ShortcutDispatcher {
             } else {
                 shortcut = ShortcutAction.CLEAR_SELECTION;
             }
+        } else if (!ctrlPressed && !shiftPressed && !altPressed
+                && com.director.ui.panels.TimelinePanel.isFocused()
+                && (key == GLFW.GLFW_KEY_EQUAL || key == GLFW.GLFW_KEY_KP_ADD
+                    || key == GLFW.GLFW_KEY_MINUS || key == GLFW.GLFW_KEY_KP_SUBTRACT)) {
+            shortcut = (key == GLFW.GLFW_KEY_MINUS || key == GLFW.GLFW_KEY_KP_SUBTRACT)
+                    ? ShortcutAction.TIMELINE_ZOOM_OUT : ShortcutAction.TIMELINE_ZOOM_IN;
+        } else if (!ctrlPressed && !shiftPressed && !altPressed
+                && com.director.ui.panels.TimelinePanel.isFocused()
+                && (key == GLFW.GLFW_KEY_I || key == GLFW.GLFW_KEY_O)) {
+            shortcut = key == GLFW.GLFW_KEY_I ? ShortcutAction.SET_IN_POINT : ShortcutAction.SET_OUT_POINT;
         } else if (key == GLFW.GLFW_KEY_DELETE && !ctrlPressed && !shiftPressed && !altPressed) {
             if (com.director.ui.panels.ContainerPanel.isContainerTreeFocused()) {
                 shortcut = ShortcutAction.CONTAINER_DELETE;
@@ -159,7 +169,8 @@ public class ShortcutDispatcher {
     private static boolean requiresTimelineFocus(ShortcutAction action) {
         return switch (action) {
             case TIMELINE_UNDO, TIMELINE_REDO, TIMELINE_DELETE, TIMELINE_CUT, TIMELINE_COPY, TIMELINE_PASTE,
-                 TIMELINE_CANCEL_INTERACTION, PLAY_PAUSE, GO_TO_START, GO_TO_END -> true;
+                 TIMELINE_CANCEL_INTERACTION, PLAY_PAUSE, GO_TO_START, GO_TO_END,
+                 SET_IN_POINT, SET_OUT_POINT, TIMELINE_ZOOM_IN, TIMELINE_ZOOM_OUT -> true;
             default -> false;
         };
     }

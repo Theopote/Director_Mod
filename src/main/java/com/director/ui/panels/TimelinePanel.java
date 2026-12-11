@@ -26,7 +26,9 @@ import com.director.ui.timeline.render.TimelineColors;
 import com.director.ui.timeline.render.TimelineRenderer;
 import com.director.ui.timeline.audio.TimelineAudioService;
 import com.director.ui.timeline.state.*;
+import com.director.ui.timeline.ui.CameraGraphEditor;
 import com.director.ui.timeline.ui.TimelineControlBar;
+import com.director.ui.timeline.ui.TimelineHistoryStrip;
 import com.director.timeline.model.season.SeasonKeyframe;
 import com.director.timeline.playback.camera.CameraRuntime;
 import com.director.timeline.playback.camera.TimelineCameraController;
@@ -116,6 +118,8 @@ public class TimelinePanel extends AbstractPanel
     private final TimelineInteractionManager interactionManager;
     private final TimelineInteractionHandler interactionHandler;
     private final TimelineControlBar controlBar;
+    private final TimelineHistoryStrip historyStrip = new TimelineHistoryStrip();
+    private final CameraGraphEditor cameraGraphEditor = new CameraGraphEditor();
     private final TimelineAudioService audioService = TimelineAudioService.getInstance();
     
     // ⭐ Facade 架构：命令门面（用于控制命令，如播放/暂停/跳转）
@@ -413,6 +417,15 @@ public class TimelinePanel extends AbstractPanel
         //ImGui.dummy(0f, UITheme.Spacing.ELEMENT_SPACING); // 4px: 分隔线到时间刻度栏的间距
         ImGui.popStyleVar(); // 恢复 ItemSpacing
 
+        boolean exporting = com.director.export.video.VideoExportManager.getInstance().isExporting();
+        if (exporting) ImGui.beginDisabled();
+        try {
+            cameraGraphEditor.render(model, commandHistory);
+            historyStrip.render(commandHistory);
+        } finally {
+            if (exporting) ImGui.endDisabled();
+        }
+
         // 4. 渲染时间线画布
         renderTimelineCanvas();
 
@@ -606,6 +619,10 @@ public class TimelinePanel extends AbstractPanel
         navigationHandler.handleMouseWheel(
                 layout.winX(), layout.winY(), layout.winW(),
                 layout.headerHeight(), layout.trackViewportHeight()
+        );
+        navigationHandler.handleMiddlePan(
+                layout.winX(), layout.winY(), layout.winW(),
+                layout.headerHeight() + layout.trackViewportHeight()
         );
 
         if (layout.trackViewportHeight() <= 0f) {
@@ -839,6 +856,13 @@ public class TimelinePanel extends AbstractPanel
         float inPoint = model.getInPoint();
         float outPoint = model.getOutPoint();
         boolean overlap = hasIn && hasOut && Math.abs(inPoint - outPoint) < 0.001f;
+        if (model.isLoopEnabled() && hasIn && hasOut && !overlap) {
+            float left = clamp(renderer.timeToX(Math.min(inPoint, outPoint), contentX), contentX, contentX + contentW);
+            float right = clamp(renderer.timeToX(Math.max(inPoint, outPoint), contentX), contentX, contentX + contentW);
+            if (right - left > 1f) {
+                drawList.addRectFilled(left, rulerTop, right, trackAreaBottom, TimelineColors.rgba(80, 210, 120, 36));
+            }
+        }
 
         if (hasIn) {
             renderPlaybackRangeGuide(
@@ -1686,6 +1710,13 @@ public class TimelinePanel extends AbstractPanel
             float availableWidth = ImGui.getContentRegionAvailX() - TimelineRenderer.getLeftLabelWidth();
             navigationHandler.fitToView(availableWidth);
         }
+    }
+
+    public void zoomBySteps(float wheel) {
+        if (navigationHandler == null) return;
+        float contentX = cachedContentX > 0f ? cachedContentX : TimelineRenderer.getLeftLabelWidth();
+        float pivot = contentX + Math.max(0f, cachedContentW) * 0.5f;
+        navigationHandler.zoomByWheel(wheel, pivot, contentX);
     }
 
     // ========== 工具方法 ==========

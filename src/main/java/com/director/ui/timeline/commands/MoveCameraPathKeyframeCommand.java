@@ -58,7 +58,7 @@ public class MoveCameraPathKeyframeCommand extends BaseTimelineCommand {
 
     @Override
     public String getDescription() {
-        return "移动自定义路径关键帧";
+        return com.director.ui.timeline.interaction.TimelineKeyframeMoves.describe(1, newTime - oldTime);
     }
 
     @Override

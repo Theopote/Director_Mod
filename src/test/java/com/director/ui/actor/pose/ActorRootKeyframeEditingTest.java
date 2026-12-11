@@ -327,4 +327,26 @@ class ActorRootKeyframeEditingTest {
         spawn.setMuted(false); model.setCurrentTime(6); assertNull(ActorRootKeyframeEditing.insert(model, owner, spawn));
         assertTrue(spawn.getKeyframes().isEmpty()); assertEquals(0, history.getUndoSize());
     }
+    @Test void undoPropertyEditThenMoveKeyframeKeepsTheSameKey() {
+        var spawn = add(new EntitySpawnClip("Spawn", 0, 5));
+        model.setCurrentTime(1);
+        var key = new EntityClipKeyframe(2, TimelineInterpolation.LINEAR);
+        key.setPosition(3, 4, 5);
+        key.setScale(2, 2, 2);
+        spawn.addKeyframe(key);
+        var expected = key.copy();
+        assertTrue(ActorRootKeyframeEditing.updateExisting(model, owner, spawn, key, expected, 4,
+                key.getPosition(), key.getRotation(), new Vector3f(3), TimelineInterpolation.STEP));
+        assertTrue(history.undo());
+        assertEquals(new Vector3f(2), key.getScale());
+        var timelineClip = owner.getClips().stream()
+                .filter(clip -> clip instanceof com.director.timeline.model.entity.EntityTimelineClip entity && entity.getEntityClip() == spawn)
+                .findFirst().orElseThrow();
+        assertEquals(TimelineCommand.Result.APPLIED, history.executeCommand(
+                new MoveClipKeyframeCommand(model, owner, timelineClip, key, key.getTime(), 3f)));
+        assertSame(key, spawn.getKeyframes().get(0));
+        assertSame(key, timelineClip.getClipKeyframes().get(0));
+        assertEquals(3f, key.getTime(), 0.0001f);
+        assertEquals(new Vector3f(2), key.getScale());
+    }
 }

@@ -53,6 +53,8 @@ public final class VideoExportManager {
     private VideoExportManager() {}
 
     private boolean editingNoticeSent;
+    private volatile float exportProgress;
+    private volatile String exportMessage = "";
 
     public boolean blockEditingDuringExport() {
         if (!isExporting()) return false;
@@ -70,6 +72,52 @@ public final class VideoExportManager {
 
     public boolean isExporting() {
         return exporting.get();
+    }
+
+    public float getExportProgress() {
+        return exportProgress;
+    }
+
+    public String getExportMessage() {
+        return exportMessage == null ? "" : exportMessage;
+    }
+
+    /** Rejects a gizmo gesture that started during export and tells the player immediately. */
+    public boolean rejectDragDuringExport() {
+        if (!isExporting()) return false;
+        try {
+            var client = net.minecraft.client.MinecraftClient.getInstance();
+            if (client != null && client.player != null) {
+                client.execute(() -> {
+                    if (client.player != null) client.player.sendMessage(net.minecraft.text.Text.literal(
+                            DirectorI18n.translate("gui.director.video_export.drag_disabled")), true);
+                });
+            }
+        } catch (Throwable ignored) {
+            // The drag is still rejected when the client cannot show the action-bar line.
+        }
+        return true;
+    }
+
+    private ProgressListener observe(ProgressListener downstream) {
+        return new ProgressListener() {
+            @Override public void onProgress(float progress01, String message) {
+                exportProgress = progress01;
+                exportMessage = message == null ? "" : message;
+                downstream.onProgress(progress01, message);
+            }
+
+            @Override public void onCompleted(boolean success, String errorMessage) {
+                if (success) exportProgress = 1f;
+                if (errorMessage != null && !errorMessage.isBlank()) exportMessage = errorMessage;
+                downstream.onCompleted(success, errorMessage);
+            }
+
+            @Override public void onCanceled(String message) {
+                if (message != null) exportMessage = message;
+                downstream.onCanceled(message);
+            }
+        };
     }
 
     public synchronized void requestCancel() {
@@ -109,24 +157,27 @@ public final class VideoExportManager {
     public synchronized void start(VideoExportSettings settings, ProgressListener listener) {
         Objects.requireNonNull(settings, "settings");
         Objects.requireNonNull(listener, "listener");
+        final ProgressListener observed = observe(listener);
 
         if (exporting.get()) {
             LOGGER.warn("[VideoExport] 已有导出任务在运行，忽略 start()");
             // 重要：不要“静默忽略”，否则 UI 看起来像“点了没反应”
-            listener.onCompleted(false, DirectorI18n.translate("gui.director.video_export.progress.busy"));
+            observed.onCompleted(false, DirectorI18n.translate("gui.director.video_export.progress.busy"));
             return;
         }
         if (hasActiveEditorInteraction()) {
-            listener.onCompleted(false, DirectorI18n.translate("gui.director.video_export.finish_drag"));
+            observed.onCompleted(false, DirectorI18n.translate("gui.director.video_export.finish_drag"));
             return;
         }
         if (!settings.validate()) {
-            listener.onCompleted(false, settings.validationError());
+            observed.onCompleted(false, settings.validationError());
             return;
         }
 
         final VideoExportSettings snapshot = settings.copy();
         editingNoticeSent = false;
+        exportProgress = 0f;
+        exportMessage = DirectorI18n.translate("gui.director.video_export.progress.preparing");
         cancelRequested.set(false);
         exporting.set(true);
 
@@ -171,7 +222,7 @@ public final class VideoExportManager {
                         snapshot.width, snapshot.height, snapshot.fps, snapshot.format, snapshot.outputPath);
                 new VideoExportTask(snapshot, new ProgressListener() {
                     @Override public void onProgress(float progress, String message) {
-                        listener.onProgress(progress, message);
+                        observed.onProgress(progress, message);
                     }
                     @Override public void onCompleted(boolean success, String error) {
                         outcome.set(new Outcome(success, false, error));
@@ -234,8 +285,8 @@ public final class VideoExportManager {
                         }
                     }
                     Outcome result = outcome.get();
-                    if (result.canceled()) listener.onCanceled(result.error());
-                    else listener.onCompleted(result.success(), result.error());
+                    if (result.canceled()) observed.onCanceled(result.error());
+                    else observed.onCompleted(result.success(), result.error());
                 };
                 var client = net.minecraft.client.MinecraftClient.getInstance();
                 if (client != null) {
@@ -250,8 +301,8 @@ public final class VideoExportManager {
                         exporting.set(false);
                         activeEncoder = null;
                         Outcome result = outcome.get();
-                        if (result.canceled()) listener.onCanceled(result.error());
-                        else listener.onCompleted(result.success(), result.error());
+                        if (result.canceled()) observed.onCanceled(result.error());
+                        else observed.onCompleted(result.success(), result.error());
                     }
                 } else {
                     var frozen = frozenTimeline.get();
@@ -260,8 +311,8 @@ public final class VideoExportManager {
                     exporting.set(false);
                     activeEncoder = null;
                     Outcome result = outcome.get();
-                    if (result.canceled()) listener.onCanceled(result.error());
-                    else listener.onCompleted(result.success(), result.error());
+                    if (result.canceled()) observed.onCanceled(result.error());
+                    else observed.onCompleted(result.success(), result.error());
                 }
             }
         }, "Director-VideoExport");

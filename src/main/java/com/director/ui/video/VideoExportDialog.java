@@ -4,6 +4,8 @@ import com.director.core.DirectorServices;
 import com.director.i18n.DirectorI18n;
 import net.fabricmc.loader.api.FabricLoader;
 import com.director.export.video.FFmpegLocator;
+import com.director.export.video.VideoExportManager;
+import com.director.export.video.VideoExportQueue;
 import com.director.export.video.VideoExportSettings;
 import com.director.ui.DirectorUIManager;
 import com.director.ui.theme.Icons;
@@ -383,28 +385,9 @@ public final class VideoExportDialog {
         }
 
         if (ImGui.button(Icons.EXPORT + " " + tr("start"), 160, UITheme.Spacing.BUTTON_HEIGHT)) {
-            settings.outputPath = outputPathBuffer.get().trim();
-            TimelineModel exportModel = DirectorServices.get().containerTimeline().getTimelineModel();
-            String validation = net.minecraft.client.MinecraftClient.getInstance().world == null
-                    ? tr("world_unavailable") : settings.validationError(exportModel == null ? 10f : exportModel.getDuration());
-            if (validation == null) {
-                validation = com.director.export.video.ExportDiskSpace.error(settings,
-                        exportModel == null ? 10f : exportModel.getDuration());
-            }
-            if (validation == null && settings.format == VideoExportSettings.FORMAT_PNG_SEQUENCE) {
-                try { com.director.export.video.PngSequenceEncoder.validateExistingTarget(settings.getOutputPathAsPath()); }
-                catch (java.io.IOException | RuntimeException failure) { validation = failure.getMessage(); }
-            }
-            if (validation == null && settings.format == VideoExportSettings.FORMAT_H264_MP4) {
-                try { com.director.export.video.FFmpegVideoEncoder.validateExistingTarget(settings.getOutputPathAsPath()); }
-                catch (java.io.IOException | RuntimeException failure) {
-                    validation = failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage();
-                }
-            }
+            String validation = rejectionReason();
             if (validation != null) {
                 lastError = validation;
-            } else if (settings.format == VideoExportSettings.FORMAT_H264_MP4 && !ensureFFmpegReady()) {
-                lastError = tr("ffmpeg_not_ready", ffmpegError != null ? ffmpegError : tr("unknown_error"));
             } else if (uiManager == null) {
                 lastError = tr("ui_unavailable");
             } else {
@@ -424,11 +407,73 @@ public final class VideoExportDialog {
         }
 
         ImGui.sameLine();
+        if (ImGui.button(tr("enqueue"), 120, UITheme.Spacing.BUTTON_HEIGHT)) {
+            String validation = rejectionReason();
+            if (validation != null) {
+                lastError = validation;
+            } else {
+                ExistingTarget existing = findExistingOutputTarget();
+                if (existing != null) {
+                    lastError = existing.warningMessage;
+                } else if (VideoExportQueue.get().enqueue(settings)) {
+                    lastError = null;
+                } else {
+                    lastError = settings.validationError();
+                }
+            }
+        }
+
+        ImGui.sameLine();
 
         if (ImGui.button(tr("cancel"), 120, UITheme.Spacing.BUTTON_HEIGHT)) {
             lastError = null;
             ImGui.closeCurrentPopup();
         }
+
+        boolean exporting = VideoExportManager.getInstance().isExporting();
+        int queued = VideoExportQueue.get().size();
+        if (exporting || queued == 0) ImGui.beginDisabled();
+        if (ImGui.button(tr("start_queue"), 120, UITheme.Spacing.BUTTON_HEIGHT) && uiManager != null && !exporting) {
+            uiManager.startNextQueuedExport();
+        }
+        if (exporting || queued == 0) ImGui.endDisabled();
+        ImGui.sameLine();
+        if (queued == 0) ImGui.beginDisabled();
+        if (ImGui.button(tr("clear_queue"), 120, UITheme.Spacing.BUTTON_HEIGHT)) VideoExportQueue.get().clear();
+        if (queued == 0) ImGui.endDisabled();
+        ImGui.textDisabled(tr("queue"));
+        var queuedPaths = VideoExportQueue.get().outputPaths();
+        if (queuedPaths.isEmpty()) ImGui.textDisabled(tr("queue_empty"));
+        for (int index = 0; index < queuedPaths.size(); index++) {
+            ImGui.bulletText((index + 1) + ". " + queuedPaths.get(index));
+        }
+    }
+
+    /** Same checks the start button used before the overwrite confirmation. */
+    private static String rejectionReason() {
+        settings.outputPath = outputPathBuffer.get().trim();
+        TimelineModel exportModel = DirectorServices.get().containerTimeline().getTimelineModel();
+        String validation = net.minecraft.client.MinecraftClient.getInstance().world == null
+                ? tr("world_unavailable") : settings.validationError(exportModel == null ? 10f : exportModel.getDuration());
+        if (validation == null) {
+            validation = com.director.export.video.ExportDiskSpace.error(settings,
+                    exportModel == null ? 10f : exportModel.getDuration());
+        }
+        if (validation == null && settings.format == VideoExportSettings.FORMAT_PNG_SEQUENCE) {
+            try { com.director.export.video.PngSequenceEncoder.validateExistingTarget(settings.getOutputPathAsPath()); }
+            catch (java.io.IOException | RuntimeException failure) { validation = failure.getMessage(); }
+        }
+        if (validation == null && settings.format == VideoExportSettings.FORMAT_H264_MP4) {
+            try { com.director.export.video.FFmpegVideoEncoder.validateExistingTarget(settings.getOutputPathAsPath()); }
+            catch (java.io.IOException | RuntimeException failure) {
+                validation = failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage();
+            }
+        }
+        if (validation != null) return validation;
+        if (settings.format == VideoExportSettings.FORMAT_H264_MP4 && !ensureFFmpegReady()) {
+            return tr("ffmpeg_not_ready", ffmpegError != null ? ffmpegError : tr("unknown_error"));
+        }
+        return null;
     }
 
     private static void renderOverwriteConfirmPopupIfNeeded(DirectorUIManager uiManager) {

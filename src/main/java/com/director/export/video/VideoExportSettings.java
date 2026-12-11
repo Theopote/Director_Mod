@@ -31,8 +31,15 @@ public class VideoExportSettings implements Cloneable {
     public float supersampling = 1f;
     public boolean waitForScene = false;
     public int sceneTimeoutSeconds = 60;
+    public boolean resumeSequence = false;
+    public boolean transparentBackground = false;
+    public boolean exportDepth = false;
+    /** Filled from the frozen project on the client thread, never edited by the dialog. */
+    public transient String exportIdentity = "";
 
-    public boolean usesOffscreenRendering() { return nativeResolution || supersampling > 1f; }
+    public boolean usesOffscreenRendering() { return nativeResolution || supersampling > 1f
+            || format == FORMAT_PNG_SEQUENCE || transparentBackground || exportDepth; }
+    public boolean isVideo() { return format == FORMAT_H264_MP4 || format == FORMAT_WEBM; }
     public int renderWidth() { return (int) Math.ceil(width * (double) supersampling); }
     public int renderHeight() { return (int) Math.ceil(height * (double) supersampling); }
 
@@ -63,6 +70,7 @@ public class VideoExportSettings implements Cloneable {
     public static final int FORMAT_H264_MP4 = 0;
     public static final int FORMAT_PNG_SEQUENCE = 1;
     public static final int FORMAT_PNG_STILL = 2;
+    public static final int FORMAT_WEBM = 3;
 
     /** Exact timeline time for a still; no synthetic end time or FPS rounding. */
     public float stillTime = 0f;
@@ -166,7 +174,10 @@ public class VideoExportSettings implements Cloneable {
         if (sceneTimeoutSeconds < 10 || sceneTimeoutSeconds > 300)
             return "gui.director.video_export.error.scene_timeout";
         if (fps < 1 || fps > 240) return "gui.director.video_export.error.fps";
-        if (format != FORMAT_H264_MP4 && format != FORMAT_PNG_SEQUENCE && format != FORMAT_PNG_STILL) return "gui.director.video_export.error.format";
+        if (format != FORMAT_H264_MP4 && format != FORMAT_PNG_SEQUENCE && format != FORMAT_PNG_STILL && format != FORMAT_WEBM) return "gui.director.video_export.error.format";
+        if (resumeSequence && format != FORMAT_PNG_SEQUENCE) return "gui.director.video_export.error.sequence_only";
+        if (exportDepth && format != FORMAT_PNG_SEQUENCE) return "gui.director.video_export.error.sequence_only";
+        if (transparentBackground && format == FORMAT_H264_MP4) return "gui.director.video_export.error.alpha_format";
         if (format == FORMAT_PNG_STILL && (!Float.isFinite(stillTime) || stillTime < 0)) return "gui.director.video_export.error.still_time";
         if (rangeMode != RANGE_TIMELINE && rangeMode != RANGE_CUSTOM) return "gui.director.video_export.error.range_mode";
         if (cameraMode != CAMERA_PLAYER && cameraMode != CAMERA_TRACK) return "gui.director.video_export.error.camera_mode";
@@ -177,7 +188,7 @@ public class VideoExportSettings implements Cloneable {
                 return "gui.director.video_export.error.frame_range";
             }
         }
-        if (format == FORMAT_H264_MP4) {
+        if (isVideo()) {
             if ((width & 1) != 0 || (height & 1) != 0) return "gui.director.video_export.error.mp4_dimensions";
             if (x264Crf < 0 || x264Crf > 51) return "gui.director.video_export.error.crf";
             if (x264Preset == null || !java.util.Set.of("ultrafast", "superfast", "veryfast", "faster", "fast",
@@ -192,6 +203,7 @@ public class VideoExportSettings implements Cloneable {
         if (path == null || path.getFileName() == null) return "gui.director.video_export.error.path";
         String name = path.getFileName().toString().toLowerCase(java.util.Locale.ROOT);
         if (format == FORMAT_H264_MP4 && !name.endsWith(".mp4")) return "gui.director.video_export.error.mp4_extension";
+        if (format == FORMAT_WEBM && !name.endsWith(".webm")) return "gui.director.video_export.error.webm_extension";
         if (format == FORMAT_PNG_STILL && !name.endsWith(".png")) return "gui.director.video_export.error.png_extension";
         int dot = name.lastIndexOf('.');
         if (format == FORMAT_PNG_SEQUENCE && (name.isBlank() || dot == 0 || name.equals("..")))

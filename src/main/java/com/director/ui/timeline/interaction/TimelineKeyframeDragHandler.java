@@ -1,7 +1,9 @@
 package com.director.ui.timeline.interaction;
 
+import com.director.ui.timeline.commands.BatchMoveKeyframeTimesCommand;
 import com.director.ui.timeline.commands.MoveAutomationKeyframeBetweenTracksCommand;
 import com.director.ui.timeline.commands.MoveAutomationKeyframeCommand;
+import com.director.ui.timeline.commands.TimelineCommand;
 import com.director.ui.timeline.commands.TimelineCommandHistory;
 import com.director.ui.timeline.interaction.TimelineDragHandles.AutomationKeyframeHandle;
 import com.director.ui.timeline.interaction.TimelineDragHandles.KeyframeHandle;
@@ -18,6 +20,8 @@ import imgui.ImGui;
 import imgui.ImGuiIO;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import java.util.List;
 
 /**
  * 关键帧（片段内与轨道级自动化）的点击与拖动逻辑。
@@ -43,6 +47,7 @@ public final class TimelineKeyframeDragHandler {
     private final TimelineSnapGuideState snapGuideState;
     private final Callbacks callbacks;
     private final SelectionSync selectionSync;
+    private List<TimelineKeyframeMoves.Move> groupPreview = List.of();
 
     public TimelineKeyframeDragHandler(
             TimelineModel model,
@@ -62,14 +67,13 @@ public final class TimelineKeyframeDragHandler {
     }
 
     public float getDraggedClipKeyframeTime(TimelineClip clip, float keyframeTime) {
-        if (clip == null || interactionManager.getCurrentMode() != InteractionMode.DRAG_KEYFRAME) {
+        if (clip == null || interactionManager == null || interactionManager.getCurrentMode() != InteractionMode.DRAG_KEYFRAME) {
             return -1f;
         }
-        Object active = interactionManager.getActiveObject();
-        if (active instanceof KeyframeHandle handle && handle.clip == clip) {
-            float originalTime = interactionManager.getDragStartValue();
-            if (Math.abs(originalTime - keyframeTime) < 0.001f) {
-                return handle.currentTime;
+        for (TimelineKeyframeMoves.Move move : groupPreview) {
+            if (move.kind() == TimelineKeyframeMoves.Kind.CLIP && move.clip() == clip
+                    && Math.abs(move.oldTime() - keyframeTime) < 0.001f) {
+                return move.newTime();
             }
         }
         return -1f;
@@ -88,12 +92,9 @@ public final class TimelineKeyframeDragHandler {
             }
         }
 
-        if (interactionManager.getCurrentMode() == InteractionMode.DRAG_AUTOMATION_KEYFRAME) {
-            Object active = interactionManager.getActiveObject();
-            if (active instanceof AutomationKeyframeHandle handle) {
-                if (handle.keyframe == keyframe || handle.keyframe.getId().equals(keyframe.getId())) {
-                    return handle.currentTime;
-                }
+        if (interactionManager != null && interactionManager.getCurrentMode() == InteractionMode.DRAG_AUTOMATION_KEYFRAME) {
+            for (TimelineKeyframeMoves.Move move : groupPreview) {
+                if (move.key() == keyframe) return move.newTime();
             }
         }
         return -1f;
@@ -158,6 +159,10 @@ public final class TimelineKeyframeDragHandler {
         }
 
         if (isDoubleClick) {
+            if (keyframe instanceof CameraKeyframe cameraKeyframe) {
+                recallCameraKeyframe(cameraKeyframe);
+                return;
+            }
             deleteAutomationKeyframe(track, keyframe);
             return;
         }
@@ -220,6 +225,8 @@ public final class TimelineKeyframeDragHandler {
         }
 
         handle.currentTime = newTime;
+        groupPreview = TimelineKeyframeMoves.clipMoves(
+                model, handle.clip, handle.keyframe, interactionManager.getDragStartValue(), newTime);
         callbacks.onDataChanged();
     }
 
@@ -293,6 +300,8 @@ public final class TimelineKeyframeDragHandler {
         }
 
         handle.currentTime = newTime;
+        groupPreview = TimelineKeyframeMoves.automationMoves(
+                model, handle.currentTrack, handle.keyframe, interactionManager.getDragStartValue(), newTime);
 
         if (handle.keyframe instanceof CameraKeyframe) {
             com.director.timeline.playback.camera.TimelineCameraController.getInstance().previewAt(newTime);
@@ -304,10 +313,14 @@ public final class TimelineKeyframeDragHandler {
         if (mode == InteractionMode.DRAG_KEYFRAME && obj instanceof KeyframeHandle handle) {
             float originalTime = interactionManager.getDragStartValue();
             float finalTime = handle.currentTime;
-            if (Math.abs(finalTime - originalTime) > 0.001f) {
-                commandHistory.executeCommand(
-                        new com.director.ui.timeline.commands.MoveClipKeyframeCommand(
-                                model, handle.track, handle.clip, handle.keyframe, originalTime, finalTime));
+            List<TimelineKeyframeMoves.Move> group = groupPreview;
+            groupPreview = List.of();
+            if (!commitGroup(group, finalTime - originalTime)) {
+                if (Math.abs(finalTime - originalTime) > 0.001f) {
+                    commandHistory.executeCommand(
+                            new com.director.ui.timeline.commands.MoveClipKeyframeCommand(
+                                    model, handle.track, handle.clip, handle.keyframe, originalTime, finalTime));
+                }
             }
             callbacks.onDataChanged();
             LOGGER.debug("[Timeline] 关键帧拖动完成 {} -> {}", originalTime, finalTime);
@@ -318,26 +331,29 @@ public final class TimelineKeyframeDragHandler {
             float originalTime = interactionManager.getDragStartValue();
             float finalTime = handle.currentTime;
             boolean trackChanged = handle.currentTrack != handle.originalTrack;
+            List<TimelineKeyframeMoves.Move> group = groupPreview;
+            groupPreview = List.of();
 
             if (handle.keyframe instanceof com.director.timeline.model.audio.AudioEvent && trackChanged) {
                 commandHistory.executeCommand(
                         new MoveAutomationKeyframeBetweenTracksCommand(
                                 model, handle.originalTrack, handle.currentTrack, handle.keyframe, originalTime, finalTime));
-            } else if (handle.keyframe instanceof CameraKeyframe cameraKeyframe
-                    && handle.currentTrack != null
-                    && handle.currentTrack.findCustomPathClipForKeyframe(cameraKeyframe) != null
-                    && Math.abs(finalTime - originalTime) > 0.001f) {
-                commandHistory.executeCommand(
-                        new com.director.ui.timeline.commands.MoveCameraPathKeyframeCommand(
-                                model,
-                                handle.currentTrack.findCustomPathClipForKeyframe(cameraKeyframe),
-                                cameraKeyframe,
-                                originalTime,
-                                finalTime));
-            } else if (Math.abs(finalTime - originalTime) > 0.001f) {
-                commandHistory.executeCommand(
-                        new MoveAutomationKeyframeCommand(
-                                model, handle.currentTrack, handle.keyframe, originalTime, finalTime));
+            } else if (!commitGroup(group, finalTime - originalTime) && Math.abs(finalTime - originalTime) > 0.001f) {
+                if (handle.keyframe instanceof CameraKeyframe cameraKeyframe
+                        && handle.currentTrack != null
+                        && handle.currentTrack.findCustomPathClipForKeyframe(cameraKeyframe) != null) {
+                    commandHistory.executeCommand(
+                            new com.director.ui.timeline.commands.MoveCameraPathKeyframeCommand(
+                                    model,
+                                    handle.currentTrack.findCustomPathClipForKeyframe(cameraKeyframe),
+                                    cameraKeyframe,
+                                    originalTime,
+                                    finalTime));
+                } else {
+                    commandHistory.executeCommand(
+                            new MoveAutomationKeyframeCommand(
+                                    model, handle.currentTrack, handle.keyframe, originalTime, finalTime));
+                }
             }
 
             callbacks.onDataChanged();
@@ -346,6 +362,25 @@ public final class TimelineKeyframeDragHandler {
         }
 
         return false;
+    }
+
+    private void recallCameraKeyframe(CameraKeyframe keyframe) {
+        if (keyframe == null || model == null || model.isScrubbing()
+                || com.director.export.video.VideoExportManager.getInstance().isExporting()) return;
+        model.setPlaying(false);
+        model.setCurrentTime(keyframe.getTime());
+        model.selectItem(keyframe, false);
+        if (selectionSync != null) selectionSync.syncPropertiesSelection(keyframe);
+        com.director.timeline.playback.camera.TimelineCameraController.getInstance().previewKeyframeDirect(keyframe);
+        if (callbacks != null) callbacks.onDataChanged();
+    }
+
+    private boolean commitGroup(List<TimelineKeyframeMoves.Move> group, float delta) {
+        if (group == null || group.stream().filter(move -> Float.compare(move.oldTime(), move.newTime()) != 0).count() < 2) {
+            return false;
+        }
+        TimelineCommand.Result result = commandHistory.executeCommand(new BatchMoveKeyframeTimesCommand(model, group, delta));
+        return result == TimelineCommand.Result.APPLIED;
     }
 
     boolean deleteAutomationKeyframe(TimelineTrack track, TimelineSelectable keyframe) {

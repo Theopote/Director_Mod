@@ -274,6 +274,8 @@ public final class ShortcutBindings {
         playback.add(formatShortcut(DirectorLang.Shortcuts.KEY_HOME, DirectorLang.Shortcuts.DESC_GO_TO_START));
         playback.add(formatShortcut(DirectorLang.Shortcuts.KEY_END, DirectorLang.Shortcuts.DESC_GO_TO_END));
         playback.add(formatShortcut(DirectorLang.Shortcuts.KEY_L, DirectorLang.Shortcuts.DESC_TOGGLE_LOOP));
+        playback.add(formatShortcut(DirectorLang.Shortcuts.KEY_I, DirectorLang.Shortcuts.DESC_SET_IN));
+        playback.add(formatShortcut(DirectorLang.Shortcuts.KEY_O, DirectorLang.Shortcuts.DESC_SET_OUT));
         categories.put(tr(DirectorLang.Shortcuts.CATEGORY_PLAYBACK), playback);
 
         List<String> tools = new ArrayList<>();
@@ -294,6 +296,7 @@ public final class ShortcutBindings {
         List<String> timeline = new ArrayList<>();
         timeline.add(tr("gui.director.shortcuts.pose_key_help"));
         timeline.add(tr("gui.director.shortcuts.pose_navigation_help"));
+        timeline.add(formatShortcut(DirectorLang.Shortcuts.KEY_EQUALS_MINUS, DirectorLang.Shortcuts.DESC_TIMELINE_ZOOM));
         timeline.add(formatShortcut(DirectorLang.Shortcuts.KEY_CTRL_Z, DirectorLang.Shortcuts.DESC_TIMELINE_UNDO));
         timeline.add(formatShortcut(DirectorLang.Shortcuts.KEY_CTRL_Y, DirectorLang.Shortcuts.DESC_TIMELINE_REDO));
         timeline.add(formatShortcut(DirectorLang.Shortcuts.KEY_CTRL_X, DirectorLang.Shortcuts.DESC_TIMELINE_CUT));

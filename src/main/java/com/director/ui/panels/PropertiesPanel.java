@@ -1,5 +1,6 @@
 package com.director.ui.panels;
 
+import com.director.export.video.VideoExportManager;
 import com.director.ui.feedback.InlineNotice;
 import com.director.actor.ActorRegistryManager;
 import com.director.core.DirectorServices;
@@ -202,9 +203,12 @@ public class PropertiesPanel extends AbstractPanel implements ICommandsAware {
     protected void doRender() {
         OrbitPathClipPropertyAdapter previous = orbitInspector;
         orbitInspector = null;
+        boolean exporting = VideoExportManager.getInstance().isExporting();
+        if (exporting) ImGui.beginDisabled();
         try {
             renderInspector();
         } finally {
+            if (exporting) ImGui.endDisabled();
             if (previous != null && previous != orbitInspector) {
                 previous.finishEditing();
             }

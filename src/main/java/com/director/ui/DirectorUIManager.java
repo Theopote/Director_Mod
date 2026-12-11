@@ -18,6 +18,7 @@ import com.director.ui.coordinator.UIDialogCoordinator;
 import com.director.ui.imgui.ImGuiUtils;
 import com.director.ui.properties.PropertyAdapterBootstrap;
 import com.director.export.video.VideoExportManager;
+import com.director.export.video.VideoExportQueue;
 import com.director.export.video.VideoExportSettings;
 import com.director.export.video.VideoRenderPipeline;
 import com.director.ui.video.VideoExportDialog;
@@ -704,8 +705,10 @@ public class DirectorUIManager {
             @Override
             public void onCompleted(boolean success, String errorMessage) {
                 if (success) {
+                    videoExportProgressOverlay.rememberCompletedOutput(settings.outputPath);
                     videoExportProgressOverlay.setFinished(true, DirectorI18n.translate("gui.director.video_export.progress.status_done"));
                     LOGGER.info("[VideoExport] 导出完成: {}", settings.outputPath);
+                    if (!VideoExportQueue.get().isEmpty()) startNextQueuedExport();
                 } else {
                     String msg = errorMessage != null ? errorMessage : DirectorI18n.translate("gui.director.video_export.progress.status_failed");
                     // 失败时不要立刻 hide，否则用户会感觉“点了没反应”
@@ -714,6 +717,14 @@ public class DirectorUIManager {
                 }
             }
         });
+    }
+
+    /** Starts the next queued job when nothing is exporting. A rejected start stays in the queue. */
+    public void startNextQueuedExport() {
+        VideoExportSettings next = VideoExportQueue.get().peek();
+        if (next == null || VideoExportManager.getInstance().isExporting()) return;
+        startVideoExport(next);
+        if (VideoExportManager.getInstance().isExporting()) VideoExportQueue.get().dropFirst();
     }
 
     /**

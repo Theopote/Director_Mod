@@ -52,6 +52,18 @@ public enum ShortcutAction {
     
     /** 切换循环播放 */
     TOGGLE_LOOP,
+
+    /** 把播放头时间设为入点 */
+    SET_IN_POINT,
+
+    /** 把播放头时间设为出点 */
+    SET_OUT_POINT,
+
+    /** 时间线聚焦时放大 */
+    TIMELINE_ZOOM_IN,
+
+    /** 时间线聚焦时缩小 */
+    TIMELINE_ZOOM_OUT,
     
     // ==================== 工具切换 ====================
     

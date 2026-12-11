@@ -92,6 +92,10 @@ public final class ShortcutActions {
                     commands.playback().toggleLoop();
                     LOGGER.debug("[ShortcutActions] 执行: TOGGLE_LOOP");
                 }
+                case SET_IN_POINT -> commands.playback().setInPoint();
+                case SET_OUT_POINT -> commands.playback().setOutPoint();
+                case TIMELINE_ZOOM_IN -> commands.timeline().zoomBy(1f);
+                case TIMELINE_ZOOM_OUT -> commands.timeline().zoomBy(-1f);
                 
                 // ==================== 工具切换 ====================
                 case TOOL_SELECT -> {

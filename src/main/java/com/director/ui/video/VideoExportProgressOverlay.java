@@ -23,6 +23,7 @@ public final class VideoExportProgressOverlay {
     private volatile Status status = Status.RUNNING;
     private volatile long startedAt;
     private volatile long elapsedAtFinish;
+    private volatile String completedOutput;
 
     public boolean isVisible() {
         return visible;
@@ -45,6 +46,10 @@ public final class VideoExportProgressOverlay {
         if (status != Status.RUNNING) return;
         progress = Math.clamp(p, 0f, 1f);
         message = (msg != null) ? msg : "";
+    }
+
+    public void rememberCompletedOutput(String path) {
+        completedOutput = path;
     }
 
     public synchronized void setFinished(boolean success, String msg) {
@@ -115,12 +120,30 @@ public final class VideoExportProgressOverlay {
                 }
                 ImGui.endDisabled();
             } else {
+                if (current == Status.SUCCEEDED && completedOutput != null && !completedOutput.isBlank()) {
+                    if (ImGui.button(DirectorI18n.translate("gui.director.video_export.open_folder"))) {
+                        openContainingFolder(completedOutput);
+                    }
+                    ImGui.sameLine();
+                }
                 if (ImGui.button(Icons.CLOSE + " " + DirectorI18n.translate("gui.director.video_export.progress.close"))) {
                     hide();
                 }
             }
         }
         ImGui.end();
+    }
+
+    private static void openContainingFolder(String output) {
+        try {
+            java.nio.file.Path path = java.nio.file.Path.of(output.trim());
+            java.nio.file.Path folder = java.nio.file.Files.isDirectory(path) ? path : path.getParent();
+            if (folder != null && java.awt.Desktop.isDesktopSupported()) {
+                java.awt.Desktop.getDesktop().open(folder.toFile());
+            }
+        } catch (Exception ignored) {
+            // The progress window stays open when the folder cannot be shown.
+        }
     }
 }
 

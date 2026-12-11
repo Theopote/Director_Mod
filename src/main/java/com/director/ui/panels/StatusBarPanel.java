@@ -1,5 +1,6 @@
 package com.director.ui.panels;
 
+import com.director.export.video.VideoExportManager;
 import com.director.core.DirectorServices;
 import com.director.core.container.visibility.ContainerVisibilityFeedback;
 import com.director.core.container.ContainerStatusFeedback;
@@ -153,6 +154,13 @@ public class StatusBarPanel extends AbstractPanel implements IPanelRegistryAware
     }
 
     private void renderLeftStatus(float limit) {
+        var export = VideoExportManager.getInstance();
+        if (export.isExporting()) {
+            String message = export.getExportMessage();
+            String label = DirectorI18n.translate(Status.EXPORTING, Math.round(export.getExportProgress() * 100f));
+            if (message != null && !message.isBlank()) label = label + " · " + message;
+            segment(limit, label, UITheme.Semantic.WARNING);
+        }
         if (commands != null && commands.playback() != null) {
             var playback = commands.playback();
             boolean playing = playback.isPlaying();

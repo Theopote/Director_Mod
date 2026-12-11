@@ -188,6 +188,37 @@ public class TimelineCommandHistory {
     public void setMaxHistorySize(int size) {
         this.maxHistorySize = Math.max(10, size);
     }
+
+    public record HistoryRow(String description, boolean current, boolean future, int distance) {}
+
+    /** Newest 30 steps, oldest first. distance &lt; 0 undoes, distance &gt; 0 redoes. */
+    public List<HistoryRow> visibleHistory(int limit) {
+        int capped = Math.max(1, limit);
+        int undoCount = undoStack.size();
+        int total = undoCount + redoStack.size();
+        int start = Math.max(0, total - capped);
+        int current = undoCount - 1;
+        List<HistoryRow> rows = new ArrayList<>();
+        for (int index = start; index < total; index++) {
+            String description = index < undoCount
+                    ? undoStack.get(index).getDescription()
+                    : redoStack.get(redoStack.size() - 1 - (index - undoCount)).getDescription();
+            rows.add(new HistoryRow(description, index == current, index > current, index - current));
+        }
+        return rows;
+    }
+
+    public void jump(int distance) {
+        if (distance > 0) {
+            for (int step = 0; step < distance; step++) {
+                if (!redo()) break;
+            }
+        } else if (distance < 0) {
+            for (int step = 0; step < -distance; step++) {
+                if (!undo()) break;
+            }
+        }
+    }
 }
 
 
