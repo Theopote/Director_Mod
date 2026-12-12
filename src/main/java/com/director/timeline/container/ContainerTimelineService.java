@@ -406,6 +406,7 @@ public class ContainerTimelineService {
 
     /** 供释放/清空命令在撤销删除后统一刷新模型与播放缓存。 */
     public void invalidateAfterClipRestore() {
+        invalidateContainerIdCache();
         if (timelineModel == null) {
             return;
         }

@@ -217,6 +217,87 @@ class ContainerCommandRegressionTest {
     }
 
     @Test
+    void mergeRejectsAudioFailuresAndCanRetryBothDirections() {
+        var first = register("audio first", ContainerType.GENERAL);
+        var second = register("audio second", ContainerType.GENERAL);
+        var clip = boundClip(first);
+        var track = new TimelineTrack("source", TrackType.CONTAINER);
+        assertTrue(track.addClip(clip));
+        var model = timelineService.getTimelineModel();
+        model.addTrack(track);
+        model.setSelectedClip(clip);
+        class Audio implements com.director.timeline.container.ContainerClipAudioSync {
+            boolean linked = true, failRemove = true, failRestore;
+            public void updateLinkedAudioClipLabel(java.util.UUID id, String name) {}
+            public void onClipRemoved(TimelineClip owner) {
+                linked = false;
+                if (failRemove) throw new IllegalStateException("remove");
+            }
+            public Runnable captureRemovalState(TimelineClip owner) {
+                return () -> {
+                    linked = true;
+                    if (failRestore) throw new IllegalStateException("restore");
+                };
+            }
+        }
+        var audio = new Audio();
+        timelineService.setAudioSync(audio);
+        var command = new MergeContainersCommand(manager, List.of(first, second), "audio merged");
+        try {
+            assertEquals(ContainerCommand.Result.REJECTED, command.executeResult());
+            assertSame(track, clip.getParentTrack());
+            assertSame(clip, model.getSelectedClip());
+            assertTrue(audio.linked && manager.isRegistered(first));
+            audio.failRemove = false;
+            assertEquals(ContainerCommand.Result.APPLIED, command.executeResult());
+            created.add(command.getMergedContainer());
+            audio.failRestore = true;
+            assertEquals(ContainerCommand.Result.REJECTED, command.undoResult());
+            assertTrue(manager.isRegistered(command.getMergedContainer()));
+            assertFalse(audio.linked);
+            assertNull(clip.getParentTrack());
+            audio.failRestore = false;
+            assertEquals(ContainerCommand.Result.APPLIED, command.undoResult());
+            assertTrue(audio.linked);
+            assertSame(track, clip.getParentTrack());
+        } finally {
+            timelineService.setAudioSync(null);
+        }
+    }
+
+    @Test
+    void rejectedVisibilitySubmissionRestoresTimelineWithoutPublishingMerge() {
+        var a = register("visibility first", ContainerType.GENERAL);
+        var b = register("visibility second", ContainerType.GENERAL);
+        a.setLevelKey(RegistryKey.of(RegistryKeys.WORLD, Identifier.of("test", "visibility")));
+        a.addBlocks(List.of(BlockPos.ORIGIN));
+        a.setState(ContainerState.HIDDEN, false);
+        var clip = boundClip(a);
+        var track = new TimelineTrack("source", TrackType.CONTAINER);
+        assertTrue(track.addClip(clip));
+        timelineService.getTimelineModel().addTrack(track);
+        var previous = DirectorServices.get().visibilityOrNull();
+        var hidden = new ArrayList<Container>();
+        DirectorServices.bindVisibilityService(new ContainerVisibilityService(null) {
+            @Override public void showContainer(Container c) {}
+            @Override public void hideContainer(Container c) {
+                if (c != a && c != b) throw new IllegalStateException("visibility");
+                hidden.add(c);
+            }
+        });
+        try {
+            var command = new MergeContainersCommand(manager, List.of(a, b), "rejected");
+            assertEquals(ContainerCommand.Result.REJECTED, command.executeResult());
+            assertTrue(manager.isRegistered(a) && manager.isRegistered(b));
+            assertNull(command.getMergedContainer());
+            assertSame(track, clip.getParentTrack());
+            assertTrue(hidden.contains(a));
+        } finally {
+            DirectorServices.bindVisibilityService(previous);
+        }
+    }
+
+    @Test
     void mergeRejectsGroupsWithoutRemovingTheirSubtree() {
         Container group = register("merge group", ContainerType.GROUP);
         Container child = register("merge child", ContainerType.GENERAL);
