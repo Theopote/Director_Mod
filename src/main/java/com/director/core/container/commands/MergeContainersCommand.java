@@ -1,10 +1,11 @@
 package com.director.core.container.commands;
 
-import com.director.core.DirectorServices;
 import com.director.core.container.Container;
 import com.director.core.container.ContainerManager;
 import com.director.core.container.ContainerState;
-import com.director.core.container.ContainerType;
+import com.director.config.DirectorConfig;
+import com.director.core.container.persistence.ContainerPersistence;
+import net.minecraft.util.math.BlockPos;
 import net.minecraft.registry.RegistryKey;
 import net.minecraft.world.World;
 import org.slf4j.Logger;
@@ -38,11 +39,13 @@ public class MergeContainersCommand implements ContainerCommand {
 
     @Override
     public void execute() {
-        if (targets.size() < 2) {
+        if (executed) return;
+        mergedContainer = null;
+        if (targets.size() < 2 || new HashSet<>(targets).size() != targets.size()) {
             LOGGER.warn("[MergeCommand] 合并失败：需要至少两个容器");
             return;
         }
-        if (targets.stream().anyMatch(Container::isGroup)) {
+        if (targets.stream().anyMatch(c -> c.isGroup() || c.hasChildren())) {
             LOGGER.warn("[MergeCommand] 拒绝合并组容器，避免丢失组内子树");
             return;
         }
@@ -76,61 +79,55 @@ public class MergeContainersCommand implements ContainerCommand {
             }
         }
 
-        deleteSources = new DeleteContainersCommand(manager, targets);
-        deleteSources.captureSnapshot();
+        int limit = DirectorConfig.getConfig().performance.maxBlocksPerContainer;
+        limit = limit > 0 ? Math.min(limit, ContainerPersistence.MAX_ENTRIES_PER_CONTAINER)
+                : ContainerPersistence.MAX_ENTRIES_PER_CONTAINER;
+        Set<BlockPos> positions = new LinkedHashSet<>();
+        for (var target : targets) {
+            for (var pos : target.getBlocksView()) {
+                if (positions.add(pos) && positions.size() > limit) {
+                    LOGGER.warn("[MergeCommand] 合并方块数超过上限 {}", limit);
+                    return;
+                }
+            }
+        }
 
         String baseName = (preferredName == null || preferredName.isBlank())
             ? targets.getFirst().getName() + "_合并"
             : preferredName.trim();
         String uniqueName = manager.generateUniqueName(baseName);
 
-        // 合并后的容器类型：保持非组类型（如果首个为组则退回为 GENERAL）
-        ContainerType resultType = targets.getFirst().getType();
-        if (resultType == ContainerType.GROUP) {
-            resultType = ContainerType.GENERAL;
-        }
-        mergedContainer = manager.createContainer(uniqueName, resultType);
-        if (levelKey != null) {
-            mergedContainer.setLevelKey(levelKey);
-        }
-        mergedContainer.setState(ContainerState.HIDDEN, false);
-        manager.moveContainerToParent(mergedContainer, mergedParent, mergedInsertIndex);
-
-        net.minecraft.client.MinecraftClient mc = net.minecraft.client.MinecraftClient.getInstance();
-        net.minecraft.world.World world = mc != null && mc.world != null
-                && Objects.equals(mc.world.getRegistryKey(), levelKey) ? mc.world : null;
-        Map<net.minecraft.util.math.BlockPos, com.director.core.container.BlockStore.Entry> copied = new LinkedHashMap<>();
-        List<net.minecraft.util.math.BlockPos> missingSnapshots = new ArrayList<>();
-        for (Container container : targets) {
-            Set<net.minecraft.util.math.BlockPos> sourceBlocks = container.getBlocksView();
-            mergedContainer.addBlocks(sourceBlocks);
-            for (net.minecraft.util.math.BlockPos pos : sourceBlocks) {
-                var entry = container.getBlockStore().get(pos);
-                if (entry != null) {
-                    copied.put(pos, entry.copy());
-                } else if (world != null) {
-                    missingSnapshots.add(pos);
-                }
+        var prepared = new Container(uniqueName, targets.getFirst().getType());
+        if (levelKey != null) prepared.setLevelKey(levelKey);
+        prepared.setState(ContainerState.HIDDEN, false);
+        prepared.addBlocks(positions);
+        Map<BlockPos, com.director.core.container.BlockStore.Entry> copied = new LinkedHashMap<>();
+        for (var source : targets) {
+            for (var pos : source.getBlocksView()) {
+                var entry = source.getBlockStore().get(pos);
+                if (entry != null) copied.put(pos, entry.copy());
             }
         }
-        if (!copied.isEmpty()) {
-            mergedContainer.getBlockStore().addAll(copied);
-        }
-        if (!missingSnapshots.isEmpty()) {
-            mergedContainer.getBlockStore().addAllFromWorld(missingSnapshots, world);
+        prepared.getBlockStore().addAll(copied);
+        // Only fill genuine gaps. An overlapping source may already own a saved snapshot.
+        positions.removeAll(copied.keySet());
+        if (!positions.isEmpty()) {
+            var client = net.minecraft.client.MinecraftClient.getInstance();
+            if (client != null && client.world != null && Objects.equals(client.world.getRegistryKey(), levelKey)) {
+                prepared.getBlockStore().addAllFromWorld(positions, client.world);
+            }
         }
 
-        if (deleteSources.executeResult() != Result.APPLIED) {
-            manager.removeContainer(mergedContainer);
-            return;
-        }
-        syncMergedContainerVisibility();
+        deleteSources = new DeleteContainersCommand(manager, targets);
+        if (!deleteSources.replaceWith(prepared, mergedParent, mergedInsertIndex)) return;
+        mergedContainer = prepared;
         manager.selectContainer(mergedContainer);
         executed = true;
     }
 
     @Override
     public Result executeResult() {
+        if (executed) return Result.NO_CHANGE;
         execute();
         return executed ? Result.APPLIED : Result.REJECTED;
     }
@@ -140,21 +137,7 @@ public class MergeContainersCommand implements ContainerCommand {
         if (!executed || !manager.requireEditableTree(mergedContainer, "撤销合并")) {
             return;
         }
-        for (Container container : targets) {
-            if (container.isLocked() || manager.getContainer(container.getId()) != null) {
-                return;
-            }
-        }
-        if (!deleteSources.canRestore()) {
-            return;
-        }
-
-        manager.removeContainer(mergedContainer);
-        if (manager.isRegistered(mergedContainer)) {
-            return;
-        }
-        deleteSources.undo();
-        executed = false;
+        if (deleteSources.restoreReplacing(mergedContainer)) executed = false;
     }
 
     @Override
@@ -196,27 +179,4 @@ public class MergeContainersCommand implements ContainerCommand {
     public Container getMergedContainer() {
         return mergedContainer;
     }
-
-    private void syncMergedContainerVisibility() {
-        if (mergedContainer == null || mergedContainer.getBlockCount() == 0) {
-            return;
-        }
-
-        var visibilityService = DirectorServices.get().visibilityOrNull();
-        if (visibilityService == null) {
-            LOGGER.warn("[MergeCommand] ContainerVisibilityService未初始化，无法同步合并后容器可见性: {}", mergedContainer.getName());
-            return;
-        }
-
-        try {
-            if (mergedContainer.isHidden()) {
-                visibilityService.hideContainer(mergedContainer);
-            } else {
-                visibilityService.showContainer(mergedContainer);
-            }
-        } catch (Exception e) {
-            LOGGER.warn("[MergeCommand] 同步合并后容器可见性失败: {} - {}", mergedContainer.getName(), e.getMessage(), e);
-        }
-    }
 }
-

@@ -501,17 +501,77 @@ public class ContainerManager {
      * 批量删除多个容器（一次加锁、一次事件批量触发）。会自动展开并去重子孙集合。
      */
     public void removeContainers(Collection<Container> containersToDelete) {
-        if (containersToDelete == null || containersToDelete.isEmpty()) return;
+        removeAndReplace(containersToDelete, List.of());
+    }
+
+    public record LeafPlacement(Container item, Container parent, int index) {}
+
+    /** Merge and undo publish the complete replacement tree before notifying observers. */
+    public boolean replaceLeaves(List<Container> sources, List<LeafPlacement> replacements) {
+        if (sources.isEmpty() || replacements.isEmpty()) return false;
+        Set<UUID> ids = new HashSet<>();
+        for (var source : sources) {
+            if (!isEditable(source) || source.isGroup() || source.hasChildren() || !ids.add(source.getId())
+                    || (source.getParent() != null && !isEditable(source.getParent()))) return false;
+        }
+        for (var placement : replacements) {
+            var leaf = placement.item();
+            var parent = placement.parent();
+            if (leaf.isLocked() || leaf.hasChildren() || leaf.isGroup() || leaf.getParent() != null
+                    || getContainer(leaf.getId()) != null || !ids.add(leaf.getId())
+                    || (parent != null && (!isEditable(parent) || sources.contains(parent)))) return false;
+        }
+        return removeAndReplace(sources, replacements);
+    }
+
+    /** Compensate synchronous submission failures, without waiting for the server tick. */
+    private boolean prepareReplacementVisibility(List<Container> sources, List<LeafPlacement> replacements) {
+        var service = DirectorServices.get().visibilityOrNull();
+        if (service == null) return true;
+        var compensation = new ArrayList<Runnable>();
+        try {
+            for (var source : sources) {
+                if (source.isHidden() || service.hasSnapshot(source)) {
+                    if (source.isHidden()) compensation.add(() -> service.hideContainer(source));
+                    service.showContainer(source);
+                }
+            }
+            for (var placement : replacements) {
+                var leaf = placement.item();
+                if (leaf.getBlockCount() == 0) continue;
+                if (leaf.isHidden() || (placement.parent() != null && placement.parent().isHidden())) {
+                    compensation.add(() -> service.showContainer(leaf));
+                    service.hideContainer(leaf);
+                } else if (service.hasSnapshot(leaf)) {
+                    service.showContainer(leaf);
+                }
+            }
+            return true;
+        } catch (RuntimeException failure) {
+            for (var rollback : compensation.reversed()) {
+                try {
+                    rollback.run();
+                } catch (RuntimeException secondary) {
+                    if (secondary != failure) failure.addSuppressed(secondary);
+                }
+            }
+            LOGGER.error("容器替换可见性提交失败", failure);
+            return false;
+        }
+    }
+
+    private boolean removeAndReplace(Collection<Container> containersToDelete, List<LeafPlacement> replacements) {
+        if (containersToDelete == null || containersToDelete.isEmpty()) return false;
 
         // 先验证整批请求及展开后的子树；任何失效/锁定项都拒绝整批，
         // 避免可见性、时间线或选择状态发生部分修改。
         Set<Container> all = Collections.newSetFromMap(new IdentityHashMap<>());
         all.addAll(containersToDelete);
-        if (all.contains(null) || all.isEmpty()) return;
+        if (all.contains(null) || all.isEmpty()) return false;
         for (Container c : all) {
             if (!isRegisteredTree(c)) {
                 LOGGER.warn("[ContainerManager] 拒绝批量删除：容器 {} 未注册或层级已失效", c.getName());
-                return;
+                return false;
             }
         }
         for (Container c : new ArrayList<>(all)) {
@@ -520,38 +580,48 @@ public class ContainerManager {
             all.addAll(descendants);
         }
         if (!requireAllEditable(all, "删除")) {
-            return;
+            return false;
         }
         List<Container> toRemove = new ArrayList<>(all);
 
-        // 先在锁外处理可见性恢复，避免隐藏残留
-        var visibilityService = DirectorServices.get().visibilityOrNull();
-        if (visibilityService != null) {
-            for (Container c : toRemove) {
-                try {
-                    if (c.isHidden() || visibilityService.hasSnapshot(c)) {
-                        visibilityService.showContainer(c);
+        if (!replacements.isEmpty()) {
+            // The command has staged clip/audio changes. Never silently discard new bindings on undo.
+            var timeline = DirectorServices.get().containerTimeline();
+            for (var source : toRemove) {
+                if (!timeline.findClipsForContainer(source.getId()).isEmpty()) return false;
+            }
+            if (!prepareReplacementVisibility(toRemove, replacements)) return false;
+        } else {
+            // 先在锁外处理可见性恢复，避免隐藏残留
+            var visibilityService = DirectorServices.get().visibilityOrNull();
+            if (visibilityService != null) {
+                for (Container c : toRemove) {
+                    try {
+                        if (c.isHidden() || visibilityService.hasSnapshot(c)) {
+                            visibilityService.showContainer(c);
+                        }
+                    } catch (Exception e) {
+                        LOGGER.warn("[ContainerManager] 恢复容器 {} 可见性失败: {}", c.getName(), e.getMessage());
                     }
-                } catch (Exception e) {
-                    LOGGER.warn("[ContainerManager] 恢复容器 {} 可见性失败: {}", c.getName(), e.getMessage());
                 }
             }
-        }
-        // 在锁外删除时间线上的对应片段（避免长时间持有锁）
-        try {
-            var timelineService = DirectorServices.get().containerTimeline();
-            for (Container c : toRemove) {
-                int removedCount = timelineService.removeClipsForContainer(c.getId());
-                if (removedCount > 0) {
-                    LOGGER.info("[ContainerManager] 容器 {} 在时间线上的 {} 个片段已自动删除", c.getName(), removedCount);
+            // 在锁外删除时间线上的对应片段（避免长时间持有锁）
+            try {
+                var timelineService = DirectorServices.get().containerTimeline();
+                for (Container c : toRemove) {
+                    int removedCount = timelineService.removeClipsForContainer(c.getId());
+                    if (removedCount > 0) {
+                        LOGGER.info("[ContainerManager] 容器 {} 在时间线上的 {} 个片段已自动删除", c.getName(), removedCount);
+                    }
                 }
+            } catch (Exception ex) {
+                LOGGER.warn("[ContainerManager] 批量删除容器时删除片段失败: {}", ex.getMessage());
             }
-        } catch (Exception ex) {
-            LOGGER.warn("[ContainerManager] 批量删除容器时删除片段失败: {}", ex.getMessage());
         }
         // 锁内批量移除
         boolean selectionChanged = false;
         Container oldActive = null;
+        var attached = new ArrayList<Container>();
         writeLock.lock();
         try {
             for (Container c : toRemove) {
@@ -571,6 +641,17 @@ public class ContainerManager {
                     activeContainer = null;
                 }
             }
+            for (var placement : replacements) {
+                var leaf = placement.item();
+                var parent = placement.parent();
+                attachHierarchyInternal(leaf, parent, attached, new LinkedHashMap<>());
+                if (parent == null) {
+                    rootContainers.remove(leaf);
+                    rootContainers.add(Math.clamp(placement.index(), 0, rootContainers.size()), leaf);
+                } else {
+                    parent.addChildAt(leaf, placement.index());
+                }
+            }
         } finally {
             writeLock.unlock();
         }
@@ -584,7 +665,12 @@ public class ContainerManager {
         if (selectionChanged) {
             fireSelectionChanged();
         }
+        for (var leaf : attached) {
+            fireContainerAdded(leaf);
+            fireContainerMoved(leaf, leaf.getParent());
+        }
         ContainerPersistence.requestAutoSave();
+        return true;
     }
     
     public void moveContainerToParent(Container container, Container newParent) {
@@ -1632,40 +1718,39 @@ public class ContainerManager {
         listeners.remove(listener);
     }
 
-    private void fireContainerAdded(Container container) {
-        for (ContainerListener listener : listeners) {
-            listener.onContainerAdded(container);
-        }
-    }
-    
-    private void fireContainerRemoved(Container container) {
-        for (ContainerListener listener : listeners) {
-            listener.onContainerRemoved(container);
-        }
-    }
-    
-    private void fireContainerMoved(Container container, Container newParent) {
-        for (ContainerListener listener : listeners) {
-            listener.onContainerMoved(container, newParent);
+    // Notifications run after commit. A failing observer must not invalidate undo history.
+    private void notifyListeners(java.util.function.Consumer<ContainerListener> event) {
+        for (var listener : listeners) {
+            try {
+                event.accept(listener);
+            } catch (RuntimeException failure) {
+                LOGGER.error("[ContainerManager] 容器监听器异常: {}", listener.getClass().getName(), failure);
+            }
         }
     }
 
+    private void fireContainerAdded(Container container) {
+        notifyListeners(listener -> listener.onContainerAdded(container));
+    }
+    
+    private void fireContainerRemoved(Container container) {
+        notifyListeners(listener -> listener.onContainerRemoved(container));
+    }
+    
+    private void fireContainerMoved(Container container, Container newParent) {
+        notifyListeners(listener -> listener.onContainerMoved(container, newParent));
+    }
+
     private void fireContainerRenamed(Container container, String oldName, String newName) {
-        for (ContainerListener listener : listeners) {
-            listener.onContainerRenamed(container, oldName, newName);
-        }
+        notifyListeners(listener -> listener.onContainerRenamed(container, oldName, newName));
     }
     
     private void fireSelectionChanged() {
-        for (ContainerListener listener : listeners) {
-            listener.onSelectionChanged(getSelectedContainers());
-        }
+        notifyListeners(listener -> listener.onSelectionChanged(getSelectedContainers()));
     }
     
     private void fireActiveContainerChanged(Container oldActive, Container newActive) {
-        for (ContainerListener listener : listeners) {
-            listener.onActiveContainerChanged(oldActive, newActive);
-        }
+        notifyListeners(listener -> listener.onActiveContainerChanged(oldActive, newActive));
     }
     
     // ========== 监听器接口 ==========

@@ -40,7 +40,7 @@ public final class ContainerPersistence {
     private static final Logger LOGGER = LoggerFactory.getLogger(ContainerPersistence.class);
     private static final Path CONFIG_DIR = Paths.get("config", "director", "containers");
     private static final int MAX_CONTAINERS = 10_000;
-    private static final int MAX_ENTRIES_PER_CONTAINER = 1_000_000;
+    public static final int MAX_ENTRIES_PER_CONTAINER = 1_000_000;
     private static final long MAX_TOTAL_BLOCK_ENTRIES = 4_000_000;
     private static final long MAX_TRACKED_NBT_BYTES = 512L * 1024 * 1024;
     private static final long AUTO_SAVE_DELAY_MS = 1200L;

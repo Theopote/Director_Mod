@@ -65,6 +65,84 @@ public class DeleteContainersCommand implements ContainerCommand {
         return executed ? Result.APPLIED : Result.REJECTED;
     }
 
+    boolean replaceWith(Container merged, Container parent, int index) {
+        var service = DirectorServices.get().containerTimeline();
+        var attempted = new ArrayList<ClipSnapshot>();
+        try {
+            captureSnapshot();
+            for (var snapshot : removedClips) {
+                attempted.add(snapshot);
+                service.removeClipsForContainer(snapshot.clip.getBoundContainerId());
+            }
+            executed = manager.replaceLeaves(targets, List.of(new ContainerManager.LeafPlacement(merged, parent, index)));
+        } catch (RuntimeException failure) {
+            LOGGER.error("合并前移除关联片段失败", failure);
+        }
+        if (!executed) {
+            for (var snapshot : attempted.reversed()) {
+                try {
+                    if (!snapshot.track.getClips().contains(snapshot.clip) && !snapshot.track.addClip(snapshot.clip)) {
+                        throw new IllegalStateException("Original track rejected clip");
+                    }
+                    snapshot.audioRestore.run();
+                } catch (RuntimeException failure) {
+                    LOGGER.error("合并失败后恢复原片段失败", failure);
+                }
+            }
+            if (!attempted.isEmpty()) {
+                service.invalidateAfterClipRestore();
+                service.getTimelineModel().setSelectedClip(previousSelectedClip);
+            }
+        }
+        return executed;
+    }
+
+    boolean restoreReplacing(Container merged) {
+        if (!executed || !canRestore()) return false;
+        var model = DirectorServices.get().containerTimeline().getTimelineModel();
+        for (var snapshot : removedClips) {
+            if (model == null || model.getAllTracks().stream().noneMatch(track -> track == snapshot.track)
+                    || model.findTrackForClip(snapshot.clip) != null || !snapshot.track.canAddClip(snapshot.state)) {
+                return false;
+            }
+        }
+        var placements = new ArrayList<ContainerManager.LeafPlacement>();
+        for (int i = 0; i < deletedTree.size(); i++) {
+            placements.add(new ContainerManager.LeafPlacement(deletedTree.get(i), parents.get(i), indices.get(i)));
+        }
+        var service = DirectorServices.get().containerTimeline();
+        var added = new ArrayList<ClipSnapshot>();
+        try {
+            for (var snapshot : removedClips) {
+                snapshot.clip.restoreStateFrom(snapshot.state);
+                if (!snapshot.track.addClip(snapshot.clip)) return false;
+                added.add(snapshot);
+                snapshot.audioRestore.run();
+            }
+            if (!manager.replaceLeaves(List.of(merged), placements)) return false;
+        } catch (RuntimeException failure) {
+            LOGGER.error("撤销合并失败，保留合并结果", failure);
+            return false;
+        } finally {
+            if (manager.isRegistered(merged)) {
+                for (var snapshot : added.reversed()) {
+                    try {
+                        service.removeClipsForContainer(snapshot.clip.getBoundContainerId());
+                    } catch (RuntimeException failure) {
+                        snapshot.track.removeClip(snapshot.clip);
+                        LOGGER.error("清理未提交的音频关联失败", failure);
+                    }
+                }
+            }
+        }
+        if (!added.isEmpty()) service.invalidateAfterClipRestore();
+        if (previousSelectedClip != null && model != null && model.getSelectedClip() == null
+                && model.findTrackForClip(previousSelectedClip) != null) model.setSelectedClip(previousSelectedClip);
+        restoreContainerStates();
+        restoreSelectionAndActive();
+        return true;
+    }
+
     @Override
     public void undo() {
         if (!captured || !executed) {
@@ -91,8 +169,16 @@ public class DeleteContainersCommand implements ContainerCommand {
             restoreIndices.add(indices.get(i));
         }
         manager.restoreContainersAtPositions(items, restoreParents, restoreIndices);
+        restoreAfterAttach();
+    }
+
+    private void restoreAfterAttach() {
         restoreContainerStates();
         restoreTimelineClips();
+        restoreSelectionAndActive();
+    }
+
+    private void restoreSelectionAndActive() {
         manager.restoreSelection(selectionSnapshot, primarySelection, lastSelection);
         if (previousActiveId != null && manager.getActive() == null
                 && manager.getContainer(previousActiveId) != null) {

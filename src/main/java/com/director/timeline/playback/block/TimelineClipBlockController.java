@@ -45,7 +45,7 @@ import java.util.*;
  * <p>
  * 重要约束：
  * <ul>
- * <li>同一容器可绑定多个片段</li>
+ * <li>正常编辑时同一容器最多绑定一个容器片段</li>
  * <li>同一个容器只能在轨道上产生一个片段</li>
  * </ul>
  *
@@ -815,7 +815,7 @@ public class TimelineClipBlockController {
      * </ul>
      *
      * <p>
-     * 注意：同一容器可绑定多个片段，需要按播放时间解析可见性
+     * 注意：正常编辑时同一容器最多绑定一个容器片段，需要按播放时间解析可见性
      */
     public void update() { update(java.util.List.of()); }
 

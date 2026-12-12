@@ -156,6 +156,67 @@ class ContainerCommandRegressionTest {
     }
 
     @Test
+    void mergePublishesOnlyCompleteReplacementAndRejectsRepeatedExecution() {
+        var a = register("atomic first", ContainerType.GENERAL);
+        var b = register("atomic second", ContainerType.GENERAL);
+        var world = RegistryKey.of(RegistryKeys.WORLD, Identifier.of("test", "atomic"));
+        a.setLevelKey(world);
+        b.setLevelKey(world);
+        a.addBlocks(List.of(BlockPos.ORIGIN));
+        b.addBlocks(List.of(BlockPos.ORIGIN.up()));
+        var command = new MergeContainersCommand(manager, List.of(a, b), "atomic result");
+        var observations = new ArrayList<Integer>();
+        var listener = new ContainerManager.ContainerListener() {
+            @Override public void onContainerAdded(Container c) {
+                observations.add(c.getBlockCount());
+                assertEquals(c == a || c == b, manager.isRegistered(a));
+                assertEquals(manager.isRegistered(a), manager.isRegistered(b));
+            }
+        };
+        var failing = new ContainerManager.ContainerListener() {
+            @Override public void onContainerAdded(Container c) {
+                throw new IllegalStateException("simulated observer failure");
+            }
+        };
+        manager.addListener(failing);
+        manager.addListener(listener);
+        var perf = com.director.config.DirectorConfig.getConfig().performance;
+        int old = perf.maxBlocksPerContainer;
+        try {
+            perf.maxBlocksPerContainer = 1;
+            assertEquals(ContainerCommand.Result.REJECTED, command.executeResult());
+            assertNull(command.getMergedContainer());
+            assertTrue(observations.isEmpty());
+            assertTrue(manager.isRegistered(a) && manager.isRegistered(b));
+            perf.maxBlocksPerContainer = 2;
+            assertEquals(ContainerCommand.Result.APPLIED, command.executeResult());
+            created.add(command.getMergedContainer());
+            assertEquals(ContainerCommand.Result.NO_CHANGE, command.executeResult());
+            assertEquals(List.of(2), observations);
+            assertEquals(ContainerCommand.Result.APPLIED, command.undoResult());
+            assertEquals(List.of(2, 1, 1), observations);
+        } finally {
+            manager.removeListener(failing);
+            perf.maxBlocksPerContainer = old;
+            manager.removeListener(listener);
+        }
+    }
+
+    @Test
+    void mergeRejectsDuplicateAndNonLeafSources() {
+        var a = register("duplicate source", ContainerType.GENERAL);
+        var b = register("other source", ContainerType.GENERAL);
+        var child = register("nested", ContainerType.GENERAL);
+        assertEquals(ContainerCommand.Result.REJECTED,
+                new MergeContainersCommand(manager, List.of(a, a), "duplicate").executeResult());
+        manager.moveContainerToParent(child, a);
+        assertSame(a, child.getParent());
+        assertEquals(ContainerCommand.Result.REJECTED,
+                new MergeContainersCommand(manager, List.of(a, b), "nested").executeResult());
+        assertSame(a, child.getParent());
+    }
+
+    @Test
     void mergeRejectsGroupsWithoutRemovingTheirSubtree() {
         Container group = register("merge group", ContainerType.GROUP);
         Container child = register("merge child", ContainerType.GENERAL);
@@ -381,6 +442,13 @@ class ContainerCommandRegressionTest {
             created.add(command.getMergedContainer());
             assertNull(firstClip.getParentTrack());
             assertNull(thirdClip.getParentTrack());
+            if (cycle == 0) {
+                model.removeTrack(track);
+                assertEquals(ContainerCommand.Result.REJECTED, command.undoResult());
+                assertTrue(manager.isRegistered(command.getMergedContainer()));
+                assertFalse(manager.isRegistered(first));
+                model.addTrack(track);
+            }
 
             assertEquals(ContainerCommand.Result.APPLIED, command.undoResult());
             assertEquals(List.of(first, second, third), group.getChildrenView());
