@@ -6,6 +6,15 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class VideoFrameScalerTest {
+    @Test void transparentOverlayLetterboxingNeverIntroducesOpaqueBlack() {
+        try(var source=new NativeImage(8,8,true)) {
+            source.fillRect(0,0,8,8,0xFF112233);
+            try(var target=VideoFrameScaler.scale(source,8,8,2,PreviewScalePolicy.FIT,1,true)) {
+                assertEquals(0,target.getColorArgb(0,0));
+                assertEquals(0xFF112233,target.getColorArgb(4,4));
+            }
+        }
+    }
     @Test void roundedSupersampledPixelsUseTheActualProjectionForCameraFraming() {
         for (var policy : PreviewScalePolicy.values()) {
             var plan = VideoFrameScaler.layout(26, 47, 17, 31, 17f / 31, policy, 17f / 31);

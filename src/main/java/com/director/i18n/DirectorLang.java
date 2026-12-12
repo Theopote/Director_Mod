@@ -2211,6 +2211,8 @@ public final class DirectorLang {
         public static final String DESC_MOVE_TRACK = "gui.director.shortcuts.desc.move_track";
         public static final String DESC_ACTOR_ROW_HEIGHT = "gui.director.shortcuts.desc.actor_row_height";
         public static final String DESC_SPLIT_CLIP = "gui.director.shortcuts.desc.split_clip";
+        public static final String DESC_ADD_MARKER = "gui.director.shortcuts.desc.add_marker";
+        public static final String DESC_JUMP_MARKER = "gui.director.shortcuts.desc.jump_marker";
         public static final String DESC_TOOL_SELECT = "gui.director.shortcuts.desc.tool_select";
         public static final String DESC_TOOL_BOX_SELECT = "gui.director.shortcuts.desc.tool_box_select";
         public static final String DESC_TOOL_WAND = "gui.director.shortcuts.desc.tool_wand";
@@ -2245,6 +2247,8 @@ public final class DirectorLang {
         public static final String KEY_ALT_UP_DOWN = "gui.director.shortcuts.key.alt_up_down";
         public static final String KEY_ALT_WHEEL = "gui.director.shortcuts.key.alt_wheel";
         public static final String KEY_CTRL_K = "gui.director.shortcuts.key.ctrl_k";
+        public static final String KEY_M = "gui.director.shortcuts.key.m";
+        public static final String KEY_BRACKETS = "gui.director.shortcuts.key.brackets";
         public static final String KEY_1_OR_V = "gui.director.shortcuts.key.1_or_v";
         public static final String KEY_2_OR_B = "gui.director.shortcuts.key.2_or_b";
         public static final String KEY_3 = "gui.director.shortcuts.key.3";
@@ -2291,6 +2295,24 @@ public final class DirectorLang {
         public static final String LARGE_CONTAINER_ADVISORY = "gui.director.status.large_container_advisory";
         public static final String CONTAINER_BLOCKS_TRUNCATED = "gui.director.status.container_blocks_truncated";
         public static final String SAVE_FAILED_ADVISORY = "gui.director.status.save_failed_advisory";
+        public static final String SAVE_OK = "gui.director.status.save_ok";
+        public static final String SAVE_LAMP_TIMELINE = "gui.director.status.save_lamp_timeline";
+        public static final String SAVE_LAMP_ACTOR = "gui.director.status.save_lamp_actor";
+        public static final String SAVE_LAMP_CONTAINER = "gui.director.status.save_lamp_container";
+        public static final String SAVE_LAMP_ANIMATION = "gui.director.status.save_lamp_animation";
+        public static final String SAVE_SOURCE_TIMELINE = "gui.director.status.save_source_timeline";
+        public static final String SAVE_SOURCE_ACTOR_REGISTRY = "gui.director.status.save_source_actor_registry";
+        public static final String SAVE_SOURCE_ACTOR_PATHS = "gui.director.status.save_source_actor_paths";
+        public static final String SAVE_SOURCE_CONTAINER = "gui.director.status.save_source_container";
+        public static final String SAVE_SOURCE_ANIMATION = "gui.director.status.save_source_animation";
+        public static final String SAVE_SOURCE_RIG = "gui.director.status.save_source_rig";
+        public static final String SAVE_SOURCE_MODEL = "gui.director.status.save_source_model";
+        public static final String SAVE_LAST_SUCCESS = "gui.director.status.save_last_success";
+        public static final String SAVE_NEVER = "gui.director.status.save_never";
+        public static final String SAVE_DISMISS = "gui.director.status.save_dismiss";
+        public static final String SAVE_OPEN_PANEL = "gui.director.status.save_open_panel";
+        public static final String SAVE_PATH = "gui.director.status.save_path";
+        public static final String SAVE_CONTAINER_LOCKED = "gui.director.status.save_container_locked";
 
         private Status() {
         }

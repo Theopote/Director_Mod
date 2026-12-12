@@ -31,6 +31,7 @@ public class AddMarkerCommand extends BaseTimelineCommand {
             return;
         }
         model.addMarker(marker);
+        model.selectItem(marker, false);
         added = true;
     }
 

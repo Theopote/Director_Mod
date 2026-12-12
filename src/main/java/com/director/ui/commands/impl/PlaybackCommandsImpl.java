@@ -245,6 +245,20 @@ public final class PlaybackCommandsImpl implements PlaybackCommands {
     }
 
     @Override
+    public void jumpToMarker(boolean forward) {
+        TimelineModel model = resolvePlaybackModel();
+        if (model == null) return;
+        java.util.ArrayList<Float> times = new java.util.ArrayList<>();
+        for (var marker : model.getMarkers()) {
+            if (marker != null) times.add(marker.getTime());
+        }
+        Float target = TimelineNavigationPoints.neighbor(model.getCurrentTime(), times, forward);
+        if (target == null) return;
+        model.setPlaying(false);
+        seek(target);
+    }
+
+    @Override
     public void tick(float deltaTime) {
         if (timelineModel != null) {
             PlaybackOrchestrator.get().bindModel(timelineModel);

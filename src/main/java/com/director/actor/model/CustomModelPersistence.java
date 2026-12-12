@@ -62,9 +62,16 @@ public final class CustomModelPersistence {
         if (file == null) return false;
         try {
             save(file, library);
+            com.director.persistence.PersistenceSaveStatus.reportSuccess(
+                    com.director.persistence.PersistenceSaveStatus.Domain.ANIMATION,
+                    com.director.persistence.PersistenceSaveStatus.SOURCE_MODEL);
             return true;
         } catch (IOException | RuntimeException e) {
             LOGGER.error("[CustomModelPersistence] 保存自定义模型失败: {}", file, e);
+            com.director.persistence.PersistenceSaveStatus.reportFailure(
+                    com.director.persistence.PersistenceSaveStatus.Domain.ANIMATION,
+                    com.director.persistence.PersistenceSaveStatus.SOURCE_MODEL,
+                    e.getMessage(), file);
             return false;
         }
     }

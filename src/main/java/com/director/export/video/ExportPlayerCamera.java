@@ -11,5 +11,6 @@ final class ExportPlayerCamera {
         return sample;
     }
     CameraSample sample() { return sample; }
+    void restore(CameraSample value) { sample = value; }
     void clear() { sample = null; }
 }

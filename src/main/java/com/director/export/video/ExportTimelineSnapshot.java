@@ -51,6 +51,31 @@ final class ExportTimelineSnapshot implements AutoCloseable {
 
     TimelineModel model() { return frozen; }
 
+    String identity() {
+        var gson = new Gson();
+        var root = new com.google.gson.JsonObject();
+        var timeline = gson.toJsonTree(TimelineModelPersistence.toDTO(frozen, frozen.getViewportState())).getAsJsonObject();
+        for (String key : new String[] {"timestamp", "pixelsPerSecond", "scrollX", "snapEnabled", "snapInterval",
+                "snapToGrid", "snapToClipEdges", "snapToKeyframes", "snapPixelThreshold", "timeUnit", "loopEnabled", "playbackSpeed"}) timeline.remove(key);
+        root.add("timeline", timeline);
+        root.addProperty("timeTrack", original.getTracks().indexOf(timeTrack));
+        root.addProperty("seasonTrack", original.getTracks().indexOf(seasonTrack));
+        root.addProperty("weatherTrack", original.getTracks().indexOf(weatherTrack));
+        root.add("actors", com.google.gson.JsonParser.parseString(com.director.actor.persistence.ActorRegistryPersistence.snapshot(
+                (com.director.actor.ActorRegistry) resourceSnapshot.get(com.director.actor.ActorRegistry.class))));
+        root.add("models", gson.toJsonTree(((com.director.actor.model.CustomModelLibrary)resourceSnapshot.get(com.director.actor.model.CustomModelLibrary.class)).all()));
+        root.add("rigs", gson.toJsonTree(((com.director.actor.rig.skeleton.CustomRigLibrary)resourceSnapshot.get(com.director.actor.rig.skeleton.CustomRigLibrary.class)).all()));
+        root.add("animations", gson.toJsonTree(((com.director.actor.animation.asset.AnimationAssetLibrary)resourceSnapshot.get(com.director.actor.animation.asset.AnimationAssetLibrary.class)).all()));
+        root.add("builtInAnimations", gson.toJsonTree(((com.director.actor.animation.AnimationLibrary)resourceSnapshot.get(com.director.actor.animation.AnimationLibrary.class)).getAllAnimations()));
+        root.addProperty("world", com.director.util.WorldIdentifier.getCurrentWorldId());
+        var client = net.minecraft.client.MinecraftClient.getInstance();
+        root.addProperty("dimension", client.world.getRegistryKey().getValue().toString());
+        root.addProperty("renderDistance", client.options.getClampedViewDistance());
+        try { return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(gson.toJson(root).getBytes(java.nio.charset.StandardCharsets.UTF_8))); }
+        catch (java.security.NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
+    }
+
     void install() {
         try {
             resourceViews = ExportResourceViews.install(resourceSnapshot);

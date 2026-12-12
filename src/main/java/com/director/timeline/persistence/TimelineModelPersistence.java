@@ -2323,8 +2323,9 @@ public class TimelineModelPersistence {
      * @return 是否成功写入当前存档目录
      */
     public static boolean saveToFile(TimelineModel model, TimelineViewportState viewportState) {
+        Path timelineFile = null;
         try {
-            Path timelineFile = getTimelineFile();
+            timelineFile = getTimelineFile();
             if (timelineFile == null) {
                 LOGGER.debug("[TimelineModelPersistence] 当前无活动存档目录，跳过保存");
                 return false;
@@ -2341,9 +2342,16 @@ public class TimelineModelPersistence {
             TimelineDTO dto = toDTO(model, viewportState);
             String json = GSON.toJson(dto);
             WorldJsonFile.write(timelineFile, json);
+            com.director.persistence.PersistenceSaveStatus.reportSuccess(
+                    com.director.persistence.PersistenceSaveStatus.Domain.TIMELINE,
+                    com.director.persistence.PersistenceSaveStatus.SOURCE_TIMELINE);
             return true;
         } catch (IOException e) {
             LOGGER.error("[TimelineModelPersistence] 保存时间线数据失败: {}", e.getMessage(), e);
+            com.director.persistence.PersistenceSaveStatus.reportFailure(
+                    com.director.persistence.PersistenceSaveStatus.Domain.TIMELINE,
+                    com.director.persistence.PersistenceSaveStatus.SOURCE_TIMELINE,
+                    e.getMessage(), timelineFile);
             return false;
         }
     }

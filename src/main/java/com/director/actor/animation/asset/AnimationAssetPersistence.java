@@ -68,9 +68,16 @@ public final class AnimationAssetPersistence {
         if (file == null) return false;
         try {
             save(file, library);
+            com.director.persistence.PersistenceSaveStatus.reportSuccess(
+                    com.director.persistence.PersistenceSaveStatus.Domain.ANIMATION,
+                    com.director.persistence.PersistenceSaveStatus.SOURCE_ANIMATION);
             return true;
         } catch (IOException | RuntimeException e) {
             LOGGER.error("[AnimationAssetPersistence] 保存动画资产失败: {}", file, e);
+            com.director.persistence.PersistenceSaveStatus.reportFailure(
+                    com.director.persistence.PersistenceSaveStatus.Domain.ANIMATION,
+                    com.director.persistence.PersistenceSaveStatus.SOURCE_ANIMATION,
+                    e.getMessage(), file);
             return false;
         }
     }

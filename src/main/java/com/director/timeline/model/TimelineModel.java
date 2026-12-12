@@ -8,7 +8,6 @@ import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import com.director.config.DirectorConfig;
-import com.director.persistence.PersistenceSaveStatus;
 import com.director.timeline.actor.ActorTimelineSource;
 import com.director.timeline.audio.TimelineAudioLoadHook;
 import com.director.timeline.audio.TimelineClipSoundCollector;
@@ -262,7 +261,6 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
                 com.director.actor.rig.skeleton.CustomRigLibrary.getEditorInstance());
         boolean customModelOk = com.director.actor.model.CustomModelPersistence.saveToWorld(
                 com.director.actor.model.CustomModelLibrary.getEditorInstance());
-        PersistenceSaveStatus.reportTimelineResult(timelineOk);
         return timelineOk && actorOk && animationAssetOk && customRigOk && customModelOk;
     }
 

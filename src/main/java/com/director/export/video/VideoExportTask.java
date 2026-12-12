@@ -53,12 +53,12 @@ public final class VideoExportTask implements Runnable {
             float endTime = still ? startTime : resolveEndTime();
             int totalFrames = still ? 1 : VideoExportSettings.frameCount(startTime, endTime, settings.fps);
 
-            ExportDiskSpace.require(settings, timelineDuration);
+            if(!settings.resumeSequence)ExportDiskSpace.require(settings, timelineDuration);
             notifyProgress(0f, DirectorI18n.translate("gui.director.video_export.progress.total", totalFrames));
 
-            float audioWeight = settings.format == VideoExportSettings.FORMAT_H264_MP4 && settings.enableAudio ? .1f : 0f;
+            float audioWeight = settings.isVideo() && settings.enableAudio ? .1f : 0f;
             // 1) 导出音频（可选，仅 MP4 有意义）
-            if (settings.format == VideoExportSettings.FORMAT_H264_MP4 && settings.enableAudio) {
+            if (settings.isVideo() && settings.enableAudio) {
                 notifyProgress(0f, DirectorI18n.translate("gui.director.video_export.progress.audio"));
                 AudioExporter audioExporter = new TimelineAudioExporter(manager::checkCanceled, progress ->
                         notifyProgress((float)Math.clamp(progress,0d,1d) * audioWeight, DirectorI18n.translate("gui.director.video_export.progress.mix", Math.round(progress * 100))));
@@ -66,7 +66,7 @@ public final class VideoExportTask implements Runnable {
             }
 
             // 编码器：根据 format 选择
-            if (settings.format == VideoExportSettings.FORMAT_H264_MP4) {
+            if (settings.isVideo()) {
                 FFmpegVideoEncoder ffmpeg = new FFmpegVideoEncoder();
                 if (audioWav != null) {
                     ffmpeg.setAudioWavPath(audioWav);
@@ -75,24 +75,34 @@ public final class VideoExportTask implements Runnable {
             } else if (still) {
                 encoder = new PngStillEncoder();
             } else {
-                encoder = new PngSequenceEncoder();
+                encoder = new PngSequenceEncoder(manager::checkCanceled);
             }
             if (encoder instanceof FFmpegVideoEncoder ffmpeg) manager.registerEncoder(ffmpeg);
             manager.checkCanceled();
             encoder.init(settings, totalFrames);
+            if(settings.resumeSequence && encoder instanceof PngSequenceEncoder png)
+                ExportDiskSpace.requireRemainingFrames(settings,png.remainingFrames());
 
             VideoRenderPipeline pipeline = VideoRenderPipeline.getInstance();
+            if (encoder instanceof PngSequenceEncoder png && png.savedPlayerCamera() != null) {
+                net.minecraft.client.MinecraftClient.getInstance().submit(() ->
+                        pipeline.restorePlayerCamera(png.savedPlayerCamera())).get(10, java.util.concurrent.TimeUnit.SECONDS);
+            }
 
             long renderStarted = System.nanoTime();
             VideoEncoder frameEncoder = encoder;
             ExportFrameSequence.render(startTime, totalFrames, settings.fps, (frameIndex, t) -> {
                 manager.checkCanceled();
 
+                boolean skipped = frameEncoder instanceof PngSequenceEncoder png && png.skipCompletedFrame(frameIndex);
                 // Each capture transfers ownership to this worker.
-                try (NativeImage image = pipeline.renderFrame(t, settings, message ->
+                if (!skipped) try (RenderedExportFrame frame = pipeline.renderChannels(t, settings, message ->
                         notifyProgress(audioWeight + (1-audioWeight) * frameIndex / totalFrames, message))) {
                     manager.checkCanceled();
-                    frameEncoder.encodeFrame(image, frameIndex);
+                    if (frameEncoder instanceof PngSequenceEncoder png) {
+                        png.savePlayerCamera(pipeline.savedPlayerCamera());
+                        png.encodeFrame(frame.color(), frame.depth(), frameIndex);
+                    } else frameEncoder.encodeFrame(frame.color(), frameIndex);
                 }
 
                 float progress = (frameIndex + 1) / (float) totalFrames;

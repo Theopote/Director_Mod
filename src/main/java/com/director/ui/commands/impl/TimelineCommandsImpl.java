@@ -4,9 +4,13 @@ import com.director.ui.commands.TimelineCommands;
 import com.director.ui.dialogs.DialogManager;
 import com.director.ui.panels.TimelinePanel;
 import com.director.timeline.navigation.TimelineNavigationPoints;
+import com.director.i18n.DirectorI18n;
+import com.director.i18n.DirectorLang;
+import com.director.ui.timeline.commands.AddMarkerCommand;
 import com.director.ui.timeline.commands.AddTrackCommand;
 import com.director.ui.timeline.commands.MoveTrackCommand;
 import com.director.ui.timeline.commands.SplitClipCommand;
+import com.director.timeline.model.TimelineMarker;
 import com.director.timeline.model.TimelineModel;
 import com.director.timeline.model.TimelineTrack;
 import com.director.timeline.model.TrackType;
@@ -14,6 +18,8 @@ import com.director.timeline.model.audio.AudioTrack;
 import com.director.timeline.model.camera.path.CameraPathType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import java.util.Locale;
 
 public final class TimelineCommandsImpl implements TimelineCommands {
 
@@ -238,6 +244,17 @@ public final class TimelineCommandsImpl implements TimelineCommands {
         var clip = timelineModel.getSelectedClip();
         if (clip == null || !SplitClipCommand.canSplit(clip, timelineModel.getCurrentTime())) return;
         SplitClipCommand command = new SplitClipCommand(timelineModel, clip.getParentTrack(), clip, timelineModel.getCurrentTime());
+        if (timelinePanel != null) timelinePanel.executeCommand(command);
+        else command.execute();
+    }
+
+    @Override
+    public void addMarkerAtPlayhead() {
+        if (timelineModel == null) return;
+        float time = timelineModel.getCurrentTime();
+        String name = DirectorI18n.translate(DirectorLang.Timeline.DefaultNames.MARKER_AT,
+                String.format(Locale.ROOT, "%.2f", time));
+        AddMarkerCommand command = new AddMarkerCommand(timelineModel, new TimelineMarker(name, time));
         if (timelinePanel != null) timelinePanel.executeCommand(command);
         else command.execute();
     }

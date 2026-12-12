@@ -60,6 +60,10 @@ final class VideoFrameScaler {
 
     static NativeImage scale(NativeImage source, int targetWidth, int targetHeight,
             float cameraAspect, PreviewScalePolicy policy, float sourceAspect) {
+        return scale(source,targetWidth,targetHeight,cameraAspect,policy,sourceAspect,false);
+    }
+    static NativeImage scale(NativeImage source, int targetWidth, int targetHeight,
+            float cameraAspect, PreviewScalePolicy policy, float sourceAspect, boolean transparentBars) {
         if (source.getFormat() != NativeImage.Format.RGBA || source.imageId() == 0)
             throw new IllegalArgumentException("缩放源必须是未关闭的 RGBA 图像");
         Layout layout = layout(source.getWidth(), source.getHeight(), targetWidth, targetHeight, cameraAspect, policy, sourceAspect);
@@ -69,7 +73,7 @@ final class VideoFrameScaler {
             long input = source.imageId() + (long) layout.cropY() * inputStride + (long) layout.cropX() * 4;
             long output = target.imageId() + (long) layout.y() * outputStride + (long) layout.x() * 4;
             if (layout.width() != targetWidth || layout.height() != targetHeight)
-                fillOpaqueBlack(target, outputStride);
+                fillBlack(target, outputStride, transparentBars);
             if (layout.cropWidth() == layout.width() && layout.cropHeight() == layout.height()
                     && layout.s0() == 0 && layout.t0() == 0 && layout.s1() == 1 && layout.t1() == 1) {
                 for (int row = 0; row < layout.height(); row++)
@@ -90,9 +94,9 @@ final class VideoFrameScaler {
         }
     }
 
-    private static void fillOpaqueBlack(NativeImage target, int stride) {
+    private static void fillBlack(NativeImage target, int stride, boolean transparent) {
         long first = target.imageId();
-        for (int column = 0; column < target.getWidth(); column++) MemoryUtil.memPutInt(first + column * 4L, 0xFF000000);
+        for (int column = 0; column < target.getWidth(); column++) MemoryUtil.memPutInt(first + column * 4L, transparent ? 0 : 0xFF000000);
         for (int row = 1; row < target.getHeight(); row++) MemoryUtil.memCopy(first, first + (long) row * stride, stride);
     }
 }

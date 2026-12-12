@@ -20,7 +20,8 @@ public final class ActorPathLibraryManager {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ActorPathLibraryManager.class);
     private static final ActorLibrarySaveQueue SAVES = new ActorLibrarySaveQueue(
-            "Director-ActorPathSave", ActorPathPersistence::writeSnapshot);
+            "Director-ActorPathSave", ActorPathPersistence::writeSnapshot,
+            PersistenceSaveStatus.SOURCE_ACTOR_PATHS);
     private static ActorPathLibrary library;
     private static Path boundPathsFile;
 
@@ -43,7 +44,8 @@ public final class ActorPathLibraryManager {
             return true;
         } catch (RuntimeException failure) {
             LOGGER.error("Unable to capture actor paths", failure);
-            PersistenceSaveStatus.reportActorResult(false);
+            PersistenceSaveStatus.reportFailure(PersistenceSaveStatus.Domain.ACTOR,
+                    PersistenceSaveStatus.SOURCE_ACTOR_PATHS, failure.getMessage(), boundPathsFile);
             return false;
         }
     }
@@ -139,7 +141,8 @@ public final class ActorPathLibraryManager {
             return SAVES.flush(boundPathsFile, ActorPathPersistence.snapshot(library));
         } catch (RuntimeException failure) {
             LOGGER.error("Unable to capture actor paths", failure);
-            PersistenceSaveStatus.reportActorResult(false);
+            PersistenceSaveStatus.reportFailure(PersistenceSaveStatus.Domain.ACTOR,
+                    PersistenceSaveStatus.SOURCE_ACTOR_PATHS, failure.getMessage(), boundPathsFile);
             return false;
         }
     }

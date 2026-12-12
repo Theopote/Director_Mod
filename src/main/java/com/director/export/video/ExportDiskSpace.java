@@ -14,16 +14,22 @@ public final class ExportDiskSpace {
         // CRF size depends on scene detail. Budget 50 Mbps at 1080p30, scaled by pixels and FPS.
         // Existing output already occupies disk space. Renaming it to the sibling backup needs no
         // additional copy, while the new staged output must fit entirely alongside it.
-        double video = settings.format == VideoExportSettings.FORMAT_H264_MP4
+        double video = settings.isVideo()
                 ? Math.max(rawFrame, duration * (50_000_000d / 8)
                     * settings.width * settings.height / (1920d * 1080) * settings.fps / 30d)
                 : (double) rawFrame * frames;
-        double audio = settings.enableAudio && settings.format == VideoExportSettings.FORMAT_H264_MP4
+        double audio = settings.enableAudio && settings.isVideo()
                 ? duration * settings.audioSampleRate * settings.audioChannels * 2d : 0;
-        return (long) Math.ceil(video + audio + 64L * 1024 * 1024);
+        return (long) Math.ceil(video + audio + (settings.exportDepth ? (double) rawFrame * 2 * frames : 0) + 64L * 1024 * 1024);
     }
 
     public static void require(VideoExportSettings settings, float timelineDuration) throws IOException {
+        require(settings,timelineDuration,-1);
+    }
+    public static void requireRemainingFrames(VideoExportSettings settings,int frames) throws IOException {
+        require(settings,frames/(float)settings.fps,frames);
+    }
+    private static void require(VideoExportSettings settings, float timelineDuration,int remaining) throws IOException {
         Path output = settings.getOutputPathAsPath();
         if (output == null) throw new IOException(DirectorI18n.translate("gui.director.video_export.error.path"));
         Path directory = output.toAbsolutePath().getParent();
@@ -32,7 +38,7 @@ public final class ExportDiskSpace {
         boolean still = settings.format == VideoExportSettings.FORMAT_PNG_STILL;
         float duration = still ? 0 : settings.rangeMode == VideoExportSettings.RANGE_CUSTOM
                 ? settings.customEndTime - settings.customStartTime : timelineDuration;
-        int frames = still ? 1 : VideoExportSettings.frameCount(0, duration, settings.fps);
+        int frames = remaining>=0 ? remaining : still ? 1 : VideoExportSettings.frameCount(0, duration, settings.fps);
         long required = estimate(settings, frames, duration);
         if (Files.getFileStore(directory).getUsableSpace() < required) {
             throw new IOException(DirectorI18n.translate("gui.director.video_export.error.disk_space",

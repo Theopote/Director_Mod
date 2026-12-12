@@ -70,6 +70,10 @@ public final class ActorPathPersistence {
             return true;
         } catch (IOException | RuntimeException failure) {
             LOGGER.error("[ActorPathPersistence] Unable to save {}", file, failure);
+            com.director.persistence.PersistenceSaveStatus.reportFailure(
+                    com.director.persistence.PersistenceSaveStatus.Domain.ACTOR,
+                    com.director.persistence.PersistenceSaveStatus.SOURCE_ACTOR_PATHS,
+                    failure.getMessage(), file);
             return false;
         }
     }

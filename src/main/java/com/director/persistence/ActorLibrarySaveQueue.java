@@ -12,11 +12,13 @@ import java.util.function.BiPredicate;
 public final class ActorLibrarySaveQueue {
     private final ScheduledExecutorService executor;
     private final BiPredicate<Path, String> writer;
+    private final String sourceId;
     private final Map<Path, String> pending = new LinkedHashMap<>();
     private ScheduledFuture<?> scheduled;
 
-    public ActorLibrarySaveQueue(String name, BiPredicate<Path, String> writer) {
+    public ActorLibrarySaveQueue(String name, BiPredicate<Path, String> writer, String sourceId) {
         this.writer = writer;
+        this.sourceId = sourceId;
         executor = Executors.newSingleThreadScheduledExecutor(task -> {
             var thread = new Thread(task, name);
             thread.setDaemon(true);
@@ -49,13 +51,16 @@ public final class ActorLibrarySaveQueue {
 
     private boolean write(Path path, String snapshot) {
         boolean saved;
+        String detail = null;
         try {
             saved = writer.test(path, snapshot);
         } catch (RuntimeException failure) {
             org.slf4j.LoggerFactory.getLogger(ActorLibrarySaveQueue.class).error("Unable to save actor library {}", path, failure);
             saved = false;
+            detail = failure.getMessage();
         }
-        PersistenceSaveStatus.reportActorResult(saved);
+        if (saved) PersistenceSaveStatus.reportSuccess(PersistenceSaveStatus.Domain.ACTOR, sourceId);
+        else if (detail != null) PersistenceSaveStatus.reportFailure(PersistenceSaveStatus.Domain.ACTOR, sourceId, detail, path);
         return saved;
     }
 }

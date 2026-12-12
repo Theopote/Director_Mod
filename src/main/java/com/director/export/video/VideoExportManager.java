@@ -201,6 +201,7 @@ public final class VideoExportManager {
                     if (snapshot.cameraMode == VideoExportSettings.CAMERA_TRACK)
                         VideoRenderPipeline.requireCameraTrack(model, snapshot);
                     var frozen = new ExportTimelineSnapshot(model);
+                    snapshot.exportIdentity = frozen.identity();
                     ActorEffectExportDiagnostics.requireSupported(frozen.model(),snapshot);
                     savedPlaybackState.set(VideoExportPlaybackState.capture(model));
                     savedCameraState.set(com.director.timeline.playback.camera.TimelineCameraController.getInstance()

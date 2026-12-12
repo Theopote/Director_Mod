@@ -101,16 +101,18 @@ public final class ContainerPersistence {
         if (manager == null || loading) {
             return true;
         }
+        Path file = null;
         try {
-            Path file = getContainerFile();
+            file = getContainerFile();
             if (file == null) {
                 LOGGER.debug("[ContainerPersistence] 当前无活动存档目录，跳过保存");
-                PersistenceSaveStatus.reportContainerResult(false);
                 return false;
             }
             if (file.toAbsolutePath().normalize().equals(failedLoadFile)) {
                 pendingAutoSave = false;
-                PersistenceSaveStatus.reportContainerResult(false);
+                PersistenceSaveStatus.reportFailure(PersistenceSaveStatus.Domain.CONTAINER,
+                        PersistenceSaveStatus.SOURCE_CONTAINER,
+                        "gui.director.status.save_container_locked", file);
                 LOGGER.warn("[ContainerPersistence] 当前容器存档未成功加载，保留原文件: {}", file);
                 return false;
             }
@@ -138,11 +140,13 @@ public final class ContainerPersistence {
             AtomicFileWriter.write(file, tempFile -> NbtIo.writeCompressed(root, tempFile));
             LOGGER.debug("[ContainerPersistence] 已保存容器数据: {}", file);
             pendingAutoSave = false;
-            PersistenceSaveStatus.reportContainerResult(true);
+            PersistenceSaveStatus.reportSuccess(PersistenceSaveStatus.Domain.CONTAINER,
+                    PersistenceSaveStatus.SOURCE_CONTAINER);
             return true;
         } catch (Exception e) {
             LOGGER.warn("[ContainerPersistence] 保存容器数据失败: {}", e.getMessage(), e);
-            PersistenceSaveStatus.reportContainerResult(false);
+            PersistenceSaveStatus.reportFailure(PersistenceSaveStatus.Domain.CONTAINER,
+                    PersistenceSaveStatus.SOURCE_CONTAINER, e.getMessage(), file);
             return false;
         }
     }

@@ -18,6 +18,21 @@ import static org.junit.jupiter.api.Assertions.*;
 @EnabledIfEnvironmentVariable(named = "DIRECTOR_TEST_FFMPEG", matches = ".+")
 class FFmpegVideoEncoderIntegrationTest {
     @TempDir Path directory;
+    @Test void webmRetainsActualAlphaWhenDecodedWithLibvpx() throws Exception {
+        String binary=System.getenv("DIRECTOR_TEST_FFMPEG");var settings=new VideoExportSettings();
+        settings.width=16;settings.height=16;settings.format=VideoExportSettings.FORMAT_WEBM;
+        settings.transparentBackground=true;settings.enableAudio=false;settings.outputPath=directory.resolve("alpha.webm").toString();
+        var encoder=new FFmpegVideoEncoder(()->binary,args->new ProcessBuilder(args).redirectErrorStream(true).start(),10000);
+        try {
+            encoder.init(settings,1);var pixels=ByteBuffer.allocate(16*16*4);
+            for(int y=0;y<16;y++)for(int x=0;x<16;x++)pixels.put((byte)255).put((byte)20).put((byte)10).put((byte)(x<5?0:x<11?128:255));
+            pixels.flip();encoder.encodeRgbaFrame(pixels,0);encoder.finish();
+        } finally {encoder.abort();}
+        Path decoded=directory.resolve("alpha.rgba");
+        run(binary,List.of("-c:v","libvpx-vp9","-i",settings.outputPath,"-f","rawvideo","-pix_fmt","rgba",decoded.toString()));
+        byte[] pixels=Files.readAllBytes(decoded);assertEquals(1024,pixels.length);
+        assertEquals(0,pixels[3]&255);assertTrue(Math.abs((pixels[7*4+3]&255)-128)<=3);assertEquals(255,pixels[15*4+3]&255);
+    }
 
     @Test void sixtyFpsOutputKeepsEveryFrameWhenInputArrivesAtFortyFps() throws Exception {
         String binary = System.getenv("DIRECTOR_TEST_FFMPEG");

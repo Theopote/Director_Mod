@@ -102,6 +102,10 @@ public class ActorRegistryPersistence {
             return true;
         } catch (IOException | RuntimeException e) {
             LOGGER.error("[ActorRegistryPersistence] Unable to save {}", file, e);
+            com.director.persistence.PersistenceSaveStatus.reportFailure(
+                    com.director.persistence.PersistenceSaveStatus.Domain.ACTOR,
+                    com.director.persistence.PersistenceSaveStatus.SOURCE_ACTOR_REGISTRY,
+                    e.getMessage(), file);
             return false;
         }
     }

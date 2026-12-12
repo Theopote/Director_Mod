@@ -91,4 +91,7 @@ public interface TimelineCommands {
 
     /** Split the selected ordinary clip at the playhead. */
     void splitSelectedClip();
+
+    /** Add a marker at the playhead. */
+    void addMarkerAtPlayhead();
 }

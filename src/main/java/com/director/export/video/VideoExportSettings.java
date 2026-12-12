@@ -190,10 +190,10 @@ public class VideoExportSettings implements Cloneable {
         }
         if (isVideo()) {
             if ((width & 1) != 0 || (height & 1) != 0) return "gui.director.video_export.error.mp4_dimensions";
-            if (x264Crf < 0 || x264Crf > 51) return "gui.director.video_export.error.crf";
-            if (x264Preset == null || !java.util.Set.of("ultrafast", "superfast", "veryfast", "faster", "fast",
+            if (x264Crf < 0 || x264Crf > (format == FORMAT_WEBM ? 63 : 51)) return "gui.director.video_export.error.crf";
+            if (format == FORMAT_H264_MP4 && (x264Preset == null || !java.util.Set.of("ultrafast", "superfast", "veryfast", "faster", "fast",
                     "medium", "slow", "slower", "veryslow", "placebo")
-                    .contains(x264Preset.trim().toLowerCase(java.util.Locale.ROOT))) return "gui.director.video_export.error.preset";
+                    .contains(x264Preset.trim().toLowerCase(java.util.Locale.ROOT)))) return "gui.director.video_export.error.preset";
             if (enableAudio) {
                 if (audioSampleRate < 8000 || audioSampleRate > 192000) return "gui.director.video_export.error.sample_rate";
                 if (audioChannels < 1 || audioChannels > 2) return "gui.director.video_export.error.channels";

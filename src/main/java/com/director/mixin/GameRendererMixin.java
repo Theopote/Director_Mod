@@ -65,6 +65,9 @@ public class GameRendererMixin {
                     + "Lorg/joml/Matrix4f;Lorg/joml/Matrix4f;Lorg/joml/Matrix4f;"
                     + "Lcom/mojang/blaze3d/buffers/GpuBufferSlice;Lorg/joml/Vector4f;Z)V"))
     private void director$applyDepthOfField(RenderTickCounter ticks, CallbackInfo ci) {
+        com.director.lighting.PointLightRuntime.onWorldRendered();
+        VideoRenderPipeline.getInstance().onGeometryRendered();
+        if(VideoRenderPipeline.getInstance().auxiliaryPass())return;
         com.director.client.camera.CameraDepthOfField.render(
                 net.minecraft.client.MinecraftClient.getInstance().getFramebuffer());
     }
@@ -72,7 +75,6 @@ public class GameRendererMixin {
     @Inject(method = "renderWorld", at = @At("TAIL"))
     private void director$onRenderWorldTail(RenderTickCounter tickCounter, CallbackInfo ci) {
         // 🎥 视频导出：在世界渲染结束后（HUD 之前）抓取画面到指定分辨率 offscreen framebuffer
-        com.director.lighting.PointLightRuntime.onWorldRendered();
         VideoRenderPipeline.getInstance().onRenderWorldTail();
     }
 

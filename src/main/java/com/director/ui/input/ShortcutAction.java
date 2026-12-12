@@ -85,6 +85,15 @@ public enum ShortcutAction {
 
     /** 时间线聚焦时在播放头拆分选中片段 */
     TIMELINE_SPLIT_CLIP,
+
+    /** 时间线聚焦时在播放头添加标记 */
+    TIMELINE_ADD_MARKER,
+
+    /** 时间线聚焦时跳到上一个标记 */
+    TIMELINE_PREVIOUS_MARKER,
+
+    /** 时间线聚焦时跳到下一个标记 */
+    TIMELINE_NEXT_MARKER,
     
     // ==================== 工具切换 ====================
     

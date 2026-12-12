@@ -37,6 +37,12 @@ loom {
 }
 
 fabricApi {
+	configureTests {
+		createSourceSet = true
+		modId = "director-export-tests"
+		enableGameTests = false
+		enableClientGameTests = true
+	}
 	configureDataGeneration {
 		client = true
 	}

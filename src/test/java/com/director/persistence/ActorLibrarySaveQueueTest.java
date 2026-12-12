@@ -20,7 +20,7 @@ class ActorLibrarySaveQueueTest {
             written.put(target, snapshot);
             if (target.equals(first)) retried.countDown();
             return true;
-        });
+        }, PersistenceSaveStatus.SOURCE_ACTOR_REGISTRY);
 
         assertFalse(queue.flush(first, "snapshot A"));
         assertTrue(queue.flush(second, "snapshot B"));
@@ -35,7 +35,7 @@ class ActorLibrarySaveQueueTest {
         var queue = new ActorLibrarySaveQueue("ActorSaveQueueTest", (file, snapshot) -> {
             written.put(file, snapshot);
             return true;
-        });
+        }, PersistenceSaveStatus.SOURCE_ACTOR_PATHS);
         queue.submit(target, "older");
         assertTrue(queue.flush(target, "newer"));
         assertEquals("newer", written.get(target));

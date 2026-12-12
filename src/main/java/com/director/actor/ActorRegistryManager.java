@@ -10,7 +10,8 @@ import org.slf4j.LoggerFactory;
 public final class ActorRegistryManager {
     private static final Logger LOGGER = LoggerFactory.getLogger(ActorRegistryManager.class);
     private static final ActorLibrarySaveQueue SAVES = new ActorLibrarySaveQueue(
-            "Director-ActorRegistrySave", ActorRegistryPersistence::writeSnapshot);
+            "Director-ActorRegistrySave", ActorRegistryPersistence::writeSnapshot,
+            PersistenceSaveStatus.SOURCE_ACTOR_REGISTRY);
     private static ActorRegistry registry;
     private static Path boundRegistryFile;
 
@@ -51,7 +52,8 @@ public final class ActorRegistryManager {
             return true;
         } catch (RuntimeException failure) {
             LOGGER.error("Unable to capture actor registry", failure);
-            PersistenceSaveStatus.reportActorResult(false);
+            PersistenceSaveStatus.reportFailure(PersistenceSaveStatus.Domain.ACTOR,
+                    PersistenceSaveStatus.SOURCE_ACTOR_REGISTRY, failure.getMessage(), boundRegistryFile);
             return false;
         }
     }
@@ -73,7 +75,8 @@ public final class ActorRegistryManager {
             return SAVES.flush(boundRegistryFile, ActorRegistryPersistence.snapshot(registry));
         } catch (RuntimeException failure) {
             LOGGER.error("Unable to capture actor registry", failure);
-            PersistenceSaveStatus.reportActorResult(false);
+            PersistenceSaveStatus.reportFailure(PersistenceSaveStatus.Domain.ACTOR,
+                    PersistenceSaveStatus.SOURCE_ACTOR_REGISTRY, failure.getMessage(), boundRegistryFile);
             return false;
         }
     }

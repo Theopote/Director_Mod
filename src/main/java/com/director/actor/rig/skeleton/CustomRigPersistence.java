@@ -59,9 +59,16 @@ public final class CustomRigPersistence {
         if (file == null) return false;
         try {
             save(file, library);
+            com.director.persistence.PersistenceSaveStatus.reportSuccess(
+                    com.director.persistence.PersistenceSaveStatus.Domain.ANIMATION,
+                    com.director.persistence.PersistenceSaveStatus.SOURCE_RIG);
             return true;
         } catch (IOException | RuntimeException e) {
             LOGGER.error("[CustomRigPersistence] 保存自定义骨架失败: {}", file, e);
+            com.director.persistence.PersistenceSaveStatus.reportFailure(
+                    com.director.persistence.PersistenceSaveStatus.Domain.ANIMATION,
+                    com.director.persistence.PersistenceSaveStatus.SOURCE_RIG,
+                    e.getMessage(), file);
             return false;
         }
     }

@@ -54,11 +54,18 @@ public final class VideoRenderPipeline {
         final ExportSceneReadiness readiness = new ExportSceneReadiness();
         volatile String waitingKey = "gui.director.video_export.progress.wait_render";
         volatile int missingChunks;
+        org.joml.Matrix4f projection;
+        boolean sceneEvaluated, sceneWaiting;
+        float[] depth;
+        final java.util.concurrent.atomic.AtomicReference<NativeImage> channelColor = new java.util.concurrent.atomic.AtomicReference<>();
+        void releaseChannels() { var image=channelColor.getAndSet(null); if(image!=null)image.close(); }
+
 
 
         CaptureRequest(float timeSeconds, VideoExportSettings settings) {
             this.timeSeconds = timeSeconds;
             this.settings = settings;
+            future.whenComplete((value,failure) -> { if(failure!=null)releaseChannels(); });
         }
     }
 
@@ -67,6 +74,8 @@ public final class VideoRenderPipeline {
     private final OffscreenVideoRenderer offscreen = new OffscreenVideoRenderer();
     private CaptureRequest activeWorldRequest;
     private final ExportPlayerCamera playerCamera = new ExportPlayerCamera();
+    public void restorePlayerCamera(com.director.timeline.playback.camera.CameraSample sample) { playerCamera.restore(sample); }
+    public com.director.timeline.playback.camera.CameraSample savedPlayerCamera() { return playerCamera.sample(); }
 
     /** Pin the actual native player view after Camera.update, including third-person offsets. */
     public com.director.timeline.playback.camera.CameraSample freezePlayerCamera(
@@ -147,6 +156,11 @@ public final class VideoRenderPipeline {
 
     public NativeImage renderFrame(float timeSeconds, VideoExportSettings settings, Consumer<String> onWaiting)
             throws ExecutionException, InterruptedException {
+        try (RenderedExportFrame frame = renderChannels(timeSeconds,settings,onWaiting)) { return frame.takeColor(); }
+    }
+
+    public RenderedExportFrame renderChannels(float timeSeconds, VideoExportSettings settings, Consumer<String> onWaiting)
+            throws ExecutionException, InterruptedException {
         Objects.requireNonNull(settings, "settings");
 
         CaptureRequest req = new CaptureRequest(timeSeconds, settings);
@@ -160,7 +174,7 @@ public final class VideoRenderPipeline {
                     () -> onWaiting.accept(com.director.i18n.DirectorI18n.translate(req.waitingKey, req.missingChunks)))) {
                 delivered = true;
                 VideoExportManager.getInstance().checkCanceled();
-                return frame.takeImage();
+                return frame.takeFrame();
             }
         } catch (TimeoutException te) {
             throw new ExecutionException(new IllegalStateException(com.director.i18n.DirectorI18n.translate(
@@ -193,6 +207,7 @@ public final class VideoRenderPipeline {
             return;
         }
         try {
+            head.sceneEvaluated=false; head.projection=null;
             applyCamera(head.timeSeconds, head.settings);
             applyTimelineTime(head.timeSeconds);
             queue.markPrepared(head);
@@ -224,7 +239,7 @@ public final class VideoRenderPipeline {
 
         boolean waiting = false;
         try {
-            waiting = awaitScene(head, client);
+            waiting = advanced(head.settings) ? (!head.sceneEvaluated || head.sceneWaiting) : awaitScene(head, client);
             if (waiting || head.future.isDone()) return;
             captureMainFramebuffer(head);
         } catch (Exception e) {
@@ -232,6 +247,38 @@ public final class VideoRenderPipeline {
         } finally {
             if (!waiting) queue.remove(head);
         }
+    }
+
+    private static boolean advanced(VideoExportSettings settings) { return settings.exportDepth || settings.transparentBackground; }
+    public boolean transparentPass() { return activeWorldRequest != null && activeWorldRequest.settings.transparentBackground; }
+    public boolean auxiliaryPass() { return activeWorldRequest != null && advanced(activeWorldRequest.settings); }
+    public void recordProjection(org.joml.Matrix4f projection) {
+        if(activeWorldRequest!=null)activeWorldRequest.projection=new org.joml.Matrix4f(projection);
+    }
+    /** Called before DOF and before vanilla clears depth for hand/overlay rendering. */
+    public void onGeometryRendered() {
+        CaptureRequest req=activeWorldRequest;
+        if(req==null || !advanced(req.settings) || req.future.isDone())return;
+        try {
+            var client=MinecraftClient.getInstance();
+            req.sceneWaiting=awaitScene(req,client); req.sceneEvaluated=true;
+            if(req.sceneWaiting)return;
+            Framebuffer target=client.getFramebuffer();
+            var profile=framing(req);
+            if(req.settings.exportDepth) {
+                if(req.projection==null)throw new IllegalStateException("深度导出的投影钩子未生效");
+                req.depth=ExportGpuReadback.depth(target,req.projection,req.settings.width,req.settings.height,
+                        profile==null?0:profile.getAspectRatio(),profile==null?CameraViewportProfile.PreviewScalePolicy.FIT:profile.getPreviewScalePolicy());
+            }
+            NativeImage image=ExportGpuReadback.color(target,req.settings.transparentBackground);
+            req.channelColor.set(image);
+            if(req.future.isDone())req.releaseChannels();
+        } catch(Exception failure) { req.future.completeExceptionally(failure); queue.remove(req); }
+    }
+    private static CameraViewportProfile framing(CaptureRequest req) {
+        if(req.settings.cameraMode!=VideoExportSettings.CAMERA_TRACK)return null;
+        TimelineModel model=com.director.core.DirectorServices.get().containerTimeline().getTimelineModel();
+        return requireCameraTrack(model,req.settings).getCameraViewportProfile();
     }
 
     private boolean awaitScene(CaptureRequest head, MinecraftClient client) {
@@ -319,7 +366,11 @@ public final class VideoRenderPipeline {
         MinecraftClient client = MinecraftClient.getInstance();
         Framebuffer main = client.getFramebuffer();
         Consumer<NativeImage> consumer = getNativeImageConsumer(req, main);
-        ScreenshotRecorder.takeScreenshot(main, consumer);
+        if(advanced(req.settings)) {
+            NativeImage image=req.channelColor.getAndSet(null);
+            if(image==null)throw new IllegalStateException("没有捕获到对应的导出通道");
+            consumer.accept(image);
+        } else ScreenshotRecorder.takeScreenshot(main, consumer);
     }
 
     private static @NotNull Consumer<NativeImage> getNativeImageConsumer(CaptureRequest req, Framebuffer main) {
@@ -352,6 +403,8 @@ public final class VideoRenderPipeline {
         return (NativeImage img) -> {
             CapturedVideoFrame captured = new CapturedVideoFrame(img, targetW, targetH, cameraAspect, scalePolicy,
                     req.settings.usesOffscreenRendering() ? targetW / (float) targetH : 0);
+            captured.setDepth(req.depth);
+            captured.setTransparent(req.settings.transparentBackground);
             RenderPassHandoff.completeAfter(req.future, renderPass, captured, CapturedVideoFrame::close);
         };
     }

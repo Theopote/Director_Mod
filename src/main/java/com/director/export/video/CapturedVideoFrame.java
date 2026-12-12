@@ -9,6 +9,11 @@ final class CapturedVideoFrame implements AutoCloseable {
     private final int width, height;
     private final float aspect;
     private final float sourceAspect;
+    private float[] depth;
+    private boolean transparent;
+    void setTransparent(boolean value) { transparent = value; }
+    void setDepth(float[] values) { depth = values; }
+    RenderedExportFrame takeFrame() { return new RenderedExportFrame(takeImage(), depth); }
     private final PreviewScalePolicy policy;
 
     CapturedVideoFrame(NativeImage image, int width, int height, float aspect, PreviewScalePolicy policy) {
@@ -32,7 +37,7 @@ final class CapturedVideoFrame implements AutoCloseable {
                 && (!Float.isFinite(aspect) || aspect <= 0 || Math.abs(aspect - width / (float) height) < 0.0001f))
             return source;
         try (source) {
-            return VideoFrameScaler.scale(source, width, height, aspect, policy, sourceAspect);
+            return VideoFrameScaler.scale(source, width, height, aspect, policy, sourceAspect, transparent);
         }
     }
 

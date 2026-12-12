@@ -137,6 +137,7 @@ public abstract class WorldRendererMixin {
             CallbackInfo ci
     ) {
         com.director.core.animation.StaticSectionMeshRenderer.setActiveProjection(projectionMatrix);
+        com.director.export.video.VideoRenderPipeline.getInstance().recordProjection(projectionMatrix);
         WorldRenderOverride state = WorldRenderOverride.get();
         if (state.hasTimeOverride()) {
             TimeSample sample = state.timeSample();

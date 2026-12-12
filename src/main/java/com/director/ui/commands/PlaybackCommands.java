@@ -97,6 +97,9 @@ public interface PlaybackCommands {
 
     /** Pause, then jump to the previous or next edit point on the selected track. */
     void jumpToEditPoint(boolean forward);
+
+    /** Pause, then jump to the previous or next timeline marker. Does nothing when none exists. */
+    void jumpToMarker(boolean forward);
     
     /**
      * 更新播放系统（每帧调用，用于推进时间、更新 Controller 等）

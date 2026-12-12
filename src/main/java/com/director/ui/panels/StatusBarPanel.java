@@ -7,6 +7,7 @@ import com.director.core.container.ContainerStatusFeedback;
 import com.director.persistence.PersistenceSaveStatus;
 import com.director.i18n.DirectorI18n;
 import com.director.i18n.DirectorLang.Status;
+import com.director.ui.PanelId;
 import imgui.flag.ImGuiCol;
 import imgui.flag.ImGuiStyleVar;
 import imgui.ImGui;
@@ -20,6 +21,8 @@ import com.director.ui.theme.Icons;
 import com.director.ui.theme.UITheme;
 import com.director.core.container.ContainerManager;
 
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 
 /**
@@ -29,6 +32,7 @@ import java.util.Locale;
  * No commands, no side effects.
  */
 public class StatusBarPanel extends AbstractPanel implements IPanelRegistryAware, ICommandsAware {
+    private static final DateTimeFormatter SAVE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private UICommandFacade commands;
     private IPanelRegistry panelRegistry;
@@ -126,17 +130,12 @@ public class StatusBarPanel extends AbstractPanel implements IPanelRegistryAware
         String fpsText = formatFps(fps);
         int fpsColor = displayedFps >= 60 ? UITheme.Semantic.SUCCESS
                 : displayedFps >= 30 ? UITheme.Semantic.WARNING : UITheme.Semantic.DANGER;
-        String failureText = PersistenceSaveStatus.hasSaveFailure()
-                ? Icons.WARNING + " " + DirectorI18n.translate(Status.SAVE_FAILED) : null;
-
         float available = ImGui.getWindowWidth() - 2f * padding;
         float fpsWidth = ImGui.calcTextSize(fpsText).x;
-        boolean compactFailure = failureText != null && ImGui.calcTextSize(failureText).x + gap + fpsWidth > available;
-        String failureLabel = compactFailure ? Icons.WARNING : failureText;
-        float failureWidth = failureLabel == null ? 0f : ImGui.calcTextSize(failureLabel).x;
-        boolean showFps = failureLabel == null || failureWidth + gap + fpsWidth <= available;
-        float rightWidth = failureWidth + (showFps ? fpsWidth : 0f)
-                + (failureLabel != null && showFps ? gap : 0f);
+        boolean compactLamps = lampRowWidth(false) + gap + fpsWidth > available;
+        float lampWidth = lampRowWidth(compactLamps);
+        boolean showFps = lampWidth + gap + fpsWidth <= available;
+        float rightWidth = lampWidth + (showFps ? gap + fpsWidth : 0f);
         float rightX = Math.max(padding, ImGui.getWindowWidth() - padding - rightWidth);
         float leftLimit = rightX - gap;
 
@@ -144,11 +143,9 @@ public class StatusBarPanel extends AbstractPanel implements IPanelRegistryAware
         renderLeftStatus(leftLimit);
 
         ImGui.setCursorPos(rightX, y);
-        if (failureLabel != null) {
-            renderSaveFailure(failureLabel, compactFailure);
-            if (showFps) separator();
-        }
+        renderSaveLamps(compactLamps);
         if (showFps) {
+            separator();
             UITheme.label(fpsText, fpsColor);
         }
     }
@@ -254,35 +251,121 @@ public class StatusBarPanel extends AbstractPanel implements IPanelRegistryAware
         return String.format(Locale.ROOT, "%.2f", value);
     }
 
-    private void renderSaveFailure(String label, boolean compact) {
-        String popup = "##saveFailureDetails";
-        float[] danger = UITheme.toFloatArrayPublic(UITheme.Semantic.DANGER);
-        ImGui.pushStyleColor(ImGuiCol.Text, danger[0], danger[1], danger[2], danger[3]);
+    private float lampRowWidth(boolean compact) {
+        float width = 0f;
+        PersistenceSaveStatus.Domain[] domains = PersistenceSaveStatus.Domain.values();
+        for (int index = 0; index < domains.length; index++) {
+            if (index > 0) width += UITheme.Spacing.SMALL;
+            width += ImGui.calcTextSize(lampLabel(domains[index], compact)).x + 8f;
+        }
+        return width;
+    }
+
+    private void renderSaveLamps(boolean compact) {
+        PersistenceSaveStatus.Domain[] domains = PersistenceSaveStatus.Domain.values();
+        for (int index = 0; index < domains.length; index++) {
+            if (index > 0) ImGui.sameLine(0, UITheme.Spacing.SMALL);
+            renderSaveLamp(domains[index], compact);
+        }
+    }
+
+    private void renderSaveLamp(PersistenceSaveStatus.Domain domain, boolean compact) {
+        boolean failed = PersistenceSaveStatus.hasFailure(domain);
+        String label = lampLabel(domain, compact);
+        String popup = "##saveLamp" + domain.name();
+        int semantic = failed ? UITheme.Semantic.DANGER : UITheme.Semantic.SUCCESS;
+        float[] color = UITheme.toFloatArrayPublic(semantic);
+        ImGui.pushStyleColor(ImGuiCol.Text, color[0], color[1], color[2], color[3]);
         ImGui.pushStyleColor(ImGuiCol.Button, 0);
         ImGui.pushStyleVar(ImGuiStyleVar.FramePadding, 0f, 0f);
         boolean clicked;
         try {
-            clicked = ImGui.smallButton(label + "###saveFailure");
+            clicked = ImGui.smallButton(label + "###saveLamp" + domain.name());
         } finally {
             ImGui.popStyleVar();
             ImGui.popStyleColor(2);
         }
-        if (compact && ImGui.isItemHovered()) {
-            ImGui.setTooltip(DirectorI18n.translate(Status.SAVE_FAILED));
+        if (ImGui.isItemHovered()) {
+            ImGui.setTooltip(DirectorI18n.translate(failed ? Status.SAVE_FAILED : Status.SAVE_OK)
+                    + " · " + DirectorI18n.translate(domainKey(domain)));
         }
-        if (clicked) {
-            ImGui.openPopup(popup);
-        }
+        if (clicked) ImGui.openPopup(popup);
         if (ImGui.beginPopup(popup)) {
             try {
-                for (String key : PersistenceSaveStatus.getFailureReasonKeys()) {
-                    ImGui.textUnformatted(DirectorI18n.translate(key));
-                }
-                ImGui.textDisabled(DirectorI18n.translate(Status.SAVE_FAILED_HINT));
+                renderSavePopup(domain);
             } finally {
                 ImGui.endPopup();
             }
         }
+    }
+
+    private void renderSavePopup(PersistenceSaveStatus.Domain domain) {
+        ImGui.textUnformatted(DirectorI18n.translate(domainKey(domain)));
+        var failures = PersistenceSaveStatus.failures(domain);
+        if (failures.isEmpty()) {
+            ImGui.textDisabled(DirectorI18n.translate(Status.SAVE_OK));
+        }
+        for (var failure : failures) {
+            ImGui.separator();
+            ImGui.textUnformatted(DirectorI18n.translate(sourceKey(failure.source())));
+            String detail = shownDetail(failure.detail());
+            if (!detail.isBlank()) ImGui.textWrapped(detail);
+            if (failure.path() != null) {
+                ImGui.textWrapped(DirectorI18n.translate(Status.SAVE_PATH, failure.path()));
+            }
+        }
+        var lastSuccess = PersistenceSaveStatus.lastSuccess(domain);
+        ImGui.textDisabled(lastSuccess == null
+                ? DirectorI18n.translate(Status.SAVE_NEVER)
+                : DirectorI18n.translate(Status.SAVE_LAST_SUCCESS,
+                        SAVE_TIME.format(lastSuccess.atZone(ZoneId.systemDefault()))));
+        if (!failures.isEmpty() && ImGui.button(DirectorI18n.translate(Status.SAVE_DISMISS))) {
+            PersistenceSaveStatus.dismiss(domain);
+        }
+        if (!failures.isEmpty()) ImGui.sameLine();
+        if (commands != null && commands.view() != null && ImGui.button(DirectorI18n.translate(Status.SAVE_OPEN_PANEL))) {
+            commands.view().showPanel(panelFor(domain));
+        }
+        if (!failures.isEmpty()) ImGui.textDisabled(DirectorI18n.translate(Status.SAVE_FAILED_HINT));
+    }
+
+    private static String lampLabel(PersistenceSaveStatus.Domain domain, boolean compact) {
+        return compact ? "●" : DirectorI18n.translate(domainKey(domain));
+    }
+
+    private static String domainKey(PersistenceSaveStatus.Domain domain) {
+        return switch (domain) {
+            case TIMELINE -> Status.SAVE_LAMP_TIMELINE;
+            case ACTOR -> Status.SAVE_LAMP_ACTOR;
+            case CONTAINER -> Status.SAVE_LAMP_CONTAINER;
+            case ANIMATION -> Status.SAVE_LAMP_ANIMATION;
+        };
+    }
+
+    private static String sourceKey(String source) {
+        return switch (source) {
+            case PersistenceSaveStatus.SOURCE_TIMELINE -> Status.SAVE_SOURCE_TIMELINE;
+            case PersistenceSaveStatus.SOURCE_ACTOR_REGISTRY -> Status.SAVE_SOURCE_ACTOR_REGISTRY;
+            case PersistenceSaveStatus.SOURCE_ACTOR_PATHS -> Status.SAVE_SOURCE_ACTOR_PATHS;
+            case PersistenceSaveStatus.SOURCE_CONTAINER -> Status.SAVE_SOURCE_CONTAINER;
+            case PersistenceSaveStatus.SOURCE_ANIMATION -> Status.SAVE_SOURCE_ANIMATION;
+            case PersistenceSaveStatus.SOURCE_RIG -> Status.SAVE_SOURCE_RIG;
+            case PersistenceSaveStatus.SOURCE_MODEL -> Status.SAVE_SOURCE_MODEL;
+            default -> Status.SAVE_FAILED;
+        };
+    }
+
+    private static String shownDetail(String detail) {
+        if (detail == null || detail.isBlank()) return "";
+        return detail.startsWith("gui.") ? DirectorI18n.translate(detail) : detail;
+    }
+
+    private static String panelFor(PersistenceSaveStatus.Domain domain) {
+        return switch (domain) {
+            case TIMELINE -> PanelId.TIMELINE;
+            case CONTAINER -> PanelId.CONTAINER;
+            case ACTOR, ANIMATION -> PanelId.ACTORS;
+        };
     }
 
     private void separator() {

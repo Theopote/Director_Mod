@@ -75,6 +75,9 @@ public final class ShortcutBindings {
         registerModifierBinding(GLFW.GLFW_KEY_UP, 4, ShortcutAction.TIMELINE_MOVE_TRACK_UP);
         registerModifierBinding(GLFW.GLFW_KEY_DOWN, 4, ShortcutAction.TIMELINE_MOVE_TRACK_DOWN);
         registerModifierBinding(GLFW.GLFW_KEY_K, 1, ShortcutAction.TIMELINE_SPLIT_CLIP);
+        KEY_BINDINGS.put(GLFW.GLFW_KEY_M, ShortcutAction.TIMELINE_ADD_MARKER);
+        KEY_BINDINGS.put(GLFW.GLFW_KEY_LEFT_BRACKET, ShortcutAction.TIMELINE_PREVIOUS_MARKER);
+        KEY_BINDINGS.put(GLFW.GLFW_KEY_RIGHT_BRACKET, ShortcutAction.TIMELINE_NEXT_MARKER);
         
         // ==================== 工具切换 ====================
         KEY_BINDINGS.put(GLFW.GLFW_KEY_1, ShortcutAction.TOOL_SELECT);
@@ -309,6 +312,8 @@ public final class ShortcutBindings {
         timeline.add(formatShortcut(DirectorLang.Shortcuts.KEY_ALT_UP_DOWN, DirectorLang.Shortcuts.DESC_MOVE_TRACK));
         timeline.add(formatShortcut(DirectorLang.Shortcuts.KEY_ALT_WHEEL, DirectorLang.Shortcuts.DESC_ACTOR_ROW_HEIGHT));
         timeline.add(formatShortcut(DirectorLang.Shortcuts.KEY_CTRL_K, DirectorLang.Shortcuts.DESC_SPLIT_CLIP));
+        timeline.add(formatShortcut(DirectorLang.Shortcuts.KEY_M, DirectorLang.Shortcuts.DESC_ADD_MARKER));
+        timeline.add(formatShortcut(DirectorLang.Shortcuts.KEY_BRACKETS, DirectorLang.Shortcuts.DESC_JUMP_MARKER));
         timeline.add(formatShortcut(DirectorLang.Shortcuts.KEY_CTRL_Z, DirectorLang.Shortcuts.DESC_TIMELINE_UNDO));
         timeline.add(formatShortcut(DirectorLang.Shortcuts.KEY_CTRL_Y, DirectorLang.Shortcuts.DESC_TIMELINE_REDO));
         timeline.add(formatShortcut(DirectorLang.Shortcuts.KEY_CTRL_X, DirectorLang.Shortcuts.DESC_TIMELINE_CUT));

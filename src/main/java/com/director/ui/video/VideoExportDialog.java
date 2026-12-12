@@ -129,7 +129,7 @@ public final class VideoExportDialog {
         // 每帧将 settings 同步到 Im*，确保 UI 切换时值正确
         // 注意：分辨率会在摄像机选择变化时自动更新，这里先同步当前值
         fpsInt.set(settings.fps);
-        formatInt.set(settings.format);
+        formatInt.set(settings.format == VideoExportSettings.FORMAT_WEBM ? 2 : settings.format);
         rangeModeInt.set(settings.rangeMode);
         rangeStartFloat.set(settings.customStartTime);
         rangeEndFloat.set(settings.customEndTime);
@@ -144,7 +144,7 @@ public final class VideoExportDialog {
         UITheme.subheading(tr("output"));
 
         ImGui.pushItemWidth(UITheme.Spacing.INPUT_WIDTH_LARGE);
-        String outputHint = (settings.format == VideoExportSettings.FORMAT_H264_MP4) ? tr("mp4_path") : tr("png_path");
+        String outputHint = settings.format == VideoExportSettings.FORMAT_WEBM ? tr("webm_path") : settings.isVideo() ? tr("mp4_path") : tr("png_path");
         ImGui.inputText(outputHint, outputPathBuffer, ImGuiInputTextFlags.ReadOnly);
         ImGui.popItemWidth();
 
@@ -209,13 +209,15 @@ public final class VideoExportDialog {
         // =============================
         // 格式
         // =============================
-        String[] formatOptions = { "H.264 (MP4)", tr("png_sequence") };
+        String[] formatOptions = { "H.264 (MP4)", tr("png_sequence"), "WebM (VP9)" };
         if (ImGui.combo(tr("format"), formatInt, formatOptions, formatOptions.length)) {
-            settings.format = formatInt.get();
+            settings.format = formatInt.get() == 2 ? VideoExportSettings.FORMAT_WEBM : formatInt.get();
+            if(settings.format != VideoExportSettings.FORMAT_PNG_SEQUENCE) { settings.resumeSequence=false; settings.exportDepth=false; }
+            if(settings.format == VideoExportSettings.FORMAT_H264_MP4) settings.transparentBackground=false;
         }
         ImGui.textDisabled(tr("format_hint"));
 
-        if (settings.format == VideoExportSettings.FORMAT_H264_MP4) {
+        if (settings.isVideo()) {
             renderFFmpegStatus();
         }
 
@@ -224,9 +226,10 @@ public final class VideoExportDialog {
         // =============================
         // 编码（MP4 / x264）
         // =============================
-        if (settings.format == VideoExportSettings.FORMAT_H264_MP4) {
+        if (settings.isVideo()) {
             UITheme.subheading(tr("encoding"));
 
+            if(settings.format == VideoExportSettings.FORMAT_H264_MP4) {
             // preset：速度 vs 压缩效率
             String[] presetOptions = { "ultrafast", "fast", "medium", "slow" };
             int presetIdx = 3;
@@ -241,14 +244,26 @@ public final class VideoExportDialog {
             ImGui.combo(tr("preset_speed"), x264PresetIndexInt, presetOptions, presetOptions.length);
             settings.x264Preset = presetOptions[Math.clamp(x264PresetIndexInt.get(), 0, presetOptions.length - 1)];
 
+            }
             // CRF：质量 vs 体积（越低越清晰）
-            ImGui.sliderInt(tr("crf"), x264CrfInt.getData(), 0, 51);
-            settings.x264Crf = Math.clamp(x264CrfInt.get(), 0, 51);
-            ImGui.textDisabled(tr("crf_hint"));
+            int maxCrf=settings.format == VideoExportSettings.FORMAT_WEBM?63:51;
+            ImGui.sliderInt(tr("crf"), x264CrfInt.getData(), 0, maxCrf);
+            settings.x264Crf = Math.clamp(x264CrfInt.get(), 0, maxCrf);
+            ImGui.textDisabled(tr(settings.format == VideoExportSettings.FORMAT_WEBM ? "webm_hint" : "crf_hint"));
 
             UITheme.spacingSmall();
         }
 
+        if(settings.format == VideoExportSettings.FORMAT_PNG_SEQUENCE) {
+            if(ImGui.checkbox(tr("resume_sequence"),settings.resumeSequence))settings.resumeSequence=!settings.resumeSequence;
+            ImGui.textDisabled(tr("sequence_hint"));
+            if(ImGui.checkbox(tr("depth_sequence"),settings.exportDepth))settings.exportDepth=!settings.exportDepth;
+            ImGui.textDisabled(tr("depth_hint"));
+        }
+        if(settings.format != VideoExportSettings.FORMAT_H264_MP4) {
+            if(ImGui.checkbox(tr("transparent_background"),settings.transparentBackground))settings.transparentBackground=!settings.transparentBackground;
+            ImGui.textDisabled(tr("alpha_hint"));
+        }
         // =============================
         // 导出范围
         // =============================
@@ -325,7 +340,8 @@ public final class VideoExportDialog {
         // =============================
         UITheme.subheading(tr("render_quality"));
 
-        ImGui.beginDisabled(settings.supersampling > 1f);
+        ImGui.beginDisabled(settings.supersampling > 1f || settings.format == VideoExportSettings.FORMAT_PNG_SEQUENCE
+                || settings.transparentBackground || settings.exportDepth);
         if (ImGui.checkbox(tr("native_resolution"), settings.usesOffscreenRendering()))
             settings.nativeResolution = !settings.nativeResolution;
         ImGui.endDisabled();
@@ -350,7 +366,7 @@ public final class VideoExportDialog {
         // =============================
         // 音频（MP4）
         // =============================
-        if (settings.format == VideoExportSettings.FORMAT_H264_MP4) {
+        if (settings.isVideo()) {
             UITheme.subheading(tr("audio"));
 
             settings.enableAudio = audioEnabledBool.get();
@@ -455,7 +471,7 @@ public final class VideoExportDialog {
         TimelineModel exportModel = DirectorServices.get().containerTimeline().getTimelineModel();
         String validation = net.minecraft.client.MinecraftClient.getInstance().world == null
                 ? tr("world_unavailable") : settings.validationError(exportModel == null ? 10f : exportModel.getDuration());
-        if (validation == null) {
+        if (validation == null && !settings.resumeSequence) {
             validation = com.director.export.video.ExportDiskSpace.error(settings,
                     exportModel == null ? 10f : exportModel.getDuration());
         }
@@ -463,14 +479,14 @@ public final class VideoExportDialog {
             try { com.director.export.video.PngSequenceEncoder.validateExistingTarget(settings.getOutputPathAsPath()); }
             catch (java.io.IOException | RuntimeException failure) { validation = failure.getMessage(); }
         }
-        if (validation == null && settings.format == VideoExportSettings.FORMAT_H264_MP4) {
+        if (validation == null && settings.isVideo()) {
             try { com.director.export.video.FFmpegVideoEncoder.validateExistingTarget(settings.getOutputPathAsPath()); }
             catch (java.io.IOException | RuntimeException failure) {
                 validation = failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage();
             }
         }
         if (validation != null) return validation;
-        if (settings.format == VideoExportSettings.FORMAT_H264_MP4 && !ensureFFmpegReady()) {
+        if (settings.isVideo() && !ensureFFmpegReady()) {
             return tr("ffmpeg_not_ready", ffmpegError != null ? ffmpegError : tr("unknown_error"));
         }
         return null;
@@ -478,7 +494,8 @@ public final class VideoExportDialog {
 
     private static void renderOverwriteConfirmPopupIfNeeded(DirectorUIManager uiManager) {
         if (ImGui.beginPopupModal(overwritePopupTitle(), ImGuiWindowFlags.AlwaysAutoResize)) {
-            ImGui.text(tr("existing_target"));
+            ImGui.text(tr(pendingStartSettings!=null && pendingStartSettings.format==VideoExportSettings.FORMAT_PNG_SEQUENCE
+                    ? "sequence_archive" : "existing_target"));
             if (pendingOverwriteWarning != null) {
                 UITheme.spacingSmall();
                 ImGui.textWrapped(pendingOverwriteWarning);
@@ -493,7 +510,8 @@ public final class VideoExportDialog {
                 ImGui.textDisabled(tr("overwrite_unavailable"));
             }
 
-            if (ImGui.button(Icons.EXPORT + " " + tr("overwrite"), 160, UITheme.Spacing.BUTTON_HEIGHT) && canStart) {
+            if (ImGui.button(Icons.EXPORT + " " + tr(pendingStartSettings!=null && pendingStartSettings.format==VideoExportSettings.FORMAT_PNG_SEQUENCE
+                    ? "new_sequence_archive" : "overwrite"), 160, UITheme.Spacing.BUTTON_HEIGHT) && canStart) {
                 lastError = null;
                 ImGui.closeCurrentPopup(); // 关闭覆盖确认弹窗
                 ImGui.closeCurrentPopup(); // 关闭导出设置弹窗
@@ -518,12 +536,13 @@ public final class VideoExportDialog {
     }
 
     private static ExistingTarget findExistingOutputTarget() {
+        if(settings.resumeSequence)return null;
         if (VideoExportDialog.settings.outputPath == null || VideoExportDialog.settings.outputPath.isBlank()) {
             return null;
         }
 
         try {
-            if (VideoExportDialog.settings.format == VideoExportSettings.FORMAT_H264_MP4) {
+            if (VideoExportDialog.settings.isVideo()) {
                 Path out = VideoExportDialog.settings.getOutputPathAsPath();
                 if (out != null && Files.exists(out)) {
                     return new ExistingTarget(tr("existing_file", out.toAbsolutePath()));
@@ -737,25 +756,26 @@ public final class VideoExportDialog {
                 } catch (Exception ignore) {
                     // ignore
                 }
-                if (settings.format == VideoExportSettings.FORMAT_H264_MP4) {
-                    defaultPath = videosDir.resolve("director_export.mp4").toAbsolutePath().toString();
+                if (settings.isVideo()) {
+                    defaultPath = videosDir.resolve(settings.format == VideoExportSettings.FORMAT_WEBM?"director_export.webm":"director_export.mp4").toAbsolutePath().toString();
                 } else {
                     defaultPath = videosDir.resolve("director_export.png").toAbsolutePath().toString();
                 }
             } catch (Exception ignore) {
-                defaultPath = (settings.format == VideoExportSettings.FORMAT_H264_MP4) ? "director_export.mp4" : "director_export.png";
+                defaultPath = (settings.isVideo()) ? "director_export.mp4" : "director_export.png";
             }
         }
 
-        String title = (settings.format == VideoExportSettings.FORMAT_H264_MP4)
+        String title = (settings.isVideo())
                 ? tr("choose_mp4")
                 : tr("choose_png");
 
         String filterDesc;
         String pattern;
-        if (settings.format == VideoExportSettings.FORMAT_H264_MP4) {
+        if (settings.isVideo()) {
             filterDesc = tr("mp4_filter");
-            pattern = "*.mp4";
+            pattern = settings.format == VideoExportSettings.FORMAT_WEBM ? "*.webm" : "*.mp4";
+            if(settings.format == VideoExportSettings.FORMAT_WEBM)filterDesc="WebM (*.webm)";
         } else {
             // PNG 序列当前以 outputPath 的“文件名”作为目录基名，给用户一个直观的 *.png 选择
             filterDesc = tr("png_filter");
@@ -780,11 +800,9 @@ public final class VideoExportDialog {
         }
 
         String out = chosen.trim();
-        if (settings.format == VideoExportSettings.FORMAT_H264_MP4) {
-            String lower = out.toLowerCase(Locale.ROOT);
-            if (!lower.endsWith(".mp4")) {
-                out = out + ".mp4";
-            }
+        if (settings.isVideo()) {
+            String extension=settings.format == VideoExportSettings.FORMAT_WEBM?".webm":".mp4";
+            if(!out.toLowerCase(Locale.ROOT).endsWith(extension))out+=extension;
         }
 
         outputPathBuffer.set(out);

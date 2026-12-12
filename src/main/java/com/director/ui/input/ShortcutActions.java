@@ -103,6 +103,9 @@ public final class ShortcutActions {
                 case TIMELINE_MOVE_TRACK_UP -> commands.timeline().moveSelectedTrack(true);
                 case TIMELINE_MOVE_TRACK_DOWN -> commands.timeline().moveSelectedTrack(false);
                 case TIMELINE_SPLIT_CLIP -> commands.timeline().splitSelectedClip();
+                case TIMELINE_ADD_MARKER -> commands.timeline().addMarkerAtPlayhead();
+                case TIMELINE_PREVIOUS_MARKER -> commands.playback().jumpToMarker(false);
+                case TIMELINE_NEXT_MARKER -> commands.playback().jumpToMarker(true);
                 
                 // ==================== 工具切换 ====================
                 case TOOL_SELECT -> {
