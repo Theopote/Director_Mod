@@ -47,6 +47,7 @@ public final class ActorRegistryManager {
 
     public static synchronized boolean save() {
         if (registry == null || boundRegistryFile == null) return true;
+        if (!ActorRegistryPersistence.canQueueSave(boundRegistryFile)) return false;
         try {
             SAVES.submit(boundRegistryFile, ActorRegistryPersistence.snapshot(registry));
             return true;
@@ -64,13 +65,13 @@ public final class ActorRegistryManager {
 
     private static void load(ActorRegistry next) {
         boundRegistryFile = ActorRegistryPersistence.currentRegistryFile();
-        ActorRegistryPersistence.loadFromFile(next, boundRegistryFile);
+        ActorRegistryPersistence.loadLatest(next, boundRegistryFile, SAVES.pendingSnapshot(boundRegistryFile));
         registry = next;
     }
 
     private static boolean flushCurrent() {
         if (registry == null) return true;
-        if (boundRegistryFile == null) return false;
+        if (boundRegistryFile == null || !ActorRegistryPersistence.canQueueSave(boundRegistryFile)) return false;
         try {
             return SAVES.flush(boundRegistryFile, ActorRegistryPersistence.snapshot(registry));
         } catch (RuntimeException failure) {

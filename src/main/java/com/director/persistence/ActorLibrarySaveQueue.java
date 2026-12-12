@@ -26,6 +26,11 @@ public final class ActorLibrarySaveQueue {
         });
     }
 
+    /** Reopening a world before a retry must see the newest captured edits. */
+    public synchronized String pendingSnapshot(Path target) {
+        return pending.get(target);
+    }
+
     public synchronized void submit(Path target, String snapshot) {
         pending.put(target, snapshot);
         schedule(1000);

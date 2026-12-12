@@ -8,7 +8,7 @@ import net.minecraft.world.World;
 import net.minecraft.block.entity.BlockEntity;
 
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -40,7 +40,7 @@ public class BlockStore {
         }
     }
 
-    private final Map<BlockPos, Entry> data = new HashMap<>();
+    private final Map<BlockPos, Entry> data = new ConcurrentHashMap<>();
     private volatile long revision;
 
     /** Runtime snapshot-write version for client readiness proofs. */
@@ -48,10 +48,10 @@ public class BlockStore {
 
     public void clear() {
         if (!data.isEmpty()) {
-            revision++;
             com.director.core.container.visibility.ClientSectionInvalidation.getInstance().invalidatePositions(data.keySet());
+            data.clear();
+            revision++;
         }
-        data.clear();
     }
 
     public boolean isEmpty() {
@@ -134,7 +134,7 @@ public class BlockStore {
      * 移除某个方块快照（容器删除方块时使用）
      */
     public void remove(BlockPos pos) {
-        if (data.remove(pos) != null) {
+        if (pos != null && data.remove(pos) != null) {
             revision++;
             com.director.core.container.visibility.ClientSectionInvalidation.getInstance().invalidateVisual(pos);
         }
@@ -144,7 +144,7 @@ public class BlockStore {
      * 获取方块快照
      */
     public Entry get(BlockPos pos) {
-        return data.get(pos);
+        return pos == null ? null : data.get(pos);
     }
 
     /**
@@ -248,6 +248,6 @@ public class BlockStore {
      * 是否包含指定方块（兼容旧代码）
      */
     public boolean contains(BlockPos pos) {
-        return data.containsKey(pos);
+        return pos != null && data.containsKey(pos);
     }
 }

@@ -68,7 +68,7 @@ public class ContainerVisibilityService {
 
     /** Geometry/snapshot versions for which the symmetric backfill has already run. */
     private final Map<UUID, BackfillState> backfilledContainers = new HashMap<>();
-    private record BackfillState(long geometryRevision, long snapshotRevision) {}
+    private record BackfillState(long geometryRevision, long sourceRevision, long snapshotRevision) {}
     private record TargetSignature(int size, long sum, long xor) {}
     private record QuarantineSignature(String reason, RegistryKey<World> levelKey,
                                        long geometryRevision, long snapshotRevision,
@@ -117,7 +117,7 @@ public class ContainerVisibilityService {
                 snapshots.put(entry.getKey(), preparation.store);
                 lastShownBlocks.put(entry.getKey(), preparation.shown);
                 backfilledContainers.put(entry.getKey(), new BackfillState(
-                        preparation.container.getGeometryRevision(), preparation.store.getRevision()));
+                        preparation.version, preparation.sourceVersion, preparation.store.getRevision()));
                 preparedForTimeline.add(entry.getKey());
                 preparations.remove(entry.getKey());
             } else if (preparation.failureReason != null) {
@@ -399,10 +399,12 @@ public class ContainerVisibilityService {
             enqueueOrRun(createHideTask(container, world, store, toHide));
         } else {
             store = new BlockStore();
+            long version = container.getGeometryRevision();
+            long sourceVersion = container.getBlockStore().getRevision();
             backfillSnapshotFromBlockStore(container, store);
             snapshots.put(container.getId(), store);
             backfilledContainers.put(container.getId(), new BackfillState(
-                    container.getGeometryRevision(), store.getRevision()));
+                    version, sourceVersion, store.getRevision()));
             lastShownBlocks.remove(container.getId());
             enqueueOrRun(createHideTask(container, world, store,
                     new java.util.ArrayList<>(container.getBlocksView())));
@@ -518,6 +520,7 @@ public class ContainerVisibilityService {
         final LongSet shown = new LongOpenHashSet();
         Iterator<BlockPos> positions;
         long version;
+        long sourceVersion;
         int worldWaitAttempts;
         long nextWorldAttemptTick;
         String failureReason;
@@ -530,16 +533,16 @@ public class ContainerVisibilityService {
 
         private void restart() {
             version = container.getGeometryRevision();
-            positions = container.getBlocksView().iterator();
+            sourceVersion = container.getBlockStore().getRevision();
             shown.clear();
             worldWaitAttempts = 0;
             nextWorldAttemptTick = 0;
             failureReason = null;
-            backfillSnapshotFromBlockStore(container, store);
+            positions = backfillSnapshotFromBlockStore(container, store).iterator();
         }
 
         int process(int budget, long deadline) {
-            if (version != container.getGeometryRevision()) restart();
+            if (!current()) restart();
             if (tickSequence < nextWorldAttemptTick) return 0;
             ServerWorld world = resolveWorld(container);
             if (world == null) {
@@ -570,7 +573,12 @@ public class ContainerVisibilityService {
             return used;
         }
 
-        boolean complete() { return !positions.hasNext(); }
+        private boolean current() {
+            return version == container.getGeometryRevision()
+                    && sourceVersion == container.getBlockStore().getRevision();
+        }
+
+        boolean complete() { return !positions.hasNext() && current(); }
     }
 
     /** Compatibility hook: stopping the playhead does not stop pending world reconciliation. */
@@ -622,10 +630,12 @@ public class ContainerVisibilityService {
         if (src == null || src.isEmpty()) return false;
 
         BlockStore snapshot = new BlockStore();
+        long version = container.getGeometryRevision();
+        long sourceVersion = container.getBlockStore().getRevision();
         backfillSnapshotFromBlockStore(container, snapshot);
         snapshots.put(container.getId(), snapshot);
         backfilledContainers.put(container.getId(), new BackfillState(
-                container.getGeometryRevision(), snapshot.getRevision()));
+                version, sourceVersion, snapshot.getRevision()));
 
         if (LOGGER.isDebugEnabled()) {
             LOGGER.debug("[Visibility] 容器 {} 已从 blockStore 创建快照 (方块数: {})",
@@ -643,12 +653,15 @@ public class ContainerVisibilityService {
         UUID id = container.getId();
         BackfillState state = backfilledContainers.get(id);
         if (state != null && state.geometryRevision == container.getGeometryRevision()
+                && state.sourceRevision == container.getBlockStore().getRevision()
                 && state.snapshotRevision == snapshot.getRevision()) {
             return false;
         }
+        long version = container.getGeometryRevision();
+        long sourceVersion = container.getBlockStore().getRevision();
         backfillSnapshotFromBlockStore(container, snapshot);
         backfilledContainers.put(id, new BackfillState(
-                container.getGeometryRevision(), snapshot.getRevision()));
+                version, sourceVersion, snapshot.getRevision()));
         return true;
     }
 
@@ -656,8 +669,8 @@ public class ContainerVisibilityService {
      * Symmetric diff between the runtime snapshot and the container's current geometry.
      * Stale snapshot entries are removed even when the persistent source is empty.
      */
-    private void backfillSnapshotFromBlockStore(Container container, BlockStore snapshot) {
-        if (container == null || snapshot == null) return;
+    private Set<BlockPos> backfillSnapshotFromBlockStore(Container container, BlockStore snapshot) {
+        if (container == null || snapshot == null) return Set.of();
         Set<BlockPos> geometry = new HashSet<>(container.getBlocksView());
         int removed = 0;
         for (BlockPos pos : new ArrayList<>(snapshot.positions())) {
@@ -683,6 +696,7 @@ public class ContainerVisibilityService {
             LOGGER.debug("[Visibility] 容器 {} 快照几何同步: 补充={} 删除={} 总数={}",
                     container.getName(), added, removed, snapshot.size());
         }
+        return geometry;
     }
 
     public boolean isHidden(UUID containerId) {

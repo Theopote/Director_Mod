@@ -15,6 +15,29 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ActorRegistryPersistenceTest {
     @Test
+    void reopeningBeforeRetryPreservesUnsavedRegistry(@TempDir Path world) throws Exception {
+        WorldIdentifier.overrideWorldSavePathForTesting(world);
+        var file = Files.createDirectories(world.resolve("director")).resolve("actor_registry.json");
+        try {
+            var current = ActorRegistryManager.createNewRegistry();
+            var actor = current.createActor("Pending", ActorType.PLAYER);
+            Files.createDirectory(file); // force the atomic file replacement to fail
+            Files.writeString(file.resolve("marker"), "occupied");
+            assertFalse(ActorRegistryManager.saveImmediately());
+            var reopened = ActorRegistryManager.createNewRegistry();
+            assertTrue(reopened.getActor(actor.getActorId()).isPresent());
+            Files.move(file, world.resolve("blocked"));
+            assertTrue(ActorRegistryManager.saveImmediately());
+            var disk = new ActorRegistry();
+            ActorRegistryPersistence.loadFromFile(disk, file);
+            assertTrue(disk.getActor(actor.getActorId()).isPresent());
+        } finally {
+            ActorRegistryManager.setRegistry(null);
+            WorldIdentifier.overrideWorldSavePathForTesting(null);
+        }
+    }
+
+    @Test
     void invalidLimbBendModeKeepsActorAndGroupMembership(@TempDir Path world) throws Exception {
         var registry = new ActorRegistry();
         var actor = registry.createActor("A", ActorType.PLAYER);
@@ -66,6 +89,7 @@ class ActorRegistryPersistenceTest {
         WorldIdentifier.overrideWorldSavePathForTesting(world);
         try {
             ActorRegistryManager.createNewRegistry();
+            assertFalse(ActorRegistryManager.save());
             assertFalse(ActorRegistryManager.saveImmediately());
             assertEquals(invalid, Files.readString(file));
         } finally {

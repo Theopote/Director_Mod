@@ -30,9 +30,9 @@ public class Container {
     private final List<Container> children = new ArrayList<>();
     
     // ========== 方块数据 ==========
-    private final Set<BlockPos> blocks = new HashSet<>();
+    private final Set<BlockPos> blocks = java.util.concurrent.ConcurrentHashMap.newKeySet();
     // Runtime position version, independent of names, colors and millisecond timestamps.
-    private long geometryRevision;
+    private volatile long geometryRevision;
     private long sectionKeyGeometry = Long.MIN_VALUE;
     private long[] sectionKeys = new long[0];
     private BlockPos center;  // 中心点（用于变换）；几何变化后为空，读取时再算
@@ -185,7 +185,7 @@ public class Container {
             LOGGER.warn("[Container] 容器 {} 已锁定，禁止 removeBlock 操作", name);
             return;
         }
-        if (blocks.remove(pos)) {
+        if (pos != null && blocks.remove(pos)) {
             geometryRevision++;
             cachedBounds = null;
             blockStore.remove(pos);
@@ -218,9 +218,10 @@ public class Container {
         if (!blocks.isEmpty() && registeredManager != null) {
             registeredManager.ownership().unindexAll(this);
         }
-        if (!blocks.isEmpty()) geometryRevision++;
+        boolean hadBlocks = !blocks.isEmpty();
         blocks.clear();
         blockStore.clear();
+        if (hadBlocks) geometryRevision++;
         cachedBounds = null;
         center = null;
         markModified();
@@ -234,9 +235,10 @@ public class Container {
         if (!blocks.isEmpty() && registeredManager != null) {
             registeredManager.ownership().unindexAll(this);
         }
-        if (!blocks.isEmpty()) geometryRevision++;
+        boolean hadBlocks = !blocks.isEmpty();
         blocks.clear();
         blockStore.clear();
+        if (hadBlocks) geometryRevision++;
         cachedBounds = null;
         center = null;
         for (Container child : getChildrenInternal()) {
@@ -246,7 +248,7 @@ public class Container {
     }
     
     public boolean containsBlock(BlockPos pos) {
-        return blocks.contains(pos);
+        return pos != null && blocks.contains(pos);
     }
     
     public int getBlockCount() {

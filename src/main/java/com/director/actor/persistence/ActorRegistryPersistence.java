@@ -95,6 +95,19 @@ public class ActorRegistryPersistence {
         return GSON.toJson(getJsonObject(registry));
     }
 
+    public static boolean canQueueSave(Path file) {
+        try {
+            SAVE_GUARD.requireWritable(file);
+            return true;
+        } catch (IOException blocked) {
+            com.director.persistence.PersistenceSaveStatus.reportFailure(
+                    com.director.persistence.PersistenceSaveStatus.Domain.ACTOR,
+                    com.director.persistence.PersistenceSaveStatus.SOURCE_ACTOR_REGISTRY,
+                    blocked.getMessage(), file);
+            return false;
+        }
+    }
+
     public static boolean writeSnapshot(Path file, String snapshot) {
         try {
             SAVE_GUARD.requireWritable(file);
@@ -174,16 +187,20 @@ public class ActorRegistryPersistence {
     }
 
     public static void loadFromFile(ActorRegistry registry, Path file) {
+        loadLatest(registry, file, null);
+    }
+
+    public static void loadLatest(ActorRegistry registry, Path file, String pendingSnapshot) {
         if (registry == null) {
             LOGGER.warn("[ActorRegistryPersistence] 尝试加载到 null ActorRegistry");
             return;
         }
 
-        if (file == null || Files.notExists(file)) {
+        if (file == null || (pendingSnapshot == null && Files.notExists(file))) {
             return;
         }
         try {
-            String json = WorldJsonFile.read(file);
+            String json = pendingSnapshot != null ? pendingSnapshot : WorldJsonFile.read(file);
             JsonObject root = GSON.fromJson(json, JsonObject.class);
             if (root == null || !root.isJsonObject()) {
                 throw new IllegalArgumentException("Actor registry root must be a JSON object");
@@ -202,7 +219,7 @@ public class ActorRegistryPersistence {
             registry.clear();
             loaded.getAllActors().forEach(registry::registerActor);
             loaded.getAllGroups().forEach(registry::registerGroup);
-            SAVE_GUARD.loaded(file);
+            if (pendingSnapshot == null) SAVE_GUARD.loaded(file);
         } catch (IOException e) {
             SAVE_GUARD.loadFailed(file);
             LOGGER.error("[ActorRegistryPersistence] 加载 ActorRegistry 失败", e);

@@ -80,7 +80,7 @@ public class RemoveBlocksFromContainerCommand implements ContainerCommand {
         for (Map.Entry<BlockPos, BlockStore.Entry> entry : removedBlocks.entrySet()) {
             BlockStore.Entry snapshot = entry.getValue();
             // 直接使用 Entry 恢复
-            if (snapshot != null) store.raw().put(entry.getKey(), snapshot);
+            if (snapshot != null) store.add(entry.getKey(), snapshot);
         }
         syncHiddenContainer();
         
