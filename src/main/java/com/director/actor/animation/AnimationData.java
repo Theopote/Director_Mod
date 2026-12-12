@@ -92,7 +92,12 @@ public class AnimationData {
         this.id = id;
         this.name = name;
         this.duration = duration;
-        this.keyframes = List.copyOf(keyframes);
+        var sorted = new java.util.ArrayList<>(keyframes);
+        for (var key : sorted) {
+            if (!Float.isFinite(key.getTime())) throw new IllegalArgumentException("Non-finite keyframe time");
+        }
+        sorted.sort(java.util.Comparator.comparingDouble(AnimationKeyframe::getTime));
+        this.keyframes = List.copyOf(sorted);
         this.source = source;
     }
 
@@ -127,35 +132,17 @@ public class AnimationData {
             return new Pose();
         }
 
-        // 单个关键帧
-        if (keyframes.size() == 1) {
-            return keyframes.get(0).getPose();
+        // Lower bound preserves the first exact match, even for coincident keys.
+        int low = 0, high = keyframes.size();
+        while (low < high) {
+            int mid = (low + high) >>> 1;
+            if (keyframes.get(mid).getTime() < time) low = mid + 1;
+            else high = mid;
         }
-
-        // 找到前后两个关键帧
-        AnimationKeyframe prev = null;
-        AnimationKeyframe next = null;
-
-        for (AnimationKeyframe kf : keyframes) {
-            if (kf.getTime() <= time) {
-                prev = kf;
-            }
-            if (kf.getTime() >= time && next == null) {
-                next = kf;
-                break;
-            }
-        }
-
-        // 边界情况
-        if (prev == null) {
-            return keyframes.get(0).getPose();
-        }
-        if (next == null) {
-            return keyframes.get(keyframes.size() - 1).getPose();
-        }
-        if (prev == next) {
-            return prev.getPose();
-        }
+        if (low == keyframes.size()) return keyframes.getLast().getPose().copy();
+        var next = keyframes.get(low);
+        if (low == 0 || next.getTime() == time) return next.getPose().copy();
+        var prev = keyframes.get(low - 1);
 
         // 线性插值
         float t = (time - prev.getTime()) / (next.getTime() - prev.getTime());

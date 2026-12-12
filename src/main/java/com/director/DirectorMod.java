@@ -415,7 +415,10 @@ public class DirectorMod implements ModInitializer {
         // 记录系统信息用于调试
         logSystemInfo();
         
-        // 不重新抛出异常，允许模组部分加载
+        // Client callbacks and mixins require the core registry even in degraded mode.
+        if (!DirectorServices.isInitialized()) {
+            throw new IllegalStateException("Director 核心服务不可用，无法继续初始化", e);
+        }
         LOGGER.warn("[Director] 模组将以受限模式继续运行");
     }
     
@@ -460,11 +463,7 @@ public class DirectorMod implements ModInitializer {
             LOGGER.info("[Director] UI主题: {}", DirectorConfig.getConfig().ui.defaultTheme);
         }
         
-        // 记录网络摘要
-        LOGGER.info("[Director] 网络数据包: UI_OPEN, UI_CLOSE, CONFIG_SYNC, PROJECT_DATA");
-        
-        // 记录命令摘要
-        LOGGER.info("[Director] 可用命令: /director, /cb");
+        LOGGER.info("[Director] 集成服务器命令: /director");
     }
     
     /**
@@ -483,6 +482,6 @@ public class DirectorMod implements ModInitializer {
      * 检查模组是否已初始化
      */
     public static boolean isInitialized() {
-        return initialized.get();
+        return initialized.get() && !initFailed.get();
     }
 }

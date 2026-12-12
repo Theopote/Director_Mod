@@ -63,8 +63,12 @@ public final class ClipAnimationConfig implements Serializable, Cloneable {
     // 遮挡时是否允许透明渲染（片段级开关）
     private boolean occlusionTransparencyEnabled = true;
 
-    static {
-        new SequenceParameters();
+    // Snapshots may share effect IDs. Keep playback state local to this live config.
+    private transient Object effectScope;
+
+    Object effectScope() {
+        if (effectScope == null) effectScope = new Object();
+        return effectScope;
     }
 
     private final Map<String, Object> params = new HashMap<>();

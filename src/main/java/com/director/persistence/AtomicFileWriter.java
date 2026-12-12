@@ -8,13 +8,15 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFileAttributeView;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.IntStream;
 
 /** Writes through a sibling temporary file and retains the previous committed version. */
 public final class AtomicFileWriter {
     private static final int MAX_MOVE_ATTEMPTS = 5;
     private static final long RETRY_DELAY_MS = 50L;
-    private static final ConcurrentHashMap<String, Object> FILE_LOCKS = new ConcurrentHashMap<>();
+    // Fixed stripes keep same-path writes serialized without retaining every project path.
+    private static final Object[] FILE_LOCKS = IntStream.range(0, 128)
+            .mapToObj(i -> new Object()).toArray();
 
     private AtomicFileWriter() {}
 
@@ -34,7 +36,7 @@ public final class AtomicFileWriter {
             Files.createDirectories(parent);
         }
 
-        Object lock = FILE_LOCKS.computeIfAbsent(absoluteTarget.toString(), ignored -> new Object());
+        Object lock = FILE_LOCKS[Math.floorMod(absoluteTarget.hashCode(), FILE_LOCKS.length)];
         synchronized (lock) {
             Path temp = Files.createTempFile(parent, ".director-write-", ".tmp");
             Path backup = absoluteTarget.resolveSibling(absoluteTarget.getFileName() + ".bak");

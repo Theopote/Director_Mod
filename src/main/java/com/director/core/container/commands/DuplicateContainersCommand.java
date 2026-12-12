@@ -60,9 +60,12 @@ public class DuplicateContainersCommand implements ContainerCommand {
 
     @Override
     public Result undoResult() {
+        if (duplicates.isEmpty()) return Result.NO_CHANGE;
+        if (!duplicates.stream().allMatch(manager::isRegistered)) return Result.REJECTED;
         manager.removeContainers(duplicates);
+        if (duplicates.stream().anyMatch(manager::isRegistered)) return Result.REJECTED;
         duplicates.clear();
-        return duplicates.stream().anyMatch(manager::isRegistered) ? Result.REJECTED : Result.APPLIED;
+        return Result.APPLIED;
     }
 
     @Override

@@ -44,7 +44,7 @@ public class DirectorConfig {
     public static final int MAX_AUTO_SAVE_INTERVAL_SECONDS = 3600;
     
     // 当前配置实例
-    private static ConfigData currentConfig = new ConfigData();
+    private static volatile ConfigData currentConfig = new ConfigData();
     
     /**
      * 配置数据结构
@@ -138,24 +138,7 @@ public class DirectorConfig {
      */
     private static void loadConfig() throws IOException {
         if (Files.exists(CONFIG_FILE)) {
-            // 加载现有配置
-            String configContent = com.director.persistence.WorldJsonFile.read(CONFIG_FILE);
-            JsonObject configJson = JsonParser.parseString(configContent).getAsJsonObject();
-            
-            // 检查配置版本
-            String version = configJson.has("configVersion") ? 
-                configJson.get("configVersion").getAsString() : "unknown";
-            
-            if (!"1.0".equals(version)) {
-                LOGGER.warn("[Director] 配置版本 {} 与当前版本不同，尝试读取兼容字段", version);
-            }
-            ConfigData loaded = GSON.fromJson(configJson, ConfigData.class);
-            ConfigData defaults = new ConfigData();
-            if (loaded.performance == null) loaded.performance = defaults.performance;
-            if (loaded.ui == null) loaded.ui = defaults.ui;
-            if (loaded.debug == null) loaded.debug = defaults.debug;
-            if (loaded.compatibility == null) loaded.compatibility = defaults.compatibility;
-            currentConfig = loaded;
+            currentConfig = readConfig(CONFIG_FILE);
             LOGGER.info("[Director] 成功加载配置文件: {}", CONFIG_FILE);
         } else {
             // 创建默认配置文件
@@ -165,21 +148,82 @@ public class DirectorConfig {
         }
     }
     
-    /**
-     * 保存配置文件
-     */
-    public static boolean saveConfig() {
+    static ConfigData readConfig(Path file) throws IOException {
+        // 加载现有配置
+        String configContent = com.director.persistence.WorldJsonFile.read(file);
+        JsonObject configJson = JsonParser.parseString(configContent).getAsJsonObject();
+
+        // 检查配置版本
+        String version = configJson.has("configVersion") ?
+            configJson.get("configVersion").getAsString() : "unknown";
+
+        if (!"1.0".equals(version)) {
+            LOGGER.warn("[Director] 配置版本 {} 与当前版本不同，尝试读取兼容字段", version);
+        }
+        ConfigData loaded = GSON.fromJson(configJson, ConfigData.class);
+        ConfigData defaults = new ConfigData();
+        if (loaded.performance == null) loaded.performance = defaults.performance;
+        if (loaded.ui == null) loaded.ui = defaults.ui;
+        if (loaded.debug == null) loaded.debug = defaults.debug;
+        if (loaded.compatibility == null) loaded.compatibility = defaults.compatibility;
+        if (loaded.compatibility.requiredMods == null) loaded.compatibility.requiredMods = defaults.compatibility.requiredMods;
+        if (loaded.compatibility.optionalMods == null) loaded.compatibility.optionalMods = defaults.compatibility.optionalMods;
+        if (!isValidDefaultFrameRate(loaded.ui.defaultFps)) loaded.ui.defaultFps = DEFAULT_FRAME_RATE;
+        loaded.ui.autoSaveIntervalSeconds = Math.clamp(loaded.ui.autoSaveIntervalSeconds,
+                MIN_AUTO_SAVE_INTERVAL_SECONDS, MAX_AUTO_SAVE_INTERVAL_SECONDS);
+        var perf = loaded.performance;
+        perf.maxSelectedBlocks = Math.clamp(perf.maxSelectedBlocks, 1, SelectionLimits.ABSOLUTE_MAX_BLOCKS);
+        if (perf.maxBlocksPerContainer < 0) perf.maxBlocksPerContainer = defaults.performance.maxBlocksPerContainer;
+        perf.warnBlocksPerContainer = Math.max(0, perf.warnBlocksPerContainer);
+        perf.containerWorldBlocksPerTick = Math.max(1, perf.containerWorldBlocksPerTick);
+        perf.timelineWorldPlacementsPerFrame = Math.max(1, perf.timelineWorldPlacementsPerFrame);
+        perf.timelineWorldPlacementsPerContainerPerFrame = Math.max(1, perf.timelineWorldPlacementsPerContainerPerFrame);
+        perf.timelineWorldPlacementsPerFrameScrubbing = Math.max(1, perf.timelineWorldPlacementsPerFrameScrubbing);
+        perf.timelineWorldPlacementsPerContainerPerFrameScrubbing = Math.max(1, perf.timelineWorldPlacementsPerContainerPerFrameScrubbing);
+        perf.timelineScrubCatchUpFrames = Math.max(0, perf.timelineScrubCatchUpFrames);
+        perf.timelineWorldPlacementsPerFrameCatchUp = Math.max(1, perf.timelineWorldPlacementsPerFrameCatchUp);
+        perf.timelineWorldPlacementsPerContainerPerFrameCatchUp = Math.max(1, perf.timelineWorldPlacementsPerContainerPerFrameCatchUp);
+        perf.timelineVisibilityServerTickMultiplierPlayback = Math.max(1, perf.timelineVisibilityServerTickMultiplierPlayback);
+        perf.timelineVisibilityServerTickMultiplierScrubbing = Math.max(1, perf.timelineVisibilityServerTickMultiplierScrubbing);
+        perf.timelineVisibilityServerTickMultiplierCatchUp = Math.max(1, perf.timelineVisibilityServerTickMultiplierCatchUp);
+        return loaded;
+    }
+
+    public static synchronized boolean reload() {
         try {
-            String configJson = GSON.toJson(currentConfig);
-            AtomicFileWriter.writeString(CONFIG_FILE, configJson);
-            LOGGER.debug("[Director] 配置文件已保存: {}", CONFIG_FILE);
+            currentConfig = readConfig(CONFIG_FILE);
             return true;
-        } catch (IOException e) {
-            LOGGER.error("[Director] 保存配置文件失败: {}", e.getMessage(), e);
+        } catch (IOException | RuntimeException e) {
+            LOGGER.error("[Director] 重新加载配置失败", e);
             return false;
         }
     }
-    
+
+    public static synchronized boolean resetDefaults() {
+        return saveAndPublish(new ConfigData());
+    }
+
+    public static synchronized boolean setDebugMode(boolean enabled) {
+        var next = GSON.fromJson(GSON.toJson(currentConfig), ConfigData.class);
+        next.debug.enableDebugMode = enabled;
+        return saveAndPublish(next);
+    }
+
+    public static synchronized boolean saveConfig() {
+        return saveAndPublish(currentConfig);
+    }
+
+    private static boolean saveAndPublish(ConfigData next) {
+        try {
+            AtomicFileWriter.writeString(CONFIG_FILE, GSON.toJson(next));
+            currentConfig = next;
+            return true;
+        } catch (IOException | RuntimeException e) {
+            LOGGER.error("[Director] 保存配置文件失败", e);
+            return false;
+        }
+    }
+
     /**
      * 获取当前配置
      */
@@ -212,7 +256,7 @@ public class DirectorConfig {
     /**
      * 更新并持久化通用设置。保存失败时恢复调用前的内存值。
      */
-    public static boolean updateUISettings(float defaultFps, boolean autoSaveEnabled, int autoSaveIntervalSeconds) {
+    public static synchronized boolean updateUISettings(float defaultFps, boolean autoSaveEnabled, int autoSaveIntervalSeconds) {
         if (!isValidDefaultFrameRate(defaultFps) || !isValidAutoSaveIntervalSeconds(autoSaveIntervalSeconds)) {
             return false;
         }

@@ -126,8 +126,18 @@ public final class Actor {
         if (type == null || type == this.type) return;
         // When leaving CUSTOM, customRigId is intentionally left intact so switching back can
         // restore the previous binding. Callers must validate compatibility before use.
+        var replacement = createDefaultRigProfile(type);
+        if (rigProfile != null && rigProfile.getStyle() != null) {
+            var previous = rigProfile.getStyle();
+            var style = replacement.getStyle();
+            style.motionScale = previous.motionScale;
+            style.tempo = previous.tempo;
+            style.leanBias = previous.leanBias;
+            style.armExpressiveness = previous.armExpressiveness;
+            style.legExpressiveness = previous.legExpressiveness;
+        }
         this.type = type;
-        this.rigProfile = createDefaultRigProfile(type);
+        this.rigProfile = replacement;
     }
 
     public ActorRigProfile getRigProfile() {

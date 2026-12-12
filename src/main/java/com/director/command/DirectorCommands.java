@@ -1,6 +1,7 @@
 package com.director.command;
 
 import com.director.DirectorMod;
+import com.director.config.DirectorConfig;
 import com.director.compatibility.VersionCompatibilityChecker;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.context.CommandContext;
@@ -16,10 +17,9 @@ import org.slf4j.LoggerFactory;
 /**
  * Director 命令注册器
  * <p>
- * 注册模组的服务器端和客户端命令，包括：
+ * 注册集成服务器命令，包括：
  * - 配置管理命令
  * - 调试命令
- * - 项目管理命令
  * - 兼容性检查命令
  * 
  * @author Director Team
@@ -77,108 +77,56 @@ public class DirectorCommands {
         LOGGER.debug("[Director] 命令已注册");
     }
     
-    /**
-     * 重新加载配置
-     */
     private static int reloadConfig(CommandContext<ServerCommandSource> context) {
-        try {
-            // 这里可以添加重新加载配置的逻辑
-            context.getSource().sendFeedback(() -> 
-                Text.literal("Director 配置已重新加载").formatted(Formatting.GREEN), false);
-            LOGGER.info("[Director] 配置已通过命令重新加载");
-            return 1;
-        } catch (Exception e) {
-            context.getSource().sendError(Text.literal("重新加载配置失败: " + e.getMessage()));
-            LOGGER.error("[Director] 重新加载配置失败: {}", e.getMessage(), e);
-            return 0;
-        }
+        return change(context, DirectorConfig::reload, "已重新加载配置");
     }
-    
-    /**
-     * 重置配置
-     */
+
     private static int resetConfig(CommandContext<ServerCommandSource> context) {
-        try {
-            // 这里可以添加重置配置的逻辑
-            context.getSource().sendFeedback(() -> 
-                Text.literal("Director 配置已重置为默认值").formatted(Formatting.YELLOW), false);
-            LOGGER.info("[Director] 配置已通过命令重置");
-            return 1;
-        } catch (Exception e) {
-            context.getSource().sendError(Text.literal("重置配置失败: " + e.getMessage()));
-            LOGGER.error("[Director] 重置配置失败: {}", e.getMessage(), e);
-            return 0;
-        }
+        return change(context, DirectorConfig::resetDefaults, "已保存默认配置");
     }
-    
-    /**
-     * 显示配置
-     */
+
     private static int showConfig(CommandContext<ServerCommandSource> context) {
-        try {
-            // 这里可以添加显示配置的逻辑
-            context.getSource().sendFeedback(() -> 
-                Text.literal("Director 当前配置信息已发送到聊天").formatted(Formatting.AQUA), false);
-            LOGGER.info("[Director] 配置信息已通过命令显示");
-            return 1;
-        } catch (Exception e) {
-            context.getSource().sendError(Text.literal("显示配置失败: " + e.getMessage()));
-            LOGGER.error("[Director] 显示配置失败: {}", e.getMessage(), e);
-            return 0;
-        }
+        var data = DirectorConfig.getConfig();
+        context.getSource().sendFeedback(() -> Text.literal("Director 配置 " + data.configVersion
+                + " | FPS " + data.ui.defaultFps + " | 自动保存 "
+                + (data.ui.autoSaveEnabled ? data.ui.autoSaveIntervalSeconds + "s" : "关闭")
+                + " | 选区上限 " + data.performance.maxSelectedBlocks
+                + " | 容器上限 " + data.performance.maxBlocksPerContainer), false);
+        return 1;
     }
-    
-    /**
-     * 启用调试模式
-     */
+
     private static int enableDebug(CommandContext<ServerCommandSource> context) {
-        try {
-            // 这里可以添加启用调试模式的逻辑
-            context.getSource().sendFeedback(() -> 
-                Text.literal("Director 调试模式已启用").formatted(Formatting.GREEN), false);
-            LOGGER.info("[Director] 调试模式已通过命令启用");
-            return 1;
-        } catch (Exception e) {
-            context.getSource().sendError(Text.literal("启用调试模式失败: " + e.getMessage()));
-            LOGGER.error("[Director] 启用调试模式失败: {}", e.getMessage(), e);
-            return 0;
-        }
+        return change(context, () -> DirectorConfig.setDebugMode(true), "已开启调试配置");
     }
-    
-    /**
-     * 禁用调试模式
-     */
+
     private static int disableDebug(CommandContext<ServerCommandSource> context) {
-        try {
-            // 这里可以添加禁用调试模式的逻辑
-            context.getSource().sendFeedback(() -> 
-                Text.literal("Director 调试模式已禁用").formatted(Formatting.RED), false);
-            LOGGER.info("[Director] 调试模式已通过命令禁用");
-            return 1;
-        } catch (Exception e) {
-            context.getSource().sendError(Text.literal("禁用调试模式失败: " + e.getMessage()));
-            LOGGER.error("[Director] 禁用调试模式失败: {}", e.getMessage(), e);
-            return 0;
-        }
+        return change(context, () -> DirectorConfig.setDebugMode(false), "已关闭调试配置");
     }
-    
-    /**
-     * 显示调试状态
-     */
+
     private static int debugStatus(CommandContext<ServerCommandSource> context) {
-        try {
-            // 这里可以添加显示调试状态的逻辑
-            context.getSource().sendFeedback(() -> 
-                Text.literal("Director 调试状态信息已发送到聊天").formatted(Formatting.AQUA), false);
-            LOGGER.info("[Director] 调试状态已通过命令显示");
-            return 1;
-        } catch (Exception e) {
-            context.getSource().sendError(Text.literal("显示调试状态失败: " + e.getMessage()));
-            LOGGER.error("[Director] 显示调试状态失败: {}", e.getMessage(), e);
+        context.getSource().sendFeedback(() -> Text.literal("Director 调试配置 "
+                + (DirectorConfig.isDebugMode() ? "开启" : "关闭")), false);
+        return 1;
+    }
+
+    private static int change(CommandContext<ServerCommandSource> context,
+                              java.util.function.BooleanSupplier operation, String success) {
+        var source = context.getSource();
+        var player = source.getPlayer();
+        // Reject command blocks and functions impersonating the host via /execute as.
+        if (player == null || source.withOutput(player.getCommandOutput()) != source
+                || !source.getServer().isHost(player.getPlayerConfigEntry())) {
+            source.sendError(Text.literal("仅本地世界创建者可以更改 Director 配置"));
             return 0;
         }
+        if (!operation.getAsBoolean()) {
+            source.sendError(Text.literal("Director 配置操作失败，已保留当前设置，请查看日志"));
+            return 0;
+        }
+        source.sendFeedback(() -> Text.literal("Director " + success).formatted(Formatting.GREEN), false);
+        return 1;
     }
-    
+
     /**
      * 检查模组兼容性
      */

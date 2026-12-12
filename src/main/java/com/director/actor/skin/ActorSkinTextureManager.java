@@ -1,6 +1,5 @@
 package com.director.actor.skin;
 
-import com.director.actor.Actor;
 import com.director.actor.ActorRegistryManager;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.texture.NativeImage;
@@ -17,7 +16,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -33,7 +31,9 @@ public final class ActorSkinTextureManager {
     private static final String NAMESPACE = "director";
     private static final String PATH_PREFIX = "actor_skins/";
 
-    private static final Map<UUID, Identifier> CACHE = new HashMap<>();
+    record CachedSkin(String fileName, Identifier id) {}
+
+    private static final Map<UUID, CachedSkin> CACHE = new HashMap<>();
     /** Failed (actorId, skinFileName) pairs — skip disk I/O until invalidate/clear. */
     private static final Set<String> FAILED = new HashSet<>();
 
@@ -48,22 +48,18 @@ public final class ActorSkinTextureManager {
     public static Identifier getOrLoad(UUID actorId) {
         Objects.requireNonNull(actorId, "actorId");
 
-        Identifier cached = CACHE.get(actorId);
-        if (cached != null) {
-            return cached;
-        }
-
         MinecraftClient client = MinecraftClient.getInstance();
         if (client == null || client.getTextureManager() == null) {
             return null;
         }
 
-        Optional<Actor> actorOpt = ActorRegistryManager.getInstance().getActor(actorId);
-        if (actorOpt.isEmpty()) {
-            return null;
+        var actor = ActorRegistryManager.getInstance().getActor(actorId).orElse(null);
+        String skinFileName = actor == null ? null : actor.getSkinFileName();
+        CachedSkin cached = CACHE.get(actorId);
+        if (cached != null) {
+            if (cached.fileName().equals(skinFileName)) return cached.id();
+            invalidate(actorId);
         }
-        Actor actor = actorOpt.get();
-        String skinFileName = actor.getSkinFileName();
         if (skinFileName == null || skinFileName.isBlank()) {
             return null;
         }
@@ -91,7 +87,7 @@ public final class ActorSkinTextureManager {
             Supplier<String> nameSupplier = () -> NAMESPACE + ":" + PATH_PREFIX + actorId;
             texture = new NativeImageBackedTexture(nameSupplier, image);
             textureManager.registerTexture(id, texture);
-            CACHE.put(actorId, id);
+            CACHE.put(actorId, new CachedSkin(skinFileName, id));
             FAILED.remove(failKey);
             LOGGER.debug("[ActorSkinTextureManager] 注册皮肤纹理: {} -> {}", skinPath, id);
             return id;
@@ -130,14 +126,14 @@ public final class ActorSkinTextureManager {
             return;
         }
         FAILED.removeIf(key -> key.startsWith(actorId + "\0"));
-        Identifier id = CACHE.remove(actorId);
-        destroyTexture(id);
+        CachedSkin cached = CACHE.remove(actorId);
+        if (cached != null) destroyTexture(cached.id());
     }
 
     /** Destroy every dynamic skin texture and clear positive/negative caches (world switch). */
     public static void clearAll() {
-        for (Identifier id : new HashMap<>(CACHE).values()) {
-            destroyTexture(id);
+        for (CachedSkin cached : new HashMap<>(CACHE).values()) {
+            destroyTexture(cached.id());
         }
         CACHE.clear();
         FAILED.clear();

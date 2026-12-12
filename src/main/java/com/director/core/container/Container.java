@@ -97,7 +97,7 @@ public class Container {
         if (child == this) {
             throw new IllegalArgumentException("Cannot add container to itself");
         }
-        if (child.isDescendantOf(this)) {
+        if (isDescendantOf(child)) {
             throw new IllegalArgumentException("Cannot add an ancestor below its descendant");
         }
         if (child.parent == this && children.contains(child)) {
@@ -161,9 +161,10 @@ public class Container {
         boolean changed = false;
         java.util.ArrayList<BlockPos> added = null;
         for (BlockPos pos : positions) {
+            if (pos == null) continue;
+            pos = pos.toImmutable();
             if (!blocks.add(pos)) continue;
             changed = true;
-            if (pos == null) continue;
             if (added == null) added = new java.util.ArrayList<>();
             added.add(pos);
         }

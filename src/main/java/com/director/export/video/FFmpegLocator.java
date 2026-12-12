@@ -8,9 +8,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
-import java.util.Set;
 import java.util.concurrent.TimeUnit;
-import java.util.stream.Stream;
 
 /**
  * 解析 FFmpeg 可执行文件路径。
@@ -18,7 +16,7 @@ import java.util.stream.Stream;
  * <p>查找顺序：
  * <ol>
  *   <li>JVM 属性 {@code -Ddirector.ffmpeg=完整路径}</li>
- *   <li>游戏根目录（通常为 {@code .minecraft}）及其子目录（浅层搜索）</li>
+ *   <li>游戏根目录（通常为 {@code .minecraft}）及指定的工具目录</li>
  *   <li>系统 PATH 中的 {@code ffmpeg.exe} / {@code ffmpeg}</li>
  * </ol>
  */
@@ -27,9 +25,6 @@ public final class FFmpegLocator {
     private static final Logger LOGGER = LoggerFactory.getLogger(FFmpegLocator.class);
 
     public static final String JVM_PROPERTY = "director.ffmpeg";
-
-    /** 浅层递归最大深度（相对游戏根目录） */
-    private static final int MAX_SEARCH_DEPTH = 4;
 
     /** 优先检查的相对子路径（常见解压/安装位置） */
     private static final String[] PREFERRED_RELATIVE_PATHS = {
@@ -49,27 +44,6 @@ public final class FFmpegLocator {
             "director/ffmpeg",
             "native/ffmpeg",
     };
-
-    /** 跳过扫描的目录名（避免遍历存档、依赖等大目录） */
-    private static final Set<String> SKIP_DIR_NAMES = Set.of(
-            "saves",
-            "mods",
-            "assets",
-            "versions",
-            "libraries",
-            "logs",
-            "crash-reports",
-            "resourcepacks",
-            "shaderpacks",
-            "screenshots",
-            "data",
-            "runtime",
-            "caches",
-            "webcache",
-            "downloads",
-            "backup",
-            "backups"
-    );
 
     public enum Source {
         JVM_PROPERTY,
@@ -150,7 +124,7 @@ public final class FFmpegLocator {
         return os.contains("win") ? "ffmpeg.exe" : "ffmpeg";
     }
 
-    private static String findUnderGameDir(Path gameDir, String binaryName) throws IOException {
+    static String findUnderGameDir(Path gameDir, String binaryName) {
         if (gameDir == null || !Files.isDirectory(gameDir)) {
             return null;
         }
@@ -165,39 +139,7 @@ public final class FFmpegLocator {
             }
         }
 
-        Path rootCandidate = gameDir.resolve(binaryName);
-        if (isExecutableFile(rootCandidate)) {
-            return rootCandidate.toAbsolutePath().toString();
-        }
-
-        return shallowSearch(gameDir, binaryName, MAX_SEARCH_DEPTH);
-    }
-
-    private static String shallowSearch(Path root, String binaryName, int maxDepth) throws IOException {
-        if (maxDepth < 1) {
-            return null;
-        }
-        try (Stream<Path> stream = Files.walk(root, maxDepth)) {
-            return stream
-                    .filter(Files::isRegularFile)
-                    .filter(path -> shouldConsiderPath(root, path))
-                    .filter(path -> binaryName.equals(path.getFileName().toString()))
-                    .filter(FFmpegLocator::isExecutableFile)
-                    .map(path -> path.toAbsolutePath().toString())
-                    .findFirst()
-                    .orElse(null);
-        }
-    }
-
-    private static boolean shouldConsiderPath(Path root, Path file) {
-        Path relative = root.relativize(file);
-        for (int i = 0; i < relative.getNameCount() - 1; i++) {
-            String segment = relative.getName(i).toString().toLowerCase(Locale.ROOT);
-            if (SKIP_DIR_NAMES.contains(segment)) {
-                return false;
-            }
-        }
-        return true;
+        return null;
     }
 
     private static boolean isExecutableFile(Path path) {

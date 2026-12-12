@@ -188,6 +188,22 @@ class PerBlockAnimationAuditTest {
         BlockAnimationEngine.resetEffects();
     }
 
+    @Test void snapshotsWithSameEffectIdHaveIndependentGates() {
+        var config = ClipAnimationConfig.defaultConfig();
+        var effect = new EffectInstance(EffectType.DUST_BURST);
+        effect.setTriggerMode(EffectInstance.TriggerMode.ONE_SHOT);
+        config.addEffect(effect);
+        var other = config.snapshot();
+        assertEquals(effect.getId(), other.getEffects().getFirst().getId());
+        try {
+            BlockAnimationEngine.primeEffectsBeforeStart(BlockPos.ORIGIN, config, 0);
+            assertTrue(BlockAnimationEngine.oneShotsArmed(BlockPos.ORIGIN, config));
+            assertFalse(BlockAnimationEngine.oneShotsArmed(BlockPos.ORIGIN, other));
+        } finally {
+            BlockAnimationEngine.resetEffects();
+        }
+    }
+
     @Test void instantExitOneShotSeesCompletedProgressAfterPrime() throws Exception {
         BlockAnimationEngine.resetEffects();
         var config = ClipAnimationConfig.defaultConfig();
@@ -243,8 +259,11 @@ class PerBlockAnimationAuditTest {
 
     @Test void resettingEffectsRearmsGatesAndTimelineCleanupClock() throws Exception {
         var gate = Class.forName(BlockAnimationEngine.class.getName() + "$EffectRuntimeGate");
-        var get = gate.getDeclaredMethod("get", long.class, java.util.UUID.class, float.class); get.setAccessible(true);
-        get.invoke(null, 0L, java.util.UUID.randomUUID(), 100f);
+        var config = ClipAnimationConfig.defaultConfig();
+        var effect = new EffectInstance(EffectType.DUST_BURST);
+        effect.setTriggerMode(EffectInstance.TriggerMode.ONE_SHOT);
+        config.addEffect(effect);
+        BlockAnimationEngine.primeEffectsBeforeStart(BlockPos.ORIGIN, config, 100f);
         var states = gate.getDeclaredField("STATES"); states.setAccessible(true);
         assertFalse(((Map<?, ?>) states.get(null)).isEmpty());
         BlockAnimationEngine.resetEffects();

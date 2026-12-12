@@ -9,6 +9,23 @@ import static org.junit.jupiter.api.Assertions.*;
 class AnimationDataSamplerTest {
     private static final String ID = "test:absolute-sampler";
     @AfterEach void cleanup() { AnimationLibrary.getInstance().remove(ID); }
+    @Test void sortedSamplingKeepsDuplicateSemanticsAndProtectsBoundaryPoses() {
+        var a = new Pose(); a.headYaw = 10;
+        var b = new Pose(); b.headYaw = 20;
+        var c = new Pose(); c.headYaw = 30;
+        var data = new AnimationData(ID, ID, 2, List.of(new AnimationKeyframe(2, c),
+                new AnimationKeyframe(1, a), new AnimationKeyframe(1, b), new AnimationKeyframe(0, new Pose())),
+                AnimationData.AnimationSource.CUSTOM);
+        data.sampleAt(1).headYaw = 999;
+        assertEquals(0f, data.sampleAt(-1).headYaw);
+        assertEquals(5f, data.sampleAt(.5f).headYaw);
+        assertEquals(10f, data.sampleAt(1).headYaw);
+        assertEquals(25f, data.sampleAt(1.5f).headYaw);
+        assertEquals(30f, data.sampleAt(3).headYaw);
+        assertThrows(IllegalArgumentException.class, () -> new AnimationData(ID, ID, 2,
+                List.of(new AnimationKeyframe(Float.NaN, a)), AnimationData.AnimationSource.CUSTOM));
+    }
+
     private void register(float end) {
         Pose last = new Pose(); last.headYaw = end;
         AnimationLibrary.getInstance().register(new AnimationData(ID, ID, 1f,

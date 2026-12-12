@@ -12,9 +12,52 @@ import java.util.concurrent.atomic.AtomicReference;
 /** Real client/GPU proof, isolated from the user's saves and excluded from the production jar. */
 public final class VideoExportClientGameTest implements FabricClientGameTest {
     private static void require(boolean condition,String message) { if(!condition)throw new AssertionError(message); }
+    private static void verifyConfigCommands(ClientGameTestContext context) {
+        var server = context.computeOnClient(client -> client.getServer());
+        var playerId = context.computeOnClient(client -> client.player.getUuid());
+        var check = server.submit(() -> {
+            var player = server.getPlayerManager().getPlayer(playerId);
+            var source = player.getCommandSource().withLevel(2);
+            var dispatcher = server.getCommandManager().getDispatcher();
+            boolean before = com.director.config.DirectorConfig.isDebugMode();
+            String toggle = "director debug " + (before ? "disable" : "enable");
+            try {
+                require(dispatcher.execute(toggle, server.getCommandSource().withEntity(player)) == 0,
+                        "Impersonated host changed local config");
+                require(dispatcher.execute(toggle, source) == 1, "Host debug command failed");
+                require(com.director.config.DirectorConfig.isDebugMode() != before, "Debug flag unchanged");
+                require(dispatcher.execute("director config reload", source) == 1, "Reload failed");
+                require(com.director.config.DirectorConfig.isDebugMode() != before, "Debug flag not persisted");
+                require(dispatcher.execute("director config show", source) == 1, "Show failed");
+                require(dispatcher.execute("director debug status", source) == 1, "Status failed");
+            } catch (com.mojang.brigadier.exceptions.CommandSyntaxException e) {
+                throw new AssertionError(e);
+            } finally {
+                require(com.director.config.DirectorConfig.setDebugMode(before), "Could not restore test config");
+            }
+        });
+        context.waitFor(client -> check.isDone(), 400);
+        check.join();
+    }
+
+    private static void verifySkinChanges(com.director.actor.Actor actor, Path image) {
+        var id = actor.getActorId();
+        var relative = com.director.actor.skin.ActorSkinStorage.importSkin(image, id);
+        require(relative != null, "Test skin import failed");
+        actor.setSkinFileName(relative);
+        require(com.director.actor.skin.ActorSkinTextureManager.getOrLoad(id) != null, "Test skin missing");
+        actor.setSkinFileName("skins/missing.png");
+        require(com.director.actor.skin.ActorSkinTextureManager.getOrLoad(id) == null, "Stale skin reused");
+        actor.setSkinFileName(relative);
+        require(com.director.actor.skin.ActorSkinTextureManager.getOrLoad(id) != null, "Skin failed to reload");
+        actor.setSkinFileName(null);
+        require(com.director.actor.skin.ActorSkinTextureManager.getOrLoad(id) == null, "Removed skin reused");
+    }
+
     @Override public void runTest(ClientGameTestContext context) {
         try(var world=context.worldBuilder().create()) {
             world.getClientWorld().waitForChunksRender();
+            verifyConfigCommands(context);
             context.runOnClient(client -> {
                 client.player.setPitch(65);
                 DirectorServices.get().containerTimeline().setTimelineModel(new TimelineModel(new TimelineViewportState(),false));
@@ -45,6 +88,7 @@ public final class VideoExportClientGameTest implements FabricClientGameTest {
                 }
                 context.runOnClient(client -> {
                     var actor=com.director.actor.ActorRegistryManager.getInstance().createActor("Overlay cow",com.director.actor.ActorType.COW);
+                    verifySkinChanges(actor, root.resolve("transparent/frame_00001.png"));
                     var track=new com.director.timeline.model.TimelineTrack("Overlay cow",com.director.timeline.model.TrackType.ACTOR);
                     track.getOrCreateActorTrackPayload().setActorRef(com.director.actor.ActorRef.of(actor));
                     var spawn=new com.director.timeline.model.entity.EntitySpawnClip("Spawn",0,1);

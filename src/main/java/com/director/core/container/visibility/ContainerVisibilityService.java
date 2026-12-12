@@ -796,7 +796,7 @@ public class ContainerVisibilityService {
         } catch (Exception ignored) {
             base = 3000;
         }
-        return Math.max(1, base * TimelinePlacementBudget.getVisibilityTickMultiplier());
+        return Math.clamp((long) base * TimelinePlacementBudget.getVisibilityTickMultiplier(), 1, Integer.MAX_VALUE);
     }
 
     private static long chunkKey(int cx, int cz) {

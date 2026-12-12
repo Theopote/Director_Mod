@@ -157,4 +157,5 @@ This project is licensed under the **Apache License 2.0**. See [LICENSE](LICENSE
 - WebM 使用 VP9，音频使用 Opus；透明背景也可用于 PNG。透明模式是演员／动画容器叠加层，隐藏原版地形、普通实体、方块实体、天空、天气和雾；不包含世界遮挡与接地阴影。颜色读回后转为直通 Alpha，透明留边与超采样保留透明度。播放器和剪辑软件须支持 WebM Alpha；解码验证应指定 `libvpx-vp9`。
 - 深度目前与 PNG 序列同时输出：32 位浮点 EXR，`Z` 为相机到不透明表面的直线距离，单位为世界坐标单位；`Y` 是兼容读取用的同值通道。天空和画幅外留边为正无穷，透明表面和粒子不保证具有深度。按实际逆投影重建，采用最近像素采样，不对深度做 sRGB 滤波。通道导出关闭内置景深，在手部渲染清除深度前抓取颜色与深度。
 - EXR 当前无压缩，两个 FLOAT32 通道约 8 字节/像素，另计颜色与文件头；磁盘检查包含这部分开销。
+- FFmpeg 查找顺序为 `-Ddirector.ffmpeg=完整路径`、游戏根目录及其 `ffmpeg/`、`ffmpeg/bin/`、`bin/`、`tools/`、`director/`、`native/`，最后是系统 PATH。其他解压目录请显式指定路径。
 - 回归：`./gradlew test`；真实 VP9 测试设置 `DIRECTOR_TEST_FFMPEG` 为 FFmpeg 路径；实际客户端/GPU 验收使用 `./gradlew runClientGameTest`，在专用测试世界中运行，不使用日常存档。

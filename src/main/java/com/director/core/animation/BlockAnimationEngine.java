@@ -50,7 +50,7 @@ public final class BlockAnimationEngine {
      * 运行时特效触发状态（用于 ONE_SHOT 等跨帧门控）。
      *
      * <p>
-     * 键：pos + effectId
+     * 键：片段配置实例 + pos + effectId
      * 值：上一帧该方块在单块动画窗口内的 t_raw（0..1），以及最近一次 seen 时间用于清理。
      */
     private static final class EffectRuntimeGate {
@@ -64,11 +64,11 @@ public final class BlockAnimationEngine {
         private static final java.util.concurrent.ConcurrentHashMap<Key, State> STATES = new java.util.concurrent.ConcurrentHashMap<>();
         private static volatile float lastCleanupNow = Float.NEGATIVE_INFINITY;
 
-        private record Key(long posLong, java.util.UUID effectId) {
+        private record Key(Object scope, long posLong, java.util.UUID effectId) {
         }
 
-        static State get(long posLong, java.util.UUID effectId, float now) {
-            Key k = new Key(posLong, effectId);
+        static State get(Object scope, long posLong, java.util.UUID effectId, float now) {
+            Key k = new Key(scope, posLong, effectId);
             State s = STATES.get(k);
             if (s == null) {
                 s = new State();
@@ -95,7 +95,7 @@ public final class BlockAnimationEngine {
         for (var effect : config.getEffects()) {
             if (effect == null || !effect.isEnabled()
                     || effect.getTriggerMode() != EffectInstance.TriggerMode.ONE_SHOT) continue;
-            var gate = EffectRuntimeGate.get(pos.asLong(), effect.getId(), now);
+            var gate = EffectRuntimeGate.get(config.effectScope(), pos.asLong(), effect.getId(), now);
             gate.initialized = true;
             gate.lastTRaw = -1;
         }
@@ -111,7 +111,7 @@ public final class BlockAnimationEngine {
         for (var effect : config.getEffects()) {
             if (effect == null || !effect.isEnabled()
                     || effect.getTriggerMode() != EffectInstance.TriggerMode.ONE_SHOT) continue;
-            var state = EffectRuntimeGate.STATES.get(new EffectRuntimeGate.Key(posLong, effect.getId()));
+            var state = EffectRuntimeGate.STATES.get(new EffectRuntimeGate.Key(config.effectScope(), posLong, effect.getId()));
             if (state == null || !state.initialized) return false;
         }
         return true;
@@ -576,7 +576,7 @@ public final class BlockAnimationEngine {
             if (oneShot) {
                 EffectRuntimeGate.State gate = null;
                 if (snapshot != null) {
-                    gate = EffectRuntimeGate.get(snapshot.getPos().asLong(), inst.getId(), now);
+                    gate = EffectRuntimeGate.get(config.effectScope(), snapshot.getPos().asLong(), inst.getId(), now);
                 }
                 boolean fire = false;
                 if (gate != null) {

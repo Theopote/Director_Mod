@@ -38,6 +38,53 @@ class ContainerCommandRegressionTest {
     private TimelineModel previousModel;
     private final List<Container> created = new ArrayList<>();
 
+    @Test
+    void rejectCyclesBeforeDetachingAndAllowSiblingReordering() {
+        var root = new Container("root");
+        var child = new Container("child");
+        var other = new Container("other");
+        var leaf = new Container("leaf");
+        root.addChild(child);
+        root.addChild(other);
+        child.addChild(leaf);
+        root.addChildAt(child, 1);
+        assertEquals(List.of(other, child), root.getChildren());
+        assertThrows(IllegalArgumentException.class, () -> leaf.addChild(root));
+        assertNull(root.getParent());
+        assertSame(child, leaf.getParent());
+        root.addChild(leaf);
+        assertFalse(child.hasChildren());
+    }
+
+    @Test
+    void ignoreNullAndFreezeMutableBlockCoordinates() {
+        var c = new Container("blocks");
+        var pos = new BlockPos.Mutable(1, 2, 3);
+        c.addBlocks(java.util.Arrays.asList(null, pos, pos));
+        pos.set(4, 5, 6);
+        assertEquals(Set.of(new BlockPos(1, 2, 3)), c.getBlocks());
+    }
+
+    @Test
+    void duplicateUndoCanRetryAfterUnlock() {
+        var source = register("source", ContainerType.GENERAL);
+        var command = new com.director.core.container.commands.DuplicateContainersCommand(manager, List.of(source));
+        assertEquals(ContainerCommand.Result.APPLIED, command.executeResult());
+        var duplicate = manager.getSelectedContainers().iterator().next();
+        assertNotSame(source, duplicate);
+        created.add(duplicate);
+        duplicate.setLocked(true);
+        try {
+            assertEquals(ContainerCommand.Result.REJECTED, command.undoResult());
+            assertTrue(manager.isRegistered(duplicate));
+        } finally {
+            duplicate.setLocked(false);
+        }
+        assertEquals(ContainerCommand.Result.APPLIED, command.undoResult());
+        assertFalse(manager.isRegistered(duplicate));
+        assertEquals(ContainerCommand.Result.NO_CHANGE, command.undoResult());
+    }
+
     @BeforeEach
     void setUp() {
         DirectorServices.initialize();
