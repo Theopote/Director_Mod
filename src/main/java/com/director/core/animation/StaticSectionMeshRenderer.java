@@ -48,11 +48,14 @@ public final class StaticSectionMeshRenderer {
     // Negative indices retain only the required byte count after budget rejection.
     private record Mesh(SectionGpuBufferCache.Key key, int indices, int bytes) {}
 
+    static long invalidationEpoch() { return INVALIDATION.get(); }
+
     public static void invalidate() { INVALIDATION.incrementAndGet(); }
 
     /** World renderer lifecycle callbacks run on the render thread, including disconnect. */
     public static void release() {
         invalidate();
+        OcclusionSurfaceRenderer.clearCache();
         if (instance == null) return;
         try { instance.gpu.close(); }
         catch (RuntimeException failure) {
@@ -147,6 +150,7 @@ public final class StaticSectionMeshRenderer {
                 if (mesh != null && mesh.indices() > 0 && gpu.get(mesh.key()) == null) mesh = null;
                 if (mesh == null) {
                     if (built >= 2 || built > 0 && System.nanoTime() >= deadline) continue;
+                    Object beforeBuild = invalidation.token(currentWorld, section.getKey());
                     try {
                         mesh = build(clip, assembly, section.getKey(), section.getValue(), views.get(clip), layer);
                     } catch (RuntimeException failure) {
@@ -160,8 +164,13 @@ public final class StaticSectionMeshRenderer {
                     }
                     built++; builds++;
                     if (mesh == null) continue;
+                    // Never certify a mesh with a token issued after its world reads.
+                    if (!invalidation.unchanged(currentWorld, section.getKey(), beforeBuild)) {
+                        gpu.invalidate(mesh.key());
+                        continue;
+                    }
                     assembly.meshes.put(section.getKey(), mesh);
-                    assembly.lightTokens.put(section.getKey(), invalidation.token(currentWorld, section.getKey()));
+                    assembly.lightTokens.put(section.getKey(), beforeBuild);
                 } else hits++;
                 if (mesh.indices() < 0) continue;
                 var origin = ChunkSectionPos.from(section.getKey()).getMinPos();

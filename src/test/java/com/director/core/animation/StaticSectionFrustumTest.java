@@ -32,4 +32,26 @@ class StaticSectionFrustumTest {
         assertEquals(10_000_000_000L,StaticSectionMeshRenderer.retryDelayNanos(2));
         assertEquals(60_000_000_000L,StaticSectionMeshRenderer.retryDelayNanos(100));
     }
+
+    @Test void shellTestsBothVisibleAndClippedSectionsOncePerPass() {
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        var pass = new OcclusionSurfaceRenderer.SectionVisibility(key -> {
+            calls.incrementAndGet();
+            return key == 0;
+        });
+        for (int i = 0; i < 16; i++) {
+            assertTrue(pass.visible(new net.minecraft.util.math.BlockPos(i, i, i)));
+            assertFalse(pass.visible(new net.minecraft.util.math.BlockPos(-1 - i, i, i)));
+        }
+        assertEquals(2, calls.get());
+        var next = new OcclusionSurfaceRenderer.SectionVisibility(key -> false);
+        assertFalse(next.visible(net.minecraft.util.math.BlockPos.ORIGIN));
+    }
+
+    @Test void emptyShellDoesNotRequireClientOrWorld() {
+        var shell = OcclusionSurfaceRenderer.prepare(null, java.util.List.of(), false);
+        assertTrue(shell.handled().isEmpty());
+        assertTrue(shell.nativeFaces().isEmpty());
+        assertTrue(shell.mergedFaces().isEmpty());
+    }
 }

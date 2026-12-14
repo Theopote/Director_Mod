@@ -130,4 +130,43 @@ class ClientSectionInvalidationTest {
         var fresh=tracker.token(world,untouched);
         assertTrue(tracker.unchanged(world,untouched,fresh));
     }
+
+    @Test void blockWritesExpireOnlySectionsWithinOneBlockIncludingDiagonalAo() {
+        for (int coordinate : new int[]{-17, -16, -1, 0, 1, 14, 15, 16}) {
+            var tracker = new ClientSectionInvalidation();
+            var world = new Object();
+            var pos = new BlockPos(coordinate, coordinate, coordinate);
+            var affected = new java.util.HashSet<Long>();
+            for (var sample : BlockPos.iterate(pos.add(-1, -1, -1), pos.add(1, 1, 1)))
+                affected.add(ClientSectionInvalidation.section(sample));
+            var tokens = new HashMap<Long, Object>();
+            for (int x = -3; x <= 2; x++) for (int y = -3; y <= 2; y++) for (int z = -3; z <= 2; z++) {
+                long key = ChunkSectionPos.asLong(x, y, z);
+                tokens.put(key, tracker.token(world, key));
+            }
+            long before = tracker.revision();
+            tracker.invalidateBlock(world, pos);
+            assertEquals(before + 1, tracker.revision());
+            tokens.forEach((key, token) -> assertEquals(!affected.contains(key), tracker.unchanged(world, key, token)));
+        }
+    }
+
+    @Test void lightAndChunkEventsExpireLocalFingerprintsInOneBatch() {
+        var tracker = new ClientSectionInvalidation();
+        var world = new Object();
+        tracker.reset(world);
+        long[] corner = {ChunkSectionPos.asLong(-1, -1, 1)};
+        long[] bottom = {ChunkSectionPos.asLong(1, -4, -1)};
+        long[] outside = {ChunkSectionPos.asLong(2, 0, 0), ChunkSectionPos.asLong(0, 20, 0)};
+        long a = tracker.fingerprint(corner), b = tracker.fingerprint(bottom), c = tracker.fingerprint(outside);
+        long before = tracker.revision();
+        tracker.invalidateLighting(world, 0, 0, 0);
+        assertEquals(before + 1, tracker.revision());
+        assertNotEquals(a, tracker.fingerprint(corner));
+        assertEquals(b, tracker.fingerprint(bottom));
+        tracker.invalidateChunkAndNeighbors(world, 0, 0, -4, 20);
+        assertEquals(before + 2, tracker.revision());
+        assertNotEquals(b, tracker.fingerprint(bottom));
+        assertEquals(c, tracker.fingerprint(outside));
+    }
 }

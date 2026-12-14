@@ -18,11 +18,37 @@ import java.util.*;
 
 /** Settled ghost blocks use a textured shell; independently moving blocks retain their animation path. */
 final class OcclusionSurfaceRenderer {
-    private record Input(Object clip, BlockPos pos, BlockState state, float alpha, boolean visible) {}
+    private record Input(Object clip, BlockPos pos, BlockState blockState, float alpha, boolean visible) {}
     private static java.lang.ref.WeakReference<ClientWorld> cachedWorld = new java.lang.ref.WeakReference<>(null);
     private static List<Input> cachedInputs = List.of();
     private static Prepared cachedPrepared;
-    private static long cachedBucket, cachedSectionFingerprint;
+    private static long cachedBucket, cachedSectionFingerprint, cachedEpoch;
+    private static final Prepared EMPTY = new Prepared(Set.of(), List.of(), List.of());
+
+    static void clearCache() {
+        cachedWorld.clear();
+        cachedPrepared = null;
+        cachedInputs = List.of();
+    }
+
+    // One instance per pass. A camera or projection change must never reuse old decisions.
+    static final class SectionVisibility {
+        private final java.util.function.LongPredicate test;
+        private final it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap results =
+                new it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap();
+
+        SectionVisibility(java.util.function.LongPredicate test) { this.test = test; }
+
+        boolean visible(BlockPos pos) {
+            long key = net.minecraft.util.math.ChunkSectionPos.asLong(pos.getX() >> 4, pos.getY() >> 4, pos.getZ() >> 4);
+            byte result = results.get(key);
+            if (result == 0) {
+                result = (byte) (test.test(key) ? 1 : -1);
+                results.put(key, result);
+            }
+            return result > 0;
+        }
+    }
 
     private record Vertex(float x, float y, float z, int color, float u, float v, int light,
                           float nx, float ny, float nz) {}
@@ -68,32 +94,39 @@ final class OcclusionSurfaceRenderer {
         // The tiled shader encodes sprite bounds in normal/overlay attributes. Iris replaces
         // that shader, so let the regular terrain tessellator emit original UVs and metadata.
         // Re-evaluate each pass: toggling/reloading a pack must not keep stale handled blocks.
-        if (shaderPackInUse) return new Prepared(Set.of(), List.of(), List.of());
-        // Bound both retention and staleness. Reuse model baking between render passes in the
-        // same 50 ms interval, but invalidate immediately on section/light rebuilds or input edits.
+        if (shaderPackInUse) {
+            clearCache();
+            return EMPTY;
+        }
+        long epoch = StaticSectionMeshRenderer.invalidationEpoch();
         var inputs = new ArrayList<Input>();
-        for (var entry : entries) if (accepts(entry)) inputs.add(new Input(entry.clip(), entry.pos(),
-                entry.blockState(), entry.visualState().getAlphaMultiplier(), frustum == null
-                        || StaticSectionMeshRenderer.sectionVisible(frustum,
-                        net.minecraft.util.math.ChunkSectionPos.asLong(entry.pos().getX() >> 4,
-                                entry.pos().getY() >> 4, entry.pos().getZ() >> 4))));
-        if (inputs.size() > 8192) {
-            cachedPrepared = null; cachedInputs = List.of();
-            return new Prepared(Set.of(), List.of(), List.of());
+        SectionVisibility sections = null;
+        for (var entry : entries) {
+            if (!accepts(entry)) continue;
+            if (inputs.size() == 8192) {
+                clearCache();
+                return EMPTY;
+            }
+            if (frustum != null && sections == null)
+                sections = new SectionVisibility(key -> StaticSectionMeshRenderer.sectionVisible(frustum, key));
+            inputs.add(new Input(entry.clip(), entry.pos(), entry.blockState(),
+                    entry.visualState().getAlphaMultiplier(), sections == null || sections.visible(entry.pos())));
+        }
+        if (inputs.isEmpty()) {
+            clearCache();
+            return EMPTY;
         }
         long bucket = System.nanoTime() / 50_000_000L;
         var positions = new ArrayList<BlockPos>(inputs.size());
         for (var input : inputs) positions.add(input.pos());
         long sectionFingerprint = com.director.core.container.visibility.ClientSectionInvalidation.getInstance()
                 .fingerprintPositions(positions);
-        if (cachedPrepared != null && cachedWorld.get() == world && bucket == cachedBucket
+        if (cachedPrepared != null && epoch == cachedEpoch && cachedWorld.get() == world && bucket == cachedBucket
                 && sectionFingerprint == cachedSectionFingerprint && cachedInputs.equals(inputs)) return cachedPrepared;
         cachedPrepared = null;
         cachedInputs = List.of();
-        var clipped = new HashSet<BlockPos>();
-        for (var input : inputs) if (!input.visible()) clipped.add(input.pos());
-        var groups = new IdentityHashMap<Object, List<BlockVisualStateManager.RenderEntry>>();
-        for (var entry : entries) if (accepts(entry))
+        var groups = new IdentityHashMap<Object, List<Input>>();
+        for (var entry : inputs)
             groups.computeIfAbsent(entry.clip(), key -> new ArrayList<>()).add(entry);
         var handled = new HashSet<BlockPos>();
         var nativeFaces = new ArrayList<NativeFace>();
@@ -105,7 +138,7 @@ final class OcclusionSurfaceRenderer {
             var view = new WholeContainerRenderView(world, states, group.getFirst().pos(), new Matrix4f());
             var slices = new HashMap<Slice, Map<GreedySurfaceMesher.Cell, Material>>();
             for (var entry : group) {
-                if (clipped.contains(entry.pos())) { handled.add(entry.pos()); continue; }
+                if (!entry.visible()) { handled.add(entry.pos()); continue; }
                 var parts = new ArrayList<BlockModelPart>();
                 manager.getModel(entry.blockState()).addParts(Random.create(entry.blockState().getRenderingSeed(entry.pos())), parts);
                 var collector = new Collector();
@@ -114,7 +147,7 @@ final class OcclusionSurfaceRenderer {
                 // Fabric custom meshes may write vertices without BakedQuad metadata: leave them to the native path.
                 if (collector.unsupported) continue;
                 handled.add(entry.pos());
-                float alpha = entry.visualState().getAlphaMultiplier();
+                float alpha = entry.alpha();
                 // A transparent occluder must not prevent the later animation from drawing.
                 boolean depth = false;
                 var faceCounts = new EnumMap<Direction, Integer>(Direction.class);
@@ -140,11 +173,12 @@ final class OcclusionSurfaceRenderer {
                     mergedFaces.add(new MergedFace(slice.getKey(), rect));
         }
         var prepared = new Prepared(handled, nativeFaces, mergedFaces);
-        if (inputs.size() <= 8192) {
-            cachedWorld = new java.lang.ref.WeakReference<>(world);
-            cachedBucket = bucket; cachedSectionFingerprint = sectionFingerprint;
-            cachedInputs = List.copyOf(inputs); cachedPrepared = prepared;
-        }
+        cachedWorld = new java.lang.ref.WeakReference<>(world);
+        cachedEpoch = epoch;
+        cachedBucket = bucket;
+        cachedSectionFingerprint = sectionFingerprint;
+        cachedInputs = List.copyOf(inputs);
+        cachedPrepared = prepared;
         return prepared;
     }
 

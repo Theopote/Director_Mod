@@ -20,7 +20,6 @@ public abstract class ClientChunkReadinessMixin {
         var world = ((WorldChunk) (Object) this).getWorld();
         if (world instanceof ClientWorld && cir.getReturnValue() != null) {
             ClientSectionInvalidation.getInstance().invalidateBlock(world, pos);
-            com.director.core.animation.StaticSectionMeshRenderer.invalidate();
         }
     }
 }

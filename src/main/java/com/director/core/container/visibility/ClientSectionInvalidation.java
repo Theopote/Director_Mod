@@ -53,7 +53,10 @@ public final class ClientSectionInvalidation {
     }
 
     public void invalidateBlock(Object currentWorld, BlockPos pos) {
-        invalidate(currentWorld, section(pos));
+        // A face or AO sample can cross several axes at a section edge or corner.
+        int x = pos.getX(), y = pos.getY(), z = pos.getZ();
+        invalidateRegion(currentWorld, (x - 1) >> 4, (x + 1) >> 4,
+                (y - 1) >> 4, (y + 1) >> 4, (z - 1) >> 4, (z + 1) >> 4);
     }
 
     public synchronized void invalidateVisual(BlockPos pos) {
@@ -85,13 +88,31 @@ public final class ClientSectionInvalidation {
         fullEpoch = ++revision;
     }
 
-    public synchronized void invalidateChunk(Object currentWorld, int x, int z, int bottom, int top) {
+    public void invalidateChunk(Object currentWorld, int x, int z, int bottom, int top) {
+        if (bottom < top) invalidateRegion(currentWorld, x, x, bottom, top - 1, z, z);
+    }
+
+    public void invalidateChunkAndNeighbors(Object currentWorld, int x, int z, int bottom, int top) {
+        if (bottom < top) invalidateRegion(currentWorld, x - 1, x + 1, bottom, top - 1, z - 1, z + 1);
+    }
+
+    public void invalidateLighting(Object currentWorld, int x, int y, int z) {
+        invalidateRegion(currentWorld, x - 1, x + 1, y - 1, y + 1, z - 1, z + 1);
+    }
+
+    // Inclusive bounds in section coordinates. Publish the whole change under one lock.
+    private synchronized void invalidateRegion(Object currentWorld, int minX, int maxX,
+            int minY, int maxY, int minZ, int maxZ) {
         if (currentWorld == null || world != currentWorld) return;
         long epoch = ++revision;
-        for (int y = bottom; y < top; y++) {
-            long section = ChunkSectionPos.asLong(x, y, z);
-            tokens.remove(section);
-            recordEpoch(section, epoch);
+        for (int x = minX; x <= maxX; x++) {
+            for (int z = minZ; z <= maxZ; z++) {
+                for (int y = minY; y <= maxY; y++) {
+                    long section = ChunkSectionPos.asLong(x, y, z);
+                    tokens.remove(section);
+                    recordEpoch(section, epoch);
+                }
+            }
         }
     }
 

@@ -138,8 +138,7 @@ public class DirectorClient implements ClientModInitializer {
     private static void invalidateContainerChunk(net.minecraft.client.world.ClientWorld world,
             net.minecraft.world.chunk.WorldChunk chunk) {
         if (chunk == null) return;
-        com.director.core.animation.StaticSectionMeshRenderer.invalidate();
-        com.director.core.container.visibility.ClientSectionInvalidation.getInstance().invalidateChunk(
+        com.director.core.container.visibility.ClientSectionInvalidation.getInstance().invalidateChunkAndNeighbors(
                 world, chunk.getPos().x, chunk.getPos().z, world.getBottomY() >> 4,
                 (world.getBottomY() + world.getHeight()) >> 4);
     }
