@@ -2,8 +2,7 @@ package com.director.core.animation.effect;
 
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import com.director.core.animation.effect.ui.EffectUIUtils;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -19,7 +18,6 @@ import java.util.UUID;
  */
 public class EffectInstance {
     
-    private static final Logger LOGGER = LoggerFactory.getLogger(EffectInstance.class);
     
     private final UUID id;                // UI 用的稳定 ID
     
@@ -113,15 +111,19 @@ public class EffectInstance {
     }
     
     public void setStartOffset(float startOffset) {
-        this.startOffset = Math.max(0.0f, startOffset);
+        this.startOffset = normalized(startOffset);
     }
     
+    private static float normalized(float value) {
+        return Float.isFinite(value) ? Math.clamp(value, 0f, 1f) : 0f;
+    }
+
     public float getDuration() {
         return duration;
     }
     
     public void setDuration(float duration) {
-        this.duration = duration;
+        this.duration = normalized(duration);
     }
 
     @NotNull
@@ -150,40 +152,13 @@ public class EffectInstance {
     // --------- 参数工具方法 ---------
     
     public float getFloat(String key, float defaultValue) {
-        Object v = params.get(key);
-        switch (v) {
-            case null -> {
-                return defaultValue;
-            }
-            case Number n -> {
-                return n.floatValue();
-            }
-            case String s -> {
-                try {
-                    return Float.parseFloat(s);
-                } catch (NumberFormatException e) {
-                    LOGGER.warn("Effect param [{}] parseFloat 失败: {}", key, s);
-                    return defaultValue;
-                }
-            }
-            default -> {
-            }
-        }
+        return EffectUIUtils.getFloat(params, key, defaultValue);
+    }
 
-        LOGGER.warn("Effect param [{}] 类型不匹配: {}", key, v.getClass().getSimpleName());
-        return defaultValue;
-    }
-    
     public boolean getBoolean(String key, boolean defaultValue) {
-        Object v = params.get(key);
-        return switch (v) {
-            case null -> defaultValue;
-            case Boolean b -> b;
-            case String s -> Boolean.parseBoolean(s);
-            default -> defaultValue;
-        };
+        return EffectUIUtils.getBoolean(params, key, defaultValue);
     }
-    
+
     @Nullable
     public String getString(String key, @Nullable String defaultValue) {
         Object v = params.get(key);

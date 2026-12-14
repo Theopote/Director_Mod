@@ -41,9 +41,9 @@ public class ImpactRippleEffect implements IBlockEffect {
 
         BlockPos pos = snapshot.getPos();
 
-        float radius = EffectUIUtils.getFloat(inst.getParams(), "radius", 0.8f);
+        float radius = EffectUIUtils.getFloat(inst.getParams(), "radius", 0.8f, .1f, 3f);
         float intensity = EffectUIUtils.getFloat(inst.getParams(), "intensity", 1.0f, 0f, 5f);
-        float heightOffset = EffectUIUtils.getFloat(inst.getParams(), "heightOffset", 0.05f);
+        float heightOffset = EffectUIUtils.getFloat(inst.getParams(), "heightOffset", 0.05f, -.5f, .5f);
 
         // 涟漪半径随时间扩张：0 -> 1.0
         boolean burst = inst.getTriggerMode() == EffectInstance.TriggerMode.ONE_SHOT;
@@ -99,7 +99,7 @@ public class ImpactRippleEffect implements IBlockEffect {
 
         EffectUIHelper.label(EffectUiI18n.section(EffectType.IMPACT_RIPPLE));
 
-        float radius = EffectUIUtils.getFloat(params, "radius", 0.8f);
+        float radius = EffectUIUtils.getFloat(params, "radius", 0.8f, .1f, 3f);
         float[] rArr = { radius };
         if (EffectUIHelper.dragFloat(EffectUiI18n.spreadRadius(), rArr, 0.05f, 0.1f, 3.0f, "%.2f")) {
             params.put("radius", rArr[0]);
@@ -113,7 +113,7 @@ public class ImpactRippleEffect implements IBlockEffect {
             modified = true;
         }
 
-        float hOffset = EffectUIUtils.getFloat(params, "heightOffset", 0.05f);
+        float hOffset = EffectUIUtils.getFloat(params, "heightOffset", 0.05f, -.5f, .5f);
         float[] hArr = { hOffset };
         if (EffectUIHelper.dragFloat(EffectUiI18n.yOffset(), hArr, 0.01f, -0.5f, 0.5f, "%.2f")) {
             params.put("heightOffset", hArr[0]);

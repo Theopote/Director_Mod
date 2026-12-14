@@ -257,6 +257,10 @@ public final class ClipAnimationConfig implements Serializable, Cloneable {
     }
 
 
+    public static float opacityFadeIntensity(Map<String, Object> params) {
+        return com.director.core.animation.effect.ui.EffectUIUtils.getFloat(params, "opacityFadeIntensity", 1f, .1f, 2f);
+    }
+
     public Map<String, Object> getParams() {
         return params;
     }

@@ -54,8 +54,8 @@ public class GlowPulseEffect implements IBlockEffect {
         Random deterministicRandom = new Random(seed);
 
         float intensity = EffectUIUtils.getFloat(inst.getParams(), "intensity", DEFAULT_INTENSITY, 0f, 5f);
-        float radius = EffectUIUtils.getFloat(inst.getParams(), "radius", DEFAULT_RADIUS);
-        int pulseCount = Math.max(1, EffectUIUtils.getInt(inst.getParams(), "pulseCount", DEFAULT_PULSECOUNT));
+        float radius = EffectUIUtils.getFloat(inst.getParams(), "radius", DEFAULT_RADIUS, .05f, 2f);
+        int pulseCount = Math.clamp(EffectUIUtils.getInt(inst.getParams(), "pulseCount", DEFAULT_PULSECOUNT), 1, 10);
         boolean cloud = EffectUIUtils.getBoolean(inst.getParams(), "cloud", DEFAULT_CLOUD);
 
         // 脉冲：0..1 内做 pulseCount 次 sin 波
@@ -129,14 +129,14 @@ public class GlowPulseEffect implements IBlockEffect {
             modified = true;
         }
 
-        float radius = EffectUIUtils.getFloat(params, "radius", DEFAULT_RADIUS);
+        float radius = EffectUIUtils.getFloat(params, "radius", DEFAULT_RADIUS, .05f, 2f);
         float[] radiusArr = { radius };
         if (EffectUIHelper.dragFloat(EffectUiI18n.radius(), radiusArr, 0.02f, 0.05f, 2.0f, "%.2f")) {
             params.put("radius", radiusArr[0]);
             modified = true;
         }
 
-        int pulseCount = Math.max(1, EffectUIUtils.getInt(params, "pulseCount", DEFAULT_PULSECOUNT));
+        int pulseCount = Math.clamp(EffectUIUtils.getInt(params, "pulseCount", DEFAULT_PULSECOUNT), 1, 10);
         float[] pulseAsFloat = { (float) pulseCount };
         if (EffectUIHelper.dragFloat(EffectUiI18n.pulseCount(), pulseAsFloat, 1.0f, 1.0f, 10.0f, "%.0f")) {
             params.put("pulseCount", Math.max(1, Math.round(pulseAsFloat[0])));

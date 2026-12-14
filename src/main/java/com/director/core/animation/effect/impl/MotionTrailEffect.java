@@ -40,7 +40,7 @@ public class MotionTrailEffect implements IBlockEffect {
         Random deterministicRandom = new Random(seed);
 
         float intensity = EffectUIUtils.getFloat(inst.getParams(), "intensity", 1.0f, 0f, 5f);
-        float density = EffectUIUtils.getFloat(inst.getParams(), "density", 1.0f);
+        float density = EffectUIUtils.getFloat(inst.getParams(), "density", 1.0f, 0f, 5f);
 
         // 只有当方块可见且 alpha 足够时才生成
         if (!snapshot.isVisible() || snapshot.getAlpha() < 0.1f)
@@ -117,7 +117,7 @@ public class MotionTrailEffect implements IBlockEffect {
             modified = true;
         }
 
-        float density = EffectUIUtils.getFloat(params, "density", 1.0f);
+        float density = EffectUIUtils.getFloat(params, "density", 1.0f, 0f, 5f);
         float[] dArr = { density };
         if (EffectUIHelper.dragFloat(EffectUiI18n.density(), dArr, 0.1f, 0.0f, 5.0f, "%.1f")) {
             params.put("density", dArr[0]);

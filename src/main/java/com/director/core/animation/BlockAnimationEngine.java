@@ -41,6 +41,10 @@ import java.util.Map;
  */
 public final class BlockAnimationEngine {
 
+    // Built-in transformers synchronously write scalar outputs. Never retain frame data here.
+    private static final ThreadLocal<Map<String, Object>> TRANSFORM_PARAMS = ThreadLocal.withInitial(
+            () -> new it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap<>(32));
+
     private static final Logger LOGGER = LoggerFactory.getLogger(BlockAnimationEngine.class);
 
     private BlockAnimationEngine() {
@@ -340,22 +344,14 @@ public final class BlockAnimationEngine {
         }
 
         if (transformer != null) {
-            // ⚠️ 防御：config.getParams() 可能为 null
-            Map<String, Object> baseParams = config.getParams();
-            Map<String, Object> tempParams = new java.util.HashMap<>(
-                    baseParams != null ? baseParams : java.util.Collections.emptyMap());
-
-            // 合并默认参数
-            Map<String, Object> defaultParams = transformer.getDefaultParams();
-            if (defaultParams != null) {
-                for (Map.Entry<String, Object> entry : defaultParams.entrySet()) {
-                    tempParams.putIfAbsent(entry.getKey(), entry.getValue());
-                }
-            }
-
-            Random rand = Random.create(randomSeed ^ pos.asLong());
-
+            var baseParams = config.getParams();
+            var tempParams = TRANSFORM_PARAMS.get();
             try {
+                if (baseParams != null) tempParams.putAll(baseParams);
+                for (var entry : AnimationTransformerFactory.getInstance().defaultsFor(mode).entrySet()) {
+                    if (tempParams.get(entry.getKey()) == null) tempParams.put(entry.getKey(), entry.getValue());
+                }
+                Random rand = Random.create(randomSeed ^ pos.asLong());
                 // Minecraft Random → java.util.Random
                 java.util.Random javaRandom = new java.util.Random(rand.nextLong());
                 transformer.apply(tForTransformer, tempParams, javaRandom);
@@ -371,31 +367,18 @@ public final class BlockAnimationEngine {
             } catch (Exception e) {
                 LOGGER.error("动画 transformer 应用失败: mode={} pos={} err={}",
                         mode, pos, e.getMessage(), e);
+            } finally {
+                int size = tempParams.size();
+                tempParams.clear();
+                if (size > 256) TRANSFORM_PARAMS.remove();
             }
         }
 
-        // ===== 5.1 动画修饰（属于“动画层”，不是特效层）=====
-        // 旧 UI 中的“透明度淡入(opacityFade)”此前只是写入 params，但运行时不生效；
-        // 这里把它落地：在 ENTER 阶段按 t_raw 做一个额外的 alpha 渐入乘法。
-        try {
-            if (phase == ClipAnimationConfig.AnimationPhase.ENTER) {
-                Map<String, Object> p = config.getParams();
-                Object enabledObj = null;
-                if (p != null) {
-                    enabledObj = p.get("opacityFade");
-                }
-                boolean enabled = (enabledObj instanceof Boolean b) ? b
-                        : (enabledObj instanceof String s && Boolean.parseBoolean(s));
-                if (enabled) {
-                    float intensity = getFloat(p, "opacityFadeIntensity", 1.0f);
-                    intensity = Math.max(0.0001f, intensity);
-                    // 约定：>1 更慢，<1 更快
-                    float fade = MathHelper.clamp(tRaw / intensity, 0.0f, 1.0f);
-                    snapshot.setAlpha(snapshot.getAlpha() * fade);
-                }
-            }
-        } catch (Exception e) {
-            LOGGER.debug("[BlockAnimationEngine] 应用透明度渐变失败: {}", e.getMessage());
+        // Animation opacity is multiplied by the clip/occlusion multiplier once at render time.
+        if (phase == ClipAnimationConfig.AnimationPhase.ENTER
+                && com.director.core.animation.effect.ui.EffectUIUtils.getBoolean(config.getParams(), "opacityFade", false)) {
+            float intensity = ClipAnimationConfig.opacityFadeIntensity(config.getParams());
+            snapshot.setAlpha(snapshot.getAlpha() * MathHelper.clamp(tRaw / intensity, 0f, 1f));
         }
 
         // 回到方块左下角
@@ -489,7 +472,8 @@ public final class BlockAnimationEngine {
         }
         Object v = map.get(key);
         if (v instanceof Number) {
-            return ((Number) v).floatValue();
+            float value = ((Number) v).floatValue();
+            return Float.isFinite(value) ? value : defaultValue;
         }
         return defaultValue;
     }

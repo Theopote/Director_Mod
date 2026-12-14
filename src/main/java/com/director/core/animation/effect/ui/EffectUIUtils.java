@@ -47,7 +47,7 @@ public final class EffectUIUtils {
                 try {
                     return finite(Float.parseFloat(s), def);
                 } catch (NumberFormatException e) {
-                    LOGGER.warn("Effect param {} parse float failed: {}", key, s);
+                    LOGGER.debug("Effect param {} parse float failed: {}", key, s);
                     return def;
                 }
             }
@@ -55,7 +55,7 @@ public final class EffectUIUtils {
             }
         }
 
-        LOGGER.warn("Effect param {} type mismatch, expected Number or String, got: {}",
+        LOGGER.debug("Effect param {} type mismatch, expected Number or String, got: {}",
                    key, v.getClass().getSimpleName());
         return def;
     }
@@ -79,13 +79,13 @@ public final class EffectUIUtils {
                 return b;
             }
             case String s -> {
-                return Boolean.parseBoolean(s);
+                return "true".equalsIgnoreCase(s) || (!"false".equalsIgnoreCase(s) && def);
             }
             default -> {
             }
         }
 
-        LOGGER.warn("Effect param {} type mismatch, expected Boolean or String, got: {}",
+        LOGGER.debug("Effect param {} type mismatch, expected Boolean or String, got: {}",
                    key, v.getClass().getSimpleName());
         return def;
     }
@@ -106,13 +106,14 @@ public final class EffectUIUtils {
                 return def;
             }
             case Number n -> {
-                return n.intValue();
+                double value = n.doubleValue();
+                return Double.isFinite(value) ? (int) value : def;
             }
             case String s -> {
                 try {
                     return Integer.parseInt(s);
                 } catch (NumberFormatException e) {
-                    LOGGER.warn("Effect param {} parse int failed: {}", key, s);
+                    LOGGER.debug("Effect param {} parse int failed: {}", key, s);
                     return def;
                 }
             }
@@ -120,7 +121,7 @@ public final class EffectUIUtils {
             }
         }
 
-        LOGGER.warn("Effect param {} type mismatch, expected Number or String, got: {}",
+        LOGGER.debug("Effect param {} type mismatch, expected Number or String, got: {}",
                    key, v.getClass().getSimpleName());
         return def;
     }

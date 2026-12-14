@@ -70,7 +70,7 @@ public class DustBurstEffect implements IBlockEffect {
         }
 
         float intensity = EffectUIUtils.getFloat(inst.getParams(), "intensity", 1.0f, 0f, 5f);
-        float radius = EffectUIUtils.getFloat(inst.getParams(), "radius", 0.6f);
+        float radius = EffectUIUtils.getFloat(inst.getParams(), "radius", 0.6f, .1f, 3f);
 
         // t 越小爆得越猛
         // ✅ 修复：对于 ONE_SHOT 模式，t=0.0f，burstPhase=1.0f，应该产生最大粒子数
@@ -159,7 +159,7 @@ public class DustBurstEffect implements IBlockEffect {
         }
 
         // 半径参数
-        float radius = EffectUIUtils.getFloat(params, "radius", 0.6f);
+        float radius = EffectUIUtils.getFloat(params, "radius", 0.6f, .1f, 3f);
         float[] radiusArr = { radius };
         if (EffectUIHelper.dragFloat(EffectUiI18n.scatterRadius(), radiusArr, 0.05f, 0.1f, 3.0f, "%.2f")) {
             params.put("radius", radiusArr[0]);

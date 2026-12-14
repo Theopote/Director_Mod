@@ -155,30 +155,7 @@ public class TimelineClipPropertyUi {
     }
 
     float getFloatParam(Map<String, Object> params) {
-        if (params == null)
-            return (float) 1.0;
-        Object val = params.get("opacityFadeIntensity");
-        switch (val) {
-            case null -> {
-                return (float) 1.0;
-            }
-            case Number number -> {
-                return number.floatValue();
-            }
-            case String s -> {
-                try {
-                    return Float.parseFloat(s);
-                } catch (NumberFormatException e) {
-                    LOGGER.warn("参数 {} 无法解析为浮点数: {}", "opacityFadeIntensity", s);
-                    return (float) 1.0;
-                }
-            }
-            default -> {
-            }
-        }
-
-        LOGGER.warn("参数 {} 类型不匹配，期望 Number 或 String，实际: {}", "opacityFadeIntensity", val.getClass().getSimpleName());
-        return (float) 1.0;
+        return com.director.core.animation.ClipAnimationConfig.opacityFadeIntensity(params);
     }
 
     /**

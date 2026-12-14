@@ -21,6 +21,13 @@ public class AnimationTransformerFactory {
     // 变换器注册表：每个模式对应一个变换器实例（使用 EnumMap 提升性能）
     private final Map<AnimationMode, IAnimationTransformer> registry = new java.util.EnumMap<>(AnimationMode.class);
     
+    private final Map<AnimationMode, Map<String, Object>> defaults = new java.util.EnumMap<>(AnimationMode.class);
+
+    /** Built-in defaults are immutable scalar values. Only the sampling workspace is writable. */
+    public Map<String, Object> defaultsFor(AnimationMode mode) {
+        return defaults.get(mode == null ? AnimationMode.INSTANT : mode);
+    }
+
     private AnimationTransformerFactory() {
         registerTransformers();
         for (var mode : AnimationMode.values()) {
@@ -66,6 +73,7 @@ public class AnimationTransformerFactory {
     private void register(AnimationMode mode, IAnimationTransformer transformer) {
         if (mode != null && transformer != null) {
             registry.put(mode, transformer);
+            defaults.put(mode, Map.copyOf(transformer.getDefaultParams()));
         }
     }
     

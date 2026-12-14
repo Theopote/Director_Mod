@@ -134,7 +134,7 @@ public final class BlockAnimationSnapshot {
     }
 
     public void setAlpha(float alpha) {
-        this.alpha = Math.max(0.0f, Math.min(1.0f, alpha));
+        this.alpha = Float.isFinite(alpha) ? Math.clamp(alpha, 0f, 1f) : 0f;
     }
 
     public float getRawProgress() {
