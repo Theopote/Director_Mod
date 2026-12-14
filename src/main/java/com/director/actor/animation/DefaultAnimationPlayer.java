@@ -1,7 +1,6 @@
 package com.director.actor.animation;
 
 import com.director.actor.rig.AnimationPoseResult;
-import com.director.actor.rig.Pose;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -32,13 +31,13 @@ public class DefaultAnimationPlayer implements AnimationPlayer {
     private AnimationData currentAnimation;
 
     /** 当前播放时间（秒） */
-    private float currentTime = 0f;
+    private double currentTime = 0f;
 
     /** 是否循环 */
     private boolean loop = false;
 
     /** 播放速度倍率 */
-    private float speed = 1.0f;
+    private double speed = 1.0f;
 
     /** 是否正在播放 */
     private boolean playing = false;
@@ -63,7 +62,7 @@ public class DefaultAnimationPlayer implements AnimationPlayer {
         this.currentAnimationId = animationId;
         this.currentAnimation = animOpt.get();
         this.loop = loop;
-        this.speed = Math.max(0.01f, speed);
+        this.speed = AnimationDataSampler.playbackRate(speed);
         this.currentTime = 0f;
         this.playing = true;
         this.paused = false;
@@ -107,64 +106,28 @@ public class DefaultAnimationPlayer implements AnimationPlayer {
             return;
         }
 
+        if (!Float.isFinite(deltaTime)) return;
         float duration = currentAnimation.getDuration();
-        if (duration <= 0f) {
-            // 零时长动画无法推进时间，直接视为结束
-            currentTime = 0f;
-            if (!loop) {
-                playing = false;
-            }
-            return;
-        }
-
-        // 更新播放时间
-        currentTime += deltaTime * speed;
-
-        // 检查是否播放完毕
-        if (currentTime >= duration) {
-            if (loop) {
-                // 循环播放
-                currentTime = currentTime % duration;
-            } else {
-                // 停止播放
-                currentTime = duration;
-                playing = false;
-                LOGGER.debug("[AnimationPlayer] 动画播放完毕: {}", currentAnimationId);
-            }
+        double next = currentTime + deltaTime * speed;
+        currentTime = AnimationDataSampler.normalizeTime(next, duration, loop);
+        if (!loop && (!Float.isFinite(duration) || duration <= 0 || next >= duration)) {
+            playing = false;
+            LOGGER.debug("[AnimationPlayer] 动画播放完毕: {}", currentAnimationId);
         }
     }
 
     @Override
     public AnimationPoseResult getCurrentPose() {
-        if (currentAnimation == null) {
-            return null;
-        }
-
-        Pose pose = currentAnimation.sampleAt(currentTime);
-        return new AnimationPoseResult(pose, maskFor(currentAnimation));
-    }
-
-    private static com.director.actor.rig.PoseMask maskFor(AnimationData data) {
-        var mask = com.director.actor.rig.PoseMask.none();
-        if (data == null) return mask;
-        for (String bone : data.controlledBones()) {
-            if (com.director.actor.rig.skeleton.HumanoidRig.BODY.equals(bone)) mask.body = true;
-            else if (com.director.actor.rig.skeleton.HumanoidRig.HEAD.equals(bone)) mask.head = true;
-            else if (com.director.actor.rig.skeleton.HumanoidRig.LEFT_ARM.equals(bone)
-                    || com.director.actor.rig.skeleton.HumanoidRig.RIGHT_ARM.equals(bone)) mask.arms = true;
-            else if (com.director.actor.rig.skeleton.HumanoidRig.LEFT_LEG.equals(bone)
-                    || com.director.actor.rig.skeleton.HumanoidRig.RIGHT_LEG.equals(bone)) mask.legs = true;
-        }
-        return mask;
+        return currentAnimation == null ? null : AnimationDataSampler.sampleAt(currentAnimation, currentTime);
     }
 
     @Override
     public float getProgress() {
-        if (currentAnimation == null || currentAnimation.getDuration() <= 0) {
+        if (currentAnimation == null || !Float.isFinite(currentAnimation.getDuration()) || currentAnimation.getDuration() <= 0) {
             return 0f;
         }
 
-        return Math.min(1.0f, currentTime / currentAnimation.getDuration());
+        return (float) (currentTime / currentAnimation.getDuration());
     }
 
     @Override
@@ -191,7 +154,7 @@ public class DefaultAnimationPlayer implements AnimationPlayer {
      * @return 当前时间（秒）
      */
     public float getCurrentTime() {
-        return currentTime;
+        return (float) currentTime;
     }
 
     /**
@@ -201,13 +164,7 @@ public class DefaultAnimationPlayer implements AnimationPlayer {
      */
     public void setCurrentTime(float time) {
         if (currentAnimation != null) {
-            float duration = currentAnimation.getDuration();
-            float safeTime = Math.max(0f, time);
-            if (loop && duration > 0f) {
-                this.currentTime = safeTime % duration;
-            } else {
-                this.currentTime = Math.min(safeTime, duration);
-            }
+            currentTime = AnimationDataSampler.normalizeTime(time, currentAnimation.getDuration(), loop);
         }
     }
 }

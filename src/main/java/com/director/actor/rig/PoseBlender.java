@@ -79,16 +79,16 @@ public final class PoseBlender {
         result.headYaw = anim.mask.head ? anim.pose.headYaw : rig.pose.headYaw;
 
         // Arms
-        result.leftArmPitch = anim.mask.arms ? anim.pose.leftArmPitch : rig.pose.leftArmPitch;
-        result.leftArmYaw = anim.mask.arms ? anim.pose.leftArmYaw : rig.pose.leftArmYaw;
-        result.leftArmRoll = anim.mask.arms ? anim.pose.leftArmRoll : rig.pose.leftArmRoll;
-        result.rightArmPitch = anim.mask.arms ? anim.pose.rightArmPitch : rig.pose.rightArmPitch;
-        result.rightArmYaw = anim.mask.arms ? anim.pose.rightArmYaw : rig.pose.rightArmYaw;
-        result.rightArmRoll = anim.mask.arms ? anim.pose.rightArmRoll : rig.pose.rightArmRoll;
+        result.leftArmPitch = anim.mask.controlsLeftArm() ? anim.pose.leftArmPitch : rig.pose.leftArmPitch;
+        result.leftArmYaw = anim.mask.controlsLeftArm() ? anim.pose.leftArmYaw : rig.pose.leftArmYaw;
+        result.leftArmRoll = anim.mask.controlsLeftArm() ? anim.pose.leftArmRoll : rig.pose.leftArmRoll;
+        result.rightArmPitch = anim.mask.controlsRightArm() ? anim.pose.rightArmPitch : rig.pose.rightArmPitch;
+        result.rightArmYaw = anim.mask.controlsRightArm() ? anim.pose.rightArmYaw : rig.pose.rightArmYaw;
+        result.rightArmRoll = anim.mask.controlsRightArm() ? anim.pose.rightArmRoll : rig.pose.rightArmRoll;
 
         // Legs
-        result.leftLegPitch = anim.mask.legs ? anim.pose.leftLegPitch : rig.pose.leftLegPitch;
-        result.rightLegPitch = anim.mask.legs ? anim.pose.rightLegPitch : rig.pose.rightLegPitch;
+        result.leftLegPitch = anim.mask.controlsLeftLeg() ? anim.pose.leftLegPitch : rig.pose.leftLegPitch;
+        result.rightLegPitch = anim.mask.controlsRightLeg() ? anim.pose.rightLegPitch : rig.pose.rightLegPitch;
 
         return result;
     }

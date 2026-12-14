@@ -1,12 +1,71 @@
 package com.director.actor.animation;
 
 import com.director.actor.rig.Pose;
+import com.director.actor.rig.PoseBlender;
+import com.director.actor.rig.PoseMask;
+import com.director.actor.rig.RigPoseResult;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 class AnimationDataSamplerTest {
+    @Test void neutralKeysOverrideOnlyTheDeclaredSideInBothLegacyPaths() {
+        var base = new Pose();
+        base.leftArmPitch = 12; base.leftArmYaw = 13; base.leftArmRoll = 14;
+        base.rightArmPitch = 21; base.rightArmYaw = 22; base.rightArmRoll = 23;
+        base.leftLegPitch = 31; base.rightLegPitch = 32;
+        var lower = new RigPoseResult(base, PoseMask.full());
+        for (boolean left : new boolean[]{true, false}) {
+            var side = left ? "left" : "right";
+            AnimationLibrary.getInstance().register(new AnimationData(ID, ID, 1,
+                    List.of(new AnimationKeyframe(0, new Pose())), AnimationData.AnimationSource.CUSTOM,
+                    java.util.Set.of(side + "_arm", side + "_leg")));
+            var player = new DefaultAnimationPlayer();
+            player.play(ID, true, 1);
+            for (var sample : List.of(player.getCurrentPose(), AnimationDataSampler.sample(ID, 0, true, 1))) {
+                var mixed = PoseBlender.blend(null, lower, sample);
+                assertEquals(left ? 0f : 12f, mixed.leftArmPitch);
+                assertEquals(left ? 0f : 13f, mixed.leftArmYaw);
+                assertEquals(left ? 0f : 14f, mixed.leftArmRoll);
+                assertEquals(left ? 21f : 0f, mixed.rightArmPitch);
+                assertEquals(left ? 22f : 0f, mixed.rightArmYaw);
+                assertEquals(left ? 23f : 0f, mixed.rightArmRoll);
+                assertEquals(left ? 0f : 31f, mixed.leftLegPitch);
+                assertEquals(left ? 32f : 0f, mixed.rightLegPitch);
+            }
+        }
+        var mask = PoseMask.none();
+        mask.arms = true;
+        var mixed = PoseBlender.blend(null, lower, new com.director.actor.rig.AnimationPoseResult(new Pose(), mask));
+        assertEquals(0f, mixed.leftArmPitch);
+        assertEquals(0f, mixed.rightArmPitch);
+        assertEquals(31f, mixed.leftLegPitch);
+    }
+
+    @Test void playerClockMatchesAbsoluteSamplingAtLoopAndExtremeInputs() {
+        register(1);
+        var player = new DefaultAnimationPlayer();
+        player.play(ID, true, Float.NaN);
+        player.update(.25f);
+        assertEquals(.25f, player.getCurrentTime());
+        player.update(Float.NaN);
+        assertEquals(.25f, player.getCurrentTime());
+        player.setCurrentTime(Float.POSITIVE_INFINITY);
+        assertEquals(0f, player.getCurrentTime());
+        player.play(ID, true, Float.MAX_VALUE);
+        player.update(Float.MAX_VALUE);
+        assertEquals(yaw(Float.MAX_VALUE, true, Float.MAX_VALUE), player.getCurrentPose().pose.headYaw);
+        assertTrue(Float.isFinite(player.getProgress()));
+        player.play(ID, true, 2);
+        player.update(.5f);
+        assertEquals(0f, player.getCurrentTime());
+        player.play(ID, false, 2);
+        player.update(.5f);
+        assertFalse(player.isPlaying());
+        assertEquals(1f, player.getCurrentPose().pose.headYaw);
+    }
+
     private static final String ID = "test:absolute-sampler";
     @AfterEach void cleanup() { AnimationLibrary.getInstance().remove(ID); }
     @Test void sortedSamplingKeepsDuplicateSemanticsAndProtectsBoundaryPoses() {

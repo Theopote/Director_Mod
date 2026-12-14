@@ -13,14 +13,9 @@ public final class AnimationDataSampler {
         if (id == null || id.isBlank() || !com.director.actor.rig.ActorRigCompatibility.acceptsBuiltin(rig, id)) return null;
         var data = AnimationLibrary.getInstance().get(id).orElse(null);
         if (data == null) return null;
-        var sampled = sample(data, time, loop, speed);
-        var converted = com.director.actor.rig.skeleton.LegacyHumanoidPoseAdapter.convert(sampled.pose, rig);
-        var result = new com.director.actor.rig.skeleton.RigPose(rig);
-        for (int i = 0; i < rig.boneCount(); i++) {
-            if (converted.isAuthored(i) && data.controlledBones().contains(rig.bone(i).id())) result.setLocalTransform(i, converted.localTransform(i),
-                    com.director.actor.rig.skeleton.RigPose.ROTATION);
-        }
-        return result;
+        double localTime = normalizeTime(time * playbackRate(speed), data.getDuration(), loop);
+        return com.director.actor.rig.skeleton.LegacyHumanoidPoseAdapter.rotations(
+                data.sampleAt((float) localTime), rig, data.controlledBones());
     }
 
     public static AnimationPoseResult sample(String id, float localTime, boolean loop, float speed) {
@@ -31,18 +26,20 @@ public final class AnimationDataSampler {
     }
 
     private static AnimationPoseResult sample(AnimationData data, float localTime, boolean loop, float speed) {
-        double time = Float.isFinite(localTime) ? Math.max(0d, localTime) : 0d;
-        double rate = Float.isFinite(speed) ? Math.max(0.01d, speed) : 1d;
-        double duration = data.getDuration();
-        time *= rate;
-        if (!Double.isFinite(duration) || duration <= 0d) time = 0d;
-        else time = loop ? time % duration : Math.min(time, duration);
-        // Boundary samples may alias an asset keyframe; runtime overrides must never mutate it.
-        var mask = PoseMask.none();
-        var bones = data.controlledBones();
-        mask.body = bones.contains("body"); mask.head = bones.contains("head");
-        mask.arms = bones.contains("left_arm") || bones.contains("right_arm");
-        mask.legs = bones.contains("left_leg") || bones.contains("right_leg");
-        return new AnimationPoseResult(data.sampleAt((float) time).copy(), mask);
+        return sampleAt(data, normalizeTime((double) localTime * playbackRate(speed), data.getDuration(), loop));
+    }
+
+    static double playbackRate(float speed) {
+        return Float.isFinite(speed) ? Math.max(.01d, speed) : 1d;
+    }
+
+    static double normalizeTime(double time, float duration, boolean loop) {
+        if (!Double.isFinite(time) || time <= 0 || !Float.isFinite(duration) || duration <= 0) return 0;
+        return loop ? time % duration : Math.min(time, duration);
+    }
+
+    static AnimationPoseResult sampleAt(AnimationData data, double time) {
+        // sampleAt already returns independent poses for interpolated and boundary samples.
+        return new AnimationPoseResult(data.sampleAt((float) time), PoseMask.forBones(data.controlledBones()));
     }
 }

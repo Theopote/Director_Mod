@@ -24,6 +24,27 @@ public final class PoseMask {
     /** 腿部控制权 */
     public boolean legs = false;
 
+    // Manually constructed legacy masks use the paired switches for both sides.
+    private boolean leftArm = true, rightArm = true, leftLeg = true, rightLeg = true;
+
+    public static PoseMask forBones(java.util.Set<String> bones) {
+        PoseMask mask = none();
+        mask.body = bones.contains("body");
+        mask.head = bones.contains("head");
+        mask.leftArm = bones.contains("left_arm");
+        mask.rightArm = bones.contains("right_arm");
+        mask.leftLeg = bones.contains("left_leg");
+        mask.rightLeg = bones.contains("right_leg");
+        mask.arms = mask.leftArm || mask.rightArm;
+        mask.legs = mask.leftLeg || mask.rightLeg;
+        return mask;
+    }
+
+    public boolean controlsLeftArm() { return arms && leftArm; }
+    public boolean controlsRightArm() { return arms && rightArm; }
+    public boolean controlsLeftLeg() { return legs && leftLeg; }
+    public boolean controlsRightLeg() { return legs && rightLeg; }
+
     /**
      * 创建完全控制掩码（所有部位）。
      *
