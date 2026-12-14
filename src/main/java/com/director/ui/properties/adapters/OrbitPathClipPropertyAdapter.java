@@ -141,6 +141,7 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
         
         // ========== 分区 4：角度区间 ==========
         modified |= renderAngleSection(clip);
+        modified |= FollowPathClipPropertyAdapter.orbitDrive(clip);
         UITheme.spacingSmall();
         
         // ========== 分区 5：调试与可视化（可选，折叠）==========

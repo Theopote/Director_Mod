@@ -79,6 +79,14 @@ public class OrbitPathClip extends CameraPathClip {
     private float endAngle;     // 结束角度（度）
     private StartAngleMode startAngleMode = StartAngleMode.FROM_CURRENT_POSITION;  // 起始角模式（默认从当前位置计算）
     
+    public enum Drive { LEGACY, TURNS, SPEED }
+    public Drive drive = Drive.LEGACY;
+    public boolean centerOnActor;
+    public Float endRadius;
+    public float heightDelta;
+    public float turns = 1;
+    public float degreesPerSecond = 36;
+
     private boolean clockwise = true;  // 是否顺时针
     
     /**
@@ -141,14 +149,19 @@ public class OrbitPathClip extends CameraPathClip {
      * 在归一化时间 [0,1] 处采样
      */
     private CameraPathSample sampleAtNormalizedTime(float t) {
-        float angle = interpolateOrbitAngle(startAngle, endAngle, t, clockwise);
+        float angle = switch (drive) {
+            case LEGACY -> interpolateOrbitAngle(startAngle, endAngle, t, clockwise);
+            case TURNS -> startAngle + (clockwise ? -360 : 360) * turns * t;
+            case SPEED -> startAngle + (clockwise ? -1 : 1) * degreesPerSecond * getDuration() * t;
+        };
 
         // 转换为弧度
         double rad = Math.toRadians(angle);
         
         // 计算位置
-        double x = center.x + Math.cos(rad) * radius;
-        double z = center.z + Math.sin(rad) * radius;
+        float distance = endRadius == null ? radius : lerp(radius, endRadius, t);
+        double x = center.x + Math.cos(rad) * distance;
+        double z = center.z + Math.sin(rad) * distance;
         
         // ⭐ 根据高度模式决定 Y 坐标
         double y;
@@ -165,7 +178,7 @@ public class OrbitPathClip extends CameraPathClip {
             y = height;
         }
         
-        Vec3d position = new Vec3d(x, y, z);
+        Vec3d position = new Vec3d(x, y + heightDelta * t, z);
         return new CameraPathSample(position, lookAt);
     }
 
@@ -551,6 +564,12 @@ public class OrbitPathClip extends CameraPathClip {
         copy.setStartAngle(startAngle);
         copy.setEndAngle(endAngle);
         copy.setClockwise(clockwise);
+        copy.centerOnActor = centerOnActor;
+        copy.endRadius = endRadius;
+        copy.heightDelta = heightDelta;
+        copy.drive = drive;
+        copy.turns = turns;
+        copy.degreesPerSecond = degreesPerSecond;
         copy.setRadiusMode(radiusMode);
         copy.setRadius(radius);
         copy.setHeightMode(heightMode);

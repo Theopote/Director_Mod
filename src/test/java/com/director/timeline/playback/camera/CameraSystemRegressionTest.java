@@ -11,6 +11,91 @@ import java.util.Objects;
 
 import static org.junit.jupiter.api.Assertions.*;
 class CameraSystemRegressionTest {
+    @Test void followKeyframesUseActorYawAndIndependentAim() {
+        var clip = new FollowPathClip("F", 2, 6);
+        clip.anchor = FollowPathClip.Anchor.FEET;
+        var actor = new FollowPathClip.Target(new Vec3d(3, 2, 1), new Vec3d(3, 4, 1), 90);
+        clip.put(0, new Vec3d(0, 1, -2));
+        clip.put(1, new Vec3d(0, 3, -6));
+        var shot = clip.evaluate(4, actor);
+        assertEquals(0, shot.getPosition().distanceTo(new Vec3d(7, 4, 1)), 1e-5);
+        assertEquals(actor.eyes(), shot.getLookAt());
+        assertEquals(0, clip.relative(shot.getPosition(), actor).distanceTo(clip.offsetAt(.5f)), 1e-5);
+        var copy = clip.copy();
+        copy.local = false;
+        copy.offsetTime(5);
+        assertEquals(new Vec3d(3, 4, -3), copy.evaluate(9, actor).getPosition());
+        copy.remove(0);
+        assertEquals(2, clip.keys().size());
+    }
+
+    @Test void orbitSupportsMultipleTurnsSpeedAndMovingCenter() {
+        var clip = new OrbitPathClip("O", 0, 8, new Vec3d(2, 3, 4), 5, 4);
+        clip.setRadiusMode(OrbitPathClip.RadiusMode.ABSOLUTE);
+        clip.setHeightMode(OrbitPathClip.HeightMode.ABSOLUTE);
+        clip.setStartAngleMode(OrbitPathClip.StartAngleMode.CUSTOM);
+        clip.setStartAngle(0);
+        clip.setClockwise(false);
+        clip.drive = OrbitPathClip.Drive.TURNS;
+        clip.turns = 2;
+        assertEquals(9, clip.sample(1).getPosition().z, 1e-5);
+        clip.endRadius = 13f;
+        clip.heightDelta = -8;
+        assertEquals(10, clip.sample(1).getPosition().z, 1e-5);
+        assertEquals(3, clip.sample(1).getPosition().y, 1e-5);
+        clip.endRadius = null;
+        clip.heightDelta = 0;
+        clip.drive = OrbitPathClip.Drive.SPEED;
+        clip.degreesPerSecond = 90;
+        clip.centerOnActor = true;
+        clip.setLookAtActorId(java.util.UUID.randomUUID());
+        var track = new TimelineTrack("C", TrackType.CAMERA);
+        track.addCameraPathClip(clip);
+        var sampler = new CameraTrackSampler(() -> 70, (id, t) -> new Vec3d(t, 20, 30));
+        var sample = sampler.sampleSnapshot(track, List.of(), 5).orElseThrow();
+        assertEquals(0, sample.position().distanceTo(new Vec3d(5, 21, 35)), 1e-5);
+    }
+
+    @Test void followAndOrbitRoundTripAndSampleWithoutEntrySeed() {
+        var follow = new FollowPathClip("F", 0, 5);
+        follow.anchor = FollowPathClip.Anchor.FEET;
+        follow.local = false;
+        follow.fallback = new Vec3d(5, 6, 7);
+        follow.put(.25f, new Vec3d(2, 3, 4));
+        follow.bindEntity(java.util.UUID.randomUUID());
+        follow.record(0, new FollowPathClip.Target(Vec3d.ZERO, new Vec3d(0, 2, 0), 170));
+        follow.record(1, new FollowPathClip.Target(new Vec3d(10, 0, 0), new Vec3d(10, 2, 0), -170));
+        var orbit = new OrbitPathClip("O", 6, 10, Vec3d.ZERO, 3, 1);
+        orbit.drive = OrbitPathClip.Drive.TURNS;
+        orbit.turns = 2.5f;
+        orbit.centerOnActor = true;
+        var track = new TimelineTrack("C", TrackType.CAMERA);
+        track.addCameraPathClip(follow);
+        track.addCameraPathClip(orbit);
+        var viewport = new TimelineViewportState();
+        var gson = new com.google.gson.Gson();
+        var dto = com.director.timeline.persistence.TimelineModelPersistence.toDTO(model(track), viewport);
+        var restored = model();
+        com.director.timeline.persistence.TimelineModelPersistence.fromDTO(
+                gson.fromJson(gson.toJson(dto), dto.getClass()), restored, viewport);
+        var loaded = restored.getTracks().get(0);
+        var f = assertInstanceOf(FollowPathClip.class, loaded.findActivePathClip(2));
+        assertEquals(follow.keys(), f.keys());
+        assertFalse(f.local);
+        assertEquals(follow.anchor, f.anchor);
+        var o = assertInstanceOf(OrbitPathClip.class, loaded.findActivePathClip(7));
+        assertEquals(orbit.drive, o.drive);
+        assertEquals(orbit.turns, o.turns);
+        assertTrue(o.centerOnActor);
+        assertEquals(follow.motion(), f.motion());
+        assertEquals(180, f.targetAt(2.5f).yaw(), 1e-5);
+        assertEquals(new Vec3d(7, 3, 4), new CameraTrackSampler(() -> 70)
+                .sampleSnapshot(loaded, List.of(), 2.5f).orElseThrow().position());
+        f.bindEntity(null);
+        assertEquals(follow.fallback, new CameraTrackSampler(() -> 70)
+                .sampleSnapshot(loaded, List.of(), 2).orElseThrow().position());
+    }
+
     private CameraKeyframe key(float t, float x) {
         var k = new CameraKeyframe("k", t);
         k.setPosition(new Vector3f(x, 0, 0));

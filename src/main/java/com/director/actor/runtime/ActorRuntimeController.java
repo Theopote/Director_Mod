@@ -20,6 +20,7 @@ import com.director.timeline.playback.entity.EntitySample;
 import com.director.timeline.model.entity.EntityActionClip;
 import com.director.timeline.playback.entity.EntityActionEvent;
 import net.minecraft.util.math.Vec3d;
+import com.director.timeline.model.camera.path.FollowPathClip.Target;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -432,6 +433,11 @@ public final class ActorRuntimeController {
 
     /** Committed same-time eye anchor without spawning previews or resolving target gaze. */
     public Vec3d sampleHistoricalActorEye(UUID id,float time) {
+        var target = sampleCameraTarget(id, time);
+        return target == null ? null : target.eyes();
+    }
+
+    public Target sampleCameraTarget(UUID id, float time) {
         if(timelineSource==null || actorRegistry==null || id==null || !Float.isFinite(time) || time<0 || actorRegistry.getActor(id).isEmpty()) return null;
         for(var track:timelineSource.getTracks()) {
             var payload=track.getActorTrackPayload();
@@ -442,17 +448,18 @@ public final class ActorRuntimeController {
             if(sampled==null) return null;
             boolean player=sampled.actor().getType()==com.director.actor.ActorType.PLAYER;
             var value=sampled.sample();
+            var feet = new Vec3d(value.position.x, value.position.y, value.position.z);
             var family=com.director.actor.rig.ActorRigCompatibility.family(sampled.actor().getType());
             if(family==com.director.actor.rig.ActorRigCompatibility.Family.VILLAGER
                     || family==com.director.actor.rig.ActorRigCompatibility.Family.QUADRUPED) {
                 float eye=com.director.actor.ActorEyeHeight.scaled(sampled.actor().getType(),value.scale.y);
                 var anchor=ActorRootTransform.basis(value.position,value.rotation.x,value.rotation.y,value.rotation.z)
                         .transformPosition(new org.joml.Vector3f(0,eye,0));
-                return new Vec3d(anchor.x,anchor.y,anchor.z);
+                return new Target(feet, new Vec3d(anchor.x,anchor.y,anchor.z), value.rotation.x);
             }
             var world=ActorWorldPoseEvaluator.resolve(sampled.pose(),value.position,value.rotation,value.scale,player);
             var eye=ActorWorldPoseEvaluator.eyePosition(sampled.pose(),world,player);
-            return eye==null?null:new Vec3d(eye.x,eye.y,eye.z);
+            return eye==null?null:new Target(feet, new Vec3d(eye.x,eye.y,eye.z), value.rotation.x);
         }
         return null;
     }

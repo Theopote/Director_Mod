@@ -209,6 +209,7 @@ public final class PropertyAdapterBootstrap {
             registeredCount++;
             registerAdapter(OrbitPathClip.class, new OrbitPathClipPropertyAdapter());
             registeredCount++;
+            registerAdapter(com.director.timeline.model.camera.path.FollowPathClip.class, new com.director.ui.properties.adapters.FollowPathClipPropertyAdapter());
             registerAdapter(DollyPathClip.class, new DollyPathClipPropertyAdapter());
             registeredCount++;
             registerAdapter(CranePathClip.class, new CranePathClipPropertyAdapter());

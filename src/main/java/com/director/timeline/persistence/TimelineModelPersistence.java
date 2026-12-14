@@ -537,7 +537,16 @@ public class TimelineModelPersistence {
     /**
      * 摄像机路径片段 DTO
      */
+    public record CameraTargetDTO(double x, double y, double z, double eyeX, double eyeY, double eyeZ, float yaw) {}
+
     public static final class PathClipDTO {
+        public String followEntity;
+        public java.util.Map<Float, CameraTargetDTO> motion;
+        public String anchor, aim, orbitDrive;
+        public Boolean localOffset, centerOnActor;
+        public Vec3DTO offset, fallback;
+        public java.util.Map<Float, Vec3DTO> offsetKeys;
+        public Float turns, degreesPerSecond, endRadius;
         public String lookAtActorId;
         public boolean followActorMovement;
         public String type; // CameraPathType.name() (ORBIT, DOLLY, CRANE, etc.)
@@ -931,7 +940,28 @@ public class TimelineModelPersistence {
                             pathClipDTO.cameraKeyframes.add(toCameraKeyframeDTO(keyframe));
                         }
                     }
+                    case com.director.timeline.model.camera.path.FollowPathClip follow -> {
+                        if (follow.entityId() != null) {
+                            pathClipDTO.followEntity = follow.entityId().toString();
+                            pathClipDTO.motion = new java.util.TreeMap<>();
+                            follow.motion().forEach((t, v) -> pathClipDTO.motion.put(t, new CameraTargetDTO(
+                                    v.feet().x, v.feet().y, v.feet().z, v.eyes().x, v.eyes().y, v.eyes().z, v.yaw())));
+                        }
+                        pathClipDTO.anchor = follow.anchor.name();
+                        pathClipDTO.aim = follow.aim.name();
+                        pathClipDTO.localOffset = follow.local;
+                        pathClipDTO.offset = Vec3DTO.fromVec3d(follow.offset);
+                        pathClipDTO.fallback = Vec3DTO.fromVec3d(follow.fallback);
+                        pathClipDTO.offsetKeys = new java.util.TreeMap<>();
+                        follow.keys().forEach((t, v) -> pathClipDTO.offsetKeys.put(t, Vec3DTO.fromVec3d(v)));
+                    }
                     case com.director.timeline.model.camera.path.OrbitPathClip orbit -> {
+                        pathClipDTO.centerOnActor = orbit.centerOnActor;
+                        pathClipDTO.endRadius = orbit.endRadius;
+                        pathClipDTO.heightDelta = orbit.heightDelta;
+                        pathClipDTO.orbitDrive = orbit.drive.name();
+                        pathClipDTO.turns = orbit.turns;
+                        pathClipDTO.degreesPerSecond = orbit.degreesPerSecond;
                         pathClipDTO.center = Vec3DTO.fromVec3d(orbit.getCenter());
                         pathClipDTO.lookAt = Vec3DTO.fromVec3d(orbit.getLookAt());
                         pathClipDTO.radius = orbit.getRadius();
@@ -1472,6 +1502,17 @@ public class TimelineModelPersistence {
                             }
                             case "ORBIT" -> {
                                 OrbitPathClip orbit = getOrbitPathClip(pathClipDTO);
+                                orbit.centerOnActor = Boolean.TRUE.equals(pathClipDTO.centerOnActor);
+                                if (pathClipDTO.endRadius != null && Float.isFinite(pathClipDTO.endRadius))
+                                    orbit.endRadius = Math.clamp(pathClipDTO.endRadius, .1f, 10000f);
+                                if (pathClipDTO.heightDelta != null && Float.isFinite(pathClipDTO.heightDelta))
+                                    orbit.heightDelta = Math.clamp(pathClipDTO.heightDelta, -10000f, 10000f);
+                                if (pathClipDTO.orbitDrive != null)
+                                    ParseUtils.setEnumIfValid(pathClipDTO.orbitDrive, OrbitPathClip.Drive.class, "orbitDrive", v -> orbit.drive = v);
+                                if (pathClipDTO.turns != null && Float.isFinite(pathClipDTO.turns))
+                                    orbit.turns = Math.clamp(pathClipDTO.turns, 0f, 1000f);
+                                if (pathClipDTO.degreesPerSecond != null && Float.isFinite(pathClipDTO.degreesPerSecond))
+                                    orbit.degreesPerSecond = Math.clamp(pathClipDTO.degreesPerSecond, 0f, 3600f);
 
                                 if (pathClipDTO.lookAt != null) orbit.setLookAt(pathClipDTO.lookAt.toVec3d());
                                 if (pathClipDTO.radiusMode != null) {
@@ -1489,6 +1530,31 @@ public class TimelineModelPersistence {
                                 if (pathClipDTO.clockwise != null) orbit.setClockwise(pathClipDTO.clockwise);
                                 
                                 pathClip = orbit;
+                            }
+                            case "FOLLOW" -> {
+                                var follow = new com.director.timeline.model.camera.path.FollowPathClip(
+                                        pathClipDTO.name == null ? "Follow" : pathClipDTO.name,
+                                        pathClipDTO.startTime, pathClipDTO.endTime);
+                                if (pathClipDTO.anchor != null)
+                                    ParseUtils.setEnumIfValid(pathClipDTO.anchor, com.director.timeline.model.camera.path.FollowPathClip.Anchor.class, "anchor", v -> follow.anchor = v);
+                                if (pathClipDTO.aim != null)
+                                    ParseUtils.setEnumIfValid(pathClipDTO.aim, com.director.timeline.model.camera.path.FollowPathClip.Anchor.class, "aim", v -> follow.aim = v);
+                                follow.local = !Boolean.FALSE.equals(pathClipDTO.localOffset);
+                                if (pathClipDTO.offset != null) follow.offset = pathClipDTO.offset.toVec3d();
+                                if (pathClipDTO.fallback != null) follow.fallback = pathClipDTO.fallback.toVec3d();
+                                if (pathClipDTO.offsetKeys != null) pathClipDTO.offsetKeys.forEach((t, v) -> {
+                                    if (t != null && v != null) follow.put(t, v.toVec3d());
+                                });
+                                if (pathClipDTO.followEntity != null) {
+                                    follow.bindEntity(ParseUtils.uuidOrNull(pathClipDTO.followEntity, "followEntity"));
+                                    if (pathClipDTO.motion != null) pathClipDTO.motion.forEach((t, v) -> {
+                                        if (t != null && v != null) follow.record(t,
+                                                new com.director.timeline.model.camera.path.FollowPathClip.Target(
+                                                        new net.minecraft.util.math.Vec3d(v.x, v.y, v.z),
+                                                        new net.minecraft.util.math.Vec3d(v.eyeX, v.eyeY, v.eyeZ), v.yaw));
+                                    });
+                                }
+                                pathClip = follow;
                             }
                             case "DOLLY" -> {
                                 com.director.timeline.model.camera.path.DollyPathClip dolly = 

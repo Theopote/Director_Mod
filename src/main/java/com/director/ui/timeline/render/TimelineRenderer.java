@@ -1223,6 +1223,7 @@ public class TimelineRenderer {
             return switch (pathType) {
                 case ORBIT -> TimelineColors.rgba(120, 210, 255, 240);  // 蓝色/青色（选中）
                 case CUSTOM -> TimelineColors.rgba(210, 210, 210, 240); // 自定义路径（选中）
+                case FOLLOW -> TimelineColors.rgba(214, 145, 255, 215);
                 case DOLLY -> TimelineColors.rgba(120, 255, 195, 240);  // 绿色（选中）
                 case CRANE -> TimelineColors.rgba(255, 210, 120, 240);  // 橙色（选中）
                 default -> TimelineColors.rgba(180, 180, 180, 240);     // 灰色（选中）
@@ -1232,6 +1233,7 @@ public class TimelineRenderer {
             return switch (pathType) {
                 case ORBIT -> TimelineColors.rgba(90, 190, 255, 200);   // 蓝色/青色（hover）
                 case CUSTOM -> TimelineColors.rgba(200, 200, 200, 200); // 自定义路径（hover）
+                case FOLLOW -> TimelineColors.rgba(214, 145, 255, 215);
                 case DOLLY -> TimelineColors.rgba(90, 255, 180, 200);   // 绿色（hover）
                 case CRANE -> TimelineColors.rgba(255, 200, 120, 200);  // 橙色（hover）
                 default -> TimelineColors.rgba(170, 170, 170, 200);     // 灰色（hover）
@@ -1241,6 +1243,7 @@ public class TimelineRenderer {
             return switch (pathType) {
                 case ORBIT -> TimelineColors.rgba(100, 180, 255, 180);  // 蓝色/青色
                 case CUSTOM -> TimelineColors.rgba(180, 180, 180, 180); // 自定义路径
+                case FOLLOW -> TimelineColors.rgba(214, 145, 255, 215);
                 case DOLLY -> TimelineColors.rgba(100, 255, 150, 180);  // 绿色
                 case CRANE -> TimelineColors.rgba(255, 180, 100, 180);  // 橙色
                 default -> TimelineColors.rgba(150, 150, 150, 180);      // 灰色（FREE 或其他）
@@ -1256,6 +1259,7 @@ public class TimelineRenderer {
         String typeName = switch (pathType) {
             case ORBIT -> "ORBIT";
             case CUSTOM -> "CUSTOM";
+            case FOLLOW -> "FOLLOW";
             case DOLLY -> "DOLLY";
             case CRANE -> "CRANE";
             default -> "PATH";
@@ -1263,6 +1267,10 @@ public class TimelineRenderer {
         
         // ⭐ 性能优化：如果是 Orbit，显示角度范围（避免使用 String.format，改用简单拼接）
         if (pathType == CameraPathType.ORBIT && clip instanceof com.director.timeline.model.camera.path.OrbitPathClip orbit) {
+            if (orbit.drive == com.director.timeline.model.camera.path.OrbitPathClip.Drive.TURNS)
+                return typeName + " · " + Math.round(orbit.turns * 360) + "°";
+            if (orbit.drive == com.director.timeline.model.camera.path.OrbitPathClip.Drive.SPEED)
+                return typeName + " · " + orbit.degreesPerSecond + "°/s";
             float startAngle = orbit.getStartAngle();
             float endAngle = orbit.getEndAngle();
             float angleRange = endAngle - startAngle;

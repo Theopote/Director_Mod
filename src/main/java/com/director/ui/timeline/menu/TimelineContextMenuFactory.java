@@ -632,6 +632,15 @@ public class TimelineContextMenuFactory {
                                 LOGGER.info("[TimelineContextMenuFactory] 创建围绕路径: {} @ {}s",
                                     orbitClip.getName(), currentTime);
                             })
+                            .item(tr("gui.director.camera.follow.create"), () -> {
+                                float start = model.getCurrentTime();
+                                var follow = new com.director.timeline.model.camera.path.FollowPathClip(
+                                        tr("gui.director.camera.follow.name") + " " + formatTime(start), start, start + 5);
+                                var camera = com.director.timeline.playback.camera.CameraRuntime.getInstance().getCurrentSample();
+                                if (camera != null) follow.fallback = camera.position();
+                                commandHistory.executeCommand(new com.director.ui.timeline.commands.AddPathClipCommand(model, track, follow));
+                                DirectorServices.get().uiSelection().selectTrack(track);
+                            })
                             .item(tr(DirectorLang.Timeline.ContextMenu.CREATE_DOLLY_PATH), () -> {
                                 float currentTime = model.getCurrentTime();
                                 DollyPathClip dollyClip = getDollyPathClip(currentTime);

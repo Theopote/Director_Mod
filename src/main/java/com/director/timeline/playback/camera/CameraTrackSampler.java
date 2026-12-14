@@ -210,7 +210,7 @@ public final class CameraTrackSampler {
      * @return 如果成功采样则返回 CameraSample，否则返回 empty
      */
     private static boolean hasExplicitEntry(CameraPathClip clip) {
-        if(clip instanceof CustomPathClip) return true;
+        if (clip instanceof CustomPathClip || clip instanceof com.director.timeline.model.camera.path.FollowPathClip) return true;
         if(clip instanceof com.director.timeline.model.camera.path.DollyPathClip value)
             return !value.isAlignStartToCurrentPosition() && value.getStartPosition()!=null && value.getDollyDirection()!=null;
         if(clip instanceof com.director.timeline.model.camera.path.CranePathClip value)
@@ -565,12 +565,15 @@ public final class CameraTrackSampler {
     }
 
     private CameraSample applyActorFraming(CameraPathClip clip, CameraSample sample, float time) {
-        if (clip == null || clip.getLookAtActorId() == null) return sample;
+        if (clip == null || clip instanceof com.director.timeline.model.camera.path.FollowPathClip
+                || clip.getLookAtActorId() == null) return sample;
         var actor = clip.getLookAtActorId();
         var eye = actorEyeAt.apply(actor, time);
         if (eye == null || !Double.isFinite(eye.lengthSquared())) return sample;
         var position = sample.position();
-        if (clip.isFollowActorMovement() && time != clip.getStartTime()) {
+        if (clip instanceof com.director.timeline.model.camera.path.OrbitPathClip orbit && orbit.centerOnActor) {
+            position = position.subtract(orbit.getCenter()).add(eye);
+        } else if (clip.isFollowActorMovement() && time != clip.getStartTime()) {
             var anchor = actorEyeAt.apply(actor, clip.getStartTime());
             if (anchor != null && Double.isFinite(anchor.lengthSquared())) {
                 position = position.add(eye.subtract(anchor));

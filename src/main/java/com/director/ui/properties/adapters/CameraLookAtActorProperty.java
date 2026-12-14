@@ -34,7 +34,15 @@ final class CameraLookAtActorProperty {
         } finally {
             ImGui.endCombo();
         }
-        if (clip.getLookAtActorId() != null) {
+        if (clip.getLookAtActorId() != null && !(clip instanceof com.director.timeline.model.camera.path.FollowPathClip)) {
+            if (clip instanceof com.director.timeline.model.camera.path.OrbitPathClip orbit) {
+                var centered = new imgui.type.ImBoolean(orbit.centerOnActor);
+                if (ImGui.checkbox(CameraPropertyAdapterI18n.tr("gui.director.camera.follow.center"), centered)) {
+                    orbit.centerOnActor = centered.get();
+                    changed = true;
+                }
+                if (orbit.centerOnActor) return changed;
+            }
             var follow = new imgui.type.ImBoolean(clip.isFollowActorMovement());
             if (ImGui.checkbox(CameraPropertyAdapterI18n.tr("gui.director.camera.follow_actor_movement"), follow)) {
                 clip.setFollowActorMovement(follow.get());

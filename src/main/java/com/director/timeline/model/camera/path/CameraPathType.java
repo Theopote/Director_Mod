@@ -19,5 +19,6 @@ public enum CameraPathType {
     DOLLY,
     
     /** 升降路径（Crane - 垂直移动） */
-    CRANE
+    CRANE,
+    FOLLOW
 }
