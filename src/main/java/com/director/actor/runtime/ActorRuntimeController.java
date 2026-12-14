@@ -244,12 +244,16 @@ public final class ActorRuntimeController {
         sample.presetAnimation=animation.presetAnimation;
         sample.secondaryPresetAnimation = animation.secondaryPresetAnimation;
         // Root offsets must always start at the sampled world position, never the prior preview offset.
+        entity.setBodyYaw(sample.rotation.x);
+        entity.setHeadYaw(sample.rotation.x);
         entity.refreshPositionAndAngles(sample.position.x,sample.position.y,sample.position.z,sample.rotation.x,sample.rotation.y);
+        entity.lastYaw = entity.getYaw();
+        TrackRuntime.syncGazeAngles(entity);
         target.applyRigProfile(sample,0,boneDraft);
+        target.nativeGazeApplied = false;
         target.gazeFrame.capture(entity instanceof com.director.actor.preview.ActorPosePreview preview
                 ? preview.getFinalRigPose() : null);
-        target.updateGaze();
-        target.syncVisualsAfterGaze();
+        ActorPosePass.run(runtimes.values());
         return true;
     }
 
@@ -359,8 +363,7 @@ public final class ActorRuntimeController {
         boolean gazeHot = needsGazeHotPath();
         if (!frameDirty && !gazeHot) return;
         if (!frameDirty) {
-            for (TrackRuntime rt : runtimes.values()) rt.updateGaze();
-            for (TrackRuntime rt : runtimes.values()) rt.syncVisualsAfterGaze();
+            ActorPosePass.run(runtimes.values());
             return;
         }
         lastUpdateTimeBits = timeBits;
@@ -387,10 +390,7 @@ public final class ActorRuntimeController {
         for (TrackRuntime rt : runtimes.values()) {
             rt.update(time, windows);
         }
-        // ② Gaze after every actor has a current-time root.
-        for (TrackRuntime rt : runtimes.values()) rt.updateGaze();
-        // ③ Custom models + props see post-gaze poses.
-        for (TrackRuntime rt : runtimes.values()) rt.syncVisualsAfterGaze();
+        ActorPosePass.run(runtimes.values());
     }
 
     void preparePlaybackEvents(List<PlaybackWindow> windows) {
@@ -528,7 +528,7 @@ public final class ActorRuntimeController {
     /**
      * 一条演员轨道的运行时
      */
-    private final class TrackRuntime {
+    private final class TrackRuntime implements ActorPosePass {
 
         private final ActorTrack actorTrack;
         private final TimelineTrack ownerTrack;
@@ -544,6 +544,8 @@ public final class ActorRuntimeController {
         private EntitySample lastSample;
         private ActorPoseFeedback poseFeedback;
         private final ActorGazeFrame gazeFrame = new ActorGazeFrame();
+        private Vec3d resolvedGaze;
+        private boolean nativeGazeApplied;
 
         /** 上一帧时间（用于计算 deltaTime） */
         private float lastTime = -1f;
@@ -578,6 +580,7 @@ public final class ActorRuntimeController {
          *
          */
         private void resetWorldResources() {
+            nativeGazeApplied=false;resolvedGaze=null;
             spawned=false;lastSample=null;lastTime=-1;poseFeedback=null;gazeFrame.capture(null);
             groundRoute=null;groundClip=null;groundWorld=null;groundDimensions=null;groundRevision=-1;
             sampleCache.clear();
@@ -765,7 +768,7 @@ public final class ActorRuntimeController {
             if(at.lookAtEnabled && at.lookAtStrength>0 && target==null) reportPlacement(sampled.actor().getActorId(),time,"gaze-history",false,
                     "历史注视目标无法在该时刻解析，已保留头部动画。");
             var placed=ActorWorldPoseEvaluator.evaluate(pose,at.position,at.rotation,at.scale,player,
-                    ActorWorldPoseEvaluator.usesLivingGazeAxes(sampled.actor().getType()),
+                    ActorWorldPoseEvaluator.usesLivingGazeAxes(sampled.actor()),
                     target==null?null:new org.joml.Vector3f((float)target.x,(float)target.y,(float)target.z),at.lookAtStrength,at.gazeSettings);
             var launchPose=placed.pose();
             var held=ActorPropTimelineSampler.historicalHeldAt(actorTrack,Math.nextDown(time)).get(ActorPropSlot.BOTH_HANDS);
@@ -900,6 +903,7 @@ public final class ActorRuntimeController {
 
             // === RigProfile：应用动作语义到 Runtime 表现 ===
             applyRigProfile(s, deltaTime);
+            nativeGazeApplied = false;
             gazeFrame.capture(entity instanceof com.director.actor.preview.ActorPosePreview preview
                     ? preview.getFinalRigPose() : null);
             entity.lastYaw=entity.getYaw(); entity.lastPitch=entity.getPitch();
@@ -919,16 +923,19 @@ public final class ActorRuntimeController {
         }
 
         /** Phase ③: custom model + props after gaze has updated FinalRigPose. */
-        void syncVisualsAfterGaze() {
-            if (!spawned || actor == null || lastSample == null) return;
+        @Override public void syncVisualsAfterGaze() {
+            if (!spawned || actor == null || lastSample == null || ownerTrack.isMuted()) return;
             Entity entity = ActorPreviewManager.getInstance().getPreview(actor.getActorId());
             if (entity == null) return;
             if(entity instanceof com.director.actor.preview.ActorPosePreview preview && preview.getFinalRigPose()!=null) {
                 var held=ActorPropTimelineSampler.heldAt(actorTrack,timelineSource.getCurrentTime());
                 var grip=held.get(ActorPropSlot.BOTH_HANDS);
-                if(grip!=null && grip.grip().enabled()) preview.setFinalRigPose(ActorHandGripConstraint.apply(preview.getFinalRigPose(),
+                if(grip!=null && grip.grip().enabled()) {
+                    gazeFrame.markProcessed();
+                    preview.setFinalRigPose(ActorHandGripConstraint.apply(preview.getFinalRigPose(),
                         new org.joml.Vector3f((float)entity.getX(),(float)entity.getY(),(float)entity.getZ()),
                         preview.getActorRootRotation(),preview.getActorTransformScale(),entity instanceof com.director.actor.preview.PreviewPlayerActorEntity,grip));
+                }
             }
             CustomModelPreviewRenderer.getInstance().syncActor(actor, entity, lastSample.visibility > 0.01f);
             float time = timelineSource.getCurrentTime();
@@ -1175,37 +1182,62 @@ public final class ActorRuntimeController {
             actorRuntime.setLegSwing(legSwing);
         }
 
-        /**
-         * 应用 LookAt
-         *
-         */
-        void updateGaze() {
+        @Override public void restoreAnimation() {
+            resolvedGaze = null;
+            if (!spawned || actor == null || lastSample == null || ownerTrack.isMuted()) return;
+            if (!gazeFrame.needsRestore() && !nativeGazeApplied) return;
+            var entity = ActorPreviewManager.getInstance().getPreview(actor.getActorId());
+            if (entity == null) return;
+            if (entity instanceof com.director.actor.preview.ActorPosePreview preview && gazeFrame.needsRestore())
+                preview.setFinalRigPose(gazeFrame.restore());
+            if (nativeGazeApplied && !ActorEditorOverrides.get().isDraggingActor(actor.getActorId())) {
+                entity.setBodyYaw(lastSample.rotation.x);
+                entity.setHeadYaw(lastSample.rotation.x);
+                entity.setPitch(lastSample.rotation.y);
+                syncGazeAngles(entity);
+                nativeGazeApplied = false;
+            }
+        }
+
+        @Override public void resolveGaze() {
             if (ownerTrack.isMuted() || actor == null || !spawned || lastSample == null
                     || !lastSample.lookAtEnabled || lastSample.visibility <= .01f) return;
             if (ActorEditorOverrides.get().isDraggingActor(actor.getActorId())) {
                 gazeFeedback("整体操作期间暂停注视",false,0); return;
             }
+            if (!Float.isFinite(lastSample.lookAtStrength) || lastSample.lookAtStrength <= 0) {
+                gazeFeedback("注视未生效：权重为零或无效", false, 0); return;
+            }
+            var draft = ActorEditorOverrides.get().previewLookAtPoint(actor.getActorId());
+            var point = draft == null ? lastSample.lookAtPoint
+                    : new org.joml.Vector3f((float)draft.x, (float)draft.y, (float)draft.z);
+            resolvedGaze = ActorLookAtTargetResolver.resolveClient(lastSample.lookAtMode, point,
+                    lastSample.lookAtEntityUuid, actor.getActorId());
+            if (resolvedGaze == null) gazeFeedback("注视未生效：目标不存在或无法解析", false, 0);
+        }
+
+        @Override public void updateGaze() {
+            if (resolvedGaze == null) return;
             var entity = ActorPreviewManager.getInstance().getPreview(actor.getActorId());
             if (entity == null) return;
-            applyLookAt(entity, lastSample);
+            applyLookAt(entity, lastSample, resolvedGaze);
+            syncGazeAngles(entity);
+        }
+
+        private static void syncGazeAngles(Entity entity) {
             entity.lastPitch = entity.getPitch();
-            if (entity instanceof net.minecraft.entity.LivingEntity living) living.lastHeadYaw = living.headYaw;
+            if (entity instanceof net.minecraft.entity.LivingEntity living) {
+                living.lastHeadYaw = living.headYaw;
+                living.lastBodyYaw = living.bodyYaw;
+            }
         }
 
         private void gazeFeedback(String message,boolean applied,float weight) {
             if(poseFeedback!=null) poseFeedback=poseFeedback.withGaze(message,applied,weight);
         }
 
-        private void applyLookAt(Entity entity, EntitySample s) {
-            if (entity instanceof com.director.actor.preview.ActorPosePreview preview && gazeFrame.hasPose())
-                preview.setFinalRigPose(gazeFrame.pose());
-            float strength=s.lookAtStrength;
-            if(!Float.isFinite(strength) || strength<=0) { gazeFeedback("注视未生效：权重为零或无效",false,0); return; }
-            strength=Math.clamp(strength,0,1);
-            var lookDraft=ActorEditorOverrides.get().previewLookAtPoint(actor.getActorId());
-            var point=lookDraft==null?s.lookAtPoint:new org.joml.Vector3f((float)lookDraft.x,(float)lookDraft.y,(float)lookDraft.z);
-            Vec3d target=ActorLookAtTargetResolver.resolveClient(s.lookAtMode,point,s.lookAtEntityUuid,actor.getActorId());
-            if(target==null) { gazeFeedback("注视未生效：目标不存在或无法解析",false,0); return; }
+        private void applyLookAt(Entity entity, EntitySample s, Vec3d target) {
+            float strength = Math.clamp(s.lookAtStrength, 0, 1);
             if(entity instanceof com.director.actor.preview.ActorPosePreview preview) {
                 var pose=preview.getFinalRigPose();
                 if (!gazeFrame.hasPose()) gazeFrame.capture(pose);
@@ -1220,6 +1252,7 @@ public final class ActorRuntimeController {
                         gazeFeedback("注视未生效：缺少可用姿态", false, 0);
                         return;
                     }
+                    gazeFrame.markProcessed();
                     preview.setFinalRigPose(placed.pose());
                     gazeFeedback(placed.gazeApplied()?"注视已生效":"注视未生效：目标过近或头部变换无效",placed.gazeApplied(),strength);
                     return;
@@ -1240,6 +1273,7 @@ public final class ActorRuntimeController {
                 relativeYaw=Math.clamp(relativeYaw,-s.gazeSettings.maxYaw(),s.gazeSettings.maxYaw());
                 pitch=Math.clamp(pitch,-s.gazeSettings.maxPitch(),s.gazeSettings.maxPitch());
             }
+            nativeGazeApplied = true;
             entity.setHeadYaw(bodyYaw+relativeYaw*strength);
             entity.setPitch(s.rotation.y+(pitch-s.rotation.y)*strength);
         }

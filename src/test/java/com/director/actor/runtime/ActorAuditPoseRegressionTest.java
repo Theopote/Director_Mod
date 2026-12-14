@@ -10,6 +10,33 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ActorAuditPoseRegressionTest {
+    @Test void repeatedPartialGripsAlwaysUseThePlacedAnimation() {
+        var frame = new ActorGazeFrame();
+        var pose = new RigPose(ArticulatedPlayerRig.DEFINITION);
+        frame.capture(pose);
+        var grip = new com.director.actor.prop.ActorGripSettings(true, .4f, -.25f, 0, 0, .25f, 0, 0, 0, -1, -1);
+        var attachment = new com.director.actor.prop.ActorPropTimelineSampler.Attachment(
+                "stone", 0, .15f, .35f, 0, 0, 0, 1, "FIXED", grip);
+        var expected = ActorHandGripConstraint.apply(pose, new Vector3f(), new Vector3f(), new Vector3f(1), true, attachment);
+        for (int i = 0; i < 10; i++) {
+            frame.markProcessed();
+            assertTrue(frame.needsRestore());
+            var next = ActorHandGripConstraint.apply(frame.restore(), new Vector3f(), new Vector3f(), new Vector3f(1), true, attachment);
+            assertFalse(frame.needsRestore());
+            assertEquals(expected.localTransform("right_arm").rotation(), next.localTransform("right_arm").rotation());
+        }
+        frame.markProcessed();
+        frame.capture(null);
+        assertFalse(frame.needsRestore());
+    }
+
+    @Test void historicalGazeUsesCustomAxesEvenForAPlayerWithCustomModel() {
+        var actor = new com.director.actor.Actor("Custom", com.director.actor.ActorType.PLAYER);
+        assertTrue(ActorWorldPoseEvaluator.usesLivingGazeAxes(actor));
+        actor.setCustomModelId("test:custom");
+        assertFalse(ActorWorldPoseEvaluator.usesLivingGazeAxes(actor));
+    }
+
     @Test void modelReplacementInvalidatesPausedAppearanceEvenWhenModelIdStaysTheSame() {
         var library=com.director.actor.model.CustomModelLibrary.getInstance();
         var actor=new com.director.actor.Actor("Custom",com.director.actor.ActorType.CUSTOM);

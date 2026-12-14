@@ -24,6 +24,11 @@ public final class ActorWorldPoseEvaluator {
         return entity instanceof PreviewPlayerActorEntity || entity instanceof LivingEntity;
     }
 
+    static boolean usesLivingGazeAxes(Actor actor) {
+        return actor != null && (actor.getCustomModelId() == null || actor.getCustomModelId().isBlank())
+                && usesLivingGazeAxes(actor.getType());
+    }
+
     public static boolean usesLivingGazeAxes(ActorType type) {
         if (type == null || type == ActorType.CUSTOM) return false;
         return true;

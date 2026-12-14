@@ -6,7 +6,17 @@ import org.joml.Vector3f;
 /** Owns the pre-gaze pose; repeated paused solves never feed their output into their input. */
 final class ActorGazeFrame {
     private RigPose animation;
-    void capture(RigPose pose) { animation = pose == null ? null : pose.copy(); }
+    private boolean processed;
+    void capture(RigPose pose) {
+        animation = pose == null ? null : pose.copy();
+        processed = false;
+    }
+    void markProcessed() { processed = hasPose(); }
+    boolean needsRestore() { return processed; }
+    RigPose restore() {
+        processed = false;
+        return pose();
+    }
     boolean hasPose() { return animation != null; }
     RigPose pose() { return animation == null ? null : animation.copy(); }
     ActorWorldPoseEvaluator.Result solve(Vector3f position, Vector3f rotation, Vector3f scale,
