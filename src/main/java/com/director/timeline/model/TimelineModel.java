@@ -228,7 +228,7 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
             com.director.actor.rig.skeleton.BuiltInCustomRigs.registerDefaults();
             // Animation decoding resolves rig IDs, so skeleton definitions must already exist.
             com.director.actor.animation.asset.AnimationAssetPersistence.loadFromWorld(
-                    com.director.actor.animation.asset.AnimationAssetLibrary.getInstance());
+                    com.director.actor.animation.asset.AnimationAssetLibrary.getEditorInstance());
             com.director.actor.model.CustomModelPersistence.loadFromWorld(
                     com.director.actor.model.CustomModelLibrary.getInstance());
             com.director.actor.model.BuiltInCustomModels.registerDefaults();
@@ -377,7 +377,7 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
         com.director.actor.rig.skeleton.BuiltInCustomRigs.registerDefaults();
         // Animation decoding resolves rig IDs, so skeleton definitions must already exist.
         com.director.actor.animation.asset.AnimationAssetPersistence.loadFromWorld(
-                com.director.actor.animation.asset.AnimationAssetLibrary.getInstance());
+                com.director.actor.animation.asset.AnimationAssetLibrary.getEditorInstance());
         com.director.actor.model.CustomModelPersistence.loadFromWorld(
                 com.director.actor.model.CustomModelLibrary.getInstance());
         com.director.actor.model.BuiltInCustomModels.registerDefaults();
@@ -406,7 +406,7 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
         }
 
         com.director.actor.animation.asset.AnimationAssetLibrary assets =
-                com.director.actor.animation.asset.AnimationAssetLibrary.getInstance();
+                com.director.actor.animation.asset.AnimationAssetLibrary.getEditorInstance();
         assets.clear();
         com.director.actor.rig.skeleton.CustomRigLibrary customRigs =
                 com.director.actor.rig.skeleton.CustomRigLibrary.getInstance();
@@ -458,7 +458,7 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
         notifyModelChanged("timeline_reset");
         markers.clear();
         selectedItems.clear();
-        com.director.actor.animation.asset.AnimationAssetLibrary.getInstance().clear();
+        com.director.actor.animation.asset.AnimationAssetLibrary.getEditorInstance().clear();
         lastClickedItem = null;
         multiSelectMode = false;
 

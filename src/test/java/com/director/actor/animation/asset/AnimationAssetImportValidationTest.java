@@ -68,6 +68,8 @@ class AnimationAssetImportValidationTest {
             rigs.remove(rig.id()); animations.clear();
             assertDoesNotThrow(() -> AnimationAssetPersistence.load(file, animations));
             assertEquals(0, animations.size());
+            org.junit.jupiter.api.Assertions.assertThrows(java.io.IOException.class,
+                    () -> AnimationAssetPersistence.save(file, animations));
             try (var files = Files.list(temp)) {
                 assertTrue(files.anyMatch(path -> path.getFileName().toString().startsWith("animations.json.recovered-")));
             }

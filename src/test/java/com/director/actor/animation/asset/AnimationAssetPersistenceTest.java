@@ -21,7 +21,72 @@ class AnimationAssetPersistenceTest {
     @TempDir Path tempDir;
     private final AnimationAssetLibrary library = AnimationAssetLibrary.getInstance();
 
+    @Test void damagedPrimaryCannotRotateOverGoodBackup() throws Exception {
+        var file = tempDir.resolve("assets.json");
+        var backup = tempDir.resolve("assets.json.bak");
+        library.register(asset("project:good", "Good"));
+        AnimationAssetPersistence.save(backup, library);
+        var original = Files.readString(backup);
+        Files.writeString(file, "{\"schemaVersion\":1,\"assets\":[{}]}");
+        library.clear();
+        AnimationAssetPersistence.load(file, library);
+        assertTrue(library.find("project:good").isPresent());
+        assertThrows(IOException.class, () -> AnimationAssetPersistence.save(file, library));
+        assertEquals(original, Files.readString(backup));
+
+        Files.delete(file);
+        library.clear();
+        assertTrue(AnimationAssetPersistence.loadWorld(file, library));
+        assertTrue(library.find("project:good").isPresent());
+        assertTrue(AnimationAssetPersistence.saveWorld(file, library));
+        assertEquals(original, Files.readString(backup));
+    }
+
+    @Test void futureSchemaCannotBeDowngradedFromBackup() throws Exception {
+        var file = tempDir.resolve("assets.json");
+        AnimationAssetPersistence.save(tempDir.resolve("assets.json.bak"), library);
+        Files.writeString(file, "{\"schemaVersion\":2,\"assets\":[]}");
+        library.register(asset("project:existing", "Existing"));
+        assertThrows(IllegalArgumentException.class, () -> AnimationAssetPersistence.load(file, library));
+        assertTrue(library.find("project:existing").isPresent());
+        assertThrows(IOException.class, () -> AnimationAssetPersistence.save(file, library));
+    }
+
+    @Test void worldSwitchRejectsStaleWritesAndStartsEmpty() throws Exception {
+        var first = tempDir.resolve("first.json");
+        var second = tempDir.resolve("second.json");
+        AnimationAssetPersistence.loadWorld(first, library);
+        library.register(asset("project:first", "First"));
+        org.junit.jupiter.api.Assertions.assertFalse(AnimationAssetPersistence.saveWorld(second, library));
+        assertTrue(Files.notExists(second));
+        AnimationAssetPersistence.loadWorld(second, library);
+        assertTrue(library.all().isEmpty());
+        assertTrue(AnimationAssetPersistence.saveWorld(second, library));
+        assertTrue(AnimationAssetPersistence.loadWorld(second, library));
+    }
+
     @AfterEach void cleanUp() { library.clear(); }
+
+    @Test void nearbyBezierEditPreservesBothKeysAndTheirHandlesAcrossReload() throws Exception {
+        var asset = asset("project:close", "Close");
+        var track = asset.getOrCreateBoneTrack(HumanoidRig.LEFT_ARM).translation();
+        var first = new BezierEase(.2f, -.25f, .8f, 1.5f);
+        var second = new BezierEase(.1f, .2f, .9f, .8f);
+        track.put(0, new Vector3f(), InterpolationMode.BEZIER, first);
+        track.put(.000015f, new Vector3f(1), InterpolationMode.BEZIER, second);
+        track.put(.000009f, new Vector3f(2), InterpolationMode.BEZIER);
+        library.register(asset);
+        var file = tempDir.resolve("close.json");
+        AnimationAssetPersistence.save(file, library);
+        library.clear();
+        AnimationAssetPersistence.load(file, library);
+        var restored = library.find(asset.id()).orElseThrow().findBoneTrack(HumanoidRig.LEFT_ARM).orElseThrow().translation();
+        assertEquals(2, restored.size());
+        assertEquals(first, restored.keyframes().getFirst().ease());
+        assertEquals(second, restored.keyframes().getLast().ease());
+        assertEquals(2f, restored.keyframes().getLast().value().x);
+        assertEquals(track.sample(.000006f, new Vector3f()), restored.sample(.000006f, new Vector3f()));
+    }
 
     @Test void roundTripsBezierHandlesAndUsesThemToSample() throws Exception {
         var asset = asset("project:ease", "Ease");

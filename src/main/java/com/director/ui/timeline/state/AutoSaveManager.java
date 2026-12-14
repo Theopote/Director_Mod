@@ -30,9 +30,7 @@ public final class AutoSaveManager {
 
         long currentTime = System.currentTimeMillis();
         long intervalMillis = DirectorConfig.getAutoSaveIntervalSeconds() * 1000L;
-        if (currentTime - lastSaveTime >= intervalMillis && model.save()) {
-            dirty = false;
-            lastSaveTime = currentTime;
+        if (currentTime - lastSaveTime >= intervalMillis && flushNow()) {
             LOGGER.debug("[Timeline] 自动保存时间线数据");
         }
     }
@@ -53,9 +51,11 @@ public final class AutoSaveManager {
         if (!dirty) {
             return true;
         }
-        if (model.save()) {
+        // Failed attempts keep dirty state, but must not retry on every render frame.
+        boolean saved = model.save();
+        lastSaveTime = System.currentTimeMillis();
+        if (saved) {
             dirty = false;
-            lastSaveTime = System.currentTimeMillis();
             return true;
         }
         return false;

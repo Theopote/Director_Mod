@@ -16,6 +16,48 @@ import static com.director.ui.actor.pose.ActorAnimationAuthoringService.Channel.
 class ActorAnimationAuthoringServiceTest {
     private TimelineModel model;
 
+    @Test void numericMoveUsesTheRequestedTimeForApproximateSelections() {
+        var channel = asset.getOrCreateBoneTrack("root").translation();
+        channel.put(1f, new Vector3f(1), InterpolationMode.LINEAR);
+        assertTrue(ActorAnimationAuthoringService.moveTime(context,
+                List.of(key("root", TRANSLATION, 1.000005f)), 2f));
+        assertEquals(2f, channel.keyframes().getFirst().time());
+        assertTrue(history.undo());
+        assertEquals(1f, channel.keyframes().getFirst().time());
+    }
+
+    @Test void repeatedApproximateSelectionsNeverDeleteANeighbor() {
+        var channel = asset.getOrCreateBoneTrack("root").translation();
+        channel.put(0, new Vector3f(1), InterpolationMode.LINEAR);
+        channel.put(.000015f, new Vector3f(2), InterpolationMode.LINEAR);
+        var before = channel.keyframes();
+        assertTrue(ActorAnimationAuthoringService.delete(context, List.of(
+                key("root", TRANSLATION, 0), key("root", TRANSLATION, .000006f))));
+        assertEquals(List.of(before.getLast()), channel.keyframes());
+        assertTrue(history.undo());
+        assertEquals(before, channel.keyframes());
+    }
+
+    @Test void movingASelectionCannotOverwriteAnUnselectedNeighborWithinTolerance() {
+        var channel = asset.getOrCreateBoneTrack("root").translation();
+        var ease = new BezierEase(.2f, -.1f, .7f, 1.2f);
+        channel.put(0, new Vector3f(1), InterpolationMode.BEZIER, ease);
+        channel.put(.000030f, new Vector3f(2), InterpolationMode.LINEAR);
+        channel.put(.000045f, new Vector3f(3), InterpolationMode.LINEAR);
+        var before = channel.keyframes();
+        var selection = List.of(key("root", TRANSLATION, 0), key("root", TRANSLATION, .000030f));
+        assertFalse(ActorAnimationAuthoringService.move(context, selection, .000039f));
+        assertEquals(before, channel.keyframes());
+        assertTrue(ActorAnimationAuthoringService.move(context, selection, .000030f));
+        var moved = channel.keyframes();
+        assertEquals(3, moved.size());
+        assertEquals(ease, moved.getFirst().ease());
+        assertTrue(history.undo());
+        assertEquals(before, channel.keyframes());
+        assertTrue(history.redo());
+        assertEquals(moved, channel.keyframes());
+    }
+
     @Test void bezierHandlesSurviveMoveClipboardAndUndo() {
         var channel = asset.getOrCreateBoneTrack("head").rotation();
         channel.put(1, new Quaternionf(), InterpolationMode.BEZIER);

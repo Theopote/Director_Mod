@@ -2,54 +2,85 @@ package com.director.actor.animation.asset;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 /** Editable, sorted keyframe channel with deterministic sampling. */
 public final class KeyframeTrack<T> {
     private static final float TIME_EPSILON = 1.0e-5f;
     private final ChannelValueAdapter<T> values;
     private final List<ChannelKeyframe<T>> keyframes = new ArrayList<>();
+    private final Runnable ownerChanged;
     private Runnable changed = () -> {};
 
     public void onChanged(Runnable listener) { changed = listener == null ? () -> {} : listener; }
 
     public KeyframeTrack(ChannelValueAdapter<T> values) {
+        this(values, () -> {});
+    }
+
+    KeyframeTrack(ChannelValueAdapter<T> values, Runnable ownerChanged) {
         this.values = Objects.requireNonNull(values, "values");
+        this.ownerChanged = Objects.requireNonNull(ownerChanged);
     }
 
-    public void put(float time, T value, InterpolationMode interpolation) {
-        BezierEase ease = interpolation == InterpolationMode.BEZIER
-                ? findAt(time).map(ChannelKeyframe::ease).orElse(null) : null;
-        put(time, value, interpolation, ease);
-    }
-
-    public void put(float time, T value, InterpolationMode interpolation, BezierEase ease) {
-        ChannelKeyframe<T> inserted = copied(new ChannelKeyframe<>(time, value, interpolation, ease));
-        for (int i = 0; i < keyframes.size(); i++) {
-            if (Math.abs(keyframes.get(i).time() - time) <= TIME_EPSILON) {
-                keyframes.set(i, inserted);
-                changed.run();
-                return;
-            }
-        }
-        keyframes.add(inserted);
-        keyframes.sort(Comparator.comparingDouble(ChannelKeyframe::time));
+    private void notifyChanged() {
+        ownerChanged.run();
         changed.run();
     }
 
-    public boolean removeAt(float time) {
-        boolean removed = keyframes.removeIf(frame -> Math.abs(frame.time() - time) <= TIME_EPSILON);
-        if (removed) changed.run();
-        return removed;
+    public void put(float time, T value, InterpolationMode interpolation) {
+        putKey(time, value, interpolation, null, true);
     }
 
-    public java.util.Optional<ChannelKeyframe<T>> findAt(float time) {
-        for (ChannelKeyframe<T> frame : keyframes) {
-            if (Math.abs(frame.time() - time) <= TIME_EPSILON) return java.util.Optional.of(copied(frame));
+    public void put(float time, T value, InterpolationMode interpolation, BezierEase ease) {
+        putKey(time, value, interpolation, ease, false);
+    }
+
+    // A match returns its index. Otherwise return the complemented sorted insertion point.
+    private int locate(float time) {
+        int lo = 0, hi = keyframes.size();
+        while (lo < hi) {
+            int mid = (lo + hi) >>> 1;
+            if (keyframes.get(mid).time() < time) lo = mid + 1;
+            else hi = mid;
         }
-        return java.util.Optional.empty();
+        float left = lo > 0 ? time - keyframes.get(lo - 1).time() : Float.POSITIVE_INFINITY;
+        float right = lo < keyframes.size() ? keyframes.get(lo).time() - time : Float.POSITIVE_INFINITY;
+        if (left <= TIME_EPSILON && left <= right) return lo - 1;
+        if (right <= TIME_EPSILON) return lo;
+        return ~lo;
+    }
+
+    private void putKey(float time, T value, InterpolationMode interpolation, BezierEase ease, boolean preserveEase) {
+        if (!Float.isFinite(time) || time < 0) throw new IllegalArgumentException("Invalid keyframe time");
+        int index = locate(time);
+        if (index >= 0) {
+            var old = keyframes.get(index);
+            if (preserveEase && interpolation == InterpolationMode.BEZIER) ease = old.ease();
+            // A replacement must never create two keys the loader would treat as duplicates.
+            if ((index > 0 && time - keyframes.get(index - 1).time() <= TIME_EPSILON)
+                    || (index + 1 < keyframes.size() && keyframes.get(index + 1).time() - time <= TIME_EPSILON))
+                time = old.time();
+        }
+        var inserted = copied(new ChannelKeyframe<>(time, value, interpolation, ease));
+        if (index >= 0) keyframes.set(index, inserted);
+        else keyframes.add(~index, inserted);
+        notifyChanged();
+    }
+
+    public boolean removeAt(float time) {
+        int index = locate(time);
+        if (index < 0) return false;
+        keyframes.remove(index);
+        notifyChanged();
+        return true;
+    }
+
+    public Optional<ChannelKeyframe<T>> findAt(float time) {
+        int index = locate(time);
+        return index < 0 ? Optional.empty() : Optional.of(copied(keyframes.get(index)));
     }
 
     public T sample(float time, T fallback) {

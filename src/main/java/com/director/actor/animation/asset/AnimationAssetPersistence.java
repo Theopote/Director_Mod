@@ -64,9 +64,13 @@ public final class AnimationAssetPersistence {
     }
 
     public static boolean saveToWorld(AnimationAssetLibrary library) {
-        Path file = worldFile();
+        return saveWorld(worldFile(), library);
+    }
+
+    static boolean saveWorld(Path file, AnimationAssetLibrary library) {
         if (file == null) return false;
         try {
+            if (!library.belongsTo(file)) throw new IOException("动画资产尚未加载到当前世界");
             save(file, library);
             com.director.persistence.PersistenceSaveStatus.reportSuccess(
                     com.director.persistence.PersistenceSaveStatus.Domain.ANIMATION,
@@ -83,8 +87,13 @@ public final class AnimationAssetPersistence {
     }
 
     public static boolean loadFromWorld(AnimationAssetLibrary library) {
-        Path file = worldFile();
-        if (file == null || !Files.exists(file)) return false;
+        return loadWorld(worldFile(), library);
+    }
+
+    static boolean loadWorld(Path file, AnimationAssetLibrary library) {
+        if (file == null) return false;
+        library.bindWorld(file);
+        if (Files.notExists(file) && Files.notExists(backupOf(file))) return false;
         try {
             load(file, library);
             return true;
@@ -106,21 +115,32 @@ public final class AnimationAssetPersistence {
         WorldJsonFile.write(file, GSON.toJson(root));
     }
 
+    private static Path backupOf(Path file) {
+        return file.resolveSibling(file.getFileName() + ".bak");
+    }
+
+    private static final class UnsupportedSchema extends IllegalArgumentException {
+        UnsupportedSchema() { super("Unsupported animation asset schema"); }
+    }
+
     public static void load(Path file, AnimationAssetLibrary library) throws IOException {
         if (file == null) throw new IllegalArgumentException("file");
         if (library == null) throw new IllegalArgumentException("library");
         try {
             boolean writable;
             try {
-                writable = replaceRecovering(file, library);
+                writable = replaceRecovering(file, library, false);
             } catch (RuntimeException | IOException primary) {
-                Path backup = file.resolveSibling(file.getFileName() + ".bak");
+                if (primary instanceof UnsupportedSchema unsupported) throw unsupported;
+                Path backup = backupOf(file);
                 if (!Files.exists(backup)) {
                     if (primary instanceof IOException io) throw io;
                     throw primary;
                 }
                 LOGGER.warn("[AnimationAssetPersistence] 主文件损坏，尝试备份: {}", backup, primary);
-                writable = replaceRecovering(backup, library);
+                // Atomic replacement would rotate the corrupt primary over the good backup.
+                writable = replaceRecovering(backup, library, true) && Files.notExists(file);
+                if (!writable) notifyReadOnly();
             }
             if (writable) SAVE_GUARD.loaded(file);
             else SAVE_GUARD.loadFailed(file);
@@ -130,11 +150,20 @@ public final class AnimationAssetPersistence {
         }
     }
 
-    private static boolean replaceRecovering(Path file, AnimationAssetLibrary library) throws IOException {
+    private static void notifyReadOnly() {
+        var client = net.minecraft.client.MinecraftClient.getInstance();
+        if (client != null) client.execute(() -> {
+            if (client.player != null) client.player.sendMessage(net.minecraft.text.Text.translatable(
+                    "gui.director.animation_assets.source_read_only"), false);
+        });
+    }
+
+    private static boolean replaceRecovering(Path file, AnimationAssetLibrary library, boolean fromBackup) throws IOException {
         String json = WorldJsonFile.read(file);
         JsonObject root = JsonParser.parseString(json).getAsJsonObject();
-        int version = required(root, "schemaVersion").getAsInt();
-        if (version != FILE_SCHEMA_VERSION) throw new IllegalArgumentException("Unsupported animation asset schema: " + version);
+        var version = required(root, "schemaVersion").getAsJsonPrimitive();
+        if (!version.isNumber() || !Integer.toString(FILE_SCHEMA_VERSION).equals(version.getAsString()))
+            throw new UnsupportedSchema();
         JsonArray array = required(root, "assets").getAsJsonArray();
         List<AnimationAsset> parsed = new ArrayList<>();
         Set<String> ids = new HashSet<>();
@@ -145,7 +174,7 @@ public final class AnimationAssetPersistence {
                 parsed.add(asset);
             } catch (RuntimeException invalid) {
                 skipped++;
-                LOGGER.warn("[AnimationAssetPersistence] Skipping invalid animation asset {}", element, invalid);
+                LOGGER.warn("[AnimationAssetPersistence] Skipping invalid animation asset in {}", file, invalid);
             }
         }
         for (AnimationAsset asset : parsed) {
@@ -159,6 +188,12 @@ public final class AnimationAssetPersistence {
                 writable = false;
                 LOGGER.error("[AnimationAssetPersistence] Recovery copy unavailable; loaded valid assets read-only: {}", file, failure);
             }
+        }
+        // Missing custom rigs can make every entry temporarily unreadable.
+        if (skipped > 0 && parsed.isEmpty()) {
+            if (fromBackup || Files.exists(backupOf(file))) throw new IOException("动画资产全部无法读取");
+            notifyReadOnly();
+            return false;
         }
         library.clear();
         for (AnimationAsset asset : parsed) library.register(asset);

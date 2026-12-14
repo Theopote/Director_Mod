@@ -21,6 +21,7 @@ public final class AnimationAsset {
     private float duration;
     private AnimationLoopMode loopMode;
     private com.director.actor.animation.AnimationData.Purpose purpose = com.director.actor.animation.AnimationData.Purpose.PERFORMANCE;
+    private final Runnable trackChanged = this::metadataChanged;
     private final Map<String, BoneTrack> boneTracks = new LinkedHashMap<>();
     private final List<AnimationMarker> markers = new ArrayList<>();
     private final java.util.Set<Runnable> metadataListeners = new java.util.HashSet<>();
@@ -44,8 +45,8 @@ public final class AnimationAsset {
         if (track == null) {
             track = new BoneTrack();
             boneTracks.put(boneId, track);
+            track.addOwner(trackChanged);
         }
-        track.onChanged(this::metadataChanged);
         return track;
     }
 
@@ -56,15 +57,15 @@ public final class AnimationAsset {
         rig.requireBoneIndex(boneId);
         BoneTrack next = Objects.requireNonNull(track, "track");
         BoneTrack previous = boneTracks.put(boneId, next);
-        if (previous != null && previous != next) previous.onChanged(null);
-        next.onChanged(this::metadataChanged);
+        if (previous != null && !boneTracks.containsValue(previous)) previous.removeOwner(trackChanged);
+        next.addOwner(trackChanged);
         metadataChanged();
     }
 
     public boolean removeBoneTrack(String boneId) {
         BoneTrack removed = boneTracks.remove(boneId);
         if (removed == null) return false;
-        removed.onChanged(null);
+        if (!boneTracks.containsValue(removed)) removed.removeOwner(trackChanged);
         metadataChanged();
         return true;
     }

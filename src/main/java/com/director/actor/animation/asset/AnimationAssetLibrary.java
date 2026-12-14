@@ -13,6 +13,17 @@ public final class AnimationAssetLibrary {
     private static final AnimationAssetLibrary INSTANCE = new AnimationAssetLibrary();
     private final Map<String, AnimationAsset> assets = new LinkedHashMap<>();
     private long revision;
+    private java.nio.file.Path worldFile;
+
+    boolean belongsTo(java.nio.file.Path file) {
+        return file.toAbsolutePath().normalize().equals(worldFile);
+    }
+
+    void bindWorld(java.nio.file.Path file) {
+        if (!belongsTo(file)) clear();
+        worldFile = file.toAbsolutePath().normalize();
+    }
+
     private final Runnable metadataChanged;
     public AnimationAssetLibrary() {
         var owner = new java.lang.ref.WeakReference<>(this);

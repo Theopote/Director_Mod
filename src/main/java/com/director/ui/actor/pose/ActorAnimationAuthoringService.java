@@ -83,13 +83,23 @@ public final class ActorAnimationAuthoringService {
     public static boolean delete(ActorAnimationEditContext context, Collection<Key> keys) {
         if (context == null || !context.isCurrent() || keys == null || keys.isEmpty()) return false;
         Draft draft = new Draft(context.asset());
-        for (Key key : new LinkedHashSet<>(keys)) {
-            if (!valid(context.asset(), key)) return false;
-            BoneTrack target = draft.track(key.boneId());
-            if (frame(target, key) == null) return false;
-            channel(target, key.channel()).removeAt(key.time());
-        }
+        var source = resolveExisting(context.asset(), draft, keys);
+        if (source.isEmpty()) return false;
+        for (Key key : source) channel(draft.track(key.boneId()), key.channel()).removeAt(key.time());
         return draft.commit(context, "Delete actor keyframes",List.of());
+    }
+
+    // Resolve all approximate hits before changing the draft. Two hits on one key must
+    // not cause the second hit to switch to a neighboring key after the first removal.
+    private static Set<Key> resolveExisting(AnimationAsset asset, Draft draft, Collection<Key> keys) {
+        Set<Key> resolved = new LinkedHashSet<>();
+        for (Key key : keys) {
+            if (!valid(asset, key)) return Set.of();
+            var found = frame(draft.track(key.boneId()), key);
+            if (found == null) return Set.of();
+            resolved.add(new Key(key.boneId(), key.channel(), found.time()));
+        }
+        return resolved;
     }
 
     /** Change outgoing interpolation only; no new keys, time shifts or value changes. */
@@ -127,39 +137,43 @@ public final class ActorAnimationAuthoringService {
     public static boolean moveTime(ActorAnimationEditContext context, Collection<Key> keys, float value) {
         if(context==null || !context.isCurrent() || context.distanceDriven() || keys==null || keys.isEmpty() || !Float.isFinite(value)
                 || (context.loop() && context.loopMode()!=AnimationLoopMode.ONCE)) return false;
-        var distinct=new LinkedHashSet<>(keys);
-        if(distinct.stream().anyMatch(Objects::isNull)) return false;
-        float delta=distinct.size()==1?value- distinct.getFirst().time():value;
         double limit=Math.min(context.duration(),(context.end()-context.start())*(double)Math.max(.01f,context.speed()));
-        for(var key:distinct) {
-            double destination=key.time()+(double)delta;
-            if(!Double.isFinite(destination) || destination<0 || destination>limit) return false;
-        }
-        return move(context,distinct,delta);
+        return moveResolved(context, keys, value, true, limit);
     }
 
     public static boolean move(ActorAnimationEditContext context, Collection<Key> keys, float delta) {
         if (context == null || !context.isCurrent() || context.distanceDriven() || keys == null || keys.isEmpty()
                 || !Float.isFinite(delta) || Math.abs(delta) <= EPSILON) return false;
-        List<Key> source = new ArrayList<>(new LinkedHashSet<>(keys));
+        return moveResolved(context, keys, delta, false, context.duration());
+    }
+
+    private static boolean moveResolved(ActorAnimationEditContext context, Collection<Key> keys,
+                                        float value, boolean numericEdit, double limit) {
         Draft draft = new Draft(context.asset());
+        var source = resolveExisting(context.asset(), draft, keys);
+        if (source.isEmpty()) return false;
+        boolean absolute = numericEdit && source.size() == 1;
         List<Paste> moved = new ArrayList<>();
         for (Key key : source) {
-            if (!valid(context.asset(), key)) return false;
-            Key destination = new Key(key.boneId(), key.channel(), key.time() + delta);
+            float time = absolute ? value : key.time() + value;
+            if (time > limit || Math.abs(time - key.time()) <= EPSILON) return false;
+            Key destination = new Key(key.boneId(), key.channel(), time);
             if (!valid(context.asset(), destination)) return false;
             BoneTrack target = draft.track(key.boneId());
             var before = frame(target, key);
             if (before == null) return false;
-            if (frame(target, destination) != null
-                    && source.stream().noneMatch(selected -> sameKey(selected, destination))) return false;
-            if (moved.stream().anyMatch(paste -> sameKey(new Key(paste.boneId(), paste.channel(), paste.time()), destination)))
-                return false;
             moved.add(new Paste(key.boneId(), key.channel(), destination.time(), before.value(), before.interpolation(), before.ease()));
         }
-        for (Key key : source) channel(draft.track(key.boneId()), key.channel()).removeAt(key.time());
-        for (Paste paste : moved) put(draft.track(paste.boneId()),
-                new Key(paste.boneId(), paste.channel(), paste.time()), paste.value(), paste.interpolation(), paste.ease());
+        // Test against the remaining draft: a selected key and an unselected neighbor
+        // can both fall within the destination's tolerance.
+        for (Key key : source)
+            if (!channel(draft.track(key.boneId()), key.channel()).removeAt(key.time())) return false;
+        for (Paste paste : moved) {
+            var target = draft.track(paste.boneId());
+            var destination = new Key(paste.boneId(), paste.channel(), paste.time());
+            if (frame(target, destination) != null) return false;
+            put(target, destination, paste.value(), paste.interpolation(), paste.ease());
+        }
         return draft.commit(context, "Move actor keyframes",moved.stream().map(p -> new Key(p.boneId(),p.channel(),p.time())).toList());
     }
 

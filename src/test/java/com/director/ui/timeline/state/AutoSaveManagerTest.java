@@ -67,6 +67,8 @@ class AutoSaveManagerTest {
         autoSave.markDirty();
         autoSave.tick();
         assertEquals(1, model.saveCalls);
+        autoSave.tick();
+        assertEquals(1, model.saveCalls);
         assertFalse(autoSave.flushNow());
         assertEquals(2, model.saveCalls);
 

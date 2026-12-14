@@ -10,6 +10,41 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class KeyframeTrackNotificationTest {
+    @Test void nearbyRemovalOnlyNotifiesAndRemovesTheClosestKey() {
+        var channel = new BoneTrack().translation();
+        channel.put(0, new Vector3f(), InterpolationMode.LINEAR);
+        channel.put(.000015f, new Vector3f(1), InterpolationMode.LINEAR);
+        assertTrue(channel.removeAt(.000009f));
+        assertEquals(1, channel.size());
+        assertEquals(0f, channel.keyframes().getFirst().time());
+    }
+
+    @Test void observingABoneAndChannelDoesNotDisconnectEitherAsset() {
+        var library = new AnimationAssetLibrary();
+        var a = new AnimationAsset("a", "A", HumanoidRig.DEFINITION, 1, AnimationLoopMode.ONCE);
+        var b = new AnimationAsset("b", "B", HumanoidRig.DEFINITION, 1, AnimationLoopMode.ONCE);
+        library.register(a);
+        library.register(b);
+        var bone = a.getOrCreateBoneTrack("head");
+        b.attachBoneTrack("head", bone);
+        int[] calls = {0, 0};
+        bone.onChanged(() -> calls[0]++);
+        bone.rotation().onChanged(() -> calls[1]++);
+        a.getOrCreateBoneTrack("head");
+        long before = library.revision();
+        bone.rotation().put(0, new Quaternionf(), InterpolationMode.LINEAR);
+        assertEquals(1, calls[0]);
+        assertEquals(1, calls[1]);
+        assertTrue(library.revision() > before);
+        a.removeBoneTrack("head");
+        before = library.revision();
+        bone.rotation().onChanged(null);
+        bone.rotation().removeAt(0);
+        assertEquals(before + 1, library.revision());
+        assertEquals(2, calls[0]);
+        assertEquals(1, calls[1]);
+    }
+
     @Test void channelEditsNotifyOnlyWhenTheCurveChanges() {
         int[] hits = {0};
         var track = new KeyframeTrack<>(ChannelValueAdapters.VECTOR3);
