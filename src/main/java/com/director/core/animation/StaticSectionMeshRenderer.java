@@ -36,8 +36,7 @@ public final class StaticSectionMeshRenderer {
     private int failureAttempts;
 
     private static final class Assembly {
-        final Map<BlockPos, BlockState> states;
-        final Map<Long, List<RenderEntry>> sections = new LinkedHashMap<>();
+        Map<BlockPos, BlockState> states;
         final Map<Long, Mesh> meshes = new HashMap<>();
         final Map<Long, Object> lightTokens = new HashMap<>();
         StaticMeshMembership membership;
@@ -119,18 +118,32 @@ public final class StaticSectionMeshRenderer {
         for (var group : groups.entrySet()) {
             var clip = group.getKey();
             var snapshot = states.get(clip);
-            if (snapshot == null || snapshot.size() > 1_000_000) continue;
-            var assembly = assemblies.get(clip);
-            if (assembly == null || !assembly.states.equals(snapshot) || !assembly.membership.matches(group.getValue())) {
-                if (assembly != null) remove(clip);
-                while (!assemblies.isEmpty() && (retainedPositions + snapshot.size() > 1_000_000 || assemblies.size() >= 64))
-                    remove(assemblies.keySet().iterator().next());
-                assembly = new Assembly(snapshot, ++version);
-                assembly.sections.putAll(group.getValue());
-                assembly.membership = new StaticMeshMembership(group.getValue());
-                assemblies.put(clip, assembly); retainedPositions += snapshot.size();
+            if (snapshot == null || snapshot.size() > 1_000_000) {
+                if (assemblies.containsKey(clip)) remove(clip);
+                continue;
             }
-            for (var section : assembly.sections.entrySet()) {
+            var assembly = assemblies.get(clip);
+            int previousSize = assembly == null ? 0 : assembly.states.size();
+            // get() moves the current clip to the end of the access-ordered LRU.
+            while (retainedPositions - previousSize + snapshot.size() > 1_000_000
+                    || (assembly == null && assemblies.size() >= 64))
+                remove(assemblies.keySet().iterator().next());
+            if (assembly == null) {
+                assembly = new Assembly(snapshot, ++version);
+                assembly.membership = new StaticMeshMembership(group.getValue());
+                assemblies.put(clip, assembly);
+            } else {
+                var dirty = assembly.membership.update(group.getValue(), assembly.states, snapshot);
+                for (long key : dirty) {
+                    var obsolete = assembly.meshes.remove(key);
+                    assembly.lightTokens.remove(key);
+                    if (obsolete != null) gpu.invalidate(obsolete.key());
+                }
+                assembly.states = snapshot;
+            }
+            retainedPositions += snapshot.size() - previousSize;
+            // Use current entries even for off-screen sections. Never retain old frame snapshots.
+            for (var section : group.getValue().entrySet()) {
                 if (activeProjection != null && !sectionVisible(frustum, section.getKey())) {
                     // Suppress the native fallback too; it would redraw the culled section.
                     for (var entry : section.getValue()) handled.add(entry.pos());

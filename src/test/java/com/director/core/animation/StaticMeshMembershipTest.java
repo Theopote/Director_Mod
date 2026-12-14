@@ -37,4 +37,36 @@ class StaticMeshMembershipTest {
         assertFalse(membership.matches(Map.of(0L, List.of(entry(0)))));
         assertFalse(membership.matches(Map.of()));
     }
+
+    @Test void movingAcrossSectionsInvalidatesBothEndpointsButNotDistantMeshes() {
+        var membership = new StaticMeshMembership(Map.of());
+        var old = Map.of(new BlockPos(2, 2, 2), 1, new BlockPos(100, 2, 2), 1);
+        var next = Map.of(new BlockPos(18, 2, 2), 1, new BlockPos(100, 2, 2), 1);
+        long east = net.minecraft.util.math.ChunkSectionPos.asLong(1, 0, 0);
+        assertEquals(Set.of(0L, east), membership.update(Map.of(), old, next));
+        assertTrue(membership.update(Map.of(), next, next).isEmpty());
+    }
+
+    @Test void stateOnlyChangesAtNegativeCornerInvalidateAllEightAoNeighbors() {
+        var membership = new StaticMeshMembership(Map.of());
+        var pos = new BlockPos(-1, -1, -1);
+        var expected = new HashSet<Long>();
+        for (int x = -1; x <= 0; x++) for (int y = -1; y <= 0; y++) for (int z = -1; z <= 0; z++)
+            expected.add(net.minecraft.util.math.ChunkSectionPos.asLong(x, y, z));
+        assertEquals(expected, membership.update(Map.of(), Map.of(pos, 1), Map.of(pos, 2)));
+        assertEquals(expected, membership.update(Map.of(), Map.of(pos, 2), Map.of()));
+        assertEquals(expected, membership.update(Map.of(), Map.of(), Map.of(pos, 1)));
+    }
+
+    @Test void eligibilityChangesOnlyExpireLocalGeometryAndUpdateMembership() {
+        var initial = Map.of(0L, List.of(entry(0), entry(1)));
+        var membership = new StaticMeshMembership(initial);
+        var reduced = Map.of(0L, List.of(entry(1)));
+        assertEquals(Set.of(0L), membership.update(reduced, Map.of(), Map.of()));
+        assertTrue(membership.matches(reduced));
+        assertTrue(membership.update(reduced, Map.of(), Map.of()).isEmpty());
+        assertEquals(Set.of(0L), membership.update(Map.of(), Map.of(), Map.of()));
+        assertTrue(membership.matches(Map.of()));
+        assertEquals(Set.of(0L), membership.update(initial, Map.of(), Map.of()));
+    }
 }
