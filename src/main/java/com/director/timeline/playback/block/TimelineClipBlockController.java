@@ -603,10 +603,12 @@ public class TimelineClipBlockController {
         if (!containersNeedingRetry.isEmpty()) return true;
         if (worldHandoffPending || TimelinePlacementBudget.isCatchUp()) return true;
         var sectionChanges = com.director.core.container.visibility.ClientSectionInvalidation.getInstance();
-        if (lastHandledSectionRevision != sectionChanges.revision()) {
+        // A write during the fingerprint scan must remain pending for the next pass.
+        long observedRevision = sectionChanges.revision();
+        if (lastHandledSectionRevision != observedRevision) {
             // 没有已绑定容器时仍要醒来（空时间线的 section 写入测试）。有绑定容器且指纹没变则采纳这次 revision。
             if (!boundSectionFingerprintsUnchanged(model)) return true;
-            lastHandledSectionRevision = sectionChanges.revision();
+            lastHandledSectionRevision = observedRevision;
         }
         if (timelineRevision != lastHandledRevision || playing != lastObservedPlaying) return true;
 

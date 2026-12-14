@@ -1,6 +1,7 @@
 package com.director.core.animation;
 
 import com.director.core.container.visibility.BlockVisualStateManager;
+import com.director.core.container.visibility.ClientSectionInvalidation;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.BlockRenderType;
 import net.minecraft.client.MinecraftClient;
@@ -18,15 +19,59 @@ import java.util.*;
 
 /** Settled ghost blocks use a textured shell; independently moving blocks retain their animation path. */
 final class OcclusionSurfaceRenderer {
-    private record Input(Object clip, BlockPos pos, BlockState blockState, float alpha, boolean visible) {}
+    record Input(Object clip, BlockPos pos, BlockState blockState, float alpha, boolean visible) {}
     private static java.lang.ref.WeakReference<ClientWorld> cachedWorld = new java.lang.ref.WeakReference<>(null);
     private static List<Input> cachedInputs = List.of();
+    private static long[] cachedSections;
+
+    // Compare the actual values each pass. Render entries and their visual state may be mutable.
+    static final class Inputs {
+        private final List<Input> previous;
+        private ArrayList<Input> changed;
+        private int count;
+
+        Inputs(List<Input> previous) { this.previous = previous; }
+
+        boolean append(Object clip, BlockPos pos, BlockState state, float alpha, boolean visible) {
+            if (count >= 8192) return false;
+            if (changed == null && count < previous.size()) {
+                var old = previous.get(count);
+                if (old.clip() == clip && old.pos().equals(pos) && old.blockState() == state
+                        && Float.compare(old.alpha(), alpha) == 0 && old.visible() == visible) {
+                    count++;
+                    return true;
+                }
+            }
+            if (changed == null) {
+                changed = new ArrayList<>(Math.max(16, previous.size()));
+                for (int i = 0; i < count; i++) changed.add(previous.get(i));
+            }
+            changed.add(new Input(clip, pos.toImmutable(), state, alpha, visible));
+            count++;
+            return true;
+        }
+
+        List<Input> finish() {
+            if (changed != null) return List.copyOf(changed);
+            if (count == previous.size()) return previous;
+            return List.copyOf(previous.subList(0, count));
+        }
+    }
+
+    static long[] sectionKeys(List<Input> inputs) {
+        var unique = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+        for (var input : inputs) unique.add(ClientSectionInvalidation.section(input.pos()));
+        long[] keys = unique.toLongArray();
+        Arrays.sort(keys);
+        return keys;
+    }
     private static Prepared cachedPrepared;
     private static long cachedBucket, cachedSectionFingerprint, cachedEpoch;
     private static final Prepared EMPTY = new Prepared(Set.of(), List.of(), List.of());
 
     static void clearCache() {
         cachedWorld.clear();
+        cachedSections = null;
         cachedPrepared = null;
         cachedInputs = List.of();
     }
@@ -99,32 +144,30 @@ final class OcclusionSurfaceRenderer {
             return EMPTY;
         }
         long epoch = StaticSectionMeshRenderer.invalidationEpoch();
-        var inputs = new ArrayList<Input>();
+        var collected = new Inputs(cachedInputs);
         SectionVisibility sections = null;
         for (var entry : entries) {
             if (!accepts(entry)) continue;
-            if (inputs.size() == 8192) {
+            if (frustum != null && sections == null)
+                sections = new SectionVisibility(key -> StaticSectionMeshRenderer.sectionVisible(frustum, key));
+            if (!collected.append(entry.clip(), entry.pos(), entry.blockState(),
+                    entry.visualState().getAlphaMultiplier(), sections == null || sections.visible(entry.pos()))) {
                 clearCache();
                 return EMPTY;
             }
-            if (frustum != null && sections == null)
-                sections = new SectionVisibility(key -> StaticSectionMeshRenderer.sectionVisible(frustum, key));
-            inputs.add(new Input(entry.clip(), entry.pos(), entry.blockState(),
-                    entry.visualState().getAlphaMultiplier(), sections == null || sections.visible(entry.pos())));
         }
+        var inputs = collected.finish();
         if (inputs.isEmpty()) {
             clearCache();
             return EMPTY;
         }
         long bucket = System.nanoTime() / 50_000_000L;
-        var positions = new ArrayList<BlockPos>(inputs.size());
-        for (var input : inputs) positions.add(input.pos());
-        long sectionFingerprint = com.director.core.container.visibility.ClientSectionInvalidation.getInstance()
-                .fingerprintPositions(positions);
-        if (cachedPrepared != null && epoch == cachedEpoch && cachedWorld.get() == world && bucket == cachedBucket
-                && sectionFingerprint == cachedSectionFingerprint && cachedInputs.equals(inputs)) return cachedPrepared;
-        cachedPrepared = null;
-        cachedInputs = List.of();
+        boolean unchanged = inputs == cachedInputs;
+        long[] keys = unchanged ? cachedSections : sectionKeys(inputs);
+        long sectionFingerprint = ClientSectionInvalidation.getInstance().fingerprint(keys);
+        if (unchanged && cachedPrepared != null && epoch == cachedEpoch && cachedWorld.get() == world
+                && bucket == cachedBucket && sectionFingerprint == cachedSectionFingerprint) return cachedPrepared;
+        clearCache();
         var groups = new IdentityHashMap<Object, List<Input>>();
         for (var entry : inputs)
             groups.computeIfAbsent(entry.clip(), key -> new ArrayList<>()).add(entry);
@@ -177,7 +220,8 @@ final class OcclusionSurfaceRenderer {
         cachedEpoch = epoch;
         cachedBucket = bucket;
         cachedSectionFingerprint = sectionFingerprint;
-        cachedInputs = List.copyOf(inputs);
+        cachedSections = keys;
+        cachedInputs = inputs;
         cachedPrepared = prepared;
         return prepared;
     }

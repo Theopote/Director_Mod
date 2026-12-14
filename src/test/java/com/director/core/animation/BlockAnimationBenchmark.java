@@ -19,6 +19,7 @@ public final class BlockAnimationBenchmark {
         for (int i = 0; i < 100_000; i++) blocks.add(new BlockPos(i % 100, i / 10000, i / 100 % 100));
         Collections.shuffle(blocks, new Random(42));
         measureMeshes(blocks);
+        measurePaused(blocks.subList(0, 8192));
         var container = new Container("benchmark");
         container.addBlocks(blocks);
         var params = new SequenceParameters();
@@ -49,6 +50,29 @@ public final class BlockAnimationBenchmark {
             }
             System.out.println(mode.name() + " digest=" + hash);
         }
+    }
+
+    private static void measurePaused(List<BlockPos> blocks) {
+        var tracker = new com.director.core.container.visibility.ClientSectionInvalidation();
+        var previous = new OcclusionSurfaceRenderer.Inputs(List.of());
+        for (var pos : blocks) previous.append(null, pos, null, .5f, true);
+        var cached = previous.finish();
+        var keys = OcclusionSurfaceRenderer.sectionKeys(cached);
+        measure("shell-rebuild-8192", () -> {
+            var inputs = new ArrayList<OcclusionSurfaceRenderer.Input>();
+            for (var pos : blocks) inputs.add(new OcclusionSurfaceRenderer.Input(null, pos, null, .5f, true));
+            var positions = new ArrayList<BlockPos>(inputs.size());
+            for (var input : inputs) positions.add(input.pos());
+            long fingerprint = tracker.fingerprintPositions(positions);
+            if (!cached.equals(inputs)) throw new AssertionError();
+            return fingerprint;
+        });
+        measure("shell-reuse-8192", () -> {
+            var inputs = new OcclusionSurfaceRenderer.Inputs(cached);
+            for (var pos : blocks) inputs.append(null, pos, null, .5f, true);
+            if (inputs.finish() != cached) throw new AssertionError();
+            return tracker.fingerprint(keys);
+        });
     }
 
     private static void measureMeshes(List<BlockPos> blocks) {
