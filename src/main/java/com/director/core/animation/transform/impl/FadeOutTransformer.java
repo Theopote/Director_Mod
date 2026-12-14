@@ -90,13 +90,16 @@ public class FadeOutTransformer extends AbstractModeTransformer {
         return modified;
     }
 
-    @Override
-    public void apply(float easedT, Map<String, Object> params, Random random) {
+    public float sampleAlpha(float easedT, Map<String, Object> params) {
         float startAlpha = getFloatParam(params, "startOpacity", 1.0f);
         float endAlpha = getFloatParam(params, "endOpacity", 0.0f);
 
-        float alpha = startAlpha + (endAlpha - startAlpha) * easedT;
+        return startAlpha + (endAlpha - startAlpha) * easedT;
+    }
 
+    @Override
+    public void apply(float easedT, Map<String, Object> params, Random random) {
+        float alpha = sampleAlpha(easedT, params);
         params.put("dx", 0f);
         params.put("dy", 0f);
         params.put("dz", 0f);

@@ -15,13 +15,31 @@ public final class PerBlockSchedule {
         if (ordered.isEmpty()) return new Schedule(List.of(), 0);
         if (params == null) params = new SequenceParameters();
         float length = Math.max(0, clipDuration);
-        Map<Integer, Integer> sizes = new LinkedHashMap<>();
-        for (var entry : ordered) sizes.merge(entry.getGroupId(), 1, Integer::sum);
-        List<Integer> groups = new ArrayList<>(sizes.keySet());
         var concurrency = params.getConcurrencyMode();
         var mapping = params.getTimeMappingStrategy();
         int batchCount = Math.ceilDiv(ordered.size(), params.getBatchSize());
         float batchGap = Math.min(params.getBatchInterval(), length / batchCount);
+        boolean parallel = concurrency == ConcurrencyMode.PARALLEL_LAYERS;
+        boolean simultaneous = concurrency == ConcurrencyMode.ALL_AT_ONCE;
+        boolean batches = concurrency == ConcurrencyMode.IN_BATCHES || mapping == TimeMappingStrategy.BATCH_MAPPING;
+        if (!parallel && (simultaneous || batches || mapping == TimeMappingStrategy.NORMALIZED_LINEAR)) {
+            // These modes already produce monotonic starts. No layer counts or second sort needed.
+            var result = new ArrayList<BlockSequenceEntry>(ordered.size());
+            float last = 0;
+            int index = 0;
+            for (var entry : ordered) {
+                if (simultaneous) last = 0;
+                else if (batches) last = (index / params.getBatchSize()) * batchGap;
+                else last = index * length / ordered.size();
+                result.add(new BlockSequenceEntry(entry.getPos(), length > 0 ? last / length : 0,
+                        entry.getGroupId(), entry.getGroupNormalizedTime()));
+                index++;
+            }
+            return new Schedule(result, last);
+        }
+        Map<Integer, Integer> sizes = new LinkedHashMap<>();
+        for (var entry : ordered) sizes.merge(entry.getGroupId(), 1, Integer::sum);
+        List<Integer> groups = new ArrayList<>(sizes.keySet());
         float groupGap = Math.min(params.getBatchInterval(), length / groups.size());
         float groupStep = Math.max(0, length - (groups.size() - 1) * groupGap) / ordered.size();
         Map<Integer, Float> groupStarts = new HashMap<>();
@@ -40,15 +58,12 @@ public final class PerBlockSchedule {
             int group = entry.getGroupId();
             int local = counters.merge(group, 1, Integer::sum) - 1;
             float start;
-            if (concurrency == ConcurrencyMode.ALL_AT_ONCE) start = 0;
-            else if (concurrency == ConcurrencyMode.PARALLEL_LAYERS) start = local * length / sizes.get(group);
-            else if (concurrency == ConcurrencyMode.IN_BATCHES || mapping == TimeMappingStrategy.BATCH_MAPPING)
-                start = (i / params.getBatchSize()) * batchGap;
-            else if (mapping == TimeMappingStrategy.GROUP_FIRST || mapping == TimeMappingStrategy.STAGGERED) {
+            if (parallel) start = local * length / sizes.get(group);
+            else {
                 if (mapping == TimeMappingStrategy.STAGGERED && ranks.get(group) % 2 == 1)
                     local = sizes.get(group) - 1 - local;
                 start = groupStarts.get(group) + local * groupStep;
-            } else start = i * length / ordered.size();
+            }
             lastStart = Math.max(lastStart, start);
             entries.add(new BlockSequenceEntry(entry.getPos(), length > 0 ? start / length : 0,
                     group, entry.getGroupNormalizedTime()));

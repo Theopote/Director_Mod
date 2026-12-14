@@ -119,14 +119,17 @@ public class FadeInTransformer extends AbstractModeTransformer {
      * 
      * <p>透明度淡入：从 startAlpha 到 endAlpha
      */
-    @Override
-    public void apply(float easedT, Map<String, Object> params, Random random) {
+    public float sampleAlpha(float easedT, Map<String, Object> params) {
         float startAlpha = getFloatParam(params, "startOpacity", 0.0f);
         // 默认结束透明度为 1.0
         float endAlpha = getFloatParam(params, "endOpacity", 1.0f);
         
-        float alpha = startAlpha + (endAlpha - startAlpha) * easedT;
-        
+        return startAlpha + (endAlpha - startAlpha) * easedT;
+    }
+
+    @Override
+    public void apply(float easedT, Map<String, Object> params, Random random) {
+        float alpha = sampleAlpha(easedT, params);
         params.put("dx", 0f);
         params.put("dy", 0f);
         params.put("dz", 0f);

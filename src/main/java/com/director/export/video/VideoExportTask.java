@@ -1,7 +1,6 @@
 package com.director.export.video;
 
 import com.director.i18n.DirectorI18n;
-import net.minecraft.client.texture.NativeImage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 

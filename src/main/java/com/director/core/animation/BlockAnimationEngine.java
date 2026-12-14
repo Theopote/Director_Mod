@@ -7,6 +7,8 @@ import com.director.core.animation.easing.EasingFunction;
 import com.director.core.animation.sequence.BlockSequenceEntry;
 import com.director.core.animation.transform.AnimationTransformerFactory;
 import com.director.core.animation.transform.IAnimationTransformer;
+import com.director.core.animation.transform.impl.FadeInTransformer;
+import com.director.core.animation.transform.impl.FadeOutTransformer;
 import com.director.core.container.AnimationMode;
 import com.director.timeline.playback.TimelineSamplingContext;
 import net.minecraft.block.BlockState;
@@ -44,6 +46,9 @@ public final class BlockAnimationEngine {
     // Built-in transformers synchronously write scalar outputs. Never retain frame data here.
     private static final ThreadLocal<Map<String, Object>> TRANSFORM_PARAMS = ThreadLocal.withInitial(
             () -> new it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap<>(32));
+
+    private static final ThreadLocal<Random> SEED_SOURCE = ThreadLocal.withInitial(() -> Random.create(0L));
+    private static final ThreadLocal<java.util.Random> TRANSFORM_RANDOM = ThreadLocal.withInitial(() -> new java.util.Random(0L));
 
     private static final Logger LOGGER = LoggerFactory.getLogger(BlockAnimationEngine.class);
 
@@ -332,10 +337,7 @@ public final class BlockAnimationEngine {
         }
 
         // ===== 5. 生成局部变换矩阵（调用 IAnimationTransformer） =====
-        MatrixStack matrices = new MatrixStack();
-        // 围绕方块中心做局部变换
-        matrices.translate(0.5f, 0.5f, 0.5f);
-
+        MatrixStack matrices = null;
         IAnimationTransformer transformer = AnimationTransformerFactory.getInstance().getTransformer(mode);
 
         if (LOGGER.isTraceEnabled()) {
@@ -343,21 +345,35 @@ public final class BlockAnimationEngine {
                     mode, transformer != null ? transformer.getClass().getSimpleName() : "null");
         }
 
-        if (transformer != null) {
-            var baseParams = config.getParams();
+        var baseParams = config.getParams();
+        // Legacy per-axis overrides still require the normal transform path.
+        if ((transformer instanceof FadeInTransformer || transformer instanceof FadeOutTransformer)
+                && !baseParams.containsKey("scaleX") && !baseParams.containsKey("scaleY")
+                && !baseParams.containsKey("scaleZ")) {
+            snapshot.setAlpha(transformer instanceof FadeInTransformer fade
+                    ? fade.sampleAlpha(tForTransformer, baseParams)
+                    : ((FadeOutTransformer) transformer).sampleAlpha(tForTransformer, baseParams));
+            // Preserve the animated overlay at opaque endpoints until world handoff.
+            if (snapshot.getAlpha() >= .999f) matrices = new MatrixStack();
+        } else if (transformer != null) {
+            matrices = new MatrixStack();
+            matrices.translate(0.5f, 0.5f, 0.5f);
             var tempParams = TRANSFORM_PARAMS.get();
             try {
                 if (baseParams != null) tempParams.putAll(baseParams);
                 for (var entry : AnimationTransformerFactory.getInstance().defaultsFor(mode).entrySet()) {
                     if (tempParams.get(entry.getKey()) == null) tempParams.put(entry.getKey(), entry.getValue());
                 }
-                Random rand = Random.create(randomSeed ^ pos.asLong());
+                Random rand = SEED_SOURCE.get();
+                rand.setSeed(randomSeed ^ pos.asLong());
                 // Minecraft Random → java.util.Random
-                java.util.Random javaRandom = new java.util.Random(rand.nextLong());
+                java.util.Random javaRandom = TRANSFORM_RANDOM.get();
+                javaRandom.setSeed(rand.nextLong());
                 transformer.apply(tForTransformer, tempParams, javaRandom);
 
                 // 从 params 中提取变换参数并应用到 MatrixStack
                 applyTransformFromParams(matrices, tempParams);
+                matrices.translate(-0.5f, -0.5f, -0.5f);
 
                 // 更新 snapshot 的 alpha（如果 transformer 写入了 alpha）
                 Object alphaObj = tempParams.get("alpha");
@@ -365,6 +381,7 @@ public final class BlockAnimationEngine {
                     snapshot.setAlpha(((Number) alphaObj).floatValue());
                 }
             } catch (Exception e) {
+                matrices = new MatrixStack();
                 LOGGER.error("动画 transformer 应用失败: mode={} pos={} err={}",
                         mode, pos, e.getMessage(), e);
             } finally {
@@ -381,8 +398,6 @@ public final class BlockAnimationEngine {
             snapshot.setAlpha(snapshot.getAlpha() * MathHelper.clamp(tRaw / intensity, 0f, 1f));
         }
 
-        // 回到方块左下角
-        matrices.translate(-0.5f, -0.5f, -0.5f);
         snapshot.setTransform(matrices);
 
         // ===== 6. 应用特效（粒子 / 其他可视效果） =====

@@ -72,4 +72,45 @@ class BlockSamplingIsolationTest {
         frame.setAlpha(Float.NaN);
         assertEquals(0f, frame.getAlpha());
     }
+
+    @Test void fadeKeepsLegacyAxisScalingAndOpaqueOverlay() {
+        for (var mode : new AnimationMode[]{AnimationMode.FADE_IN, AnimationMode.FADE_OUT}) {
+            var config = ClipAnimationConfig.defaultConfig();
+            config.setMode(mode);
+            config.setEasing("LINEAR");
+            config.setDuration(1);
+            config.setDelay(0);
+            var params = config.getParams();
+            params.clear();
+            params.put("startOpacity", .2f);
+            params.put("endOpacity", .8f);
+            var entry = new BlockSequenceEntry(BlockPos.ORIGIN, 0, 0, 0);
+            var fade = BlockAnimationEngine.samplePreview(BlockPos.ORIGIN, null, config, entry, 0, 1, .5f, 42);
+            assertNull(fade.getTransform());
+            assertEquals(.5f, fade.getAlpha(), 1e-6f);
+            params.put("scaleX", .5f);
+            var scaled = BlockAnimationEngine.samplePreview(BlockPos.ORIGIN, null, config, entry, 0, 1, .5f, 42);
+            assertEquals(fade.getAlpha(), scaled.getAlpha());
+            assertEquals(.5f, scaled.getTransform().peek().getPositionMatrix().m00(), 1e-6f);
+            params.clear();
+            params.put("startOpacity", 1f);
+            params.put("endOpacity", 1f);
+            assertNotNull(BlockAnimationEngine.samplePreview(BlockPos.ORIGIN, null, config, entry, 0, 1, .5f, 42).getTransform());
+        }
+    }
+
+    @Test void assembleReseedsEverySample() {
+        var config = ClipAnimationConfig.defaultConfig();
+        config.setMode(AnimationMode.ASSEMBLE);
+        config.setDuration(1);
+        config.setDelay(0);
+        var pos = new BlockPos(3, 5, 7);
+        var entry = new BlockSequenceEntry(pos, 0, 0, 0);
+        java.util.function.LongFunction<org.joml.Matrix4f> matrix = seed ->
+                new org.joml.Matrix4f(BlockAnimationEngine.samplePreview(pos, null, config, entry, 0, 1, .5f, seed)
+                        .getTransform().peek().getPositionMatrix());
+        var first = matrix.apply(42);
+        assertNotEquals(first, matrix.apply(43));
+        assertEquals(first, matrix.apply(42));
+    }
 }
