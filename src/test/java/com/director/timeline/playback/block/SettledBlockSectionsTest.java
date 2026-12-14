@@ -13,6 +13,23 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SettledBlockSectionsTest {
+    @Test void retryDropsOnlyTheSelectedContainersLastWorldTarget() throws Exception {
+        DirectorServices.initialize();
+        var constructor = TimelineClipBlockController.class.getDeclaredConstructor();
+        constructor.setAccessible(true);
+        var controller = constructor.newInstance();
+        var field = TimelineClipBlockController.class.getDeclaredField("lastFrameWorldBlocks");
+        field.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        var targets = (Map<UUID, Set<BlockPos>>) field.get(controller);
+        var failed = UUID.randomUUID();
+        var other = UUID.randomUUID();
+        targets.put(failed, Set.of(BlockPos.ORIGIN));
+        targets.put(other, Set.of(BlockPos.ORIGIN));
+        controller.retryVisibility(failed);
+        assertEquals(Set.of(other), targets.keySet());
+    }
+
     @Test void clientSectionChangesWakeAStationaryControllerWithoutAModelOrTimeChange() throws Exception {
         com.director.core.DirectorServices.initialize();
         var constructor = TimelineClipBlockController.class.getDeclaredConstructor(); constructor.setAccessible(true);

@@ -21,6 +21,17 @@ class ActorAuditPoseRegressionTest {
             assertNotEquals(first,ActorRuntimeController.appearanceStamp(actor));
         } finally { library.remove(actor.getCustomModelId()); }
     }
+    @Test void clearedGazeDoesNotReuseThePreviousActorsPose() {
+        var frame = new ActorGazeFrame();
+        assertFalse(frame.hasPose());
+        frame.capture(new RigPose(ArticulatedPlayerRig.DEFINITION));
+        assertTrue(frame.hasPose());
+        assertNotSame(frame.pose(), frame.pose());
+        frame.capture(null);
+        assertFalse(frame.hasPose());
+        assertNull(frame.solve(new Vector3f(), new Vector3f(), new Vector3f(1), true, true, new Vector3f(), 1));
+    }
+
     @Test void pausedGazeUsesFrozenAnimationForEveryTargetAndWeight() {
         var pose = new RigPose(ArticulatedPlayerRig.DEFINITION); var frame = new ActorGazeFrame(); frame.capture(pose);
         var at = new Vector3f(); var rotation = new Vector3f(20,10,30); var scale = new Vector3f(1);

@@ -381,6 +381,24 @@ public class ContainerPanel extends AbstractPanel implements ContainerManager.Co
         );
     }
 
+    private void renderVisibilityFailure(Container container) {
+        var service = com.director.core.DirectorServices.get().visibilityOrNull();
+        if (service == null) return;
+        var id = container.getId();
+        var failure = service.failure(id);
+        if (failure == null) return;
+        ImGui.textWrapped("「" + container.getName() + "」方块同步已暂停：" + failure.reason());
+        if (failure.timeline()) {
+            if (ImGui.button("按当前时间线重试##visibility" + id)
+                    && service.acknowledgeTimelineFailure(id, failure)) {
+                com.director.timeline.playback.block.TimelineClipBlockController.getInstance().retryVisibility(id);
+            }
+        } else {
+            ImGui.textWrapped("请检查世界与方块快照，确认范围后重新执行原操作。");
+        }
+        ImGui.separator();
+    }
+
     private void renderPropertiesPanel() {
         // ✅ 顶部"属性"标题和折叠按钮；折叠钮与把手展开钮同一套：InvisibleButton + DrawList 按 icon 包围盒居中
         ImGui.alignTextToFramePadding();
@@ -430,6 +448,7 @@ public class ContainerPanel extends AbstractPanel implements ContainerManager.Co
             Container primary = containerManager.getSelectedContainer();
             if (primary != null) {
                 ImGui.separator();
+                renderVisibilityFailure(primary);
                 if (primary.getType() == ContainerType.GROUP) {
                     groupPropertiesPanel.render(primary);
                 } else {
@@ -444,6 +463,7 @@ public class ContainerPanel extends AbstractPanel implements ContainerManager.Co
             ImGui.textDisabled("(未选择容器或组)");
             return;
         }
+        renderVisibilityFailure(selected);
         if (selected.getType() == ContainerType.GROUP) {
             groupPropertiesPanel.render(selected);
         } else {

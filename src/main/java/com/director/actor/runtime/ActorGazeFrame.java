@@ -7,6 +7,7 @@ import org.joml.Vector3f;
 final class ActorGazeFrame {
     private RigPose animation;
     void capture(RigPose pose) { animation = pose == null ? null : pose.copy(); }
+    boolean hasPose() { return animation != null; }
     RigPose pose() { return animation == null ? null : animation.copy(); }
     ActorWorldPoseEvaluator.Result solve(Vector3f position, Vector3f rotation, Vector3f scale,
                                          boolean player, boolean livingAxes, Vector3f target, float strength) {

@@ -64,13 +64,33 @@ public class ContainerVisibilityService {
     private final Map<UUID, Set<BlockPos>> lastAcceptedBlocks = new HashMap<>();
     private final Map<UUID, TimelinePreparation> preparations = new LinkedHashMap<>();
     private final Set<UUID> preparedForTimeline = new HashSet<>();
-    private final Map<UUID, QuarantineSignature> quarantined = new HashMap<>();
+    private final Map<UUID, QuarantineSignature> quarantined = new java.util.concurrent.ConcurrentHashMap<>();
 
     /** Geometry/snapshot versions for which the symmetric backfill has already run. */
     private final Map<UUID, BackfillState> backfilledContainers = new HashMap<>();
     private record BackfillState(long geometryRevision, long sourceRevision, long snapshotRevision) {}
     private record TargetSignature(int size, long sum, long xor) {}
-    private record QuarantineSignature(String reason, RegistryKey<World> levelKey,
+    public record VisibilityFailure(String reason, boolean timeline) {}
+
+    public VisibilityFailure failure(UUID id) {
+        var signature = id == null ? null : quarantined.get(id);
+        return signature == null ? null : signature.failure();
+    }
+
+    // Only acknowledge the exact failure shown in the panel. A newer failure may have the same text.
+    public boolean acknowledgeTimelineFailure(UUID id, VisibilityFailure shown) {
+        if (id == null || shown == null || !shown.timeline()
+                || !TimelineSamplingContext.current().allowsWorldMutation()) return false;
+        var removed = new java.util.concurrent.atomic.AtomicBoolean();
+        quarantined.computeIfPresent(id, (key, signature) -> {
+            if (signature.failure() != shown) return signature;
+            removed.set(true);
+            return null;
+        });
+        return removed.get();
+    }
+
+    private record QuarantineSignature(VisibilityFailure failure, RegistryKey<World> levelKey,
                                        long geometryRevision, long snapshotRevision,
                                        TargetSignature target, boolean worldAvailable) {}
 
@@ -106,6 +126,7 @@ public class ContainerVisibilityService {
         boolean hadWork = !preparations.isEmpty() || !submittedTargets.isEmpty()
                 || !pendingTasks.isEmpty() || !timelineWork.isEmpty();
         tickWrites = 0;
+        // Configured blocks/tick × playback, scrub or catch-up multiplier, also bounded by 4 ms.
         int initialBudget = getBlocksPerTickBudget();
         int budget = initialBudget;
         long deadline = started + 4_000_000L;
@@ -339,12 +360,14 @@ public class ContainerVisibilityService {
     }
 
     private void quarantine(Container container, Set<BlockPos> target, String reason, boolean worldMissing) {
+        quarantine(container, target, reason, worldMissing, true);
+    }
+
+    private void quarantine(Container container, Set<BlockPos> target, String reason, boolean worldMissing,
+                            boolean timeline) {
         UUID id = container.getId();
         RegistryKey<World> level = container.getLevelKey();
         BlockStore snapshot = snapshots.get(id);
-        quarantined.put(id, new QuarantineSignature(reason, level, container.getGeometryRevision(),
-                snapshot == null ? -1 : snapshot.getRevision(), targetSignature(target),
-                !worldMissing && level != null && server != null && server.getWorld(level) != null));
         timelineWork.remove(id);
         timelineVisibilityTargets.remove(id);
         preparations.remove(id);
@@ -353,6 +376,9 @@ public class ContainerVisibilityService {
         lastAcceptedBlocks.remove(id);
         lastShownBlocks.remove(id);
         firstTargetNanos.remove(id);
+        quarantined.put(id, new QuarantineSignature(new VisibilityFailure(reason, timeline), level, container.getGeometryRevision(),
+                snapshot == null ? -1 : snapshot.getRevision(), targetSignature(target),
+                !worldMissing && level != null && server != null && server.getWorld(level) != null));
         LOGGER.warn("[Visibility] 容器 {} 已隔离：{}（geometryRevision={}, snapshotRevision={}）",
                 container.getName(), reason, container.getGeometryRevision(),
                 snapshot == null ? -1 : snapshot.getRevision());
@@ -366,9 +392,9 @@ public class ContainerVisibilityService {
         quarantine(container, positions, reason, worldMissing);
     }
 
-    private void quarantine(Container container, Collection<BlockPos> target, String reason, boolean worldMissing) {
+    private void quarantineManual(Container container, Collection<BlockPos> target, String reason) {
         quarantine(container, target != null ? new HashSet<>(target) : Collections.<BlockPos>emptySet(),
-                reason, worldMissing);
+                reason, false, false);
     }
 
     // =========================================================================
@@ -434,7 +460,7 @@ public class ContainerVisibilityService {
             }
             if (store == null) {
                 perfMissingSnapshots++;
-                quarantine(container, Collections.<BlockPos>emptySet(), "无快照可恢复", false);
+                quarantineManual(container, Collections.emptySet(), "无快照可恢复");
                 LOGGER.warn("[Visibility] 容器 {} 无快照可恢复，已隔离", container.getName());
                 return;
             }
@@ -465,7 +491,7 @@ public class ContainerVisibilityService {
         }
         if (store == null) {
             perfMissingSnapshots++;
-            quarantine(container, blocks, "释放操作缺少运行时快照", false);
+            quarantineManual(container, blocks, "释放操作缺少运行时快照");
             return;
         }
         backfillSnapshotIfNeeded(container, store);
@@ -1053,12 +1079,12 @@ public class ContainerVisibilityService {
         }
 
         void finish() {
+            flushLightingForChunks(world, affectedChunks);
             if (permanentFailures > 0) {
                 ContainerVisibilityFeedback.resetFor(containerId);
-                quarantine(container, positions, actionLabel + "失败（永久失败=" + permanentFailures + "）", false);
+                quarantineManual(container, positions, actionLabel + "失败（永久失败=" + permanentFailures + "）");
                 return;
             }
-            flushLightingForChunks(world, affectedChunks);
             ContainerVisibilityFeedback.onTaskComplete(containerId);
             if (kind == TaskKind.SHOW) {
                 snapshots.remove(containerId);

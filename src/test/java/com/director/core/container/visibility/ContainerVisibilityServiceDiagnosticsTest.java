@@ -89,6 +89,33 @@ class ContainerVisibilityServiceDiagnosticsTest {
         assertEquals(0, service.diagnostics().quarantined());
     }
 
+    @Test void retryOnlyAcknowledgesTheDisplayedTimelineFailure() throws Exception {
+        var service = new ContainerVisibilityService(null);
+        var container = new Container("retry");
+        var id = container.getId();
+        Method quarantine = ContainerVisibilityService.class.getDeclaredMethod(
+                "quarantine", Container.class, Set.class, String.class, boolean.class);
+        quarantine.setAccessible(true);
+        quarantine.invoke(service, container, Set.of(), "snapshot", false);
+        var stale = service.failure(id);
+        assertEquals("snapshot", stale.reason());
+        quarantine.invoke(service, container, Set.of(), "snapshot", false);
+        var current = service.failure(id);
+        assertFalse(service.acknowledgeTimelineFailure(id, stale));
+        assertSame(current, service.failure(id));
+        assertTrue(service.acknowledgeTimelineFailure(id, current));
+        assertNull(service.failure(id));
+        assertFalse(service.acknowledgeTimelineFailure(id, current));
+        var manual = ContainerVisibilityService.class.getDeclaredMethod(
+                "quarantineManual", Container.class, java.util.Collection.class, String.class);
+        manual.setAccessible(true);
+        manual.invoke(service, container, List.of(), "restore");
+        assertFalse(service.acknowledgeTimelineFailure(id, service.failure(id)));
+        assertEquals("restore", service.failure(id).reason());
+        service.clearAll();
+        assertNull(service.failure(id));
+    }
+
     private static void backfill(Container container, BlockStore snapshot) throws Exception {
         Method method = ContainerVisibilityService.class.getDeclaredMethod(
                 "backfillSnapshotFromBlockStore", Container.class, BlockStore.class);

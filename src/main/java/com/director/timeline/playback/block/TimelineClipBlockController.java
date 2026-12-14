@@ -584,6 +584,13 @@ public class TimelineClipBlockController {
         invalidateState();
     }
 
+    /** Resubmit the current timeline target even if playback is paused at the same frame. */
+    public void retryVisibility(UUID id) {
+        lastFrameWorldBlocks.remove(id);
+        stableFramesByContainer.remove(id);
+        invalidateState();
+    }
+
     /** 强制下一帧重算（片段绑定/拖放后调用）。 */
     public void invalidateState() {
         timelineRevision++;

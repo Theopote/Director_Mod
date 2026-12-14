@@ -1197,7 +1197,7 @@ public final class ActorRuntimeController {
         }
 
         private void applyLookAt(Entity entity, EntitySample s) {
-            if (entity instanceof com.director.actor.preview.ActorPosePreview preview && gazeFrame.pose() != null)
+            if (entity instanceof com.director.actor.preview.ActorPosePreview preview && gazeFrame.hasPose())
                 preview.setFinalRigPose(gazeFrame.pose());
             float strength=s.lookAtStrength;
             if(!Float.isFinite(strength) || strength<=0) { gazeFeedback("注视未生效：权重为零或无效",false,0); return; }
@@ -1208,7 +1208,7 @@ public final class ActorRuntimeController {
             if(target==null) { gazeFeedback("注视未生效：目标不存在或无法解析",false,0); return; }
             if(entity instanceof com.director.actor.preview.ActorPosePreview preview) {
                 var pose=preview.getFinalRigPose();
-                if (gazeFrame.pose() == null) gazeFrame.capture(pose);
+                if (!gazeFrame.hasPose()) gazeFrame.capture(pose);
                 if(pose!=null && pose.rig().findBoneIndex(com.director.actor.rig.skeleton.HumanoidRig.HEAD)>=0) {
                     boolean playerRender=entity instanceof com.director.actor.preview.PreviewPlayerActorEntity;
                     boolean gazeAxes=ActorWorldPoseEvaluator.usesLivingGazeAxes(actor,entity);
@@ -1216,7 +1216,10 @@ public final class ActorRuntimeController {
                     var placed=gazeFrame.solve(position,preview.getActorRootRotation(),preview.getActorTransformScale(),
                             playerRender,gazeAxes,
                             new org.joml.Vector3f((float)target.x,(float)target.y,(float)target.z),strength,s.gazeSettings);
-                    assert placed != null;
+                    if (placed == null) {
+                        gazeFeedback("注视未生效：缺少可用姿态", false, 0);
+                        return;
+                    }
                     preview.setFinalRigPose(placed.pose());
                     gazeFeedback(placed.gazeApplied()?"注视已生效":"注视未生效：目标过近或头部变换无效",placed.gazeApplied(),strength);
                     return;
