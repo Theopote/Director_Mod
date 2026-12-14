@@ -60,6 +60,9 @@ class DeleteActorCommandTest {
         var path = new com.director.timeline.model.camera.path.CustomPathClip("Path", 0, 5);
         path.setLookAtActorId(target.getActorId());
         camera.addCameraPathClip(path);
+        var follow = new com.director.timeline.model.camera.path.FollowPathClip("F", 10, 15);
+        follow.setAimActorId(target.getActorId());
+        camera.addCameraPathClip(follow);
         model.addTrack(camera);
 
         var command = new DeleteActorCommand(model, registry, target.getActorId());
@@ -67,10 +70,12 @@ class DeleteActorCommandTest {
         assertNull(relation.getTargetActorId());
         assertNull(lookAt.getTargetEntityUuid());
         assertNull(path.getLookAtActorId());
+        assertNull(follow.aimActorId());
         command.undo();
         assertEquals(target.getActorId(), relation.getTargetActorId());
         assertEquals(target.getActorId(), lookAt.getTargetEntityUuid());
         assertEquals(target.getActorId(), path.getLookAtActorId());
+        assertEquals(target.getActorId(), follow.aimActorId());
     }
 
     @Test void repeatedUndoRedoRestoresIdentitiesOrderingGroupsAndAppearance() {

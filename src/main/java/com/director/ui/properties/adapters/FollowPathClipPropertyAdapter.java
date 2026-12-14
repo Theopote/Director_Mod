@@ -119,7 +119,17 @@ public final class FollowPathClipPropertyAdapter implements IPropertyAdapter<Fol
         float time = model == null ? clip.getStartTime() : model.getCurrentTime();
         boolean changed = entityControls(clip, time, model != null && model.isPlaying());
         var anchor = choose("anchor", clip.anchor);
+        changed |= CameraLookAtActorProperty.picker(clip.aimActorId(), clip::setAimActorId,
+                "gui.director.camera.follow.aimActor", "gui.director.camera.follow.same");
         var aim = choose("aim", clip.aim);
+        float[] smoothing = {clip.smoothing()};
+        if (ImGui.dragFloat(tr("smoothing"), smoothing, .01f, 0, 2, "%.2f")) {
+            clip.setSmoothing(smoothing[0]);
+            changed = true;
+        }
+        var easing = choose("easing", clip.easing);
+        changed |= easing != clip.easing;
+        clip.easing = easing;
         changed |= anchor != clip.anchor || aim != clip.aim;
         clip.anchor = anchor;
         clip.aim = aim;
@@ -129,7 +139,7 @@ public final class FollowPathClipPropertyAdapter implements IPropertyAdapter<Fol
             changed = true;
         }
         float t = clip.getNormalizedTime(time);
-        var target = clip.targetAt(time);
+        var target = clip.positionTargetAt(time);
         if (target == null) ImGui.textWrapped(tr("missing"));
         if (time >= clip.getStartTime() && time <= clip.getEndTime()) {
             Vec3d current = clip.offsetAt(t);

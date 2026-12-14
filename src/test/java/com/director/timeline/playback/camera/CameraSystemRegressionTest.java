@@ -11,6 +11,43 @@ import java.util.Objects;
 
 import static org.junit.jupiter.api.Assertions.*;
 class CameraSystemRegressionTest {
+    @Test void followSmoothingIsSeekIndependentAndAimUsesCurrentTime() {
+        var clip = new FollowPathClip("F", 2, 8);
+        var a = java.util.UUID.randomUUID();
+        var b = java.util.UUID.randomUUID();
+        clip.setLookAtActorId(a);
+        clip.setAimActorId(b);
+        clip.anchor = FollowPathClip.Anchor.FEET;
+        clip.offset = Vec3d.ZERO;
+        clip.setSmoothing(1);
+        java.util.function.BiFunction<java.util.UUID, Float, FollowPathClip.Target> resolver = (id, t) -> {
+            assertTrue(t >= 2 && t <= 8);
+            var p = new Vec3d(t, 0, id.equals(b) ? 10 : 0);
+            return new FollowPathClip.Target(p, p.add(0, 2, 0), t < 4 ? 179 : -179);
+        };
+        var first = clip.sample(4, resolver);
+        assertEquals(4 - 1.0 / 3, first.getPosition().x, 1e-5);
+        assertEquals(new Vec3d(4, 2, 10), first.getLookAt());
+        clip.sample(7, resolver);
+        assertEquals(2, clip.sample(2, resolver).getPosition().x);
+        assertEquals(first.getPosition(), clip.copy().sample(4, resolver).getPosition());
+        assertEquals(new Vec3d(4, 2, 0), clip.sample(4,
+                (id, time) -> id.equals(b) ? null : resolver.apply(id, time)).getLookAt());
+        clip.setSmoothing(Float.NaN);
+        assertEquals(4, clip.sample(4, resolver).getPosition().x);
+    }
+
+    @Test void offsetEasingKeepsExactKeys() {
+        var clip = new FollowPathClip("F", 0, 1);
+        clip.put(0, Vec3d.ZERO);
+        clip.put(1, new Vec3d(8, 0, 0));
+        clip.easing = FollowPathClip.Easing.SMOOTH;
+        assertEquals(1.25, clip.offsetAt(.25f).x);
+        clip.easing = FollowPathClip.Easing.HOLD;
+        assertEquals(0, clip.offsetAt(.999f).x);
+        assertEquals(8, clip.offsetAt(1).x);
+    }
+
     @Test void followKeyframesUseActorYawAndIndependentAim() {
         var clip = new FollowPathClip("F", 2, 6);
         clip.anchor = FollowPathClip.Anchor.FEET;
@@ -63,6 +100,9 @@ class CameraSystemRegressionTest {
         follow.fallback = new Vec3d(5, 6, 7);
         follow.put(.25f, new Vec3d(2, 3, 4));
         follow.bindEntity(java.util.UUID.randomUUID());
+        follow.easing = FollowPathClip.Easing.SMOOTH;
+        follow.setSmoothing(.35f);
+        follow.setAimActorId(java.util.UUID.randomUUID());
         follow.record(0, new FollowPathClip.Target(Vec3d.ZERO, new Vec3d(0, 2, 0), 170));
         follow.record(1, new FollowPathClip.Target(new Vec3d(10, 0, 0), new Vec3d(10, 2, 0), -170));
         var orbit = new OrbitPathClip("O", 6, 10, Vec3d.ZERO, 3, 1);
@@ -88,6 +128,11 @@ class CameraSystemRegressionTest {
         assertEquals(orbit.turns, o.turns);
         assertTrue(o.centerOnActor);
         assertEquals(follow.motion(), f.motion());
+        assertEquals(follow.aimActorId(), f.aimActorId());
+        assertEquals(follow.smoothing(), f.smoothing());
+        assertEquals(follow.easing, f.easing);
+        f.setSmoothing(0);
+        f.setAimActorId(null);
         assertEquals(180, f.targetAt(2.5f).yaw(), 1e-5);
         assertEquals(new Vec3d(7, 3, 4), new CameraTrackSampler(() -> 70)
                 .sampleSnapshot(loaded, List.of(), 2.5f).orElseThrow().position());

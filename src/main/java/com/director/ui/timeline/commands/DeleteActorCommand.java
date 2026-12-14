@@ -113,6 +113,8 @@ public final class DeleteActorCommand extends BaseTimelineCommand {
             if (tracks.stream().anyMatch(entry -> entry.track() == track)) continue;
             for (var path : track.getCameraPathClips()) {
                 captureReference(references, path::getLookAtActorId, path::setLookAtActorId);
+                if (path instanceof com.director.timeline.model.camera.path.FollowPathClip follow)
+                    captureReference(references, follow::aimActorId, follow::setAimActorId);
             }
             var payload = track.getActorTrackPayload();
             if (payload == null) continue;

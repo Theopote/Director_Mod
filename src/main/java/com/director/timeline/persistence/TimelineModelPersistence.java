@@ -540,7 +540,8 @@ public class TimelineModelPersistence {
     public record CameraTargetDTO(double x, double y, double z, double eyeX, double eyeY, double eyeZ, float yaw) {}
 
     public static final class PathClipDTO {
-        public String followEntity;
+        public String followEntity, aimActorId, offsetEasing;
+        public Float followSmoothing;
         public java.util.Map<Float, CameraTargetDTO> motion;
         public String anchor, aim, orbitDrive;
         public Boolean localOffset, centerOnActor;
@@ -949,6 +950,9 @@ public class TimelineModelPersistence {
                         }
                         pathClipDTO.anchor = follow.anchor.name();
                         pathClipDTO.aim = follow.aim.name();
+                        if (follow.aimActorId() != null) pathClipDTO.aimActorId = follow.aimActorId().toString();
+                        pathClipDTO.offsetEasing = follow.easing.name();
+                        pathClipDTO.followSmoothing = follow.smoothing();
                         pathClipDTO.localOffset = follow.local;
                         pathClipDTO.offset = Vec3DTO.fromVec3d(follow.offset);
                         pathClipDTO.fallback = Vec3DTO.fromVec3d(follow.fallback);
@@ -1539,6 +1543,12 @@ public class TimelineModelPersistence {
                                     ParseUtils.setEnumIfValid(pathClipDTO.anchor, com.director.timeline.model.camera.path.FollowPathClip.Anchor.class, "anchor", v -> follow.anchor = v);
                                 if (pathClipDTO.aim != null)
                                     ParseUtils.setEnumIfValid(pathClipDTO.aim, com.director.timeline.model.camera.path.FollowPathClip.Anchor.class, "aim", v -> follow.aim = v);
+                                follow.setAimActorId(ParseUtils.uuidOrNull(pathClipDTO.aimActorId, "aimActorId"));
+                                if (pathClipDTO.offsetEasing != null)
+                                    ParseUtils.setEnumIfValid(pathClipDTO.offsetEasing,
+                                            com.director.timeline.model.camera.path.FollowPathClip.Easing.class,
+                                            "offsetEasing", v -> follow.easing = v);
+                                if (pathClipDTO.followSmoothing != null) follow.setSmoothing(pathClipDTO.followSmoothing);
                                 follow.local = !Boolean.FALSE.equals(pathClipDTO.localOffset);
                                 if (pathClipDTO.offset != null) follow.offset = pathClipDTO.offset.toVec3d();
                                 if (pathClipDTO.fallback != null) follow.fallback = pathClipDTO.fallback.toVec3d();

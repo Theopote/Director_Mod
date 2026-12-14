@@ -11,29 +11,10 @@ final class CameraLookAtActorProperty {
     private CameraLookAtActorProperty() {}
 
     static boolean render(CameraPathClip clip) {
-        var registry = ActorRegistryManager.getInstance();
-        var selected = clip.getLookAtActorId();
-        String none = CameraPropertyAdapterI18n.tr("gui.director.camera.look_at_actor_none");
-        String label = selected == null ? none : registry.getActor(selected).map(Actor::getName)
-                .orElseGet(() -> CameraPropertyAdapterI18n.tr("gui.director.camera.look_at_actor_missing"));
-        PropertyRow.field(CameraPropertyAdapterI18n.tr("gui.director.camera.look_at_actor"));
-        boolean changed = false;
-        if (ImGui.beginCombo("##cameraLookAtActor", label)) try {
-            if (ImGui.selectable(none, selected == null) && selected != null) {
-                clip.setLookAtActorId(null);
-                changed = true;
-            }
-            for (var actor : registry.getAllActors()) {
-                var id = actor.getActorId();
-                boolean current = id.equals(selected);
-                if (ImGui.selectable(actor.getName() + "##cameraLookAt" + id, current) && !current) {
-                    clip.setLookAtActorId(id);
-                    changed = true;
-                }
-            }
-        } finally {
-            ImGui.endCombo();
-        }
+        boolean followClip = clip instanceof com.director.timeline.model.camera.path.FollowPathClip;
+        boolean changed = picker(clip.getLookAtActorId(), clip::setLookAtActorId,
+                followClip ? "gui.director.camera.follow.subject" : "gui.director.camera.look_at_actor",
+                followClip ? "gui.director.camera.follow.none" : "gui.director.camera.look_at_actor_none");
         if (clip.getLookAtActorId() != null && !(clip instanceof com.director.timeline.model.camera.path.FollowPathClip)) {
             if (clip instanceof com.director.timeline.model.camera.path.OrbitPathClip orbit) {
                 var centered = new imgui.type.ImBoolean(orbit.centerOnActor);
@@ -48,6 +29,33 @@ final class CameraLookAtActorProperty {
                 clip.setFollowActorMovement(follow.get());
                 changed = true;
             }
+        }
+        return changed;
+    }
+
+    static boolean picker(java.util.UUID selected, java.util.function.Consumer<java.util.UUID> setter,
+                          String field, String empty) {
+        var registry = ActorRegistryManager.getInstance();
+        String none = CameraPropertyAdapterI18n.tr(empty);
+        String label = selected == null ? none : registry.getActor(selected).map(Actor::getName)
+                .orElseGet(() -> CameraPropertyAdapterI18n.tr("gui.director.camera.look_at_actor_missing"));
+        PropertyRow.field(CameraPropertyAdapterI18n.tr(field));
+        boolean changed = false;
+        if (ImGui.beginCombo("##" + field, label)) try {
+            if (ImGui.selectable(none, selected == null) && selected != null) {
+                setter.accept(null);
+                changed = true;
+            }
+            for (var actor : registry.getAllActors()) {
+                var id = actor.getActorId();
+                boolean current = id.equals(selected);
+                if (ImGui.selectable(actor.getName() + "##cameraLookAt" + id, current) && !current) {
+                    setter.accept(id);
+                    changed = true;
+                }
+            }
+        } finally {
+            ImGui.endCombo();
         }
         return changed;
     }
