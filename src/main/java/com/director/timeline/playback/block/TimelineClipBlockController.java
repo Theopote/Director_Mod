@@ -245,7 +245,7 @@ public class TimelineClipBlockController {
                 && cache.geometryRevision == containerMod
                 && cache.containerBlockCount == blockCount
                 && cache.sequenceParamsHash == paramsHash;
-        if (sameOrder && Math.abs(cache.clipDuration - clipDuration) < 1e-4f) {
+        if (sameOrder && cache.clipDuration == clipDuration) {
             return cache.entries;
         }
 
@@ -270,37 +270,12 @@ public class TimelineClipBlockController {
         return next.entries;
     }
 
-    private static int upperBoundNormalized(List<BlockSequenceEntry> entries, float normalizedThreshold) {
-        if (entries == null || entries.isEmpty()) {
-            return 0;
-        }
-        if (normalizedThreshold < 0.0f) {
-            return 0;
-        }
-        if (normalizedThreshold >= 1.0f) {
-            return entries.size();
-        }
-        int lo = 0;
-        int hi = entries.size();
-        while (lo < hi) {
-            int mid = (lo + hi) >>> 1;
-            BlockSequenceEntry e = entries.get(mid);
-            float n = (e != null) ? e.getNormalizedTime() : 0.0f;
-            if (n <= normalizedThreshold) {
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
-        }
-        return lo;
-    }
-
+    // Compare the same absolute float boundaries used by rendering and effects.
     private static int[] sequenceCutoffs(List<BlockSequenceEntry> entries, PerBlockAnimationTiming.Layout timing,
-                                         float currentTime, float clipStart, boolean instant) {
-        float base = currentTime - clipStart - timing.delay();
-        int started = upperBoundNormalized(entries, timing.threshold(base));
-        int finished = instant ? started
-                : upperBoundNormalized(entries, timing.threshold(base - timing.duration()));
+                                         float currentTime) {
+        int started = PerBlockFrameRanges.upperBound(entries, timing, currentTime, false);
+        int finished = timing.duration() == 0 ? started
+                : PerBlockFrameRanges.upperBound(entries, timing, currentTime, true);
         return new int[] {started, finished};
     }
 
@@ -1539,10 +1514,9 @@ public class TimelineClipBlockController {
                 if (bucket < 0 && sequenceCache != null && sequenceCache.entries == cache.result.sequenceEntries()
                         && sequenceCache.geometryRevision == containerMod
                         && sequenceCache.sequenceParamsHash == paramsHash
-                        && Math.abs(sequenceCache.clipDuration - clip.getLength()) < 1e-4f) {
+                        && sequenceCache.clipDuration == clip.getLength()) {
                     var timing = PerBlockAnimationTiming.layout(config, clip.getStartTime(), clip.getEndTime());
-                    int[] cutoffs = sequenceCutoffs(sequenceCache.entries, timing, currentTime, clip.getStartTime(),
-                            config.getMode() == com.director.core.container.AnimationMode.INSTANT);
+                    int[] cutoffs = sequenceCutoffs(sequenceCache.entries, timing, currentTime);
                     if (cache.started == cutoffs[0] && cache.finished == cutoffs[1]) return cache.result;
                 }
             }
@@ -1568,8 +1542,7 @@ public class TimelineClipBlockController {
         cache.staticBucket = staticTimeBucket(clip, currentTime, trackEnabled, container);
         if (!result.sequenceEntries().isEmpty() && config != null) {
             var timing = PerBlockAnimationTiming.layout(config, clip.getStartTime(), clip.getEndTime());
-            int[] cutoffs = sequenceCutoffs(result.sequenceEntries(), timing, currentTime, clip.getStartTime(),
-                    config.getMode() == com.director.core.container.AnimationMode.INSTANT);
+            int[] cutoffs = sequenceCutoffs(result.sequenceEntries(), timing, currentTime);
             cache.started = cutoffs[0];
             cache.finished = cutoffs[1];
         } else {
@@ -1635,45 +1608,8 @@ public class TimelineClipBlockController {
                 : com.director.core.animation.PerBlockAnimationTiming.effectiveAnimationEndTime(config, clipStart, clipEnd);
         if (currentTime >= clipStart && currentTime <= effectiveEnd) {
             float clipDuration = clipEnd - clipStart;
-            float animDuration = clipDuration;
-            float delay = 0.0f;
-            if (config != null) {
-                animDuration = config.getDuration();
-                delay = Math.max(0.0f, config.getDelay());
-                try {
-                    var seq = config.getSequenceParameters();
-                    if (seq != null) {
-                        delay += Math.max(0.0f, seq.getGlobalDelay());
-                    }
-                } catch (Exception ignored) {
-                }
-            }
-            PerBlockAnimationTiming.Layout timing = null;
-            if (config != null) {
-                timing = PerBlockAnimationTiming.layout(config, clipStart, clipEnd);
-            }
-
-            if (timing != null) {
-                delay = timing.delay();
-            }
-            float sequenceSpan = 0;
-            if (timing != null) {
-                sequenceSpan = timing.sequenceSpan();
-            }
-
-            boolean isInstant = false;
-            try {
-                isInstant = config != null
-                        && config.getMode() == com.director.core.container.AnimationMode.INSTANT;
-            } catch (Exception ignored) {
-            }
-
-            // 播放头尚未推进到首个方块时刻：跳过 5w+ 序列生成（拖入片段起点时常见）
-            float normalizedReveal = 0;
-            if (timing != null) {
-                normalizedReveal = timing.threshold(currentTime - clipStart - delay);
-            }
-            if (normalizedReveal < 0.0f) {
+            var timing = config == null ? null : PerBlockAnimationTiming.layout(config, clipStart, clipEnd);
+            if (timing != null && currentTime < timing.window(0).start()) {
                 if (isDemolition) {
                     Set<BlockPos> all = getCachedAllBlocks(container);
                     return new VisibleBlocksResult(all, all, List.of());
@@ -1686,8 +1622,8 @@ public class TimelineClipBlockController {
                     container,
                     config,
                     clipDuration,
-                    animDuration,
-                    delay);
+                    timing == null ? 0 : timing.duration(),
+                    timing == null ? 0 : timing.delay());
 
             if (sequenceEntries == null || sequenceEntries.isEmpty()) {
                 // 后备：序列为空时，直接视为全量
@@ -1695,16 +1631,10 @@ public class TimelineClipBlockController {
                 return new VisibleBlocksResult(all, all, sequenceEntries);
             }
 
-            if (config != null) {
-                timing = PerBlockAnimationTiming.layout(config, clipStart, clipEnd, sequenceEntries.getFirst());
-                animDuration = timing.duration();
-                sequenceSpan = timing.sequenceSpan();
-            }
-
             // Only the sequence cutoffs affect membership. Moving time within the same
             // boundaries reuses immutable sets; animation poses still sample the exact time.
             int[] cutoffs = timing == null ? new int[] {0, 0}
-                    : sequenceCutoffs(sequenceEntries, timing, currentTime, clipStart, isInstant);
+                    : sequenceCutoffs(sequenceEntries, timing, currentTime);
             int started = cutoffs[0];
             int finished = cutoffs[1];
             var visibility = sequenceCacheByClip.get(clip).visibility;
@@ -1973,8 +1903,7 @@ public class TimelineClipBlockController {
         }
 
         float clipStart = clip.getStartTime();
-        float clipLength = clip.getLength();
-        float clipEnd = clipStart + clipLength;
+        float clipEnd = clip.getEndTime();
 
         // ===== 预计算单块时间窗口参数（避免每个 entry 重复走 BlockAnimationEngine 的时间窗口逻辑） =====
         ClipAnimationConfig.AnimationPhase phase = config.getPhase();

@@ -163,7 +163,10 @@ public final class ActorRuntimeController {
     }
     /** Runs even when the timeline is paused or the Director screen is closed. */
     public void tickWorld() {
-        if(synchronizePreviewWorld() && ActorPreviewManager.getInstance().hasWorld()) update();
+        boolean changed = synchronizePreviewWorld();
+        var previews = ActorPreviewManager.getInstance();
+        previews.pruneDiscarded();
+        if (changed && previews.hasWorld()) update();
     }
     public void clearWorldPreviews() {
         var previews=ActorPreviewManager.getInstance();previews.disconnectWorld();

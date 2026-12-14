@@ -32,6 +32,33 @@ class TimelineClipBlockSamplingContextTest {
         return constructor.newInstance();
     }
 
+    @Test void fractionalDelayMatchesWindowAtBothEdgesAndOnRewind() throws Exception {
+        var controller = controller();
+        for (boolean exit : List.of(false, true)) {
+            var type = exit ? com.director.core.container.ContainerType.DEMOLITION
+                    : com.director.core.container.ContainerType.GENERAL;
+            var container = new Container("boundary", type);
+            container.addBlocks(List.of(BlockPos.ORIGIN));
+            var clip = new TimelineClip("boundary", 100, 101, 0);
+            var config = clip.getAnimationConfigForEditing();
+            config.setMode(com.director.core.container.AnimationMode.FADE_IN);
+            config.setPhase(exit ? ClipAnimationConfig.AnimationPhase.EXIT : ClipAnimationConfig.AnimationPhase.ENTER);
+            config.setDelay(.1f);
+            config.setDuration(1.1f);
+            var window = com.director.core.animation.PerBlockAnimationTiming.layout(config, 100, 101).window(0);
+            for (boolean preview : List.of(true, false)) {
+                for (float now : new float[]{Math.nextDown(window.start()), window.start(),
+                        Math.nextDown(window.end()), window.end(), window.start(), Math.nextDown(window.start())}) {
+                    var frame = controller.sampleClipFrame(clip, now, true, container, config, preview).visibility();
+                    assertEquals(exit ? now < window.end() : now >= window.start(),
+                            frame.renderBlocks().contains(BlockPos.ORIGIN), "render at " + now);
+                    assertEquals(exit ? now < window.start() : now >= window.end(),
+                            frame.worldBlocks().contains(BlockPos.ORIGIN), "world at " + now);
+                }
+            }
+        }
+    }
+
     private static Field field(String name) throws Exception {
         var field = TimelineClipBlockController.class.getDeclaredField(name);
         field.setAccessible(true);

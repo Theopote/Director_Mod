@@ -68,18 +68,18 @@ public final class BlockSequenceGenerator {
             applyFloodBFS(items, params, bbox);
         }
 
+        Comparator<BlockSequenceItem> positionOrder = Comparator.comparingLong(item -> item.getPos().asLong());
+        if (params.isReverse()) positionOrder = positionOrder.reversed();
         Comparator<BlockSequenceItem> scoreOrder = Comparator.comparingDouble(BlockSequenceItem::getScore)
-                .thenComparingLong(item -> item.getPos().asLong());
+                .thenComparing(positionOrder);
         boolean grouped = params.getTimeMappingStrategy() == TimeMappingStrategy.GROUP_FIRST
                 || params.getTimeMappingStrategy() == TimeMappingStrategy.STAGGERED;
         if (params.getPriorityWeight() >= 100.0f) {
             Comparator<BlockSequenceItem> layerOrder = Comparator.comparingInt(BlockSequenceItem::getGroupId);
             Comparator<BlockSequenceItem> fillOrder = Comparator.comparingDouble(BlockSequenceItem::getFillScore);
-            Comparator<BlockSequenceItem> positionOrder = Comparator.comparingLong(item -> item.getPos().asLong());
             if (params.isReverse()) {
-            layerOrder = layerOrder.reversed();
-            fillOrder = fillOrder.reversed();
-            positionOrder = positionOrder.reversed();
+                layerOrder = layerOrder.reversed();
+                fillOrder = fillOrder.reversed();
             }
             items.sort(layerOrder.thenComparing(fillOrder).thenComparing(positionOrder));
         } else if (grouped && params.getConcurrencyMode() == ConcurrencyMode.ONE_BY_ONE) {

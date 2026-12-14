@@ -97,6 +97,7 @@ public final class ActorPreviewManager {
         syncWorld();
         if(!hasWorld()) return null;
         var existing=getPreview(actor.getActorId());
+        if (existing == null && previews.containsKey(actor.getActorId())) removePreview(actor.getActorId());
         if (existing != null) {
             EntityType<?> expected = previewEntityType(actor.getType());
             if (expected != null && existing.getType() != expected) {
@@ -122,7 +123,7 @@ public final class ActorPreviewManager {
         if (entity != null) {
             try {
                 // 清理反向映射
-                entityToActor.remove(entity.getId());
+                entityToActor.remove(entity.getId(), actorId);
                 rootScales.remove(entity);
                 rootRotations.remove(entity);
                 entity.discard();
@@ -143,12 +144,24 @@ public final class ActorPreviewManager {
         if (actorId == null) {
             return null;
         }
-        syncWorld();
-        var entity=previews.get(actorId);
-        if(entity!=null && (entity.isRemoved() || entity.getEntityWorld()!=worldBinding.world())) {
-            removePreview(actorId);return null;
+        var entity = previews.get(actorId);
+        if (entity == null || entity.isRemoved()) return null;
+        var client = MinecraftClient.getInstance();
+        return client != null && entity.getEntityWorld() == client.world ? entity : null;
+    }
+
+    /** Cleanup belongs to the client tick, never to a renderer iterating the preview collection. */
+    public void pruneDiscarded() {
+        if (previews.isEmpty()) return;
+        java.util.List<UUID> stale = null;
+        for (var entry : previews.entrySet()) {
+            var entity = entry.getValue();
+            if (entity.isRemoved() || entity.getEntityWorld() != worldBinding.world()) {
+                if (stale == null) stale = new java.util.ArrayList<>();
+                stale.add(entry.getKey());
+            }
         }
-        return entity;
+        if (stale != null) stale.forEach(this::removePreview);
     }
 
     /**
@@ -199,9 +212,8 @@ public final class ActorPreviewManager {
         if (entity == null) {
             return null;
         }
-        syncWorld();
         var id=entityToActor.get(entity.getId());
-        return id!=null && previews.get(id)==entity && !entity.isRemoved()?id:null;
+        return id != null && getPreview(id) == entity ? id : null;
     }
 
     /**
@@ -211,7 +223,6 @@ public final class ActorPreviewManager {
      * @return Actor ID，如果不存在则返回 null
      */
     public UUID getActorIdByEntityId(int entityId) {
-        syncWorld();
         var id=entityToActor.get(entityId);
         return id!=null && getPreview(id)!=null?id:null;
     }

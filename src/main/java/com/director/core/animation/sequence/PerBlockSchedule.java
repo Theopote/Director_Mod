@@ -20,7 +20,7 @@ public final class PerBlockSchedule {
         List<Integer> groups = new ArrayList<>(sizes.keySet());
         var concurrency = params.getConcurrencyMode();
         var mapping = params.getTimeMappingStrategy();
-        int batchCount = (ordered.size() + params.getBatchSize() - 1) / params.getBatchSize();
+        int batchCount = Math.ceilDiv(ordered.size(), params.getBatchSize());
         float batchGap = Math.min(params.getBatchInterval(), length / batchCount);
         float groupGap = Math.min(params.getBatchInterval(), length / groups.size());
         float groupStep = Math.max(0, length - (groups.size() - 1) * groupGap) / ordered.size();

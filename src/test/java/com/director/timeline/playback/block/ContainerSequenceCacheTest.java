@@ -47,6 +47,25 @@ class ContainerSequenceCacheTest {
         assertFalse(after.stream().anyMatch(e -> e.getPos().equals(BlockPos.ORIGIN)));
     }
 
+    @Test void subMillisecondResizeRecomputesBatchTimingWithoutResorting() throws Exception {
+        DirectorServices.initialize();
+        var controller = TimelineClipBlockController.getInstance();
+        var container = new Container("batches");
+        container.addBlocks(List.of(BlockPos.ORIGIN, BlockPos.ORIGIN.up()));
+        var clip = new TimelineClip("clip", 0, 1, 0);
+        var params = clip.getAnimationConfigForEditing().getSequenceParameters();
+        params.setConcurrencyMode(ConcurrencyMode.IN_BATCHES);
+        params.setBatchSize(1);
+        params.setBatchInterval(.25f);
+        var before = sequence(controller, container, clip, 1, 1, 0);
+        var spatial = ordered(controller, clip);
+        float length = 1.00005f;
+        var after = sequence(controller, container, clip, length, 1, 0);
+        assertSame(spatial, ordered(controller, clip));
+        assertNotSame(before, after);
+        assertEquals(.25f / length, after.getLast().getNormalizedTime());
+    }
+
     @Test void resizingReusesSpatialOrderAndMatchesOriginalSchedulingForEveryMapping() throws Exception {
         DirectorServices.initialize();
         var controller = TimelineClipBlockController.getInstance();

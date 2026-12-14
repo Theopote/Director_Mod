@@ -51,8 +51,16 @@ public final class DeleteActorCommand extends BaseTimelineCommand {
         if (deleted) throw new IllegalStateException("演员已经删除");
         if (registry.getActor(actor.getActorId()).orElse(null) != actor)
             throw new IllegalStateException("演员身份已变化");
-        for (TrackEntry entry : tracks) {
-            if (!model.getAllTracks().contains(entry.track())) throw new IllegalStateException("演员轨道已变化");
+        var currentTracks = ActorUsageQuery.findTimelineTracksUsingActor(model, actor.getActorId());
+        if (currentTracks.size() != tracks.size()) throw new IllegalStateException("演员轨道已变化");
+        for (int i = 0; i < tracks.size(); i++) {
+            var entry = tracks.get(i);
+            if (currentTracks.get(i) != entry.track() || model.getTrackIndex(entry.track()) != entry.index())
+                throw new IllegalStateException("演员轨道已变化");
+        }
+        for (var group : registry.getAllGroups()) {
+            if (group.containsActor(actor.getActorId()) != groups.containsKey(group))
+                throw new IllegalStateException("演员分组已变化");
         }
         clearedTargets = findTargetReferences();
         if (ownsSelection) model.clearSelection();
@@ -65,6 +73,9 @@ public final class DeleteActorCommand extends BaseTimelineCommand {
     @Override protected void doUndo() {
         if (!deleted) throw new IllegalStateException("演员未删除");
         if (registry.contains(actor.getActorId())) throw new IllegalStateException("演员 ID 已被占用");
+        for (var entry : tracks) {
+            if (model.getAllTracks().contains(entry.track())) throw new IllegalStateException("演员轨道已被重新挂载");
+        }
         // Restore browser ordering without removing groups or replacing other actors.
         List<Actor> current = registry.getAllActors();
         registry.registerActor(actor);

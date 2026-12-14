@@ -8,6 +8,7 @@ import com.director.core.animation.sequence.evaluator.OriginType;
 import com.director.core.container.AnimationMode;
 import com.director.core.container.Container;
 import com.director.timeline.model.TimelineClip;
+import com.director.timeline.model.VisibilityKeyframe;
 import net.minecraft.util.math.BlockPos;
 import org.junit.jupiter.api.Test;
 import java.util.List;
@@ -31,6 +32,27 @@ class PerBlockScheduleTest {
     private PerBlockAnimationTiming.Window window(ClipAnimationConfig config, BlockSequenceEntry entry, float end) {
         return PerBlockAnimationTiming.layout(config, 0, end, entry).window(entry.getNormalizedTime());
     }
+    @Test void maximumBatchSizeStillProducesOneFiniteBatch() {
+        var params = new SequenceParameters();
+        params.setConcurrencyMode(ConcurrencyMode.IN_BATCHES);
+        params.setBatchSize(Integer.MAX_VALUE);
+        var schedule = PerBlockSchedule.create(ordered(3), params, 2);
+        for (var entry : schedule.entries()) assertEquals(0f, entry.getNormalizedTime());
+    }
+
+    @Test void fadeShorterThanClockPrecisionDoesNotProduceNaN() {
+        var clip = new TimelineClip("fade", 1000, 1001, 0);
+        clip.addVisibilityKeyframe(new VisibilityKeyframe(0, .25f, VisibilityKeyframe.VisibilityMode.NORMAL));
+        clip.addVisibilityKeyframe(new VisibilityKeyframe(1, 1, VisibilityKeyframe.VisibilityMode.NORMAL));
+        clip.getAnimationConfigForEditing().setMode(AnimationMode.FADE_IN);
+        clip.getAnimationConfigForEditing().setDuration(1);
+        clip.setPostAnimationFadeEnabled(true);
+        clip.setPostAnimationFadeStart(0);
+        clip.setPostAnimationFadeEnd(.000001f);
+        assertEquals(.25f, clip.computeAlphaAtGlobalTime(1000));
+        assertEquals(1f, clip.computeAlphaAtGlobalTime(clip.getEffectiveAnimationEndTime()));
+    }
+
     @Test void startsUseClipLengthDividedByCountAndActionsOverlap() {
         var params = new SequenceParameters(); var config = config(params);
         var schedule = PerBlockSchedule.create(ordered(10), params, 2);
@@ -174,6 +196,7 @@ class PerBlockScheduleTest {
 
         params.setReverse(true);
         var reversed = positions(container, params);
+        assertEquals(alternating.reversed(), reversed);
         assertTrue(reversed.indexOf(center) < reversed.indexOf(west));
         assertTrue(reversed.indexOf(center) < reversed.indexOf(east));
         assertTrue(reversed.indexOf(floor) > reversed.indexOf(center));

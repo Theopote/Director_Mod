@@ -205,21 +205,37 @@ public class ActorRegistryPersistence {
             if (root == null || !root.isJsonObject()) {
                 throw new IllegalArgumentException("Actor registry root must be a JSON object");
             }
-            JsonArray actorsArray = root.has("actors") && root.get("actors").isJsonArray()
-                    ? root.getAsJsonArray("actors") : new JsonArray();
-            JsonArray groupsArray = root.has("groups") && root.get("groups").isJsonArray()
-                    ? root.getAsJsonArray("groups") : new JsonArray();
-            int actorCount = actorsArray.size();
-            int groupCount = groupsArray.size();
+            if (!root.has("actors") || !root.get("actors").isJsonArray()
+                    || (root.has("groups") && !root.get("groups").isJsonArray())) {
+                throw new IllegalArgumentException("Invalid actor registry collections");
+            }
+            int actorCount = root.getAsJsonArray("actors").size();
+            int groupCount = root.has("groups") ? root.getAsJsonArray("groups").size() : 0;
             ActorRegistry loaded = new ActorRegistry();
             loadFromJson(loaded, root);
-            if (loaded.size() != actorCount || loaded.groupSize() != groupCount) {
-                throw new IllegalArgumentException("Actor registry contains invalid or duplicate entries");
+            boolean partial = loaded.size() != actorCount || loaded.groupSize() != groupCount;
+            if (partial) {
+                SAVE_GUARD.loadFailed(file);
+                String detail = "演员库包含损坏或重复记录，已禁止写回。有效演员 " + loaded.size()
+                        + "/" + actorCount + "，有效分组 " + loaded.groupSize() + "/" + groupCount;
+                if (pendingSnapshot == null) {
+                    try {
+                        com.director.persistence.JsonRecoveryCopy.preserve(file, json);
+                    } catch (IOException | RuntimeException failure) {
+                        detail += "，恢复副本创建失败";
+                        LOGGER.error("Unable to preserve actor registry {}", file, failure);
+                    }
+                }
+                LOGGER.warn("{} {}", detail, file);
+                com.director.persistence.PersistenceSaveStatus.reportFailure(
+                        com.director.persistence.PersistenceSaveStatus.Domain.ACTOR,
+                        com.director.persistence.PersistenceSaveStatus.SOURCE_ACTOR_REGISTRY, detail, file);
+                if (loaded.size() == 0 && actorCount > 0) return;
             }
             registry.clear();
             loaded.getAllActors().forEach(registry::registerActor);
             loaded.getAllGroups().forEach(registry::registerGroup);
-            if (pendingSnapshot == null) SAVE_GUARD.loaded(file);
+            if (!partial && pendingSnapshot == null) SAVE_GUARD.loaded(file);
         } catch (IOException e) {
             SAVE_GUARD.loadFailed(file);
             LOGGER.error("[ActorRegistryPersistence] 加载 ActorRegistry 失败", e);
@@ -244,6 +260,7 @@ public class ActorRegistryPersistence {
 
         if (root.has("actors")) {
             JsonArray actorsArray = root.getAsJsonArray("actors");
+            var seenActors = new java.util.HashSet<UUID>();
             int loadedCount = 0;
 
             for (JsonElement element : actorsArray) {
@@ -295,6 +312,7 @@ public class ActorRegistryPersistence {
                     if (actorObj.has("style") && actorObj.get("style").isJsonObject()) {
                         readStyle(actor.getRigProfile().getStyle(), actorObj.getAsJsonObject("style"));
                     }
+                    if (!seenActors.add(actorId)) continue;
                     registry.registerActor(actor);
                     loadedCount++;
 
@@ -308,6 +326,7 @@ public class ActorRegistryPersistence {
 
         if (root.has("groups")) {
             JsonArray groupsArray = root.getAsJsonArray("groups");
+            var seenGroups = new java.util.HashSet<UUID>();
             int loadedGroupCount = 0;
             for (JsonElement element : groupsArray) {
                 try {
@@ -347,6 +366,7 @@ public class ActorRegistryPersistence {
                         }
                     }
 
+                    if (!seenGroups.add(groupId)) continue;
                     registry.registerGroup(group);
                     loadedGroupCount++;
                 } catch (Exception e) {

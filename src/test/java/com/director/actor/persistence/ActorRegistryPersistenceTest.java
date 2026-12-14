@@ -14,6 +14,36 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ActorRegistryPersistenceTest {
+    @Test void partialRegistryPreservesSourceAndRecoversAfterRepair(@TempDir Path world) throws Exception {
+        var original = new ActorRegistry();
+        var actor = original.createActor("Valid", ActorType.PLAYER);
+        var group = original.createGroup("Cast");
+        group.addActor(actor.getActorId());
+        var root = ActorRegistryPersistence.getJsonObject(original);
+        var actors = root.getAsJsonArray("actors");
+        var duplicate = actors.get(0).getAsJsonObject().deepCopy();
+        duplicate.addProperty("name", "Duplicate");
+        actors.add(duplicate);
+        actors.add(new com.google.gson.JsonObject());
+        var file = Files.writeString(world.resolve("actors.json"), root.toString());
+        var recovered = new ActorRegistry();
+        for (int i = 0; i < 2; i++) {
+            ActorRegistryPersistence.loadFromFile(recovered, file);
+            assertEquals("Valid", recovered.getActor(actor.getActorId()).orElseThrow().getName());
+            assertTrue(recovered.getGroup(group.getGroupId()).orElseThrow().containsActor(actor.getActorId()));
+            assertFalse(ActorRegistryPersistence.saveToFile(recovered, file));
+            assertEquals(root.toString(), Files.readString(file));
+        }
+        try (var files = Files.list(world)) {
+            var copies = files.filter(path -> path.toString().contains(".recovered-")).toList();
+            assertEquals(1, copies.size());
+            assertEquals(root.toString(), Files.readString(copies.getFirst()));
+        }
+        Files.writeString(file, ActorRegistryPersistence.snapshot(original));
+        ActorRegistryPersistence.loadFromFile(recovered, file);
+        assertTrue(ActorRegistryPersistence.saveToFile(recovered, file));
+    }
+
     @Test
     void reopeningBeforeRetryPreservesUnsavedRegistry(@TempDir Path world) throws Exception {
         WorldIdentifier.overrideWorldSavePathForTesting(world);

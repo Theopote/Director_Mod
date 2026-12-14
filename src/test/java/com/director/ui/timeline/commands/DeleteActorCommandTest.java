@@ -23,6 +23,25 @@ class DeleteActorCommandTest {
         model.addTrack(track);
         return track;
     }
+    @Test void staleDeletionDoesNotRemoveNewReferencesOrReboundTracks() {
+        var registry = new ActorRegistry();
+        var actor = registry.createActor("A", ActorType.PLAYER);
+        var other = registry.createActor("B", ActorType.COW);
+        var model = model();
+        var original = track(model, actor);
+        var stale = new DeleteActorCommand(model, registry, actor.getActorId());
+        original.getActorTrackPayload().setActorRef(ActorRef.of(other));
+        assertThrows(IllegalStateException.class, stale::execute);
+        var unused = new DeleteActorCommand(model, registry, actor.getActorId());
+        var added = track(model, actor);
+        assertThrows(IllegalStateException.class, unused::execute);
+        var beforeGroup = new DeleteActorCommand(model, registry, actor.getActorId());
+        registry.createGroup("New").addActor(actor.getActorId());
+        assertThrows(IllegalStateException.class, beforeGroup::execute);
+        assertTrue(registry.contains(actor.getActorId()));
+        assertEquals(List.of(original, added), model.getAllTracks());
+    }
+
     @Test void deletionClearsCrossTrackReferencesAndUndoRestoresThem() {
         var registry = new ActorRegistry();
         var target = registry.createActor("Target", ActorType.COW);

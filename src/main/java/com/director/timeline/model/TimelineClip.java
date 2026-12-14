@@ -678,6 +678,7 @@ public class TimelineClip {
                 return finalAlpha;
             }
             if (globalTime >= fadeStart) {
+                if (fadeEnd <= fadeStart) return finalAlpha;
                 float fadeT = (globalTime - fadeStart) / (fadeEnd - fadeStart);
                 return finalAlpha * (1.0f - (1.0f - autoFadeOpacity) * fadeT);
             }

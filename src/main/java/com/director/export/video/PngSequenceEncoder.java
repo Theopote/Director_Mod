@@ -17,7 +17,7 @@ public final class PngSequenceEncoder implements VideoEncoder {
     private final Runnable checkCanceled;
     public PngSequenceEncoder() { this(()->{}); }
     public PngSequenceEncoder(Runnable checkCanceled) { this.checkCanceled=java.util.Objects.requireNonNull(checkCanceled); }
-    public int remainingFrames() throws IOException {
+    public int remainingFrames() {
         int remaining=0;
         for(int i=0;i<expected;i++) { checkCanceled.run(); if(!frameValid(i))remaining++; }
         return remaining;

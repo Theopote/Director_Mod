@@ -50,7 +50,7 @@ final class PerBlockFrameRanges {
         if (from < to) ranges.add(new Range(from, to));
     }
 
-    private static int upperBound(List<BlockSequenceEntry> entries, PerBlockAnimationTiming.Layout timing,
+    static int upperBound(List<BlockSequenceEntry> entries, PerBlockAnimationTiming.Layout timing,
             float time, boolean finished) {
         int low = 0, high = entries.size();
         while (low < high) {

@@ -5,7 +5,11 @@ import com.director.timeline.model.TimelineModel;
 import com.director.timeline.model.TimelineViewportState;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.texture.NativeImage;
+import net.minecraft.server.command.ServerCommandSource;
+import net.minecraft.util.math.Vec3d;
+
 import java.nio.file.*;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -13,11 +17,14 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class VideoExportClientGameTest implements FabricClientGameTest {
     private static void require(boolean condition,String message) { if(!condition)throw new AssertionError(message); }
     private static void verifyConfigCommands(ClientGameTestContext context) {
-        var server = context.computeOnClient(client -> client.getServer());
+        var server = context.computeOnClient(MinecraftClient::getServer);
         var playerId = context.computeOnClient(client -> client.player.getUuid());
         var check = server.submit(() -> {
             var player = server.getPlayerManager().getPlayer(playerId);
-            var source = player.getCommandSource().withLevel(2);
+            ServerCommandSource source = null;
+            if (player != null) {
+                source = player.getCommandSource().withLevel(2);
+            }
             var dispatcher = server.getCommandManager().getDispatcher();
             boolean before = com.director.config.DirectorConfig.isDebugMode();
             String toggle = "director debug " + (before ? "disable" : "enable");
@@ -59,7 +66,9 @@ public final class VideoExportClientGameTest implements FabricClientGameTest {
             world.getClientWorld().waitForChunksRender();
             verifyConfigCommands(context);
             context.runOnClient(client -> {
-                client.player.setPitch(65);
+                if (client.player != null) {
+                    client.player.setPitch(65);
+                }
                 DirectorServices.get().containerTimeline().setTimelineModel(new TimelineModel(new TimelineViewportState(),false));
             });
             context.waitTicks(3);
@@ -92,8 +101,13 @@ public final class VideoExportClientGameTest implements FabricClientGameTest {
                     var track=new com.director.timeline.model.TimelineTrack("Overlay cow",com.director.timeline.model.TrackType.ACTOR);
                     track.getOrCreateActorTrackPayload().setActorRef(com.director.actor.ActorRef.of(actor));
                     var spawn=new com.director.timeline.model.entity.EntitySpawnClip("Spawn",0,1);
-                    var position=client.player.getEyePos().add(client.player.getRotationVec(1).multiply(4));
-                    spawn.setPosition((float)position.x,(float)position.y-.6f,(float)position.z);
+                    Vec3d position= null;
+                    if (client.player != null) {
+                        position = client.player.getEyePos().add(client.player.getRotationVec(1).multiply(4));
+                    }
+                    if (position != null) {
+                        spawn.setPosition((float)position.x,(float)position.y-.6f,(float)position.z);
+                    }
                     track.getOrCreateActorTrackPayload().addClip(spawn);
                     track.addClip(new com.director.timeline.model.entity.EntityTimelineClip(spawn,0));
                     DirectorServices.get().containerTimeline().getTimelineModel().addTrack(track);
