@@ -43,6 +43,8 @@ public class ContainerManager {
     private final java.util.concurrent.locks.Lock writeLock = lock.writeLock();
     private final ContainerOwnershipIndex ownership = new ContainerOwnershipIndex(this);
 
+    public int countOwnershipConflicts() { return ownership.countConflicts(); }
+
     ContainerOwnershipIndex ownership() { return ownership; }
     
     // ========== 选中状态 ==========

@@ -38,6 +38,37 @@ class ContainerCommandRegressionTest {
     private TimelineModel previousModel;
     private final List<Container> created = new ArrayList<>();
 
+    @Test void headlessDeleteAndUndoKeepUnownedAudioEventsAndOtherClips() {
+        var owner = register("silent panel", ContainerType.GENERAL);
+        var clip = boundClip(owner);
+        var track = new TimelineTrack("container", TrackType.CONTAINER);
+        assertTrue(track.addClip(clip));
+        var model = timelineService.getTimelineModel();
+        model.addTrack(track);
+        var audio = new com.director.timeline.model.audio.AudioTrack("sounds");
+        var linked = new com.director.timeline.model.audio.AudioTimelineClip("linked", 0, 1, 0);
+        linked.setBoundContainerId(owner.getId());
+        var unrelated = new com.director.timeline.model.audio.AudioTimelineClip("manual", 0, 1, 0);
+        var event = new com.director.timeline.model.audio.AudioEvent("manual", "minecraft:test", .5f);
+        assertTrue(audio.addClip(linked));
+        assertTrue(audio.addClip(unrelated));
+        audio.addEvent(event);
+        model.addTrack(audio);
+        timelineService.setAudioSync(null);
+        var command = new DeleteContainersCommand(manager, List.of(owner));
+        for (int i = 0; i < 2; i++) {
+            assertEquals(ContainerCommand.Result.APPLIED, command.executeResult());
+            assertNull(linked.getParentTrack());
+            assertSame(audio, unrelated.getParentTrack());
+            assertSame(event, audio.getEventById(event.getId()));
+            assertEquals(ContainerCommand.Result.APPLIED, command.undoResult());
+            assertSame(track, clip.getParentTrack());
+            assertSame(audio, linked.getParentTrack());
+            assertEquals(2, audio.getClips().size());
+            assertEquals(1, audio.getEvents().size());
+        }
+    }
+
     @Test
     void rejectCyclesBeforeDetachingAndAllowSiblingReordering() {
         var root = new Container("root");

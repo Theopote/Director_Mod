@@ -19,6 +19,10 @@ public interface ContainerClipAudioSync {
         }
     };
 
+    default boolean isBoundTo(com.director.timeline.model.TimelineModel model) {
+        return model != null && this != NOOP;
+    }
+
     void onClipRemoved(TimelineClip clip);
 
     void updateLinkedAudioClipLabel(UUID containerId, String newName);

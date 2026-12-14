@@ -133,6 +133,11 @@ public class TimelineAudioService implements ContainerClipAudioSync, TimelineCli
         rebuildAudioLinksFromTimeline();
     }
 
+    @Override
+    public boolean isBoundTo(TimelineModel model) {
+        return model != null && timelineModel == model;
+    }
+
     public TimelineModel getTimelineModel() {
         return timelineModel;
     }

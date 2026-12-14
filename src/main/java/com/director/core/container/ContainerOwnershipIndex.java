@@ -109,6 +109,29 @@ final class ContainerOwnershipIndex {
         }
     }
 
+    /** Count packed coordinates with conflicting owners, once per coordinate across all worlds. */
+    int countConflicts() {
+        lock.lock();
+        try {
+            int conflicts = 0;
+            var levels = new java.util.HashSet<RegistryKey<World>>();
+            for (var at : owners.values()) {
+                if (at.size() < 2) continue;
+                levels.clear();
+                for (var owner : at) {
+                    var level = owner.getLevelKey();
+                    if (level == null || !levels.add(level)) {
+                        conflicts++;
+                        break;
+                    }
+                }
+            }
+            return conflicts;
+        } finally {
+            lock.unlock();
+        }
+    }
+
     void removeOwned(Set<BlockPos> accepted, RegistryKey<World> worldKey, UUID excludingContainerId) {
         if (accepted == null || accepted.isEmpty()) return;
         lock.lock();

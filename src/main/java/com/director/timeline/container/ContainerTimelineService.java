@@ -348,6 +348,29 @@ public class ContainerTimelineService {
         return tracks;
     }
 
+    private ContainerClipAudioSync activeAudioSync() {
+        if (timelineModel == null) return null;
+        if (audioSync != null && audioSync.isBoundTo(timelineModel)) return audioSync;
+        return timelineModel.getAudioLoadHook() instanceof ContainerClipAudioSync hook
+                && hook.isBoundTo(timelineModel) ? hook : null;
+    }
+
+    private record BoundAudio(TimelineTrack track, TimelineClip clip) {}
+
+    // Bulk container removal only. Point events have no persisted owner, so time overlap alone
+    // must never be used to delete an event when the runtime link service is absent.
+    private List<BoundAudio> boundAudio(UUID id) {
+        List<BoundAudio> result = new ArrayList<>();
+        if (id == null || timelineModel == null) return result;
+        for (var track : timelineModel.getAllTracks()) {
+            if (track == null || track.getType() != TrackType.AUDIO) continue;
+            for (var audio : track.getClips())
+                if (audio instanceof com.director.timeline.model.audio.AudioTimelineClip
+                        && id.equals(audio.getBoundContainerId())) result.add(new BoundAudio(track, audio));
+        }
+        return result;
+    }
+
     public int removeClipsForContainer(UUID containerId) {
         if (timelineModel == null || containerId == null) {
             return 0;
@@ -360,7 +383,7 @@ public class ContainerTimelineService {
             }
             TrackType type = track.getType();
             if (type != TrackType.CONTAINER) {
-                // 音频轨道等不直接按 containerId 清理 clip：由音频同步端口统一处理
+                // 音频片段由同步端口或下方的显式绑定回退路径处理。
                 continue;
             }
             for (TimelineClip clip : track.getClips()) {
@@ -370,13 +393,23 @@ public class ContainerTimelineService {
             }
         }
 
+        var sync = activeAudioSync();
+        if (sync == null && !clipsToRemove.isEmpty()) {
+            var linked = boundAudio(containerId);
+            if (!linked.isEmpty())
+                LOGGER.warn("容器 {} 未装配音频同步服务，仅移除显式绑定的音频片段，保留无归属信息的声音事件", containerId);
+            for (var audio : linked) {
+                if (timelineModel.getSelectedClip() == audio.clip()) timelineModel.setSelectedClip(null);
+                audio.track().removeClip(audio.clip());
+            }
+        }
         int count = 0;
         for (TimelineClip clip : clipsToRemove) {
             if (timelineModel.getSelectedClip() == clip) {
                 timelineModel.setSelectedClip(null);
             }
-            if (audioSync != null) {
-                audioSync.onClipRemoved(clip);
+            if (sync != null) {
+                sync.onClipRemoved(clip);
             }
             TimelineTrack track = timelineModel.findTrackForClip(clip);
             if (track != null) {
@@ -417,7 +450,25 @@ public class ContainerTimelineService {
 
     /** 供释放/清空命令在删除前捕获音频恢复状态。 */
     public Runnable captureAudioRemovalState(TimelineClip clip) {
-        return audioSync != null ? audioSync.captureRemovalState(clip) : () -> { };
+        var sync = activeAudioSync();
+        if (sync != null) return sync.captureRemovalState(clip);
+        var model = timelineModel;
+        var owner = clip == null ? null : clip.getBoundContainerId();
+        var linked = boundAudio(owner);
+        return () -> {
+            if (linked.isEmpty()) return;
+            if (timelineModel != model) throw new IllegalStateException("音频所属时间线已切换");
+            for (var audio : linked) {
+                if (!owner.equals(audio.clip().getBoundContainerId())
+                        || !model.getAllTracks().contains(audio.track())
+                        || (!audio.track().getClips().contains(audio.clip())
+                            && (audio.clip().getParentTrack() != null || !audio.track().canAddClip(audio.clip()))))
+                    throw new IllegalStateException("原音频轨道不可恢复");
+            }
+            for (var audio : linked)
+                if (!audio.track().getClips().contains(audio.clip()) && !audio.track().addClip(audio.clip()))
+                    throw new IllegalStateException("音频片段恢复失败");
+        };
     }
 
     public void updateClipNamesForContainer(UUID containerId, String newName) {
@@ -454,8 +505,9 @@ public class ContainerTimelineService {
             }
         }
 
-        if (audioSync != null) {
-            audioSync.updateLinkedAudioClipLabel(containerId, newName);
+        var sync = activeAudioSync();
+        if (sync != null) {
+            sync.updateLinkedAudioClipLabel(containerId, newName);
         }
 
         if (changed) {

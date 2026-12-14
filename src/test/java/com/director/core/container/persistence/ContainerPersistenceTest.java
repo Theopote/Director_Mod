@@ -45,6 +45,38 @@ class ContainerPersistenceTest {
     @TempDir
     Path tempDir;
 
+    @Test void malformedListsAndFutureSchemasDoNotReplaceLastGoodFile() throws Exception {
+        var file = tempDir.resolve("containers.dat");
+        var root = new NbtCompound();
+        var list = new NbtList();
+        list.add(ContainerPersistence.encodeContainer(new Container("legacy")));
+        root.put("containers", list);
+        ContainerPersistence.writeVerified(file, root);
+        var original = java.nio.file.Files.readAllBytes(file);
+        assertEquals(1, ContainerPersistence.containerList(root).size());
+        root.putInt("schemaVersion", 1);
+        var malformed = new NbtList();
+        malformed.add(net.minecraft.nbt.NbtLong.of(1));
+        for (var key : List.of("containers", "blocks", "snapshots")) {
+            var broken = root.copy();
+            if (key.equals("containers")) broken.put(key, malformed);
+            else broken.getList("containers").orElseThrow().getCompound(0).orElseThrow().put(key, net.minecraft.nbt.NbtLong.of(1));
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                    () -> ContainerPersistence.writeVerified(file, broken));
+            org.junit.jupiter.api.Assertions.assertArrayEquals(original, java.nio.file.Files.readAllBytes(file));
+        }
+        org.junit.jupiter.api.Assertions.assertThrows(Exception.class,
+                () -> ContainerPersistence.writeVerified(file, root, 1));
+        org.junit.jupiter.api.Assertions.assertArrayEquals(original, java.nio.file.Files.readAllBytes(file));
+        root.putInt("schemaVersion", 2);
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> ContainerPersistence.containerList(root));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> ContainerPersistence.containerList(new NbtCompound()));
+        root.putInt("schemaVersion", 1);
+        root.put("containers", new NbtList());
+        ContainerPersistence.writeVerified(file, root);
+        assertTrue(ContainerPersistence.containerList(NbtIo.readCompressed(file, NbtSizeTracker.of(1048576))).isEmpty());
+    }
+
     @Test
     void rejectsTooManyContainersBeforeDecoding() {
         NbtList list = new NbtList();

@@ -39,6 +39,7 @@ import java.util.*;
 public final class ContainerPersistence {
     private static final Logger LOGGER = LoggerFactory.getLogger(ContainerPersistence.class);
     private static final Path CONFIG_DIR = Paths.get("config", "director", "containers");
+    private static final int SCHEMA_VERSION = 1;
     private static final int MAX_CONTAINERS = 10_000;
     public static final int MAX_ENTRIES_PER_CONTAINER = 1_000_000;
     private static final long MAX_TOTAL_BLOCK_ENTRIES = 4_000_000;
@@ -124,12 +125,12 @@ public final class ContainerPersistence {
                 return false;
             }
             NbtCompound root = new NbtCompound();
+            root.putInt("schemaVersion", SCHEMA_VERSION);
             root.putLong("timestamp", System.currentTimeMillis());
             NbtList list = new NbtList();
             for (Container c : ordered) {
                 list.add(compoundForSave(c));
             }
-            validateDecodeBudget(list);
             root.put("containers", list);
             ContainerTimelineService.initialize();
             Map<UUID, Map<UUID, String>> recoveryTargets =
@@ -137,7 +138,7 @@ public final class ContainerPersistence {
             if (!recoveryTargets.isEmpty()) {
                 root.put("uuidRecovery", encodeRecoveryTargets(recoveryTargets));
             }
-            AtomicFileWriter.write(file, tempFile -> NbtIo.writeCompressed(root, tempFile));
+            writeVerified(file, root);
             LOGGER.debug("[ContainerPersistence] 已保存容器数据: {}", file);
             pendingAutoSave = false;
             PersistenceSaveStatus.reportSuccess(PersistenceSaveStatus.Domain.CONTAINER,
@@ -209,13 +210,19 @@ public final class ContainerPersistence {
             }
 
             NbtCompound root = NbtIo.readCompressed(file, NbtSizeTracker.of(MAX_TRACKED_NBT_BYTES));
-            NbtList list = root.getList("containers").orElseGet(NbtList::new);
+            NbtList list = containerList(root);
             DecodedContainers decoded = decodeContainers(list);
             Map<UUID, Map<UUID, String>> recoveryTargets = mergeRecoveryTargets(
                 decodeRecoveryTargets(root.getCompound("uuidRecovery").orElseGet(NbtCompound::new)),
                 decoded.recoveryTargets());
             if (retainingCurrentWorld) manager.clear();
             manager.restoreHierarchyBulk(decoded.roots());
+            int conflicts = manager.countOwnershipConflicts();
+            long unbound = decoded.orderedContainers().stream()
+                    .filter(c -> !c.isGroup() && c.getBlockCount() > 0 && c.getLevelKey() == null).count();
+            if (conflicts > 0 || unbound > 0) {
+                LOGGER.warn("[ContainerPersistence] 归属重叠坐标 {} 个，未绑定维度的非空容器 {} 个。保留原归属，请检查维度绑定。", conflicts, unbound);
+            }
 
             // 容器存档先于时间线加载。映射保留在服务中，时间线模型绑定或重载时再统一应用。
             // 修复后的容器存档可能在同一世界初始化流程中再次加载；此时不能丢掉仍待时间线消费的映射。
@@ -364,11 +371,47 @@ public final class ContainerPersistence {
         return merged;
     }
 
-    /**
-     * 解码整份容器列表并显式记录重复 ID 的恢复目标。
-     * <p>父引用只有 UUID，没有 occurrence 信息；若父 ID 重复，则无法唯一确定目标，
-     * 因此将子节点隔离为根节点，而不是随机挂到某个同 ID 容器下。</p>
-     */
+    static NbtList containerList(NbtCompound root) {
+        if (root.contains("schemaVersion") && !(root.get("schemaVersion") instanceof net.minecraft.nbt.NbtInt))
+            throw new IllegalArgumentException("Invalid container schema version");
+        int version = root.getInt("schemaVersion", 0);
+        if (version < 0 || version > SCHEMA_VERSION)
+            throw new IllegalArgumentException("Unsupported container schema: " + version);
+        return root.getList("containers").orElseThrow(() ->
+                new IllegalArgumentException("Missing or invalid containers list"));
+    }
+
+    static void writeVerified(Path file, NbtCompound root) throws java.io.IOException {
+        writeVerified(file, root, MAX_TRACKED_NBT_BYTES);
+    }
+
+    static void writeVerified(Path file, NbtCompound root, long byteLimit) throws java.io.IOException {
+        validateDecodeBudget(containerList(root));
+        AtomicFileWriter.write(file, temporary -> {
+            NbtIo.writeCompressed(root, temporary);
+            // Check the same decompressed NBT budget as load, before replacing the last good file.
+            var restored = NbtIo.readCompressed(temporary, NbtSizeTracker.of(byteLimit));
+            if (!root.equals(restored)) throw new java.io.IOException("Container NBT round-trip mismatch");
+        });
+    }
+
+    private static int checkedEntries(NbtCompound tag, String key, int index) {
+        if (!tag.contains(key)) return 0; // Groups and legacy files may omit these lists.
+        var entries = tag.getList(key).orElseThrow(() ->
+                new IllegalArgumentException("Invalid " + key + " list in container " + index));
+        if (entries.size() > MAX_ENTRIES_PER_CONTAINER)
+            throw new IllegalArgumentException("Too many " + key + " in container " + index);
+        boolean blocks = key.equals("blocks");
+        for (var element : entries) {
+            if (blocks ? !(element instanceof NbtLong)
+                    : !(element instanceof NbtCompound snap && snap.get("pos") instanceof NbtLong
+                        && snap.get("state") instanceof NbtCompound state && state.getString("name").isPresent()
+                        && (!snap.contains("be") || snap.get("be") instanceof NbtCompound)))
+                throw new IllegalArgumentException("Invalid " + key + " entry in container " + index);
+        }
+        return entries.size();
+    }
+
     private static void validateDecodeBudget(NbtList list) {
         if (list.size() > MAX_CONTAINERS) {
             throw new IllegalArgumentException("Too many containers in save: " + list.size());
@@ -376,12 +419,9 @@ public final class ContainerPersistence {
         long totalEntries = 0;
         for (int i = 0; i < list.size(); i++) {
             NbtCompound tag = list.getCompound(i).orElse(null);
-            if (tag == null) continue;
-            int blocks = tag.getList("blocks").map(NbtList::size).orElse(0);
-            int snapshots = tag.getList("snapshots").map(NbtList::size).orElse(0);
-            if (blocks > MAX_ENTRIES_PER_CONTAINER || snapshots > MAX_ENTRIES_PER_CONTAINER) {
-                throw new IllegalArgumentException("Too many entries in container " + i);
-            }
+            if (tag == null) throw new IllegalArgumentException("Invalid container at index " + i);
+            int blocks = checkedEntries(tag, "blocks", i);
+            int snapshots = checkedEntries(tag, "snapshots", i);
             totalEntries += (long) blocks + snapshots;
             if (totalEntries > MAX_TOTAL_BLOCK_ENTRIES) {
                 throw new IllegalArgumentException("Too many block entries in container save");
@@ -389,6 +429,11 @@ public final class ContainerPersistence {
         }
     }
 
+    /**
+     * 解码整份容器列表并显式记录重复 ID 的恢复目标。
+     * <p>父引用只有 UUID，没有 occurrence 信息；若父 ID 重复，则无法唯一确定目标，
+     * 因此将子节点隔离为根节点，而不是随机挂到某个同 ID 容器下。</p>
+     */
     static DecodedContainers decodeContainers(NbtList list) {
         validateDecodeBudget(list);
         Map<UUID, Container> containersById = new LinkedHashMap<>();
