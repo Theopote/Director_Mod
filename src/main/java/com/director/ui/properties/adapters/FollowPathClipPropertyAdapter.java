@@ -114,6 +114,20 @@ public final class FollowPathClipPropertyAdapter implements IPropertyAdapter<Fol
         return false;
     }
 
+    private static String bone(String label, String selected, java.util.UUID actor, float time) {
+        if (ImGui.beginCombo(tr(label), selected == null ? tr("baseAnchor") : selected)) try {
+            if (ImGui.selectable(tr("baseAnchor"), selected == null)) return null;
+            var sample = actor == null ? null : com.director.actor.runtime.ActorRuntimeController
+                    .getInstance().sampleCameraTarget(actor, time);
+            if (sample == null || sample.world() == null) ImGui.textDisabled(tr("noBones"));
+            else for (var bone : sample.world().rig().bones()) {
+                if (ImGui.selectable(bone.displayName() + " · " + bone.id(), bone.id().equals(selected)))
+                    return bone.id();
+            }
+        } finally { ImGui.endCombo(); }
+        return selected;
+    }
+
     public boolean renderProperties(FollowPathClip clip) {
         var model = DirectorServices.get().containerTimeline().getTimelineModel();
         float time = model == null ? clip.getStartTime() : model.getCurrentTime();
@@ -122,6 +136,13 @@ public final class FollowPathClipPropertyAdapter implements IPropertyAdapter<Fol
         changed |= CameraLookAtActorProperty.picker(clip.aimActorId(), clip::setAimActorId,
                 "gui.director.camera.follow.aimActor", "gui.director.camera.follow.same");
         var aim = choose("aim", clip.aim);
+        var positionBone = bone("positionBone", clip.positionBone, clip.getLookAtActorId(), time);
+        var aimBone = bone("aimBone", clip.aimBone,
+                clip.aimActorId() == null ? clip.getLookAtActorId() : clip.aimActorId(), time);
+        changed |= !java.util.Objects.equals(positionBone, clip.positionBone)
+                || !java.util.Objects.equals(aimBone, clip.aimBone);
+        clip.positionBone = positionBone;
+        clip.aimBone = aimBone;
         float[] smoothing = {clip.smoothing()};
         if (ImGui.dragFloat(tr("smoothing"), smoothing, .01f, 0, 2, "%.2f")) {
             clip.setSmoothing(smoothing[0]);

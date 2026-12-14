@@ -76,7 +76,7 @@ public final class CameraTrackSampler {
     private final BiFunction<UUID, Float, Vec3d> actorEyeAt;
 
     public CameraTrackSampler() {
-        this(() -> CameraSample.EMPTY.fov());
+        this(CameraSample.EMPTY::fov);
     }
 
     CameraTrackSampler(DoubleSupplier defaultFov) {
@@ -206,7 +206,7 @@ public final class CameraTrackSampler {
      * 注意：建议使用 tick() 方法进行统一的播放驱动。
      * 此方法保留用于 Scrubbing 等需要直接采样的场景。
      * 
-     * @param timeSeconds 时间（秒）
+     * @param clip 时间（秒）
      * @return 如果成功采样则返回 CameraSample，否则返回 empty
      */
     private static boolean hasExplicitEntry(CameraPathClip clip) {

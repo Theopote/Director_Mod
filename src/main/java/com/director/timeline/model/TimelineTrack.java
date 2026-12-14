@@ -68,6 +68,10 @@ public class TimelineTrack {
     // ========== 摄像机属性（仅对摄像机轨道有效）==========
     /** 摄像机视口配置（画幅比例、安全区、预览分辨率等） */
     private CameraViewportProfile cameraViewportProfile;
+
+    public void copyCameraViewportFrom(TimelineTrack source) {
+        cameraViewportProfile = source.getCameraViewportProfile().copy();
+    }
     private List<Float> cameraCutTimes = List.of();
 
     public List<Float> getCameraCutTimes() {

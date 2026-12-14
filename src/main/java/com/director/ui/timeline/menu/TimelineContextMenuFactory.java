@@ -904,6 +904,22 @@ public class TimelineContextMenuFactory {
                 .separator()
                 ;
 
+        if (clip instanceof com.director.timeline.model.camera.path.FollowPathClip follow) {
+            for (int fps : new int[]{30, 60}) {
+                builder.item(tr("gui.director.camera.follow.bake") + " · " + fps + " FPS", () -> {
+                    var baked = com.director.timeline.playback.camera.FollowCameraBaker.bake(
+                            track, follow, fps, follow.getName() + " · " + fps + " FPS");
+                    if (baked.isPresent()) {
+                        commandHistory.executeCommand(new com.director.ui.timeline.commands.AddTrackCommand(model, baked.get()));
+                    } else {
+                        var client = net.minecraft.client.MinecraftClient.getInstance();
+                        if (client != null && client.inGameHud != null) client.inGameHud.setOverlayMessage(
+                                net.minecraft.text.Text.translatable("gui.director.camera.follow.bakeFailed"), false);
+                    }
+                });
+            }
+            builder.separator();
+        }
         if (clip instanceof CustomPathClip customPathClip) {
             builder.item(tr(DirectorLang.Timeline.ContextMenu.ADD_CAMERA_KEYFRAME), () -> {
                 float currentTime = Math.max(customPathClip.getStartTime(),

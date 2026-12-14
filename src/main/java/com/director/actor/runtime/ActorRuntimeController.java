@@ -433,11 +433,15 @@ public final class ActorRuntimeController {
 
     /** Committed same-time eye anchor without spawning previews or resolving target gaze. */
     public Vec3d sampleHistoricalActorEye(UUID id,float time) {
-        var target = sampleCameraTarget(id, time);
+        var target = sampleCameraTarget(id, time, false);
         return target == null ? null : target.eyes();
     }
 
     public Target sampleCameraTarget(UUID id, float time) {
+        return sampleCameraTarget(id, time, true);
+    }
+
+    private Target sampleCameraTarget(UUID id, float time, boolean includeBones) {
         if(timelineSource==null || actorRegistry==null || id==null || !Float.isFinite(time) || time<0 || actorRegistry.getActor(id).isEmpty()) return null;
         for(var track:timelineSource.getTracks()) {
             var payload=track.getActorTrackPayload();
@@ -455,11 +459,12 @@ public final class ActorRuntimeController {
                 float eye=com.director.actor.ActorEyeHeight.scaled(sampled.actor().getType(),value.scale.y);
                 var anchor=ActorRootTransform.basis(value.position,value.rotation.x,value.rotation.y,value.rotation.z)
                         .transformPosition(new org.joml.Vector3f(0,eye,0));
-                return new Target(feet, new Vec3d(anchor.x,anchor.y,anchor.z), value.rotation.x);
+                return new Target(feet, new Vec3d(anchor.x,anchor.y,anchor.z), value.rotation.x,
+                        includeBones ? ActorWorldPoseEvaluator.resolve(sampled.pose(), value.position, value.rotation, value.scale, player) : null, null);
             }
             var world=ActorWorldPoseEvaluator.resolve(sampled.pose(),value.position,value.rotation,value.scale,player);
             var eye=ActorWorldPoseEvaluator.eyePosition(sampled.pose(),world,player);
-            return eye==null?null:new Target(feet, new Vec3d(eye.x,eye.y,eye.z), value.rotation.x);
+            return eye==null?null:new Target(feet, new Vec3d(eye.x,eye.y,eye.z), value.rotation.x, includeBones ? world : null, null);
         }
         return null;
     }

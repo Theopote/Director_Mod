@@ -11,6 +11,50 @@ import java.util.Objects;
 
 import static org.junit.jupiter.api.Assertions.*;
 class CameraSystemRegressionTest {
+    @Test void boneAnchorsUseWorldPoseAndSmoothThePositionOnly() {
+        var rig = com.director.actor.rig.skeleton.HumanoidRig.DEFINITION;
+        var clip = new FollowPathClip("F", 0, 4);
+        clip.setLookAtActorId(java.util.UUID.randomUUID());
+        clip.positionBone = rig.bone(0).id();
+        clip.aimBone = rig.bone(1).id();
+        clip.setSmoothing(1);
+        clip.offset = Vec3d.ZERO;
+        java.util.function.BiFunction<java.util.UUID, Float, FollowPathClip.Target> actors = (id, t) -> {
+            var transforms = new org.joml.Matrix4f[rig.boneCount()];
+            for (int i = 0; i < transforms.length; i++) transforms[i] = new org.joml.Matrix4f().translation(t, i, 2);
+            var world = com.director.actor.rig.skeleton.RigWorldPose.fromTransforms(rig, transforms);
+            return new FollowPathClip.Target(Vec3d.ZERO, new Vec3d(0, 3, 0), 0, world, null);
+        };
+        var shot = clip.copy().sample(2, actors);
+        assertEquals(2 - 1.0 / 3, shot.getPosition().x, 1e-5);
+        assertEquals(new Vec3d(2, 1, 2), shot.getLookAt());
+        clip.aimBone = "missing";
+        assertEquals(new Vec3d(0, 3, 0), clip.sample(2, actors).getLookAt());
+    }
+
+    @Test void bakingKeepsSourceAndMatchesSampledPositionAndLens() {
+        var source = new TimelineTrack("C", TrackType.CAMERA);
+        var clip = new FollowPathClip("F", 2, 3);
+        source.addCameraPathClip(clip);
+        var key = key(2, 0);
+        key.setFov(52);
+        source.addAutomationKeyframe(key);
+        assertTrue(FollowCameraBaker.bake(source, clip, 30, "B").isEmpty());
+        clip.bindEntity(java.util.UUID.randomUUID());
+        clip.record(0, new FollowPathClip.Target(Vec3d.ZERO, new Vec3d(0, 2, 0), 0));
+        clip.record(1, new FollowPathClip.Target(new Vec3d(8, 0, 0), new Vec3d(8, 2, 0), 90));
+        clip.setSmoothing(.25f);
+        var baked = FollowCameraBaker.bake(source, clip, 60, "B").orElseThrow();
+        assertSame(clip, source.findActivePathClip(2));
+        var custom = assertInstanceOf(CustomPathClip.class, baked.findActivePathClip(2));
+        assertEquals(61, custom.getKeyframes().size());
+        var sample = custom.sampleCamera(2.5f);
+        assertEquals(52, sample.fov(), 1e-4);
+        assertEquals(0, clip.sample(2.5f).getPosition().distanceTo(sample.position()), 1e-4);
+        assertEquals(-clip.sample(2.5f).getDirection().x,
+                Math.sin(Math.toRadians(sample.yaw())) * Math.cos(Math.toRadians(sample.pitch())), 1e-4);
+    }
+
     @Test void followSmoothingIsSeekIndependentAndAimUsesCurrentTime() {
         var clip = new FollowPathClip("F", 2, 8);
         var a = java.util.UUID.randomUUID();
@@ -101,6 +145,8 @@ class CameraSystemRegressionTest {
         follow.put(.25f, new Vec3d(2, 3, 4));
         follow.bindEntity(java.util.UUID.randomUUID());
         follow.easing = FollowPathClip.Easing.SMOOTH;
+        follow.positionBone = "root";
+        follow.aimBone = "head";
         follow.setSmoothing(.35f);
         follow.setAimActorId(java.util.UUID.randomUUID());
         follow.record(0, new FollowPathClip.Target(Vec3d.ZERO, new Vec3d(0, 2, 0), 170));
@@ -127,6 +173,8 @@ class CameraSystemRegressionTest {
         assertEquals(orbit.drive, o.drive);
         assertEquals(orbit.turns, o.turns);
         assertTrue(o.centerOnActor);
+        assertEquals(follow.positionBone, f.positionBone);
+        assertEquals(follow.aimBone, f.aimBone);
         assertEquals(follow.motion(), f.motion());
         assertEquals(follow.aimActorId(), f.aimActorId());
         assertEquals(follow.smoothing(), f.smoothing());

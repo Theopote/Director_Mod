@@ -540,7 +540,7 @@ public class TimelineModelPersistence {
     public record CameraTargetDTO(double x, double y, double z, double eyeX, double eyeY, double eyeZ, float yaw) {}
 
     public static final class PathClipDTO {
-        public String followEntity, aimActorId, offsetEasing;
+        public String followEntity, aimActorId, offsetEasing, positionBone, aimBone;
         public Float followSmoothing;
         public java.util.Map<Float, CameraTargetDTO> motion;
         public String anchor, aim, orbitDrive;
@@ -948,6 +948,8 @@ public class TimelineModelPersistence {
                             follow.motion().forEach((t, v) -> pathClipDTO.motion.put(t, new CameraTargetDTO(
                                     v.feet().x, v.feet().y, v.feet().z, v.eyes().x, v.eyes().y, v.eyes().z, v.yaw())));
                         }
+                        pathClipDTO.positionBone = follow.positionBone;
+                        pathClipDTO.aimBone = follow.aimBone;
                         pathClipDTO.anchor = follow.anchor.name();
                         pathClipDTO.aim = follow.aim.name();
                         if (follow.aimActorId() != null) pathClipDTO.aimActorId = follow.aimActorId().toString();
@@ -1543,6 +1545,8 @@ public class TimelineModelPersistence {
                                     ParseUtils.setEnumIfValid(pathClipDTO.anchor, com.director.timeline.model.camera.path.FollowPathClip.Anchor.class, "anchor", v -> follow.anchor = v);
                                 if (pathClipDTO.aim != null)
                                     ParseUtils.setEnumIfValid(pathClipDTO.aim, com.director.timeline.model.camera.path.FollowPathClip.Anchor.class, "aim", v -> follow.aim = v);
+                                follow.positionBone = pathClipDTO.positionBone;
+                                follow.aimBone = pathClipDTO.aimBone;
                                 follow.setAimActorId(ParseUtils.uuidOrNull(pathClipDTO.aimActorId, "aimActorId"));
                                 if (pathClipDTO.offsetEasing != null)
                                     ParseUtils.setEnumIfValid(pathClipDTO.offsetEasing,

@@ -10,7 +10,21 @@ import net.minecraft.util.math.Vec3d;
 /** Offset keys are normalized to clip duration, so moving or stretching preserves framing. */
 public final class FollowPathClip extends CameraPathClip {
     public enum Anchor { BODY, EYES, FEET }
-    public record Target(Vec3d feet, Vec3d eyes, float yaw) {
+    public String positionBone;
+    public String aimBone;
+
+    public record Target(Vec3d feet, Vec3d eyes, float yaw,
+                         com.director.actor.rig.skeleton.RigWorldPose world, Vec3d filteredPosition) {
+        public Target(Vec3d feet, Vec3d eyes, float yaw) { this(feet, eyes, yaw, null, null); }
+
+        public Vec3d anchor(Anchor fallback, String bone) {
+            if (world != null && bone != null && world.rig().findBoneIndex(bone) >= 0) {
+                var p = world.position(bone);
+                if (p.isFinite()) return new Vec3d(p.x, p.y, p.z);
+            }
+            return anchor(fallback);
+        }
+
         public Vec3d anchor(Anchor anchor) {
             return switch (anchor) {
                 case FEET -> feet;
@@ -106,8 +120,12 @@ public final class FollowPathClip extends CameraPathClip {
         };
     }
 
+    private Vec3d origin(Target target) {
+        return target.filteredPosition() != null ? target.filteredPosition() : target.anchor(anchor, positionBone);
+    }
+
     public Vec3d relative(Vec3d camera, Target target) {
-        var delta = camera.subtract(target.anchor(anchor));
+        var delta = camera.subtract(origin(target));
         return local ? delta.rotateY((float)Math.toRadians(target.yaw())) : delta;
     }
 
@@ -115,7 +133,7 @@ public final class FollowPathClip extends CameraPathClip {
         if (target == null) return new CameraPathSample(fallback, null);
         var value = offsetAt(getNormalizedTime(time));
         if (local) value = value.rotateY((float)Math.toRadians(-target.yaw()));
-        return new CameraPathSample(target.anchor(anchor).add(value), target.anchor(aim));
+        return new CameraPathSample(origin(target).add(value), target.anchor(aim, aimBone));
     }
 
     @Override public CameraPathSample sample(float time) {
@@ -140,7 +158,8 @@ public final class FollowPathClip extends CameraPathClip {
             float fraction = (float) w / weight;
             result = new Target(result.feet().lerp(older.feet(), fraction),
                     result.eyes().lerp(older.eyes(), fraction),
-                    result.yaw() + (unwrapped - result.yaw()) * fraction);
+                    result.yaw() + (unwrapped - result.yaw()) * fraction, null,
+                    origin(result).lerp(origin(older), fraction));
         }
         return result;
     }
@@ -158,7 +177,7 @@ public final class FollowPathClip extends CameraPathClip {
                 ? current : actors.apply(aimActorId, at);
         if (aimTarget == null) aimTarget = current;
         var shot = evaluate(at, reference);
-        return aimTarget == null ? shot : new CameraPathSample(shot.getPosition(), aimTarget.anchor(aim));
+        return aimTarget == null ? shot : new CameraPathSample(shot.getPosition(), aimTarget.anchor(aim, aimBone));
     }
 
     @Override public CameraPathType getPathType() { return CameraPathType.FOLLOW; }
@@ -166,6 +185,8 @@ public final class FollowPathClip extends CameraPathClip {
         var copy = new FollowPathClip(getName(), getStartTime(), getEndTime());
         copy.setEnabled(isEnabled());
         copy.setLookAtActorId(getLookAtActorId());
+        copy.positionBone = positionBone;
+        copy.aimBone = aimBone;
         copy.anchor = anchor;
         copy.aim = aim;
         copy.aimActorId = aimActorId;

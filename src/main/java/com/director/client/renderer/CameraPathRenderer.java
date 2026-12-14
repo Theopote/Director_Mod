@@ -114,15 +114,15 @@ public final class CameraPathRenderer {
         
         // ⭐ 检查是否有可渲染的内容（关键帧或围绕轨迹）
         boolean hasKeyframes = !pathManager.isEmpty();
-        boolean hasOrbitPaths = hasOrbitPathsToRender();
+        boolean hasProceduralPaths = hasProceduralPathsToRender();
         
-        if (!hasKeyframes && !hasOrbitPaths) {
+        if (!hasKeyframes && !hasProceduralPaths) {
             LOGGER.debug("[CameraPathRenderer] 没有可渲染的数据（关键帧: {}, 围绕轨迹: {}）", false, false);
             return;
         }
         
         LOGGER.debug("[CameraPathRenderer] 开始渲染轨迹（关键帧数: {}, 围绕轨迹: {}）", 
-                pathManager.getKeyframes().size(), hasOrbitPaths);
+                pathManager.getKeyframes().size(), hasProceduralPaths);
         MinecraftClient client = MinecraftClient.getInstance();
         float tickDelta = client != null && client.getRenderTickCounter() != null
                 ? client.getRenderTickCounter().getTickProgress(false)
@@ -146,9 +146,9 @@ public final class CameraPathRenderer {
         
         // ⭐ 检查是否有可渲染的内容（关键帧或围绕轨迹）
         boolean hasKeyframes = pathManager != null && !pathManager.isEmpty();
-        boolean hasOrbitPaths = hasOrbitPathsToRender();
+        boolean hasProceduralPaths = hasProceduralPathsToRender();
         
-        if (!hasKeyframes && !hasOrbitPaths) {
+        if (!hasKeyframes && !hasProceduralPaths) {
             return;
         }
 
@@ -169,7 +169,7 @@ public final class CameraPathRenderer {
 
         // ⭐ 如果既没有路径点也没有关键帧，且没有围绕轨迹，则不渲染
         // 注意：即使没有关键帧，如果有围绕轨迹，也应该继续渲染
-        if (pathPoints.size() < 2 && keyframes.isEmpty() && !hasOrbitPaths) {
+        if (pathPoints.size() < 2 && keyframes.isEmpty() && !hasProceduralPaths) {
             LOGGER.debug("[CameraPathRenderer] 没有可渲染的数据（路径点: {}, 关键帧: {}, 围绕轨迹: {}）",
                     pathPoints.size(), 0, false);
             return;
@@ -538,7 +538,7 @@ public final class CameraPathRenderer {
     /**
      * ⭐ 检查是否有围绕轨迹需要渲染
      */
-    private boolean hasOrbitPathsToRender() {
+    private boolean hasProceduralPathsToRender() {
         TimelineCameraController controller = TimelineCameraController.getInstance();
 
         TimelineTrack activeTrack = controller.getActiveCameraTrack();
@@ -548,16 +548,43 @@ public final class CameraPathRenderer {
 
         List<CameraPathClip> pathClips = activeTrack.getCameraPathClips();
         for (CameraPathClip clip : pathClips) {
-            if (clip instanceof OrbitPathClip) {
+            if (clip instanceof OrbitPathClip || clip instanceof com.director.timeline.model.camera.path.FollowPathClip) {
                 return true;
             }
         }
         return false;
     }
 
-    /**
-     * ⭐ 渲染所有 PathClip（Orbit, Dolly, Crane）
-     */
+    private final Vec3d[] followPreview = new Vec3d[33];
+    private java.util.UUID previewClip;
+    private int previewCursor;
+
+    private void renderFollowPreview(VertexConsumerProvider consumers, Matrix4f matrix, Vec3d cameraPos,
+                                     com.director.timeline.model.camera.path.FollowPathClip clip) {
+        if (!clip.isEnabled() || com.director.core.DirectorServices.get().uiSelection().getCurrentSelection() != clip)
+            return;
+        if (!clip.getId().equals(previewClip)) {
+            java.util.Arrays.fill(followPreview, null);
+            previewClip = clip.getId();
+            previewCursor = 0;
+        }
+        // A full trail may need hundreds of historical actor evaluations. Spread work over frames.
+        for (int n = 0; n < 3; n++) {
+            int i = previewCursor;
+            previewCursor = (i + 1) % followPreview.length;
+            float time = clip.getStartTime() + clip.getDuration() * i / (followPreview.length - 1);
+            var target = clip.positionTargetAt(Math.min(time, Math.nextDown(clip.getEndTime())));
+            followPreview[i] = target == null ? null : clip.evaluate(time, target).getPosition();
+        }
+        var consumer = consumers.getBuffer(RenderLayer.getLines());
+        for (int i = 1; i < followPreview.length; i++) {
+            var a = followPreview[i - 1];
+            var b = followPreview[i];
+            if (a != null && b != null && a.squaredDistanceTo(b) > 1e-10)
+                drawWorldLine(consumer, matrix, cameraPos, a, b, .84f, .57f, 1f, .9f);
+        }
+    }
+
     private void renderPathClips(VertexConsumerProvider consumers, Matrix4f matrix, Vec3d cameraPos) {
         TimelineCameraController controller = TimelineCameraController.getInstance();
 
@@ -585,6 +612,8 @@ public final class CameraPathRenderer {
             if (clip instanceof OrbitPathClip orbitClip) {
                 orbitCount++;
                 renderOrbitPath(consumers, matrix, cameraPos, orbitClip);
+            } else if (clip instanceof com.director.timeline.model.camera.path.FollowPathClip follow) {
+                renderFollowPreview(consumers, matrix, cameraPos, follow);
             } else if (clip instanceof DollyPathClip dollyClip) {
                 dollyCount++;
                 renderDollyPath(consumers, matrix, cameraPos, dollyClip);
