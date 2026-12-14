@@ -65,15 +65,15 @@ public final class StaticSectionMeshRenderer {
         }
     }
 
-    static Set<BlockPos> draw(ClientWorld world, MatrixStack matrices, Collection<RenderEntry> entries,
+    static StaticMeshMembership.Handled draw(ClientWorld world, MatrixStack matrices, Collection<RenderEntry> entries,
             Map<TimelineClip, Map<BlockPos, BlockState>> states, Map<TimelineClip, WholeContainerRenderView> views,
             Set<BlockPos> excluded, Predicate<RenderEntry> stationaryOpaque) {
-        if (IrisTerrainCompat.shaderPackInUse() || states.isEmpty()) return Set.of();
+        if (IrisTerrainCompat.shaderPackInUse() || states.isEmpty()) return new StaticMeshMembership.Handled();
         if (instance == null) instance = new StaticSectionMeshRenderer();
         return instance.render(world, matrices, entries, states, views, excluded, stationaryOpaque);
     }
 
-    private Set<BlockPos> render(ClientWorld currentWorld, MatrixStack matrices, Collection<RenderEntry> entries,
+    private StaticMeshMembership.Handled render(ClientWorld currentWorld, MatrixStack matrices, Collection<RenderEntry> entries,
             Map<TimelineClip, Map<BlockPos, BlockState>> states, Map<TimelineClip, WholeContainerRenderView> views,
             Set<BlockPos> excluded, Predicate<RenderEntry> stationaryOpaque) {
         if (world != currentWorld) failureAttempts = 0;
@@ -90,8 +90,8 @@ public final class StaticSectionMeshRenderer {
             stableSince = System.nanoTime(); failed = false;
         }
         // Do not repeatedly tessellate/upload while world restoration or lighting is still changing.
-        if (failed || System.nanoTime() - stableSince < 100_000_000L) return Set.of();
-        var groups = new LinkedHashMap<TimelineClip, Map<Long, List<RenderEntry>>>();
+        if (failed || System.nanoTime() - stableSince < 100_000_000L) return new StaticMeshMembership.Handled();
+        var groups = new LinkedHashMap<TimelineClip, StaticMeshMembership.Groups>();
         for (var entry : entries) {
             if (!stationaryOpaque.test(entry) || entry.clip() == null || excluded.contains(entry.pos())
                     || entry.clip().getAnimationConfigForEditing() == null || entry.clip().getAnimationConfigForEditing().isWholeContainer()
@@ -99,14 +99,12 @@ public final class StaticSectionMeshRenderer {
                     || entry.blockState().getRenderType() != BlockRenderType.MODEL || entry.blockState().hasBlockEntity()
                     || !entry.blockState().getFluidState().isEmpty()
                     || RenderLayers.getBlockLayer(entry.blockState()) != BlockRenderLayer.SOLID) continue;
-            long section = ChunkSectionPos.asLong(entry.pos().getX() >> 4, entry.pos().getY() >> 4, entry.pos().getZ() >> 4);
-            groups.computeIfAbsent(entry.clip(), ignored -> new LinkedHashMap<>())
-                    .computeIfAbsent(section, ignored -> new ArrayList<>()).add(entry);
+            groups.computeIfAbsent(entry.clip(), ignored -> new StaticMeshMembership.Groups()).addEntry(entry);
         }
         // Release clips that no longer contribute eligible geometry before admitting new meshes.
         for (var clip : new ArrayList<>(assemblies.keySet()))
             if (!groups.containsKey(clip)) remove(clip);
-        var handled = new HashSet<BlockPos>();
+        var handled = new StaticMeshMembership.Handled();
         int built = 0;
         long deadline = System.nanoTime() + 2_000_000L;
         var layer = RenderLayer.getSolid();
@@ -143,18 +141,18 @@ public final class StaticSectionMeshRenderer {
             }
             retainedPositions += snapshot.size() - previousSize;
             // Use current entries even for off-screen sections. Never retain old frame snapshots.
-            for (var section : group.getValue().entrySet()) {
-                if (activeProjection != null && !sectionVisible(frustum, section.getKey())) {
+            for (var section : group.getValue().long2ObjectEntrySet()) {
+                if (activeProjection != null && !sectionVisible(frustum, section.getLongKey())) {
                     // Suppress the native fallback too; it would redraw the culled section.
-                    for (var entry : section.getValue()) handled.add(entry.pos());
+                    handled.include(assembly.membership, section.getLongKey());
                     continue;
                 }
-                var mesh = assembly.meshes.get(section.getKey());
+                var mesh = assembly.meshes.get(section.getLongKey());
                 var invalidation = com.director.core.container.visibility.ClientSectionInvalidation.getInstance();
-                if (mesh != null && !invalidation.unchanged(currentWorld, section.getKey(),
-                        assembly.lightTokens.get(section.getKey()))) {
-                    gpu.invalidate(mesh.key()); assembly.meshes.remove(section.getKey());
-                    assembly.lightTokens.remove(section.getKey()); mesh = null;
+                if (mesh != null && !invalidation.unchanged(currentWorld, section.getLongKey(),
+                        assembly.lightTokens.get(section.getLongKey()))) {
+                    gpu.invalidate(mesh.key()); assembly.meshes.remove(section.getLongKey());
+                    assembly.lightTokens.remove(section.getLongKey()); mesh = null;
                 }
                 if (mesh != null && mesh.indices() < 0) {
                     if (!gpu.hasCapacity(mesh.bytes())) continue;
@@ -163,9 +161,9 @@ public final class StaticSectionMeshRenderer {
                 if (mesh != null && mesh.indices() > 0 && gpu.get(mesh.key()) == null) mesh = null;
                 if (mesh == null) {
                     if (built >= 2 || built > 0 && System.nanoTime() >= deadline) continue;
-                    Object beforeBuild = invalidation.token(currentWorld, section.getKey());
+                    Object beforeBuild = invalidation.token(currentWorld, section.getLongKey());
                     try {
-                        mesh = build(clip, assembly, section.getKey(), section.getValue(), views.get(clip), layer);
+                        mesh = build(clip, assembly, section.getLongKey(), section.getValue(), views.get(clip), layer);
                     } catch (RuntimeException failure) {
                         failed = true;
                         failureAttempts++;
@@ -178,20 +176,20 @@ public final class StaticSectionMeshRenderer {
                     built++; builds++;
                     if (mesh == null) continue;
                     // Never certify a mesh with a token issued after its world reads.
-                    if (!invalidation.unchanged(currentWorld, section.getKey(), beforeBuild)) {
+                    if (!invalidation.unchanged(currentWorld, section.getLongKey(), beforeBuild)) {
                         gpu.invalidate(mesh.key());
                         continue;
                     }
-                    assembly.meshes.put(section.getKey(), mesh);
-                    assembly.lightTokens.put(section.getKey(), beforeBuild);
+                    assembly.meshes.put(section.getLongKey(), mesh);
+                    assembly.lightTokens.put(section.getLongKey(), beforeBuild);
                 } else hits++;
                 if (mesh.indices() < 0) continue;
-                var origin = ChunkSectionPos.from(section.getKey()).getMinPos();
+                var origin = ChunkSectionPos.from(section.getLongKey()).getMinPos();
                 var transform = sectionTransform(com.mojang.blaze3d.systems.RenderSystem.getModelViewMatrix(),
                         matrices.peek().getPositionMatrix(), origin);
                 try {
                     if (mesh.indices() == 0 || gpu.draw(mesh.key(), layer, MinecraftClient.getInstance().getFramebuffer(), transform, mesh.indices()))
-                        for (var entry : section.getValue()) handled.add(entry.pos());
+                        handled.include(assembly.membership, section.getLongKey());
                 } catch (RuntimeException failure) {
                     failed = true;
                         failureAttempts++;

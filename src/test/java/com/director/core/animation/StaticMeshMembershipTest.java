@@ -69,4 +69,30 @@ class StaticMeshMembershipTest {
         assertTrue(membership.matches(Map.of()));
         assertEquals(Set.of(0L), membership.update(initial, Map.of(), Map.of()));
     }
+
+    @Test void sharedSectionCombinesOnlyDrawnClipsWithoutMutatingMembership() {
+        var handled = new StaticMeshMembership.Handled();
+        var groups = new StaticMeshMembership.Groups();
+        groups.addEntry(entry(-1));
+        groups.addEntry(entry(15));
+        var first = new StaticMeshMembership(groups);
+        long section = net.minecraft.util.math.ChunkSectionPos.asLong(-1, 0, 0);
+        handled.include(first, section);
+        assertTrue(handled.contains(entry(-1).pos()));
+        assertFalse(handled.contains(entry(15).pos()));
+        for (int x : new int[]{-16, -8}) {
+            var extra = new StaticMeshMembership.Groups();
+            extra.addEntry(entry(x));
+            handled.include(new StaticMeshMembership(extra), section);
+        }
+        for (int x : new int[]{-1, -16, -8}) assertTrue(handled.contains(entry(x).pos()));
+        assertFalse(handled.contains(new BlockPos(-1, 1, 0)));
+        assertFalse(handled.contains(new BlockPos(-1, 0, 1)));
+        assertFalse(handled.contains(entry(-2).pos()));
+        assertFalse(handled.contains(entry(15).pos()));
+        assertTrue(first.matches(groups));
+        var next = new StaticMeshMembership.Handled();
+        next.include(first, section);
+        assertFalse(next.contains(entry(-16).pos()));
+    }
 }

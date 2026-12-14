@@ -4,6 +4,7 @@ import com.director.core.animation.sequence.*;
 import com.director.core.container.AnimationMode;
 import com.director.core.container.Container;
 import net.minecraft.util.math.BlockPos;
+import com.director.core.container.visibility.BlockVisualStateManager.RenderEntry;
 
 import java.lang.management.ManagementFactory;
 import java.util.*;
@@ -17,6 +18,7 @@ public final class BlockAnimationBenchmark {
         var blocks = new ArrayList<BlockPos>(100_000);
         for (int i = 0; i < 100_000; i++) blocks.add(new BlockPos(i % 100, i / 10000, i / 100 % 100));
         Collections.shuffle(blocks, new Random(42));
+        measureMeshes(blocks);
         var container = new Container("benchmark");
         container.addBlocks(blocks);
         var params = new SequenceParameters();
@@ -47,6 +49,28 @@ public final class BlockAnimationBenchmark {
             }
             System.out.println(mode.name() + " digest=" + hash);
         }
+    }
+
+    private static void measureMeshes(List<BlockPos> blocks) {
+        var entries = new ArrayList<RenderEntry>();
+        var states = new HashMap<BlockPos, Integer>();
+        for (var pos : blocks) {
+            entries.add(new RenderEntry(pos, null, null, null, null, null));
+            states.put(pos, 1);
+        }
+        var previous = new HashMap<>(states);
+        var membership = new StaticMeshMembership(Map.of());
+        measure("mesh-stable-100k", () -> {
+            var groups = new StaticMeshMembership.Groups();
+            for (var entry : entries) groups.addEntry(entry);
+            membership.update(groups, previous, states);
+            var handled = new StaticMeshMembership.Handled();
+            for (var section : groups.long2ObjectEntrySet()) handled.include(membership, section.getLongKey());
+            int count = 0;
+            for (var pos : blocks) if (handled.contains(pos)) count++;
+            if (count != blocks.size()) throw new AssertionError(count);
+            return handled;
+        });
     }
 
     private static void measure(String name, Supplier<?> operation) {
