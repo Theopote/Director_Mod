@@ -39,6 +39,7 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
     private final ImString text = new ImString(512);
     private final ImInt height = new ImInt(), depth = new ImInt(), material = new ImInt();
     private final float[][] position = new float[2][3], angleSize = new float[2][2], tilt = new float[2][2];
+    private final VoxelPresetPanel presetPanel = new VoxelPresetPanel();
     private final VoxelPlacementDialog placement = new VoxelPlacementDialog();
     private VoxelClip owner;
     private VoxelEffects savedEffects, copiedEffects;
@@ -149,6 +150,8 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
                     +" / "+names[copiedEffects.exit().kind().ordinal()]);
         }
         ImGui.textWrapped(tr("presetHint"));
+        var saved = presetPanel.draw(draft);
+        if (saved!=null) commitAnimation(model,clip,saved,"applySavedPreset");
     }
 
     private void reset(VoxelClip clip) {
