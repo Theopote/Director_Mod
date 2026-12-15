@@ -1,6 +1,8 @@
 package com.director.ui.timeline.menu;
 
 import com.director.client.camera.PlayerCameraRecorder;
+import com.director.core.voxel.VoxelClip;
+import com.director.core.voxel.VoxelGraphic;
 import com.director.core.DirectorServices;
 import com.director.i18n.DirectorI18n;
 import com.director.i18n.DirectorLang;
@@ -176,8 +178,8 @@ public class TimelineContextMenuFactory {
             return builder.build();
         }
 
-        // ⭐ 音频片段：简化菜单（只保留基本操作）
-        if (track.getType() == TrackType.AUDIO) {
+        // 音频和体素片段只显示通用操作。
+        if (track.getType() == TrackType.AUDIO || clip instanceof VoxelClip) {
             builder.command(tr(DirectorLang.Timeline.ContextMenu.DUPLICATE_CLIP), new DuplicateClipCommand(model, track, clip), "Ctrl+D")
                    .item(tr(DirectorLang.Timeline.ContextMenu.DELETE_CLIP), () -> deleteClipAndClearSelection(deleteCmd, clip), "Del");
             appendSplit(builder, clip);
@@ -581,6 +583,21 @@ public class TimelineContextMenuFactory {
 
         float time = model.getCurrentTime();
         switch (type) {
+            case VOXEL -> builder.item(tr("gui.director.voxel.create"), () -> {
+                if (track.isLocked() || !model.getTracks().contains(track)) return;
+                var camera = net.minecraft.client.MinecraftClient.getInstance().gameRenderer.getCamera();
+                var pos = camera.getPos().add(net.minecraft.util.math.Vec3d.fromPolar(camera.getPitch(), camera.getYaw()).multiply(8));
+                var pose = new VoxelGraphic.Pose(pos.x, pos.y - .75, pos.z, 180 - camera.getYaw() % 360, .125f);
+                var graphic = VoxelGraphic.create("Director", 12, 1, VoxelGraphic.Material.WHITE, pose, pose);
+                float start = Math.max(0, Math.min(time, model.getDuration() - .1f));
+                if (start != time) model.setCurrentTime(start);
+                var clip = new VoxelClip(graphic.text(), start, Math.min(start + 5, model.getDuration()), graphic);
+                var command = new com.director.ui.timeline.commands.InsertClipCommand(model, track, clip, ignored -> {});
+                if (commandHistory.executeCommand(command) == com.director.ui.timeline.commands.TimelineCommand.Result.APPLIED) {
+                    model.selectItem(clip, false);
+                    DirectorServices.get().uiSelection().setSelection(com.director.ui.selection.SelectionType.CLIP, clip);
+                }
+            }, null, !track.isLocked());
             case CONTAINER -> {
                 // ⚠️ 标记已移至时间标尺右键菜单，不再在轨道右键菜单中显示
                 // if (type.supportsMarkers()) {

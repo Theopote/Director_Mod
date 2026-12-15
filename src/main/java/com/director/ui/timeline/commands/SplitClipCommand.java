@@ -1,5 +1,7 @@
 package com.director.ui.timeline.commands;
 
+import com.director.core.voxel.VoxelClip;
+import com.director.core.voxel.VoxelGraphic;
 import com.director.timeline.model.TimelineClip;
 import com.director.timeline.model.TimelineClipCopies;
 import com.director.timeline.model.TimelineModel;
@@ -23,6 +25,7 @@ public final class SplitClipCommand extends BaseTimelineCommand {
     private final float time;
     private final float originalEnd;
     private final List<ClipKeyframe> originalKeys;
+    private VoxelGraphic originalGraphic;
     private TimelineClip right;
     private boolean applied;
 
@@ -53,6 +56,12 @@ public final class SplitClipCommand extends BaseTimelineCommand {
         if (right == null) {
             right = TimelineClipCopies.copy(clip);
             right.setStartTime(time);
+        }
+        if (clip instanceof VoxelClip left && right instanceof VoxelClip next) {
+            originalGraphic = left.graphic();
+            var boundary = left.sample(time);
+            left.setGraphic(originalGraphic.withPoses(originalGraphic.from(), boundary));
+            next.setGraphic(originalGraphic.withPoses(boundary, originalGraphic.to()));
         }
         clip.setEndTime(time);
         if (!track.addClip(right)) {
@@ -91,6 +100,7 @@ public final class SplitClipCommand extends BaseTimelineCommand {
 
     private void restoreOriginal() {
         clip.setEndTime(originalEnd);
+        if (clip instanceof VoxelClip voxel) voxel.setGraphic(originalGraphic);
         clip.clearKeyframes();
         for (ClipKeyframe key : originalKeys) clip.addKeyframe(key);
     }

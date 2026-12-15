@@ -204,6 +204,7 @@ public final class ClipboardManager {
                 && cutSourceModel.getAllTracks().stream().anyMatch(item -> item.getClips().contains(cutSource))) {
             return false;
         }
+        if ((clip instanceof com.director.core.voxel.VoxelClip) != (track.getType() == TrackType.VOXEL)) return false;
         if (clip instanceof com.director.lighting.LightTimelineClip) return track.getType()==TrackType.LIGHT;
         if (track.getType()==TrackType.LIGHT) return false;
         if (clip instanceof com.director.timeline.model.entity.EntityTimelineClip) return track.getType() == TrackType.ACTOR;

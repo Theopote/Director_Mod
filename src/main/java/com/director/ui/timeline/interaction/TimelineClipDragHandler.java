@@ -473,6 +473,7 @@ public final class TimelineClipDragHandler {
             return false;
         }
         TrackType tt = track.getType();
+        if ((clip instanceof com.director.core.voxel.VoxelClip) != (track.getType() == TrackType.VOXEL)) return false;
         if(clip instanceof com.director.lighting.LightTimelineClip) return tt==TrackType.LIGHT;
         if(tt==TrackType.LIGHT) return false;
         if (clip instanceof com.director.timeline.model.entity.EntityTimelineClip entity) {

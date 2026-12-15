@@ -139,6 +139,7 @@ public class TimelineTrack {
         if (clip == null || this.clips.contains(clip)) {
             return false;
         }
+        if ((clip instanceof com.director.core.voxel.VoxelClip) != (type == TrackType.VOXEL)) return false;
         if ((clip instanceof com.director.lighting.LightTimelineClip) != (type == TrackType.LIGHT)) {
             return false;
         }
@@ -181,6 +182,7 @@ public class TimelineTrack {
     }
 
     private boolean isReplacementClipValid(TimelineClip clip, Set<UUID> boundContainers) {
+        if ((clip instanceof com.director.core.voxel.VoxelClip) != (type == TrackType.VOXEL)) return false;
         if ((clip instanceof com.director.lighting.LightTimelineClip) != (type == TrackType.LIGHT)) return false;
         if (clip instanceof com.director.timeline.model.audio.AudioTimelineClip
                 || clip.getBoundContainerId() == null) return true;

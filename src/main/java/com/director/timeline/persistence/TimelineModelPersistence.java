@@ -467,6 +467,7 @@ public class TimelineModelPersistence {
      * 片段数据传输对象
      */
     public static class ClipDTO {
+        public com.director.core.voxel.VoxelGraphic voxel;
         public String lightId;
         public com.director.lighting.LightTurnOn lightTurnOn;
         public com.director.lighting.LightEffect lightEffect;
@@ -839,6 +840,7 @@ public class TimelineModelPersistence {
             // 保存轨道的所有片段
             for (TimelineClip clip : track.getClips()) {
                 ClipDTO clipDTO = new ClipDTO();
+                if (clip instanceof com.director.core.voxel.VoxelClip voxel) clipDTO.voxel = voxel.graphic();
                 if (clip instanceof com.director.lighting.LightTimelineClip light) {
                     clipDTO.lightId = light.lightId().toString();
                     clipDTO.lightTurnOn = light.turnOn();
@@ -1327,7 +1329,9 @@ public class TimelineModelPersistence {
                     throw new IllegalArgumentException("轨道 '" + trackDTO.name + "' 的灯光片段 '"
                             + clipDTO.label + "' 引用了不存在的灯光");
                 }
-                TimelineClip clip = restoredTrack.getType()==TrackType.LIGHT
+                TimelineClip clip = restoredTrack.getType() == TrackType.VOXEL
+                        ? new com.director.core.voxel.VoxelClip(clipDTO.label, clipDTO.startTime, clipDTO.endTime, clipDTO.voxel)
+                        : restoredTrack.getType()==TrackType.LIGHT
                         ? new com.director.lighting.LightTimelineClip(clipDTO.label,clipDTO.startTime,clipDTO.endTime,lightId)
                         : (restoredTrack.getType() == TrackType.AUDIO)
                         ? new AudioTimelineClip(clipDTO.label, clipDTO.startTime, clipDTO.endTime, clipDTO.color)
