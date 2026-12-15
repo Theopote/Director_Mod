@@ -12,6 +12,8 @@ import net.minecraft.block.Block;
 import net.minecraft.client.render.RenderLayer;
 import net.minecraft.client.render.VertexConsumer;
 import net.minecraft.client.render.model.BlockModelPart;
+import net.minecraft.client.render.model.BakedQuad;
+import com.director.core.animation.StaticSectionMeshRenderer;
 import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.util.math.Direction;
 import java.util.*;
@@ -46,7 +48,7 @@ public final class VoxelRenderer {
     }
 
     private record Model(net.minecraft.block.BlockState state, RenderLayer layer, List<BlockModelPart> parts,
-                         boolean general) {}
+                         boolean general, Object source) {}
 
     private static Model parts(VoxelSurface material) {
         var result = new ArrayList<BlockModelPart>();
@@ -58,11 +60,11 @@ public final class VoxelRenderer {
             // A missing registry entry stays visible. Permanent placement uses strict resolution.
             state = Blocks.MAGENTA_CONCRETE.getDefaultState();
         }
-        MinecraftClient.getInstance().getBlockRenderManager().getModel(state)
-                .addParts(net.minecraft.util.math.random.Random.create(0), result);
+        var source = MinecraftClient.getInstance().getBlockRenderManager().getModel(state);
+        source.addParts(net.minecraft.util.math.random.Random.create(0), result);
         var layer = com.director.core.animation.BlockAnimationRenderer.finalWorldLayer(
                 net.minecraft.client.render.RenderLayers.getBlockLayer(state),1f);
-        return new Model(state,layer,result,result.stream().anyMatch(part -> !part.getQuads(null).isEmpty()));
+        return new Model(state,layer,result,result.stream().anyMatch(part -> !part.getQuads(null).isEmpty()),source);
     }
 
     private static void face(VertexConsumer out, MatrixStack stack, Model model, Direction direction) {
@@ -107,6 +109,89 @@ public final class VoxelRenderer {
         return mask;
     }
 
+    // CPU mesh only. Vertex consumers and camera transforms belong to the current render pass.
+    private record Mesh(VoxelStructure structure, List<Model> models,
+                        Map<RenderLayer,VoxelSections<BakedQuad[]>> batches) {
+        boolean current() {
+            var manager = MinecraftClient.getInstance().getBlockRenderManager();
+            for (var model : models)
+                if (manager.getModel(model.state()) != model.source()) return false;
+            return true;
+        }
+
+        void draw(WorldRenderContext ctx, MatrixStack matrices, org.joml.FrustumIntersection view) {
+            for (var batch : batches.entrySet()) {
+                VertexConsumer out = null;
+                for (var section : batch.getValue().sections()) {
+                    if (!section.visible(view)) continue;
+                    if (out==null) out = ctx.consumers().getBuffer(batch.getKey());
+                    for (var entry : section.entries) {
+                        var cell = entry.cell();
+                        matrices.push();
+                        try {
+                            matrices.translate(cell.x(),cell.y(),cell.z());
+                            for (var quad : entry.geometry()) {
+                                float light = shade(quad.face());
+                                out.quad(matrices.peek(),quad,light,light,light,1f,
+                                        LightmapTextureManager.MAX_LIGHT_COORDINATE,OverlayTexture.DEFAULT_UV);
+                            }
+                        } finally { matrices.pop(); }
+                    }
+                }
+            }
+        }
+    }
+
+    private static final Deque<Mesh> meshes = new ArrayDeque<>();
+    public static void clearCache() { meshes.clear(); }
+
+    private static Mesh mesh(VoxelClip clip, Map<VoxelSurface,Model> cache) {
+        var g = clip.graphic();
+        var structure = g.structure();
+        for (var it = meshes.iterator(); it.hasNext();) {
+            var hit = it.next();
+            if (hit.structure()!=structure) continue;
+            it.remove();
+            if (!hit.current()) break;
+            meshes.addFirst(hit);
+            return hit;
+        }
+        var models = new ArrayList<Model>();
+        var layers = new LinkedHashSet<RenderLayer>();
+        boolean partial = false;
+        for (var state : structure.palette()) {
+            var model = cache.computeIfAbsent(state,VoxelRenderer::parts);
+            models.add(model);
+            layers.add(model.layer());
+            partial |= !model.state().isOpaqueFullCube();
+        }
+        var batches = new LinkedHashMap<RenderLayer,VoxelSections<BakedQuad[]>>();
+        for (var layer : orderedLayers(layers)) batches.put(layer,new VoxelSections<>());
+        var variants = new HashMap<Integer,BakedQuad[]>();
+        int index = 0;
+        for (var cell : structure.cells()) {
+            var model = models.get(cell.material());
+            int mask = clip.visibleFaces(index++);
+            if (partial && mask!=63)
+                mask = revealPartialFaces(clip,cache,model,cell.column(g.width(),g.height()),cell.z(),mask);
+            if (mask==0 && !model.general()) continue;
+            int faces = mask;
+            var quads = variants.computeIfAbsent((cell.material()<<6)|faces, ignored -> {
+                var list = new ArrayList<BakedQuad>();
+                for (int bit=0; bit<SIDES.length; bit++)
+                    if ((faces & (1<<bit))!=0)
+                        for (var part : model.parts()) list.addAll(part.getQuads(SIDES[bit]));
+                if (model.general()) for (var part : model.parts()) list.addAll(part.getQuads(null));
+                return list.toArray(BakedQuad[]::new);
+            });
+            if (quads.length!=0) batches.get(model.layer()).add(cell,quads);
+        }
+        var mesh = new Mesh(structure,models,batches);
+        if (meshes.size()>=8) meshes.removeLast();
+        meshes.addFirst(mesh);
+        return mesh;
+    }
+
     public static void render(WorldRenderContext ctx) {
         var matrices = ctx.matrices();
         if (matrices == null || ctx.consumers() == null || !DirectorServices.isInitialized()) return;
@@ -141,10 +226,6 @@ public final class VoxelRenderer {
                 var morph = com.director.core.voxel.VoxelMorph.sample(clip,time);
                 var pose = morph == null ? com.director.client.gizmo.VoxelGizmo.preview(clip, time) : morph.pose();
                 if (cache == null) cache = new HashMap<>();
-                var front = cache.computeIfAbsent(g.material(), VoxelRenderer::parts);
-                var back = cache.computeIfAbsent(g.finish().back(), VoxelRenderer::parts);
-                var side = cache.computeIfAbsent(g.finish().side(), VoxelRenderer::parts);
-                var edge = cache.computeIfAbsent(g.finish().edge(), VoxelRenderer::parts);
                 matrices.push();
                 try {
                     matrices.translate(pose.x()-camera.x, pose.y()-camera.y, pose.z()-camera.z);
@@ -187,6 +268,12 @@ public final class VoxelRenderer {
                                 .2f, 1f, .8f, 1f);
                     }
                     var frame = clip.effects().frame(clip,time);
+                    if (g.structure()!=null && frame==null) {
+                        var view = StaticSectionMeshRenderer.activeFrustum(matrices);
+                        if (view==null || view.testAab(-1,-1,-1,g.width()+1,g.height()+1,g.depth()+1))
+                            mesh(clip,cache).draw(ctx,matrices,view);
+                        continue;
+                    }
                     if (g.structure()!=null) {
                         var palette = new ArrayList<Model>();
                         var layers = new LinkedHashSet<RenderLayer>();
@@ -206,9 +293,9 @@ public final class VoxelRenderer {
                                 var parts = palette.get(cell.material());
                                 if (parts.layer()!=layer) continue;
                                 int i = cell.column(g.width(),g.height());
-                                var offset = frame==null ? com.director.core.voxel.VoxelEffects.STILL : frame.sample(i,cell.z());
+                                var offset = frame.sample(i,cell.z());
                                 if (offset==null) continue;
-                                int mask = frame==null ? clip.visibleFaces(index) : frame.exposed(i,cell.z());
+                                int mask = frame.exposed(i,cell.z());
                                 if (partial && mask!=63) mask = revealPartialFaces(clip,cache,parts,i,cell.z(),mask);
                                 if (mask==0 && !parts.general()) continue;
                                 matrices.push();
@@ -222,6 +309,10 @@ public final class VoxelRenderer {
                         }
                         continue;
                     }
+                    var front = cache.computeIfAbsent(g.material(), VoxelRenderer::parts);
+                    var back = cache.computeIfAbsent(g.finish().back(), VoxelRenderer::parts);
+                    var side = cache.computeIfAbsent(g.finish().side(), VoxelRenderer::parts);
+                    var edge = cache.computeIfAbsent(g.finish().edge(), VoxelRenderer::parts);
                     var out = ctx.consumers().getBuffer(RenderLayer.getSolid());
                     for (int i = clip.nextCell(0); i >= 0; i = clip.nextCell(i+1)) {
                         matrices.push();
