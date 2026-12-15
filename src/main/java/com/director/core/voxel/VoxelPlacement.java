@@ -17,6 +17,8 @@ public final class VoxelPlacement {
         var rotation = new Quaterniond().rotationYXZ(Math.toRadians(pose.yaw()),
                 Math.toRadians(pose.pitch()), Math.toRadians(pose.roll()));
         var origin = new Vector3d(g.offsetX(),g.offsetY(),-g.depth()*.5);
+        var frame = clip.effects().frame(clip,time);
+        if (frame != null) return moving(clip,frame,rotation,origin,pose,size);
         var min = new Vector3d(Double.POSITIVE_INFINITY);
         var max = new Vector3d(Double.NEGATIVE_INFINITY);
         for (int n=0; n<8; n++) {
@@ -43,6 +45,35 @@ public final class VoxelPlacement {
                             : clip.isBorder(i) ? g.finish().edge() : g.material());
                     if (result.size()>VoxelGraphic.LIMIT) throw new IllegalArgumentException();
                 }
+        return Collections.unmodifiableMap(result);
+    }
+
+    private static Map<BlockPos,VoxelGraphic.Material> moving(VoxelClip clip, VoxelEffects.Frame frame,
+            Quaterniond rotation, Vector3d origin, VoxelGraphic.Pose pose, double size) {
+        var result = new LinkedHashMap<BlockPos,VoxelGraphic.Material>();
+        var g = clip.graphic();
+        var inverse = new Quaterniond(rotation).conjugate();
+        var p = new Vector3d();
+        double radius = Math.sqrt(3)*size*.5;
+        int scans = 0;
+        for (int i=clip.nextCell(0); i>=0; i=clip.nextCell(i+1)) {
+            for (int z=0;z<clip.layers(i);z++) {
+                var delta = frame.sample(i,z);
+                if (delta==null) continue;
+                var c = new Vector3d(origin).add(i%g.width()+.5+delta.x(),g.height()-.5-i/g.width()+delta.y(),
+                        z+.5+delta.z()).mul(size).rotate(rotation).add(pose.x(),pose.y(),pose.z());
+                for (int y=(int)Math.floor(c.y-radius); y<=c.y+radius; y++)
+                    for (int k=(int)Math.floor(c.z-radius); k<=c.z+radius; k++)
+                        for (int x=(int)Math.floor(c.x-radius); x<=c.x+radius; x++) {
+                            if (++scans>MAX_SCAN) throw new IllegalArgumentException();
+                            p.set(x+.5,y+.5,k+.5).sub(c).rotate(inverse).div(size).add(.5000001,.5000001,.5000001);
+                            if (p.x<0 || p.y<0 || p.z<0 || p.x>=1 || p.y>=1 || p.z>=1) continue;
+                            result.put(new BlockPos(x,y,k),g.image()!=null ? clip.pixel(i)
+                                    : clip.isBorder(i) ? g.finish().edge() : g.material());
+                            if (result.size()>VoxelGraphic.LIMIT) throw new IllegalArgumentException();
+                        }
+            }
+        }
         return Collections.unmodifiableMap(result);
     }
 }

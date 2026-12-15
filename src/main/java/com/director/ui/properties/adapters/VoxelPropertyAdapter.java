@@ -3,6 +3,7 @@ package com.director.ui.properties.adapters;
 import com.director.core.DirectorServices;
 import com.director.core.voxel.VoxelClip;
 import com.director.core.voxel.Typography;
+import com.director.core.voxel.VoxelEffects;
 import com.director.core.voxel.VoxelImage;
 import com.director.client.gizmo.GizmoMode;
 import com.director.client.gizmo.VoxelGizmo;
@@ -34,6 +35,47 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
     private final float[][] position = new float[2][3], angleSize = new float[2][2], tilt = new float[2][2];
     private final VoxelPlacementDialog placement = new VoxelPlacementDialog();
     private VoxelClip owner;
+    private VoxelEffects savedEffects;
+    private final ImInt seed = new ImInt();
+    private final PhaseFields entrance = new PhaseFields(), exit = new PhaseFields();
+
+    private static final class PhaseFields {
+        private final ImInt kind = new ImInt();
+        private final float[] duration = {1}, distance = {12};
+        private boolean reverse;
+
+        void reset(VoxelEffects.Phase phase) {
+            kind.set(phase.kind().ordinal());
+            duration[0] = phase.seconds();
+            distance[0] = phase.distance();
+            reverse = phase.reverse();
+        }
+
+        void draw(String label, boolean columns) {
+            ImGui.pushID(label);
+            String[] names = tr("effects").split(",");
+            if (columns) names[1] = tr("columns");
+            ImGui.combo(tr(label),kind,names);
+            if (kind.get()!=0) {
+                ImGui.dragFloat(tr("seconds"),duration,.01f,.01f,600f);
+                if (kind.get()>=VoxelEffects.Kind.FLY.ordinal()) ImGui.dragFloat(tr("distance"),distance,.1f,0f,256f);
+                if (ImGui.checkbox(tr("reverse"),reverse)) reverse = !reverse;
+            }
+            ImGui.popID();
+        }
+
+        VoxelEffects.Phase value() {
+            return kind.get()==0 ? VoxelEffects.OFF :
+                    new VoxelEffects.Phase(VoxelEffects.Kind.values()[kind.get()], duration[0], distance[0], reverse);
+        }
+    }
+
+    private void resetEffects(VoxelEffects effects) {
+        savedEffects = effects;
+        seed.set(effects.seed());
+        entrance.reset(effects.entrance());
+        exit.reset(effects.exit());
+    }
     private VoxelGraphic original;
     private boolean error;
     private boolean animate;
@@ -44,6 +86,7 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
 
     private void reset(VoxelClip clip) {
         owner = clip;
+        resetEffects(clip.effects());
         original = clip.graphic();
         error = false;
         text.set(original.text());
@@ -195,6 +238,7 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
         var model = DirectorServices.get().containerTimeline().getTimelineModel();
         if (model == null || model.findTrackForClip(clip) == null) return false;
         if (owner != clip || original != clip.graphic()) reset(clip);
+        if (savedEffects != clip.effects()) resetEffects(clip.effects());
         var before = original;
         ImGui.beginDisabled(clip.getParentTrack().isLocked() || com.director.export.video.VideoExportManager.getInstance().isExporting());
         gizmoMode();
@@ -246,12 +290,23 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
             ImGui.inputFloat2(tr("tilt"), tilt[i]);
             ImGui.popID();
         }
+        ImGui.separator();
+        boolean columns = before.glyphs().isEmpty();
+        entrance.draw("entrance",columns);
+        exit.draw("exit",columns);
+        ImGui.inputInt(tr("seed"),seed);
+        ImGui.textWrapped(tr("effectsHint"));
         if (ImGui.button(tr("apply"))) {
             try {
                 var next = build();
                 String label = clip.getLabel();
-                if (!before.equals(next)) TimelineCommandBridge.execute(new StateChangeCommand(model, tr("apply"),
-                        () -> apply(clip, before, label), () -> apply(clip, next, label.equals(before.text().replace('\n', ' ')) ? next.text().replace('\n', ' ') : label)));
+                var previous = clip.effects();
+                var effects = new VoxelEffects(entrance.value(),exit.value(),seed.get());
+                String newLabel = label.equals(before.text().replace('\n',' ')) ? next.text().replace('\n',' ') : label;
+                if (!before.equals(next) || !previous.equals(effects))
+                    TimelineCommandBridge.execute(new StateChangeCommand(model, tr("apply"),
+                            () -> { apply(clip, before, label); clip.setEffects(previous); },
+                            () -> { apply(clip, next, newLabel); clip.setEffects(effects); }));
                 error = false;
             } catch (IllegalArgumentException ex) { error = true; }
         }

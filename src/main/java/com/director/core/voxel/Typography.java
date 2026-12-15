@@ -29,12 +29,16 @@ public record Typography(String family, int face, int size, int tracking, int ga
             throw new IllegalArgumentException();
         var font = base.deriveFont(Map.of(TextAttribute.TRACKING, tracking * .75f / size));
         var context = new FontRenderContext(null, true, true);
+        TextLayout[] layouts = new TextLayout[rows.length];
+        double[] left = new double[rows.length];
+        int[] offsets = new int[rows.length];
         Shape[] shapes = new Shape[rows.length];
         double top = Double.MAX_VALUE, bottom = -Double.MAX_VALUE, widest = 0;
         for (int i = 0; i < rows.length; i++) {
             if (rows[i].isBlank()) continue;
             if (font.canDisplayUpTo(rows[i]) >= 0) throw new IllegalArgumentException();
-            shapes[i] = new TextLayout(rows[i], font, context).getOutline(null);
+            layouts[i] = new TextLayout(rows[i], font, context);
+            shapes[i] = layouts[i].getOutline(null);
             var r = shapes[i].getBounds2D();
             top = Math.min(top, r.getMinY());
             bottom = Math.max(bottom, r.getMaxY());
@@ -56,6 +60,7 @@ public record Typography(String family, int face, int size, int tracking, int ga
                 // Integer column offsets keep identical glyphs stable across alignments.
                 int slack = w - 2*pad - (int)Math.ceil(bounds.getWidth()*scale);
                 int x = pad + slack * alignment / 2;
+                left[i] = x - bounds.getX()*scale;
                 var transform = AffineTransform.getTranslateInstance(x, pad + i*(size+gap));
                 transform.scale(scale, scale);
                 transform.translate(-bounds.getX(), -top);
@@ -74,7 +79,24 @@ public record Typography(String family, int face, int size, int tracking, int ga
         edge.andNot(fill);
         if (hollow) fill.clear();
         fill.or(edge);
-        return new VoxelGraphic(text,w,h,encode(fill),depth,front,a,b,anchor,this,finish,encode(edge));
+        if (fill.cardinality()*depth > LIMIT) throw new IllegalArgumentException();
+        for (int i=1;i<rows.length;i++) offsets[i]=offsets[i-1]+rows[i-1].length()+1;
+        byte[] groups = new byte[fill.cardinality()];
+        int index = 0;
+        for (int pos=fill.nextSetBit(0);pos>=0;pos=fill.nextSetBit(pos+1)) {
+            int line = -1;
+            double distance = Double.MAX_VALUE;
+            for (int i=0;i<rows.length;i++) {
+                double dy = Math.abs(pos/w+.5-pad-i*(size+gap)-size*.5);
+                if (layouts[i]!=null && dy<distance) { line=i; distance=dy; }
+            }
+            float localX = (float)((pos%w+.5-left[line])/scale);
+            int c = layouts[line].hitTestChar(localX,0).getCharIndex();
+            if (c>0 && Character.isLowSurrogate(rows[line].charAt(c))) c--;
+            groups[index++] = (byte)(offsets[line]+c);
+        }
+        return new VoxelGraphic(text,w,h,encode(fill),depth,front,a,b,anchor,this,finish,encode(edge),null,
+                Base64.getEncoder().encodeToString(groups));
     }
 
     private static String encode(BitSet bits) { return Base64.getEncoder().encodeToString(bits.toByteArray()); }

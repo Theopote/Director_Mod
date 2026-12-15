@@ -1,4 +1,13 @@
 {
+  "gui.director.voxel.effects": "无,逐字打字机,逐层生长,横向扫描,随机溶解,飞入飞出,径向爆散,坍塌掉落,波浪,旋涡",
+  "gui.director.voxel.columns": "逐列显示",
+  "gui.director.voxel.entrance": "入场动画",
+  "gui.director.voxel.exit": "出场动画",
+  "gui.director.voxel.seconds": "时长（秒）",
+  "gui.director.voxel.distance": "位移（格）",
+  "gui.director.voxel.reverse": "反转顺序",
+  "gui.director.voxel.seed": "随机种子",
+  "gui.director.voxel.effectsHint": "时长 0.01–600 秒，位移 0–256 格。两段总时长超过片段时按比例缩短。点击应用图形后生效。",
   "gui.director.voxel.place": "放置当前帧到世界…",
   "gui.director.voxel.convert": "放置并转换为容器…",
   "gui.director.voxel.unit": "每个体素一格（忽略缩放）",

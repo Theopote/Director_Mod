@@ -114,6 +114,7 @@ public final class VoxelRenderer {
                                 .2f, 1f, .8f, 1f);
                     }
                     var out = ctx.consumers().getBuffer(RenderLayer.getSolid());
+                    var frame = clip.effects().frame(clip,time);
                     for (int i = clip.nextCell(0); i >= 0; i = clip.nextCell(i+1)) {
                         matrices.push();
                         try {
@@ -121,6 +122,24 @@ public final class VoxelRenderer {
                             boolean border = clip.isBorder(i);
                             var pixel = g.image() == null ? null : cache.computeIfAbsent(clip.pixel(i), VoxelRenderer::parts);
                             var wall = pixel != null ? pixel : border ? edge : side;
+                            if (frame != null) {
+                                // Adjacent voxels may move apart. Expose all six faces during the transition.
+                                for (int z=0; z<clip.layers(i); z++) {
+                                    var delta = frame.sample(i,z);
+                                    if (delta == null) continue;
+                                    matrices.push();
+                                    try {
+                                        matrices.translate(delta.x(),delta.y(),z+delta.z());
+                                        face(out,matrices,pixel!=null || border ? wall : back,Direction.NORTH);
+                                        face(out,matrices,pixel!=null || border ? wall : front,Direction.SOUTH);
+                                        face(out,matrices,wall,Direction.WEST);
+                                        face(out,matrices,wall,Direction.EAST);
+                                        face(out,matrices,wall,Direction.UP);
+                                        face(out,matrices,wall,Direction.DOWN);
+                                    } finally { matrices.pop(); }
+                                }
+                                continue;
+                            }
                             int sides = clip.sides(i);
                             face(out, matrices, pixel != null ? pixel : border ? edge : back, Direction.NORTH);
                             if (sides == 0 && pixel == null) matrices.translate(0, 0, g.depth()-1);

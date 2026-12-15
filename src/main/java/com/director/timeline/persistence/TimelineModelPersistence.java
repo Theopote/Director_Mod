@@ -468,6 +468,7 @@ public class TimelineModelPersistence {
      */
     public static class ClipDTO {
         public com.director.core.voxel.VoxelGraphic voxel;
+        public com.director.core.voxel.VoxelEffects voxelEffects;
         public String lightId;
         public com.director.lighting.LightTurnOn lightTurnOn;
         public com.director.lighting.LightEffect lightEffect;
@@ -841,7 +842,10 @@ public class TimelineModelPersistence {
             // 保存轨道的所有片段
             for (TimelineClip clip : track.getClips()) {
                 ClipDTO clipDTO = new ClipDTO();
-                if (clip instanceof com.director.core.voxel.VoxelClip voxel) clipDTO.voxel = voxel.graphic();
+                if (clip instanceof com.director.core.voxel.VoxelClip voxel) {
+                    clipDTO.voxel = voxel.graphic();
+                    clipDTO.voxelEffects = voxel.effects();
+                }
                 if (clip instanceof com.director.lighting.LightTimelineClip light) {
                     clipDTO.lightId = light.lightId().toString();
                     clipDTO.lightTurnOn = light.turnOn();
@@ -1342,6 +1346,8 @@ public class TimelineModelPersistence {
                     light.setTurnOn(clipDTO.lightTurnOn);
                     if (clipDTO.lightEffect != null) light.setEffect(clipDTO.lightEffect);
                 }
+                if (clip instanceof com.director.core.voxel.VoxelClip voxel && clipDTO.voxelEffects != null)
+                    voxel.setEffects(clipDTO.voxelEffects);
                 clip.setAutoFadePreviousClips(clipDTO.autoFadePreviousClips);
                 clip.setAutoFadeOpacity(clipDTO.autoFadeOpacity);
                 ClipAnimationConfig config = clip.getAnimationConfigForEditing();

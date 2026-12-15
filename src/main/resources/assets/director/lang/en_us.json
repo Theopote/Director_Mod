@@ -1,4 +1,13 @@
 {
+  "gui.director.voxel.effects": "None,Typewriter,Growth,Scan,Dissolve,Scatter,Radial burst,Fall,Wave,Swirl",
+  "gui.director.voxel.columns": "By column",
+  "gui.director.voxel.entrance": "Entrance",
+  "gui.director.voxel.exit": "Exit",
+  "gui.director.voxel.seconds": "Seconds",
+  "gui.director.voxel.distance": "Distance (cells)",
+  "gui.director.voxel.reverse": "Reverse order",
+  "gui.director.voxel.seed": "Seed",
+  "gui.director.voxel.effectsHint": "Duration 0.01–600 s. Distance 0–256 cells. Both phases shrink proportionally to fit the clip. Apply to save.",
   "gui.director.voxel.place": "Place current frame in world…",
   "gui.director.voxel.convert": "Place as container…",
   "gui.director.voxel.unit": "One block per voxel (ignore scale)",

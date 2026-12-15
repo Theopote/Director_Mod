@@ -26,6 +26,7 @@ public final class SplitClipCommand extends BaseTimelineCommand {
     private final float originalEnd;
     private final List<ClipKeyframe> originalKeys;
     private VoxelGraphic originalGraphic;
+    private com.director.core.voxel.VoxelEffects originalEffects;
     private TimelineClip right;
     private boolean applied;
 
@@ -41,7 +42,8 @@ public final class SplitClipCommand extends BaseTimelineCommand {
     public static boolean canSplit(TimelineClip clip, float time) {
         if (clip == null || clip instanceof EntityTimelineClip || clip.getBoundContainerId() != null) return false;
         // A cut inside a curved segment would reparameterize both halves.
-        if (clip instanceof VoxelClip) {
+        if (clip instanceof VoxelClip voxel) {
+            if (voxel.effects().frame(voxel,time) != null) return false;
             ClipKeyframe previous = null;
             for (var key : clip.getClipKeyframes()) {
                 if (key.getTime() >= time) break;
@@ -69,6 +71,10 @@ public final class SplitClipCommand extends BaseTimelineCommand {
         }
         if (clip instanceof VoxelClip left && right instanceof VoxelClip next) {
             originalGraphic = left.graphic();
+            originalEffects = left.effects();
+            var off = com.director.core.voxel.VoxelEffects.OFF;
+            left.setEffects(new com.director.core.voxel.VoxelEffects(originalEffects.entrance(),off,originalEffects.seed()));
+            next.setEffects(new com.director.core.voxel.VoxelEffects(off,originalEffects.exit(),originalEffects.seed()));
             var boundary = left.sample(time);
             left.setGraphic(originalGraphic.withPoses(originalGraphic.from(), boundary));
             next.setGraphic(originalGraphic.withPoses(boundary, originalGraphic.to()));
@@ -110,7 +116,10 @@ public final class SplitClipCommand extends BaseTimelineCommand {
 
     private void restoreOriginal() {
         clip.setEndTime(originalEnd);
-        if (clip instanceof VoxelClip voxel) voxel.setGraphic(originalGraphic);
+        if (clip instanceof VoxelClip voxel) {
+            voxel.setGraphic(originalGraphic);
+            voxel.setEffects(originalEffects);
+        }
         clip.clearKeyframes();
         for (ClipKeyframe key : originalKeys) clip.addKeyframe(key);
     }

@@ -9,6 +9,16 @@ import java.util.Objects;
 
 public final class VoxelClip extends TimelineClip {
     private VoxelGraphic graphic;
+    private VoxelEffects effects = VoxelEffects.NONE;
+    private byte[] groups;
+    private int groupCount;
+    public VoxelEffects effects() { return effects; }
+    public void setEffects(VoxelEffects value) { effects = Objects.requireNonNull(value); }
+    public double group(int i) {
+        if (groups == null) return (i%graphic.width()+.5)/graphic.width();
+        return (Byte.toUnsignedInt(groups[i])+.5)/groupCount;
+    }
+
     private BitSet cells;
     private BitSet border;
     private byte[] sides, pixels;
@@ -35,6 +45,7 @@ public final class VoxelClip extends TimelineClip {
     private VoxelClip(VoxelClip other) {
         super(other);
         setGraphic(other.graphic);
+        effects = other.effects;
     }
 
     public void setGraphic(VoxelGraphic value) {
@@ -45,7 +56,15 @@ public final class VoxelClip extends TimelineClip {
         count = 0;
         sides = new byte[cells.length()];
         int w = value.width();
+        var ids = java.util.Base64.getDecoder().decode(value.glyphs());
+        groups = ids.length==0 ? null : new byte[cells.length()];
+        var ranks = new int[256];
+        for (byte id : ids) ranks[Byte.toUnsignedInt(id)] = 1;
+        groupCount = 0;
+        for (int i=0; i<ranks.length; i++) if (ranks[i]!=0) ranks[i]=groupCount++;
+        int index=0;
         for (int i = nextCell(0); i >= 0; i = nextCell(i+1)) {
+            if (groups!=null) groups[i]=(byte)ranks[Byte.toUnsignedInt(ids[index++])];
             count += layers(i);
             if (i % w == 0 || !cells.get(i-1)) sides[i] |= 1;
             if (i % w == w-1 || !cells.get(i+1)) sides[i] |= 2;
@@ -103,8 +122,9 @@ public final class VoxelClip extends TimelineClip {
         if (!(source instanceof VoxelClip voxel)) throw new IllegalArgumentException();
         super.restoreStateFrom(source);
         setGraphic(voxel.graphic);
+        effects = voxel.effects;
     }
     @Override public boolean hasSameStateAs(TimelineClip other) {
-        return other instanceof VoxelClip voxel && graphic.equals(voxel.graphic) && super.hasSameStateAs(other);
+        return other instanceof VoxelClip voxel && effects.equals(voxel.effects) && graphic.equals(voxel.graphic) && super.hasSameStateAs(other);
     }
 }
