@@ -34,6 +34,36 @@ class VoxelStructureTest {
         assertThrows(IllegalArgumentException.class,() -> VoxelStructure.capture("over",blocks));
     }
 
+    @Test void cachedFacesMatchVisibleNeighboursDuringRevealAndExit() {
+        var blocks = new HashMap<BlockPos,VoxelStructure.State>();
+        for (int x=0;x<4;x++) for (int y=0;y<3;y++) for (int z=0;z<3;z++)
+            if (x!=1 || y!=1 || z!=1) blocks.put(new BlockPos(x,y,z),stone);
+        var g = VoxelStructure.capture("shell",blocks);
+        var c = new VoxelClip("shell",0,3,g);
+        var directions = List.of(net.minecraft.util.math.Direction.WEST,net.minecraft.util.math.Direction.EAST,
+                net.minecraft.util.math.Direction.UP,net.minecraft.util.math.Direction.DOWN,
+                net.minecraft.util.math.Direction.NORTH,net.minecraft.util.math.Direction.SOUTH);
+        for (var kind : List.of(VoxelEffects.Kind.SCAN,VoxelEffects.Kind.GROW,
+                VoxelEffects.Kind.DISSOLVE,VoxelEffects.Kind.TYPE)) {
+            c.setEffects(new VoxelEffects(new VoxelEffects.Phase(kind,1,1,false),
+                    new VoxelEffects.Phase(kind,1,1,true),42));
+            for (float t : new float[]{.5f,2.4f,.95f}) {
+                var frame = c.effects().frame(c,t);
+                var visible = VoxelPlacement.raster(c,t,true);
+                int index = 0;
+                for (var cell : g.structure().cells()) {
+                    int cached = c.visibleFaces(index++);
+                    var pos = new BlockPos(cell.x(),cell.y(),cell.z());
+                    if (!visible.containsKey(pos)) continue;
+                    int expected = 0;
+                    for (int bit=0; bit<6; bit++)
+                        if (!visible.containsKey(pos.offset(directions.get(bit)))) expected |= 1<<bit;
+                    assertEquals(expected,frame.exposed(cell.column(g.width(),g.height()),cell.z(),cached));
+                }
+            }
+        }
+    }
+
     @Test void placementYawMatchesPreviewNorthVector() {
         var north = net.minecraft.util.math.Direction.NORTH;
         for (int yaw=-720; yaw<=720; yaw+=90) {

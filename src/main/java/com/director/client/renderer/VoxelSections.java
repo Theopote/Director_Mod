@@ -6,6 +6,14 @@ import java.util.*;
 
 /** Local coordinates keep the partition valid across rigid motion and uniform scaling. */
 final class VoxelSections<T> {
+    /** Centre and size are in the same local space as the current view. Allow model overhang. */
+    static boolean visibleCell(FrustumIntersection view, double x, double y, double z, double size) {
+        if (view==null) return true;
+        double r = 1.5*size + .001;
+        return view.testAab((float)(x-r),(float)(y-r),(float)(z-r),
+                (float)(x+r),(float)(y+r),(float)(z+r));
+    }
+
     record Entry<T>(Cell cell, T geometry) {}
 
     static final class Section<T> {

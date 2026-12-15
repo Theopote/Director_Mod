@@ -18,6 +18,24 @@ class VoxelEffectsTest {
         return clip;
     }
 
+    @Test void scratchVectorNeverCarriesMotionBetweenCellsOrTimes() {
+        var out = new org.joml.Vector3d();
+        for (var kind : Kind.values()) {
+            if (kind==Kind.NONE) continue;
+            var c = clip(kind);
+            for (float time : new float[]{2.55f,6,5.25f,2,2.9f}) {
+                var frame = c.effects().frame(c,time);
+                for (int i=c.nextCell(0);i>=0;i=c.nextCell(i+1)) {
+                    out.set(Double.NaN);
+                    var expected = frame.sample(i,1);
+                    assertEquals(expected!=null,frame.sampleInto(i,1,out));
+                    if (expected==null || expected==STILL) assertEquals(0,out.lengthSquared());
+                    else assertEquals(expected,new Offset(out.x,out.y,out.z));
+                }
+            }
+        }
+    }
+
     @Test void typewriterKeepsEachCharacterTogether() {
         var c = clip(Kind.TYPE);
         var first = c.effects().frame(c,2.5f);

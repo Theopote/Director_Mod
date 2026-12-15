@@ -53,65 +53,95 @@ public record VoxelEffects(Phase entrance, Phase exit, int seed, Morph morph, fl
     public record Frame(VoxelClip clip, Phase phase, double progress, boolean leaving, int seed) {
         /** Static reveal effects only need faces next to absent or not-yet-visible cells. */
         public int exposed(int i,int z) {
+            return exposed(i,z,-1);
+        }
+
+        /** A structure can supply its precomputed neighbour mask instead of probing six positions. */
+        public int exposed(int i,int z,int knownMask) {
             switch (phase.kind()) {
                 case TYPE, GROW, SCAN, DISSOLVE -> {}
                 default -> { return 63; }
             }
-            boolean sparse = clip.graphic().structure()!=null;
-            int mask = sparse ? clip.structureFaces(i,z) : clip.sides(i,z);
+            int mask = knownMask>=0 ? knownMask : clip.graphic().structure()!=null
+                    ? clip.structureFaces(i,z) : clip.sides(i,z);
             int w = clip.graphic().width();
-            if ((mask&1)==0 && sample(i-1,z)==null) mask |= 1;
-            if ((mask&2)==0 && sample(i+1,z)==null) mask |= 2;
-            if ((mask&4)==0 && sample(i-w,z)==null) mask |= 4;
-            if ((mask&8)==0 && sample(i+w,z)==null) mask |= 8;
-            if ((mask&16)==0 && (z==0 || sample(i,z-1)==null)) mask |= 16;
-            if ((mask&32)==0 && (z+1==clip.layers(i) || sample(i,z+1)==null)) mask |= 32;
+            if ((mask&1)==0 && !revealed(i-1,z)) mask |= 1;
+            if ((mask&2)==0 && !revealed(i+1,z)) mask |= 2;
+            if ((mask&4)==0 && !revealed(i-w,z)) mask |= 4;
+            if ((mask&8)==0 && !revealed(i+w,z)) mask |= 8;
+            if ((mask&16)==0 && (z==0 || !revealed(i,z-1))) mask |= 16;
+            if ((mask&32)==0 && (z+1==clip.layers(i) || !revealed(i,z+1))) mask |= 32;
             return mask;
         }
 
-        /** Null means invisible. The returned translation is in local voxel units. */
-        public Offset sample(int i,int z) {
+        private int hash(int i,int z) {
+            return (i*(clip.graphic().structure()==null ? 17 : 257)+z)^seed*0x9e3779b9;
+        }
+
+        private double order(int i,int z) {
             var g = clip.graphic();
-            if (progress<=0) return leaving ? STILL : null;
-            if (progress>=1) return leaving ? null : STILL;
-            int col=i%g.width(), row=i/g.width();
-            int hash = (i*(g.structure()==null ? 17 : 257)+z)^seed*0x9e3779b9;
-            double noise = random(hash);
-            double order = switch (phase.kind()) {
+            double value = switch (phase.kind()) {
                 case TYPE -> clip.group(i);
-                case GROW, FALL -> 1-(row+.5)/g.height();
-                case SCAN, WAVE -> (col+.5)/g.width();
-                default -> noise;
+                case GROW, FALL -> 1-(i/g.width()+.5)/g.height();
+                case SCAN, WAVE -> (i%g.width()+.5)/g.width();
+                default -> random(hash(i,z));
             };
-            if (phase.reverse()) order = 1-order;
+            return phase.reverse() ? 1-value : value;
+        }
+
+        private boolean revealed(int i,int z) {
+            if (progress<=0) return leaving;
+            if (progress>=1) return !leaving;
+            return (progress>=order(i,z))!=leaving;
+        }
+
+        /** Immutable result for callers retaining an offset. */
+        public Offset sample(int i,int z) {
+            var out = new org.joml.Vector3d();
+            if (!sampleInto(i,z,out)) return null;
+            return out.x==0 && out.y==0 && out.z==0 ? STILL : new Offset(out.x,out.y,out.z);
+        }
+
+        /** Caller-owned scratch vector, reset even for stationary or hidden cells. */
+        public boolean sampleInto(int i,int z,org.joml.Vector3d out) {
+            out.zero();
+            if (progress<=0) return leaving;
+            if (progress>=1) return !leaving;
             switch (phase.kind()) {
-                case TYPE, GROW, SCAN, DISSOLVE -> {
-                    return (progress >= order) != leaving ? STILL : null;
-                }
+                case TYPE, GROW, SCAN, DISSOLVE -> { return revealed(i,z); }
                 default -> {}
             }
+            double noise = phase.kind()==Kind.FLY ? random(hash(i,z)) : 0;
+            double order = phase.kind()==Kind.FLY ? (phase.reverse() ? 1-noise : noise) : order(i,z);
             double t = Math.clamp((progress-order*.45)/.55,0,1);
             if (!leaving) t = 1-t;
-            if (t>=1) return null;
-            if (t<=0) return STILL;
+            if (t>=1) return false;
+            if (t<=0) return true;
+            var g = clip.graphic();
+            int col=i%g.width(), row=i/g.width();
+            int hash = hash(i,z);
             double amount = phase.distance()*t*t;
             double x = col+.5-g.width()*.5, y = g.height()*.5-row-.5;
-            double angle = noise*Math.PI*2;
-            return switch (phase.kind()) {
-                case FLY -> new Offset(Math.cos(angle)*amount, Math.sin(angle)*amount, (random(hash+71)*2-1)*amount);
+            switch (phase.kind()) {
+                case FLY -> {
+                    double angle = noise*Math.PI*2;
+                    out.set(Math.cos(angle)*amount, Math.sin(angle)*amount, (random(hash+71)*2-1)*amount);
+                }
                 case BURST -> {
                     double dz = random(hash+17)*2-1;
                     double radius = Math.max(.001, Math.sqrt(x*x+y*y+dz*dz));
-                    yield new Offset(x*amount/radius,y*amount/radius,dz*amount/radius);
+                    out.set(x*amount/radius,y*amount/radius,dz*amount/radius);
                 }
-                case FALL -> new Offset(0,leaving ? -amount : amount,0);
-                case WAVE -> new Offset(0,Math.sin(t*Math.PI*2)*phase.distance()*t,0);
+                case FALL -> out.set(0,leaving ? -amount : amount,0);
+                case WAVE -> out.set(0,Math.sin(t*Math.PI*2)*phase.distance()*t,0);
                 case SWIRL -> {
                     double a = t*Math.PI*2*(phase.reverse() ? -1 : 1);
-                    yield new Offset(x*(Math.cos(a)-1)-y*Math.sin(a),x*Math.sin(a)+y*(Math.cos(a)-1),amount);
+                    double cos = Math.cos(a)-1, sin = Math.sin(a);
+                    out.set(x*cos-y*sin,x*sin+y*cos,amount);
                 }
-                default -> STILL;
-            };
+                default -> {}
+            }
+            return true;
         }
     }
 }

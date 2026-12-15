@@ -238,16 +238,21 @@ public final class VoxelRenderer {
                     matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees(pose.roll()));
                     matrices.scale(pose.scale(), pose.scale(), pose.scale());
                     if (morph != null) {
-                        if (g.structure()!=null) VoxelRenderStats.begin(clip,true).submit(morph.blocks().size());
-                        var layers = new LinkedHashSet<RenderLayer>();
-                        for (var cell : morph.blocks())
-                            layers.add(cache.computeIfAbsent(cell.surface().side(),VoxelRenderer::parts).layer());
-                        for (var layer : orderedLayers(layers)) {
+                        var stats = g.structure()!=null ? VoxelRenderStats.begin(clip,true) : null;
+                        var view = StaticSectionMeshRenderer.activeFrustum(matrices);
+                        var batches = new LinkedHashMap<RenderLayer,List<com.director.core.voxel.VoxelMorph.Block>>();
+                        for (var cell : morph.blocks()) {
+                            if (!VoxelSections.visibleCell(view,cell.x(),cell.y(),cell.z(),cell.size())) continue;
+                            var layer = cache.computeIfAbsent(cell.surface().side(),VoxelRenderer::parts).layer();
+                            batches.computeIfAbsent(layer,ignored -> new ArrayList<>()).add(cell);
+                        }
+                        for (var layer : orderedLayers(batches.keySet())) {
                             var vertices = ctx.consumers().getBuffer(layer);
-                            for (var cell : morph.blocks()) {
+                            var batch = batches.get(layer);
+                            if (stats!=null) stats.submit(batch.size());
+                            for (var cell : batch) {
                                 var mat = cell.surface();
-                                var wall = cache.computeIfAbsent(mat.side(),VoxelRenderer::parts);
-                                if (wall.layer()!=layer) continue;
+                                var wall = cache.get(mat.side());
                                 matrices.push();
                                 try {
                                     matrices.translate(cell.x(),cell.y(),cell.z());
@@ -273,9 +278,10 @@ public final class VoxelRenderer {
                                 .2f, 1f, .8f, 1f);
                     }
                     var frame = clip.effects().frame(clip,time);
+                    var view = frame!=null || g.structure()!=null ? StaticSectionMeshRenderer.activeFrustum(matrices) : null;
+                    var delta = frame==null ? null : new org.joml.Vector3d();
                     if (g.structure()!=null && frame==null) {
                         var stats = VoxelRenderStats.begin(clip,false);
-                        var view = StaticSectionMeshRenderer.activeFrustum(matrices);
                         if (view==null || view.testAab(-1,-1,-1,g.width()+1,g.height()+1,g.depth()+1))
                             mesh(clip,cache).draw(ctx,matrices,view,stats);
                         continue;
@@ -300,15 +306,16 @@ public final class VoxelRenderer {
                                 var parts = palette.get(cell.material());
                                 if (parts.layer()!=layer) continue;
                                 int i = cell.column(g.width(),g.height());
-                                var offset = frame.sample(i,cell.z());
-                                if (offset==null) continue;
-                                int mask = frame.exposed(i,cell.z());
+                                if (!frame.sampleInto(i,cell.z(),delta)) continue;
+                                double x = cell.x()+delta.x, y = cell.y()+delta.y, z = cell.z()+delta.z;
+                                if (!VoxelSections.visibleCell(view,x+.5,y+.5,z+.5,1)) continue;
+                                int mask = frame.exposed(i,cell.z(),clip.visibleFaces(index));
                                 if (partial && mask!=63) mask = revealPartialFaces(clip,cache,parts,i,cell.z(),mask);
                                 if (mask==0 && !parts.general()) continue;
                                 stats.submit(1);
                                 matrices.push();
                                 try {
-                                    matrices.translate(cell.x()+offset.x(),cell.y()+offset.y(),cell.z()+offset.z());
+                                    matrices.translate(x,y,z);
                                     for (int bit=0; bit<SIDES.length; bit++)
                                         if ((mask & (1<<bit))!=0) face(out,matrices,parts,SIDES[bit]);
                                     if (parts.general()) face(out,matrices,parts,null);
@@ -331,8 +338,9 @@ public final class VoxelRenderer {
                             var wall = pixel != null ? pixel : border ? edge : side;
                             if (frame != null) {
                                 for (int z=0; z<clip.layers(i); z++) {
-                                    var delta = frame.sample(i,z);
-                                    if (delta == null) continue;
+                                    if (!frame.sampleInto(i,z,delta)) continue;
+                                    if (!VoxelSections.visibleCell(view,i%g.width()+.5+delta.x,
+                                            g.height()-.5-i/g.width()+delta.y,z+.5+delta.z,1)) continue;
                                     int mask = frame.exposed(i,z);
                                     if (mask==0) continue;
                                     matrices.push();

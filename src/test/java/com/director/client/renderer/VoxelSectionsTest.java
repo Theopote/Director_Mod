@@ -18,6 +18,15 @@ class VoxelSectionsTest {
         return seen;
     }
 
+    @Test void dynamicBoundsFollowMovedCentreAndMorphScale() {
+        var view = new FrustumIntersection(new Matrix4f().translate(-32,0,0));
+        assertFalse(VoxelSections.visibleCell(view,0,0,0,1));
+        assertTrue(VoxelSections.visibleCell(view,32,0,0,1));
+        assertTrue(VoxelSections.visibleCell(view,34,0,0,1));
+        assertFalse(VoxelSections.visibleCell(view,34,0,0,.1));
+        assertTrue(VoxelSections.visibleCell(null,1000,0,0,1));
+    }
+
     @Test void partitionsLargePlaneWithoutDroppingOrDuplicatingEntries() {
         var mesh = new VoxelSections<Integer>();
         for (int x=0; x<128; x++)

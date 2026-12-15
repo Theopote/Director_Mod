@@ -49,10 +49,11 @@ public final class VoxelPlacement {
             var result = new LinkedHashMap<BlockPos,VoxelSurface>();
             var inverse = new Quaterniond(rotation).conjugate();
             int scans = 0;
+            var offset = new Vector3d();
+            var center = new Vector3d();
             for (var cell:g.structure().cells()) {
-                var offset = frame==null ? VoxelEffects.STILL : frame.sample(cell.column(g.width(),g.height()),cell.z());
-                if (offset==null) continue;
-                var center=new Vector3d(origin).add(cell.x()+.5+offset.x(),cell.y()+.5+offset.y(),cell.z()+.5+offset.z())
+                if (frame!=null && !frame.sampleInto(cell.column(g.width(),g.height()),cell.z(),offset)) continue;
+                center.set(origin).add(cell.x()+.5+offset.x(),cell.y()+.5+offset.y(),cell.z()+.5+offset.z())
                         .mul(size).rotate(rotation).add(pose.x(),pose.y(),pose.z());
                 scans=cube(result,center,inverse,size,g.structure().palette().get(cell.material()),scans);
             }
@@ -94,11 +95,12 @@ public final class VoxelPlacement {
         var g = clip.graphic();
         var inverse = new Quaterniond(rotation).conjugate();
         int scans = 0;
+        var delta = new Vector3d();
+        var c = new Vector3d();
         for (int i=clip.nextCell(0); i>=0; i=clip.nextCell(i+1)) {
             for (int z=0;z<clip.layers(i);z++) {
-                var delta = frame.sample(i,z);
-                if (delta==null) continue;
-                var c = new Vector3d(origin).add(i%g.width()+.5+delta.x(),g.height()-.5-i/g.width()+delta.y(),
+                if (!frame.sampleInto(i,z,delta)) continue;
+                c.set(origin).add(i%g.width()+.5+delta.x(),g.height()-.5-i/g.width()+delta.y(),
                         z+.5+delta.z()).mul(size).rotate(rotation).add(pose.x(),pose.y(),pose.z());
                 scans = cube(result,c,inverse,size,g.image()!=null ? clip.pixel(i)
                         : clip.isBorder(i) ? g.finish().edge() : g.material(),scans);
