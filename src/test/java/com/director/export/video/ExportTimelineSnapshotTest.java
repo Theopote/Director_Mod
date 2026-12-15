@@ -1,11 +1,38 @@
 package com.director.export.video;
 
 import com.director.timeline.model.*;
+import com.director.core.voxel.*;
 import com.director.timeline.model.camera.CameraKeyframe;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ExportTimelineSnapshotTest {
+    @Test void voxelMorphAndRevealStayIdenticalWhenSeekingFrozenTimeline() {
+        var source = new TimelineModel(new TimelineViewportState(), false);
+        source.setSuppressPersistenceWrites(true);
+        var track = new TimelineTrack("graphics",TrackType.VOXEL);
+        source.addTrack(track);
+        var pose = new VoxelGraphic.Pose(1,2,3,20,1);
+        var text = VoxelGraphic.create("A",12,2,VoxelGraphic.Material.BLUE,pose,pose);
+        var clip = new VoxelClip("title",0,4,text);
+        var end = new VoxelClip("next",4,8,VoxelGraphic.create("B",12,1,VoxelGraphic.Material.RED,pose,pose));
+        track.addClip(clip);
+        track.addClip(end);
+        clip.addKeyframe(new VoxelKeyframe(2,new VoxelGraphic.Pose(5,3,2,70,1)));
+        clip.setEffects(new VoxelEffects(new VoxelEffects.Phase(VoxelEffects.Kind.DISSOLVE,1,0,false),
+                VoxelEffects.OFF,124,VoxelEffects.Morph.ARC,1));
+        var frozen = (VoxelClip)ExportTimelineSnapshot.copy(source).getTracks().getFirst().getClips().getFirst();
+        var expected = VoxelMorph.sample(clip,3.5f);
+        assertNotNull(expected);
+        for (float time : new float[]{3.5f,.5f,2,3.1f,.25f}) {
+            assertEquals(VoxelPlacement.raster(clip,time,false),VoxelPlacement.raster(frozen,time,false));
+        }
+        track.removeClip(end);
+        clip.setEffects(VoxelEffects.NONE);
+        assertEquals(expected,VoxelMorph.sample(frozen,3.5f));
+        assertSame(VoxelMorph.sample(frozen,3.5f),VoxelMorph.sample(frozen,3.5f));
+    }
+
     @Test void editingTracksClipsAndCameraKeysCannotChangeTheExportCopy() {
         var source = new TimelineModel(new TimelineViewportState(), false);
         source.setSuppressPersistenceWrites(true);

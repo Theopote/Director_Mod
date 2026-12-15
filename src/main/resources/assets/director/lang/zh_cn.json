@@ -1,4 +1,8 @@
 {
+  "gui.director.voxel.appearance": "图形与材质",
+  "gui.director.voxel.transform": "锚点与变换",
+  "gui.director.voxel.animation": "入场、出场与变形",
+  "gui.director.voxel.missingGlyph": "当前字体缺少以下字符，请更换字体",
   "gui.director.voxel.morph": "过渡到下一段",
   "gui.director.voxel.morphModes": "关闭,差异重建,直线迁移,弧线迁移",
   "gui.director.voxel.morphSeconds": "过渡时长（秒）",

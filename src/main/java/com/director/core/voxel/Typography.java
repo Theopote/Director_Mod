@@ -15,6 +15,11 @@ public record Typography(String family, int face, int size, int tracking, int ga
                 || size < 4 || size > 64 || tracking < -2 || tracking > 16 || gap < 0 || gap > 16
                 || alignment < 0 || alignment > 2 || outline < 0 || outline > 6) throw new IllegalArgumentException();
     }
+    public static final class MissingGlyph extends IllegalArgumentException {
+        public final int codePoint;
+        MissingGlyph(int codePoint) { this.codePoint = codePoint; }
+    }
+
     public static Typography defaults(int size) {
         return new Typography(Font.SANS_SERIF, Font.BOLD, size, 0, 2, 1, 0, false);
     }
@@ -36,7 +41,8 @@ public record Typography(String family, int face, int size, int tracking, int ga
         double top = Double.MAX_VALUE, bottom = -Double.MAX_VALUE, widest = 0;
         for (int i = 0; i < rows.length; i++) {
             if (rows[i].isBlank()) continue;
-            if (font.canDisplayUpTo(rows[i]) >= 0) throw new IllegalArgumentException();
+            int missing = font.canDisplayUpTo(rows[i]);
+            if (missing >= 0) throw new MissingGlyph(rows[i].codePointAt(missing));
             layouts[i] = new TextLayout(rows[i], font, context);
             shapes[i] = layouts[i].getOutline(null);
             var r = shapes[i].getBounds2D();

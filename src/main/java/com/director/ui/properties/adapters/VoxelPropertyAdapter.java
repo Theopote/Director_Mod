@@ -82,6 +82,13 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
     }
     private VoxelGraphic original;
     private boolean error;
+    private String glyphError;
+    private void invalid(IllegalArgumentException ex) {
+        error = true;
+        glyphError = ex instanceof Typography.MissingGlyph glyph
+                ? tr("missingGlyph")+" "+Character.toString(glyph.codePoint)+String.format(" (U+%04X)",glyph.codePoint)
+                : null;
+    }
     private boolean animate;
 
     @Override public String getAdapterName() { return tr("title"); }
@@ -204,17 +211,26 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
         }
         if (ImGui.button(tr("imagePreview"))) {
             try { preview = build(); error = false; }
-            catch (IllegalArgumentException ex) { error = true; }
+            catch (IllegalArgumentException ex) { invalid(ex); }
         }
         if (!error) drawPreview();
-        else ImGui.textWrapped(tr("imageError"));
     }
 
+    private VoxelGraphic decoded;
+    private byte[] pixels;
+    private java.util.BitSet bits, border;
+    private int count;
+
     private void drawPreview() {
-        var pixels = preview.image() == null ? null : preview.image().data();
-        int count = 0;
-        var bits = preview.cells();
-        var border = java.util.BitSet.valueOf(java.util.Base64.getDecoder().decode(preview.border()));
+        if (decoded != preview) {
+            decoded = preview;
+            pixels = preview.image() == null ? null : preview.image().data();
+            bits = preview.cells();
+            border = java.util.BitSet.valueOf(java.util.Base64.getDecoder().decode(preview.border()));
+            count = 0;
+            for (int i=bits.nextSetBit(0);i>=0;i=bits.nextSetBit(i+1))
+                count += pixels == null ? preview.depth() : pixels[2*i+1];
+        }
         float unit = Math.min(6f, Math.min(Math.max(1f, ImGui.getContentRegionAvailX()) / preview.width(), 100f / preview.height()));
         float left = ImGui.getCursorScreenPosX(), top = ImGui.getCursorScreenPosY();
         int fill = ImGui.getColorU32(.85f,.94f,1,1), stroke = ImGui.getColorU32(.25f,.85f,.72f,1);
@@ -222,7 +238,6 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
         for (int i = bits.nextSetBit(0); i >= 0; i = bits.nextSetBit(i+1)) {
             float x = left + i%preview.width()*unit, y = top + i/preview.width()*unit;
             int color = border.get(i) ? stroke : fill;
-            count += pixels == null ? preview.depth() : pixels[2*i+1];
             if (pixels != null) {
                 int rgb = VoxelImage.rgb(pixels[2*i]);
                 color = ImGui.getColorU32((rgb>>16)/255f, (rgb>>8&255)/255f,(rgb&255)/255f,1f);
@@ -246,71 +261,76 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
         var before = original;
         ImGui.beginDisabled(clip.getParentTrack().isLocked() || com.director.export.video.VideoExportManager.getInstance().isExporting());
         gizmoMode();
-        if (before.image() != null) imageControls();
-        else {
-            ImGui.textUnformatted(tr("text"));
-            ImGui.inputTextMultiline("##voxel_text", text, -1f, 62f);
-            ImGui.combo(tr("font"), family, fonts);
-            ImGui.combo(tr("face"), face, tr("faces").split(","));
-            ImGui.inputInt(tr("height"), height);
-            ImGui.inputInt(tr("depth"), depth);
-            ImGui.inputInt(tr("tracking"), tracking);
-            ImGui.inputInt(tr("gap"), gap);
-            ImGui.combo(tr("align"), align, tr("alignments").split(","));
-            ImGui.inputInt(tr("outline"), outline);
-            if (ImGui.checkbox(tr("hollow"), hollow)) hollow = !hollow;
-            if (ImGui.button(tr("preview"))) {
-                try { preview = build(); error = false; }
-                catch (IllegalArgumentException ex) { error = true; }
-            }
-            if (!error) drawPreview();
-            else ImGui.textWrapped(tr("invalid"));
-            String[] palette = tr("colors").split(",");
-            ImGui.combo(tr("front"), material, palette);
-            if (ImGui.checkbox(tr("separate"), separate)) {
-                separate = !separate;
-                if (separate) { side.set(material.get()); back.set(material.get()); edge.set(material.get()); }
-            }
-            if (separate) {
-                ImGui.combo(tr("side"), side, palette);
-                ImGui.combo(tr("rear"), back, palette);
-                ImGui.combo(tr("edge"), edge, palette);
-            }
-        }
-        ImGui.combo(tr("anchor"), anchor, tr("anchors").split(","));
-        if (ImGui.checkbox(tr("animate"), animate)) {
-            animate = !animate;
-            if (animate) {
-                position[1] = position[0].clone();
-                tilt[1] = tilt[0].clone();
-                angleSize[1] = angleSize[0].clone();
+        if (ImGui.collapsingHeader(tr("appearance"), imgui.flag.ImGuiTreeNodeFlags.DefaultOpen)) {
+            if (before.image() != null) imageControls();
+            else {
+                ImGui.textUnformatted(tr("text"));
+                ImGui.inputTextMultiline("##voxel_text", text, -1f, 62f);
+                ImGui.combo(tr("font"), family, fonts);
+                ImGui.combo(tr("face"), face, tr("faces").split(","));
+                ImGui.inputInt(tr("height"), height);
+                ImGui.inputInt(tr("depth"), depth);
+                ImGui.inputInt(tr("tracking"), tracking);
+                ImGui.inputInt(tr("gap"), gap);
+                ImGui.combo(tr("align"), align, tr("alignments").split(","));
+                ImGui.inputInt(tr("outline"), outline);
+                if (ImGui.checkbox(tr("hollow"), hollow)) hollow = !hollow;
+                if (ImGui.button(tr("preview"))) {
+                    try { preview = build(); error = false; }
+                    catch (IllegalArgumentException ex) { invalid(ex); }
+                }
+                if (!error) drawPreview();
+                String[] palette = tr("colors").split(",");
+                ImGui.combo(tr("front"), material, palette);
+                if (ImGui.checkbox(tr("separate"), separate)) {
+                    separate = !separate;
+                    if (separate) { side.set(material.get()); back.set(material.get()); edge.set(material.get()); }
+                }
+                if (separate) {
+                    ImGui.combo(tr("side"), side, palette);
+                    ImGui.combo(tr("rear"), back, palette);
+                    ImGui.combo(tr("edge"), edge, palette);
+                }
             }
         }
-        for (int i = 0; i < (animate ? 2 : 1); i++) {
-            ImGui.pushID(i);
-            if (animate) ImGui.textUnformatted(tr(i == 0 ? "start" : "end"));
-            ImGui.inputFloat3(tr("position"), position[i]);
-            ImGui.inputFloat2(tr("angleSize"), angleSize[i]);
-            ImGui.inputFloat2(tr("tilt"), tilt[i]);
-            ImGui.popID();
+        if (ImGui.collapsingHeader(tr("transform"))) {
+            ImGui.combo(tr("anchor"), anchor, tr("anchors").split(","));
+            if (ImGui.checkbox(tr("animate"), animate)) {
+                animate = !animate;
+                if (animate) {
+                    position[1] = position[0].clone();
+                    tilt[1] = tilt[0].clone();
+                    angleSize[1] = angleSize[0].clone();
+                }
+            }
+            for (int i = 0; i < (animate ? 2 : 1); i++) {
+                ImGui.pushID(i);
+                if (animate) ImGui.textUnformatted(tr(i == 0 ? "start" : "end"));
+                ImGui.inputFloat3(tr("position"), position[i]);
+                ImGui.inputFloat2(tr("angleSize"), angleSize[i]);
+                ImGui.inputFloat2(tr("tilt"), tilt[i]);
+                ImGui.popID();
+            }
         }
         ImGui.separator();
-        boolean columns = before.glyphs().isEmpty();
-        entrance.draw("entrance",columns);
-        exit.draw("exit",columns);
-        ImGui.inputInt(tr("seed"),seed);
-        ImGui.combo(tr("morph"),morphMode,tr("morphModes").split(","));
-        if (morphMode.get()!=0) {
-            ImGui.dragFloat(tr("morphSeconds"),morphDuration,.01f,.01f,600f);
-            var target = com.director.core.voxel.VoxelMorph.adjacent(clip);
-            if (target == null) ImGui.textWrapped(tr("morphMissing"));
-            else {
-                ImGui.textUnformatted(tr("morphTarget")+" "+target.getLabel());
-                ImGui.textWrapped(tr("morphInfo"));
+        if (ImGui.collapsingHeader(tr("animation"))) {
+            boolean columns = before.glyphs().isEmpty();
+            entrance.draw("entrance",columns);
+            exit.draw("exit",columns);
+            ImGui.inputInt(tr("seed"),seed);
+            ImGui.combo(tr("morph"),morphMode,tr("morphModes").split(","));
+            if (morphMode.get()!=0) {
+                ImGui.dragFloat(tr("morphSeconds"),morphDuration,.01f,.01f,600f);
+                var target = com.director.core.voxel.VoxelMorph.adjacent(clip);
+                if (target == null) ImGui.textWrapped(tr("morphMissing"));
+                else {
+                    ImGui.textUnformatted(tr("morphTarget")+" "+target.getLabel());
+                    ImGui.textWrapped(tr("morphInfo"));
+                }
             }
+            if (com.director.core.voxel.VoxelMorph.incoming(clip)) ImGui.textWrapped(tr("morphIncoming"));
+            ImGui.textWrapped(tr("effectsHint"));
         }
-        if (com.director.core.voxel.VoxelMorph.incoming(clip)) ImGui.textWrapped(tr("morphIncoming"));
-        ImGui.textWrapped(tr("effectsHint"));
         if (ImGui.button(tr("apply"))) {
             try {
                 var next = build();
@@ -324,11 +344,11 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
                             () -> { apply(clip, before, label); clip.setEffects(previous); },
                             () -> { apply(clip, next, newLabel); clip.setEffects(effects); }));
                 error = false;
-            } catch (IllegalArgumentException ex) { error = true; }
+            } catch (IllegalArgumentException ex) { invalid(ex); }
         }
         ImGui.sameLine();
         if (ImGui.button(tr("reset"))) reset(clip);
-        if (error) ImGui.textWrapped(tr(before.image() == null ? "invalid" : "imageError"));
+        if (error) ImGui.textWrapped(glyphError!=null ? glyphError : tr(before.image() == null ? "invalid" : "imageError"));
         ImGui.separator();
         float time = model.getCurrentTime();
         var at = clip.findKeyframeAt(time, .0001f);

@@ -10,9 +10,22 @@ import java.util.Objects;
 public final class VoxelClip extends TimelineClip {
     private VoxelGraphic graphic;
     private transient VoxelMorph.Plan plan;
+    private transient VoxelMorph.Frame lastFrame;
+    private transient double lastProgress;
+    VoxelMorph.Frame morphFrame(VoxelClip next, double progress, VoxelGraphic.Pose pose) {
+        var pairing = planFor(next);
+        if (lastFrame == null || progress != lastProgress || !pose.equals(lastFrame.pose())) {
+            lastFrame = VoxelMorph.interpolate(pairing,progress,pose);
+            lastProgress = progress;
+        }
+        return lastFrame;
+    }
     VoxelMorph.Plan planFor(VoxelClip next) {
         if (plan == null || plan.source() != graphic || plan.target() != next.graphic()
-                || plan.mode() != effects.morph()) plan = VoxelMorph.plan(this,next);
+                || plan.mode() != effects.morph()) {
+            lastFrame = null;
+            plan = VoxelMorph.plan(this,next);
+        }
         return plan;
     }
 
@@ -20,7 +33,11 @@ public final class VoxelClip extends TimelineClip {
     private byte[] groups;
     private int groupCount;
     public VoxelEffects effects() { return effects; }
-    public void setEffects(VoxelEffects value) { effects = Objects.requireNonNull(value); }
+    public void setEffects(VoxelEffects value) {
+        effects = Objects.requireNonNull(value);
+        plan = null;
+        lastFrame = null;
+    }
     public double group(int i) {
         if (groups == null) return (i%graphic.width()+.5)/graphic.width();
         return (Byte.toUnsignedInt(groups[i])+.5)/groupCount;
@@ -57,6 +74,7 @@ public final class VoxelClip extends TimelineClip {
 
     public void setGraphic(VoxelGraphic value) {
         plan = null;
+        lastFrame = null;
         graphic = Objects.requireNonNull(value);
         cells = value.cells();
         border = BitSet.valueOf(java.util.Base64.getDecoder().decode(value.border()));

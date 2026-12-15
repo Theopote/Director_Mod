@@ -75,6 +75,8 @@ public final class VoxelRenderer {
         float time = model.getCurrentTime();
         boolean solo = model.getTracks().stream().anyMatch(t -> t.getType() == TrackType.VOXEL
                 && t.isSolo() && t.isVisible() && !t.isMuted());
+        // Scope model parts to one frame so resource reloads cannot leave stale texture references.
+        EnumMap<VoxelGraphic.Material,List<BlockModelPart>> cache = null;
         for (var track : model.getTracks()) {
             if (solo && !track.isSolo()) continue;
             if (track.getType() != TrackType.VOXEL || !track.isVisible() || track.isMuted()) continue;
@@ -96,7 +98,7 @@ public final class VoxelRenderer {
                 var g = clip.graphic();
                 var morph = com.director.core.voxel.VoxelMorph.sample(clip,time);
                 var pose = morph == null ? com.director.client.gizmo.VoxelGizmo.preview(clip, time) : morph.pose();
-                var cache = new EnumMap<VoxelGraphic.Material,List<BlockModelPart>>(VoxelGraphic.Material.class);
+                if (cache == null) cache = new EnumMap<>(VoxelGraphic.Material.class);
                 var front = cache.computeIfAbsent(g.material(), VoxelRenderer::parts);
                 var back = cache.computeIfAbsent(g.finish().back(), VoxelRenderer::parts);
                 var side = cache.computeIfAbsent(g.finish().side(), VoxelRenderer::parts);
@@ -145,19 +147,20 @@ public final class VoxelRenderer {
                             var pixel = g.image() == null ? null : cache.computeIfAbsent(clip.pixel(i), VoxelRenderer::parts);
                             var wall = pixel != null ? pixel : border ? edge : side;
                             if (frame != null) {
-                                // Adjacent voxels may move apart. Expose all six faces during the transition.
                                 for (int z=0; z<clip.layers(i); z++) {
                                     var delta = frame.sample(i,z);
                                     if (delta == null) continue;
+                                    int mask = frame.exposed(i,z);
+                                    if (mask==0) continue;
                                     matrices.push();
                                     try {
                                         matrices.translate(delta.x(),delta.y(),z+delta.z());
-                                        face(out,matrices,pixel!=null || border ? wall : back,Direction.NORTH);
-                                        face(out,matrices,pixel!=null || border ? wall : front,Direction.SOUTH);
-                                        face(out,matrices,wall,Direction.WEST);
-                                        face(out,matrices,wall,Direction.EAST);
-                                        face(out,matrices,wall,Direction.UP);
-                                        face(out,matrices,wall,Direction.DOWN);
+                                        if ((mask&16)!=0) face(out,matrices,pixel!=null || border ? wall : back,Direction.NORTH);
+                                        if ((mask&32)!=0) face(out,matrices,pixel!=null || border ? wall : front,Direction.SOUTH);
+                                        if ((mask&1)!=0) face(out,matrices,wall,Direction.WEST);
+                                        if ((mask&2)!=0) face(out,matrices,wall,Direction.EAST);
+                                        if ((mask&4)!=0) face(out,matrices,wall,Direction.UP);
+                                        if ((mask&8)!=0) face(out,matrices,wall,Direction.DOWN);
                                     } finally { matrices.pop(); }
                                 }
                                 continue;

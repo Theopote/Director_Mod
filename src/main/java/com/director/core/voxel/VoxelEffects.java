@@ -51,6 +51,23 @@ public record VoxelEffects(Phase entrance, Phase exit, int seed, Morph morph, fl
     }
 
     public record Frame(VoxelClip clip, Phase phase, double progress, boolean leaving, int seed) {
+        /** Static reveal effects only need faces next to absent or not-yet-visible cells. */
+        public int exposed(int i,int z) {
+            switch (phase.kind()) {
+                case TYPE, GROW, SCAN, DISSOLVE -> {}
+                default -> { return 63; }
+            }
+            int mask = clip.sides(i,z);
+            int w = clip.graphic().width();
+            if ((mask&1)==0 && sample(i-1,z)==null) mask |= 1;
+            if ((mask&2)==0 && sample(i+1,z)==null) mask |= 2;
+            if ((mask&4)==0 && sample(i-w,z)==null) mask |= 4;
+            if ((mask&8)==0 && sample(i+w,z)==null) mask |= 8;
+            if (z==0 || sample(i,z-1)==null) mask |= 16;
+            if (z+1==clip.layers(i) || sample(i,z+1)==null) mask |= 32;
+            return mask;
+        }
+
         /** Null means invisible. The returned translation is in local voxel units. */
         public Offset sample(int i,int z) {
             var g = clip.graphic();

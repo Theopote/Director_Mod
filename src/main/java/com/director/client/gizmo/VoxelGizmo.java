@@ -17,6 +17,13 @@ public final class VoxelGizmo extends TransformApplier {
     private final TimelineModel model;
     private static GizmoMode mode = GizmoMode.TRANSLATE;
     private Pose pending, initial;
+    private VoxelGraphic initialGraphic;
+    private VoxelEffects initialEffects;
+
+    private boolean unchanged() {
+        return time == model.getCurrentTime() && initialGraphic == clip.graphic()
+                && initialEffects == clip.effects() && initial.equals(clip.sample(time));
+    }
 
     public static GizmoMode mode() { return mode; }
     public static void mode(GizmoMode next) {
@@ -90,7 +97,7 @@ public final class VoxelGizmo extends TransformApplier {
         var clip = model == null ? null : selected(model);
         var g = current();
         if (g != null && (g.clip != clip || g.model != model || !g.editable()
-                || g.pending != null && g.time != model.getCurrentTime())) {
+                || g.pending != null && !g.unchanged())) {
             stop();
             g = null;
         }
@@ -114,6 +121,8 @@ public final class VoxelGizmo extends TransformApplier {
 
     @Override public void beginDragSession() {
         time = model.getCurrentTime();
+        initialGraphic = clip.graphic();
+        initialEffects = clip.effects();
         pending = initial = editable() ? clip.sample(time) : null;
     }
 
@@ -130,8 +139,8 @@ public final class VoxelGizmo extends TransformApplier {
         super.resetAccumulators();
         var value = pending;
         pending = null;
-        if (value != null && current() == this && model.getCurrentTime() == time && editable()
-                && !value.equals(clip.sample(time))) TimelineCommandBridge.execute(edit(model, clip, time, value));
+        if (value != null && current() == this && unchanged() && editable()
+                && !value.equals(initial)) TimelineCommandBridge.execute(edit(model, clip, time, value));
     }
 
     public static TimelineCommand edit(TimelineModel model, VoxelClip clip, float time, Pose value) {

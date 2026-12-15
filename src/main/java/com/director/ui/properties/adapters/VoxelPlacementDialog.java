@@ -51,8 +51,11 @@ public final class VoxelPlacementDialog {
     public void render(TimelineModel model, VoxelClip clip) {
         String title = tr("place")+"###VoxelPlacement";
         ImGui.separator();
-        ImGui.beginDisabled(model.isPlaying() || model.isScrubbing() || model.getCurrentTime()<clip.getStartTime()
-                || model.getCurrentTime()>=clip.getEndTime() || !clip.getParentTrack().isVisible() || clip.getParentTrack().isMuted());
+        boolean excluded = !clip.getParentTrack().isSolo() && model.getTracks().stream().anyMatch(t ->
+                t.getType()==clip.getParentTrack().getType() && t.isSolo() && t.isVisible() && !t.isMuted());
+        boolean unavailable = excluded || model.isPlaying() || model.isScrubbing() || model.getCurrentTime()<clip.getStartTime()
+                || model.getCurrentTime()>=clip.getEndTime() || !clip.getParentTrack().isVisible() || clip.getParentTrack().isMuted();
+        ImGui.beginDisabled(unavailable);
         boolean place = ImGui.button(tr("place"));
         boolean make = ImGui.button(tr("convert"));
         ImGui.endDisabled();
@@ -76,7 +79,7 @@ public final class VoxelPlacementDialog {
         }
         try {
             var target = com.director.core.voxel.VoxelMorph.target(clip);
-            if ((target == null ? targetSnapshot != null : !target.hasSameStateAs(targetSnapshot))
+            if (unavailable || (target == null ? targetSnapshot != null : !target.hasSameStateAs(targetSnapshot))
                     || incoming != com.director.core.voxel.VoxelMorph.incoming(clip)
                     || snapshot == null || time != model.getCurrentTime() || !clip.hasSameStateAs(snapshot)
                     || model.isPlaying() || model.isScrubbing() || clip.getParentTrack().isLocked()

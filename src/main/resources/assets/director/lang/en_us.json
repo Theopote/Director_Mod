@@ -1,4 +1,8 @@
 {
+  "gui.director.voxel.appearance": "Graphic and materials",
+  "gui.director.voxel.transform": "Anchor and transform",
+  "gui.director.voxel.animation": "Entrance, exit and morph",
+  "gui.director.voxel.missingGlyph": "Choose a font supporting",
   "gui.director.voxel.morph": "Transition to next",
   "gui.director.voxel.morphModes": "Off,Rebuild,Linear migration,Arc migration",
   "gui.director.voxel.morphSeconds": "Transition seconds",

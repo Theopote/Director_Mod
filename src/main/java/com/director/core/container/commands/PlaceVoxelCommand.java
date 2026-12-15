@@ -49,7 +49,8 @@ public final class PlaceVoxelCommand implements TimelineCommand {
             var target = states.get(material);
             if (!free.contains(pos) || state.hasBlockEntity() || world.getBlockEntity(pos)!=null
                     || !state.getFluidState().isEmpty() || !clear(world,pos)
-                    || !state.isAir() && (!overwrite || !state.isOpaqueFullCube() || state.getHardness(world,pos)<0)
+                    || !state.isAir() && (!overwrite || !state.isOpaqueFullCube() || state.getHardness(world,pos)<0
+                    || !state.isFullCube(world,pos))
                     || !convert && state.equals(target)) {
                 skipped.add(pos);
                 return;

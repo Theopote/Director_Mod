@@ -79,18 +79,13 @@ public final class VoxelMorph {
             else unmatched.add(cell);
         }
         var available = new ArrayList<>(remaining.values());
+        var index = source.effects().morph()==Morph.REBUILD || unmatched.isEmpty()
+                ? null : new VoxelIndex(available);
         for (var cell : unmatched) {
-            int best = -1;
-            double min = Double.POSITIVE_INFINITY;
-            if (source.effects().morph()!=Morph.REBUILD) {
-                for (int j=0;j<available.size();j++) {
-                    double distance = cell.center.distance(available.get(j).center);
-                    if (distance<min) { min=distance; best=j; }
-                }
-            }
-            pairs.add(new Pair(cell,best<0 ? null : available.remove(best)));
+            int best = index==null ? -1 : index.take(cell.center);
+            pairs.add(new Pair(cell,best<0 ? null : available.set(best,null)));
         }
-        for (var cell : available) pairs.add(new Pair(null,cell));
+        for (var cell : available) if (cell!=null) pairs.add(new Pair(null,cell));
         return new Plan(source.graphic(),target.graphic(),source.effects().morph(),List.copyOf(pairs));
     }
 
@@ -103,7 +98,10 @@ public final class VoxelMorph {
         double t = Math.clamp((time-start)/(clip.getEndTime()-start),0,1);
         t = t*t*(3-2*t);
         var pose = clip.sample(time).interpolate(next.sample(next.getStartTime()),t);
-        var plan = clip.planFor(next);
+        return clip.morphFrame(next,t,pose);
+    }
+
+    static Frame interpolate(Plan plan,double t,VoxelGraphic.Pose pose) {
         var blocks = new ArrayList<Block>(plan.pairs.size());
         for (var pair : plan.pairs) {
             if (pair.from==null || pair.to==null) {
@@ -118,6 +116,6 @@ public final class VoxelMorph {
             blocks.add(new Block(t<.5 ? pair.from : pair.to, a.x+(b.x-a.x)*t,
                     a.y+(b.y-a.y)*t+lift,a.z+(b.z-a.z)*t,1));
         }
-        return new Frame(pose,List.copyOf(blocks));
+        return new Frame(pose,Collections.unmodifiableList(blocks));
     }
 }
