@@ -1,6 +1,7 @@
 package com.director.mixin;
 
 import com.director.client.DirectorClientController;
+import com.director.client.camera.PlayerCameraRecorder;
 import com.director.ui.DirectorScreen;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.Mouse;
@@ -66,6 +67,8 @@ public class CursorMixin {
         if (client.currentScreen instanceof DirectorScreen) {
             return true;
         }
+        // 实拍暂存编辑器，Director 模式仍然开启，但视角由原版 Mouse 控制。
+        if (PlayerCameraRecorder.active()) return false;
         
         // 检查Director模式是否激活
         DirectorClientController controller = DirectorClientController.getInstance();

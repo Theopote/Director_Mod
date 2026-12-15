@@ -154,6 +154,13 @@ public final class PlayerCameraRecorder {
         return pressed;
     }
 
+    private static void captureMouse(MinecraftClient client) {
+        if (client.currentScreen == null && client.isWindowFocused() && !client.isPaused()
+                && !client.mouse.isCursorLocked()) {
+            client.mouse.lockCursor();
+        }
+    }
+
     public static void tick(MinecraftClient client, KeyBinding toggle, KeyBinding stop, KeyBinding back) {
         boolean pressed = consume(toggle), end = consume(stop);
         if (consume(back)) toggleReturn();
@@ -163,6 +170,7 @@ public final class PlayerCameraRecorder {
             boolean valid = client.world == world && client.player != null && client.player.isAlive()
                     && client.getCameraEntity() == client.player && client.currentScreen == null
                     && !VideoExportManager.getInstance().isExporting() && CameraRenderOverride.get().isPlayerOwner();
+            if (valid && !end && !atEnd) captureMouse(client);
             if (!valid || end || atEnd || frames.size() >= RecordedPathClip.LIMIT) {
                 finish(client, valid);
             } else if (!client.isWindowFocused() || client.isPaused()) {
@@ -199,10 +207,13 @@ public final class PlayerCameraRecorder {
             request.model.setPlaying(false);
             request.model.setScrubbing(false);
             CameraRenderOverride.releaseToPlayerOnUserInput();
+            // setScreen(null) 会同步请求锁定鼠标，CursorMixin 此时必须已能识别实拍。
+            world = client.world;
             client.setScreen(null);
             com.director.ui.input.InputFocusManager.getInstance().setDirectorScreenActive(false);
         } else if (client.currentScreen != null || !CameraRenderOverride.get().isPlayerOwner()) return;
         world = client.world;
+        captureMouse(client);
         startPosition = client.player.getEntityPos();
         startYaw = client.player.getYaw();
         startPitch = client.player.getPitch();
