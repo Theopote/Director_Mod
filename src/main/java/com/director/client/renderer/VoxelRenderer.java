@@ -2,6 +2,7 @@ package com.director.client.renderer;
 
 import com.director.core.DirectorServices;
 import com.director.core.voxel.VoxelClip;
+import com.director.ui.properties.adapters.VoxelAnimationPreview;
 import com.director.core.voxel.VoxelGraphic;
 import com.director.core.voxel.VoxelStructure;
 import com.director.core.voxel.VoxelSurface;
@@ -227,7 +228,14 @@ public final class VoxelRenderer {
                     continue;
                 }
                 var g = clip.graphic();
-                var morph = com.director.core.voxel.VoxelMorph.sample(clip,time);
+                var animation = VoxelAnimationPreview.forClip(clip);
+                if (animation!=null && (!(client.currentScreen instanceof com.director.ui.DirectorScreen)
+                        || com.director.export.video.VideoExportManager.getInstance().isExporting()
+                        || !VoxelAnimationPreview.available(model,clip)
+                        || DirectorServices.get().uiSelection().getSelectionPayload()!=clip)) animation = null;
+                var morph = animation==null ? com.director.core.voxel.VoxelMorph.sample(clip,time)
+                        : animation.mode()==VoxelAnimationPreview.Mode.LIVE
+                        ? com.director.core.voxel.VoxelMorph.sample(clip,time,animation.draft()) : null;
                 var pose = morph == null ? com.director.client.gizmo.VoxelGizmo.preview(clip, time) : morph.pose();
                 if (cache == null) cache = new HashMap<>();
                 matrices.push();
@@ -277,7 +285,7 @@ public final class VoxelRenderer {
                                 matrices.peek().getPositionMatrix(), new net.minecraft.util.math.Box(0,0,0,g.width(),g.height(),g.depth()).expand(.03),
                                 .2f, 1f, .8f, 1f);
                     }
-                    var frame = clip.effects().frame(clip,time);
+                    var frame = animation==null ? clip.effects().frame(clip,time) : animation.frame(time,System.nanoTime());
                     var view = frame!=null || g.structure()!=null ? StaticSectionMeshRenderer.activeFrustum(matrices) : null;
                     var delta = frame==null ? null : new org.joml.Vector3d();
                     if (g.structure()!=null && frame==null) {

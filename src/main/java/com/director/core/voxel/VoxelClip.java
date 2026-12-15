@@ -12,19 +12,21 @@ public final class VoxelClip extends TimelineClip {
     private transient VoxelMorph.Plan plan;
     private transient VoxelMorph.Frame lastFrame;
     private transient double lastProgress;
-    VoxelMorph.Frame morphFrame(VoxelClip next, double progress, VoxelGraphic.Pose pose) {
-        var pairing = planFor(next);
+    VoxelMorph.Frame morphFrame(VoxelClip next, double progress, VoxelGraphic.Pose pose, VoxelEffects.Morph mode) {
+        var pairing = planFor(next,mode);
         if (lastFrame == null || progress != lastProgress || !pose.equals(lastFrame.pose())) {
             lastFrame = VoxelMorph.interpolate(pairing,progress,pose);
             lastProgress = progress;
         }
         return lastFrame;
     }
-    VoxelMorph.Plan planFor(VoxelClip next) {
+    VoxelMorph.Plan planFor(VoxelClip next) { return planFor(next,effects.morph()); }
+
+    private VoxelMorph.Plan planFor(VoxelClip next, VoxelEffects.Morph mode) {
         if (plan == null || plan.source() != graphic || plan.target() != next.graphic()
-                || plan.mode() != effects.morph()) {
+                || plan.mode() != mode) {
             lastFrame = null;
-            plan = VoxelMorph.plan(this,next);
+            plan = VoxelMorph.plan(this,next,mode);
         }
         return plan;
     }

@@ -77,7 +77,7 @@ public final class VoxelMorph {
         return cells;
     }
 
-    static Plan plan(VoxelClip source,VoxelClip target) {
+    static Plan plan(VoxelClip source,VoxelClip target,Morph mode) {
         var remaining = cells(target);
         var pairs = new ArrayList<Pair>();
         var unmatched = new ArrayList<Cell>();
@@ -87,26 +87,30 @@ public final class VoxelMorph {
             else unmatched.add(cell);
         }
         var available = new ArrayList<>(remaining.values());
-        var index = source.effects().morph()==Morph.REBUILD || unmatched.isEmpty()
+        var index = mode==Morph.REBUILD || unmatched.isEmpty()
                 ? null : new VoxelIndex(available);
         for (var cell : unmatched) {
             int best = index==null ? -1 : index.take(cell.center);
             pairs.add(new Pair(cell,best<0 ? null : available.set(best,null)));
         }
         for (var cell : available) if (cell!=null) pairs.add(new Pair(null,cell));
-        return new Plan(source.graphic(),target.graphic(),source.effects().morph(),List.copyOf(pairs));
+        return new Plan(source.graphic(),target.graphic(),mode,List.copyOf(pairs));
     }
 
     public static Frame sample(VoxelClip clip,float time) {
-        if (clip.effects().morph()==Morph.OFF || time<clip.getStartTime() || time>clip.getEndTime()
-                || time<clip.getEndTime()-clip.effects().seconds()) return null;
-        var next = target(clip);
+        return sample(clip,time,clip.effects());
+    }
+
+    public static Frame sample(VoxelClip clip,float time,VoxelEffects effects) {
+        if (effects.morph()==Morph.OFF || time<clip.getStartTime() || time>clip.getEndTime()
+                || time<clip.getEndTime()-effects.seconds()) return null;
+        var next = adjacent(clip);
         if (next==null) return null;
-        double start = Math.max(clip.getStartTime(),(double)clip.getEndTime()-clip.effects().seconds());
+        double start = Math.max(clip.getStartTime(),(double)clip.getEndTime()-effects.seconds());
         double t = Math.clamp((time-start)/(clip.getEndTime()-start),0,1);
         t = t*t*(3-2*t);
         var pose = clip.sample(time).interpolate(next.sample(next.getStartTime()),t);
-        return clip.morphFrame(next,t,pose);
+        return clip.morphFrame(next,t,pose,effects.morph());
     }
 
     static Frame interpolate(Plan plan,double t,VoxelGraphic.Pose pose) {

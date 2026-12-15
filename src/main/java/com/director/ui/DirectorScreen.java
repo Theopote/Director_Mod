@@ -253,7 +253,9 @@ public class DirectorScreen extends Screen {
             if (uiManager != null) {
                 InputFocusManager.getInstance().beginFrame();
                 try (DirectorStyleScope scope = DirectorStyleScope.enter()) {
-                    uiManager.render();
+                    com.director.ui.properties.adapters.VoxelAnimationPreview.beginPanelPass();
+                    try { uiManager.render(); }
+                    finally { com.director.ui.properties.adapters.VoxelAnimationPreview.endPanelPass(); }
                 }
             } else {
                 LOGGER.warn("[Director] UIManager为空，跳过UI渲染");
@@ -448,6 +450,7 @@ public class DirectorScreen extends Screen {
     }
 
     public void prepareRecording() {
+        com.director.ui.properties.adapters.VoxelAnimationPreview.clear();
         com.director.ui.properties.adapters.VoxelPlacementDialog.clearPreview();
         com.director.client.gizmo.VoxelGizmo.stop();
         persistWorkspaceBeforeShutdown();
@@ -478,6 +481,7 @@ public class DirectorScreen extends Screen {
         }
 
         // 在清理世界/渲染状态之前优先落盘，避免关闭流程导致世界路径不可用。
+        com.director.ui.properties.adapters.VoxelAnimationPreview.clear();
         com.director.ui.properties.adapters.VoxelPlacementDialog.clearPreview();
         com.director.client.gizmo.VoxelGizmo.stop();
         com.director.ui.lighting.PointLightController.get().stop();

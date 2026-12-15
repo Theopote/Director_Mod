@@ -29,7 +29,7 @@ public record VoxelEffects(Phase entrance, Phase exit, int seed, Morph morph, fl
         double length = (double)clip.getEndTime()-clip.getStartTime();
         double elapsed = Math.clamp((double)time-clip.getStartTime(),0d,length);
         if (entrance.duration()==0 && exit.duration()==0) return null;
-        boolean linked = VoxelMorph.target(clip) != null;
+        boolean linked = morph!=Morph.OFF && VoxelMorph.adjacent(clip)!=null;
         double enter = entrance.duration()!=0 && VoxelMorph.incoming(clip) ? 0 : entrance.duration();
         if (linked) enter = Math.min(enter,Math.max(0,length-seconds));
         double leave = linked ? 0 : exit.duration();

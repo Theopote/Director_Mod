@@ -85,7 +85,8 @@ public final class VoxelGizmo extends TransformApplier {
 
     private boolean editable() {
         var track = clip.getParentTrack();
-        return track != null && (track.isSolo() || model.getTracks().stream().noneMatch(t ->
+        return track != null && com.director.ui.properties.adapters.VoxelAnimationPreview.forClip(clip)==null
+                && (track.isSolo() || model.getTracks().stream().noneMatch(t ->
                 t.getType() == track.getType() && t.isVisible() && !t.isMuted() && t.isSolo()))
                 && !track.isLocked() && track.isVisible() && !track.isMuted()
                 && model.getCurrentTime() >= clip.getStartTime() && model.getCurrentTime() < clip.getEndTime()
