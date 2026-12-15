@@ -1,7 +1,11 @@
 package com.director.core.voxel;
 
 /** Pure clip-local sampling. No accumulated simulation state or wall-clock random values. */
-public record VoxelEffects(Phase entrance, Phase exit, int seed) {
+public record VoxelEffects(Phase entrance, Phase exit, int seed, Morph morph, float seconds) {
+    public enum Morph { OFF, REBUILD, MOVE, ARC }
+    public VoxelEffects(Phase entrance, Phase exit, int seed) {
+        this(entrance,exit,seed,Morph.OFF,1);
+    }
     public enum Kind { NONE, TYPE, GROW, SCAN, DISSOLVE, FLY, BURST, FALL, WAVE, SWIRL }
     public record Phase(Kind kind, float seconds, float distance, boolean reverse) {
         public Phase {
@@ -13,6 +17,8 @@ public record VoxelEffects(Phase entrance, Phase exit, int seed) {
     public static final Phase OFF = new Phase(Kind.NONE,1,12,false);
     public static final VoxelEffects NONE = new VoxelEffects(OFF,OFF,1);
     public VoxelEffects {
+        if (morph == null) { morph = Morph.OFF; seconds = 1; }
+        if (!(seconds >= .01f && seconds <= 600)) throw new IllegalArgumentException();
         if (entrance == null || exit == null) throw new IllegalArgumentException();
     }
 
@@ -22,10 +28,15 @@ public record VoxelEffects(Phase entrance, Phase exit, int seed) {
     public Frame frame(VoxelClip clip,float time) {
         double length = (double)clip.getEndTime()-clip.getStartTime();
         double elapsed = Math.clamp((double)time-clip.getStartTime(),0d,length);
-        double sum = entrance.duration()+exit.duration();
+        if (entrance.duration()==0 && exit.duration()==0) return null;
+        boolean linked = VoxelMorph.target(clip) != null;
+        double enter = entrance.duration()!=0 && VoxelMorph.incoming(clip) ? 0 : entrance.duration();
+        if (linked) enter = Math.min(enter,Math.max(0,length-seconds));
+        double leave = linked ? 0 : exit.duration();
+        double sum = enter+leave;
         if (sum==0) return null;
         double factor = Math.min(1,length/sum);
-        double in = entrance.duration()*factor, out = exit.duration()*factor;
+        double in = enter*factor, out = leave*factor;
         if (elapsed<in) return new Frame(clip,entrance,elapsed/in,false,seed);
         if (elapsed>length-out && out>0) return new Frame(clip,exit,(elapsed-length+out)/out,true,seed);
         return null;

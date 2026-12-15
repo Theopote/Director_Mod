@@ -1,0 +1,123 @@
+package com.director.core.voxel;
+
+import java.util.*;
+import static com.director.core.voxel.VoxelEffects.Morph;
+import static com.director.core.voxel.VoxelGraphic.Material;
+
+/** A transition belongs to the outgoing clip. Resolve adjacency on demand after timeline edits. */
+public final class VoxelMorph {
+    private VoxelMorph() {}
+
+    private static VoxelClip neighbor(VoxelClip clip, boolean forward) {
+        var track = clip.getParentTrack();
+        if (track == null) return null;
+        float cut = forward ? clip.getEndTime() : clip.getStartTime();
+        VoxelClip found = null;
+        for (var item : track.getClips()) {
+            if (item == clip || !(item instanceof VoxelClip candidate)) continue;
+            if (candidate.getStartTime()<cut && candidate.getEndTime()>cut) return null;
+            if ((forward ? candidate.getStartTime() : candidate.getEndTime()) != cut) continue;
+            if (found != null) return null;
+            found = candidate;
+        }
+        return found;
+    }
+
+    public static VoxelClip adjacent(VoxelClip clip) {
+        var next = neighbor(clip,true);
+        return next != null && neighbor(next,false)==clip ? next : null;
+    }
+
+    public static VoxelClip target(VoxelClip clip) {
+        return clip.effects().morph()==Morph.OFF ? null : adjacent(clip);
+    }
+
+    public static boolean incoming(VoxelClip clip) {
+        var previous = neighbor(clip,false);
+        return previous != null && target(previous)==clip;
+    }
+
+    public static boolean active(VoxelClip clip,float time) {
+        return time>=clip.getStartTime() && time<=clip.getEndTime()
+                && time>=clip.getEndTime()-clip.effects().seconds() && target(clip)!=null;
+    }
+
+    public record Point(double x,double y,double z) {
+        double distance(Point p) {
+            double dx=x-p.x,dy=y-p.y,dz=z-p.z;
+            return dx*dx+dy*dy+dz*dz;
+        }
+    }
+    public record Cell(Point center, Material front, Material side, Material back) {}
+    public record Pair(Cell from,Cell to) {}
+    public record Plan(VoxelGraphic source,VoxelGraphic target,Morph mode,List<Pair> pairs) {}
+    public record Block(Cell surface,double x,double y,double z,double size) {}
+    public record Frame(VoxelGraphic.Pose pose,List<Block> blocks) {}
+
+    private static LinkedHashMap<Point,Cell> cells(VoxelClip clip) {
+        var cells = new LinkedHashMap<Point,Cell>();
+        var g = clip.graphic();
+        for (int i=clip.nextCell(0);i>=0;i=clip.nextCell(i+1)) {
+            var solid = g.image()!=null ? clip.pixel(i) : clip.isBorder(i) ? g.finish().edge() : null;
+            for (int z=0;z<clip.layers(i);z++) {
+                var center = new Point(g.offsetX()+i%g.width()+.5, g.offsetY()+g.height()-i/g.width()-.5,
+                        z+.5-g.depth()*.5);
+                cells.put(center,solid==null ? new Cell(center,g.material(),g.finish().side(),g.finish().back())
+                        : new Cell(center,solid,solid,solid));
+            }
+        }
+        return cells;
+    }
+
+    static Plan plan(VoxelClip source,VoxelClip target) {
+        var remaining = cells(target);
+        var pairs = new ArrayList<Pair>();
+        var unmatched = new ArrayList<Cell>();
+        for (var cell : cells(source).values()) {
+            var same = remaining.remove(cell.center);
+            if (same!=null) pairs.add(new Pair(cell,same));
+            else unmatched.add(cell);
+        }
+        var available = new ArrayList<>(remaining.values());
+        for (var cell : unmatched) {
+            int best = -1;
+            double min = Double.POSITIVE_INFINITY;
+            if (source.effects().morph()!=Morph.REBUILD) {
+                for (int j=0;j<available.size();j++) {
+                    double distance = cell.center.distance(available.get(j).center);
+                    if (distance<min) { min=distance; best=j; }
+                }
+            }
+            pairs.add(new Pair(cell,best<0 ? null : available.remove(best)));
+        }
+        for (var cell : available) pairs.add(new Pair(null,cell));
+        return new Plan(source.graphic(),target.graphic(),source.effects().morph(),List.copyOf(pairs));
+    }
+
+    public static Frame sample(VoxelClip clip,float time) {
+        if (clip.effects().morph()==Morph.OFF || time<clip.getStartTime() || time>clip.getEndTime()
+                || time<clip.getEndTime()-clip.effects().seconds()) return null;
+        var next = target(clip);
+        if (next==null) return null;
+        double start = Math.max(clip.getStartTime(),(double)clip.getEndTime()-clip.effects().seconds());
+        double t = Math.clamp((time-start)/(clip.getEndTime()-start),0,1);
+        t = t*t*(3-2*t);
+        var pose = clip.sample(time).interpolate(next.sample(next.getStartTime()),t);
+        var plan = clip.planFor(next);
+        var blocks = new ArrayList<Block>(plan.pairs.size());
+        for (var pair : plan.pairs) {
+            if (pair.from==null || pair.to==null) {
+                var cell = pair.from==null ? pair.to : pair.from;
+                double scale = pair.from==null ? t : 1-t;
+                if (scale>0) blocks.add(new Block(cell,cell.center.x,cell.center.y,cell.center.z,scale));
+                continue;
+            }
+            var a = pair.from.center;
+            var b = pair.to.center;
+            double lift = plan.mode==Morph.ARC ? Math.sqrt(a.distance(b))*t*(1-t) : 0;
+            blocks.add(new Block(t<.5 ? pair.from : pair.to, a.x+(b.x-a.x)*t,
+                    a.y+(b.y-a.y)*t+lift,a.z+(b.z-a.z)*t,1));
+        }
+        return new Frame(pose,List.copyOf(blocks));
+    }
+}

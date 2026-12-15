@@ -15,6 +15,8 @@ public final class VoxelPlacementDialog {
     private boolean unit, overwrite, convert, accepted;
     private PlaceVoxelCommand plan;
     private VoxelClip snapshot;
+    private VoxelClip targetSnapshot;
+    private boolean incoming;
     private float time;
     private String error;
     private static VoxelClip visible;
@@ -60,17 +62,23 @@ public final class VoxelPlacementDialog {
             unit = overwrite = false;
             time = model.getCurrentTime();
             snapshot = clip.snapshot();
+            var target = com.director.core.voxel.VoxelMorph.target(clip);
+            targetSnapshot = target == null ? null : target.snapshot();
+            incoming = com.director.core.voxel.VoxelMorph.incoming(clip);
             refresh(clip);
             ImGui.openPopup(title);
         }
         if (!ImGui.beginPopupModal(title, ImGuiWindowFlags.AlwaysAutoResize)) {
             if (visible == clip) clearPreview();
             plan = null;
-            snapshot = null;
+            targetSnapshot = snapshot = null;
             return;
         }
         try {
-            if (snapshot == null || time != model.getCurrentTime() || !clip.hasSameStateAs(snapshot)
+            var target = com.director.core.voxel.VoxelMorph.target(clip);
+            if ((target == null ? targetSnapshot != null : !target.hasSameStateAs(targetSnapshot))
+                    || incoming != com.director.core.voxel.VoxelMorph.incoming(clip)
+                    || snapshot == null || time != model.getCurrentTime() || !clip.hasSameStateAs(snapshot)
                     || model.isPlaying() || model.isScrubbing() || clip.getParentTrack().isLocked()
                     || com.director.export.video.VideoExportManager.getInstance().isExporting()) {
                 close();
@@ -112,7 +120,7 @@ public final class VoxelPlacementDialog {
 
     private void close() {
         plan = frame = null;
-        visible = snapshot = null;
+        targetSnapshot = visible = snapshot = null;
         ImGui.closeCurrentPopup();
     }
 }

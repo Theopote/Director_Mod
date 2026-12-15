@@ -12,11 +12,22 @@ public final class VoxelPlacement {
 
     public static Map<BlockPos,VoxelGraphic.Material> raster(VoxelClip clip, float time, boolean unitSize) {
         var g = clip.graphic();
-        var pose = clip.sample(time);
+        var morph = VoxelMorph.sample(clip,time);
+        var pose = morph==null ? clip.sample(time) : morph.pose();
         double size = unitSize ? 1 : pose.scale();
         var rotation = new Quaterniond().rotationYXZ(Math.toRadians(pose.yaw()),
                 Math.toRadians(pose.pitch()), Math.toRadians(pose.roll()));
         var origin = new Vector3d(g.offsetX(),g.offsetY(),-g.depth()*.5);
+        if (morph!=null) {
+            var result = new LinkedHashMap<BlockPos,VoxelGraphic.Material>();
+            var inverse = new Quaterniond(rotation).conjugate();
+            int scans = 0;
+            for (var cell : morph.blocks()) {
+                var center = new Vector3d(cell.x(),cell.y(),cell.z()).mul(size).rotate(rotation).add(pose.x(),pose.y(),pose.z());
+                scans = cube(result,center,inverse,size*cell.size(),cell.surface().front(),scans);
+            }
+            return Collections.unmodifiableMap(result);
+        }
         var frame = clip.effects().frame(clip,time);
         if (frame != null) return moving(clip,frame,rotation,origin,pose,size);
         var min = new Vector3d(Double.POSITIVE_INFINITY);
@@ -53,8 +64,6 @@ public final class VoxelPlacement {
         var result = new LinkedHashMap<BlockPos,VoxelGraphic.Material>();
         var g = clip.graphic();
         var inverse = new Quaterniond(rotation).conjugate();
-        var p = new Vector3d();
-        double radius = Math.sqrt(3)*size*.5;
         int scans = 0;
         for (int i=clip.nextCell(0); i>=0; i=clip.nextCell(i+1)) {
             for (int z=0;z<clip.layers(i);z++) {
@@ -62,18 +71,26 @@ public final class VoxelPlacement {
                 if (delta==null) continue;
                 var c = new Vector3d(origin).add(i%g.width()+.5+delta.x(),g.height()-.5-i/g.width()+delta.y(),
                         z+.5+delta.z()).mul(size).rotate(rotation).add(pose.x(),pose.y(),pose.z());
-                for (int y=(int)Math.floor(c.y-radius); y<=c.y+radius; y++)
-                    for (int k=(int)Math.floor(c.z-radius); k<=c.z+radius; k++)
-                        for (int x=(int)Math.floor(c.x-radius); x<=c.x+radius; x++) {
-                            if (++scans>MAX_SCAN) throw new IllegalArgumentException();
-                            p.set(x+.5,y+.5,k+.5).sub(c).rotate(inverse).div(size).add(.5000001,.5000001,.5000001);
-                            if (p.x<0 || p.y<0 || p.z<0 || p.x>=1 || p.y>=1 || p.z>=1) continue;
-                            result.put(new BlockPos(x,y,k),g.image()!=null ? clip.pixel(i)
-                                    : clip.isBorder(i) ? g.finish().edge() : g.material());
-                            if (result.size()>VoxelGraphic.LIMIT) throw new IllegalArgumentException();
-                        }
+                scans = cube(result,c,inverse,size,g.image()!=null ? clip.pixel(i)
+                        : clip.isBorder(i) ? g.finish().edge() : g.material(),scans);
             }
         }
         return Collections.unmodifiableMap(result);
+    }
+
+    private static int cube(Map<BlockPos,VoxelGraphic.Material> result, Vector3d c, Quaterniond inverse,
+                            double size, VoxelGraphic.Material material, int scans) {
+        var p = new Vector3d();
+        double radius = Math.sqrt(3)*size*.5;
+        for (int y=(int)Math.floor(c.y-radius); y<=c.y+radius; y++)
+            for (int k=(int)Math.floor(c.z-radius); k<=c.z+radius; k++)
+                for (int x=(int)Math.floor(c.x-radius); x<=c.x+radius; x++) {
+                    if (++scans>MAX_SCAN) throw new IllegalArgumentException();
+                    p.set(x+.5,y+.5,k+.5).sub(c).rotate(inverse).div(size).add(.5000001,.5000001,.5000001);
+                    if (p.x<0 || p.y<0 || p.z<0 || p.x>=1 || p.y>=1 || p.z>=1) continue;
+                    result.put(new BlockPos(x,y,k),material);
+                    if (result.size()>VoxelGraphic.LIMIT) throw new IllegalArgumentException();
+                }
+        return scans;
     }
 }

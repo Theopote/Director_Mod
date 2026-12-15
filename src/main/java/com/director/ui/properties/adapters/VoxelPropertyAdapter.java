@@ -36,6 +36,8 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
     private final VoxelPlacementDialog placement = new VoxelPlacementDialog();
     private VoxelClip owner;
     private VoxelEffects savedEffects;
+    private final ImInt morphMode = new ImInt();
+    private final float[] morphDuration = {1};
     private final ImInt seed = new ImInt();
     private final PhaseFields entrance = new PhaseFields(), exit = new PhaseFields();
 
@@ -73,6 +75,8 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
     private void resetEffects(VoxelEffects effects) {
         savedEffects = effects;
         seed.set(effects.seed());
+        morphMode.set(effects.morph().ordinal());
+        morphDuration[0] = effects.seconds();
         entrance.reset(effects.entrance());
         exit.reset(effects.exit());
     }
@@ -295,13 +299,25 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
         entrance.draw("entrance",columns);
         exit.draw("exit",columns);
         ImGui.inputInt(tr("seed"),seed);
+        ImGui.combo(tr("morph"),morphMode,tr("morphModes").split(","));
+        if (morphMode.get()!=0) {
+            ImGui.dragFloat(tr("morphSeconds"),morphDuration,.01f,.01f,600f);
+            var target = com.director.core.voxel.VoxelMorph.adjacent(clip);
+            if (target == null) ImGui.textWrapped(tr("morphMissing"));
+            else {
+                ImGui.textUnformatted(tr("morphTarget")+" "+target.getLabel());
+                ImGui.textWrapped(tr("morphInfo"));
+            }
+        }
+        if (com.director.core.voxel.VoxelMorph.incoming(clip)) ImGui.textWrapped(tr("morphIncoming"));
         ImGui.textWrapped(tr("effectsHint"));
         if (ImGui.button(tr("apply"))) {
             try {
                 var next = build();
                 String label = clip.getLabel();
                 var previous = clip.effects();
-                var effects = new VoxelEffects(entrance.value(),exit.value(),seed.get());
+                var effects = new VoxelEffects(entrance.value(),exit.value(),seed.get(),
+                        VoxelEffects.Morph.values()[morphMode.get()],morphDuration[0]);
                 String newLabel = label.equals(before.text().replace('\n',' ')) ? next.text().replace('\n',' ') : label;
                 if (!before.equals(next) || !previous.equals(effects))
                     TimelineCommandBridge.execute(new StateChangeCommand(model, tr("apply"),

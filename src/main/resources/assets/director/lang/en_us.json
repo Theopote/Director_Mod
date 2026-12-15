@@ -1,4 +1,11 @@
 {
+  "gui.director.voxel.morph": "Transition to next",
+  "gui.director.voxel.morphModes": "Off,Rebuild,Linear migration,Arc migration",
+  "gui.director.voxel.morphSeconds": "Transition seconds",
+  "gui.director.voxel.morphMissing": "Align the next clip on this track without gaps or overlaps. Otherwise the original exit plays.",
+  "gui.director.voxel.morphTarget": "Target clip",
+  "gui.director.voxel.morphInfo": "Replaces this exit and the next entrance. Gizmo editing pauses during the transition.",
+  "gui.director.voxel.morphIncoming": "The previous transition replaces this entrance.",
   "gui.director.voxel.effects": "None,Typewriter,Growth,Scan,Dissolve,Scatter,Radial burst,Fall,Wave,Swirl",
   "gui.director.voxel.columns": "By column",
   "gui.director.voxel.entrance": "Entrance",

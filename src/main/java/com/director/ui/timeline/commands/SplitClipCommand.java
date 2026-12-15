@@ -43,7 +43,7 @@ public final class SplitClipCommand extends BaseTimelineCommand {
         if (clip == null || clip instanceof EntityTimelineClip || clip.getBoundContainerId() != null) return false;
         // A cut inside a curved segment would reparameterize both halves.
         if (clip instanceof VoxelClip voxel) {
-            if (voxel.effects().frame(voxel,time) != null) return false;
+            if (com.director.core.voxel.VoxelMorph.active(voxel,time) || voxel.effects().frame(voxel,time) != null) return false;
             ClipKeyframe previous = null;
             for (var key : clip.getClipKeyframes()) {
                 if (key.getTime() >= time) break;
@@ -74,7 +74,7 @@ public final class SplitClipCommand extends BaseTimelineCommand {
             originalEffects = left.effects();
             var off = com.director.core.voxel.VoxelEffects.OFF;
             left.setEffects(new com.director.core.voxel.VoxelEffects(originalEffects.entrance(),off,originalEffects.seed()));
-            next.setEffects(new com.director.core.voxel.VoxelEffects(off,originalEffects.exit(),originalEffects.seed()));
+            next.setEffects(new com.director.core.voxel.VoxelEffects(off,originalEffects.exit(),originalEffects.seed(),originalEffects.morph(),originalEffects.seconds()));
             var boundary = left.sample(time);
             left.setGraphic(originalGraphic.withPoses(originalGraphic.from(), boundary));
             next.setGraphic(originalGraphic.withPoses(boundary, originalGraphic.to()));

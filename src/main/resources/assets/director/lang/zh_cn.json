@@ -1,4 +1,11 @@
 {
+  "gui.director.voxel.morph": "过渡到下一段",
+  "gui.director.voxel.morphModes": "关闭,差异重建,直线迁移,弧线迁移",
+  "gui.director.voxel.morphSeconds": "过渡时长（秒）",
+  "gui.director.voxel.morphMissing": "请让同轨下一段紧接本段，切点不能有重叠。未连接时沿用原出场。",
+  "gui.director.voxel.morphTarget": "目标片段",
+  "gui.director.voxel.morphInfo": "过渡占用本段末尾，替代本段出场和下一段入场。过渡期间暂停 Gizmo 编辑。",
+  "gui.director.voxel.morphIncoming": "上一段已启用变形，本段入场暂不播放。",
   "gui.director.voxel.effects": "无,逐字打字机,逐层生长,横向扫描,随机溶解,飞入飞出,径向爆散,坍塌掉落,波浪,旋涡",
   "gui.director.voxel.columns": "逐列显示",
   "gui.director.voxel.entrance": "入场动画",

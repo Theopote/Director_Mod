@@ -94,7 +94,8 @@ public final class VoxelRenderer {
                     continue;
                 }
                 var g = clip.graphic();
-                var pose = com.director.client.gizmo.VoxelGizmo.preview(clip, time);
+                var morph = com.director.core.voxel.VoxelMorph.sample(clip,time);
+                var pose = morph == null ? com.director.client.gizmo.VoxelGizmo.preview(clip, time) : morph.pose();
                 var cache = new EnumMap<VoxelGraphic.Material,List<BlockModelPart>>(VoxelGraphic.Material.class);
                 var front = cache.computeIfAbsent(g.material(), VoxelRenderer::parts);
                 var back = cache.computeIfAbsent(g.finish().back(), VoxelRenderer::parts);
@@ -107,6 +108,27 @@ public final class VoxelRenderer {
                     matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(pose.pitch()));
                     matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees(pose.roll()));
                     matrices.scale(pose.scale(), pose.scale(), pose.scale());
+                    if (morph != null) {
+                        var vertices = ctx.consumers().getBuffer(RenderLayer.getSolid());
+                        for (var cell : morph.blocks()) {
+                            var mat = cell.surface();
+                            var wall = cache.computeIfAbsent(mat.side(),VoxelRenderer::parts);
+                            matrices.push();
+                            try {
+                                matrices.translate(cell.x(),cell.y(),cell.z());
+                                float scale = (float)cell.size();
+                                matrices.scale(scale,scale,scale);
+                                matrices.translate(-.5,-.5,-.5);
+                                face(vertices,matrices,cache.computeIfAbsent(mat.front(),VoxelRenderer::parts),Direction.SOUTH);
+                                face(vertices,matrices,cache.computeIfAbsent(mat.back(),VoxelRenderer::parts),Direction.NORTH);
+                                face(vertices,matrices,wall,Direction.WEST);
+                                face(vertices,matrices,wall,Direction.EAST);
+                                face(vertices,matrices,wall,Direction.UP);
+                                face(vertices,matrices,wall,Direction.DOWN);
+                            } finally { matrices.pop(); }
+                        }
+                        continue;
+                    }
                     matrices.translate(g.offsetX(), g.offsetY(), -g.depth()*.5);
                     if (com.director.client.gizmo.VoxelGizmo.showBounds(clip)) {
                         ContainerBoundsRenderer.drawBoxEdges(ctx.consumers().getBuffer(net.minecraft.client.render.RenderLayer.getLines()),

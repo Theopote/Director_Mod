@@ -82,7 +82,7 @@ public final class VoxelGizmo extends TransformApplier {
                 t.getType() == track.getType() && t.isVisible() && !t.isMuted() && t.isSolo()))
                 && !track.isLocked() && track.isVisible() && !track.isMuted()
                 && model.getCurrentTime() >= clip.getStartTime() && model.getCurrentTime() < clip.getEndTime()
-                && !model.isScrubbing() && showBounds(clip);
+                && !model.isScrubbing() && !VoxelMorph.active(clip, model.getCurrentTime()) && showBounds(clip);
     }
 
     public static boolean update() {
