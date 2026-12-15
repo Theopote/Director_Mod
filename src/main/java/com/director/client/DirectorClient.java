@@ -45,6 +45,11 @@ public class DirectorClient implements ClientModInitializer {
     // 关闭 Director 界面后，唯一注册到 Minecraft 控制设置的快捷键（打开 Director UI）
     private static KeyBinding directorKeyBinding;
     private static KeyBinding recordCameraKey;
+
+    public static String recordingKeyLabel() {
+        return recordCameraKey == null || recordCameraKey.isUnbound() ? "" : recordCameraKey.getBoundKeyLocalizedText().getString();
+    }
+
     private static KeyBinding finishCameraKey;
     private static KeyBinding returnCameraKey;
 

@@ -1,5 +1,6 @@
 package com.director.ui.timeline.menu;
 
+import com.director.client.camera.PlayerCameraRecorder;
 import com.director.core.DirectorServices;
 import com.director.i18n.DirectorI18n;
 import com.director.i18n.DirectorLang;
@@ -631,33 +632,6 @@ public class TimelineContextMenuFactory {
                                 LOGGER.info("[TimelineContextMenuFactory] 创建围绕路径: {} @ {}s",
                                     orbitClip.getName(), currentTime);
                             })
-                            .item(tr("gui.director.take.start"), () ->
-                                    com.director.client.camera.PlayerCameraRecorder.request(model, track, commandHistory, false))
-                            .item(tr("gui.director.take.sync"), () ->
-                                    com.director.client.camera.PlayerCameraRecorder.request(model, track, commandHistory, true))
-                            .item(tr("gui.director.take.recover"), () -> {
-                                var draft = com.director.client.camera.PlayerCameraRecorder.recover(
-                                        tr("gui.director.take.name"), model.getCurrentTime());
-                                if (draft != null) {
-                                    commandHistory.executeCommand(new com.director.ui.timeline.commands.AddPathClipCommand(model, track, draft));
-                                } else {
-                                    var client = net.minecraft.client.MinecraftClient.getInstance();
-                                    if (client.player != null) client.player.sendMessage(
-                                            net.minecraft.text.Text.translatable("gui.director.take.noDraft"), false);
-                                }
-                            })
-                            .item(tr("gui.director.take.insert"), () -> {
-                                var take = com.director.client.camera.PlayerCameraRecorder.load(
-                                        tr("gui.director.take.name"), model.getCurrentTime());
-                                if (take != null) {
-                                    commandHistory.executeCommand(new com.director.ui.timeline.commands.AddPathClipCommand(model, track, take));
-                                    DirectorServices.get().uiSelection().selectTrack(track);
-                                } else {
-                                    var client = net.minecraft.client.MinecraftClient.getInstance();
-                                    if (client.player != null) client.player.sendMessage(
-                                            net.minecraft.text.Text.translatable("gui.director.take.empty"), false);
-                                }
-                            })
                             .item(tr("gui.director.camera.follow.create"), () -> {
                                 float start = model.getCurrentTime();
                                 var follow = new com.director.timeline.model.camera.path.FollowPathClip(
@@ -686,6 +660,36 @@ public class TimelineContextMenuFactory {
                                 DirectorServices.get().uiSelection().selectTrack(track);
                                 LOGGER.info("[TimelineContextMenuFactory] 创建升降路径: {} @ {}s",
                                     craneClip.getName(), currentTime);
+                            })
+                            .separator()
+                            .submenu(tr("gui.director.take.menu"), sub -> {
+                                var mc = net.minecraft.client.MinecraftClient.getInstance();
+                                String blocked = mc.getServer() == null || mc.player == null || !mc.player.isAlive()
+                                        || mc.getCameraEntity() != mc.player ? tr("gui.director.take.unavailable") : null;
+                                String sync = blocked != null || PlayerCameraRecorder.canSync(model, model.getCurrentTime())
+                                        ? blocked : tr("gui.director.take.range");
+                                String key = com.director.client.DirectorClient.recordingKeyLabel();
+                                String hint = key.isEmpty() ? "" : tr("gui.director.take.pauseHint") + " " + key;
+                                sub.recordingIndicator()
+                                    .item(tr("gui.director.take.start"), () -> PlayerCameraRecorder.request(
+                                            model, track, commandHistory, false), hint, blocked)
+                                    .item(tr("gui.director.take.sync"), () -> PlayerCameraRecorder.request(
+                                            model, track, commandHistory, true), hint, sync)
+                                    .separator();
+                                for (boolean recovery : new boolean[]{false, true}) {
+                                    String missing = tr(recovery ? "gui.director.take.noDraft" : "gui.director.take.empty");
+                                    sub.item(tr(recovery ? "gui.director.take.recover" : "gui.director.take.insert"), () -> {
+                                        String name = tr("gui.director.take.name");
+                                        var take = recovery ? PlayerCameraRecorder.recover(name, model.getCurrentTime())
+                                                : PlayerCameraRecorder.load(name, model.getCurrentTime());
+                                        if (take != null) {
+                                            commandHistory.executeCommand(new com.director.ui.timeline.commands.AddPathClipCommand(model, track, take));
+                                            DirectorServices.get().uiSelection().selectTrack(track);
+                                        } else if (mc.player != null) {
+                                            mc.player.sendMessage(net.minecraft.text.Text.literal(missing), false);
+                                        }
+                                    }, null, PlayerCameraRecorder.hasMaterial(recovery) ? null : missing);
+                                }
                             })
                         .end();
                 } else {

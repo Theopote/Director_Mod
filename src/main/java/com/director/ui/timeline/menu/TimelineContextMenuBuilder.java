@@ -174,6 +174,23 @@ public class TimelineContextMenuBuilder {
             return this;
         }
 
+        public SubMenuBuilder submenu(String label, java.util.function.Consumer<SubMenuBuilder> configure) {
+            var child = new TimelineContextMenu(submenu.getCommandHistory());
+            configure.accept(new SubMenuBuilder(parent, child));
+            submenu.addSubmenu(label, child);
+            return this;
+        }
+
+        public SubMenuBuilder item(String label, Runnable action, String shortcut, String reason) {
+            submenu.addConditionalItem(label, action, shortcut, reason);
+            return this;
+        }
+
+        public SubMenuBuilder recordingIndicator() {
+            submenu.recordingIndicator = true;
+            return this;
+        }
+
         public SubMenuBuilder command(String label, TimelineCommand command) {
             submenu.addCommandItem(label, command);
             return this;

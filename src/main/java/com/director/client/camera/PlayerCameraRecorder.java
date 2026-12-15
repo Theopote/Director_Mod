@@ -105,6 +105,18 @@ public final class PlayerCameraRecorder {
                 id.getBytes(java.nio.charset.StandardCharsets.UTF_8)) + ".json");
     }
 
+    public static boolean canSync(TimelineModel model, float start) {
+        return PlaybackOrchestrator.get().getBoundModel() == model && start >= model.getPlaybackRangeStart()
+                && start < model.getPlaybackRangeEnd() && model.getPlaybackSpeed() > 0;
+    }
+
+    public static boolean hasMaterial(boolean recovery) {
+        var path = file(MinecraftClient.getInstance());
+        if (path == null) return false;
+        return recovery ? Files.isRegularFile(draft(path))
+                : (path.equals(cachedPath) && latest != null) || Files.isRegularFile(path);
+    }
+
     public static RecordedPathClip load(String name, float start) {
         var path = file(MinecraftClient.getInstance());
         if (path == null) return null;
@@ -195,9 +207,7 @@ public final class PlayerCameraRecorder {
         }
         if (request != null) {
             if (!(client.currentScreen instanceof DirectorScreen screen)) return;
-            if (request.sync && (PlaybackOrchestrator.get().getBoundModel() != request.model
-                    || request.start < request.model.getPlaybackRangeStart()
-                    || request.start >= request.model.getPlaybackRangeEnd() || !(request.model.getPlaybackSpeed() > 0))) {
+            if (request.sync && !canSync(request.model, request.start)) {
                 client.player.sendMessage(Text.translatable("gui.director.take.range"), false);
                 return;
             }

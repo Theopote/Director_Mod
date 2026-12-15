@@ -25,7 +25,16 @@ public class TimelineContextMenu {
     /**
      * 菜单项（扩展版，支持 checkbox/radio/icon/子菜单）
      */
+    boolean recordingIndicator;
+
+    void addConditionalItem(String label, Runnable action, String shortcut, String reason) {
+        var item = new MenuItem(label, action, reason == null, shortcut);
+        item.disabledReason = reason;
+        menuItems.add(item);
+    }
+
     public static class MenuItem {
+        private String disabledReason;
         private final String label;
         private final Runnable action;
         private final boolean enabled;
@@ -364,6 +373,12 @@ public class TimelineContextMenu {
                 if (item.getIcon() != null) {
                     displayLabel = item.getIcon() + " " + displayLabel;
                 }
+                if (item.getSubmenu().recordingIndicator) {
+                    float size = ImGui.getFontSize();
+                    ImGui.getWindowDrawList().addCircleFilled(ImGui.getCursorScreenPosX() + size * 0.32f,
+                            ImGui.getCursorScreenPosY() + size * 0.5f, size * 0.22f, ImGui.getColorU32(1f, 0.28f, 0.26f, 1f));
+                    displayLabel = "    " + displayLabel;
+                }
                 if (ImGui.beginMenu(displayLabel, item.isEnabled())) {
                     renderMenuItems(item.getSubmenu());
                     ImGui.endMenu();
@@ -394,6 +409,9 @@ public class TimelineContextMenu {
                 } else {
                     // 普通菜单项
                     selected = ImGui.menuItem(displayLabel, shortcut, false, item.isEnabled());
+                    if (item.disabledReason != null && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                        ImGui.setTooltip(item.disabledReason);
+                    }
                     if (selected && item.isEnabled()) {
                         item.execute();
                         LOGGER.debug("[Timeline] 执行菜单项: {}", item.getLabel());
