@@ -1,6 +1,8 @@
 package com.director.export.video;
 
 import com.director.core.DirectorServices;
+import com.director.timeline.model.camera.path.RecordedPathClip;
+import com.director.timeline.playback.camera.CameraAccessor;
 import com.director.timeline.model.TimelineModel;
 import com.director.timeline.model.TimelineViewportState;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
@@ -129,6 +131,26 @@ public final class VideoExportClientGameTest implements FabricClientGameTest {
                     settings.format=VideoExportSettings.FORMAT_WEBM;settings.outputPath=root.resolve("actor.webm").toString();
                     export(context,settings);require(Files.size(root.resolve("actor.webm"))>0,"WebM GPU output is empty");
                 }
+                context.runOnClient(client -> {
+                    var model = DirectorServices.get().containerTimeline().getTimelineModel();
+                    var track = new com.director.timeline.model.TimelineTrack("Take", com.director.timeline.model.TrackType.CAMERA);
+                    var view = CameraAccessor.sampleFromGameCamera(client);
+                    require(view != null, "Missing game view");
+                    track.addCameraPathClip(new RecordedPathClip("REC", 0, java.util.List.of(
+                            new RecordedPathClip.Frame(0, view.position(), view.yaw(), 80, 65),
+                            new RecordedPathClip.Frame(.067f, view.position(), view.yaw(), -80, 75))));
+                    settings.cameraTrackIndex = (int)model.getTracks().stream()
+                            .filter(t -> t.getType() == com.director.timeline.model.TrackType.CAMERA).count();
+                    settings.cameraTrackName = track.getName();
+                    model.addTrack(track);
+                });
+                settings.cameraMode = VideoExportSettings.CAMERA_TRACK;
+                settings.transparentBackground = false;
+                settings.format = VideoExportSettings.FORMAT_PNG_SEQUENCE;
+                settings.outputPath = root.resolve("take.png").toString();
+                export(context, settings);
+                require(Files.mismatch(root.resolve("take/frame_00001.png"), root.resolve("take/frame_00003.png")) != -1,
+                        "Recorded camera produced identical ground and sky frames");
             } catch(Exception failure) { throw new AssertionError(failure); }
         }
     }

@@ -44,6 +44,7 @@ public abstract class CameraMixin {
             fov = (float) client.options.getFov().getValue();
         }
         CameraRenderOverride.reportPlayerView(pos, yaw, pitch, fov);
+        com.director.client.camera.PlayerCameraRecorder.capture(pos, yaw, pitch, fov);
 
         CameraSample frozen = com.director.export.video.VideoRenderPipeline.getInstance()
                 .freezePlayerCamera(pos, yaw, pitch, fov);

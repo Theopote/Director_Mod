@@ -20,5 +20,6 @@ public enum CameraPathType {
     
     /** 升降路径（Crane - 垂直移动） */
     CRANE,
-    FOLLOW
+    FOLLOW,
+    RECORDED
 }

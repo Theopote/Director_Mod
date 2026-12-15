@@ -631,6 +631,19 @@ public class TimelineContextMenuFactory {
                                 LOGGER.info("[TimelineContextMenuFactory] 创建围绕路径: {} @ {}s",
                                     orbitClip.getName(), currentTime);
                             })
+                            .item(tr("gui.director.take.start"), com.director.client.camera.PlayerCameraRecorder::request)
+                            .item(tr("gui.director.take.insert"), () -> {
+                                var take = com.director.client.camera.PlayerCameraRecorder.load(
+                                        tr("gui.director.take.name"), model.getCurrentTime());
+                                if (take != null) {
+                                    commandHistory.executeCommand(new com.director.ui.timeline.commands.AddPathClipCommand(model, track, take));
+                                    DirectorServices.get().uiSelection().selectTrack(track);
+                                } else {
+                                    var client = net.minecraft.client.MinecraftClient.getInstance();
+                                    if (client.player != null) client.player.sendMessage(
+                                            net.minecraft.text.Text.translatable("gui.director.take.empty"), false);
+                                }
+                            })
                             .item(tr("gui.director.camera.follow.create"), () -> {
                                 float start = model.getCurrentTime();
                                 var follow = new com.director.timeline.model.camera.path.FollowPathClip(
@@ -903,11 +916,12 @@ public class TimelineContextMenuFactory {
                 .separator()
                 ;
 
-        if (clip instanceof com.director.timeline.model.camera.path.FollowPathClip follow) {
+        if (clip instanceof com.director.timeline.model.camera.path.FollowPathClip
+                || clip instanceof com.director.timeline.model.camera.path.RecordedPathClip) {
             for (int fps : new int[]{30, 60}) {
                 builder.item(tr("gui.director.camera.follow.bake") + " · " + fps + " FPS", () -> {
                     var baked = com.director.timeline.playback.camera.FollowCameraBaker.bake(
-                            track, follow, fps, follow.getName() + " · " + fps + " FPS");
+                            track, clip, fps, clip.getName() + " · " + fps + " FPS");
                     if (baked.isPresent()) {
                         commandHistory.executeCommand(new com.director.ui.timeline.commands.AddTrackCommand(model, baked.get()));
                     } else {

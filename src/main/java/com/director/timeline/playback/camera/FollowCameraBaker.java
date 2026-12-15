@@ -14,7 +14,7 @@ public final class FollowCameraBaker {
     private FollowCameraBaker() {}
     public static final int MAX_INTERVALS = 1800;
 
-    public static Optional<TimelineTrack> bake(TimelineTrack source, FollowPathClip clip, int fps, String name) {
+    public static Optional<TimelineTrack> bake(TimelineTrack source, com.director.timeline.model.camera.path.CameraPathClip clip, int fps, String name) {
         float duration = clip.getDuration();
         if (!clip.isEnabled() || !source.getCameraPathClips().contains(clip) || fps < 1
                 || !Float.isFinite(duration) || duration <= 0) return Optional.empty();
@@ -24,7 +24,8 @@ public final class FollowCameraBaker {
         var isolated = new TimelineTrack(name, TrackType.CAMERA);
         isolated.setCameraDefaultInterpolation(source.getCameraDefaultInterpolation());
         isolated.addCameraPathClip(clip.copy());
-        var sampler = new CameraTrackSampler(CameraAccessor::configuredFov);
+        var sampler = new CameraTrackSampler(CameraAccessor::configuredFov,
+                (id, time) -> com.director.actor.runtime.ActorRuntimeController.getInstance().sampleHistoricalActorEye(id, time));
         sampler.setCameraTrack(isolated);
         sampler.setScheduledEntry(true, null);
         sampler.setKeyframes(source.getAutomationKeyframes().stream()
@@ -37,7 +38,7 @@ public final class FollowCameraBaker {
             if (i < count && time >= clip.getEndTime()) continue;
             // The right boundary belongs to the next shot.
             float at = Math.min(time, Math.nextDown(clip.getEndTime()));
-            if (clip.targetAt(at) == null) return Optional.empty();
+            if (clip instanceof FollowPathClip follow && follow.targetAt(at) == null) return Optional.empty();
             var sample = sampler.sample(at).orElse(null);
             if (sample == null || !Double.isFinite(sample.position().lengthSquared())) return Optional.empty();
             var key = new CameraKeyframe(name + " " + i, time);

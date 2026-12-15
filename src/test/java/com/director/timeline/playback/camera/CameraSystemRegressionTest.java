@@ -189,6 +189,59 @@ class CameraSystemRegressionTest {
                 .sampleSnapshot(loaded, List.of(), 2).orElseThrow().position());
     }
 
+    private RecordedPathClip take() {
+        return new RecordedPathClip("REC", 2, List.of(
+                new RecordedPathClip.Frame(0, Vec3d.ZERO, 179, 0, 70),
+                new RecordedPathClip.Frame(.25f, new Vec3d(1, 2, 0), -179, 10, 80),
+                new RecordedPathClip.Frame(1, new Vec3d(4, 0, 0), -100, 20, 90)));
+    }
+
+    @Test void recordedPlayerViewInterpolatesAcrossYawSeamAndPreservesFov() {
+        var clip = take();
+        var track = new TimelineTrack("Take", TrackType.CAMERA);
+        track.addCameraPathClip(clip);
+        var sampler = new CameraTrackSampler(() -> 55);
+        sampler.setCameraTrack(track);
+        sampler.setScheduledEntry(true, null);
+        var shot = sampler.sample(2.125f).orElseThrow();
+        assertEquals(180, Math.abs(shot.yaw()), 1e-5);
+        assertEquals(75, shot.fov());
+        assertEquals(5, shot.pitch());
+        assertEquals(new Vec3d(.5, 1, 0), shot.position());
+        sampler.sample(2.9f);
+        assertEquals(shot, sampler.sampleSnapshot(track, List.of(), 2.125f).orElseThrow());
+        assertEquals(shot, sampler.sample(2.125f).orElseThrow());
+        var baked = FollowCameraBaker.bake(track, clip, 60, "B").orElseThrow();
+        var custom = assertInstanceOf(CustomPathClip.class, baked.findActivePathClip(2.25f));
+        assertEquals(80, custom.sampleCamera(2.25f).fov(), .001);
+        assertEquals(new Vec3d(1, 2, 0), custom.sampleCamera(2.25f).position());
+    }
+
+    @Test void recordedEditsRoundTripWithoutChangingSource() {
+        var clip = take();
+        var source = clip.encode();
+        clip.reverse = true;
+        clip.dynamicFov = false;
+        clip.trim(.25f, 1);
+        clip.smooth(.4f);
+        clip.setEndTime(5);
+        assertEquals(4, clip.sampleCamera(2).position().x);
+        assertEquals(80, clip.sampleCamera(2).fov());
+        assertEquals(1, clip.sampleCamera(5).position().x);
+        var track = new TimelineTrack("Take", TrackType.CAMERA);
+        track.addCameraPathClip(clip);
+        var viewport = new TimelineViewportState();
+        var gson = new com.google.gson.Gson();
+        var dto = com.director.timeline.persistence.TimelineModelPersistence.toDTO(model(track), viewport);
+        var restored = model();
+        com.director.timeline.persistence.TimelineModelPersistence.fromDTO(
+                gson.fromJson(gson.toJson(dto), dto.getClass()), restored, viewport);
+        var loaded = assertInstanceOf(RecordedPathClip.class, restored.getTracks().getFirst().findActivePathClip(3));
+        assertEquals(source, loaded.encode());
+        assertEquals(clip.sampleCamera(3.1f), loaded.copy().sampleCamera(3.1f));
+        assertThrows(IllegalArgumentException.class, () -> RecordedPathClip.decode("bad", 0, "AAAA"));
+    }
+
     private CameraKeyframe key(float t, float x) {
         var k = new CameraKeyframe("k", t);
         k.setPosition(new Vector3f(x, 0, 0));

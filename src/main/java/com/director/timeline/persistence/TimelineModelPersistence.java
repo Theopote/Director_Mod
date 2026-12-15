@@ -540,6 +540,9 @@ public class TimelineModelPersistence {
     public record CameraTargetDTO(double x, double y, double z, double eyeX, double eyeY, double eyeZ, float yaw) {}
 
     public static final class PathClipDTO {
+        public String recordedData;
+        public Float recordedIn, recordedOut, stabilization;
+        public boolean reverseTake, fixedTakeFov;
         public String followEntity, aimActorId, offsetEasing, positionBone, aimBone;
         public Float followSmoothing;
         public java.util.Map<Float, CameraTargetDTO> motion;
@@ -940,6 +943,14 @@ public class TimelineModelPersistence {
                             if (keyframe == null) continue;
                             pathClipDTO.cameraKeyframes.add(toCameraKeyframeDTO(keyframe));
                         }
+                    }
+                    case com.director.timeline.model.camera.path.RecordedPathClip take -> {
+                        pathClipDTO.recordedData = take.encode();
+                        pathClipDTO.recordedIn = take.inPoint();
+                        pathClipDTO.recordedOut = take.outPoint();
+                        pathClipDTO.stabilization = take.smoothing();
+                        pathClipDTO.reverseTake = take.reverse;
+                        pathClipDTO.fixedTakeFov = !take.dynamicFov;
                     }
                     case com.director.timeline.model.camera.path.FollowPathClip follow -> {
                         if (follow.entityId() != null) {
@@ -1536,6 +1547,17 @@ public class TimelineModelPersistence {
                                 if (pathClipDTO.clockwise != null) orbit.setClockwise(pathClipDTO.clockwise);
                                 
                                 pathClip = orbit;
+                            }
+                            case "RECORDED" -> {
+                                var take = com.director.timeline.model.camera.path.RecordedPathClip.decode(
+                                        pathClipDTO.name, pathClipDTO.startTime, pathClipDTO.recordedData);
+                                take.setEndTime(pathClipDTO.endTime);
+                                if (pathClipDTO.recordedIn != null && pathClipDTO.recordedOut != null)
+                                    take.trim(pathClipDTO.recordedIn, pathClipDTO.recordedOut);
+                                if (pathClipDTO.stabilization != null) take.smooth(pathClipDTO.stabilization);
+                                take.reverse = pathClipDTO.reverseTake;
+                                take.dynamicFov = !pathClipDTO.fixedTakeFov;
+                                pathClip = take;
                             }
                             case "FOLLOW" -> {
                                 var follow = new com.director.timeline.model.camera.path.FollowPathClip(

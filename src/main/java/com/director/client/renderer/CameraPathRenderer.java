@@ -548,7 +548,8 @@ public final class CameraPathRenderer {
 
         List<CameraPathClip> pathClips = activeTrack.getCameraPathClips();
         for (CameraPathClip clip : pathClips) {
-            if (clip instanceof OrbitPathClip || clip instanceof com.director.timeline.model.camera.path.FollowPathClip) {
+            if (clip instanceof OrbitPathClip || clip instanceof com.director.timeline.model.camera.path.FollowPathClip
+                    || clip instanceof com.director.timeline.model.camera.path.RecordedPathClip) {
                 return true;
             }
         }
@@ -614,6 +615,17 @@ public final class CameraPathRenderer {
                 renderOrbitPath(consumers, matrix, cameraPos, orbitClip);
             } else if (clip instanceof com.director.timeline.model.camera.path.FollowPathClip follow) {
                 renderFollowPreview(consumers, matrix, cameraPos, follow);
+            } else if (clip instanceof com.director.timeline.model.camera.path.RecordedPathClip take
+                    && take.isEnabled() && com.director.core.DirectorServices.get().uiSelection().getCurrentSelection() == take) {
+                var consumer = consumers.getBuffer(RenderLayer.getLines());
+                int count = Math.min(160, take.size() - 1);
+                var previous = take.sampleCamera(take.getStartTime()).position();
+                for (int i = 1; i <= count; i++) {
+                    var next = take.sampleCamera(take.getStartTime() + take.getDuration() * i / count).position();
+                    if (previous.squaredDistanceTo(next) > 1e-10)
+                        drawWorldLine(consumer, matrix, cameraPos, previous, next, 1f, .43f, .49f, .9f);
+                    previous = next;
+                }
             } else if (clip instanceof DollyPathClip dollyClip) {
                 dollyCount++;
                 renderDollyPath(consumers, matrix, cameraPos, dollyClip);

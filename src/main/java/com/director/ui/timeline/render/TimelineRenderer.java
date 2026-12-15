@@ -1223,6 +1223,7 @@ public class TimelineRenderer {
             return switch (pathType) {
                 case ORBIT -> TimelineColors.rgba(120, 210, 255, 240);  // 蓝色/青色（选中）
                 case CUSTOM -> TimelineColors.rgba(210, 210, 210, 240); // 自定义路径（选中）
+                case RECORDED -> TimelineColors.rgba(255, 110, 125, 225);
                 case FOLLOW -> TimelineColors.rgba(214, 145, 255, 215);
                 case DOLLY -> TimelineColors.rgba(120, 255, 195, 240);  // 绿色（选中）
                 case CRANE -> TimelineColors.rgba(255, 210, 120, 240);  // 橙色（选中）
@@ -1233,6 +1234,7 @@ public class TimelineRenderer {
             return switch (pathType) {
                 case ORBIT -> TimelineColors.rgba(90, 190, 255, 200);   // 蓝色/青色（hover）
                 case CUSTOM -> TimelineColors.rgba(200, 200, 200, 200); // 自定义路径（hover）
+                case RECORDED -> TimelineColors.rgba(255, 110, 125, 225);
                 case FOLLOW -> TimelineColors.rgba(214, 145, 255, 215);
                 case DOLLY -> TimelineColors.rgba(90, 255, 180, 200);   // 绿色（hover）
                 case CRANE -> TimelineColors.rgba(255, 200, 120, 200);  // 橙色（hover）
@@ -1243,6 +1245,7 @@ public class TimelineRenderer {
             return switch (pathType) {
                 case ORBIT -> TimelineColors.rgba(100, 180, 255, 180);  // 蓝色/青色
                 case CUSTOM -> TimelineColors.rgba(180, 180, 180, 180); // 自定义路径
+                case RECORDED -> TimelineColors.rgba(255, 110, 125, 225);
                 case FOLLOW -> TimelineColors.rgba(214, 145, 255, 215);
                 case DOLLY -> TimelineColors.rgba(100, 255, 150, 180);  // 绿色
                 case CRANE -> TimelineColors.rgba(255, 180, 100, 180);  // 橙色
@@ -1259,6 +1262,7 @@ public class TimelineRenderer {
         String typeName = switch (pathType) {
             case ORBIT -> "ORBIT";
             case CUSTOM -> "CUSTOM";
+            case RECORDED -> "REC";
             case FOLLOW -> "FOLLOW";
             case DOLLY -> "DOLLY";
             case CRANE -> "CRANE";

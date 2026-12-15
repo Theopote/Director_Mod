@@ -24,6 +24,7 @@
     "accessor.VideoWorldRendererAccessor",
     "RenderSystemMixin",
     "CameraMixin",
+    "RecordedCameraInputMixin",
     "HotbarMixin",
     "DebugHudMixin",
     "WorldRendererMixin",

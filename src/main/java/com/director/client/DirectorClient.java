@@ -44,6 +44,7 @@ public class DirectorClient implements ClientModInitializer {
     
     // 关闭 Director 界面后，唯一注册到 Minecraft 控制设置的快捷键（打开 Director UI）
     private static KeyBinding directorKeyBinding;
+    private static KeyBinding recordCameraKey;
     
     // 性能优化：缓存玩家手持的工具状态
     private static volatile boolean playerHoldingTool = false;
@@ -102,6 +103,7 @@ public class DirectorClient implements ClientModInitializer {
         });
 
         net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            com.director.client.camera.PlayerCameraRecorder.disconnect(client);
             DirectorServices.get().selection().deactivateCurrentTool(client.world);
             com.director.core.container.visibility.ClientSectionInvalidation.getInstance().reset(null);
             com.director.actor.runtime.ActorRuntimeController.getInstance().clearWorldPreviews();
@@ -126,6 +128,8 @@ public class DirectorClient implements ClientModInitializer {
      * Director 内的编辑快捷键由 {@link com.director.ui.input.ShortcutDispatcher} 经 GLFW 事件分发，
      */
     private void registerKeyBindings() {
+        recordCameraKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                "key.director.record_camera", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_F8, DirectorKeyCategories.GENERAL));
         directorKeyBinding = KeyBindingHelper.registerKeyBinding(new KeyBinding(
             "key.director.open_ui",
             InputUtil.Type.KEYSYM,
@@ -199,6 +203,8 @@ public class DirectorClient implements ClientModInitializer {
     private void registerKeyBindingHandler() {
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             com.director.ui.DirectorScreen.tickPendingRestore(client);
+            com.director.client.camera.PlayerCameraRecorder.tick(client, recordCameraKey.wasPressed(),
+                    recordCameraKey.getBoundKeyLocalizedText());
             com.director.actor.runtime.ActorRuntimeController.getInstance().tickWorld();
             com.director.core.animation.WholeContainerImpactRingPlayer.tick(client);
 
@@ -325,6 +331,7 @@ public class DirectorClient implements ClientModInitializer {
      * 处理物品使用（增强版：防抖、边缘情况处理、性能优化）
      */
     private void handleItemUse(ClientPlayerEntity player) {
+        if (com.director.client.camera.PlayerCameraRecorder.active()) return;
         // 防抖检查：避免频繁调用
         long currentTime = System.currentTimeMillis();
         if (currentTime - lastItemUseTime < ITEM_USE_DEBOUNCE) {

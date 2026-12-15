@@ -7,6 +7,7 @@ import com.director.timeline.model.camera.path.CameraPathClip;
 import com.director.timeline.model.camera.path.CameraPathEnterContext;
 import com.director.timeline.model.camera.path.CameraPathSample;
 import com.director.timeline.model.camera.path.CustomPathClip;
+import com.director.timeline.model.camera.path.RecordedPathClip;
 import net.minecraft.util.math.Vec3d;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -210,7 +211,7 @@ public final class CameraTrackSampler {
      * @return 如果成功采样则返回 CameraSample，否则返回 empty
      */
     private static boolean hasExplicitEntry(CameraPathClip clip) {
-        if (clip instanceof CustomPathClip || clip instanceof com.director.timeline.model.camera.path.FollowPathClip) return true;
+        if (clip instanceof RecordedPathClip || clip instanceof CustomPathClip || clip instanceof com.director.timeline.model.camera.path.FollowPathClip) return true;
         if(clip instanceof com.director.timeline.model.camera.path.DollyPathClip value)
             return !value.isAlignStartToCurrentPosition() && value.getStartPosition()!=null && value.getDollyDirection()!=null;
         if(clip instanceof com.director.timeline.model.camera.path.CranePathClip value)
@@ -241,6 +242,8 @@ public final class CameraTrackSampler {
         if(source==null || source.isMuted() || !Float.isFinite(time) || time<0) return Optional.empty();
         // A custom shot is self-contained. A keys-only track likewise needs no clip entry state.
         var activeClip = source.findActivePathClip(time);
+        if (activeClip instanceof RecordedPathClip recorded)
+            return Optional.of(applyActorFraming(recorded, recorded.sampleCamera(time), time));
         if (activeClip instanceof CustomPathClip custom && !custom.getKeyframes().isEmpty()) {
             return sampleDetachedKeys(custom.getKeyframes(), time, source.getCameraDefaultInterpolation())
                     .map(sample -> applyActorFraming(custom, sample, time));
@@ -356,6 +359,11 @@ public final class CameraTrackSampler {
         CameraSample cachedKeyframeSample = null;
 
         if (activePathClip != null) {
+            if (activePathClip instanceof RecordedPathClip recorded) {
+                lastActivePathClip = recorded;
+                lastSample = applyActorFraming(recorded, recorded.sampleCamera(timeSeconds), timeSeconds);
+                return Optional.of(lastSample);
+            }
             if (activePathClip instanceof CustomPathClip customPathClip) {
                 CameraSample customSample = customPathClip.sampleCamera(timeSeconds, trackInterpolation());
                 if (customSample != null) {
@@ -646,6 +654,8 @@ public final class CameraTrackSampler {
             return pathManager.sample(timeSeconds);
         }
 
+        if (activePathClip instanceof RecordedPathClip recorded)
+            return Optional.of(recorded.sampleCamera(timeSeconds));
         var context = resolvePathClipEnterContext(activePathClip);
         if(context==null && !allowRuntimeSeed && !hasExplicitEntry(activePathClip)) return Optional.empty();
         if (context != null) activePathClip.onEnter(context);
