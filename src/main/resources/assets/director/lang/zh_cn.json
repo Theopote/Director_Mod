@@ -1,4 +1,12 @@
 {
+  "gui.director.voxel.anchor": "锚点",
+  "gui.director.voxel.anchors": "底部中心,中心,顶部中心,左侧中心,右侧中心",
+  "gui.director.voxel.tilt": "俯仰角 / 滚转角",
+  "gui.director.voxel.addKey": "在播放头添加关键帧",
+  "gui.director.voxel.editKey": "编辑体素关键帧",
+  "gui.director.voxel.removeKey": "移除关键帧",
+  "gui.director.voxel.back": "返回文字片段",
+  "gui.director.voxel.interpolation": "出段插值",
   "gui.director.timeline.track.voxel.name": "体素图形",
   "gui.director.timeline.track.voxel.desc": "用虚拟方块显示立体文字",
   "gui.director.voxel.create": "创建体素文字",

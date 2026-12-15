@@ -164,7 +164,7 @@ public final class ContainerBoundsRenderer {
     /**
      * 绘制边界框的12条边
      */
-    private static void drawBoxEdges(VertexConsumer consumer, Matrix4f matrix, Box box,
+    static void drawBoxEdges(VertexConsumer consumer, Matrix4f matrix, Box box,
                                      float r, float g, float b, float alpha) {
         float minX = (float) box.minX;
         float minY = (float) box.minY;

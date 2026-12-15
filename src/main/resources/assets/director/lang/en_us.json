@@ -1,4 +1,12 @@
 {
+  "gui.director.voxel.anchor": "Anchor",
+  "gui.director.voxel.anchors": "Bottom,Center,Top,Left,Right",
+  "gui.director.voxel.tilt": "Pitch / roll",
+  "gui.director.voxel.addKey": "Add key at playhead",
+  "gui.director.voxel.editKey": "Edit voxel key",
+  "gui.director.voxel.removeKey": "Remove key",
+  "gui.director.voxel.back": "Back to text",
+  "gui.director.voxel.interpolation": "Outgoing interpolation",
   "gui.director.timeline.track.voxel.name": "Voxel Graphics",
   "gui.director.timeline.track.voxel.desc": "Extruded text made of virtual blocks",
   "gui.director.voxel.create": "Create voxel text",

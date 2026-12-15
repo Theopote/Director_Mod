@@ -596,6 +596,7 @@ public class TimelineModelPersistence {
         public float time;
         public String interpolation; // TimelineInterpolation.name()
         public Float audioVolume;
+        public com.director.core.voxel.VoxelGraphic.Pose voxelPose;
         public com.director.lighting.PointLight lightValue;
     }
 
@@ -859,6 +860,7 @@ public class TimelineModelPersistence {
                     if (ckf instanceof AudioClipKeyframe audioKeyframe) {
                         ckfdto.audioVolume = audioKeyframe.getVolume();
                     }
+                    if (ckf instanceof com.director.core.voxel.VoxelKeyframe voxel) ckfdto.voxelPose = voxel.value();
                     if(ckf instanceof com.director.lighting.LightKeyframe light) ckfdto.lightValue=light.value();
                     clipDTO.clipKeyframes.add(ckfdto);
                 }
@@ -1452,7 +1454,10 @@ public class TimelineModelPersistence {
                             interp = ParseUtils.enumOr(ckfdto.interpolation, TimelineInterpolation.class, interp, "TimelineInterpolation");
                         }
                         ClipKeyframe ckf;
-                        if (restoredTrack.getType()==TrackType.LIGHT) {
+                        if (restoredTrack.getType() == TrackType.VOXEL) {
+                            ckf = new com.director.core.voxel.VoxelKeyframe(ckfdto.time, ckfdto.voxelPose);
+                            ckf.setInterpolation(interp);
+                        } else if (restoredTrack.getType()==TrackType.LIGHT) {
                             if(ckfdto.lightValue==null || !ckfdto.lightValue.id().equals(lightId)) continue;
                             ckf=new com.director.lighting.LightKeyframe(ckfdto.time,ckfdto.lightValue);ckf.setInterpolation(interp);
                         } else if (restoredTrack.getType() == TrackType.AUDIO || ckfdto.audioVolume != null) {

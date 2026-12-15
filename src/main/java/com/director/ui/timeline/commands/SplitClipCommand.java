@@ -40,6 +40,16 @@ public final class SplitClipCommand extends BaseTimelineCommand {
 
     public static boolean canSplit(TimelineClip clip, float time) {
         if (clip == null || clip instanceof EntityTimelineClip || clip.getBoundContainerId() != null) return false;
+        // A cut inside a curved segment would reparameterize both halves.
+        if (clip instanceof VoxelClip) {
+            ClipKeyframe previous = null;
+            for (var key : clip.getClipKeyframes()) {
+                if (key.getTime() >= time) break;
+                previous = key;
+            }
+            if (previous != null && previous.getInterpolation() != com.director.timeline.model.TimelineInterpolation.LINEAR
+                    && clip.findKeyframeAt(time, 0) == null) return false;
+        }
         TimelineTrack parent = clip.getParentTrack();
         if (parent != null && (parent.isLocked() || parent.getType() == TrackType.CONTAINER || parent.getType() == TrackType.ACTOR)) {
             return false;

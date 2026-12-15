@@ -106,7 +106,7 @@ public enum TrackType {
         rgba(180, 80, 140),
         EnumSet.of(TrackFeature.CLIPS, TrackFeature.KEYFRAMES, TrackFeature.ACTOR_AUTOMATION)
     ),
-    VOXEL(Icons.CONTAINER, rgba(82,190,169), rgba(41,132,120), EnumSet.of(TrackFeature.CLIPS));
+    VOXEL(Icons.CONTAINER, rgba(82,190,169), rgba(41,132,120), EnumSet.of(TrackFeature.CLIPS, TrackFeature.KEYFRAMES));
 
     private final String icon;
     private final int clipColor;        // 片段默认颜色

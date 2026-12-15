@@ -262,6 +262,8 @@ public class DirectorScreen extends Screen {
             InputFocusManager.getInstance().update();
             com.director.ui.lighting.PointLightController.get().update();
             if (!com.director.export.video.VideoExportManager.getInstance().isExporting()) {
+                if (!com.director.ui.lighting.PointLightController.get().isActive())
+                    com.director.client.gizmo.VoxelGizmo.update();
                 com.director.client.gizmo.GizmoRenderEvents.frameInteraction();
             }
             ImGuiCursorController.get().applyToImGui();
@@ -446,6 +448,7 @@ public class DirectorScreen extends Screen {
     }
 
     public void prepareRecording() {
+        com.director.client.gizmo.VoxelGizmo.stop();
         persistWorkspaceBeforeShutdown();
     }
 
@@ -474,6 +477,7 @@ public class DirectorScreen extends Screen {
         }
 
         // 在清理世界/渲染状态之前优先落盘，避免关闭流程导致世界路径不可用。
+        com.director.client.gizmo.VoxelGizmo.stop();
         com.director.ui.lighting.PointLightController.get().stop();
         if (!recordingWorldChanged) persistWorkspaceBeforeShutdown();
 
@@ -953,6 +957,8 @@ public class DirectorScreen extends Screen {
             com.director.client.gizmo.GizmoRenderEvents.tickInteraction();
             return;
         }
+
+        if (com.director.client.gizmo.VoxelGizmo.update()) return;
 
         // Camera path edit tool: world-space anchor picking and Gizmo movement.
         com.director.ui.camera.path.CameraPathEditController.getInstance().update();

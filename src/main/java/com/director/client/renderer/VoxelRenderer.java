@@ -44,14 +44,21 @@ public final class VoxelRenderer {
             for (var item : track.getClips()) {
                 if (!(item instanceof VoxelClip clip) || time < clip.getStartTime() || time >= clip.getEndTime()) continue;
                 var g = clip.graphic();
-                var pose = clip.sample(time);
+                var pose = com.director.client.gizmo.VoxelGizmo.preview(clip, time);
                 var state = block(g.material()).getDefaultState();
                 matrices.push();
                 try {
                     matrices.translate(pose.x()-camera.x, pose.y()-camera.y, pose.z()-camera.z);
                     matrices.multiply(RotationAxis.POSITIVE_Y.rotationDegrees(pose.yaw()));
+                    matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(pose.pitch()));
+                    matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees(pose.roll()));
                     matrices.scale(pose.scale(), pose.scale(), pose.scale());
-                    matrices.translate(-g.width()*.5, 0, -g.depth()*.5);
+                    matrices.translate(g.offsetX(), g.offsetY(), -g.depth()*.5);
+                    if (com.director.client.gizmo.VoxelGizmo.showBounds(clip)) {
+                        ContainerBoundsRenderer.drawBoxEdges(ctx.consumers().getBuffer(net.minecraft.client.render.RenderLayer.getLines()),
+                                matrices.peek().getPositionMatrix(), new net.minecraft.util.math.Box(0,0,0,g.width(),g.height(),g.depth()).expand(.03),
+                                .2f, 1f, .8f, 1f);
+                    }
                     for (int i = clip.nextCell(0); i >= 0; i = clip.nextCell(i+1)) {
                         matrices.push();
                         try {

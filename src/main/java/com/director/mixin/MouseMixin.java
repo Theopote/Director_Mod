@@ -145,6 +145,10 @@ public abstract class MouseMixin {
                 ci.cancel();
                 return;
             }
+            if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && com.director.client.gizmo.VoxelGizmo.capturingMouse()) {
+                ci.cancel();
+                return;
+            }
             if (com.director.ui.lighting.PointLightController.get().isActive()) {
                 ci.cancel();
                 return;

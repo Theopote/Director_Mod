@@ -18,6 +18,7 @@ public class AddKeyframeCommand extends BaseTimelineCommand {
     private final TimelineClip clip;
     private final float time;
     private boolean added = false;
+    private com.director.core.voxel.VoxelKeyframe voxelKey;
     private com.director.lighting.LightKeyframe lightKey;
     public com.director.lighting.LightKeyframe getLightKeyframe() { return lightKey; }
 
@@ -31,6 +32,18 @@ public class AddKeyframeCommand extends BaseTimelineCommand {
     protected void doExecute() {
         if (clip == null) {
             LOGGER.warn("[Timeline] 添加关键帧失败：clip 为 null");
+            return;
+        }
+        if (clip instanceof com.director.core.voxel.VoxelClip voxel) {
+            added = false;
+            if (model.findTrackForClip(clip) == null || clip.getParentTrack().isLocked()
+                    || !clip.containsTime(time) || clip.findKeyframeAt(time, KEYFRAME_TOLERANCE) != null) {
+                setResult(Result.NO_CHANGE);
+                return;
+            }
+            if (voxelKey == null) voxelKey = new com.director.core.voxel.VoxelKeyframe(time, voxel.sample(time));
+            clip.addKeyframe(voxelKey);
+            added = true;
             return;
         }
         if(clip instanceof com.director.lighting.LightTimelineClip light) {
@@ -61,7 +74,8 @@ public class AddKeyframeCommand extends BaseTimelineCommand {
         if (!added) {
             return;
         }
-        if(lightKey!=null) clip.removeKeyframe(lightKey.getId());else clip.removeKeyframe(time);
+        if (voxelKey != null) clip.removeKeyframe(voxelKey.getId());
+        else if(lightKey!=null) clip.removeKeyframe(lightKey.getId());else clip.removeKeyframe(time);
         LOGGER.debug("[Timeline] 撤销关键帧 {}", time);
     }
 
