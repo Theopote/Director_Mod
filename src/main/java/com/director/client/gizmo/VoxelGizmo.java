@@ -10,13 +10,20 @@ import com.director.ui.DirectorScreen;
 import com.director.ui.timeline.commands.*;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.util.math.*;
-import java.util.List;
 
 /** A live drag only changes the preview. Commit one command on release. */
 public final class VoxelGizmo extends TransformApplier {
     private final VoxelClip clip;
     private final TimelineModel model;
-    private Pose pending;
+    private static GizmoMode mode = GizmoMode.TRANSLATE;
+    private Pose pending, initial;
+
+    public static GizmoMode mode() { return mode; }
+    public static void mode(GizmoMode next) {
+        if (GizmoManager.get().isDraggingHandle()) return;
+        mode = next;
+        if (current() != null) GizmoManager.get().setMode(next);
+    }
     private float time;
 
     private VoxelGizmo(VoxelClip clip, TimelineModel model) {
@@ -95,8 +102,7 @@ public final class VoxelGizmo extends TransformApplier {
             if (!g.editable()) return false;
             var pos = position(clip.sample(model.getCurrentTime()));
             gm.activate(GizmoType.TRANSFORM, marker(pos), pos);
-            gm.getContext().setMode(GizmoMode.TRANSLATE);
-            gm.getController().setRotationHandles(List.of());
+            gm.getContext().setMode(mode);
             gm.getController().setTransformApplier(g);
         } else if (!gm.isDraggingHandle()) {
             var pos = position(clip.sample(model.getCurrentTime()));
@@ -108,7 +114,7 @@ public final class VoxelGizmo extends TransformApplier {
 
     @Override public void beginDragSession() {
         time = model.getCurrentTime();
-        pending = editable() ? clip.sample(time) : null;
+        pending = initial = editable() ? clip.sample(time) : null;
     }
 
     @Override public void applyMove(Vec3d delta) {
@@ -142,7 +148,20 @@ public final class VoxelGizmo extends TransformApplier {
 
     @Override public void applyResize(Axis axis, double delta) {}
     @Override public void applyResize(Axis axis, boolean max, double delta) {}
-    @Override public void applyResize(Vec3d delta) {}
+    @Override public void applyResize(Vec3d delta) {
+        if (pending == null) return;
+        double amount = delta.x + delta.y + delta.z;
+        if (delta.x == delta.y && delta.y == delta.z) amount = delta.x;
+        float size = (float)Math.clamp(pending.scale() + amount * initial.scale(), .001, 64);
+        pending = new Pose(initial.x(), initial.y(), initial.z(), initial.yaw(), size, initial.pitch(), initial.roll());
+    }
     @Override public void applyResizeFromCorner(Vec3d delta, Vec3i sign) {}
-    @Override public void applyRotation(double angle, Axis axis) {}
+    @Override public void applyRotation(double angle, Axis axis) {
+        if (pending == null || !Double.isFinite(angle)) return;
+        float degrees = (float)Math.toDegrees(angle);
+        pending = new Pose(initial.x(), initial.y(), initial.z(),
+                Math.clamp(initial.yaw() + (axis == Axis.Y ? degrees : 0), -36000f, 36000f), initial.scale(),
+                Math.clamp(initial.pitch() + (axis == Axis.X ? degrees : 0), -36000f, 36000f),
+                Math.clamp(initial.roll() + (axis == Axis.Z ? degrees : 0), -36000f, 36000f));
+    }
 }

@@ -37,6 +37,7 @@ public final class VoxelKeyPropertyAdapter implements IPropertyAdapter<VoxelKeyf
             error = false;
         }
         ImGui.beginDisabled(clip.getParentTrack().isLocked() || com.director.export.video.VideoExportManager.getInstance().isExporting());
+        VoxelPropertyAdapter.gizmoMode();
         ImGui.textUnformatted(key.getTime()+" s");
         ImGui.inputFloat3(tr("position"), xyz);
         ImGui.inputFloat2(tr("angleSize"), angle);

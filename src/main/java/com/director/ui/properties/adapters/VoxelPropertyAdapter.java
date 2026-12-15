@@ -2,6 +2,10 @@ package com.director.ui.properties.adapters;
 
 import com.director.core.DirectorServices;
 import com.director.core.voxel.VoxelClip;
+import com.director.core.voxel.Typography;
+import com.director.core.voxel.VoxelImage;
+import com.director.client.gizmo.GizmoMode;
+import com.director.client.gizmo.VoxelGizmo;
 import com.director.core.voxel.VoxelGraphic;
 import com.director.ui.properties.IPropertyAdapter;
 import com.director.ui.timeline.commands.StateChangeCommand;
@@ -15,6 +19,15 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
         return com.director.i18n.DirectorI18n.translate("gui.director.voxel." + key);
     }
 
+    private static final GizmoMode[] MODES = {GizmoMode.TRANSLATE, GizmoMode.ROTATE, GizmoMode.SCALE};
+    private final ImInt family = new ImInt(), face = new ImInt(), gap = new ImInt(), tracking = new ImInt();
+    private final ImInt align = new ImInt(), outline = new ImInt(), back = new ImInt(), side = new ImInt(), edge = new ImInt();
+    private boolean hollow, separate;
+    private String[] fonts;
+    private VoxelGraphic preview;
+    private final ImInt imageWidth = new ImInt(), imageHeight = new ImInt(), threshold = new ImInt(), mode = new ImInt();
+    private boolean proportional;
+    private int palette;
     private final ImInt anchor = new ImInt();
     private final ImString text = new ImString(512);
     private final ImInt height = new ImInt(), depth = new ImInt(), material = new ImInt();
@@ -33,7 +46,36 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
         original = clip.graphic();
         error = false;
         text.set(original.text());
-        height.set(original.height());
+        preview = original;
+        if (original.image() != null) {
+            var image = original.image();
+            imageWidth.set(original.width());
+            imageHeight.set(original.height());
+            threshold.set(image.threshold());
+            palette = image.palette();
+            mode.set(image.mode().ordinal());
+            proportional = image.proportional();
+        }
+        var style = original.style();
+        if (fonts == null || !fonts[0].equals(style.family())) {
+            var names = new java.util.LinkedHashSet<String>();
+            names.add(style.family());
+            names.add(java.awt.Font.SANS_SERIF);
+            java.util.Collections.addAll(names, java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames());
+            fonts = names.toArray(String[]::new);
+        }
+        family.set(0);
+        face.set(style.face());
+        height.set(style.size());
+        gap.set(style.gap());
+        tracking.set(style.tracking());
+        align.set(style.alignment());
+        outline.set(style.outline());
+        hollow = style.hollow();
+        back.set(original.finish().back().ordinal());
+        side.set(original.finish().side().ordinal());
+        edge.set(original.finish().edge().ordinal());
+        separate = !original.finish().equals(VoxelGraphic.Finish.solid(original.material()));
         depth.set(original.depth());
         anchor.set(original.anchor().ordinal());
         material.set(original.material().ordinal());
@@ -62,6 +104,87 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
         DirectorServices.get().uiSelection().setSelection(com.director.ui.selection.SelectionType.KEYFRAME, key);
     }
 
+    static void gizmoMode() {
+        var mode = new ImInt(java.util.Arrays.asList(MODES).indexOf(VoxelGizmo.mode()));
+        if (ImGui.combo("Gizmo", mode, tr("modes").split(","))) VoxelGizmo.mode(MODES[mode.get()]);
+    }
+
+    private VoxelGraphic build() {
+        var a = pose(0);
+        if (original.image() != null) {
+            return original.image().source().generate(original.text(), imageWidth.get(), imageHeight.get(), proportional,
+                    VoxelImage.Mode.values()[mode.get()], depth.get(), threshold.get(), palette, a, animate ? pose(1) : a,
+                    VoxelGraphic.Anchor.values()[anchor.get()]);
+        }
+        var materials = VoxelGraphic.Material.values();
+        var front = materials[material.get()];
+        var surface = separate ? new VoxelGraphic.Finish(materials[side.get()], materials[back.get()], materials[edge.get()])
+                : VoxelGraphic.Finish.solid(front);
+        var style = new Typography(fonts[family.get()], face.get(), height.get(), tracking.get(), gap.get(),
+                align.get(), outline.get(), hollow);
+        return original.edit(text.get(), style, depth.get(), front, surface, a, animate ? pose(1) : a,
+                VoxelGraphic.Anchor.values()[anchor.get()]);
+    }
+
+    private void imageControls() {
+        var source = original.image().source();
+        ImGui.textUnformatted(original.text());
+        boolean link = ImGui.checkbox(tr("ratio"), proportional);
+        if (link) proportional = !proportional;
+        if ((ImGui.inputInt(tr("width"), imageWidth) || link) && proportional) {
+            imageWidth.set(Math.clamp(imageWidth.get(),1,Math.min(64,Math.max(1,64*source.width()/source.height()))));
+            imageHeight.set(Math.max(1,Math.round((float)imageWidth.get()*source.height()/source.width())));
+            imageHeight.set(Math.min(64,imageHeight.get()));
+        }
+        if (ImGui.inputInt(tr("imageHeight"),imageHeight) && proportional) {
+            imageHeight.set(Math.clamp(imageHeight.get(),1,Math.min(64,Math.max(1,64*source.height()/source.width()))));
+            imageWidth.set(Math.clamp(Math.round((float)imageHeight.get()*source.width()/source.height()),1,64));
+        }
+        ImGui.combo(tr("imageMode"),mode,tr("imageModes").split(","));
+        if (mode.get() != 0) ImGui.inputInt(tr("depth"),depth);
+        ImGui.inputInt(tr("threshold"),threshold);
+        if (ImGui.treeNode(tr("palette"))) {
+            if (ImGui.button(tr("all"))) palette = 65535;
+            ImGui.sameLine();
+            if (ImGui.button(tr("concrete"))) palette = 255;
+            String[] colors = tr("colors").split(",");
+            for (int i=0; i<colors.length; i++) {
+                int bit = 1<<i;
+                if (ImGui.checkbox(colors[i],(palette & bit)!=0)) palette ^= bit;
+            }
+            ImGui.treePop();
+        }
+        if (ImGui.button(tr("imagePreview"))) {
+            try { preview = build(); error = false; }
+            catch (IllegalArgumentException ex) { error = true; }
+        }
+        if (!error) drawPreview();
+        else ImGui.textWrapped(tr("imageError"));
+    }
+
+    private void drawPreview() {
+        var pixels = preview.image() == null ? null : preview.image().data();
+        int count = 0;
+        var bits = preview.cells();
+        var border = java.util.BitSet.valueOf(java.util.Base64.getDecoder().decode(preview.border()));
+        float unit = Math.min(6f, Math.min(Math.max(1f, ImGui.getContentRegionAvailX()) / preview.width(), 100f / preview.height()));
+        float left = ImGui.getCursorScreenPosX(), top = ImGui.getCursorScreenPosY();
+        int fill = ImGui.getColorU32(.85f,.94f,1,1), stroke = ImGui.getColorU32(.25f,.85f,.72f,1);
+        var draw = ImGui.getWindowDrawList();
+        for (int i = bits.nextSetBit(0); i >= 0; i = bits.nextSetBit(i+1)) {
+            float x = left + i%preview.width()*unit, y = top + i/preview.width()*unit;
+            int color = border.get(i) ? stroke : fill;
+            count += pixels == null ? preview.depth() : pixels[2*i+1];
+            if (pixels != null) {
+                int rgb = VoxelImage.rgb(pixels[2*i]);
+                color = ImGui.getColorU32((rgb>>16)/255f, (rgb>>8&255)/255f,(rgb&255)/255f,1f);
+            }
+            draw.addRectFilled(x,y,x+unit,y+unit,color);
+        }
+        ImGui.dummy(unit*preview.width(),unit*preview.height());
+        ImGui.textUnformatted(preview.width()+" × "+preview.height()+" × "+preview.depth()+"   "+count+" / "+VoxelGraphic.LIMIT);
+    }
+
     private static void apply(VoxelClip clip, VoxelGraphic g, String label) {
         clip.setGraphic(g);
         clip.setLabel(label);
@@ -73,11 +196,38 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
         if (owner != clip || original != clip.graphic()) reset(clip);
         var before = original;
         ImGui.beginDisabled(clip.getParentTrack().isLocked() || com.director.export.video.VideoExportManager.getInstance().isExporting());
-        ImGui.textUnformatted(before.width()+" × "+before.height()+" × "+before.depth()+"   "+clip.count()+" / "+VoxelGraphic.LIMIT);
-        ImGui.inputText(tr("text"), text);
-        ImGui.inputInt(tr("height"), height);
-        ImGui.inputInt(tr("depth"), depth);
-        ImGui.combo(tr("material"), material, tr("colors").split(","));
+        gizmoMode();
+        if (before.image() != null) imageControls();
+        else {
+            ImGui.textUnformatted(tr("text"));
+            ImGui.inputTextMultiline("##voxel_text", text, -1f, 62f);
+            ImGui.combo(tr("font"), family, fonts);
+            ImGui.combo(tr("face"), face, tr("faces").split(","));
+            ImGui.inputInt(tr("height"), height);
+            ImGui.inputInt(tr("depth"), depth);
+            ImGui.inputInt(tr("tracking"), tracking);
+            ImGui.inputInt(tr("gap"), gap);
+            ImGui.combo(tr("align"), align, tr("alignments").split(","));
+            ImGui.inputInt(tr("outline"), outline);
+            if (ImGui.checkbox(tr("hollow"), hollow)) hollow = !hollow;
+            if (ImGui.button(tr("preview"))) {
+                try { preview = build(); error = false; }
+                catch (IllegalArgumentException ex) { error = true; }
+            }
+            if (!error) drawPreview();
+            else ImGui.textWrapped(tr("invalid"));
+            String[] palette = tr("colors").split(",");
+            ImGui.combo(tr("front"), material, palette);
+            if (ImGui.checkbox(tr("separate"), separate)) {
+                separate = !separate;
+                if (separate) { side.set(material.get()); back.set(material.get()); edge.set(material.get()); }
+            }
+            if (separate) {
+                ImGui.combo(tr("side"), side, palette);
+                ImGui.combo(tr("rear"), back, palette);
+                ImGui.combo(tr("edge"), edge, palette);
+            }
+        }
         ImGui.combo(tr("anchor"), anchor, tr("anchors").split(","));
         if (ImGui.checkbox(tr("animate"), animate)) {
             animate = !animate;
@@ -97,22 +247,16 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
         }
         if (ImGui.button(tr("apply"))) {
             try {
-                var a = pose(0);
-                var b = animate ? pose(1) : a;
-                var color = VoxelGraphic.Material.values()[material.get()];
-                var shape = before.text().equals(text.get()) && before.height() == height.get()
-                        ? new VoxelGraphic(before.text(), before.width(), before.height(), before.mask(), depth.get(), color, a, b)
-                        : VoxelGraphic.create(text.get(), height.get(), depth.get(), color, a, b);
-                var next = shape.withAnchor(VoxelGraphic.Anchor.values()[anchor.get()]);
+                var next = build();
                 String label = clip.getLabel();
                 if (!before.equals(next)) TimelineCommandBridge.execute(new StateChangeCommand(model, tr("apply"),
-                        () -> apply(clip, before, label), () -> apply(clip, next, label.equals(before.text()) ? next.text() : label)));
+                        () -> apply(clip, before, label), () -> apply(clip, next, label.equals(before.text().replace('\n', ' ')) ? next.text().replace('\n', ' ') : label)));
                 error = false;
             } catch (IllegalArgumentException ex) { error = true; }
         }
         ImGui.sameLine();
         if (ImGui.button(tr("reset"))) reset(clip);
-        if (error) ImGui.textWrapped(tr("invalid"));
+        if (error) ImGui.textWrapped(tr(before.image() == null ? "invalid" : "imageError"));
         ImGui.separator();
         float time = model.getCurrentTime();
         var at = clip.findKeyframeAt(time, .0001f);

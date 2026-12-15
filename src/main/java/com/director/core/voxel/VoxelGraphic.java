@@ -1,14 +1,27 @@
 package com.director.core.voxel;
 
 import java.awt.Font;
-import java.awt.font.FontRenderContext;
-import java.awt.font.TextLayout;
 import java.util.BitSet;
 import java.util.Base64;
 
 /** Immutable project data. The saved mask, rather than the local font, drives playback. */
 public record VoxelGraphic(String text, int width, int height, String mask, int depth,
-                           Material material, Pose from, Pose to, Anchor anchor) {
+                           Material material, Pose from, Pose to, Anchor anchor, Typography style, Finish finish, String border, VoxelImage image) {
+    public VoxelGraphic(String text, int width, int height, String mask, int depth, Material material,
+                        Pose from, Pose to, Anchor anchor, Typography style, Finish finish, String border) {
+        this(text,width,height,mask,depth,material,from,to,anchor,style,finish,border,null);
+    }
+    public record Finish(Material side, Material back, Material edge) {
+        public Finish {
+            if (side == null || back == null || edge == null) throw new IllegalArgumentException();
+        }
+        public static Finish solid(Material m) { return new Finish(m, m, m); }
+    }
+
+    public VoxelGraphic(String text, int width, int height, String mask, int depth,
+                        Material material, Pose from, Pose to, Anchor anchor) {
+        this(text, width, height, mask, depth, material, from, to, anchor, null, null, "");
+    }
     public enum Anchor { BOTTOM, CENTER, TOP, LEFT, RIGHT }
 
     public VoxelGraphic(String text, int width, int height, String mask, int depth,
@@ -25,10 +38,10 @@ public record VoxelGraphic(String text, int width, int height, String mask, int 
     }
 
     public VoxelGraphic withAnchor(Anchor value) {
-        return new VoxelGraphic(text, width, height, mask, depth, material, from, to, value);
+        return new VoxelGraphic(text, width, height, mask, depth, material, from, to, value, style, finish, border, image);
     }
 
-    public enum Material { WHITE, BLACK, RED, BLUE, YELLOW, LIME, CYAN, ORANGE }
+    public enum Material { WHITE, BLACK, RED, BLUE, YELLOW, LIME, CYAN, ORANGE, GOLD_BLOCK, DIAMOND_BLOCK, EMERALD_BLOCK, IRON_BLOCK, STONE, BRICKS, OAK_PLANKS, GLOWSTONE }
     public static final int LIMIT = 4096;
 
     public record Pose(double x, double y, double z, float yaw, float scale, float pitch, float roll) {
@@ -50,43 +63,34 @@ public record VoxelGraphic(String text, int width, int height, String mask, int 
 
     public VoxelGraphic {
         if (anchor == null) anchor = Anchor.BOTTOM; // Projects predating anchors
-        validate(text, height);
-        if (width < 1 || width > 1024 || depth < 1 || depth > 16 || mask == null || mask.length() > 11000
+        if (style == null) style = Typography.defaults(image == null ? height : 12);
+        if (finish == null) finish = Finish.solid(material);
+        if (border == null) border = "";
+        if (text == null || text.isBlank() || text.length() > 128 || text.lines().count() > 8
+                || height < (image == null ? 4 : 1) || height > 640 || border.length() > 110000) throw new IllegalArgumentException();
+        if (width < 1 || width > 1024 || depth < 1 || depth > 16 || mask == null || mask.length() > 110000
                 || material == null || from == null || to == null) throw new IllegalArgumentException();
         BitSet bits = BitSet.valueOf(Base64.getDecoder().decode(mask));
-        if (bits.isEmpty() || bits.length() > width * height || bits.cardinality() * depth > LIMIT)
+        var outside = BitSet.valueOf(Base64.getDecoder().decode(border));
+        outside.andNot(bits);
+        if (!outside.isEmpty() || bits.isEmpty() || bits.length() > width * height || (image == null ? bits.cardinality() * depth : image.validate(width,height,depth,bits)) > LIMIT)
             throw new IllegalArgumentException();
     }
 
-    private static void validate(String text, int height) {
-        if (text == null || text.isBlank() || text.length() > 64 || text.chars().anyMatch(Character::isISOControl)
-                || height < 4 || height > 64) throw new IllegalArgumentException();
-    }
-
     public VoxelGraphic withPoses(Pose start, Pose end) {
-        return new VoxelGraphic(text, width, height, mask, depth, material, start, end, anchor);
+        return new VoxelGraphic(text, width, height, mask, depth, material, start, end, anchor, style, finish, border, image);
     }
 
     public BitSet cells() { return BitSet.valueOf(Base64.getDecoder().decode(mask)); }
 
     public static VoxelGraphic create(String text, int height, int depth, Material material, Pose a, Pose b) {
-        validate(text, height);
-        var font = new Font(Font.SANS_SERIF, Font.BOLD, 128);
-        if (font.canDisplayUpTo(text) >= 0) throw new IllegalArgumentException();
-        var outline = new TextLayout(text, font, new FontRenderContext(null, true, true)).getOutline(null);
-        var bounds = outline.getBounds2D();
-        if (bounds.isEmpty()) throw new IllegalArgumentException();
-        double step = bounds.getHeight() / height;
-        int width = (int)Math.ceil(bounds.getWidth() / step);
-        if (width < 1 || width > 1024) throw new IllegalArgumentException();
-        BitSet cells = new BitSet(width * height);
-        for (int y = 0; y < height; y++) {
-            for (int x = 0; x < width; x++) {
-                if (outline.contains(bounds.getX() + (x+.5)*step, bounds.getY() + (y+.5)*step))
-                    cells.set(y * width + x);
-            }
-        }
-        return new VoxelGraphic(text, width, height, Base64.getEncoder().encodeToString(cells.toByteArray()),
-                depth, material, a, b);
+        return Typography.defaults(height).generate(text, depth, material, Finish.solid(material), a, b, Anchor.BOTTOM);
+    }
+
+    public VoxelGraphic edit(String content, Typography typography, int layers, Material front, Finish surface,
+                             Pose start, Pose end, Anchor pivot) {
+        if (!text.equals(content) || !style.equals(typography))
+            return typography.generate(content, layers, front, surface, start, end, pivot);
+        return new VoxelGraphic(text, width, height, mask, layers, front, start, end, pivot, style, surface, border);
     }
 }

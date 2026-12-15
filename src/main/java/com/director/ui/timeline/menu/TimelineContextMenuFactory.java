@@ -575,6 +575,61 @@ public class TimelineContextMenuFactory {
     // =========================================================
     // Track Type Specific
     // =========================================================
+    private void createVoxel(TimelineTrack track, float time, boolean image) {
+        if (track.isLocked() || !model.getTracks().contains(track)) return;
+        var client = net.minecraft.client.MinecraftClient.getInstance();
+        var camera = client.gameRenderer.getCamera();
+        var pos = camera.getPos().add(net.minecraft.util.math.Vec3d.fromPolar(camera.getPitch(), camera.getYaw()).multiply(8));
+        var pose = new VoxelGraphic.Pose(pos.x, pos.y - (image ? 0 : .75), pos.z, 180 - camera.getYaw() % 360, .125f);
+        if (!image) {
+            insertVoxel(track,time,VoxelGraphic.create("Director", 12, 1, VoxelGraphic.Material.WHITE, pose, pose));
+            return;
+        }
+        String file;
+        try (var stack = org.lwjgl.system.MemoryStack.stackPush()) {
+            var filters = stack.mallocPointer(3);
+            filters.put(stack.UTF8("*.png")).put(stack.UTF8("*.jpg")).put(stack.UTF8("*.jpeg")).flip();
+            file = org.lwjgl.util.tinyfd.TinyFileDialogs.tinyfd_openFileDialog(
+                    tr("gui.director.voxel.import"), "", filters, "PNG / JPEG", false);
+        }
+        if (file == null || file.isBlank()) return;
+        var world = client.world;
+        var editor = client.currentScreen;
+        java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            try {
+                var path = java.nio.file.Path.of(file);
+                var source = com.director.core.voxel.VoxelImage.read(path);
+                double ratio = Math.min(1d, 48d/Math.max(source.width(),source.height()));
+                int w = Math.max(1,(int)Math.round(source.width()*ratio));
+                int h = Math.max(1,(int)Math.round(source.height()*ratio));
+                String name = path.getFileName().toString();
+                return source.generate(name.length() > 120 ? "Image" : name, w,h,true,
+                        com.director.core.voxel.VoxelImage.Mode.FLAT,1,1,65535,pose,pose,VoxelGraphic.Anchor.CENTER);
+            } catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
+        }).whenComplete((graphic, failure) -> client.execute(() -> {
+            if (client.world != world || client.currentScreen != editor || track.isLocked()
+                    || DirectorServices.get().containerTimeline().getTimelineModel() != model
+                    || !model.getTracks().contains(track) || com.director.export.video.VideoExportManager.getInstance().isExporting()) return;
+            if (failure != null) {
+                LOGGER.warn("Voxel image import failed", failure);
+                if (client.player != null) client.player.sendMessage(net.minecraft.text.Text.translatable("gui.director.voxel.importError"),false);
+                return;
+            }
+            insertVoxel(track,time,graphic);
+        }));
+    }
+
+    private void insertVoxel(TimelineTrack track, float time, VoxelGraphic graphic) {
+        float start = Math.max(0, Math.min(time, model.getDuration() - .1f));
+        if (start != time) model.setCurrentTime(start);
+        var clip = new VoxelClip(graphic.text(), start, Math.min(start + 5, model.getDuration()), graphic);
+        var command = new com.director.ui.timeline.commands.InsertClipCommand(model, track, clip, ignored -> {});
+        if (commandHistory.executeCommand(command) == com.director.ui.timeline.commands.TimelineCommand.Result.APPLIED) {
+            model.selectItem(clip, false);
+            DirectorServices.get().uiSelection().setSelection(com.director.ui.selection.SelectionType.CLIP, clip);
+        }
+    }
+
     private void addTrackTypeSpecificMenu(TimelineContextMenuBuilder builder, TimelineTrack track) {
         TrackType type = track.getType();
         if (type == null) {
@@ -583,21 +638,8 @@ public class TimelineContextMenuFactory {
 
         float time = model.getCurrentTime();
         switch (type) {
-            case VOXEL -> builder.item(tr("gui.director.voxel.create"), () -> {
-                if (track.isLocked() || !model.getTracks().contains(track)) return;
-                var camera = net.minecraft.client.MinecraftClient.getInstance().gameRenderer.getCamera();
-                var pos = camera.getPos().add(net.minecraft.util.math.Vec3d.fromPolar(camera.getPitch(), camera.getYaw()).multiply(8));
-                var pose = new VoxelGraphic.Pose(pos.x, pos.y - .75, pos.z, 180 - camera.getYaw() % 360, .125f);
-                var graphic = VoxelGraphic.create("Director", 12, 1, VoxelGraphic.Material.WHITE, pose, pose);
-                float start = Math.max(0, Math.min(time, model.getDuration() - .1f));
-                if (start != time) model.setCurrentTime(start);
-                var clip = new VoxelClip(graphic.text(), start, Math.min(start + 5, model.getDuration()), graphic);
-                var command = new com.director.ui.timeline.commands.InsertClipCommand(model, track, clip, ignored -> {});
-                if (commandHistory.executeCommand(command) == com.director.ui.timeline.commands.TimelineCommand.Result.APPLIED) {
-                    model.selectItem(clip, false);
-                    DirectorServices.get().uiSelection().setSelection(com.director.ui.selection.SelectionType.CLIP, clip);
-                }
-            }, null, !track.isLocked());
+            case VOXEL -> builder.item(tr("gui.director.voxel.create"), () -> createVoxel(track, time, false), null, !track.isLocked())
+                    .item(tr("gui.director.voxel.import"), () -> createVoxel(track, time, true), null, !track.isLocked());
             case CONTAINER -> {
                 // ⚠️ 标记已移至时间标尺右键菜单，不再在轨道右键菜单中显示
                 // if (type.supportsMarkers()) {

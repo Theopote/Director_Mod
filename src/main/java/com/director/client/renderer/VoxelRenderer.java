@@ -6,6 +6,12 @@ import com.director.core.voxel.VoxelGraphic;
 import com.director.timeline.model.TrackType;
 import net.fabricmc.fabric.api.client.rendering.v1.world.WorldRenderContext;
 import net.minecraft.block.Block;
+import net.minecraft.client.render.RenderLayer;
+import net.minecraft.client.render.VertexConsumer;
+import net.minecraft.client.render.model.BlockModelPart;
+import net.minecraft.client.util.math.MatrixStack;
+import net.minecraft.util.math.Direction;
+import java.util.*;
 import net.minecraft.block.Blocks;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.render.LightmapTextureManager;
@@ -17,6 +23,14 @@ public final class VoxelRenderer {
 
     private static Block block(VoxelGraphic.Material material) {
         return switch (material) {
+            case GOLD_BLOCK -> Blocks.GOLD_BLOCK;
+            case DIAMOND_BLOCK -> Blocks.DIAMOND_BLOCK;
+            case EMERALD_BLOCK -> Blocks.EMERALD_BLOCK;
+            case IRON_BLOCK -> Blocks.IRON_BLOCK;
+            case STONE -> Blocks.STONE;
+            case BRICKS -> Blocks.BRICKS;
+            case OAK_PLANKS -> Blocks.OAK_PLANKS;
+            case GLOWSTONE -> Blocks.GLOWSTONE;
             case WHITE -> Blocks.WHITE_CONCRETE;
             case BLACK -> Blocks.BLACK_CONCRETE;
             case RED -> Blocks.RED_CONCRETE;
@@ -26,6 +40,29 @@ public final class VoxelRenderer {
             case CYAN -> Blocks.CYAN_CONCRETE;
             case ORANGE -> Blocks.ORANGE_CONCRETE;
         };
+    }
+
+    private static List<BlockModelPart> parts(VoxelGraphic.Material material) {
+        var result = new ArrayList<BlockModelPart>();
+        var state = block(material).getDefaultState();
+        MinecraftClient.getInstance().getBlockRenderManager().getModel(state)
+                .addParts(net.minecraft.util.math.random.Random.create(0), result);
+        return result;
+    }
+
+    private static void face(VertexConsumer out, MatrixStack stack, List<BlockModelPart> parts, Direction direction) {
+        float shade = switch (direction) {
+            case UP -> 1f;
+            case DOWN -> .65f;
+            case WEST, EAST -> .8f;
+            default -> .95f;
+        };
+        for (var part : parts) {
+            for (var quad : part.getQuads(direction)) {
+                out.quad(stack.peek(), quad, shade, shade, shade, 1f,
+                        LightmapTextureManager.MAX_LIGHT_COORDINATE, OverlayTexture.DEFAULT_UV);
+            }
+        }
     }
 
     public static void render(WorldRenderContext ctx) {
@@ -45,7 +82,11 @@ public final class VoxelRenderer {
                 if (!(item instanceof VoxelClip clip) || time < clip.getStartTime() || time >= clip.getEndTime()) continue;
                 var g = clip.graphic();
                 var pose = com.director.client.gizmo.VoxelGizmo.preview(clip, time);
-                var state = block(g.material()).getDefaultState();
+                var cache = new EnumMap<VoxelGraphic.Material,List<BlockModelPart>>(VoxelGraphic.Material.class);
+                var front = cache.computeIfAbsent(g.material(), VoxelRenderer::parts);
+                var back = cache.computeIfAbsent(g.finish().back(), VoxelRenderer::parts);
+                var side = cache.computeIfAbsent(g.finish().side(), VoxelRenderer::parts);
+                var edge = cache.computeIfAbsent(g.finish().edge(), VoxelRenderer::parts);
                 matrices.push();
                 try {
                     matrices.translate(pose.x()-camera.x, pose.y()-camera.y, pose.z()-camera.z);
@@ -59,15 +100,26 @@ public final class VoxelRenderer {
                                 matrices.peek().getPositionMatrix(), new net.minecraft.util.math.Box(0,0,0,g.width(),g.height(),g.depth()).expand(.03),
                                 .2f, 1f, .8f, 1f);
                     }
+                    var out = ctx.consumers().getBuffer(RenderLayer.getSolid());
                     for (int i = clip.nextCell(0); i >= 0; i = clip.nextCell(i+1)) {
                         matrices.push();
                         try {
                             matrices.translate(i % g.width(), g.height()-1-i/g.width(), 0);
-                            for (int z = 0; z < g.depth(); z++) {
-                                client.getBlockRenderManager().renderBlockAsEntity(state, matrices, ctx.consumers(),
-                                        LightmapTextureManager.MAX_LIGHT_COORDINATE, OverlayTexture.DEFAULT_UV);
-                                matrices.translate(0, 0, 1);
+                            boolean border = clip.isBorder(i);
+                            var pixel = g.image() == null ? null : cache.computeIfAbsent(clip.pixel(i), VoxelRenderer::parts);
+                            var wall = pixel != null ? pixel : border ? edge : side;
+                            int sides = clip.sides(i);
+                            face(out, matrices, pixel != null ? pixel : border ? edge : back, Direction.NORTH);
+                            if (sides == 0 && pixel == null) matrices.translate(0, 0, g.depth()-1);
+                            else for (int z = 0; z < clip.layers(i); z++) {
+                                sides = clip.sides(i,z);
+                                if (z > 0) matrices.translate(0, 0, 1);
+                                if ((sides & 1) != 0) face(out, matrices, wall, Direction.WEST);
+                                if ((sides & 2) != 0) face(out, matrices, wall, Direction.EAST);
+                                if ((sides & 4) != 0) face(out, matrices, wall, Direction.UP);
+                                if ((sides & 8) != 0) face(out, matrices, wall, Direction.DOWN);
                             }
+                            face(out, matrices, pixel != null ? pixel : border ? edge : front, Direction.SOUTH);
                         } finally { matrices.pop(); }
                     }
                 } finally { matrices.pop(); }
