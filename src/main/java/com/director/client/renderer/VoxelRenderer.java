@@ -45,7 +45,10 @@ public final class VoxelRenderer {
         };
     }
 
-    private static List<BlockModelPart> parts(VoxelSurface material) {
+    private record Model(net.minecraft.block.BlockState state, RenderLayer layer, List<BlockModelPart> parts,
+                         boolean general) {}
+
+    private static Model parts(VoxelSurface material) {
         var result = new ArrayList<BlockModelPart>();
         net.minecraft.block.BlockState state;
         try {
@@ -57,22 +60,51 @@ public final class VoxelRenderer {
         }
         MinecraftClient.getInstance().getBlockRenderManager().getModel(state)
                 .addParts(net.minecraft.util.math.random.Random.create(0), result);
-        return result;
+        var layer = com.director.core.animation.BlockAnimationRenderer.finalWorldLayer(
+                net.minecraft.client.render.RenderLayers.getBlockLayer(state),1f);
+        return new Model(state,layer,result,result.stream().anyMatch(part -> !part.getQuads(null).isEmpty()));
     }
 
-    private static void face(VertexConsumer out, MatrixStack stack, List<BlockModelPart> parts, Direction direction) {
-        float shade = switch (direction) {
+    private static void face(VertexConsumer out, MatrixStack stack, Model model, Direction direction) {
+        for (var part : model.parts()) {
+            for (var quad : part.getQuads(direction)) {
+                float shade = shade(quad.face());
+                out.quad(stack.peek(), quad, shade, shade, shade, 1f,
+                        LightmapTextureManager.MAX_LIGHT_COORDINATE, OverlayTexture.DEFAULT_UV);
+            }
+        }
+    }
+
+    private static float shade(Direction direction) {
+        return switch (direction) {
             case UP -> 1f;
             case DOWN -> .65f;
             case WEST, EAST -> .8f;
             default -> .95f;
         };
-        for (var part : parts) {
-            for (var quad : part.getQuads(direction)) {
-                out.quad(stack.peek(), quad, shade, shade, shade, 1f,
-                        LightmapTextureManager.MAX_LIGHT_COORDINATE, OverlayTexture.DEFAULT_UV);
-            }
+    }
+
+    private static List<RenderLayer> orderedLayers(Set<RenderLayer> layers) {
+        var ordered = new ArrayList<>(layers);
+        ordered.sort(Comparator.comparing(RenderLayer::isTranslucent));
+        return ordered;
+    }
+
+    private static final Direction[] SIDES = {Direction.WEST,Direction.EAST,Direction.UP,
+            Direction.DOWN,Direction.NORTH,Direction.SOUTH};
+
+    private static int revealPartialFaces(VoxelClip clip, Map<VoxelSurface,Model> cache,
+                                          Model model, int i, int z, int mask) {
+        // Only inspect occupied, currently visible neighbours. Exposed edges never wrap rows.
+        int width = clip.graphic().width();
+        for (int bit=0; bit<SIDES.length; bit++) {
+            if ((mask & (1<<bit))!=0) continue;
+            Direction d = SIDES[bit];
+            var next = clip.state(i+d.getOffsetX()-width*d.getOffsetY(),z+d.getOffsetZ());
+            if (next==null || Block.shouldDrawSide(model.state(),cache.get(next).state(),d))
+                mask |= 1<<bit;
         }
+        return mask;
     }
 
     public static void render(WorldRenderContext ctx) {
@@ -86,7 +118,7 @@ public final class VoxelRenderer {
         boolean solo = model.getTracks().stream().anyMatch(t -> t.getType() == TrackType.VOXEL
                 && t.isSolo() && t.isVisible() && !t.isMuted());
         // Scope model parts to one frame so resource reloads cannot leave stale texture references.
-        Map<VoxelSurface,List<BlockModelPart>> cache = null;
+        Map<VoxelSurface,Model> cache = null;
         for (var track : model.getTracks()) {
             if (solo && !track.isSolo()) continue;
             if (track.getType() != TrackType.VOXEL || !track.isVisible() || track.isMuted()) continue;
@@ -121,23 +153,30 @@ public final class VoxelRenderer {
                     matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees(pose.roll()));
                     matrices.scale(pose.scale(), pose.scale(), pose.scale());
                     if (morph != null) {
-                        var vertices = ctx.consumers().getBuffer(RenderLayer.getSolid());
-                        for (var cell : morph.blocks()) {
-                            var mat = cell.surface();
-                            var wall = cache.computeIfAbsent(mat.side(),VoxelRenderer::parts);
-                            matrices.push();
-                            try {
-                                matrices.translate(cell.x(),cell.y(),cell.z());
-                                float scale = (float)cell.size();
-                                matrices.scale(scale,scale,scale);
-                                matrices.translate(-.5,-.5,-.5);
-                                face(vertices,matrices,cache.computeIfAbsent(mat.front(),VoxelRenderer::parts),Direction.SOUTH);
-                                face(vertices,matrices,cache.computeIfAbsent(mat.back(),VoxelRenderer::parts),Direction.NORTH);
-                                face(vertices,matrices,wall,Direction.WEST);
-                                face(vertices,matrices,wall,Direction.EAST);
-                                face(vertices,matrices,wall,Direction.UP);
-                                face(vertices,matrices,wall,Direction.DOWN);
-                            } finally { matrices.pop(); }
+                        var layers = new LinkedHashSet<RenderLayer>();
+                        for (var cell : morph.blocks())
+                            layers.add(cache.computeIfAbsent(cell.surface().side(),VoxelRenderer::parts).layer());
+                        for (var layer : orderedLayers(layers)) {
+                            var vertices = ctx.consumers().getBuffer(layer);
+                            for (var cell : morph.blocks()) {
+                                var mat = cell.surface();
+                                var wall = cache.computeIfAbsent(mat.side(),VoxelRenderer::parts);
+                                if (wall.layer()!=layer) continue;
+                                matrices.push();
+                                try {
+                                    matrices.translate(cell.x(),cell.y(),cell.z());
+                                    float scale = (float)cell.size();
+                                    matrices.scale(scale,scale,scale);
+                                    matrices.translate(-.5,-.5,-.5);
+                                    face(vertices,matrices,cache.computeIfAbsent(mat.front(),VoxelRenderer::parts),Direction.SOUTH);
+                                    face(vertices,matrices,cache.computeIfAbsent(mat.back(),VoxelRenderer::parts),Direction.NORTH);
+                                    face(vertices,matrices,wall,Direction.WEST);
+                                    face(vertices,matrices,wall,Direction.EAST);
+                                    face(vertices,matrices,wall,Direction.UP);
+                                    face(vertices,matrices,wall,Direction.DOWN);
+                                    if (wall.general()) face(vertices,matrices,wall,null);
+                                } finally { matrices.pop(); }
+                            }
                         }
                         continue;
                     }
@@ -147,34 +186,43 @@ public final class VoxelRenderer {
                                 matrices.peek().getPositionMatrix(), new net.minecraft.util.math.Box(0,0,0,g.width(),g.height(),g.depth()).expand(.03),
                                 .2f, 1f, .8f, 1f);
                     }
-                    var out = ctx.consumers().getBuffer(RenderLayer.getSolid());
                     var frame = clip.effects().frame(clip,time);
                     if (g.structure()!=null) {
-                        var palette = new ArrayList<List<BlockModelPart>>();
-                        for (var material : g.structure().palette())
-                            palette.add(cache.computeIfAbsent(material,VoxelRenderer::parts));
-                        int index = 0;
-                        for (var cell : g.structure().cells()) {
-                            int staticFaces = clip.visibleFaces(index++);
-                            int i = cell.column(g.width(),g.height());
-                            var offset = frame==null ? com.director.core.voxel.VoxelEffects.STILL : frame.sample(i,cell.z());
-                            if (offset==null) continue;
-                            int mask = frame==null ? staticFaces : frame.exposed(i,cell.z());
-                            if (mask==0) continue;
-                            var parts = palette.get(cell.material());
-                            matrices.push();
-                            try {
-                                matrices.translate(cell.x()+offset.x(),cell.y()+offset.y(),cell.z()+offset.z());
-                                if ((mask&1)!=0) face(out,matrices,parts,Direction.WEST);
-                                if ((mask&2)!=0) face(out,matrices,parts,Direction.EAST);
-                                if ((mask&4)!=0) face(out,matrices,parts,Direction.UP);
-                                if ((mask&8)!=0) face(out,matrices,parts,Direction.DOWN);
-                                if ((mask&16)!=0) face(out,matrices,parts,Direction.NORTH);
-                                if ((mask&32)!=0) face(out,matrices,parts,Direction.SOUTH);
-                            } finally { matrices.pop(); }
+                        var palette = new ArrayList<Model>();
+                        var layers = new LinkedHashSet<RenderLayer>();
+                        boolean partial = false;
+                        for (var material : g.structure().palette()) {
+                            var entry = cache.computeIfAbsent(material,VoxelRenderer::parts);
+                            palette.add(entry);
+                            layers.add(entry.layer());
+                            partial |= !entry.state().isOpaqueFullCube();
+                        }
+                        // Finish opaque geometry before blending glass. Never reuse a switched buffer.
+                        for (var layer : orderedLayers(layers)) {
+                            var out = ctx.consumers().getBuffer(layer);
+                            var cells = g.structure().cells();
+                            for (int index=0; index<cells.size(); index++) {
+                                var cell = cells.get(index);
+                                var parts = palette.get(cell.material());
+                                if (parts.layer()!=layer) continue;
+                                int i = cell.column(g.width(),g.height());
+                                var offset = frame==null ? com.director.core.voxel.VoxelEffects.STILL : frame.sample(i,cell.z());
+                                if (offset==null) continue;
+                                int mask = frame==null ? clip.visibleFaces(index) : frame.exposed(i,cell.z());
+                                if (partial && mask!=63) mask = revealPartialFaces(clip,cache,parts,i,cell.z(),mask);
+                                if (mask==0 && !parts.general()) continue;
+                                matrices.push();
+                                try {
+                                    matrices.translate(cell.x()+offset.x(),cell.y()+offset.y(),cell.z()+offset.z());
+                                    for (int bit=0; bit<SIDES.length; bit++)
+                                        if ((mask & (1<<bit))!=0) face(out,matrices,parts,SIDES[bit]);
+                                    if (parts.general()) face(out,matrices,parts,null);
+                                } finally { matrices.pop(); }
+                            }
                         }
                         continue;
                     }
+                    var out = ctx.consumers().getBuffer(RenderLayer.getSolid());
                     for (int i = clip.nextCell(0); i >= 0; i = clip.nextCell(i+1)) {
                         matrices.push();
                         try {

@@ -48,8 +48,14 @@ public final class StructureBlocks {
     }
 
     private static boolean supported(BlockState state) {
-        return !state.hasBlockEntity() && state.getFluidState().isEmpty() && state.isOpaqueFullCube()
-                && state.getRenderType()==BlockRenderType.MODEL && state.isFullCube(EmptyBlockView.INSTANCE,BlockPos.ORIGIN);
+        if (state.hasBlockEntity() || !state.getFluidState().isEmpty()
+                || state.getRenderType()!=BlockRenderType.MODEL) return false;
+        if (state.isOpaqueFullCube() && state.isFullCube(EmptyBlockView.INSTANCE,BlockPos.ORIGIN)) return true;
+        var block = state.getBlock();
+        if (!Registries.BLOCK.getId(block).getNamespace().equals("minecraft")) return false;
+        return block instanceof StairsBlock || block instanceof SlabBlock || block instanceof WallBlock
+                || block instanceof FenceBlock || block instanceof PaneBlock || block == Blocks.GLASS
+                || block == Blocks.TINTED_GLASS || block instanceof StainedGlassBlock;
     }
 
     private static <T extends Comparable<T>> String name(BlockState state, Property<T> property) {

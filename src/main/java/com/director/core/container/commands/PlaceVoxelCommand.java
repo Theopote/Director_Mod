@@ -41,10 +41,11 @@ public final class PlaceVoxelCommand implements TimelineCommand {
         label = clip.getLabel();
         var grid = VoxelPlacement.raster(clip,time,unit);
         var free = manager.filterUnownedBlocks(grid.keySet(),level,null);
+        var rotation = VoxelPlacement.horizontalRotation(clip,time);
         var states = new HashMap<VoxelSurface,BlockState>();
         try {
             for (var material : grid.values()) states.computeIfAbsent(material,m ->
-                    m instanceof VoxelStructure.State saved ? StructureBlocks.resolve(saved)
+                    m instanceof VoxelStructure.State saved ? StructureBlocks.resolve(saved).rotate(rotation)
                             : VoxelRenderer.block((VoxelGraphic.Material)m).getDefaultState());
         } catch (IllegalArgumentException unavailable) {
             throw new IllegalStateException("gui.director.container.erase.missingState",unavailable);

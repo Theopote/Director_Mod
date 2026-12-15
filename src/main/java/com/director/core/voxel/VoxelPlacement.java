@@ -10,6 +10,21 @@ public final class VoxelPlacement {
     private VoxelPlacement() {}
     private static final int MAX_SCAN = 1_000_000;
 
+    // Positive local Y rotation sends north to west, opposite Minecraft's clockwise convention.
+    static net.minecraft.util.BlockRotation horizontalRotation(float yaw) {
+        return switch (Math.floorMod(Math.round(yaw / 90f), 4)) {
+            case 1 -> net.minecraft.util.BlockRotation.COUNTERCLOCKWISE_90;
+            case 2 -> net.minecraft.util.BlockRotation.CLOCKWISE_180;
+            case 3 -> net.minecraft.util.BlockRotation.CLOCKWISE_90;
+            default -> net.minecraft.util.BlockRotation.NONE;
+        };
+    }
+
+    public static net.minecraft.util.BlockRotation horizontalRotation(VoxelClip clip, float time) {
+        var morph = VoxelMorph.sample(clip,time);
+        return horizontalRotation((morph == null ? clip.sample(time) : morph.pose()).yaw());
+    }
+
     public static Map<BlockPos,VoxelSurface> raster(VoxelClip clip, float time, boolean unitSize) {
         var g = clip.graphic();
         var morph = VoxelMorph.sample(clip,time);

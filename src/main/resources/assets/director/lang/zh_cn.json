@@ -7,7 +7,7 @@
   "gui.director.voxel.sourceDimension": "请切换到源容器所在维度。",
   "gui.director.voxel.shapeLimit": "最多 4096 个方块，长宽高各不超过 256 格。",
   "gui.director.voxel.noSnapshot": "容器快照缺失，请检查源容器。",
-  "gui.director.voxel.unsupportedShape": "仅支持可破坏的不透明完整方块，不支持流体或方块实体。",
+  "gui.director.voxel.unsupportedShape": "支持不透明完整方块、原版楼梯、台阶、墙、栅栏、玻璃和玻璃板等。不支持含水、方块实体或不可破坏的方块。",
   "gui.director.voxel.copiedShape": "已生成独立体素副本，原容器保持不变。",
   "gui.director.voxel.shapeCount": "方块数",
   "gui.director.voxel.shapePalette": "方块状态种类",

@@ -7,7 +7,7 @@
   "gui.director.voxel.sourceDimension": "Switch to the source dimension.",
   "gui.director.voxel.shapeLimit": "Up to 4096 blocks and 256 cells on each axis.",
   "gui.director.voxel.noSnapshot": "Missing container snapshot. Check the source.",
-  "gui.director.voxel.unsupportedShape": "Only breakable opaque full cubes without fluids or block entities are supported.",
+  "gui.director.voxel.unsupportedShape": "Use opaque full cubes or vanilla stairs, slabs, walls, fences, glass or panes. Fluids, block entities and unbreakable blocks are unsupported.",
   "gui.director.voxel.copiedShape": "Independent graphic created. Source unchanged.",
   "gui.director.voxel.shapeCount": "Blocks",
   "gui.director.voxel.shapePalette": "Block states",

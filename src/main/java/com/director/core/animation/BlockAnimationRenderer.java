@@ -354,7 +354,7 @@ public class BlockAnimationRenderer {
         }
     }
 
-    static RenderLayer finalWorldLayer(BlockRenderLayer type, float alpha) {
+    public static RenderLayer finalWorldLayer(BlockRenderLayer type, float alpha) {
         return finalWorldLayer(type, alpha, true);
     }
 

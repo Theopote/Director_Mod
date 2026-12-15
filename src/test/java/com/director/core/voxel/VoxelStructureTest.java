@@ -18,6 +18,35 @@ class VoxelStructureTest {
 
     private VoxelClip clip() { return new VoxelClip("structure",0,3,VoxelStructure.capture("structure",source)); }
 
+    @Test void placementYawMatchesPreviewNorthVector() {
+        var north = net.minecraft.util.math.Direction.NORTH;
+        for (int yaw=-720; yaw<=720; yaw+=90) {
+            var expected = new org.joml.Vector3d(0,0,-1).rotateY(Math.toRadians(yaw));
+            var actual = VoxelPlacement.horizontalRotation(yaw).rotate(north);
+            assertEquals(expected.x,actual.getOffsetX(),1e-6);
+            assertEquals(expected.z,actual.getOffsetZ(),1e-6);
+        }
+        assertEquals(north,VoxelPlacement.horizontalRotation(-44).rotate(north));
+        assertEquals(net.minecraft.util.math.Direction.EAST,VoxelPlacement.horizontalRotation(-46).rotate(north));
+    }
+
+    @Test void mixedStructureKeepsPropertiesAndRevealsScanBoundary() {
+        var stairs = new VoxelStructure.State("minecraft:oak_stairs", Map.of("facing","north",
+                "half","top","shape","inner_left","waterlogged","false"));
+        var glass = new VoxelStructure.State("minecraft:blue_stained_glass",Map.of());
+        var blocks = Map.of(BlockPos.ORIGIN,stairs,BlockPos.ORIGIN.east(),glass);
+        var clip = new VoxelClip("mixed",0,3,VoxelStructure.capture("mixed",blocks)).snapshot();
+        assertEquals(blocks,VoxelPlacement.raster(clip,1,false));
+        assertEquals(stairs,clip.state(0,0));
+        assertEquals(glass,clip.state(1,0));
+        clip.setEffects(new VoxelEffects(new VoxelEffects.Phase(VoxelEffects.Kind.SCAN,1,1,false),
+                VoxelEffects.OFF,1,VoxelEffects.Morph.MOVE,1));
+        var frame = clip.effects().frame(clip,.5f);
+        assertNotNull(frame.sample(0,0));
+        assertNull(frame.sample(1,0));
+        assertEquals(63,frame.exposed(0,0));
+    }
+
     @Test void sparseRoundTripPreservesHolesAndStateAndDoesNotRetainSource() {
         var clip = clip();
         var expected = Map.copyOf(source);
