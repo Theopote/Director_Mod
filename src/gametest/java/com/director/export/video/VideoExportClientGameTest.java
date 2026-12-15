@@ -65,6 +65,7 @@ public final class VideoExportClientGameTest implements FabricClientGameTest {
         try(var world=context.worldBuilder().create()) {
             world.getClientWorld().waitForChunksRender();
             verifyConfigCommands(context);
+            ContainerEraseAcceptance.run(context);
             context.runOnClient(client -> {
                 if (client.player != null) {
                     client.player.setPitch(65);

@@ -369,10 +369,21 @@ public class Container {
     }
     
     public Container clone() {
-        Container copy = new Container(UUID.randomUUID(), name + " (副本)", type);
-        copy.blocks.addAll(this.blocks);
-        copy.geometryRevision = this.geometryRevision;
-        copy.center = this.center;
+        return copyTree(true);
+    }
+
+    /** Clipboard templates do not need a transient deep copy of every block entity. */
+    public Container copyStructure() {
+        return copyTree(false);
+    }
+
+    private Container copyTree(boolean includeBlocks) {
+        Container copy = new Container(UUID.randomUUID(), includeBlocks ? name + " (副本)" : name, type);
+        if (includeBlocks) {
+            copy.blocks.addAll(this.blocks);
+            copy.geometryRevision = this.geometryRevision;
+            copy.center = this.center;
+        }
         copy.levelKey = this.levelKey;
         copy.state = this.state;
         copy.intakeEnabled = this.intakeEnabled;
@@ -381,6 +392,10 @@ public class Container {
         copy.locked = this.locked;
         copy.color = this.color;
         copy.metadata.putAll(this.metadata);
+        if (!includeBlocks) {
+            for (Container child : children) copy.addChild(child.copyStructure());
+            return copy;
+        }
         Map<BlockPos, BlockStore.Entry> snapshots = new HashMap<>();
         for (Map.Entry<BlockPos, BlockStore.Entry> entry : this.blockStore.raw().entrySet()) {
             BlockStore.Entry value = entry.getValue();

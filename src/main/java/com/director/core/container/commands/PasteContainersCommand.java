@@ -55,7 +55,7 @@ public class PasteContainersCommand implements ContainerCommand {
         // 批量克隆 -> 批量添加 -> 批量移动，减少锁竞争
         java.util.ArrayList<Container> clones = new java.util.ArrayList<>(templates.size());
         for (Container template : templates) {
-            Container clone = copyTemplate(template);
+            Container clone = template.copyStructure();
             clone.setName(manager.generateUniqueName(clone.getName()));
             clones.add(clone);
         }
@@ -90,22 +90,4 @@ public class PasteContainersCommand implements ContainerCommand {
     public String getDescription() {
         return "粘贴容器 (" + templates.size() + ")";
     }
-
-    private static Container copyTemplate(Container source) {
-        Container clone = source.clone();
-        clone.clearBlockReferencesForClone();
-        restoreNames(clone, source);
-        return clone;
-    }
-
-    private static void restoreNames(Container copy, Container source) {
-        copy.setName(source.getName());
-        List<Container> copyChildren = copy.getChildren();
-        List<Container> sourceChildren = source.getChildren();
-        int limit = Math.min(copyChildren.size(), sourceChildren.size());
-        for (int i = 0; i < limit; i++) {
-            restoreNames(copyChildren.get(i), sourceChildren.get(i));
-        }
-    }
 }
-

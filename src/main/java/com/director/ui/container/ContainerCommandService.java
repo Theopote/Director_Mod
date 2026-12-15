@@ -68,6 +68,15 @@ public class ContainerCommandService {
         execute(new DeleteContainersCommand(containerManager, selection));
     }
 
+    DeleteWorldBlocksCommand prepareErase() {
+        if (commandHistory == null) throw new IllegalStateException("gui.director.container.erase.failed");
+        return new DeleteWorldBlocksCommand(containerManager, containerManager.getSelectedContainersView());
+    }
+
+    void erase(DeleteWorldBlocksCommand command) {
+        commandHistory.executeCommand(new ContainerTimelineCommandAdapter(command));
+    }
+
     public void clearAllContainers() {
         execute(new ClearAllContainersCommand(containerManager));
     }
@@ -93,7 +102,7 @@ public class ContainerCommandService {
 
     public void copyContainerToClipboard(UUID containerId) {
         Container container = containerManager.getContainer(containerId);
-        if (container != null) {
+        if (container != null && container.isGroup()) {
             clipboard.capture(containerManager, Collections.singletonList(container));
         }
     }
@@ -751,7 +760,7 @@ public class ContainerCommandService {
             List<Container> topLevel = manager.getTopLevelSelection(sources);
             for (Container source : topLevel) {
                 if (source != null) {
-                    templates.add(copyTemplate(source));
+                    templates.add(source.copyStructure());
                 }
             }
         }
@@ -763,23 +772,5 @@ public class ContainerCommandService {
         List<Container> getTemplates() {
             return Collections.unmodifiableList(templates);
         }
-
-        private static Container copyTemplate(Container source) {
-            Container clone = source.clone();
-            clone.clearBlockReferencesForClone();
-            restoreNames(clone, source);
-            return clone;
-        }
-
-        private static void restoreNames(Container copy, Container source) {
-            copy.setName(source.getName());
-            List<Container> copyChildren = copy.getChildren();
-            List<Container> sourceChildren = source.getChildren();
-            int limit = Math.min(copyChildren.size(), sourceChildren.size());
-            for (int i = 0; i < limit; i++) {
-                restoreNames(copyChildren.get(i), sourceChildren.get(i));
-            }
-        }
     }
 }
-

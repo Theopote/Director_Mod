@@ -179,6 +179,15 @@ public class ContainerPanelController {
         commandService.deleteSelectedContainers();
     }
 
+    com.director.core.container.commands.DeleteWorldBlocksCommand prepareErase() {
+        return commandService.prepareErase();
+    }
+
+    void erase(com.director.core.container.commands.DeleteWorldBlocksCommand command) {
+        cancelEditingIfActive();
+        commandService.erase(command);
+    }
+
     public void clearAllContainers() {
         org.slf4j.LoggerFactory.getLogger(ContainerPanelController.class).debug("[ContainerPanelController] 执行清空所有容器");
         commandService.clearAllContainers();

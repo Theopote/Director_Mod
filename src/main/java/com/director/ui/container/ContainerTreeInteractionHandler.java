@@ -417,12 +417,6 @@ class ContainerTreeInteractionHandler {
                 "", false, !timelineControlled)) {
             controller.toggleIntake(container.getId());
         }
-        if (ImGui.menuItem(tr(DirectorLang.ContainerPanel.ContextMenu.RELEASE_CONTAINER), "", false, !timelineControlled)) {
-            controller.getState().setPendingReleaseContainerId(container.getId());
-            ImGui.openPopup("ConfirmRelease");
-            ImGui.closeCurrentPopup();
-        }
-
         ImGui.separator();
         renderContextMenu_CommonStateActions(container, false);
     }
@@ -510,7 +504,7 @@ class ContainerTreeInteractionHandler {
     }
 
     private void renderContextMenu_CommonEditActions(Container container) {
-        renderMenuItem(tr("gui.director.container.context.copy"), "", false,
+        if (container.isGroup()) renderMenuItem(tr("gui.director.container.context.copy"), "", false,
                 () -> controller.copyContainerToClipboard(container.getId()));
         renderMenuItem(tr(DirectorLang.ContainerPanel.ContextMenu.RENAME), "", isTimelineControlled(container), () -> {
             inlineRenamer.startRenaming(container);
@@ -523,11 +517,16 @@ class ContainerTreeInteractionHandler {
         renderMenuItem(tr(DirectorLang.ContainerPanel.ContextMenu.GROUP_SELECTED), "", !hasSelection || timelineSelection, controller::groupSelectedContainers);
         renderMenuItem(tr(DirectorLang.ContainerPanel.ContextMenu.UNGROUP_SELECTED), "", !controller.canUngroupSelection() || timelineSelection, controller::ungroupSelectedContainers);
         renderMenuItem(tr(DirectorLang.ContainerPanel.ContextMenu.MERGE_SELECTED), "", !controller.canMergeSelection() || timelineSelection, () -> controller.mergeSelection(null));
-        renderMenuItem(tr(DirectorLang.ContainerPanel.ContextMenu.DELETE), "Del", timelineSelection, () -> {
-            LOGGER.info("[ContainerTreeInteractionHandler] 点击删除，标记待打开删除确认弹窗");
-            controller.getState().setPendingDeletionRequested(true);
-            ImGui.closeCurrentPopup();
-        });
+        ImGui.separator();
+        renderMenuItem(tr(DirectorLang.ContainerPanel.ContextMenu.RELEASE_CONTAINER), "Del", !hasSelection || timelineSelection,
+                () -> controller.getState().setPendingDeletionRequested(true));
+        ImGui.pushStyleColor(imgui.flag.ImGuiCol.Text, 1f, .37f, .32f, 1f);
+        try {
+            renderMenuItem(tr("gui.director.container.erase.action"), "", !hasSelection || timelineSelection,
+                    () -> controller.getState().setEraseRequested(true));
+        } finally {
+            ImGui.popStyleColor();
+        }
     }
 
     /**

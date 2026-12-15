@@ -1,6 +1,7 @@
 package com.director.ui.container;
 
-import com.director.core.container.Container;
+import com.director.core.container.commands.DeleteWorldBlocksCommand;
+import imgui.type.ImBoolean;
 import com.director.i18n.DirectorI18n;
 import com.director.i18n.DirectorLang;
 import com.director.ui.theme.Icons;
@@ -11,7 +12,6 @@ import imgui.flag.ImGuiWindowFlags;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.UUID;
 
 /**
  * 管理容器面板内的所有弹窗。
@@ -36,17 +36,71 @@ public class ContainerDialogs {
         return DirectorI18n.translate(key, args);
     }
 
-    public void render() {
-        if (state.isPendingDeletionRequested() && !ImGui.isPopupOpen("ConfirmDeletion")) {
-            LOGGER.debug("[ContainerDialogs] pending deletion detected, opening ConfirmDeletion");
-            ImGui.openPopup("ConfirmDeletion");
+    private DeleteWorldBlocksCommand erase;
+    private String eraseError;
+    private final ImBoolean acknowledged = new ImBoolean();
+    private final ImBoolean largeConfirmed = new ImBoolean();
+
+    private void renderEraseDialog() {
+        String title = tr("gui.director.container.erase.action") + "###EraseWorldBlocks";
+        if (state.isEraseRequested()) {
+            state.setEraseRequested(false);
+            erase = null;
+            eraseError = null;
+            acknowledged.set(false);
+            largeConfirmed.set(false);
+            try { erase = controller.prepareErase(); }
+            catch (RuntimeException error) {
+                eraseError = DeleteWorldBlocksCommand.errorKey(error);
+                LOGGER.warn("World deletion preflight rejected", error);
+            }
+            ImGui.openPopup(title);
         }
-        if (state.getPendingReleaseContainerId() != null && !ImGui.isPopupOpen("ConfirmRelease")) {
-            LOGGER.info("[ContainerDialogs] pending release detected, opening ConfirmRelease");
-            ImGui.openPopup("ConfirmRelease");
+        ImVec2 center = ImGui.getMainViewport().getCenter();
+        ImGui.setNextWindowPos(center.x, center.y, ImGuiCond.Appearing, .5f, .5f);
+        if (!ImGui.beginPopupModal(title, ImGuiWindowFlags.AlwaysAutoResize)) return;
+        try {
+            if (erase == null) {
+                ImGui.textUnformatted(tr(eraseError));
+            } else {
+                ImGui.textUnformatted(tr("gui.director.container.erase.scope", erase.name(), erase.dimension()));
+                ImGui.textUnformatted(tr("gui.director.container.erase.stats", erase.containers(), erase.count(), erase.entities()));
+                ImGui.separator();
+                ImGui.textColored(1f, .4f, .3f, 1f, tr("gui.director.container.erase.warning"));
+                ImGui.checkbox(tr("gui.director.container.erase.accept"), acknowledged);
+                if (erase.count() >= 1024) ImGui.checkbox(tr("gui.director.container.erase.large"), largeConfirmed);
+            }
+            if (ImGui.button(tr(DirectorLang.Common.CANCEL), 140, 0)) {
+                erase = null;
+                ImGui.closeCurrentPopup();
+            }
+            ImGui.setItemDefaultFocus();
+            if (erase != null) {
+                ImGui.sameLine();
+                boolean enabled = acknowledged.get() && (erase.count() < 1024 || largeConfirmed.get());
+                if (!enabled) ImGui.beginDisabled();
+                ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, .75f, .12f, .1f, 1f);
+                try {
+                    if (ImGui.button(tr("gui.director.container.erase.confirm"), 190, 0) && enabled) {
+                        controller.erase(erase);
+                        erase = null;
+                        ImGui.closeCurrentPopup();
+                    }
+                } finally {
+                    ImGui.popStyleColor();
+                    if (!enabled) ImGui.endDisabled();
+                }
+            }
+        } finally { ImGui.endPopup(); }
+    }
+
+    public void render() {
+        renderEraseDialog();
+        if (state.isPendingDeletionRequested() && !ImGui.isPopupOpen(tr(DirectorLang.ContainerPanel.ContextMenu.RELEASE_CONTAINER) + "###ConfirmDeletion")) {
+            LOGGER.debug("[ContainerDialogs] pending deletion detected, opening ConfirmDeletion");
+            ImGui.openPopup(tr(DirectorLang.ContainerPanel.ContextMenu.RELEASE_CONTAINER) + "###ConfirmDeletion");
         }
         renderDeletionConfirmDialog();
-        renderReleaseConfirmDialog();
         renderClearAllConfirmDialog();
     }
 
@@ -73,7 +127,7 @@ public class ContainerDialogs {
     private void renderDeletionConfirmDialog() {
         ImVec2 center = ImGui.getMainViewport().getCenter();
         ImGui.setNextWindowPos(center.x, center.y, ImGuiCond.Appearing, 0.5f, 0.5f);
-        if (ImGui.beginPopupModal("ConfirmDeletion", ImGuiWindowFlags.AlwaysAutoResize)) {
+        if (ImGui.beginPopupModal(tr(DirectorLang.ContainerPanel.ContextMenu.RELEASE_CONTAINER) + "###ConfirmDeletion", ImGuiWindowFlags.AlwaysAutoResize)) {
             ImGui.text(Icons.WARNING + " " + tr(DirectorLang.ContainerPanel.Dialog.DELETE_CONFIRM));
             ImGui.separator();
             if (ImGui.button(tr(DirectorLang.ContainerPanel.Dialog.CONFIRM_DELETE), 120, 0)) {
@@ -96,39 +150,5 @@ public class ContainerDialogs {
         renderConfirmDialog(
                 controller::clearAllContainers
         );
-    }
-
-    private void renderReleaseConfirmDialog() {
-        ImVec2 center = ImGui.getMainViewport().getCenter();
-        ImGui.setNextWindowPos(center.x, center.y, ImGuiCond.Appearing, 0.5f, 0.5f);
-
-        if (ImGui.beginPopupModal("ConfirmRelease", ImGuiWindowFlags.AlwaysAutoResize)) {
-            UUID targetId = state.getPendingReleaseContainerId();
-            Container target = targetId != null ? controller.getContainer(targetId) : null;
-
-            if (target == null) {
-                state.setPendingReleaseContainerId(null);
-                ImGui.closeCurrentPopup();
-                ImGui.endPopup();
-                return;
-            }
-
-            ImGui.text(Icons.WARNING + " " + tr(DirectorLang.ContainerPanel.Dialog.RELEASE_TITLE, target.getName()));
-            ImGui.separator();
-            ImGui.textWrapped(tr(DirectorLang.ContainerPanel.Dialog.RELEASE_MESSAGE));
-            ImGui.spacing();
-
-            if (ImGui.button(tr(DirectorLang.ContainerPanel.Dialog.CONFIRM_RELEASE), 120, 0)) {
-                controller.releaseContainer(targetId);
-                state.setPendingReleaseContainerId(null);
-                ImGui.closeCurrentPopup();
-            }
-            ImGui.sameLine();
-            if (ImGui.button(tr(DirectorLang.Common.CANCEL), 120, 0)) {
-                state.setPendingReleaseContainerId(null);
-                ImGui.closeCurrentPopup();
-            }
-            ImGui.endPopup();
-        }
     }
 }

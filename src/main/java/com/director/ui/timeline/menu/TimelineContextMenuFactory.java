@@ -42,7 +42,6 @@ import com.director.ui.actor.track.ActorTrackClipAuthoringService;
 import com.director.ui.actor.track.ActorTrackClipKind;
 import com.director.timeline.model.entity.EntitySpawnClip;
 import com.director.timeline.model.weather.WeatherKeyframe;
-import com.director.timeline.playback.camera.TimelineCameraController;
 import org.jetbrains.annotations.NotNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

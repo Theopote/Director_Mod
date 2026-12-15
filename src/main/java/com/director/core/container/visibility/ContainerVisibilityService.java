@@ -639,6 +639,14 @@ public class ContainerVisibilityService {
     // 内部：快照管理
     // =========================================================================
 
+    /** Server thread only. A queued show must never resurrect a deleted block. */
+    public boolean busyForWorldDelete(UUID id) {
+        return snapshots.containsKey(id) || submittedTargets.containsKey(id)
+                || timelineWork.containsKey(id) || preparations.containsKey(id)
+                || timelineVisibilityTargets.containsKey(id) || quarantined.containsKey(id)
+                || pendingTasks.stream().anyMatch(task -> id.equals(task.containerId));
+    }
+
     public boolean hasSnapshot(Container container) {
         return container != null && snapshots.containsKey(container.getId());
     }

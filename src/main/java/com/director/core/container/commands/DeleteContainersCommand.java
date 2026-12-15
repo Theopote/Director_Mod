@@ -198,7 +198,7 @@ public class DeleteContainersCommand implements ContainerCommand {
 
     @Override
     public String getDescription() {
-        return "删除容器 (" + targets.size() + ")";
+        return "释放容器 (" + targets.size() + ")";
     }
 
     boolean canRestore() {

@@ -69,15 +69,12 @@ public final class ContainerPanelState {
      */
     private Container hoveredContainer;
 
-    /**
-     * 待释放的容器ID（用于确认对话框）
-     */
-    private UUID pendingReleaseContainerId;
-
-    /**
-     * 是否已请求删除操作（用于确认对话框）
-     */
+    // Legacy Del action only releases ownership. World deletion is a separate request.
     private boolean pendingDeletionRequested;
+    private boolean eraseRequested;
+
+    public boolean isEraseRequested() { return eraseRequested; }
+    public void setEraseRequested(boolean value) { eraseRequested = value; }
 
     public float getLeftPanelWidthRatio() {
         return leftPanelWidthRatio;
@@ -146,14 +143,6 @@ public final class ContainerPanelState {
 
     public void setHoveredContainer(Container hoveredContainer) {
         this.hoveredContainer = hoveredContainer;
-    }
-
-    public UUID getPendingReleaseContainerId() {
-        return pendingReleaseContainerId;
-    }
-
-    public void setPendingReleaseContainerId(UUID pendingReleaseContainerId) {
-        this.pendingReleaseContainerId = pendingReleaseContainerId;
     }
 
     public boolean isPendingDeletionRequested() {
