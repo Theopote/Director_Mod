@@ -18,6 +18,22 @@ class VoxelStructureTest {
 
     private VoxelClip clip() { return new VoxelClip("structure",0,3,VoxelStructure.capture("structure",source)); }
 
+    @Test void largeBuildingRoundTripsWithoutIncreasingWorldEditBudget() {
+        var blocks = new HashMap<BlockPos,VoxelStructure.State>();
+        for (int x=0; x<128; x++)
+            for (int y=0; y<128; y++) blocks.put(new BlockPos(x,y,0),stone);
+        var shape = VoxelStructure.capture("large",blocks);
+        var gson = new Gson();
+        var loaded = gson.fromJson(gson.toJson(shape),VoxelGraphic.class);
+        assertEquals(shape,loaded);
+        var large = new VoxelClip("large",0,3,loaded);
+        assertEquals(16384,large.snapshot().count());
+        assertEquals(4096,VoxelGraphic.LIMIT);
+        assertThrows(IllegalArgumentException.class,() -> VoxelPlacement.raster(large,1,true));
+        blocks.put(new BlockPos(0,0,1),stone);
+        assertThrows(IllegalArgumentException.class,() -> VoxelStructure.capture("over",blocks));
+    }
+
     @Test void placementYawMatchesPreviewNorthVector() {
         var north = net.minecraft.util.math.Direction.NORTH;
         for (int yaw=-720; yaw<=720; yaw+=90) {

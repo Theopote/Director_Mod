@@ -8,6 +8,7 @@ import java.util.*;
 /** Sample world cell centres through the inverse of the renderer's Y-X-Z transform. */
 public final class VoxelPlacement {
     private VoxelPlacement() {}
+    public static final int LIMIT = 4096;
     private static final int MAX_SCAN = 1_000_000;
 
     // Positive local Y rotation sends north to west, opposite Minecraft's clockwise convention.
@@ -82,7 +83,7 @@ public final class VoxelPlacement {
                     if (!clip.occupied(i) || layer>=clip.layers(i)) continue;
                     result.put(new BlockPos(x,y,z),g.image()!=null ? clip.pixel(i)
                             : clip.isBorder(i) ? g.finish().edge() : g.material());
-                    if (result.size()>VoxelGraphic.LIMIT) throw new IllegalArgumentException();
+                    if (result.size()>LIMIT) throw new IllegalArgumentException();
                 }
         return Collections.unmodifiableMap(result);
     }
@@ -117,7 +118,7 @@ public final class VoxelPlacement {
                     p.set(x+.5,y+.5,k+.5).sub(c).rotate(inverse).div(size).add(.5000001,.5000001,.5000001);
                     if (p.x<0 || p.y<0 || p.z<0 || p.x>=1 || p.y>=1 || p.z>=1) continue;
                     result.put(new BlockPos(x,y,k),material);
-                    if (result.size()>VoxelGraphic.LIMIT) throw new IllegalArgumentException();
+                    if (result.size()>LIMIT) throw new IllegalArgumentException();
                 }
         return scans;
     }

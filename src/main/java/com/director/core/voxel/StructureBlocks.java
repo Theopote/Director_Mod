@@ -32,7 +32,7 @@ public final class StructureBlocks {
             throw new IllegalStateException("invalidSource");
         if (item.getBlockCount()>0 && !world.getRegistryKey().equals(item.getLevelKey()))
             throw new IllegalStateException("sourceDimension");
-        if (item.getBlockCount()>VoxelGraphic.LIMIT-blocks.size()) throw new IllegalStateException("shapeLimit");
+        if (item.getBlockCount()>VoxelStructure.LIMIT-blocks.size()) throw new IllegalStateException("shapeLimit");
         for (var pos : item.getBlocksView()) {
             var entry = item.getBlockStore().get(pos);
             if (entry==null || entry.state==null || entry.state.isAir()) throw new IllegalStateException("noSnapshot");

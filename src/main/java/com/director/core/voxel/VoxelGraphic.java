@@ -88,7 +88,7 @@ public record VoxelGraphic(String text, int width, int height, String mask, int 
             throw new IllegalArgumentException();
         var outside = BitSet.valueOf(Base64.getDecoder().decode(border));
         outside.andNot(bits);
-        if (!outside.isEmpty() || bits.isEmpty() || bits.length() > width * height || (structure!=null ? structure.validate(width,height,depth,bits) : image == null ? bits.cardinality() * depth : image.validate(width,height,depth,bits)) > LIMIT)
+        if (!outside.isEmpty() || bits.isEmpty() || bits.length() > width * height || (structure!=null ? structure.validate(width,height,depth,bits) : image == null ? bits.cardinality() * depth : image.validate(width,height,depth,bits)) > (structure==null ? LIMIT : VoxelStructure.LIMIT))
             throw new IllegalArgumentException();
     }
 

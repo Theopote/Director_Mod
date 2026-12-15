@@ -119,12 +119,13 @@ public final class VoxelRenderer {
             return true;
         }
 
-        void draw(WorldRenderContext ctx, MatrixStack matrices, org.joml.FrustumIntersection view) {
+        void draw(WorldRenderContext ctx, MatrixStack matrices, org.joml.FrustumIntersection view, VoxelRenderStats stats) {
             for (var batch : batches.entrySet()) {
                 VertexConsumer out = null;
                 for (var section : batch.getValue().sections()) {
                     if (!section.visible(view)) continue;
                     if (out==null) out = ctx.consumers().getBuffer(batch.getKey());
+                    stats.submit(section.entries.size());
                     for (var entry : section.entries) {
                         var cell = entry.cell();
                         matrices.push();
@@ -143,7 +144,7 @@ public final class VoxelRenderer {
     }
 
     private static final Deque<Mesh> meshes = new ArrayDeque<>();
-    public static void clearCache() { meshes.clear(); }
+    public static void clearCache() { meshes.clear(); VoxelRenderStats.clear(); }
 
     private static Mesh mesh(VoxelClip clip, Map<VoxelSurface,Model> cache) {
         var g = clip.graphic();
@@ -154,8 +155,10 @@ public final class VoxelRenderer {
             it.remove();
             if (!hit.current()) break;
             meshes.addFirst(hit);
+            VoxelRenderStats.lookup(clip,true);
             return hit;
         }
+        VoxelRenderStats.lookup(clip,false);
         var models = new ArrayList<Model>();
         var layers = new LinkedHashSet<RenderLayer>();
         boolean partial = false;
@@ -193,6 +196,7 @@ public final class VoxelRenderer {
     }
 
     public static void render(WorldRenderContext ctx) {
+        VoxelRenderStats.nextPass();
         var matrices = ctx.matrices();
         if (matrices == null || ctx.consumers() == null || !DirectorServices.isInitialized()) return;
         var model = DirectorServices.get().containerTimeline().getTimelineModel();
@@ -234,6 +238,7 @@ public final class VoxelRenderer {
                     matrices.multiply(RotationAxis.POSITIVE_Z.rotationDegrees(pose.roll()));
                     matrices.scale(pose.scale(), pose.scale(), pose.scale());
                     if (morph != null) {
+                        if (g.structure()!=null) VoxelRenderStats.begin(clip,true).submit(morph.blocks().size());
                         var layers = new LinkedHashSet<RenderLayer>();
                         for (var cell : morph.blocks())
                             layers.add(cache.computeIfAbsent(cell.surface().side(),VoxelRenderer::parts).layer());
@@ -269,12 +274,14 @@ public final class VoxelRenderer {
                     }
                     var frame = clip.effects().frame(clip,time);
                     if (g.structure()!=null && frame==null) {
+                        var stats = VoxelRenderStats.begin(clip,false);
                         var view = StaticSectionMeshRenderer.activeFrustum(matrices);
                         if (view==null || view.testAab(-1,-1,-1,g.width()+1,g.height()+1,g.depth()+1))
-                            mesh(clip,cache).draw(ctx,matrices,view);
+                            mesh(clip,cache).draw(ctx,matrices,view,stats);
                         continue;
                     }
                     if (g.structure()!=null) {
+                        var stats = VoxelRenderStats.begin(clip,true);
                         var palette = new ArrayList<Model>();
                         var layers = new LinkedHashSet<RenderLayer>();
                         boolean partial = false;
@@ -298,6 +305,7 @@ public final class VoxelRenderer {
                                 int mask = frame.exposed(i,cell.z());
                                 if (partial && mask!=63) mask = revealPartialFaces(clip,cache,parts,i,cell.z(),mask);
                                 if (mask==0 && !parts.general()) continue;
+                                stats.submit(1);
                                 matrices.push();
                                 try {
                                     matrices.translate(cell.x()+offset.x(),cell.y()+offset.y(),cell.z()+offset.z());

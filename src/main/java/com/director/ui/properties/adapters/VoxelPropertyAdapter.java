@@ -2,6 +2,9 @@ package com.director.ui.properties.adapters;
 
 import com.director.core.DirectorServices;
 import com.director.core.voxel.VoxelClip;
+import com.director.core.voxel.VoxelStructure;
+import com.director.core.voxel.VoxelPlacement;
+import com.director.client.renderer.VoxelRenderStats;
 import com.director.core.voxel.Typography;
 import com.director.core.voxel.VoxelEffects;
 import com.director.core.voxel.VoxelImage;
@@ -269,7 +272,14 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
             if (before.structure()!=null) {
                 ImGui.textUnformatted(before.text());
                 ImGui.textUnformatted(before.width()+" × "+before.height()+" × "+before.depth());
-                ImGui.textUnformatted(tr("shapeCount")+" "+clip.count()+" / "+VoxelGraphic.LIMIT);
+                ImGui.textUnformatted(tr("shapeCount")+" "+clip.count()+" / "+VoxelStructure.LIMIT);
+                if (clip.count()>VoxelPlacement.LIMIT) ImGui.textWrapped(tr("shapeBudget"));
+                var stats = VoxelRenderStats.current(clip);
+                if (stats!=null) {
+                    ImGui.textUnformatted(tr(stats.dynamic() ? "dynamicCount" : "staticCount")+" "+stats.submitted());
+                    if (stats.lookups()>0) ImGui.textUnformatted(tr("cacheHits")+" "+stats.percent()
+                            +"% ("+stats.hits()+"/"+stats.lookups()+")");
+                }
                 ImGui.textUnformatted(tr("shapePalette")+" "+before.structure().palette().size());
                 ImGui.textWrapped(tr("shapeHint"));
             } else if (before.image() != null) imageControls();
