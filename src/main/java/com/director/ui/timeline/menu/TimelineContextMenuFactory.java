@@ -631,7 +631,21 @@ public class TimelineContextMenuFactory {
                                 LOGGER.info("[TimelineContextMenuFactory] 创建围绕路径: {} @ {}s",
                                     orbitClip.getName(), currentTime);
                             })
-                            .item(tr("gui.director.take.start"), com.director.client.camera.PlayerCameraRecorder::request)
+                            .item(tr("gui.director.take.start"), () ->
+                                    com.director.client.camera.PlayerCameraRecorder.request(model, track, commandHistory, false))
+                            .item(tr("gui.director.take.sync"), () ->
+                                    com.director.client.camera.PlayerCameraRecorder.request(model, track, commandHistory, true))
+                            .item(tr("gui.director.take.recover"), () -> {
+                                var draft = com.director.client.camera.PlayerCameraRecorder.recover(
+                                        tr("gui.director.take.name"), model.getCurrentTime());
+                                if (draft != null) {
+                                    commandHistory.executeCommand(new com.director.ui.timeline.commands.AddPathClipCommand(model, track, draft));
+                                } else {
+                                    var client = net.minecraft.client.MinecraftClient.getInstance();
+                                    if (client.player != null) client.player.sendMessage(
+                                            net.minecraft.text.Text.translatable("gui.director.take.noDraft"), false);
+                                }
+                            })
                             .item(tr("gui.director.take.insert"), () -> {
                                 var take = com.director.client.camera.PlayerCameraRecorder.load(
                                         tr("gui.director.take.name"), model.getCurrentTime());

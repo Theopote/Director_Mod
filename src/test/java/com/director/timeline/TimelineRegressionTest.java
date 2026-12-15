@@ -307,13 +307,23 @@ class TimelineRegressionTest {
         manager.startInteraction(com.director.ui.timeline.interaction.TimelineInteractionManager.InteractionMode.DRAG_PLAYHEAD, null, 0, 0, 0, 0);
         model.setScrubbing(true); handler.cancelAllInteractionsSilently(); assertFalse(model.isScrubbing());
     }
+    @Test void synchronizedTakeStopsAtOutPointWithoutChangingLoopPreference() throws Exception {
+        model.setDuration(5); model.setOutPoint(5); model.setCurrentTime(4.9f); model.setLoopEnabled(true);
+        var orchestrator = PlaybackOrchestrator.get(); orchestrator.bindModel(model); model.setPlaying(true);
+        Method advance = PlaybackOrchestrator.class.getDeclaredMethod("advanceTime", float.class, boolean.class);
+        advance.setAccessible(true);
+        advance.invoke(orchestrator, 0.2f, false);
+        assertFalse(model.isPlaying());
+        assertEquals(5, model.getCurrentTime());
+        assertTrue(model.isLoopEnabled());
+    }
     @Test void loopProgressionPreservesOverflowAndTriggersOnlyHeadAndTail() throws Exception {
         var sound = track("loop"); var head = new CountingEvent(0); var middle = new CountingEvent(2); var tail = new CountingEvent(5);
         sound.addEvent(head); sound.addEvent(middle); sound.addEvent(tail);
         model.setDuration(5); model.setOutPoint(5); model.setCurrentTime(4.9f); model.setLoopEnabled(true);
         var orchestrator = PlaybackOrchestrator.get(); orchestrator.bindModel(model); model.setPlaying(true);
-        Method advance = PlaybackOrchestrator.class.getDeclaredMethod("advanceTime", float.class); advance.setAccessible(true);
-        advance.invoke(orchestrator, 0.2f);
+        Method advance = PlaybackOrchestrator.class.getDeclaredMethod("advanceTime", float.class, boolean.class); advance.setAccessible(true);
+        advance.invoke(orchestrator, 0.2f, true);
         assertEquals(0.1f, model.getCurrentTime(), 0.0001f);
         assertEquals(1, head.calls); assertEquals(0, middle.calls); assertEquals(1, tail.calls);
     }
@@ -321,8 +331,8 @@ class TimelineRegressionTest {
         var sound = track("end"); var tail = new CountingEvent(5); sound.addEvent(tail);
         model.setDuration(5); model.setOutPoint(5); model.setCurrentTime(4.9f);
         var orchestrator = PlaybackOrchestrator.get(); orchestrator.bindModel(model); model.setPlaying(true);
-        Method advance = PlaybackOrchestrator.class.getDeclaredMethod("advanceTime", float.class); advance.setAccessible(true);
-        advance.invoke(orchestrator, 0.2f);
+        Method advance = PlaybackOrchestrator.class.getDeclaredMethod("advanceTime", float.class, boolean.class); advance.setAccessible(true);
+        advance.invoke(orchestrator, 0.2f, true);
         assertFalse(model.isPlaying()); assertEquals(5, model.getCurrentTime()); assertEquals(1, tail.calls);
     }
     @Test void clipboardCutPreservesLinkedAudioAcrossPasteUndoAndCutUndo() throws Exception {

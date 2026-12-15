@@ -34,7 +34,8 @@ public class GameRendererMixin {
 
     @Inject(method = "renderHand", at = @At("HEAD"), cancellable = true)
     private void director$onRenderHand(float tickDelta, boolean renderEntity, org.joml.Matrix4f matrix4f, CallbackInfo ci) {
-        if (DirectorClientController.getInstance().shouldHideCrosshair()) {
+        if (com.director.client.camera.PlayerCameraRecorder.active()
+                || DirectorClientController.getInstance().shouldHideCrosshair()) {
             ci.cancel();
         }
     }
@@ -42,6 +43,7 @@ public class GameRendererMixin {
     @Inject(method = "renderWorld", at = @At("HEAD"))
     private void director$onRenderWorldHead(RenderTickCounter tickCounter, CallbackInfo ci) {
         var mc = net.minecraft.client.MinecraftClient.getInstance();
+        com.director.client.camera.PlayerCameraRecorder.beforeRender(mc);
         if (mc.currentScreen instanceof DirectorScreen screen) {
             var uiManager = screen.getUIManager();
             if (uiManager != null) {

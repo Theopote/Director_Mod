@@ -31,6 +31,18 @@ public class KeyboardMixin {
 
     @Inject(method = "onKey", at = @At("HEAD"), cancellable = true)
     private void onKey(long window, int action, KeyInput input, CallbackInfo ci) {
+        if (MinecraftClient.getInstance().currentScreen == null) {
+            if (action == GLFW.GLFW_REPEAT && com.director.client.DirectorClient.recordingShortcut(input)) {
+                ci.cancel();
+                return;
+            }
+            if (action == GLFW.GLFW_PRESS && input.key() == GLFW.GLFW_KEY_ESCAPE
+                    && com.director.client.camera.PlayerCameraRecorder.active()) {
+                com.director.client.camera.PlayerCameraRecorder.pause();
+                ci.cancel();
+                return;
+            }
+        }
         InputFocusManager focusManager = InputFocusManager.getInstance();
         boolean textInputActive = false;
         try {

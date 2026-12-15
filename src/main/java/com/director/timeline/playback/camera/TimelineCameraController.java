@@ -335,6 +335,7 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
      * ⭐ 修复：清空 PathClip 状态，确保下次播放时 onEnter() 能重新触发
      */
     public void stopPlayback() {
+        if (com.director.client.camera.PlayerCameraRecorder.active()) return;
         if (timelineModel != null) {
             setStaticPreviewAt(timelineModel.getCurrentTime());
         } else {
@@ -385,6 +386,7 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
      *   避免并发读写 activeCameraTrack / previewing / timelineModel 导致状态撕裂。
      */
     public synchronized void updateOwnerAndSample() {
+        if (com.director.client.camera.PlayerCameraRecorder.active()) return;
         if (timelineModel == null) {
             CameraRuntime.getInstance().reset();
             CameraRenderOverride.publishTimelineActive(false);

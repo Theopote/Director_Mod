@@ -45,6 +45,13 @@ public class DirectorClient implements ClientModInitializer {
     // 关闭 Director 界面后，唯一注册到 Minecraft 控制设置的快捷键（打开 Director UI）
     private static KeyBinding directorKeyBinding;
     private static KeyBinding recordCameraKey;
+    private static KeyBinding finishCameraKey;
+    private static KeyBinding returnCameraKey;
+
+    public static boolean recordingShortcut(net.minecraft.client.input.KeyInput input) {
+        return recordCameraKey != null && finishCameraKey != null &&
+                (recordCameraKey.matchesKey(input) || finishCameraKey.matchesKey(input) || returnCameraKey.matchesKey(input));
+    }
     
     // 性能优化：缓存玩家手持的工具状态
     private static volatile boolean playerHoldingTool = false;
@@ -128,6 +135,10 @@ public class DirectorClient implements ClientModInitializer {
      * Director 内的编辑快捷键由 {@link com.director.ui.input.ShortcutDispatcher} 经 GLFW 事件分发，
      */
     private void registerKeyBindings() {
+        returnCameraKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                "key.director.return_camera", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_F10, DirectorKeyCategories.GENERAL));
+        finishCameraKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                "key.director.finish_camera", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_F9, DirectorKeyCategories.GENERAL));
         recordCameraKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
                 "key.director.record_camera", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_F8, DirectorKeyCategories.GENERAL));
         directorKeyBinding = KeyBindingHelper.registerKeyBinding(new KeyBinding(
@@ -203,13 +214,12 @@ public class DirectorClient implements ClientModInitializer {
     private void registerKeyBindingHandler() {
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             com.director.ui.DirectorScreen.tickPendingRestore(client);
-            com.director.client.camera.PlayerCameraRecorder.tick(client, recordCameraKey.wasPressed(),
-                    recordCameraKey.getBoundKeyLocalizedText());
+            com.director.client.camera.PlayerCameraRecorder.tick(client, recordCameraKey, finishCameraKey, returnCameraKey);
             com.director.actor.runtime.ActorRuntimeController.getInstance().tickWorld();
             com.director.core.animation.WholeContainerImpactRingPlayer.tick(client);
 
             if (client.player != null && client.currentScreen == null) {
-                if (directorKeyBinding.wasPressed()) {
+                if (directorKeyBinding.wasPressed() && !com.director.client.camera.PlayerCameraRecorder.active()) {
                     openDirectorScreen();
                     LOGGER.debug("[Director] Director UI opened via key binding");
                 }

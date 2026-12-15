@@ -83,6 +83,15 @@ public final class PlaybackOrchestrator {
      * @param deltaSeconds UI帧间隔秒数（建议已做clamp）
      */
     public void tick(float deltaSeconds) {
+        tick(deltaSeconds, true);
+    }
+
+    /** A recorded take stops at the out point, without changing the saved loop setting. */
+    public void tickTake(float deltaSeconds) {
+        tick(deltaSeconds, false);
+    }
+
+    private void tick(float deltaSeconds, boolean allowLoop) {
         if (VideoExportManager.getInstance().isExporting()
                 || !TimelineSamplingContext.current().isPreview()) {
             return;
@@ -109,7 +118,7 @@ public final class PlaybackOrchestrator {
         lastPlaying = playing;
 
         // 1) 驱动"播放时间推进"（只有 playing 时推进）
-        List<PlaybackWindow> actorEvents = playing ? advanceTime(deltaSeconds) : List.of();
+        List<PlaybackWindow> actorEvents = playing ? advanceTime(deltaSeconds, allowLoop) : List.of();
 
         // 2) 驱动"子系统更新"（每帧都跑：内部可根据 scrubbing/playing 自行决定行为）
         driveSubsystems(deltaSeconds, actorEvents);
@@ -147,7 +156,7 @@ public final class PlaybackOrchestrator {
         }
     }
 
-    private List<PlaybackWindow> advanceTime(float deltaSeconds) {
+    private List<PlaybackWindow> advanceTime(float deltaSeconds, boolean allowLoop) {
         List<PlaybackWindow> actorEvents = new ArrayList<>();
         float speed = model.getPlaybackSpeed();
         float previousTime = model.getCurrentTime();
@@ -159,10 +168,10 @@ public final class PlaybackOrchestrator {
             newTime = rangeStart;
         }
 
-        boolean wrapped = newTime > rangeEnd && model.isLoopEnabled() && rangeEnd > rangeStart;
+        boolean wrapped = newTime > rangeEnd && allowLoop && model.isLoopEnabled() && rangeEnd > rangeStart;
         // 处理超界：loop or stop
         if (newTime > rangeEnd) {
-            if (model.isLoopEnabled() && rangeEnd > rangeStart) {
+            if (allowLoop && model.isLoopEnabled() && rangeEnd > rangeStart) {
                 var audio = TimelineAudioController.getInstance();
                 audio.playWindow(previousTime, rangeEnd, false);
                 actorEvents.add(new PlaybackWindow(previousTime, rangeEnd, false));

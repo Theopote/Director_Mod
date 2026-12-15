@@ -192,6 +192,10 @@ public class DirectorScreen extends Screen {
         if (initializationFailed) {
             return;
         }
+        if (com.director.client.camera.PlayerCameraRecorder.retains(this)) {
+            activateScreenState();
+            return;
+        }
         LOGGER.info("[Director] 🎬 进入导演模式界面");
         activateScreenState();
         enterDirectorMode();
@@ -339,6 +343,7 @@ public class DirectorScreen extends Screen {
     @Override
     public void removed() {
         super.removed();
+        if (com.director.client.camera.PlayerCameraRecorder.retains(this)) return;
         if (frameInProgress) {
             deferredRemovalCleanup = true;
         } else {
@@ -440,6 +445,21 @@ public class DirectorScreen extends Screen {
         super.close();
     }
 
+    public void prepareRecording() {
+        persistWorkspaceBeforeShutdown();
+    }
+
+    private boolean recordingWorldChanged;
+
+    public void closeAfterRecording(boolean sameWorld) {
+        recordingWorldChanged = !sameWorld;
+        if (!sameWorld) {
+            snapshotManager = null;
+            uiSessionState = null;
+        }
+        performCloseCleanup("recording interrupted");
+    }
+
     private void performCloseCleanup(String source) {
         if (closeCleanupDone) {
             return;
@@ -455,7 +475,7 @@ public class DirectorScreen extends Screen {
 
         // 在清理世界/渲染状态之前优先落盘，避免关闭流程导致世界路径不可用。
         com.director.ui.lighting.PointLightController.get().stop();
-        persistWorkspaceBeforeShutdown();
+        if (!recordingWorldChanged) persistWorkspaceBeforeShutdown();
 
         // 样式隔离已改为 DirectorStyleScope（每帧 push/pop），不再需要上下文切换或恢复
 
@@ -509,7 +529,7 @@ public class DirectorScreen extends Screen {
             LOGGER.warn("[Director] 停用 UI 快捷键上下文失败", e);
         }
 
-        if (client != null && client.mouse != null) {
+        if (client != null && client.mouse != null && (client.currentScreen == null || client.currentScreen == this)) {
             client.mouse.lockCursor();
             LOGGER.info("[Director] 鼠标光标已锁定，恢复游戏状态");
         }
