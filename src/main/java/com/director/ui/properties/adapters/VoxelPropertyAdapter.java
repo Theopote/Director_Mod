@@ -32,6 +32,7 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
     private final ImString text = new ImString(512);
     private final ImInt height = new ImInt(), depth = new ImInt(), material = new ImInt();
     private final float[][] position = new float[2][3], angleSize = new float[2][2], tilt = new float[2][2];
+    private final VoxelPlacementDialog placement = new VoxelPlacementDialog();
     private VoxelClip owner;
     private VoxelGraphic original;
     private boolean error;
@@ -275,6 +276,7 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
             if (ImGui.selectable(String.format(java.util.Locale.ROOT, "%.3f s · %s##%s",
                     key.getTime(), key.getInterpolation().getDisplayName(), key.getId()))) select(model, key);
         }
+        placement.render(model,clip);
         ImGui.endDisabled();
         return before != clip.graphic();
     }

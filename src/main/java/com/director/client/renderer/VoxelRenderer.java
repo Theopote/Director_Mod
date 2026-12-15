@@ -21,7 +21,7 @@ import net.minecraft.util.math.RotationAxis;
 public final class VoxelRenderer {
     private VoxelRenderer() {}
 
-    private static Block block(VoxelGraphic.Material material) {
+    public static Block block(VoxelGraphic.Material material) {
         return switch (material) {
             case GOLD_BLOCK -> Blocks.GOLD_BLOCK;
             case DIAMOND_BLOCK -> Blocks.DIAMOND_BLOCK;
@@ -80,6 +80,19 @@ public final class VoxelRenderer {
             if (track.getType() != TrackType.VOXEL || !track.isVisible() || track.isMuted()) continue;
             for (var item : track.getClips()) {
                 if (!(item instanceof VoxelClip clip) || time < clip.getStartTime() || time >= clip.getEndTime()) continue;
+                var preview = com.director.ui.properties.adapters.VoxelPlacementDialog.consume(clip);
+                if (preview != null && client.currentScreen instanceof com.director.ui.DirectorScreen
+                        && !com.director.export.video.VideoExportManager.getInstance().isExporting()) {
+                    var lines = ctx.consumers().getBuffer(RenderLayer.getLines());
+                    var matrix = matrices.peek().getPositionMatrix();
+                    for (var p : preview.targets().keySet())
+                        ContainerBoundsRenderer.drawBoxEdges(lines,matrix,new net.minecraft.util.math.Box(p)
+                                .offset(-camera.x,-camera.y,-camera.z).expand(.003),.2f,1f,.65f,1f);
+                    for (var p : preview.skipped())
+                        ContainerBoundsRenderer.drawBoxEdges(lines,matrix,new net.minecraft.util.math.Box(p)
+                                .offset(-camera.x,-camera.y,-camera.z).expand(.005),1f,.3f,.15f,1f);
+                    continue;
+                }
                 var g = clip.graphic();
                 var pose = com.director.client.gizmo.VoxelGizmo.preview(clip, time);
                 var cache = new EnumMap<VoxelGraphic.Material,List<BlockModelPart>>(VoxelGraphic.Material.class);

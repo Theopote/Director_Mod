@@ -448,6 +448,7 @@ public class DirectorScreen extends Screen {
     }
 
     public void prepareRecording() {
+        com.director.ui.properties.adapters.VoxelPlacementDialog.clearPreview();
         com.director.client.gizmo.VoxelGizmo.stop();
         persistWorkspaceBeforeShutdown();
     }
@@ -477,6 +478,7 @@ public class DirectorScreen extends Screen {
         }
 
         // 在清理世界/渲染状态之前优先落盘，避免关闭流程导致世界路径不可用。
+        com.director.ui.properties.adapters.VoxelPlacementDialog.clearPreview();
         com.director.client.gizmo.VoxelGizmo.stop();
         com.director.ui.lighting.PointLightController.get().stop();
         if (!recordingWorldChanged) persistWorkspaceBeforeShutdown();

@@ -55,6 +55,7 @@ public final class VoxelClip extends TimelineClip {
     }
 
     public VoxelGraphic graphic() { return graphic; }
+    public boolean occupied(int i) { return cells.get(i); }
     public int nextCell(int index) { return cells.nextSetBit(index); }
     public boolean isBorder(int i) { return border.get(i); }
     public int sides(int i) { return sides[i]; }

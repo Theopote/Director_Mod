@@ -16,7 +16,7 @@ import org.slf4j.LoggerFactory;
 
 import java.util.*;
 import java.util.concurrent.*;
-import java.util.concurrent.atomic.AtomicBoolean;
+import static com.director.core.container.commands.LocalWorldEdit.*;
 import java.util.function.Consumer;
 
 /** A confirmed selection, scoped to one integrated server and one dimension. */
@@ -89,46 +89,13 @@ public final class DeleteWorldBlocksCommand implements ContainerCommand {
     }
     public String dimension() { return level.getValue().toString(); }
 
-    private static void require(boolean valid, String key) {
-        if (!valid) throw new IllegalStateException("gui.director.container.erase." + key);
-    }
-
-    private static void checkPosition(ServerWorld world, BlockPos p) {
-        require(!world.isOutOfHeightLimit(p) && world.getWorldBorder().contains(p)
-                && world.getChunkManager().isChunkLoaded(p.getX() >> 4, p.getZ() >> 4), "unloaded");
-    }
-
     private void onServer(Consumer<ServerWorld> operation) {
-        var client = MinecraftClient.getInstance();
-        require(server == client.getServer() && client.world != null && level.equals(client.world.getRegistryKey())
-                && client.player != null && playerId.equals(client.player.getUuid()), "dimension");
-        var gate = new AtomicBoolean();
-        Runnable work = () -> {
-            if (!gate.compareAndSet(false, true)) return;
-            var world = server.getWorld(level);
-            var player = server.getPlayerManager().getPlayer(playerId);
-            require(world != null && player != null && player.getEntityWorld() == world && player.isCreative()
-                    && server.isHost(player.getPlayerConfigEntry()), "permission");
+        LocalWorldEdit.run(server, level, playerId, world -> {
             var visibility = DirectorServices.get().visibilityOrNull();
             if (visibility != null) for (var id : members.keySet())
                 require(!visibility.busyForWorldDelete(id), "blocked");
             operation.accept(world);
-        };
-        if (server.isOnThread()) {
-            work.run();
-            return;
-        }
-        var task = server.submit(work);
-        try {
-            task.get(2, TimeUnit.SECONDS);
-        } catch (TimeoutException | InterruptedException ex) {
-            // Cancel before dispatch only. A started write must finish or compensate before returning.
-            if (gate.compareAndSet(false, true)) throw new IllegalStateException("gui.director.container.erase.busy");
-            task.join();
-        } catch (ExecutionException ex) {
-            if (ex.getCause() instanceof RuntimeException error) throw error;
-            throw new IllegalStateException("gui.director.container.erase.failed", ex);
-        }
+        });
     }
 
     private void write(ServerWorld world, BlockPos pos, boolean restore) {
