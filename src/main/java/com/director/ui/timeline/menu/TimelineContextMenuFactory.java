@@ -638,8 +638,20 @@ public class TimelineContextMenuFactory {
 
         float time = model.getCurrentTime();
         switch (type) {
-            case VOXEL -> builder.item(tr("gui.director.voxel.create"), () -> createVoxel(track, time, false), null, !track.isLocked())
+            case VOXEL -> {
+                builder.item(tr("gui.director.voxel.create"), () -> createVoxel(track, time, false), null, !track.isLocked())
                     .item(tr("gui.director.voxel.import"), () -> createVoxel(track, time, true), null, !track.isLocked());
+                var submenu = builder.submenu(tr("gui.director.voxel.fromContainer"));
+                var sources = DirectorServices.get().containers().getAllContainers().stream()
+                        .filter(c -> c.getType()!=com.director.core.container.ContainerType.DEMOLITION)
+                        .sorted(java.util.Comparator.comparing(com.director.core.container.Container::getName)).toList();
+                if (sources.isEmpty()) submenu.disabledItem(tr("gui.director.voxel.emptyShape"));
+                for (var source:sources) {
+                    submenu.item(source.getName()+"##"+source.getId(), () -> com.director.ui.container.VoxelImport.copy(source,track),
+                            null,track.isLocked() ? tr(DirectorLang.Timeline.ContextMenu.TRACK_LOCKED) : null);
+                }
+                submenu.end();
+            }
             case CONTAINER -> {
                 // ⚠️ 标记已移至时间标尺右键菜单，不再在轨道右键菜单中显示
                 // if (type.supportsMarkers()) {

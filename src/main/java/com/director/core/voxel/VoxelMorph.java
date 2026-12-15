@@ -48,7 +48,7 @@ public final class VoxelMorph {
             return dx*dx+dy*dy+dz*dz;
         }
     }
-    public record Cell(Point center, Material front, Material side, Material back) {}
+    public record Cell(Point center, VoxelSurface front, VoxelSurface side, VoxelSurface back) {}
     public record Pair(Cell from,Cell to) {}
     public record Plan(VoxelGraphic source,VoxelGraphic target,Morph mode,List<Pair> pairs) {}
     public record Block(Cell surface,double x,double y,double z,double size) {}
@@ -57,6 +57,14 @@ public final class VoxelMorph {
     private static LinkedHashMap<Point,Cell> cells(VoxelClip clip) {
         var cells = new LinkedHashMap<Point,Cell>();
         var g = clip.graphic();
+        if (g.structure()!=null) {
+            for (var c:g.structure().cells()) {
+                var point = new Point(g.offsetX()+c.x()+.5,g.offsetY()+c.y()+.5,c.z()+.5-g.depth()*.5);
+                var state = g.structure().palette().get(c.material());
+                cells.put(point,new Cell(point,state,state,state));
+            }
+            return cells;
+        }
         for (int i=clip.nextCell(0);i>=0;i=clip.nextCell(i+1)) {
             var solid = g.image()!=null ? clip.pixel(i) : clip.isBorder(i) ? g.finish().edge() : null;
             for (int z=0;z<clip.layers(i);z++) {

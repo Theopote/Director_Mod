@@ -47,6 +47,24 @@ public final class VoxelClip extends TimelineClip {
     private BitSet border;
     private byte[] sides, pixels;
     private int count;
+    private java.util.Map<Integer,VoxelStructure.State> sparse;
+    public VoxelStructure.State state(int i,int z) {
+        if (z<0 || z>=graphic.depth() || i<0 || i>=graphic.width()*graphic.height()) return null;
+        return sparse.get(i*VoxelStructure.SPAN+z);
+    }
+    private byte[] structureFaces;
+    public int visibleFaces(int index) { return structureFaces[index]; }
+    public int structureFaces(int i,int z) {
+        int w=graphic.width();
+        int faces=0;
+        if (i%w==0 || state(i-1,z)==null) faces|=1;
+        if (i%w==w-1 || state(i+1,z)==null) faces|=2;
+        if (state(i-w,z)==null) faces|=4;
+        if (state(i+w,z)==null) faces|=8;
+        if (state(i,z-1)==null) faces|=16;
+        if (state(i,z+1)==null) faces|=32;
+        return faces;
+    }
     private static final VoxelGraphic.Material[] MATERIALS = VoxelGraphic.Material.values();
     public int layers(int i) { return pixels == null ? graphic.depth() : pixels[2*i+1]; }
     public VoxelGraphic.Material pixel(int i) { return MATERIALS[pixels[2*i]]; }
@@ -75,13 +93,34 @@ public final class VoxelClip extends TimelineClip {
     public void setGraphic(VoxelGraphic value) {
         plan = null;
         lastFrame = null;
-        graphic = Objects.requireNonNull(value);
+        Objects.requireNonNull(value);
+        if (graphic!=null && graphic.structure()!=null && graphic.structure()==value.structure()
+                && graphic.width()==value.width() && graphic.height()==value.height() && graphic.depth()==value.depth()) {
+            graphic=value;
+            return;
+        }
+        graphic = value;
+        structureFaces = null;
         cells = value.cells();
         border = BitSet.valueOf(java.util.Base64.getDecoder().decode(value.border()));
         pixels = value.image() == null ? null : value.image().data();
         count = 0;
         sides = new byte[cells.length()];
         int w = value.width();
+        sparse=null;
+        if (value.structure()!=null) {
+            sparse=new java.util.HashMap<>();
+            var shape=value.structure();
+            for (var c : shape.cells()) sparse.put(c.column(w,value.height())*VoxelStructure.SPAN+c.z(),
+                    shape.palette().get(c.material()));
+            count=sparse.size();
+            structureFaces=new byte[count];
+            int cursor=0;
+            for (var c : shape.cells())
+                structureFaces[cursor++] = (byte)structureFaces(c.column(w,value.height()),c.z());
+            groups=null;
+            return;
+        }
         var ids = java.util.Base64.getDecoder().decode(value.glyphs());
         groups = ids.length==0 ? null : new byte[cells.length()];
         var ranks = new int[256];

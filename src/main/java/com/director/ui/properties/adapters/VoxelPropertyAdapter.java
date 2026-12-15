@@ -111,26 +111,28 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
             mode.set(image.mode().ordinal());
             proportional = image.proportional();
         }
-        var style = original.style();
-        if (fonts == null || !fonts[0].equals(style.family())) {
-            var names = new java.util.LinkedHashSet<String>();
-            names.add(style.family());
-            names.add(java.awt.Font.SANS_SERIF);
-            java.util.Collections.addAll(names, java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames());
-            fonts = names.toArray(String[]::new);
+        if (original.structure()==null && original.image()==null) {
+            var style = original.style();
+            if (fonts == null || !fonts[0].equals(style.family())) {
+                var names = new java.util.LinkedHashSet<String>();
+                names.add(style.family());
+                names.add(java.awt.Font.SANS_SERIF);
+                java.util.Collections.addAll(names, java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames());
+                fonts = names.toArray(String[]::new);
+            }
+            family.set(0);
+            face.set(style.face());
+            height.set(style.size());
+            gap.set(style.gap());
+            tracking.set(style.tracking());
+            align.set(style.alignment());
+            outline.set(style.outline());
+            hollow = style.hollow();
+            back.set(original.finish().back().ordinal());
+            side.set(original.finish().side().ordinal());
+            edge.set(original.finish().edge().ordinal());
+            separate = !original.finish().equals(VoxelGraphic.Finish.solid(original.material()));
         }
-        family.set(0);
-        face.set(style.face());
-        height.set(style.size());
-        gap.set(style.gap());
-        tracking.set(style.tracking());
-        align.set(style.alignment());
-        outline.set(style.outline());
-        hollow = style.hollow();
-        back.set(original.finish().back().ordinal());
-        side.set(original.finish().side().ordinal());
-        edge.set(original.finish().edge().ordinal());
-        separate = !original.finish().equals(VoxelGraphic.Finish.solid(original.material()));
         depth.set(original.depth());
         anchor.set(original.anchor().ordinal());
         material.set(original.material().ordinal());
@@ -166,6 +168,8 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
 
     private VoxelGraphic build() {
         var a = pose(0);
+        if (original.structure()!=null)
+            return original.withPoses(a,animate ? pose(1) : a).withAnchor(VoxelGraphic.Anchor.values()[anchor.get()]);
         if (original.image() != null) {
             return original.image().source().generate(original.text(), imageWidth.get(), imageHeight.get(), proportional,
                     VoxelImage.Mode.values()[mode.get()], depth.get(), threshold.get(), palette, a, animate ? pose(1) : a,
@@ -262,7 +266,13 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
         ImGui.beginDisabled(clip.getParentTrack().isLocked() || com.director.export.video.VideoExportManager.getInstance().isExporting());
         gizmoMode();
         if (ImGui.collapsingHeader(tr("appearance"), imgui.flag.ImGuiTreeNodeFlags.DefaultOpen)) {
-            if (before.image() != null) imageControls();
+            if (before.structure()!=null) {
+                ImGui.textUnformatted(before.text());
+                ImGui.textUnformatted(before.width()+" × "+before.height()+" × "+before.depth());
+                ImGui.textUnformatted(tr("shapeCount")+" "+clip.count()+" / "+VoxelGraphic.LIMIT);
+                ImGui.textUnformatted(tr("shapePalette")+" "+before.structure().palette().size());
+                ImGui.textWrapped(tr("shapeHint"));
+            } else if (before.image() != null) imageControls();
             else {
                 ImGui.textUnformatted(tr("text"));
                 ImGui.inputTextMultiline("##voxel_text", text, -1f, 62f);

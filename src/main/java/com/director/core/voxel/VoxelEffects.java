@@ -57,14 +57,15 @@ public record VoxelEffects(Phase entrance, Phase exit, int seed, Morph morph, fl
                 case TYPE, GROW, SCAN, DISSOLVE -> {}
                 default -> { return 63; }
             }
-            int mask = clip.sides(i,z);
+            boolean sparse = clip.graphic().structure()!=null;
+            int mask = sparse ? clip.structureFaces(i,z) : clip.sides(i,z);
             int w = clip.graphic().width();
             if ((mask&1)==0 && sample(i-1,z)==null) mask |= 1;
             if ((mask&2)==0 && sample(i+1,z)==null) mask |= 2;
             if ((mask&4)==0 && sample(i-w,z)==null) mask |= 4;
             if ((mask&8)==0 && sample(i+w,z)==null) mask |= 8;
-            if (z==0 || sample(i,z-1)==null) mask |= 16;
-            if (z+1==clip.layers(i) || sample(i,z+1)==null) mask |= 32;
+            if ((mask&16)==0 && (z==0 || sample(i,z-1)==null)) mask |= 16;
+            if ((mask&32)==0 && (z+1==clip.layers(i) || sample(i,z+1)==null)) mask |= 32;
             return mask;
         }
 
@@ -74,7 +75,7 @@ public record VoxelEffects(Phase entrance, Phase exit, int seed, Morph morph, fl
             if (progress<=0) return leaving ? STILL : null;
             if (progress>=1) return leaving ? null : STILL;
             int col=i%g.width(), row=i/g.width();
-            int hash = (i*17+z)^seed*0x9e3779b9;
+            int hash = (i*(g.structure()==null ? 17 : 257)+z)^seed*0x9e3779b9;
             double noise = random(hash);
             double order = switch (phase.kind()) {
                 case TYPE -> clip.group(i);

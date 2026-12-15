@@ -368,6 +368,8 @@ class ContainerTreeInteractionHandler {
         }
         
         ImGui.separator();
+        renderMenuItem(tr("gui.director.voxel.toTrack"), "", selCount>1 || container.getType()==ContainerType.DEMOLITION,
+                () -> VoxelImport.copy(container,null));
         renderContextMenu_ColorActions(container);
     }
 

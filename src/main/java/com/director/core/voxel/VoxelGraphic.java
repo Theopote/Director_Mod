@@ -6,7 +6,12 @@ import java.util.Base64;
 
 /** Immutable project data. The saved mask, rather than the local font, drives playback. */
 public record VoxelGraphic(String text, int width, int height, String mask, int depth,
-                           Material material, Pose from, Pose to, Anchor anchor, Typography style, Finish finish, String border, VoxelImage image, String glyphs) {
+                           Material material, Pose from, Pose to, Anchor anchor, Typography style, Finish finish, String border, VoxelImage image, String glyphs, VoxelStructure structure) {
+    public VoxelGraphic(String text, int width, int height, String mask, int depth, Material material,
+                        Pose from, Pose to, Anchor anchor, Typography style, Finish finish, String border,
+                        VoxelImage image, String glyphs) {
+        this(text,width,height,mask,depth,material,from,to,anchor,style,finish,border,image,glyphs,null);
+    }
     public VoxelGraphic(String text, int width, int height, String mask, int depth, Material material,
                         Pose from, Pose to, Anchor anchor, Typography style, Finish finish, String border, VoxelImage image) {
         this(text,width,height,mask,depth,material,from,to,anchor,style,finish,border,image,"");
@@ -42,10 +47,10 @@ public record VoxelGraphic(String text, int width, int height, String mask, int 
     }
 
     public VoxelGraphic withAnchor(Anchor value) {
-        return new VoxelGraphic(text, width, height, mask, depth, material, from, to, value, style, finish, border, image, glyphs);
+        return new VoxelGraphic(text, width, height, mask, depth, material, from, to, value, style, finish, border, image, glyphs, structure);
     }
 
-    public enum Material { WHITE, BLACK, RED, BLUE, YELLOW, LIME, CYAN, ORANGE, GOLD_BLOCK, DIAMOND_BLOCK, EMERALD_BLOCK, IRON_BLOCK, STONE, BRICKS, OAK_PLANKS, GLOWSTONE }
+    public enum Material implements VoxelSurface { WHITE, BLACK, RED, BLUE, YELLOW, LIME, CYAN, ORANGE, GOLD_BLOCK, DIAMOND_BLOCK, EMERALD_BLOCK, IRON_BLOCK, STONE, BRICKS, OAK_PLANKS, GLOWSTONE }
     public static final int LIMIT = 4096;
 
     public record Pose(double x, double y, double z, float yaw, float scale, float pitch, float roll) {
@@ -66,13 +71,16 @@ public record VoxelGraphic(String text, int width, int height, String mask, int 
     }
 
     public VoxelGraphic {
+        if (structure!=null && (image!=null || border!=null && !border.isEmpty() || glyphs!=null && !glyphs.isEmpty()))
+            throw new IllegalArgumentException();
+        boolean typography = image==null && structure==null;
         if (anchor == null) anchor = Anchor.BOTTOM; // Projects predating anchors
-        if (style == null) style = Typography.defaults(image == null ? height : 12);
+        if (style == null) style = Typography.defaults(typography ? height : 12);
         if (finish == null) finish = Finish.solid(material);
         if (border == null) border = "";
         if (text == null || text.isBlank() || text.length() > 128 || text.lines().count() > 8
-                || height < (image == null ? 4 : 1) || height > 640 || border.length() > 110000) throw new IllegalArgumentException();
-        if (width < 1 || width > 1024 || depth < 1 || depth > 16 || mask == null || mask.length() > 110000
+                || height < (typography ? 4 : 1) || height > 640 || border.length() > 110000) throw new IllegalArgumentException();
+        if (width < 1 || width > 1024 || depth < 1 || depth > (structure==null ? 16 : VoxelStructure.SPAN) || mask == null || mask.length() > 110000
                 || material == null || from == null || to == null) throw new IllegalArgumentException();
         BitSet bits = BitSet.valueOf(Base64.getDecoder().decode(mask));
         if (glyphs == null) glyphs = "";
@@ -80,12 +88,12 @@ public record VoxelGraphic(String text, int width, int height, String mask, int 
             throw new IllegalArgumentException();
         var outside = BitSet.valueOf(Base64.getDecoder().decode(border));
         outside.andNot(bits);
-        if (!outside.isEmpty() || bits.isEmpty() || bits.length() > width * height || (image == null ? bits.cardinality() * depth : image.validate(width,height,depth,bits)) > LIMIT)
+        if (!outside.isEmpty() || bits.isEmpty() || bits.length() > width * height || (structure!=null ? structure.validate(width,height,depth,bits) : image == null ? bits.cardinality() * depth : image.validate(width,height,depth,bits)) > LIMIT)
             throw new IllegalArgumentException();
     }
 
     public VoxelGraphic withPoses(Pose start, Pose end) {
-        return new VoxelGraphic(text, width, height, mask, depth, material, start, end, anchor, style, finish, border, image, glyphs);
+        return new VoxelGraphic(text, width, height, mask, depth, material, start, end, anchor, style, finish, border, image, glyphs, structure);
     }
 
     public BitSet cells() { return BitSet.valueOf(Base64.getDecoder().decode(mask)); }

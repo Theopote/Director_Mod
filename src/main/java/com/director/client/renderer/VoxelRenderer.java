@@ -3,6 +3,9 @@ package com.director.client.renderer;
 import com.director.core.DirectorServices;
 import com.director.core.voxel.VoxelClip;
 import com.director.core.voxel.VoxelGraphic;
+import com.director.core.voxel.VoxelStructure;
+import com.director.core.voxel.VoxelSurface;
+import com.director.core.voxel.StructureBlocks;
 import com.director.timeline.model.TrackType;
 import net.fabricmc.fabric.api.client.rendering.v1.world.WorldRenderContext;
 import net.minecraft.block.Block;
@@ -42,9 +45,16 @@ public final class VoxelRenderer {
         };
     }
 
-    private static List<BlockModelPart> parts(VoxelGraphic.Material material) {
+    private static List<BlockModelPart> parts(VoxelSurface material) {
         var result = new ArrayList<BlockModelPart>();
-        var state = block(material).getDefaultState();
+        net.minecraft.block.BlockState state;
+        try {
+            state = material instanceof VoxelStructure.State saved ? StructureBlocks.resolve(saved)
+                    : block((VoxelGraphic.Material)material).getDefaultState();
+        } catch (IllegalArgumentException missing) {
+            // A missing registry entry stays visible. Permanent placement uses strict resolution.
+            state = Blocks.MAGENTA_CONCRETE.getDefaultState();
+        }
         MinecraftClient.getInstance().getBlockRenderManager().getModel(state)
                 .addParts(net.minecraft.util.math.random.Random.create(0), result);
         return result;
@@ -76,7 +86,7 @@ public final class VoxelRenderer {
         boolean solo = model.getTracks().stream().anyMatch(t -> t.getType() == TrackType.VOXEL
                 && t.isSolo() && t.isVisible() && !t.isMuted());
         // Scope model parts to one frame so resource reloads cannot leave stale texture references.
-        EnumMap<VoxelGraphic.Material,List<BlockModelPart>> cache = null;
+        Map<VoxelSurface,List<BlockModelPart>> cache = null;
         for (var track : model.getTracks()) {
             if (solo && !track.isSolo()) continue;
             if (track.getType() != TrackType.VOXEL || !track.isVisible() || track.isMuted()) continue;
@@ -98,7 +108,7 @@ public final class VoxelRenderer {
                 var g = clip.graphic();
                 var morph = com.director.core.voxel.VoxelMorph.sample(clip,time);
                 var pose = morph == null ? com.director.client.gizmo.VoxelGizmo.preview(clip, time) : morph.pose();
-                if (cache == null) cache = new EnumMap<>(VoxelGraphic.Material.class);
+                if (cache == null) cache = new HashMap<>();
                 var front = cache.computeIfAbsent(g.material(), VoxelRenderer::parts);
                 var back = cache.computeIfAbsent(g.finish().back(), VoxelRenderer::parts);
                 var side = cache.computeIfAbsent(g.finish().side(), VoxelRenderer::parts);
@@ -139,6 +149,32 @@ public final class VoxelRenderer {
                     }
                     var out = ctx.consumers().getBuffer(RenderLayer.getSolid());
                     var frame = clip.effects().frame(clip,time);
+                    if (g.structure()!=null) {
+                        var palette = new ArrayList<List<BlockModelPart>>();
+                        for (var material : g.structure().palette())
+                            palette.add(cache.computeIfAbsent(material,VoxelRenderer::parts));
+                        int index = 0;
+                        for (var cell : g.structure().cells()) {
+                            int staticFaces = clip.visibleFaces(index++);
+                            int i = cell.column(g.width(),g.height());
+                            var offset = frame==null ? com.director.core.voxel.VoxelEffects.STILL : frame.sample(i,cell.z());
+                            if (offset==null) continue;
+                            int mask = frame==null ? staticFaces : frame.exposed(i,cell.z());
+                            if (mask==0) continue;
+                            var parts = palette.get(cell.material());
+                            matrices.push();
+                            try {
+                                matrices.translate(cell.x()+offset.x(),cell.y()+offset.y(),cell.z()+offset.z());
+                                if ((mask&1)!=0) face(out,matrices,parts,Direction.WEST);
+                                if ((mask&2)!=0) face(out,matrices,parts,Direction.EAST);
+                                if ((mask&4)!=0) face(out,matrices,parts,Direction.UP);
+                                if ((mask&8)!=0) face(out,matrices,parts,Direction.DOWN);
+                                if ((mask&16)!=0) face(out,matrices,parts,Direction.NORTH);
+                                if ((mask&32)!=0) face(out,matrices,parts,Direction.SOUTH);
+                            } finally { matrices.pop(); }
+                        }
+                        continue;
+                    }
                     for (int i = clip.nextCell(0); i >= 0; i = clip.nextCell(i+1)) {
                         matrices.push();
                         try {

@@ -41,8 +41,14 @@ public final class PlaceVoxelCommand implements TimelineCommand {
         label = clip.getLabel();
         var grid = VoxelPlacement.raster(clip,time,unit);
         var free = manager.filterUnownedBlocks(grid.keySet(),level,null);
-        var states = new EnumMap<VoxelGraphic.Material,BlockState>(VoxelGraphic.Material.class);
-        for (var material : grid.values()) states.computeIfAbsent(material,m -> VoxelRenderer.block(m).getDefaultState());
+        var states = new HashMap<VoxelSurface,BlockState>();
+        try {
+            for (var material : grid.values()) states.computeIfAbsent(material,m ->
+                    m instanceof VoxelStructure.State saved ? StructureBlocks.resolve(saved)
+                            : VoxelRenderer.block((VoxelGraphic.Material)m).getDefaultState());
+        } catch (IllegalArgumentException unavailable) {
+            throw new IllegalStateException("gui.director.container.erase.missingState",unavailable);
+        }
         run(server,level,player,world -> grid.forEach((pos,material) -> {
             checkPosition(world,pos);
             var state = world.getBlockState(pos);

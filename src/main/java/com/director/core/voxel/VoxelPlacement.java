@@ -10,7 +10,7 @@ public final class VoxelPlacement {
     private VoxelPlacement() {}
     private static final int MAX_SCAN = 1_000_000;
 
-    public static Map<BlockPos,VoxelGraphic.Material> raster(VoxelClip clip, float time, boolean unitSize) {
+    public static Map<BlockPos,VoxelSurface> raster(VoxelClip clip, float time, boolean unitSize) {
         var g = clip.graphic();
         var morph = VoxelMorph.sample(clip,time);
         var pose = morph==null ? clip.sample(time) : morph.pose();
@@ -19,7 +19,7 @@ public final class VoxelPlacement {
                 Math.toRadians(pose.pitch()), Math.toRadians(pose.roll()));
         var origin = new Vector3d(g.offsetX(),g.offsetY(),-g.depth()*.5);
         if (morph!=null) {
-            var result = new LinkedHashMap<BlockPos,VoxelGraphic.Material>();
+            var result = new LinkedHashMap<BlockPos,VoxelSurface>();
             var inverse = new Quaterniond(rotation).conjugate();
             int scans = 0;
             for (var cell : morph.blocks()) {
@@ -29,6 +29,19 @@ public final class VoxelPlacement {
             return Collections.unmodifiableMap(result);
         }
         var frame = clip.effects().frame(clip,time);
+        if (g.structure()!=null) {
+            var result = new LinkedHashMap<BlockPos,VoxelSurface>();
+            var inverse = new Quaterniond(rotation).conjugate();
+            int scans = 0;
+            for (var cell:g.structure().cells()) {
+                var offset = frame==null ? VoxelEffects.STILL : frame.sample(cell.column(g.width(),g.height()),cell.z());
+                if (offset==null) continue;
+                var center=new Vector3d(origin).add(cell.x()+.5+offset.x(),cell.y()+.5+offset.y(),cell.z()+.5+offset.z())
+                        .mul(size).rotate(rotation).add(pose.x(),pose.y(),pose.z());
+                scans=cube(result,center,inverse,size,g.structure().palette().get(cell.material()),scans);
+            }
+            return Collections.unmodifiableMap(result);
+        }
         if (frame != null) return moving(clip,frame,rotation,origin,pose,size);
         var min = new Vector3d(Double.POSITIVE_INFINITY);
         var max = new Vector3d(Double.NEGATIVE_INFINITY);
@@ -40,7 +53,7 @@ public final class VoxelPlacement {
         }
         long volume = (long)Math.ceil(max.x-min.x+2) * (long)Math.ceil(max.y-min.y+2) * (long)Math.ceil(max.z-min.z+2);
         if (volume > MAX_SCAN) throw new IllegalArgumentException();
-        var result = new LinkedHashMap<BlockPos,VoxelGraphic.Material>();
+        var result = new LinkedHashMap<BlockPos,VoxelSurface>();
         var inverse = rotation.conjugate();
         var p = new Vector3d();
         for (int y=(int)Math.floor(min.y)-1; y<=max.y; y++)
@@ -59,9 +72,9 @@ public final class VoxelPlacement {
         return Collections.unmodifiableMap(result);
     }
 
-    private static Map<BlockPos,VoxelGraphic.Material> moving(VoxelClip clip, VoxelEffects.Frame frame,
+    private static Map<BlockPos,VoxelSurface> moving(VoxelClip clip, VoxelEffects.Frame frame,
             Quaterniond rotation, Vector3d origin, VoxelGraphic.Pose pose, double size) {
-        var result = new LinkedHashMap<BlockPos,VoxelGraphic.Material>();
+        var result = new LinkedHashMap<BlockPos,VoxelSurface>();
         var g = clip.graphic();
         var inverse = new Quaterniond(rotation).conjugate();
         int scans = 0;
@@ -78,8 +91,8 @@ public final class VoxelPlacement {
         return Collections.unmodifiableMap(result);
     }
 
-    private static int cube(Map<BlockPos,VoxelGraphic.Material> result, Vector3d c, Quaterniond inverse,
-                            double size, VoxelGraphic.Material material, int scans) {
+    private static int cube(Map<BlockPos,VoxelSurface> result, Vector3d c, Quaterniond inverse,
+                            double size, VoxelSurface material, int scans) {
         var p = new Vector3d();
         double radius = Math.sqrt(3)*size*.5;
         for (int y=(int)Math.floor(c.y-radius); y<=c.y+radius; y++)
