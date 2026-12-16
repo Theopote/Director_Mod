@@ -183,8 +183,8 @@ public final class TimelineCameraPathManager {
         );
 
         boolean dofEnabled = t > 0.5f ? k1.isDepthOfFieldEnabled() : k0.isDepthOfFieldEnabled();
-        float focus = lerpFloat(k0.getFocusDistance(), k1.getFocusDistance(), t);
-        float aperture = lerpFloat(k0.getAperture(), k1.getAperture(), t);
+        float focus = Math.max(0f, lerpFloat(k0.getFocusDistance(), k1.getFocusDistance(), t));
+        float aperture = Math.max(0.01f, lerpFloat(k0.getAperture(), k1.getAperture(), t));
 
         return new CameraSample(pos, rot.y, rot.x, rot.z, fov, near, far, dofEnabled, focus, aperture);
     }
@@ -488,15 +488,19 @@ public final class TimelineCameraPathManager {
     }
 
     private float safeFov(float fov) {
-        return fov > 1f ? fov : 70f;
+        if (!Float.isFinite(fov) || fov <= 0f) {
+            return 70f;
+        }
+        return Math.clamp(fov, 5f, 170f);
     }
 
     private float safeNear(float near) {
-        return near > 0.0001f ? near : 0.01f;
+        return Float.isFinite(near) && near > 0.0001f ? near : 0.01f;
     }
 
     private float safeFar(float near, float far) {
-        return Math.max(far, near + 0.1f);
+        float safeN = safeNear(near);
+        return Float.isFinite(far) ? Math.max(far, safeN + 0.1f) : Math.max(1000f, safeN + 0.1f);
     }
 
     private float clamp01(float v) {

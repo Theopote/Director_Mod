@@ -64,49 +64,79 @@ public class CameraTrackPropertyAdapter implements IPropertyAdapter<TimelineTrac
 
         final boolean[] modifiedRef = {false};
         CameraViewportProfile profile = track.getCameraViewportProfile();
+        CameraViewportProfile beforeProfile = profile.copy();
+        SegmentPathType beforeInterpolation = track.getCameraDefaultInterpolation();
+        boolean disabled = CameraInspectorSupport.isEditingDisabled(track);
 
         UITheme.title(Icons.CAMERA + " "
                 + CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.TITLE));
         UITheme.spacingSmall();
 
-        var choices = new SegmentPathType[]{SegmentPathType.LINEAR, SegmentPathType.CATMULL_ROM,
-                SegmentPathType.BEZIER, SegmentPathType.STEP};
-        var currentInterpolation = new ImInt(java.util.Arrays.asList(choices)
-                .indexOf(track.getCameraDefaultInterpolation()));
-        String[] labels = java.util.Arrays.copyOfRange(CameraPropertyAdapterI18n.segmentPathTypeLabels(), 1, 5);
-        if (ImGui.combo(CameraPropertyAdapterI18n.tr("gui.director.camera.default_interpolation"),
-                currentInterpolation, labels)) {
-            track.setCameraDefaultInterpolation(choices[currentInterpolation.get()]);
-            com.director.timeline.playback.camera.TimelineCameraController.getInstance().onKeyframeChanged();
-            modifiedRef[0] = true;
+        ImGui.beginDisabled(disabled);
+        try {
+            if (Card.begin("camera.track.section_interpolation",
+                    CameraPropertyAdapterI18n.tr("gui.director.camera.default_interpolation"))) {
+                var choices = new SegmentPathType[]{SegmentPathType.LINEAR, SegmentPathType.CATMULL_ROM,
+                        SegmentPathType.BEZIER, SegmentPathType.STEP};
+                int idx = java.util.Arrays.asList(choices).indexOf(track.getCameraDefaultInterpolation());
+                var currentInterpolation = new ImInt(Math.max(0, idx));
+                String[] labels = java.util.Arrays.copyOfRange(CameraPropertyAdapterI18n.segmentPathTypeLabels(), 1, 5);
+                PropertyRow.field(CameraPropertyAdapterI18n.tr("gui.director.camera.default_interpolation"));
+                if (ImGui.combo("##camera_default_interpolation", currentInterpolation, labels)) {
+                    track.setCameraDefaultInterpolation(choices[currentInterpolation.get()]);
+                    com.director.timeline.playback.camera.TimelineCameraController.getInstance().onKeyframeChanged();
+                    modifiedRef[0] = true;
+                }
+            }
+            Card.end();
+
+            renderCuts(track);
+
+            if (Card.begin("camera.track.section_aspect", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.SECTION_ASPECT))) {
+                renderAspectRatioSection(profile, modifiedRef);
+            }
+            Card.end();
+
+            if (Card.begin("camera.track.section_safe_area", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.SECTION_SAFE_AREA))) {
+                renderSafeAreaSection(profile, modifiedRef);
+            }
+            Card.end();
+
+            if (Card.begin("camera.track.section_preview_res", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.SECTION_PREVIEW_RES))) {
+                renderPreviewResolutionSection(profile, modifiedRef);
+            }
+            Card.end();
+
+            if (Card.begin("camera.track.section_preview_opts", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.SECTION_PREVIEW_OPTS), false)) {
+                renderPreviewOptionsSection(profile, modifiedRef);
+            }
+            Card.end();
+
+            if (Card.begin("camera.track.section_guides", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.SECTION_GUIDES), false)) {
+                renderGuideLinesSection(profile, modifiedRef);
+            }
+            Card.end();
+        } finally {
+            ImGui.endDisabled();
         }
 
-        renderCuts(track);
-
-        if (Card.begin("camera.track.section_aspect", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.SECTION_ASPECT))) {
-            renderAspectRatioSection(profile, modifiedRef);
+        if (modifiedRef[0]) {
+            SegmentPathType afterInterpolation = track.getCameraDefaultInterpolation();
+            CameraViewportProfile afterProfile = profile.copy();
+            if (beforeInterpolation != afterInterpolation || !beforeProfile.equals(afterProfile)) {
+                CameraInspectorSupport.recordStateChange("Edit camera track settings",
+                        () -> {
+                            track.setCameraDefaultInterpolation(beforeInterpolation);
+                            track.getCameraViewportProfile().copyFrom(beforeProfile);
+                            CameraInspectorSupport.refreshCameraAfterEdit();
+                        },
+                        () -> {
+                            track.setCameraDefaultInterpolation(afterInterpolation);
+                            track.getCameraViewportProfile().copyFrom(afterProfile);
+                            CameraInspectorSupport.refreshCameraAfterEdit();
+                        });
+            }
         }
-        Card.end();
-
-        if (Card.begin("camera.track.section_safe_area", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.SECTION_SAFE_AREA))) {
-            renderSafeAreaSection(profile, modifiedRef);
-        }
-        Card.end();
-
-        if (Card.begin("camera.track.section_preview_res", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.SECTION_PREVIEW_RES))) {
-            renderPreviewResolutionSection(profile, modifiedRef);
-        }
-        Card.end();
-
-        if (Card.begin("camera.track.section_preview_opts", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.SECTION_PREVIEW_OPTS), false)) {
-            renderPreviewOptionsSection(profile, modifiedRef);
-        }
-        Card.end();
-
-        if (Card.begin("camera.track.section_guides", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.SECTION_GUIDES), false)) {
-            renderGuideLinesSection(profile, modifiedRef);
-        }
-        Card.end();
 
         return modifiedRef[0];
     }
@@ -123,7 +153,7 @@ public class CameraTrackPropertyAdapter implements IPropertyAdapter<TimelineTrac
                 float playhead = model.getCurrentTime();
                 boolean destinationOccupied = model.getTracks().stream()
                         .anyMatch(candidate -> candidate.getType() == TrackType.CAMERA
-                                && candidate.getCameraCutTimes().contains(playhead));
+                                && candidate.getCameraCutTimes().stream().anyMatch(t -> Math.abs(t - playhead) < 1e-3f));
                 for (float cut : track.getCameraCutTimes()) {
                     ImGui.text(String.format(java.util.Locale.ROOT, "%.3f s", cut));
                     ImGui.sameLine();
@@ -155,7 +185,8 @@ public class CameraTrackPropertyAdapter implements IPropertyAdapter<TimelineTrac
     }
 
     private void addCut(TimelineModel model, TimelineTrack target, float time) {
-        if (!Float.isFinite(time) || time < 0 || target.getCameraCutTimes().contains(time)) return;
+        if (!Float.isFinite(time) || time < 0
+                || target.getCameraCutTimes().stream().anyMatch(t -> Math.abs(t - time) < 1e-3f)) return;
         var before = new LinkedHashMap<TimelineTrack, List<Float>>();
         var after = new LinkedHashMap<TimelineTrack, List<Float>>();
         for (var track : model.getTracks()) {
@@ -199,16 +230,24 @@ public class CameraTrackPropertyAdapter implements IPropertyAdapter<TimelineTrac
             profile.setPreviewResolution(1920, 1080);
             modifiedRef[0] = true;
         }
+        ImGui.sameLine();
         if (ImGui.button(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.PRESET_9_16),
                 0, UITheme.Spacing.BUTTON_HEIGHT)) {
             profile.setAspectMode(CameraViewportProfile.AspectRatioMode.RATIO_9_16);
             profile.setPreviewResolution(1080, 1920);
             modifiedRef[0] = true;
         }
+        ImGui.sameLine();
         if (ImGui.button(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.PRESET_1_1),
                 0, UITheme.Spacing.BUTTON_HEIGHT)) {
             profile.setAspectMode(CameraViewportProfile.AspectRatioMode.RATIO_1_1);
             profile.setPreviewResolution(1080, 1080);
+            modifiedRef[0] = true;
+        }
+        ImGui.sameLine();
+        if (ImGui.button("21:9", 0, UITheme.Spacing.BUTTON_HEIGHT)) {
+            profile.setAspectMode(CameraViewportProfile.AspectRatioMode.RATIO_21_9);
+            profile.setPreviewResolution(2560, 1080);
             modifiedRef[0] = true;
         }
 
@@ -304,15 +343,24 @@ public class CameraTrackPropertyAdapter implements IPropertyAdapter<TimelineTrac
             profile.setPreviewResolution(1920, 1080);
             modifiedRef[0] = true;
         }
+        ImGui.sameLine();
         if (ImGui.button(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.PRESET_720P),
                 0, UITheme.Spacing.BUTTON_HEIGHT)) {
             profile.setPreviewResolution(1280, 720);
             modifiedRef[0] = true;
         }
+        ImGui.sameLine();
         if (ImGui.button(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.PRESET_4K),
                 0, UITheme.Spacing.BUTTON_HEIGHT)) {
             profile.setPreviewResolution(3840, 2160);
             modifiedRef[0] = true;
+        }
+        if (profile.hasPreviewResolution()
+                && Math.abs(profile.getPreviewResolutionAspectRatio() - profile.getAspectRatio()) > 0.02f) {
+            UITheme.spacingSmall();
+            UITheme.label(String.format(java.util.Locale.ROOT, "Preview ratio %.2f != Aspect %.2f",
+                    profile.getPreviewResolutionAspectRatio(), profile.getAspectRatio()),
+                    UITheme.DarkTheme.TEXT_WARNING);
         }
 
         UITheme.spacingSmall();

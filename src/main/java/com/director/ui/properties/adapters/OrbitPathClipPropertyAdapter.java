@@ -74,6 +74,7 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
     private boolean numericChanged;
 
     private boolean suppressPreviewAfterCapture = false;
+    private CameraInspectorSupport.PathClipSnapshot undoBefore = null;
     
     @Override
     public Class<OrbitPathClip> getTargetType() {
@@ -115,11 +116,15 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
                 currentPickMode = PickMode.NONE;
                 pickingClip = null;
             }
-            
+            undoBefore = null;
         }
         
+        var ownerTrack = CameraInspectorSupport.findOwnerTrack(clip);
+        boolean disabled = CameraInspectorSupport.isEditingDisabled(ownerTrack);
+        var frameBefore = CameraInspectorSupport.PathClipSnapshot.capture(clip);
+
         // ⭐ 处理世界拾取（在 UI 渲染之前检查）
-        boolean modified = handleWorldPick(clip);
+        boolean modified = !disabled && handleWorldPick(clip);
         editCommit.beginFrame();
         numericChanged = false;
         
@@ -128,35 +133,53 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
         
         // ========== 分区 1：路径类型与时间（只读）==========
         renderHeader(clip);
-        modified |= renderQuickAlignSection(clip);
-        ImGui.separator();
+        ImGui.beginDisabled(disabled);
+        try {
+            modified |= renderQuickAlignSection(clip);
+            ImGui.separator();
+            
+            // ========== 分区 2：围绕中心 ==========
+            modified |= renderCenterSection(clip);
+            UITheme.spacingSmall();
+            
+            // ========== 分区 3：运动形态 ==========
+            modified |= renderMotionSection(clip);
+            UITheme.spacingSmall();
+            
+            // ========== 分区 4：角度区间 ==========
+            modified |= renderAngleSection(clip);
+            modified |= FollowPathClipPropertyAdapter.orbitDrive(clip);
+            UITheme.spacingSmall();
+
+            if (Card.begin("camera.orbit.target_section",
+                    CameraPropertyAdapterI18n.tr("gui.director.camera.look_at_actor"), false)) {
+                modified |= CameraLookAtActorProperty.render(clip);
+            }
+            Card.end();
+        } finally {
+            ImGui.endDisabled();
+        }
         
-        // ========== 分区 2：围绕中心 ==========
-        modified |= renderCenterSection(clip);
-        UITheme.spacingSmall();
-        
-        // ========== 分区 3：运动形态 ==========
-        modified |= renderMotionSection(clip);
-        UITheme.spacingSmall();
-        
-        // ========== 分区 4：角度区间 ==========
-        modified |= renderAngleSection(clip);
-        modified |= FollowPathClipPropertyAdapter.orbitDrive(clip);
-        UITheme.spacingSmall();
-        
-        // ========== 分区 5：调试与可视化（可选，折叠）==========
-        // 注意：调试选项可以后续扩展，目前先留空
-        // 未来可以添加：Show Path in World、Show Direction Arrow、Samples count 等选项
+        if (numericChanged && undoBefore == null) {
+            undoBefore = frameBefore;
+        }
         
         // ⭐ 性能优化：如果值被外部修改，同步更新缓存（避免显示过时值）
-        if (!modified) {
+        if (!modified && !numericChanged) {
             syncCacheFromClip(clip);
         }
         
         // ⭐ 实时预览：如果参数被修改且播放头在当前 clip 上，立即更新摄像机
         // 捕获视角时只写参数，不预览（否则会立刻用轨道采样覆盖玩家视角）
         modified |= editCommit.endFrame();
-        modified |= CameraLookAtActorProperty.render(clip);
+        if (modified) {
+            var before = undoBefore != null ? undoBefore : frameBefore;
+            var after = CameraInspectorSupport.PathClipSnapshot.capture(clip);
+            undoBefore = null;
+            CameraInspectorSupport.recordStateChange("Edit orbit camera clip",
+                    () -> before.restoreTo(clip), () -> after.restoreTo(clip));
+            TimelineCameraController.getInstance().onKeyframeChanged();
+        }
         if ((modified || numericChanged) && isPlayheadOnClip && !suppressPreviewAfterCapture) {
             updateCameraPreview(clip);
         }
@@ -339,23 +362,10 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
             com.director.timeline.model.camera.path.OrbitPathClip.RadiusMode radiusMode = clip.getRadiusMode();
             boolean isFromCurrent = radiusMode == com.director.timeline.model.camera.path.OrbitPathClip.RadiusMode.FROM_CURRENT_POSITION;
             
-            // ⭐ 关键修复：切换到 From Current 模式时，立即对齐半径
-            // ⭐ 允许重复点击来重新对齐（即使已经选中）
             if (ImGui.radioButton(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Orbit.FROM_CURRENT_RADIUS), isFromCurrent)) {
-                // 从其他模式切换过来
                 if (!isFromCurrent) {
                     clip.setRadiusMode(com.director.timeline.model.camera.path.OrbitPathClip.RadiusMode.FROM_CURRENT_POSITION);
-                    modified = true;
                 }
-            }
-            // ⭐ 无论是否切换模式，只要被点击就重新对齐半径（允许重复点击重新对齐）
-            if (ImGui.isItemClicked()) {
-                // 如果当前不是 FROM_CURRENT 模式，先切换模式
-                if (!isFromCurrent) {
-                    clip.setRadiusMode(com.director.timeline.model.camera.path.OrbitPathClip.RadiusMode.FROM_CURRENT_POSITION);
-                    modified = true;
-                }
-                // 重新对齐半径
                 alignRadiusFromCurrentCamera(clip);
                 modified = true;
             }
@@ -370,20 +380,21 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
             // ⭐ 只有在 Custom Radius 模式下才显示滑动条
             if (!isFromCurrent) {
                 PropertyRow.field(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Orbit.RADIUS_LABEL));
-                boolean radiusSliderChanged = ImGui.sliderFloat("##radius", radiusFloat.getData(), 0.1f, 100f, "%.1f blocks");
+                boolean radiusSliderChanged = ImGui.dragFloat("##radius", radiusFloat.getData(), 0.1f, 0.1f, 500f, "%.1f",
+                        imgui.flag.ImGuiSliderFlags.AlwaysClamp);
                 observeNumericEdit(radiusSliderChanged);
                 if (radiusSliderChanged) {
                     clip.setRadius(radiusFloat.get());
                 }
                 if (ImGui.button("+1##radius")) {
-                    float newRadius = radiusFloat.get() + 1;
+                    float newRadius = Math.min(500f, radiusFloat.get() + 1f);
                     clip.setRadius(newRadius);
                     radiusFloat.set(newRadius);
                     modified = true;
                 }
                 ImGui.sameLine();
                 if (ImGui.button("-1##radius")) {
-                    float newRadius = Math.max(0.1f, radiusFloat.get() - 1);
+                    float newRadius = Math.max(0.1f, radiusFloat.get() - 1f);
                     clip.setRadius(newRadius);
                     radiusFloat.set(newRadius);
                     modified = true;
@@ -438,7 +449,8 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
             if (!isKeepCurrent) {
                 // ABSOLUTE 模式：显示高度输入框（使用 dragFloat 便于拖动调整）
                 PropertyRow.field(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Orbit.HEIGHT_LABEL));
-                boolean heightChanged = ImGui.dragFloat("##height", heightFloat.getData(), 0.1f, -1000f, 1000f, "%.1f blocks");
+                boolean heightChanged = ImGui.dragFloat("##height", heightFloat.getData(), 0.1f, -1000f, 1000f, "%.1f",
+                        imgui.flag.ImGuiSliderFlags.AlwaysClamp);
                 observeNumericEdit(heightChanged);
                 if (heightChanged) {
                     clip.setHeight(heightFloat.get());
@@ -507,56 +519,43 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
         boolean modified = false;
         
         if (Card.begin("orbit.angle", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Orbit.SECTION_ANGLE))) {
-            // ⭐ 快捷按钮：Full Orbit / 90° Sweep / 180° Sweep
-            if (ImGui.button(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Orbit.FULL_ORBIT_BTN))) {
-                clip.setStartAngle(0f);
-                clip.setEndAngle(360f);
-                // ⭐ 确保缓存值同步更新，避免滑动条显示错误
-                startAngleFloat.set(0f);
-                endAngleFloat.set(360f);
-                modified = true;
+            boolean legacyDrive = clip.drive == OrbitPathClip.Drive.LEGACY;
+            if (legacyDrive) {
+                // ⭐ 快捷按钮：Full Orbit / 90° Sweep / 180° Sweep（仅 LEGACY 模式生效）
+                if (ImGui.button(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Orbit.FULL_ORBIT_BTN))) {
+                    clip.setStartAngle(0f);
+                    clip.setEndAngle(360f);
+                    startAngleFloat.set(0f);
+                    endAngleFloat.set(360f);
+                    modified = true;
+                }
+                sameLineForButton(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Orbit.SWEEP_90));
+                if (ImGui.button(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Orbit.SWEEP_90))) {
+                    float currentStart = startAngleFloat.get();
+                    clip.setStartAngle(currentStart);
+                    clip.setEndAngle(currentStart + 90f);
+                    endAngleFloat.set(currentStart + 90f);
+                    modified = true;
+                }
+                sameLineForButton(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Orbit.SWEEP_180));
+                if (ImGui.button(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Orbit.SWEEP_180))) {
+                    float currentStart = startAngleFloat.get();
+                    clip.setStartAngle(currentStart);
+                    clip.setEndAngle(currentStart + 180f);
+                    endAngleFloat.set(currentStart + 180f);
+                    modified = true;
+                }
+                UITheme.spacingSmall();
             }
-            sameLineForButton(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Orbit.SWEEP_90));
-            if (ImGui.button(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Orbit.SWEEP_90))) {
-                float currentStart = startAngleFloat.get();
-                clip.setStartAngle(currentStart);
-                clip.setEndAngle(currentStart + 90f);
-                endAngleFloat.set(currentStart + 90f);
-                modified = true;
-            }
-            sameLineForButton(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Orbit.SWEEP_180));
-            if (ImGui.button(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Orbit.SWEEP_180))) {
-                float currentStart = startAngleFloat.get();
-                clip.setStartAngle(currentStart);
-                clip.setEndAngle(currentStart + 180f);
-                endAngleFloat.set(currentStart + 180f);
-                modified = true;
-            }
-            
-            UITheme.spacingSmall();
             
             // ⭐ Start Angle 模式选择（From Current Position / Custom Angle）
             com.director.timeline.model.camera.path.OrbitPathClip.StartAngleMode startAngleMode = clip.getStartAngleMode();
             boolean isStartAngleFromCurrent = startAngleMode == com.director.timeline.model.camera.path.OrbitPathClip.StartAngleMode.FROM_CURRENT_POSITION;
             
-            // ⭐ 修复：与其他 radioButton 保持一致，添加状态检查
-            // ⭐ 关键修复：切换到 From Current 模式时，立即对齐起始角
-            // ⭐ 允许重复点击来重新对齐（即使已经选中）
             if (ImGui.radioButton(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Orbit.FROM_CURRENT_ANGLE), isStartAngleFromCurrent)) {
-                // 从其他模式切换过来
                 if (!isStartAngleFromCurrent) {
                     clip.setStartAngleMode(com.director.timeline.model.camera.path.OrbitPathClip.StartAngleMode.FROM_CURRENT_POSITION);
-                    modified = true;
                 }
-            }
-            // ⭐ 无论是否切换模式，只要被点击就重新对齐起始角（允许重复点击重新对齐）
-            if (ImGui.isItemClicked()) {
-                // 如果当前不是 FROM_CURRENT 模式，先切换模式
-                if (!isStartAngleFromCurrent) {
-                    clip.setStartAngleMode(com.director.timeline.model.camera.path.OrbitPathClip.StartAngleMode.FROM_CURRENT_POSITION);
-                    modified = true;
-                }
-                // 重新对齐起始角
                 alignStartAngleFromCurrentCamera(clip);
                 modified = true;
             }
@@ -568,19 +567,14 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
                 }
             }
             
-            // ⭐ 在 FROM_CURRENT_POSITION 模式下，显示当前计算的角度（只读）
             if (isStartAngleFromCurrent) {
-                // ⭐ 实时获取当前摄像机位置计算的角度
                 float currentAngle = clip.getStartAngle();
                 ImGui.text(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Orbit.CURRENT_START_ANGLE_FMT, currentAngle));
                 if (ImGui.isItemHovered()) {
                     ImGui.setTooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Orbit.START_ANGLE_TOOLTIP));
                 }
-                // ⭐ 同步缓存值，以便切换回 CUSTOM 模式时使用
                 startAngleFloat.set(currentAngle);
             } else {
-                // ⭐ 只有在 Custom Angle 模式下才显示滑动条
-                // ⭐ 同步缓存值：确保滑动条显示的值与 clip 中的值一致
                 if (Math.abs(startAngleFloat.get() - clip.getStartAngle()) > 0.01f) {
                     startAngleFloat.set(clip.getStartAngle());
                 }
@@ -595,32 +589,34 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
                 }
             }
             
-            UITheme.spacingSmall();
-            
-            // End Angle
-            // ⭐ 同步缓存值：确保滑动条显示的值与 clip 中的值一致
-            if (Math.abs(endAngleFloat.get() - clip.getEndAngle()) > 0.01f) {
-                endAngleFloat.set(clip.getEndAngle());
+            if (legacyDrive) {
+                UITheme.spacingSmall();
+                if (Math.abs(endAngleFloat.get() - clip.getEndAngle()) > 0.01f) {
+                    endAngleFloat.set(clip.getEndAngle());
+                }
+                
+                PropertyRow.field(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Orbit.END_ANGLE_SLIDER));
+                boolean endAngleSliderChanged = ImGui.sliderFloat(
+                        "##endAngle",
+                        endAngleFloat.getData(), 0f, 720f, "%.1f°");
+                observeNumericEdit(endAngleSliderChanged);
+                if (endAngleSliderChanged) {
+                    clip.setEndAngle(endAngleFloat.get());
+                }
+                
+                // 与 interpolateOrbitAngle 一致的实际扫过角度显示
+                float rawSweep = endAngleFloat.get() - startAngleFloat.get();
+                float effectiveSweep;
+                if (Math.abs(rawSweep) >= 360f - 0.1f) {
+                    effectiveSweep = Math.abs(Math.abs(rawSweep) - 360f) < 0.1f ? 360f : Math.abs(rawSweep);
+                } else {
+                    float s = rawSweep;
+                    while (s > 180f) s -= 360f;
+                    while (s < -180f) s += 360f;
+                    effectiveSweep = Math.abs(s);
+                }
+                ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Orbit.ANGLE_RANGE_FMT, effectiveSweep));
             }
-            
-            PropertyRow.field(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Orbit.END_ANGLE_SLIDER));
-            boolean endAngleSliderChanged = ImGui.sliderFloat(
-                    "##endAngle",
-                    endAngleFloat.getData(), 0f, 720f, "%.1f°");
-            observeNumericEdit(endAngleSliderChanged);
-            if (endAngleSliderChanged) {
-                clip.setEndAngle(endAngleFloat.get());
-            }
-            
-            // 角度范围显示
-            float angleRange = endAngleFloat.get() - startAngleFloat.get();
-            if (angleRange < 0) {
-                angleRange += 360f;
-            }
-            ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Orbit.ANGLE_RANGE_FMT, angleRange));
-            
-            // ⭐ 注意：起始角模式选择已在上面实现（From Current Camera Position / Custom Angle）
-            // 移除了旧的 checkbox，现在起始角、半径、高度都使用统一的模式选择 UI
         }
         Card.end();
         
@@ -645,8 +641,13 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
             return false;
         }
         
-        // ⭐ 使用 GLFW 直接检查鼠标左键是否按下（edge trigger）
+        // ⭐ 使用 GLFW 检查 ESC 取消拾取或鼠标左键按下（edge trigger）
         long windowHandle = client.getWindow().getHandle();
+        if (org.lwjgl.glfw.GLFW.glfwGetKey(windowHandle, org.lwjgl.glfw.GLFW.GLFW_KEY_ESCAPE) == org.lwjgl.glfw.GLFW.GLFW_PRESS) {
+            currentPickMode = PickMode.NONE;
+            pickingClip = null;
+            return false;
+        }
         int leftButtonState = org.lwjgl.glfw.GLFW.glfwGetMouseButton(windowHandle, org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_LEFT);
         boolean currentLeftMouseDown = (leftButtonState == org.lwjgl.glfw.GLFW.GLFW_PRESS);
         

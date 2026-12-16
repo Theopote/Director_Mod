@@ -236,4 +236,49 @@ class CameraAuditRegressionTest {
         assertEquals(1f, k1.getTime(), 1e-5f);
         assertFalse(cmd.canUndo());
     }
+
+    @Test
+    void cameraParameterClampsAndSafeAreaDirectionalPushWork() {
+        var kf = new CameraKeyframe("kf", 0f);
+        kf.setFov(1f);
+        assertEquals(5f, kf.getFov(), 1e-5f);
+        kf.setFov(180f);
+        assertEquals(170f, kf.getFov(), 1e-5f);
+        kf.setFov(Float.NaN);
+        assertEquals(170f, kf.getFov(), 1e-5f);
+        kf.setTime(-5f);
+        assertEquals(0f, kf.getTime(), 1e-5f);
+        kf.setAperture(0f);
+        assertTrue(kf.getAperture() > 0f);
+
+        var profile = new CameraViewportProfile();
+        profile.setActionSafe(0.90f);
+        profile.setTitleSafe(0.80f);
+        // Raising titleSafe past actionSafe pushes actionSafe up instead of swapping
+        profile.setTitleSafe(0.95f);
+        assertEquals(0.95f, profile.getTitleSafe(), 1e-5f);
+        assertEquals(0.95f, profile.getActionSafe(), 1e-5f);
+
+        // Lowering actionSafe below titleSafe pulls titleSafe down
+        profile.setActionSafe(0.75f);
+        assertEquals(0.75f, profile.getActionSafe(), 1e-5f);
+        assertEquals(0.75f, profile.getTitleSafe(), 1e-5f);
+
+        // Upper bounds on custom aspect and preview resolution
+        profile.setCustomAspectW(999999);
+        assertTrue(profile.getCustomAspectW() <= 1000);
+        profile.setPreviewResolution(999999, 10);
+        assertEquals(16384, profile.getPreviewWidth());
+        assertEquals(64, profile.getPreviewHeight());
+
+        var dolly = new DollyPathClip("d", 0f, 2f);
+        dolly.setDistance(Float.NaN);
+        assertTrue(Float.isFinite(dolly.getDistance()));
+        dolly.setDistance(9999f);
+        assertEquals(500f, dolly.getDistance(), 1e-5f);
+
+        var orbit = new OrbitPathClip("o", 0f, 2f, Vec3d.ZERO, 5f, 10f);
+        orbit.setHeight(Float.NaN);
+        assertTrue(Float.isFinite(orbit.getHeight()));
+    }
 }

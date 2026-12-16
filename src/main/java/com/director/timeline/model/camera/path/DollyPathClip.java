@@ -286,7 +286,10 @@ public class DollyPathClip extends CameraPathClip {
     }
     
     public void setDistance(float distance) {
-        this.distance = distance;
+        if (!Float.isFinite(distance)) {
+            return;
+        }
+        this.distance = Math.clamp(distance, -500f, 500f);
     }
     
     public DirectionMode getDirectionMode() {
@@ -303,7 +306,11 @@ public class DollyPathClip extends CameraPathClip {
     }
     
     public void setFixedDirection(Vec3d fixedDirection) {
-        this.fixedDirection = fixedDirection != null ? fixedDirection : new Vec3d(0, 0, 1);
+        if (fixedDirection == null || !Double.isFinite(fixedDirection.lengthSquared())) {
+            this.fixedDirection = new Vec3d(0, 0, 1);
+        } else {
+            this.fixedDirection = fixedDirection;
+        }
         if (directionMode == DirectionMode.FIXED_DIRECTION) {
             Vec3d normalized = normalizeSafe(this.fixedDirection);
             this.dollyDirection = normalized != null ? normalized : new Vec3d(0, 0, 1);

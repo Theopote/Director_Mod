@@ -245,30 +245,22 @@ public class CameraViewportProfile {
         }
 
         // 自定义比例下：保证合法
-        customAspectW = Math.max(1, customAspectW);
-        customAspectH = Math.max(1, customAspectH);
+        customAspectW = Math.clamp(customAspectW, 1, 1000);
+        customAspectH = Math.clamp(customAspectH, 1, 1000);
 
-        // 预览分辨率：允许为 0（未设置），但不能为负
-        previewWidth = Math.max(0, previewWidth);
-        previewHeight = Math.max(0, previewHeight);
+        // 预览分辨率：允许为 0（未设置），或限制在 [64, 16384]
+        previewWidth = previewWidth <= 0 ? 0 : Math.clamp(previewWidth, 64, 16384);
+        previewHeight = previewHeight <= 0 ? 0 : Math.clamp(previewHeight, 64, 16384);
 
         // 遮罩透明度 0~1
         letterboxAlpha = clamp01(letterboxAlpha);
 
-        // 安全区：0~1，并确保 titleSafe <= actionSafe（title 更严格）
-        actionSafe = clamp01(actionSafe);
-        titleSafe = clamp01(titleSafe);
-
-        // 常见约束：titleSafe 不应大于 actionSafe
+        // 安全区：0.50~1.0，并确保 titleSafe <= actionSafe（title 更严格）
+        actionSafe = Math.max(0.50f, clamp01(actionSafe));
+        titleSafe = Math.max(0.50f, clamp01(titleSafe));
         if (titleSafe > actionSafe) {
-            float t = titleSafe;
             titleSafe = actionSafe;
-            actionSafe = t;
         }
-
-        // 安全区建议最小不要太离谱（避免 UI 一拉就看不见画面）
-        actionSafe = Math.max(0.50f, actionSafe);
-        titleSafe = Math.max(0.50f, titleSafe);
 
         if (previewScalePolicy == null) {
             previewScalePolicy = PreviewScalePolicy.FIT;
@@ -303,6 +295,26 @@ public class CameraViewportProfile {
         c.autoClamp = this.autoClamp;
         c.clampIfNeeded();
         return c;
+    }
+
+    public void copyFrom(CameraViewportProfile other) {
+        if (other == null) return;
+        this.displayName = other.displayName;
+        this.aspectMode = other.aspectMode;
+        this.customAspectW = other.customAspectW;
+        this.customAspectH = other.customAspectH;
+        this.previewWidth = other.previewWidth;
+        this.previewHeight = other.previewHeight;
+        this.previewScalePolicy = other.previewScalePolicy;
+        this.showLetterboxMask = other.showLetterboxMask;
+        this.letterboxAlpha = other.letterboxAlpha;
+        this.showCenterCross = other.showCenterCross;
+        this.showRuleOfThirds = other.showRuleOfThirds;
+        this.showSafeAreas = other.showSafeAreas;
+        this.actionSafe = other.actionSafe;
+        this.titleSafe = other.titleSafe;
+        this.autoClamp = other.autoClamp;
+        clampIfNeeded();
     }
 
     @Override
@@ -466,7 +478,11 @@ public class CameraViewportProfile {
     }
 
     public void setActionSafe(float actionSafe) {
+        if (!Float.isFinite(actionSafe)) return;
         this.actionSafe = actionSafe;
+        if (autoClamp && this.actionSafe < this.titleSafe) {
+            this.titleSafe = this.actionSafe;
+        }
         clampIfNeeded();
     }
 
@@ -475,7 +491,11 @@ public class CameraViewportProfile {
     }
 
     public void setTitleSafe(float titleSafe) {
+        if (!Float.isFinite(titleSafe)) return;
         this.titleSafe = titleSafe;
+        if (autoClamp && this.titleSafe > this.actionSafe) {
+            this.actionSafe = this.titleSafe;
+        }
         clampIfNeeded();
     }
 

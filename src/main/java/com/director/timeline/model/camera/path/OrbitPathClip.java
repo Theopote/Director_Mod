@@ -252,7 +252,10 @@ public class OrbitPathClip extends CameraPathClip {
     }
     
     public void setHeight(float height) {
-        this.height = height;
+        if (!Float.isFinite(height)) {
+            return;
+        }
+        this.height = Math.clamp(height, -10000f, 10000f);
     }
     
     /**

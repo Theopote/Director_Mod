@@ -65,7 +65,7 @@ public class CameraKeyframe implements TimelineSelectable {
     private String name;
     private float time;
     private Vector3f position;
-    private Vector3f rotation; // 偏航、俯仰、翻滚（度）
+    private Vector3f rotation; // 俯仰(x=Pitch)、偏航(y=Yaw)、翻滚(z=Roll)（度）
     private float fov;
     private float nearPlane;
     private float farPlane;
@@ -126,7 +126,11 @@ public class CameraKeyframe implements TimelineSelectable {
     
     // Getters and Setters
     public float getTime() { return time; }
-    public void setTime(float time) { this.time = time; }
+    public void setTime(float time) {
+        if (Float.isFinite(time)) {
+            this.time = Math.max(0f, time);
+        }
+    }
     
     public Vector3f getPosition() { return position; }
     public void setPosition(Vector3f position) {
@@ -139,13 +143,25 @@ public class CameraKeyframe implements TimelineSelectable {
     }
     
     public float getFov() { return fov; }
-    public void setFov(float fov) { this.fov = fov; }
+    public void setFov(float fov) {
+        if (Float.isFinite(fov)) {
+            this.fov = Math.clamp(fov, 5.0f, 170.0f);
+        }
+    }
     
     public float getNearPlane() { return nearPlane; }
-    public void setNearPlane(float nearPlane) { this.nearPlane = nearPlane; }
+    public void setNearPlane(float nearPlane) {
+        if (Float.isFinite(nearPlane)) {
+            this.nearPlane = Math.max(0.001f, nearPlane);
+        }
+    }
     
     public float getFarPlane() { return farPlane; }
-    public void setFarPlane(float farPlane) { this.farPlane = farPlane; }
+    public void setFarPlane(float farPlane) {
+        if (Float.isFinite(farPlane)) {
+            this.farPlane = Math.max(0.1f, farPlane);
+        }
+    }
 
     public KeyType getKeyType() {
         return keyType;
@@ -237,10 +253,38 @@ public class CameraKeyframe implements TimelineSelectable {
     public void setDepthOfFieldEnabled(boolean enabled) { this.depthOfFieldEnabled = enabled; }
     
     public float getFocusDistance() { return focusDistance; }
-    public void setFocusDistance(float distance) { this.focusDistance = distance; }
+    public void setFocusDistance(float distance) {
+        if (Float.isFinite(distance)) {
+            this.focusDistance = Math.max(0f, distance);
+        }
+    }
     
     public float getAperture() { return aperture; }
-    public void setAperture(float aperture) { this.aperture = aperture; }
+    public void setAperture(float aperture) {
+        if (Float.isFinite(aperture)) {
+            this.aperture = Math.clamp(aperture, 0.01f, 64.0f);
+        }
+    }
+    /** Copies all mutable fields from another snapshot (used for Undo/Redo). */
+    public void copyFrom(CameraKeyframe other) {
+        if (other == null) return;
+        this.name = other.name;
+        this.time = other.time;
+        this.position = new Vector3f(other.position);
+        this.rotation = new Vector3f(other.rotation);
+        this.fov = other.fov;
+        this.nearPlane = other.nearPlane;
+        this.farPlane = other.farPlane;
+        this.keyType = other.keyType;
+        this.segmentType = other.segmentType;
+        this.rotationInterpolation = other.rotationInterpolation;
+        this.bezierInHandle = new Vector3f(other.bezierInHandle);
+        this.bezierOutHandle = new Vector3f(other.bezierOutHandle);
+        this.handleMode = other.handleMode;
+        this.depthOfFieldEnabled = other.depthOfFieldEnabled;
+        this.focusDistance = other.focusDistance;
+        this.aperture = other.aperture;
+    }
     /** Detached authoring snapshot used by non-playback queries. */
     public CameraKeyframe copy() {
         CameraKeyframe copy=new CameraKeyframe(getName(),getTime());

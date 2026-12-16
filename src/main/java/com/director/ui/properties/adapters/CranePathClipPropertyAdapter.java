@@ -50,6 +50,9 @@ public class CranePathClipPropertyAdapter implements IPropertyAdapter<CranePathC
     
     // ⭐ 性能优化：跟踪滑动条拖动状态，避免拖动时频繁调用 markDirty()
     private boolean wasHeightDeltaSliderActive = false;
+    private boolean editingThisFrame = false;
+    private final ImBoolean alignBuffer = new ImBoolean(true);
+    private CameraInspectorSupport.PathClipSnapshot undoBefore = null;
     
     @Override
     public Class<CranePathClip> getTargetType() {
@@ -79,8 +82,13 @@ public class CranePathClipPropertyAdapter implements IPropertyAdapter<CranePathC
             
             // ⭐ 重置滑动条拖动状态（切换 clip 时）
             wasHeightDeltaSliderActive = false;
+            undoBefore = null;
         }
         
+        var ownerTrack = CameraInspectorSupport.findOwnerTrack(clip);
+        boolean disabled = CameraInspectorSupport.isEditingDisabled(ownerTrack);
+        var frameBefore = CameraInspectorSupport.PathClipSnapshot.capture(clip);
+        editingThisFrame = false;
         boolean modified = false;
         
         // ⭐ 实时预览：检查播放头是否在当前 clip 上
@@ -90,25 +98,47 @@ public class CranePathClipPropertyAdapter implements IPropertyAdapter<CranePathC
         renderHeader(clip);
         ImGui.separator();
         
-        // ========== Timing ==========
-        modified |= renderTiming(clip);
-        ImGui.separator();
+        ImGui.beginDisabled(disabled);
+        try {
+            // ========== Timing ==========
+            modified |= renderTiming(clip);
+            ImGui.separator();
+            
+            // ========== Motion ==========
+            modified |= renderMotionSection(clip);
+            ImGui.separator();
+            
+            // ========== Advanced ==========
+            modified |= renderAdvancedSection(clip);
+            if (Card.begin("camera.crane.target_section",
+                    CameraPropertyAdapterI18n.tr("gui.director.camera.look_at_actor"), false)) {
+                modified |= CameraLookAtActorProperty.render(clip);
+            }
+            Card.end();
+        } finally {
+            ImGui.endDisabled();
+        }
         
-        // ========== Motion ==========
-        modified |= renderMotionSection(clip);
-        ImGui.separator();
-        
-        // ========== Advanced ==========
-        modified |= renderAdvancedSection(clip);
-        modified |= CameraLookAtActorProperty.render(clip);
+        if (editingThisFrame && undoBefore == null) {
+            undoBefore = frameBefore;
+        }
         
         // ⭐ 性能优化：如果值被外部修改，同步更新缓存
-        if (!modified) {
+        if (!modified && !editingThisFrame) {
             syncCacheFromClip(clip);
         }
         
-        // ⭐ 实时预览：如果参数被修改且播放头在当前 clip 上，立即更新摄像机
-        if (modified && isPlayheadOnClip) {
+        if (modified) {
+            var before = undoBefore != null ? undoBefore : frameBefore;
+            var after = CameraInspectorSupport.PathClipSnapshot.capture(clip);
+            undoBefore = null;
+            CameraInspectorSupport.recordStateChange("Edit crane camera clip",
+                    () -> before.restoreTo(clip), () -> after.restoreTo(clip));
+            TimelineCameraController.getInstance().onKeyframeChanged();
+        }
+        
+        // ⭐ 实时预览：拖拽中或提交时更新预览
+        if ((modified || editingThisFrame) && isPlayheadOnClip) {
             updateCameraPreview(clip);
         }
         
@@ -166,46 +196,29 @@ public class CranePathClipPropertyAdapter implements IPropertyAdapter<CranePathC
         
         if (Card.begin("camera.crane.motion_section", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.MOTION_SECTION))) {
             ImGui.indent();
-            // ⭐ 方向提示：在 slider 上方显示升降语义
+            // 方向提示独立占一行，避免被 PropertyRow.field(-1f) 挤出屏幕
             String downLabel = Icons.ARROW_DOWN + " " + CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Crane.DOWN);
             String upLabel = CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Crane.UP) + " " + Icons.ARROW_UP;
-            ImGui.textDisabled(downLabel);
-            ImGui.sameLine();
-            
-            // 计算可用宽度，使 slider 居中
-            float availableWidth = ImGui.getContentRegionAvailX();
-            float leftTextWidth = ImGui.calcTextSize(downLabel).x;
-            float rightTextWidth = ImGui.calcTextSize(upLabel).x;
-            float spacing = 10f; // 左右间距
-            
-            // 计算 slider 的起始位置（居中）
-            float sliderStartX = ImGui.getCursorPosX() + (availableWidth - leftTextWidth - rightTextWidth - spacing * 2) / 2f;
-            ImGui.setCursorPosX(sliderStartX);
-            
-            // Slider（使用更语义化的 label）
+            ImGui.textDisabled(downLabel + "   |   " + upLabel);
+
             String sliderLabel = CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Crane.HEIGHT_LABEL);
             PropertyRow.field(sliderLabel);
-            boolean heightDeltaSliderChanged = ImGui.sliderFloat("##distance", heightDeltaFloat.getData(), -32f, 32f, "%.1f");
+            boolean heightDeltaSliderChanged = ImGui.dragFloat("##heightDelta", heightDeltaFloat.getData(), 0.1f, -500f, 500f, "%.1f",
+                    imgui.flag.ImGuiSliderFlags.AlwaysClamp);
             boolean isHeightDeltaSliderActive = ImGui.isItemActive();
             
             if (heightDeltaSliderChanged) {
                 clip.setHeightDelta(heightDeltaFloat.get());
-                // ⭐ 性能优化：只在拖动结束时才标记为已修改（触发 markDirty）
-                // 如果滑动条正在被拖动，不标记为 modified，避免频繁触发 markDirty()
+                editingThisFrame = true;
                 if (!isHeightDeltaSliderActive) {
                     modified = true;
                 }
             }
             
-            // ⭐ 检测拖动结束：从 active 变为 inactive
             if (wasHeightDeltaSliderActive && !isHeightDeltaSliderActive) {
-                modified = true; // 拖动结束，标记为已修改
+                modified = true;
             }
             wasHeightDeltaSliderActive = isHeightDeltaSliderActive;
-            
-            // 右侧方向提示
-            ImGui.sameLine();
-            ImGui.textDisabled(upLabel);
             
             // ⭐ 解释性文本：强调 Crane 的构图稳定性
             ImGui.spacing();
@@ -228,10 +241,10 @@ public class CranePathClipPropertyAdapter implements IPropertyAdapter<CranePathC
         
         if (Card.begin("camera.crane.advanced_section", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.ADVANCED_SECTION), false)) {
             ImGui.indent();
-            ImBoolean align = new ImBoolean(clip.isAlignStartToCurrentPosition());
+            alignBuffer.set(clip.isAlignStartToCurrentPosition());
             PropertyRow.label(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.ALIGN_START));
-            if (ImGui.checkbox("##align_start", align)) {
-                clip.setAlignStartToCurrentPosition(align.get());
+            if (ImGui.checkbox("##align_start", alignBuffer)) {
+                clip.setAlignStartToCurrentPosition(alignBuffer.get());
                 modified = true;
             }
             if (ImGui.isItemHovered()) {

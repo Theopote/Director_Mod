@@ -53,6 +53,8 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
     private final ImFloat f2 = new ImFloat();
     private final ImInt i1 = new ImInt();
     private final ImBoolean dofEnabled = new ImBoolean();
+    private CameraKeyframe undoTarget;
+    private CameraKeyframe undoBeforeSnapshot;
 
     @Override
     public boolean renderProperties(CameraKeyframe kf) {
@@ -62,6 +64,14 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
             return false;
         }
 
+        if (undoTarget != kf) {
+            undoTarget = kf;
+            undoBeforeSnapshot = null;
+        }
+        TimelineTrack ownerTrack = CameraInspectorSupport.findOwnerTrack(kf);
+        boolean disabled = CameraInspectorSupport.isEditingDisabled(ownerTrack);
+        CameraKeyframe frameBefore = kf.copy();
+
         AtomicBoolean changed = new AtomicBoolean(false);
         // ⭐ 实时编辑标志：dragFloat/dragFloat3 返回 true 时设为 true（包含拖拽中的值变化）
         AtomicBoolean editing = new AtomicBoolean(false);
@@ -70,18 +80,33 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
         UITheme.title(Icons.CLIPBOARD + " "
                 + CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.TITLE));
 
-        // 渲染各个 UI 区域
-        basicInfoSection(kf, changed);
-        interpolationSection(kf, changed, editing);
-        transformSection(kf, changed, editing);
-        bezierHandleSection(kf, changed, editing);
-        projectionSection(kf, changed, editing);
-        depthOfFieldSection(kf, changed, editing);
+        ImGui.beginDisabled(disabled);
+        try {
+            // 渲染各个 UI 区域
+            basicInfoSection(kf, ownerTrack, changed, editing);
+            interpolationSection(kf, changed, editing);
+            transformSection(kf, changed, editing);
+            bezierHandleSection(kf, ownerTrack, changed, editing);
+            projectionSection(kf, changed, editing);
+            depthOfFieldSection(kf, changed, editing);
+        } finally {
+            ImGui.endDisabled();
+        }
+
+        if (editing.get() && undoBeforeSnapshot == null) {
+            undoBeforeSnapshot = frameBefore;
+        }
 
         // ---------------------------------------------------------------------------------
-        // 性能优化：只有在鼠标松开时才刷新 PathManager
+        // 性能优化：只有在鼠标松开时才刷新 PathManager 并记录撤销命令
         // ---------------------------------------------------------------------------------
         if (changed.get()) {
+            CameraKeyframe before = undoBeforeSnapshot != null ? undoBeforeSnapshot : frameBefore;
+            CameraKeyframe after = kf.copy();
+            undoBeforeSnapshot = null;
+            CameraInspectorSupport.recordStateChange("Edit camera keyframe",
+                    () -> { kf.copyFrom(before); CameraInspectorSupport.refreshCameraAfterEdit(); },
+                    () -> { kf.copyFrom(after); CameraInspectorSupport.refreshCameraAfterEdit(); });
             TimelineCameraController.getInstance().onKeyframeChanged();
         }
 
@@ -98,20 +123,23 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
     // ============================================================================
     // ① 基础信息（时间、关键帧类型）
     // ============================================================================
-    private void basicInfoSection(CameraKeyframe kf, AtomicBoolean changed) {
+    private void basicInfoSection(CameraKeyframe kf, TimelineTrack ownerTrack, AtomicBoolean changed, AtomicBoolean editing) {
         if (!Card.begin("camera.keyframe.section_basic", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.SECTION_BASIC))) { Card.end(); return; }
         try {
 
+            var model = CameraInspectorSupport.findModel();
+            float maxTime = model != null && model.getDuration() > 0f ? model.getDuration() : 10000f;
 
             // ----- 时间 -----
             f1.set(kf.getTime());
             if (dragFloat(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.TIME),
-                    f1, 0.02f, 0f, 10000f, "%.2f")) {
-                float clampedTime = clampTimeToOwnerClip(kf, f1.get());
+                    f1, 0.02f, 0f, maxTime, "%.2f")) {
+                float clampedTime = clampTimeToOwnerClip(kf, ownerTrack, Math.clamp(f1.get(), 0f, maxTime));
                 if (Math.abs(clampedTime - f1.get()) > 0.0001f) {
                     f1.set(clampedTime);
                 }
                 kf.setTime(clampedTime);
+                editing.set(true);
             }
             if (ImGui.isItemDeactivatedAfterEdit()) changed.set(true);
             tooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.TIME_TOOLTIP));
@@ -125,8 +153,8 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
                     i1, keyTypeLabels)) {
                 kf.setKeyType(CameraKeyframe.KeyType.values()[i1.get()]);
                 changed.set(true);
+                editing.set(true);
             }
-            if (ImGui.isItemDeactivatedAfterEdit()) changed.set(true);
             tooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.KEY_TYPE_TOOLTIP));
 
         } finally {
@@ -134,22 +162,11 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
         }
     }
 
-    private float clampTimeToOwnerClip(CameraKeyframe keyframe, float time) {
-        TimelineTrack activeTrack = TimelineCameraController.getInstance().getActiveCameraTrack();
-        if (activeTrack != null) {
-            CustomPathClip ownerClip = activeTrack.findCustomPathClipForKeyframe(keyframe);
+    private float clampTimeToOwnerClip(CameraKeyframe keyframe, TimelineTrack ownerTrack, float time) {
+        if (ownerTrack != null) {
+            CustomPathClip ownerClip = ownerTrack.findCustomPathClipForKeyframe(keyframe);
             if (ownerClip != null) {
                 return Math.max(ownerClip.getStartTime(), Math.min(ownerClip.getEndTime(), time));
-            }
-        }
-        var model = TimelineCameraController.getInstance().getTimelineModel();
-        if (model != null) {
-            for (TimelineTrack track : model.getTracks()) {
-                if (track == null) continue;
-                CustomPathClip ownerClip = track.findCustomPathClipForKeyframe(keyframe);
-                if (ownerClip != null) {
-                    return Math.max(ownerClip.getStartTime(), Math.min(ownerClip.getEndTime(), time));
-                }
             }
         }
         return time;
@@ -172,7 +189,6 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
                 changed.set(true);
                 editing.set(true);
             }
-            if (ImGui.isItemDeactivatedAfterEdit()) changed.set(true);
             tooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.POSITION_CURVE_TOOLTIP));
 
             ImGui.spacing();
@@ -186,7 +202,6 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
                 changed.set(true);
                 editing.set(true);
             }
-            if (ImGui.isItemDeactivatedAfterEdit()) changed.set(true);
             tooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.ROTATION_CURVE_TOOLTIP));
 
         } finally {
@@ -208,9 +223,9 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
                 boolean ok = com.director.ui.camera.path.CameraCaptureFeedback.capture(kf);
                 if (ok) {
                     changed.set(true);
+                    editing.set(true);
                 }
             }
-            if (ImGui.isItemDeactivatedAfterEdit()) changed.set(true);
             tooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.CAPTURE_TOOLTIP));
 
             ImGui.spacing();
@@ -224,11 +239,22 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
 
             ImGui.spacing();
 
-            // ----- Rotation -----
+            // ----- Rotation (Pitch clamped to [-90, 90], Yaw, Roll + Reset Roll) -----
             if (vector3(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.ROTATION),
-                    kf.getRotation(), kf::setRotation, 0.1f,
+                    kf.getRotation(),
+                    v -> kf.setRotation(new Vector3f(Math.clamp(v.x, -90f, 90f), v.y, v.z)),
+                    0.1f,
                     CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.ROTATION_TOOLTIP), editing)) {
                 changed.set(true);
+            }
+            if (Math.abs(kf.getRotation().z) > 0.01f) {
+                UITheme.spacingSmall();
+                if (ImGui.smallButton("Reset Roll (0°)##reset_cam_roll")) {
+                    Vector3f r = kf.getRotation();
+                    kf.setRotation(new Vector3f(r.x, r.y, 0f));
+                    editing.set(true);
+                    changed.set(true);
+                }
             }
 
         } finally {
@@ -239,9 +265,13 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
     // ============================================================================
     // ④ 控制柄（Bezier Handles）
     // ============================================================================
-    private void bezierHandleSection(CameraKeyframe kf, AtomicBoolean changed, AtomicBoolean editing) {
+    private void bezierHandleSection(CameraKeyframe kf, TimelineTrack ownerTrack, AtomicBoolean changed, AtomicBoolean editing) {
+        boolean inheritedBezier = kf.getSegmentPathType() == CameraKeyframe.SegmentPathType.DEFAULT
+                && ownerTrack != null
+                && ownerTrack.getCameraDefaultInterpolation() == CameraKeyframe.SegmentPathType.BEZIER;
         boolean show = kf.getSegmentPathType() == CameraKeyframe.SegmentPathType.BEZIER
-                || kf.getKeyType() == CameraKeyframe.KeyType.MANUAL_BEZIER;
+                || kf.getKeyType() == CameraKeyframe.KeyType.MANUAL_BEZIER
+                || inheritedBezier;
         
         if (!Card.beginIf(show, "camera.keyframe.section_bezier", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.SECTION_BEZIER))) { Card.end(); return; }
         try {
@@ -254,8 +284,8 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
                     i1, modeLabels)) {
                 kf.setHandleMode(CameraKeyframe.HandleMode.values()[i1.get()]);
                 changed.set(true);
+                editing.set(true);
             }
-            if (ImGui.isItemDeactivatedAfterEdit()) changed.set(true);
             tooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.HANDLE_MODE_TOOLTIP));
 
             ImGui.spacing();
@@ -268,50 +298,40 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
                 return;
             }
 
-            // In handle
+            // In handle (ALIGNED mode mirrors Out handle live during drag)
             boolean inChanged = vector3(
                     CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.HANDLE_IN),
-                    kf.getBezierInHandle(), kf::setBezierInHandle, 0.05f,
+                    kf.getBezierInHandle(),
+                    v -> {
+                        kf.setBezierInHandle(v);
+                        if (kf.getHandleMode() == CameraKeyframe.HandleMode.ALIGNED && v.lengthSquared() > 0.0001f) {
+                            kf.setBezierOutHandle(new Vector3f(v).negate());
+                        }
+                    },
+                    0.05f,
                     CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.HANDLE_AUTO_GENERATED_HINT),
                     editing);
-        
             if (inChanged) {
                 changed.set(true);
-            
-                // ALIGNED 模式：修改 In 时，自动对齐 Out
-                if (kf.getHandleMode() == CameraKeyframe.HandleMode.ALIGNED) {
-                    Vector3f in = kf.getBezierInHandle();
-                    Vector3f out = kf.getBezierOutHandle();
-                    // 如果 In 不为零，将 Out 设置为 In 的反方向
-                    if (in.lengthSquared() > 0.0001f) {
-                        out.set(in).negate();
-                        kf.setBezierOutHandle(out);
-                    }
-                }
             }
 
             ImGui.spacing();
 
-            // Out handle
+            // Out handle (ALIGNED mode mirrors In handle live during drag)
             boolean outChanged = vector3(
                     CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.HANDLE_OUT),
-                    kf.getBezierOutHandle(), kf::setBezierOutHandle, 0.05f,
+                    kf.getBezierOutHandle(),
+                    v -> {
+                        kf.setBezierOutHandle(v);
+                        if (kf.getHandleMode() == CameraKeyframe.HandleMode.ALIGNED && v.lengthSquared() > 0.0001f) {
+                            kf.setBezierInHandle(new Vector3f(v).negate());
+                        }
+                    },
+                    0.05f,
                     CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.HANDLE_AUTO_GENERATED_HINT),
                     editing);
-        
             if (outChanged) {
                 changed.set(true);
-            
-                // ALIGNED 模式：修改 Out 时，自动对齐 In
-                if (kf.getHandleMode() == CameraKeyframe.HandleMode.ALIGNED) {
-                    Vector3f in = kf.getBezierInHandle();
-                    Vector3f out = kf.getBezierOutHandle();
-                    // 如果 Out 不为零，将 In 设置为 Out 的反方向
-                    if (out.lengthSquared() > 0.0001f) {
-                        in.set(out).negate();
-                        kf.setBezierInHandle(in);
-                    }
-                }
             }
 
             ImGui.spacing();
@@ -331,46 +351,55 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
         try {
 
 
-            // FOV
+            // FOV (安全范围 5°..170° + 常用焦段预设)
             f1.set(kf.getFov());
             if (dragFloat(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.FOV),
-                    f1, 0.1f, 1f, 180f, "%.1f°")) {
+                    f1, 0.1f, 5f, 170f, "%.1f°")) {
                 kf.setFov(f1.get());
-                editing.set(true); // ⭐ 拖拽中实时预览
-                // 只在鼠标松开时才标记为 changed，避免拖动时频繁刷新 PathManager
+                editing.set(true);
             }
             if (ImGui.isItemDeactivatedAfterEdit()) changed.set(true);
             tooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.FOV_TOOLTIP));
 
+            float[] fovPresets = {35f, 50f, 70f, 90f, 110f};
+            for (int p = 0; p < fovPresets.length; p++) {
+                if (p > 0) ImGui.sameLine();
+                if (ImGui.smallButton(String.format("%.0f°##kf_fov_%d", fovPresets[p], p))) {
+                    kf.setFov(fovPresets[p]);
+                    editing.set(true);
+                    changed.set(true);
+                }
+            }
+
             ImGui.spacing();
 
-            // near plane
+            // near plane (自动推挤 far >= near + 0.1)
             f1.set(kf.getNearPlane());
             if (dragFloat(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.NEAR),
-                    f1, 0.001f, 0.001f, 10f, "%.3f")) {
-                kf.setNearPlane(f1.get());
-                editing.set(true); // ⭐ 拖拽中实时预览
+                    f1, 0.01f, 0.05f, 10f, "%.3f")) {
+                float near = Math.clamp(f1.get(), 0.05f, 10f);
+                kf.setNearPlane(near);
+                if (kf.getFarPlane() < near + 0.1f) {
+                    kf.setFarPlane(near + 0.1f);
+                }
+                editing.set(true);
             }
             if (ImGui.isItemDeactivatedAfterEdit()) changed.set(true);
             tooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.NEAR_TOOLTIP));
 
             ImGui.spacing();
 
-            // far plane
+            // far plane (自动保证 far >= near + 0.1)
+            float minFar = Math.max(1f, kf.getNearPlane() + 0.1f);
             f2.set(kf.getFarPlane());
             if (dragFloat(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.FAR),
-                    f2, 0.1f, 1f, 10000f, "%.1f")) {
-                kf.setFarPlane(f2.get());
-                editing.set(true); // ⭐ 拖拽中实时预览
+                    f2, 1.0f, minFar, 10000f, "%.1f")) {
+                float far = Math.clamp(f2.get(), minFar, 10000f);
+                kf.setFarPlane(far);
+                editing.set(true);
             }
             if (ImGui.isItemDeactivatedAfterEdit()) changed.set(true);
             tooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.FAR_TOOLTIP));
-
-            // near < far 校验
-            if (kf.getNearPlane() >= kf.getFarPlane()) {
-                UITheme.label(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.NEAR_FAR_WARNING),
-                        UITheme.DarkTheme.TEXT_WARNING);
-            }
 
         } finally {
             Card.end();
@@ -391,34 +420,44 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
             if (ImGui.checkbox("##dof_enabled",
                     dofEnabled)) {
                 kf.setDepthOfFieldEnabled(dofEnabled.get());
+                editing.set(true);
                 changed.set(true);
             }
-            if (ImGui.isItemDeactivatedAfterEdit()) changed.set(true);
             tooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.DOF_TOOLTIP));
 
             if (!dofEnabled.get()) {
-
                 return;
             }
 
-            // 焦距
-            f1.set(kf.getFocusDistance());
-            if (dragFloat(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.FOCUS),
-                    f1, 0.05f, 0f, 2000f, "%.2f")) {
+            // 焦距（对数拖动，兼顾近景与远景，并提供准星测距按钮）
+            float minFocus = Math.max(0.1f, kf.getNearPlane());
+            float maxFocus = Math.max(minFocus + 1f, Math.min(2000f, kf.getFarPlane()));
+            f1.set(Math.clamp(kf.getFocusDistance(), minFocus, maxFocus));
+            if (dragFloatLog(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.FOCUS),
+                    f1, 0.05f, minFocus, maxFocus, "%.2f")) {
                 kf.setFocusDistance(f1.get());
-                editing.set(true); // ⭐ 拖拽中实时预览
+                editing.set(true);
             }
             if (ImGui.isItemDeactivatedAfterEdit()) changed.set(true);
             tooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.FOCUS_TOOLTIP));
 
+            if (ImGui.smallButton(Icons.CROSSHAIR + " Pick Focus##pick_kf_focus")) {
+                float picked = CameraInspectorSupport.pickFocusDistanceFromCrosshair(minFocus, maxFocus);
+                if (Float.isFinite(picked)) {
+                    kf.setFocusDistance(picked);
+                    editing.set(true);
+                    changed.set(true);
+                }
+            }
+
             ImGui.spacing();
 
-            // 光圈
-            f1.set(kf.getAperture());
+            // 光圈（统一 f-stop 区间 [1.4, 22.0]，匹配 camera_dof.fsh 的 12.0 / Aperture）
+            f1.set(Math.clamp(kf.getAperture(), 1.4f, 22.0f));
             if (dragFloat(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.APERTURE),
-                    f1, 0.01f, 0.01f, 10f, "%.2f")) {
+                    f1, 0.1f, 1.4f, 22.0f, "f/%.1f")) {
                 kf.setAperture(f1.get());
-                editing.set(true); // ⭐ 拖拽中实时预览
+                editing.set(true);
             }
             if (ImGui.isItemDeactivatedAfterEdit()) changed.set(true);
             tooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.APERTURE_TOOLTIP));
@@ -441,10 +480,15 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
      * 如果控件未激活，它会使用我们传入的新值更新显示。
      */
     private boolean dragFloat(String label, ImFloat value, float speed, float min, float max, String fmt) {
-        // 返回 changed，让调用者决定何时更新 keyframe
-        // 如果 changed 为 true，说明值已经被修改了（无论是拖动还是输入）
         PropertyRow.field(label);
-        return ImGui.dragFloat("##" + label, value.getData(), speed, min, max, fmt);
+        return ImGui.dragFloat("##" + label, value.getData(), speed, min, max, fmt,
+                imgui.flag.ImGuiSliderFlags.AlwaysClamp);
+    }
+
+    private boolean dragFloatLog(String label, ImFloat value, float speed, float min, float max, String fmt) {
+        PropertyRow.field(label);
+        return ImGui.dragFloat("##" + label, value.getData(), speed, min, max, fmt,
+                imgui.flag.ImGuiSliderFlags.AlwaysClamp | imgui.flag.ImGuiSliderFlags.Logarithmic);
     }
 
     /**

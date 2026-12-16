@@ -73,7 +73,7 @@ public class CameraPropertyAdapter implements IPropertyAdapter<Object> {
                 float[] fov = {currentFOV};
                 PropertyRow.field(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.FOV));
                 if (ImGui.dragFloat("##camera_fov",
-                        fov, 0.5f, 10.0f, 150.0f, "%.1f°")) {
+                        fov, 0.5f, 5.0f, 170.0f, "%.1f°", imgui.flag.ImGuiSliderFlags.AlwaysClamp)) {
                     if (PropertyReflection.setFloat(camera, "fov", "setFov", fov[0])) {
                         modifiedRef[0] = true;
                         LOGGER.debug("[CameraPropertyAdapter] FOV已更新: {}", fov[0]);
@@ -107,8 +107,12 @@ public class CameraPropertyAdapter implements IPropertyAdapter<Object> {
                 float[] nearPlane = {currentNear};
                 PropertyRow.field(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.NEAR));
                 if (ImGui.dragFloat("##camera_near",
-                        nearPlane, 0.01f, 0.01f, 10.0f, "%.2f")) {
+                        nearPlane, 0.01f, 0.05f, 10.0f, "%.2f", imgui.flag.ImGuiSliderFlags.AlwaysClamp)) {
                     if (PropertyReflection.setFloat(camera, "nearPlane", "setNearPlane", nearPlane[0])) {
+                        float farVal = PropertyReflection.getFloat(camera, "farPlane", "getFarPlane", 1000.0f);
+                        if (farVal < nearPlane[0] + 0.1f) {
+                            PropertyReflection.setFloat(camera, "farPlane", "setFarPlane", nearPlane[0] + 0.1f);
+                        }
                         modifiedRef[0] = true;
                         LOGGER.debug("[CameraPropertyAdapter] 近裁剪面已更新: {}", nearPlane[0]);
                     }
@@ -118,10 +122,11 @@ public class CameraPropertyAdapter implements IPropertyAdapter<Object> {
                 }
 
                 float currentFar = PropertyReflection.getFloat(camera, "farPlane", "getFarPlane", 1000.0f);
-                float[] farPlane = {currentFar};
+                float minFar = Math.max(1.0f, nearPlane[0] + 0.1f);
+                float[] farPlane = {Math.max(minFar, currentFar)};
                 PropertyRow.field(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.FAR));
                 if (ImGui.dragFloat("##camera_far",
-                        farPlane, 10.0f, 10.0f, 10000.0f, "%.0f")) {
+                        farPlane, 10.0f, minFar, 10000.0f, "%.0f", imgui.flag.ImGuiSliderFlags.AlwaysClamp)) {
                     if (PropertyReflection.setFloat(camera, "farPlane", "setFarPlane", farPlane[0])) {
                         modifiedRef[0] = true;
                         LOGGER.debug("[CameraPropertyAdapter] 远裁剪面已更新: {}", farPlane[0]);
@@ -147,45 +152,38 @@ public class CameraPropertyAdapter implements IPropertyAdapter<Object> {
                     ImGui.setTooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.DOF_TOOLTIP));
                 }
 
-                float currentFocus = PropertyReflection.getFloat(camera, "focusDistance", "getFocusDistance", 10.0f);
-                float[] focusDistance = {currentFocus};
-                PropertyRow.field(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.FOCUS));
-                if (ImGui.dragFloat("##camera_focus",
-                        focusDistance, 0.5f, 0.1f, 1000.0f, "%.1f")) {
-                    if (PropertyReflection.setFloat(camera, "focusDistance", "setFocusDistance", focusDistance[0])) {
-                        modifiedRef[0] = true;
-                        LOGGER.debug("[CameraPropertyAdapter] 焦距已更新: {}", focusDistance[0]);
+                ImGui.beginDisabled(!enableDOF.get());
+                try {
+                    float currentFocus = PropertyReflection.getFloat(camera, "focusDistance", "getFocusDistance", 10.0f);
+                    float[] focusDistance = {currentFocus};
+                    PropertyRow.field(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.FOCUS));
+                    if (ImGui.dragFloat("##camera_focus",
+                            focusDistance, 0.5f, 0.1f, 2000.0f, "%.1f",
+                            imgui.flag.ImGuiSliderFlags.AlwaysClamp | imgui.flag.ImGuiSliderFlags.Logarithmic)) {
+                        if (PropertyReflection.setFloat(camera, "focusDistance", "setFocusDistance", focusDistance[0])) {
+                            modifiedRef[0] = true;
+                            LOGGER.debug("[CameraPropertyAdapter] 焦距已更新: {}", focusDistance[0]);
+                        }
                     }
-                }
-                if (ImGui.isItemHovered()) {
-                    ImGui.setTooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.FOCUS_TOOLTIP));
-                }
+                    if (ImGui.isItemHovered()) {
+                        ImGui.setTooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.FOCUS_TOOLTIP));
+                    }
 
-                float currentAperture = PropertyReflection.getFloat(camera, "aperture", "getAperture", 2.8f);
-                float[] aperture = {currentAperture};
-                PropertyRow.field(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.APERTURE));
-                if (ImGui.dragFloat("##camera_aperture",
-                        aperture, 0.1f, 1.4f, 22.0f, "f/%.1f")) {
-                    if (PropertyReflection.setFloat(camera, "aperture", "setAperture", aperture[0])) {
-                        modifiedRef[0] = true;
-                        LOGGER.debug("[CameraPropertyAdapter] 光圈已更新: {}", aperture[0]);
+                    float currentAperture = PropertyReflection.getFloat(camera, "aperture", "getAperture", 2.8f);
+                    float[] aperture = {currentAperture};
+                    PropertyRow.field(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.APERTURE));
+                    if (ImGui.dragFloat("##camera_aperture",
+                            aperture, 0.1f, 1.4f, 22.0f, "f/%.1f", imgui.flag.ImGuiSliderFlags.AlwaysClamp)) {
+                        if (PropertyReflection.setFloat(camera, "aperture", "setAperture", aperture[0])) {
+                            modifiedRef[0] = true;
+                            LOGGER.debug("[CameraPropertyAdapter] 光圈已更新: {}", aperture[0]);
+                        }
                     }
-                }
-                if (ImGui.isItemHovered()) {
-                    ImGui.setTooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.APERTURE_TOOLTIP));
-                }
-
-                int currentBokeh = PropertyReflection.getInt(camera, "bokehQuality", "getBokehQuality", 2);
-                int[] bokehQuality = {currentBokeh};
-                if (ImGui.dragInt(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.BOKEH),
-                        bokehQuality, 1.0f, 0, 5)) {
-                    if (PropertyReflection.setInt(camera, "bokehQuality", "setBokehQuality", bokehQuality[0])) {
-                        modifiedRef[0] = true;
-                        LOGGER.debug("[CameraPropertyAdapter] 散景质量已更新: {}", bokehQuality[0]);
+                    if (ImGui.isItemHovered()) {
+                        ImGui.setTooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.APERTURE_TOOLTIP));
                     }
-                }
-                if (ImGui.isItemHovered()) {
-                    ImGui.setTooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.BOKEH_TOOLTIP));
+                } finally {
+                    ImGui.endDisabled();
                 }
             }
             Card.end();
