@@ -52,27 +52,28 @@ public final class ActorSpawnPresetPropertyUI {
     }
     private static ActorPresetBinding renderScopeButtons(ActorPresetBinding binding,RigDefinition rig,ActorClipInspectorGesture gesture) {
         var result=binding;
-        float available=Math.max(1,ImGui.getContentRegionAvailX());
-        float rowEnd=ImGui.getCursorScreenPosX()+available;
-        boolean first=true;
-        for(var scope:ActorPresetScope.values()) {
-            String scopeLabel = presetText("scope_" + scope.name().toLowerCase(Locale.ROOT));
-            float width=Math.min(available,ImGui.calcTextSize(scopeLabel).x+ImGui.getStyle().getFramePaddingX()*2);
-            if(!first && ImGui.getItemRectMaxX()+ImGui.getStyle().getItemSpacingX()+width<=rowEnd) ImGui.sameLine();
-            first=false;
-            boolean selected=scope.matches(result,rig);
-            if(selected) ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button,ImGui.getColorU32(imgui.flag.ImGuiCol.ButtonActive));
-            ImGui.beginDisabled(!scope.supported(rig));
-            if(ImGui.button(scopeLabel+"##presetScope"+scope.name(),width,0)) {
-                result=scope.apply(result,rig);gesture.requestCommit();
+        var scopes = ActorPresetScope.values();
+        if (ImGui.beginTable("##presetScopeTable", scopes.length, imgui.flag.ImGuiTableFlags.SizingStretchSame)) {
+            ImGui.tableNextRow();
+            for (var scope : scopes) {
+                ImGui.tableNextColumn();
+                String scopeLabel = presetText("scope_" + scope.name().toLowerCase(Locale.ROOT));
+                boolean selected = scope.matches(result, rig);
+                if (selected) ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, ImGui.getColorU32(imgui.flag.ImGuiCol.ButtonActive));
+                ImGui.beginDisabled(!scope.supported(rig));
+                if (ImGui.button(scopeLabel + "##presetScope" + scope.name(), -1f, 0f)) {
+                    result = scope.apply(result, rig);
+                    gesture.requestCommit();
+                }
+                ImGui.endDisabled();
+                if (selected) ImGui.popStyleColor();
+                if (!scope.supported(rig) && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled))
+                    ImGui.setTooltip(presetText("scope_unavailable"));
             }
-            ImGui.endDisabled();
-            if(selected) ImGui.popStyleColor();
-            if(!scope.supported(rig) && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled))
-                ImGui.setTooltip(presetText("scope_unavailable"));
+            ImGui.endTable();
         }
         var resolved = result;
-        if (Arrays.stream(ActorPresetScope.values()).noneMatch(scope -> scope.matches(resolved, rig)))
+        if (Arrays.stream(scopes).noneMatch(scope -> scope.matches(resolved, rig)))
             ImGui.textDisabled(presetText("scope_custom_hint"));
         return result;
     }

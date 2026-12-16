@@ -3545,5 +3545,14 @@
   "gui.director.video_export.error.alpha_format": "MP4 cannot retain alpha. Use PNG or WebM.",
   "gui.director.video_export.error.webm_extension": "WebM output must use the .webm extension.",
   "gui.director.video_export.sequence_archive": "A new sequence archives the previous folder without deleting it. To resume, cancel and select Resume existing PNG sequence.",
-  "gui.director.video_export.new_sequence_archive": "Archive and start new"
+  "gui.director.video_export.new_sequence_archive": "Archive and start new",
+  "gui.director.actor.preset.error.select_required": "Please select an actor clip and an animation.",
+  "gui.director.actor.preset.error.same_action_override": "Secondary preset uses the same animation in Override mode and competes for the same bone channels. Switch to Additive, clear channels, or pick another action.",
+  "gui.director.actor.preset.error.overlap_bones": "Primary and secondary presets use the same animation to override overlapping bones and channels. Adjust scope, blend mode, or action.",
+  "gui.director.actor.preset.error.static_pose_misplaced": "Apply static poses to the current frame in the Pose panel.",
+  "gui.director.actor.preset.error.manual_collision": "This clip's manual correction animation cannot also be bound as a preset. Duplicate it or choose another action.",
+  "gui.director.actor.preset.error.incompatible": "Animation does not exist or is incompatible with the actor's rig.",
+  "gui.director.actor.panel.tab_actors": "Actors & Groups",
+  "gui.director.actor.panel.tab_paths": "Path Library",
+  "gui.director.actor.assets.compatible_only": "Show only compatible with current actor"
 }

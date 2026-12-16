@@ -3545,5 +3545,14 @@
   "gui.director.video_export.error.alpha_format": "MP4 不支持透明背景，请使用 PNG 或 WebM。",
   "gui.director.video_export.error.webm_extension": "WebM 输出路径必须以 .webm 结尾。",
   "gui.director.video_export.sequence_archive": "新建序列将归档同名旧目录，旧结果不会删除；续导请取消并勾选“继续已有 PNG 序列”。",
-  "gui.director.video_export.new_sequence_archive": "归档并新建"
+  "gui.director.video_export.new_sequence_archive": "归档并新建",
+  "gui.director.actor.preset.error.select_required": "请选择演员片段和动作",
+  "gui.director.actor.preset.error.same_action_override": "第二预设与主动作相同且为覆盖混合时会抢夺同一骨骼通道。请改用叠加、清空通道，或选择另一个动作。",
+  "gui.director.actor.preset.error.overlap_bones": "主预设与第二预设使用同一动作覆盖相同骨骼和通道。请调整作用域、混合方式或动作。",
+  "gui.director.actor.preset.error.static_pose_misplaced": "静态姿态请在「姿态」中应用到当前帧。",
+  "gui.director.actor.preset.error.manual_collision": "这是本片段的手工修正动画，不能同时作为预设；请先复制动画或选择其他动作。",
+  "gui.director.actor.preset.error.incompatible": "动作不存在或与演员骨架不兼容",
+  "gui.director.actor.panel.tab_actors": "演员与分组",
+  "gui.director.actor.panel.tab_paths": "路径库",
+  "gui.director.actor.assets.compatible_only": "仅显示兼容当前演员"
 }

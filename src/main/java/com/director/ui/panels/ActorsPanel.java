@@ -48,11 +48,11 @@ public final class ActorsPanel extends AbstractPanel {
     @Override
     protected void doRender() {
         if (ImGui.beginTabBar("##actorPanelTabs")) {
-            if (ImGui.beginTabItem("演员与分组")) {
+            if (ImGui.beginTabItem(ActorPropertyAdapterI18n.tr("gui.director.actor.panel.tab_actors"))) {
                 renderActorProjectSection();
                 ImGui.endTabItem();
             }
-            if (ImGui.beginTabItem("路径库")) {
+            if (ImGui.beginTabItem(ActorPropertyAdapterI18n.tr("gui.director.actor.panel.tab_paths"))) {
                 actorPathLibraryPanel.render();
                 ImGui.endTabItem();
             }

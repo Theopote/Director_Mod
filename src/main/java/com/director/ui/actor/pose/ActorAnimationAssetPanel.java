@@ -34,7 +34,10 @@ public final class ActorAnimationAssetPanel {
     private static String message = "";
     private static TimelineModel ownerModel;
     private static UUID ownerActor;
+    private static final java.util.Map<UUID, FilterState> actorFilterStates = new java.util.HashMap<>();
     private static final ActorAnimationCatalog.Cache catalogCache=new ActorAnimationCatalog.Cache();
+
+    private record FilterState(String search, int purpose, int source, boolean compatibleOnly) {}
 
     private ActorAnimationAssetPanel() {}
 
@@ -53,14 +56,28 @@ public final class ActorAnimationAssetPanel {
         var settings = ActorAnimationAuthoringSettings.getInstance();
         if (ownerModel != model) {
             ownerModel = model;
+            ownerActor = actorId;
+            actorFilterStates.clear();
             selected = null; selectedBuiltin=null; search.set(""); purposeFilter.set(0); sourceFilter.set(0); compatibleOnly.set(true);
             name.set(""); importId.set(""); message = "";
             targetId.set(ActorAnimationAssetEditing.uniqueId(library, "project:animation"));
         }
         if(!java.util.Objects.equals(ownerActor,actorId)) {
-            ownerActor=actorId; selected=null; selectedBuiltin=null; search.set(""); purposeFilter.set(0); sourceFilter.set(0);
-            compatibleOnly.set(true); name.set(""); importId.set(""); message="";
-            targetId.set(ActorAnimationAssetEditing.uniqueId(library,"project:animation"));
+            if (ownerActor != null) {
+                actorFilterStates.put(ownerActor, new FilterState(search.get(), purposeFilter.get(), sourceFilter.get(), compatibleOnly.get()));
+            }
+            ownerActor = actorId;
+            selected = null; selectedBuiltin = null; name.set(""); importId.set(""); message = "";
+            targetId.set(ActorAnimationAssetEditing.uniqueId(library, "project:animation"));
+            FilterState restored = actorId == null ? null : actorFilterStates.get(actorId);
+            if (restored != null) {
+                search.set(restored.search());
+                purposeFilter.set(restored.purpose());
+                sourceFilter.set(restored.source());
+                compatibleOnly.set(restored.compatibleOnly());
+            } else {
+                search.set(""); purposeFilter.set(0); sourceFilter.set(0); compatibleOnly.set(true);
+            }
         }
         if (selected != null && library.find(selected.id()).orElse(null) != selected) {
             selected = null;
@@ -77,7 +94,7 @@ public final class ActorAnimationAssetPanel {
                 new String[]{I18n.translate("gui.director.actor.assets.source_all"),
                         I18n.translate("gui.director.actor.assets.source_project"),
                         I18n.translate("gui.director.actor.assets.source_builtin")});
-        if(actorId!=null) ImGui.checkbox("仅显示兼容当前演员##assetCompatible",compatibleOnly);
+        if(actorId!=null) ImGui.checkbox(I18n.translate("gui.director.actor.assets.compatible_only") + "##assetCompatible",compatibleOnly);
         var catalog=catalogCache.entries(library,com.director.actor.animation.AnimationLibrary.getInstance(),actor);
         var filterPurposes=com.director.actor.animation.AnimationData.Purpose.values();
         var source=sourceFilter.get()==1?ActorAnimationCatalog.Source.PROJECT:
