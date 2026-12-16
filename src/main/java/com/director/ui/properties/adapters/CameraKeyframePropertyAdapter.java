@@ -136,14 +136,23 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
 
     private float clampTimeToOwnerClip(CameraKeyframe keyframe, float time) {
         TimelineTrack activeTrack = TimelineCameraController.getInstance().getActiveCameraTrack();
-        if (activeTrack == null) {
-            return time;
+        if (activeTrack != null) {
+            CustomPathClip ownerClip = activeTrack.findCustomPathClipForKeyframe(keyframe);
+            if (ownerClip != null) {
+                return Math.max(ownerClip.getStartTime(), Math.min(ownerClip.getEndTime(), time));
+            }
         }
-        CustomPathClip ownerClip = activeTrack.findCustomPathClipForKeyframe(keyframe);
-        if (ownerClip == null) {
-            return time;
+        var model = TimelineCameraController.getInstance().getTimelineModel();
+        if (model != null) {
+            for (TimelineTrack track : model.getTracks()) {
+                if (track == null) continue;
+                CustomPathClip ownerClip = track.findCustomPathClipForKeyframe(keyframe);
+                if (ownerClip != null) {
+                    return Math.max(ownerClip.getStartTime(), Math.min(ownerClip.getEndTime(), time));
+                }
+            }
         }
-        return Math.max(ownerClip.getStartTime(), Math.min(ownerClip.getEndTime(), time));
+        return time;
     }
 
     // ============================================================================

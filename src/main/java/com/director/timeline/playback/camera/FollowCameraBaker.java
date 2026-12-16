@@ -23,7 +23,11 @@ public final class FollowCameraBaker {
 
         var isolated = new TimelineTrack(name, TrackType.CAMERA);
         isolated.setCameraDefaultInterpolation(source.getCameraDefaultInterpolation());
-        isolated.addCameraPathClip(clip.copy());
+        for (var existing : source.getCameraPathClips()) {
+            if (existing == clip || (existing.isEnabled() && existing.getStartTime() < clip.getStartTime())) {
+                isolated.addCameraPathClip(existing.copy());
+            }
+        }
         var sampler = new CameraTrackSampler(CameraAccessor::configuredFov,
                 (id, time) -> com.director.actor.runtime.ActorRuntimeController.getInstance().sampleHistoricalActorEye(id, time));
         sampler.setCameraTrack(isolated);

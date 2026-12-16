@@ -132,15 +132,6 @@ public class OrbitPathClip extends CameraPathClip {
             }
         }
         
-        if (!isActiveAt(timeSeconds)) {
-            // 不在激活时间范围内，返回边界值
-            if (timeSeconds < getStartTime()) {
-                return sampleAtNormalizedTime(0f);
-            } else {
-                return sampleAtNormalizedTime(1f);
-            }
-        }
-        
         float t = getNormalizedTime(timeSeconds);
         return sampleAtNormalizedTime(t);
     }
@@ -159,7 +150,8 @@ public class OrbitPathClip extends CameraPathClip {
         double rad = Math.toRadians(angle);
         
         // 计算位置
-        float distance = endRadius == null ? radius : lerp(radius, endRadius, t);
+        float resolvedEndRadius = (endRadius != null && Float.isFinite(endRadius)) ? Math.max(0.1f, endRadius) : radius;
+        float distance = endRadius == null ? radius : lerp(radius, resolvedEndRadius, t);
         double x = center.x + Math.cos(rad) * distance;
         double z = center.z + Math.sin(rad) * distance;
         
@@ -197,7 +189,7 @@ public class OrbitPathClip extends CameraPathClip {
         if (duration <= 0) {
             return points;
         }
-        int sampleCount = Math.max(minSampleCount, (int) (duration * 10));
+        int sampleCount = Math.max(1, Math.max(minSampleCount, (int) (duration * 10)));
         for (int i = 0; i <= sampleCount; i++) {
             float t = (float) i / sampleCount;
             float timeSeconds = startTime + t * duration;
@@ -232,7 +224,7 @@ public class OrbitPathClip extends CameraPathClip {
     }
     
     public void setRadius(float radius) {
-        this.radius = Math.max(0.1f, radius);
+        this.radius = Float.isFinite(radius) ? Math.max(0.1f, radius) : 0.1f;
     }
     
     public RadiusMode getRadiusMode() {
@@ -449,7 +441,9 @@ public class OrbitPathClip extends CameraPathClip {
         
         // 保存当前的扫过角度（sweep），保持时长语义不变
         float currentSweep = endAngle - startAngle;
-        if (currentSweep < 0) {
+        if (Math.abs(currentSweep) < 0.1f) {
+            currentSweep = 360f;
+        } else if (currentSweep < 0 && Math.abs(currentSweep) < 360f - 0.1f) {
             currentSweep += 360f;
         }
         
@@ -457,12 +451,12 @@ public class OrbitPathClip extends CameraPathClip {
         float oldStartAngle = startAngle;
         float oldEndAngle = endAngle;
         
-        // ⭐ 特殊处理：如果是完整一圈（360°），保持完整一圈
-        if (Math.abs(currentSweep - 360f) < 0.1f) {
+        // ⭐ 特殊处理：如果是完整一圈或多圈（|sweep| >= 360°），保持圈数
+        if (Math.abs(Math.abs(currentSweep) - 360f) < 0.1f) {
             setStartAngle(angleDeg);
             setEndAngle(angleDeg + 360f);
         } else {
-            // 部分扫过，保持扫过角度不变
+            // 部分扫过或多圈扫过，保持扫过角度不变
             setStartAngle(angleDeg);
             setEndAngle(angleDeg + currentSweep);
         }
@@ -608,9 +602,10 @@ public class OrbitPathClip extends CameraPathClip {
         t = Math.max(0f, Math.min(1f, t));
         float sweep = end - start;
 
-        // ⭐ 完整一圈特殊处理（允许 ≈±360° 都算完整一圈）
-        if (Math.abs(Math.abs(sweep) - 360f) < 0.1f) {
-            sweep = clockwise ? -360f : 360f;
+        // ⭐ 完整一圈及多圈特殊处理（允许 |sweep| >= 360° 保持多圈扫过，不归零）
+        if (Math.abs(sweep) >= 360f - 0.1f) {
+            float magnitude = Math.abs(Math.abs(sweep) - 360f) < 0.1f ? 360f : Math.abs(sweep);
+            sweep = clockwise ? -magnitude : magnitude;
         } else {
             // ⭐ 部分扫过：归一化到 [-180°, 180°] 最短路径
             while (sweep > 180f) sweep -= 360f;

@@ -24,6 +24,9 @@ final class CameraPathKeyframeTransformApplier extends TransformApplier {
 
     @Override
     public void applyMove(Vec3d delta) {
+        if (controller.isActiveTrackLocked()) {
+            return;
+        }
         CameraKeyframe keyframe = controller.getSelectedKeyframe();
         if (keyframe == null || delta == null || delta.lengthSquared() < 1.0e-12) {
             return;

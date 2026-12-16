@@ -17,6 +17,10 @@ public final class ActorCameraShakeSampler {
             if(owner.isMuted() || track==null) continue;
             var key=track.getActorRef()==null?owner:track.getActorRef().getActorId();
             for(var event:ActorEventSources.collect(track,Math.max(0,time-10),time,t->t==ActionType.CAMERA_SHAKE, true)) {
+                var p=event.action().params();
+                float duration=Math.clamp(number(p,"duration",.35f),.01f,10);
+                float age=time-event.time();
+                if(age<0 || age>duration) continue;
                 var previous=active.get(key);
                 if(previous==null || previous.time()<=event.time()) active.put(key,event);
             }
@@ -33,7 +37,7 @@ public final class ActorCameraShakeSampler {
         }
         if(count==0) return base;
         float norm=(float)(1/Math.sqrt(count));
-        return new CameraSample(base.position(),base.yaw()+yaw*norm,base.pitch()+pitch*norm,base.roll()+roll*norm,
+        return new CameraSample(base.position(),base.yaw()+yaw*norm,Math.clamp(base.pitch()+pitch*norm,-90f,90f),base.roll()+roll*norm,
                 base.fov(),base.nearPlane(),base.farPlane(),base.depthOfFieldEnabled(),base.focusDistance(),base.aperture());
     }
     private static float number(Map<String,Object> p,String key,float fallback) {

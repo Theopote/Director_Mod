@@ -114,7 +114,7 @@ public abstract class CameraPathClip implements TimelineSelectable {
     }
 
     public void offsetTime(float deltaSeconds) {
-        if (Math.abs(deltaSeconds) < 1e-6f) {
+        if (!Float.isFinite(deltaSeconds) || Math.abs(deltaSeconds) < 1e-6f) {
             return;
         }
         this.startTime += deltaSeconds;
@@ -147,14 +147,14 @@ public abstract class CameraPathClip implements TimelineSelectable {
      * 返回当前时间在该 Clip 内的归一化进度 [0,1]
      */
     public float getNormalizedTime(float timeSeconds) {
-        if (timeSeconds <= startTime) {
+        if (!Float.isFinite(timeSeconds) || timeSeconds <= startTime) {
             return 0f;
         }
         if (timeSeconds >= endTime) {
             return 1f;
         }
         float duration = endTime - startTime;
-        if (duration <= 0) {
+        if (!Float.isFinite(duration) || duration <= 0) {
             return 0f;
         }
         return (timeSeconds - startTime) / duration;

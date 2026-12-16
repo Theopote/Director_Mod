@@ -267,7 +267,7 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
      * <p>
      * ⭐ 修复：使用 tick() 统一入口，确保 Scrub 和 Play 逻辑一致
      */
-    public void beginScrubbing(float timeSeconds) {
+    public synchronized void beginScrubbing(float timeSeconds) {
         this.previewing = false;
         this.previewSample = null;
         ensureCameraDataBuilt();
@@ -287,7 +287,7 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
      * <p>
      * 注意：时间已经在 TimelineModel 中更新，这里只需要采样当前时间
      */
-    public void updateScrubbing(float timeSeconds) {
+    public synchronized void updateScrubbing(float timeSeconds) {
         // 检查 model 的状态（单一真相源）
         if (timelineModel == null || !timelineModel.isScrubbing()) {
             // 如果不在 scrubbing 状态，忽略更新
@@ -306,7 +306,7 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
      * <p>
      * 注意：scrubbing 状态由 TimelineModel.setScrubbing(false) 设置，这里只负责摄像机状态同步
      */
-    public void endScrubbing(float timeSeconds) {
+    public synchronized void endScrubbing(float timeSeconds) {
         setStaticPreviewAt(timeSeconds);
 
         LOGGER.debug("[TimelineCameraController] 结束 scrubbing @ {}s", String.format("%.2f", timeSeconds));
@@ -321,7 +321,7 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
      * <p>
      * ⭐ 修复：使用 tick() 统一入口，立即应用当前时间的采样并设置 owner
      */
-    public void startPlayback() {
+    public synchronized void startPlayback() {
         clearPreviewState();
         ensureCameraDataBuilt();
         updateOwnerAndSample();
@@ -334,7 +334,7 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
      * <p>
      * ⭐ 修复：清空 PathClip 状态，确保下次播放时 onEnter() 能重新触发
      */
-    public void stopPlayback() {
+    public synchronized void stopPlayback() {
         if (com.director.client.camera.PlayerCameraRecorder.active()) return;
         if (timelineModel != null) {
             setStaticPreviewAt(timelineModel.getCurrentTime());
@@ -345,7 +345,7 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
     }
 
     /** 由 TimelineModel.setPlaying(false) 通知 */
-    public void onPlaybackStopped() {
+    public synchronized void onPlaybackStopped() {
         LOGGER.debug("[TimelineCameraController] 播放停止");
         stopPlayback();
     }
@@ -354,7 +354,7 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
      * UI 关闭时调用，彻底释放时间线对摄像机的控制，恢复玩家控制。
      * 由 DirectorScreen.close() 统一调用一次。
      */
-    public void onTimelineUiClosed() {
+    public synchronized void onTimelineUiClosed() {
         this.previewing = false;
         this.previewSample = null;
         // scrubbing 状态由 TimelineModel 管理，这里不需要设置
@@ -374,8 +374,12 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
     /**
      * 调试用：返回当前时间线时间（秒）。若模型为空则返回 0。
      */
-    public float getCurrentTimeSeconds() {
+    public synchronized float getCurrentTimeSeconds() {
         return currentTimelineTime();
+    }
+
+    public synchronized TimelineModel getTimelineModel() {
+        return timelineModel;
     }
 
     // ================== 每帧更新（由 TimelinePanel 调用） ==================
@@ -396,7 +400,8 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         if (com.director.export.video.VideoExportManager.getInstance().isExporting()) return;
         boolean playing = timelineModel.isPlaying(), scrubbing = timelineModel.isScrubbing();
         CameraSample sampled = null;
-        var cut = playing || scrubbing ? resolveCameraCut(timelineModel.getCurrentTime()) : new CameraCut(activeTrack, -1f);
+        float sampleTime = (playing || scrubbing) ? timelineModel.getCurrentTime() : previewTimeSeconds;
+        var cut = resolveCameraCut(sampleTime);
         if (isValidTrack(cut.track()) && (playing || scrubbing || previewing)) {
             ensureCameraDataBuilt(cut);
             if (playing || scrubbing) {
@@ -409,15 +414,14 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         var runtime = CameraRuntime.getInstance();
         if (sampled != null) {
             sampled = com.director.actor.runtime.ActorAnimationEventEffects.getInstance()
-                    .decorate(sampled, timelineModel.getCurrentTime());
-            runtime.applyTimelineSample(sampled);
-            runtime.setOwner(CameraRuntime.Owner.TIMELINE);
+                    .decorate(sampled, sampleTime);
+            runtime.applyTimelineSampleAndTakeOwnership(sampled);
             setCameraInputHidden(true);
         } else {
             runtime.reset();
             setCameraInputHidden(false);
         }
-        CameraRenderOverride.publishTimelineActive(playing || scrubbing);
+        CameraRenderOverride.publishTimelineActive((playing || scrubbing) && sampled != null);
         commitState();
     }
 
@@ -537,11 +541,12 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
      * 静止预览只在进入静止状态时采样一次。
      * Dolly/Crane 等路径会沿用上一帧朝向；如果静止状态每帧重采样，朝向会受到采样器内部状态影响。
      */
-    private void setStaticPreviewAt(float timeSeconds) {
+    private synchronized void setStaticPreviewAt(float timeSeconds) {
         this.previewing = true;
         this.previewTimeSeconds = timeSeconds;
 
-        ensureCameraDataBuilt();
+        var cut = resolveCameraCut(timeSeconds);
+        ensureCameraDataBuilt(cut);
         this.previewSample = applySampleAtTime(timeSeconds).orElse(null);
 
         if (previewSample == null) {
@@ -550,10 +555,12 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         }
 
         CameraRuntime runtime = CameraRuntime.getInstance();
-        if (!runtime.isTimelineOwner()) {
-            runtime.setOwner(CameraRuntime.Owner.TIMELINE);
-        }
+        CameraSample decorated = com.director.actor.runtime.ActorAnimationEventEffects.getInstance()
+                .decorate(previewSample, timeSeconds);
+        runtime.applyTimelineSampleAndTakeOwnership(decorated);
+        CameraRenderOverride.publishTimelineActive(false);
         setCameraInputHidden(true);
+        commitState();
     }
 
     // ================== 属性面板实时预览 ==================
@@ -572,8 +579,8 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         previewing = true; previewTimeSeconds = kf.getTime();
         previewSample = pathManager.toSample(kf);
         var runtime = CameraRuntime.getInstance();
-        runtime.applyTimelineSample(previewSample);
-        runtime.setOwner(CameraRuntime.Owner.TIMELINE);
+        runtime.applyTimelineSampleAndTakeOwnership(previewSample);
+        CameraRenderOverride.publishTimelineActive(false);
         setCameraInputHidden(true);
         commitState();
     }
@@ -610,6 +617,10 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
     public synchronized void restoreStateAfterExport(ExportState state) {
         if (state == null || state.model() != timelineModel) return;
         try {
+            cameraDataDirty = true;
+            sampledCut = null;
+            sampledTrack = null;
+            sampler.setScheduledEntry(false, null);
             setActiveCameraTrack(state.track());
             previewing = state.previewing(); previewTimeSeconds = state.previewTime();
             previewSample = state.previewSample();
@@ -642,9 +653,8 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
             preparePlayerCameraForExport();
             throw new IllegalStateException("Selected timeline camera has no sample at " + timeSeconds + "s");
         }
-        runtime.applyTimelineSample(com.director.actor.runtime.ActorAnimationEventEffects.getInstance()
+        runtime.applyTimelineSampleAndTakeOwnership(com.director.actor.runtime.ActorAnimationEventEffects.getInstance()
                 .decorate(sample, timeSeconds));
-        runtime.setOwner(CameraRuntime.Owner.TIMELINE);
         CameraRenderOverride.publishTimelineActive(true);
         setCameraInputHidden(true);
         commitState();

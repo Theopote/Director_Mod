@@ -77,6 +77,7 @@ public class CameraTrackPropertyAdapter implements IPropertyAdapter<TimelineTrac
         if (ImGui.combo(CameraPropertyAdapterI18n.tr("gui.director.camera.default_interpolation"),
                 currentInterpolation, labels)) {
             track.setCameraDefaultInterpolation(choices[currentInterpolation.get()]);
+            com.director.timeline.playback.camera.TimelineCameraController.getInstance().onKeyframeChanged();
             modifiedRef[0] = true;
         }
 

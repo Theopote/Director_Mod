@@ -261,7 +261,8 @@ public class CameraPropertyAdapter implements IPropertyAdapter<Object> {
             if (ImGui.button(Icons.CLIPBOARD + " "
                     + CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.COPY),
                     120, UITheme.Spacing.BUTTON_HEIGHT)) {
-                LOGGER.info("[CameraPropertyAdapter] 复制相机设置");
+                ImGui.setClipboardText(String.valueOf(camera));
+                LOGGER.info("[CameraPropertyAdapter] 已复制相机设置到剪贴板");
             }
             if (ImGui.isItemHovered()) {
                 ImGui.setTooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.COPY_TOOLTIP));

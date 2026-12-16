@@ -129,10 +129,14 @@ public class CameraKeyframe implements TimelineSelectable {
     public void setTime(float time) { this.time = time; }
     
     public Vector3f getPosition() { return position; }
-    public void setPosition(Vector3f position) { this.position = position; }
+    public void setPosition(Vector3f position) {
+        this.position = position != null ? new Vector3f(position) : new Vector3f(0, 0, 0);
+    }
     
     public Vector3f getRotation() { return rotation; }
-    public void setRotation(Vector3f rotation) { this.rotation = rotation; }
+    public void setRotation(Vector3f rotation) {
+        this.rotation = rotation != null ? new Vector3f(rotation) : new Vector3f(0, 0, 0);
+    }
     
     public float getFov() { return fov; }
     public void setFov(float fov) { this.fov = fov; }

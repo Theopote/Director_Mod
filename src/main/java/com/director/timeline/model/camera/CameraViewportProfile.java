@@ -276,7 +276,7 @@ public class CameraViewportProfile {
     }
 
     private static float clamp01(float v) {
-        if (v < 0f) return 0f;
+        if (!Float.isFinite(v) || v < 0f) return 0f;
         return Math.min(v, 1f);
     }
 

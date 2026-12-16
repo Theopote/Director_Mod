@@ -404,8 +404,9 @@ public final class CameraTrackSampler {
                 if (pathSample.hasLookAt()) {
                     // 有明确的 lookAt，从 lookAt 计算 yaw/pitch
                     Vec3d direction = pathSample.getDirection();
+                    double clampedY = Math.max(-1.0, Math.min(1.0, -direction.y));
                     yaw = (float) Math.toDegrees(Math.atan2(-direction.x, direction.z));
-                    pitch = (float) Math.toDegrees(Math.asin(-direction.y));
+                    pitch = (float) Math.toDegrees(Math.asin(clampedY));
                 } else {
                     // lookAt 为 null：锁定片段入口朝向，保持 Dolly/Crane 构图
                     if (activePathClip == entryOrientationClip) {
@@ -548,13 +549,26 @@ public final class CameraTrackSampler {
         if (!resolving.add(enteringClip)) return null;
         try {
             float entryTime = enteringClip.getStartTime();
-            // Select the predecessor just before the cut, then sample its exact endpoint.
+            // Select the predecessor just before the cut, or the latest held predecessor across a gap.
             var previous = cameraTrack == null ? null
                     : cameraTrack.findActivePathClip(Math.nextDown(entryTime));
+            float predecessorSampleTime = entryTime;
+            if (previous == null && cameraTrack != null) {
+                for (var clip : cameraTrack.getCameraPathClips()) {
+                    if (clip == enteringClip || !clip.isEnabled() || clip.getEndTime() <= clip.getStartTime()) continue;
+                    if (clip.getEndTime() <= entryTime
+                            && (previous == null || clip.getEndTime() > previous.getEndTime())) {
+                        previous = clip;
+                    }
+                }
+                if (previous != null) {
+                    predecessorSampleTime = previous.getEndTime();
+                }
+            }
             Optional<CameraSample> before = Optional.empty();
             if (previous != null && previous != enteringClip
                     && previous.getStartTime() < entryTime) {
-                before = samplePredecessorAt(entryTime, previous);
+                before = samplePredecessorAt(predecessorSampleTime, previous);
             }
             if (before.isEmpty() && !keyframes.isEmpty()) before = pathManager.sample(entryTime);
             CameraSample seed = before.orElseGet(() -> {
@@ -597,7 +611,7 @@ public final class CameraTrackSampler {
                 yaw = (float) Math.toDegrees(Math.atan2(-delta.x, delta.z));
                 pitch = (float) Math.toDegrees(Math.atan2(-delta.y, horizontal));
             } else {
-                yaw = lastSample != null ? lastSample.yaw() : sample.yaw();
+                yaw = sample.yaw();
                 pitch = Math.copySign(89.5f, (float) -delta.y);
             }
         }
@@ -622,7 +636,7 @@ public final class CameraTrackSampler {
         if (!hasFollowingClip || previous == null) return Optional.empty();
         var heldClip = previous;
         float endpoint = heldClip.getEndTime();
-        return samplePredecessorAt(endpoint, heldClip).map(sample -> applyActorFraming(heldClip, sample, endpoint));
+        return samplePredecessorAt(endpoint, heldClip);
     }
 
     /**
@@ -649,14 +663,14 @@ public final class CameraTrackSampler {
         if (activePathClip instanceof CustomPathClip customPathClip) {
             CameraSample customSample = customPathClip.sampleCamera(timeSeconds, trackInterpolation());
             if (customSample != null) {
-                return Optional.of(customSample);
+                return Optional.of(applyActorFraming(predecessor, customSample, timeSeconds));
             }
             return pathManager.sample(timeSeconds);
         }
 
         if (activePathClip instanceof RecordedPathClip recorded)
-            return Optional.of(recorded.sampleCamera(timeSeconds));
-        var context = resolvePathClipEnterContext(activePathClip);
+            return Optional.of(applyActorFraming(predecessor, recorded.sampleCamera(timeSeconds), timeSeconds));
+        var context = resolvePathClipEnterContext(predecessor);
         if(context==null && !allowRuntimeSeed && !hasExplicitEntry(activePathClip)) return Optional.empty();
         if (context != null) activePathClip.onEnter(context);
         CameraPathSample pathSample = activePathClip.sample(timeSeconds);
@@ -670,8 +684,9 @@ public final class CameraTrackSampler {
 
         if (pathSample.hasLookAt()) {
             Vec3d direction = pathSample.getDirection();
+            double clampedY = Math.max(-1.0, Math.min(1.0, -direction.y));
             yaw = (float) Math.toDegrees(Math.atan2(-direction.x, direction.z));
-            pitch = (float) Math.toDegrees(Math.asin(-direction.y));
+            pitch = (float) Math.toDegrees(Math.asin(clampedY));
         } else if (context != null) {
             yaw = context.yaw; pitch = context.pitch;
         } else if (!keyframes.isEmpty()) {
@@ -689,7 +704,7 @@ public final class CameraTrackSampler {
             pitch = 0f;
         }
 
-        return Optional.of(buildCameraSampleFromPath(position, yaw, pitch, timeSeconds));
+        return Optional.of(applyActorFraming(predecessor, buildCameraSampleFromPath(position, yaw, pitch, timeSeconds), timeSeconds));
     }
 
     private CameraSample buildCameraSampleFromPath(Vec3d position, float yaw, float pitch, float timeSeconds) {

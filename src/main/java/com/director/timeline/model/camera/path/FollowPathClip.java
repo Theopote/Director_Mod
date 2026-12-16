@@ -101,7 +101,7 @@ public final class FollowPathClip extends CameraPathClip {
 
     public NavigableMap<Float, Vec3d> keys() { return Collections.unmodifiableNavigableMap(keys); }
     public void put(float t, Vec3d value) {
-        if (Float.isFinite(t) && t >= 0 && t <= 1 && Double.isFinite(value.lengthSquared()))
+        if (value != null && Float.isFinite(t) && t >= 0 && t <= 1 && Double.isFinite(value.lengthSquared()))
             keys.put(t, value);
     }
     public void remove(float t) { keys.remove(t); }
@@ -185,6 +185,7 @@ public final class FollowPathClip extends CameraPathClip {
         var copy = new FollowPathClip(getName(), getStartTime(), getEndTime());
         copy.setEnabled(isEnabled());
         copy.setLookAtActorId(getLookAtActorId());
+        copy.setFollowActorMovement(isFollowActorMovement());
         copy.positionBone = positionBone;
         copy.aimBone = aimBone;
         copy.anchor = anchor;

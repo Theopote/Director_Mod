@@ -92,8 +92,17 @@ public class CustomPathClip extends CameraPathClip {
         return pathManager.sample(timeSeconds).orElse(null);
     }
 
+    @Override
+    public void offsetTime(float deltaSeconds) {
+        if (!Float.isFinite(deltaSeconds) || Math.abs(deltaSeconds) < 1e-6f) {
+            return;
+        }
+        super.offsetTime(deltaSeconds);
+        offsetKeyframes(deltaSeconds);
+    }
+
     public void offsetKeyframes(float deltaSeconds) {
-        if (Math.abs(deltaSeconds) < 0.0001f) {
+        if (!Float.isFinite(deltaSeconds) || Math.abs(deltaSeconds) < 1e-6f) {
             return;
         }
         for (CameraKeyframe keyframe : keyframes) {

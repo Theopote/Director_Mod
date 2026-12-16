@@ -25,11 +25,13 @@ public final class RecordedPathClip extends CameraPathClip {
     }
 
     private static float validate(List<Frame> data) {
-        if (data.size() < 2 || data.size() > LIMIT || data.getFirst().seconds != 0)
+        if (data == null || data.size() < 2 || data.size() > LIMIT
+                || data.getFirst() == null || data.getFirst().seconds != 0)
             throw new IllegalArgumentException("Invalid take length");
         float last = -1;
         for (var f : data) {
-            if (!(f.seconds > last) || !Float.isFinite(f.seconds) || !Double.isFinite(f.position.lengthSquared())
+            if (f == null || f.position == null
+                    || !(f.seconds > last) || !Float.isFinite(f.seconds) || !Double.isFinite(f.position.lengthSquared())
                     || !Float.isFinite(f.yaw) || !Float.isFinite(f.pitch) || !(f.fov > 0 && f.fov < 180))
                 throw new IllegalArgumentException("Invalid recording sample");
             last = f.seconds;
@@ -50,6 +52,7 @@ public final class RecordedPathClip extends CameraPathClip {
     }
 
     private Frame read(float time) {
+        if (!Float.isFinite(time)) return frames.getFirst();
         int lo = 0, hi = frames.size() - 1;
         while (hi - lo > 1) {
             int mid = (lo + hi) >>> 1;

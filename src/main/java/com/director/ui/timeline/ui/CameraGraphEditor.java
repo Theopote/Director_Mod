@@ -63,6 +63,7 @@ public final class CameraGraphEditor {
         }
         List<CameraKeyframe> keys = CameraCurveChannels.collect(track);
         var sampler = new TimelineCameraPathManager();
+        sampler.setDefaultInterpolation(track.getCameraDefaultInterpolation());
         sampler.setKeyframes(keys);
         float plotX = ImGui.getCursorScreenPosX();
         float plotY = ImGui.getCursorScreenPosY();
@@ -79,7 +80,7 @@ public final class CameraGraphEditor {
             drawLane(draw, sampler, keys, channel, plotX, plotY + lane * laneH, plotW, laneH, model.getCurrentTime());
         }
         draw.popClipRect();
-        if (ImGui.isItemHovered()) interact(history, model, track, sampler, keys, plotX, plotY, plotW, laneH, lanes);
+        if (ImGui.isItemHovered() || drag != Drag.NONE) interact(history, model, track, sampler, keys, plotX, plotY, plotW, laneH, lanes);
         if (drag != Drag.NONE && ImGui.isMouseReleased(ImGuiMouseButton.Left)) commit(history, model);
     }
 
@@ -124,16 +125,20 @@ public final class CameraGraphEditor {
                           List<CameraKeyframe> keys, float x, float y, float w, float laneH, int lanes) {
         float mouseX = ImGui.getMousePosX();
         float mouseY = ImGui.getMousePosY();
+        if (drag != Drag.NONE && dragChannel != null && ImGui.isMouseDown(ImGuiMouseButton.Left)) {
+            int dragLane = channelIndex == 0 ? dragChannel.ordinal() : 0;
+            float dragTop = y + dragLane * laneH;
+            Range dragRange = range(sampler, keys, dragChannel);
+            dragValue = dragRange.max - ((mouseY - dragTop - 2f) / Math.max(1f, laneH - 4f)) * (dragRange.max - dragRange.min);
+            return;
+        }
         int lane = (int) ((mouseY - y) / laneH);
         if (lane < 0 || lane >= lanes) return;
         CameraCurveChannels channel = channelIndex == 0 ? CHANNELS[lane] : CHANNELS[channelIndex - 1];
         float top = y + lane * laneH;
         Range range = range(sampler, keys, channel);
-        if (drag != Drag.NONE && dragChannel == channel && ImGui.isMouseDown(ImGuiMouseButton.Left)) {
-            dragValue = range.max - ((mouseY - top - 2f) / Math.max(1f, laneH - 4f)) * (range.max - range.min);
-            return;
-        }
         if (!ImGui.isMouseClicked(ImGuiMouseButton.Left) || drag != Drag.NONE) return;
+        if (track.isLocked()) return;
         Target target = pick(keys, channel, x, top, w, laneH, range, mouseX, mouseY);
         if (ImGui.isMouseDoubleClicked(ImGuiMouseButton.Left)) {
             if (target != null && target.drag == Drag.VALUE) remove(history, model, track, target.key);
@@ -154,18 +159,29 @@ public final class CameraGraphEditor {
         float value = dragValue;
         drag = Drag.NONE;
         dragKey = null;
-        if (key == null || channel == null || kind == Drag.NONE) return;
+        if (key == null || channel == null || kind == Drag.NONE || !Float.isFinite(value)) return;
+        TimelineTrack track = ownerTrack(model, key);
+        if (track == null || track.isLocked()) return;
         if (kind == Drag.VALUE) {
             if (Float.compare(channel.read(key), value) != 0) {
                 history.executeCommand(new SetCameraKeyframeChannelCommand(model, key, channel, value));
             }
             return;
         }
-        TimelineTrack track = ownerTrack(model, key);
-        if (track == null) return;
         Vector3f in = new Vector3f(key.getBezierInHandle());
         Vector3f out = new Vector3f(key.getBezierOutHandle());
-        setComponent(kind == Drag.OUT ? out : in, channel, value);
+        float relativeValue = value - channel.read(key);
+        if (kind == Drag.OUT) {
+            setComponent(out, channel, relativeValue);
+            if (key.getHandleMode() == CameraKeyframe.HandleMode.ALIGNED) {
+                in.set(out).negate();
+            }
+        } else {
+            setComponent(in, channel, relativeValue);
+            if (key.getHandleMode() == CameraKeyframe.HandleMode.ALIGNED) {
+                out.set(in).negate();
+            }
+        }
         history.executeCommand(new ChangeBezierHandleCommand(model, track, key, in, out));
     }
 
@@ -228,7 +244,7 @@ public final class CameraGraphEditor {
 
     private float handleComponent(CameraKeyframe key, CameraCurveChannels channel, boolean out) {
         if (dragKey == key && dragChannel == channel && ((out && drag == Drag.OUT) || (!out && drag == Drag.IN))) return dragValue;
-        return component(out ? key.getBezierOutHandle() : key.getBezierInHandle(), channel);
+        return channel.read(key) + component(out ? key.getBezierOutHandle() : key.getBezierInHandle(), channel);
     }
 
     private record Target(CameraKeyframe key, Drag drag, float value) {}
@@ -248,7 +264,8 @@ public final class CameraGraphEditor {
             min = Math.min(min, channel.read(key));
             max = Math.max(max, channel.read(key));
         }
-        if (!Float.isFinite(min) || !Float.isFinite(max) || max - min < 0.001f) return new Range(min - 1f, max + 1f);
+        if (!Float.isFinite(min) || !Float.isFinite(max)) return new Range(-1f, 1f);
+        if (max - min < 0.001f) return new Range(min - 1f, max + 1f);
         float pad = (max - min) * 0.1f;
         return new Range(min - pad, max + pad);
     }

@@ -41,13 +41,14 @@ public final class OrbitCenterResolver {
             );
         }
 
+        Vec3d origin = cameraPos != null ? cameraPos : Vec3d.ZERO;
         Vec3d dir = forward;
-        if (dir == null || dir.lengthSquared() < 1e-12) {
+        if (dir == null || !Double.isFinite(dir.lengthSquared()) || dir.lengthSquared() < 1e-12) {
             dir = new Vec3d(0, 0, 1);
         } else {
             dir = dir.normalize();
         }
-        return cameraPos.add(dir.multiply(DEFAULT_AIR_LOOK_DISTANCE));
+        return origin.add(dir.multiply(DEFAULT_AIR_LOOK_DISTANCE));
     }
 
     private static BlockHitResult resolveBlockHit(MinecraftClient client) {

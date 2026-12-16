@@ -23,37 +23,42 @@ public class MoveCameraPathKeyframeCommand extends BaseTimelineCommand {
 
     @Override
     protected void doExecute() {
-        apply(newTime);
+        moved = apply(newTime);
     }
 
     @Override
     protected void doUndo() {
-        apply(oldTime);
-        moved = false;
+        if (!moved) {
+            setResult(TimelineCommand.Result.NO_CHANGE);
+            return;
+        }
+        if (apply(oldTime)) {
+            moved = false;
+        }
     }
 
-    private void apply(float time) {
+    private boolean apply(float time) {
         if (clip == null || keyframe == null) {
             setResult(TimelineCommand.Result.REJECTED);
-            return;
+            return false;
         }
         if (!clip.getKeyframes().contains(keyframe)) {
             setResult(TimelineCommand.Result.NO_CHANGE);
-            return;
+            return false;
         }
         if (Float.compare(keyframe.getTime(), time) == 0) {
             setResult(TimelineCommand.Result.NO_CHANGE);
-            return;
+            return false;
         }
         if (clip.getKeyframes().stream().anyMatch(k -> k != keyframe
                 && Float.compare(k.getTime(), time) == 0)) {
             setResult(TimelineCommand.Result.NO_CHANGE);
-            return;
+            return false;
         }
         keyframe.setTime(time);
-        moved = true;
         clip.onKeyframeChanged();
         TimelineCameraController.getInstance().onKeyframeChanged();
+        return true;
     }
 
     @Override

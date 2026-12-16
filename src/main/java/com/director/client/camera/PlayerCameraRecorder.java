@@ -326,7 +326,8 @@ public final class PlayerCameraRecorder {
             if (valid) {
                 latest = new RecordedPathClip("Take", 0, frames);
                 cachedPath = destination;
-                WorldJsonFile.write(destination, "\"" + latest.encode() + "\"");
+                WorldJsonFile.write(destination, new com.google.gson.Gson().toJson(latest.encode()));
+                try { Files.deleteIfExists(draft(destination)); } catch (Exception ignored) {}
                 status = "saved";
                 if (request != null && sameWorld && reopen && request.model.getTracks().contains(request.track)
                         && !request.track.hasCameraPathOverlap(request.start, request.start + latest.sourceDuration(), null)) {

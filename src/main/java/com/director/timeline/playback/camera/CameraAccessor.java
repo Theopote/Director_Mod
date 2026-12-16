@@ -29,7 +29,7 @@ public final class CameraAccessor {
         if (client == null || client.player == null || sample == null) {
             return;
         }
-        double eye = client.player.getStandingEyeHeight();
+        double eye = client.player.getEyeY() - client.player.getY();
         // 只补偿竖直方向的眼高（MC 相机在头部中心，默认无横向偏移）
         double px = sample.position().x;
         double py = sample.position().y - eye;

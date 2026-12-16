@@ -156,6 +156,7 @@ public final class CameraPathEditController {
         selectedOrbitClip = null;
         selectedLinearClip = null;
         selectedLinearEndpoint = null;
+        clearPendingGizmoTransaction();
         CameraPathRenderer.getInstance().setEnabled(previousPathRendererEnabled);
         if (GizmoManager.get().isActive()) {
             GizmoManager.get().deactivate();
@@ -221,15 +222,32 @@ public final class CameraPathEditController {
         updateFullCameraPathEdit(client);
     }
 
+    boolean isActiveTrackLocked() {
+        TimelineTrack track = TimelineCameraController.getInstance().getActiveCameraTrack();
+        return track != null && track.isLocked();
+    }
+
+    private void clearLocalGizmoSelection() {
+        selectedKeyframe = null;
+        selectedOrbitClip = null;
+        selectedLinearClip = null;
+        selectedLinearEndpoint = null;
+        lastGizmoPosition = null;
+        clearPendingGizmoTransaction();
+        if (GizmoManager.get().isActive()) {
+            GizmoManager.get().deactivate();
+        }
+    }
+
     private void updateFullCameraPathEdit(MinecraftClient client) {
         if (selectedKeyframe != null && !containsActiveTrackKeyframe(selectedKeyframe)) {
-            clearSelectionAndGizmo();
+            clearLocalGizmoSelection();
         }
         if (selectedOrbitClip != null && !containsActiveTrackOrbitClip(selectedOrbitClip)) {
-            clearSelectionAndGizmo();
+            clearLocalGizmoSelection();
         }
         if (selectedLinearClip != null && !containsActiveTrackLinearClip(selectedLinearClip)) {
-            clearSelectionAndGizmo();
+            clearLocalGizmoSelection();
         }
 
         boolean draggingNow = GizmoManager.get().isDraggingHandle();
@@ -342,20 +360,60 @@ public final class CameraPathEditController {
             };
             pendingGizmoChanged = () -> !beforeCenter.equals(clip.getCenter()) || !beforeLookAt.equals(clip.getLookAt());
             pendingGizmoDescription = "Move orbit center";
-        } else if (selectedLinearClip != null && selectedLinearEndpoint != null) {
-            CameraPathClip clip = selectedLinearClip;
-            LinearEndpoint endpoint = selectedLinearEndpoint;
-            Vec3d before = getLinearEndpointPosition(clip, endpoint);
-            if (before == null) return;
-            pendingGizmoUndo = () -> setLinearEndpointPosition(clip, endpoint, before);
+        } else if (selectedLinearClip instanceof DollyPathClip dolly) {
+            Vec3d beforeStart = dolly.getStartPosition();
+            Vec3d beforeDir = dolly.getDollyDirection();
+            float beforeDist = dolly.getDistance();
+            Vec3d beforeFixedDir = dolly.getFixedDirection();
+            boolean beforeAlign = dolly.isAlignStartToCurrentPosition();
+            pendingGizmoUndo = () -> {
+                dolly.setStartPosition(beforeStart);
+                dolly.setDollyDirection(beforeDir);
+                dolly.setDistance(beforeDist);
+                dolly.setFixedDirection(beforeFixedDir);
+                dolly.setAlignStartToCurrentPosition(beforeAlign);
+            };
             pendingGizmoRedo = () -> {
-                Vec3d after = getLinearEndpointPosition(clip, endpoint);
-                return () -> setLinearEndpointPosition(clip, endpoint, after);
+                Vec3d afterStart = dolly.getStartPosition();
+                Vec3d afterDir = dolly.getDollyDirection();
+                float afterDist = dolly.getDistance();
+                Vec3d afterFixedDir = dolly.getFixedDirection();
+                boolean afterAlign = dolly.isAlignStartToCurrentPosition();
+                return () -> {
+                    dolly.setStartPosition(afterStart);
+                    dolly.setDollyDirection(afterDir);
+                    dolly.setDistance(afterDist);
+                    dolly.setFixedDirection(afterFixedDir);
+                    dolly.setAlignStartToCurrentPosition(afterAlign);
+                };
             };
-            pendingGizmoChanged = () -> {
-                Vec3d current = getLinearEndpointPosition(clip, endpoint);
-                return current != null && !before.equals(current);
+            pendingGizmoChanged = () -> !java.util.Objects.equals(beforeStart, dolly.getStartPosition())
+                    || !java.util.Objects.equals(beforeDir, dolly.getDollyDirection())
+                    || Float.compare(beforeDist, dolly.getDistance()) != 0
+                    || beforeAlign != dolly.isAlignStartToCurrentPosition();
+            pendingGizmoDescription = "Move camera path endpoint";
+        } else if (selectedLinearClip instanceof CranePathClip crane) {
+            Vec3d beforeStart = crane.getStartPosition();
+            float beforeHeightDelta = crane.getHeightDelta();
+            boolean beforeAlign = crane.isAlignStartToCurrentPosition();
+            pendingGizmoUndo = () -> {
+                crane.setStartPosition(beforeStart);
+                crane.setHeightDelta(beforeHeightDelta);
+                crane.setAlignStartToCurrentPosition(beforeAlign);
             };
+            pendingGizmoRedo = () -> {
+                Vec3d afterStart = crane.getStartPosition();
+                float afterHeightDelta = crane.getHeightDelta();
+                boolean afterAlign = crane.isAlignStartToCurrentPosition();
+                return () -> {
+                    crane.setStartPosition(afterStart);
+                    crane.setHeightDelta(afterHeightDelta);
+                    crane.setAlignStartToCurrentPosition(afterAlign);
+                };
+            };
+            pendingGizmoChanged = () -> !java.util.Objects.equals(beforeStart, crane.getStartPosition())
+                    || Float.compare(beforeHeightDelta, crane.getHeightDelta()) != 0
+                    || beforeAlign != crane.isAlignStartToCurrentPosition();
             pendingGizmoDescription = "Move camera path endpoint";
         }
     }
@@ -928,6 +986,7 @@ public final class CameraPathEditController {
         }
 
         TimelineCameraPathManager manager = new TimelineCameraPathManager();
+        manager.setDefaultInterpolation(track.getCameraDefaultInterpolation());
         manager.setKeyframes(customPathClip.getKeyframes());
         CameraSample sample = manager.sample(hit.time).orElse(null);
         if (sample == null) {
@@ -1065,6 +1124,10 @@ public final class CameraPathEditController {
             return null;
         }
         TimelineCameraPathManager manager = new TimelineCameraPathManager();
+        TimelineTrack activeTrack = TimelineCameraController.getInstance().getActiveCameraTrack();
+        if (activeTrack != null) {
+            manager.setDefaultInterpolation(activeTrack.getCameraDefaultInterpolation());
+        }
         manager.setKeyframes(keyframes);
         float start = keyframes.getFirst().getTime();
         float end = keyframes.getLast().getTime();
@@ -1130,12 +1193,43 @@ public final class CameraPathEditController {
         double c = v.dotProduct(v);
         double d = rayDir.dotProduct(w0);
         double e = v.dotProduct(w0);
-        double denom = a * c - b * b;
 
-        double s = denom > 1e-8 ? (b * e - c * d) / denom : 0.0;
-        double t = denom > 1e-8 ? (a * e - b * d) / denom : 0.0;
-        s = Math.max(0.0, s);
-        t = Math.max(0.0, Math.min(1.0, t));
+        if (c < 1e-12) {
+            double s = a > 1e-12 ? Math.max(0.0, -d / a) : 0.0;
+            Vec3d rayPoint = rayOrigin.add(rayDir.multiply(s));
+            return new SegmentHit(rayPoint.distanceTo(segA), segA, 0.0);
+        }
+
+        double denom = a * c - b * b;
+        double s;
+        double t;
+        if (denom > 1e-8) {
+            s = (b * e - c * d) / denom;
+            t = (a * e - b * d) / denom;
+            if (s < 0.0) {
+                s = 0.0;
+                t = Math.max(0.0, Math.min(1.0, e / c));
+            } else if (t < 0.0) {
+                t = 0.0;
+                s = a > 1e-12 ? Math.max(0.0, -d / a) : 0.0;
+            } else if (t > 1.0) {
+                t = 1.0;
+                s = a > 1e-12 ? Math.max(0.0, (b - d) / a) : 0.0;
+            }
+        } else {
+            // Parallel or nearly parallel ray & segment: evaluate both endpoints and pick closer
+            double s0 = a > 1e-12 ? Math.max(0.0, -d / a) : 0.0;
+            double dist0 = rayOrigin.add(rayDir.multiply(s0)).squaredDistanceTo(segA);
+            double s1 = a > 1e-12 ? Math.max(0.0, (b - d) / a) : 0.0;
+            double dist1 = rayOrigin.add(rayDir.multiply(s1)).squaredDistanceTo(segB);
+            if (dist0 <= dist1) {
+                s = s0;
+                t = 0.0;
+            } else {
+                s = s1;
+                t = 1.0;
+            }
+        }
 
         Vec3d rayPoint = rayOrigin.add(rayDir.multiply(s));
         Vec3d segmentPoint = segA.add(v.multiply(t));
@@ -1451,12 +1545,13 @@ public final class CameraPathEditController {
 
         Matrix4f projection = new Matrix4f(gr.getBasicProjectionMatrix(fov));
         Vector4f clip = new Vector4f(view.x, view.y, view.z, 1.0f).mul(projection);
-        if (Math.abs(clip.w) < 1e-6f) {
+        if (clip.w <= 1e-6f) {
             return null;
         }
 
         clip.div(clip.w);
-        if (!Float.isFinite(clip.x) || !Float.isFinite(clip.y) || !Float.isFinite(clip.z)) {
+        if (!Float.isFinite(clip.x) || !Float.isFinite(clip.y) || !Float.isFinite(clip.z)
+                || clip.z < -1.0f || clip.z > 1.0f) {
             return null;
         }
 

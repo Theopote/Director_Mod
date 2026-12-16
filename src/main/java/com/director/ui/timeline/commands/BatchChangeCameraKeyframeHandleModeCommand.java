@@ -51,6 +51,7 @@ public class BatchChangeCameraKeyframeHandleModeCommand extends BaseTimelineComm
             }
         } catch (RuntimeException | Error e) {
             restoreChanged();
+            changed.clear();
             throw e;
         }
         if (changed.isEmpty()) {

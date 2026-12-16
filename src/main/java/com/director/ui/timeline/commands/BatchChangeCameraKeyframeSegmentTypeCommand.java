@@ -49,6 +49,7 @@ public class BatchChangeCameraKeyframeSegmentTypeCommand extends BaseTimelineCom
             }
         } catch (RuntimeException | Error e) {
             restoreChanged();
+            changed.clear();
             throw e;
         }
         if (changed.isEmpty()) {

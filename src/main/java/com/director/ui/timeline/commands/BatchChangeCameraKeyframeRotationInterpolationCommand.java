@@ -49,6 +49,7 @@ public class BatchChangeCameraKeyframeRotationInterpolationCommand extends BaseT
             }
         } catch (RuntimeException | Error e) {
             restoreChanged();
+            changed.clear();
             throw e;
         }
         if (changed.isEmpty()) {

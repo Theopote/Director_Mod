@@ -24,6 +24,9 @@ final class OrbitCenterTransformApplier extends TransformApplier {
 
     @Override
     public void applyMove(Vec3d delta) {
+        if (controller.isActiveTrackLocked()) {
+            return;
+        }
         OrbitPathClip clip = controller.getSelectedOrbitClip();
         if (clip == null || delta == null || delta.lengthSquared() < 1.0e-12) {
             return;

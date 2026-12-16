@@ -225,37 +225,39 @@ public final class TimelineCameraPathManager {
         float fov2 = safeFov(p2.getFov());
         float fov = lerpFloat(fov1, fov2, t);
 
-        float near = catmullRomFloat(
+        float near = safeNear(catmullRomFloat(
                 safeNear(p0.getNearPlane()),
                 safeNear(p1.getNearPlane()),
                 safeNear(p2.getNearPlane()),
                 safeNear(p3.getNearPlane()),
                 t
-        );
+        ));
 
-        float far = catmullRomFloat(
+        float far = safeFar(near, catmullRomFloat(
                 safeFar(p0.getNearPlane(), p0.getFarPlane()),
                 safeFar(p1.getNearPlane(), p1.getFarPlane()),
                 safeFar(p2.getNearPlane(), p2.getFarPlane()),
                 safeFar(p3.getNearPlane(), p3.getFarPlane()),
                 t
-        );
+        ));
 
         boolean dofEnabled = t > 0.5f ? p2.isDepthOfFieldEnabled() : p1.isDepthOfFieldEnabled();
-        float focus = catmullRomFloat(
+        float rawFocus = catmullRomFloat(
                 p0.getFocusDistance(),
                 p1.getFocusDistance(),
                 p2.getFocusDistance(),
                 p3.getFocusDistance(),
                 t
         );
-        float aperture = catmullRomFloat(
+        float focus = Float.isFinite(rawFocus) ? Math.max(0f, rawFocus) : Math.max(0f, lerpFloat(p1.getFocusDistance(), p2.getFocusDistance(), t));
+        float rawAperture = catmullRomFloat(
                 p0.getAperture(),
                 p1.getAperture(),
                 p2.getAperture(),
                 p3.getAperture(),
                 t
         );
+        float aperture = Float.isFinite(rawAperture) ? Math.max(0.01f, rawAperture) : Math.max(0.01f, lerpFloat(p1.getAperture(), p2.getAperture(), t));
 
         return new CameraSample(pos, rot.y, rot.x, rot.z, fov, near, far, dofEnabled, focus, aperture);
     }
@@ -676,12 +678,13 @@ public final class TimelineCameraPathManager {
             if (self.getHandleMode() == CameraKeyframe.HandleMode.AUTO) {
                 return autoOut;
             }
+            Vec3d p0 = vec(self.getPosition());
             Vec3d manual = vec(self.getBezierOut());
             if (manual.lengthSquared() < 1e-6) {
-                manual = autoOut;
+                manual = autoOut.subtract(p0);
             }
             if (self.getHandleMode() == CameraKeyframe.HandleMode.ALIGNED) {
-                // 与 in 对齐
+                // 与 in 对齐（相对偏移空间）
                 Vec3d in = vec(self.getBezierIn());
                 if (in.lengthSquared() > 1e-6) {
                     double len = manual.length();
@@ -689,7 +692,7 @@ public final class TimelineCameraPathManager {
                     manual = in.normalize().multiply(-len);
                 }
             }
-            return manual;
+            return p0.add(manual);
         }
         return autoOut;
     }
@@ -699,19 +702,20 @@ public final class TimelineCameraPathManager {
             if (next.getHandleMode() == CameraKeyframe.HandleMode.AUTO) {
                 return autoIn;
             }
+            Vec3d p3 = vec(next.getPosition());
             Vec3d manual = vec(next.getBezierIn());
             if (manual.lengthSquared() < 1e-6) {
-                manual = autoIn;
+                manual = autoIn.subtract(p3);
             }
             if (next.getHandleMode() == CameraKeyframe.HandleMode.ALIGNED) {
                 Vec3d out = vec(next.getBezierOut());
                 if (out.lengthSquared() > 1e-6) {
                     double len = manual.length();
-                    // 对齐反向
+                    // 对齐反向（相对偏移空间）
                     manual = out.normalize().multiply(-len);
                 }
             }
-            return manual;
+            return p3.add(manual);
         }
         return autoIn;
     }

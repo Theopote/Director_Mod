@@ -48,8 +48,9 @@ public final class CameraPathEnterContext {
         double len = dir.length();
         if (len > 1e-6) {
             Vec3d normalized = dir.multiply(1.0 / len);
+            double clampedY = Math.max(-1.0, Math.min(1.0, -normalized.y));
             this.yaw = (float) Math.toDegrees(Math.atan2(-normalized.x, normalized.z));
-            this.pitch = (float) Math.toDegrees(Math.asin(-normalized.y));
+            this.pitch = (float) Math.toDegrees(Math.asin(clampedY));
         } else {
             this.yaw = 0f;
             this.pitch = 0f;

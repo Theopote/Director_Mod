@@ -26,12 +26,16 @@ final class LinearPathEndpointTransformApplier extends TransformApplier {
 
     @Override
     public void applyMove(Vec3d delta) {
+        if (controller.isActiveTrackLocked()) {
+            return;
+        }
         CameraPathClip clip = controller.getSelectedLinearClip();
         CameraPathEditController.LinearEndpoint endpoint = controller.getSelectedLinearEndpoint();
         if (clip == null || endpoint == null || delta == null || delta.lengthSquared() < 1e-12) {
             return;
         }
 
+        Vec3d oldPivot = controller.getLinearEndpointPosition(clip, endpoint);
         switch (clip) {
             case DollyPathClip dolly -> {
                 if (endpoint == CameraPathEditController.LinearEndpoint.START) {
@@ -57,15 +61,11 @@ final class LinearPathEndpointTransformApplier extends TransformApplier {
             return;
         }
 
+        Vec3d appliedDelta = oldPivot != null ? pivot.subtract(oldPivot) : delta;
         Box currentBox = GizmoManager.get().getTargetBox();
-        Vec3d currentPivot = GizmoManager.get().getPivot();
         if (currentBox != null) {
-            GizmoManager.get().setTargetBox(currentBox.offset(delta));
+            GizmoManager.get().setTargetBox(currentBox.offset(appliedDelta));
         }
-        if (currentPivot != null) {
-            GizmoManager.get().setPivot(currentPivot.add(delta));
-        } else {
-            GizmoManager.get().setPivot(pivot);
-        }
+        GizmoManager.get().setPivot(pivot);
     }
 }

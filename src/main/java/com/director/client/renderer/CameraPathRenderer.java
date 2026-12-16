@@ -199,7 +199,9 @@ public final class CameraPathRenderer {
         }
 
         // 4. 渲染当前时间对应的位置 + 方向箭头
-        renderCurrentSample(consumers, matrix, cameraPos, currentTimeSeconds);
+        if (pathManager != null) {
+            renderCurrentSample(consumers, matrix, cameraPos, currentTimeSeconds);
+        }
 
         // 5. ⭐ 渲染路径片段（OrbitPathClip, DollyPathClip, CranePathClip）
         renderPathClips(consumers, matrix, cameraPos);
@@ -412,6 +414,9 @@ public final class CameraPathRenderer {
     // ============ 当前采样点 & 方向箭头 ============
 
     private void renderCurrentSample(VertexConsumerProvider consumers, Matrix4f matrix, Vec3d cameraPos, float currentTimeSeconds) {
+        if (pathManager == null) {
+            return;
+        }
         Optional<CameraSample> opt = pathManager.sample(currentTimeSeconds);
         if (opt.isEmpty()) {
             return;
@@ -548,7 +553,11 @@ public final class CameraPathRenderer {
 
         List<CameraPathClip> pathClips = activeTrack.getCameraPathClips();
         for (CameraPathClip clip : pathClips) {
-            if (clip instanceof OrbitPathClip || clip instanceof com.director.timeline.model.camera.path.FollowPathClip
+            if (!clip.isEnabled()) {
+                continue;
+            }
+            if (clip instanceof OrbitPathClip || clip instanceof DollyPathClip || clip instanceof CranePathClip
+                    || clip instanceof com.director.timeline.model.camera.path.FollowPathClip
                     || clip instanceof com.director.timeline.model.camera.path.RecordedPathClip) {
                 return true;
             }
@@ -610,6 +619,9 @@ public final class CameraPathRenderer {
         int craneCount = 0;
         
         for (CameraPathClip clip : pathClips) {
+            if (!clip.isEnabled()) {
+                continue;
+            }
             if (clip instanceof OrbitPathClip orbitClip) {
                 orbitCount++;
                 renderOrbitPath(consumers, matrix, cameraPos, orbitClip);

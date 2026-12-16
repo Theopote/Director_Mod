@@ -127,15 +127,6 @@ public class CranePathClip extends CameraPathClip {
             return null;
         }
         
-        if (!isActiveAt(timeSeconds)) {
-            // 不在激活时间范围内，返回边界值
-            if (timeSeconds < getStartTime()) {
-                return sampleAtNormalizedTime(0f);
-            } else {
-                return sampleAtNormalizedTime(1f);
-            }
-        }
-        
         float t = getNormalizedTime(timeSeconds);
         return sampleAtNormalizedTime(t);
     }
@@ -176,7 +167,7 @@ public class CranePathClip extends CameraPathClip {
         if (duration <= 0) {
             return points;
         }
-        int sampleCount = Math.max(minSampleCount, (int) (duration * 10));
+        int sampleCount = Math.max(1, Math.max(minSampleCount, (int) (duration * 10)));
         for (int i = 0; i <= sampleCount; i++) {
             float timeSeconds = getStartTime() + (duration * i) / sampleCount;
             CameraPathSample sample = sample(timeSeconds);
@@ -208,7 +199,9 @@ public class CranePathClip extends CameraPathClip {
         ensurePathInitialized();
         float newHeightDelta = heightDelta + (float) delta.y;
         // ⭐ 限制在合理范围内，避免摄像机飞出世界
-        heightDelta = Math.max(-MAX_HEIGHT_DELTA, Math.min(MAX_HEIGHT_DELTA, newHeightDelta));
+        if (Float.isFinite(newHeightDelta)) {
+            heightDelta = Math.max(-MAX_HEIGHT_DELTA, Math.min(MAX_HEIGHT_DELTA, newHeightDelta));
+        }
         alignStartToCurrentPosition = false;
     }
 
@@ -225,6 +218,9 @@ public class CranePathClip extends CameraPathClip {
     }
     
     public void setHeightDelta(float heightDelta) {
+        if (!Float.isFinite(heightDelta)) {
+            return;
+        }
         // ⭐ 限制在合理范围内，避免摄像机飞出世界
         this.heightDelta = Math.max(-MAX_HEIGHT_DELTA, Math.min(MAX_HEIGHT_DELTA, heightDelta));
     }
@@ -261,10 +257,8 @@ public class CranePathClip extends CameraPathClip {
         );
         copy.setHeightDelta(heightDelta);
         copy.setAlignStartToCurrentPosition(alignStartToCurrentPosition);
-        // ⭐ 复制必须复刻行为：若原片段已固化起点，则复制缓存并禁用再次对齐
         if (startPosition != null) {
             copy.setStartPosition(startPosition);
-            copy.setAlignStartToCurrentPosition(false);
         }
         copy.setEnabled(isEnabled());
         copy.setLookAtActorId(getLookAtActorId());

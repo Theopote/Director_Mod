@@ -628,9 +628,9 @@ public class TimelineModelPersistence {
         // ===== CameraKeyframe =====
         public Vec3DTO position;
         public Vec3DTO rotation;
-        public float fov;
-        public float nearPlane;
-        public float farPlane;
+        public Float fov;
+        public Float nearPlane;
+        public Float farPlane;
         public String cameraKeyType;
         public String cameraSegmentType;
         public String cameraRotationInterpolation;
@@ -638,8 +638,8 @@ public class TimelineModelPersistence {
         public Vec3DTO bezierOutHandle;
         public String cameraHandleMode;
         public boolean dofEnabled;
-        public float focusDistance;
-        public float aperture;
+        public Float focusDistance;
+        public Float aperture;
 
         // ===== TimeKeyframe =====
         public long worldTimeTicks;
@@ -1187,9 +1187,9 @@ public class TimelineModelPersistence {
                                 CameraKeyframe ck = new CameraKeyframe(kdto.name != null ? kdto.name : "Camera Keyframe", kdto.time);
                                 if (kdto.position != null) ck.setPosition(new org.joml.Vector3f(kdto.position.x, kdto.position.y, kdto.position.z));
                                 if (kdto.rotation != null) ck.setRotation(new org.joml.Vector3f(kdto.rotation.x, kdto.rotation.y, kdto.rotation.z));
-                                ck.setFov(kdto.fov);
-                                ck.setNearPlane(kdto.nearPlane);
-                                ck.setFarPlane(kdto.farPlane);
+                                if (kdto.fov != null) ck.setFov(kdto.fov);
+                                if (kdto.nearPlane != null) ck.setNearPlane(kdto.nearPlane);
+                                if (kdto.farPlane != null) ck.setFarPlane(kdto.farPlane);
                                 if (kdto.cameraKeyType != null) {
                                     ParseUtils.setEnumIfValid(kdto.cameraKeyType, CameraKeyframe.KeyType.class, "KeyType", ck::setKeyType);
                                 }
@@ -1205,8 +1205,8 @@ public class TimelineModelPersistence {
                                     ParseUtils.setEnumIfValid(kdto.cameraHandleMode, CameraKeyframe.HandleMode.class, "HandleMode", ck::setHandleMode);
                                 }
                                 ck.setDepthOfFieldEnabled(kdto.dofEnabled);
-                                ck.setFocusDistance(kdto.focusDistance);
-                                ck.setAperture(kdto.aperture);
+                                if (kdto.focusDistance != null) ck.setFocusDistance(kdto.focusDistance);
+                                if (kdto.aperture != null) ck.setAperture(kdto.aperture);
                                 restoredTrack.addAutomationKeyframe(ck);
                             }
                             case "TimeKeyframe" -> {
@@ -1622,10 +1622,10 @@ public class TimelineModelPersistence {
                                 if (pathClipDTO.fixedDirection != null) dolly.setFixedDirection(pathClipDTO.fixedDirection.toVec3d());
                                 if (pathClipDTO.startPosition != null) dolly.setStartPosition(pathClipDTO.startPosition.toVec3d());
                                 if (pathClipDTO.dollyDirection != null) dolly.setDollyDirection(pathClipDTO.dollyDirection.toVec3d());
-                                if (pathClipDTO.startPosition != null && pathClipDTO.dollyDirection != null) {
-                                    dolly.setAlignStartToCurrentPosition(false);
-                                } else if (pathClipDTO.alignStartToCurrentPosition != null) {
+                                if (pathClipDTO.alignStartToCurrentPosition != null) {
                                     dolly.setAlignStartToCurrentPosition(pathClipDTO.alignStartToCurrentPosition);
+                                } else if (pathClipDTO.startPosition != null && pathClipDTO.dollyDirection != null) {
+                                    dolly.setAlignStartToCurrentPosition(false);
                                 }
                                 
                                 pathClip = dolly;
@@ -1634,7 +1634,9 @@ public class TimelineModelPersistence {
                                 com.director.timeline.model.camera.path.CranePathClip crane = getCranePathClip(pathClipDTO);
                                 if (pathClipDTO.craneStartPosition != null) {
                                     crane.setStartPosition(pathClipDTO.craneStartPosition.toVec3d());
-                                    crane.setAlignStartToCurrentPosition(false);
+                                    if (pathClipDTO.alignStartToCurrentPosition == null) {
+                                        crane.setAlignStartToCurrentPosition(false);
+                                    }
                                 }
                                 pathClip = crane;
                             }
@@ -2315,9 +2317,9 @@ public class TimelineModelPersistence {
         CameraKeyframe ck = new CameraKeyframe(kdto.name != null ? kdto.name : "Camera Keyframe", kdto.time);
         if (kdto.position != null) ck.setPosition(new org.joml.Vector3f(kdto.position.x, kdto.position.y, kdto.position.z));
         if (kdto.rotation != null) ck.setRotation(new org.joml.Vector3f(kdto.rotation.x, kdto.rotation.y, kdto.rotation.z));
-        ck.setFov(kdto.fov);
-        ck.setNearPlane(kdto.nearPlane);
-        ck.setFarPlane(kdto.farPlane);
+        if (kdto.fov != null) ck.setFov(kdto.fov);
+        if (kdto.nearPlane != null) ck.setNearPlane(kdto.nearPlane);
+        if (kdto.farPlane != null) ck.setFarPlane(kdto.farPlane);
         if (kdto.cameraKeyType != null) {
             ParseUtils.setEnumIfValid(kdto.cameraKeyType, CameraKeyframe.KeyType.class, "KeyType", ck::setKeyType);
         }
@@ -2333,8 +2335,8 @@ public class TimelineModelPersistence {
             ParseUtils.setEnumIfValid(kdto.cameraHandleMode, CameraKeyframe.HandleMode.class, "HandleMode", ck::setHandleMode);
         }
         ck.setDepthOfFieldEnabled(kdto.dofEnabled);
-        ck.setFocusDistance(kdto.focusDistance);
-        ck.setAperture(kdto.aperture);
+        if (kdto.focusDistance != null) ck.setFocusDistance(kdto.focusDistance);
+        if (kdto.aperture != null) ck.setAperture(kdto.aperture);
         return ck;
     }
 

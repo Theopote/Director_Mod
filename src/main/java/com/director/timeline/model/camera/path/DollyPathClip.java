@@ -105,6 +105,11 @@ public class DollyPathClip extends CameraPathClip {
             return;
         }
 
+        if (!alignStartToCurrentPosition && startPosition != null) {
+            alignDirectionFromContext(ctx);
+            return;
+        }
+
         alignFromContext(ctx);
     }
 
@@ -118,6 +123,13 @@ public class DollyPathClip extends CameraPathClip {
         }
 
         this.startPosition = ctx.position;
+        alignDirectionFromContext(ctx);
+    }
+
+    private void alignDirectionFromContext(CameraPathEnterContext ctx) {
+        if (ctx == null) {
+            return;
+        }
 
         switch (directionMode) {
             case CAMERA_FORWARD -> {
@@ -129,7 +141,7 @@ public class DollyPathClip extends CameraPathClip {
 
             case TOWARDS_TARGET -> {
                 // 沿 Camera → LookAt 方向：正距离 = 向焦点推近，负距离 = 拉远
-                if (ctx.lookAt == null) {
+                if (ctx.lookAt == null || ctx.position == null) {
                     if (LOGGER.isWarnEnabled()) {
                         LOGGER.warn("[DollyPathClip] TOWARDS_TARGET 模式但 lookAt 为 null，回退到 CAMERA_FORWARD");
                     }
@@ -175,15 +187,6 @@ public class DollyPathClip extends CameraPathClip {
             return null;
         }
         
-        if (!isActiveAt(timeSeconds)) {
-            // 不在激活时间范围内，返回边界值
-            if (timeSeconds < getStartTime()) {
-                return sampleAtNormalizedTime(0f);
-            } else {
-                return sampleAtNormalizedTime(1f);
-            }
-        }
-        
         float t = getNormalizedTime(timeSeconds);
         return sampleAtNormalizedTime(t);
     }
@@ -218,7 +221,7 @@ public class DollyPathClip extends CameraPathClip {
         if (duration <= 0) {
             return points;
         }
-        int sampleCount = Math.max(minSampleCount, (int) (duration * 10));
+        int sampleCount = Math.max(1, Math.max(minSampleCount, (int) (duration * 10)));
         for (int i = 0; i <= sampleCount; i++) {
             float timeSeconds = getStartTime() + (duration * i) / sampleCount;
             CameraPathSample sample = sample(timeSeconds);
@@ -302,7 +305,8 @@ public class DollyPathClip extends CameraPathClip {
     public void setFixedDirection(Vec3d fixedDirection) {
         this.fixedDirection = fixedDirection != null ? fixedDirection : new Vec3d(0, 0, 1);
         if (directionMode == DirectionMode.FIXED_DIRECTION) {
-            this.dollyDirection = null;
+            Vec3d normalized = normalizeSafe(this.fixedDirection);
+            this.dollyDirection = normalized != null ? normalized : new Vec3d(0, 0, 1);
         }
     }
     
@@ -354,11 +358,9 @@ public class DollyPathClip extends CameraPathClip {
         copy.setDirectionMode(directionMode);
         copy.setFixedDirection(fixedDirection);
         copy.setAlignStartToCurrentPosition(alignStartToCurrentPosition);
-        // ⭐ 复制必须复刻行为：若原片段已固化起点/方向，则复制缓存并禁用再次对齐
         if (startPosition != null && dollyDirection != null) {
             copy.setStartPosition(startPosition);
             copy.setDollyDirection(dollyDirection);
-            copy.setAlignStartToCurrentPosition(false);
         }
         copy.setEnabled(isEnabled());
         copy.setLookAtActorId(getLookAtActorId());
@@ -375,10 +377,15 @@ public class DollyPathClip extends CameraPathClip {
             if (currentSample == null) {
                 return;
             }
-            alignFromContext(new CameraPathEnterContext(
+            CameraPathEnterContext ctx = new CameraPathEnterContext(
                     currentSample.position(),
                     currentSample.yaw(),
-                    currentSample.pitch()));
+                    currentSample.pitch());
+            if (!alignStartToCurrentPosition && startPosition != null) {
+                alignDirectionFromContext(ctx);
+            } else {
+                alignFromContext(ctx);
+            }
         } catch (Exception e) {
             if (LOGGER.isDebugEnabled()) {
                 LOGGER.debug("[DollyPathClip] 无法从当前摄像机状态初始化", e);

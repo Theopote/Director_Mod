@@ -77,7 +77,7 @@ public final class CameraRuntime {
      * 由 CameraMixin 在 Camera.update() 之后调用。
      * 只在 owner=PLAYER 时更新当前状态（时间线接管时不覆盖）。
      */
-    public void updateFromGameCamera(Vec3d pos, float yaw, float pitch, float fov) {
+    public synchronized void updateFromGameCamera(Vec3d pos, float yaw, float pitch, float fov) {
         if (owner != Owner.PLAYER) {
             // 时间线接管时，不要用玩家视角覆盖掉采样的镜头
             return;
@@ -102,10 +102,23 @@ public final class CameraRuntime {
      * 由 TimelineCameraController 每帧写入时间线采样结果。
      * 语义：这是时间线控制器的采样写入，owner 应为 TIMELINE。
      */
-    public void applyTimelineSample(CameraSample sample) {
+    public synchronized void applyTimelineSample(CameraSample sample) {
         if (sample == null) return;
         this.currentSample = sample;
         publishRenderOverride();
+    }
+
+    /**
+     * 原子写入时间线采样并切换到 TIMELINE 控制权，避免 PLAYER -> TIMELINE 交接期间被游戏相机覆盖。
+     */
+    public synchronized void applyTimelineSampleAndTakeOwnership(CameraSample sample) {
+        if (sample == null) return;
+        this.currentSample = sample;
+        if (this.owner != Owner.TIMELINE) {
+            setOwner(Owner.TIMELINE);
+        } else {
+            publishRenderOverride();
+        }
     }
 
     /**
@@ -170,7 +183,7 @@ public final class CameraRuntime {
     /**
      * 切换控制权，并负责锁 / 解锁玩家输入。
      */
-    public void setOwner(Owner newOwner) {
+    public synchronized void setOwner(Owner newOwner) {
         if (this.owner == newOwner) {
             return;
         }
@@ -197,7 +210,7 @@ public final class CameraRuntime {
      * - 世界退出
      * 等场景调用。
      */
-    public void reset() {
+    public synchronized void reset() {
         lerpState = LerpState.INACTIVE;
         setOwner(Owner.PLAYER);
         CameraRenderOverride.publishTimelineActive(false);
@@ -255,26 +268,30 @@ public final class CameraRuntime {
         Vec3d pa = a.position();
         Vec3d pb = b.position();
         Vec3d pos = new Vec3d(
-                lerp(pa.x, pb.x, t),
-                lerp(pa.y, pb.y, t),
-                lerp(pa.z, pb.z, t)
+                lerpDouble(pa.x, pb.x, t),
+                lerpDouble(pa.y, pb.y, t),
+                lerpDouble(pa.z, pb.z, t)
         );
 
         float yaw = lerpAngle(a.yaw(), b.yaw(), t);
         float pitch = lerpAngle(a.pitch(), b.pitch(), t);
         float roll = lerpAngle(a.roll(), b.roll(), t);
-        float fov = lerp(a.fov(), b.fov(), t);
-        float near = lerp(a.nearPlane(), b.nearPlane(), t);
-        float far = lerp(a.farPlane(), b.farPlane(), t);
+        float fov = lerpFloat(a.fov(), b.fov(), t);
+        float near = lerpFloat(a.nearPlane(), b.nearPlane(), t);
+        float far = lerpFloat(a.farPlane(), b.farPlane(), t);
         boolean dof = t < 0.5f ? a.depthOfFieldEnabled() : b.depthOfFieldEnabled();
-        float focus = lerp(a.focusDistance(), b.focusDistance(), t);
-        float aperture = lerp(a.aperture(), b.aperture(), t);
+        float focus = lerpFloat(a.focusDistance(), b.focusDistance(), t);
+        float aperture = lerpFloat(a.aperture(), b.aperture(), t);
 
         return new CameraSample(pos, yaw, pitch, roll, fov, near, far, dof, focus, aperture);
     }
 
-    private float lerp(double a, double b, float t) {
-        return (float) (a + (b - a) * Math.clamp(t, 0f, 1f));
+    private double lerpDouble(double a, double b, float t) {
+        return a + (b - a) * Math.clamp(t, 0f, 1f);
+    }
+
+    private float lerpFloat(float a, float b, float t) {
+        return a + (b - a) * Math.clamp(t, 0f, 1f);
     }
 
     private float lerpAngle(float a, float b, float t) {

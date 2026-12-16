@@ -62,6 +62,12 @@ public final class ViewportMath {
      */
     public static ViewportRects computeFit(float outerX, float outerY, float outerW, float outerH, 
                                            float targetAspect) {
+        if (!Float.isFinite(outerW) || !Float.isFinite(outerH) || outerW <= 0f || outerH <= 0f
+                || !Float.isFinite(targetAspect) || targetAspect <= 0f) {
+            float safeW = Float.isFinite(outerW) ? Math.max(0f, outerW) : 0f;
+            float safeH = Float.isFinite(outerH) ? Math.max(0f, outerH) : 0f;
+            return new ViewportRects(outerX, outerY, safeW, safeH, outerX, outerY, safeW, safeH);
+        }
         float outerAspect = outerW / outerH;
         
         float innerW, innerH;
@@ -97,6 +103,12 @@ public final class ViewportMath {
      */
     public static ViewportRects computeFill(float outerX, float outerY, float outerW, float outerH,
                                             float targetAspect) {
+        if (!Float.isFinite(outerW) || !Float.isFinite(outerH) || outerW <= 0f || outerH <= 0f
+                || !Float.isFinite(targetAspect) || targetAspect <= 0f) {
+            float safeW = Float.isFinite(outerW) ? Math.max(0f, outerW) : 0f;
+            float safeH = Float.isFinite(outerH) ? Math.max(0f, outerH) : 0f;
+            return new ViewportRects(outerX, outerY, safeW, safeH, outerX, outerY, safeW, safeH);
+        }
         float outerAspect = outerW / outerH;
         
         float innerW, innerH;
