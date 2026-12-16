@@ -45,4 +45,17 @@ class ActorReviewFixesTest {
                 "bad:sync", "ok:sync"
         ), log);
     }
+
+    @Test
+    void expandedBuiltInAnimationsAreRegisteredAndSampleable() {
+        var library = com.director.actor.animation.AnimationLibrary.getInstance();
+        for (String id : List.of("idle", "walk", "run", "wave", "attack",
+                "point", "nod", "shake_head", "bow", "jump", "cheer", "hold_item_idle")) {
+            var anim = library.get(id).orElse(null);
+            assertNotNull(anim, "Missing built-in animation: " + id);
+            assertTrue(anim.getDuration() > 0f, "Invalid duration for: " + id);
+            assertFalse(anim.getKeyframes().isEmpty(), "No keyframes for: " + id);
+            assertFalse(anim.controlledBones().isEmpty(), "No bones for: " + id);
+        }
+    }
 }

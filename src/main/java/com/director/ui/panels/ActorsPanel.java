@@ -52,6 +52,10 @@ public final class ActorsPanel extends AbstractPanel {
                 renderActorProjectSection();
                 ImGui.endTabItem();
             }
+            if (ImGui.beginTabItem(ActorPropertyAdapterI18n.tr("gui.director.actor.panel.tab_animation"))) {
+                renderAnimationWorkbenchSection();
+                ImGui.endTabItem();
+            }
             if (ImGui.beginTabItem(ActorPropertyAdapterI18n.tr("gui.director.actor.panel.tab_paths"))) {
                 actorPathLibraryPanel.render();
                 ImGui.endTabItem();
@@ -62,6 +66,24 @@ public final class ActorsPanel extends AbstractPanel {
             }
             ImGui.endTabBar();
         }
+    }
+
+    private void renderAnimationWorkbenchSection() {
+        var model = DirectorServices.get().containerTimeline().getTimelineModel();
+        if (model == null) {
+            ImGui.textDisabled(diagnosticText("no_model"));
+            return;
+        }
+        java.util.UUID selectedActorId = null;
+        Object sel = DirectorServices.get().uiSelection().getCurrentSelection();
+        if (sel instanceof com.director.actor.Actor actor) {
+            selectedActorId = actor.getActorId();
+        } else if (sel instanceof com.director.timeline.model.TimelineTrack track
+                && track.getActorTrackPayload() != null
+                && track.getActorTrackPayload().getActorRef() != null) {
+            selectedActorId = track.getActorTrackPayload().getActorRef().getActorId();
+        }
+        com.director.ui.actor.pose.ActorAnimationAssetPanel.render(model, selectedActorId);
     }
 
     private static String diagnosticText(String key) {

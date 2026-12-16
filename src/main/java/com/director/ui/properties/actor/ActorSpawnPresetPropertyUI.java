@@ -18,6 +18,48 @@ public final class ActorSpawnPresetPropertyUI {
     public static void requestFocus(EntitySpawnClip source) {focusRequest.request(source);}
     private static final com.director.ui.actor.pose.ActorAnimationCatalog.Cache catalogCache=new com.director.ui.actor.pose.ActorAnimationCatalog.Cache();
     private static final com.director.ui.actor.pose.ActorInspectorPlayback playbackQuery=new com.director.ui.actor.pose.ActorInspectorPlayback();
+    private static final imgui.type.ImString pickerSearch = new imgui.type.ImString(128);
+    private static final java.util.Deque<String> recentPresets = new java.util.ArrayDeque<>();
+    private static final int MAX_RECENT_PRESETS = 5;
+
+    private static void rememberRecent(String animationId) {
+        if (animationId == null || animationId.isBlank()) return;
+        recentPresets.remove(animationId);
+        recentPresets.addFirst(animationId);
+        while (recentPresets.size() > MAX_RECENT_PRESETS) recentPresets.removeLast();
+    }
+
+    private static com.director.ui.actor.pose.ActorAnimationCatalog.Entry findEntry(
+            List<com.director.ui.actor.pose.ActorAnimationCatalog.Entry> catalog, String id) {
+        if (id == null) return null;
+        for (var entry : catalog) {
+            if (id.equals(entry.id())) return entry;
+        }
+        return null;
+    }
+
+    private static void renderLayerBar(EntitySpawnClip draft, ActorPresetBinding primary, ActorPresetBinding secondary) {
+        if (primary == null && secondary == null && draft.getBoneAnimationId() == null) return;
+        if (ImGui.treeNode("Pose Layers##actorPoseLayerBar")) {
+            if (primary != null) {
+                var b = primary.blend();
+                ImGui.progressBar(Math.clamp(b.weight(), 0f, 1f), -1f, 14f,
+                        String.format(Locale.ROOT, "Primary: %s (%s · %.0f%%)", primary.animationId(), b.mode().name(), b.weight() * 100f));
+            }
+            if (secondary != null) {
+                var b = secondary.blend();
+                ImGui.progressBar(Math.clamp(b.weight(), 0f, 1f), -1f, 14f,
+                        String.format(Locale.ROOT, "Secondary: %s (%s · %.0f%%)", secondary.animationId(), b.mode().name(), b.weight() * 100f));
+            }
+            if (draft.getBoneAnimationId() != null) {
+                var b = draft.getBlendSettings();
+                float w = draft.isBoneAnimationMuted() ? 0f : b.weight();
+                ImGui.progressBar(Math.clamp(w, 0f, 1f), -1f, 14f,
+                        String.format(Locale.ROOT, "Manual Keys: %s (%.0f%%)", draft.isBoneAnimationMuted() ? "MUTED" : b.mode().name(), w * 100f));
+            }
+            ImGui.treePop();
+        }
+    }
     /** Called after the inspector draft commits, so duplication never races a pending property edit. */
     private static String independentError = "";
     private static EntitySpawnClip independentErrorOwner;
@@ -106,28 +148,55 @@ public final class ActorSpawnPresetPropertyUI {
                 var catalog=catalogCache.entries(AnimationAssetLibrary.getInstance(),AnimationLibrary.getInstance(),actor);
                 var rig=ActorRigCompatibility.resolveRig(actor).orElse(null);
                 var binding=draft.getPreset();
+                renderLayerBar(draft, binding, draft.getSecondaryPreset());
                 String current = presetText("none");
                 if(binding!=null) {
                     String id=binding.animationId();
-                    current = catalog.stream().filter(e -> e.id().equals(id))
-                            .map(e -> e.name() + " · " + e.purpose().label() + (e.compatible() ? "" : " · " + presetText("incompatible")))
-                            .findFirst().orElseGet(() -> presetText("missing", id));
+                    var matched = findEntry(catalog, id);
+                    current = matched != null
+                            ? matched.name() + " · " + matched.purpose().label() + (matched.compatible() ? "" : " · " + presetText("incompatible"))
+                            : presetText("missing", id);
                 }
                 if (ImGui.beginCombo(presetText("primary") + "##primaryAsset", current)) {
                     try {
+                        ImGui.setNextItemWidth(-1f);
+                        ImGui.inputTextWithHint("##primaryPresetSearch", "Search...", pickerSearch);
+                        String query = pickerSearch.get().trim().toLowerCase(Locale.ROOT);
                         if (ImGui.selectable(presetText("none") + "##clearPrimary", binding == null) && binding != null) {
                             binding = null;
                             gesture.requestCommit();
                         }
                         var secondary = draft.getSecondaryPreset();
+                        if (query.isEmpty() && !recentPresets.isEmpty()) {
+                            ImGui.separator();
+                            ImGui.textDisabled("Recent");
+                            for (String recentId : recentPresets) {
+                                var entry = findEntry(catalog, recentId);
+                                if (entry == null || entry.isPose() || !entry.compatible() || entry.id().equals(draft.getBoneAnimationId())) continue;
+                                boolean selected = binding != null && entry.id().equals(binding.animationId());
+                                var candidate = ActorPresetBinding.select(entry.id(), binding, rig);
+                                boolean blocked = secondary != null && candidate != null && secondary.conflictsWith(candidate);
+                                ImGui.beginDisabled(blocked);
+                                if (ImGui.selectable(entry.name() + "##recentPrimary_" + entry.id(), selected) && !selected) {
+                                    binding = candidate;
+                                    rememberRecent(entry.id());
+                                    gesture.requestCommit();
+                                }
+                                ImGui.endDisabled();
+                            }
+                            ImGui.separator();
+                        }
                         for (var entry : catalog) {
                             if (entry.isPose() || !entry.compatible() || entry.id().equals(draft.getBoneAnimationId())) continue;
+                            if (!query.isEmpty() && !entry.name().toLowerCase(Locale.ROOT).contains(query)
+                                    && !entry.id().toLowerCase(Locale.ROOT).contains(query)) continue;
                             boolean selected = binding != null && entry.id().equals(binding.animationId());
                             var candidate = ActorPresetBinding.select(entry.id(), binding, rig);
                             boolean blocked = secondary != null && candidate != null && secondary.conflictsWith(candidate);
                             ImGui.beginDisabled(blocked);
-                            if (ImGui.selectable(entry.name() + " · " + entry.rigName() + "##" + entry.id(), selected) && !selected) {
+                            if (ImGui.selectable(entry.name() + " · " + entry.purpose().label() + "##" + entry.id(), selected) && !selected) {
                                 binding = candidate;
+                                rememberRecent(entry.id());
                                 gesture.requestCommit();
                             }
                             ImGui.endDisabled();
@@ -151,18 +220,23 @@ public final class ActorSpawnPresetPropertyUI {
                 else ImGui.textWrapped(presetText("local_action"));
                 ImGui.beginDisabled(distanceClock);
                 boolean loop=binding.loop();changed=ImGui.checkbox(presetText("loop"),loop);
+                if(ImGui.isItemHovered()) ImGui.setTooltip("Loop playback when clip duration exceeds animation length.");
                 if(changed) loop=!loop;gesture.observe("presetLoop",changed);
                 float[] speed={binding.speed()};changed=ImGui.sliderFloat(presetText("speed"),speed,.01f,4);gesture.observe("presetSpeed",changed);
+                if(ImGui.isItemHovered()) ImGui.setTooltip("Playback speed multiplier (0.01x - 4.0x). Disabled when driven by path distance.");
                 ImGui.endDisabled();
                 var blend=binding.blend();float[] weight={blend.weight()};
                 changed=ImGui.sliderFloat(presetText("primary_weight"),weight,0,1);gesture.observe("presetWeight",changed);
+                if(ImGui.isItemHovered()) ImGui.setTooltip("Blend weight (0 = off, 1 = full).");
                 var mode=new ImInt(blend.mode().ordinal());
                 float[] fades={blend.fadeIn(),blend.fadeOut()};
                 int channels=blend.channels();
                 if(ImGui.treeNode(presetText("advanced") + "##presetAdvancedBlend")) {
                     changed=ImGui.combo(presetText("blend"),mode,new String[]{presetText("override"),presetText("additive")});
+                    if(ImGui.isItemHovered()) ImGui.setTooltip("OVERRIDE replaces lower layers; ADDITIVE adds delta on top.");
                     gesture.observe("presetMode",changed);
                     changed=ImGui.inputFloat2(presetText("fades"),fades);
+                    if(ImGui.isItemHovered()) ImGui.setTooltip("Fade-in / fade-out durations in seconds (clamped to clip duration).");
                     if(!Float.isFinite(fades[0]) || !Float.isFinite(fades[1]) || fades[0]<0 || fades[1]<0) {
                         fades[0]=blend.fadeIn();fades[1]=blend.fadeOut();
                     }
@@ -250,9 +324,11 @@ public final class ActorSpawnPresetPropertyUI {
         try {
             var binding = draft.getSecondaryPreset();
             String id = binding == null ? null : binding.animationId();
-            String label = id == null ? presetText("none") : catalog.stream().filter(entry -> entry.id().equals(id))
-                    .map(entry -> entry.name() + (entry.compatible() ? "" : " · " + presetText("incompatible")))
-                    .findFirst().orElseGet(() -> presetText("missing", id));
+            var matchedSec = findEntry(catalog, id);
+            String label = id == null ? presetText("none")
+                    : matchedSec != null
+                            ? matchedSec.name() + (matchedSec.compatible() ? "" : " · " + presetText("incompatible"))
+                            : presetText("missing", id);
             if (ImGui.treeNode(presetText("layer_help"))) {
                 ImGui.textWrapped(presetText("secondary_order"));
                 ImGui.textWrapped(presetText("secondary_overlap"));
@@ -260,16 +336,22 @@ public final class ActorSpawnPresetPropertyUI {
             }
             if (ImGui.beginCombo(presetText("action") + "##secondaryAsset", label)) {
                 try {
+                    ImGui.setNextItemWidth(-1f);
+                    ImGui.inputTextWithHint("##secondaryPresetSearch", "Search...", pickerSearch);
+                    String query = pickerSearch.get().trim().toLowerCase(Locale.ROOT);
                     if (ImGui.selectable(presetText("none") + "##clearSecondary", binding == null) && binding != null) {
                         binding = null;
                         gesture.requestCommit();
                     }
                     for (var entry : catalog) {
                         if (entry.isPose() || !entry.compatible() || entry.id().equals(draft.getBoneAnimationId())) continue;
-                        if (ImGui.selectable(entry.name() + "##" + entry.id(), entry.id().equals(id))
+                        if (!query.isEmpty() && !entry.name().toLowerCase(Locale.ROOT).contains(query)
+                                && !entry.id().toLowerCase(Locale.ROOT).contains(query)) continue;
+                        if (ImGui.selectable(entry.name() + " · " + entry.purpose().label() + "##" + entry.id(), entry.id().equals(id))
                                 && !entry.id().equals(id)) {
                             boolean first = binding == null;
                             binding = ActorPresetBinding.select(entry.id(), binding, rig);
+                            rememberRecent(entry.id());
                             var primary = draft.getPreset();
                             if (ActorPresetScope.UPPER.supported(rig) && first)
                                 binding = ActorPresetScope.UPPER.apply(binding, rig);

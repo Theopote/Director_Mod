@@ -58,6 +58,65 @@ final class BuiltInAnimations {
         Pose attackHit = pose();
         attackHit.rightArmPitch = -1.7f;
         library.register(animation("attack", "Attack", 0.55f, AnimationData.Purpose.PERFORMANCE, Set.of(HumanoidRig.RIGHT_ARM), attackStart, attackHit, attackStart));
+
+        Pose pointPose = pose();
+        pointPose.rightArmPitch = -1.45f;
+        pointPose.headPitch = -0.1f;
+        library.register(animation("point", "Point", 1.0f, AnimationData.Purpose.PERFORMANCE,
+                Set.of(HumanoidRig.HEAD, HumanoidRig.RIGHT_ARM), pose(), pointPose, pointPose, pose()));
+
+        Pose nodDown = pose();
+        nodDown.headPitch = 0.45f;
+        Pose nodUp = pose();
+        nodUp.headPitch = -0.15f;
+        library.register(animation("nod", "Nod", 0.9f, AnimationData.Purpose.PERFORMANCE,
+                Set.of(HumanoidRig.HEAD), pose(), nodDown, nodUp, nodDown, pose()));
+
+        Pose shakeLeft = pose();
+        shakeLeft.headYaw = 0.55f;
+        Pose shakeRight = pose();
+        shakeRight.headYaw = -0.55f;
+        library.register(animation("shake_head", "Shake Head", 1.0f, AnimationData.Purpose.PERFORMANCE,
+                Set.of(HumanoidRig.HEAD), pose(), shakeLeft, shakeRight, shakeLeft, pose()));
+
+        Pose bowMid = pose();
+        bowMid.bodyPitch = 0.65f;
+        bowMid.headPitch = 0.35f;
+        bowMid.leftArmPitch = 0.25f;
+        bowMid.rightArmPitch = 0.25f;
+        library.register(animation("bow", "Bow", 1.4f, AnimationData.Purpose.PERFORMANCE,
+                Set.of(HumanoidRig.HEAD, HumanoidRig.BODY, HumanoidRig.LEFT_ARM, HumanoidRig.RIGHT_ARM),
+                pose(), bowMid, bowMid, pose()));
+
+        Pose jumpCrouch = pose();
+        jumpCrouch.leftLegPitch = 0.35f;
+        jumpCrouch.rightLegPitch = -0.35f;
+        jumpCrouch.leftArmPitch = 0.45f;
+        jumpCrouch.rightArmPitch = 0.45f;
+        Pose jumpApex = pose();
+        jumpApex.leftArmPitch = -2.2f;
+        jumpApex.rightArmPitch = -2.2f;
+        jumpApex.leftLegPitch = -0.3f;
+        jumpApex.rightLegPitch = 0.3f;
+        library.register(animation("jump", "Jump", 0.8f, AnimationData.Purpose.PERFORMANCE,
+                AnimationData.POSE_BONES, pose(), jumpCrouch, jumpApex, pose()));
+
+        Pose cheerUp = pose();
+        cheerUp.leftArmPitch = -2.6f;
+        cheerUp.rightArmPitch = -2.6f;
+        cheerUp.headPitch = -0.25f;
+        Pose cheerSway = cheerUp.copy();
+        cheerSway.bodyRoll = 0.12f;
+        Pose cheerSwayOther = cheerUp.copy();
+        cheerSwayOther.bodyRoll = -0.12f;
+        library.register(animation("cheer", "Cheer", 1.2f, AnimationData.Purpose.PERFORMANCE,
+                Set.of(HumanoidRig.HEAD, HumanoidRig.BODY, HumanoidRig.LEFT_ARM, HumanoidRig.RIGHT_ARM),
+                pose(), cheerSway, cheerSwayOther, cheerSway, pose()));
+
+        Pose holdItem = pose();
+        holdItem.rightArmPitch = -0.65f;
+        library.register(animation("hold_item_idle", "Hold Item Idle", 1.0f, AnimationData.Purpose.STATIC_POSE,
+                Set.of(HumanoidRig.RIGHT_ARM), holdItem, holdItem));
     }
 
     private static void registerAction(AnimationLibrary library, ActorRigProfile profile, ActorActionType action,

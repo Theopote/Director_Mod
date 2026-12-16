@@ -3553,6 +3553,7 @@
   "gui.director.actor.preset.error.manual_collision": "This clip's manual correction animation cannot also be bound as a preset. Duplicate it or choose another action.",
   "gui.director.actor.preset.error.incompatible": "Animation does not exist or is incompatible with the actor's rig.",
   "gui.director.actor.panel.tab_actors": "Actors & Groups",
+  "gui.director.actor.panel.tab_animation": "Animations & Assets",
   "gui.director.actor.panel.tab_paths": "Path Library",
   "gui.director.actor.assets.compatible_only": "Show only compatible with current actor"
 }

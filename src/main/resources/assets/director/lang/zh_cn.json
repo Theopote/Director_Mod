@@ -3553,6 +3553,7 @@
   "gui.director.actor.preset.error.manual_collision": "这是本片段的手工修正动画，不能同时作为预设；请先复制动画或选择其他动作。",
   "gui.director.actor.preset.error.incompatible": "动作不存在或与演员骨架不兼容",
   "gui.director.actor.panel.tab_actors": "演员与分组",
+  "gui.director.actor.panel.tab_animation": "动画与资产",
   "gui.director.actor.panel.tab_paths": "路径库",
   "gui.director.actor.assets.compatible_only": "仅显示兼容当前演员"
 }

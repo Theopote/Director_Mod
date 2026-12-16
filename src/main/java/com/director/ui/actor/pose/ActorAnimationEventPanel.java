@@ -77,15 +77,26 @@ public final class ActorAnimationEventPanel {
             }
         }
         ImGui.beginDisabled(!writable);
-        if(showList && ImGui.button(tr("add"))) beginDraft(new ActorAnimationEventTimeline.DraftSeed(AnimationEvent.Timing.CLIP, .5f));
+        if(showList && ImGui.button(tr("add"))) {
+            float seedPhase = 0.5f;
+            float duration = clip.getEndTime() - clip.getStartTime();
+            if (model != null && duration > 1e-4f) {
+                float raw = (model.getCurrentTime() - clip.getStartTime()) / duration;
+                if (Float.isFinite(raw)) seedPhase = Math.clamp(raw, 0f, 1f);
+            }
+            beginDraft(new ActorAnimationEventTimeline.DraftSeed(AnimationEvent.Timing.CLIP, seedPhase));
+        }
         if(index>=0) {
             ImGui.inputFloat(tr("time"),time);
+            if(ImGui.isItemHovered()) ImGui.setTooltip("Normalized event trigger position in [0.0, 1.0].");
             var clock=new ImInt(timing.ordinal());if(ImGui.combo(tr("clock"),clock,new String[]{tr("clip_clock"),tr("asset_clock")})) timing=AnimationEvent.Timing.values()[clock.get()];
+            if(ImGui.isItemHovered()) ImGui.setTooltip("CLIP fires once per clip span; ASSET fires on each animation loop cycle.");
             if(ImGui.beginCombo(tr("action"),type.getDisplayName())) {
                 for(var candidate:AnimationEventParameters.supported())
                     if(ImGui.selectable(candidate.getDisplayName(),type==candidate)) {type=candidate;params=defaults(type);}
                 ImGui.endCombo();
             }
+            if(ImGui.isItemHovered()) ImGui.setTooltip("Event action type triggered at the specified phase.");
             if(type==EntityActionClip.ActionType.PLAY_SOUND) {
                 inputText("soundId","声音 ID");
                 inputFloat("volume","音量",.8f);

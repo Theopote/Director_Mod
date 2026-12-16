@@ -66,6 +66,30 @@ public final class ActorPathLibraryPanel {
             if (selectedPathId != null && library.get(selectedPathId) == null) selectedPathId = null;
             if (renamingPathId != null && (library.get(renamingPathId) == null || !mutationReason(library.get(renamingPathId)).isEmpty()))
                 renamingPathId = null;
+
+            ImGui.beginDisabled(!readOnlyReason.isEmpty());
+            if (ImGui.smallButton("Import JSON##actorPathImport")) {
+                importPathFromClipboard();
+            }
+            if (ImGui.isItemHovered()) ImGui.setTooltip("Import an actor path JSON from clipboard as a new library path.");
+            ImGui.endDisabled();
+            if (selectedPathId != null) {
+                ActorPathDefinition sel = library.get(selectedPathId);
+                if (sel != null) {
+                    ImGui.sameLine();
+                    if (ImGui.smallButton("Export JSON##actorPathExport")) {
+                        exportPathToClipboard(sel);
+                    }
+                    if (ImGui.isItemHovered()) ImGui.setTooltip("Copy selected path JSON to clipboard.");
+                    ImGui.sameLine();
+                    ImGui.beginDisabled(!readOnlyReason.isEmpty());
+                    if (ImGui.smallButton("Duplicate##actorPathDup")) {
+                        duplicatePath(sel);
+                    }
+                    ImGui.endDisabled();
+                }
+            }
+            ImGui.spacing();
             var paths = ActorPathLibraryManager.getAllPaths();
             if (paths.isEmpty()) {
                 ImGui.textDisabled(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.PathLibrary.EMPTY));
@@ -291,6 +315,74 @@ public final class ActorPathLibraryPanel {
             renamingPathId = null;
         }
     }
+    private void duplicatePath(ActorPathDefinition source) {
+        if (source == null || viewLibrary == null) return;
+        String baseName = source.getName() + " Copy";
+        String candidate = baseName;
+        int suffix = 2;
+        while (!viewLibrary.isNameAvailable(candidate, null)) {
+            candidate = baseName + " " + suffix++;
+        }
+        ActorPathDefinition copy = new ActorPathDefinition(candidate);
+        copy.setWaypoints(source.getWaypoints());
+        copy.setInterpolationMode(source.getInterpolationMode());
+        copy.setVisible(source.isVisible());
+        viewLibrary.add(copy);
+        ActorPathController.librarySaver().run();
+        selectedPathId = copy.getId();
+        lastError = "";
+    }
+
+    private void exportPathToClipboard(ActorPathDefinition path) {
+        if (path == null) return;
+        var root = new com.google.gson.JsonObject();
+        root.addProperty("name", path.getName());
+        root.addProperty("interpolation", path.getInterpolationMode().name());
+        var pts = new com.google.gson.JsonArray();
+        for (var p : path.getWaypoints()) {
+            var arr = new com.google.gson.JsonArray();
+            arr.add(p.x); arr.add(p.y); arr.add(p.z);
+            pts.add(arr);
+        }
+        root.add("waypoints", pts);
+        ImGui.setClipboardText(new com.google.gson.Gson().toJson(root));
+        lastError = "";
+    }
+
+    private void importPathFromClipboard() {
+        if (viewLibrary == null) return;
+        try {
+            String raw = ImGui.getClipboardText();
+            if (raw == null || raw.isBlank()) { lastError = "Clipboard is empty"; return; }
+            var root = com.google.gson.JsonParser.parseString(raw).getAsJsonObject();
+            String baseName = root.has("name") ? root.get("name").getAsString() : "Imported Path";
+            String candidate = baseName;
+            int suffix = 2;
+            while (!viewLibrary.isNameAvailable(candidate, null)) {
+                candidate = baseName + " " + suffix++;
+            }
+            var pts = new java.util.ArrayList<org.joml.Vector3f>();
+            for (var el : root.getAsJsonArray("waypoints")) {
+                var arr = el.getAsJsonArray();
+                pts.add(new org.joml.Vector3f(arr.get(0).getAsFloat(), arr.get(1).getAsFloat(), arr.get(2).getAsFloat()));
+            }
+            if (pts.size() < 2) { lastError = "Imported path needs at least 2 waypoints"; return; }
+            ActorPathDefinition imported = new ActorPathDefinition(candidate);
+            imported.setWaypoints(pts);
+            if (root.has("interpolation")) {
+                try {
+                    imported.setInterpolationMode(com.director.timeline.model.entity.ActorRouteClip.InterpolationMode.valueOf(root.get("interpolation").getAsString()));
+                } catch (IllegalArgumentException ignored) {}
+            }
+            viewLibrary.add(imported);
+            ActorPathController.librarySaver().run();
+            selectedPathId = imported.getId();
+            lastError = "";
+        } catch (Exception ex) {
+            lastError = "Invalid path JSON: " + ex.getMessage();
+        }
+    }
+
     private boolean edit(java.util.function.Consumer<com.director.timeline.model.TimelineModel> action) {
         try {
             if (viewModel == null || viewModel != com.director.core.DirectorServices.get().containerTimeline().getTimelineModel()

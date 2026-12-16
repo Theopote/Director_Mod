@@ -36,6 +36,11 @@ public final class ActorAnimationAssetPanel {
     private static UUID ownerActor;
     private static final java.util.Map<UUID, FilterState> actorFilterStates = new java.util.HashMap<>();
     private static final ActorAnimationCatalog.Cache catalogCache=new ActorAnimationCatalog.Cache();
+    private static String pendingConfirmTitle;
+    private static int pendingConfirmRefs;
+    private static Runnable pendingConfirmAction;
+    private static boolean openConfirmModal;
+    private static final String CONFIRM_MODAL_ID = "ConfirmReferencedAssetEdit##actorAssets";
 
     private record FilterState(String search, int purpose, int source, boolean compatibleOnly) {}
 
@@ -155,10 +160,23 @@ public final class ActorAnimationAssetPanel {
                 rig == null ? com.director.actor.rig.skeleton.HumanoidRig.DEFINITION.displayName() : rig.displayName()));
         ImGui.beginDisabled(readOnly);
         if(selected!=null) {
+            int refCount = ActorAnimationAssetEditing.referenceCount(model, selected.id());
             var purposes=com.director.actor.animation.AnimationData.Purpose.values();
             var purpose=new imgui.type.ImInt(selected.purpose().ordinal());
-            if(ImGui.combo(I18n.translate("gui.director.actor.assets.purpose") + "##assetPurpose",purpose,java.util.Arrays.stream(purposes).map(item -> I18n.translate("gui.director.actor.assets.purpose_" + item.name().toLowerCase(java.util.Locale.ROOT))).toArray(String[]::new)))
-                run(()->ActorAnimationAssetEditing.setPurpose(model,library,selected.id(),purposes[purpose.get()]));
+            if(ImGui.combo(I18n.translate("gui.director.actor.assets.purpose") + "##assetPurpose",purpose,java.util.Arrays.stream(purposes).map(item -> I18n.translate("gui.director.actor.assets.purpose_" + item.name().toLowerCase(java.util.Locale.ROOT))).toArray(String[]::new))) {
+                var nextPurpose = purposes[purpose.get()];
+                if (nextPurpose != selected.purpose()) {
+                    String assetId = selected.id();
+                    if (refCount > 0) {
+                        pendingConfirmTitle = "Change Purpose";
+                        pendingConfirmRefs = refCount;
+                        pendingConfirmAction = () -> run(() -> ActorAnimationAssetEditing.setPurpose(model, library, assetId, nextPurpose));
+                        openConfirmModal = true;
+                    } else {
+                        run(() -> ActorAnimationAssetEditing.setPurpose(model, library, assetId, nextPurpose));
+                    }
+                }
+            }
             renderSounds(model, library, selected);
             ImGui.textWrapped("静态姿态取资产起点的旋转，应用到当前帧。表演按片段时间播放，循环步态沿路径时按行进距离推进。");
         }
@@ -186,8 +204,19 @@ public final class ActorAnimationAssetPanel {
                 ImGui.endDisabled();
                 if (missingTracks) ImGui.textWrapped(I18n.translate("gui.director.actor.assets.copy_to_rig_joint_keys"));
             }
-            if (ImGui.button("重命名##assetRename")) run(() ->
-                    ActorAnimationAssetEditing.rename(model, library, selected.id(), name.get()));
+            if (ImGui.button("重命名##assetRename")) {
+                int refCount = ActorAnimationAssetEditing.referenceCount(model, selected.id());
+                String assetId = selected.id();
+                String nextName = name.get();
+                if (refCount > 0) {
+                    pendingConfirmTitle = "Rename Asset";
+                    pendingConfirmRefs = refCount;
+                    pendingConfirmAction = () -> run(() -> ActorAnimationAssetEditing.rename(model, library, assetId, nextName));
+                    openConfirmModal = true;
+                } else {
+                    run(() -> ActorAnimationAssetEditing.rename(model, library, assetId, nextName));
+                }
+            }
             ImGui.sameLine();
             ImGui.beginDisabled(ActorAnimationAssetEditing.referenceCount(model, selected.id()) > 0);
             if (ImGui.button("删除未引用资产##assetDelete")) run(() -> {
@@ -195,11 +224,39 @@ public final class ActorAnimationAssetPanel {
                 selected = null;
             });
             ImGui.endDisabled();
-            if (selected == null) {
-                ImGui.endDisabled();
-                ImGui.treePop();
-                return;
+        if (openConfirmModal) {
+            ImGui.openPopup(CONFIRM_MODAL_ID);
+            openConfirmModal = false;
+        }
+        if (ImGui.beginPopupModal(CONFIRM_MODAL_ID, imgui.flag.ImGuiWindowFlags.AlwaysAutoResize)) {
+            ImGui.textWrapped((pendingConfirmTitle != null ? pendingConfirmTitle : "Edit Asset")
+                    + " affects " + pendingConfirmRefs + " timeline clip(s).");
+            if (ImGui.button("Confirm##assetConfirmOk")) {
+                if (pendingConfirmAction != null) pendingConfirmAction.run();
+                pendingConfirmAction = null;
+                ImGui.closeCurrentPopup();
             }
+            if (selected != null) {
+                ImGui.sameLine();
+                if (ImGui.button("Duplicate First##assetConfirmDup")) {
+                    run(() -> selectAsset(ActorAnimationAssetEditing.duplicate(model, library, selected.id(),
+                            ActorAnimationAssetEditing.uniqueId(library, "project:animation"), selected.name() + " Copy"), library));
+                    pendingConfirmAction = null;
+                    ImGui.closeCurrentPopup();
+                }
+            }
+            ImGui.sameLine();
+            if (ImGui.button("Cancel##assetConfirmCancel")) {
+                pendingConfirmAction = null;
+                ImGui.closeCurrentPopup();
+            }
+            ImGui.endPopup();
+        }
+        if (selected == null) {
+            ImGui.endDisabled();
+            ImGui.treePop();
+            return;
+        }
             TimelineTrack target = null;
             com.director.timeline.model.entity.EntitySpawnClip preview = null;
             String reason = "";
