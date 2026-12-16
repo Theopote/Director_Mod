@@ -2,6 +2,7 @@ package com.director.ui.timeline.menu;
 
 import com.director.client.camera.PlayerCameraRecorder;
 import com.director.core.voxel.VoxelClip;
+import com.director.core.voxel.VoxelGeometry;
 import com.director.core.voxel.VoxelGraphic;
 import com.director.core.DirectorServices;
 import com.director.i18n.DirectorI18n;
@@ -576,11 +577,21 @@ public class TimelineContextMenuFactory {
     // Track Type Specific
     // =========================================================
     private void createVoxel(TimelineTrack track, float time, boolean image) {
+        createVoxel(track,time,image,null);
+    }
+
+    private void createVoxel(TimelineTrack track,float time,boolean image,VoxelGeometry.Kind kind) {
         if (track.isLocked() || !model.getTracks().contains(track)) return;
         var client = net.minecraft.client.MinecraftClient.getInstance();
         var camera = client.gameRenderer.getCamera();
         var pos = camera.getPos().add(net.minecraft.util.math.Vec3d.fromPolar(camera.getPitch(), camera.getYaw()).multiply(8));
         var pose = new VoxelGraphic.Pose(pos.x, pos.y - (image ? 0 : .75), pos.z, 180 - camera.getYaw() % 360, .125f);
+        if (kind!=null) {
+            var label = tr("gui.director.voxel.geometryKinds").split(",")[kind.ordinal()];
+            insertVoxel(track,time,VoxelGeometry.defaults(kind).generate(label,VoxelGraphic.Material.WHITE,
+                    pose,pose,VoxelGraphic.Anchor.CENTER));
+            return;
+        }
         if (!image) {
             insertVoxel(track,time,VoxelGraphic.create("Director", 12, 1, VoxelGraphic.Material.WHITE, pose, pose));
             return;
@@ -641,6 +652,12 @@ public class TimelineContextMenuFactory {
             case VOXEL -> {
                 builder.item(tr("gui.director.voxel.create"), () -> createVoxel(track, time, false), null, !track.isLocked())
                     .item(tr("gui.director.voxel.import"), () -> createVoxel(track, time, true), null, !track.isLocked());
+                var geometry = builder.submenu(tr("gui.director.voxel.geometry"));
+                var names = tr("gui.director.voxel.geometryKinds").split(",");
+                for (var kind : VoxelGeometry.Kind.values())
+                    geometry.item(names[kind.ordinal()],() -> createVoxel(track,time,true,kind),
+                            null,track.isLocked() ? tr(DirectorLang.Timeline.ContextMenu.TRACK_LOCKED) : null);
+                geometry.end();
                 var submenu = builder.submenu(tr("gui.director.voxel.fromContainer"));
                 var sources = DirectorServices.get().containers().getAllContainers().stream()
                         .filter(c -> c.getType()!=com.director.core.container.ContainerType.DEMOLITION)

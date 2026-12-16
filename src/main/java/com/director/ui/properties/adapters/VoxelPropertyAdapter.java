@@ -2,6 +2,7 @@ package com.director.ui.properties.adapters;
 
 import com.director.core.DirectorServices;
 import com.director.core.voxel.VoxelClip;
+import com.director.core.voxel.VoxelGeometry;
 import com.director.core.voxel.VoxelStructure;
 import com.director.core.voxel.VoxelPlacement;
 import com.director.client.renderer.VoxelRenderStats;
@@ -36,6 +37,8 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
     private boolean proportional;
     private int palette;
     private final ImInt anchor = new ImInt();
+    private final ImInt shapeWidth=new ImInt(), shapeDepth=new ImInt(), shapeHeight=new ImInt();
+    private final ImInt radius=new ImInt(), tube=new ImInt(), turns=new ImInt();
     private final ImString text = new ImString(512);
     private final ImInt height = new ImInt(), depth = new ImInt(), material = new ImInt();
     private final float[][] position = new float[2][3], angleSize = new float[2][2], tilt = new float[2][2];
@@ -246,6 +249,15 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
             edge.set(original.finish().edge().ordinal());
             separate = !original.finish().equals(VoxelGraphic.Finish.solid(original.material()));
         }
+        if (original.structure()!=null && original.structure().geometry()!=null) {
+            var shape = original.structure().geometry();
+            shapeWidth.set(shape.width());
+            shapeHeight.set(shape.height());
+            shapeDepth.set(shape.depth());
+            radius.set(shape.radius());
+            tube.set(shape.tube());
+            turns.set(shape.turns());
+        }
         depth.set(original.depth());
         anchor.set(original.anchor().ordinal());
         material.set(original.material().ordinal());
@@ -281,6 +293,14 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
 
     private VoxelGraphic build() {
         var a = pose(0);
+        if (original.structure()!=null && original.structure().geometry()!=null) {
+            var source = original.structure().geometry();
+            var shape = new VoxelGeometry(source.kind(),shapeWidth.get(),shapeHeight.get(),shapeDepth.get(),
+                    radius.get(),tube.get(),turns.get());
+            var block = VoxelGraphic.Material.values()[material.get()];
+            if (!shape.equals(source) || block!=original.material())
+                return shape.generate(original.text(),block,a,animate ? pose(1) : a,VoxelGraphic.Anchor.values()[anchor.get()]);
+        }
         if (original.structure()!=null)
             return original.withPoses(a,animate ? pose(1) : a).withAnchor(VoxelGraphic.Anchor.values()[anchor.get()]);
         if (original.image() != null) {
@@ -391,8 +411,23 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
                     if (stats.lookups()>0) ImGui.textUnformatted(tr("cacheHits")+" "+stats.percent()
                             +"% ("+stats.hits()+"/"+stats.lookups()+")");
                 }
-                ImGui.textUnformatted(tr("shapePalette")+" "+before.structure().palette().size());
-                ImGui.textWrapped(tr("shapeHint"));
+                var geometry = before.structure().geometry();
+                if (geometry==null) {
+                    ImGui.textUnformatted(tr("shapePalette")+" "+before.structure().palette().size());
+                    ImGui.textWrapped(tr("shapeHint"));
+                } else {
+                    var kind = geometry.kind();
+                    if (kind==VoxelGeometry.Kind.BOX) {
+                        ImGui.inputInt(tr("geoWidth"),shapeWidth);
+                        ImGui.inputInt(tr("geoDepth"),shapeDepth);
+                    } else ImGui.inputInt(tr("geoRadius"),radius);
+                    if (kind!=VoxelGeometry.Kind.SPHERE && kind!=VoxelGeometry.Kind.RING)
+                        ImGui.inputInt(tr("geoHeight"),shapeHeight);
+                    if (kind==VoxelGeometry.Kind.RING || kind==VoxelGeometry.Kind.HELIX)
+                        ImGui.inputInt(tr("geoTube"),tube);
+                    if (kind==VoxelGeometry.Kind.HELIX) ImGui.inputInt(tr("geoTurns"),turns);
+                    ImGui.combo(tr("geoMaterial"),material,tr("colors").split(","));
+                }
             } else if (before.image() != null) imageControls();
             else {
                 ImGui.textUnformatted(tr("text"));
@@ -486,7 +521,7 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
         }
         ImGui.sameLine();
         if (ImGui.button(tr("reset"))) reset(clip);
-        if (error) ImGui.textWrapped(glyphError!=null ? glyphError : tr(before.image() == null ? "invalid" : "imageError"));
+        if (error) ImGui.textWrapped(glyphError!=null ? glyphError : tr(before.structure()!=null && before.structure().geometry()!=null ? "geoError" : before.image() == null ? "invalid" : "imageError"));
         ImGui.separator();
         float time = model.getCurrentTime();
         var at = clip.findKeyframeAt(time, .0001f);

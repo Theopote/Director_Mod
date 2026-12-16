@@ -5,7 +5,8 @@ import net.minecraft.util.math.BlockPos;
 import static com.director.core.voxel.VoxelGraphic.*;
 
 /** Sparse local coordinates. Air gaps are not represented and never become owned blocks. */
-public record VoxelStructure(List<State> palette, List<Cell> cells) {
+public record VoxelStructure(List<State> palette, List<Cell> cells, VoxelGeometry geometry) {
+    public VoxelStructure(List<State> palette,List<Cell> cells) { this(palette,cells,null); }
     public static final int LIMIT = 16_384;
     public static final int SPAN = 256;
     public record State(String id, Map<String,String> properties) implements VoxelSurface {
