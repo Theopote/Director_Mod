@@ -1,7 +1,16 @@
 package com.director.core.voxel;
 
 /** Pure clip-local sampling. No accumulated simulation state or wall-clock random values. */
-public record VoxelEffects(Phase entrance, Phase exit, int seed, Morph morph, float seconds) {
+public record VoxelEffects(Phase entrance, Phase exit, int seed, Morph morph, float seconds, VoxelPaint paint) {
+    public VoxelEffects(Phase entrance,Phase exit,int seed,Morph morph,float seconds) {
+        this(entrance,exit,seed,morph,seconds,null);
+    }
+
+    public VoxelPaint.Sample paintAt(VoxelClip clip,float time) {
+        var g = clip.graphic();
+        if (paint==null || g.structure()!=null && g.structure().geometry()==null) return null;
+        return paint.sample(g,(double)time-clip.getStartTime(),seed);
+    }
     public enum Morph { OFF, REBUILD, MOVE, ARC }
     public VoxelEffects(Phase entrance, Phase exit, int seed) {
         this(entrance,exit,seed,Morph.OFF,1);
@@ -42,7 +51,7 @@ public record VoxelEffects(Phase entrance, Phase exit, int seed, Morph morph, fl
         return null;
     }
 
-    private static double random(int n) {
+    static double random(int n) {
         n ^= n >>> 16;
         n *= 0x7feb352d;
         n ^= n >>> 15;

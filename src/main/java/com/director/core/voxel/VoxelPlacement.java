@@ -44,6 +44,7 @@ public final class VoxelPlacement {
             }
             return Collections.unmodifiableMap(result);
         }
+        var paint = clip.effects().paintAt(clip,time);
         var frame = clip.effects().frame(clip,time);
         if (g.structure()!=null) {
             var result = new LinkedHashMap<BlockPos,VoxelSurface>();
@@ -55,11 +56,12 @@ public final class VoxelPlacement {
                 if (frame!=null && !frame.sampleInto(cell.column(g.width(),g.height()),cell.z(),offset)) continue;
                 center.set(origin).add(cell.x()+.5+offset.x(),cell.y()+.5+offset.y(),cell.z()+.5+offset.z())
                         .mul(size).rotate(rotation).add(pose.x(),pose.y(),pose.z());
-                scans=cube(result,center,inverse,size,g.structure().palette().get(cell.material()),scans);
+                var painted = paint==null ? null : paint.at(cell.column(g.width(),g.height()),cell.z());
+                scans=cube(result,center,inverse,size,painted!=null ? painted : g.structure().palette().get(cell.material()),scans);
             }
             return Collections.unmodifiableMap(result);
         }
-        if (frame != null) return moving(clip,frame,rotation,origin,pose,size);
+        if (frame != null) return moving(clip,frame,paint,rotation,origin,pose,size);
         var min = new Vector3d(Double.POSITIVE_INFINITY);
         var max = new Vector3d(Double.NEGATIVE_INFINITY);
         for (int n=0; n<8; n++) {
@@ -82,14 +84,15 @@ public final class VoxelPlacement {
                     if (col<0 || col>=g.width() || row<0 || row>=g.height() || layer<0) continue;
                     int i = row*g.width()+col;
                     if (!clip.occupied(i) || layer>=clip.layers(i)) continue;
-                    result.put(new BlockPos(x,y,z),g.image()!=null ? clip.pixel(i)
+                    var painted = paint==null ? null : paint.at(i,layer);
+                    result.put(new BlockPos(x,y,z),painted!=null ? painted : g.image()!=null ? clip.pixel(i)
                             : clip.isBorder(i) ? g.finish().edge() : g.material());
                     if (result.size()>LIMIT) throw new IllegalArgumentException();
                 }
         return Collections.unmodifiableMap(result);
     }
 
-    private static Map<BlockPos,VoxelSurface> moving(VoxelClip clip, VoxelEffects.Frame frame,
+    private static Map<BlockPos,VoxelSurface> moving(VoxelClip clip, VoxelEffects.Frame frame, VoxelPaint.Sample paint,
             Quaterniond rotation, Vector3d origin, VoxelGraphic.Pose pose, double size) {
         var result = new LinkedHashMap<BlockPos,VoxelSurface>();
         var g = clip.graphic();
@@ -102,7 +105,8 @@ public final class VoxelPlacement {
                 if (!frame.sampleInto(i,z,delta)) continue;
                 c.set(origin).add(i%g.width()+.5+delta.x(),g.height()-.5-i/g.width()+delta.y(),
                         z+.5+delta.z()).mul(size).rotate(rotation).add(pose.x(),pose.y(),pose.z());
-                scans = cube(result,c,inverse,size,g.image()!=null ? clip.pixel(i)
+                var painted = paint==null ? null : paint.at(i,z);
+                scans = cube(result,c,inverse,size,painted!=null ? painted : g.image()!=null ? clip.pixel(i)
                         : clip.isBorder(i) ? g.finish().edge() : g.material(),scans);
             }
         }

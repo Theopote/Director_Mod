@@ -25,6 +25,16 @@ class VoxelGeometryTest {
         }
     }
 
+    @Test void taperedShapesAndShells() {
+        assertEquals(6,build(new VoxelGeometry(CONE,1,2,1,1,1,1)).structure().cells().size());
+        assertEquals(10,build(new VoxelGeometry(PYRAMID,1,2,1,1,1,1)).structure().cells().size());
+        assertEquals(4,build(new VoxelGeometry(DISC,1,1,1,1,1,1,1)).structure().cells().size());
+        assertEquals(98,build(new VoxelGeometry(BOX,5,5,5,1,1,1,1)).structure().cells().size());
+        assertEquals(124,build(new VoxelGeometry(BOX,5,5,5,1,1,1,2)).structure().cells().size());
+        assertEquals(6,build(new VoxelGeometry(SPHERE,1,1,1,1,1,1,1)).structure().cells().size());
+        assertThrows(IllegalArgumentException.class,()->new VoxelGeometry(BOX,5,5,5,1,1,1,17));
+    }
+
     @Test void volumesAndHoles() {
         assertEquals(12*12*8,build(VoxelGeometry.defaults(BOX)).structure().cells().size());
         assertEquals(7,build(new VoxelGeometry(SPHERE,1,1,1,1,1,1)).structure().cells().size());

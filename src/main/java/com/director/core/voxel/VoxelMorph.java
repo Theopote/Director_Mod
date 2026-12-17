@@ -110,14 +110,19 @@ public final class VoxelMorph {
         double t = Math.clamp((time-start)/(clip.getEndTime()-start),0,1);
         t = t*t*(3-2*t);
         var pose = clip.sample(time).interpolate(next.sample(next.getStartTime()),t);
-        return clip.morphFrame(next,t,pose,effects.morph());
+        var sourcePaint = effects.paintAt(clip,time);
+        var targetPaint = next.effects().paintAt(next,next.getStartTime());
+        return clip.morphFrame(next,t,pose,effects.morph(),sourcePaint,targetPaint);
     }
 
-    static Frame interpolate(Plan plan,double t,VoxelGraphic.Pose pose) {
+    static Frame interpolate(Plan plan,double t,VoxelGraphic.Pose pose,
+                                     VoxelPaint.Sample source,VoxelPaint.Sample target) {
         var blocks = new ArrayList<Block>(plan.pairs.size());
         for (var pair : plan.pairs) {
             if (pair.from==null || pair.to==null) {
                 var cell = pair.from==null ? pair.to : pair.from;
+                var paint = pair.from==null ? target : source;
+                if (paint!=null) cell = paint.apply(cell);
                 double scale = pair.from==null ? t : 1-t;
                 if (scale>0) blocks.add(new Block(cell,cell.center.x,cell.center.y,cell.center.z,scale));
                 continue;
@@ -125,7 +130,9 @@ public final class VoxelMorph {
             var a = pair.from.center;
             var b = pair.to.center;
             double lift = plan.mode==Morph.ARC ? Math.sqrt(a.distance(b))*t*(1-t) : 0;
-            blocks.add(new Block(t<.5 ? pair.from : pair.to, a.x+(b.x-a.x)*t,
+            var cell = t<.5 ? pair.from : pair.to;
+            var paint = t<.5 ? source : target;
+            blocks.add(new Block(paint==null ? cell : paint.apply(cell), a.x+(b.x-a.x)*t,
                     a.y+(b.y-a.y)*t+lift,a.z+(b.z-a.z)*t,1));
         }
         return new Frame(pose,Collections.unmodifiableList(blocks));

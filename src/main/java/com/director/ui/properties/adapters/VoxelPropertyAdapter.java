@@ -2,6 +2,7 @@ package com.director.ui.properties.adapters;
 
 import com.director.core.DirectorServices;
 import com.director.core.voxel.VoxelClip;
+import com.director.core.voxel.VoxelPaint;
 import com.director.core.voxel.VoxelGeometry;
 import com.director.core.voxel.VoxelStructure;
 import com.director.core.voxel.VoxelPlacement;
@@ -37,6 +38,11 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
     private boolean proportional;
     private int palette;
     private final ImInt anchor = new ImInt();
+    private final ImInt wall = new ImInt(1);
+    private boolean shell, geometryLive;
+    private VoxelGeometry cachedShape;
+    private VoxelGraphic.Material cachedMaterial;
+    private VoxelClip cachedDraft;
     private final ImInt shapeWidth=new ImInt(), shapeDepth=new ImInt(), shapeHeight=new ImInt();
     private final ImInt radius=new ImInt(), tube=new ImInt(), turns=new ImInt();
     private final ImString text = new ImString(512);
@@ -48,6 +54,45 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
     private VoxelEffects savedEffects, copiedEffects;
     private boolean animationError;
     private static final VoxelPreset[] PRESETS = VoxelPreset.values();
+    private final ImInt paintMode = new ImInt(), paintTarget = new ImInt();
+    private final float[] paintDuration = {1};
+    private double paintOffset;
+    private final ImInt paintAxis = new ImInt();
+    private final java.util.List<ImInt> sequence = new java.util.ArrayList<>();
+
+    private void paintControls() {
+        var kind = VoxelPaint.Mode.values()[paintMode.get()-1];
+        String[] colors = tr("colors").split(",");
+        if (kind==VoxelPaint.Mode.WAVE || kind==VoxelPaint.Mode.RAINBOW)
+            ImGui.combo(tr("paintAxis"),paintAxis,tr("paintAxes").split(","));
+        if (kind==VoxelPaint.Mode.WAVE || kind==VoxelPaint.Mode.SEQUENCE) {
+            for (int i=0;i<sequence.size();i++) {
+                ImGui.pushID(i);
+                ImGui.combo(tr("paintStep")+" "+(i+1),sequence.get(i),colors);
+                ImGui.popID();
+            }
+            ImGui.beginDisabled(sequence.size()>=16);
+            if (ImGui.button(tr("paintAdd"))) sequence.add(new ImInt());
+            ImGui.endDisabled();
+            ImGui.sameLine();
+            ImGui.beginDisabled(sequence.size()<=2);
+            if (ImGui.button(tr("paintRemove"))) sequence.removeLast();
+            ImGui.endDisabled();
+        } else if (kind!=VoxelPaint.Mode.RAINBOW) {
+            ImGui.combo(tr("paintTarget"),paintTarget,colors);
+        }
+    }
+
+    private VoxelPaint draftPaint() {
+        if (paintMode.get()==0) return null;
+        var kind = VoxelPaint.Mode.values()[paintMode.get()-1];
+        var blocks = VoxelGraphic.Material.values();
+        boolean custom = kind==VoxelPaint.Mode.SEQUENCE || kind==VoxelPaint.Mode.WAVE;
+        boolean directed = kind==VoxelPaint.Mode.WAVE || kind==VoxelPaint.Mode.RAINBOW;
+        return new VoxelPaint(kind,blocks[paintTarget.get()],paintDuration[0],paintOffset,
+                custom ? sequence.stream().map(i -> blocks[i.get()]).toList() : null,
+                directed ? VoxelPaint.Axis.values()[paintAxis.get()] : null);
+    }
     private final ImInt morphMode = new ImInt();
     private final float[] morphDuration = {1};
     private final ImInt seed = new ImInt();
@@ -92,6 +137,15 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
 
     private void animationDraft(VoxelEffects effects) {
         animationError = false;
+        var paint = effects.paint();
+        paintMode.set(paint==null ? 0 : paint.mode().ordinal()+1);
+        paintTarget.set(paint==null ? VoxelGraphic.Material.GOLD_BLOCK.ordinal() : paint.target().ordinal());
+        paintDuration[0] = paint==null ? 1 : paint.seconds();
+        paintOffset = paint==null ? 0 : paint.offset();
+        paintAxis.set(paint==null || paint.axis()==null ? 0 : paint.axis().ordinal());
+        sequence.clear();
+        for (var block : paint==null || paint.sequence()==null ? VoxelPaint.SPECTRUM : paint.sequence())
+            sequence.add(new ImInt(block.ordinal()));
         seed.set(effects.seed());
         morphMode.set(effects.morph().ordinal());
         morphDuration[0] = effects.seconds();
@@ -115,7 +169,8 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
 
     private VoxelEffects draftEffects() {
         return new VoxelEffects(entrance.value(),exit.value(),seed.get(),
-                VoxelEffects.Morph.values()[morphMode.get()],morphDuration[0]);
+                VoxelEffects.Morph.values()[morphMode.get()],morphDuration[0],
+                draftPaint());
     }
 
     static StateChangeCommand animationChange(TimelineModel model, VoxelClip clip, VoxelEffects next, String label) {
@@ -192,6 +247,7 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
             VoxelAnimationPreview.clear();
             return;
         }
+        geometryLive = false;
         if (draft!=null) {
             if (mode==VoxelAnimationPreview.Mode.ENTRANCE && draft.entrance().duration()==0
                     || mode==VoxelAnimationPreview.Mode.EXIT && draft.exit().duration()==0)
@@ -213,6 +269,10 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
 
     private void reset(VoxelClip clip) {
         owner = clip;
+        geometryLive = false;
+        cachedShape = null;
+        cachedDraft = null;
+        VoxelAnimationPreview.clearGeometry();
         resetEffects(clip.effects());
         original = clip.graphic();
         error = false;
@@ -251,6 +311,8 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
         }
         if (original.structure()!=null && original.structure().geometry()!=null) {
             var shape = original.structure().geometry();
+            shell = shape.wall()>0;
+            wall.set(Math.max(1,shape.wall()));
             shapeWidth.set(shape.width());
             shapeHeight.set(shape.height());
             shapeDepth.set(shape.depth());
@@ -291,12 +353,42 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
         if (ImGui.combo("Gizmo", mode, tr("modes").split(","))) VoxelGizmo.mode(MODES[mode.get()]);
     }
 
+    private VoxelGeometry geometryParameters(VoxelGeometry.Kind kind) {
+        if (shell && wall.get()<1) throw new IllegalArgumentException();
+        return new VoxelGeometry(kind,shapeWidth.get(),shapeHeight.get(),shapeDepth.get(),
+                radius.get(),tube.get(),turns.get(),shell ? wall.get() : 0);
+    }
+
+    private void geometryPreview(TimelineModel model,VoxelClip clip,VoxelGeometry.Kind kind) {
+        if (ImGui.checkbox(tr("geoLive"),geometryLive)) geometryLive = !geometryLive;
+        if (!geometryLive) { VoxelAnimationPreview.clearGeometry(); return; }
+        if (!VoxelAnimationPreview.available(model,clip) || VoxelAnimationPreview.forClip(clip)!=null) {
+            ImGui.textWrapped(tr("geoPause"));
+            return;
+        }
+        try {
+            var shape = geometryParameters(kind);
+            var block = VoxelGraphic.Material.values()[material.get()];
+            if (!shape.equals(cachedShape) || block!=cachedMaterial) {
+                cachedShape = shape;
+                cachedMaterial = block;
+                cachedDraft = null;
+                var graphic = shape.generate(original.text(),block,original.from(),original.to(),original.anchor());
+                cachedDraft = new VoxelClip(original.text(),0,1,graphic);
+            }
+            if (cachedDraft==null) { ImGui.textWrapped(tr("geoError")); return; }
+            VoxelAnimationPreview.showGeometry(clip,cachedDraft);
+            ImGui.textUnformatted(tr("geoCount")+" "+cachedDraft.count());
+        } catch (IllegalArgumentException invalid) {
+            ImGui.textWrapped(tr("geoError"));
+        }
+    }
+
     private VoxelGraphic build() {
         var a = pose(0);
         if (original.structure()!=null && original.structure().geometry()!=null) {
             var source = original.structure().geometry();
-            var shape = new VoxelGeometry(source.kind(),shapeWidth.get(),shapeHeight.get(),shapeDepth.get(),
-                    radius.get(),tube.get(),turns.get());
+            var shape = geometryParameters(source.kind());
             var block = VoxelGraphic.Material.values()[material.get()];
             if (!shape.equals(source) || block!=original.material())
                 return shape.generate(original.text(),block,a,animate ? pose(1) : a,VoxelGraphic.Anchor.values()[anchor.get()]);
@@ -421,12 +513,17 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
                         ImGui.inputInt(tr("geoWidth"),shapeWidth);
                         ImGui.inputInt(tr("geoDepth"),shapeDepth);
                     } else ImGui.inputInt(tr("geoRadius"),radius);
-                    if (kind!=VoxelGeometry.Kind.SPHERE && kind!=VoxelGeometry.Kind.RING)
+                    if (kind!=VoxelGeometry.Kind.SPHERE && kind!=VoxelGeometry.Kind.RING && kind!=VoxelGeometry.Kind.DISC)
                         ImGui.inputInt(tr("geoHeight"),shapeHeight);
                     if (kind==VoxelGeometry.Kind.RING || kind==VoxelGeometry.Kind.HELIX)
                         ImGui.inputInt(tr("geoTube"),tube);
                     if (kind==VoxelGeometry.Kind.HELIX) ImGui.inputInt(tr("geoTurns"),turns);
+                    if (kind!=VoxelGeometry.Kind.RING && kind!=VoxelGeometry.Kind.HELIX) {
+                        if (ImGui.checkbox(tr("geoShell"),shell)) shell = !shell;
+                        if (shell) ImGui.inputInt(tr("geoWall"),wall);
+                    }
                     ImGui.combo(tr("geoMaterial"),material,tr("colors").split(","));
+                    geometryPreview(model,clip,kind);
                 }
             } else if (before.image() != null) imageControls();
             else {
@@ -485,6 +582,15 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
             entrance.draw("entrance",columns);
             exit.draw("exit",columns);
             ImGui.inputInt(tr("seed"),seed);
+            if (before.structure()==null || before.structure().geometry()!=null) {
+                if (ImGui.combo(tr("paintMode"),paintMode,tr("paintModes").split(","))) paintOffset = 0;
+                if (paintMode.get()!=0) {
+                    paintControls();
+                    ImGui.dragFloat(tr("paintDuration"),paintDuration,.01f,.01f,600f);
+                    if (paintOffset>0 && ImGui.button(tr("paintRestart"))) paintOffset=0;
+                    ImGui.textWrapped(tr(paintMode.get()>4 ? "paintLoopHint" : "paintHint"));
+                }
+            } else if (paintMode.get()!=0) ImGui.textWrapped(tr("paintUnsupported"));
             ImGui.combo(tr("morph"),morphMode,tr("morphModes").split(","));
             if (morphMode.get()!=0) {
                 ImGui.dragFloat(tr("morphSeconds"),morphDuration,.01f,.01f,600f);
@@ -516,6 +622,8 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
                             () -> { apply(clip, before, label); clip.setEffects(previous); },
                             () -> { apply(clip, next, newLabel); clip.setEffects(effects); }));
                 VoxelAnimationPreview.clear();
+                VoxelAnimationPreview.clearGeometry();
+                geometryLive = false;
                 error = false;
             } catch (IllegalArgumentException ex) { invalid(ex); }
         }
@@ -540,7 +648,7 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
             if (ImGui.selectable(String.format(java.util.Locale.ROOT, "%.3f s · %s##%s",
                     key.getTime(), key.getInterpolation().getDisplayName(), key.getId()))) select(model, key);
         }
-        ImGui.beginDisabled(VoxelAnimationPreview.forClip(clip)!=null);
+        ImGui.beginDisabled(VoxelAnimationPreview.forClip(clip)!=null || VoxelAnimationPreview.geometryFor(clip)!=null);
         placement.render(model,clip);
         ImGui.endDisabled();
         ImGui.endDisabled();

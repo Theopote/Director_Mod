@@ -234,6 +234,7 @@ public class DirectorScreen extends Screen {
 
         ImGuiRenderer imGuiRenderer = null;
         boolean frameStarted = false;
+        boolean panelsRendered = false;
         try {
             imGuiRenderer = DirectorServices.get().imgui();
             if (imGuiRenderer.consumeDetachedWindowCloseRequest(this)) {
@@ -254,7 +255,7 @@ public class DirectorScreen extends Screen {
                 InputFocusManager.getInstance().beginFrame();
                 try (DirectorStyleScope scope = DirectorStyleScope.enter()) {
                     com.director.ui.properties.adapters.VoxelAnimationPreview.beginPanelPass();
-                    try { uiManager.render(); }
+                    try { uiManager.render(); panelsRendered = true; }
                     finally { com.director.ui.properties.adapters.VoxelAnimationPreview.endPanelPass(); }
                 }
             } else {
@@ -278,6 +279,11 @@ public class DirectorScreen extends Screen {
             }
         } finally {
             try {
+                if (!panelsRendered) {
+                    com.director.ui.properties.adapters.VoxelAnimationPreview.clearGeometry();
+                    com.director.ui.properties.adapters.VoxelAnimationPreview.clear();
+                    com.director.ui.properties.adapters.VoxelPlacementDialog.clearPreview();
+                }
                 if (frameStarted && imGuiRenderer != null) {
                     imGuiRenderer.endFrame();
                 }
@@ -450,6 +456,7 @@ public class DirectorScreen extends Screen {
     }
 
     public void prepareRecording() {
+        com.director.ui.properties.adapters.VoxelAnimationPreview.clearGeometry();
         com.director.ui.properties.adapters.VoxelAnimationPreview.clear();
         com.director.ui.properties.adapters.VoxelPlacementDialog.clearPreview();
         com.director.client.gizmo.VoxelGizmo.stop();
@@ -481,6 +488,7 @@ public class DirectorScreen extends Screen {
         }
 
         // 在清理世界/渲染状态之前优先落盘，避免关闭流程导致世界路径不可用。
+        com.director.ui.properties.adapters.VoxelAnimationPreview.clearGeometry();
         com.director.ui.properties.adapters.VoxelAnimationPreview.clear();
         com.director.ui.properties.adapters.VoxelPlacementDialog.clearPreview();
         com.director.client.gizmo.VoxelGizmo.stop();

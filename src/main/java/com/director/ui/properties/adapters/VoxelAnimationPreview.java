@@ -1,28 +1,55 @@
 package com.director.ui.properties.adapters;
 
 import com.director.core.voxel.VoxelClip;
+import com.director.core.voxel.VoxelGraphic;
 import com.director.core.voxel.VoxelEffects;
 import com.director.timeline.model.TimelineModel;
 
 /** Ephemeral editor state. Nothing here is installed on a clip or copied into an export. */
-public record VoxelAnimationPreview(VoxelClip clip, VoxelEffects original, VoxelEffects draft,
+public record VoxelAnimationPreview(VoxelClip clip, VoxelGraphic graphic, VoxelEffects original, VoxelEffects draft,
                                     Mode mode, long started) {
     public enum Mode { LIVE, ENTRANCE, EXIT }
 
     private static VoxelAnimationPreview current;
     private static boolean refreshed;
+    private static VoxelClip geometryOwner, geometryDraft;
+    private static VoxelGraphic geometrySource;
+    private static boolean geometryShown;
 
-    public static void beginPanelPass() { refreshed = false; }
-    public static void endPanelPass() { if (!refreshed) clear(); }
+    static void showGeometry(VoxelClip owner,VoxelClip draft) {
+        if (forClip(owner)!=null) return;
+        geometrySource = owner.graphic();
+        geometryOwner = owner;
+        geometryDraft = draft;
+        geometryShown = true;
+    }
+
+    public static VoxelClip geometryFor(VoxelClip clip) {
+        if (geometryOwner==null || geometryOwner!=clip) return null;
+        if (clip.graphic()!=geometrySource) clearGeometry();
+        return geometryDraft;
+    }
+
+    public static void clearGeometry() {
+        geometrySource = null;
+        geometryOwner = geometryDraft = null;
+        geometryShown = false;
+    }
+
+    public static void beginPanelPass() { refreshed = geometryShown = false; }
+    public static void endPanelPass() { if (!refreshed) clear(); if (!geometryShown) clearGeometry(); }
     public static void clear() { current = null; }
     public static VoxelAnimationPreview forClip(VoxelClip clip) {
-        return current!=null && current.clip==clip && clip.effects()==current.original ? current : null;
+        if (current==null || current.clip!=clip) return null;
+        if (clip.effects()!=current.original || clip.graphic()!=current.graphic) clear();
+        return current;
     }
 
     static void update(VoxelClip clip,VoxelEffects draft,Mode mode,long now) {
         var last = forClip(clip);
         long start = last!=null && last.mode==mode ? last.started : now;
-        current = new VoxelAnimationPreview(clip,clip.effects(),draft,mode,start);
+        clearGeometry();
+        current = new VoxelAnimationPreview(clip,clip.graphic(),clip.effects(),draft,mode,start);
         refreshed = true;
     }
 

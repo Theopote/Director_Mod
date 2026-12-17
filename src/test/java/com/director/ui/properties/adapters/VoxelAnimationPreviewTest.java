@@ -25,7 +25,27 @@ class VoxelAnimationPreviewTest {
         track.addClip(next);
     }
 
-    @AfterEach void clean() { clear(); }
+    @AfterEach void clean() { clear(); clearGeometry(); }
+
+    @Test void graphicChangesAndModeSwitchesDiscardObsoleteDrafts() {
+        var original = clip.graphic();
+        showGeometry(clip,next);
+        assertSame(next,geometryFor(clip));
+        clip.setGraphic(next.graphic());
+        assertNull(geometryFor(clip));
+        clip.setGraphic(original);
+        assertNull(geometryFor(clip));
+        showGeometry(clip,next);
+        update(clip,draft,Mode.LIVE,0);
+        assertNull(geometryFor(clip));
+        clear();
+        assertNull(geometryFor(clip));
+        update(clip,draft,Mode.LIVE,0);
+        clip.setGraphic(next.graphic());
+        assertNull(forClip(clip));
+        clip.setGraphic(original);
+        assertNull(forClip(clip));
+    }
 
     @Test void phaseLoopsAreIndependentOfPlayheadAndLinkedTransition() {
         update(clip,draft,Mode.ENTRANCE,100);

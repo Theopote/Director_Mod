@@ -227,13 +227,18 @@ public final class VoxelRenderer {
                                 .offset(-camera.x,-camera.y,-camera.z).expand(.005),1f,.3f,.15f,1f);
                     continue;
                 }
-                var g = clip.graphic();
+                var geometry = VoxelAnimationPreview.geometryFor(clip);
+                if (geometry!=null && (!(client.currentScreen instanceof com.director.ui.DirectorScreen)
+                        || com.director.export.video.VideoExportManager.getInstance().isExporting()
+                        || !VoxelAnimationPreview.available(model,clip)
+                        || DirectorServices.get().uiSelection().getSelectionPayload()!=clip)) geometry = null;
+                var g = geometry==null ? clip.graphic() : geometry.graphic();
                 var animation = VoxelAnimationPreview.forClip(clip);
                 if (animation!=null && (!(client.currentScreen instanceof com.director.ui.DirectorScreen)
                         || com.director.export.video.VideoExportManager.getInstance().isExporting()
                         || !VoxelAnimationPreview.available(model,clip)
                         || DirectorServices.get().uiSelection().getSelectionPayload()!=clip)) animation = null;
-                var morph = animation==null ? com.director.core.voxel.VoxelMorph.sample(clip,time)
+                var morph = geometry!=null ? null : animation==null ? com.director.core.voxel.VoxelMorph.sample(clip,time)
                         : animation.mode()==VoxelAnimationPreview.Mode.LIVE
                         ? com.director.core.voxel.VoxelMorph.sample(clip,time,animation.draft()) : null;
                 var pose = morph == null ? com.director.client.gizmo.VoxelGizmo.preview(clip, time) : morph.pose();
@@ -285,13 +290,19 @@ public final class VoxelRenderer {
                                 matrices.peek().getPositionMatrix(), new net.minecraft.util.math.Box(0,0,0,g.width(),g.height(),g.depth()).expand(.03),
                                 .2f, 1f, .8f, 1f);
                     }
-                    var frame = animation==null ? clip.effects().frame(clip,time) : animation.frame(time,System.nanoTime());
+                    var frame = geometry!=null ? null : animation==null ? clip.effects().frame(clip,time) : animation.frame(time,System.nanoTime());
+                    var paint = geometry!=null ? null : (animation==null ? clip.effects() : animation.draft()).paintAt(clip,time);
+                    // A fully revealed frame uses the dynamic face path without moving any cells.
+                    if (paint!=null && frame==null)
+                        frame = new com.director.core.voxel.VoxelEffects.Frame(clip,
+                                new com.director.core.voxel.VoxelEffects.Phase(com.director.core.voxel.VoxelEffects.Kind.SCAN,1,0,false),
+                                1,false,0);
                     var view = frame!=null || g.structure()!=null ? StaticSectionMeshRenderer.activeFrustum(matrices) : null;
                     var delta = frame==null ? null : new org.joml.Vector3d();
                     if (g.structure()!=null && frame==null) {
                         var stats = VoxelRenderStats.begin(clip,false);
                         if (view==null || view.testAab(-1,-1,-1,g.width()+1,g.height()+1,g.depth()+1))
-                            mesh(clip,cache).draw(ctx,matrices,view,stats);
+                            mesh(geometry==null ? clip : geometry,cache).draw(ctx,matrices,view,stats);
                         continue;
                     }
                     if (g.structure()!=null) {
@@ -314,6 +325,8 @@ public final class VoxelRenderer {
                                 var parts = palette.get(cell.material());
                                 if (parts.layer()!=layer) continue;
                                 int i = cell.column(g.width(),g.height());
+                                var painted = paint==null ? null : paint.at(i,cell.z());
+                                if (painted!=null) parts = cache.computeIfAbsent(painted,VoxelRenderer::parts);
                                 if (!frame.sampleInto(i,cell.z(),delta)) continue;
                                 double x = cell.x()+delta.x, y = cell.y()+delta.y, z = cell.z()+delta.z;
                                 if (!VoxelSections.visibleCell(view,x+.5,y+.5,z+.5,1)) continue;
@@ -349,17 +362,20 @@ public final class VoxelRenderer {
                                     if (!frame.sampleInto(i,z,delta)) continue;
                                     if (!VoxelSections.visibleCell(view,i%g.width()+.5+delta.x,
                                             g.height()-.5-i/g.width()+delta.y,z+.5+delta.z,1)) continue;
+                                    var painted = paint==null ? null : paint.at(i,z);
+                                    boolean replace = painted!=null;
+                                    var surface = replace ? cache.computeIfAbsent(painted,VoxelRenderer::parts) : wall;
                                     int mask = frame.exposed(i,z);
                                     if (mask==0) continue;
                                     matrices.push();
                                     try {
                                         matrices.translate(delta.x(),delta.y(),z+delta.z());
-                                        if ((mask&16)!=0) face(out,matrices,pixel!=null || border ? wall : back,Direction.NORTH);
-                                        if ((mask&32)!=0) face(out,matrices,pixel!=null || border ? wall : front,Direction.SOUTH);
-                                        if ((mask&1)!=0) face(out,matrices,wall,Direction.WEST);
-                                        if ((mask&2)!=0) face(out,matrices,wall,Direction.EAST);
-                                        if ((mask&4)!=0) face(out,matrices,wall,Direction.UP);
-                                        if ((mask&8)!=0) face(out,matrices,wall,Direction.DOWN);
+                                        if ((mask&16)!=0) face(out,matrices,replace || pixel!=null || border ? surface : back,Direction.NORTH);
+                                        if ((mask&32)!=0) face(out,matrices,replace || pixel!=null || border ? surface : front,Direction.SOUTH);
+                                        if ((mask&1)!=0) face(out,matrices,surface,Direction.WEST);
+                                        if ((mask&2)!=0) face(out,matrices,surface,Direction.EAST);
+                                        if ((mask&4)!=0) face(out,matrices,surface,Direction.UP);
+                                        if ((mask&8)!=0) face(out,matrices,surface,Direction.DOWN);
                                     } finally { matrices.pop(); }
                                 }
                                 continue;

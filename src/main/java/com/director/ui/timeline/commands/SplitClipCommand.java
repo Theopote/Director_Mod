@@ -73,8 +73,10 @@ public final class SplitClipCommand extends BaseTimelineCommand {
             originalGraphic = left.graphic();
             originalEffects = left.effects();
             var off = com.director.core.voxel.VoxelEffects.OFF;
-            left.setEffects(new com.director.core.voxel.VoxelEffects(originalEffects.entrance(),off,originalEffects.seed()));
-            next.setEffects(new com.director.core.voxel.VoxelEffects(off,originalEffects.exit(),originalEffects.seed(),originalEffects.morph(),originalEffects.seconds()));
+            left.setEffects(new com.director.core.voxel.VoxelEffects(originalEffects.entrance(),off,originalEffects.seed(),
+                    com.director.core.voxel.VoxelEffects.Morph.OFF,1,originalEffects.paint()));
+            next.setEffects(new com.director.core.voxel.VoxelEffects(off,originalEffects.exit(),originalEffects.seed(),originalEffects.morph(),originalEffects.seconds(),
+                    originalEffects.paint()==null ? null : originalEffects.paint().shifted((double)time-left.getStartTime())));
             var boundary = left.sample(time);
             left.setGraphic(originalGraphic.withPoses(originalGraphic.from(), boundary));
             next.setGraphic(originalGraphic.withPoses(boundary, originalGraphic.to()));

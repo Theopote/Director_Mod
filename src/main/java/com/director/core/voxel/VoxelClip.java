@@ -12,17 +12,29 @@ public final class VoxelClip extends TimelineClip {
     private transient VoxelMorph.Plan plan;
     private transient VoxelMorph.Frame lastFrame;
     private transient double lastProgress;
-    VoxelMorph.Frame morphFrame(VoxelClip next, double progress, VoxelGraphic.Pose pose, VoxelEffects.Morph mode) {
+    private transient VoxelPaint.Sample lastSourcePaint, lastTargetPaint;
+
+    private void invalidateMorph() {
+        plan = null;
+        lastFrame = null;
+        lastSourcePaint = lastTargetPaint = null;
+    }
+
+    VoxelMorph.Frame morphFrame(VoxelClip next, double progress, VoxelGraphic.Pose pose, VoxelEffects.Morph mode,
+                                VoxelPaint.Sample source, VoxelPaint.Sample target) {
         var pairing = planFor(next,mode);
-        if (lastFrame == null || progress != lastProgress || !pose.equals(lastFrame.pose())) {
-            lastFrame = VoxelMorph.interpolate(pairing,progress,pose);
+        if (lastFrame == null || progress != lastProgress || !pose.equals(lastFrame.pose())
+                || !Objects.equals(source,lastSourcePaint) || !Objects.equals(target,lastTargetPaint)) {
+            lastFrame = VoxelMorph.interpolate(pairing,progress,pose,source,target);
+            lastSourcePaint = source;
+            lastTargetPaint = target;
             lastProgress = progress;
         }
         return lastFrame;
     }
     VoxelMorph.Plan planFor(VoxelClip next) { return planFor(next,effects.morph()); }
 
-    private VoxelMorph.Plan planFor(VoxelClip next, VoxelEffects.Morph mode) {
+    VoxelMorph.Plan planFor(VoxelClip next, VoxelEffects.Morph mode) {
         if (plan == null || plan.source() != graphic || plan.target() != next.graphic()
                 || plan.mode() != mode) {
             lastFrame = null;
@@ -37,8 +49,7 @@ public final class VoxelClip extends TimelineClip {
     public VoxelEffects effects() { return effects; }
     public void setEffects(VoxelEffects value) {
         effects = Objects.requireNonNull(value);
-        plan = null;
-        lastFrame = null;
+        invalidateMorph();
     }
     public double group(int i) {
         if (groups == null) return (i%graphic.width()+.5)/graphic.width();
@@ -93,8 +104,7 @@ public final class VoxelClip extends TimelineClip {
     }
 
     public void setGraphic(VoxelGraphic value) {
-        plan = null;
-        lastFrame = null;
+        invalidateMorph();
         Objects.requireNonNull(value);
         if (graphic!=null && graphic.structure()!=null && graphic.structure()==value.structure()
                 && graphic.width()==value.width() && graphic.height()==value.height() && graphic.depth()==value.depth()) {
