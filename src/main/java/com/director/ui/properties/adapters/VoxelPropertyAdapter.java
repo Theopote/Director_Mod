@@ -43,9 +43,11 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
     private final com.director.ui.blocklibrary.BlockPicker picker = new com.director.ui.blocklibrary.BlockPicker();
     private java.util.List<VoxelStructure.State> blocks = java.util.List.of();
 
+    private java.util.List<Integer> ratios;
     private void blockControls() {
-        var selected = picker.draw(blocks,true);
-        if (!blocks.equals(selected)) {
+        var selected = picker.draw(blocks,true,ratios);
+        if (picker.confirmed()) {
+            ratios = picker.weights();
             blocks = selected;
             cachedShape = null;
         }
@@ -286,6 +288,7 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
         VoxelAnimationPreview.clearGeometry();
         resetEffects(clip.effects());
         original = clip.graphic();
+        ratios = original.weights();
         blocks = original.palette()==null ? java.util.List.of() : original.palette();
         error = false;
         text.set(original.text());
@@ -386,7 +389,7 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
                 cachedMaterial = block;
                 cachedDraft = null;
                 var graphic = shape.generate(original.text(),block,original.from(),original.to(),original.anchor());
-                if (!blocks.isEmpty()) graphic = graphic.withPalette(blocks);
+                if (!blocks.isEmpty()) graphic = graphic.withPalette(blocks,ratios);
                 cachedDraft = new VoxelClip(original.text(),0,1,graphic);
             }
             if (cachedDraft==null) { ImGui.textWrapped(tr("geoError")); return; }
@@ -400,7 +403,7 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
     private VoxelGraphic build() {
         var graphic = buildBase();
         var chosen = blocks.isEmpty() ? null : blocks;
-        return java.util.Objects.equals(chosen,graphic.palette()) ? graphic : graphic.withPalette(chosen);
+        return java.util.Objects.equals(chosen,graphic.palette()) && java.util.Objects.equals(ratios,graphic.weights()) ? graphic : graphic.withPalette(chosen,ratios);
     }
 
     private VoxelGraphic buildBase() {

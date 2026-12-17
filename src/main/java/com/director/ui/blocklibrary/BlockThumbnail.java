@@ -1,0 +1,68 @@
+package com.director.ui.blocklibrary;
+
+import imgui.ImGui;
+import net.minecraft.client.render.model.*;
+import net.minecraft.util.math.Direction;
+import java.util.*;
+
+/** Isometric projection of the current resource pack model. No offscreen framebuffer required. */
+final class BlockThumbnail {
+    private record Face(float[] data,float depth,int shade) {}
+    private final IdentityHashMap<BlockStateModel,List<Face>> cache = new IdentityHashMap<>();
+
+    void clear() { cache.clear(); }
+
+    private static List<Face> project(BlockStateModel model) {
+        var parts = new ArrayList<BlockModelPart>();
+        model.addParts(net.minecraft.util.math.random.Random.create(0),parts);
+        var result = new ArrayList<Face>();
+        for (var part : parts) {
+            for (var side : new Direction[]{Direction.UP,Direction.SOUTH,Direction.EAST,null}) {
+                for (var quad : part.getQuads(side)) {
+                    int shade = switch (quad.face()) {
+                        case UP -> 0xffffffff;
+                        case SOUTH -> 0xffdddddd;
+                        case EAST -> 0xffaaaaaa;
+                        default -> 0;
+                    };
+                    var raw = quad.vertexData();
+                    if (shade==0 || raw.length!=32) continue;
+                    float[] p = new float[16];
+                    float depth = 0;
+                    for (int i=0;i<4;i++) {
+                        float x=Float.intBitsToFloat(raw[i*8]), y=Float.intBitsToFloat(raw[i*8+1]);
+                        float z=Float.intBitsToFloat(raw[i*8+2]);
+                        p[i*2]=22+18*(x-z);
+                        p[i*2+1]=22+9*(x+z-1)-19*(y-.5f);
+                        depth+=x+y+z;
+                        p[8+i*2]=Float.intBitsToFloat(raw[i*8+4]);
+                        p[9+i*2]=Float.intBitsToFloat(raw[i*8+5]);
+                    }
+                    result.add(new Face(p,depth,shade));
+                }
+            }
+        }
+        result.sort(Comparator.comparingDouble(Face::depth));
+        return result;
+    }
+
+    void draw(BlockStateModel model,int texture,float x,float y) {
+        if (cache.size()>512) cache.clear();
+        var faces = cache.computeIfAbsent(model,key -> {
+            try { return project(key); }
+            catch (RuntimeException unsupported) { return List.of(); }
+        });
+        var list = ImGui.getWindowDrawList();
+        list.pushClipRect(x,y,x+44,y+44,true);
+        if (faces.isEmpty()) {
+            var s = model.particleSprite();
+            list.addImage(texture,x+5,y+5,x+39,y+39,s.getMinU(),s.getMinV(),s.getMaxU(),s.getMaxV());
+        }
+        for (var face : faces) {
+            var p = face.data;
+            list.addImageQuad(texture,x+p[0],y+p[1],x+p[2],y+p[3],x+p[4],y+p[5],x+p[6],y+p[7],
+                    p[8],p[9],p[10],p[11],p[12],p[13],p[14],p[15],face.shade);
+        }
+        list.popClipRect();
+    }
+}

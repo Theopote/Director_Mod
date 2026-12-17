@@ -30,6 +30,24 @@ class BlockPaletteTest {
         }
     }
 
+    @Test void weightsSurviveEditsAndReloadWithoutDependingOnLibrary() {
+        var base = new VoxelGeometry(VoxelGeometry.Kind.BOX,16,16,16,1,1,1)
+                .generate("box",Material.RED,pose,pose,Anchor.BOTTOM);
+        var ratios = new ArrayList<>(List.of(1,9));
+        var weighted = base.withPalette(blocks,ratios);
+        ratios.clear();
+        assertEquals(List.of(1,9),weighted.withPoses(pose,pose).withAnchor(Anchor.TOP).weights());
+        long first = weighted.structure().cells().stream().filter(c->c.material()==0).count();
+        assertTrue(first>300 && first<520);
+        var gson = new Gson();
+        assertEquals(weighted,gson.fromJson(gson.toJson(weighted),VoxelGraphic.class));
+        assertThrows(IllegalArgumentException.class,()->base.withPalette(blocks,List.of(1,0)));
+        assertThrows(IllegalArgumentException.class,()->base.withPalette(blocks,List.of(1)));
+        var title = create("Title",12,2,Material.RED,pose,pose).withPalette(blocks,List.of(9,1));
+        var loaded = gson.fromJson(gson.toJson(title),VoxelGraphic.class);
+        for (int i=0;i<100;i++) assertEquals(title.fill(i),loaded.fill(i));
+    }
+
     @Test void smallShapeCanUseLargerPalette() {
         var box = new VoxelGeometry(VoxelGeometry.Kind.BOX,1,1,1,1,1,1)
                 .generate("box",Material.RED,pose,pose,Anchor.BOTTOM);

@@ -7,15 +7,20 @@ import java.util.Base64;
 /** Immutable project data. The saved mask, rather than the local font, drives playback. */
 public record VoxelGraphic(String text, int width, int height, String mask, int depth,
                            Material material, Pose from, Pose to, Anchor anchor, Typography style, Finish finish, String border, VoxelImage image, String glyphs, VoxelStructure structure,
-                           java.util.List<VoxelStructure.State> palette) {
+                           java.util.List<VoxelStructure.State> palette, java.util.List<Integer> weights) {
     public VoxelGraphic(String text,int width,int height,String mask,int depth,Material material,
                         Pose from,Pose to,Anchor anchor,Typography style,Finish finish,String border,
                         VoxelImage image,String glyphs,VoxelStructure structure) {
-        this(text,width,height,mask,depth,material,from,to,anchor,style,finish,border,image,glyphs,structure,null);
+        this(text,width,height,mask,depth,material,from,to,anchor,style,finish,border,image,glyphs,structure,null,null);
     }
 
     public VoxelGraphic withPalette(java.util.List<VoxelStructure.State> blocks) {
+        return withPalette(blocks,null);
+    }
+
+    public VoxelGraphic withPalette(java.util.List<VoxelStructure.State> blocks,java.util.List<Integer> ratios) {
         if (blocks!=null && blocks.isEmpty()) blocks = null;
+        ratios = validatedWeights(blocks,ratios);
         if (blocks!=null && blocks.size()>64) throw new IllegalArgumentException();
         var shape = structure;
         if (shape!=null && shape.geometry()!=null) {
@@ -23,21 +28,35 @@ public record VoxelGraphic(String text, int width, int height, String mask, int 
                 return shape.geometry().generate(text,material,from,to,anchor);
             var cells = new java.util.ArrayList<VoxelStructure.Cell>();
             for (var c : shape.cells()) {
-                int index = paletteIndex(c.column(width,height),c.z(),blocks.size());
+                int index = paletteIndex(c.column(width,height),c.z(),blocks.size(),ratios);
                 cells.add(new VoxelStructure.Cell(c.x(),c.y(),c.z(),index));
             }
             shape = new VoxelStructure(blocks,cells,shape.geometry());
         }
         return new VoxelGraphic(text,width,height,mask,depth,material,from,to,anchor,style,finish,border,
-                image,glyphs,shape,blocks);
+                image,glyphs,shape,blocks,ratios);
     }
 
-    private static int paletteIndex(int i,int z,int count) {
-        return (int)(VoxelEffects.random((i*257+z)^0x723af51)*count);
+    private static java.util.List<Integer> validatedWeights(java.util.List<VoxelStructure.State> blocks,
+                                                            java.util.List<Integer> ratios) {
+        if (ratios==null || ratios.isEmpty()) return null;
+        if (blocks==null || ratios.size()!=blocks.size() || ratios.stream().anyMatch(w->w==null || w<1 || w>100))
+            throw new IllegalArgumentException();
+        return java.util.List.copyOf(ratios);
+    }
+
+    private static int paletteIndex(int i,int z,int count,java.util.List<Integer> ratios) {
+        double random = VoxelEffects.random((i*257+z)^0x723af51);
+        if (ratios==null) return (int)(random*count);
+        int total = 0;
+        for (int j=0;j<count;j++) total += ratios.get(j);
+        int pick = (int)(random*total);
+        for (int j=0;j<count;j++) if ((pick-=ratios.get(j))<0) return j;
+        throw new IllegalStateException();
     }
 
     public VoxelStructure.State fill(int i) {
-        return palette==null ? null : palette.get(paletteIndex(i,0,palette.size()));
+        return palette==null ? null : palette.get(paletteIndex(i,0,palette.size(),weights));
     }
     public VoxelGraphic(String text, int width, int height, String mask, int depth, Material material,
                         Pose from, Pose to, Anchor anchor, Typography style, Finish finish, String border,
@@ -79,7 +98,7 @@ public record VoxelGraphic(String text, int width, int height, String mask, int 
     }
 
     public VoxelGraphic withAnchor(Anchor value) {
-        return new VoxelGraphic(text, width, height, mask, depth, material, from, to, value, style, finish, border, image, glyphs, structure,palette);
+        return new VoxelGraphic(text, width, height, mask, depth, material, from, to, value, style, finish, border, image, glyphs, structure,palette,weights);
     }
 
     public enum Material implements VoxelSurface { WHITE, BLACK, RED, BLUE, YELLOW, LIME, CYAN, ORANGE, GOLD_BLOCK, DIAMOND_BLOCK, EMERALD_BLOCK, IRON_BLOCK, STONE, BRICKS, OAK_PLANKS, GLOWSTONE }
@@ -103,6 +122,7 @@ public record VoxelGraphic(String text, int width, int height, String mask, int 
     }
 
     public VoxelGraphic {
+        weights = validatedWeights(palette,weights);
         if (palette!=null) {
             if (palette.isEmpty() || palette.size()>64 || image!=null || structure!=null && structure.geometry()==null)
                 throw new IllegalArgumentException();
@@ -130,7 +150,7 @@ public record VoxelGraphic(String text, int width, int height, String mask, int 
     }
 
     public VoxelGraphic withPoses(Pose start, Pose end) {
-        return new VoxelGraphic(text, width, height, mask, depth, material, start, end, anchor, style, finish, border, image, glyphs, structure,palette);
+        return new VoxelGraphic(text, width, height, mask, depth, material, start, end, anchor, style, finish, border, image, glyphs, structure,palette,weights);
     }
 
     public BitSet cells() { return BitSet.valueOf(Base64.getDecoder().decode(mask)); }
