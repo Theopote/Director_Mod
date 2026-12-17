@@ -26,6 +26,16 @@ import net.minecraft.util.math.RotationAxis;
 
 public final class VoxelRenderer {
     private VoxelRenderer() {}
+    private static final net.minecraft.util.Identifier ATLAS =
+            net.minecraft.util.Identifier.ofVanilla("textures/atlas/blocks.png");
+    public static boolean disableCulling;
+
+    // END_MAIN runs after terrain submission. Use entity-format quads and flush only our own buffer.
+    private static net.minecraft.client.util.BufferAllocator allocator;
+    private static net.minecraft.client.render.VertexConsumerProvider.Immediate buffers() {
+        if (allocator==null) allocator = new net.minecraft.client.util.BufferAllocator(786432);
+        return net.minecraft.client.render.VertexConsumerProvider.immediate(allocator);
+    }
 
     public static Block block(VoxelGraphic.Material material) {
         return switch (material) {
@@ -63,8 +73,10 @@ public final class VoxelRenderer {
         }
         var source = MinecraftClient.getInstance().getBlockRenderManager().getModel(state);
         source.addParts(net.minecraft.util.math.random.Random.create(0), result);
-        var layer = com.director.core.animation.BlockAnimationRenderer.finalWorldLayer(
-                net.minecraft.client.render.RenderLayers.getBlockLayer(state),1f);
+        var layer = switch (net.minecraft.client.render.RenderLayers.getBlockLayer(state)) {
+            case TRANSLUCENT, TRIPWIRE -> RenderLayer.getEntityTranslucent(ATLAS);
+            default -> RenderLayer.getEntityCutout(ATLAS);
+        };
         return new Model(state,layer,result,result.stream().anyMatch(part -> !part.getQuads(null).isEmpty()),source);
     }
 
@@ -120,12 +132,12 @@ public final class VoxelRenderer {
             return true;
         }
 
-        void draw(WorldRenderContext ctx, MatrixStack matrices, org.joml.FrustumIntersection view, VoxelRenderStats stats) {
+        void draw(net.minecraft.client.render.VertexConsumerProvider output, MatrixStack matrices, org.joml.FrustumIntersection view, VoxelRenderStats stats) {
             for (var batch : batches.entrySet()) {
                 VertexConsumer out = null;
                 for (var section : batch.getValue().sections()) {
                     if (!section.visible(view)) continue;
-                    if (out==null) out = ctx.consumers().getBuffer(batch.getKey());
+                    if (out==null) out = output.getBuffer(batch.getKey());
                     stats.submit(section.entries.size());
                     for (var entry : section.entries) {
                         var cell = entry.cell();
@@ -145,7 +157,11 @@ public final class VoxelRenderer {
     }
 
     private static final Deque<Mesh> meshes = new ArrayDeque<>();
-    public static void clearCache() { meshes.clear(); VoxelRenderStats.clear(); }
+    public static void clearCache() {
+        meshes.clear();
+        VoxelRenderStats.clear();
+        if (allocator!=null) { allocator.close(); allocator=null; }
+    }
 
     private static Mesh mesh(VoxelClip clip, Map<VoxelSurface,Model> cache) {
         var g = clip.graphic();
@@ -202,6 +218,13 @@ public final class VoxelRenderer {
         if (matrices == null || ctx.consumers() == null || !DirectorServices.isInitialized()) return;
         var model = DirectorServices.get().containerTimeline().getTimelineModel();
         if (model == null) return;
+        var output = buffers();
+        try { renderClips(ctx,model,matrices,output); }
+        finally { output.draw(); }
+    }
+
+    private static void renderClips(WorldRenderContext ctx, com.director.timeline.model.TimelineModel model,
+                                    MatrixStack matrices, net.minecraft.client.render.VertexConsumerProvider output) {
         var client = MinecraftClient.getInstance();
         var camera = client.gameRenderer.getCamera().getPos();
         float time = model.getCurrentTime();
@@ -252,7 +275,7 @@ public final class VoxelRenderer {
                     matrices.scale(pose.scale(), pose.scale(), pose.scale());
                     if (morph != null) {
                         var stats = g.structure()!=null ? VoxelRenderStats.begin(clip,true) : null;
-                        var view = StaticSectionMeshRenderer.activeFrustum(matrices);
+                        var view = disableCulling ? null : StaticSectionMeshRenderer.activeFrustum(matrices);
                         var batches = new LinkedHashMap<RenderLayer,List<com.director.core.voxel.VoxelMorph.Block>>();
                         for (var cell : morph.blocks()) {
                             if (!VoxelSections.visibleCell(view,cell.x(),cell.y(),cell.z(),cell.size())) continue;
@@ -260,7 +283,7 @@ public final class VoxelRenderer {
                             batches.computeIfAbsent(layer,ignored -> new ArrayList<>()).add(cell);
                         }
                         for (var layer : orderedLayers(batches.keySet())) {
-                            var vertices = ctx.consumers().getBuffer(layer);
+                            var vertices = output.getBuffer(layer);
                             var batch = batches.get(layer);
                             if (stats!=null) stats.submit(batch.size());
                             for (var cell : batch) {
@@ -297,12 +320,12 @@ public final class VoxelRenderer {
                         frame = new com.director.core.voxel.VoxelEffects.Frame(clip,
                                 new com.director.core.voxel.VoxelEffects.Phase(com.director.core.voxel.VoxelEffects.Kind.SCAN,1,0,false),
                                 1,false,0);
-                    var view = frame!=null || g.structure()!=null ? StaticSectionMeshRenderer.activeFrustum(matrices) : null;
+                    var view = !disableCulling && (frame!=null || g.structure()!=null) ? StaticSectionMeshRenderer.activeFrustum(matrices) : null;
                     var delta = frame==null ? null : new org.joml.Vector3d();
                     if (g.structure()!=null && frame==null) {
                         var stats = VoxelRenderStats.begin(clip,false);
                         if (view==null || view.testAab(-1,-1,-1,g.width()+1,g.height()+1,g.depth()+1))
-                            mesh(geometry==null ? clip : geometry,cache).draw(ctx,matrices,view,stats);
+                            mesh(geometry==null ? clip : geometry,cache).draw(output,matrices,view,stats);
                         continue;
                     }
                     if (g.structure()!=null) {
@@ -318,7 +341,7 @@ public final class VoxelRenderer {
                         }
                         // Finish opaque geometry before blending glass. Never reuse a switched buffer.
                         for (var layer : orderedLayers(layers)) {
-                            var out = ctx.consumers().getBuffer(layer);
+                            var out = output.getBuffer(layer);
                             var cells = g.structure().cells();
                             for (int index=0; index<cells.size(); index++) {
                                 var cell = cells.get(index);
@@ -349,13 +372,13 @@ public final class VoxelRenderer {
                     var back = cache.computeIfAbsent(g.finish().back(), VoxelRenderer::parts);
                     var side = cache.computeIfAbsent(g.finish().side(), VoxelRenderer::parts);
                     var edge = cache.computeIfAbsent(g.finish().edge(), VoxelRenderer::parts);
-                    var out = ctx.consumers().getBuffer(RenderLayer.getSolid());
+                    var out = output.getBuffer(RenderLayer.getEntityCutout(ATLAS));
                     for (int i = clip.nextCell(0); i >= 0; i = clip.nextCell(i+1)) {
                         matrices.push();
                         try {
                             matrices.translate(i % g.width(), g.height()-1-i/g.width(), 0);
                             boolean border = clip.isBorder(i);
-                            var pixel = g.image() == null ? null : cache.computeIfAbsent(clip.pixel(i), VoxelRenderer::parts);
+                            var pixel = g.palette()!=null ? cache.computeIfAbsent(g.fill(i),VoxelRenderer::parts) : g.image() == null ? null : cache.computeIfAbsent(clip.pixel(i), VoxelRenderer::parts);
                             var wall = pixel != null ? pixel : border ? edge : side;
                             if (frame != null) {
                                 for (int z=0; z<clip.layers(i); z++) {

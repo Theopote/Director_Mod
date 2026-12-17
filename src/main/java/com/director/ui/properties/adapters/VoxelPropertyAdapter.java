@@ -40,6 +40,17 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
     private final ImInt anchor = new ImInt();
     private final ImInt wall = new ImInt(1);
     private boolean shell, geometryLive;
+    private final com.director.ui.blocklibrary.BlockPicker picker = new com.director.ui.blocklibrary.BlockPicker();
+    private java.util.List<VoxelStructure.State> blocks = java.util.List.of();
+
+    private void blockControls() {
+        var selected = picker.draw(blocks,true);
+        if (!blocks.equals(selected)) {
+            blocks = selected;
+            cachedShape = null;
+        }
+        if (!blocks.isEmpty()) ImGui.textWrapped(tr("blockOverride")+" "+blocks.getFirst().id());
+    }
     private VoxelGeometry cachedShape;
     private VoxelGraphic.Material cachedMaterial;
     private VoxelClip cachedDraft;
@@ -275,6 +286,7 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
         VoxelAnimationPreview.clearGeometry();
         resetEffects(clip.effects());
         original = clip.graphic();
+        blocks = original.palette()==null ? java.util.List.of() : original.palette();
         error = false;
         text.set(original.text());
         preview = original;
@@ -374,6 +386,7 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
                 cachedMaterial = block;
                 cachedDraft = null;
                 var graphic = shape.generate(original.text(),block,original.from(),original.to(),original.anchor());
+                if (!blocks.isEmpty()) graphic = graphic.withPalette(blocks);
                 cachedDraft = new VoxelClip(original.text(),0,1,graphic);
             }
             if (cachedDraft==null) { ImGui.textWrapped(tr("geoError")); return; }
@@ -385,6 +398,12 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
     }
 
     private VoxelGraphic build() {
+        var graphic = buildBase();
+        var chosen = blocks.isEmpty() ? null : blocks;
+        return java.util.Objects.equals(chosen,graphic.palette()) ? graphic : graphic.withPalette(chosen);
+    }
+
+    private VoxelGraphic buildBase() {
         var a = pose(0);
         if (original.structure()!=null && original.structure().geometry()!=null) {
             var source = original.structure().geometry();
@@ -491,6 +510,8 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
         var animationBefore = clip.effects();
         ImGui.beginDisabled(clip.getParentTrack().isLocked() || com.director.export.video.VideoExportManager.getInstance().isExporting());
         gizmoMode();
+        if (ImGui.checkbox(tr("noCull"),com.director.client.renderer.VoxelRenderer.disableCulling))
+            com.director.client.renderer.VoxelRenderer.disableCulling = !com.director.client.renderer.VoxelRenderer.disableCulling;
         if (ImGui.collapsingHeader(tr("appearance"), imgui.flag.ImGuiTreeNodeFlags.DefaultOpen)) {
             if (before.structure()!=null) {
                 ImGui.textUnformatted(before.text());
@@ -522,7 +543,8 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
                         if (ImGui.checkbox(tr("geoShell"),shell)) shell = !shell;
                         if (shell) ImGui.inputInt(tr("geoWall"),wall);
                     }
-                    ImGui.combo(tr("geoMaterial"),material,tr("colors").split(","));
+                    blockControls();
+                    if (blocks.isEmpty()) ImGui.combo(tr("geoMaterial"),material,tr("colors").split(","));
                     geometryPreview(model,clip,kind);
                 }
             } else if (before.image() != null) imageControls();
@@ -543,6 +565,8 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
                     catch (IllegalArgumentException ex) { invalid(ex); }
                 }
                 if (!error) drawPreview();
+                blockControls();
+                ImGui.beginDisabled(!blocks.isEmpty());
                 String[] palette = tr("colors").split(",");
                 ImGui.combo(tr("front"), material, palette);
                 if (ImGui.checkbox(tr("separate"), separate)) {
@@ -554,6 +578,7 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
                     ImGui.combo(tr("rear"), back, palette);
                     ImGui.combo(tr("edge"), edge, palette);
                 }
+                ImGui.endDisabled();
             }
         }
         if (ImGui.collapsingHeader(tr("transform"))) {

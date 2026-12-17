@@ -85,7 +85,7 @@ public final class VoxelPlacement {
                     int i = row*g.width()+col;
                     if (!clip.occupied(i) || layer>=clip.layers(i)) continue;
                     var painted = paint==null ? null : paint.at(i,layer);
-                    result.put(new BlockPos(x,y,z),painted!=null ? painted : g.image()!=null ? clip.pixel(i)
+                    result.put(new BlockPos(x,y,z),painted!=null ? painted : g.palette()!=null ? g.fill(i) : g.image()!=null ? clip.pixel(i)
                             : clip.isBorder(i) ? g.finish().edge() : g.material());
                     if (result.size()>LIMIT) throw new IllegalArgumentException();
                 }
@@ -106,7 +106,7 @@ public final class VoxelPlacement {
                 c.set(origin).add(i%g.width()+.5+delta.x(),g.height()-.5-i/g.width()+delta.y(),
                         z+.5+delta.z()).mul(size).rotate(rotation).add(pose.x(),pose.y(),pose.z());
                 var painted = paint==null ? null : paint.at(i,z);
-                scans = cube(result,c,inverse,size,painted!=null ? painted : g.image()!=null ? clip.pixel(i)
+                scans = cube(result,c,inverse,size,painted!=null ? painted : g.palette()!=null ? g.fill(i) : g.image()!=null ? clip.pixel(i)
                         : clip.isBorder(i) ? g.finish().edge() : g.material(),scans);
             }
         }

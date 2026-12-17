@@ -39,12 +39,22 @@ public final class StructureBlocks {
             var state = entry.state;
             if (!supported(state) || state.getHardness(world,pos)<0)
                 throw new IllegalStateException("unsupportedShape");
-            var props = new TreeMap<String,String>();
-            for (var property : state.getProperties()) props.put(property.getName(),name(state,property));
-            var value = new VoxelStructure.State(Registries.BLOCK.getId(state.getBlock()).toString(),props);
+            var value = describe(state);
             if (blocks.putIfAbsent(pos.toImmutable(),value)!=null) throw new IllegalStateException("invalidSource");
         }
         for (var child:item.getChildren()) collect(child,blocks,seen);
+    }
+
+    public static boolean fillable(BlockState state) {
+        return supported(state) && state.isOpaqueFullCube()
+                && state.isFullCube(EmptyBlockView.INSTANCE,BlockPos.ORIGIN)
+                && state.getHardness(EmptyBlockView.INSTANCE,BlockPos.ORIGIN)>=0;
+    }
+
+    public static VoxelStructure.State describe(BlockState state) {
+        var props = new TreeMap<String,String>();
+        for (var property : state.getProperties()) props.put(property.getName(),name(state,property));
+        return new VoxelStructure.State(Registries.BLOCK.getId(state.getBlock()).toString(),props);
     }
 
     private static boolean supported(BlockState state) {

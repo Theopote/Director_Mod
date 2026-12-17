@@ -22,7 +22,7 @@ public record VoxelStructure(List<State> palette, List<Cell> cells, VoxelGeometr
 
     public VoxelStructure {
         if (palette==null || cells==null || cells.isEmpty() || cells.size()>LIMIT
-                || palette.isEmpty() || palette.size()>cells.size()) throw new IllegalArgumentException();
+                || palette.isEmpty() || palette.size()>(geometry==null ? cells.size() : Math.max(64,cells.size()))) throw new IllegalArgumentException();
         palette=List.copyOf(palette);
         cells=List.copyOf(cells);
         var seen = new HashSet<Integer>();

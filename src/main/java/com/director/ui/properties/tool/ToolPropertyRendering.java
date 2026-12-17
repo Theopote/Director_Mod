@@ -265,8 +265,21 @@ public final class ToolPropertyRendering {
     }
 
     private static final class BrushToolRenderer implements ToolPropertyRenderer<BrushSelectTool> {
+        private final com.director.ui.blocklibrary.BlockPicker picker = new com.director.ui.blocklibrary.BlockPicker();
+
+        private void brushBlocks(BrushSelectTool tool) {
+            var mode = new imgui.type.ImInt(tool.blockMode().ordinal());
+            ImGui.combo(com.director.ui.blocklibrary.BlockPicker.tr("mode"),mode,
+                    com.director.ui.blocklibrary.BlockPicker.tr("modes").split(","));
+            var chosen = picker.draw(tool.chosen(),false);
+            boolean changed = !chosen.equals(tool.chosen());
+            if (changed && mode.get()==0 && !chosen.isEmpty()) mode.set(1);
+            if (changed || mode.get()!=tool.blockMode().ordinal()) tool.setBlockRule(BrushSelectTool.BlockMode.values()[mode.get()],chosen);
+            if (mode.get()!=0 && chosen.isEmpty()) ImGui.textWrapped(com.director.ui.blocklibrary.BlockPicker.tr("required"));
+        }
         @Override
         public void render(BrushSelectTool tool, IToolPropertyRenderContext ctx) {
+            brushBlocks(tool);
             // 1) 几何形状（与魔棒「匹配规则」同级，进退关系）
             if (Card.begin("selection_tool.brush.geometry", "几何形状")) {
                 ImGui.indent();

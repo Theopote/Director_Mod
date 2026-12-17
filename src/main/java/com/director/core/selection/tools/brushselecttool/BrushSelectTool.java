@@ -159,9 +159,31 @@ public class BrushSelectTool implements SelectionTool, SelectionOperationSupport
         return operation;
     }
 
-    /**
-     * 只读：返回全局管道（供 ToolPropertiesPanel 等展示）。刷选逻辑统一经 SelectionManager.getEffectiveFilterPipeline()。
-     */
+    public enum BlockMode { GLOBAL, ONLY, EXCLUDE, INTERSECT }
+    private java.util.List<com.director.core.voxel.VoxelStructure.State> chosen = java.util.List.of();
+    private BlockMode blockMode = BlockMode.GLOBAL;
+    public BlockMode blockMode() { return blockMode; }
+    public java.util.List<com.director.core.voxel.VoxelStructure.State> chosen() { return chosen; }
+
+    public void setBlockRule(BlockMode mode,java.util.List<com.director.core.voxel.VoxelStructure.State> blocks) {
+        cancelCurrentTask();
+        blockMode = mode;
+        chosen = java.util.List.copyOf(blocks);
+    }
+
+    /** Compose a task-local rule without modifying the shared selection pipeline. */
+    static <T> BlockFilterPipeline compose(BlockFilterPipeline global,BlockMode mode,java.util.Set<T> selected,
+                                          java.util.function.Function<net.minecraft.block.BlockState,T> key) {
+        var pipeline = mode==BlockMode.GLOBAL || mode==BlockMode.INTERSECT
+                ? global.clone() : new BlockFilterPipeline();
+        if (mode!=BlockMode.GLOBAL) {
+            var snapshot = java.util.Set.copyOf(selected);
+            pipeline.add(BlockFilters.custom(state -> !snapshot.isEmpty()
+                    && snapshot.contains(key.apply(state))!=(mode==BlockMode.EXCLUDE)));
+        }
+        return pipeline;
+    }
+
     public BlockFilterPipeline getPipeline() {
         SelectionManager m = DirectorServices.get().selection();
         return m != null ? m.getPipeline() : new BlockFilterPipeline();
@@ -207,6 +229,16 @@ public class BrushSelectTool implements SelectionTool, SelectionOperationSupport
             ? DirectorServices.get().selection().getEffectiveFilterPipeline()
             : new BlockFilterPipeline().add(BlockFilters.nonAir());
 
+        if (blockMode!=BlockMode.GLOBAL) {
+            var allowed = new java.util.HashSet<net.minecraft.block.Block>();
+            for (var value : chosen) {
+                var id = net.minecraft.util.Identifier.tryParse(value.id());
+                var registry = net.minecraft.registry.Registries.BLOCK;
+                if (id!=null && registry.containsId(id)) allowed.add(registry.get(id));
+            }
+            if (allowed.isEmpty()) return;
+            effective = compose(effective,blockMode,allowed,net.minecraft.block.BlockState::getBlock);
+        }
         BrushSelectTask task = BrushSelectTask.start(
             world, centers, shape, radius, height, hollow, effective,
             new BrushSelectTask.Callback() {

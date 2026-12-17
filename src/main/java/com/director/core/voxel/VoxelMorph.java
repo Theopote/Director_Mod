@@ -66,7 +66,7 @@ public final class VoxelMorph {
             return cells;
         }
         for (int i=clip.nextCell(0);i>=0;i=clip.nextCell(i+1)) {
-            var solid = g.image()!=null ? clip.pixel(i) : clip.isBorder(i) ? g.finish().edge() : null;
+            VoxelSurface solid = g.palette()!=null ? g.fill(i) : g.image()!=null ? clip.pixel(i) : clip.isBorder(i) ? g.finish().edge() : null;
             for (int z=0;z<clip.layers(i);z++) {
                 var center = new Point(g.offsetX()+i%g.width()+.5, g.offsetY()+g.height()-i/g.width()-.5,
                         z+.5-g.depth()*.5);
