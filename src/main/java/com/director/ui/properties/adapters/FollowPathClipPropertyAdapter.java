@@ -4,7 +4,6 @@ import com.director.core.DirectorServices;
 import com.director.i18n.CameraPropertyAdapterI18n;
 import com.director.i18n.DirectorLang;
 import com.director.timeline.model.camera.path.FollowPathClip;
-import com.director.timeline.model.camera.path.OrbitPathClip;
 import com.director.timeline.playback.camera.CameraRuntime;
 import com.director.timeline.playback.camera.TimelineCameraController;
 import com.director.ui.properties.Card;
@@ -39,53 +38,6 @@ public final class FollowPathClipPropertyAdapter implements IPropertyAdapter<Fol
         return selected;
     }
 
-    static boolean orbitDrive(OrbitPathClip clip) {
-        boolean changed = false;
-        if (Card.begin("camera.orbit.drive_section", tr("drive"))) {
-            var mode = choose("drive", clip.drive);
-            changed |= mode != clip.drive;
-            clip.drive = mode;
-
-            var animate = new ImBoolean(clip.endRadius != null);
-            PropertyRow.label(tr("animateRadius"));
-            if (ImGui.checkbox("##orbit_animate_radius", animate)) {
-                clip.endRadius = animate.get() ? Math.clamp(clip.getRadius(), 0.1f, 500f) : null;
-                changed = true;
-            }
-            if (clip.endRadius != null) {
-                float[] radius = {clip.endRadius};
-                PropertyRow.field(tr("endRadius"));
-                if (ImGui.dragFloat("##orbit_end_radius", radius, 0.05f, 0.1f, 500f, "%.2f", ImGuiSliderFlags.AlwaysClamp)
-                        && Float.isFinite(radius[0])) {
-                    clip.endRadius = Math.clamp(radius[0], 0.1f, 500f);
-                    changed = true;
-                }
-            }
-            float[] height = {clip.heightDelta};
-            PropertyRow.field(tr("heightDelta"));
-            if (ImGui.dragFloat("##orbit_height_delta", height, 0.05f, -500f, 500f, "%.2f", ImGuiSliderFlags.AlwaysClamp)
-                    && Float.isFinite(height[0])) {
-                clip.heightDelta = Math.clamp(height[0], -500f, 500f);
-                changed = true;
-            }
-            if (mode != OrbitPathClip.Drive.LEGACY) {
-                boolean turns = mode == OrbitPathClip.Drive.TURNS;
-                float[] value = {turns ? clip.turns : clip.degreesPerSecond};
-                float max = turns ? 100f : 720f;
-                PropertyRow.field(tr(turns ? "turns" : "speed"));
-                if (ImGui.dragFloat("##orbit_drive_val", value, turns ? 0.05f : 1f, 0.01f, max, "%.2f", ImGuiSliderFlags.AlwaysClamp)
-                        && Float.isFinite(value[0])) {
-                    if (turns) clip.turns = Math.clamp(value[0], 0.01f, max);
-                    else clip.degreesPerSecond = Math.clamp(value[0], 0.01f, max);
-                    changed = true;
-                }
-                ImGui.textDisabled(tr("ignoreEnd"));
-            }
-        }
-        Card.end();
-        return changed;
-    }
-
     private FollowPathClip recording;
 
     private static FollowPathClip.Target pose(Entity entity) {
@@ -118,7 +70,16 @@ public final class FollowPathClipPropertyAdapter implements IPropertyAdapter<Fol
             }
             return changed;
         }
-        ImGui.textWrapped(tr("entity") + " " + clip.entityId() + " (" + clip.motion().size() + ")");
+        String entityDisplay = clip.entityId().toString().substring(0, 8);
+        if (world != null) {
+            for (var entity : world.getEntities()) {
+                if (clip.entityId().equals(entity.getUuid()) && !entity.isRemoved()) {
+                    entityDisplay = entity.getName().getString();
+                    break;
+                }
+            }
+        }
+        ImGui.textWrapped(tr("entity") + ": " + entityDisplay + " (" + clip.motion().size() + ")");
         ImGui.textWrapped(tr("recordHelp"));
         if (ImGui.button(tr("unbind"))) {
             recording = null;
@@ -180,14 +141,18 @@ public final class FollowPathClipPropertyAdapter implements IPropertyAdapter<Fol
 
         var model = DirectorServices.get().containerTimeline().getTimelineModel();
         float time = model == null ? clip.getStartTime() : model.getCurrentTime();
+        boolean playing = model != null && model.isPlaying();
+        boolean scrubbing = model != null && model.isScrubbing();
         var ownerTrack = CameraInspectorSupport.findOwnerTrack(clip);
         boolean locked = ownerTrack != null && ownerTrack.isLocked();
-        boolean disabled = locked || com.director.export.video.VideoExportManager.getInstance().isExporting();
+        boolean disabled = locked || scrubbing || com.director.export.video.VideoExportManager.getInstance().isExporting();
+        boolean nonRecordDisabled = disabled || playing;
         var frameBefore = CameraInspectorSupport.PathClipSnapshot.capture(clip);
 
         UITheme.title(Icons.CAMERA + " " + clip.getName());
         ImGui.textDisabled(String.format(java.util.Locale.ROOT, "%.2fs → %.2fs (%.2fs)",
                 clip.getStartTime(), clip.getEndTime(), clip.getDuration()));
+        CameraInspectorSupport.renderDisabledReason(ownerTrack);
 
         boolean editing = false;
         boolean committed = false;
@@ -220,6 +185,8 @@ public final class FollowPathClipPropertyAdapter implements IPropertyAdapter<Fol
             }
             Card.end();
 
+            ImGui.beginDisabled(nonRecordDisabled && !disabled);
+            try {
             if (Card.begin("camera.follow.motion", tr("smoothing"))) {
                 float[] smoothing = {clip.smoothing()};
                 PropertyRow.field(tr("smoothing"));
@@ -253,12 +220,16 @@ public final class FollowPathClipPropertyAdapter implements IPropertyAdapter<Fol
                     boolean released = ImGui.isItemDeactivatedAfterEdit();
                     Vec3d next = new Vec3d(values[0], values[1], values[2]);
                     boolean captured = false;
-                    if (target != null && ImGui.button(tr("capture"))) {
-                        var camera = CameraRuntime.getInstance().getCurrentSample();
-                        if (camera != null) {
-                            next = clip.relative(camera.position(), target);
-                            clip.fallback = camera.position();
-                            captured = true;
+                    boolean drewCapture = false;
+                    if (target != null) {
+                        drewCapture = true;
+                        if (ImGui.button(tr("capture"))) {
+                            var camera = CameraRuntime.getInstance().getCurrentSample();
+                            if (camera != null) {
+                                next = clip.relative(camera.position(), target);
+                                clip.fallback = camera.position();
+                                captured = true;
+                            }
                         }
                     }
                     if ((dragged || captured) && Double.isFinite(next.lengthSquared())) {
@@ -269,7 +240,9 @@ public final class FollowPathClipPropertyAdapter implements IPropertyAdapter<Fol
                     }
                     if (released) committed = true;
 
-                    ImGui.sameLine();
+                    if (drewCapture) {
+                        ImGui.sameLine();
+                    }
                     if (ImGui.button(tr("key"))) {
                         clip.put(snapNormalizedKey(clip, t), clip.offsetAt(t));
                         committed = true;
@@ -298,6 +271,9 @@ public final class FollowPathClipPropertyAdapter implements IPropertyAdapter<Fol
                 }
             }
             Card.end();
+            } finally {
+                ImGui.endDisabled();
+            }
         } finally {
             ImGui.endDisabled();
         }

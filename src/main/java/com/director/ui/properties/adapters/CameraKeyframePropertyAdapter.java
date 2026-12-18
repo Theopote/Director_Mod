@@ -79,6 +79,7 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
         // 标题
         UITheme.title(Icons.CLIPBOARD + " "
                 + CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.TITLE));
+        CameraInspectorSupport.renderDisabledReason(ownerTrack);
 
         ImGui.beginDisabled(disabled);
         try {

@@ -30,6 +30,11 @@ import org.slf4j.LoggerFactory;
 public class CameraTrackPropertyAdapter implements IPropertyAdapter<TimelineTrack> {
     private static final Logger LOGGER = LoggerFactory.getLogger(CameraTrackPropertyAdapter.class);
 
+    private TimelineTrack undoTargetTrack;
+    private CameraViewportProfile undoBeforeProfile;
+    private SegmentPathType undoBeforeInterpolation;
+    private boolean editingThisFrame;
+
     @Override
     public Class<TimelineTrack> getTargetType() {
         return TimelineTrack.class;
@@ -62,7 +67,14 @@ public class CameraTrackPropertyAdapter implements IPropertyAdapter<TimelineTrac
             return false;
         }
 
+        if (undoTargetTrack != track) {
+            undoTargetTrack = track;
+            undoBeforeProfile = null;
+            undoBeforeInterpolation = null;
+        }
+
         final boolean[] modifiedRef = {false};
+        editingThisFrame = false;
         CameraViewportProfile profile = track.getCameraViewportProfile();
         CameraViewportProfile beforeProfile = profile.copy();
         SegmentPathType beforeInterpolation = track.getCameraDefaultInterpolation();
@@ -70,6 +82,7 @@ public class CameraTrackPropertyAdapter implements IPropertyAdapter<TimelineTrac
 
         UITheme.title(Icons.CAMERA + " "
                 + CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.TITLE));
+        CameraInspectorSupport.renderDisabledReason(track);
         UITheme.spacingSmall();
 
         ImGui.beginDisabled(disabled);
@@ -120,14 +133,23 @@ public class CameraTrackPropertyAdapter implements IPropertyAdapter<TimelineTrac
             ImGui.endDisabled();
         }
 
+        if (editingThisFrame && undoBeforeProfile == null) {
+            undoBeforeProfile = beforeProfile;
+            undoBeforeInterpolation = beforeInterpolation;
+        }
+
         if (modifiedRef[0]) {
+            SegmentPathType resolvedBeforeInterp = undoBeforeInterpolation != null ? undoBeforeInterpolation : beforeInterpolation;
+            CameraViewportProfile resolvedBeforeProfile = undoBeforeProfile != null ? undoBeforeProfile : beforeProfile;
+            undoBeforeProfile = null;
+            undoBeforeInterpolation = null;
             SegmentPathType afterInterpolation = track.getCameraDefaultInterpolation();
             CameraViewportProfile afterProfile = profile.copy();
-            if (beforeInterpolation != afterInterpolation || !beforeProfile.equals(afterProfile)) {
+            if (resolvedBeforeInterp != afterInterpolation || !resolvedBeforeProfile.equals(afterProfile)) {
                 CameraInspectorSupport.recordStateChange("Edit camera track settings",
                         () -> {
-                            track.setCameraDefaultInterpolation(beforeInterpolation);
-                            track.getCameraViewportProfile().copyFrom(beforeProfile);
+                            track.setCameraDefaultInterpolation(resolvedBeforeInterp);
+                            track.getCameraViewportProfile().copyFrom(resolvedBeforeProfile);
                             CameraInspectorSupport.refreshCameraAfterEdit();
                         },
                         () -> {
@@ -298,6 +320,9 @@ public class CameraTrackPropertyAdapter implements IPropertyAdapter<TimelineTrac
             if (ImGui.dragFloat("##action_safe",
                     actionSafe, 0.5f, 50.0f, 100.0f, "%.1f%%")) {
                 profile.setActionSafe(actionSafe[0] / 100.0f);
+                editingThisFrame = true;
+            }
+            if (ImGui.isItemDeactivatedAfterEdit()) {
                 modifiedRef[0] = true;
             }
             if (ImGui.isItemHovered()) {
@@ -311,6 +336,9 @@ public class CameraTrackPropertyAdapter implements IPropertyAdapter<TimelineTrac
             if (ImGui.dragFloat("##title_safe",
                     titleSafe, 0.5f, 50.0f, 100.0f, "%.1f%%")) {
                 profile.setTitleSafe(titleSafe[0] / 100.0f);
+                editingThisFrame = true;
+            }
+            if (ImGui.isItemDeactivatedAfterEdit()) {
                 modifiedRef[0] = true;
             }
             if (ImGui.isItemHovered()) {
@@ -400,6 +428,9 @@ public class CameraTrackPropertyAdapter implements IPropertyAdapter<TimelineTrac
             if (ImGui.sliderFloat("##mask_alpha",
                     alpha, 0.0f, 1.0f, "%.2f")) {
                 profile.setLetterboxAlpha(alpha[0]);
+                editingThisFrame = true;
+            }
+            if (ImGui.isItemDeactivatedAfterEdit()) {
                 modifiedRef[0] = true;
             }
         }

@@ -14,6 +14,7 @@ import com.director.timeline.model.camera.path.FollowPathClip;
 import com.director.timeline.model.camera.path.OrbitPathClip;
 import com.director.timeline.model.camera.path.RecordedPathClip;
 import com.director.timeline.playback.camera.TimelineCameraController;
+import com.director.ui.feedback.InlineNotice;
 import com.director.ui.timeline.commands.StateChangeCommand;
 import com.director.ui.timeline.commands.TimelineCommandBridge;
 import net.minecraft.client.MinecraftClient;
@@ -81,14 +82,31 @@ final class CameraInspectorSupport {
     }
 
     static boolean isEditingDisabled(TimelineTrack track) {
+        return disabledReason(track) != null;
+    }
+
+    static String disabledReason(TimelineTrack track) {
         if (track != null && track.isLocked()) {
-            return true;
+            return "摄像机轨道已锁定，当前不可编辑";
         }
         if (VideoExportManager.getInstance().isExporting()) {
-            return true;
+            return "视频导出进行中，当前不可编辑";
         }
         TimelineModel model = findModel();
-        return model != null && (model.isPlaying() || model.isScrubbing());
+        if (model != null && model.isPlaying()) {
+            return "时间线正在播放，暂停后可编辑";
+        }
+        if (model != null && model.isScrubbing()) {
+            return "正在拖动时间线播放头";
+        }
+        return null;
+    }
+
+    static void renderDisabledReason(TimelineTrack track) {
+        String reason = disabledReason(track);
+        if (reason != null) {
+            InlineNotice.drawReason(reason);
+        }
     }
 
     static void recordStateChange(String description, Runnable undo, Runnable redo) {
@@ -180,6 +198,7 @@ final class CameraInspectorSupport {
         private FollowPathClip.Easing followEasing;
         private boolean followLocal;
         private Vec3d followOffset;
+        private Vec3d followFallback;
         private UUID followEntityId;
         private NavigableMap<Float, Vec3d> followKeys;
 
@@ -187,6 +206,8 @@ final class CameraInspectorSupport {
         private float recordedIn;
         private float recordedOut;
         private float recordedSmoothing;
+        private boolean recordedReverse;
+        private boolean recordedDynamicFov;
 
         private PathClipSnapshot(CameraPathClip clip) {
             this.name = clip.getName();
@@ -233,12 +254,15 @@ final class CameraInspectorSupport {
                 this.followEasing = f.easing;
                 this.followLocal = f.local;
                 this.followOffset = f.offset;
+                this.followFallback = f.fallback;
                 this.followEntityId = f.entityId();
                 this.followKeys = new TreeMap<>(f.keys());
             } else if (clip instanceof RecordedPathClip r) {
                 this.recordedIn = r.inPoint();
                 this.recordedOut = r.outPoint();
                 this.recordedSmoothing = r.smoothing();
+                this.recordedReverse = r.reverse;
+                this.recordedDynamicFov = r.dynamicFov;
             }
         }
 
@@ -291,6 +315,7 @@ final class CameraInspectorSupport {
                 f.easing = followEasing;
                 f.local = followLocal;
                 f.offset = followOffset;
+                f.fallback = followFallback;
                 f.bindEntity(followEntityId);
                 for (Float key : java.util.List.copyOf(f.keys().keySet())) {
                     f.remove(key);
@@ -301,6 +326,8 @@ final class CameraInspectorSupport {
             } else if (clip instanceof RecordedPathClip r) {
                 r.trim(recordedIn, recordedOut);
                 r.smooth(recordedSmoothing);
+                r.reverse = recordedReverse;
+                r.dynamicFov = recordedDynamicFov;
             }
             refreshCameraAfterEdit();
         }

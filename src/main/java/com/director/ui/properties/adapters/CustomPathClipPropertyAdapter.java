@@ -20,6 +20,7 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
 
     private final ImString nameBuffer = new ImString("", 256);
     private final ImBoolean enabled = new ImBoolean(true);
+    private boolean nameInputActive = false;
     private CustomPathClip lastClip = null;
 
     @Override
@@ -42,12 +43,14 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
         if (clip == null) {
             ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Custom.NO_CLIP));
             lastClip = null;
+            nameInputActive = false;
             return false;
         }
 
         if (clip != lastClip) {
             nameBuffer.set(clip.getName());
             enabled.set(clip.isEnabled());
+            nameInputActive = false;
             lastClip = clip;
         }
 
@@ -55,9 +58,11 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
         boolean disabled = CameraInspectorSupport.isEditingDisabled(ownerTrack);
         var frameBefore = CameraInspectorSupport.PathClipSnapshot.capture(clip);
 
+        nameInputActive = false;
         boolean modified = false;
 
         renderHeader(clip);
+        CameraInspectorSupport.renderDisabledReason(ownerTrack);
         ImGui.separator();
 
         ImGui.beginDisabled(disabled);
@@ -104,6 +109,7 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
             ImGui.indent();
             PropertyRow.field(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Custom.NAME));
             ImGui.inputText("##name", nameBuffer);
+            nameInputActive = ImGui.isItemActive();
             if (ImGui.isItemDeactivatedAfterEdit()) {
                 String trimmed = nameBuffer.get().trim();
                 if (!trimmed.isEmpty() && !trimmed.equals(clip.getName())) {
@@ -169,7 +175,7 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
         if (clip == null || clip != lastClip) {
             return;
         }
-        if (!nameBuffer.get().equals(clip.getName())) {
+        if (!nameInputActive && !nameBuffer.get().equals(clip.getName())) {
             nameBuffer.set(clip.getName());
         }
         if (enabled.get() != clip.isEnabled()) {

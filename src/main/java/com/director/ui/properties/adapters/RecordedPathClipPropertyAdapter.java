@@ -40,9 +40,10 @@ public final class RecordedPathClipPropertyAdapter implements IPropertyAdapter<R
         var frameBefore = CameraInspectorSupport.PathClipSnapshot.capture(take);
 
         UITheme.title(Icons.CAMERA + " " + take.getName());
-        ImGui.textDisabled(String.format(java.util.Locale.ROOT, "%.2f s · %d frames · %.2fx",
-                take.sourceDuration(), take.size(),
+        ImGui.textDisabled(String.format(java.util.Locale.ROOT, "%.2fs → %.2fs · %.2f s · %d frames · %.2fx",
+                take.getStartTime(), take.getEndTime(), take.sourceDuration(), take.size(),
                 (take.outPoint() - take.inPoint()) / Math.max(0.001f, take.getDuration())));
+        CameraInspectorSupport.renderDisabledReason(ownerTrack);
 
         boolean editing = false;
         boolean committed = false;

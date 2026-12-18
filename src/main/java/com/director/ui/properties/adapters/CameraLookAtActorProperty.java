@@ -12,7 +12,6 @@ final class CameraLookAtActorProperty {
 
     static boolean render(CameraPathClip clip) {
         if (clip == null) return false;
-        var before = CameraInspectorSupport.PathClipSnapshot.capture(clip);
         boolean followClip = clip instanceof com.director.timeline.model.camera.path.FollowPathClip;
         boolean changed = picker(clip.getLookAtActorId(), clip::setLookAtActorId,
                 followClip ? "gui.director.camera.follow.subject" : "gui.director.camera.look_at_actor",
@@ -26,7 +25,6 @@ final class CameraLookAtActorProperty {
                     changed = true;
                 }
                 if (orbit.centerOnActor) {
-                    if (changed) commitChange(clip, before);
                     return changed;
                 }
             }
@@ -37,16 +35,7 @@ final class CameraLookAtActorProperty {
                 changed = true;
             }
         }
-        if (changed) {
-            commitChange(clip, before);
-        }
         return changed;
-    }
-
-    private static void commitChange(CameraPathClip clip, CameraInspectorSupport.PathClipSnapshot before) {
-        var after = CameraInspectorSupport.PathClipSnapshot.capture(clip);
-        CameraInspectorSupport.recordStateChange("Edit camera actor target",
-                () -> before.restoreTo(clip), () -> after.restoreTo(clip));
     }
 
     static boolean picker(java.util.UUID selected, java.util.function.Consumer<java.util.UUID> setter,

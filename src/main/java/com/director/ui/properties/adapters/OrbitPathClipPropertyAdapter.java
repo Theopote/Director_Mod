@@ -20,6 +20,8 @@ import com.director.timeline.playback.camera.CameraSample;
 import com.director.timeline.playback.camera.TimelineCameraController;
 import imgui.ImGui;
 import imgui.flag.ImGuiCol;
+import imgui.flag.ImGuiSliderFlags;
+import imgui.type.ImBoolean;
 import imgui.type.ImFloat;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.util.hit.BlockHitResult;
@@ -121,6 +123,11 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
         
         var ownerTrack = CameraInspectorSupport.findOwnerTrack(clip);
         boolean disabled = CameraInspectorSupport.isEditingDisabled(ownerTrack);
+        if (disabled && currentPickMode != PickMode.NONE) {
+            currentPickMode = PickMode.NONE;
+            pickingClip = null;
+            lastLeftMouseDown = false;
+        }
         var frameBefore = CameraInspectorSupport.PathClipSnapshot.capture(clip);
 
         // ⭐ 处理世界拾取（在 UI 渲染之前检查）
@@ -133,6 +140,7 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
         
         // ========== 分区 1：路径类型与时间（只读）==========
         renderHeader(clip);
+        CameraInspectorSupport.renderDisabledReason(ownerTrack);
         ImGui.beginDisabled(disabled);
         try {
             modified |= renderQuickAlignSection(clip);
@@ -148,7 +156,7 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
             
             // ========== 分区 4：角度区间 ==========
             modified |= renderAngleSection(clip);
-            modified |= FollowPathClipPropertyAdapter.orbitDrive(clip);
+            modified |= renderDriveSection(clip);
             UITheme.spacingSmall();
 
             if (Card.begin("camera.orbit.target_section",
@@ -622,6 +630,74 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
         }
         Card.end();
         
+        return modified;
+    }
+
+    private static String followTr(String key) {
+        return CameraPropertyAdapterI18n.tr("gui.director.camera.follow." + key);
+    }
+
+    /**
+     * 分区 5：驱动模式与螺旋渐变（从 FollowPathClipPropertyAdapter 迁回并接入 observeNumericEdit 合并撤销）
+     */
+    private boolean renderDriveSection(OrbitPathClip clip) {
+        boolean modified = false;
+        if (Card.begin("camera.orbit.drive_section", followTr("drive"))) {
+            OrbitPathClip.Drive currentDrive = clip.drive;
+            PropertyRow.field(followTr("drive"));
+            if (ImGui.beginCombo("##orbit_drive_mode", followTr(currentDrive.name()))) {
+                try {
+                    for (var item : OrbitPathClip.Drive.values()) {
+                        if (ImGui.selectable(followTr(item.name()), currentDrive == item) && currentDrive != item) {
+                            clip.drive = item;
+                            modified = true;
+                        }
+                    }
+                } finally {
+                    ImGui.endCombo();
+                }
+            }
+
+            var animate = new ImBoolean(clip.endRadius != null);
+            PropertyRow.label(followTr("animateRadius"));
+            if (ImGui.checkbox("##orbit_animate_radius", animate)) {
+                clip.endRadius = animate.get() ? Math.clamp(clip.getRadius(), 0.1f, 500f) : null;
+                modified = true;
+            }
+            if (clip.endRadius != null) {
+                float[] radius = {clip.endRadius};
+                PropertyRow.field(followTr("endRadius"));
+                boolean changed = ImGui.dragFloat("##orbit_end_radius", radius, 0.05f, 0.1f, 500f, "%.2f", ImGuiSliderFlags.AlwaysClamp)
+                        && Float.isFinite(radius[0]);
+                observeNumericEdit(changed);
+                if (changed) {
+                    clip.endRadius = Math.clamp(radius[0], 0.1f, 500f);
+                }
+            }
+            float[] height = {clip.heightDelta};
+            PropertyRow.field(followTr("heightDelta"));
+            boolean heightChanged = ImGui.dragFloat("##orbit_height_delta", height, 0.05f, -500f, 500f, "%.2f", ImGuiSliderFlags.AlwaysClamp)
+                    && Float.isFinite(height[0]);
+            observeNumericEdit(heightChanged);
+            if (heightChanged) {
+                clip.heightDelta = Math.clamp(height[0], -500f, 500f);
+            }
+            if (clip.drive != OrbitPathClip.Drive.LEGACY) {
+                boolean turns = clip.drive == OrbitPathClip.Drive.TURNS;
+                float[] value = {turns ? clip.turns : clip.degreesPerSecond};
+                float max = turns ? 100f : 720f;
+                PropertyRow.field(followTr(turns ? "turns" : "speed"));
+                boolean driveValChanged = ImGui.dragFloat("##orbit_drive_val", value, turns ? 0.05f : 1f, 0.01f, max, "%.2f", ImGuiSliderFlags.AlwaysClamp)
+                        && Float.isFinite(value[0]);
+                observeNumericEdit(driveValChanged);
+                if (driveValChanged) {
+                    if (turns) clip.turns = Math.clamp(value[0], 0.01f, max);
+                    else clip.degreesPerSecond = Math.clamp(value[0], 0.01f, max);
+                }
+                ImGui.textDisabled(followTr("ignoreEnd"));
+            }
+        }
+        Card.end();
         return modified;
     }
     

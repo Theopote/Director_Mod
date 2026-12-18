@@ -96,6 +96,7 @@ public class CranePathClipPropertyAdapter implements IPropertyAdapter<CranePathC
         
         // ========== Header ==========
         renderHeader(clip);
+        CameraInspectorSupport.renderDisabledReason(ownerTrack);
         ImGui.separator();
         
         ImGui.beginDisabled(disabled);
