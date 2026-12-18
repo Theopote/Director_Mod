@@ -57,6 +57,8 @@ public class TimelineCommandHistory {
      */
     public TimelineCommand.Result executeCommand(TimelineCommand command) {
         if (com.director.export.video.VideoExportManager.getInstance().blockEditingDuringExport()) return TimelineCommand.Result.REJECTED;
+        // Exceptions propagate after BaseTimelineCommand compensation; redo must stay intact
+        // because this method clears redo only after a successful APPLIED result.
         TimelineCommand.Result result = command.executeResult();
         if (result != TimelineCommand.Result.APPLIED) {
             LOGGER.debug("[Timeline] 跳过未生效命令: {} ({})", command.getDescription(), result);
@@ -101,7 +103,10 @@ public class TimelineCommandHistory {
         }
 
         TimelineCommand command = undoStack.getLast();
-        if (command.undoResult() != TimelineCommand.Result.APPLIED) {
+        // On throw, command remains on the undo stack (removeLast runs only after APPLIED).
+        TimelineCommand.Result result = command.undoResult();
+        if (result != TimelineCommand.Result.APPLIED) {
+            LOGGER.warn("[Timeline] 撤销未生效，保留命令: {} ({})", command.getDescription(), result);
             return false;
         }
         cancelActorTransformPreview();
@@ -132,7 +137,10 @@ public class TimelineCommandHistory {
         }
 
         TimelineCommand command = redoStack.getLast();
-        if (command.executeResult() != TimelineCommand.Result.APPLIED) {
+        // On throw, command remains on the redo stack (removeLast runs only after APPLIED).
+        TimelineCommand.Result result = command.executeResult();
+        if (result != TimelineCommand.Result.APPLIED) {
+            LOGGER.warn("[Timeline] 重做未生效，保留命令: {} ({})", command.getDescription(), result);
             return false;
         }
         cancelActorTransformPreview();

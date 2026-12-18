@@ -31,6 +31,7 @@ public class DialogManager {
     private final ImBoolean showLoadLayoutDialog = new ImBoolean(false);
     private boolean showNewAnimationConfirm = false;
     private boolean showRecoveredSaveConfirm = false;
+    private boolean recoveredSaveAwaitingDecision = false;
 
     private final ImString saveLayoutNameBuffer = new ImString("", 256);
     private final List<String> loadLayoutPresets = new ArrayList<>();
@@ -118,6 +119,7 @@ public class DialogManager {
 
     public void showRecoveredSaveConfirm() {
         showRecoveredSaveConfirm = true;
+        recoveredSaveAwaitingDecision = true;
     }
 
     public void closeRecoveredSaveConfirm() {
@@ -577,6 +579,7 @@ public class DialogManager {
 
     private Runnable newAnimationConfirmCallback;
     private Runnable recoveredSaveConfirmCallback;
+    private Runnable recoveredSaveCancelCallback;
 
     public void setNewAnimationConfirmCallback(Runnable callback) {
         this.newAnimationConfirmCallback = callback;
@@ -593,9 +596,26 @@ public class DialogManager {
     }
 
     private void onRecoveredSaveConfirm() {
+        recoveredSaveAwaitingDecision = false;
         if (recoveredSaveConfirmCallback != null) {
             recoveredSaveConfirmCallback.run();
         }
+    }
+
+    private void onRecoveredSaveCancel() {
+        if (!recoveredSaveAwaitingDecision) {
+            closeRecoveredSaveConfirm();
+            return;
+        }
+        recoveredSaveAwaitingDecision = false;
+        if (recoveredSaveCancelCallback != null) {
+            recoveredSaveCancelCallback.run();
+        }
+        closeRecoveredSaveConfirm();
+    }
+
+    public void setRecoveredSaveCancelCallback(Runnable callback) {
+        this.recoveredSaveCancelCallback = callback;
     }
 
     private void renderRecoveredSaveConfirmDialog() {
@@ -623,13 +643,14 @@ public class DialogManager {
                 }
                 ImGui.sameLine();
                 if (ImGui.button(tr(DirectorLang.Common.CANCEL), 120, UITheme.Spacing.BUTTON_HEIGHT)) {
-                    closeRecoveredSaveConfirm();
+                    onRecoveredSaveCancel();
                     popupOpen.set(false);
                     ImGui.closeCurrentPopup();
                 }
 
                 if (!popupOpen.get()) {
-                    closeRecoveredSaveConfirm();
+                    // Esc / window close — cancel only if still awaiting a decision.
+                    onRecoveredSaveCancel();
                 }
             } finally {
                 ImGui.endPopup();

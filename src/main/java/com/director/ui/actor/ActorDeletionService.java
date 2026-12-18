@@ -29,7 +29,10 @@ public final class ActorDeletionService {
                     PropertyContextService.get().inspectActorObject(actor);
                 }
             }
-            ActorRegistryManager.saveImmediately();
+            if (!ActorRegistryManager.saveImmediately()) {
+                org.slf4j.LoggerFactory.getLogger(ActorDeletionService.class)
+                        .warn("[ActorDeletion] Actor registry flush failed after delete/undo of {}", id);
+            }
         }));
     }
 }

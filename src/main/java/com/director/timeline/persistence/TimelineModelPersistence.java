@@ -1163,6 +1163,7 @@ public class TimelineModelPersistence {
         int skippedTrackCount = 0;
         int skippedActorClips = 0;
         boolean skippedClipKeyframes = false;
+        boolean skippedAutomationKeyframes = false;
         // Project-scoped: TimelineModel.findTrackForKeyframe / Camera Graph match by UUID across tracks.
         Set<UUID> seenKeyframeIds = new java.util.HashSet<>();
 
@@ -1187,7 +1188,12 @@ public class TimelineModelPersistence {
             List<AudioEvent> audioEvents = restoredTrack instanceof AudioTrack ? new ArrayList<>() : null;
             if (trackDTO.automationKeyframes != null) {
                 for (AutomationKeyframeDTO kdto : trackDTO.automationKeyframes) {
-                    if (kdto == null || kdto.type == null) continue;
+                    if (kdto == null || kdto.type == null) {
+                        LOGGER.warn("[TimelineModelPersistence] 跳过无效自动化关键帧（null 或缺少 type）于轨道 {}",
+                                trackDTO.name);
+                        skippedAutomationKeyframes = true;
+                        continue;
+                    }
                     try {
                         switch (kdto.type) {
                             case "CameraKeyframe" -> {
@@ -1309,12 +1315,15 @@ public class TimelineModelPersistence {
                                 }
                             }
                             default -> {
-                                // 未知类型：忽略，避免加载失败
+                                LOGGER.warn("[TimelineModelPersistence] 跳过未知自动化关键帧类型 {} @ {}s",
+                                        kdto.type, kdto.time);
+                                skippedAutomationKeyframes = true;
                             }
                         }
                     } catch (Exception e) {
                         LOGGER.warn("[TimelineModelPersistence] 恢复自动化关键帧失败: {} @ {}s ({})",
                                 kdto.type, kdto.time, e.getMessage());
+                        skippedAutomationKeyframes = true;
                     }
                 }
             }
@@ -1753,7 +1762,9 @@ public class TimelineModelPersistence {
         LOGGER.info("[TimelineModelPersistence] 成功恢复 {} 条轨道", restoredTrackCount);
 
         // A partial recovery may commit only after its complete source is durably preserved.
-        if (skippedTrackCount > 0 || skippedClipKeyframes || skippedActorClips > 0) preserveOriginal.run();
+        if (skippedTrackCount > 0 || skippedClipKeyframes || skippedActorClips > 0 || skippedAutomationKeyframes) {
+            preserveOriginal.run();
+        }
         liveModel.commitRestoredState(model, viewportState);
         if (skippedActorClips > 0) {
             var client = net.minecraft.client.MinecraftClient.getInstance();

@@ -190,6 +190,33 @@ class TimelinePersistenceSafetyTest {
     }
 
     @Test
+    void unknownAutomationKeyframeTypeTriggersRecoveryProtection() throws Exception {
+        Path file = tempDir.resolve("unknown-kf/timeline_model.json");
+        Files.createDirectories(file.getParent());
+        TimelineModelPersistence.TimelineDTO dto = new TimelineModelPersistence.TimelineDTO();
+        dto.schemaVersion = TimelineModelPersistence.CURRENT_SCHEMA_VERSION;
+        TimelineModelPersistence.TrackDTO track = new TimelineModelPersistence.TrackDTO();
+        track.name = "camera";
+        track.typeName = TrackType.CAMERA.name();
+        TimelineModelPersistence.AutomationKeyframeDTO unknown = new TimelineModelPersistence.AutomationKeyframeDTO();
+        unknown.type = "NotARealKeyframe";
+        unknown.name = "ghost";
+        unknown.time = 1f;
+        track.automationKeyframes.add(unknown);
+        dto.tracks.add(track);
+        String original = GSON.toJson(dto);
+        Files.writeString(file, original);
+
+        TimelineModel model = new TimelineModel(new TimelineViewportState(), false);
+        model.setSuppressPersistenceWrites(true);
+        assertNotNull(TimelineModelPersistence.loadFromFile(model, model.getViewportState(), file));
+        assertTrue(model.isRecoveredPartialLoad());
+        model.setSuppressPersistenceWrites(false);
+        assertFalse(TimelineModelPersistence.saveToFile(model, model.getViewportState(), file));
+        assertEquals(original, Files.readString(file));
+    }
+
+    @Test
     void duplicateCameraKeyframeUuidGetsNewIdentityWithoutSilentReplace() {
         UUID dup = UUID.fromString("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
         TimelineModelPersistence.AutomationKeyframeDTO a = cameraDto(dup, "A", 1f);

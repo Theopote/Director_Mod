@@ -8,6 +8,9 @@ import net.minecraft.client.MinecraftClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.nio.file.Path;
+import java.util.Objects;
+
 public final class ProjectCommandsImpl implements ProjectCommands {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ProjectCommandsImpl.class);
@@ -16,22 +19,28 @@ public final class ProjectCommandsImpl implements ProjectCommands {
     private final DialogManager dialogManager;
     private final Runnable exportVideoAction;
 
+    /** Captured when the recovered-save dialog opens; stale if project identity changes. */
+    private PendingRecoveredSave pendingRecoveredSave;
+
     public ProjectCommandsImpl(TimelineModel timelineModel, DialogManager dialogManager, Runnable exportVideoAction) {
         this.timelineModel = timelineModel;
         this.dialogManager = dialogManager;
         this.exportVideoAction = exportVideoAction;
         if (dialogManager != null) {
             dialogManager.setRecoveredSaveConfirmCallback(this::saveAfterRecoveredOverwriteConfirmed);
+            dialogManager.setRecoveredSaveCancelCallback(this::cancelPendingRecoveredSave);
         }
     }
 
     @Override
     public void newProject() {
+        cancelPendingRecoveredSave();
         dialogManager.showNewAnimationConfirm();
     }
 
     @Override
     public void openProject() {
+        cancelPendingRecoveredSave();
         if (timelineModel != null) {
             try {
                 timelineModel.reload();
@@ -51,7 +60,7 @@ public final class ProjectCommandsImpl implements ProjectCommands {
             return;
         }
         if (timelineModel.isRecoveredPartialLoad()) {
-            // Do not lift recovery protection here — only request explicit confirmation.
+            pendingRecoveredSave = PendingRecoveredSave.capture(timelineModel);
             LOGGER.warn("[Project] Partial recovery active; requesting overwrite confirmation before save");
             dialogManager.showRecoveredSaveConfirm();
             return;
@@ -60,12 +69,42 @@ public final class ProjectCommandsImpl implements ProjectCommands {
     }
 
     private void saveAfterRecoveredOverwriteConfirmed() {
-        if (timelineModel == null || !timelineModel.isRecoveredPartialLoad()) {
-            performSave();
+        PendingRecoveredSave pending = pendingRecoveredSave;
+        pendingRecoveredSave = null;
+        if (pending == null || timelineModel == null) {
+            LOGGER.warn("[Project] Ignoring recovered-save confirm without a pending request");
+            return;
+        }
+        if (!pending.matches(timelineModel)) {
+            LOGGER.warn("[Project] Ignoring stale recovered-save confirm (project identity changed)");
+            return;
+        }
+        if (!timelineModel.isRecoveredPartialLoad()) {
+            LOGGER.warn("[Project] Ignoring recovered-save confirm; project is no longer in recovery");
             return;
         }
         timelineModel.authorizeRecoveredOverwrite();
         performSave();
+    }
+
+    private void cancelPendingRecoveredSave() {
+        if (pendingRecoveredSave != null) {
+            LOGGER.info("[Project] Recovered-save confirmation cancelled or invalidated");
+        }
+        pendingRecoveredSave = null;
+    }
+
+    /** Package-visible for production-path tests. */
+    PendingRecoveredSave pendingRecoveredSaveForTests() {
+        return pendingRecoveredSave;
+    }
+
+    void confirmRecoveredSaveForTests() {
+        saveAfterRecoveredOverwriteConfirmed();
+    }
+
+    void cancelRecoveredSaveForTests() {
+        cancelPendingRecoveredSave();
     }
 
     private void performSave() {
@@ -90,6 +129,7 @@ public final class ProjectCommandsImpl implements ProjectCommands {
     @Override
     public void exitApplication() {
         try {
+            cancelPendingRecoveredSave();
             // Closing must not implicitly confirm a recovered overwrite.
             if (timelineModel != null && timelineModel.isRecoveredPartialLoad()) {
                 LOGGER.warn("[Project] Exit with unrecovered partial load; skipping overwrite save");
@@ -108,6 +148,24 @@ public final class ProjectCommandsImpl implements ProjectCommands {
             }
         } catch (Exception e) {
             LOGGER.error("[Project] 退出应用失败: {}", e.getMessage(), e);
+        }
+    }
+
+    record PendingRecoveredSave(long projectRevision, Path recoveredFile) {
+        static PendingRecoveredSave capture(TimelineModel model) {
+            Path file = model.getRecoveredTimelineFile();
+            return new PendingRecoveredSave(
+                    model.getProjectRevision(),
+                    file == null ? null : file.toAbsolutePath().normalize());
+        }
+
+        boolean matches(TimelineModel model) {
+            if (model == null || model.getProjectRevision() != projectRevision) {
+                return false;
+            }
+            Path current = model.getRecoveredTimelineFile();
+            Path normalized = current == null ? null : current.toAbsolutePath().normalize();
+            return Objects.equals(recoveredFile, normalized);
         }
     }
 }
