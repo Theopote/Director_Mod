@@ -12,6 +12,7 @@ import org.slf4j.LoggerFactory;
  * Resolves the physical state of the player's Use key via GLFW and {@link KeyBindingAccessor}.
  * <p>
  * Validation (focus, type, code) happens <b>before</b> any GLFW poll.
+ * Production {@link #sample} and test seams share {@link #pollBinding} so poll order cannot diverge.
  * SCANCODE bindings remain UNKNOWN (documented limitation); C-key entry stays available.
  */
 final class UseKeyPhysicalState {
@@ -64,28 +65,44 @@ final class UseKeyPhysicalState {
         if (handle == 0L) {
             return Sample.unknown("");
         }
-        if (GLFW.glfwGetWindowAttrib(handle, GLFW.GLFW_FOCUSED) == GLFW.GLFW_FALSE) {
-            InputUtil.Key boundUnfocused = readBoundKey(useKey);
-            return Sample.unknown(tokenOf(boundUnfocused, "unfocused"));
-        }
-
+        boolean focused = GLFW.glfwGetWindowAttrib(handle, GLFW.GLFW_FOCUSED) != GLFW.GLFW_FALSE;
         InputUtil.Key bound = readBoundKey(useKey);
-        String token = tokenOf(bound, "unknown");
+        String token = focused
+                ? tokenOf(bound, "unknown")
+                : tokenOf(bound, "unfocused");
+        if (!focused) {
+            return Sample.unknown(token);
+        }
         if (bound == null || bound == InputUtil.UNKNOWN_KEY) {
             return Sample.unknown(token);
         }
+        return pollBinding(true, handle, bound.getCategory(), bound.getCode(), token, mousePoll, keyPoll);
+    }
 
-        InputUtil.Type type = bound.getCategory();
-        int code = bound.getCode();
+    /**
+     * Shared validate-then-poll entry used by production {@link #sample} and unit tests.
+     * Returns UNKNOWN without calling pollers when focus/type/code are invalid.
+     */
+    static Sample pollBinding(
+            boolean windowFocused,
+            long windowHandle,
+            InputUtil.Type type,
+            int code,
+            String bindingToken,
+            GlfwPoll mousePoll,
+            GlfwPoll keyPoll) {
+        String token = bindingToken == null ? "" : bindingToken;
+        if (!windowFocused || windowHandle == 0L) {
+            return Sample.unknown(token);
+        }
         if (!canPoll(type, code)) {
             return Sample.unknown(token);
         }
-
         int glfwState;
         if (type == InputUtil.Type.MOUSE) {
-            glfwState = mousePoll.poll(handle, code);
+            glfwState = mousePoll.poll(windowHandle, code);
         } else if (type == InputUtil.Type.KEYSYM) {
-            glfwState = keyPoll.poll(handle, code);
+            glfwState = keyPoll.poll(windowHandle, code);
         } else {
             return Sample.unknown(token);
         }
@@ -102,7 +119,6 @@ final class UseKeyPhysicalState {
         if (type == InputUtil.Type.KEYSYM) {
             return isValidKeysym(code);
         }
-        // SCANCODE and others: not polled
         return false;
     }
 
@@ -139,44 +155,47 @@ final class UseKeyPhysicalState {
     }
 
     /**
-     * Test / shared seam: focus + legality checked before {@code poll} is invoked.
-     * Returns UNKNOWN without calling {@code poll} when focus/type/code are invalid.
+     * GLFW keysym whitelist using documented discrete ranges (not every index in a span is valid).
+     * Rejects gaps such as 64, 94, 100, 150 inside SPACE..WORLD_2.
      */
-    static PressState sampleValidated(
-            boolean windowFocused,
-            InputUtil.Type type,
-            int code,
-            GlfwPoll poll) {
-        if (!windowFocused) {
-            return PressState.UNKNOWN;
-        }
-        if (!canPoll(type, code)) {
-            return PressState.UNKNOWN;
-        }
-        return interpretGlfw(poll.poll(1L, code));
-    }
-
-    /** GLFW keysym whitelist (not every index in 0..KEY_LAST is valid). */
     static boolean isValidKeysym(int code) {
-        if (code == GLFW.GLFW_KEY_UNKNOWN) {
-            return false;
+        if (code == GLFW.GLFW_KEY_SPACE
+                || code == GLFW.GLFW_KEY_APOSTROPHE) {
+            return true;
         }
-        if (code >= GLFW.GLFW_KEY_SPACE && code <= GLFW.GLFW_KEY_WORLD_2) {
+        if (code >= GLFW.GLFW_KEY_COMMA && code <= GLFW.GLFW_KEY_SLASH) {
+            return true; // 44-47
+        }
+        if (code >= GLFW.GLFW_KEY_0 && code <= GLFW.GLFW_KEY_9) {
+            return true; // 48-57
+        }
+        if (code == GLFW.GLFW_KEY_SEMICOLON || code == GLFW.GLFW_KEY_EQUAL) {
+            return true;
+        }
+        if (code >= GLFW.GLFW_KEY_A && code <= GLFW.GLFW_KEY_Z) {
+            return true; // 65-90
+        }
+        if (code >= GLFW.GLFW_KEY_LEFT_BRACKET && code <= GLFW.GLFW_KEY_RIGHT_BRACKET) {
+            return true; // 91-93
+        }
+        if (code == GLFW.GLFW_KEY_GRAVE_ACCENT
+                || code == GLFW.GLFW_KEY_WORLD_1
+                || code == GLFW.GLFW_KEY_WORLD_2) {
             return true;
         }
         if (code >= GLFW.GLFW_KEY_ESCAPE && code <= GLFW.GLFW_KEY_END) {
-            return true;
+            return true; // 256-269
         }
         if (code >= GLFW.GLFW_KEY_CAPS_LOCK && code <= GLFW.GLFW_KEY_PAUSE) {
-            return true;
+            return true; // 280-284
         }
         if (code >= GLFW.GLFW_KEY_F1 && code <= GLFW.GLFW_KEY_F25) {
-            return true;
+            return true; // 290-314
         }
         if (code >= GLFW.GLFW_KEY_KP_0 && code <= GLFW.GLFW_KEY_KP_EQUAL) {
-            return true;
+            return true; // 320-336
         }
-        return code >= GLFW.GLFW_KEY_LEFT_SHIFT && code <= GLFW.GLFW_KEY_MENU;
+        return code >= GLFW.GLFW_KEY_LEFT_SHIFT && code <= GLFW.GLFW_KEY_MENU; // 340-348
     }
 
     private static int pollMouse(long handle, int code) {

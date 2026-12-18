@@ -83,6 +83,8 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
     
     // ========== 轨道数据 ==========
     private final List<TimelineTrack> tracks = new CopyOnWriteArrayList<>();
+    /** Stable unmodifiable view — identity-sensitive callers (e.g. DeleteTrackCommand) may compare to this. */
+    private final List<TimelineTrack> tracksView = java.util.Collections.unmodifiableList(tracks);
     private final List<com.director.lighting.PointLight> pointLights = new ArrayList<>();
     
     // ========== 标记数据（全局标记，不属于任何轨道）==========
@@ -755,15 +757,12 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
     // ====== 轨道访问（提供给吸附 / 命中检测使用）======
     
     /**
-     * 返回全部轨道列表。
-     * 
-     * <p>建议只在 UI / 交互层使用，不要在这里直接修改列表顺序。
-     * 如需修改轨道，请使用 {@link #addTrack(TimelineTrack)}、{@link #removeTrack(TimelineTrack)} 等方法。
-     * 
-     * @return 所有轨道的列表（可修改，但建议只读访问）
+     * 返回全部轨道列表（只读视图）。
+     * <p>修改轨道请使用 {@link #addTrack(TimelineTrack)}、{@link #insertTrack(int, TimelineTrack)}、
+     * {@link #removeTrack(TimelineTrack)}，以便触发时长缓存、监听器与播放钩子。
      */
     public List<TimelineTrack> getAllTracks() {
-        return tracks;
+        return tracksView;
     }
     
     // ========== 轨道管理 ==========
@@ -1159,7 +1158,10 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
         else if (index>=0) pointLights.set(index,light);
         else pointLights.add(light);
     }
-    public List<TimelineTrack> getTracks() { return tracks; }
+    /** Unmodifiable view — mutate via add/insert/removeTrack only. */
+    public List<TimelineTrack> getTracks() {
+        return tracksView;
+    }
     
     /**
      * 获取当前选中的单个片段（便利方法）。

@@ -73,8 +73,12 @@ public class DeleteTrackCommand extends BaseTimelineCommand {
                 restoreAudio.add(com.director.ui.timeline.audio.TimelineAudioService.getInstance().captureRemovalState(clip));
                 com.director.ui.timeline.audio.TimelineAudioService.getInstance().onClipRemoved(clip);
             }
-            if (trackList == model.getTracks()) model.removeTrack(track);
-            else trackList.remove(removedIndex);
+            // Prefer model APIs when the list is the project's track view (may be unmodifiable).
+            if (trackList == model.getTracks() || trackList == model.getAllTracks()) {
+                model.removeTrack(track);
+            } else {
+                trackList.remove(removedIndex);
+            }
             removedLights=com.director.lighting.LightLifecycle.removeUnreferenced(model,track.getClips().stream()
                 .filter(c -> c instanceof com.director.lighting.LightTimelineClip)
                 .map(c -> ((com.director.lighting.LightTimelineClip)c).lightId()).toList());
@@ -93,8 +97,11 @@ public class DeleteTrackCommand extends BaseTimelineCommand {
         }
         if (removedIndex >= 0 && removedIndex <= trackList.size()) {
             com.director.lighting.LightLifecycle.restore(model,removedLights);
-            if (trackList == model.getTracks()) model.insertTrack(removedIndex, track);
-            else trackList.add(removedIndex, track);
+            if (trackList == model.getTracks() || trackList == model.getAllTracks()) {
+                model.insertTrack(removedIndex, track);
+            } else {
+                trackList.add(removedIndex, track);
+            }
             restoreAudio.forEach(Runnable::run);
 
             LOGGER.info("[Timeline] 恢复轨道到索引: {}", removedIndex);

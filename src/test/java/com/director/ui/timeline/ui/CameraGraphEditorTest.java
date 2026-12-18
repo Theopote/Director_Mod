@@ -73,6 +73,17 @@ class CameraGraphEditorTest {
     }
 
     @Test
+    void curveChannelsWriteSameKeyframeInstancesAsTimelinePath() {
+        // Camera Graph and Timeline share CameraKeyframe object identity (not a DTO copy).
+        CameraKeyframe key = new CameraKeyframe("shared", 1f);
+        key.setPosition(new Vector3f(1f, 2f, 3f));
+        float before = CameraCurveChannels.X.read(key);
+        CameraCurveChannels.X.write(key, before + 4f);
+        assertEquals(5f, key.getPosition().x, 1e-5f);
+        assertEquals(5f, CameraCurveChannels.X.read(key), 1e-5f);
+    }
+
+    @Test
     void easingPresetCommandAppliesAllPresetsAndRestoresOnUndo() {
         TimelineModel model = new TimelineModel(new TimelineViewportState(), false);
         CameraKeyframe k0 = new CameraKeyframe("K0", 0f);

@@ -1285,11 +1285,11 @@ public class TimelineAudioService implements ContainerClipAudioSync, TimelineCli
             audioTrack.addEvents(sourceTrack.getEvents());
         }
         
-        // 替换轨道
+        // 替换轨道（必须走 insertTrack，不得直接改 getAllTracks 返回的列表）
         int index = timelineModel.getAllTracks().indexOf(track);
         if (index >= 0) {
             timelineModel.removeTrack(track);
-            timelineModel.getAllTracks().add(index, audioTrack);
+            timelineModel.insertTrack(index, audioTrack);
         }
         
         return audioTrack;
