@@ -10,6 +10,11 @@ public final class TimelineCommandBridge {
         history = commandHistory;
     }
 
+    /** Whether an undo history is currently bound for editor commands. */
+    public static boolean isBound() {
+        return history != null;
+    }
+
     public static TimelineCommand.Result execute(TimelineCommand command) {
         if (command == null) return TimelineCommand.Result.NO_CHANGE;
         TimelineCommandHistory current = history;

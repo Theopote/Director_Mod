@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 
 /** Undoable Blockbench .bbmodel import into project custom rig + model libraries. */
@@ -36,10 +37,46 @@ public final class BbModelAssetEditing {
     private static final Pattern ID_SANITIZER = Pattern.compile("[^a-z0-9_\\-:]");
     private static final String DEFAULT_BLOCK_STATE_ID = "minecraft:white_concrete";
 
-    /** Test-only fault injection: next {@link #rollbackTextureWrites} throws once. */
-    public static volatile boolean failNextTextureRollback;
+    private static final AtomicInteger TEXTURE_ROLLBACK_CALLS = new AtomicInteger();
+    private static final ThreadLocal<Integer> FAIL_NEXT_TEXTURE_ROLLBACKS =
+            ThreadLocal.withInitial(() -> 0);
 
     private BbModelAssetEditing() {}
+
+    /**
+     * Test-only scoped fault injection for {@link #rollbackTextureWrites}.
+     * Always use try-with-resources so injection cannot leak across tests.
+     */
+    public static final class TextureRollbackFaultScope implements AutoCloseable {
+        private TextureRollbackFaultScope() {}
+
+        @Override
+        public void close() {
+            FAIL_NEXT_TEXTURE_ROLLBACKS.remove();
+        }
+    }
+
+    /** Test-only: next {@code count} rollback calls throw; clear via {@link TextureRollbackFaultScope#close()}. */
+    public static TextureRollbackFaultScope installFailNextTextureRollback(int count) {
+        if (count < 0) {
+            throw new IllegalArgumentException("count must be >= 0");
+        }
+        FAIL_NEXT_TEXTURE_ROLLBACKS.set(count);
+        return new TextureRollbackFaultScope();
+    }
+
+    public static TextureRollbackFaultScope installFailNextTextureRollback() {
+        return installFailNextTextureRollback(1);
+    }
+
+    /** Test-only: cumulative {@link #rollbackTextureWrites} invocations since last reset. */
+    public static int textureRollbackCallCount() {
+        return TEXTURE_ROLLBACK_CALLS.get();
+    }
+
+    public static void resetTextureRollbackCallCount() {
+        TEXTURE_ROLLBACK_CALLS.set(0);
+    }
 
     public static BbModelImportResult importFile(
             TimelineModel model,
@@ -78,6 +115,12 @@ public final class BbModelAssetEditing {
             CustomRigLibrary rigLibrary = CustomRigLibrary.getInstance();
             CustomModelLibrary modelLibrary = CustomModelLibrary.getInstance();
 
+            if (!TimelineCommandBridge.isBound()) {
+                // Command never runs — importer remains the sole rollback owner.
+                throw new IllegalStateException(
+                        "Timeline command history is not bound: Import Blockbench model");
+            }
+
             BbModelImportCommand importCommand = new BbModelImportCommand(
                     model,
                     result,
@@ -93,24 +136,23 @@ public final class BbModelAssetEditing {
             TimelineCommand.Result commandResult;
             try {
                 commandResult = TimelineCommandBridge.execute(importCommand);
-            } catch (IllegalStateException bridgeFailure) {
-                // Unbound history throws before the command runs — importer still owns rollback.
-                if (bridgeFailure.getMessage() != null
-                        && bridgeFailure.getMessage().startsWith("Timeline command history is not bound")) {
-                    throw bridgeFailure;
-                }
-                needsImporterRollback = false;
-                throw bridgeFailure;
             } catch (RuntimeException commandFailure) {
-                // Command execute threw after BaseTimelineCommand.compensateExecute.
+                // Command framework ran (and may have compensated). Do not double-rollback.
                 needsImporterRollback = false;
                 throw commandFailure;
             }
 
             if (commandResult != TimelineCommand.Result.APPLIED) {
-                // Command never took ownership — single rollback exit for importer disk writes.
-                rollbackTextureWrites(extractedPaths, importPriors);
+                // Claim rollback ownership before attempting so a throwing rollback cannot re-enter.
                 needsImporterRollback = false;
+                try {
+                    rollbackTextureWrites(extractedPaths, importPriors);
+                } catch (RuntimeException rollbackFailure) {
+                    IllegalStateException failure = new IllegalStateException(
+                            "Blockbench import command was not applied (" + commandResult + ")");
+                    failure.addSuppressed(rollbackFailure);
+                    throw failure;
+                }
                 throw new IllegalStateException(
                         "Blockbench import command was not applied (" + commandResult + ")");
             }
@@ -131,9 +173,9 @@ public final class BbModelAssetEditing {
     /**
      * Execute/Redo path: snapshots <em>current</em> disk bytes as the failure baseline for this
      * execution, then writes import payload and registers assets.
-     *
-     * @return write batch whose {@link TextureWriteBatch#priorBytes()} is the undo baseline for
-     *         this successful execution
+     * <p>
+     * On failure this method rolls back <em>only mutations it performed</em> and rethrows the
+     * original business exception (compensation failures attached via {@link Throwable#addSuppressed}).
      */
     public static TextureWriteBatch applyImportCapturingPriors(
             BbModelImportResult result,
@@ -176,24 +218,67 @@ public final class BbModelAssetEditing {
             buildClientResources(result);
             return texturesWritten;
         } catch (RuntimeException failure) {
-            if (actorBound) {
-                restoreActorBinding(actor, previousRigId, previousModelId);
-            }
-            if (modelInserted) {
-                modelLibrary.remove(resolvedModelId);
-            }
-            if (rigInserted
-                    && com.director.actor.animation.asset.AnimationAssetLibrary.getInstance().all().stream()
-                    .noneMatch(asset -> resolvedRigId.equals(asset.rigId()))) {
-                rigLibrary.remove(resolvedRigId);
-            }
-            rollbackTextureWrites(texturesWritten.written(), texturesWritten.priorBytes());
+            compensateApplyFailure(
+                    failure, actor, previousRigId, previousModelId,
+                    resolvedRigId, resolvedModelId, rigLibrary, modelLibrary,
+                    texturesWritten, rigInserted, modelInserted, actorBound);
             throw failure;
         }
     }
 
-    /** Removes imported assets and restores prior actor binding (textures handled separately). */
-    public static void revertImportAssets(
+    private static void compensateApplyFailure(
+            RuntimeException failure,
+            Actor actor,
+            String previousRigId,
+            String previousModelId,
+            String resolvedRigId,
+            String resolvedModelId,
+            CustomRigLibrary rigLibrary,
+            CustomModelLibrary modelLibrary,
+            TextureWriteBatch texturesWritten,
+            boolean rigInserted,
+            boolean modelInserted,
+            boolean actorBound) {
+        if (actorBound) {
+            try {
+                restoreActorBinding(actor, previousRigId, previousModelId);
+            } catch (RuntimeException compensateFailure) {
+                failure.addSuppressed(compensateFailure);
+                LOGGER.error("[BbModelAssetEditing] actor binding compensate failed", compensateFailure);
+            }
+        }
+        if (modelInserted) {
+            try {
+                modelLibrary.remove(resolvedModelId);
+            } catch (RuntimeException compensateFailure) {
+                failure.addSuppressed(compensateFailure);
+                LOGGER.error("[BbModelAssetEditing] model remove compensate failed", compensateFailure);
+            }
+        }
+        if (rigInserted) {
+            try {
+                if (com.director.actor.animation.asset.AnimationAssetLibrary.getInstance().all().stream()
+                        .noneMatch(asset -> resolvedRigId.equals(asset.rigId()))) {
+                    rigLibrary.remove(resolvedRigId);
+                }
+            } catch (RuntimeException compensateFailure) {
+                failure.addSuppressed(compensateFailure);
+                LOGGER.error("[BbModelAssetEditing] rig remove compensate failed", compensateFailure);
+            }
+        }
+        try {
+            rollbackTextureWrites(texturesWritten.written(), texturesWritten.priorBytes());
+        } catch (RuntimeException compensateFailure) {
+            failure.addSuppressed(compensateFailure);
+            LOGGER.error("[BbModelAssetEditing] texture compensate failed", compensateFailure);
+        }
+    }
+
+    /**
+     * Removes assets created by a successful import and restores prior actor binding.
+     * Returns what actually changed so callers can compensate selectively.
+     */
+    public static AssetRevertResult revertImportAssets(
             BbModelImportResult result,
             Actor actor,
             String previousRigId,
@@ -202,12 +287,100 @@ public final class BbModelAssetEditing {
             String resolvedModelId,
             CustomRigLibrary rigLibrary,
             CustomModelLibrary modelLibrary) {
-        if (com.director.actor.animation.asset.AnimationAssetLibrary.getInstance().all().stream()
-                .noneMatch(asset -> resolvedRigId.equals(asset.rigId()))) {
-            rigLibrary.remove(resolvedRigId);
+        boolean animRefs = com.director.actor.animation.asset.AnimationAssetLibrary.getInstance().all().stream()
+                .anyMatch(asset -> resolvedRigId.equals(asset.rigId()));
+        boolean rigRemoved = false;
+        boolean rigRetainedDueToAnimation = false;
+        if (animRefs) {
+            rigRetainedDueToAnimation = rigLibrary.contains(resolvedRigId);
+        } else {
+            rigRemoved = rigLibrary.remove(resolvedRigId);
         }
-        modelLibrary.remove(resolvedModelId);
-        restoreActorBinding(actor, previousRigId, previousModelId);
+        boolean modelRemoved = modelLibrary.remove(resolvedModelId);
+        boolean actorRestored = false;
+        if (actor != null) {
+            String currentRig = actor.getCustomRigId();
+            String currentModel = actor.getCustomModelId();
+            if (Objects.equals(currentRig, resolvedRigId) || Objects.equals(currentModel, resolvedModelId)) {
+                restoreActorBinding(actor, previousRigId, previousModelId);
+                actorRestored = true;
+            }
+        }
+        return new AssetRevertResult(modelRemoved, rigRemoved, actorRestored, rigRetainedDueToAnimation);
+    }
+
+    /**
+     * Restores post-execute library/actor/texture state after a partial undo, without requiring
+     * absent rig IDs when the rig was retained due to animation references.
+     */
+    public static void restorePostExecuteAssets(
+            BbModelImportResult result,
+            Map<Path, byte[]> texturePayload,
+            Actor actor,
+            String resolvedRigId,
+            String resolvedModelId,
+            CustomRigLibrary rigLibrary,
+            CustomModelLibrary modelLibrary,
+            AssetRevertResult reverted) {
+        RuntimeException primary = null;
+        try {
+            restoreTextures(texturePayload, null);
+        } catch (RuntimeException failure) {
+            primary = failure;
+            LOGGER.error("[BbModelAssetEditing] post-execute texture restore failed", failure);
+        }
+        if (reverted.rigRemoved() && !rigLibrary.contains(resolvedRigId)) {
+            try {
+                if (!rigLibrary.addIfAbsent(result.rig())) {
+                    throw new IllegalStateException("Unable to restore rig after partial undo: " + resolvedRigId);
+                }
+            } catch (RuntimeException failure) {
+                primary = attachOrPrimary(primary, failure);
+            }
+        }
+        if (!modelLibrary.contains(resolvedModelId)) {
+            try {
+                if (!modelLibrary.addIfAbsent(result.model())) {
+                    throw new IllegalStateException(
+                            "Unable to restore model after partial undo: " + resolvedModelId);
+                }
+            } catch (RuntimeException failure) {
+                primary = attachOrPrimary(primary, failure);
+            }
+        }
+        if (reverted.actorRestored() && actor != null && actor.getType() == ActorType.CUSTOM) {
+            try {
+                actor.setCustomRigId(resolvedRigId);
+                actor.setCustomModelId(resolvedModelId);
+                ActorRegistryManager.scheduleSave();
+            } catch (RuntimeException failure) {
+                primary = attachOrPrimary(primary, failure);
+            }
+        }
+        if (primary != null) {
+            throw primary;
+        }
+    }
+
+    private static RuntimeException attachOrPrimary(RuntimeException primary, RuntimeException next) {
+        if (primary == null) {
+            return next;
+        }
+        primary.addSuppressed(next);
+        return primary;
+    }
+
+    /** What {@link #revertImportAssets} actually changed. */
+    public record AssetRevertResult(
+            boolean modelRemoved,
+            boolean rigRemoved,
+            boolean actorRestored,
+            boolean rigRetainedDueToAnimation) {
+        public static final AssetRevertResult NONE = new AssetRevertResult(false, false, false, false);
+
+        public boolean anyChange() {
+            return modelRemoved || rigRemoved || actorRestored;
+        }
     }
 
     /**
@@ -266,8 +439,14 @@ public final class BbModelAssetEditing {
                 }
             }
         } catch (IOException failure) {
-            rollbackTextureWrites(written, priorBytes);
-            throw new UncheckedIOException("Unable to restore imported model textures", failure);
+            UncheckedIOException business = new UncheckedIOException(
+                    "Unable to restore imported model textures", failure);
+            try {
+                rollbackTextureWrites(written, priorBytes);
+            } catch (RuntimeException rollbackFailure) {
+                business.addSuppressed(rollbackFailure);
+            }
+            throw business;
         }
         return new TextureWriteBatch(List.copyOf(written), Map.copyOf(priorBytes));
     }
@@ -293,8 +472,10 @@ public final class BbModelAssetEditing {
      * Incomplete rollback throws — callers must not report success when user assets failed to restore.
      */
     public static void rollbackTextureWrites(List<Path> written, Map<Path, byte[]> priorBytes) {
-        if (failNextTextureRollback) {
-            failNextTextureRollback = false;
+        TEXTURE_ROLLBACK_CALLS.incrementAndGet();
+        int injected = FAIL_NEXT_TEXTURE_ROLLBACKS.get();
+        if (injected > 0) {
+            FAIL_NEXT_TEXTURE_ROLLBACKS.set(injected - 1);
             throw new UncheckedIOException(new IOException("injected texture rollback failure"));
         }
         if (written == null) {

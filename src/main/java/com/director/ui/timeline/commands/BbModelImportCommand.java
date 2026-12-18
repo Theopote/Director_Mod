@@ -23,6 +23,10 @@ import java.util.Map;
  * First Execute keeps the importer's pre-write priors as the Undo baseline. Each successful
  * Redo snapshots disk state before writing and stores that as the next Undo baseline. Undo
  * refuses to overwrite when disk content no longer matches the bytes this command last wrote.
+ * <p>
+ * Asset compensation is ownership-based: {@link #compensateExecute()} never deletes library
+ * entries by ID alone. {@link BbModelAssetEditing#applyImportCapturingPriors} rolls back only
+ * mutations it performed; pre-check ID conflicts are a no-op for assets.
  */
 public final class BbModelImportCommand extends BaseTimelineCommand {
     private static final Logger LOGGER = LoggerFactory.getLogger(BbModelImportCommand.class);
@@ -44,6 +48,8 @@ public final class BbModelImportCommand extends BaseTimelineCommand {
     private final Map<Path, byte[]> lastWrittenExpected = new LinkedHashMap<>();
     private boolean applied;
     private boolean completedAtLeastOneApply;
+    /** Non-null while an Undo has partially mutated assets and needs selective restore. */
+    private BbModelAssetEditing.AssetRevertResult pendingUndoRevert;
 
     public BbModelImportCommand(
             TimelineModel model,
@@ -89,6 +95,7 @@ public final class BbModelImportCommand extends BaseTimelineCommand {
         lastWrittenExpected.clear();
         lastWrittenExpected.putAll(texturePayload);
         applied = true;
+        pendingUndoRevert = null;
     }
 
     @Override
@@ -98,56 +105,92 @@ public final class BbModelImportCommand extends BaseTimelineCommand {
             return;
         }
         assertTexturesMatchLastWrite();
-        BbModelAssetEditing.revertImportAssets(
-                result, actor, previousRigId, previousModelId,
-                resolvedRigId, resolvedModelId, rigLibrary, modelLibrary);
+
+        BbModelAssetEditing.AssetRevertResult reverted = BbModelAssetEditing.AssetRevertResult.NONE;
+        boolean assetsTouched = false;
         try {
+            reverted = BbModelAssetEditing.revertImportAssets(
+                    result, actor, previousRigId, previousModelId,
+                    resolvedRigId, resolvedModelId, rigLibrary, modelLibrary);
+            assetsTouched = true;
+            pendingUndoRevert = reverted;
             BbModelAssetEditing.rollbackTextureWrites(texturePaths, undoTextureBaseline);
-        } catch (RuntimeException textureFailure) {
-            // Assets already reverted — locally re-apply full post-execute state before failing.
-            try {
-                reapplyPostExecuteState();
-            } catch (RuntimeException compensateFailure) {
-                textureFailure.addSuppressed(compensateFailure);
+            applied = false;
+            pendingUndoRevert = null;
+        } catch (RuntimeException failure) {
+            if (assetsTouched) {
+                try {
+                    BbModelAssetEditing.restorePostExecuteAssets(
+                            result, texturePayload, actor, resolvedRigId, resolvedModelId,
+                            rigLibrary, modelLibrary, reverted);
+                    applied = true;
+                    pendingUndoRevert = null;
+                } catch (RuntimeException compensateFailure) {
+                    failure.addSuppressed(compensateFailure);
+                    LOGGER.error(
+                            "[BbModelImportCommand] undo compensation incomplete; "
+                                    + "libraries/disk may be inconsistent (modelRemoved={}, rigRemoved={}, "
+                                    + "actorRestored={}, rigRetained={})",
+                            reverted.modelRemoved(),
+                            reverted.rigRemoved(),
+                            reverted.actorRestored(),
+                            reverted.rigRetainedDueToAnimation(),
+                            compensateFailure);
+                    // Keep applied=true so history still treats this as the live post-execute command.
+                    applied = true;
+                }
             }
-            throw textureFailure;
+            throw failure;
         }
-        applied = false;
     }
 
     @Override
     protected void compensateUndo() {
-        if (applied) {
-            // Failed before clearing applied (e.g. conflict check) — post-execute state intact.
+        if (pendingUndoRevert != null) {
+            LOGGER.error("[BbModelImportCommand] framework compensateUndo for pending partial undo");
+            try {
+                BbModelAssetEditing.restorePostExecuteAssets(
+                        result, texturePayload, actor, resolvedRigId, resolvedModelId,
+                        rigLibrary, modelLibrary, pendingUndoRevert);
+                applied = true;
+            } catch (RuntimeException compensateFailure) {
+                LOGGER.error("[BbModelImportCommand] compensateUndo failed", compensateFailure);
+                throw compensateFailure;
+            } finally {
+                pendingUndoRevert = null;
+            }
             return;
         }
-        LOGGER.error("[BbModelImportCommand] compensating failed undo by re-applying import");
-        reapplyPostExecuteState();
-        applied = true;
+        if (!applied) {
+            LOGGER.error("[BbModelImportCommand] compensateUndo: applied cleared without successful undo");
+            BbModelAssetEditing.restorePostExecuteAssets(
+                    result, texturePayload, actor, resolvedRigId, resolvedModelId,
+                    rigLibrary, modelLibrary,
+                    new BbModelAssetEditing.AssetRevertResult(true, true, true, false));
+            applied = true;
+        }
     }
 
+    /**
+     * Execute failure hook. Does <em>not</em> delete library assets by target ID.
+     * {@link BbModelAssetEditing#applyImportCapturingPriors} already rolls back only mutations it
+     * made; a pre-check ID conflict is therefore an asset no-op here.
+     */
     @Override
     protected void compensateExecute() {
-        try {
-            BbModelAssetEditing.revertImportAssets(
-                    result, actor, previousRigId, previousModelId,
-                    resolvedRigId, resolvedModelId, rigLibrary, modelLibrary);
-        } catch (RuntimeException assetCompensateFailure) {
-            LOGGER.error("[BbModelImportCommand] asset compensate after failed execute",
-                    assetCompensateFailure);
-        }
-        // applyImportCapturingPriors already restored its execution-time texture batch on failure.
-        // Only the first Execute still needs importer pre-write ownership (A) restored here.
+        // First Execute only: restore importer pre-write disk ownership (A). Redo failures must
+        // not rewrite disk using the stale first-import baseline.
         if (!completedAtLeastOneApply) {
-            BbModelAssetEditing.rollbackTextureWrites(texturePaths, undoTextureBaseline);
+            try {
+                BbModelAssetEditing.rollbackTextureWrites(texturePaths, undoTextureBaseline);
+            } catch (RuntimeException textureCompensateFailure) {
+                LOGGER.error("[BbModelImportCommand] importer texture compensate after failed execute",
+                        textureCompensateFailure);
+                throw textureCompensateFailure;
+            }
         }
         applied = false;
-    }
-
-    private void reapplyPostExecuteState() {
-        BbModelAssetEditing.applyImportCapturingPriors(
-                result, texturePayload, actor, previousRigId, previousModelId,
-                resolvedRigId, resolvedModelId, rigLibrary, modelLibrary);
+        pendingUndoRevert = null;
     }
 
     private void assertTexturesMatchLastWrite() {

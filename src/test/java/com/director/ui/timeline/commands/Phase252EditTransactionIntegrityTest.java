@@ -173,8 +173,9 @@ class Phase252EditTransactionIntegrityTest {
         Path texture = result.extractedTextures().get("0");
         byte[] bytesB = Files.readAllBytes(texture);
 
-        BbModelAssetEditing.failNextTextureRollback = true;
-        assertThrows(java.io.UncheckedIOException.class, history::undo);
+        try (var ignored = BbModelAssetEditing.installFailNextTextureRollback()) {
+            assertThrows(java.io.UncheckedIOException.class, history::undo);
+        }
 
         assertEquals(1, history.getUndoSize(), "failed undo keeps command on stack");
         assertTrue(CustomRigLibrary.getInstance().contains("project:comp_rig"),
