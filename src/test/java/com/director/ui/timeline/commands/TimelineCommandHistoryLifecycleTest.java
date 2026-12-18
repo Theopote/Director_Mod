@@ -100,23 +100,40 @@ class TimelineCommandHistoryLifecycleTest {
 
     @Test
     void shrinkingCapacityTrimsOldestUndo() {
-        for (int i = 0; i < 5; i++) {
+        history.setMaxHistorySize(50);
+        for (int i = 0; i < 30; i++) {
             TimelineCommandBridge.execute(new AddTrackCommand(model, new TimelineTrack("t" + i, TrackType.CAMERA)));
         }
-        assertEquals(5, history.getUndoSize());
-        history.setMaxHistorySize(10); // floor is 10, so set then manually trim via smaller after bypass
-        // Capacity minimum is 10; fill past that then shrink by clearing redo path.
-        for (int i = 5; i < 12; i++) {
-            TimelineCommandBridge.execute(new AddTrackCommand(model, new TimelineTrack("t" + i, TrackType.CAMERA)));
-        }
-        assertEquals(10, history.getMaxHistorySize());
-        assertTrue(history.getUndoSize() <= 10);
+        assertEquals(30, history.getUndoSize());
 
-        // Force a smaller capacity by reflecting through package API: setMaxHistorySize clamps to >=10.
-        // Verify trim runs when undo exceeds max after execute.
-        assertEquals(10, history.getUndoSize());
-        TimelineCommandBridge.execute(new AddTrackCommand(model, new TimelineTrack("overflow", TrackType.CAMERA)));
-        assertEquals(10, history.getUndoSize());
+        history.setMaxHistorySize(15);
+        assertEquals(15, history.getMaxHistorySize());
+        assertEquals(15, history.getUndoSize());
+        // Oldest entries dropped; newest tracks remain.
+        assertTrue(model.getTracks().stream().anyMatch(t -> "t29".equals(t.getName())));
+        assertTrue(history.canUndo());
+    }
+
+    @Test
+    void projectRestoredDuringUndoDefersClearWithoutCrashing() {
+        TimelineCommandBridge.execute(new AddTrackCommand(model, new TimelineTrack("a", TrackType.CAMERA)));
+        assertEquals(1, history.getUndoSize());
+
+        // Command that fires project_restored mid-undo; history must defer clear until mutation ends.
+        TimelineCommandBridge.execute(new BaseTimelineCommand(model, "restore_signal") {
+            @Override protected void doExecute() {}
+            @Override protected void doUndo() {
+                TimelineModel staging = new TimelineModel(new TimelineViewportState(), false);
+                staging.setSuppressPersistenceWrites(true);
+                model.commitRestoredState(staging, model.getViewportState());
+            }
+            @Override public boolean canUndo() { return true; }
+            @Override public String getDescription() { return "restore signal"; }
+        });
+        assertEquals(2, history.getUndoSize());
+        assertFalse(history.undo()); // identity changed mid-undo
+        assertEquals(0, history.getUndoSize()); // deferred clear applied in finally
+        assertEquals(0, history.getRedoSize());
     }
 
     @Test

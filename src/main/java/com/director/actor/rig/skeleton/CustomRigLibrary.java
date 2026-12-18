@@ -30,6 +30,14 @@ public final class CustomRigLibrary {
         return Optional.ofNullable(previous);
     }
 
+    /** Editor insert: unlike register, never replaces an existing rig. */
+    public boolean addIfAbsent(RigDefinition rig) {
+        Objects.requireNonNull(rig, "rig");
+        if (rigs.putIfAbsent(rig.id(), rig) != null) return false;
+        revision++;
+        return true;
+    }
+
     public Optional<RigDefinition> find(String id) { return Optional.ofNullable(rigs.get(id)); }
     public boolean contains(String id) { return rigs.containsKey(id); }
     public boolean remove(String id) { if (rigs.remove(id) == null) return false; revision++; return true; }

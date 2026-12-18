@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Phase 1.4.1: continuous-edit discard before undo and mutable snapshot isolation. */
+/** Phase 1.4.1 / 1.5 DIR-014-00: real continuous-edit discard before undo. */
 class TimelineCommandEditSessionSafetyTest {
     private TimelineCommandHistory history;
     private TimelineModel model;
@@ -38,7 +38,6 @@ class TimelineCommandEditSessionSafetyTest {
         CameraKeyframe keyframe = new CameraKeyframe("k", 1.0f);
         keyframe.setPosition(new Vector3f(1, 2, 3));
 
-        // Production gizmo capture copies the vector at commit time.
         Vector3f capturedAfter = new Vector3f(keyframe.getPosition());
         keyframe.getPosition().set(9, 9, 9);
         assertEquals(new Vector3f(1, 2, 3), capturedAfter);
@@ -52,6 +51,20 @@ class TimelineCommandEditSessionSafetyTest {
     }
 
     @Test
+    void pendingGizmoDiscardRestoresPreDragSnapshot() {
+        CameraKeyframe keyframe = new CameraKeyframe("k", 0.5f);
+        keyframe.setPosition(new Vector3f(1, 0, 0));
+        CameraPathEditController controller = CameraPathEditController.getInstance();
+        controller.armPendingKeyframeGizmoForTests(keyframe);
+        assertTrue(controller.hasPendingGizmoUndoForTests());
+        keyframe.setPosition(new Vector3f(99, 99, 99));
+
+        controller.discardUncommittedGizmoEdit();
+        assertEquals(new Vector3f(1, 0, 0), keyframe.getPosition());
+        assertFalse(controller.hasPendingGizmoUndoForTests());
+    }
+
+    @Test
     void discardUncommittedCameraEditBeforeUndoDoesNotOverwriteHistory() {
         CameraKeyframe keyframe = new CameraKeyframe("k", 0.5f);
         keyframe.setPosition(new Vector3f(0, 0, 0));
@@ -60,25 +73,36 @@ class TimelineCommandEditSessionSafetyTest {
                 () -> keyframe.setPosition(new Vector3f(1, 0, 0))));
         assertEquals(new Vector3f(1, 0, 0), keyframe.getPosition());
 
-        // Mid-drag live mutation; discard clears pending without committing.
+        // Arm the real production pending gizmo undo transaction, then mutate mid-drag.
+        CameraPathEditController controller = CameraPathEditController.getInstance();
+        controller.armPendingKeyframeGizmoForTests(keyframe);
+        assertTrue(controller.hasPendingGizmoUndoForTests());
         keyframe.setPosition(new Vector3f(99, 99, 99));
-        CameraPathEditController.getInstance().discardUncommittedGizmoEdit();
 
         assertTrue(history.undo());
-        // Undo restores the pre-command state; discard must not re-apply the drag draft.
+        // Correct order: discard restores 1,0,0 then undo restores 0,0,0.
+        // Old order (undo then discard) would leave 1,0,0 and fail this assertion.
         assertEquals(new Vector3f(0, 0, 0), keyframe.getPosition());
+        assertFalse(controller.hasPendingGizmoUndoForTests());
     }
 
     @Test
-    void continuousStateChangeProducesSingleHistoryEntry() {
-        TimelineTrack track = new TimelineTrack("cam", TrackType.CAMERA);
-        TimelineCommandBridge.execute(new AddTrackCommand(model, track));
+    void continuousDragGestureCommitsSingleHistoryEntry() {
+        CameraKeyframe keyframe = new CameraKeyframe("k", 0.5f);
+        keyframe.setPosition(new Vector3f(0, 0, 0));
+        assertEquals(0, history.getUndoSize());
+
+        CameraPathEditController controller = CameraPathEditController.getInstance();
+        controller.armPendingKeyframeGizmoForTests(keyframe);
+        keyframe.setPosition(new Vector3f(2, 3, 4));
+        // Simulate release commit path used by production controller.
+        controller.commitGizmoUndoTransaction(model);
+
         assertEquals(1, history.getUndoSize());
-        TimelineCommandBridge.execute(new StateChangeCommand(model, "move",
-                () -> track.setName("cam"),
-                () -> track.setName("moved")));
-        assertEquals(2, history.getUndoSize());
+        assertEquals(new Vector3f(2, 3, 4), keyframe.getPosition());
         assertTrue(history.undo());
-        assertEquals("cam", track.getName());
+        assertEquals(new Vector3f(0, 0, 0), keyframe.getPosition());
+        assertEquals(0, history.getUndoSize());
+        assertEquals(1, history.getRedoSize());
     }
 }

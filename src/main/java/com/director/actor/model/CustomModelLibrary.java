@@ -30,6 +30,14 @@ public final class CustomModelLibrary {
         return Optional.ofNullable(previous);
     }
 
+    /** Editor insert: unlike register, never replaces an existing model. */
+    public boolean addIfAbsent(CustomModelDefinition model) {
+        Objects.requireNonNull(model, "model");
+        if (models.putIfAbsent(model.id(), model) != null) return false;
+        revision++;
+        return true;
+    }
+
     public Optional<CustomModelDefinition> find(String id) { return Optional.ofNullable(models.get(id)); }
     public boolean contains(String id) { return models.containsKey(id); }
     public boolean remove(String id) { if (models.remove(id) == null) return false; revision++; return true; }

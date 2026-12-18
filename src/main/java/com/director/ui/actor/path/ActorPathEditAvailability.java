@@ -15,6 +15,11 @@ final class ActorPathEditAvailability {
             return text("gui.director.actor.path.bad_time", "The playhead time is invalid. Reset it before editing paths.");
         if (path != null && path.isLocked())
             return text("gui.director.actor.path.locked_edit", "This path is locked. Unlock it before renaming or deleting.");
+        if (path != null && model != null
+                && com.director.actor.query.ActorPathReferences.referenceCount(model, path.getId()) > 0) {
+            return text("gui.director.actor.path.in_use",
+                    "This path is still used by timeline route clips. Unbind them before deleting.");
+        }
         return "";
     }
 

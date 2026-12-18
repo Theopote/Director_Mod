@@ -166,6 +166,9 @@ public final class ActorPathEditing {
     public static void remove(TimelineModel model, ActorPathLibrary library, ActorPathDefinition path, Runnable save) {
         requireEditing(model); requirePath(library, path);
         if (path.isLocked()) throw new IllegalArgumentException("路径已锁定");
+        if (com.director.actor.query.ActorPathReferences.referenceCount(model, path.getId()) > 0) {
+            throw new IllegalArgumentException("路径仍被时间线引用，请先解除片段中的路径绑定");
+        }
         TimelineCommandBridge.execute(new StateChangeCommand(model, "Delete actor path", () -> {
             if (library.get(path.getId()) != null || !library.isNameAvailable(path.getName(), null))
                 throw new IllegalArgumentException("路径恢复位置已被其他资源占用");

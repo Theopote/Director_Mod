@@ -53,9 +53,25 @@ public final class ActorRegistry {
      *
      * @param actor Actor
      */
+    /**
+     * Registers or replaces an actor by id.
+     * <p>Replacement is intentional for load/undo paths. Callers that must never overwrite
+     * should use {@link #addActorIfAbsent(Actor)}.
+     */
     public void registerActor(Actor actor) {
         if (actor == null) return;
         actors.put(actor.getActorId(), actor);
+    }
+
+    /** Editor insert: never replaces a different instance already registered under the same id. */
+    public boolean addActorIfAbsent(Actor actor) {
+        if (actor == null) return false;
+        Actor existing = actors.get(actor.getActorId());
+        if (existing != null) {
+            return existing == actor;
+        }
+        actors.put(actor.getActorId(), actor);
+        return true;
     }
 
     /**
@@ -196,6 +212,17 @@ public final class ActorRegistry {
     public void registerGroup(ActorGroup group) {
         if (group == null) return;
         groups.put(group.getGroupId(), group);
+    }
+
+    /** Editor insert: never replaces a different group instance with the same id. */
+    public boolean addGroupIfAbsent(ActorGroup group) {
+        if (group == null) return false;
+        ActorGroup existing = groups.get(group.getGroupId());
+        if (existing != null) {
+            return existing == group;
+        }
+        groups.put(group.getGroupId(), group);
+        return true;
     }
 
     public boolean removeGroup(UUID groupId) {

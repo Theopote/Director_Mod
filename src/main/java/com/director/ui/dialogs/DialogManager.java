@@ -32,6 +32,9 @@ public class DialogManager {
     private boolean showNewAnimationConfirm = false;
     private boolean showRecoveredSaveConfirm = false;
     private boolean recoveredSaveAwaitingDecision = false;
+    /** One-shot: request ImGui.openPopup on the next render pass only. */
+    private boolean recoveredSaveOpenRequested = false;
+    /** Tracks whether the modal is currently open (title-bar / Esc may flip this). */
     private final ImBoolean recoveredSavePopupOpen = new ImBoolean(false);
 
     private final ImString saveLayoutNameBuffer = new ImString("", 256);
@@ -121,11 +124,13 @@ public class DialogManager {
     public void showRecoveredSaveConfirm() {
         showRecoveredSaveConfirm = true;
         recoveredSaveAwaitingDecision = true;
+        recoveredSaveOpenRequested = true;
         recoveredSavePopupOpen.set(true);
     }
 
     public void closeRecoveredSaveConfirm() {
         showRecoveredSaveConfirm = false;
+        recoveredSaveOpenRequested = false;
         recoveredSavePopupOpen.set(false);
     }
 
@@ -633,15 +638,30 @@ public class DialogManager {
         onRecoveredSaveCancel();
     }
 
+    /** Package-visible: one-shot open request still pending. */
+    boolean recoveredSaveOpenRequestedForTests() {
+        return recoveredSaveOpenRequested;
+    }
+
+    /** Package-visible: simulate Esc/title-bar close flipping the ImBoolean. */
+    void simulateRecoveredSavePopupDismissedForTests() {
+        recoveredSaveOpenRequested = false;
+        recoveredSavePopupOpen.set(false);
+        if (recoveredSaveAwaitingDecision) {
+            onRecoveredSaveCancel();
+        }
+    }
+
     private void renderRecoveredSaveConfirmDialog() {
-        if (!showRecoveredSaveConfirm && !recoveredSavePopupOpen.get()) {
+        if (!showRecoveredSaveConfirm && !recoveredSavePopupOpen.get() && !recoveredSaveAwaitingDecision) {
             return;
         }
 
         String title = tr(DirectorLang.SystemDialog.RECOVERED_SAVE_TITLE);
-        // Open only while the sticky ImBoolean requests it — avoids reopening every frame after Esc.
-        if (recoveredSavePopupOpen.get()) {
+        // One-shot open: do not call openPopup every frame while the modal stays open.
+        if (recoveredSaveOpenRequested) {
             ImGui.openPopup(title);
+            recoveredSaveOpenRequested = false;
         }
         ImGui.setNextWindowSize(460, 220);
         if (ImGui.beginPopupModal(title, recoveredSavePopupOpen, ImGuiWindowFlags.AlwaysAutoResize)) {
@@ -653,19 +673,25 @@ public class DialogManager {
                 ImGui.spacing();
 
                 if (ImGui.button(tr(DirectorLang.SystemDialog.RECOVERED_SAVE_CONFIRM), 180, UITheme.Spacing.BUTTON_HEIGHT)) {
-                    onRecoveredSaveConfirm();
-                    ImGui.closeCurrentPopup();
+                    try {
+                        onRecoveredSaveConfirm();
+                    } finally {
+                        ImGui.closeCurrentPopup();
+                    }
                 }
                 ImGui.sameLine();
                 if (ImGui.button(tr(DirectorLang.Common.CANCEL), 120, UITheme.Spacing.BUTTON_HEIGHT)) {
-                    onRecoveredSaveCancel();
-                    ImGui.closeCurrentPopup();
+                    try {
+                        onRecoveredSaveCancel();
+                    } finally {
+                        ImGui.closeCurrentPopup();
+                    }
                 }
             } finally {
                 ImGui.endPopup();
             }
-        } else if (showRecoveredSaveConfirm && recoveredSaveAwaitingDecision && !recoveredSavePopupOpen.get()) {
-            // Esc / title-bar close flipped the ImBoolean without our buttons.
+        } else if (recoveredSaveAwaitingDecision && !recoveredSaveOpenRequested && !recoveredSavePopupOpen.get()) {
+            // Esc / title-bar close: popup gone without our buttons; cancel once.
             onRecoveredSaveCancel();
         }
     }

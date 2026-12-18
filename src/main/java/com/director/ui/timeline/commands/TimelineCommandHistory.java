@@ -27,13 +27,19 @@ public class TimelineCommandHistory {
     private final List<TimelineCommand> redoStack = new ArrayList<>();
     private int maxHistorySize = 100;
     private boolean mutatingHistory;
+    /** Set when timeline_reset/project_restored arrives during a history mutation. */
+    private boolean clearDeferred;
 
     // 可选的 TimelineModel 引用（用于自动触发模型更新）
     private TimelineModel model;
     private final TimelineModel.ModelChangeListener workspaceListener = change -> {
         // timeline_reset: empty workspace; project_restored: same TimelineModel instance reloaded.
         if ("timeline_reset".equals(change) || "project_restored".equals(change)) {
-            clear();
+            if (mutatingHistory) {
+                clearDeferred = true;
+            } else {
+                clear();
+            }
         }
     };
 
@@ -85,8 +91,13 @@ public class TimelineCommandHistory {
         // Exceptions propagate after BaseTimelineCommand compensation; redo must stay intact
         // because this method clears redo only after a successful APPLIED result.
         mutatingHistory = true;
+        clearDeferred = false;
         try {
             TimelineCommand.Result result = command.executeResult();
+            if (clearDeferred) {
+                LOGGER.warn("[Timeline] 命令执行期间工程身份变化，丢弃历史入栈: {}", command.getDescription());
+                return result;
+            }
             if (result != TimelineCommand.Result.APPLIED) {
                 LOGGER.debug("[Timeline] 跳过未生效命令: {} ({})", command.getDescription(), result);
                 return result;
@@ -107,13 +118,14 @@ public class TimelineCommandHistory {
             }
             return result;
         } finally {
-            mutatingHistory = false;
+            finishHistoryMutation();
         }
     }
 
     /**
      * Ends uncommitted continuous-edit sessions before history mutation.
      * Returns false if a session could not be discarded safely.
+     * Caller must hold {@code mutatingHistory}.
      */
     private boolean discardUncommittedEdits() {
         try {
@@ -144,18 +156,32 @@ public class TimelineCommandHistory {
             LOGGER.warn("[Timeline] 拒绝重入撤销");
             return false;
         }
-        // Discard drafts first so cancel/restore cannot overwrite the undo result.
-        if (!discardUncommittedEdits()) {
-            return false;
-        }
-
-        TimelineCommand command = undoStack.getLast();
         mutatingHistory = true;
+        clearDeferred = false;
+        long revisionAtStart = model == null ? -1L : model.getProjectRevision();
         try {
+            // Discard drafts under the same reentrancy guard so listeners cannot nest history ops.
+            if (!discardUncommittedEdits()) {
+                return false;
+            }
+            if (clearDeferred || projectIdentityChanged(revisionAtStart) || undoStack.isEmpty()) {
+                LOGGER.warn("[Timeline] 撤销前工程身份或历史已变化，取消撤销");
+                return false;
+            }
+
+            TimelineCommand command = undoStack.getLast();
             // On throw, command remains on the undo stack (removeLast runs only after APPLIED).
             TimelineCommand.Result result = command.undoResult();
+            if (clearDeferred || projectIdentityChanged(revisionAtStart)) {
+                LOGGER.warn("[Timeline] 撤销期间工程身份变化，保留原栈: {}", command.getDescription());
+                return false;
+            }
             if (result != TimelineCommand.Result.APPLIED) {
                 LOGGER.warn("[Timeline] 撤销未生效，保留命令: {} ({})", command.getDescription(), result);
+                return false;
+            }
+            if (undoStack.isEmpty() || undoStack.getLast() != command) {
+                LOGGER.warn("[Timeline] 撤销栈在执行后已变化，跳过移动: {}", command.getDescription());
                 return false;
             }
             undoStack.removeLast();
@@ -168,7 +194,7 @@ public class TimelineCommandHistory {
             }
             return true;
         } finally {
-            mutatingHistory = false;
+            finishHistoryMutation();
         }
     }
 
@@ -182,17 +208,31 @@ public class TimelineCommandHistory {
             LOGGER.warn("[Timeline] 拒绝重入重做");
             return false;
         }
-        if (!discardUncommittedEdits()) {
-            return false;
-        }
-
-        TimelineCommand command = redoStack.getLast();
         mutatingHistory = true;
+        clearDeferred = false;
+        long revisionAtStart = model == null ? -1L : model.getProjectRevision();
         try {
+            if (!discardUncommittedEdits()) {
+                return false;
+            }
+            if (clearDeferred || projectIdentityChanged(revisionAtStart) || redoStack.isEmpty()) {
+                LOGGER.warn("[Timeline] 重做前工程身份或历史已变化，取消重做");
+                return false;
+            }
+
+            TimelineCommand command = redoStack.getLast();
             // On throw, command remains on the redo stack (removeLast runs only after APPLIED).
             TimelineCommand.Result result = command.executeResult();
+            if (clearDeferred || projectIdentityChanged(revisionAtStart)) {
+                LOGGER.warn("[Timeline] 重做期间工程身份变化，保留原栈: {}", command.getDescription());
+                return false;
+            }
             if (result != TimelineCommand.Result.APPLIED) {
                 LOGGER.warn("[Timeline] 重做未生效，保留命令: {} ({})", command.getDescription(), result);
+                return false;
+            }
+            if (redoStack.isEmpty() || redoStack.getLast() != command) {
+                LOGGER.warn("[Timeline] 重做栈在执行后已变化，跳过移动: {}", command.getDescription());
                 return false;
             }
             redoStack.removeLast();
@@ -207,7 +247,19 @@ public class TimelineCommandHistory {
             }
             return true;
         } finally {
-            mutatingHistory = false;
+            finishHistoryMutation();
+        }
+    }
+
+    private boolean projectIdentityChanged(long revisionAtStart) {
+        return model != null && revisionAtStart >= 0L && model.getProjectRevision() != revisionAtStart;
+    }
+
+    private void finishHistoryMutation() {
+        mutatingHistory = false;
+        if (clearDeferred) {
+            clearDeferred = false;
+            clear();
         }
     }
 

@@ -110,13 +110,23 @@ public class DeleteTrackCommand extends BaseTimelineCommand {
 
     @Override
     protected void compensateExecute() {
-        if (removedIndex < 0 || track == null || trackList == null) {
+        if (track == null || trackList == null) {
             return;
         }
         boolean present = trackList == model.getTracks() || trackList == model.getAllTracks()
                 ? model.getAllTracks().contains(track)
                 : trackList.contains(track);
         if (present) {
+            // Track still present: audio may already have been unbound before removeTrack threw.
+            if (!restoreAudio.isEmpty()) {
+                restoreAudio.forEach(Runnable::run);
+                restoreAudio.clear();
+            }
+            removedIndex = -1;
+            removedLights = List.of();
+            return;
+        }
+        if (removedIndex < 0) {
             return;
         }
         doUndo();

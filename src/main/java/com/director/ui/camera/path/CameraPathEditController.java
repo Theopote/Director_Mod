@@ -45,6 +45,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
@@ -419,8 +420,12 @@ public final class CameraPathEditController {
         }
     }
 
-    void commitGizmoUndoTransaction() {
-        TimelineModel model = getTimelineModel();
+    public void commitGizmoUndoTransaction() {
+        commitGizmoUndoTransaction(getTimelineModel());
+    }
+
+    /** Commits the pending gizmo gesture against an explicit model (production uses getTimelineModel()). */
+    public void commitGizmoUndoTransaction(TimelineModel model) {
         if (model != null && pendingGizmoUndo != null && pendingGizmoRedo != null
             && pendingGizmoChanged != null && pendingGizmoChanged.getAsBoolean()) {
             Runnable undo = pendingGizmoUndo;
@@ -449,6 +454,21 @@ public final class CameraPathEditController {
         pendingGizmoRedo = null;
         pendingGizmoChanged = null;
         pendingGizmoDescription = null;
+    }
+
+    /**
+     * Production-path test helper: arms the same pending gizmo undo transaction used during drag.
+     */
+    public void armPendingKeyframeGizmoForTests(CameraKeyframe keyframe) {
+        selectedKeyframe = Objects.requireNonNull(keyframe);
+        selectedOrbitClip = null;
+        selectedLinearClip = null;
+        beginGizmoUndoTransaction();
+    }
+
+    /** Package-visible: whether a pending gizmo undo restore is armed. */
+    public boolean hasPendingGizmoUndoForTests() {
+        return pendingGizmoUndo != null;
     }
 
     /**

@@ -3,11 +3,22 @@ package com.director.ui.dialogs;
 import org.junit.jupiter.api.Test;
 
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Phase 1.4.1 DIR-013-08: recovered-save dialog cancel clears pending decision. */
+/** Phase 1.5 DIR-014-00: recovered-save dialog one-shot open and dismiss. */
 class DialogManagerRecoveredSavePopupTest {
+
+    @Test
+    void showSetsOneShotOpenRequest() {
+        DialogManager dialogs = new DialogManager();
+        dialogs.showRecoveredSaveConfirm();
+        assertTrue(dialogs.recoveredSaveOpenRequestedForTests());
+        // Second show while already open still requests a single open pulse.
+        dialogs.showRecoveredSaveConfirm();
+        assertTrue(dialogs.recoveredSaveOpenRequestedForTests());
+    }
 
     @Test
     void cancelClearsAwaitingDecisionAndInvokesCallback() {
@@ -19,21 +30,35 @@ class DialogManagerRecoveredSavePopupTest {
         dialogs.cancelRecoveredSaveForTests();
 
         assertTrue(cancelled.get());
-        // Second cancel is idempotent and must not re-fire.
+        assertFalse(dialogs.recoveredSaveOpenRequestedForTests());
         cancelled.set(false);
         dialogs.cancelRecoveredSaveForTests();
         assertFalse(cancelled.get());
     }
 
     @Test
-    void confirmCallbackExceptionStillClosesDialog() {
+    void titleBarOrEscDismissCancelsPendingDecision() {
+        DialogManager dialogs = new DialogManager();
+        AtomicInteger cancels = new AtomicInteger();
+        dialogs.setRecoveredSaveCancelCallback(cancels::incrementAndGet);
+        dialogs.showRecoveredSaveConfirm();
+
+        dialogs.simulateRecoveredSavePopupDismissedForTests();
+
+        assertEquals(1, cancels.get());
+        assertFalse(dialogs.recoveredSaveOpenRequestedForTests());
+        dialogs.simulateRecoveredSavePopupDismissedForTests();
+        assertEquals(1, cancels.get());
+    }
+
+    @Test
+    void confirmCallbackExceptionStillClearsJavaDialogState() {
         DialogManager dialogs = new DialogManager();
         dialogs.setRecoveredSaveConfirmCallback(() -> {
             throw new IllegalStateException("confirm boom");
         });
         dialogs.showRecoveredSaveConfirm();
         assertThrows(IllegalStateException.class, () -> {
-            // Mirror button path: confirm then ensure close happened via second cancel no-op.
             try {
                 var method = DialogManager.class.getDeclaredMethod("onRecoveredSaveConfirm");
                 method.setAccessible(true);
@@ -46,7 +71,7 @@ class DialogManagerRecoveredSavePopupTest {
                 throw new RuntimeException(reflection);
             }
         });
-        // Dialog closed in finally — cancel should be idempotent.
+        assertFalse(dialogs.recoveredSaveOpenRequestedForTests());
         AtomicBoolean cancelled = new AtomicBoolean();
         dialogs.setRecoveredSaveCancelCallback(() -> cancelled.set(true));
         dialogs.cancelRecoveredSaveForTests();
