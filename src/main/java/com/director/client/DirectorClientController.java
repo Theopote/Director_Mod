@@ -20,6 +20,8 @@ public class DirectorClientController {
     
     // 状态管理
     private boolean directorModeActive = false;
+    /** When true, a previous deactivate left unfinished cleanup that must be retried. */
+    private boolean cleanupPending = false;
     private long lastDeactivateLogMs = 0L;
     
     private DirectorClientController() {
@@ -51,6 +53,7 @@ public class DirectorClientController {
         
         try {
             directorModeActive = true;
+            cleanupPending = false;
             DirectorMod.LOGGER.info("Director模式已激活 - 十字星已隐藏，游戏交互已禁用");
             
         } catch (Exception e) {
@@ -73,44 +76,61 @@ public class DirectorClientController {
     /**
      * 强制停用 Director 模式：用于真正退出导演模式/关闭 UI。
      * 注意：这个方法会执行恢复输入与清理季节效果等重操作。
+     * <p>
+     * Cleanup steps are independent: one failure does not skip the others.
+     * If any step fails, {@code cleanupPending} stays true so a later call can retry
+     * even when {@code directorModeActive} is already false.
      */
     public void forceDeactivateDirectorMode() {
-        if (!directorModeActive) {
+        if (!directorModeActive && !cleanupPending) {
             return;
         }
-        
-        try {
-            directorModeActive = false;
-            if (com.director.core.DirectorServices.isInitialized()) {
-                com.director.core.DirectorServices.get().selection().deactivateCurrentTool(client.world);
-            }
-            // 恢复输入系统默认状态
-            DirectorInputSystem.restoreDefaults();
-            
-            // ⭐ 清除季节效果（导演模式关闭时）
-            if (client != null && client.world != null) {
-                try {
-                    com.director.season.SeasonWorldEffects.clear();
-                    // 节流：避免异常路径下重复刷屏（同时减少字符串构造成本）
-                    long now = System.currentTimeMillis();
-                    if (now - lastDeactivateLogMs > 2000L) {
-                        lastDeactivateLogMs = now;
-                        DirectorMod.LOGGER.info("[Director] 导演模式关闭，已清除所有季节效果（积雪 + 冰冻水面）");
-                    }
-                } catch (Exception e) {
-                    DirectorMod.LOGGER.warn("[Director] 清除季节效果时出错", e);
-                }
-            }
-            
+
+        directorModeActive = false;
+        cleanupPending = true;
+
+        DirectorModeCleanup.Result result = DirectorModeCleanup.run(
+                this::cleanupSelectionTool,
+                this::restoreInputDefaults,
+                this::clearSeasonEffects,
+                DirectorMod.LOGGER);
+
+        if (result.allOk()) {
+            cleanupPending = false;
             long now = System.currentTimeMillis();
             if (now - lastDeactivateLogMs > 2000L) {
                 lastDeactivateLogMs = now;
                 DirectorMod.LOGGER.info("Director模式已停用 - 十字星已恢复，游戏交互已启用");
             }
-            
-        } catch (Exception e) {
-            DirectorMod.LOGGER.error("停用Director模式时出错", e);
         }
+    }
+
+    private void cleanupSelectionTool() {
+        if (com.director.core.DirectorServices.isInitialized()) {
+            com.director.core.DirectorServices.get().selection().deactivateCurrentTool(
+                    client != null ? client.world : null);
+        }
+    }
+
+    private void restoreInputDefaults() {
+        DirectorInputSystem.restoreDefaults();
+    }
+
+    private void clearSeasonEffects() {
+        if (client == null || client.world == null) {
+            return;
+        }
+        com.director.season.SeasonWorldEffects.clear();
+        long now = System.currentTimeMillis();
+        if (now - lastDeactivateLogMs > 2000L) {
+            lastDeactivateLogMs = now;
+            DirectorMod.LOGGER.info("[Director] 导演模式关闭，已清除所有季节效果（积雪 + 冰冻水面）");
+        }
+    }
+
+    /** @return true if a previous deactivate left unfinished cleanup */
+    public boolean isCleanupPending() {
+        return cleanupPending;
     }
     
     /**

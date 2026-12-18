@@ -72,16 +72,25 @@ public final class DirectorServices {
             com.director.ui.selection.SelectionManager.initialize();
             ContainerManager.initialize();
 
-            instance = new DirectorServices(
+            // Build locally, finish required wiring, then publish — never expose a half-bound instance.
+            DirectorServices local = new DirectorServices(
                     ContainerManager.requireInitialized(),
                     SelectionManager.requireInitialized(),
                     com.director.ui.selection.SelectionManager.requireInitialized(),
                     ContainerTimelineService.requireInitialized());
-
-            PropertyContextService.wireUiSelection(instance.uiSelection());
+            wireAndPublish(local);
 
             LOGGER.info("[DirectorServices] Services ready (containers, blockSelection, uiSelection, containerTimeline)");
         }
+    }
+
+    /**
+     * Wire UI selection against the local instance, then publish globally.
+     * If wiring throws, {@link #instance} stays null so {@link #isInitialized()} remains false.
+     */
+    static void wireAndPublish(DirectorServices local) {
+        PropertyContextService.wireUiSelection(local.uiSelection());
+        instance = local;
     }
 
     /**

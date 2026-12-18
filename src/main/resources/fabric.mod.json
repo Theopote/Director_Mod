@@ -8,9 +8,9 @@
 		"Director Team"
 	],
 	"contact": {
-		"homepage": "https://github.com/Director/director",
-		"sources": "https://github.com/Director/director",
-		"issues": "https://github.com/Director/director/issues"
+		"homepage": "https://github.com/Theopote/Director_Mod",
+		"sources": "https://github.com/Theopote/Director_Mod",
+		"issues": "https://github.com/Theopote/Director_Mod/issues"
 	},
 	"license": "Apache-2.0",
 	"icon": "assets/director/icon.png",
@@ -47,18 +47,9 @@
 		"optifabric": "*"
 	},
 	"custom": {
-		"modmenu": {
-			"links": {
-				"modmenu.discord": "https://discord.gg/director",
-				"modmenu.wiki": "https://github.com/Director/director/wiki"
-			},
-			"badges": [
-				"library"
-			]
-		},
 		"compatibility": {
 			"minecraft": {
-				"min": "1.21.0",
+				"min": "1.21.10",
 				"max": "1.21.10",
 				"recommended": "1.21.10"
 			},

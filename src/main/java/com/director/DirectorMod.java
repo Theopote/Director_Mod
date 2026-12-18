@@ -20,19 +20,20 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * DirectorMod - 主模组入口点 (服务器/通用端)
+ * DirectorMod - 主模组入口点
  * <p>
- * 初始化核心系统、注册表和数据层钩子，在客户端和服务器之间共享。
- * 
- * <h3>主要功能：</h3>
+ * Director 是客户端视频创作模组。本类在模组启动时初始化配置、注册表与命令，
+ * 并挂接本地集成服务器生命周期（单人世界世界操作所必需），不提供多人同步或独立专用服务器功能。
+ *
+ * <h3>主要职责：</h3>
  * <ul>
  *   <li><strong>配置管理</strong> - 加载和管理模组配置</li>
- *   <li><strong>网络注册</strong> - 注册数据包处理器和网络事件</li>
- *   <li><strong>命令注册</strong> - 注册服务器端命令</li>
+ *   <li><strong>命令注册</strong> - 注册本地世界可用的 Director 命令</li>
  *   <li><strong>兼容性检查</strong> - 检查模组兼容性和依赖</li>
+ *   <li><strong>集成服务器钩子</strong> - 容器可见性等依赖本地服务器的生命周期回调</li>
  *   <li><strong>错误处理</strong> - 提供健壮的初始化错误处理</li>
  * </ul>
- * 
+ *
  * @author Director Team
  * @version 2.0
  * @since 1.0
