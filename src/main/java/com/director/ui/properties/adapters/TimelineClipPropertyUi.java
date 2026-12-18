@@ -58,11 +58,78 @@ public class TimelineClipPropertyUi {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(TimelineClipPropertyUi.class);
 
+    enum SectionFilter {
+        ALL("全部"),
+        BASIC("基础"),
+        SEQUENCE("序列"),
+        ANIMATION("动画"),
+        EFFECTS("特效");
+
+        private final String label;
+
+        SectionFilter(String label) {
+            this.label = label;
+        }
+
+        String label() {
+            return label;
+        }
+    }
+
+    private SectionFilter activeSection = SectionFilter.ALL;
     private final ImInt addEffectSelectedIndex = new ImInt(0);
     private final ImBoolean showSequenceAdvanced = new ImBoolean(false);
     private final ImInt animationModeIndex = new ImInt();
     private final ImInt easingFunctionIndex = new ImInt();
     private final ImBoolean opacityFade = new ImBoolean(false);
+
+    /**
+     * 渲染顶部紧凑分区切换条（全部 / 基础 / 序列 / 动画 / 特效），减少长属性面板的滚动负担。
+     */
+    SectionFilter renderSectionFilterBar(TimelineClip clip, int effectCount) {
+        boolean wholeContainer = clip != null
+                && clip.getAnimationConfigForEditing() != null
+                && clip.getAnimationConfigForEditing().isWholeContainer();
+        if (wholeContainer && activeSection == SectionFilter.SEQUENCE) {
+            activeSection = SectionFilter.ALL;
+        }
+
+        SectionFilter[] visibleSections = wholeContainer
+                ? new SectionFilter[]{SectionFilter.ALL, SectionFilter.BASIC, SectionFilter.ANIMATION, SectionFilter.EFFECTS}
+                : SectionFilter.values();
+
+        float spx = ImGui.getStyle().getItemSpacing().x;
+        float avail = ImGui.getContentRegionAvailX();
+        float btnW = Math.max(36f, (avail - spx * (visibleSections.length - 1)) / visibleSections.length);
+        float btnH = UITheme.Spacing.BUTTON_HEIGHT;
+
+        for (int i = 0; i < visibleSections.length; i++) {
+            SectionFilter sec = visibleSections[i];
+            if (i > 0) {
+                ImGui.sameLine();
+            }
+            boolean selected = activeSection == sec;
+            String text = sec == SectionFilter.EFFECTS && !wholeContainer && effectCount > 0
+                    ? sec.label() + "(" + effectCount + ")"
+                    : sec.label();
+            if (selected) {
+                float[] fill = UITheme.toFloatArrayPublic(UITheme.DarkTheme.TAB_ACTIVE);
+                ImGui.pushStyleColor(ImGuiCol.Button, fill[0], fill[1], fill[2], fill[3]);
+                ImGui.pushStyleColor(ImGuiCol.ButtonHovered, fill[0], fill[1], fill[2], fill[3]);
+            }
+            try {
+                if (ImGui.button(text + "##clipSec_" + sec.name(), btnW, btnH)) {
+                    activeSection = sec;
+                }
+            } finally {
+                if (selected) {
+                    ImGui.popStyleColor(2);
+                }
+            }
+        }
+        ImGui.separator();
+        return activeSection;
+    }
     private static final int EASING_CURVE_SAMPLES = 100;
     private float[] easingCurveCache = new float[EASING_CURVE_SAMPLES];
     private EasingFunction cachedEasingFunction = null;

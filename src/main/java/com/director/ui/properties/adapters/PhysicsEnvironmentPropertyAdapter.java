@@ -69,10 +69,10 @@ public class PhysicsEnvironmentPropertyAdapter implements IPropertyAdapter<Objec
     };
     
     private static final String[] GRAVITY_PRESET_NAMES = {
-        "🌍 地球重力",
-        "🌙 月球重力",
-        "🔴 火星重力",
-        "🚀 零重力"
+        "地球重力",
+        "月球重力",
+        "火星重力",
+        "零重力"
     };
 
     @Override
@@ -82,11 +82,11 @@ public class PhysicsEnvironmentPropertyAdapter implements IPropertyAdapter<Objec
             UITheme.label("物理环境为 null", UITheme.DarkTheme.TEXT_DISABLED);
             return false;
         }
-        
+
         final boolean[] modifiedRef = {false};
-        
+
         // 标题
-        UITheme.title("🧮 物理环境属性编辑器");
+        UITheme.title("物理环境属性编辑器");
         
         try {
             // ========== 重力系统 ==========
@@ -276,38 +276,36 @@ public class PhysicsEnvironmentPropertyAdapter implements IPropertyAdapter<Objec
             }
             Card.end();
             
-            UITheme.separator();
-            
             // ========== 快捷操作（2 列等分自适应宽度） ==========
-            UITheme.beginGroup("快捷操作");
-            float qSpx = ImGui.getStyle().getItemSpacing().x;
-            float qBtnW = Math.max(40f, (ImGui.getContentRegionAvailX() - qSpx) * 0.5f);
+            if (Card.begin("project.physics.quick_actions", "快捷操作")) {
+                float qSpx = ImGui.getStyle().getItemSpacing().x;
+                float qBtnW = Math.max(40f, (ImGui.getContentRegionAvailX() - qSpx) * 0.5f);
 
-            if (ImGui.button(Icons.REFRESH + " 重置为默认", qBtnW, UITheme.Spacing.BUTTON_HEIGHT)) {
-                if (PropertyReflection.invokeVoid(physics, "resetToDefault")) {
-                    modifiedRef[0] = true;
-                    LOGGER.info("[PhysicsEnvironmentPropertyAdapter] 物理环境已重置");
+                if (ImGui.button(Icons.REFRESH + " 重置为默认", qBtnW, UITheme.Spacing.BUTTON_HEIGHT)) {
+                    if (PropertyReflection.invokeVoid(physics, "resetToDefault")) {
+                        modifiedRef[0] = true;
+                        LOGGER.info("[PhysicsEnvironmentPropertyAdapter] 物理环境已重置");
+                    }
+                }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip("重置所有物理参数为默认值");
+                }
+
+                ImGui.sameLine();
+
+                boolean currentEnabled = PropertyReflection.getBoolean(physics, "enabled", "isEnabled", true);
+                String toggleText = currentEnabled ? Icons.PAUSE + " 暂停物理" : Icons.PLAY + " 启用物理";
+                if (ImGui.button(toggleText, qBtnW, UITheme.Spacing.BUTTON_HEIGHT)) {
+                    if (PropertyReflection.setBoolean(physics, "enabled", "setEnabled", !currentEnabled)) {
+                        modifiedRef[0] = true;
+                        LOGGER.info("[PhysicsEnvironmentPropertyAdapter] 物理系统切换: {}", !currentEnabled);
+                    }
+                }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip("快速启用/禁用整个物理系统");
                 }
             }
-            if (ImGui.isItemHovered()) {
-                ImGui.setTooltip("重置所有物理参数为默认值");
-            }
-
-            ImGui.sameLine();
-
-            boolean currentEnabled = PropertyReflection.getBoolean(physics, "enabled", "isEnabled", true);
-            String toggleText = currentEnabled ? Icons.PAUSE + " 暂停物理" : Icons.PLAY + " 启用物理";
-            if (ImGui.button(toggleText, qBtnW, UITheme.Spacing.BUTTON_HEIGHT)) {
-                if (PropertyReflection.setBoolean(physics, "enabled", "setEnabled", !currentEnabled)) {
-                    modifiedRef[0] = true;
-                    LOGGER.info("[PhysicsEnvironmentPropertyAdapter] 物理系统切换: {}", !currentEnabled);
-                }
-            }
-            if (ImGui.isItemHovered()) {
-                ImGui.setTooltip("快速启用/禁用整个物理系统");
-            }
-
-            UITheme.endGroup();
+            Card.end();
             
         } catch (Exception e) {
             LOGGER.error("[PhysicsEnvironmentPropertyAdapter] 渲染物理环境属性时出错", e);

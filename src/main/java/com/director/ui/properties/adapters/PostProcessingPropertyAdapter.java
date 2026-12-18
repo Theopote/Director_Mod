@@ -79,7 +79,7 @@ public class PostProcessingPropertyAdapter implements IPropertyAdapter<Object> {
         final boolean[] modifiedRef = {false};
         
         // 标题
-        UITheme.title("🌫 后处理属性编辑器");
+        UITheme.title("后处理属性编辑器");
         
         try {
             // ========== Bloom 泛光 ==========
@@ -242,22 +242,19 @@ public class PostProcessingPropertyAdapter implements IPropertyAdapter<Object> {
             }
             Card.end();
             
-            UITheme.separator();
-            
             // ========== 快捷操作 ==========
-            UITheme.beginGroup("快捷操作");
-
-            if (ImGui.button(Icons.REFRESH + " 重置为默认", -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
-                if (PropertyReflection.invokeVoid(profile, "resetToDefault")) {
-                    modifiedRef[0] = true;
-                    LOGGER.info("[PostProcessingPropertyAdapter] 后处理已重置");
+            if (Card.begin("post_processing.quick_actions", "快捷操作")) {
+                if (ImGui.button(Icons.REFRESH + " 重置为默认", -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
+                    if (PropertyReflection.invokeVoid(profile, "resetToDefault")) {
+                        modifiedRef[0] = true;
+                        LOGGER.info("[PostProcessingPropertyAdapter] 后处理已重置");
+                    }
+                }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip("重置所有后处理参数");
                 }
             }
-            if (ImGui.isItemHovered()) {
-                ImGui.setTooltip("重置所有后处理参数");
-            }
-
-            UITheme.endGroup();
+            Card.end();
             
         } catch (Exception e) {
             LOGGER.error("[PostProcessingPropertyAdapter] 渲染后处理属性时出错", e);

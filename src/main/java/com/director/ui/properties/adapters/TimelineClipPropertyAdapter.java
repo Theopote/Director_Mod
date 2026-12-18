@@ -91,15 +91,22 @@ public class TimelineClipPropertyAdapter implements IPropertyAdapter<TimelineCli
         final float oldStartTime = clip.getStartTime();
         final float oldEndTime = clip.getEndTime();
 
-        if (Card.begin("timeline_clip.section_basic", TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineClip.SECTION_BASIC))) {
-            modified |= propertyUi.renderBasicProperties(clip, TimelineClipUiVariant.CONTAINER);
+        List<EffectInstance> effects = clip.getAnimationConfigForEditing() != null ? clip.getAnimationConfigForEditing().getEffects()
+                : java.util.Collections.emptyList();
+        TimelineClipPropertyUi.SectionFilter section = propertyUi.renderSectionFilterBar(clip, effects.size());
+
+        if (section == TimelineClipPropertyUi.SectionFilter.ALL || section == TimelineClipPropertyUi.SectionFilter.BASIC) {
+            if (Card.begin("timeline_clip.section_basic", TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineClip.SECTION_BASIC))) {
+                modified |= propertyUi.renderBasicProperties(clip, TimelineClipUiVariant.CONTAINER);
+            }
+            Card.end();
         }
-        Card.end();
 
         boolean sequenceModified = false;
         boolean animationModified = false;
 
-        if (!clip.getAnimationConfigForEditing().isWholeContainer()) {
+        if (!clip.getAnimationConfigForEditing().isWholeContainer()
+                && (section == TimelineClipPropertyUi.SectionFilter.ALL || section == TimelineClipPropertyUi.SectionFilter.SEQUENCE)) {
             if (Card.begin("timeline_clip.section_sequence", TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineClip.SECTION_SEQUENCE))) {
                 sequenceModified = propertyUi.renderSequenceBehavior(clip, TimelineClipUiVariant.CONTAINER);
                 modified |= sequenceModified;
@@ -107,22 +114,25 @@ public class TimelineClipPropertyAdapter implements IPropertyAdapter<TimelineCli
             Card.end();
         }
 
-        if (Card.begin("timeline_clip.section_animation", TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineClip.SECTION_ANIMATION))) {
-            animationModified = propertyUi.renderAnimationSettings(clip, TimelineClipUiVariant.CONTAINER);
-            modified |= animationModified;
+        if (section == TimelineClipPropertyUi.SectionFilter.ALL || section == TimelineClipPropertyUi.SectionFilter.ANIMATION) {
+            if (Card.begin("timeline_clip.section_animation", TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineClip.SECTION_ANIMATION))) {
+                animationModified = propertyUi.renderAnimationSettings(clip, TimelineClipUiVariant.CONTAINER);
+                modified |= animationModified;
+            }
+            Card.end();
         }
-        Card.end();
 
-        List<EffectInstance> effects = clip.getAnimationConfigForEditing() != null ? clip.getAnimationConfigForEditing().getEffects()
-                : java.util.Collections.emptyList();
-        String effectsHeader = Icons.PARTICLE + " "
-                + (clip.getAnimationConfigForEditing().isWholeContainer() || effects.isEmpty()
-                ? TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineClip.EFFECTS_HEADER)
-                : TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineClip.EFFECTS_HEADER_COUNT, effects.size()));
-        if (Card.begin("timeline_clip.effects", effectsHeader)) {
-            modified |= propertyUi.renderEffectsSection(clip);
+        if (section == TimelineClipPropertyUi.SectionFilter.ALL || section == TimelineClipPropertyUi.SectionFilter.EFFECTS) {
+            String effectsHeader = Icons.PARTICLE + " "
+                    + (clip.getAnimationConfigForEditing().isWholeContainer() || effects.isEmpty()
+                    ? TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineClip.EFFECTS_HEADER)
+                    : TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineClip.EFFECTS_HEADER_COUNT, effects.size()));
+            boolean defaultOpenEffects = section == TimelineClipPropertyUi.SectionFilter.EFFECTS || !effects.isEmpty();
+            if (Card.begin("timeline_clip.effects", effectsHeader, defaultOpenEffects)) {
+                modified |= propertyUi.renderEffectsSection(clip);
+            }
+            Card.end();
         }
-        Card.end();
 
         TimelineTrack parent = clip.getParentTrack();
         TrackType type = parent != null ? parent.getType() : null;

@@ -83,36 +83,48 @@ public class EraseTimelineClipPropertyAdapter implements IPropertyAdapter<Timeli
         final float oldStartTime = clip.getStartTime();
         final float oldEndTime = clip.getEndTime();
 
-        if (Card.begin("erase_timeline_clip.basic", "基础设置")) {
-            modified |= propertyUi.renderBasicProperties(clip, TimelineClipUiVariant.DEMOLITION);
+        List<EffectInstance> effects = clip.getAnimationConfigForEditing() != null
+                ? clip.getAnimationConfigForEditing().getEffects() : Collections.emptyList();
+        TimelineClipPropertyUi.SectionFilter section = propertyUi.renderSectionFilterBar(clip, effects.size());
+
+        if (section == TimelineClipPropertyUi.SectionFilter.ALL || section == TimelineClipPropertyUi.SectionFilter.BASIC) {
+            if (Card.begin("erase_timeline_clip.basic", "基础设置")) {
+                modified |= propertyUi.renderBasicProperties(clip, TimelineClipUiVariant.DEMOLITION);
+            }
+            Card.end();
         }
-        Card.end();
 
         boolean sequenceModified = false;
         boolean animationModified = false;
 
-        if (Card.beginIf(!clip.getAnimationConfigForEditing().isWholeContainer(), "erase_timeline_clip.sequence", "序列行为")) {
+        if ((section == TimelineClipPropertyUi.SectionFilter.ALL || section == TimelineClipPropertyUi.SectionFilter.SEQUENCE)
+                && Card.beginIf(!clip.getAnimationConfigForEditing().isWholeContainer(), "erase_timeline_clip.sequence", "序列行为")) {
             sequenceModified = propertyUi.renderSequenceBehavior(clip, TimelineClipUiVariant.DEMOLITION);
             modified |= sequenceModified;
+            Card.end();
+        } else if (section == TimelineClipPropertyUi.SectionFilter.ALL || section == TimelineClipPropertyUi.SectionFilter.SEQUENCE) {
+            Card.end();
         }
-        Card.end();
 
-        if (Card.begin("erase_timeline_clip.animation", "动画设置")) {
-            animationModified = propertyUi.renderAnimationSettings(clip, TimelineClipUiVariant.DEMOLITION);
-            modified |= animationModified;
+        if (section == TimelineClipPropertyUi.SectionFilter.ALL || section == TimelineClipPropertyUi.SectionFilter.ANIMATION) {
+            if (Card.begin("erase_timeline_clip.animation", "动画设置")) {
+                animationModified = propertyUi.renderAnimationSettings(clip, TimelineClipUiVariant.DEMOLITION);
+                modified |= animationModified;
+            }
+            Card.end();
         }
-        Card.end();
 
-        List<EffectInstance> effects = clip.getAnimationConfigForEditing() != null
-                ? clip.getAnimationConfigForEditing().getEffects() : Collections.emptyList();
-        String effectsHeader = Icons.PARTICLE + " 特效 (Effects)";
-        if (!clip.getAnimationConfigForEditing().isWholeContainer() && !effects.isEmpty()) {
-            effectsHeader += " (" + effects.size() + ")";
+        if (section == TimelineClipPropertyUi.SectionFilter.ALL || section == TimelineClipPropertyUi.SectionFilter.EFFECTS) {
+            String effectsHeader = Icons.PARTICLE + " 特效 (Effects)";
+            if (!clip.getAnimationConfigForEditing().isWholeContainer() && !effects.isEmpty()) {
+                effectsHeader += " (" + effects.size() + ")";
+            }
+            boolean defaultOpenEffects = section == TimelineClipPropertyUi.SectionFilter.EFFECTS || !effects.isEmpty();
+            if (Card.begin("erase_timeline_clip.effects", effectsHeader, defaultOpenEffects)) {
+                modified |= propertyUi.renderEffectsSection(clip);
+            }
+            Card.end();
         }
-        if (Card.begin("erase_timeline_clip.effects", effectsHeader)) {
-            modified |= propertyUi.renderEffectsSection(clip);
-        }
-        Card.end();
 
         propertyUi.queueSoundRefresh(clip, sequenceModified || animationModified);
 

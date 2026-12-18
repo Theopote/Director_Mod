@@ -266,7 +266,8 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
     private boolean renderCenterSection(OrbitPathClip clip) {
         boolean modified = false;
         
-        if (Card.begin("orbit.center", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Orbit.SECTION_CENTER))) {
+        // 中心点微调属低频参数，默认折叠以缩短首屏滚动长度
+        if (Card.begin("orbit.center", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Orbit.SECTION_CENTER), false)) {
             // Center
             Vec3d center = clip.getCenter();
             PropertyRow.label(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Orbit.CENTER_LABEL));
@@ -518,7 +519,8 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
     private boolean renderAngleSection(OrbitPathClip clip) {
         boolean modified = false;
         
-        if (Card.begin("orbit.angle", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Orbit.SECTION_ANGLE))) {
+        // 角度区间微调属低频参数，默认折叠，首屏聚焦注视目标与环绕运动
+        if (Card.begin("orbit.angle", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Orbit.SECTION_ANGLE), false)) {
             boolean legacyDrive = clip.drive == OrbitPathClip.Drive.LEGACY;
             if (legacyDrive) {
                 // ⭐ 快捷按钮：Full Orbit / 90° Sweep / 180° Sweep（仅 LEGACY 模式生效）

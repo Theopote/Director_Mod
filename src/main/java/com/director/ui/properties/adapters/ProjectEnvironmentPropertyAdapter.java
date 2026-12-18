@@ -73,10 +73,10 @@ public class ProjectEnvironmentPropertyAdapter implements IPropertyAdapter<Objec
     };
     
     private static final String[] TIME_PRESET_NAMES = {
-        "⛅ 正午 (6000)",
-        "🌅 黄昏 (12000)",
-        "🌙 午夜 (18000)",
-        "🌄 日出 (0)"
+        "正午 (6000)",
+        "黄昏 (12000)",
+        "午夜 (18000)",
+        "日出 (0)"
     };
 
     @Override
@@ -86,12 +86,11 @@ public class ProjectEnvironmentPropertyAdapter implements IPropertyAdapter<Objec
             UITheme.label("项目环境为 null", UITheme.DarkTheme.TEXT_DISABLED);
             return false;
         }
-        
-        // 使用数组包装以支持 lambda 修改
+
         final boolean[] modifiedRef = {false};
-        
+
         // 标题
-        UITheme.title("🌍 项目环境属性编辑器");
+        UITheme.title("项目环境属性编辑器");
         
         try {
             // ========== 光照系统 ==========
@@ -374,22 +373,19 @@ public class ProjectEnvironmentPropertyAdapter implements IPropertyAdapter<Objec
             }
             Card.end();
 
-            UITheme.separator();
-
             // ========== 快捷操作 ==========
-            UITheme.beginGroup("快捷操作");
-
-            if (ImGui.button(Icons.REFRESH + " 重置为默认", -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
-                if (PropertyReflection.invokeVoid(env, "resetToDefault")) {
-                    modifiedRef[0] = true;
-                    LOGGER.info("[ProjectEnvironmentPropertyAdapter] 环境已重置为默认值");
+            if (Card.begin("project.environment.quick_actions", "快捷操作")) {
+                if (ImGui.button(Icons.REFRESH + " 重置为默认", -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
+                    if (PropertyReflection.invokeVoid(env, "resetToDefault")) {
+                        modifiedRef[0] = true;
+                        LOGGER.info("[ProjectEnvironmentPropertyAdapter] 环境已重置为默认值");
+                    }
+                }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip("将所有环境参数重置为默认值");
                 }
             }
-            if (ImGui.isItemHovered()) {
-                ImGui.setTooltip("将所有环境参数重置为默认值");
-            }
-
-            UITheme.endGroup();
+            Card.end();
             
         } catch (Exception e) {
             LOGGER.error("[ProjectEnvironmentPropertyAdapter] 渲染环境属性时出错", e);

@@ -72,21 +72,20 @@ public class MaterialLibraryPropertyAdapter implements IPropertyAdapter<Object> 
         final boolean[] modifiedRef = {false};
         
         // 标题
-        UITheme.title("🧩 材质库属性编辑器");
-        
+        UITheme.title("材质库属性编辑器");
+
         try {
             // ========== 材质列表 ==========
             if (Card.begin("material_library.library", "材质列表")) {
                 // 获取材质列表
                 Object materialsObj = PropertyReflection.readProperty(library, "materials", "getMaterials");
-                
+
                 if (materialsObj instanceof List<?>) {
                     @SuppressWarnings("unchecked")
                     List<Object> materials = (List<Object>) materialsObj;
-                    
+
                     if (materials.isEmpty()) {
                         UITheme.label("材质: 无", UITheme.DarkTheme.TEXT_DISABLED);
-                        UITheme.label("使用下方按钮创建第一个材质", UITheme.DarkTheme.TEXT_DISABLED);
                     } else {
                         // 材质选择列表
                         for (int i = 0; i < materials.size(); i++) {
@@ -248,41 +247,37 @@ public class MaterialLibraryPropertyAdapter implements IPropertyAdapter<Object> 
                     materialCount = ((List<?>) materialsObj).size();
                 }
                 
-                UITheme.label("材质总数: " + materialCount, UITheme.DarkTheme.TEXT);
-                UITheme.label("当前选中: " + 
-                    (selectedMaterialIndex >= 0 ? "材质 " + selectedMaterialIndex : "无"), 
-                    UITheme.DarkTheme.TEXT_DISABLED);
+                PropertyRow.value("材质总数", Integer.toString(materialCount));
+                PropertyRow.value("当前选中", selectedMaterialIndex >= 0 ? "材质 " + selectedMaterialIndex : "无");
             }
             Card.end();
-            
-            UITheme.separator();
-            
+
             // ========== 快捷操作（2 列等分自适应宽度） ==========
-            UITheme.beginGroup("快捷操作");
-            float mSpx = ImGui.getStyle().getItemSpacing().x;
-            float mBtnW = Math.max(40f, (ImGui.getContentRegionAvailX() - mSpx) * 0.5f);
+            if (Card.begin("material_library.quick_actions", "快捷操作")) {
+                float mSpx = ImGui.getStyle().getItemSpacing().x;
+                float mBtnW = Math.max(40f, (ImGui.getContentRegionAvailX() - mSpx) * 0.5f);
 
-            if (ImGui.button(Icons.SAVE + " 保存材质库", mBtnW, UITheme.Spacing.BUTTON_HEIGHT)) {
-                if (PropertyReflection.invokeVoid(library, "save")) {
-                    LOGGER.info("[MaterialLibraryPropertyAdapter] 材质库已保存");
+                if (ImGui.button(Icons.SAVE + " 保存材质库", mBtnW, UITheme.Spacing.BUTTON_HEIGHT)) {
+                    if (PropertyReflection.invokeVoid(library, "save")) {
+                        LOGGER.info("[MaterialLibraryPropertyAdapter] 材质库已保存");
+                    }
+                }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip("保存整个材质库");
+                }
+
+                ImGui.sameLine();
+
+                if (ImGui.button(Icons.REFRESH + " 重载材质库", mBtnW, UITheme.Spacing.BUTTON_HEIGHT)) {
+                    if (PropertyReflection.invokeVoid(library, "reload")) {
+                        LOGGER.info("[MaterialLibraryPropertyAdapter] 材质库已重载");
+                    }
+                }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip("从磁盘重新加载材质库");
                 }
             }
-            if (ImGui.isItemHovered()) {
-                ImGui.setTooltip("保存整个材质库");
-            }
-
-            ImGui.sameLine();
-
-            if (ImGui.button(Icons.REFRESH + " 重载材质库", mBtnW, UITheme.Spacing.BUTTON_HEIGHT)) {
-                if (PropertyReflection.invokeVoid(library, "reload")) {
-                    LOGGER.info("[MaterialLibraryPropertyAdapter] 材质库已重载");
-                }
-            }
-            if (ImGui.isItemHovered()) {
-                ImGui.setTooltip("从磁盘重新加载材质库");
-            }
-
-            UITheme.endGroup();
+            Card.end();
             
         } catch (Exception e) {
             LOGGER.error("[MaterialLibraryPropertyAdapter] 渲染材质库属性时出错", e);
