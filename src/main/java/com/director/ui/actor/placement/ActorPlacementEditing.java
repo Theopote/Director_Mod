@@ -43,13 +43,25 @@ public final class ActorPlacementEditing {
             model.removeTrack(owner);if(createActor) registry.removeActor(actor.getActorId());ActorRegistryManager.saveImmediately();
         },()->{
             editable(model,registry);
+            // Validate identity and track conflicts before mutating the registry.
             if(createActor) {
-                if(!registry.addActorIfAbsent(actor)) throw new IllegalArgumentException("演员身份已变化");
+                if(registry.contains(actor.getActorId())) throw new IllegalArgumentException("演员身份已变化");
             } else if(registry.getActor(actor.getActorId()).orElse(null)!=actor) {
                 throw new IllegalArgumentException("演员身份已变化");
             }
-            if(!ActorUsageQuery.findTimelineTracksUsingActor(model,actor.getActorId()).isEmpty()) throw new IllegalArgumentException("演员已有轨道");
-            try {model.addTrack(owner);} catch(RuntimeException failure) {if(createActor) registry.removeActor(actor.getActorId());throw failure;}
+            if(!ActorUsageQuery.findTimelineTracksUsingActor(model,actor.getActorId()).isEmpty())
+                throw new IllegalArgumentException("演员已有轨道");
+            boolean insertedActor = false;
+            if(createActor) {
+                if(!registry.addActorIfAbsent(actor)) throw new IllegalArgumentException("演员身份已变化");
+                insertedActor = true;
+            }
+            try {
+                model.addTrack(owner);
+            } catch(RuntimeException failure) {
+                if(insertedActor) registry.removeActor(actor.getActorId());
+                throw failure;
+            }
             ActorRegistryManager.saveImmediately();
         }));return owner;
     }

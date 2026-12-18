@@ -69,20 +69,67 @@ public final class BbModelAssetEditing {
                     restoreActorBinding(actor, previousRigId, previousModelId);
                     deleteExtractedTextures(result.extractedTextures());
                 },
-                () -> {
-                    restoreTextures(textureBytes);
-                    // Import always uses new IDs (requireNewId); never silently replace existing assets.
-                    if (!rigLibrary.addIfAbsent(result.rig())) {
-                        throw new IllegalArgumentException("骨架 ID 已存在，请填写新的 ID");
-                    }
-                    if (!modelLibrary.addIfAbsent(result.model())) {
-                        rigLibrary.remove(resolvedRigId);
-                        throw new IllegalArgumentException("模型 ID 已存在，请填写新的 ID");
-                    }
-                    bindImportedModel(actor, resolvedRigId, resolvedModelId);
-                    buildClientResources(result);
-                }));
+                () -> applyImport(result, textureBytes, actor, previousRigId, previousModelId,
+                        resolvedRigId, resolvedModelId, rigLibrary, modelLibrary)));
         return result;
+    }
+
+    /** Execute/Redo path: pre-check IDs, then insert only this import's assets with scoped rollback. */
+    private static void applyImport(
+            BbModelImportResult result,
+            Map<Path, byte[]> textureBytes,
+            Actor actor,
+            String previousRigId,
+            String previousModelId,
+            String resolvedRigId,
+            String resolvedModelId,
+            CustomRigLibrary rigLibrary,
+            CustomModelLibrary modelLibrary) {
+        // Re-check before mutating so Redo cannot clash with assets created after the first execute.
+        if (rigLibrary.contains(resolvedRigId)) {
+            throw new IllegalArgumentException("骨架 ID 已存在，请填写新的 ID");
+        }
+        if (modelLibrary.contains(resolvedModelId)) {
+            throw new IllegalArgumentException("模型 ID 已存在，请填写新的 ID");
+        }
+
+        boolean texturesWritten = false;
+        boolean rigInserted = false;
+        boolean modelInserted = false;
+        boolean actorBound = false;
+        try {
+            restoreTextures(textureBytes);
+            texturesWritten = true;
+            if (!rigLibrary.addIfAbsent(result.rig())) {
+                throw new IllegalArgumentException("骨架 ID 已存在，请填写新的 ID");
+            }
+            rigInserted = true;
+            if (!modelLibrary.addIfAbsent(result.model())) {
+                throw new IllegalArgumentException("模型 ID 已存在，请填写新的 ID");
+            }
+            modelInserted = true;
+            if (actor != null && actor.getType() == ActorType.CUSTOM) {
+                bindImportedModel(actor, resolvedRigId, resolvedModelId);
+                actorBound = true;
+            }
+            buildClientResources(result);
+        } catch (RuntimeException failure) {
+            if (actorBound) {
+                restoreActorBinding(actor, previousRigId, previousModelId);
+            }
+            if (modelInserted) {
+                modelLibrary.remove(resolvedModelId);
+            }
+            if (rigInserted
+                    && com.director.actor.animation.asset.AnimationAssetLibrary.getInstance().all().stream()
+                    .noneMatch(asset -> resolvedRigId.equals(asset.rigId()))) {
+                rigLibrary.remove(resolvedRigId);
+            }
+            if (texturesWritten) {
+                deleteExtractedTextures(result.extractedTextures());
+            }
+            throw failure;
+        }
     }
 
     private static void restoreTextures(Map<Path, byte[]> textures) {

@@ -183,19 +183,21 @@ public final class ActorPathLibraryPanel {
         ImGui.endDisabled();
         if (!wrapped || available >= controlsWidth)
             ImGui.sameLine();
-        ImGui.beginDisabled(!editReason(path).isEmpty());
+        String rowEditReason = editReason(path);
+        String rowDeleteReason = deleteReason(path);
+        ImGui.beginDisabled(!rowEditReason.isEmpty());
         if (iconButton(Icons.EDIT, "##rename")) {
             renamingPathId = path.getId();
             renameBuffer.set(path.getName());
         }
         disabledTooltip(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.PathLibrary.RENAME),
-                editReason(path));
+                rowEditReason);
         ImGui.endDisabled();
         ImGui.sameLine();
-        ImGui.beginDisabled(!deleteReason(path).isEmpty());
+        ImGui.beginDisabled(!rowDeleteReason.isEmpty());
         if (iconButton(Icons.DELETE, "##delete")) openDeleteConfirmPopup(path.getId());
         disabledTooltip(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.PathLibrary.DELETE),
-                deleteReason(path));
+                rowDeleteReason);
         ImGui.endDisabled();
     }
 
