@@ -14,6 +14,8 @@ import com.director.ui.lighting.StaggerLightCommand;
 import com.director.ui.timeline.commands.TimelineCommandBridge;
 import com.director.ui.timeline.commands.StateChangeCommand;
 import com.director.ui.lighting.LightEffectControls;
+import com.director.ui.properties.Card;
+import com.director.ui.properties.PropertyRow;
 import com.director.lighting.*;
 import imgui.ImGui;
 import imgui.flag.ImGuiTreeNodeFlags;
@@ -162,19 +164,23 @@ public final class LightsPanel extends AbstractPanel {
             editedGroup=group;groupSource=current;groupEnabled.set(current.enabled());groupGain[0]=current.gain();
             groupEffects=new LightEffectControls();
         }
-        if(!ImGui.collapsingHeader(tr("group_controls"))) return;
-        ImGui.pushID("group_controls");
-        ImGui.checkbox(tr("enabled"),groupEnabled);
-        ImGui.sliderFloat(tr("group_gain"),groupGain,0,2);
-        var effect=groupEffects.render(current.effect());
-        if(ImGui.button(tr("apply_group"))) {
-            PointLightParameterEditing.finish();
-            var next=new LightGroup(groupEnabled.get(),groupGain[0],effect);
-            if(!next.equals(current)) TimelineCommandBridge.execute(new StateChangeCommand(model,"Edit light group",
-                    () -> {model.setLightGroup(group,current);PointLightRuntime.update(model);},
-                    () -> {model.setLightGroup(group,next);PointLightRuntime.update(model);}));
+        if (Card.begin("lights.group_controls", tr("group_controls"), false)) {
+            ImGui.pushID("group_controls");
+            PropertyRow.label(tr("enabled"));
+            ImGui.checkbox("##group_enabled",groupEnabled);
+            PropertyRow.field(tr("group_gain"));
+            ImGui.sliderFloat("##group_gain",groupGain,0,2,"%.2f");
+            var effect=groupEffects.render(current.effect());
+            if(ImGui.button(tr("apply_group"), -1f, com.director.ui.theme.UITheme.Spacing.BUTTON_HEIGHT)) {
+                PointLightParameterEditing.finish();
+                var next=new LightGroup(groupEnabled.get(),groupGain[0],effect);
+                if(!next.equals(current)) TimelineCommandBridge.execute(new StateChangeCommand(model,"Edit light group",
+                        () -> {model.setLightGroup(group,current);PointLightRuntime.update(model);},
+                        () -> {model.setLightGroup(group,next);PointLightRuntime.update(model);}));
+            }
+            ImGui.popID();
         }
-        ImGui.popID();
+        Card.end();
     }
 
     private void renderLight(PointLight light, PointLight selected, PointLightController controller) {
@@ -205,35 +211,42 @@ public final class LightsPanel extends AbstractPanel {
     }
 
     private void renderStagger(TimelineModel model, PointLight origin) {
-        ImGui.separator();
-        ImGui.textWrapped(tr("stagger_group", origin.group()));
-        var modes = StaggerLightCommand.Order.values();
-        ImGui.combo(tr("stagger_order"), order,
-                new String[] {tr("order_distance"), tr("order_shuffle"), tr("order_height")});
-        if (modes[order.get()] == StaggerLightCommand.Order.SHUFFLE) ImGui.inputInt(tr("stagger_seed"), seed);
-        ImGui.dragFloat(tr("stagger_duration"), duration, .1f, .1f, 120, "%.1f");
-        ImGui.checkbox(tr("stagger_fade"), smooth);
+        if (Card.begin("lights.stagger", tr("stagger_group", origin.group()), false)) {
+            var modes = StaggerLightCommand.Order.values();
+            PropertyRow.field(tr("stagger_order"));
+            ImGui.combo("##stagger_order", order,
+                    new String[] {tr("order_distance"), tr("order_shuffle"), tr("order_height")});
+            if (modes[order.get()] == StaggerLightCommand.Order.SHUFFLE) {
+                PropertyRow.field(tr("stagger_seed"));
+                ImGui.inputInt("##stagger_seed", seed);
+            }
+            PropertyRow.field(tr("stagger_duration"));
+            ImGui.dragFloat("##stagger_duration", duration, .1f, .1f, 120, "%.1fs");
+            PropertyRow.label(tr("stagger_fade"));
+            ImGui.checkbox("##stagger_fade", smooth);
 
-        float time = model.getCurrentTime();
-        var targets = StaggerLightCommand.targetsAt(model, origin.group(), time);
-        var enabled = targets.stream().filter(target -> target.light().enabled()).toList();
-        boolean fits = StaggerLightCommand.fits(enabled, time, duration[0]);
-        ImGui.textWrapped(tr("stagger_hint"));
-        if (enabled.isEmpty()) ImGui.textDisabled(tr("stagger_no_targets"));
-        else if (!fits) ImGui.textWrapped(tr("stagger_does_not_fit"));
-        ImGui.beginDisabled(!fits);
-        if (ImGui.button(tr("apply_stagger", enabled.size()))) {
-            PointLightParameterEditing.finish();
-            model.setPlaying(false);
-            TimelineCommandBridge.execute(StaggerLightCommand.apply(
-                    model, enabled, origin, time, duration[0], modes[order.get()], seed.get(), smooth.get()));
+            float time = model.getCurrentTime();
+            var targets = StaggerLightCommand.targetsAt(model, origin.group(), time);
+            var enabled = targets.stream().filter(target -> target.light().enabled()).toList();
+            boolean fits = StaggerLightCommand.fits(enabled, time, duration[0]);
+            ImGui.textWrapped(tr("stagger_hint"));
+            if (enabled.isEmpty()) ImGui.textDisabled(tr("stagger_no_targets"));
+            else if (!fits) com.director.ui.feedback.InlineNotice.draw(com.director.ui.feedback.InlineNotice.Level.WARNING, tr("stagger_does_not_fit"));
+            ImGui.beginDisabled(!fits);
+            if (ImGui.button(tr("apply_stagger", enabled.size()), -1f, com.director.ui.theme.UITheme.Spacing.BUTTON_HEIGHT)) {
+                PointLightParameterEditing.finish();
+                model.setPlaying(false);
+                TimelineCommandBridge.execute(StaggerLightCommand.apply(
+                        model, enabled, origin, time, duration[0], modes[order.get()], seed.get(), smooth.get()));
+            }
+            ImGui.endDisabled();
+            if (targets.stream().anyMatch(target -> target.clip().turnOn() != null)
+                    && ImGui.button(tr("clear_stagger"), -1f, com.director.ui.theme.UITheme.Spacing.BUTTON_HEIGHT)) {
+                PointLightParameterEditing.finish();
+                TimelineCommandBridge.execute(StaggerLightCommand.clear(model, targets));
+            }
         }
-        ImGui.endDisabled();
-        if (targets.stream().anyMatch(target -> target.clip().turnOn() != null)
-                && ImGui.button(tr("clear_stagger"))) {
-            PointLightParameterEditing.finish();
-            TimelineCommandBridge.execute(StaggerLightCommand.clear(model, targets));
-        }
+        Card.end();
     }
 
     private static String visibleLabel(String text) { return text.replace("##", "#\u200b#"); }
