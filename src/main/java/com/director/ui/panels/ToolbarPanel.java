@@ -2,56 +2,49 @@ package com.director.ui.panels;
 
 import com.director.i18n.DirectorI18n;
 import com.director.i18n.DirectorLang;
-import com.director.ui.PanelWindows;
 import com.director.ui.PanelId;
-import imgui.ImGui;
-import imgui.flag.ImGuiCol;
-import imgui.flag.ImGuiStyleVar;
+import com.director.ui.PanelWindows;
 import com.director.ui.aware.ICommandsAware;
 import com.director.ui.aware.IPanelRegistryAware;
+import com.director.ui.commands.UICommandFacade;
 import com.director.ui.di.IPanelRegistry;
 import com.director.ui.theme.UITheme;
-import com.director.ui.theme.Icons;
 import com.director.ui.tools.EditorTool;
 import com.director.ui.tools.ToolGroup;
 import com.director.ui.tools.ToolRegistry;
-import com.director.ui.commands.UICommandFacade;
+import imgui.ImDrawList;
+import imgui.ImGui;
+import imgui.ImVec2;
+import imgui.flag.ImGuiCol;
+import imgui.flag.ImGuiHoveredFlags;
+import imgui.flag.ImGuiStyleVar;
 
 /**
  * Director Toolbar - Facade-based implementation
  * <p>
- * 职责：将用户点击翻译成 Facade 命令
- * <p>
- * 核心原则：
- * - 不直接改 TimelineModel
- * - 不直接调 Engine
- * - 不维护"播放中 / 当前工具"状态
- * - 只做一件事：把"用户点击"翻译成 Facade 命令
- * 
+ * 职责：将用户点击翻译成 Facade 命令。统一采用纯图标正方形工具按钮 + 分组竖线 +
+ * 底部激活指示条 + 规范换行 Tooltip，并随 {@link UITheme#getUiScale()} 等比缩放。
+ *
  * <p><strong>🚫 禁止导入的业务类（架构防护）：</strong>
  * <ul>
  *   <li>{@code TimelineModel} - 必须通过 Facade 访问</li>
  *   <li>{@code BlockAnimationEngine} - 必须通过 Facade 访问</li>
  *   <li>{@code PlaybackOrchestrator} - 必须通过 Facade 访问</li>
  * </ul>
- * <p>
- * 这是防止架构退化的"铁门"。如果发现这些导入，说明架构已被破坏。
  */
 public class ToolbarPanel extends AbstractPanel implements IPanelRegistryAware, ICommandsAware {
 
     private final ToolRegistry toolRegistry;
+    @SuppressWarnings("unused")
     private IPanelRegistry panelRegistry;
     private UICommandFacade commands;
 
-    /**
-     * 工具按钮是否显示文字（默认只显示图标）
-     *
-     * <p>说明：这里先用静态字段做会话级别开关；如果你希望跨存档/跨会话持久化，
-     * 后续可以把它接入 UI 配置系统或布局持久化。</p>
-     */
-    private static boolean SHOW_TOOL_TEXT = false;
+    /** 100% 缩放下的工具按钮基准边长。 */
+    private static final float BASE_BUTTON_SIZE = 32f;
+    private static final float ACTIVE_ACCENT_HEIGHT = 2.0f;
+    private static final float DIVIDER_THICKNESS = 1.0f;
+    private static final float TOOLTIP_MAX_WIDTH_EM = 22.0f;
 
-    private static final float BUTTON_SIZE = 32f;
     private static final ToolGroup[] GROUPS = {ToolGroup.SELECTION, ToolGroup.ACTOR, ToolGroup.WORLD, ToolGroup.TIMELINE};
     private static final com.director.client.gizmo.GizmoMode[] ACTOR_GIZMO_MODES = {
             com.director.client.gizmo.GizmoMode.TRANSLATE,
@@ -60,14 +53,20 @@ public class ToolbarPanel extends AbstractPanel implements IPanelRegistryAware, 
             com.director.client.gizmo.GizmoMode.LOOK_AT
     };
     private static final String[] ACTOR_TOOL_LABELS = {"move", "rotate", "scale", "look"};
+    private static final String[] ACTOR_TOOL_HINTS = {"transform_hint", "rotate_hint", "scale_hint", "look_hint"};
 
     private static String tr(String key) {
         return DirectorI18n.translate(key);
     }
 
-    /**
-     * 构造函数 - 初始化选择管理器
-     */
+    private static float buttonSize() {
+        return Math.max(24f, UITheme.scaled(BASE_BUTTON_SIZE));
+    }
+
+    private static float elementSpacing() {
+        return Math.max(2f, UITheme.scaled(UITheme.Spacing.ELEMENT_SPACING));
+    }
+
     public ToolbarPanel() {
         this.toolRegistry = ToolRegistry.get();
     }
@@ -92,7 +91,6 @@ public class ToolbarPanel extends AbstractPanel implements IPanelRegistryAware, 
         return imgui.flag.ImGuiWindowFlags.NoCollapse;
     }
 
-
     @Override
     protected boolean shouldShowHiddenPlaceholderIndicator() {
         return false;
@@ -103,7 +101,8 @@ public class ToolbarPanel extends AbstractPanel implements IPanelRegistryAware, 
         toolRegistry.initializeIfNeeded();
         toolRegistry.ensureDefaultTool("click");
 
-        ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing, UITheme.Spacing.ELEMENT_SPACING, UITheme.Spacing.ELEMENT_SPACING);
+        float spacing = elementSpacing();
+        ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing, spacing, spacing);
         try {
             float width = ImGui.getContentRegionAvailX();
             layoutTools(toolRegistry, width, true);
@@ -117,36 +116,43 @@ public class ToolbarPanel extends AbstractPanel implements IPanelRegistryAware, 
     public float preferredDockHeight(float dockWidth) {
         ToolRegistry registry = toolRegistry;
         registry.initializeIfNeeded();
-        float padding = UITheme.Spacing.PANEL_PADDING * 2;
+        float padding = UITheme.scaled(UITheme.Spacing.PANEL_PADDING) * 2f;
         float width = Math.max(1f, dockWidth - padding);
         return ImGui.getFrameHeight() + padding
                 + layoutTools(registry, width, false) + layoutActorModes(registry, width, false);
     }
 
     private float layoutTools(ToolRegistry registry, float width, boolean render) {
-        // Snapshot the mode so a toggle applies consistently from the next frame.
-        boolean showText = SHOW_TOOL_TEXT;
-        ButtonRows rows = new ButtonRows(width);
-        for (ToolGroup group : GROUPS) {
-            boolean firstInGroup = true;
-            for (EditorTool tool : registry.getToolsByGroup(group)) {
-                if (tool == null || ToolRegistry.isPlaceholderToolId(tool.id())) {
-                    continue;
-                }
-                String label = showText ? tool.icon() + " " + tool.getDisplayName() : tool.icon();
-                float buttonWidth = showText ? textButtonWidth(label) : BUTTON_SIZE;
-                float gap = rows.place(buttonWidth, firstInGroup);
-                if (render) {
-                    placeButton(gap, firstInGroup);
-                    renderToolButton(tool, group, label, Math.min(buttonWidth, rows.width));
-                }
-                firstInGroup = false;
-            }
-        }
-        float gap = rows.place(BUTTON_SIZE, true);
+        float btnSize = buttonSize();
+        float spacing = elementSpacing();
+        ButtonRows rows = new ButtonRows(width, btnSize, spacing);
+
         if (render) {
-            placeButton(gap, true);
-            renderToolTextToggleButton(Math.min(BUTTON_SIZE, rows.width));
+            ImGui.pushStyleVar(
+                    ImGuiStyleVar.FramePadding,
+                    UITheme.Spacing.ICON_BUTTON_PADDING_X,
+                    UITheme.Spacing.ICON_BUTTON_PADDING_Y
+            );
+        }
+        try {
+            for (ToolGroup group : GROUPS) {
+                boolean firstInGroup = true;
+                for (EditorTool tool : registry.getToolsByGroup(group)) {
+                    if (tool == null || ToolRegistry.isPlaceholderToolId(tool.id())) {
+                        continue;
+                    }
+                    float gap = rows.place(btnSize, firstInGroup);
+                    if (render) {
+                        placeButton(gap, firstInGroup, btnSize);
+                        renderToolButton(tool, group, Math.min(btnSize, rows.width), btnSize);
+                    }
+                    firstInGroup = false;
+                }
+            }
+        } finally {
+            if (render) {
+                ImGui.popStyleVar();
+            }
         }
         return rows.height();
     }
@@ -155,67 +161,73 @@ public class ToolbarPanel extends AbstractPanel implements IPanelRegistryAware, 
         if (!ToolRegistry.ACTOR_SELECT_TOOL_ID.equals(registry.getActiveNonSelectionToolId())) {
             return 0f;
         }
-        var mode = com.director.ui.actor.gizmo.ActorGizmoController.getInstance().getPreferredMode();
-        String hint = tr("gui.director.actor.tools." + switch (mode) {
-            case LOOK_AT -> "look_hint";
-            case ROTATE -> "rotate_hint";
-            case SCALE -> "scale_hint";
-            default -> "transform_hint";
-        });
-        ButtonRows rows = new ButtonRows(width);
+        var activeMode = com.director.ui.actor.gizmo.ActorGizmoController.getInstance().getPreferredMode();
+        float modeBtnHeight = UITheme.Spacing.BUTTON_HEIGHT;
+        float spacing = elementSpacing();
+        ButtonRows rows = new ButtonRows(width, modeBtnHeight, spacing);
+
         if (render) {
             ImGui.separator();
-            ImGui.textUnformatted(tr("gui.director.actor.tools.whole"));
+            ImGui.textDisabled(tr("gui.director.actor.tools.whole"));
         }
         for (int i = 0; i < ACTOR_GIZMO_MODES.length; i++) {
             String label = tr("gui.director.actor.tools." + ACTOR_TOOL_LABELS[i]);
-            float buttonWidth = textButtonWidth(label);
+            float buttonWidth = textButtonWidth(label, modeBtnHeight);
             float gap = rows.place(buttonWidth, false);
             if (render) {
-                placeButton(gap, false);
+                placeButton(gap, false, modeBtnHeight);
                 com.director.client.gizmo.GizmoMode buttonMode = ACTOR_GIZMO_MODES[i];
-                boolean selected = mode == buttonMode;
-                if (toolButton(label + "##actor_gizmo_" + buttonMode.name(), Math.min(buttonWidth, rows.width), selected, true)) {
+                boolean selected = activeMode == buttonMode;
+                if (toolButton(label + "##actor_gizmo_" + buttonMode.name(),
+                        Math.min(buttonWidth, rows.width), modeBtnHeight, selected, true)) {
                     activateActorGizmoMode(buttonMode);
+                }
+                if (ImGui.isItemHovered()) {
+                    renderActorModeTooltip(label, tr("gui.director.actor.tools." + ACTOR_TOOL_HINTS[i]));
                 }
             }
         }
-        if (render) {
-            ImGui.textWrapped(hint);
-        }
-        return rows.height() + ImGui.getTextLineHeight() + ImGui.calcTextSize(hint, false, rows.width).y
-                + 4 * UITheme.Spacing.ELEMENT_SPACING + 1f;
+        return rows.height() + ImGui.getTextLineHeight() + 3f * spacing + 1f;
     }
 
-    private static float textButtonWidth(String label) {
-        return Math.max(BUTTON_SIZE, ImGui.calcTextSize(label).x + 2 * UITheme.Spacing.BUTTON_PADDING_X);
+    private static float textButtonWidth(String label, float minWidth) {
+        float padX = UITheme.scaled(UITheme.Spacing.BUTTON_PADDING_X);
+        return Math.max(minWidth, ImGui.calcTextSize(label).x + 2f * padX);
     }
 
-    private static void placeButton(float gap, boolean groupStart) {
-        if (gap <= 0) {
+    private static void placeButton(float gap, boolean groupStart, float btnHeight) {
+        if (gap <= 0f) {
             return;
         }
-        ImGui.sameLine(0, gap);
+        ImGui.sameLine(0f, gap);
         if (groupStart) {
             float x = ImGui.getCursorScreenPosX() - gap * 0.5f;
             float y = ImGui.getCursorScreenPosY();
-            ImGui.getWindowDrawList().addLine(x, y + 4f, x, y + BUTTON_SIZE - 4f,
-                    ImGui.getColorU32(ImGuiCol.Separator), 0.5f);
+            ImGui.getWindowDrawList().addLine(
+                    x, y + 4f,
+                    x, y + btnHeight - 4f,
+                    ImGui.getColorU32(ImGuiCol.Separator),
+                    DIVIDER_THICKNESS
+            );
         }
     }
 
-    private void renderToolButton(EditorTool tool, ToolGroup group, String label, float width) {
+    private void renderToolButton(EditorTool tool, ToolGroup group, float width, float height) {
         boolean active = commands != null && commands.tools() != null
                 ? commands.tools().isToolActive(tool.id()) : tool.isActive();
-        if (toolButton(label + "##ToolbarPanel_tool_" + tool.id(), width, active, tool.isEnabled())) {
+        boolean enabled = tool.isEnabled();
+        if (toolButton(tool.icon() + "##ToolbarPanel_tool_" + tool.id(), width, height, active, enabled)) {
             activateTool(tool.id());
         }
-        if (ImGui.isItemHovered()) {
-            renderToolTooltip(tool, group);
+        if (ImGui.isItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) {
+            renderToolTooltip(tool, group, enabled);
         }
     }
 
-    private static boolean toolButton(String label, float width, boolean active, boolean enabled) {
+    private static boolean toolButton(String label, float width, float height, boolean active, boolean enabled) {
+        if (!enabled) {
+            ImGui.beginDisabled();
+        }
         if (active) {
             float[] fill = UITheme.toFloatArrayPublic(UITheme.DarkTheme.TAB_ACTIVE);
             float[] border = UITheme.toFloatArrayPublic(UITheme.Semantic.INFO);
@@ -223,20 +235,43 @@ public class ToolbarPanel extends AbstractPanel implements IPanelRegistryAware, 
             ImGui.pushStyleColor(ImGuiCol.Border, border[0], border[1], border[2], border[3]);
             ImGui.pushStyleVar(ImGuiStyleVar.FrameBorderSize, 1f);
         }
-        if (!enabled) {
-            ImGui.pushStyleVar(ImGuiStyleVar.Alpha, 0.45f);
-        }
+        boolean clicked;
         try {
-            return ImGui.button(label, width, BUTTON_SIZE) && enabled;
+            clicked = ImGui.button(label, width, height) && enabled;
         } finally {
-            if (!enabled) {
-                ImGui.popStyleVar();
-            }
             if (active) {
                 ImGui.popStyleVar();
                 ImGui.popStyleColor(2);
             }
+            if (!enabled) {
+                ImGui.endDisabled();
+            }
         }
+
+        if (active) {
+            ImVec2 min = ImGui.getItemRectMin();
+            ImVec2 max = ImGui.getItemRectMax();
+            ImDrawList dl = ImGui.getWindowDrawList();
+            float inset = 2.0f;
+            int accentColor = toAbgr(UITheme.Semantic.INFO);
+            dl.addRectFilled(
+                    min.x + inset,
+                    max.y - ACTIVE_ACCENT_HEIGHT,
+                    max.x - inset,
+                    max.y,
+                    accentColor,
+                    1.0f
+            );
+        }
+        return clicked;
+    }
+
+    private static int toAbgr(int rgba) {
+        int r = (rgba >> 24) & 0xFF;
+        int g = (rgba >> 16) & 0xFF;
+        int b = (rgba >> 8) & 0xFF;
+        int a = rgba & 0xFF;
+        return (a << 24) | (b << 16) | (g << 8) | r;
     }
 
     private void activateTool(String id) {
@@ -252,17 +287,20 @@ public class ToolbarPanel extends AbstractPanel implements IPanelRegistryAware, 
 
     private static final class ButtonRows {
         private final float width;
+        private final float rowHeight;
+        private final float spacing;
         private int count;
         private float usedWidth;
 
-        private ButtonRows(float width) {
+        private ButtonRows(float width, float rowHeight, float spacing) {
             this.width = Math.max(1f, width);
+            this.rowHeight = rowHeight;
+            this.spacing = spacing;
         }
 
         private float place(float desiredWidth, boolean groupStart) {
             float buttonWidth = Math.min(desiredWidth, width);
-            float spacing = UITheme.Spacing.ELEMENT_SPACING;
-            float gap = groupStart ? 2 * spacing : spacing;
+            float gap = groupStart ? 2.5f * spacing : spacing;
             if (count == 0 || usedWidth + gap + buttonWidth > width) {
                 count++;
                 usedWidth = buttonWidth;
@@ -273,49 +311,47 @@ public class ToolbarPanel extends AbstractPanel implements IPanelRegistryAware, 
         }
 
         private float height() {
-            return count * BUTTON_SIZE + Math.max(0, count - 1) * UITheme.Spacing.ELEMENT_SPACING;
+            return count * rowHeight + Math.max(0, count - 1) * spacing;
         }
     }
 
-    private void renderToolTextToggleButton(float width) {
-        String icon = SHOW_TOOL_TEXT ? Icons.TOOLS : Icons.TAG;
-        String label = icon + "##toggleToolText";
+    private void renderToolTooltip(EditorTool tool, ToolGroup group, boolean enabled) {
+        if (tool == null) return;
+        String shortcut = com.director.ui.input.ShortcutBindings.getToolShortcutText(tool.id());
+        ImGui.beginTooltip();
+        ImGui.pushTextWrapPos(ImGui.getFontSize() * TOOLTIP_MAX_WIDTH_EM);
+        try {
+            ImGui.textUnformatted(tool.getDisplayName());
+            if (shortcut != null && !shortcut.isBlank()) {
+                ImGui.sameLine();
+                ImGui.textDisabled("[" + shortcut + "]");
+            }
+            ImGui.textDisabled(group.getDisplayName() + (enabled ? "" : " · 当前不可用"));
 
-        // 这里也用方形按钮，保持一致
-        if (ImGui.button(label, width, BUTTON_SIZE)) {
-            SHOW_TOOL_TEXT = !SHOW_TOOL_TEXT;
-        }
-
-        if (ImGui.isItemHovered()) {
-            ImGui.beginTooltip();
-            ImGui.text(tr(DirectorLang.Toolbar.TOOL_DISPLAY_TITLE));
-            ImGui.separator();
-            ImGui.text(tr(SHOW_TOOL_TEXT
-                    ? DirectorLang.Toolbar.TOOL_DISPLAY_ICONS_TEXT
-                    : DirectorLang.Toolbar.TOOL_DISPLAY_ICONS_ONLY));
-            ImGui.text(tr(DirectorLang.Toolbar.TOOL_DISPLAY_TOGGLE_HINT));
+            String usage = simplifyUsage(tool.getDescription());
+            if (!usage.isBlank()) {
+                ImGui.separator();
+                ImGui.textWrapped(usage);
+            }
+        } finally {
+            ImGui.popTextWrapPos();
             ImGui.endTooltip();
         }
     }
 
-    private void renderToolTooltip(EditorTool tool, ToolGroup group) {
-        if (tool == null) return;
+    private static void renderActorModeTooltip(String title, String hint) {
         ImGui.beginTooltip();
-        ImGui.textUnformatted(tool.getDisplayName());
-        ImGui.textDisabled(group.getDisplayName());
-        ImGui.separator();
-        String usage = simplifyUsage(tool.getDescription());
-        if (!usage.isBlank()) {
-            ImGui.textWrapped(usage);
+        ImGui.pushTextWrapPos(ImGui.getFontSize() * TOOLTIP_MAX_WIDTH_EM);
+        try {
+            ImGui.textUnformatted(title);
+            if (hint != null && !hint.isBlank()) {
+                ImGui.separator();
+                ImGui.textDisabled(hint);
+            }
+        } finally {
+            ImGui.popTextWrapPos();
+            ImGui.endTooltip();
         }
-
-        // 快捷键：从 ShortcutBindings 系统读取（若存在）
-        String shortcut = com.director.ui.input.ShortcutBindings.getToolShortcutText(tool.id());
-        if (shortcut != null && !shortcut.isBlank()) {
-            ImGui.separator();
-            ImGui.textDisabled(DirectorI18n.translate(DirectorLang.Toolbar.SHORTCUT, shortcut));
-        }
-        ImGui.endTooltip();
     }
 
     private String simplifyUsage(String description) {
@@ -342,26 +378,13 @@ public class ToolbarPanel extends AbstractPanel implements IPanelRegistryAware, 
         return idx;
     }
 
-    // 工具切换与图标映射已统一交由 ToolRegistry/SelectionTool 自身提供（避免 ToolbarPanel 硬编码）
-
-    // 移除不再使用的方法，现在使用独立面板
-
-    /**
-     * 设置命令门面（供依赖注入使用）
-     */
     @Override
     public void setCommands(UICommandFacade commands) {
         this.commands = commands;
     }
-    
-    /**
-     * 设置面板注册表引用
-     */
+
     @Override
     public void setPanelRegistry(IPanelRegistry panelRegistry) {
         this.panelRegistry = panelRegistry;
     }
-
-    // 快捷键处理已迁移到 ShortcutDispatcher（统一入口）
-    // 不再需要 handleKeyInput() 方法
 }
