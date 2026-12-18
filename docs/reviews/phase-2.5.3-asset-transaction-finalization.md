@@ -77,6 +77,7 @@ BUILD SUCCESSFUL in 35s
 
 ## 8. 最终提交
 
-见本轮 git commit SHA（提交后填入）。
+- 完成提交 SHA：`9134a016ac872e971195cc3ddf71e94797b60b8c`
+- 基线：`ae8314102099540728522fd130fbca577138e448`
 
 **停止于此，等待独立验收。不进入 Phase 2.6。**
