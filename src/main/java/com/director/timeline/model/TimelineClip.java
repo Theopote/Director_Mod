@@ -575,18 +575,23 @@ public class TimelineClip {
      * @param keyframe 关键帧
      * @return 如果成功添加返回 true
      */
+    /** Slot width for visibility mutation (add/replace/remove). Sampling still uses exact TreeSet order. */
+    public static final float VISIBILITY_TIME_EPSILON = 1e-3f;
+
+    public static boolean visibilityTimesMatch(float a, float b) {
+        return Math.abs(a - b) < VISIBILITY_TIME_EPSILON;
+    }
+
     public boolean addVisibilityKeyframe(VisibilityKeyframe keyframe) {
         if (keyframe == null) {
             return false;
         }
-        // 确保关键帧时间在片段范围内
         float clipLength = getLength();
         if (keyframe.getTime() < 0 || keyframe.getTime() > clipLength) {
             return false;
         }
-        // Deterministic same-time policy: TreeSet orders by time only, so a second key at the
-        // same timestamp would be rejected. Replace the existing slot instead of silently dropping.
-        removeVisibilityKeyframeAt(keyframe.getTime());
+        // Replace every key in the epsilon slot so two near neighbors cannot both survive.
+        removeVisibilityKeyframesNear(keyframe.getTime());
         return visibilityKeyframes.add(keyframe);
     }
     
@@ -601,20 +606,26 @@ public class TimelineClip {
     }
     
     /**
-     * 移除指定时间的关键帧
-     * 
-     * @param time 关键帧时间（相对于片段开始时间）
-     * @return 如果找到并移除了关键帧返回 true
+     * Removes every visibility keyframe whose time falls in the epsilon slot around {@code time}.
+     *
+     * @return true if at least one keyframe was removed
      */
     public boolean removeVisibilityKeyframeAt(float time) {
-        VisibilityKeyframe toRemove = null;
+        return removeVisibilityKeyframesNear(time);
+    }
+
+    private boolean removeVisibilityKeyframesNear(float time) {
+        return visibilityKeyframes.removeIf(kf -> visibilityTimesMatch(kf.getTime(), time));
+    }
+
+    /** First keyframe in the epsilon slot around {@code time}, or null. */
+    public VisibilityKeyframe findVisibilityKeyframeNear(float time) {
         for (VisibilityKeyframe kf : visibilityKeyframes) {
-            if (Math.abs(kf.getTime() - time) < 0.001f) {
-                toRemove = kf;
-                break;
+            if (visibilityTimesMatch(kf.getTime(), time)) {
+                return kf;
             }
         }
-        return toRemove != null && visibilityKeyframes.remove(toRemove);
+        return null;
     }
     
     /**
@@ -655,8 +666,8 @@ public class TimelineClip {
             return lower.getEffectiveAlpha();
         }
         
-        if (lower == higher || Math.abs(lower.getTime() - higher.getTime()) < 0.001f) {
-            // 正好在关键帧上
+        if (lower == higher || visibilityTimesMatch(lower.getTime(), higher.getTime())) {
+            // 正好在关键帧槽上
             return lower.getEffectiveAlpha();
         }
         

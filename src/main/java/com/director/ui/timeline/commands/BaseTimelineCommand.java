@@ -65,7 +65,8 @@ public abstract class BaseTimelineCommand implements TimelineCommand {
                 result = TimelineCommand.Result.NO_CHANGE;
             }
             if (result == TimelineCommand.Result.APPLIED) {
-                notifyModelChanged();
+                // Post-notify failures must not compensate/un-apply business mutations or drop history.
+                notifyModelChangedSafely("execute");
             }
             return result;
         } catch (RuntimeException | Error e) {
@@ -90,7 +91,7 @@ public abstract class BaseTimelineCommand implements TimelineCommand {
         try {
             doUndo();
             if (result == TimelineCommand.Result.APPLIED) {
-                notifyModelChanged();
+                notifyModelChangedSafely("undo");
             }
             return result;
         } catch (RuntimeException | Error e) {
@@ -138,6 +139,19 @@ public abstract class BaseTimelineCommand implements TimelineCommand {
             // Successful commands may shrink effective length (delete/move/fade); reconcile once.
             model.reconcilePlaybackBounds();
             LOGGER.debug("[{}] 命令执行完成，通知模型变更", changeType);
+        }
+    }
+
+    /**
+     * Runs {@link #notifyModelChanged()} without turning a successful mutation into REJECTED.
+     * Listeners / reconcile failures are logged; the command result stays APPLIED for history.
+     */
+    private void notifyModelChangedSafely(String phase) {
+        try {
+            notifyModelChanged();
+        } catch (RuntimeException | Error notifyFailure) {
+            LOGGER.error("[{}] post-{} notify failed after successful mutation; keeping APPLIED",
+                    changeType, phase, notifyFailure);
         }
     }
     

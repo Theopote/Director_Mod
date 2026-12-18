@@ -419,11 +419,15 @@ public final class BbModelImporter {
         }
     }
 
-    /** Restores prior content for overwritten paths; deletes only paths that did not previously exist. */
+    /**
+     * Restores prior content for overwritten paths; deletes only paths that did not previously exist.
+     * Incomplete rollback throws so callers cannot treat partial restore as success.
+     */
     static void rollbackTextureWrites(List<Path> written, Map<Path, byte[]> priorBytes) {
         if (written == null) {
             return;
         }
+        List<String> failures = new ArrayList<>();
         for (int i = written.size() - 1; i >= 0; i--) {
             Path path = written.get(i);
             if (path == null) {
@@ -437,8 +441,13 @@ public final class BbModelImporter {
                     Files.deleteIfExists(path);
                 }
             } catch (IOException rollbackFailure) {
-                LOGGER.warn("[BbModelImporter] texture rollback failed for {}: {}", path, rollbackFailure.toString());
+                LOGGER.error("[BbModelImporter] texture rollback failed for {}", path, rollbackFailure);
+                failures.add(path + ": " + rollbackFailure.getMessage());
             }
+        }
+        if (!failures.isEmpty()) {
+            throw new java.io.UncheckedIOException(
+                    new IOException("Texture rollback incomplete: " + String.join("; ", failures)));
         }
     }
 
