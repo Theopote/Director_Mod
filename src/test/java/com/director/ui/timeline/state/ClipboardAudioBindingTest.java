@@ -27,7 +27,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ClipboardAudioBindingTest {
@@ -131,8 +130,8 @@ class ClipboardAudioBindingTest {
         other.addTrack(otherAudio);
         audioService.setTimelineModel(other);
 
-        assertThrows(IllegalStateException.class,
-                () -> clipboard.pasteToTrack(otherAudio, other));
+        // Cross-model commands are rejected by the bound history before mutation.
+        clipboard.pasteToTrack(otherAudio, other);
         assertTrue(otherAudio.getClips().isEmpty());
         assertTrue(otherAudio.getEvents().isEmpty());
         assertSame(fixture.audioClip, fixture.audioTrack.getClips().getFirst());

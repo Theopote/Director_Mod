@@ -109,6 +109,23 @@ public class DeleteTrackCommand extends BaseTimelineCommand {
     }
 
     @Override
+    protected void compensateExecute() {
+        if (removedIndex < 0 || track == null || trackList == null) {
+            return;
+        }
+        boolean present = trackList == model.getTracks() || trackList == model.getAllTracks()
+                ? model.getAllTracks().contains(track)
+                : trackList.contains(track);
+        if (present) {
+            return;
+        }
+        doUndo();
+        removedIndex = -1;
+        removedLights = List.of();
+        restoreAudio.clear();
+    }
+
+    @Override
     public String getDescription() {
         return track != null ? "删除轨道: " + track.getName() : "删除轨道";
     }

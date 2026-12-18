@@ -6,10 +6,14 @@ import com.director.timeline.model.TimelineModel;
 import com.director.ui.timeline.audio.TimelineAudioService;
 import com.director.ui.timeline.commands.StateChangeCommand;
 import com.director.ui.timeline.commands.TimelineCommandBridge;
+import java.util.List;
 import java.util.function.Consumer;
 
 /** Groups live clip property previews into one undoable editor gesture. */
 public final class TimelineClipEditSession {
+    private static final java.util.Set<TimelineClipEditSession> ACTIVE = java.util.Collections.synchronizedSet(
+            java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>()));
+
     private record State(TimelineClip snapshot, Consumer<TimelineClip> refreshSound) {
         void apply(TimelineModel model, TimelineClip clip) {
             if (model.findTrackForClip(clip) == null)
@@ -41,6 +45,16 @@ public final class TimelineClipEditSession {
 
     public TimelineClipEditSession(Consumer<TimelineClip> refreshSound) {
         this.refreshSound = refreshSound;
+        ACTIVE.add(this);
+    }
+
+    /** Restores any in-progress property gesture so Undo/Redo cannot be overwritten. */
+    public static void cancelAllPending() {
+        for (TimelineClipEditSession session : List.copyOf(ACTIVE)) {
+            if (session != null) {
+                session.cancel();
+            }
+        }
     }
 
     public void beginFrame(TimelineModel model, TimelineClip clip) {

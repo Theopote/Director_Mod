@@ -6,6 +6,15 @@ package com.director.ui.timeline.commands;
  * 提供基础的执行 / 撤销 / 描述能力，供时间轴面板与属性面板共享。
  */
 public interface TimelineCommand {
+    /**
+     * Command outcome.
+     * <ul>
+     *   <li>{@link #APPLIED} — a reversible model change occurred and may enter history.</li>
+     *   <li>{@link #NO_CHANGE} — no model change (or no reversible change under the
+     *       {@link BaseTimelineCommand} canUndo contract); must not enter history or clear redo.</li>
+     *   <li>{@link #REJECTED} — the operation was refused; existing history is preserved.</li>
+     * </ul>
+     */
     enum Result {
         APPLIED,
         NO_CHANGE,

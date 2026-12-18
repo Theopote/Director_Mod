@@ -32,6 +32,7 @@ public class DialogManager {
     private boolean showNewAnimationConfirm = false;
     private boolean showRecoveredSaveConfirm = false;
     private boolean recoveredSaveAwaitingDecision = false;
+    private final ImBoolean recoveredSavePopupOpen = new ImBoolean(false);
 
     private final ImString saveLayoutNameBuffer = new ImString("", 256);
     private final List<String> loadLayoutPresets = new ArrayList<>();
@@ -120,10 +121,12 @@ public class DialogManager {
     public void showRecoveredSaveConfirm() {
         showRecoveredSaveConfirm = true;
         recoveredSaveAwaitingDecision = true;
+        recoveredSavePopupOpen.set(true);
     }
 
     public void closeRecoveredSaveConfirm() {
         showRecoveredSaveConfirm = false;
+        recoveredSavePopupOpen.set(false);
     }
 
     public void showSaveLayoutDialog() {
@@ -597,8 +600,12 @@ public class DialogManager {
 
     private void onRecoveredSaveConfirm() {
         recoveredSaveAwaitingDecision = false;
-        if (recoveredSaveConfirmCallback != null) {
-            recoveredSaveConfirmCallback.run();
+        try {
+            if (recoveredSaveConfirmCallback != null) {
+                recoveredSaveConfirmCallback.run();
+            }
+        } finally {
+            closeRecoveredSaveConfirm();
         }
     }
 
@@ -608,26 +615,36 @@ public class DialogManager {
             return;
         }
         recoveredSaveAwaitingDecision = false;
-        if (recoveredSaveCancelCallback != null) {
-            recoveredSaveCancelCallback.run();
+        try {
+            if (recoveredSaveCancelCallback != null) {
+                recoveredSaveCancelCallback.run();
+            }
+        } finally {
+            closeRecoveredSaveConfirm();
         }
-        closeRecoveredSaveConfirm();
     }
 
     public void setRecoveredSaveCancelCallback(Runnable callback) {
         this.recoveredSaveCancelCallback = callback;
     }
 
+    /** Package-visible production-path helper for tests. */
+    void cancelRecoveredSaveForTests() {
+        onRecoveredSaveCancel();
+    }
+
     private void renderRecoveredSaveConfirmDialog() {
-        if (!showRecoveredSaveConfirm) {
+        if (!showRecoveredSaveConfirm && !recoveredSavePopupOpen.get()) {
             return;
         }
 
         String title = tr(DirectorLang.SystemDialog.RECOVERED_SAVE_TITLE);
-        ImGui.openPopup(title);
+        // Open only while the sticky ImBoolean requests it — avoids reopening every frame after Esc.
+        if (recoveredSavePopupOpen.get()) {
+            ImGui.openPopup(title);
+        }
         ImGui.setNextWindowSize(460, 220);
-        ImBoolean popupOpen = new ImBoolean(true);
-        if (ImGui.beginPopupModal(title, popupOpen, ImGuiWindowFlags.AlwaysAutoResize)) {
+        if (ImGui.beginPopupModal(title, recoveredSavePopupOpen, ImGuiWindowFlags.AlwaysAutoResize)) {
             try {
                 UITheme.colored(UITheme.Semantic.DANGER,
                         Icons.WARNING + " " + tr(DirectorLang.SystemDialog.RECOVERED_SAVE_WARNING));
@@ -637,24 +654,19 @@ public class DialogManager {
 
                 if (ImGui.button(tr(DirectorLang.SystemDialog.RECOVERED_SAVE_CONFIRM), 180, UITheme.Spacing.BUTTON_HEIGHT)) {
                     onRecoveredSaveConfirm();
-                    closeRecoveredSaveConfirm();
-                    popupOpen.set(false);
                     ImGui.closeCurrentPopup();
                 }
                 ImGui.sameLine();
                 if (ImGui.button(tr(DirectorLang.Common.CANCEL), 120, UITheme.Spacing.BUTTON_HEIGHT)) {
                     onRecoveredSaveCancel();
-                    popupOpen.set(false);
                     ImGui.closeCurrentPopup();
-                }
-
-                if (!popupOpen.get()) {
-                    // Esc / window close — cancel only if still awaiting a decision.
-                    onRecoveredSaveCancel();
                 }
             } finally {
                 ImGui.endPopup();
             }
+        } else if (showRecoveredSaveConfirm && recoveredSaveAwaitingDecision && !recoveredSavePopupOpen.get()) {
+            // Esc / title-bar close flipped the ImBoolean without our buttons.
+            onRecoveredSaveCancel();
         }
     }
 

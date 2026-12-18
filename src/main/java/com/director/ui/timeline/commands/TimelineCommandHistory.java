@@ -12,7 +12,7 @@ import java.util.List;
  * 时间轴命令历史管理器。
  * <p>
  * 提供撤销 / 重做栈，并负责命令执行的统一入口。
- * 
+ *
  * <p>功能：
  * <ul>
  *   <li>自动管理撤销/重做栈</li>
@@ -26,23 +26,38 @@ public class TimelineCommandHistory {
     private final List<TimelineCommand> undoStack = new ArrayList<>();
     private final List<TimelineCommand> redoStack = new ArrayList<>();
     private int maxHistorySize = 100;
-    
+    private boolean mutatingHistory;
+
     // 可选的 TimelineModel 引用（用于自动触发模型更新）
     private TimelineModel model;
     private final TimelineModel.ModelChangeListener workspaceListener = change -> {
-        if ("timeline_reset".equals(change)) clear();
+        // timeline_reset: empty workspace; project_restored: same TimelineModel instance reloaded.
+        if ("timeline_reset".equals(change) || "project_restored".equals(change)) {
+            clear();
+        }
     };
-    
+
     /**
-     * 设置 TimelineModel（可选）
-     * 如果设置了，命令执行/撤销/重做后会自动调用 model.markDirty()
+     * 设置 TimelineModel（可选）。
+     * 模型实例真正变化时清空历史；重复绑定同一实例保留历史；解除绑定清空历史。
      */
     public void setModel(TimelineModel model) {
-        if (this.model != null) this.model.removeModelChangeListener(workspaceListener);
+        if (this.model == model) {
+            return;
+        }
+        if (this.model != null) {
+            this.model.removeModelChangeListener(workspaceListener);
+        }
+        TimelineModel previous = this.model;
         this.model = model;
-        if (model != null) model.addModelChangeListener(workspaceListener);
+        if (previous != model) {
+            clear();
+        }
+        if (model != null) {
+            model.addModelChangeListener(workspaceListener);
+        }
     }
-    
+
     /**
      * 获取关联的 TimelineModel
      */
@@ -56,43 +71,67 @@ public class TimelineCommandHistory {
      * ⭐ 性能优化：BaseTimelineCommand 已经会调用 markDirty()，这里不需要重复调用
      */
     public TimelineCommand.Result executeCommand(TimelineCommand command) {
-        if (com.director.export.video.VideoExportManager.getInstance().blockEditingDuringExport()) return TimelineCommand.Result.REJECTED;
+        if (com.director.export.video.VideoExportManager.getInstance().blockEditingDuringExport()) {
+            return TimelineCommand.Result.REJECTED;
+        }
+        if (mutatingHistory) {
+            LOGGER.warn("[Timeline] 拒绝重入命令执行: {}", command.getDescription());
+            return TimelineCommand.Result.REJECTED;
+        }
+        if (!acceptsCommandModel(command)) {
+            LOGGER.warn("[Timeline] 拒绝跨工程命令: {}", command.getDescription());
+            return TimelineCommand.Result.REJECTED;
+        }
         // Exceptions propagate after BaseTimelineCommand compensation; redo must stay intact
         // because this method clears redo only after a successful APPLIED result.
-        TimelineCommand.Result result = command.executeResult();
-        if (result != TimelineCommand.Result.APPLIED) {
-            LOGGER.debug("[Timeline] 跳过未生效命令: {} ({})", command.getDescription(), result);
-            return result;
-        }
-
-        redoStack.clear();
-        if (command.canUndo()) {
-            undoStack.add(command);
-
-            if (undoStack.size() > maxHistorySize) {
-                undoStack.removeFirst();
+        mutatingHistory = true;
+        try {
+            TimelineCommand.Result result = command.executeResult();
+            if (result != TimelineCommand.Result.APPLIED) {
+                LOGGER.debug("[Timeline] 跳过未生效命令: {} ({})", command.getDescription(), result);
+                return result;
             }
+
+            redoStack.clear();
+            if (command.canUndo()) {
+                undoStack.add(command);
+                trimToCapacity();
+            }
+            LOGGER.debug("[Timeline] 执行命令: {}", command.getDescription());
+
+            // ⭐ 性能优化：BaseTimelineCommand.execute() 已经会调用 notifyModelChanged() → markDirty()
+            // 这里不需要再次调用，避免重复触发模型变更通知和保存操作
+            // 只有非 BaseTimelineCommand 的命令才需要手动触发更新
+            if (!(command instanceof BaseTimelineCommand)) {
+                notifyModelChanged("command_executed");
+            }
+            return result;
+        } finally {
+            mutatingHistory = false;
         }
-        LOGGER.debug("[Timeline] 执行命令: {}", command.getDescription());
-        
-        // ⭐ 性能优化：BaseTimelineCommand.execute() 已经会调用 notifyModelChanged() → markDirty()
-        // 这里不需要再次调用，避免重复触发模型变更通知和保存操作
-        // 只有非 BaseTimelineCommand 的命令才需要手动触发更新
-        if (!(command instanceof BaseTimelineCommand)) {
-            notifyModelChanged("command_executed");
-        }
-        return result;
     }
 
     /**
-     * 撤销最近一次命令。
-     *
-     * @return true 表示成功撤销
-     * ⭐ 性能优化：BaseTimelineCommand 已经会调用 markDirty()，这里不需要重复调用
+     * Ends uncommitted continuous-edit sessions before history mutation.
+     * Returns false if a session could not be discarded safely.
      */
-    private static void cancelActorTransformPreview() {
-        var actor=com.director.ui.actor.gizmo.ActorGizmoController.getInstance();
-        if(actor.isDragging()) actor.cancelGizmoDrag();
+    private boolean discardUncommittedEdits() {
+        try {
+            var actor = com.director.ui.actor.gizmo.ActorGizmoController.getInstance();
+            if (actor.isDragging()) {
+                actor.cancelGizmoDrag();
+            }
+            var bone = com.director.ui.actor.pose.ActorBoneGizmoController.getInstance();
+            if (bone.isDragging()) {
+                bone.cancelDraft();
+            }
+            com.director.ui.camera.path.CameraPathEditController.getInstance().discardUncommittedGizmoEdit();
+            com.director.ui.properties.adapters.TimelineClipEditSession.cancelAllPending();
+            return true;
+        } catch (RuntimeException failure) {
+            LOGGER.error("[Timeline] 无法安全结束未提交编辑会话，取消 Undo/Redo", failure);
+            return false;
+        }
     }
 
     public boolean undo() {
@@ -101,71 +140,89 @@ public class TimelineCommandHistory {
             LOGGER.debug("[Timeline] 无可撤销的命令");
             return false;
         }
-
-        TimelineCommand command = undoStack.getLast();
-        // On throw, command remains on the undo stack (removeLast runs only after APPLIED).
-        TimelineCommand.Result result = command.undoResult();
-        if (result != TimelineCommand.Result.APPLIED) {
-            LOGGER.warn("[Timeline] 撤销未生效，保留命令: {} ({})", command.getDescription(), result);
+        if (mutatingHistory) {
+            LOGGER.warn("[Timeline] 拒绝重入撤销");
             return false;
         }
-        cancelActorTransformPreview();
-        undoStack.removeLast();
-        redoStack.add(command);
-        LOGGER.info("[Timeline] 撤销命令: {}", command.getDescription());
-        
-        // ⭐ 性能优化：BaseTimelineCommand.undo() 已经会调用 notifyModelChanged() → markDirty()
-        // 这里不需要再次调用，避免重复触发模型变更通知和保存操作
-        // 只有非 BaseTimelineCommand 的命令才需要手动触发更新
-        if (!(command instanceof BaseTimelineCommand)) {
-            notifyModelChanged("command_undone");
+        // Discard drafts first so cancel/restore cannot overwrite the undo result.
+        if (!discardUncommittedEdits()) {
+            return false;
         }
-        return true;
+
+        TimelineCommand command = undoStack.getLast();
+        mutatingHistory = true;
+        try {
+            // On throw, command remains on the undo stack (removeLast runs only after APPLIED).
+            TimelineCommand.Result result = command.undoResult();
+            if (result != TimelineCommand.Result.APPLIED) {
+                LOGGER.warn("[Timeline] 撤销未生效，保留命令: {} ({})", command.getDescription(), result);
+                return false;
+            }
+            undoStack.removeLast();
+            redoStack.add(command);
+            trimToCapacity();
+            LOGGER.info("[Timeline] 撤销命令: {}", command.getDescription());
+
+            if (!(command instanceof BaseTimelineCommand)) {
+                notifyModelChanged("command_undone");
+            }
+            return true;
+        } finally {
+            mutatingHistory = false;
+        }
     }
 
-    /**
-     * 重做上一次撤销的命令。
-     *
-     * @return true 表示成功重做
-     * ⭐ 性能优化：BaseTimelineCommand 已经会调用 markDirty()，这里不需要重复调用
-     */
     public boolean redo() {
         if (com.director.export.video.VideoExportManager.getInstance().blockEditingDuringExport()) return false;
         if (redoStack.isEmpty()) {
             LOGGER.debug("[Timeline] 无可重做的命令");
             return false;
         }
-
-        TimelineCommand command = redoStack.getLast();
-        // On throw, command remains on the redo stack (removeLast runs only after APPLIED).
-        TimelineCommand.Result result = command.executeResult();
-        if (result != TimelineCommand.Result.APPLIED) {
-            LOGGER.warn("[Timeline] 重做未生效，保留命令: {} ({})", command.getDescription(), result);
+        if (mutatingHistory) {
+            LOGGER.warn("[Timeline] 拒绝重入重做");
             return false;
         }
-        cancelActorTransformPreview();
-        redoStack.removeLast();
-        if (command.canUndo()) {
-            undoStack.add(command);
+        if (!discardUncommittedEdits()) {
+            return false;
         }
-        LOGGER.info("[Timeline] 重做命令: {}", command.getDescription());
-        
-        // ⭐ 性能优化：BaseTimelineCommand.execute() 已经会调用 notifyModelChanged() → markDirty()
-        // 这里不需要再次调用，避免重复触发模型变更通知和保存操作
-        // 只有非 BaseTimelineCommand 的命令才需要手动触发更新
-        if (!(command instanceof BaseTimelineCommand)) {
-            notifyModelChanged("command_redone");
+
+        TimelineCommand command = redoStack.getLast();
+        mutatingHistory = true;
+        try {
+            // On throw, command remains on the redo stack (removeLast runs only after APPLIED).
+            TimelineCommand.Result result = command.executeResult();
+            if (result != TimelineCommand.Result.APPLIED) {
+                LOGGER.warn("[Timeline] 重做未生效，保留命令: {} ({})", command.getDescription(), result);
+                return false;
+            }
+            redoStack.removeLast();
+            if (command.canUndo()) {
+                undoStack.add(command);
+            }
+            trimToCapacity();
+            LOGGER.info("[Timeline] 重做命令: {}", command.getDescription());
+
+            if (!(command instanceof BaseTimelineCommand)) {
+                notifyModelChanged("command_redone");
+            }
+            return true;
+        } finally {
+            mutatingHistory = false;
         }
-        return true;
     }
-    
-    /**
-     * 通知模型已变更（如果设置了 model）
-     */
+
     private void notifyModelChanged(String changeType) {
         if (model != null) {
             model.markDirty();
         }
+    }
+
+    /** Reject BaseTimelineCommand instances bound to a different TimelineModel instance. */
+    private boolean acceptsCommandModel(TimelineCommand command) {
+        if (!(command instanceof BaseTimelineCommand base) || model == null || base.model == null) {
+            return true;
+        }
+        return base.model == model;
     }
 
     /**
@@ -195,6 +252,24 @@ public class TimelineCommandHistory {
 
     public void setMaxHistorySize(int size) {
         this.maxHistorySize = Math.max(10, size);
+        trimToCapacity();
+    }
+
+    public int getMaxHistorySize() {
+        return maxHistorySize;
+    }
+
+    private void trimToCapacity() {
+        while (undoStack.size() > maxHistorySize) {
+            undoStack.removeFirst();
+        }
+        // Prefer keeping undo capacity; drop oldest redos when over budget combined.
+        while (undoStack.size() + redoStack.size() > maxHistorySize && !redoStack.isEmpty()) {
+            redoStack.removeFirst();
+        }
+        while (undoStack.size() > maxHistorySize) {
+            undoStack.removeFirst();
+        }
     }
 
     public record HistoryRow(String description, boolean current, boolean future, int distance) {}
@@ -228,5 +303,3 @@ public class TimelineCommandHistory {
         }
     }
 }
-
-

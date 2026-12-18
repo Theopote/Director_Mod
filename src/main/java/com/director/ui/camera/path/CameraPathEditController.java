@@ -350,6 +350,7 @@ public final class CameraPathEditController {
             pendingGizmoDescription = "Move camera path keyframe";
         } else if (selectedOrbitClip != null) {
             OrbitPathClip clip = selectedOrbitClip;
+            // Snapshot values (Vec3d is immutable; keep locals so history cannot alias live fields).
             Vec3d beforeCenter = clip.getCenter();
             Vec3d beforeLookAt = clip.getLookAt();
             pendingGizmoUndo = () -> { clip.setCenter(beforeCenter); clip.setLookAt(beforeLookAt); };
@@ -448,6 +449,30 @@ public final class CameraPathEditController {
         pendingGizmoRedo = null;
         pendingGizmoChanged = null;
         pendingGizmoDescription = null;
+    }
+
+    /**
+     * Discards an in-progress camera gizmo gesture without committing history.
+     * Restores the pre-drag snapshot when present so Undo/Redo is not overwritten.
+     */
+    public void discardUncommittedGizmoEdit() {
+        boolean dragging = GizmoManager.get().isDraggingHandle() || wasGizmoDragging;
+        if (pendingGizmoUndo != null) {
+            try {
+                pendingGizmoUndo.run();
+            } finally {
+                clearPendingGizmoTransaction();
+            }
+            TimelineCameraController.getInstance().onKeyframeChanged();
+            lastGizmoPosition = null;
+        } else {
+            clearPendingGizmoTransaction();
+        }
+        if (dragging && GizmoManager.get().isActive()) {
+            GizmoManager.get().deactivate();
+        }
+        wasGizmoDragging = false;
+        gizmoMouseCaptured = false;
     }
 
     private void setLinearEndpointPosition(CameraPathClip clip, LinearEndpoint endpoint, Vec3d target) {

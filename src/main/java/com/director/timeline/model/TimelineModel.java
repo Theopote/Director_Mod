@@ -438,6 +438,8 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
 
         // 使用既有轨道结构事件通知 UI/音频采样器一次，避免提交前暴露部分状态。
         notifyModelChanged("track_added");
+        // Content identity changed in-place: command history must drop stale model-A commands.
+        notifyModelChanged("project_restored");
     }
 
     public void setClipSoundCollector(TimelineClipSoundCollector collector) {

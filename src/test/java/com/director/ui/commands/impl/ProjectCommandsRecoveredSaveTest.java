@@ -103,6 +103,33 @@ class ProjectCommandsRecoveredSaveTest {
         assertNull(commands.pendingRecoveredSaveForTests());
     }
 
+    @Test
+    void samePathReloadInvalidatesPreviousRecoveredConfirm() throws Exception {
+        Path file = tempDir.resolve("reload/timeline_model.json");
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, "{\"schemaVersion\":2,\"tracks\":[]}");
+        String original = Files.readString(file);
+
+        TimelineModel model = recoveredModel(file);
+        ProjectCommandsImpl commands = new ProjectCommandsImpl(model, new DialogManager(), () -> {});
+        commands.saveProject();
+        var first = commands.pendingRecoveredSaveForTests();
+        assertNotNull(first);
+        long capturedRevision = first.projectRevision();
+
+        // Same path after in-place restore: projectRevision advances (open/reload production path).
+        TimelineModel staging = new TimelineModel(new TimelineViewportState(), false);
+        staging.setSuppressPersistenceWrites(true);
+        model.commitRestoredState(staging, model.getViewportState());
+        model.markRecoveredPartialLoad(file);
+        assertNotEquals(capturedRevision, model.getProjectRevision());
+
+        commands.confirmRecoveredSaveForTests();
+        assertNull(commands.pendingRecoveredSaveForTests());
+        assertTrue(model.isRecoveredPartialLoad());
+        assertEquals(original, Files.readString(file));
+    }
+
     private static TimelineModel recoveredModel(Path file) {
         TimelineModel model = new TimelineModel(new TimelineViewportState(), false);
         model.setSuppressPersistenceWrites(false);

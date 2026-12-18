@@ -76,14 +76,43 @@ public final class DeleteActorCommand extends BaseTimelineCommand {
         for (var entry : tracks) {
             if (model.getAllTracks().contains(entry.track())) throw new IllegalStateException("演员轨道已被重新挂载");
         }
-        // Restore browser ordering without removing groups or replacing other actors.
-        List<Actor> current = registry.getAllActors();
-        registry.registerActor(actor);
-        List<Actor> ordered = new ArrayList<>();
-        for (Actor value : actorsBefore)
-            if (registry.getActor(value.getActorId()).orElse(null) == value) ordered.add(value);
-        for (Actor value : current) if (!ordered.contains(value)) ordered.add(value);
-        registry.reorderActors(ordered);
+        restoreActorState();
+        deleted = false;
+    }
+
+    @Override
+    protected void compensateExecute() {
+        boolean tracksIntact = tracks.stream().allMatch(entry -> model.getAllTracks().contains(entry.track()));
+        boolean actorPresent = registry.getActor(actor.getActorId()).orElse(null) == actor;
+        if (!deleted && tracksIntact && actorPresent) {
+            // Selection may have been cleared before track removal; restore it only.
+            if (ownsSelection) {
+                model.clearSelection();
+                for (Object item : selectionBefore) model.selectItem(item, true);
+            }
+            for (TargetReference target : clearedTargets) {
+                if (target.current().get() == null) target.set().accept(actor.getActorId());
+            }
+            return;
+        }
+        restoreActorState();
+        deleted = false;
+    }
+
+    private void restoreActorState() {
+        if (registry.getActor(actor.getActorId()).orElse(null) != actor) {
+            if (registry.contains(actor.getActorId())) {
+                throw new IllegalStateException("演员 ID 已被占用");
+            }
+            // Restore browser ordering without removing groups or replacing other actors.
+            List<Actor> current = registry.getAllActors();
+            registry.registerActor(actor);
+            List<Actor> ordered = new ArrayList<>();
+            for (Actor value : actorsBefore)
+                if (registry.getActor(value.getActorId()).orElse(null) == value) ordered.add(value);
+            for (Actor value : current) if (!ordered.contains(value)) ordered.add(value);
+            registry.reorderActors(ordered);
+        }
         for (var entry : groups.entrySet()) {
             if (registry.getGroup(entry.getKey().getGroupId()).orElse(null) == entry.getKey()) {
                 List<UUID> members = entry.getKey().getActorIds();
@@ -94,8 +123,11 @@ public final class DeleteActorCommand extends BaseTimelineCommand {
             }
         }
         for (TrackEntry entry : tracks) {
-            model.addTrack(entry.track());
-            model.moveTrack(model.getTrackIndex(entry.track()), Math.min(entry.index(), model.getAllTracks().size() - 1));
+            if (!model.getAllTracks().contains(entry.track())) {
+                model.addTrack(entry.track());
+                model.moveTrack(model.getTrackIndex(entry.track()),
+                        Math.min(entry.index(), model.getAllTracks().size() - 1));
+            }
         }
         for (TargetReference target : clearedTargets) {
             if (target.current().get() == null) target.set().accept(actor.getActorId());
@@ -104,7 +136,6 @@ public final class DeleteActorCommand extends BaseTimelineCommand {
             model.clearSelection();
             for (Object item : selectionBefore) model.selectItem(item, true);
         }
-        deleted = false;
     }
 
     private List<TargetReference> findTargetReferences() {

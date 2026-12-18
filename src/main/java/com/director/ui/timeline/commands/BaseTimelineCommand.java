@@ -46,11 +46,21 @@ public abstract class BaseTimelineCommand implements TimelineCommand {
         executeResult();
     }
 
+    /**
+     * Executes the command.
+     * <p>Existing contract: subclasses set {@code canUndo()} based on whether a reversible
+     * mutation occurred (e.g. {@code added}/{@code moved} flags). When {@code doExecute()}
+     * leaves the result as {@link Result#APPLIED} but {@code canUndo()} is false, the result
+     * is remapped to {@link Result#NO_CHANGE} so history is not polluted and Dirty is not
+     * raised. This is not a general "irreversible APPLIED" path — irreversible mutations
+     * must call {@link #setResult(Result)} explicitly if they ever need a different contract.
+     */
     @Override
     public final Result executeResult() {
         result = TimelineCommand.Result.APPLIED;
         try {
             doExecute();
+            // Compatible remapping: APPLIED + !canUndo means "no reversible change recorded".
             if (result == TimelineCommand.Result.APPLIED && !canUndo()) {
                 result = TimelineCommand.Result.NO_CHANGE;
             }
