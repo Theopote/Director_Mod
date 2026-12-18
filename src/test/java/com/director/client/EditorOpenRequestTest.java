@@ -50,25 +50,82 @@ class EditorOpenRequestTest {
     @Test
     void requestRecordUsesSharedIdentity() {
         UUID player = UUID.randomUUID();
+        Object world = new Object();
+        Object playerObj = new Object();
         DirectorClient.EditorOpenRequest request =
-                new DirectorClient.EditorOpenRequest("world-a", player, 5L, "minecraft:overworld");
-        assertTrue(EditorOpenIdentity.matches(
+                new DirectorClient.EditorOpenRequest(
+                        "world-a", player, 5L, "minecraft:overworld", world, playerObj);
+        assertTrue(EditorOpenIdentity.matchesFull(
                 request.worldId(),
                 request.playerId(),
                 request.sessionGeneration(),
                 request.dimensionId(),
+                request.worldRef(),
+                request.playerRef(),
                 "world-a",
                 player,
                 5L,
-                "minecraft:overworld"));
-        assertFalse(EditorOpenIdentity.matches(
+                "minecraft:overworld",
+                world,
+                playerObj));
+        assertFalse(EditorOpenIdentity.matchesFull(
                 request.worldId(),
                 request.playerId(),
                 request.sessionGeneration(),
                 request.dimensionId(),
+                request.worldRef(),
+                request.playerRef(),
                 "world-a",
                 player,
                 6L,
-                "minecraft:overworld"));
+                "minecraft:overworld",
+                world,
+                playerObj));
+    }
+
+    @Test
+    void replacedPlayerObjectRejectedEvenIfUuidMatches() {
+        UUID player = UUID.randomUUID();
+        Object world = new Object();
+        Object playerA = new Object();
+        Object playerB = new Object();
+        assertFalse(EditorOpenIdentity.matchesFull(
+                "world-a", player, 1L, "minecraft:overworld", world, playerA,
+                "world-a", player, 1L, "minecraft:overworld", world, playerB));
+    }
+
+    @Test
+    void replacedWorldObjectRejectedEvenIfDimensionMatches() {
+        UUID player = UUID.randomUUID();
+        Object worldA = new Object();
+        Object worldB = new Object();
+        Object playerObj = new Object();
+        assertFalse(EditorOpenIdentity.matchesFull(
+                "world-a", player, 1L, "minecraft:overworld", worldA, playerObj,
+                "world-a", player, 1L, "minecraft:overworld", worldB, playerObj));
+    }
+
+    @Test
+    void dimensionRoundTripWithSameIdsStillNeedsSameLiveObjects() {
+        UUID player = UUID.randomUUID();
+        Object overworld1 = new Object();
+        Object overworld2 = new Object();
+        Object playerObj = new Object();
+        // A → B → A: dimension id matches again, but ClientWorld instance differs
+        assertFalse(EditorOpenIdentity.matchesFull(
+                "world-a", player, 1L, "minecraft:overworld", overworld1, playerObj,
+                "world-a", player, 1L, "minecraft:overworld", overworld2, playerObj));
+    }
+
+    @Test
+    void nullLiveObjectsRejected() {
+        UUID player = UUID.randomUUID();
+        Object world = new Object();
+        Object playerObj = new Object();
+        assertFalse(EditorOpenIdentity.matchesLiveObjects(null, playerObj, world, playerObj));
+        assertFalse(EditorOpenIdentity.matchesLiveObjects(world, null, world, playerObj));
+        assertFalse(EditorOpenIdentity.matchesLiveObjects(world, playerObj, null, playerObj));
+        assertFalse(EditorOpenIdentity.matchesLiveObjects(world, playerObj, world, null));
+        assertTrue(EditorOpenIdentity.matchesLiveObjects(world, playerObj, world, playerObj));
     }
 }

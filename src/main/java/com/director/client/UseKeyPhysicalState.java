@@ -11,8 +11,8 @@ import org.slf4j.LoggerFactory;
 /**
  * Resolves the physical state of the player's Use key via GLFW and {@link KeyBindingAccessor}.
  * <p>
- * SCANCODE bindings are not polled (no global scancode tracker) — documented limitation;
- * C-key and other KeyBinding.wasPressed() editor entries remain available.
+ * Validation (focus, type, code) happens <b>before</b> any GLFW poll.
+ * SCANCODE bindings remain UNKNOWN (documented limitation); C-key entry stays available.
  */
 final class UseKeyPhysicalState {
     private static final Logger LOGGER = LoggerFactory.getLogger(UseKeyPhysicalState.class);
@@ -24,43 +24,101 @@ final class UseKeyPhysicalState {
         UNKNOWN
     }
 
+    /** One-shot sample: physical state + binding token (avoids double Accessor reads). */
+    record Sample(PressState state, String bindingToken) {
+        static Sample unknown(String token) {
+            return new Sample(PressState.UNKNOWN, token == null ? "" : token);
+        }
+    }
+
+    @FunctionalInterface
+    interface GlfwPoll {
+        /** @return GLFW_PRESS / GLFW_RELEASE / other */
+        int poll(long windowHandle, int code);
+    }
+
     private UseKeyPhysicalState() {}
 
-    static PressState sample(MinecraftClient client) {
+    static Sample sample(MinecraftClient client) {
+        return sample(client, UseKeyPhysicalState::pollMouse, UseKeyPhysicalState::pollKey);
+    }
+
+    /**
+     * Production entry with injectable pollers — tests verify illegal codes never invoke poll.
+     */
+    static Sample sample(MinecraftClient client, GlfwPoll mousePoll, GlfwPoll keyPoll) {
         if (client == null || client.options == null) {
-            return PressState.UNKNOWN;
+            return Sample.unknown("");
         }
         KeyBinding useKey = client.options.useKey;
-        if (useKey == null || useKey.isUnbound()) {
-            return resolve(true, true, null, 0, null);
+        if (useKey == null) {
+            return Sample.unknown("");
+        }
+        if (useKey.isUnbound()) {
+            return Sample.unknown("unbound");
         }
         if (client.getWindow() == null) {
-            return PressState.UNKNOWN;
+            return Sample.unknown("");
         }
         long handle = client.getWindow().getHandle();
         if (handle == 0L) {
-            return PressState.UNKNOWN;
+            return Sample.unknown("");
         }
-        boolean focused = GLFW.glfwGetWindowAttrib(handle, GLFW.GLFW_FOCUSED) != GLFW.GLFW_FALSE;
+        if (GLFW.glfwGetWindowAttrib(handle, GLFW.GLFW_FOCUSED) == GLFW.GLFW_FALSE) {
+            InputUtil.Key boundUnfocused = readBoundKey(useKey);
+            return Sample.unknown(tokenOf(boundUnfocused, "unfocused"));
+        }
 
         InputUtil.Key bound = readBoundKey(useKey);
+        String token = tokenOf(bound, "unknown");
         if (bound == null || bound == InputUtil.UNKNOWN_KEY) {
-            return resolve(focused, true, null, 0, null);
+            return Sample.unknown(token);
         }
 
         InputUtil.Type type = bound.getCategory();
         int code = bound.getCode();
-        Integer glfwState = null;
-        if (type == InputUtil.Type.MOUSE) {
-            glfwState = GLFW.glfwGetMouseButton(handle, code);
-        } else if (type == InputUtil.Type.KEYSYM) {
-            glfwState = GLFW.glfwGetKey(handle, code);
+        if (!canPoll(type, code)) {
+            return Sample.unknown(token);
         }
-        return resolve(focused, false, type, code, glfwState);
+
+        int glfwState;
+        if (type == InputUtil.Type.MOUSE) {
+            glfwState = mousePoll.poll(handle, code);
+        } else if (type == InputUtil.Type.KEYSYM) {
+            glfwState = keyPoll.poll(handle, code);
+        } else {
+            return Sample.unknown(token);
+        }
+        return new Sample(interpretGlfw(glfwState), token);
     }
 
     /**
-     * Shared production state conversion used by {@link #sample} and unit tests.
+     * Whether this binding may be polled via GLFW. Must be checked <b>before</b> polling.
+     */
+    static boolean canPoll(InputUtil.Type type, int code) {
+        if (type == InputUtil.Type.MOUSE) {
+            return code >= 0 && code <= GLFW.GLFW_MOUSE_BUTTON_LAST;
+        }
+        if (type == InputUtil.Type.KEYSYM) {
+            return isValidKeysym(code);
+        }
+        // SCANCODE and others: not polled
+        return false;
+    }
+
+    static PressState interpretGlfw(int glfwState) {
+        if (glfwState == GLFW.GLFW_PRESS) {
+            return PressState.DOWN;
+        }
+        if (glfwState == GLFW.GLFW_RELEASE) {
+            return PressState.UP;
+        }
+        return PressState.UNKNOWN;
+    }
+
+    /**
+     * Pure conversion used by tests when a poll result is already known.
+     * Does not call GLFW — illegal type/code still yields UNKNOWN without needing a poll.
      */
     static PressState resolve(
             boolean windowFocused,
@@ -71,53 +129,67 @@ final class UseKeyPhysicalState {
         if (unbound || !windowFocused) {
             return PressState.UNKNOWN;
         }
-        if (type == null) {
-            return PressState.UNKNOWN;
-        }
-        if (type == InputUtil.Type.SCANCODE) {
-            // No reliable poll without a global scancode map — keep UNKNOWN.
-            return PressState.UNKNOWN;
-        }
-        if (type == InputUtil.Type.MOUSE) {
-            if (code < 0 || code > GLFW.GLFW_MOUSE_BUTTON_LAST) {
-                return PressState.UNKNOWN;
-            }
-        } else if (type == InputUtil.Type.KEYSYM) {
-            if (code < 0 || code > GLFW.GLFW_KEY_LAST) {
-                return PressState.UNKNOWN;
-            }
-        } else {
+        if (!canPoll(type, code)) {
             return PressState.UNKNOWN;
         }
         if (glfwState == null) {
             return PressState.UNKNOWN;
         }
-        if (glfwState == GLFW.GLFW_PRESS) {
-            return PressState.DOWN;
-        }
-        if (glfwState == GLFW.GLFW_RELEASE) {
-            return PressState.UP;
-        }
-        return PressState.UNKNOWN;
+        return interpretGlfw(glfwState);
     }
 
-    /** Alias for {@link #resolve} used by older call sites (same production logic). */
-    static PressState fromPolled(boolean windowFocused, boolean unbound, InputUtil.Type type, Integer glfwState) {
-        int code = type == InputUtil.Type.MOUSE ? GLFW.GLFW_MOUSE_BUTTON_RIGHT : GLFW.GLFW_KEY_R;
-        return resolve(windowFocused, unbound, type, code, glfwState);
+    /**
+     * Test / shared seam: focus + legality checked before {@code poll} is invoked.
+     * Returns UNKNOWN without calling {@code poll} when focus/type/code are invalid.
+     */
+    static PressState sampleValidated(
+            boolean windowFocused,
+            InputUtil.Type type,
+            int code,
+            GlfwPoll poll) {
+        if (!windowFocused) {
+            return PressState.UNKNOWN;
+        }
+        if (!canPoll(type, code)) {
+            return PressState.UNKNOWN;
+        }
+        return interpretGlfw(poll.poll(1L, code));
     }
 
-    static String bindingToken(MinecraftClient client) {
-        if (client == null || client.options == null || client.options.useKey == null) {
-            return "";
+    /** GLFW keysym whitelist (not every index in 0..KEY_LAST is valid). */
+    static boolean isValidKeysym(int code) {
+        if (code == GLFW.GLFW_KEY_UNKNOWN) {
+            return false;
         }
-        KeyBinding useKey = client.options.useKey;
-        if (useKey.isUnbound()) {
-            return "unbound";
+        if (code >= GLFW.GLFW_KEY_SPACE && code <= GLFW.GLFW_KEY_WORLD_2) {
+            return true;
         }
-        InputUtil.Key bound = readBoundKey(useKey);
+        if (code >= GLFW.GLFW_KEY_ESCAPE && code <= GLFW.GLFW_KEY_END) {
+            return true;
+        }
+        if (code >= GLFW.GLFW_KEY_CAPS_LOCK && code <= GLFW.GLFW_KEY_PAUSE) {
+            return true;
+        }
+        if (code >= GLFW.GLFW_KEY_F1 && code <= GLFW.GLFW_KEY_F25) {
+            return true;
+        }
+        if (code >= GLFW.GLFW_KEY_KP_0 && code <= GLFW.GLFW_KEY_KP_EQUAL) {
+            return true;
+        }
+        return code >= GLFW.GLFW_KEY_LEFT_SHIFT && code <= GLFW.GLFW_KEY_MENU;
+    }
+
+    private static int pollMouse(long handle, int code) {
+        return GLFW.glfwGetMouseButton(handle, code);
+    }
+
+    private static int pollKey(long handle, int code) {
+        return GLFW.glfwGetKey(handle, code);
+    }
+
+    private static String tokenOf(InputUtil.Key bound, String fallback) {
         if (bound == null || bound == InputUtil.UNKNOWN_KEY) {
-            return "unknown";
+            return fallback;
         }
         return bound.getCategory().name() + ":" + bound.getCode();
     }
@@ -126,6 +198,9 @@ final class UseKeyPhysicalState {
         try {
             return ((KeyBindingAccessor) (Object) useKey).director$getBoundKey();
         } catch (Throwable t) {
+            if (t instanceof VirtualMachineError) {
+                throw (VirtualMachineError) t;
+            }
             long now = System.currentTimeMillis();
             if (now - lastAccessorFailLogMs > 10_000L) {
                 lastAccessorFailLogMs = now;

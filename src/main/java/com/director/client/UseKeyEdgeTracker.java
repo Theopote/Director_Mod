@@ -3,22 +3,17 @@ package com.director.client;
 /**
  * Rising-edge detector for the Minecraft use key.
  * <p>
- * {@link UseKeyPhysicalState.PressState#UNKNOWN} never clears suppress and never opens the editor.
- * After UNKNOWN, a reliable {@code UP} must be observed before the next {@code DOWN} can trigger.
- * Binding identity changes reset history so old binding state is not inherited.
+ * After construction, {@link #reset()}, UNKNOWN, or rebind: a reliable {@code UP} must be
+ * observed before {@code DOWN} may open the editor. First sampled DOWN alone is never enough.
  */
 final class UseKeyEdgeTracker {
     private boolean wasPressed;
     private boolean suppressUntilRelease;
-    /** After UNKNOWN (or rebind), ignore DOWN until a reliable UP. */
-    private boolean requireReliableUp;
+    /** After init/reset/UNKNOWN/rebind, ignore DOWN until a reliable UP. */
+    private boolean requireReliableUp = true;
     /** null until first sample — first assignment is not treated as a rebind. */
     private String bindingToken;
 
-    /**
-     * @param bindingToken stable id of the current Use binding (empty if unknown)
-     * @return true only on a reliable UP→DOWN while armed and not suppressed
-     */
     boolean observe(UseKeyPhysicalState.PressState state, boolean armAllowed, String bindingToken) {
         applyBindingChange(bindingToken);
         if (state == UseKeyPhysicalState.PressState.UNKNOWN) {
@@ -71,7 +66,8 @@ final class UseKeyEdgeTracker {
     void reset() {
         wasPressed = false;
         suppressUntilRelease = false;
-        requireReliableUp = false;
+        requireReliableUp = true;
+        // Keep bindingToken so the next sample is not treated as a rebind.
     }
 
     private void applyBindingChange(String token) {
