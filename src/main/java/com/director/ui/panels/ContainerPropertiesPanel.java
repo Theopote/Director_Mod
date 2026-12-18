@@ -47,6 +47,14 @@ public class ContainerPropertiesPanel {
     }
 
     private UUID currentEditingContainerId = null;
+    private String lastSyncedName = null;
+    private String lastSyncedDesc = null;
+    private Integer lastSyncedTagColor = null;
+    private String lastSyncedEasing = null;
+    private boolean durationDragging = false;
+    private float durationEditValue = 0f;
+    private boolean delayDragging = false;
+    private float delayEditValue = 0f;
 
     private final ContainerPanelController controller;
 
@@ -105,17 +113,27 @@ public class ContainerPropertiesPanel {
     }
 
     private void syncBuffersIfNeeded(Container container) {
-        if (currentEditingContainerId != null &&
-            currentEditingContainerId.equals(container.getId())) {
-            return;
-        }
-
+        boolean switched = currentEditingContainerId == null || !currentEditingContainerId.equals(container.getId());
         currentEditingContainerId = container.getId();
 
-        nameBuffer.set(container.getName());
+        if (switched) {
+            durationDragging = false;
+            delayDragging = false;
+        }
 
-        Object desc = container.getMetadata("description", "");
-        descBuffer.set(desc != null ? desc.toString() : "");
+        // 即使未切换容器，外部修改（左侧内联重命名 / Ctrl+Z 撤销）也同步刷新未在编辑的缓冲区
+        String modelName = container.getName() != null ? container.getName() : "";
+        if (switched || !modelName.equals(lastSyncedName)) {
+            nameBuffer.set(modelName);
+            lastSyncedName = modelName;
+        }
+
+        Object descObj = container.getMetadata("description", "");
+        String modelDesc = descObj != null ? descObj.toString() : "";
+        if (switched || !modelDesc.equals(lastSyncedDesc)) {
+            descBuffer.set(modelDesc);
+            lastSyncedDesc = modelDesc;
+        }
 
         ContainerType currentType = container.getType();
         int currentTypeIndex = 0;
@@ -128,13 +146,20 @@ public class ContainerPropertiesPanel {
         typeIndex.set(currentTypeIndex);
 
         Integer tagColor = (Integer) container.getMetadata("tagColor", null);
-        int defaultColor = tagColor != null ? tagColor : 0xFFFFFFFF;
-        float[] colorArray = ContainerColorPicker.colorIntToFloat(defaultColor);
-        System.arraycopy(colorArray, 0, tagColorBuffer, 0, 4);
+        if (switched || !java.util.Objects.equals(tagColor, lastSyncedTagColor)) {
+            int defaultColor = tagColor != null ? tagColor : 0xFFFFFFFF;
+            float[] colorArray = ContainerColorPicker.colorIntToFloat(defaultColor);
+            System.arraycopy(colorArray, 0, tagColorBuffer, 0, 4);
+            lastSyncedTagColor = tagColor;
+        }
 
         ContainerAnimationPreset syncPreset = container.getDefaultAnimationPreset();
         animModeIndex.set(syncPreset.getMode().ordinal());
-        easingBuffer.set(syncPreset.getEasing() != null ? syncPreset.getEasing() : "");
+        String modelEasing = syncPreset.getEasing() != null ? syncPreset.getEasing() : "";
+        if (switched || !modelEasing.equals(lastSyncedEasing)) {
+            easingBuffer.set(modelEasing);
+            lastSyncedEasing = modelEasing;
+        }
     }
 
     private void renderEmptyState() {
@@ -152,8 +177,9 @@ public class ContainerPropertiesPanel {
     }
 
     private void renderBasicProperties(Container container) {
-        ImGui.setNextItemOpen(false, ImGuiCond.Once);
-        if (!Card.begin("embeddedContainer1", tr(DirectorLang.Properties.EmbeddedContainer.BASIC_PROPERTIES), false)) { Card.end(); return; }
+        // 默认展开基础属性卡片，打开右侧属性区即可直接改名/改类型
+        ImGui.setNextItemOpen(true, ImGuiCond.Once);
+        if (!Card.begin("embeddedContainer1", tr(DirectorLang.Properties.EmbeddedContainer.BASIC_PROPERTIES), true)) { Card.end(); return; }
         try {
 
             boolean nameEnterPressed = ImGui.inputText(tr(DirectorLang.Properties.EmbeddedContainer.NAME), nameBuffer,
@@ -162,6 +188,7 @@ public class ContainerPropertiesPanel {
                 String newName = UIUtils.cleanString(nameBuffer.get());
                 if (!newName.isEmpty() && !newName.equals(container.getName())) {
                     controller.renameContainer(container.getId(), newName);
+                    lastSyncedName = newName;
                 }
             }
 
@@ -185,8 +212,13 @@ public class ContainerPropertiesPanel {
                 ImGui.setTooltip(tr(DirectorLang.Properties.EmbeddedContainer.TYPE_TOOLTIP));
             }
 
-            if (ImGui.inputTextMultiline(tr(DirectorLang.Properties.EmbeddedContainer.DESCRIPTION), descBuffer, 0, 55)) {
-                controller.setMetadata(container.getId(), "description", UIUtils.cleanString(descBuffer.get()));
+            ImGui.inputTextMultiline(tr(DirectorLang.Properties.EmbeddedContainer.DESCRIPTION), descBuffer, 0, UITheme.scaled(55f));
+            if (ImGui.isItemDeactivatedAfterEdit()) {
+                String cleaned = UIUtils.cleanString(descBuffer.get());
+                if (!cleaned.equals(lastSyncedDesc)) {
+                    controller.setMetadata(container.getId(), "description", cleaned);
+                    lastSyncedDesc = cleaned;
+                }
             }
         } finally {
             Card.end();
@@ -221,20 +253,35 @@ public class ContainerPropertiesPanel {
 
             ImGui.spacing();
 
-            float dur = preset.getSuggestedDuration();
+            float dur = durationDragging ? durationEditValue : preset.getSuggestedDuration();
             float[] durBuf = { dur };
             if (ImGui.sliderFloat(tr(DirectorLang.Properties.EmbeddedContainer.SUGGESTED_DURATION), durBuf,
                     ContainerAnimationPreset.MIN_SUGGESTED_DURATION,
                     ContainerAnimationPreset.MAX_SUGGESTED_DURATION, "%.2fs")) {
-                controller.setPresetDuration(container.getId(), durBuf[0]);
+                durationDragging = true;
+                durationEditValue = durBuf[0];
+            }
+            if (ImGui.isItemDeactivatedAfterEdit() && durationDragging) {
+                durationDragging = false;
+                if (Float.compare(durationEditValue, preset.getSuggestedDuration()) != 0) {
+                    controller.setPresetDuration(container.getId(), durationEditValue);
+                }
             }
             if (ImGui.isItemHovered()) {
                 ImGui.setTooltip(tr(DirectorLang.Properties.EmbeddedContainer.SUGGESTED_DURATION_TOOLTIP));
             }
 
-            float[] delayBuf = { preset.getDelay() };
+            float delay = delayDragging ? delayEditValue : preset.getDelay();
+            float[] delayBuf = { delay };
             if (ImGui.sliderFloat(tr(DirectorLang.Properties.EmbeddedContainer.DEFAULT_DELAY), delayBuf, 0f, 10f, "%.1fs")) {
-                controller.setPresetDelay(container.getId(), delayBuf[0]);
+                delayDragging = true;
+                delayEditValue = delayBuf[0];
+            }
+            if (ImGui.isItemDeactivatedAfterEdit() && delayDragging) {
+                delayDragging = false;
+                if (Float.compare(delayEditValue, preset.getDelay()) != 0) {
+                    controller.setPresetDelay(container.getId(), delayEditValue);
+                }
             }
 
             if (ImGui.beginCombo(tr(DirectorLang.Properties.EmbeddedContainer.EASING_CURVE), com.director.core.animation.easing.EasingFunction.fromString(easingBuffer.get()).getDisplayName())) {
@@ -284,25 +331,52 @@ public class ContainerPropertiesPanel {
 
             ImGui.separator();
 
+            boolean onTimeline = com.director.core.DirectorServices.get().containerTimeline()
+                    .isContainerOnTimeline(container.getId());
+            boolean inGroup = container.getParent() != null;
+            boolean lockDisabled = onTimeline || inGroup;
             boolean locked = container.isLocked();
-            if (ImGui.checkbox(tr(DirectorLang.Properties.EmbeddedContainer.LOCKED), locked)) {
-                controller.setContainerLocked(container.getId(), !locked);
+            if (lockDisabled) ImGui.beginDisabled();
+            try {
+                if (ImGui.checkbox(tr(DirectorLang.Properties.EmbeddedContainer.LOCKED), locked) && !lockDisabled) {
+                    controller.setContainerLocked(container.getId(), !locked);
+                }
+            } finally {
+                if (lockDisabled) ImGui.endDisabled();
             }
-            if (ImGui.isItemHovered()) {
-                ImGui.setTooltip(tr(DirectorLang.Properties.EmbeddedContainer.LOCKED_TOOLTIP));
+            if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                if (onTimeline) {
+                    ImGui.setTooltip(tr(DirectorLang.ContainerPanel.Tree.LOCK_TIMELINE_TOOLTIP));
+                } else if (inGroup) {
+                    ImGui.setTooltip("组内容器的锁定状态由所属组统一控制");
+                } else {
+                    ImGui.setTooltip(tr(DirectorLang.Properties.EmbeddedContainer.LOCKED_TOOLTIP));
+                }
             }
 
             ImGui.sameLine();
 
+            boolean visibilityDisabled = onTimeline || locked;
             ContainerState currentState = container.getState();
             boolean isVisible = currentState == ContainerState.VISIBLE;
-            if (ImGui.checkbox(tr(DirectorLang.Properties.EmbeddedContainer.VISIBLE), isVisible)) {
-                controller.toggleContainerState(container.getId());
+            if (visibilityDisabled) ImGui.beginDisabled();
+            try {
+                if (ImGui.checkbox(tr(DirectorLang.Properties.EmbeddedContainer.VISIBLE), isVisible) && !visibilityDisabled) {
+                    controller.toggleContainerState(container.getId());
+                }
+            } finally {
+                if (visibilityDisabled) ImGui.endDisabled();
             }
-            if (ImGui.isItemHovered()) {
-                ImGui.setTooltip(isVisible
-                    ? tr(DirectorLang.Properties.EmbeddedContainer.HIDE_TOOLTIP)
-                    : tr(DirectorLang.Properties.EmbeddedContainer.SHOW_TOOLTIP));
+            if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                if (onTimeline) {
+                    ImGui.setTooltip(tr(DirectorLang.ContainerPanel.Tree.VISIBILITY_TIMELINE_TOOLTIP));
+                } else if (locked) {
+                    ImGui.setTooltip(tr(DirectorLang.ContainerPanel.Tree.VISIBILITY_LOCKED_TOOLTIP));
+                } else {
+                    ImGui.setTooltip(isVisible
+                        ? tr(DirectorLang.Properties.EmbeddedContainer.HIDE_TOOLTIP)
+                        : tr(DirectorLang.Properties.EmbeddedContainer.SHOW_TOOLTIP));
+                }
             }
         } finally {
             Card.end();

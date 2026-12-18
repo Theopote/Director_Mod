@@ -31,10 +31,14 @@ import java.util.Set;
  */
 class ContainerTreeRenderer {
 
-    // 右侧“锁/隐藏”图标区域：两枚 18×18 按钮，右侧留白避开滚动条
-    private static final float ICON_BUTTON_SIZE = 18.0f;
-    private static final float ICONS_REGION_WIDTH = ICON_BUTTON_SIZE * 2.0f; // 36
+    // 右侧“锁/隐藏”图标区域：按界面缩放动态计算的方形按钮，右侧留白避开滚动条
+    private static final float BASE_ICON_BUTTON_SIZE = 18.0f;
     private static final float ICON_RIGHT_MARGIN = 6.0f; // 与滚动条拉开距离，避免抢点击
+    private static final int INLINE_COUNT_COLOR = 0xFF8A92A4;
+
+    private static float iconButtonSize() {
+        return Math.max(BASE_ICON_BUTTON_SIZE, UITheme.scaled(BASE_ICON_BUTTON_SIZE));
+    }
     /** 图标区起始偏移至少保留此宽度才绘制行内控制；深层子节点额外保留缩进空间。 */
     private static final float MIN_LABEL_WIDTH_FOR_ICONS = 80.0f;
     private static final float TREE_NODE_INNER_SPACING = 2.0f; // 树节点内部间距（箭头和文本之间），更紧凑
@@ -88,22 +92,28 @@ class ContainerTreeRenderer {
     private Set<java.util.UUID> timelineContainerIds = Set.of();
     private boolean searching;
 
-    private boolean collectMatches(Container container, String query) {
-        boolean matches = container.getName().toLowerCase(java.util.Locale.ROOT).contains(query);
+    private boolean collectMatches(Container container, String query, boolean timelineOnly) {
+        boolean nameOk = query.isEmpty() || container.getName().toLowerCase(java.util.Locale.ROOT).contains(query);
+        boolean timelineOk = !timelineOnly || timelineContainerIds.contains(container.getId());
+        boolean matches = nameOk && timelineOk;
         for (Container child : container.getChildren()) {
-            matches |= collectMatches(child, query);
+            matches |= collectMatches(child, query, timelineOnly);
         }
         if (matches) searchMatches.add(container.getId());
         return matches;
     }
 
     void renderTree(List<Container> roots, String search, Set<java.util.UUID> timelineContainerIds) {
+        renderTree(roots, search, timelineContainerIds, false);
+    }
+
+    void renderTree(List<Container> roots, String search, Set<java.util.UUID> timelineContainerIds, boolean timelineOnly) {
         this.timelineContainerIds = timelineContainerIds;
         String query = search.strip().toLowerCase(java.util.Locale.ROOT);
-        searching = !query.isEmpty();
+        searching = !query.isEmpty() || timelineOnly;
         searchMatches.clear();
         if (searching && roots != null) {
-            for (Container root : roots) collectMatches(root, query);
+            for (Container root : roots) collectMatches(root, query, timelineOnly);
         }
         float spacingX = ImGui.getStyle().getItemSpacing().x;
         ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing, spacingX, ROW_SPACING);
@@ -267,19 +277,21 @@ class ContainerTreeRenderer {
                 drawColorTagBar(tagColor, rowMin, rowMax);
             }
 
-            // 在同一行右侧绘制图标（右对齐）
+            // 在同一行右侧绘制图标（右对齐，宽度随当前界面缩放同步调整）
             // 组内子节点只显示独立可见性开关；锁定状态继续由组级联。
+            float iconBtnSize = iconButtonSize();
+            float iconsRegionWidth = iconBtnSize * 2.0f + ImGui.getStyle().getItemSpacing().x;
             float contentMaxX = ImGui.getContentRegionMaxX();
             float cursorStartX = ImGui.getCursorStartPosX();
-            float iconRegionStart = contentMaxX - cursorStartX - ICONS_REGION_WIDTH - ICON_RIGHT_MARGIN;
+            float iconRegionStart = contentMaxX - cursorStartX - iconsRegionWidth - ICON_RIGHT_MARGIN;
             iconRegionStart = Math.max(0, iconRegionStart);
 
             boolean isInGroup = container.getParent() != null;
             boolean showLockIcon = !isInGroup;
             boolean allowIcons = iconRegionStart >= MIN_LABEL_WIDTH_FOR_ICONS + container.getDepth() * 12.0f;
 
-            if (isOnTimeline && isRowVisible) {
-                drawTimelineBadge(label, rowMin, rowMax, iconRegionStart, allowIcons);
+            if (isRowVisible) {
+                drawInlineCountAndTimelineBadge(container, label, isOnTimeline, rowMin, rowMax, iconRegionStart, allowIcons);
             }
 
             IconClickState iconClickState;
@@ -289,16 +301,16 @@ class ContainerTreeRenderer {
                     drawNameButtonsSeparator(iconRegionStart, rowMin, rowMax);
                 }
                 ImGui.sameLine(iconRegionStart);
-                iconClickState = renderContainerControlIcons(container, isOnTimeline, showLockIcon, iconRegionStart);
-                iconHovered = ImGui.isItemHovered();
+                iconClickState = renderContainerControlIcons(container, isOnTimeline, showLockIcon, iconRegionStart, iconBtnSize);
+                iconHovered = iconClickState.hovered;
             } else {
-                iconClickState = new IconClickState(false, false);
+                iconClickState = new IconClickState(false, false, false);
                 iconHovered = false;
             }
 
             // 检测图标是否被点击（在节点点击检测之前）
             boolean iconClicked = iconClickState.lockClicked || iconClickState.visibilityClicked;
-            
+
             // 优先响应图标点击，立即处理
             if (iconClicked) {
                 interactionHandler.handleIconClicks(container,
@@ -306,17 +318,16 @@ class ContainerTreeRenderer {
                         iconClickState.visibilityClicked);
             }
 
-            // 如果图标被点击或悬停，不处理节点点击（避免冲突）
-            // 图标悬停时，即使节点也被悬停，也不处理节点点击
+            // 如果图标被点击或悬停，不处理节点点击与整行 Tooltip（避免冲掉锁/眼睛按钮的提示）
             boolean suppressNodeClick = iconClicked || iconHovered || dragSourceActive;
             interactionHandler.handleNodeInteraction(
                     container,
-                    isHovered && !iconHovered,  // 节点悬停但不包括图标悬停
+                    isHovered && !iconHovered,
                     !suppressNodeClick && isLeftClicked,
                     isDoubleClicked
             );
 
-            if (isHovered) {
+            if (isHovered && !iconHovered) {
                 renderTooltip(container, isOnTimeline);
             }
 
@@ -394,37 +405,50 @@ class ContainerTreeRenderer {
         dl.addLine(separatorX, itemMin.y, separatorX, itemMax.y, NAME_BUTTONS_SEPARATOR_COLOR, NAME_BUTTONS_SEPARATOR_THICKNESS);
     }
 
-    private void drawTimelineBadge(String rowLabel,
-                                   imgui.ImVec2 rowMin,
-                                   imgui.ImVec2 rowMax,
-                                   float iconRegionStartLocalX,
-                                   boolean reserveIconRegion) {
-        final String badgeIcon = Icons.TIMELINE;
+    /**
+     * 在名称右侧绘制轻量计数（组显示子项数，容器显示方块数）及可选的时间线徽章，均受右侧控制区边界约束。
+     */
+    private void drawInlineCountAndTimelineBadge(Container container,
+                                                 String rowLabel,
+                                                 boolean isOnTimeline,
+                                                 imgui.ImVec2 rowMin,
+                                                 imgui.ImVec2 rowMax,
+                                                 float iconRegionStartLocalX,
+                                                 boolean reserveIconRegion) {
         ImDrawList drawList = ImGui.getWindowDrawList();
         imgui.ImVec2 labelSize = ImGui.calcTextSize(rowLabel);
-        imgui.ImVec2 badgeIconSize = ImGui.calcTextSize(badgeIcon);
-
-        float badgePaddingX = 4.0f;
-        float badgeHeight = Math.min(17.0f, Math.max(14.0f, rowMax.y - rowMin.y - 4.0f));
-        float badgeWidth = Math.max(badgeHeight, badgeIconSize.x + badgePaddingX * 2.0f);
-        float badgeX = rowMin.x + labelSize.x + 28.0f;
-        float badgeY = rowMin.y + (rowMax.y - rowMin.y - badgeHeight) * 0.5f;
-
         float rightLimit = reserveIconRegion
             ? ImGui.getWindowPosX() + iconRegionStartLocalX - NAME_BUTTONS_SEPARATOR_PADDING - 4.0f
             : rowMax.x - 6.0f;
-        if (badgeX + badgeWidth > rightLimit) {
-            badgeX = rightLimit - badgeWidth;
-        }
-        if (badgeX < rowMin.x + 12.0f) {
-            return;
+
+        float badgeLeft = rightLimit;
+        if (isOnTimeline) {
+            final String badgeIcon = Icons.TIMELINE;
+            imgui.ImVec2 badgeIconSize = ImGui.calcTextSize(badgeIcon);
+            float badgePaddingX = 4.0f;
+            float badgeHeight = Math.max(14.0f, rowMax.y - rowMin.y - 4.0f);
+            float badgeWidth = Math.max(badgeHeight, badgeIconSize.x + badgePaddingX * 2.0f);
+            float badgeX = rightLimit - badgeWidth;
+            float badgeY = rowMin.y + (rowMax.y - rowMin.y - badgeHeight) * 0.5f;
+            if (badgeX >= rowMin.x + 12.0f) {
+                drawList.addRectFilled(badgeX, badgeY, badgeX + badgeWidth, badgeY + badgeHeight, TIMELINE_BADGE_BG, 3.0f);
+                drawList.addRect(badgeX, badgeY, badgeX + badgeWidth, badgeY + badgeHeight, TIMELINE_BADGE_BORDER, 3.0f, 0, 1.0f);
+                drawList.addText(badgeX + (badgeWidth - badgeIconSize.x) * 0.5f,
+                    badgeY + (badgeHeight - badgeIconSize.y) * 0.5f,
+                    TIMELINE_BADGE_ICON, badgeIcon);
+                badgeLeft = badgeX - 5.0f;
+            }
         }
 
-        drawList.addRectFilled(badgeX, badgeY, badgeX + badgeWidth, badgeY + badgeHeight, TIMELINE_BADGE_BG, 3.0f);
-        drawList.addRect(badgeX, badgeY, badgeX + badgeWidth, badgeY + badgeHeight, TIMELINE_BADGE_BORDER, 3.0f, 0, 1.0f);
-        drawList.addText(badgeX + (badgeWidth - badgeIconSize.x) * 0.5f,
-            badgeY + (badgeHeight - badgeIconSize.y) * 0.5f,
-            TIMELINE_BADGE_ICON, badgeIcon);
+        String countText = container.getType() == com.director.core.container.ContainerType.GROUP
+            ? "(" + container.getChildren().size() + ")"
+            : "(" + container.getBlockCount() + ")";
+        imgui.ImVec2 countSize = ImGui.calcTextSize(countText);
+        float countX = rowMin.x + labelSize.x + 28.0f;
+        if (countX + countSize.x <= badgeLeft) {
+            float countY = rowMin.y + (rowMax.y - rowMin.y - countSize.y) * 0.5f;
+            drawList.addText(countX, countY, INLINE_COUNT_COLOR, countText);
+        }
     }
 
     private void pushTextColor(int abgr) {
@@ -462,13 +486,13 @@ class ContainerTreeRenderer {
      * 锁定/可见性图标：InvisibleButton 作命中区 + DrawList 绘制图标。
      * 用 isItemClicked 检测点击；当 ImGui 把 click 判给行时，用 isMouseClicked+rect 显式命中，确保事件能路由到按钮并 consume，不触发行选择。
      */
-        private IconClickState renderContainerControlIcons(Container container, boolean isOnTimeline,
-            boolean showLock, float iconRegionStart) {
+    private IconClickState renderContainerControlIcons(Container container, boolean isOnTimeline,
+            boolean showLock, float iconRegionStart, float iconBtnSize) {
         ImGui.pushID("Icons");
         boolean lockClicked = false;
         boolean visibilityClicked = false;
-        boolean lockHovered;
-        boolean visibilityHovered;
+        boolean lockHovered = false;
+        boolean visibilityHovered = false;
         ImDrawList drawList = ImGui.getWindowDrawList();
         float mx = ImGui.getMousePosX();
         float my = ImGui.getMousePosY();
@@ -482,12 +506,12 @@ class ContainerTreeRenderer {
                 int lockColor = container.isLocked() ? LOCKED_COLOR : LOCKED_DISABLED_COLOR;
                 if (isOnTimeline) ImGui.beginDisabled();
                 try {
-                    ImGui.invisibleButton("lock_btn", ICON_BUTTON_SIZE, ICON_BUTTON_SIZE);
+                    ImGui.invisibleButton("lock_btn", iconBtnSize, iconBtnSize);
                     lockMin = ImGui.getItemRectMin();
                     lockMax = ImGui.getItemRectMax();
                     lockClicked = ImGui.isItemClicked(ImGuiMouseButton.Left)
                         || (!isOnTimeline && ImGui.isMouseClicked(ImGuiMouseButton.Left) && rectContainsScreen(lockMin, lockMax, mx, my));
-                    lockHovered = ImGui.isItemHovered();
+                    lockHovered = ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled);
                 } finally {
                     if (isOnTimeline) {
                         ImGui.endDisabled();
@@ -504,7 +528,7 @@ class ContainerTreeRenderer {
             }
 
             if (showLock) ImGui.sameLine();
-            else ImGui.sameLine(iconRegionStart + ICON_BUTTON_SIZE + ImGui.getStyle().getItemSpacing().x);
+            else ImGui.sameLine(iconRegionStart + iconBtnSize + ImGui.getStyle().getItemSpacing().x);
             boolean isLocallyHidden = container.getState() == com.director.core.container.ContainerState.HIDDEN;
             String visIcon = isLocallyHidden ? Icons.INVISIBLE : Icons.VISIBLE;
             boolean visibilityTimelineControlled = interactionHandler.isTimelineControlled(container);
@@ -516,7 +540,7 @@ class ContainerTreeRenderer {
                 ImGui.beginDisabled();
             }
             try {
-                ImGui.invisibleButton("vis_btn", ICON_BUTTON_SIZE, ICON_BUTTON_SIZE);
+                ImGui.invisibleButton("vis_btn", iconBtnSize, iconBtnSize);
                 visMin = ImGui.getItemRectMin();
                 visMax = ImGui.getItemRectMax();
                 visibilityClicked = !visibilityDisabled && (ImGui.isItemClicked(ImGuiMouseButton.Left)
@@ -544,7 +568,7 @@ class ContainerTreeRenderer {
             ImGui.popID();
         }
 
-        return new IconClickState(lockClicked, visibilityClicked);
+        return new IconClickState(lockClicked, visibilityClicked, lockHovered || visibilityHovered);
     }
 
     /** 屏幕坐标 rect 包含点 (mx,my)：与 getItemRectMin/Max 同系，用于显式命中以绕过 ImGui 把 click 判给行的情况。 */
@@ -607,7 +631,7 @@ class ContainerTreeRenderer {
         return onTimeline ? UITheme.DarkTheme.LIST_ROW_BG_TIMELINE : UITheme.DarkTheme.LIST_ROW_BG;
     }
 
-    private record IconClickState(boolean lockClicked, boolean visibilityClicked) {
+    private record IconClickState(boolean lockClicked, boolean visibilityClicked, boolean hovered) {
     }
 
     private record VisibleRow(Container container, int depth) {

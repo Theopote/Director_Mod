@@ -70,7 +70,7 @@ public class ContainerDialogs {
                 ImGui.checkbox(tr("gui.director.container.erase.accept"), acknowledged);
                 if (erase.count() >= 1024) ImGui.checkbox(tr("gui.director.container.erase.large"), largeConfirmed);
             }
-            if (ImGui.button(tr(DirectorLang.Common.CANCEL), 140, 0)) {
+            if (ImGui.button(tr(DirectorLang.Common.CANCEL), com.director.ui.theme.UITheme.scaled(140f), 0)) {
                 erase = null;
                 ImGui.closeCurrentPopup();
             }
@@ -81,7 +81,7 @@ public class ContainerDialogs {
                 if (!enabled) ImGui.beginDisabled();
                 ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, .75f, .12f, .1f, 1f);
                 try {
-                    if (ImGui.button(tr("gui.director.container.erase.confirm"), 190, 0) && enabled) {
+                    if (ImGui.button(tr("gui.director.container.erase.confirm"), com.director.ui.theme.UITheme.scaled(190f), 0) && enabled) {
                         controller.erase(erase);
                         erase = null;
                         ImGui.closeCurrentPopup();
@@ -110,14 +110,14 @@ public class ContainerDialogs {
         if (ImGui.beginPopupModal("ConfirmClearAll", ImGuiWindowFlags.AlwaysAutoResize)) {
             ImGui.text(Icons.WARNING + " " + tr(DirectorLang.ContainerPanel.Dialog.CLEAR_ALL_CONFIRM));
             ImGui.separator();
-            if (ImGui.button(tr(DirectorLang.Common.OK), 120, 0)) {
+            if (ImGui.button(tr(DirectorLang.Common.OK), com.director.ui.theme.UITheme.scaled(120f), 0)) {
                 if (onConfirm != null) {
                     onConfirm.run();
                 }
                 ImGui.closeCurrentPopup();
             }
             ImGui.sameLine();
-            if (ImGui.button(tr(DirectorLang.Common.CANCEL), 120, 0)) {
+            if (ImGui.button(tr(DirectorLang.Common.CANCEL), com.director.ui.theme.UITheme.scaled(120f), 0)) {
                 ImGui.closeCurrentPopup();
             }
             ImGui.endPopup();
@@ -130,14 +130,14 @@ public class ContainerDialogs {
         if (ImGui.beginPopupModal(tr(DirectorLang.ContainerPanel.ContextMenu.RELEASE_CONTAINER) + "###ConfirmDeletion", ImGuiWindowFlags.AlwaysAutoResize)) {
             ImGui.text(Icons.WARNING + " " + tr(DirectorLang.ContainerPanel.Dialog.DELETE_CONFIRM));
             ImGui.separator();
-            if (ImGui.button(tr(DirectorLang.ContainerPanel.Dialog.CONFIRM_DELETE), 120, 0)) {
+            if (ImGui.button(tr(DirectorLang.ContainerPanel.Dialog.CONFIRM_DELETE), com.director.ui.theme.UITheme.scaled(120f), 0)) {
                 LOGGER.info("[ContainerDialogs] delete confirmed");
                 controller.deleteSelectedContainers();
                 state.setPendingDeletionRequested(false);
                 ImGui.closeCurrentPopup();
             }
             ImGui.sameLine();
-            if (ImGui.button(tr(DirectorLang.Common.CANCEL), 120, 0)) {
+            if (ImGui.button(tr(DirectorLang.Common.CANCEL), com.director.ui.theme.UITheme.scaled(120f), 0)) {
                 LOGGER.info("[ContainerDialogs] delete cancelled");
                 state.setPendingDeletionRequested(false);
                 ImGui.closeCurrentPopup();

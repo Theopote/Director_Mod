@@ -126,13 +126,15 @@ public class ContainerToolbar {
             controller.intakeCurrentSelection();
         }
         if (!canIntake) ImGui.endDisabled();
-        if (ImGui.isItemHovered()) {
+        if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
             if (!hasSelection) {
                 ImGui.setTooltip(tr(DirectorLang.ContainerPanel.Toolbar.TOOLTIP_SELECT_CONTAINER_FIRST));
             } else if (isGroup) {
                 ImGui.setTooltip(tr(DirectorLang.ContainerPanel.Toolbar.TOOLTIP_GROUP_NO_INTAKE));
             } else if (timelineControlled) {
                 ImGui.setTooltip(tr(DirectorLang.ContainerPanel.Toolbar.TOOLTIP_TIMELINE_NO_INTAKE));
+            } else if (selectedContainer.isLocked()) {
+                ImGui.setTooltip(tr(DirectorLang.ContainerPanel.Tree.VISIBILITY_LOCKED_TOOLTIP));
             } else if (!hasMinecraftSelection) {
                 ImGui.setTooltip(tr(DirectorLang.ContainerPanel.Toolbar.TOOLTIP_SELECT_BLOCKS_MC));
             } else {
@@ -156,13 +158,15 @@ public class ContainerToolbar {
             }
         }
         if (!hasSelection || isGroup || timelineControlled || selectedContainer.isLocked()) ImGui.endDisabled();
-        if (ImGui.isItemHovered()) {
+        if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
             if (!hasSelection) {
                 ImGui.setTooltip(tr(DirectorLang.ContainerPanel.Toolbar.TOOLTIP_SELECT_CONTAINER_FIRST));
             } else if (isGroup) {
                 ImGui.setTooltip(tr(DirectorLang.ContainerPanel.Toolbar.TOOLTIP_GROUP_NO_LIVE_INTAKE));
             } else if (timelineControlled) {
                 ImGui.setTooltip(tr(DirectorLang.ContainerPanel.Toolbar.TOOLTIP_TIMELINE_NO_LIVE_INTAKE));
+            } else if (selectedContainer.isLocked()) {
+                ImGui.setTooltip(tr(DirectorLang.ContainerPanel.Tree.VISIBILITY_LOCKED_TOOLTIP));
             }
         }
 

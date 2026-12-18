@@ -45,8 +45,12 @@ public class ContainerPanel extends AbstractPanel implements ContainerManager.Co
     private static final int SPLITTER_SHADOW_COLOR = 0x10FFFFFF;
     private static final String SPLITTER_ID = "ContainerPanelSplitter";
 
-    // 右侧属性面板折叠把手宽度（紧凑）
-    private static final float PROPERTIES_HANDLE_WIDTH = 22.0f;
+    // 右侧属性面板折叠把手基准宽度（随界面缩放自适应）
+    private static final float BASE_PROPERTIES_HANDLE_WIDTH = 22.0f;
+
+    private static float propertiesHandleWidth() {
+        return Math.max(BASE_PROPERTIES_HANDLE_WIDTH, com.director.ui.theme.UITheme.scaled(BASE_PROPERTIES_HANDLE_WIDTH));
+    }
     /** 折叠把手内箭头颜色（ARGB），与容器树锁/可见性图标同一体系。 */
     private static final int HANDLE_CHEVRON_COLOR = 0xFFC0C0C0;
 
@@ -254,7 +258,8 @@ public class ContainerPanel extends AbstractPanel implements ContainerManager.Co
     }
 
     private void renderCollapsedLayout(float windowWidth, float availableHeight) {
-        float leftWidth = Math.max(0, windowWidth - PROPERTIES_HANDLE_WIDTH);
+        float handleW = propertiesHandleWidth();
+        float leftWidth = Math.max(0, windowWidth - handleW);
 
         if (ImGui.beginChild("ContainerTreeChild", leftWidth, availableHeight, true)) {
             treeView.render();
@@ -265,10 +270,10 @@ public class ContainerPanel extends AbstractPanel implements ContainerManager.Co
 
         // 右侧把手：InvisibleButton 作命中区 + DrawList 按 icon 包围盒与 rect 中心对齐绘制，
         // 与容器树锁/可见性图标一致；避免箭头按文字 baseline 对齐导致与按钮不同轴。
-        if (ImGui.beginChild("PropertiesHandleChild", PROPERTIES_HANDLE_WIDTH, availableHeight, true)) {
+        if (ImGui.beginChild("PropertiesHandleChild", handleW, availableHeight, true)) {
             float contentW = ImGui.getContentRegionAvailX();
             float contentH = ImGui.getContentRegionAvailY();
-            float btnSize = Math.min(PROPERTIES_HANDLE_WIDTH - 4.0f, Math.min(contentW, contentH));
+            float btnSize = Math.min(handleW - 4.0f, Math.min(contentW, contentH));
             float offX = Math.max(0, (contentW - btnSize) * 0.5f);
             float offY = Math.max(0, (contentH - btnSize) * 0.5f);
             ImGui.setCursorPos(offX, offY);
@@ -405,7 +410,7 @@ public class ContainerPanel extends AbstractPanel implements ContainerManager.Co
         ImGui.textDisabled("属性");
         ImGui.sameLine();
         float lineH = ImGui.getFrameHeight();
-        float cbh = 18f;
+        float cbh = Math.max(18f, com.director.ui.theme.UITheme.scaled(18f));
         ImGui.setCursorPosY(ImGui.getCursorPosY() + Math.max(0, (lineH - cbh) * 0.5f));
         if (ImGui.invisibleButton("##collapsePropertiesTop", cbh, cbh)) {
             togglePropertiesCollapsed();
