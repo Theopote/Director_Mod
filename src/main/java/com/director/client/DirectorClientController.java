@@ -17,11 +17,7 @@ public class DirectorClientController {
     
     private static volatile DirectorClientController instance;
     private final MinecraftClient client;
-    
-    private boolean directorModeActive = false;
-    /** True while at least one cleanup step from a previous deactivate still needs retry. */
-    private boolean cleanupPending = false;
-    private DirectorModeCleanup.Pending pendingSteps = DirectorModeCleanup.Pending.none();
+    private final DirectorModeSession session = new DirectorModeSession();
     private long lastDeactivateLogMs = 0L;
     
     private DirectorClientController() {
@@ -39,6 +35,11 @@ public class DirectorClientController {
         }
         return instance;
     }
+
+    /** Package-visible for lifecycle unit tests without Minecraft. */
+    DirectorModeSession session() {
+        return session;
+    }
     
     /**
      * 激活Director模式.
@@ -46,20 +47,21 @@ public class DirectorClientController {
      * while keeping any still-failed steps marked pending.
      */
     public void activateDirectorMode() {
-        if (directorModeActive || client.player == null) {
+        if (session.isActive() || client.player == null) {
             return;
         }
         
         try {
-            if (cleanupPending) {
-                retryPendingCleanup();
-                if (cleanupPending) {
+            if (session.needsPendingRetryBeforeActivate()) {
+                runCleanupAttempt(session.beginPendingRetry());
+                if (session.isCleanupPending()) {
+                    DirectorModeCleanup.Pending p = session.pendingSteps();
                     DirectorMod.LOGGER.warn(
                             "[Director] Activating with unfinished cleanup still pending (selection={}, input={}, season={})",
-                            pendingSteps.selection(), pendingSteps.input(), pendingSteps.season());
+                            p.selection(), p.input(), p.season());
                 }
             }
-            directorModeActive = true;
+            session.markActive();
             DirectorMod.LOGGER.info("Director模式已激活 - 十字星已隐藏，游戏交互已禁用");
             
         } catch (Exception e) {
@@ -69,32 +71,26 @@ public class DirectorClientController {
     
     public void deactivateDirectorMode() {
         // UI 打开期间：不要允许外部系统（相机 owner 切换 / 鼠标输入）反复停用模式。
-        if (client != null && client.currentScreen instanceof DirectorScreen) {
-            return; // soft-deactivate ignored while UI is open
+        if (DirectorModeSession.shouldIgnoreSoftDeactivate(
+                client != null && client.currentScreen instanceof DirectorScreen)) {
+            return;
         }
         forceDeactivateDirectorMode();
     }
 
     /**
      * 强制停用 Director 模式：用于真正退出导演模式/关闭 UI。
-     * Cleanup steps are independent; failed steps stay in {@link #pendingSteps} for limited retries.
+     * Active→Inactive runs a full cleanup; Inactive+Pending retries only failed steps.
      */
     public void forceDeactivateDirectorMode() {
-        if (!directorModeActive && !cleanupPending) {
+        DirectorModeSession.CleanupAttempt attempt = session.beginForceDeactivate();
+        if (!attempt.shouldRun()) {
             return;
         }
 
-        directorModeActive = false;
-        DirectorModeCleanup.Pending attempt = cleanupPending ? pendingSteps : DirectorModeCleanup.Pending.all();
-        applyCleanupResult(DirectorModeCleanup.run(
-                attempt,
-                this::cleanupSelectionTool,
-                this::restoreInputDefaults,
-                this::clearSeasonEffects,
-                DirectorMod.LOGGER),
-                attempt);
+        runCleanupAttempt(attempt);
 
-        if (!cleanupPending) {
+        if (!session.isCleanupPending()) {
             long now = System.currentTimeMillis();
             if (now - lastDeactivateLogMs > 2000L) {
                 lastDeactivateLogMs = now;
@@ -104,58 +100,66 @@ public class DirectorClientController {
     }
 
     /**
-     * World leave / disconnect: one limited retry, then abandon world-scoped season pending
-     * so old-world cleanup cannot run against a new world.
+     * Disconnect cleanup:
+     * <ul>
+     *   <li>Client-level: input restore + selection deactivate (always attempted)</li>
+     *   <li>World-level: season clear once if world still present, then abandoned</li>
+     *   <li>Never carries pending world cleanup into the next world</li>
+     * </ul>
      */
     public void onClientDisconnect() {
-        directorModeActive = false;
-        if (cleanupPending) {
-            retryPendingCleanup();
+        DirectorModeSession.DisconnectPlan plan = session.beginDisconnect();
+
+        DirectorModeCleanup.Result clientLevel = DirectorModeCleanup.run(
+                plan.clientLevelSteps(),
+                this::cleanupSelectionTool,
+                this::restoreInputDefaults,
+                () -> {},
+                DirectorMod.LOGGER);
+
+        if (!clientLevel.inputOk()) {
+            DirectorMod.LOGGER.warn(
+                    "[Director] Input restore failed on disconnect; abandoning client-level pending (no cross-world retry)");
+            // Best-effort second attempt — still client-level, safe without a world.
+            try {
+                restoreInputDefaults();
+            } catch (Exception e) {
+                DirectorMod.LOGGER.warn("[Director] Second input restore attempt on disconnect failed", e);
+            }
         }
-        // Always attempt input/selection once more; abandon season for the old world.
-        DirectorModeCleanup.Pending abandonSeason = cleanupPending
-                ? pendingSteps.withoutSeason()
-                : new DirectorModeCleanup.Pending(true, true, false);
-        if (abandonSeason.any()) {
-            applyCleanupResult(DirectorModeCleanup.run(
-                    abandonSeason,
-                    this::cleanupSelectionTool,
-                    this::restoreInputDefaults,
-                    () -> {},
-                    DirectorMod.LOGGER),
-                    abandonSeason);
+        if (!clientLevel.selectionOk()) {
+            DirectorMod.LOGGER.warn(
+                    "[Director] Selection cleanup failed on disconnect; abandoning (world-scoped selection must not carry over)");
         }
-        // Season for the previous world must not carry over.
-        pendingSteps = pendingSteps.withoutSeason();
-        if (!pendingSteps.any()) {
-            cleanupPending = false;
-            pendingSteps = DirectorModeCleanup.Pending.none();
-        } else {
-            cleanupPending = true;
+
+        if (plan.attemptSeasonIfWorldPresent()) {
+            if (client != null && client.world != null) {
+                try {
+                    clearSeasonEffects();
+                } catch (Exception e) {
+                    DirectorMod.LOGGER.warn(
+                            "[Director] Season clear on disconnect failed; abandoning world-scoped season pending", e);
+                }
+            } else {
+                DirectorMod.LOGGER.info(
+                        "[Director] No world on disconnect; abandoning season cleanup (world-scoped)");
+            }
         }
-        // Final: drop any remaining pending — disconnect ends this world's lifecycle.
-        cleanupPending = false;
-        pendingSteps = DirectorModeCleanup.Pending.none();
+
+        session.clearAllPending();
     }
 
-    private void retryPendingCleanup() {
-        if (!cleanupPending || !pendingSteps.any()) {
-            cleanupPending = false;
-            pendingSteps = DirectorModeCleanup.Pending.none();
+    private void runCleanupAttempt(DirectorModeSession.CleanupAttempt attempt) {
+        if (!attempt.shouldRun()) {
             return;
         }
-        applyCleanupResult(DirectorModeCleanup.run(
-                pendingSteps,
+        DirectorModeCleanup.Result result = DirectorModeCleanup.run(
+                attempt.steps(),
                 this::cleanupSelectionTool,
                 this::restoreInputDefaults,
                 this::clearSeasonEffects,
-                DirectorMod.LOGGER),
-                pendingSteps);
-    }
-
-    private void applyCleanupResult(DirectorModeCleanup.Result result, DirectorModeCleanup.Pending attempted) {
-        pendingSteps = result.nextPending(attempted);
-        cleanupPending = pendingSteps.any();
+                DirectorMod.LOGGER);
+        session.applyCleanupResult(result, attempt.steps());
     }
 
     private void cleanupSelectionTool() {
@@ -182,33 +186,30 @@ public class DirectorClientController {
     }
 
     public boolean isCleanupPending() {
-        return cleanupPending;
-    }
-
-    DirectorModeCleanup.Pending pendingStepsForTest() {
-        return pendingSteps;
+        return session.isCleanupPending();
     }
     
     public boolean shouldHideCrosshair() {
         if (client != null && client.currentScreen instanceof DirectorScreen) {
             return true;
         }
-        return directorModeActive;
+        return session.isActive();
     }
     
     public boolean shouldDisableBlockInteraction() {
         if (client != null && client.currentScreen instanceof DirectorScreen) {
             return true;
         }
-        return directorModeActive;
+        return session.isActive();
     }
     
     public boolean isDirectorModeActive() {
-        return directorModeActive;
+        return session.isActive();
     }
 
     public void setHideCrosshair(boolean hide) {
-        if (client != null && client.currentScreen instanceof DirectorScreen) {
+        if (DirectorModeSession.shouldIgnoreSoftDeactivate(
+                client != null && client.currentScreen instanceof DirectorScreen)) {
             return;
         }
         if (hide) {

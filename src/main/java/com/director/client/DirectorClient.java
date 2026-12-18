@@ -288,7 +288,9 @@ public class DirectorClient implements ClientModInitializer {
                 useKeyEdge.reset();
                 return;
             }
-            boolean pressed = client.options.useKey.isPressed();
+            // Prefer physical GLFW state for the bound Use key — KeyBinding.isPressed() can
+            // report false while a Screen/ImGui holds input even if the user still holds the key.
+            boolean pressed = UseKeyPhysicalState.isUseKeyDown(client);
             if (client.currentScreen != null) {
                 useKeyEdge.noteHeldWhileBlocked(pressed);
                 return;
