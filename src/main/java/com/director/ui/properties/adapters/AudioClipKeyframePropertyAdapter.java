@@ -1,83 +1,160 @@
 package com.director.ui.properties.adapters;
 
 import com.director.core.DirectorServices;
+import com.director.export.video.VideoExportManager;
+import com.director.timeline.model.TimelineClip;
+import com.director.timeline.model.TimelineInterpolation;
+import com.director.timeline.model.TimelineModel;
+import com.director.timeline.model.TimelineTrack;
+import com.director.timeline.model.TrackType;
+import com.director.timeline.model.audio.AudioClipKeyframe;
+import com.director.ui.feedback.InlineNotice;
 import com.director.ui.properties.IPropertyAdapter;
 import com.director.ui.properties.PropertyRow;
 import com.director.ui.theme.UITheme;
-import com.director.timeline.model.TimelineInterpolation;
-import com.director.timeline.model.TimelineClip;
-import com.director.timeline.model.TimelineModel;
-import com.director.timeline.model.TimelineTrack;
-import com.director.timeline.model.audio.AudioClipKeyframe;
+import com.director.ui.timeline.commands.ChangeClipKeyframeInterpolationCommand;
+import com.director.ui.timeline.commands.MoveClipKeyframeCommand;
+import com.director.ui.timeline.commands.StateChangeCommand;
+import com.director.ui.timeline.commands.TimelineCommandBridge;
 import imgui.ImGui;
 import imgui.type.ImInt;
 
 /**
- * Property adapter for audio clip volume keyframes.
+ * 音频片段音量关键帧属性适配器。
  */
 public class AudioClipKeyframePropertyAdapter implements IPropertyAdapter<AudioClipKeyframe> {
+
+    private AudioClipKeyframe dragKey;
+    private float dragStartTime = Float.NaN;
+    private float dragStartVolume = Float.NaN;
+
     @Override
     public boolean renderProperties(AudioClipKeyframe keyframe) {
         if (keyframe == null) {
-            UITheme.label("No keyframe selected", UITheme.DarkTheme.TEXT_DISABLED);
+            dragKey = null;
+            dragStartTime = Float.NaN;
+            dragStartVolume = Float.NaN;
+            UITheme.label("未选中音量关键帧", UITheme.DarkTheme.TEXT_DISABLED);
             return false;
         }
 
-        boolean modified = false;
-        UITheme.title("Volume Keyframe");
+        if (dragKey != keyframe) {
+            dragKey = keyframe;
+            dragStartTime = Float.NaN;
+            dragStartVolume = Float.NaN;
+        }
 
-        float[] time = {keyframe.getTime()};
-        PropertyRow.field("Time");
-        if (ImGui.dragFloat("##Time (s)", time, 0.01f, 0.0f, Float.MAX_VALUE, "%.3f s")) {
-            // ⭐ 正确移动：需要通过所属 clip 进行 moveKeyframe()，否则 clipKeyframes 列表不会重新排序
-            TimelineClip owner = findOwnerClip(keyframe);
-            if (owner != null) {
-                owner.moveKeyframe(keyframe, time[0]);
-                TimelineModel model = DirectorServices.get().containerTimeline()
-                        .getTimelineModel();
+        TimelineModel model = DirectorServices.get().containerTimeline().getTimelineModel();
+        TimelineClip owner = findOwnerClip(model, keyframe);
+        TimelineTrack ownerTrack = (model != null && owner != null) ? model.findTrackForClip(owner) : null;
+
+        boolean trackLocked = ownerTrack != null && ownerTrack.isLocked();
+        boolean playing = model != null && model.isPlaying();
+        boolean scrubbing = model != null && model.isScrubbing();
+        boolean exporting = VideoExportManager.getInstance().isExporting();
+        boolean locked = trackLocked || playing || scrubbing || exporting;
+
+        boolean modified = false;
+        UITheme.title(TrackType.AUDIO.getIcon() + " 音量关键帧");
+
+        if (locked) {
+            InlineNotice.drawReason(trackLocked ? "音频轨道已锁定，当前不可编辑"
+                    : exporting ? "视频导出进行中，当前不可编辑"
+                    : playing ? "播放进行中，当前不可编辑"
+                    : "正在拖动播放头，当前不可编辑");
+        }
+
+        float minTime = owner != null ? owner.getStartTime() : 0.0f;
+        float maxTime = owner != null ? Math.max(owner.getStartTime(), owner.getEndTime()) : 100000.0f;
+
+        ImGui.beginDisabled(locked);
+        try {
+            float[] time = { keyframe.getTime() };
+            PropertyRow.field("时间");
+            if (ImGui.dragFloat("##时间(秒)", time, 0.01f, minTime, maxTime, "%.3f s") && Float.isFinite(time[0])) {
+                if (!Float.isFinite(dragStartTime)) {
+                    dragStartTime = keyframe.getTime();
+                }
+                float clamped = Math.max(minTime, Math.min(maxTime, time[0]));
+                if (owner != null) {
+                    owner.moveKeyframe(keyframe, clamped);
+                } else {
+                    keyframe.setTime(clamped);
+                }
                 if (model != null) {
                     model.markDirty();
                 }
-            } else {
-                // 回退：仍允许修改，但可能影响排序/采样（极少数情况下 Selection 不在时间线模型内）
-                keyframe.setTime(time[0]);
+                modified = true;
             }
-            modified = true;
-        }
-
-
-        float[] volume = {keyframe.getVolume()};
-        PropertyRow.field("Volume");
-        if (ImGui.sliderFloat("##Volume", volume, 0.0f, 1.0f, "%.2f")) {
-            keyframe.setVolume(volume[0]);
-            TimelineModel model = DirectorServices.get().containerTimeline()
-                    .getTimelineModel();
-            if (model != null) {
-                model.markDirty();
+            if (ImGui.isItemDeactivatedAfterEdit() && Float.isFinite(dragStartTime)) {
+                float from = dragStartTime;
+                float to = keyframe.getTime();
+                dragStartTime = Float.NaN;
+                if (Math.abs(to - from) > 1e-5f && model != null && ownerTrack != null && owner != null) {
+                    owner.moveKeyframe(keyframe, from);
+                    TimelineCommandBridge.execute(
+                            new MoveClipKeyframeCommand(model, ownerTrack, owner, keyframe, from, to));
+                }
+            } else if (!ImGui.isItemActive() && Float.isFinite(dragStartTime)) {
+                dragStartTime = Float.NaN;
             }
-            modified = true;
-        }
 
+            float[] volume = { keyframe.getVolume() };
+            PropertyRow.field("音量");
+            if (ImGui.sliderFloat("##音量", volume, 0.0f, 1.0f, "%.2f") && Float.isFinite(volume[0])) {
+                if (!Float.isFinite(dragStartVolume)) {
+                    dragStartVolume = keyframe.getVolume();
+                }
+                keyframe.setVolume(volume[0]);
+                if (model != null) {
+                    model.markDirty();
+                }
+                modified = true;
+            }
+            if (ImGui.isItemDeactivatedAfterEdit() && Float.isFinite(dragStartVolume)) {
+                float from = dragStartVolume;
+                float to = keyframe.getVolume();
+                dragStartVolume = Float.NaN;
+                if (Math.abs(to - from) > 1e-5f && model != null) {
+                    keyframe.setVolume(from);
+                    TimelineCommandBridge.execute(new StateChangeCommand(
+                            model,
+                            "修改音量关键帧",
+                            () -> keyframe.setVolume(from),
+                            () -> keyframe.setVolume(to)));
+                }
+            } else if (!ImGui.isItemActive() && Float.isFinite(dragStartVolume)) {
+                dragStartVolume = Float.NaN;
+            }
 
-        TimelineInterpolation[] values = TimelineInterpolation.values();
-        String[] labels = new String[values.length];
-        int current = 0;
-        for (int i = 0; i < values.length; i++) {
-            labels[i] = values[i].getDisplayName();
-            if (values[i] == keyframe.getInterpolation()) {
-                current = i;
+            TimelineInterpolation[] values = TimelineInterpolation.values();
+            String[] labels = new String[values.length];
+            int current = 0;
+            for (int i = 0; i < values.length; i++) {
+                labels[i] = values[i].getDisplayName();
+                if (values[i] == keyframe.getInterpolation()) {
+                    current = i;
+                }
             }
-        }
-        ImInt selected = new ImInt(current);
-        PropertyRow.field("Interpolation");
-        if (ImGui.combo("##Mode", selected, labels)) {
-            keyframe.setInterpolation(values[selected.get()]);
-            TimelineModel model = DirectorServices.get().containerTimeline()
-                    .getTimelineModel();
-            if (model != null) {
-                model.markDirty();
+            ImInt selected = new ImInt(current);
+            PropertyRow.field("插值");
+            if (ImGui.combo("##插值模式", selected, labels)) {
+                TimelineInterpolation nextInterp = values[selected.get()];
+                if (nextInterp != keyframe.getInterpolation()) {
+                    if (model != null && ownerTrack != null && owner != null) {
+                        TimelineCommandBridge.execute(new ChangeClipKeyframeInterpolationCommand(
+                                model, ownerTrack, owner, keyframe, nextInterp));
+                    } else {
+                        keyframe.setInterpolation(nextInterp);
+                        if (model != null) {
+                            model.markDirty();
+                        }
+                    }
+                    modified = true;
+                }
             }
-            modified = true;
+        } finally {
+            ImGui.endDisabled();
         }
 
         return modified;
@@ -88,13 +165,13 @@ public class AudioClipKeyframePropertyAdapter implements IPropertyAdapter<AudioC
         return AudioClipKeyframe.class;
     }
 
-    private TimelineClip findOwnerClip(AudioClipKeyframe keyframe) {
-        if (keyframe == null) {
-            return null;
-        }
-        TimelineModel model = DirectorServices.get().containerTimeline()
-                .getTimelineModel();
-        if (model == null) {
+    @Override
+    public String getAdapterName() {
+        return "音量关键帧";
+    }
+
+    private TimelineClip findOwnerClip(TimelineModel model, AudioClipKeyframe keyframe) {
+        if (model == null || keyframe == null || keyframe.getId() == null) {
             return null;
         }
         for (TimelineTrack track : model.getAllTracks()) {
@@ -105,9 +182,8 @@ public class AudioClipKeyframePropertyAdapter implements IPropertyAdapter<AudioC
                 if (clip == null) {
                     continue;
                 }
-                // 按 id 匹配，避免对象引用变化导致 contains 失败
                 for (var kf : clip.getClipKeyframes()) {
-                    if (kf != null && kf.getId().equals(keyframe.getId())) {
+                    if (kf != null && keyframe.getId().equals(kf.getId())) {
                         return clip;
                     }
                 }

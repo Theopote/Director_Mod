@@ -1,18 +1,26 @@
 package com.director.ui.properties.adapters;
 
 import com.director.core.DirectorServices;
-import com.director.i18n.ClipPropertyUiI18n;
 import com.director.core.container.Container;
 import com.director.core.container.ContainerType;
+import com.director.export.video.VideoExportManager;
+import com.director.i18n.ClipPropertyUiI18n;
 import com.director.timeline.model.TimelineClip;
+import com.director.timeline.model.TimelineModel;
+import com.director.timeline.model.TimelineTrack;
 import com.director.timeline.model.TrackType;
 import com.director.timeline.model.audio.AudioClipKeyframe;
 import com.director.timeline.model.audio.AudioTimelineClip;
+import com.director.ui.feedback.InlineNotice;
+import com.director.ui.properties.Card;
 import com.director.ui.properties.IPropertyAdapter;
 import com.director.ui.properties.PropertyRow;
-import com.director.ui.properties.Card;
 import com.director.ui.theme.UITheme;
 import com.director.ui.timeline.audio.TimelineAudioService;
+import com.director.ui.timeline.commands.MoveClipCommand;
+import com.director.ui.timeline.commands.SetClipLengthCommand;
+import com.director.ui.timeline.commands.StateChangeCommand;
+import com.director.ui.timeline.commands.TimelineCommandBridge;
 import com.director.util.ParseUtils;
 import imgui.ImGui;
 import imgui.type.ImInt;
@@ -27,54 +35,87 @@ import java.util.UUID;
  */
 public class AudioTimelineClipPropertyAdapter implements IPropertyAdapter<AudioTimelineClip> {
 
+    private AudioTimelineClip editingClip;
+    private float dragStartDraft = Float.NaN;
+    private float dragLengthDraft = Float.NaN;
+    private float syncOffsetDragOrigin = Float.NaN;
+    private String syncOffsetDragKey = null;
+
     @Override
     public boolean renderProperties(AudioTimelineClip clip) {
         if (clip == null) {
+            resetTransientState(null);
             UITheme.label("未选中音频片段", UITheme.DarkTheme.TEXT_DISABLED);
             return false;
         }
+
+        if (editingClip != clip) {
+            resetTransientState(clip);
+        }
+
+        TimelineModel model = DirectorServices.get().containerTimeline().getTimelineModel();
+        TimelineTrack track = model != null ? model.findTrackForClip(clip) : null;
+        boolean trackLocked = track != null && track.isLocked();
+        boolean playing = model != null && model.isPlaying();
+        boolean scrubbing = model != null && model.isScrubbing();
+        boolean exporting = VideoExportManager.getInstance().isExporting();
+        boolean locked = trackLocked || playing || scrubbing || exporting;
 
         boolean modified = false;
 
         UITheme.title(TrackType.AUDIO.getIcon() + " 音频片段");
 
+        if (locked) {
+            InlineNotice.drawReason(trackLocked ? "音频轨道已锁定，当前不可编辑"
+                    : exporting ? "视频导出进行中，当前不可编辑"
+                    : playing ? "播放进行中，当前不可编辑"
+                    : "正在拖动播放头，当前不可编辑");
+        }
+
         if (Card.begin("audio.clip.basic", "基础")) {
             boolean isBound = clip.getBoundContainerId() != null;
             if (isBound) {
-                ImGui.textDisabled("提示：该音频片段已绑定容器。时间范围将自动与容器片段保持一致；若要整体移动请先取消绑定。");
-                ImGui.beginDisabled(true);
+                InlineNotice.drawReason("该音频片段已绑定容器，时间范围自动与容器片段同步；如需手动移动请先取消绑定");
             }
 
-            float[] start = { clip.getStartTime() };
-            PropertyRow.field("开始时间");
-            ImGui.dragFloat("##开始时间(秒)", start, 0.05f, 0.0f, 100000f, "%.2fs");
-            if (ImGui.isItemDeactivatedAfterEdit()) {
-                float newStart = Math.max(0.0f, start[0]);
-                if (Float.compare(newStart, clip.getStartTime()) != 0) {
-                    var model = DirectorServices.get().containerTimeline().getTimelineModel();
-                    if (model != null) {
-                        com.director.ui.timeline.commands.TimelineCommandBridge.execute(
-                                new com.director.ui.timeline.commands.MoveClipCommand(
-                                        model, clip, model.findTrackForClip(clip), model.findTrackForClip(clip),
-                                        clip.getStartTime(), clip.getEndTime(), newStart, newStart + clip.getLength()));
+            boolean timingDisabled = locked || isBound;
+            ImGui.beginDisabled(timingDisabled);
+            try {
+                float[] start = { Float.isFinite(dragStartDraft) ? dragStartDraft : clip.getStartTime() };
+                PropertyRow.field("开始时间");
+                if (ImGui.dragFloat("##开始时间(秒)", start, 0.05f, 0.0f, 100000f, "%.2fs") && Float.isFinite(start[0])) {
+                    dragStartDraft = Math.max(0.0f, start[0]);
+                }
+                if (ImGui.isItemDeactivatedAfterEdit()) {
+                    float newStart = Float.isFinite(dragStartDraft) ? dragStartDraft : Math.max(0.0f, start[0]);
+                    dragStartDraft = Float.NaN;
+                    if (Math.abs(newStart - clip.getStartTime()) > 1e-5f && model != null && track != null) {
+                        TimelineCommandBridge.execute(new MoveClipCommand(
+                                model, clip, track, track,
+                                clip.getStartTime(), clip.getEndTime(),
+                                newStart, newStart + clip.getLength()));
                         modified = true;
                     }
+                } else if (!ImGui.isItemActive() && Float.isFinite(dragStartDraft)) {
+                    dragStartDraft = Float.NaN;
                 }
-            }
 
-            float[] len = { clip.getLength() };
-            PropertyRow.field("时长");
-            ImGui.dragFloat("##时长(秒)", len, 0.05f, 0.05f, 100000f, "%.2fs");
-            if (ImGui.isItemDeactivatedAfterEdit() && Float.compare(len[0], clip.getLength()) != 0) {
-                var model = DirectorServices.get().containerTimeline().getTimelineModel();
-                if (model != null) {
-                    com.director.ui.timeline.commands.TimelineCommandBridge.execute(
-                            new com.director.ui.timeline.commands.SetClipLengthCommand(model, clip, len[0]));
-                    modified = true;
+                float[] len = { Float.isFinite(dragLengthDraft) ? dragLengthDraft : clip.getLength() };
+                PropertyRow.field("时长");
+                if (ImGui.dragFloat("##时长(秒)", len, 0.05f, 0.05f, 100000f, "%.2fs") && Float.isFinite(len[0])) {
+                    dragLengthDraft = Math.max(0.05f, len[0]);
                 }
-            }
-
-            if (isBound) {
+                if (ImGui.isItemDeactivatedAfterEdit()) {
+                    float newLen = Float.isFinite(dragLengthDraft) ? dragLengthDraft : Math.max(0.05f, len[0]);
+                    dragLengthDraft = Float.NaN;
+                    if (Math.abs(newLen - clip.getLength()) > 1e-5f && model != null) {
+                        TimelineCommandBridge.execute(new SetClipLengthCommand(model, clip, newLen));
+                        modified = true;
+                    }
+                } else if (!ImGui.isItemActive() && Float.isFinite(dragLengthDraft)) {
+                    dragLengthDraft = Float.NaN;
+                }
+            } finally {
                 ImGui.endDisabled();
             }
         }
@@ -86,13 +127,9 @@ public class AudioTimelineClipPropertyAdapter implements IPropertyAdapter<AudioT
                 boundName = "（未绑定）";
             }
             ImGui.textDisabled("绑定容器: " + boundName);
-            if (clip.getBoundContainerId() != null) {
-                ImGui.textDisabled("容器ID: " + clip.getBoundContainerId());
-            }
 
-            var timelineModel = DirectorServices.get().containerTimeline().getTimelineModel();
-            if (timelineModel != null) {
-                float now = timelineModel.getCurrentTime();
+            if (model != null) {
+                float now = model.getCurrentTime();
                 float volume = TimelineAudioService.getInstance().getVolumeAtTimeForClip(clip, now);
                 ImGui.textDisabled(String.format("当前时间音量倍率: %.2f", volume));
             }
@@ -106,8 +143,8 @@ public class AudioTimelineClipPropertyAdapter implements IPropertyAdapter<AudioT
                 TimelineAudioService audioService = TimelineAudioService.getInstance();
                 TimelineClip containerClip = audioService.getContainerClipForAudioClip(clip).orElse(null);
                 if (containerClip == null) {
-                    com.director.ui.feedback.InlineNotice.draw(
-                            com.director.ui.feedback.InlineNotice.Level.ERROR,
+                    InlineNotice.draw(
+                            InlineNotice.Level.ERROR,
                             "未找到绑定的容器片段（可能需要先生成一次自动音效）。"
                     );
                 } else {
@@ -118,120 +155,139 @@ public class AudioTimelineClipPropertyAdapter implements IPropertyAdapter<AudioT
                         ImGui.textWrapped(ClipPropertyUiI18n.tr("gui.director.properties.clip_ui.whole_animation.sound_hint"));
                     } else {
                         boolean isErase = isDemolitionContainer(containerClip.getBoundContainerId());
-
                         Map<String, Object> params = cfg.getParams();
-                        boolean changed = false;
-                        boolean requestRefresh = false;
 
-                        if (!isErase) {
-                            // ===== 放置音效（ENTER）=====
-                            String[] timingLabels = new String[] {
-                                    "落地同步（推荐）",   // END
-                                    "第一次到位（IMPACT）",
-                                    "开始（START）",
-                                    "归位前一帧（PRE_LAND）"
-                            };
-                            String cur = paramString(params, "enterSoundTiming", "END");
-                            int idx = switch (cur.toUpperCase()) {
-                                case "IMPACT" -> 1;
-                                case "START" -> 2;
-                                case "PRE_LAND" -> 3;
-                                default -> 0;
-                            };
-                            ImInt buf = new ImInt(idx);
-                            PropertyRow.field("放置音效时机");
-                            if (ImGui.combo("##放置音效时机", buf, timingLabels)) {
-                                String newTiming = switch (buf.get()) {
-                                    case 1 -> "IMPACT";
-                                    case 2 -> "START";
-                                    case 3 -> "PRE_LAND";
-                                    default -> "END";
+                        ImGui.beginDisabled(locked);
+                        try {
+                            if (!isErase) {
+                                // ===== 放置音效（ENTER）=====
+                                String[] timingLabels = new String[] {
+                                        "落地同步（推荐）",   // END
+                                        "第一次到位（IMPACT）",
+                                        "开始（START）",
+                                        "归位前一帧（PRE_LAND）"
                                 };
-                                params.put("enterSoundTiming", newTiming);
-                                changed = true;
-                                requestRefresh = true; // combo 选择完成即可刷新
-                            }
-                            if (ImGui.isItemHovered()) {
-                                ImGui.setTooltip(
-                                        """
-                                                落地同步：与真实方块在目标格出现的瞬间对齐（默认推荐）
-                                                第一次到位：适合部分有弹性/回弹的动画，但可能偏早
-                                                开始：动画一开始就播放
-                                                归位前一帧：比落地同步略早（约 1/60s）"""
-                                );
-                            }
+                                String timingKey = "enterSoundTiming";
+                                String cur = paramString(params, timingKey, "END");
+                                int idx = timingIndex(cur);
+                                ImInt buf = new ImInt(idx);
+                                PropertyRow.field("放置音效时机");
+                                if (ImGui.combo("##放置音效时机", buf, timingLabels)) {
+                                    String newTiming = timingFromIndex(buf.get());
+                                    if (!newTiming.equalsIgnoreCase(cur)) {
+                                        commitSyncParamChange(model, audioService, containerClip, params,
+                                                timingKey, params.get(timingKey), newTiming, "修改放置音效时机");
+                                        modified = true;
+                                    }
+                                }
+                                if (ImGui.isItemHovered()) {
+                                    ImGui.setTooltip(
+                                            """
+                                                    落地同步：与真实方块在目标格出现的瞬间对齐（默认推荐）
+                                                    第一次到位：适合部分有弹性/回弹的动画，但可能偏早
+                                                    开始：动画一开始就播放
+                                                    归位前一帧：比落地同步略早（约 1/60s）"""
+                                    );
+                                }
 
-                            float offset = ParseUtils.asFloat(params.get("enterSoundOffsetSeconds"), 0.0f, "enterSoundOffsetSeconds");
-                            float[] offArr = { offset };
-                            PropertyRow.field("放置音效偏移");
-                            if (ImGui.dragFloat("##放置音效偏移(秒)", offArr, 0.01f, -2.0f, 2.0f, "%+.2fs")) {
-                                params.put("enterSoundOffsetSeconds", offArr[0]);
-                                changed = true;
-                            }
-                            // ✅ 关键：松开滑条（结束编辑）时刷新，避免“拖动过程中一直 active 导致不刷新”
-                            if (ImGui.isItemDeactivatedAfterEdit()) {
-                                requestRefresh = true;
-                            }
-                            if (ImGui.isItemHovered()) {
-                                ImGui.setTooltip("对所有自动“放置音效”整体做时间偏移（正值=更晚，负值=更早）。");
-                            }
-                        } else {
-                            // ===== 破坏音效（EXIT）=====
-                            String[] timingLabels = new String[] {
-                                    "消失同步（推荐）",   // END
-                                    "第一次到位（IMPACT）",
-                                    "开始（START）",
-                                    "消失前一帧（PRE_LAND）"
-                            };
-                            String cur = paramString(params, "exitSoundTiming", "END");
-                            int idx = switch (cur.toUpperCase()) {
-                                case "IMPACT" -> 1;
-                                case "START" -> 2;
-                                case "PRE_LAND" -> 3;
-                                default -> 0;
-                            };
-                            ImInt buf = new ImInt(idx);
-                            PropertyRow.field("破坏音效时机");
-                            if (ImGui.combo("##破坏音效时机", buf, timingLabels)) {
-                                String newTiming = switch (buf.get()) {
-                                    case 1 -> "IMPACT";
-                                    case 2 -> "START";
-                                    case 3 -> "PRE_LAND";
-                                    default -> "END";
+                                String offsetKey = "enterSoundOffsetSeconds";
+                                float offset = ParseUtils.asFloat(params.get(offsetKey), 0.0f, offsetKey);
+                                float[] offArr = { offset };
+                                PropertyRow.field("放置音效偏移");
+                                if (ImGui.dragFloat("##放置音效偏移(秒)", offArr, 0.01f, -2.0f, 2.0f, "%+.2fs") && Float.isFinite(offArr[0])) {
+                                    if (!Float.isFinite(syncOffsetDragOrigin) || !offsetKey.equals(syncOffsetDragKey)) {
+                                        syncOffsetDragOrigin = offset;
+                                        syncOffsetDragKey = offsetKey;
+                                    }
+                                    params.put(offsetKey, offArr[0]);
+                                }
+                                if (ImGui.isItemDeactivatedAfterEdit()) {
+                                    if (Float.isFinite(syncOffsetDragOrigin) && offsetKey.equals(syncOffsetDragKey)) {
+                                        float from = syncOffsetDragOrigin;
+                                        float to = offArr[0];
+                                        syncOffsetDragOrigin = Float.NaN;
+                                        syncOffsetDragKey = null;
+                                        if (Math.abs(to - from) > 1e-5f) {
+                                            commitSyncParamChange(model, audioService, containerClip, params,
+                                                    offsetKey, from, to, "修改放置音效偏移");
+                                        } else {
+                                            audioService.refreshAutoSoundEventsIfNeeded(containerClip);
+                                        }
+                                        modified = true;
+                                    }
+                                } else if (!ImGui.isItemActive() && offsetKey.equals(syncOffsetDragKey)) {
+                                    syncOffsetDragOrigin = Float.NaN;
+                                    syncOffsetDragKey = null;
+                                }
+                                if (ImGui.isItemHovered()) {
+                                    ImGui.setTooltip("对所有自动“放置音效”整体做时间偏移（正值=更晚，负值=更早）。");
+                                }
+                            } else {
+                                // ===== 破坏音效（EXIT）=====
+                                String[] timingLabels = new String[] {
+                                        "消失同步（推荐）",   // END
+                                        "第一次到位（IMPACT）",
+                                        "开始（START）",
+                                        "消失前一帧（PRE_LAND）"
                                 };
-                                params.put("exitSoundTiming", newTiming);
-                                changed = true;
-                                requestRefresh = true;
-                            }
-                            if (ImGui.isItemHovered()) {
-                                ImGui.setTooltip(
-                                        """
-                                                消失同步：与真实方块从世界中移除的瞬间对齐（默认推荐）
-                                                第一次到位：对某些曲线可能偏早（通常等价于同步）
-                                                开始：动画一开始就播放
-                                                消失前一帧：比同步略早（约 1/60s）"""
-                                );
-                            }
+                                String timingKey = "exitSoundTiming";
+                                String cur = paramString(params, timingKey, "END");
+                                int idx = timingIndex(cur);
+                                ImInt buf = new ImInt(idx);
+                                PropertyRow.field("破坏音效时机");
+                                if (ImGui.combo("##破坏音效时机", buf, timingLabels)) {
+                                    String newTiming = timingFromIndex(buf.get());
+                                    if (!newTiming.equalsIgnoreCase(cur)) {
+                                        commitSyncParamChange(model, audioService, containerClip, params,
+                                                timingKey, params.get(timingKey), newTiming, "修改破坏音效时机");
+                                        modified = true;
+                                    }
+                                }
+                                if (ImGui.isItemHovered()) {
+                                    ImGui.setTooltip(
+                                            """
+                                                    消失同步：与真实方块从世界中移除的瞬间对齐（默认推荐）
+                                                    第一次到位：对某些曲线可能偏早（通常等价于同步）
+                                                    开始：动画一开始就播放
+                                                    消失前一帧：比同步略早（约 1/60s）"""
+                                    );
+                                }
 
-                            float offset = ParseUtils.asFloat(params.get("exitSoundOffsetSeconds"), 0.0f, "exitSoundOffsetSeconds");
-                            float[] offArr = { offset };
-                            PropertyRow.field("破坏音效偏移");
-                            if (ImGui.dragFloat("##破坏音效偏移(秒)", offArr, 0.01f, -2.0f, 2.0f, "%+.2fs")) {
-                                params.put("exitSoundOffsetSeconds", offArr[0]);
-                                changed = true;
+                                String offsetKey = "exitSoundOffsetSeconds";
+                                float offset = ParseUtils.asFloat(params.get(offsetKey), 0.0f, offsetKey);
+                                float[] offArr = { offset };
+                                PropertyRow.field("破坏音效偏移");
+                                if (ImGui.dragFloat("##破坏音效偏移(秒)", offArr, 0.01f, -2.0f, 2.0f, "%+.2fs") && Float.isFinite(offArr[0])) {
+                                    if (!Float.isFinite(syncOffsetDragOrigin) || !offsetKey.equals(syncOffsetDragKey)) {
+                                        syncOffsetDragOrigin = offset;
+                                        syncOffsetDragKey = offsetKey;
+                                    }
+                                    params.put(offsetKey, offArr[0]);
+                                }
+                                if (ImGui.isItemDeactivatedAfterEdit()) {
+                                    if (Float.isFinite(syncOffsetDragOrigin) && offsetKey.equals(syncOffsetDragKey)) {
+                                        float from = syncOffsetDragOrigin;
+                                        float to = offArr[0];
+                                        syncOffsetDragOrigin = Float.NaN;
+                                        syncOffsetDragKey = null;
+                                        if (Math.abs(to - from) > 1e-5f) {
+                                            commitSyncParamChange(model, audioService, containerClip, params,
+                                                    offsetKey, from, to, "修改破坏音效偏移");
+                                        } else {
+                                            audioService.refreshAutoSoundEventsIfNeeded(containerClip);
+                                        }
+                                        modified = true;
+                                    }
+                                } else if (!ImGui.isItemActive() && offsetKey.equals(syncOffsetDragKey)) {
+                                    syncOffsetDragOrigin = Float.NaN;
+                                    syncOffsetDragKey = null;
+                                }
+                                if (ImGui.isItemHovered()) {
+                                    ImGui.setTooltip("对所有自动“破坏音效”整体做时间偏移（正值=更晚，负值=更早）。");
+                                }
                             }
-                            if (ImGui.isItemDeactivatedAfterEdit()) {
-                                requestRefresh = true;
-                            }
-                            if (ImGui.isItemHovered()) {
-                                ImGui.setTooltip("对所有自动“破坏音效”整体做时间偏移（正值=更晚，负值=更早）。");
-                            }
-                        }
-
-                        // 只有在用户结束编辑时才重建（避免拖动时每帧重建）
-                        if ((requestRefresh || (changed && !ImGui.isAnyItemActive()))) {
-                            audioService.refreshAutoSoundEventsIfNeeded(containerClip);
-                            modified = true;
+                        } finally {
+                            ImGui.endDisabled();
                         }
                     }
                 }
@@ -264,6 +320,64 @@ public class AudioTimelineClipPropertyAdapter implements IPropertyAdapter<AudioT
         return TrackType.AUDIO.getIcon() + " 音频片段";
     }
 
+    private void resetTransientState(AudioTimelineClip next) {
+        editingClip = next;
+        dragStartDraft = Float.NaN;
+        dragLengthDraft = Float.NaN;
+        syncOffsetDragOrigin = Float.NaN;
+        syncOffsetDragKey = null;
+    }
+
+    private static void commitSyncParamChange(
+            TimelineModel model,
+            TimelineAudioService audioService,
+            TimelineClip containerClip,
+            Map<String, Object> params,
+            String key,
+            Object beforeVal,
+            Object afterVal,
+            String description) {
+        Runnable undo = () -> {
+            if (beforeVal == null) {
+                params.remove(key);
+            } else {
+                params.put(key, beforeVal);
+            }
+            audioService.refreshAutoSoundEventsIfNeeded(containerClip);
+        };
+        Runnable redo = () -> {
+            if (afterVal == null) {
+                params.remove(key);
+            } else {
+                params.put(key, afterVal);
+            }
+            audioService.refreshAutoSoundEventsIfNeeded(containerClip);
+        };
+        if (model != null) {
+            TimelineCommandBridge.execute(new StateChangeCommand(model, description, undo, redo));
+        } else {
+            redo.run();
+        }
+    }
+
+    private static int timingIndex(String cur) {
+        return switch (cur.toUpperCase()) {
+            case "IMPACT" -> 1;
+            case "START" -> 2;
+            case "PRE_LAND" -> 3;
+            default -> 0;
+        };
+    }
+
+    private static String timingFromIndex(int idx) {
+        return switch (idx) {
+            case 1 -> "IMPACT";
+            case 2 -> "START";
+            case 3 -> "PRE_LAND";
+            default -> "END";
+        };
+    }
+
     private static boolean isDemolitionContainer(UUID containerId) {
         if (containerId == null) {
             return false;
@@ -284,5 +398,3 @@ public class AudioTimelineClipPropertyAdapter implements IPropertyAdapter<AudioT
         return text.isBlank() ? defaultValue : text;
     }
 }
-
-
