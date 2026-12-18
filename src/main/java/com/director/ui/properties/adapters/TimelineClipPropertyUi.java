@@ -102,7 +102,9 @@ public class TimelineClipPropertyUi {
         }
         String title = container != null && container.getName() != null && !container.getName().isEmpty()
                 ? container.getName()
-                : (clip.getName() != null && !clip.getName().isEmpty() ? clip.getName() : "未命名片段");
+                : (clip.getBoundContainerName() != null && !clip.getBoundContainerName().isEmpty()
+                        ? clip.getBoundContainerName()
+                        : (clip.getLabel() != null && !clip.getLabel().isEmpty() ? clip.getLabel() : "未命名片段"));
 
         float btnSize = UITheme.Spacing.BUTTON_HEIGHT;
         float spx = ImGui.getStyle().getItemSpacing().x;
