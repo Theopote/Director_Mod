@@ -237,7 +237,7 @@ public class DialogManager {
     private void renderSettingsDialog() {
         String title = tr(DirectorLang.SystemDialog.SETTINGS_TITLE);
         ImGui.openPopup(title);
-        ImGui.setNextWindowSize(500, 340);
+        ImGui.setNextWindowSize(500, 380);
 
         if (ImGui.beginPopupModal(title, showSettingsDialog)) {
             try {
@@ -251,6 +251,21 @@ public class DialogManager {
                 GeneralSettingsDraft activeDraft = draft;
 
                 renderGroup(tr(DirectorLang.SystemDialog.SETTINGS_GENERAL), () -> {
+                    String currentScaleLabel = Math.round(activeDraft.uiScale * 100.0f) + "%";
+                    if (ImGui.beginCombo("界面缩放 / UI Scale##directorUiScale", currentScaleLabel)) {
+                        for (float preset : DirectorConfig.UI_SCALE_PRESETS) {
+                            String presetLabel = Math.round(preset * 100.0f) + "%";
+                            boolean selected = Math.abs(activeDraft.uiScale - preset) < 0.01f;
+                            if (ImGui.selectable(presetLabel, selected)) {
+                                activeDraft.uiScale = preset;
+                            }
+                        }
+                        ImGui.endCombo();
+                    }
+                    if (ImGui.isItemHovered()) {
+                        ImGui.setTooltip("调整 Director 界面字号与控件比例（90% / 100% / 125% / 150%），保存后即时生效");
+                    }
+
                     float[] frameRateRef = {activeDraft.defaultFps};
                     if (ImGui.dragFloat(
                             tr(DirectorLang.SystemDialog.SETTINGS_DEFAULT_FPS),
@@ -734,10 +749,11 @@ public class DialogManager {
             return false;
         }
         if (!DirectorConfig.updateUISettings(
-                draft.defaultFps, draft.autoSaveEnabled, draft.autoSaveIntervalSeconds)) {
+                draft.defaultFps, draft.autoSaveEnabled, draft.autoSaveIntervalSeconds, draft.uiScale)) {
             generalSettingsErrorKey = DirectorLang.SystemDialog.SETTINGS_SAVE_ERROR;
             return false;
         }
+        com.director.ui.imgui.ImGuiRenderer.requestUiScaleIfInitialized(draft.uiScale);
         return true;
     }
 
@@ -768,24 +784,28 @@ public class DialogManager {
         float defaultFps;
         boolean autoSaveEnabled;
         int autoSaveIntervalSeconds;
+        float uiScale;
 
         static GeneralSettingsDraft capture() {
             GeneralSettingsDraft draft = new GeneralSettingsDraft();
             draft.defaultFps = DirectorConfig.getDefaultFrameRate();
             draft.autoSaveEnabled = DirectorConfig.isAutoSaveEnabled();
             draft.autoSaveIntervalSeconds = DirectorConfig.getAutoSaveIntervalSeconds();
+            draft.uiScale = DirectorConfig.getUiScale();
             return draft;
         }
 
         boolean isValid() {
             return DirectorConfig.isValidDefaultFrameRate(defaultFps)
-                    && DirectorConfig.isValidAutoSaveIntervalSeconds(autoSaveIntervalSeconds);
+                    && DirectorConfig.isValidAutoSaveIntervalSeconds(autoSaveIntervalSeconds)
+                    && DirectorConfig.isValidUiScale(uiScale);
         }
 
         void resetDefaults() {
             defaultFps = DirectorConfig.DEFAULT_FRAME_RATE;
             autoSaveEnabled = DirectorConfig.DEFAULT_AUTO_SAVE_ENABLED;
             autoSaveIntervalSeconds = DirectorConfig.DEFAULT_AUTO_SAVE_INTERVAL_SECONDS;
+            uiScale = DirectorConfig.DEFAULT_UI_SCALE;
         }
     }
 

@@ -42,6 +42,10 @@ public class DirectorConfig {
     public static final int DEFAULT_AUTO_SAVE_INTERVAL_SECONDS = 60;
     public static final int MIN_AUTO_SAVE_INTERVAL_SECONDS = 1;
     public static final int MAX_AUTO_SAVE_INTERVAL_SECONDS = 3600;
+    public static final float DEFAULT_UI_SCALE = 1.0f;
+    public static final float MIN_UI_SCALE = 0.75f;
+    public static final float MAX_UI_SCALE = 2.0f;
+    public static final float[] UI_SCALE_PRESETS = {0.90f, 1.00f, 1.25f, 1.50f};
     
     // 当前配置实例
     private static volatile ConfigData currentConfig = new ConfigData();
@@ -95,6 +99,7 @@ public class DirectorConfig {
             public float defaultFps = DEFAULT_FRAME_RATE;
             public boolean autoSaveEnabled = DEFAULT_AUTO_SAVE_ENABLED;
             public int autoSaveIntervalSeconds = DEFAULT_AUTO_SAVE_INTERVAL_SECONDS;
+            public float uiScale = DEFAULT_UI_SCALE;
         }
         
         public static class DebugSettings {
@@ -253,11 +258,27 @@ public class DirectorConfig {
         return seconds >= MIN_AUTO_SAVE_INTERVAL_SECONDS && seconds <= MAX_AUTO_SAVE_INTERVAL_SECONDS;
     }
 
+    public static boolean isValidUiScale(float scale) {
+        return Float.isFinite(scale) && scale >= MIN_UI_SCALE && scale <= MAX_UI_SCALE;
+    }
+
+    public static float getUiScale() {
+        float scale = currentConfig.ui.uiScale;
+        return isValidUiScale(scale) ? scale : DEFAULT_UI_SCALE;
+    }
+
     /**
-     * 更新并持久化通用设置。保存失败时恢复调用前的内存值。
+     * 更新并持久化通用设置（保留当前界面缩放倍率）。
      */
     public static synchronized boolean updateUISettings(float defaultFps, boolean autoSaveEnabled, int autoSaveIntervalSeconds) {
-        if (!isValidDefaultFrameRate(defaultFps) || !isValidAutoSaveIntervalSeconds(autoSaveIntervalSeconds)) {
+        return updateUISettings(defaultFps, autoSaveEnabled, autoSaveIntervalSeconds, getUiScale());
+    }
+
+    /**
+     * 更新并持久化通用设置（含界面缩放倍率）。保存失败时恢复调用前的内存值。
+     */
+    public static synchronized boolean updateUISettings(float defaultFps, boolean autoSaveEnabled, int autoSaveIntervalSeconds, float uiScale) {
+        if (!isValidDefaultFrameRate(defaultFps) || !isValidAutoSaveIntervalSeconds(autoSaveIntervalSeconds) || !isValidUiScale(uiScale)) {
             return false;
         }
 
@@ -265,9 +286,11 @@ public class DirectorConfig {
         float previousFps = ui.defaultFps;
         boolean previousAutoSaveEnabled = ui.autoSaveEnabled;
         int previousInterval = ui.autoSaveIntervalSeconds;
+        float previousUiScale = ui.uiScale;
         ui.defaultFps = defaultFps;
         ui.autoSaveEnabled = autoSaveEnabled;
         ui.autoSaveIntervalSeconds = autoSaveIntervalSeconds;
+        ui.uiScale = uiScale;
         if (saveConfig()) {
             return true;
         }
@@ -275,6 +298,7 @@ public class DirectorConfig {
         ui.defaultFps = previousFps;
         ui.autoSaveEnabled = previousAutoSaveEnabled;
         ui.autoSaveIntervalSeconds = previousInterval;
+        ui.uiScale = previousUiScale;
         return false;
     }
 

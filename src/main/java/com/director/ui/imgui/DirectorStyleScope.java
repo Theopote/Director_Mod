@@ -37,28 +37,29 @@ public final class DirectorStyleScope implements AutoCloseable {
      * 推送 Director 的样式（StyleVar + StyleColor），覆盖可能被其他模组修改的值。
      */
     private void pushDirectorStyle() {
-        // StyleVars（与 Treefactory 类似的基准变量）
+        float s = UITheme.getUiScale();
+        // StyleVars（按当前界面缩放倍率等比缩放，与热重载后的字号保持一致）
         ImGui.pushStyleVar(ImGuiStyleVar.Alpha, 1.0f);
-        ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, UITheme.Spacing.PANEL_PADDING, UITheme.Spacing.PANEL_PADDING);
-        ImGui.pushStyleVar(ImGuiStyleVar.WindowRounding, UITheme.Rounding.NORMAL);
+        ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, Math.round(UITheme.Spacing.PANEL_PADDING * s), Math.round(UITheme.Spacing.PANEL_PADDING * s));
+        ImGui.pushStyleVar(ImGuiStyleVar.WindowRounding, UITheme.Rounding.NORMAL * s);
         ImGui.pushStyleVar(ImGuiStyleVar.WindowBorderSize, 0.0f);
-        ImGui.pushStyleVar(ImGuiStyleVar.WindowMinSize, 32f, 32f);
+        ImGui.pushStyleVar(ImGuiStyleVar.WindowMinSize, Math.round(32f * s), Math.round(32f * s));
         ImGui.pushStyleVar(ImGuiStyleVar.WindowTitleAlign, 0.0f, 0.5f);
-        ImGui.pushStyleVar(ImGuiStyleVar.ChildRounding, UITheme.Rounding.SMALL);
+        ImGui.pushStyleVar(ImGuiStyleVar.ChildRounding, UITheme.Rounding.SMALL * s);
         ImGui.pushStyleVar(ImGuiStyleVar.ChildBorderSize, 0.0f);
-        ImGui.pushStyleVar(ImGuiStyleVar.PopupRounding, UITheme.Rounding.NORMAL);
+        ImGui.pushStyleVar(ImGuiStyleVar.PopupRounding, UITheme.Rounding.NORMAL * s);
         ImGui.pushStyleVar(ImGuiStyleVar.PopupBorderSize, 1.0f);
-        ImGui.pushStyleVar(ImGuiStyleVar.FramePadding, UITheme.Spacing.BUTTON_PADDING_X, UITheme.Spacing.BUTTON_PADDING_Y);
-        ImGui.pushStyleVar(ImGuiStyleVar.FrameRounding, UITheme.Rounding.SMALL);
+        ImGui.pushStyleVar(ImGuiStyleVar.FramePadding, Math.round(UITheme.Spacing.BUTTON_PADDING_X * s), Math.round(UITheme.Spacing.BUTTON_PADDING_Y * s));
+        ImGui.pushStyleVar(ImGuiStyleVar.FrameRounding, UITheme.Rounding.SMALL * s);
         ImGui.pushStyleVar(ImGuiStyleVar.FrameBorderSize, 1.0f);
-        ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing, UITheme.Spacing.ELEMENT_SPACING, UITheme.Spacing.ELEMENT_SPACING);
-        ImGui.pushStyleVar(ImGuiStyleVar.ItemInnerSpacing, UITheme.Spacing.SMALL, UITheme.Spacing.SMALL);
-        ImGui.pushStyleVar(ImGuiStyleVar.IndentSpacing, UITheme.Spacing.LARGE);
-        ImGui.pushStyleVar(ImGuiStyleVar.ScrollbarSize, 12.0f);
-        ImGui.pushStyleVar(ImGuiStyleVar.ScrollbarRounding, UITheme.Rounding.SMALL);
-        ImGui.pushStyleVar(ImGuiStyleVar.GrabMinSize, 10.0f);
-        ImGui.pushStyleVar(ImGuiStyleVar.GrabRounding, UITheme.Rounding.SMALL);
-        ImGui.pushStyleVar(ImGuiStyleVar.TabRounding, UITheme.Rounding.SMALL);
+        ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing, Math.round(UITheme.Spacing.ELEMENT_SPACING * s), Math.round(UITheme.Spacing.ELEMENT_SPACING * s));
+        ImGui.pushStyleVar(ImGuiStyleVar.ItemInnerSpacing, Math.round(UITheme.Spacing.SMALL * s), Math.round(UITheme.Spacing.SMALL * s));
+        ImGui.pushStyleVar(ImGuiStyleVar.IndentSpacing, Math.round(UITheme.Spacing.LARGE * s));
+        ImGui.pushStyleVar(ImGuiStyleVar.ScrollbarSize, Math.round(12.0f * s));
+        ImGui.pushStyleVar(ImGuiStyleVar.ScrollbarRounding, UITheme.Rounding.SMALL * s);
+        ImGui.pushStyleVar(ImGuiStyleVar.GrabMinSize, Math.round(10.0f * s));
+        ImGui.pushStyleVar(ImGuiStyleVar.GrabRounding, UITheme.Rounding.SMALL * s);
+        ImGui.pushStyleVar(ImGuiStyleVar.TabRounding, UITheme.Rounding.SMALL * s);
         ImGui.pushStyleVar(ImGuiStyleVar.ButtonTextAlign, 0.5f, 0.5f);
 
         // StyleColors（Director 深色主题）

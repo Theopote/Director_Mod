@@ -43,6 +43,9 @@ public class ImGuiRenderer {
     private boolean frameInProgress;
     private boolean drawDataReady;
     private boolean externalViewportsEnabled = false;
+    private float activeUiScale = com.director.config.DirectorConfig.DEFAULT_UI_SCALE;
+    private volatile float pendingUiScale = Float.NaN;
+    private String activeGlslVersion = "#version 150";
     /**
      * 主窗口不安装 GLFW 回调，改为由 Keyboard/Mouse Mixin 单次投递，避免与 Minecraft
      * 或其他 ImGui 模组的回调链叠层导致每个字符入队两次（如 123→112233）。
@@ -156,8 +159,10 @@ public class ImGuiRenderer {
             // configFlags |= ImGuiConfigFlags.ViewportsEnable;  // 多视口支持（暂时禁用）
             io.setConfigFlags(configFlags);
 
-            // 初始化字体
-            initializeFonts(io);
+            // 初始化字体（读取已保存的界面缩放倍率）
+            activeUiScale = ImGuiFontManager.clampScale(com.director.config.DirectorConfig.getUiScale());
+            pendingUiScale = Float.NaN;
+            initializeFonts(io, activeUiScale);
             applyConfigFlags(io);
 
             // 不在此处设置样式；DirectorStyleScope 在每帧渲染时临时 push 样式，渲染后 pop，避免影响 Treefactory 等模组
@@ -179,6 +184,7 @@ public class ImGuiRenderer {
             // 关键：Minecraft 1.21.x 使用 Core Profile，但实际 GLSL 版本取决于显卡/驱动。
             // 如果这里写死过高的版本（例如 410），在只支持 150/330 的环境会直接导致 ImGui shader 编译失败 → 画面“什么都没有”。
             String glsl = pickGlslVersionString();
+            activeGlslVersion = glsl;
             LOGGER.info("[Director] Initializing ImGui GL3 backend with {}", glsl);
             // 关键修复（1.21.x 常见坑）：
             // Minecraft 渲染/截图/纹理上传流程可能遗留 GL_UNPACK_* 状态（尤其 UNPACK_ROW_LENGTH），
@@ -198,18 +204,58 @@ public class ImGuiRenderer {
         }
     }
 
-    private void initializeFonts(ImGuiIO io) {
+    private void initializeFonts(ImGuiIO io, float uiScale) {
         try {
-            // 使用新的字体管理器加载中文字体和 Emoji 字体
-            com.director.ui.imgui.ImGuiFontManager.initializeFonts(io);
-            LOGGER.info("[Director] 字体初始化完成（包含中文和 Emoji 支持）");
-            
+            ImGuiFontManager.initializeFonts(io, uiScale);
+            LOGGER.info("[Director] 字体初始化完成 (scale={}%)", Math.round(uiScale * 100f));
         } catch (Exception e) {
             LOGGER.error("[Director] 字体初始化失败", e);
-            // 确保至少有默认字体
             io.getFonts().addFontDefault();
             io.getFonts().build();
         }
+    }
+
+    /**
+     * 请求在下一帧开始前热重载界面缩放（安全重建字体图集与 GL3 字体纹理）。
+     */
+    public void requestUiScale(float uiScale) {
+        float clamped = ImGuiFontManager.clampScale(uiScale);
+        pendingUiScale = clamped;
+        com.director.ui.theme.UITheme.setUiScale(clamped);
+    }
+
+    /**
+     * 若 ImGuiRenderer 已初始化，则排队触发界面缩放热重载；未初始化（如单测环境）时仅同步 UITheme 缩放值。
+     */
+    public static void requestUiScaleIfInitialized(float uiScale) {
+        float clamped = ImGuiFontManager.clampScale(uiScale);
+        com.director.ui.theme.UITheme.setUiScale(clamped);
+        ImGuiRenderer instance = INSTANCE;
+        if (instance != null) {
+            instance.requestUiScale(clamped);
+        }
+    }
+
+    private void applyPendingUiScaleIfNeeded(ImGuiIO io) {
+        float target = pendingUiScale;
+        if (!Float.isFinite(target)) {
+            return;
+        }
+        pendingUiScale = Float.NaN;
+        if (Math.abs(target - activeUiScale) <= 1e-4f) {
+            return;
+        }
+        if (imGuiGl3 == null) {
+            return;
+        }
+        LOGGER.info("[Director] 热重载界面缩放: {}% -> {}%", Math.round(activeUiScale * 100f), Math.round(target * 100f));
+        initializeFonts(io, target);
+        // 重建 GL3 设备对象与字体纹理前必须重置 GL_UNPACK_*，防止与 Minecraft 纹理上传状态冲突导致花屏
+        imGuiGl3.dispose();
+        imGuiGl3 = new ImGuiImplGl3();
+        resetPixelStoreStateForImGuiTextureUpload();
+        imGuiGl3.init(activeGlslVersion);
+        activeUiScale = target;
     }
     /**
      * 开始新的ImGui帧
@@ -251,6 +297,7 @@ public class ImGuiRenderer {
                 checkAndUpdateIniPath();
 
                 ImGuiIO io = ImGui.getIO();
+                applyPendingUiScaleIfNeeded(io);
                 if (detachedDirectorWindow.isOpen()) {
                     detachedDirectorWindow.prepareFrame(io);
                 }

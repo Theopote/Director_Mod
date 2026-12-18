@@ -17,6 +17,27 @@ import org.slf4j.LoggerFactory;
  */
 public class UITheme {
     private static final Logger LOGGER = LoggerFactory.getLogger(UITheme.class);
+
+    /** 当前界面缩放倍率（由 ImGuiRenderer / DirectorConfig 同步）。 */
+    private static volatile float uiScale = 1.0f;
+
+    public static float getUiScale() {
+        return uiScale;
+    }
+
+    public static void setUiScale(float scale) {
+        if (Float.isFinite(scale)) {
+            uiScale = Math.clamp(scale, 0.75f, 2.0f);
+        }
+    }
+
+    public static float scaled(float basePx) {
+        return Math.round(basePx * uiScale);
+    }
+
+    public static float scaledButtonHeight() {
+        return Math.round(Spacing.BUTTON_HEIGHT * uiScale);
+    }
     
     // ==================== 颜色主题 ====================
     
@@ -170,10 +191,10 @@ public class UITheme {
         public static final float ELEMENT_SPACING_HORIZONTAL = 6.0f;  // 左右按钮之间
         public static final float ELEMENT_SPACING_VERTICAL = 6.0f;    // 上下元素之间
         
-        // 按钮尺寸（18px字体 + 上下各3px padding = 24px总高度）
-        public static final float BUTTON_HEIGHT = 24.0f;  // 保持24px高度
+        // 按钮尺寸（按实际默认字号 16px + 上下各 3px padding = 22px 推算，与 ImGui getFrameHeight 对齐）
         public static final float BUTTON_PADDING_X = 6.0f;  // 按钮文字左右内边距，等于元素间距
-        public static final float BUTTON_PADDING_Y = 3.0f;  // 3px边距，适配18px字体
+        public static final float BUTTON_PADDING_Y = 3.0f;  // 上下内边距，适配 16px 主字体
+        public static final float BUTTON_HEIGHT = FontSize.DEFAULT + BUTTON_PADDING_Y * 2.0f;
 
         /** 纯图标或图标为主的紧凑按钮（工具栏图标模式、时间线播放键），减小内边距使字形在正方形容器内尽量占满 */
         public static final float ICON_BUTTON_PADDING_X = 2.0f;
@@ -229,18 +250,19 @@ public class UITheme {
      * <p>统一的字体大小配置，用于ImGuiFontManager和UI组件
      */
     public static class FontSize {
-        // 基础字体大小
-        public static final float DEFAULT = 16.0f;      // 默认字体大小（中英文）
-        public static final float ICON = 16.0f;         // 图标字体大小
-        
-        // 分级字体大小
+        // 基础字体大小（100% 缩放基准）
+        public static final float DEFAULT = 16.0f;        // 中文主字号
+        public static final float LATIN_OPTICAL = 15.0f;  // 英文/数字视觉等高字号（与 16px 中文视觉对齐）
+        public static final float ICON = 16.0f;           // 图标字体大小
+
+        // 分级字体大小（以 DEFAULT = 16px 为基准统一）
         public static final float TINY = 12.0f;
         public static final float SMALL = 14.0f;
-        public static final float NORMAL = 18.0f;        // 与DEFAULT相同
-        public static final float MEDIUM = 20.0f;
-        public static final float LARGE = 22.0f;
-        public static final float EXTRA_LARGE = 26.0f;
-        public static final float TITLE = 20.0f;         // 标题字体稍大
+        public static final float NORMAL = DEFAULT;       // 与 DEFAULT 一致（16px）
+        public static final float MEDIUM = 18.0f;
+        public static final float LARGE = 20.0f;
+        public static final float EXTRA_LARGE = 24.0f;
+        public static final float TITLE = 18.0f;          // 标题字号
     }
     
     // ==================== 应用主题 ====================
