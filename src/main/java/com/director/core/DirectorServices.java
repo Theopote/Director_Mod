@@ -11,6 +11,8 @@ import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.function.Consumer;
+
 /**
  * Mod 级服务注册表（依赖注入基础设施）。
  * <p>
@@ -89,7 +91,15 @@ public final class DirectorServices {
      * If wiring throws, {@link #instance} stays null so {@link #isInitialized()} remains false.
      */
     static void wireAndPublish(DirectorServices local) {
-        PropertyContextService.wireUiSelection(local.uiSelection());
+        wireAndPublish(local, PropertyContextService::wireUiSelection);
+    }
+
+    /**
+     * Testable overload: {@code wire} runs before {@code instance} is published.
+     */
+    static void wireAndPublish(DirectorServices local,
+            Consumer<com.director.ui.selection.SelectionManager> wire) {
+        wire.accept(local.uiSelection());
         instance = local;
     }
 

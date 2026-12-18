@@ -70,7 +70,7 @@ If you need collaborative editing across clients, that would require a separate 
 
 ```bash
 git clone https://github.com/Theopote/Director_Mod.git
-cd director
+cd Director_Mod
 ./gradlew build
 ```
 

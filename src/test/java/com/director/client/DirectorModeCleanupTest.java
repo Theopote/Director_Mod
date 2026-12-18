@@ -45,20 +45,58 @@ class DirectorModeCleanupTest {
     }
 
     @Test
-    void inputFailureStillRunsSeason() {
+    void selectiveRetrySkipsAlreadySuccessfulSteps() {
+        AtomicInteger selection = new AtomicInteger();
+        AtomicInteger input = new AtomicInteger();
         AtomicInteger season = new AtomicInteger();
+
+        DirectorModeCleanup.Pending onlyInput = new DirectorModeCleanup.Pending(false, true, false);
         DirectorModeCleanup.Result result = DirectorModeCleanup.run(
-                () -> {},
+                onlyInput,
+                selection::incrementAndGet,
                 () -> {
-                    throw new RuntimeException("input boom");
+                    throw new RuntimeException("input still failing");
                 },
                 season::incrementAndGet,
                 null);
 
-        assertTrue(result.selectionOk());
+        assertEquals(0, selection.get());
+        assertEquals(0, season.get());
         assertFalse(result.inputOk());
+        assertTrue(result.selectionOk());
         assertTrue(result.seasonOk());
-        assertEquals(1, season.get());
+
+        DirectorModeCleanup.Pending next = result.nextPending(onlyInput);
+        assertFalse(next.selection());
+        assertTrue(next.input());
+        assertFalse(next.season());
+    }
+
+    @Test
+    void activateHandoffDoesNotDiscardPending() {
+        DirectorModeCleanup.Pending pending = new DirectorModeCleanup.Pending(false, true, false);
+        DirectorModeCleanup.Result retry = DirectorModeCleanup.run(
+                pending,
+                () -> {},
+                () -> {
+                    throw new IllegalStateException("input still broken");
+                },
+                () -> {},
+                null);
+        DirectorModeCleanup.Pending after = retry.nextPending(pending);
+        assertTrue(after.any());
+        assertTrue(after.input());
+        // activate may proceed but must keep this pending — not clear to none()
+        assertNotEquals(DirectorModeCleanup.Pending.none(), after);
+    }
+
+    @Test
+    void disconnectAbandonsSeasonPending() {
+        DirectorModeCleanup.Pending pending = DirectorModeCleanup.Pending.all();
+        DirectorModeCleanup.Pending withoutSeason = pending.withoutSeason();
+        assertTrue(withoutSeason.selection());
+        assertTrue(withoutSeason.input());
+        assertFalse(withoutSeason.season());
     }
 
     @Test
@@ -70,13 +108,14 @@ class DirectorModeCleanupTest {
             }
         };
 
-        DirectorModeCleanup.Result first = DirectorModeCleanup.run(
-                flaky, () -> {}, () -> {}, null);
+        DirectorModeCleanup.Pending all = DirectorModeCleanup.Pending.all();
+        DirectorModeCleanup.Result first = DirectorModeCleanup.run(all, flaky, () -> {}, () -> {}, null);
         assertFalse(first.allOk());
+        DirectorModeCleanup.Pending next = first.nextPending(all);
 
-        DirectorModeCleanup.Result second = DirectorModeCleanup.run(
-                flaky, () -> {}, () -> {}, null);
+        DirectorModeCleanup.Result second = DirectorModeCleanup.run(next, flaky, () -> {}, () -> {}, null);
         assertTrue(second.allOk());
+        assertFalse(second.nextPending(next).any());
         assertEquals(2, attempts.get());
     }
 }

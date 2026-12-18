@@ -44,7 +44,18 @@ public class DirectorClient implements ClientModInitializer {
 
     private static final ClientEditorReadiness readiness = new ClientEditorReadiness();
     private static final UseKeyEdgeTracker useKeyEdge = new UseKeyEdgeTracker();
-    private static volatile boolean eventsRegistered = false;
+
+    /**
+     * Covers only {@link #registerEventHandlers()} (JOIN + END_CLIENT_TICK handlers).
+     * DISCONNECT / CHUNK / CLIENT_STOPPING are registered directly in {@link #onInitializeClient()}.
+     */
+    private enum EventRegistrationState {
+        NONE,
+        COMPLETE,
+        FAILED
+    }
+
+    private static volatile EventRegistrationState eventRegistrationState = EventRegistrationState.NONE;
 
     @Override
     public void onInitializeClient() {
@@ -111,6 +122,11 @@ public class DirectorClient implements ClientModInitializer {
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             useKeyEdge.reset();
             try {
+                DirectorClientController.getInstance().onClientDisconnect();
+            } catch (Exception e) {
+                LOGGER.warn("[Director] Director mode disconnect cleanup failed", e);
+            }
+            try {
                 com.director.client.camera.PlayerCameraRecorder.disconnect(client);
             } catch (Exception e) {
                 LOGGER.warn("[Director] Camera recorder disconnect failed", e);
@@ -164,10 +180,6 @@ public class DirectorClient implements ClientModInitializer {
         });
     }
 
-    /**
-     * 注册打开 Director 的 Minecraft 按键（仅在未打开 Director 界面时生效）。
-     * Director 内的编辑快捷键由 {@link com.director.ui.input.ShortcutDispatcher} 经 GLFW 事件分发，
-     */
     private void registerKeyBindings() {
         returnCameraKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
                 "key.director.return_camera", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_F10, DirectorKeyCategories.GENERAL));
@@ -193,27 +205,34 @@ public class DirectorClient implements ClientModInitializer {
     }
 
     /**
-     * 注册事件处理器（在客户端完全启动后调用，幂等）。
+     * Registers JOIN + END_CLIENT_TICK handlers once after CLIENT_STARTED.
+     * Idempotent: COMPLETE/FAILED never re-register (avoids duplicate Fabric listeners).
+     * Partial failure → FAILED permanently for this process (restart required).
      */
     private void registerEventHandlers() {
-        if (eventsRegistered) {
+        if (eventRegistrationState != EventRegistrationState.NONE) {
             return;
         }
-        eventsRegistered = true;
 
-        ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
-            DirectorMemoryRequirements.onPlayerJoin(client);
-            com.director.actor.model.texture.CustomModelResourceWarmup.scheduleForCurrentWorld();
-        });
+        try {
+            ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
+                DirectorMemoryRequirements.onPlayerJoin(client);
+                com.director.actor.model.texture.CustomModelResourceWarmup.scheduleForCurrentWorld();
+            });
 
-        ClientTickEvents.END_CLIENT_TICK.register(client ->
-                com.director.lighting.PointLightRuntime.update(com.director.timeline.playback.TimelinePlaybackSampler.resolveModel()));
+            ClientTickEvents.END_CLIENT_TICK.register(client ->
+                    com.director.lighting.PointLightRuntime.update(com.director.timeline.playback.TimelinePlaybackSampler.resolveModel()));
 
-        registerKeyBindingHandler();
-        registerSeasonSnowManager();
-        registerDirectorToolUseHandler();
+            registerKeyBindingHandler();
+            registerSeasonSnowManager();
+            registerDirectorToolUseHandler();
 
-        LOGGER.info("[Director] Event handlers registered successfully");
+            eventRegistrationState = EventRegistrationState.COMPLETE;
+            LOGGER.info("[Director] Event handlers registered successfully");
+        } catch (Exception e) {
+            eventRegistrationState = EventRegistrationState.FAILED;
+            LOGGER.error("[Director] Event handler registration failed; will not retry (partial listeners may exist)", e);
+        }
     }
 
     private void initializeRendererRegistry() {
@@ -261,7 +280,7 @@ public class DirectorClient implements ClientModInitializer {
     }
 
     /**
-     * Single tool-open path: rising edge of use key while holding the Director tool.
+     * Single tool-open path: track use-key history every tick; arm only when eligible.
      */
     private void registerDirectorToolUseHandler() {
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
@@ -269,21 +288,14 @@ public class DirectorClient implements ClientModInitializer {
                 useKeyEdge.reset();
                 return;
             }
-            if (client.currentScreen != null) {
-                // Preserve suppress-until-release from markDirectorScreenClosed().
-                useKeyEdge.noteHeldWhileBlocked(client.options.useKey.isPressed());
-                return;
-            }
-            if (com.director.client.camera.PlayerCameraRecorder.active()) {
-                useKeyEdge.reset();
-                return;
-            }
-            if (!isHoldingDirectorTool(client.player)) {
-                useKeyEdge.reset();
-                return;
-            }
             boolean pressed = client.options.useKey.isPressed();
-            if (useKeyEdge.consumeRisingEdge(pressed)) {
+            if (client.currentScreen != null) {
+                useKeyEdge.noteHeldWhileBlocked(pressed);
+                return;
+            }
+            boolean arm = !com.director.client.camera.PlayerCameraRecorder.active()
+                    && isHoldingDirectorTool(client.player);
+            if (useKeyEdge.observe(pressed, arm)) {
                 openDirectorScreen();
                 LOGGER.info("[Director] Director工具右键点击，打开窗口");
             }
@@ -306,9 +318,15 @@ public class DirectorClient implements ClientModInitializer {
         LOGGER.debug("[Director] Attempting to open Director screen");
         DirectorDebugger.recordScreenOpen();
 
-        if (!readiness.canOpenEditor()) {
+        MinecraftClient client = MinecraftClient.getInstance();
+        if (client == null) {
+            LOGGER.warn("[Director] Cannot open screen: MinecraftClient is null");
+            return;
+        }
+
+        if (!canFinalizeOpen(client)) {
             if (readiness.tryLogOpenBlockedOnce()) {
-                LOGGER.warn("[Director] Editor not ready (imguiServiceCreated={}, imguiBackendReady={}, shortcutsReady={})",
+                LOGGER.warn("[Director] Editor open blocked (imguiServiceCreated={}, imguiBackendReady={}, shortcutsReady={})",
                         readiness.isImguiServiceCreated(),
                         readiness.isImguiBackendReady(),
                         readiness.isShortcutsReady());
@@ -316,56 +334,48 @@ public class DirectorClient implements ClientModInitializer {
             return;
         }
 
-        ImGuiRenderer imgui = DirectorServices.isInitialized()
-                ? DirectorServices.get().imguiOrNull()
-                : null;
-        if (imgui == null || !imgui.isInitialized()) {
-            readiness.markImguiBackendReady(false);
-            if (readiness.tryLogOpenBlockedOnce()) {
-                LOGGER.warn("[Director] ImGui not initialized, cannot open screen");
-            }
-            return;
-        }
-
-        MinecraftClient client = MinecraftClient.getInstance();
-        if (client == null) {
-            LOGGER.warn("[Director] Cannot open screen: MinecraftClient is null");
-            return;
-        }
         DirectorMemoryRequirements.adviseIfLowHeap(client);
 
         try {
-            if (isDirectorScreenAlreadyOpen(client)) {
-                LOGGER.debug("[Director] Director screen is already open, skipping");
-                return;
-            }
-
             if (client.isOnThread()) {
                 setScreenSafely(client);
             } else {
                 LOGGER.debug("[Director] Scheduling screen opening to main thread");
                 client.execute(() -> setScreenSafely(client));
             }
-
         } catch (Exception e) {
             LOGGER.error("[Director] Failed to open Director screen", e);
         }
     }
 
     /**
-     * 关闭 Director 界面后调用：若右键仍按住，需松开再按才会再次打开。
+     * Final gate before setScreen — also re-checked on the main-thread delayed path.
      */
-    public static void markDirectorScreenClosed() {
-        useKeyEdge.markScreenClosed();
-    }
-
-    private static boolean isDirectorScreenAlreadyOpen(MinecraftClient client) {
-        try {
-            return client.currentScreen instanceof com.director.ui.DirectorScreen;
-        } catch (Exception e) {
-            LOGGER.debug("[Director] Error checking current screen: {}", e.getMessage());
+    private static boolean canFinalizeOpen(MinecraftClient client) {
+        if (!readiness.canOpenEditor()) {
             return false;
         }
+        ImGuiRenderer imgui = DirectorServices.isInitialized()
+                ? DirectorServices.get().imguiOrNull()
+                : null;
+        if (imgui == null || !imgui.isInitialized()) {
+            readiness.markImguiBackendReady(false);
+            return false;
+        }
+        if (client.player == null || client.world == null) {
+            return false;
+        }
+        if (com.director.client.camera.PlayerCameraRecorder.active()) {
+            return false;
+        }
+        if (client.currentScreen != null) {
+            return false;
+        }
+        return true;
+    }
+
+    public static void markDirectorScreenClosed() {
+        useKeyEdge.markScreenClosed();
     }
 
     private static void setScreenSafely(MinecraftClient client) {
@@ -375,23 +385,8 @@ public class DirectorClient implements ClientModInitializer {
                 return;
             }
 
-            if (!readiness.canOpenEditor()) {
-                return;
-            }
-            ImGuiRenderer imgui = DirectorServices.isInitialized()
-                    ? DirectorServices.get().imguiOrNull()
-                    : null;
-            if (imgui == null || !imgui.isInitialized()) {
-                return;
-            }
-
-            if (client.player == null) {
-                LOGGER.debug("[Director] No player when opening screen, aborting");
-                return;
-            }
-
-            if (isDirectorScreenAlreadyOpen(client)) {
-                LOGGER.debug("[Director] Screen already open during execution, aborting");
+            if (!canFinalizeOpen(client)) {
+                LOGGER.debug("[Director] Final open gate failed; not setting screen");
                 return;
             }
 
