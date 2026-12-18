@@ -15,6 +15,7 @@ import com.director.ui.theme.UITheme;
 import com.director.ui.timeline.commands.StateChangeCommand;
 import com.director.ui.timeline.commands.TimelineCommandBridge;
 import imgui.ImGui;
+import imgui.flag.ImGuiCol;
 import imgui.flag.ImGuiColorEditFlags;
 import imgui.type.ImFloat;
 import imgui.type.ImInt;
@@ -35,13 +36,11 @@ public class SeasonKeyframePropertyAdapter implements IPropertyAdapter<SeasonKey
     private final ImInt seasonTypeIndex = new ImInt();
     private final ImInt interpolationIndex = new ImInt();
 
-    // 积雪参数
+    // 积雪与气候参数
     private final ImFloat snowAmountFloat = new ImFloat();
     private final ImFloat snowlineFloat = new ImFloat();
     private final ImInt snowThicknessInt = new ImInt();
     private final ImFloat humidityFloat = new ImFloat();
-
-    // 冰冻参数
     private final ImFloat freezeStrengthFloat = new ImFloat();
 
     // Tint 颜色缓存 [0..1]
@@ -81,14 +80,25 @@ public class SeasonKeyframePropertyAdapter implements IPropertyAdapter<SeasonKey
 
         if (!isTrackActive) {
             UITheme.title(Icons.CALENDAR + " " + TITLE);
-            UITheme.label(Icons.WARNING + " 此关键帧不属于激活的季节轨道", UITheme.DarkTheme.TEXT_WARNING);
-            ImGui.textDisabled("当前激活轨道: " + (activeTrack != null ? activeTrack.getName() : "<无>"));
-            if (keyframeTrack != null) {
-                ImGui.textDisabled("关键帧所在轨道: " + keyframeTrack.getName());
+            InlineNotice.draw(InlineNotice.Level.WARNING, "此关键帧不属于当前激活的季节轨道，无法编辑或影响世界中的季节。");
+            if (Card.begin("season.inactive", "轨道状态")) {
+                PropertyRow.value("当前激活轨道", activeTrack != null ? activeTrack.getName() : "（无）");
+                if (keyframeTrack != null) {
+                    PropertyRow.value("所在轨道", keyframeTrack.getName());
+                    boolean canActivate = !VideoExportManager.getInstance().isExporting()
+                            && (timelineModel == null || (!timelineModel.isPlaying() && !timelineModel.isScrubbing()));
+                    ImGui.beginDisabled(!canActivate);
+                    try {
+                        if (ImGui.button("激活此季节轨道", -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
+                            seasonController.setActiveSeasonTrack(keyframeTrack);
+                            seasonController.previewAtKeyframeTime(keyframe.getTime());
+                        }
+                    } finally {
+                        ImGui.endDisabled();
+                    }
+                }
             }
-            UITheme.spacingMedium();
-            UITheme.label("提示：只有激活轨道上的关键帧才能被编辑和影响世界中的季节。", UITheme.DarkTheme.TEXT_DISABLED);
-            UITheme.label("请点击轨道头部的激活按钮来切换激活轨道。", UITheme.DarkTheme.TEXT_DISABLED);
+            Card.end();
             return false;
         }
 
@@ -113,7 +123,7 @@ public class SeasonKeyframePropertyAdapter implements IPropertyAdapter<SeasonKey
         ImGui.beginDisabled(locked);
         try {
             // ===========================================================
-            // 1. 基础信息
+            // 1. 基础信息（时间 + 插值）
             // ===========================================================
             if (Card.begin("season.basic", "基础信息")) {
                 float maxTime = timelineModel != null ? Math.max(1.0f, timelineModel.getDuration()) : 10_000f;
@@ -127,13 +137,34 @@ public class SeasonKeyframePropertyAdapter implements IPropertyAdapter<SeasonKey
                 }
                 finishDragUndoIfDeactivated(keyframe, keyframeTrack, timelineModel, seasonController,
                         ImGui.isItemDeactivatedAfterEdit());
-                ImGui.textDisabled("关键帧在时间线上的位置");
-                UITheme.spacingSmall();
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip("关键帧在时间线上的位置");
+                }
+
+                SeasonKeyframe.Interpolation[] interpTypes = SeasonKeyframe.Interpolation.values();
+                SeasonKeyframe.Interpolation currentInterp = keyframe.getInterpolation() != null
+                        ? keyframe.getInterpolation() : SeasonKeyframe.Interpolation.SMOOTH;
+                interpolationIndex.set(currentInterp.ordinal());
+
+                PropertyRow.field("插值类型");
+                if (ImGui.combo("##插值类型", interpolationIndex, INTERPOLATION_LABELS)) {
+                    SeasonKeyframe.Interpolation nextInterp = interpTypes[interpolationIndex.get()];
+                    if (nextInterp != currentInterp) {
+                        SeasonSnapshot before = SeasonSnapshot.capture(keyframe);
+                        keyframe.setInterpolation(nextInterp);
+                        commitInstantUndo(keyframe, keyframeTrack, timelineModel, seasonController,
+                                before, "修改季节插值类型", false);
+                        paramChanged = true;
+                    }
+                }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip("线性：匀速变化 | 平滑：缓入缓出 | 曲线：Catmull-Rom 样条");
+                }
             }
             Card.end();
 
             // ===========================================================
-            // 2. 季节类型（预设）
+            // 2. 季节类型与预设
             // ===========================================================
             if (Card.begin("season.season", "季节类型")) {
                 SeasonKeyframe.SeasonType currentSeason = keyframe.getSeasonType() != null
@@ -152,16 +183,17 @@ public class SeasonKeyframePropertyAdapter implements IPropertyAdapter<SeasonKey
                         paramChanged = true;
                     }
                 }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip("选择季节会自动应用对应的湿度、积雪与颜色趋势");
+                }
 
-                ImGui.textDisabled("• 选择季节会自动设置对应的颜色趋势");
-                UITheme.spacingSmall();
-
-                // ---------- 一键季节预设按钮（2×2 等宽网格） ----------
+                // 一键季节预设按钮（2×2 等宽网格，高亮当前季节）
                 float spx = ImGui.getStyle().getItemSpacing().x;
                 float btnW2 = Math.max(UITheme.scaled(64f), (ImGui.getContentRegionAvailX() - spx) * 0.5f);
                 float btnH = UITheme.Spacing.BUTTON_HEIGHT;
 
-                if (ImGui.button(Icons.SPRING + " 春季预设", btnW2, btnH)) {
+                if (drawSeasonPresetButton(Icons.SPRING + " 春季预设",
+                        currentSeason == SeasonKeyframe.SeasonType.SPRING, btnW2, btnH)) {
                     SeasonSnapshot before = SeasonSnapshot.capture(keyframe);
                     keyframe.applySeasonPreset(SeasonKeyframe.SeasonType.SPRING);
                     commitInstantUndo(keyframe, keyframeTrack, timelineModel, seasonController,
@@ -169,7 +201,8 @@ public class SeasonKeyframePropertyAdapter implements IPropertyAdapter<SeasonKey
                     paramChanged = true;
                 }
                 ImGui.sameLine();
-                if (ImGui.button(Icons.LIGHT + " 夏季预设", btnW2, btnH)) {
+                if (drawSeasonPresetButton(Icons.LIGHT + " 夏季预设",
+                        currentSeason == SeasonKeyframe.SeasonType.SUMMER, btnW2, btnH)) {
                     SeasonSnapshot before = SeasonSnapshot.capture(keyframe);
                     keyframe.applySeasonPreset(SeasonKeyframe.SeasonType.SUMMER);
                     commitInstantUndo(keyframe, keyframeTrack, timelineModel, seasonController,
@@ -177,7 +210,8 @@ public class SeasonKeyframePropertyAdapter implements IPropertyAdapter<SeasonKey
                     paramChanged = true;
                 }
 
-                if (ImGui.button(Icons.COLOR + " 秋季预设", btnW2, btnH)) {
+                if (drawSeasonPresetButton(Icons.COLOR + " 秋季预设",
+                        currentSeason == SeasonKeyframe.SeasonType.AUTUMN, btnW2, btnH)) {
                     SeasonSnapshot before = SeasonSnapshot.capture(keyframe);
                     keyframe.applySeasonPreset(SeasonKeyframe.SeasonType.AUTUMN);
                     commitInstantUndo(keyframe, keyframeTrack, timelineModel, seasonController,
@@ -185,7 +219,8 @@ public class SeasonKeyframePropertyAdapter implements IPropertyAdapter<SeasonKey
                     paramChanged = true;
                 }
                 ImGui.sameLine();
-                if (ImGui.button(Icons.PARTICLE + " 冬季预设", btnW2, btnH)) {
+                if (drawSeasonPresetButton(Icons.PARTICLE + " 冬季预设",
+                        currentSeason == SeasonKeyframe.SeasonType.WINTER, btnW2, btnH)) {
                     SeasonSnapshot before = SeasonSnapshot.capture(keyframe);
                     keyframe.applySeasonPreset(SeasonKeyframe.SeasonType.WINTER);
                     commitInstantUndo(keyframe, keyframeTrack, timelineModel, seasonController,
@@ -193,9 +228,7 @@ public class SeasonKeyframePropertyAdapter implements IPropertyAdapter<SeasonKey
                     paramChanged = true;
                 }
 
-                UITheme.spacingSmall();
-
-                // ---------- 电影色调预设（1×2 等宽网格） ----------
+                // 电影色调预设（1×2 等宽网格）
                 if (ImGui.button(Icons.FILM + " 电影冷色", btnW2, btnH)) {
                     SeasonSnapshot before = SeasonSnapshot.capture(keyframe);
                     keyframe.applyFilmPresetCold();
@@ -211,14 +244,13 @@ public class SeasonKeyframePropertyAdapter implements IPropertyAdapter<SeasonKey
                             before, "应用电影暖色预设", false);
                     paramChanged = true;
                 }
-                UITheme.spacingSmall();
             }
             Card.end();
 
             // ===========================================================
-            // 3. 气候预设（2×3 等宽网格）
+            // 3. 气候预设（默认折叠，2×3 等宽网格）
             // ===========================================================
-            if (Card.begin("season.presets", "气候预设")) {
+            if (Card.begin("season.presets", "气候预设", false)) {
                 float spx = ImGui.getStyle().getItemSpacing().x;
                 float btnW2 = Math.max(UITheme.scaled(64f), (ImGui.getContentRegionAvailX() - spx) * 0.5f);
                 float btnH = UITheme.Spacing.BUTTON_HEIGHT;
@@ -229,6 +261,9 @@ public class SeasonKeyframePropertyAdapter implements IPropertyAdapter<SeasonKey
                     commitInstantUndo(keyframe, keyframeTrack, timelineModel, seasonController,
                             before, "应用温带湿润气候预设", false);
                     paramChanged = true;
+                }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip("预设会同时调整湿度、雪/冰参数与颜色趋势");
                 }
                 ImGui.sameLine();
                 if (ImGui.button(Icons.FILTER + " 大陆性", btnW2, btnH)) {
@@ -270,17 +305,13 @@ public class SeasonKeyframePropertyAdapter implements IPropertyAdapter<SeasonKey
                             before, "应用沙漠干燥气候预设", false);
                     paramChanged = true;
                 }
-
-                UITheme.spacingSmall();
-                ImGui.textDisabled("• 预设会同时调整湿度、雪/冰参数与颜色趋势");
-                UITheme.spacingSmall();
             }
             Card.end();
 
             // ===========================================================
-            // 4. 气候控制
+            // 4. 气候、积雪与冰冻
             // ===========================================================
-            if (Card.begin("season.climate", "气候控制")) {
+            if (Card.begin("season.climate_snow", "气候、积雪与冰冻")) {
                 humidityFloat.set(keyframe.getHumidity());
                 PropertyRow.field("湿度");
                 if (ImGui.sliderFloat("##湿度", humidityFloat.getData(), 0f, 1f, "%.2f")
@@ -291,60 +322,10 @@ public class SeasonKeyframePropertyAdapter implements IPropertyAdapter<SeasonKey
                 }
                 finishDragUndoIfDeactivated(keyframe, keyframeTrack, timelineModel, seasonController,
                         ImGui.isItemDeactivatedAfterEdit());
-                ImGui.textDisabled("• 0.0 = 干燥，1.0 = 潮湿（用于长期气候趋势）");
-                UITheme.spacingSmall();
-            }
-            Card.end();
-
-            // ===========================================================
-            // 5. 积雪控制
-            // ===========================================================
-            if (Card.begin("season.snow", "积雪控制")) {
-                snowAmountFloat.set(keyframe.getSnowAmount());
-                PropertyRow.field("雪覆盖度");
-                if (ImGui.sliderFloat("##雪覆盖度", snowAmountFloat.getData(), 0f, 1f, "%.2f")
-                        && Float.isFinite(snowAmountFloat.get())) {
-                    beginDragUndo(keyframe, "调整雪覆盖度", false);
-                    keyframe.setSnowAmount(snowAmountFloat.get());
-                    paramChanged = true;
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip("0.0 = 干燥，1.0 = 潮湿（用于长期气候趋势）");
                 }
-                finishDragUndoIfDeactivated(keyframe, keyframeTrack, timelineModel, seasonController,
-                        ImGui.isItemDeactivatedAfterEdit());
-                ImGui.textDisabled("• 0.0 = 没有覆盖，1.0 = 几乎全覆盖（区域内的占比概率）");
-                UITheme.spacingSmall();
 
-                snowlineFloat.set(keyframe.getSnowlineHeight());
-                PropertyRow.field("雪线高度 (Y)");
-                if (ImGui.dragFloat("##雪线高度 (Y)", snowlineFloat.getData(), 1f, -64f, 320f, "%.0f")
-                        && Float.isFinite(snowlineFloat.get())) {
-                    beginDragUndo(keyframe, "调整雪线高度", false);
-                    keyframe.setSnowlineHeight(snowlineFloat.get());
-                    paramChanged = true;
-                }
-                finishDragUndoIfDeactivated(keyframe, keyframeTrack, timelineModel, seasonController,
-                        ImGui.isItemDeactivatedAfterEdit());
-                ImGui.textDisabled("• 大部分积雪在雪线高度以上生成，小部分在雪线以下附近生成");
-                UITheme.spacingSmall();
-
-                snowThicknessInt.set(keyframe.getSnowThickness());
-                PropertyRow.field("积雪厚度");
-                if (ImGui.sliderInt("##积雪厚度", snowThicknessInt.getData(), 0, 10)) {
-                    beginDragUndo(keyframe, "调整积雪厚度", false);
-                    keyframe.setSnowThickness(snowThicknessInt.get());
-                    paramChanged = true;
-                }
-                finishDragUndoIfDeactivated(keyframe, keyframeTrack, timelineModel, seasonController,
-                        ImGui.isItemDeactivatedAfterEdit());
-                ImGui.textDisabled("• 0 = 无厚度，10 = 最大厚度（大多数区域覆盖此层数，使用正态分布扰动）");
-                ImGui.textDisabled("• 季节过渡通过关键帧之间的插值自动实现");
-                UITheme.spacingSmall();
-            }
-            Card.end();
-
-            // ===========================================================
-            // 6. 冰冻控制
-            // ===========================================================
-            if (Card.begin("season.ice", "冰冻控制")) {
                 freezeStrengthFloat.set(keyframe.getFreezeStrength());
                 PropertyRow.field("冰覆盖度");
                 if (ImGui.sliderFloat("##冰覆盖度", freezeStrengthFloat.getData(), 0f, 1f, "%.2f")
@@ -355,16 +336,67 @@ public class SeasonKeyframePropertyAdapter implements IPropertyAdapter<SeasonKey
                 }
                 finishDragUndoIfDeactivated(keyframe, keyframeTrack, timelineModel, seasonController,
                         ImGui.isItemDeactivatedAfterEdit());
-                ImGui.textDisabled("• 0.0 = 没有覆盖，1.0 = 几乎全覆盖（区域内的占比概率）");
-                ImGui.textDisabled("• 季节过渡通过关键帧之间的插值自动实现");
-                UITheme.spacingSmall();
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip("0.0 = 无结冰，1.0 = 几乎全覆盖（区域内的占比概率）");
+                }
+
+                snowAmountFloat.set(keyframe.getSnowAmount());
+                PropertyRow.field("雪覆盖度");
+                if (ImGui.sliderFloat("##雪覆盖度", snowAmountFloat.getData(), 0f, 1f, "%.2f")
+                        && Float.isFinite(snowAmountFloat.get())) {
+                    beginDragUndo(keyframe, "调整雪覆盖度", false);
+                    keyframe.setSnowAmount(snowAmountFloat.get());
+                    paramChanged = true;
+                }
+                finishDragUndoIfDeactivated(keyframe, keyframeTrack, timelineModel, seasonController,
+                        ImGui.isItemDeactivatedAfterEdit());
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip("0.0 = 无积雪，1.0 = 几乎全覆盖（区域内的占比概率）");
+                }
+
+                boolean snowSubDisabled = keyframe.getSnowAmount() <= 0.01f;
+                if (snowSubDisabled) {
+                    InlineNotice.drawReason("当前雪覆盖度为 0，增大雪覆盖度后雪线高度与积雪厚度才会生效");
+                }
+                ImGui.beginDisabled(snowSubDisabled);
+                try {
+                    snowlineFloat.set(keyframe.getSnowlineHeight());
+                    PropertyRow.field("雪线高度 (Y)");
+                    if (ImGui.dragFloat("##雪线高度 (Y)", snowlineFloat.getData(), 1f, -64f, 320f, "%.0f")
+                            && Float.isFinite(snowlineFloat.get())) {
+                        beginDragUndo(keyframe, "调整雪线高度", false);
+                        keyframe.setSnowlineHeight(snowlineFloat.get());
+                        paramChanged = true;
+                    }
+                    finishDragUndoIfDeactivated(keyframe, keyframeTrack, timelineModel, seasonController,
+                            ImGui.isItemDeactivatedAfterEdit());
+                    if (ImGui.isItemHovered()) {
+                        ImGui.setTooltip("大部分积雪在雪线高度以上生成，小部分在雪线以下附近过渡");
+                    }
+
+                    snowThicknessInt.set(keyframe.getSnowThickness());
+                    PropertyRow.field("积雪厚度");
+                    if (ImGui.sliderInt("##积雪厚度", snowThicknessInt.getData(), 0, 10)) {
+                        beginDragUndo(keyframe, "调整积雪厚度", false);
+                        keyframe.setSnowThickness(snowThicknessInt.get());
+                        paramChanged = true;
+                    }
+                    finishDragUndoIfDeactivated(keyframe, keyframeTrack, timelineModel, seasonController,
+                            ImGui.isItemDeactivatedAfterEdit());
+                    if (ImGui.isItemHovered()) {
+                        ImGui.setTooltip("0 = 无厚度，10 = 最大厚度（大多数区域覆盖此层数，带正态分布扰动）");
+                    }
+                } finally {
+                    ImGui.endDisabled();
+                }
             }
             Card.end();
 
             // ===========================================================
-            // 7. 颜色 Tint 控制
+            // 5. 颜色与光照（有非零偏移时自动展开 + 一键重置）
             // ===========================================================
-            if (Card.begin("season.lighting", "颜色与光照")) {
+            boolean hasAnyTint = hasNonZeroTint(keyframe);
+            if (Card.begin("season.lighting", "颜色与光照", hasAnyTint)) {
                 int flags = ImGuiColorEditFlags.DisplayRGB
                         | ImGuiColorEditFlags.InputRGB
                         | ImGuiColorEditFlags.PickerHueWheel
@@ -376,7 +408,6 @@ public class SeasonKeyframePropertyAdapter implements IPropertyAdapter<SeasonKey
                 tintToColor(keyframe.getFogTint(), fogTintArr);
                 tintToColor(keyframe.getLightTint(), lightTintArr);
 
-                // 草地
                 PropertyRow.field("草地颜色趋势");
                 if (ImGui.colorEdit3("##草地颜色趋势", grassTintArr, flags)) {
                     beginDragUndo(keyframe, "调整草地颜色趋势", false);
@@ -385,10 +416,10 @@ public class SeasonKeyframePropertyAdapter implements IPropertyAdapter<SeasonKey
                 }
                 finishDragUndoIfDeactivated(keyframe, keyframeTrack, timelineModel, seasonController,
                         ImGui.isItemDeactivatedAfterEdit());
-                ImGui.textDisabled("• 颜色偏移趋势：0.25=无变化，<0.25=减弱，>0.25=增强");
-                UITheme.spacingSmall();
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip("颜色偏移趋势：0.25 = 无变化，<0.25 = 减弱，>0.25 = 增强");
+                }
 
-                // 树叶
                 PropertyRow.field("树叶颜色趋势");
                 if (ImGui.colorEdit3("##树叶颜色趋势", foliageTintArr, flags)) {
                     beginDragUndo(keyframe, "调整树叶颜色趋势", false);
@@ -397,10 +428,10 @@ public class SeasonKeyframePropertyAdapter implements IPropertyAdapter<SeasonKey
                 }
                 finishDragUndoIfDeactivated(keyframe, keyframeTrack, timelineModel, seasonController,
                         ImGui.isItemDeactivatedAfterEdit());
-                ImGui.textDisabled("• 与原始生物群系颜色相乘：finalColor = original × (1 + tint)");
-                UITheme.spacingSmall();
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip("与原始生物群系颜色相乘：finalColor = original × (1 + tint)");
+                }
 
-                // 天空
                 PropertyRow.field("天空颜色趋势");
                 if (ImGui.colorEdit3("##天空颜色趋势", skyTintArr, flags)) {
                     beginDragUndo(keyframe, "调整天空颜色趋势", false);
@@ -409,9 +440,7 @@ public class SeasonKeyframePropertyAdapter implements IPropertyAdapter<SeasonKey
                 }
                 finishDragUndoIfDeactivated(keyframe, keyframeTrack, timelineModel, seasonController,
                         ImGui.isItemDeactivatedAfterEdit());
-                UITheme.spacingSmall();
 
-                // 雾
                 PropertyRow.field("雾颜色趋势");
                 if (ImGui.colorEdit3("##雾颜色趋势", fogTintArr, flags)) {
                     beginDragUndo(keyframe, "调整雾颜色趋势", false);
@@ -420,9 +449,7 @@ public class SeasonKeyframePropertyAdapter implements IPropertyAdapter<SeasonKey
                 }
                 finishDragUndoIfDeactivated(keyframe, keyframeTrack, timelineModel, seasonController,
                         ImGui.isItemDeactivatedAfterEdit());
-                UITheme.spacingSmall();
 
-                // 光照
                 PropertyRow.field("光照颜色趋势");
                 if (ImGui.colorEdit3("##光照颜色趋势", lightTintArr, flags)) {
                     beginDragUndo(keyframe, "调整光照颜色趋势", false);
@@ -431,35 +458,23 @@ public class SeasonKeyframePropertyAdapter implements IPropertyAdapter<SeasonKey
                 }
                 finishDragUndoIfDeactivated(keyframe, keyframeTrack, timelineModel, seasonController,
                         ImGui.isItemDeactivatedAfterEdit());
-                UITheme.spacingSmall();
-            }
-            Card.end();
 
-            // ===========================================================
-            // 8. 插值方式
-            // ===========================================================
-            if (Card.begin("season.interpolation", "插值设置")) {
-                SeasonKeyframe.Interpolation[] types = SeasonKeyframe.Interpolation.values();
-                SeasonKeyframe.Interpolation currentInterp = keyframe.getInterpolation() != null
-                        ? keyframe.getInterpolation() : SeasonKeyframe.Interpolation.SMOOTH;
-                interpolationIndex.set(currentInterp.ordinal());
-
-                PropertyRow.field("插值类型");
-                if (ImGui.combo("##插值类型", interpolationIndex, INTERPOLATION_LABELS)) {
-                    SeasonKeyframe.Interpolation nextInterp = types[interpolationIndex.get()];
-                    if (nextInterp != currentInterp) {
+                ImGui.beginDisabled(!hasAnyTint);
+                try {
+                    if (ImGui.button("重置颜色偏移", -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
                         SeasonSnapshot before = SeasonSnapshot.capture(keyframe);
-                        keyframe.setInterpolation(nextInterp);
+                        keyframe.setGrassTint(new Vector3f(0f, 0f, 0f));
+                        keyframe.setFoliageTint(new Vector3f(0f, 0f, 0f));
+                        keyframe.setSkyTint(new Vector3f(0f, 0f, 0f));
+                        keyframe.setFogTint(new Vector3f(0f, 0f, 0f));
+                        keyframe.setLightTint(new Vector3f(0f, 0f, 0f));
                         commitInstantUndo(keyframe, keyframeTrack, timelineModel, seasonController,
-                                before, "修改季节插值类型", false);
+                                before, "重置季节颜色偏移", false);
                         paramChanged = true;
                     }
+                } finally {
+                    ImGui.endDisabled();
                 }
-
-                ImGui.textDisabled("• 线性：匀速变化");
-                ImGui.textDisabled("• 平滑：缓入缓出");
-                ImGui.textDisabled("• 曲线：Catmull-Rom 样条");
-                UITheme.spacingSmall();
             }
             Card.end();
         } finally {
@@ -495,6 +510,32 @@ public class SeasonKeyframePropertyAdapter implements IPropertyAdapter<SeasonKey
     @Override
     public String getAdapterName() {
         return TITLE;
+    }
+
+    private static boolean drawSeasonPresetButton(String label, boolean active, float width, float height) {
+        if (active) {
+            float[] accent = UITheme.toFloatArrayPublic(UITheme.DarkTheme.TAB_ACTIVE);
+            ImGui.pushStyleColor(ImGuiCol.Button, accent[0], accent[1], accent[2], accent[3]);
+        }
+        try {
+            return ImGui.button(label, width, height);
+        } finally {
+            if (active) {
+                ImGui.popStyleColor();
+            }
+        }
+    }
+
+    private static boolean hasNonZeroTint(SeasonKeyframe kf) {
+        return isNonZero(kf.getGrassTint())
+                || isNonZero(kf.getFoliageTint())
+                || isNonZero(kf.getSkyTint())
+                || isNonZero(kf.getFogTint())
+                || isNonZero(kf.getLightTint());
+    }
+
+    private static boolean isNonZero(Vector3f v) {
+        return v != null && (Math.abs(v.x) > 1e-4f || Math.abs(v.y) > 1e-4f || Math.abs(v.z) > 1e-4f);
     }
 
     // ===========================================================
