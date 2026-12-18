@@ -153,25 +153,39 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
         
         if (projectView) {
             selectedActorId = ActorSelectionHub.getSelectedActorId();
-            ImGui.textWrapped(net.minecraft.client.resource.language.I18n.translate("gui.director.actor.browser.hint"));
+            var timeline = DirectorServices.get().containerTimeline().getTimelineModel();
+            boolean groupDisabled = timeline == null || timeline.isPlaying() || timeline.isScrubbing();
+
+            // 顶部固定操作栏：将新建演员 / 新建组提到列表上方，并把教学提示收进 (?) Tooltip
+            boolean addActor = ImGui.button(
+                    ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.ADD_ACTOR),
+                    0, UITheme.Spacing.BUTTON_HEIGHT);
+            ImGui.sameLine();
+            ImGui.beginDisabled(groupDisabled);
+            if (ImGui.button(
+                    ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.ADD_GROUP),
+                    0, UITheme.Spacing.BUTTON_HEIGHT) && !groupDisabled) {
+                createGroup(actorRegistry);
+                modified = true;
+            }
+            ImGui.endDisabled();
+            ImGui.sameLine();
+            ImGui.textDisabled("(?)");
+            if (ImGui.isItemHovered()) {
+                ImGui.beginTooltip();
+                ImGui.pushTextWrapPos(ImGui.getFontSize() * 22f);
+                ImGui.textWrapped(net.minecraft.client.resource.language.I18n.translate("gui.director.actor.browser.hint"));
+                ImGui.popTextWrapPos();
+                ImGui.endTooltip();
+            }
+            ImGui.separator();
+
             // Actor 列表
             modified |= renderActorList(actorRegistry);
 
             ImGui.spacing();
             modified |= renderGroupList(actorRegistry);
-            
-            // 创建 Actor 按钮
-            ImGui.spacing();
-            boolean addActor = ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.ADD_ACTOR));
-            ImGui.sameLine();
-            var timeline = DirectorServices.get().containerTimeline().getTimelineModel();
-            ImGui.beginDisabled(timeline == null || timeline.isPlaying() || timeline.isScrubbing());
-            if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.ADD_GROUP))) {
-                createGroup(actorRegistry);
-                modified = true;
-            }
-            
-            ImGui.endDisabled();
+
             // 创建 Actor 弹窗
             renderCreateActorDialog(addActor);
         }

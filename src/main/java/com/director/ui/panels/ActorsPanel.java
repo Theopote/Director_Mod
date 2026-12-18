@@ -60,7 +60,10 @@ public final class ActorsPanel extends AbstractPanel {
                 actorPathLibraryPanel.render();
                 ImGui.endTabItem();
             }
-            if (ImGui.beginTabItem(diagnosticText("tab"))) {
+            String diagTabLabel = (projectScanned && !projectIssues.isEmpty())
+                    ? diagnosticText("tab") + " (" + projectIssues.size() + ")###actorDiagTab"
+                    : diagnosticText("tab") + "###actorDiagTab";
+            if (ImGui.beginTabItem(diagTabLabel)) {
                 renderSceneDiagnostics();
                 ImGui.endTabItem();
             }
@@ -83,7 +86,7 @@ public final class ActorsPanel extends AbstractPanel {
                 && track.getActorTrackPayload().getActorRef() != null) {
             selectedActorId = track.getActorTrackPayload().getActorRef().getActorId();
         }
-        com.director.ui.actor.pose.ActorAnimationAssetPanel.render(model, selectedActorId);
+        com.director.ui.actor.pose.ActorAnimationAssetPanel.renderInTab(model, selectedActorId);
     }
 
     private static String diagnosticText(String key) {
@@ -91,60 +94,113 @@ public final class ActorsPanel extends AbstractPanel {
     }
     private void renderSceneDiagnostics() {
         var model = DirectorServices.get().containerTimeline().getTimelineModel();
-        ImGui.textWrapped(diagnosticText("scope"));
         if (model == null) { ImGui.textDisabled(diagnosticText("no_model")); return; }
         if (diagnosticModel != model) { diagnosticModel = model; projectIssues = java.util.List.of(); projectScanned = false; }
-        if (ImGui.button(diagnosticText("scan"))) {
-            projectIssues = com.director.actor.query.ActorProjectDiagnostics.scan(model, ActorRegistryManager.getInstance()); projectScanned = true;
+
+        // 顶部固定控制条：扫描 + 仅看隐藏 + 帮助提示
+        if (ImGui.button(diagnosticText("scan"), 0, com.director.ui.theme.UITheme.Spacing.BUTTON_HEIGHT)) {
+            projectIssues = com.director.actor.query.ActorProjectDiagnostics.scan(model, ActorRegistryManager.getInstance());
+            projectScanned = true;
         }
-        if (projectScanned) {
-            ImGui.textWrapped(diagnosticText("scan_scope"));
-            for (var issue : projectIssues) {
-                ImGui.pushID("audit:" + System.identityHashCode(issue.track()) + ":" + issue.reason() + ":" + issue.reference() + ":" + (issue.clip() == null ? "track" : issue.clip().getId()));
-                ImGui.textWrapped(issue.track().getName() + (issue.clip() == null ? "" : " · " + issue.clip().getName()) + " · " + diagnosticText(issue.reason().name().toLowerCase(java.util.Locale.ROOT)) + " · " + issue.reference());
-                if (model.getAllTracks().contains(issue.track()) && ImGui.smallButton(diagnosticText("inspect_track"))) {
-                    model.selectItem(issue.track(), false);
-                    DirectorServices.get().uiSelection().setCurrentSelection(issue.track());
-                    com.director.ui.properties.PropertyContextService.get().onTimelineSelectionChanged(issue.track());
-                }
-                var wrapper = issue.currentWrapper(model);
-                if (wrapper != null && ImGui.smallButton(diagnosticText("inspect_clip"))) {
-                    model.selectItem(wrapper, false);
-                    DirectorServices.get().uiSelection().selectClip(issue.clip());
-                    com.director.ui.properties.PropertyContextService.get().onTimelineSelectionChanged(wrapper);
-                }
-                ImGui.popID();
-            }
-            if (projectIssues.isEmpty()) ImGui.textWrapped(diagnosticText("scan_clear"));
-            ImGui.separator();
-        }
-        ImGui.inputText(diagnosticText("search"), diagnosticSearch);
+        ImGui.sameLine();
         ImGui.checkbox(diagnosticText("hidden_only"), hiddenOnly);
-        String query = diagnosticSearch.get().strip().toLowerCase(java.util.Locale.ROOT);
-        var tracks = model.getAllTracks().stream().filter(t -> t.getActorTrackPayload() != null
-                && t.getActorTrackPayload().getActorRef() != null && !t.isMuted()).toList();
-        int count = 0;
-        for (var actor : ActorRegistryManager.getInstance().getAllActors()) {
-            var issues = com.director.actor.runtime.ActorRuntimeController.getInstance().diagnostics()
-                    .current(actor.getActorId(), model.getCurrentTime(), tracks);
-            for (var issue : issues) {
-                String reason = issue.reason() == null ? issue.message() : ActorPropertyAdapterI18n.tr(issue.reason().translationKey());
-                if (hiddenOnly.get() && !issue.hidden()) continue;
-                if (!(actor.getName() + " " + reason).toLowerCase(java.util.Locale.ROOT).contains(query)) continue;
-                ImGui.pushID(actor.getActorId() + ":" + count++);
-                ImGui.separator();
-                ImGui.textWrapped(actor.getName() + " · " + ActorPropertyAdapterI18n.tr("gui.director.actor.diagnostics." + (issue.hidden() ? "hidden" : "limited")));
-                ImGui.textWrapped(reason);
-                if (issue.track() instanceof com.director.timeline.model.TimelineTrack track)
-                    ImGui.textWrapped(track.getName() + String.format(" · %.2f s", issue.sampleTime()));
-                if (ImGui.smallButton(diagnosticText("inspect"))) {
-                    com.director.ui.actor.selection.ActorSelectionHub.selectActor(actor.getActorId());
-                    com.director.ui.properties.PropertyContextService.get().inspectActorObject(actor);
+        ImGui.sameLine();
+        ImGui.textDisabled("(?)");
+        if (ImGui.isItemHovered()) {
+            ImGui.beginTooltip();
+            ImGui.pushTextWrapPos(ImGui.getFontSize() * 22f);
+            ImGui.textWrapped(diagnosticText("scope"));
+            ImGui.popTextWrapPos();
+            ImGui.endTooltip();
+        }
+
+        // 搜索框 + 一键清空
+        boolean hasQuery = !diagnosticSearch.get().isEmpty();
+        float btnSize = com.director.ui.theme.UITheme.Spacing.BUTTON_HEIGHT;
+        float searchW = hasQuery
+                ? Math.max(40f, ImGui.getContentRegionAvailX() - btnSize - ImGui.getStyle().getItemSpacing().x)
+                : -1f;
+        ImGui.setNextItemWidth(searchW);
+        ImGui.inputTextWithHint("##actorDiagSearch", diagnosticText("search"), diagnosticSearch);
+        if (hasQuery) {
+            ImGui.sameLine();
+            if (ImGui.button(com.director.ui.theme.Icons.CLOSE + "##clearDiagSearch", btnSize, btnSize)) {
+                diagnosticSearch.set("");
+            }
+            if (ImGui.isItemHovered()) ImGui.setTooltip("清空搜索");
+        }
+        ImGui.separator();
+
+        // 独立滚动结果区，避免问题较多时把顶部扫描与搜索栏顶出视野
+        if (ImGui.beginChild("actorDiagResults", 0, 0, true)) {
+            try {
+                if (projectScanned) {
+                    ImGui.textDisabled(diagnosticText("scan_scope"));
+                    if (projectIssues.isEmpty()) {
+                        com.director.ui.theme.UITheme.colored(com.director.ui.theme.UITheme.Semantic.SUCCESS, diagnosticText("scan_clear"));
+                    } else {
+                        for (var issue : projectIssues) {
+                            ImGui.pushID("audit:" + System.identityHashCode(issue.track()) + ":" + issue.reason() + ":" + issue.reference() + ":" + (issue.clip() == null ? "track" : issue.clip().getId()));
+                            com.director.ui.theme.UITheme.colored(
+                                    com.director.ui.theme.UITheme.Semantic.DANGER,
+                                    issue.track().getName() + (issue.clip() == null ? "" : " · " + issue.clip().getName())
+                            );
+                            ImGui.textWrapped(diagnosticText(issue.reason().name().toLowerCase(java.util.Locale.ROOT)) + " · " + issue.reference());
+                            if (model.getAllTracks().contains(issue.track()) && ImGui.smallButton(diagnosticText("inspect_track"))) {
+                                model.selectItem(issue.track(), false);
+                                DirectorServices.get().uiSelection().setCurrentSelection(issue.track());
+                                com.director.ui.properties.PropertyContextService.get().onTimelineSelectionChanged(issue.track());
+                            }
+                            var wrapper = issue.currentWrapper(model);
+                            if (wrapper != null) {
+                                ImGui.sameLine();
+                                if (ImGui.smallButton(diagnosticText("inspect_clip"))) {
+                                    model.selectItem(wrapper, false);
+                                    DirectorServices.get().uiSelection().selectClip(issue.clip());
+                                    com.director.ui.properties.PropertyContextService.get().onTimelineSelectionChanged(wrapper);
+                                }
+                            }
+                            ImGui.separator();
+                            ImGui.popID();
+                        }
+                    }
                 }
-                ImGui.popID();
+
+                String query = diagnosticSearch.get().strip().toLowerCase(java.util.Locale.ROOT);
+                var tracks = model.getAllTracks().stream().filter(t -> t.getActorTrackPayload() != null
+                        && t.getActorTrackPayload().getActorRef() != null && !t.isMuted()).toList();
+                int count = 0;
+                for (var actor : ActorRegistryManager.getInstance().getAllActors()) {
+                    var issues = com.director.actor.runtime.ActorRuntimeController.getInstance().diagnostics()
+                            .current(actor.getActorId(), model.getCurrentTime(), tracks);
+                    for (var issue : issues) {
+                        String reason = issue.reason() == null ? issue.message() : ActorPropertyAdapterI18n.tr(issue.reason().translationKey());
+                        if (hiddenOnly.get() && !issue.hidden()) continue;
+                        if (!(actor.getName() + " " + reason).toLowerCase(java.util.Locale.ROOT).contains(query)) continue;
+                        ImGui.pushID(actor.getActorId() + ":" + count++);
+                        int badgeColor = issue.hidden()
+                                ? com.director.ui.theme.UITheme.Semantic.DANGER
+                                : com.director.ui.theme.UITheme.Semantic.WARNING;
+                        com.director.ui.theme.UITheme.colored(
+                                badgeColor,
+                                actor.getName() + " · " + ActorPropertyAdapterI18n.tr("gui.director.actor.diagnostics." + (issue.hidden() ? "hidden" : "limited"))
+                        );
+                        ImGui.textWrapped(reason);
+                        if (issue.track() instanceof com.director.timeline.model.TimelineTrack track)
+                            ImGui.textDisabled(track.getName() + String.format(" · %.2f s", issue.sampleTime()));
+                        if (ImGui.smallButton(diagnosticText("inspect"))) {
+                            com.director.ui.actor.selection.ActorSelectionHub.selectActor(actor.getActorId());
+                            com.director.ui.properties.PropertyContextService.get().inspectActorObject(actor);
+                        }
+                        ImGui.separator();
+                        ImGui.popID();
+                    }
+                }
+                if (count == 0) ImGui.textDisabled(diagnosticText("empty"));
+            } finally {
+                ImGui.endChild();
             }
         }
-        if (count == 0) ImGui.textWrapped(diagnosticText("empty"));
     }
 
     private void renderActorProjectSection() {

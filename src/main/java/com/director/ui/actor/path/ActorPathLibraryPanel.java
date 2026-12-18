@@ -25,8 +25,11 @@ public final class ActorPathLibraryPanel {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ActorPathLibraryPanel.class);
     private static final int NAME_BUFFER = 128;
-    private static final float CONTROL_BUTTON_SIZE = 22.0f;
     private static final String DELETE_POPUP_ID = "ConfirmActorPathDelete##ActorPathLibrary";
+
+    private static float controlButtonSize() {
+        return UITheme.Spacing.BUTTON_HEIGHT;
+    }
 
     private final ImString renameBuffer = new ImString("", NAME_BUFFER);
     private UUID renamingPathId = null;
@@ -54,60 +57,70 @@ public final class ActorPathLibraryPanel {
             renamingPathId = null; selectedPathId = null; pendingDeletePathId = null;
             deleteConfirmPopupOpen = false; lastError = "";
         }
-        boolean headerOpen = ImGui.collapsingHeader(Icons.PATH + " "
-                + ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.PathLibrary.HEADER));
+        // 在独立“路径”标签页中直接展开，避免点进 Tab 后还要二次展开
+        String readOnlyReason = mutationReason(null);
+        if (!readOnlyReason.isEmpty()) {
+            InlineNotice.draw(InlineNotice.Level.WARNING, readOnlyReason);
+        }
+        if (selectedPathId != null && library.get(selectedPathId) == null) selectedPathId = null;
+        if (renamingPathId != null && (library.get(renamingPathId) == null || !mutationReason(library.get(renamingPathId)).isEmpty()))
+            renamingPathId = null;
 
-        if (headerOpen) {
-            ImGui.textWrapped(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.PathLibrary.HINT));
-            ImGui.spacing();
-
-            String readOnlyReason = mutationReason(null);
-            if (!readOnlyReason.isEmpty()) ImGui.textWrapped(readOnlyReason);
-            if (selectedPathId != null && library.get(selectedPathId) == null) selectedPathId = null;
-            if (renamingPathId != null && (library.get(renamingPathId) == null || !mutationReason(library.get(renamingPathId)).isEmpty()))
-                renamingPathId = null;
-
-            ImGui.beginDisabled(!readOnlyReason.isEmpty());
-            if (ImGui.smallButton("Import JSON##actorPathImport")) {
-                importPathFromClipboard();
-            }
-            if (ImGui.isItemHovered()) ImGui.setTooltip("Import an actor path JSON from clipboard as a new library path.");
-            ImGui.endDisabled();
-            if (selectedPathId != null) {
-                ActorPathDefinition sel = library.get(selectedPathId);
-                if (sel != null) {
-                    ImGui.sameLine();
-                    if (ImGui.smallButton("Export JSON##actorPathExport")) {
-                        exportPathToClipboard(sel);
-                    }
-                    if (ImGui.isItemHovered()) ImGui.setTooltip("Copy selected path JSON to clipboard.");
-                    ImGui.sameLine();
-                    ImGui.beginDisabled(!readOnlyReason.isEmpty());
-                    if (ImGui.smallButton("Duplicate##actorPathDup")) {
-                        duplicatePath(sel);
-                    }
-                    ImGui.endDisabled();
+        ImGui.beginDisabled(!readOnlyReason.isEmpty());
+        if (ImGui.smallButton("导入 JSON##actorPathImport")) {
+            importPathFromClipboard();
+        }
+        ImGui.endDisabled();
+        if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+            ImGui.setTooltip(readOnlyReason.isEmpty() ? "从剪贴板导入路径 JSON 为新的路径库条目" : readOnlyReason);
+        }
+        if (selectedPathId != null) {
+            ActorPathDefinition sel = library.get(selectedPathId);
+            if (sel != null) {
+                ImGui.sameLine();
+                if (ImGui.smallButton("导出 JSON##actorPathExport")) {
+                    exportPathToClipboard(sel);
+                }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip("将选中路径的 JSON 复制到剪贴板");
+                }
+                ImGui.sameLine();
+                ImGui.beginDisabled(!readOnlyReason.isEmpty());
+                if (ImGui.smallButton("复制路径##actorPathDup")) {
+                    duplicatePath(sel);
+                }
+                ImGui.endDisabled();
+                if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                    ImGui.setTooltip(readOnlyReason.isEmpty() ? "复制当前选中路径" : readOnlyReason);
                 }
             }
-            ImGui.spacing();
-            var paths = ActorPathLibraryManager.getAllPaths();
-            if (paths.isEmpty()) {
-                ImGui.textDisabled(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.PathLibrary.EMPTY));
-            } else {
-                for (ActorPathDefinition path : paths) {
-                    boolean selected = path.getId().equals(selectedPathId);
-                    ImGui.pushID(path.getId().toString());
+        }
+        ImGui.sameLine();
+        ImGui.textDisabled("(?)");
+        if (ImGui.isItemHovered()) {
+            ImGui.setTooltip(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.PathLibrary.HINT));
+        }
+        ImGui.separator();
 
-                    if (renamingPathId != null && renamingPathId.equals(path.getId())) {
-                        renderRenameRow(path);
-                    } else {
-                        renderPathRow(path, selected);
-                    }
+        var paths = ActorPathLibraryManager.getAllPaths();
+        if (paths.isEmpty()) {
+            ImGui.textDisabled(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.PathLibrary.EMPTY));
+        } else {
+            for (ActorPathDefinition path : paths) {
+                boolean selected = path.getId().equals(selectedPathId);
+                ImGui.pushID(path.getId().toString());
 
-                    ImGui.popID();
+                if (renamingPathId != null && renamingPathId.equals(path.getId())) {
+                    renderRenameRow(path);
+                } else {
+                    renderPathRow(path, selected);
                 }
+
+                ImGui.popID();
             }
-            if (!lastError.isEmpty()) ImGui.textWrapped(lastError);
+        }
+        if (!lastError.isEmpty()) {
+            InlineNotice.draw(InlineNotice.Level.ERROR, lastError);
         }
 
         renderDeleteConfirmPopup();
@@ -128,9 +141,10 @@ public final class ActorPathLibraryPanel {
         }
 
         float spacing = ImGui.getStyle().getItemSpacingX();
-        float controlsWidth = CONTROL_BUTTON_SIZE * 4 + spacing * 3;
+        float btnSize = controlButtonSize();
+        float controlsWidth = btnSize * 4 + spacing * 3;
         float available = ImGui.getContentRegionAvailX();
-        boolean wrapped = available < controlsWidth + 100;
+        boolean wrapped = available < controlsWidth + UITheme.scaled(100f);
         float nameWidth = wrapped ? Math.max(1, available) : Math.max(1, available - controlsWidth - spacing);
         if (ImGui.selectable(label, selected, 0, nameWidth, 0)) {
             selectedPathId = path.getId();
@@ -150,25 +164,21 @@ public final class ActorPathLibraryPanel {
                 ActorPathController.getInstance().onPathRemovedFromLibrary(path.getId());
             }
         }
-        if (ImGui.isItemHovered()) {
-            ImGui.setTooltip(ActorPropertyAdapterI18n.tr(
-                    path.isLocked()
-                            ? DirectorLang.Properties.AdapterActor.PathLibrary.UNLOCK
-                            : DirectorLang.Properties.AdapterActor.PathLibrary.LOCK
-            ));
-        }
+        disabledTooltip(null, ActorPropertyAdapterI18n.tr(
+                path.isLocked()
+                        ? DirectorLang.Properties.AdapterActor.PathLibrary.UNLOCK
+                        : DirectorLang.Properties.AdapterActor.PathLibrary.LOCK
+        ));
 
         ImGui.sameLine();
         if (iconButton(path.isVisible() ? Icons.VISIBLE : Icons.INVISIBLE, "##visible")) {
             edit(model -> ActorPathEditing.setVisible(model, viewLibrary, path, !path.isVisible(), ActorPathController.librarySaver()));
         }
-        if (ImGui.isItemHovered()) {
-            ImGui.setTooltip(ActorPropertyAdapterI18n.tr(
-                    path.isVisible()
-                            ? DirectorLang.Properties.AdapterActor.PathLibrary.HIDE
-                            : DirectorLang.Properties.AdapterActor.PathLibrary.SHOW
-            ));
-        }
+        disabledTooltip(null, ActorPropertyAdapterI18n.tr(
+                path.isVisible()
+                        ? DirectorLang.Properties.AdapterActor.PathLibrary.HIDE
+                        : DirectorLang.Properties.AdapterActor.PathLibrary.SHOW
+        ));
 
         ImGui.endDisabled();
         if (!wrapped || available >= controlsWidth)
@@ -215,7 +225,8 @@ public final class ActorPathLibraryPanel {
     }
 
     private boolean iconButton(String icon, String id) {
-        return ImGui.button(icon + id, CONTROL_BUTTON_SIZE, CONTROL_BUTTON_SIZE);
+        float size = controlButtonSize();
+        return ImGui.button(icon + id, size, size);
     }
 
     private void renderRenameRow(ActorPathDefinition path) {

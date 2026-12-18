@@ -47,16 +47,26 @@ public final class ActorAnimationAssetPanel {
     private ActorAnimationAssetPanel() {}
 
     public static void render(TimelineModel model, UUID actorId) {
+        render(model, actorId, false);
+    }
+
+    /** 在演员面板独立“动画”标签页中直接展开渲染，避免二次折叠。 */
+    public static void renderInTab(TimelineModel model, UUID actorId) {
+        render(model, actorId, true);
+    }
+
+    private static void render(TimelineModel model, UUID actorId, boolean standaloneTab) {
         ImGui.pushTextWrapPos(0f);
         try {
-            renderStatic(model, actorId);
+            renderStatic(model, actorId, standaloneTab);
         } finally {
             ImGui.popTextWrapPos();
         }
     }
 
-    private static void renderStatic(TimelineModel model, UUID actorId) {
-        if (model == null || !ImGui.treeNode("动画资产库##actorAssets")) return;
+    private static void renderStatic(TimelineModel model, UUID actorId, boolean standaloneTab) {
+        if (model == null) return;
+        if (!standaloneTab && !ImGui.treeNode("动画资产库##actorAssets")) return;
         var library = AnimationAssetLibrary.getInstance();
         var settings = ActorAnimationAuthoringSettings.getInstance();
         if (ownerModel != model) {
@@ -89,7 +99,20 @@ public final class ActorAnimationAssetPanel {
             message = "";
         }
         var actor = actorId == null ? null : com.director.actor.ActorRegistryManager.getInstance().getActor(actorId).orElse(null);
+        boolean hasQuery = !search.get().isEmpty();
+        float btnSize = com.director.ui.theme.UITheme.Spacing.BUTTON_HEIGHT;
+        float searchW = hasQuery
+                ? Math.max(40f, ImGui.getContentRegionAvailX() - btnSize - ImGui.getStyle().getItemSpacing().x)
+                : -1f;
+        ImGui.setNextItemWidth(searchW);
         ImGui.inputTextWithHint("##assetSearch", I18n.translate("gui.director.actor.assets.search"), search);
+        if (hasQuery) {
+            ImGui.sameLine();
+            if (ImGui.button(com.director.ui.theme.Icons.CLOSE + "##clearAssetSearch", btnSize, btnSize)) {
+                search.set("");
+            }
+            if (ImGui.isItemHovered()) ImGui.setTooltip("清空搜索");
+        }
         ImGui.combo(I18n.translate("gui.director.actor.assets.purpose_filter") + "##assetPurposeFilter", purposeFilter, new String[]{
                 I18n.translate("gui.director.actor.assets.purpose_all"),
                 I18n.translate("gui.director.actor.assets.purpose_performance"),
@@ -108,7 +131,8 @@ public final class ActorAnimationAssetPanel {
                 purposeFilter.get()==0?null:filterPurposes[purposeFilter.get()-1],actorId!=null && compatibleOnly.get(),null);
         if(visible.isEmpty()) ImGui.textDisabled("没有匹配的动画；可清空搜索或调整用途、兼容筛选。");
         if(!visible.isEmpty()) {
-            ImGui.beginChild("assetResults",0,Math.min(180,visible.size()*ImGui.getTextLineHeightWithSpacing()+8),true);
+            float maxListH = com.director.ui.theme.UITheme.scaled(180f);
+            ImGui.beginChild("assetResults",0,Math.min(maxListH,visible.size()*ImGui.getTextLineHeightWithSpacing()+8),true);
             for(var entry:visible) {
                 var asset=library.find(entry.id()).orElse(null);
                 boolean isSelected=asset!=null?selected==asset:selectedBuiltin!=null
@@ -340,7 +364,7 @@ public final class ActorAnimationAssetPanel {
             }
         }
         if (!message.isEmpty()) ImGui.textWrapped(message);
-        ImGui.treePop();
+        if (!standaloneTab) ImGui.treePop();
     }
 
     private static void renderSounds(TimelineModel model, AnimationAssetLibrary library, AnimationAsset asset) {

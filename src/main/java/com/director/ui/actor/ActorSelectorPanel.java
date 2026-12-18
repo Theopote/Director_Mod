@@ -9,7 +9,7 @@ import com.director.ui.actor.placement.ActorPlacementController;
 import com.director.ui.actor.placement.ActorPlacementController.StartResult;
 import com.director.timeline.model.TimelineModel;
 import imgui.ImGui;
-import imgui.flag.ImGuiCond;
+import imgui.flag.ImGuiWindowFlags;
 import imgui.type.ImString;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -98,7 +98,7 @@ public final class ActorSelectorPanel {
         }
 
         String popupCreate = ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Selector.POPUP_CREATE);
-        if (ImGui.beginPopupModal(popupCreate, ImGuiCond.Always)) {
+        if (ImGui.beginPopupModal(popupCreate, ImGuiWindowFlags.AlwaysAutoResize)) {
             ImGui.text(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Selector.NAME_LABEL));
             ImGui.sameLine();
             ImGui.inputText("##ActorName", newActorName);
@@ -181,7 +181,7 @@ public final class ActorSelectorPanel {
             return;
         }
 
-        if (ImGui.beginPopupModal(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Selector.POPUP_EDIT_NAME), ImGuiCond.Always)) {
+        if (ImGui.beginPopupModal(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Selector.POPUP_EDIT_NAME), ImGuiWindowFlags.AlwaysAutoResize)) {
             ImGui.text(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Selector.ACTOR_NAME_LABEL));
             ImGui.sameLine();
             ImGui.inputText("##EditActorName", editingActorName);
@@ -222,7 +222,7 @@ public final class ActorSelectorPanel {
             return;
         }
 
-        if (ImGui.beginPopupModal(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Selector.POPUP_DELETE), ImGuiCond.Always)) {
+        if (ImGui.beginPopupModal(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Selector.POPUP_DELETE), ImGuiWindowFlags.AlwaysAutoResize)) {
             ImGui.text(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Selector.DELETE_CONFIRM));
             ImGui.text(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Selector.DELETE_NAME_FMT, deletingActor.getName()));
             ImGui.text(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Selector.DELETE_TYPE_FMT,
@@ -232,7 +232,8 @@ public final class ActorSelectorPanel {
 
             ImGui.separator();
 
-            if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.DELETE), 100, 0)) {
+            float modalBtnW = UITheme.scaled(100f);
+            if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.DELETE), modalBtnW, 0)) {
                 deleteActor(deletingActor);
                 ImGui.closeCurrentPopup();
                 deleteConfirmPopupOpen = false;
@@ -241,7 +242,7 @@ public final class ActorSelectorPanel {
 
             ImGui.sameLine();
 
-            if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.CANCEL), 100, 0)) {
+            if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.CANCEL), modalBtnW, 0)) {
                 ImGui.closeCurrentPopup();
                 deleteConfirmPopupOpen = false;
                 deletingActor = null;
