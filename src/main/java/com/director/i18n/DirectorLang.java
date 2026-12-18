@@ -2136,6 +2136,11 @@ public final class DirectorLang {
         public static final String RESET_WORKSPACE_MESSAGE = "gui.director.dialog.reset_workspace.message";
         public static final String RESET_WORKSPACE_CONFIRM = "gui.director.dialog.reset_workspace.confirm";
 
+        public static final String RECOVERED_SAVE_TITLE = "gui.director.dialog.recovered_save.title";
+        public static final String RECOVERED_SAVE_WARNING = "gui.director.dialog.recovered_save.warning";
+        public static final String RECOVERED_SAVE_MESSAGE = "gui.director.dialog.recovered_save.message";
+        public static final String RECOVERED_SAVE_CONFIRM = "gui.director.dialog.recovered_save.confirm";
+
         public static final String SAVE_LAYOUT_TITLE = "gui.director.dialog.save_layout.title";
         public static final String SAVE_LAYOUT_PROMPT = "gui.director.dialog.save_layout.prompt";
         public static final String SAVE_LAYOUT_NAME_REQUIRED = "gui.director.dialog.save_layout.name_required";

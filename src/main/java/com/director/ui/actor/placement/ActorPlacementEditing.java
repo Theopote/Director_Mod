@@ -40,7 +40,7 @@ public final class ActorPlacementEditing {
             if(registry.getActor(actor.getActorId()).orElse(null)!=actor || !model.getAllTracks().contains(owner)
                     || ActorUsageQuery.findTimelineTracksUsingActor(model,actor.getActorId()).stream().anyMatch(t->t!=owner))
                 throw new IllegalArgumentException("演员引用已变化，无法撤销放置");
-            model.removeTrack(owner);if(createActor) registry.removeActor(actor.getActorId());ActorRegistryManager.save();
+            model.removeTrack(owner);if(createActor) registry.removeActor(actor.getActorId());ActorRegistryManager.saveImmediately();
         },()->{
             editable(model,registry);
             if(createActor?registry.contains(actor.getActorId()):registry.getActor(actor.getActorId()).orElse(null)!=actor)
@@ -48,7 +48,7 @@ public final class ActorPlacementEditing {
             if(!ActorUsageQuery.findTimelineTracksUsingActor(model,actor.getActorId()).isEmpty()) throw new IllegalArgumentException("演员已有轨道");
             if(createActor) registry.registerActor(actor);
             try {model.addTrack(owner);} catch(RuntimeException failure) {if(createActor) registry.removeActor(actor.getActorId());throw failure;}
-            ActorRegistryManager.save();
+            ActorRegistryManager.saveImmediately();
         }));return owner;
     }
     public static void relocate(TimelineModel model,ActorRegistry registry,Actor actor,Vector3f position,Vector3f rotation) {

@@ -46,12 +46,11 @@ public final class ActorRegistryManager {
     }
 
     /**
-     * Persists the registry for the bound world file.
-     * <p>Uses a durable flush (not a deferred queue) so coordinated project saves and actor edits
-     * do not report success before the file is written.
+     * Default edit-path persistence: coalesce rapid actor edits onto the save queue.
+     * Project-level / destructive operations must call {@link #saveImmediately()} instead.
      */
     public static synchronized boolean save() {
-        return saveImmediately();
+        return scheduleSave();
     }
 
     /** Debounced capture for callers that intentionally coalesce rapid edits. */

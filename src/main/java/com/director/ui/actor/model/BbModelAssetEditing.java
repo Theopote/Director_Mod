@@ -127,7 +127,7 @@ public final class BbModelAssetEditing {
         }
         actor.setCustomRigId(rigId);
         actor.setCustomModelId(modelId);
-        ActorRegistryManager.save();
+        ActorRegistryManager.scheduleSave();
     }
 
     private static void restoreActorBinding(Actor actor, String rigId, String modelId) {
@@ -136,7 +136,7 @@ public final class BbModelAssetEditing {
         }
         actor.setCustomRigId(rigId);
         actor.setCustomModelId(modelId);
-        ActorRegistryManager.save();
+        ActorRegistryManager.scheduleSave();
     }
 
     private static void deleteExtractedTextures(Map<String, Path> extractedTextures) {

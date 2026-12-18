@@ -30,6 +30,7 @@ public class DialogManager {
     private final ImBoolean showSaveLayoutDialog = new ImBoolean(false);
     private final ImBoolean showLoadLayoutDialog = new ImBoolean(false);
     private boolean showNewAnimationConfirm = false;
+    private boolean showRecoveredSaveConfirm = false;
 
     private final ImString saveLayoutNameBuffer = new ImString("", 256);
     private final List<String> loadLayoutPresets = new ArrayList<>();
@@ -115,6 +116,14 @@ public class DialogManager {
         showNewAnimationConfirm = false;
     }
 
+    public void showRecoveredSaveConfirm() {
+        showRecoveredSaveConfirm = true;
+    }
+
+    public void closeRecoveredSaveConfirm() {
+        showRecoveredSaveConfirm = false;
+    }
+
     public void showSaveLayoutDialog() {
         saveLayoutNameBuffer.set("");
         showSaveLayoutDialog.set(true);
@@ -184,6 +193,7 @@ public class DialogManager {
             renderLoadLayoutDialog();
         }
         renderNewAnimationDialog();
+        renderRecoveredSaveConfirmDialog();
 
         // ImGui 的 Esc/窗口关闭按钮会直接修改 p_open，此时同样丢弃未提交草稿。
         if (!showSettingsDialog.get()) {
@@ -566,14 +576,64 @@ public class DialogManager {
     }
 
     private Runnable newAnimationConfirmCallback;
+    private Runnable recoveredSaveConfirmCallback;
 
     public void setNewAnimationConfirmCallback(Runnable callback) {
         this.newAnimationConfirmCallback = callback;
     }
 
+    public void setRecoveredSaveConfirmCallback(Runnable callback) {
+        this.recoveredSaveConfirmCallback = callback;
+    }
+
     private void onNewAnimationConfirm() {
         if (newAnimationConfirmCallback != null) {
             newAnimationConfirmCallback.run();
+        }
+    }
+
+    private void onRecoveredSaveConfirm() {
+        if (recoveredSaveConfirmCallback != null) {
+            recoveredSaveConfirmCallback.run();
+        }
+    }
+
+    private void renderRecoveredSaveConfirmDialog() {
+        if (!showRecoveredSaveConfirm) {
+            return;
+        }
+
+        String title = tr(DirectorLang.SystemDialog.RECOVERED_SAVE_TITLE);
+        ImGui.openPopup(title);
+        ImGui.setNextWindowSize(460, 220);
+        ImBoolean popupOpen = new ImBoolean(true);
+        if (ImGui.beginPopupModal(title, popupOpen, ImGuiWindowFlags.AlwaysAutoResize)) {
+            try {
+                UITheme.colored(UITheme.Semantic.DANGER,
+                        Icons.WARNING + " " + tr(DirectorLang.SystemDialog.RECOVERED_SAVE_WARNING));
+                ImGui.spacing();
+                ImGui.textWrapped(tr(DirectorLang.SystemDialog.RECOVERED_SAVE_MESSAGE));
+                ImGui.spacing();
+
+                if (ImGui.button(tr(DirectorLang.SystemDialog.RECOVERED_SAVE_CONFIRM), 180, UITheme.Spacing.BUTTON_HEIGHT)) {
+                    onRecoveredSaveConfirm();
+                    closeRecoveredSaveConfirm();
+                    popupOpen.set(false);
+                    ImGui.closeCurrentPopup();
+                }
+                ImGui.sameLine();
+                if (ImGui.button(tr(DirectorLang.Common.CANCEL), 120, UITheme.Spacing.BUTTON_HEIGHT)) {
+                    closeRecoveredSaveConfirm();
+                    popupOpen.set(false);
+                    ImGui.closeCurrentPopup();
+                }
+
+                if (!popupOpen.get()) {
+                    closeRecoveredSaveConfirm();
+                }
+            } finally {
+                ImGui.endPopup();
+            }
         }
     }
 

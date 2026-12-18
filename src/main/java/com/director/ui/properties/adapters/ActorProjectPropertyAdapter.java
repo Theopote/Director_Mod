@@ -971,7 +971,7 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
                 }
             }
             if (modified) {
-                ActorRegistryManager.save();
+                ActorRegistryManager.scheduleSave();
             }
             ImGui.endDisabled();
             return modified;
@@ -1041,7 +1041,6 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
             candidate = name + " " + suffix++;
         }
         com.director.ui.actor.ActorProjectEditing.createGroup(DirectorServices.get().containerTimeline().getTimelineModel(), actorRegistry, candidate);
-        ActorRegistryManager.save();
         LOGGER.info("[ActorProjectPropertyAdapter] Created ActorGroup: {}", candidate);
     }
     

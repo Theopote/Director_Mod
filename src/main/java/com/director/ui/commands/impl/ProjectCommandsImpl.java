@@ -20,6 +20,9 @@ public final class ProjectCommandsImpl implements ProjectCommands {
         this.timelineModel = timelineModel;
         this.dialogManager = dialogManager;
         this.exportVideoAction = exportVideoAction;
+        if (dialogManager != null) {
+            dialogManager.setRecoveredSaveConfirmCallback(this::saveAfterRecoveredOverwriteConfirmed);
+        }
     }
 
     @Override
@@ -43,19 +46,33 @@ public final class ProjectCommandsImpl implements ProjectCommands {
 
     @Override
     public void saveProject() {
-        if (timelineModel != null) {
-            // Explicit Save is the confirmation that overwriting a partially recovered primary is intentional.
-            if (timelineModel.isRecoveredPartialLoad()) {
-                LOGGER.warn("[Project] Acknowledging partial recovery before overwriting the primary timeline file");
-                timelineModel.acknowledgeRecoveredLoad();
-            }
-            if (timelineModel.save()) {
-                LOGGER.info("[Project] 项目已保存");
-            } else {
-                LOGGER.warn("[Project] 项目保存失败");
-            }
-        } else {
+        if (timelineModel == null) {
             LOGGER.warn("[Project] TimelineModel 不可用，无法保存项目");
+            return;
+        }
+        if (timelineModel.isRecoveredPartialLoad()) {
+            // Do not lift recovery protection here — only request explicit confirmation.
+            LOGGER.warn("[Project] Partial recovery active; requesting overwrite confirmation before save");
+            dialogManager.showRecoveredSaveConfirm();
+            return;
+        }
+        performSave();
+    }
+
+    private void saveAfterRecoveredOverwriteConfirmed() {
+        if (timelineModel == null || !timelineModel.isRecoveredPartialLoad()) {
+            performSave();
+            return;
+        }
+        timelineModel.authorizeRecoveredOverwrite();
+        performSave();
+    }
+
+    private void performSave() {
+        if (timelineModel.save()) {
+            LOGGER.info("[Project] 项目已保存");
+        } else {
+            LOGGER.warn("[Project] 项目保存失败");
         }
     }
 
@@ -73,7 +90,10 @@ public final class ProjectCommandsImpl implements ProjectCommands {
     @Override
     public void exitApplication() {
         try {
-            if (timelineModel != null && !timelineModel.save()) {
+            // Closing must not implicitly confirm a recovered overwrite.
+            if (timelineModel != null && timelineModel.isRecoveredPartialLoad()) {
+                LOGGER.warn("[Project] Exit with unrecovered partial load; skipping overwrite save");
+            } else if (timelineModel != null && !timelineModel.save()) {
                 LOGGER.warn("[Project] 退出前保存项目失败");
             } else if (timelineModel != null) {
                 LOGGER.info("[Project] 退出前已保存项目");

@@ -48,7 +48,7 @@ public final class ActorProjectEditing {
     private static void applyGroup(ActorRegistry registry,ActorGroup group,GroupState expected,GroupState next) {
         requireGroup(registry,group);
         if(!expected.equals(GroupState.capture(group))) throw new IllegalArgumentException("分组状态已变化");
-        next.apply(group);ActorRegistryManager.save();
+        next.apply(group);ActorRegistryManager.scheduleSave();
     }
     public static void setMembership(TimelineModel model,ActorRegistry registry,ActorGroup group,UUID actorId,boolean member) {
         var before=GroupState.capture(group);var members=new ArrayList<>(before.members());
@@ -81,18 +81,18 @@ public final class ActorProjectEditing {
     public static ActorGroup createGroup(TimelineModel model,ActorRegistry registry,String name) {
         editing(model,registry);var group=new ActorGroup(name);
         TimelineCommandBridge.execute(new StateChangeCommand(model,"Create actor group",()->{
-            requireGroup(registry,group);registry.removeGroup(group.getGroupId());ActorRegistryManager.save();
+            requireGroup(registry,group);registry.removeGroup(group.getGroupId());ActorRegistryManager.saveImmediately();
         },()->{
             current(registry);if(registry.getGroup(group.getGroupId()).isPresent()) throw new IllegalArgumentException("分组已存在");
-            registry.registerGroup(group);ActorRegistryManager.save();
+            registry.registerGroup(group);ActorRegistryManager.saveImmediately();
         }));return group;
     }
     public static void deleteGroup(TimelineModel model,ActorRegistry registry,ActorGroup group,Runnable clearInspection) {
         editing(model,registry);requireGroup(registry,group);
         TimelineCommandBridge.execute(new StateChangeCommand(model,"Delete actor group",()->{
             current(registry);if(registry.getGroup(group.getGroupId()).isPresent()) throw new IllegalArgumentException("分组 ID 已占用");
-            registry.registerGroup(group);ActorRegistryManager.save();
-        },()->{requireGroup(registry,group);registry.removeGroup(group.getGroupId());clearInspection.run();ActorRegistryManager.save();}));
+            registry.registerGroup(group);ActorRegistryManager.saveImmediately();
+        },()->{requireGroup(registry,group);registry.removeGroup(group.getGroupId());clearInspection.run();ActorRegistryManager.saveImmediately();}));
     }
     public static void appearance(TimelineModel model,ActorRegistry registry,Actor actor,Appearance after,Runnable refresh) {
         editing(model,registry);var before=Appearance.capture(actor);if(before.equals(after)) return;
@@ -102,7 +102,7 @@ public final class ActorProjectEditing {
     private static void applyAppearance(TimelineModel model,ActorRegistry registry,Actor actor,Appearance expected,Appearance value,Runnable refresh) {
         current(registry);if(registry.getActor(actor.getActorId()).orElse(null)!=actor || !expected.equals(Appearance.capture(actor)))
             throw new IllegalArgumentException("演员外观已变化，请重新选择");
-        value.apply(actor);model.invalidateActorEditContext();refresh.run();ActorRegistryManager.save();
+        value.apply(actor);model.invalidateActorEditContext();refresh.run();ActorRegistryManager.scheduleSave();
     }
     private static void requireGroup(ActorRegistry registry,ActorGroup group) {
         current(registry);if(registry.getGroup(group.getGroupId()).orElse(null)!=group) throw new IllegalArgumentException("分组已删除或替换");

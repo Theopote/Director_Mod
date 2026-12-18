@@ -595,6 +595,10 @@
   "gui.director.dialog.reset_workspace.warning": "警告：该操作会清空当前动画与容器！",
   "gui.director.dialog.reset_workspace.message": "将删除当前存档中的时间线、关键帧和容器引用，并写入全新的空白工程。请确认已备份重要内容。",
   "gui.director.dialog.reset_workspace.confirm": "确认重置",
+  "gui.director.dialog.recovered_save.title": "保存已恢复的工程",
+  "gui.director.dialog.recovered_save.warning": "部分数据未能恢复",
+  "gui.director.dialog.recovered_save.message": "当前工程加载时发现部分数据损坏，部分内容未能恢复。保存将覆盖原始工程文件。原始文件的恢复副本将被保留。",
+  "gui.director.dialog.recovered_save.confirm": "确认覆盖保存",
 
   "gui.director.dialog.save_layout.title": "保存布局预设",
   "gui.director.dialog.save_layout.prompt": "输入布局预设名称：",

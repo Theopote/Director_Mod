@@ -1163,6 +1163,8 @@ public class TimelineModelPersistence {
         int skippedTrackCount = 0;
         int skippedActorClips = 0;
         boolean skippedClipKeyframes = false;
+        // Project-scoped: TimelineModel.findTrackForKeyframe / Camera Graph match by UUID across tracks.
+        Set<UUID> seenKeyframeIds = new java.util.HashSet<>();
 
         // 恢复所有轨道
         if (dto.tracks != null) {
@@ -1183,19 +1185,18 @@ public class TimelineModelPersistence {
 
             // 恢复轨道级自动化关键帧
             List<AudioEvent> audioEvents = restoredTrack instanceof AudioTrack ? new ArrayList<>() : null;
-            Set<UUID> seenAutomationIds = new java.util.HashSet<>();
             if (trackDTO.automationKeyframes != null) {
                 for (AutomationKeyframeDTO kdto : trackDTO.automationKeyframes) {
                     if (kdto == null || kdto.type == null) continue;
                     try {
                         switch (kdto.type) {
                             case "CameraKeyframe" -> {
-                                restoredTrack.addAutomationKeyframe(fromCameraKeyframeDTO(kdto, seenAutomationIds));
+                                restoredTrack.addAutomationKeyframe(fromCameraKeyframeDTO(kdto, seenKeyframeIds));
                             }
                             case "TimeKeyframe" -> {
                                 UUID timeId = allocateUniqueId(
                                         ParseUtils.uuidOrNull(kdto.id, "TimeKeyframe.id"),
-                                        seenAutomationIds,
+                                        seenKeyframeIds,
                                         kdto.name,
                                         "TimeKeyframe");
                                 TimeKeyframe tk = new TimeKeyframe(
@@ -1217,7 +1218,7 @@ public class TimelineModelPersistence {
                             case "WeatherKeyframe" -> {
                                 UUID weatherId = allocateUniqueId(
                                         ParseUtils.uuidOrNull(kdto.id, "WeatherKeyframe.id"),
-                                        seenAutomationIds,
+                                        seenKeyframeIds,
                                         kdto.name,
                                         "WeatherKeyframe");
                                 WeatherKeyframe wk = new WeatherKeyframe(
@@ -1272,7 +1273,7 @@ public class TimelineModelPersistence {
                             case "SeasonKeyframe" -> {
                                 UUID seasonId = allocateUniqueId(
                                         ParseUtils.uuidOrNull(kdto.id, "SeasonKeyframe.id"),
-                                        seenAutomationIds,
+                                        seenKeyframeIds,
                                         kdto.name,
                                         "SeasonKeyframe");
                                 SeasonKeyframe sk = new SeasonKeyframe(
@@ -1532,10 +1533,9 @@ public class TimelineModelPersistence {
                                     pathClipDTO.endTime
                                 );
                                 if (pathClipDTO.cameraKeyframes != null) {
-                                    Set<UUID> seenPathIds = new java.util.HashSet<>();
                                     for (AutomationKeyframeDTO keyframeDTO : pathClipDTO.cameraKeyframes) {
                                         if (keyframeDTO != null) {
-                                            custom.addKeyframe(fromCameraKeyframeDTO(keyframeDTO, seenPathIds));
+                                            custom.addKeyframe(fromCameraKeyframeDTO(keyframeDTO, seenKeyframeIds));
                                         }
                                     }
                                 }
@@ -1697,11 +1697,13 @@ public class TimelineModelPersistence {
                         for (EntityClipDTO cdto : etDTO.clips) {
                             if (cdto == null || cdto.clipType == null) {
                                 LOGGER.warn("[TimelineModelPersistence] 跳过演员轨道 {} 中缺少类型的片段", trackDTO.name);
+                                skippedActorClips++;
                                 continue;
                             }
                             if (!isKnownEntityClipType(cdto.clipType)) {
                                 LOGGER.warn("[TimelineModelPersistence] 跳过演员轨道 {} 中未知类型 {} 的片段 {}",
                                         trackDTO.name, cdto.clipType, cdto.name);
+                                skippedActorClips++;
                                 continue;
                             }
                             try {
@@ -1714,6 +1716,7 @@ public class TimelineModelPersistence {
                             } catch (RuntimeException invalidClip) {
                                 LOGGER.warn("[TimelineModelPersistence] 跳过演员轨道 {} 中损坏的片段 {}",
                                         trackDTO.name, cdto.name, invalidClip);
+                                skippedActorClips++;
                             }
                         }
                     }
@@ -2488,36 +2491,66 @@ public class TimelineModelPersistence {
 
     /** Explicit path entry for tests and world-bound callers that already resolved the target file. */
     public static boolean saveToFile(TimelineModel model, TimelineViewportState viewportState, Path timelineFile) {
+        Path absoluteTarget = timelineFile == null ? null : timelineFile.toAbsolutePath().normalize();
+        boolean authorizedRecoveredWrite = model != null
+                && model.isRecoveredPartialLoad()
+                && model.isRecoveredOverwriteAuthorized();
         try {
-            if (timelineFile == null) {
+            if (absoluteTarget == null) {
                 LOGGER.debug("[TimelineModelPersistence] 当前无活动存档目录，跳过保存");
                 return false;
             }
             if (model != null && model.isRecoveredPartialLoad()) {
-                LOGGER.warn("[TimelineModelPersistence] Refusing primary save while partial recovery is unacknowledged: {}", timelineFile);
-                return false;
+                if (!authorizedRecoveredWrite) {
+                    LOGGER.warn("[TimelineModelPersistence] Refusing primary save while partial recovery is unconfirmed: {}", absoluteTarget);
+                    return false;
+                }
+                Path bound = model.getRecoveredTimelineFile();
+                if (bound != null && !bound.equals(absoluteTarget)) {
+                    LOGGER.warn("[TimelineModelPersistence] Refusing recovered overwrite for unbound file {} (bound {})",
+                            absoluteTarget, bound);
+                    model.revokeRecoveredOverwriteAuthorization();
+                    return false;
+                }
             }
 
-            SAVE_GUARD.requireWritable(timelineFile);
+            // Authorized recovered overwrite may write the bound primary without clearing the guard
+            // first (avoids an unprotected window). Guard is cleared only after a successful write.
+            if (!authorizedRecoveredWrite) {
+                SAVE_GUARD.requireWritable(absoluteTarget);
+            }
 
-            if (!Files.exists(timelineFile.getParent())) {
-                Files.createDirectories(timelineFile.getParent());
+            if (!Files.exists(absoluteTarget.getParent())) {
+                Files.createDirectories(absoluteTarget.getParent());
             }
 
             TimelineDTO dto = toDTO(model, viewportState);
             String json = GSON.toJson(dto);
-            WorldJsonFile.write(timelineFile, json);
-            com.director.persistence.PersistenceSaveStatus.reportSuccess(
-                    com.director.persistence.PersistenceSaveStatus.Domain.TIMELINE,
-                    com.director.persistence.PersistenceSaveStatus.SOURCE_TIMELINE);
+            WorldJsonFile.write(absoluteTarget, json);
+            if (authorizedRecoveredWrite) {
+                // Protection lifts only after a successful write to the bound recovered file.
+                model.completeRecoveredOverwrite(absoluteTarget);
+            } else {
+                com.director.persistence.PersistenceSaveStatus.reportSuccess(
+                        com.director.persistence.PersistenceSaveStatus.Domain.TIMELINE,
+                        com.director.persistence.PersistenceSaveStatus.SOURCE_TIMELINE);
+            }
             return true;
         } catch (IOException e) {
+            if (authorizedRecoveredWrite) {
+                model.revokeRecoveredOverwriteAuthorization();
+            }
             LOGGER.error("[TimelineModelPersistence] 保存时间线数据失败: {}", e.getMessage(), e);
             com.director.persistence.PersistenceSaveStatus.reportFailure(
                     com.director.persistence.PersistenceSaveStatus.Domain.TIMELINE,
                     com.director.persistence.PersistenceSaveStatus.SOURCE_TIMELINE,
-                    e.getMessage(), timelineFile);
+                    e.getMessage(), absoluteTarget);
             return false;
+        } catch (RuntimeException e) {
+            if (authorizedRecoveredWrite) {
+                model.revokeRecoveredOverwriteAuthorization();
+            }
+            throw e;
         }
     }
 
@@ -2579,18 +2612,18 @@ public class TimelineModelPersistence {
                 LOGGER.warn("[TimelineModelPersistence] 原始轨道存档已保留: {}", recoveryCopy);
             });
             if (partialRecovery.get()) {
-                model.markRecoveredPartialLoad();
+                model.markRecoveredPartialLoad(timelineFile);
                 // Keep SAVE_GUARD blocked so autosave / schema migration cannot overwrite the primary
-                // until the user acknowledges the recovered project.
+                // until a confirmed overwrite write succeeds.
                 SAVE_GUARD.loadFailed(timelineFile);
-                LOGGER.warn("[TimelineModelPersistence] Partial recovery: primary timeline write blocked until recovery is acknowledged");
+                LOGGER.warn("[TimelineModelPersistence] Partial recovery: primary timeline write blocked until overwrite is confirmed");
                 com.director.persistence.PersistenceSaveStatus.reportFailure(
                         com.director.persistence.PersistenceSaveStatus.Domain.TIMELINE,
                         com.director.persistence.PersistenceSaveStatus.SOURCE_TIMELINE,
                         "Partial recovery: primary file write blocked until Save confirms overwrite",
                         timelineFile);
             } else {
-                model.acknowledgeRecoveredLoad();
+                model.clearRecoveryContext();
                 SAVE_GUARD.loaded(timelineFile);
                 if (persistedSchema < CURRENT_SCHEMA_VERSION) {
                     if (!saveToFile(model, viewportState, timelineFile)) {

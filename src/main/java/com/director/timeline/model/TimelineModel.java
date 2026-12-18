@@ -72,10 +72,13 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
     private boolean suppressPersistenceWrites = false;
     /**
      * After a partial recovery (skipped damaged tracks/clips), refuse to overwrite the primary
-     * timeline file until {@link #acknowledgeRecoveredLoad()} — keeps autosave/schema migration
-     * from silently replacing the original project with a reduced repair.
+     * timeline file until the user confirms overwrite and that save succeeds.
      */
     private boolean recoveredPartialLoad = false;
+    /** Absolute path of the timeline file that entered partial recovery; null if unknown. */
+    private java.nio.file.Path recoveredTimelineFile = null;
+    /** One-shot authorization for a single confirmed overwrite attempt; cleared after the attempt. */
+    private boolean recoveredOverwriteAuthorized = false;
     
     // ========== 视图状态（由外部注入）==========
     private final TimelineViewportState viewportState;
@@ -257,12 +260,15 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
         if (suppressPersistenceWrites) {
             return true;
         }
-        if (recoveredPartialLoad) {
-            LOGGER.warn("[TimelineModel] Refusing to save: project was partially recovered; acknowledge recovery before overwriting the primary file");
+        if (recoveredPartialLoad && !recoveredOverwriteAuthorized) {
+            LOGGER.warn("[TimelineModel] Refusing to save: project was partially recovered; confirm overwrite before replacing the primary file");
             return false;
         }
 
-        boolean timelineOk = TimelineModelPersistence.saveToFile(this, viewportState);
+        // Prefer the bound recovered primary so confirmation cannot write a different world file.
+        boolean timelineOk = recoveredTimelineFile != null
+                ? TimelineModelPersistence.saveToFile(this, viewportState, recoveredTimelineFile)
+                : TimelineModelPersistence.saveToFile(this, viewportState);
         if (timelineOk) {
             lastTimelineSave = Instant.now();
         }
@@ -277,24 +283,82 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
         return timelineOk && actorOk && animationAssetOk && customRigOk && customModelOk;
     }
 
+    /** Clears one-shot overwrite authorization after a failed confirmed save attempt. */
+    public void revokeRecoveredOverwriteAuthorization() {
+        recoveredOverwriteAuthorized = false;
+    }
+
     public boolean isRecoveredPartialLoad() {
         return recoveredPartialLoad;
     }
 
-    /** Marks that load skipped damaged data; blocks primary overwrite until acknowledged. */
-    public void markRecoveredPartialLoad() {
+    public boolean isRecoveredOverwriteAuthorized() {
+        return recoveredOverwriteAuthorized;
+    }
+
+    public java.nio.file.Path getRecoveredTimelineFile() {
+        return recoveredTimelineFile;
+    }
+
+    /** Marks that load skipped damaged data; blocks primary overwrite until a confirmed successful save. */
+    public void markRecoveredPartialLoad(java.nio.file.Path timelineFile) {
         this.recoveredPartialLoad = true;
+        this.recoveredTimelineFile = timelineFile == null ? null : timelineFile.toAbsolutePath().normalize();
+        this.recoveredOverwriteAuthorized = false;
+    }
+
+    /** @deprecated use {@link #markRecoveredPartialLoad(java.nio.file.Path)} */
+    @Deprecated
+    public void markRecoveredPartialLoad() {
+        markRecoveredPartialLoad(null);
     }
 
     /**
-     * User/product confirmed that overwriting the primary timeline file is allowed.
-     * Also clears the persistence write guard for the current world timeline file when present.
+     * User confirmed overwrite intent for the bound recovered file.
+     * Does not clear recovery protection or SaveGuard — that happens only after a successful write.
      */
+    public void authorizeRecoveredOverwrite() {
+        if (!recoveredPartialLoad) {
+            return;
+        }
+        this.recoveredOverwriteAuthorized = true;
+    }
+
+    /**
+     * Clears recovery context after a successful write to the bound recovered file.
+     * Does not dismiss unrelated PersistenceSaveStatus failures from other sources.
+     */
+    public void completeRecoveredOverwrite(java.nio.file.Path writtenFile) {
+        java.nio.file.Path written = writtenFile == null ? null : writtenFile.toAbsolutePath().normalize();
+        if (recoveredTimelineFile != null && written != null && !recoveredTimelineFile.equals(written)) {
+            LOGGER.warn("[TimelineModel] Ignoring recovery completion for unbound file {} (bound {})",
+                    written, recoveredTimelineFile);
+            return;
+        }
+        java.nio.file.Path guardTarget = recoveredTimelineFile != null ? recoveredTimelineFile : written;
+        recoveredPartialLoad = false;
+        recoveredOverwriteAuthorized = false;
+        recoveredTimelineFile = null;
+        TimelineModelPersistence.clearSaveGuard(guardTarget);
+        com.director.persistence.PersistenceSaveStatus.reportSuccess(
+                com.director.persistence.PersistenceSaveStatus.Domain.TIMELINE,
+                com.director.persistence.PersistenceSaveStatus.SOURCE_TIMELINE);
+    }
+
+    /** Clears in-memory recovery flags without touching SaveGuard for other files. */
+    public void clearRecoveryContext() {
+        recoveredPartialLoad = false;
+        recoveredOverwriteAuthorized = false;
+        recoveredTimelineFile = null;
+    }
+
+    /**
+     * @deprecated Prefer {@link #authorizeRecoveredOverwrite()} then a successful {@link #save()}.
+     * Kept for callers that previously cleared protection before writing; now only authorizes.
+     */
+    @Deprecated
     public void acknowledgeRecoveredLoad() {
-        this.recoveredPartialLoad = false;
-        TimelineModelPersistence.clearSaveGuard(TimelineModelPersistence.getTimelineFileForGuard());
-        com.director.persistence.PersistenceSaveStatus.dismiss(
-                com.director.persistence.PersistenceSaveStatus.Domain.TIMELINE);
+        authorizeRecoveredOverwrite();
     }
 
     public Instant getLastTimelineSave() {
@@ -467,7 +531,7 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
         projectRevision++;
         com.director.ui.actor.pose.ActorAnimationEditingLifecycle.cancelTransientWork();
         actorEditContextRevision++;
-        recoveredPartialLoad = false;
+        clearRecoveryContext();
         lastTimelineSave = null;
         playing = false;
         scrubbing = false;

@@ -49,7 +49,7 @@ public final class ActorAppearanceEditing {
     private static void applyStyle(TimelineModel model,Actor actor,RigProfileStyle style,Style expected,Style next) {
         require(model,actor);
         if(actor.getRigProfile().getStyle()!=style || !expected.equals(Style.capture(style))) throw new IllegalArgumentException("风格目标已变化");
-        next.apply(style);model.invalidateActorEditContext();ActorRegistryManager.save();
+        next.apply(style);model.invalidateActorEditContext();ActorRegistryManager.scheduleSave();
     }
     public static void binding(TimelineModel model,Actor actor,Binding next) {
         require(model,actor);next.validate();var before=Binding.capture(actor);if(before.equals(next)) return;
@@ -60,6 +60,6 @@ public final class ActorAppearanceEditing {
         require(model,actor);if(!expected.equals(Binding.capture(actor))) throw new IllegalArgumentException("模型绑定已变化");
         next.apply(actor);model.invalidateActorEditContext();
         com.director.ui.actor.pose.ActorAnimationEditingLifecycle.cancelTransientWork();
-        com.director.actor.runtime.ActorRuntimeController.getInstance().refreshPosePreview(actor.getActorId());ActorRegistryManager.save();
+        com.director.actor.runtime.ActorRuntimeController.getInstance().refreshPosePreview(actor.getActorId());ActorRegistryManager.scheduleSave();
     }
 }

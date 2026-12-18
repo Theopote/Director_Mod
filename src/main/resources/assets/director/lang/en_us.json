@@ -595,6 +595,10 @@
   "gui.director.dialog.reset_workspace.warning": "Warning: This will clear the current animation and containers!",
   "gui.director.dialog.reset_workspace.message": "This deletes the timeline, keyframes, and container references in the current save and writes a fresh empty project. Make sure you have backed up important work.",
   "gui.director.dialog.reset_workspace.confirm": "Confirm Reset",
+  "gui.director.dialog.recovered_save.title": "Save Recovered Project",
+  "gui.director.dialog.recovered_save.warning": "Partial data could not be restored",
+  "gui.director.dialog.recovered_save.message": "This project loaded with damaged or unrecoverable data. Saving will overwrite the original project file. A recovery copy of the original file is kept.",
+  "gui.director.dialog.recovered_save.confirm": "Confirm Overwrite Save",
 
   "gui.director.dialog.save_layout.title": "Save Layout Preset",
   "gui.director.dialog.save_layout.prompt": "Enter a name for this layout preset:",
