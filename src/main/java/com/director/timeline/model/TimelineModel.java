@@ -1166,16 +1166,20 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
         if (isDurationDirty) {
             this.cachedDynamicDuration = calculateDynamicDuration();
             this.isDurationDirty = false;
-            
-            // ★ 功能：当动态时长超过用户设定的时长时，自动更新用户设定的时长
-            // 这样既能自动适应片段长度，又能保持用户设置
-            if (this.cachedDynamicDuration > this.duration) {
-                // 自动扩张总时长到片段的末尾
-                this.duration = this.cachedDynamicDuration;
-            }
         }
-        // 返回用户设定的时长（已经自动更新为较大的值）
-        return this.duration;
+        // Effective duration is max(user floor, clip extent). Do not permanently raise the user
+        // floor on expand — otherwise deleting the longest clip cannot shrink the timeline.
+        float effective = Math.max(this.duration, this.cachedDynamicDuration);
+        if (currentTime > effective) {
+            currentTime = effective;
+        }
+        if (inPoint != null && inPoint > effective) {
+            inPoint = effective;
+        }
+        if (outPoint != null && outPoint > effective) {
+            outPoint = effective;
+        }
+        return effective;
     }
     
     /**

@@ -183,4 +183,42 @@ class TimelinePlaybackControlTest {
         orchestrator.tick(0.25f);
         assertEquals(frozen, model.getCurrentTime(), 1e-5f);
     }
+
+    @Test
+    void exactIntegerLoopCyclesLandOnInNotOut() {
+        model.setInPoint(1f);
+        model.setOutPoint(2f);
+        model.setLoopEnabled(true);
+        model.setCurrentTime(1.9f);
+        model.setPlaying(true);
+        // 1.9 + 0.1 = 2.0 → remaining exactly one cycle after crossing Out → must snap to In.
+        orchestrator.tick(0.1f);
+        assertTrue(model.isPlaying());
+        assertEquals(1f, model.getCurrentTime(), 1e-4f);
+    }
+
+    @Test
+    void rangeSeekDoesNotEmitGapAsPlaybackWindow() {
+        model.setInPoint(5f);
+        model.setOutPoint(10f);
+        model.setCurrentTime(2f); // outside; setInPoint would seek, but simulate orphaned playhead
+        model.setPlaying(true);
+        long seekBefore = model.getAudioSeekRevision();
+        orchestrator.tick(0.05f);
+        assertTrue(model.getCurrentTime() >= 5f);
+        assertTrue(model.getAudioSeekRevision() > seekBefore, "outside-range correction must seek");
+    }
+
+    @Test
+    void wrapBudgetExceededStopsInsteadOfSilentEventFold() {
+        model.setInPoint(0f);
+        model.setOutPoint(0.002f); // above MIN_LOOP_LENGTH, many wraps at 8x / 0.1s
+        model.setLoopEnabled(true);
+        model.setPlaybackSpeed(8f);
+        model.setCurrentTime(0f);
+        model.setPlaying(true);
+        orchestrator.tick(0.1f);
+        assertFalse(model.isPlaying(), "budget exceed must degrade by stopping");
+        assertTrue(model.getCurrentTime() >= 0f && model.getCurrentTime() < 0.002f + 1e-4f);
+    }
 }

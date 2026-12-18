@@ -132,6 +132,9 @@ public class TimelineTrack {
         if (clip.getBoundContainerId() != null && type == TrackType.CONTAINER) {
             clipSoundCollector.collectAndAddSoundEvents(clip);
         }
+        if (ownerModel != null) {
+            ownerModel.markDurationDirty();
+        }
         return true;
     }
 
@@ -198,6 +201,9 @@ public class TimelineTrack {
         if (clip != null && this.clips.remove(clip)) {
             clip.setParentTrack(null); // 清除父引用
             clipRangeIndexDirty = true;
+            if (ownerModel != null) {
+                ownerModel.markDurationDirty();
+            }
         }
     }
 
@@ -205,6 +211,9 @@ public class TimelineTrack {
         if (clip != null) {
             clipOrderDirty = true;
             clipRangeIndexDirty = true;
+            if (ownerModel != null) {
+                ownerModel.markDurationDirty();
+            }
         }
     }
 

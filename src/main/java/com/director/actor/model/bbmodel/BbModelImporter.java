@@ -106,21 +106,34 @@ public final class BbModelImporter {
         int atlasWidth = bbModel.resolution == null ? 64 : Math.max(1, bbModel.resolution.width);
         int atlasHeight = bbModel.resolution == null ? 64 : Math.max(1, bbModel.resolution.height);
         Map<String, Path> extractedTextures = extractTextures(bbModel.textures, modelId, warnings);
-        List<BoneCuboid> cuboids = buildCuboids(
-                elementsByUuid,
-                elementToBone,
-                boneOrigins,
-                defaultBlockStateId,
-                modelId,
-                bbModel.textures,
-                extractedTextures,
-                atlasWidth,
-                atlasHeight,
-                warnings);
-        CustomModelDefinition model = new CustomModelDefinition(modelId, displayName, rigId, cuboids);
+        try {
+            List<BoneCuboid> cuboids = buildCuboids(
+                    elementsByUuid,
+                    elementToBone,
+                    boneOrigins,
+                    defaultBlockStateId,
+                    modelId,
+                    bbModel.textures,
+                    extractedTextures,
+                    atlasWidth,
+                    atlasHeight,
+                    warnings);
+            CustomModelDefinition model = new CustomModelDefinition(modelId, displayName, rigId, cuboids);
 
-        return new BbModelImportResult(
-                rig, model, List.copyOf(warnings), Map.copyOf(extractedTextures), atlasWidth, atlasHeight);
+            return new BbModelImportResult(
+                    rig, model, List.copyOf(warnings), Map.copyOf(extractedTextures), atlasWidth, atlasHeight);
+        } catch (RuntimeException failure) {
+            // Importer owns these files until a result is returned to the editing command.
+            for (Path path : extractedTextures.values()) {
+                if (path == null) continue;
+                try {
+                    Files.deleteIfExists(path);
+                } catch (IOException ignored) {
+                    // Best-effort cleanup on failed import.
+                }
+            }
+            throw failure;
+        }
     }
 
     private record OutlinerLayout(

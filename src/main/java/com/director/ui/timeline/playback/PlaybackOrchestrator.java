@@ -42,15 +42,25 @@ public final class PlaybackOrchestrator {
 
     private TimelineModel model;
     private boolean lastPlaying = false; // 用于检测播放状态变化
+    private Runnable playbackDebtClear = () -> {};
 
     // 防止长时间卡顿后的巨大跳跃
     private static final float MAX_DELTA_SECONDS = 0.1f; // 100ms
     /** Below this length, loop is treated as stop-at-end to avoid unbounded wrap storms. */
     private static final float MIN_LOOP_LENGTH_SECONDS = 1e-3f;
-    /** Cap full-cycle event windows emitted in a single tick (excess folds into the head window). */
+    /** Cap full-cycle event windows emitted in a single tick. */
     private static final int MAX_LOOP_WRAPS_PER_TICK = 64;
 
     private PlaybackOrchestrator() {}
+
+    /** Wired by UIManager so pause/bind/export clear UIPlaybackBridge debt without a second clock. */
+    public void setPlaybackDebtClear(Runnable clear) {
+        playbackDebtClear = clear != null ? clear : () -> {};
+    }
+
+    private void clearPlaybackDebt() {
+        playbackDebtClear.run();
+    }
 
     /**
      * 绑定 TimelineModel（通常来自 TimelinePanel）
@@ -76,6 +86,7 @@ public final class PlaybackOrchestrator {
         }
         TimelineAudioController.getInstance().setTimelineModel(model);
         lastPlaying = false; // 重置状态追踪
+        clearPlaybackDebt();
     }
 
     public TimelineModel getBoundModel() {
@@ -143,19 +154,9 @@ public final class PlaybackOrchestrator {
      * 从 playing → paused 时调用
      */
     private void onPause() {
+        clearPlaybackDebt();
         if (LOGGER.isTraceEnabled()) {
             LOGGER.trace("[PlaybackOrchestrator] 播放暂停");
-        }
-    }
-    
-    /**
-     * 播放生命周期钩子：停止播放（v1.2 新增）
-     * playing → stopped（time reset / end）时调用
-     */
-    private void onStop() {
-        runSubsystem("onStop", () -> TimelineCameraController.getInstance().onPlaybackStopped());
-        if (LOGGER.isTraceEnabled()) {
-            LOGGER.trace("[PlaybackOrchestrator] 播放停止");
         }
     }
 
@@ -170,98 +171,127 @@ public final class PlaybackOrchestrator {
             model.setCurrentTime(0f);
             previousTime = model.getCurrentTime();
         }
+        float rangeStart = model.getPlaybackRangeStart();
+        float rangeEnd = model.getPlaybackRangeEnd();
+        float loopLength = rangeEnd - rangeStart;
+        boolean canLoop = allowLoop && model.isLoopEnabled()
+                && Float.isFinite(loopLength) && loopLength >= MIN_LOOP_LENGTH_SECONDS;
+
+        // Playhead outside the legal range is a Seek correction, not a continuous PlaybackWindow.
+        boolean rangeSeek = false;
+        if (previousTime < rangeStart || previousTime > rangeEnd) {
+            float seekTarget = previousTime < rangeStart ? rangeStart : rangeEnd;
+            model.setCurrentTime(seekTarget);
+            previousTime = model.getCurrentTime();
+            rangeSeek = true;
+            if (deltaSeconds <= 0f || !model.isPlaying()) {
+                sampleEnvironment(previousTime);
+                return actorEvents;
+            }
+        }
+
         float newTime = previousTime + deltaSeconds * speed;
         if (!Float.isFinite(newTime)) {
             newTime = previousTime;
         }
-        float rangeStart = model.getPlaybackRangeStart();
-        float rangeEnd = model.getPlaybackRangeEnd();
-
         if (newTime < rangeStart) {
-            newTime = rangeStart;
+            // Still below In after correction — seek only, no gap window.
+            model.setCurrentTime(rangeStart);
+            sampleEnvironment(rangeStart);
+            return actorEvents;
         }
 
-        float loopLength = rangeEnd - rangeStart;
-        boolean canLoop = allowLoop && model.isLoopEnabled()
-                && Float.isFinite(loopLength) && loopLength >= MIN_LOOP_LENGTH_SECONDS;
-        // Inclusive Out: landing exactly on rangeEnd must stop/loop this frame (not wait for the next tick).
+        // Inclusive Out: landing exactly on rangeEnd must stop/loop this frame.
         boolean reachedEnd = newTime >= rangeEnd && previousTime < rangeEnd
                 || newTime > rangeEnd;
         boolean wrapped = reachedEnd && canLoop;
-        // 处理超界：loop or stop
+
         if (reachedEnd) {
             if (canLoop) {
                 var audio = TimelineAudioController.getInstance();
-                if (previousTime < rangeEnd) {
+                if (!rangeSeek && previousTime < rangeEnd) {
                     audio.playWindow(previousTime, rangeEnd, false);
                     actorEvents.add(new PlaybackWindow(previousTime, rangeEnd, false));
                 }
                 float remaining = Math.max(0f, newTime - rangeEnd);
                 int wraps = 0;
-                while (remaining > loopLength && wraps < MAX_LOOP_WRAPS_PER_TICK) {
+                // >= so an exact integer number of cycles lands on In, not Out.
+                while (remaining >= loopLength && wraps < MAX_LOOP_WRAPS_PER_TICK) {
                     audio.playWindow(rangeStart, rangeEnd, true);
                     actorEvents.add(new PlaybackWindow(rangeStart, rangeEnd, true));
                     remaining -= loopLength;
                     wraps++;
                 }
-                if (remaining > loopLength) {
-                    // Fold excess cycles without allocating unbounded event windows.
+                if (remaining >= loopLength) {
+                    // Budget exceeded: keep playhead correct, do not silently invent event windows.
+                    float skipped = remaining;
                     remaining = remaining % loopLength;
+                    LOGGER.warn(
+                            "[PlaybackOrchestrator] loop wrap budget exceeded (max {}); "
+                                    + "degrading: stop playback after snapping (skipped ~{}s of cycles)",
+                            MAX_LOOP_WRAPS_PER_TICK, skipped);
+                    newTime = rangeStart + remaining;
+                    if (remaining > 0f) {
+                        audio.playWindow(rangeStart, newTime, true);
+                        actorEvents.add(new PlaybackWindow(rangeStart, newTime, true));
+                    }
+                    model.advancePlaybackTime(newTime);
+                    model.setPlaying(false);
+                    clearPlaybackDebt();
+                    sampleEnvironment(newTime);
+                    return actorEvents;
                 }
                 newTime = rangeStart + remaining;
-                audio.playWindow(rangeStart, newTime, true);
-                actorEvents.add(new PlaybackWindow(rangeStart, newTime, true));
+                if (remaining > 0f || wraps == 0) {
+                    audio.playWindow(rangeStart, newTime, true);
+                    actorEvents.add(new PlaybackWindow(rangeStart, newTime, true));
+                }
                 if (LOGGER.isTraceEnabled()) {
                     LOGGER.trace("[PlaybackOrchestrator] 播放循环，回到开始 (时间: {}s)", newTime);
                 }
             } else {
-                // Advance to the final time before stopping so camera static preview uses rangeEnd.
                 newTime = rangeEnd;
-                if (previousTime < rangeEnd) {
+                if (!rangeSeek && previousTime < rangeEnd) {
                     TimelineAudioController.getInstance().playWindow(previousTime, newTime, false);
                     actorEvents.add(new PlaybackWindow(previousTime, newTime, false));
                 }
                 model.advancePlaybackTime(newTime);
                 model.setPlaying(false);
-                // setPlaying(false) already notifies TimelineCameraController.stopPlayback();
-                // do not call onStop() again (duplicate stop + stale-time risk).
-
-                if (LOGGER.isTraceEnabled()) {
-                    LOGGER.trace("[PlaybackOrchestrator] 播放结束，停在终点 (时间: {}s)", newTime);
-                }
-                float sampledTime = newTime;
-                runSubsystem("季节采样", () -> com.director.timeline.playback.season.TimelineSeasonController
-                        .getInstance().onTimelineTick(sampledTime));
-                runSubsystem("天气采样", () -> com.director.timeline.playback.weather.TimelineWeatherController
-                        .getInstance().updateForPlayback(sampledTime));
+                clearPlaybackDebt();
+                sampleEnvironment(newTime);
                 return actorEvents;
             }
         }
 
-        if (!wrapped && newTime >= previousTime && model.isPlaying())
+        if (!wrapped && !rangeSeek && newTime >= previousTime && model.isPlaying()) {
             TimelineAudioController.getInstance().playWindow(previousTime, newTime, false);
-        if (!wrapped && newTime > previousTime) {
+        }
+        if (!wrapped && !rangeSeek && newTime > previousTime) {
             actorEvents.add(new PlaybackWindow(previousTime, newTime, false));
         }
         model.advancePlaybackTime(newTime);
+        sampleEnvironment(newTime);
+        return actorEvents;
+    }
 
-        float sampledTime = newTime;
+    private void sampleEnvironment(float sampledTime) {
         runSubsystem("季节采样", () -> com.director.timeline.playback.season.TimelineSeasonController
                 .getInstance().onTimelineTick(sampledTime));
         runSubsystem("天气采样", () -> com.director.timeline.playback.weather.TimelineWeatherController
                 .getInstance().updateForPlayback(sampledTime));
-        return actorEvents;
     }
 
     /** Stops preview advancement and clears lifecycle/audio cursors before an export owns the timeline. */
     public void onExportStarted() {
         lastPlaying = false;
+        clearPlaybackDebt();
         TimelineAudioController.getInstance().reset();
     }
 
     /** Forces the next preview tick to rebuild playback lifecycle state from the restored model. */
     public void onExportFinished() {
         lastPlaying = false;
+        clearPlaybackDebt();
         TimelineAudioController.getInstance().reset();
     }
 

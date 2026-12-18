@@ -92,7 +92,7 @@ class PerBlockAnimationAuditTest {
         config.setDuration(10); model.markDirty(); assertEquals(11, model.getDuration());
     }
 
-    @Test void dynamicDurationIncludesEnabledFadeAndDoesNotShrinkAfterItIsDisabled() {
+    @Test void dynamicDurationIncludesEnabledFadeAndShrinksAfterItIsDisabled() {
         var model = new TimelineModel(new TimelineViewportState()); model.setSuppressPersistenceWrites(true);
         var track = new TimelineTrack("blocks", TrackType.CONTAINER);
         var clip = new TimelineClip("blocks", 0, 10, 0);
@@ -106,8 +106,9 @@ class PerBlockAnimationAuditTest {
         assertEquals(12, model.getDuration());
         clip.setPostAnimationFadeEnd(4); model.markDirty();
         assertEquals(14, model.getDuration());
+        // User floor stays 10; disabling fade drops dynamic extent back to the clip end.
         clip.setPostAnimationFadeEnabled(false); model.markDirty();
-        assertEquals(14, model.getDuration());
+        assertEquals(10, model.getDuration());
     }
 
     @Test void dynamicDurationStartsFadeAfterTheEffectiveAnimationTail() {

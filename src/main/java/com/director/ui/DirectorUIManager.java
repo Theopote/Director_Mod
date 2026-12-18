@@ -455,6 +455,8 @@ public class DirectorUIManager {
         });
         this.panelManager = new UIPanelManager(panelRegistry, this, this::getOrCreateCommandFacade);
         this.playbackBridge = new UIPlaybackBridge();
+        com.director.ui.timeline.playback.PlaybackOrchestrator.get()
+                .setPlaybackDebtClear(this.playbackBridge::clearPlaybackDebt);
         this.shortcutCoordinator = new UIShortcutCoordinator();
 
         init(layoutInitPolicy);

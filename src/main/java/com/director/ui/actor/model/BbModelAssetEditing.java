@@ -104,7 +104,7 @@ public final class BbModelAssetEditing {
             throw new IllegalArgumentException("模型 ID 已存在，请填写新的 ID");
         }
 
-        List<Path> texturesWritten = List.of();
+        TextureWriteBatch texturesWritten = TextureWriteBatch.EMPTY;
         boolean rigInserted = false;
         boolean modelInserted = false;
         boolean actorBound = false;
@@ -137,36 +137,72 @@ public final class BbModelAssetEditing {
                     .noneMatch(asset -> resolvedRigId.equals(asset.rigId()))) {
                 rigLibrary.remove(resolvedRigId);
             }
-            deletePaths(texturesWritten);
+            rollbackTextureWrites(texturesWritten.written(), texturesWritten.priorBytes());
             throw failure;
         }
     }
 
-    /** Writes textures one-by-one; on failure deletes only paths written in this call. */
-    static List<Path> restoreTextures(Map<Path, byte[]> textures) {
+    /** Paths written in this restore plus any prior content that must be restored on rollback. */
+    record TextureWriteBatch(List<Path> written, Map<Path, byte[]> priorBytes) {
+        static final TextureWriteBatch EMPTY = new TextureWriteBatch(List.of(), Map.of());
+    }
+
+    /**
+     * Writes textures one-by-one. If a path already existed, its prior bytes are restored on failure
+     * instead of deleting the file (REPLACE_EXISTING must not destroy foreign/prior content).
+     */
+    static TextureWriteBatch restoreTextures(Map<Path, byte[]> textures) {
         List<Path> written = new ArrayList<>();
+        Map<Path, byte[]> priorBytes = new java.util.LinkedHashMap<>();
         try {
             for (var entry : textures.entrySet()) {
-                Files.createDirectories(entry.getKey().getParent());
-                Path temporary = Files.createTempFile(entry.getKey().getParent(), "director-texture-", ".tmp");
+                Path target = entry.getKey();
+                Files.createDirectories(target.getParent());
+                if (Files.exists(target) && !priorBytes.containsKey(target)) {
+                    priorBytes.put(target, Files.readAllBytes(target));
+                }
+                Path temporary = Files.createTempFile(target.getParent(), "director-texture-", ".tmp");
                 try {
                     Files.write(temporary, entry.getValue());
                     try {
-                        Files.move(temporary, entry.getKey(), java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                        Files.move(temporary, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
                                 java.nio.file.StandardCopyOption.ATOMIC_MOVE);
                     } catch (java.nio.file.AtomicMoveNotSupportedException unsupported) {
-                        Files.move(temporary, entry.getKey(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                        Files.move(temporary, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
                     }
                 } finally {
                     Files.deleteIfExists(temporary);
                 }
-                written.add(entry.getKey());
+                written.add(target);
             }
         } catch (IOException failure) {
-            deletePaths(written);
+            rollbackTextureWrites(written, priorBytes);
             throw new java.io.UncheckedIOException("Unable to restore imported model textures", failure);
         }
-        return written;
+        return new TextureWriteBatch(List.copyOf(written), Map.copyOf(priorBytes));
+    }
+
+    /** Restores prior content for overwritten paths; deletes only paths that did not previously exist. */
+    static void rollbackTextureWrites(List<Path> written, Map<Path, byte[]> priorBytes) {
+        if (written == null) {
+            return;
+        }
+        for (int i = written.size() - 1; i >= 0; i--) {
+            Path path = written.get(i);
+            if (path == null) {
+                continue;
+            }
+            byte[] prior = priorBytes != null ? priorBytes.get(path) : null;
+            try {
+                if (prior != null) {
+                    Files.write(path, prior);
+                } else {
+                    Files.deleteIfExists(path);
+                }
+            } catch (IOException ignored) {
+                // Best-effort rollback.
+            }
+        }
     }
 
     /**

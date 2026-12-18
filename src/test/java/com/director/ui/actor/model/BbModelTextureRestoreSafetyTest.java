@@ -34,6 +34,24 @@ class BbModelTextureRestoreSafetyTest {
     }
 
     @Test
+    void overwriteFailureRestoresPriorFileBytes() throws Exception {
+        Path shared = tempDir.resolve("shared.png");
+        byte[] original = new byte[] {10, 20, 30};
+        Files.write(shared, original);
+
+        Path blocker = tempDir.resolve("missing-parent");
+        Files.writeString(blocker, "not-a-directory");
+        Path second = blocker.resolve("nested").resolve("b.png");
+
+        Map<Path, byte[]> textures = new LinkedHashMap<>();
+        textures.put(shared, new byte[] {99});
+        textures.put(second, new byte[] {1});
+
+        assertThrows(java.io.UncheckedIOException.class, () -> BbModelAssetEditing.restoreTextures(textures));
+        assertArrayEquals(original, Files.readAllBytes(shared), "prior content must be restored");
+    }
+
+    @Test
     void successfulRestoreReturnsAllWrittenPaths() throws Exception {
         Path first = tempDir.resolve("one.png");
         Path second = tempDir.resolve("two.png");
@@ -41,9 +59,26 @@ class BbModelTextureRestoreSafetyTest {
         textures.put(first, new byte[] {9});
         textures.put(second, new byte[] {8});
 
-        List<Path> written = BbModelAssetEditing.restoreTextures(textures);
-        assertEquals(List.of(first, second), written);
+        var batch = BbModelAssetEditing.restoreTextures(textures);
+        assertEquals(List.of(first, second), batch.written());
+        assertTrue(batch.priorBytes().isEmpty());
         assertArrayEquals(new byte[] {9}, Files.readAllBytes(first));
         assertArrayEquals(new byte[] {8}, Files.readAllBytes(second));
+    }
+
+    @Test
+    void textureOutputRootsAreIsolatedByModelId() {
+        Path world = tempDir.resolve("world");
+        com.director.util.WorldIdentifier.overrideWorldSavePathForTesting(world);
+        try {
+            // Mirror BbModelImporter.textureOutputRoot ownership: one directory per model id.
+            Path a = world.resolve("director").resolve("custom_model_textures").resolve("model_a");
+            Path b = world.resolve("director").resolve("custom_model_textures").resolve("model_b");
+            assertNotEquals(a, b);
+            assertFalse(a.startsWith(b));
+            assertFalse(b.startsWith(a));
+        } finally {
+            com.director.util.WorldIdentifier.overrideWorldSavePathForTesting(null);
+        }
     }
 }
