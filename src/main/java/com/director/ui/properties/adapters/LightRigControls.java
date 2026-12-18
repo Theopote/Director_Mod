@@ -4,6 +4,7 @@ import com.director.lighting.*;
 import com.director.ui.lighting.PointLightEditor;
 import com.director.ui.lighting.PointLightController;
 import com.director.ui.panels.LightsPanel;
+import com.director.ui.properties.PropertyRow;
 import imgui.ImGui;
 import imgui.type.*;
 import java.util.*;
@@ -24,11 +25,18 @@ final class LightRigControls {
             target=light.rig().actorId();
         }
         ImGui.beginDisabled(locked);
-        ImGui.inputText(LightsPanel.tr("name"),name);
-        ImGui.checkbox(LightsPanel.tr("spotlight"),spot);
-        ImGui.sliderFloat(LightsPanel.tr("cone_angle"),angle,1,175);
-        ImGui.sliderFloat(LightsPanel.tr("cone_softness"),softness,0,1);
-        ImGui.sliderFloat(LightsPanel.tr("emitter_size"),size,0,8);
+        PropertyRow.field(LightsPanel.tr("name"));
+        ImGui.inputText("##light_rig_name",name);
+        PropertyRow.label(LightsPanel.tr("spotlight"));
+        ImGui.checkbox("##light_rig_spot",spot);
+        ImGui.beginDisabled(!spot.get());
+        PropertyRow.field(LightsPanel.tr("cone_angle"));
+        ImGui.sliderFloat("##light_rig_angle",angle,1,175,"%.1f");
+        PropertyRow.field(LightsPanel.tr("cone_softness"));
+        ImGui.sliderFloat("##light_rig_softness",softness,0,1,"%.2f");
+        ImGui.endDisabled();
+        PropertyRow.field(LightsPanel.tr("emitter_size"));
+        ImGui.sliderFloat("##light_rig_size",size,0,8,"%.2f");
         var ids=new ArrayList<UUID>();var labels=new ArrayList<String>();
         ids.add(null);labels.add(LightsPanel.tr("follow_none"));
         ids.add(LightAttachments.CAMERA);labels.add(LightsPanel.tr("follow_camera"));
@@ -41,7 +49,8 @@ final class LightRigControls {
         if(target!=null && !ids.contains(target)) {ids.add(target);labels.add(LightsPanel.tr("follow_missing"));}
         int resolvedIdx = Math.max(0, ids.indexOf(target));
         var index=new ImInt(resolvedIdx);
-        if(ImGui.combo(LightsPanel.tr("follow"),index,labels.toArray(String[]::new))) {
+        PropertyRow.field(LightsPanel.tr("follow"));
+        if(ImGui.combo("##light_rig_follow",index,labels.toArray(String[]::new))) {
             int picked = Math.max(0, Math.min(index.get(), ids.size() - 1));
             target=ids.get(picked);
         }

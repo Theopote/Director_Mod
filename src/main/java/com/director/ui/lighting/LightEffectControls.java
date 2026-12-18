@@ -2,6 +2,7 @@ package com.director.ui.lighting;
 
 import com.director.lighting.LightEffect;
 import com.director.ui.panels.LightsPanel;
+import com.director.ui.properties.PropertyRow;
 import imgui.ImGui;
 import imgui.type.ImInt;
 
@@ -15,11 +16,18 @@ public final class LightEffectControls {
             source=current;mode.set(current.mode().ordinal());seed.set(current.seed());
             depth[0]=current.depth();frequency[0]=current.frequency();
         }
-        ImGui.combo(LightsPanel.tr("effect_mode"),mode,new String[]{LightsPanel.tr("effect_none"),
+        PropertyRow.field(LightsPanel.tr("effect_mode"));
+        ImGui.combo("##light_effect_mode",mode,new String[]{LightsPanel.tr("effect_none"),
                 LightsPanel.tr("effect_flicker"),LightsPanel.tr("effect_breath"),LightsPanel.tr("effect_pulse")});
-        ImGui.sliderFloat(LightsPanel.tr("effect_depth"),depth,0,1);
-        ImGui.sliderFloat(LightsPanel.tr("effect_frequency"),frequency,.05f,10);
-        ImGui.inputInt(LightsPanel.tr("effect_seed"),seed);
-        return new LightEffect(LightEffect.Mode.values()[mode.get()],depth[0],frequency[0],seed.get());
+        LightEffect.Mode selectedMode = LightEffect.Mode.values()[Math.max(0, Math.min(mode.get(), LightEffect.Mode.values().length - 1))];
+        if (selectedMode != LightEffect.Mode.NONE) {
+            PropertyRow.field(LightsPanel.tr("effect_depth"));
+            ImGui.sliderFloat("##light_effect_depth",depth,0,1,"%.2f");
+            PropertyRow.field(LightsPanel.tr("effect_frequency"));
+            ImGui.sliderFloat("##light_effect_frequency",frequency,.05f,10,"%.2f");
+            PropertyRow.field(LightsPanel.tr("effect_seed"));
+            ImGui.inputInt("##light_effect_seed",seed);
+        }
+        return new LightEffect(selectedMode,depth[0],frequency[0],seed.get());
     }
 }
