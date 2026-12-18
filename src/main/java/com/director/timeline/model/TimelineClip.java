@@ -620,12 +620,40 @@ public class TimelineClip {
 
     /** First keyframe in the epsilon slot around {@code time}, or null. */
     public VisibilityKeyframe findVisibilityKeyframeNear(float time) {
+        List<VisibilityKeyframe> matches = findVisibilityKeyframesNear(time);
+        return matches.isEmpty() ? null : matches.getFirst();
+    }
+
+    /** All keyframes in the epsilon slot around {@code time} (deterministic TreeSet order). */
+    public List<VisibilityKeyframe> findVisibilityKeyframesNear(float time) {
+        List<VisibilityKeyframe> matches = new ArrayList<>();
         for (VisibilityKeyframe kf : visibilityKeyframes) {
             if (visibilityTimesMatch(kf.getTime(), time)) {
-                return kf;
+                matches.add(kf);
             }
         }
-        return null;
+        return matches;
+    }
+
+    /**
+     * Clears the epsilon slot around {@code slotTime}, then inserts every keyframe without
+     * per-key slot collapse so multi-key undo can restore the original set intact.
+     */
+    public void restoreVisibilityKeyframesInSlot(float slotTime, List<VisibilityKeyframe> keyframes) {
+        removeVisibilityKeyframesNear(slotTime);
+        if (keyframes == null || keyframes.isEmpty()) {
+            return;
+        }
+        float clipLength = getLength();
+        for (VisibilityKeyframe keyframe : keyframes) {
+            if (keyframe == null) {
+                continue;
+            }
+            if (keyframe.getTime() < 0 || keyframe.getTime() > clipLength) {
+                continue;
+            }
+            visibilityKeyframes.add(keyframe);
+        }
     }
     
     /**

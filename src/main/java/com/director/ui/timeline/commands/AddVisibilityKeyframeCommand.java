@@ -5,14 +5,17 @@ import com.director.timeline.model.TimelineModel;
 import com.director.timeline.model.TimelineTrack;
 import com.director.timeline.model.VisibilityKeyframe;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * Adds a visibility keyframe with same-slot replace semantics that undo can reverse.
- * Stores independent copies so later mutation of the caller's object cannot pollute history.
+ * Snapshots <em>all</em> keys in the epsilon slot so multi-key collapse restores fully.
  */
 public final class AddVisibilityKeyframeCommand extends BaseTimelineCommand {
     private final TimelineClip clip;
     private final VisibilityKeyframe keyframeSnapshot;
-    private VisibilityKeyframe previousSnapshot;
+    private List<VisibilityKeyframe> previousSnapshots = List.of();
     private boolean applied;
 
     public AddVisibilityKeyframeCommand(TimelineModel model, TimelineClip clip, VisibilityKeyframe keyframe) {
@@ -42,14 +45,21 @@ public final class AddVisibilityKeyframeCommand extends BaseTimelineCommand {
             return;
         }
 
-        VisibilityKeyframe existing = clip.findVisibilityKeyframeNear(keyframeSnapshot.getTime());
-        previousSnapshot = existing == null ? null : existing.copy();
-        if (previousSnapshot != null
-                && Float.compare(previousSnapshot.getAlpha(), keyframeSnapshot.getAlpha()) == 0
-                && previousSnapshot.getMode() == keyframeSnapshot.getMode()) {
-            // Same slot + same values — even if exact float times differ within epsilon.
-            setResult(TimelineCommand.Result.NO_CHANGE);
-            return;
+        List<VisibilityKeyframe> matches = clip.findVisibilityKeyframesNear(keyframeSnapshot.getTime());
+        List<VisibilityKeyframe> snapshots = new ArrayList<>(matches.size());
+        for (VisibilityKeyframe match : matches) {
+            snapshots.add(match.copy());
+        }
+        previousSnapshots = List.copyOf(snapshots);
+
+        // NO_CHANGE only when exactly one candidate matches attributes (not multi-slot collapse).
+        if (previousSnapshots.size() == 1) {
+            VisibilityKeyframe only = previousSnapshots.getFirst();
+            if (Float.compare(only.getAlpha(), keyframeSnapshot.getAlpha()) == 0
+                    && only.getMode() == keyframeSnapshot.getMode()) {
+                setResult(TimelineCommand.Result.NO_CHANGE);
+                return;
+            }
         }
 
         VisibilityKeyframe toInsert = keyframeSnapshot.copy();
@@ -71,10 +81,11 @@ public final class AddVisibilityKeyframeCommand extends BaseTimelineCommand {
             setResult(TimelineCommand.Result.REJECTED);
             return;
         }
-        clip.removeVisibilityKeyframeAt(keyframeSnapshot.getTime());
-        if (previousSnapshot != null) {
-            clip.addVisibilityKeyframe(previousSnapshot.copy());
+        List<VisibilityKeyframe> toRestore = new ArrayList<>(previousSnapshots.size());
+        for (VisibilityKeyframe previous : previousSnapshots) {
+            toRestore.add(previous.copy());
         }
+        clip.restoreVisibilityKeyframesInSlot(keyframeSnapshot.getTime(), toRestore);
         applied = false;
     }
 

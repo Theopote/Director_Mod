@@ -13,7 +13,7 @@ import com.director.actor.model.bbmodel.BbModelImporter;
 import com.director.actor.rig.skeleton.CustomRigLibrary;
 import com.director.persistence.AtomicFileWriter;
 import com.director.timeline.model.TimelineModel;
-import com.director.ui.timeline.commands.StateChangeCommand;
+import com.director.ui.timeline.commands.BbModelImportCommand;
 import com.director.ui.timeline.commands.TimelineCommand;
 import com.director.ui.timeline.commands.TimelineCommandBridge;
 import org.slf4j.Logger;
@@ -35,6 +35,9 @@ public final class BbModelAssetEditing {
     private static final Logger LOGGER = LoggerFactory.getLogger(BbModelAssetEditing.class);
     private static final Pattern ID_SANITIZER = Pattern.compile("[^a-z0-9_\\-:]");
     private static final String DEFAULT_BLOCK_STATE_ID = "minecraft:white_concrete";
+
+    /** Test-only fault injection: next {@link #rollbackTextureWrites} throws once. */
+    public static volatile boolean failNextTextureRollback;
 
     private BbModelAssetEditing() {}
 
@@ -63,6 +66,8 @@ public final class BbModelAssetEditing {
 
         List<Path> extractedPaths = List.copyOf(result.extractedTextures().values());
         Map<Path, byte[]> importPriors = result.texturePriorBytes();
+        // True until a path that owns texture cleanup finishes (command compensate or explicit rollback).
+        boolean needsImporterRollback = true;
         try {
             Map<Path, byte[]> textureBytes = new java.util.LinkedHashMap<>();
             for (Path texture : extractedPaths) {
@@ -73,32 +78,51 @@ public final class BbModelAssetEditing {
             CustomRigLibrary rigLibrary = CustomRigLibrary.getInstance();
             CustomModelLibrary modelLibrary = CustomModelLibrary.getInstance();
 
-            TimelineCommand.Result commandResult = TimelineCommandBridge.execute(
-                    new StateChangeCommand(model, "Import Blockbench model",
-                            () -> {
-                                if (com.director.actor.animation.asset.AnimationAssetLibrary.getInstance().all().stream()
-                                        .noneMatch(asset -> resolvedRigId.equals(asset.rigId())))
-                                    rigLibrary.remove(resolvedRigId);
-                                modelLibrary.remove(resolvedModelId);
-                                restoreActorBinding(actor, previousRigId, previousModelId);
-                                // Undo restores first-import-before ownership (not a later Redo snapshot).
-                                rollbackTextureWrites(extractedPaths, importPriors);
-                            },
-                            () -> applyImport(result, textureBytes, actor, previousRigId, previousModelId,
-                                    resolvedRigId, resolvedModelId, rigLibrary, modelLibrary)));
+            BbModelImportCommand importCommand = new BbModelImportCommand(
+                    model,
+                    result,
+                    textureBytes,
+                    importPriors,
+                    actor,
+                    previousRigId,
+                    previousModelId,
+                    resolvedRigId,
+                    resolvedModelId,
+                    rigLibrary,
+                    modelLibrary);
+            TimelineCommand.Result commandResult;
+            try {
+                commandResult = TimelineCommandBridge.execute(importCommand);
+            } catch (IllegalStateException bridgeFailure) {
+                // Unbound history throws before the command runs — importer still owns rollback.
+                if (bridgeFailure.getMessage() != null
+                        && bridgeFailure.getMessage().startsWith("Timeline command history is not bound")) {
+                    throw bridgeFailure;
+                }
+                needsImporterRollback = false;
+                throw bridgeFailure;
+            } catch (RuntimeException commandFailure) {
+                // Command execute threw after BaseTimelineCommand.compensateExecute.
+                needsImporterRollback = false;
+                throw commandFailure;
+            }
 
             if (commandResult != TimelineCommand.Result.APPLIED) {
-                // REJECTED / NO_CHANGE: importer already wrote textures — roll them back.
+                // Command never took ownership — single rollback exit for importer disk writes.
                 rollbackTextureWrites(extractedPaths, importPriors);
+                needsImporterRollback = false;
                 throw new IllegalStateException(
                         "Blockbench import command was not applied (" + commandResult + ")");
             }
+            needsImporterRollback = false;
             return result;
         } catch (RuntimeException | IOException failure) {
-            try {
-                rollbackTextureWrites(extractedPaths, importPriors);
-            } catch (RuntimeException rollbackFailure) {
-                failure.addSuppressed(rollbackFailure);
+            if (needsImporterRollback) {
+                try {
+                    rollbackTextureWrites(extractedPaths, importPriors);
+                } catch (RuntimeException rollbackFailure) {
+                    failure.addSuppressed(rollbackFailure);
+                }
             }
             throw failure;
         }
@@ -106,10 +130,12 @@ public final class BbModelAssetEditing {
 
     /**
      * Execute/Redo path: snapshots <em>current</em> disk bytes as the failure baseline for this
-     * execution, then writes import payload. Mid-failure restores that baseline (not a stale
-     * first-import prior).
+     * execution, then writes import payload and registers assets.
+     *
+     * @return write batch whose {@link TextureWriteBatch#priorBytes()} is the undo baseline for
+     *         this successful execution
      */
-    static void applyImport(
+    public static TextureWriteBatch applyImportCapturingPriors(
             BbModelImportResult result,
             Map<Path, byte[]> textureBytes,
             Actor actor,
@@ -148,6 +174,7 @@ public final class BbModelAssetEditing {
                 ActorRegistryManager.scheduleSave();
             }
             buildClientResources(result);
+            return texturesWritten;
         } catch (RuntimeException failure) {
             if (actorBound) {
                 restoreActorBinding(actor, previousRigId, previousModelId);
@@ -165,8 +192,45 @@ public final class BbModelAssetEditing {
         }
     }
 
+    /** Removes imported assets and restores prior actor binding (textures handled separately). */
+    public static void revertImportAssets(
+            BbModelImportResult result,
+            Actor actor,
+            String previousRigId,
+            String previousModelId,
+            String resolvedRigId,
+            String resolvedModelId,
+            CustomRigLibrary rigLibrary,
+            CustomModelLibrary modelLibrary) {
+        if (com.director.actor.animation.asset.AnimationAssetLibrary.getInstance().all().stream()
+                .noneMatch(asset -> resolvedRigId.equals(asset.rigId()))) {
+            rigLibrary.remove(resolvedRigId);
+        }
+        modelLibrary.remove(resolvedModelId);
+        restoreActorBinding(actor, previousRigId, previousModelId);
+    }
+
+    /**
+     * Execute/Redo path used by legacy callers: snapshots current disk bytes, then applies.
+     * Prefer {@link #applyImportCapturingPriors} when the prior map must be retained for Undo.
+     */
+    static void applyImport(
+            BbModelImportResult result,
+            Map<Path, byte[]> textureBytes,
+            Actor actor,
+            String previousRigId,
+            String previousModelId,
+            String resolvedRigId,
+            String resolvedModelId,
+            CustomRigLibrary rigLibrary,
+            CustomModelLibrary modelLibrary) {
+        applyImportCapturingPriors(
+                result, textureBytes, actor, previousRigId, previousModelId,
+                resolvedRigId, resolvedModelId, rigLibrary, modelLibrary);
+    }
+
     /** Paths written in this restore plus any prior content that must be restored on rollback. */
-    record TextureWriteBatch(List<Path> written, Map<Path, byte[]> priorBytes) {
+    public record TextureWriteBatch(List<Path> written, Map<Path, byte[]> priorBytes) {
         static final TextureWriteBatch EMPTY = new TextureWriteBatch(List.of(), Map.of());
     }
 
@@ -229,6 +293,10 @@ public final class BbModelAssetEditing {
      * Incomplete rollback throws — callers must not report success when user assets failed to restore.
      */
     public static void rollbackTextureWrites(List<Path> written, Map<Path, byte[]> priorBytes) {
+        if (failNextTextureRollback) {
+            failNextTextureRollback = false;
+            throw new UncheckedIOException(new IOException("injected texture rollback failure"));
+        }
         if (written == null) {
             return;
         }
