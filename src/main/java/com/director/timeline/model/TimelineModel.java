@@ -70,6 +70,12 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
     private Float outPoint = null; // 播放出点（null 表示未设置）
     // 持久化反序列化期间抑制写回，避免加载过程中的 setter 触发空数据覆盖存档。
     private boolean suppressPersistenceWrites = false;
+    /**
+     * After a partial recovery (skipped damaged tracks/clips), refuse to overwrite the primary
+     * timeline file until {@link #acknowledgeRecoveredLoad()} — keeps autosave/schema migration
+     * from silently replacing the original project with a reduced repair.
+     */
+    private boolean recoveredPartialLoad = false;
     
     // ========== 视图状态（由外部注入）==========
     private final TimelineViewportState viewportState;
@@ -251,12 +257,17 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
         if (suppressPersistenceWrites) {
             return true;
         }
+        if (recoveredPartialLoad) {
+            LOGGER.warn("[TimelineModel] Refusing to save: project was partially recovered; acknowledge recovery before overwriting the primary file");
+            return false;
+        }
 
         boolean timelineOk = TimelineModelPersistence.saveToFile(this, viewportState);
         if (timelineOk) {
             lastTimelineSave = Instant.now();
         }
-        boolean actorOk = com.director.actor.ActorRegistryManager.save();
+        // Coordinated project save must flush ActorRegistry to disk, not only enqueue.
+        boolean actorOk = com.director.actor.ActorRegistryManager.saveImmediately();
         boolean animationAssetOk = com.director.actor.animation.asset.AnimationAssetPersistence.saveToWorld(
                 com.director.actor.animation.asset.AnimationAssetLibrary.getEditorInstance());
         boolean customRigOk = com.director.actor.rig.skeleton.CustomRigPersistence.saveToWorld(
@@ -264,6 +275,26 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
         boolean customModelOk = com.director.actor.model.CustomModelPersistence.saveToWorld(
                 com.director.actor.model.CustomModelLibrary.getEditorInstance());
         return timelineOk && actorOk && animationAssetOk && customRigOk && customModelOk;
+    }
+
+    public boolean isRecoveredPartialLoad() {
+        return recoveredPartialLoad;
+    }
+
+    /** Marks that load skipped damaged data; blocks primary overwrite until acknowledged. */
+    public void markRecoveredPartialLoad() {
+        this.recoveredPartialLoad = true;
+    }
+
+    /**
+     * User/product confirmed that overwriting the primary timeline file is allowed.
+     * Also clears the persistence write guard for the current world timeline file when present.
+     */
+    public void acknowledgeRecoveredLoad() {
+        this.recoveredPartialLoad = false;
+        TimelineModelPersistence.clearSaveGuard(TimelineModelPersistence.getTimelineFileForGuard());
+        com.director.persistence.PersistenceSaveStatus.dismiss(
+                com.director.persistence.PersistenceSaveStatus.Domain.TIMELINE);
     }
 
     public Instant getLastTimelineSave() {
@@ -278,6 +309,7 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
     public void setSuppressPersistenceWrites(boolean suppress) {
         this.suppressPersistenceWrites = suppress;
     }
+
 
     /**
      * 提交一个已完成反序列化和校验的暂存模型。
@@ -435,6 +467,7 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
         projectRevision++;
         com.director.ui.actor.pose.ActorAnimationEditingLifecycle.cancelTransientWork();
         actorEditContextRevision++;
+        recoveredPartialLoad = false;
         lastTimelineSave = null;
         playing = false;
         scrubbing = false;

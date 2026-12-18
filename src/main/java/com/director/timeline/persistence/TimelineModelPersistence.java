@@ -1183,16 +1183,21 @@ public class TimelineModelPersistence {
 
             // 恢复轨道级自动化关键帧
             List<AudioEvent> audioEvents = restoredTrack instanceof AudioTrack ? new ArrayList<>() : null;
+            Set<UUID> seenAutomationIds = new java.util.HashSet<>();
             if (trackDTO.automationKeyframes != null) {
                 for (AutomationKeyframeDTO kdto : trackDTO.automationKeyframes) {
                     if (kdto == null || kdto.type == null) continue;
                     try {
                         switch (kdto.type) {
                             case "CameraKeyframe" -> {
-                                restoredTrack.addAutomationKeyframe(fromCameraKeyframeDTO(kdto));
+                                restoredTrack.addAutomationKeyframe(fromCameraKeyframeDTO(kdto, seenAutomationIds));
                             }
                             case "TimeKeyframe" -> {
-                                UUID timeId = ParseUtils.uuidOrNull(kdto.id, "TimeKeyframe.id");
+                                UUID timeId = allocateUniqueId(
+                                        ParseUtils.uuidOrNull(kdto.id, "TimeKeyframe.id"),
+                                        seenAutomationIds,
+                                        kdto.name,
+                                        "TimeKeyframe");
                                 TimeKeyframe tk = new TimeKeyframe(
                                         timeId,
                                         kdto.name != null ? kdto.name : "Time Keyframe",
@@ -1210,9 +1215,13 @@ public class TimelineModelPersistence {
                                 restoredTrack.addAutomationKeyframe(tk);
                             }
                             case "WeatherKeyframe" -> {
-                                UUID weatherId = ParseUtils.uuidOrNull(kdto.id, "WeatherKeyframe.id");
+                                UUID weatherId = allocateUniqueId(
+                                        ParseUtils.uuidOrNull(kdto.id, "WeatherKeyframe.id"),
+                                        seenAutomationIds,
+                                        kdto.name,
+                                        "WeatherKeyframe");
                                 WeatherKeyframe wk = new WeatherKeyframe(
-                                        weatherId != null ? weatherId : UUID.randomUUID(),
+                                        weatherId,
                                         kdto.name != null ? kdto.name : "Weather Keyframe",
                                         kdto.time,
                                         WeatherKeyframe.WeatherType.CUSTOM,
@@ -1261,7 +1270,11 @@ public class TimelineModelPersistence {
                                 restoredTrack.addAutomationKeyframe(wk);
                             }
                             case "SeasonKeyframe" -> {
-                                UUID seasonId = ParseUtils.uuidOrNull(kdto.id, "SeasonKeyframe.id");
+                                UUID seasonId = allocateUniqueId(
+                                        ParseUtils.uuidOrNull(kdto.id, "SeasonKeyframe.id"),
+                                        seenAutomationIds,
+                                        kdto.name,
+                                        "SeasonKeyframe");
                                 SeasonKeyframe sk = new SeasonKeyframe(
                                         seasonId,
                                         kdto.name != null ? kdto.name : "Season Keyframe",
@@ -1519,9 +1532,10 @@ public class TimelineModelPersistence {
                                     pathClipDTO.endTime
                                 );
                                 if (pathClipDTO.cameraKeyframes != null) {
+                                    Set<UUID> seenPathIds = new java.util.HashSet<>();
                                     for (AutomationKeyframeDTO keyframeDTO : pathClipDTO.cameraKeyframes) {
                                         if (keyframeDTO != null) {
-                                            custom.addKeyframe(fromCameraKeyframeDTO(keyframeDTO));
+                                            custom.addKeyframe(fromCameraKeyframeDTO(keyframeDTO, seenPathIds));
                                         }
                                     }
                                 }
@@ -2312,7 +2326,15 @@ public class TimelineModelPersistence {
     }
 
     private static CameraKeyframe fromCameraKeyframeDTO(AutomationKeyframeDTO kdto) {
-        UUID id = ParseUtils.uuidOrNull(kdto.id, "CameraKeyframe.id");
+        return fromCameraKeyframeDTO(kdto, null);
+    }
+
+    /**
+     * @param seenIds when non-null, duplicate IDs in the same load scope get a fresh UUID
+     *                (never silently replace the earlier object via {@code addAutomationKeyframe}).
+     */
+    private static CameraKeyframe fromCameraKeyframeDTO(AutomationKeyframeDTO kdto, Set<UUID> seenIds) {
+        UUID id = allocateUniqueId(ParseUtils.uuidOrNull(kdto.id, "CameraKeyframe.id"), seenIds, kdto.name, "CameraKeyframe");
         CameraKeyframe ck = new CameraKeyframe(
                 id,
                 kdto.name != null ? kdto.name : "Camera Keyframe",
@@ -2340,6 +2362,23 @@ public class TimelineModelPersistence {
         if (kdto.focusDistance != null) ck.setFocusDistance(kdto.focusDistance);
         if (kdto.aperture != null) ck.setAperture(kdto.aperture);
         return ck;
+    }
+
+    private static UUID allocateUniqueId(UUID preferred, Set<UUID> seenIds, String name, String kind) {
+        if (seenIds == null) {
+            return preferred;
+        }
+        UUID id = preferred;
+        if (id == null || !seenIds.add(id)) {
+            if (id != null) {
+                LOGGER.warn("[TimelineModelPersistence] Duplicate {} UUID {} ('{}'); assigning a new identity",
+                        kind, id, name);
+            }
+            do {
+                id = UUID.randomUUID();
+            } while (!seenIds.add(id));
+        }
+        return id;
     }
 
     private static @NotNull CranePathClip getCranePathClip(PathClipDTO pathClipDTO) {
@@ -2444,22 +2483,27 @@ public class TimelineModelPersistence {
      * @return 是否成功写入当前存档目录
      */
     public static boolean saveToFile(TimelineModel model, TimelineViewportState viewportState) {
-        Path timelineFile = null;
+        return saveToFile(model, viewportState, getTimelineFile());
+    }
+
+    /** Explicit path entry for tests and world-bound callers that already resolved the target file. */
+    public static boolean saveToFile(TimelineModel model, TimelineViewportState viewportState, Path timelineFile) {
         try {
-            timelineFile = getTimelineFile();
             if (timelineFile == null) {
                 LOGGER.debug("[TimelineModelPersistence] 当前无活动存档目录，跳过保存");
+                return false;
+            }
+            if (model != null && model.isRecoveredPartialLoad()) {
+                LOGGER.warn("[TimelineModelPersistence] Refusing primary save while partial recovery is unacknowledged: {}", timelineFile);
                 return false;
             }
 
             SAVE_GUARD.requireWritable(timelineFile);
 
-            // 确保配置目录存在
             if (!Files.exists(timelineFile.getParent())) {
                 Files.createDirectories(timelineFile.getParent());
             }
 
-            // 转换为 DTO 并保存
             TimelineDTO dto = toDTO(model, viewportState);
             String json = GSON.toJson(dto);
             WorldJsonFile.write(timelineFile, json);
@@ -2474,6 +2518,13 @@ public class TimelineModelPersistence {
                     com.director.persistence.PersistenceSaveStatus.SOURCE_TIMELINE,
                     e.getMessage(), timelineFile);
             return false;
+        }
+    }
+
+    /** Clears the write block after a partial recovery has been acknowledged. */
+    public static void clearSaveGuard(Path timelineFile) {
+        if (timelineFile != null) {
+            SAVE_GUARD.loaded(timelineFile);
         }
     }
     
@@ -2515,6 +2566,7 @@ public class TimelineModelPersistence {
                 LOGGER.warn("[TimelineModelPersistence] 已保留包含未知演员片段的原始存档: {}", recoveryCopy);
             }
             int persistedSchema = dto != null ? dto.schemaVersion : 0;
+            java.util.concurrent.atomic.AtomicBoolean partialRecovery = new java.util.concurrent.atomic.AtomicBoolean();
             restoreDTO(dto, model, viewportState, true, () -> {
                 Path recoveryCopy = timelineFile.resolveSibling(timelineFile.getFileName()
                         + ".recovered-tracks-" + java.util.UUID.randomUUID() + ".json");
@@ -2523,12 +2575,27 @@ public class TimelineModelPersistence {
                 } catch (IOException failure) {
                     throw new UncheckedIOException("Cannot preserve damaged timeline before recovery", failure);
                 }
+                partialRecovery.set(true);
                 LOGGER.warn("[TimelineModelPersistence] 原始轨道存档已保留: {}", recoveryCopy);
             });
-            SAVE_GUARD.loaded(timelineFile);
-            if (persistedSchema < CURRENT_SCHEMA_VERSION) {
-                if (!saveToFile(model, viewportState)) {
-                    LOGGER.warn("[TimelineModelPersistence] schema 迁移后未能立即落盘: {}", timelineFile);
+            if (partialRecovery.get()) {
+                model.markRecoveredPartialLoad();
+                // Keep SAVE_GUARD blocked so autosave / schema migration cannot overwrite the primary
+                // until the user acknowledges the recovered project.
+                SAVE_GUARD.loadFailed(timelineFile);
+                LOGGER.warn("[TimelineModelPersistence] Partial recovery: primary timeline write blocked until recovery is acknowledged");
+                com.director.persistence.PersistenceSaveStatus.reportFailure(
+                        com.director.persistence.PersistenceSaveStatus.Domain.TIMELINE,
+                        com.director.persistence.PersistenceSaveStatus.SOURCE_TIMELINE,
+                        "Partial recovery: primary file write blocked until Save confirms overwrite",
+                        timelineFile);
+            } else {
+                model.acknowledgeRecoveredLoad();
+                SAVE_GUARD.loaded(timelineFile);
+                if (persistedSchema < CURRENT_SCHEMA_VERSION) {
+                    if (!saveToFile(model, viewportState, timelineFile)) {
+                        LOGGER.warn("[TimelineModelPersistence] schema 迁移后未能立即落盘: {}", timelineFile);
+                    }
                 }
             }
             LOGGER.info("[TimelineModelPersistence] 时间线数据已加载: {}", timelineFile);
@@ -2548,6 +2615,11 @@ public class TimelineModelPersistence {
     public static boolean hasSavedData() {
         Path primary = getTimelineFile();
         return primary != null && Files.exists(primary);
+    }
+
+    /** Exposes the current world timeline path for recovery-guard acknowledgement. */
+    public static Path getTimelineFileForGuard() {
+        return getTimelineFile();
     }
 
     private static String getWorldFingerprint() {

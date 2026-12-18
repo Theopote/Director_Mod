@@ -239,9 +239,17 @@ public class ActorRegistryPersistence {
         } catch (IOException e) {
             SAVE_GUARD.loadFailed(file);
             LOGGER.error("[ActorRegistryPersistence] 加载 ActorRegistry 失败", e);
+            com.director.persistence.PersistenceSaveStatus.reportFailure(
+                    com.director.persistence.PersistenceSaveStatus.Domain.ACTOR,
+                    com.director.persistence.PersistenceSaveStatus.SOURCE_ACTOR_REGISTRY,
+                    e.getMessage(), file);
         } catch (RuntimeException e) {
             SAVE_GUARD.loadFailed(file);
             LOGGER.error("[ActorRegistryPersistence] 解析 ActorRegistry 文件失败", e);
+            com.director.persistence.PersistenceSaveStatus.reportFailure(
+                    com.director.persistence.PersistenceSaveStatus.Domain.ACTOR,
+                    com.director.persistence.PersistenceSaveStatus.SOURCE_ACTOR_REGISTRY,
+                    e.getMessage(), file);
         }
     }
 

@@ -45,7 +45,17 @@ public final class ActorRegistryManager {
         if (previous != null) previous.clear();
     }
 
+    /**
+     * Persists the registry for the bound world file.
+     * <p>Uses a durable flush (not a deferred queue) so coordinated project saves and actor edits
+     * do not report success before the file is written.
+     */
     public static synchronized boolean save() {
+        return saveImmediately();
+    }
+
+    /** Debounced capture for callers that intentionally coalesce rapid edits. */
+    public static synchronized boolean scheduleSave() {
         if (registry == null || boundRegistryFile == null) return true;
         if (!ActorRegistryPersistence.canQueueSave(boundRegistryFile)) return false;
         try {

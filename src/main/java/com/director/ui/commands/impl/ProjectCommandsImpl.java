@@ -44,6 +44,11 @@ public final class ProjectCommandsImpl implements ProjectCommands {
     @Override
     public void saveProject() {
         if (timelineModel != null) {
+            // Explicit Save is the confirmation that overwriting a partially recovered primary is intentional.
+            if (timelineModel.isRecoveredPartialLoad()) {
+                LOGGER.warn("[Project] Acknowledging partial recovery before overwriting the primary timeline file");
+                timelineModel.acknowledgeRecoveredLoad();
+            }
             if (timelineModel.save()) {
                 LOGGER.info("[Project] 项目已保存");
             } else {

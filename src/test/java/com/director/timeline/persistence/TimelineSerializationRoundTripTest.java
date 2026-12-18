@@ -164,8 +164,19 @@ class TimelineSerializationRoundTripTest {
                 .filter(t -> "weather".equals(t.getName())).findFirst().orElseThrow();
         AudioTrack loadedAudio = (AudioTrack) restored.getTracks().stream()
                 .filter(t -> "audio".equals(t.getName())).findFirst().orElseThrow();
-        assertEquals(timeId, timeTrack.getAutomationKeyframes().getFirst().getId());
-        assertEquals(weatherId, weatherTrack.getAutomationKeyframes().getFirst().getId());
+        TimeKeyframe loadedTime = (TimeKeyframe) timeTrack.getAutomationKeyframes().getFirst();
+        assertEquals(timeId, loadedTime.getId());
+        assertEquals(6000L, loadedTime.getWorldTimeTicks());
+        WeatherKeyframe loadedWeather = (WeatherKeyframe) weatherTrack.getAutomationKeyframes().getFirst();
+        assertEquals(weatherId, loadedWeather.getId());
+        assertEquals(WeatherKeyframe.WeatherType.LIGHT_RAIN, loadedWeather.getWeatherType());
+        TimelineTrack loadedLights = restored.getTracks().stream()
+                .filter(t -> "lights".equals(t.getName())).findFirst().orElseThrow();
+        var loadedLightClip = (com.director.lighting.LightTimelineClip) loadedLights.getClips().getFirst();
+        assertEquals(light.id(), loadedLightClip.lightId());
+        assertEquals(0f, loadedLightClip.getStartTime(), 1e-5f);
+        assertEquals(5f, loadedLightClip.getEndTime(), 1e-5f);
+        assertEquals(1.5f, loadedAudio.getEvents().getFirst().getTime(), 1e-5f);
         assertEquals("minecraft:block.stone.place", loadedAudio.getEvents().getFirst().getSoundId());
     }
 
