@@ -55,12 +55,13 @@ public final class BbModelAssetEditing {
         BbModelImportResult result = BbModelImporter.importFile(
                 file, resolvedRigId, resolvedModelId, defaultBlockStateId);
 
-        // Importer may have already written textures to disk; clean them if we fail before/during command apply.
+        // Importer may have already written textures; roll back using import-time prior ownership.
         try {
             Map<Path, byte[]> textureBytes = new java.util.LinkedHashMap<>();
             for (Path texture : result.extractedTextures().values()) {
                 textureBytes.put(texture, Files.readAllBytes(texture));
             }
+            Map<Path, byte[]> importPriors = result.texturePriorBytes();
             String previousRigId = actor == null ? null : actor.getCustomRigId();
             String previousModelId = actor == null ? null : actor.getCustomModelId();
             CustomRigLibrary rigLibrary = CustomRigLibrary.getInstance();
@@ -74,13 +75,13 @@ public final class BbModelAssetEditing {
                             rigLibrary.remove(resolvedRigId);
                         modelLibrary.remove(resolvedModelId);
                         restoreActorBinding(actor, previousRigId, previousModelId);
-                        deleteExtractedTextures(result.extractedTextures());
+                        rollbackTextureWrites(List.copyOf(result.extractedTextures().values()), importPriors);
                     },
-                    () -> applyImport(result, textureBytes, actor, previousRigId, previousModelId,
+                    () -> applyImport(result, textureBytes, importPriors, actor, previousRigId, previousModelId,
                             resolvedRigId, resolvedModelId, rigLibrary, modelLibrary)));
             return result;
         } catch (RuntimeException | IOException failure) {
-            deleteExtractedTextures(result.extractedTextures());
+            rollbackTextureWrites(List.copyOf(result.extractedTextures().values()), result.texturePriorBytes());
             throw failure;
         }
     }
@@ -89,6 +90,7 @@ public final class BbModelAssetEditing {
     static void applyImport(
             BbModelImportResult result,
             Map<Path, byte[]> textureBytes,
+            Map<Path, byte[]> importPriors,
             Actor actor,
             String previousRigId,
             String previousModelId,
@@ -109,7 +111,8 @@ public final class BbModelAssetEditing {
         boolean modelInserted = false;
         boolean actorBound = false;
         try {
-            texturesWritten = restoreTextures(textureBytes);
+            // Re-write committed import bytes; ownership for rollback stays the import-time priors.
+            texturesWritten = restoreTextures(textureBytes, importPriors);
             if (!rigLibrary.addIfAbsent(result.rig())) {
                 throw new IllegalArgumentException("骨架 ID 已存在，请填写新的 ID");
             }
@@ -152,14 +155,30 @@ public final class BbModelAssetEditing {
      * instead of deleting the file (REPLACE_EXISTING must not destroy foreign/prior content).
      */
     static TextureWriteBatch restoreTextures(Map<Path, byte[]> textures) {
+        return restoreTextures(textures, null);
+    }
+
+    /**
+     * @param importPriors optional import-time snapshots; when non-null, used as the rollback baseline
+     *                     instead of re-reading disk (which may already hold importer output).
+     */
+    static TextureWriteBatch restoreTextures(Map<Path, byte[]> textures, Map<Path, byte[]> importPriors) {
         List<Path> written = new ArrayList<>();
         Map<Path, byte[]> priorBytes = new java.util.LinkedHashMap<>();
+        if (importPriors != null) {
+            priorBytes.putAll(importPriors);
+        }
+        java.util.Set<Path> claimed = new java.util.HashSet<>(priorBytes.keySet());
         try {
             for (var entry : textures.entrySet()) {
                 Path target = entry.getKey();
                 Files.createDirectories(target.getParent());
-                if (Files.exists(target) && !priorBytes.containsKey(target)) {
-                    priorBytes.put(target, Files.readAllBytes(target));
+                if (!claimed.contains(target)) {
+                    claimed.add(target);
+                    if (importPriors == null && Files.exists(target)) {
+                        priorBytes.put(target, Files.readAllBytes(target));
+                    }
+                    // When importPriors is provided: absent key means "did not exist before import".
                 }
                 Path temporary = Files.createTempFile(target.getParent(), "director-texture-", ".tmp");
                 try {
@@ -173,7 +192,9 @@ public final class BbModelAssetEditing {
                 } finally {
                     Files.deleteIfExists(temporary);
                 }
-                written.add(target);
+                if (!written.contains(target)) {
+                    written.add(target);
+                }
             }
         } catch (IOException failure) {
             rollbackTextureWrites(written, priorBytes);

@@ -42,6 +42,8 @@ public final class PlaybackOrchestrator {
 
     private TimelineModel model;
     private boolean lastPlaying = false; // 用于检测播放状态变化
+    /** Tracks {@link TimelineModel#getPlaybackStateRevision()} across ticks. */
+    private long lastPlaybackStateRevision = Long.MIN_VALUE;
     private Runnable playbackDebtClear = () -> {};
 
     // 防止长时间卡顿后的巨大跳跃
@@ -86,6 +88,7 @@ public final class PlaybackOrchestrator {
         }
         TimelineAudioController.getInstance().setTimelineModel(model);
         lastPlaying = false; // 重置状态追踪
+        lastPlaybackStateRevision = model != null ? model.getPlaybackStateRevision() : Long.MIN_VALUE;
         clearPlaybackDebt();
     }
 
@@ -120,6 +123,14 @@ public final class PlaybackOrchestrator {
             deltaSeconds = 0f;
         } else if (deltaSeconds > MAX_DELTA_SECONDS) {
             deltaSeconds = MAX_DELTA_SECONDS;
+        }
+
+        // Playback state revision catches pause/resume that happen between render ticks
+        // where lastPlaying would otherwise stay true→true and miss onPause/onPlay.
+        long playbackRevision = model.getPlaybackStateRevision();
+        if (playbackRevision != lastPlaybackStateRevision) {
+            clearPlaybackDebt();
+            lastPlaybackStateRevision = playbackRevision;
         }
 
         // ⭐ v1.2 改进：检测播放状态变化并触发生命周期钩子

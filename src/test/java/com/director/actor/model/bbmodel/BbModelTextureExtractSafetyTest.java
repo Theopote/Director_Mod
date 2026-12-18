@@ -74,6 +74,27 @@ class BbModelTextureExtractSafetyTest {
     }
 
     @Test
+    void sanitizeCollisionDoesNotTreatFirstWriteAsPrior() throws Exception {
+        BbModelFile.Texture a = new BbModelFile.Texture();
+        a.id = "Skin!";
+        a.source = "data:image/png;base64," + TINY_PNG_B64;
+        BbModelFile.Texture b = new BbModelFile.Texture();
+        b.id = "Skin?"; // sanitizes to same key as Skin!
+        b.source = "data:image/png;base64," + TINY_PNG_B64;
+        List<String> warnings = new ArrayList<>();
+
+        var extraction = BbModelImporter.extractTextures(List.of(a, b), "model_collision", warnings);
+        assertFalse(extraction.written().isEmpty());
+        Path target = extraction.written().getFirst();
+        assertTrue(extraction.priorBytes().isEmpty(),
+                "batch-created file must not be snapshotted as prior on second write");
+        assertTrue(Files.exists(target));
+
+        BbModelImporter.rollbackTextureWrites(extraction.written(), extraction.priorBytes());
+        assertFalse(Files.exists(target), "rollback must delete paths that did not exist before import");
+    }
+
+    @Test
     void importFileCatchPathUsesRollbackHelperContract() throws Exception {
         // buildCuboids rarely throws; verify the same rollback helper importFile catch invokes
         // restores prior content when handed the extraction batch from a successful extract.

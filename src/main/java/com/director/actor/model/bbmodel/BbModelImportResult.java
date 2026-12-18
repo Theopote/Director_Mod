@@ -13,6 +13,12 @@ public record BbModelImportResult(
         CustomModelDefinition model,
         List<String> warnings,
         Map<String, Path> extractedTextures,
+        /** Pre-import bytes for paths that already existed; absent key ⇒ path was created by this import. */
+        Map<Path, byte[]> texturePriorBytes,
         int textureAtlasWidth,
         int textureAtlasHeight
-) {}
+) {
+    public BbModelImportResult {
+        texturePriorBytes = texturePriorBytes == null ? Map.of() : Map.copyOf(texturePriorBytes);
+    }
+}

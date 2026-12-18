@@ -454,7 +454,11 @@ public class TimelineClip {
 
     public boolean isPostAnimationFadeEnabled() { return postAnimationFadeEnabled; }
 
-    public void setPostAnimationFadeEnabled(boolean enabled) { postAnimationFadeEnabled = enabled; }
+    public void setPostAnimationFadeEnabled(boolean enabled) {
+        postAnimationFadeEnabled = enabled;
+        invalidateRestoreTimeCache();
+        notifyParentTrackTimeChanged();
+    }
     
     /**
      * 设置 post-animation fade 开始时间（相对于片段结束时间）
@@ -470,6 +474,7 @@ public class TimelineClip {
         this.postAnimationFadeStart = newStart;
         this.postAnimationFadeEnd = newEnd;
         invalidateRestoreTimeCache();
+        notifyParentTrackTimeChanged();
     }
     
     /**
@@ -492,6 +497,7 @@ public class TimelineClip {
         requireFinite(endTime + newEnd, "Restore time");
         this.postAnimationFadeEnd = newEnd;
         invalidateRestoreTimeCache();
+        notifyParentTrackTimeChanged();
     }
     
     /**

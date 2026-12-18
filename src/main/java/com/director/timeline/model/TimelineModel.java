@@ -54,6 +54,9 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
     private long audioSeekRevision;
     public long getAudioSeekRevision() { return audioSeekRevision; }
     @Override public long getEventSeekRevision() { return audioSeekRevision; }
+    /** Bumps whenever playing flips via model APIs (including scrub-forced stop). */
+    private long playbackStateRevision;
+    public long getPlaybackStateRevision() { return playbackStateRevision; }
 
     /** Playback progression is distinct from an editor seek. */
     public void advancePlaybackTime(float time) {
@@ -1092,6 +1095,7 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
         
         // ⭐ 关键修复：播放状态改变时通知摄像机控制器
         if (wasPlaying != playing) {
+            playbackStateRevision++;
             com.director.timeline.playback.camera.TimelineCameraController controller = 
                 com.director.timeline.playback.camera.TimelineCameraController.getInstance();
             
@@ -1147,6 +1151,7 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
             // scrubbing 和 playing 互斥，如果开始 scrubbing，先停止播放
             actorEditContextRevision++;
             this.playing = false;
+            playbackStateRevision++;
             com.director.timeline.playback.camera.TimelineCameraController.getInstance().onPlaybackStopped();
         }
         this.scrubbing = scrubbing;
@@ -1285,8 +1290,8 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
             return;
         }
         this.duration = Math.max(0.1f, duration);
-        // 标记为需要重新计算，这样下次 getDuration() 时会重新计算并自动扩张
-        this.isDurationDirty = true;
+        // User floor change may shrink effective length — reconcile via normal Seek paths.
+        markDurationDirtyAndReconcile();
         markDirty();
     }
     

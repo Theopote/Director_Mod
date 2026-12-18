@@ -121,7 +121,13 @@ public final class BbModelImporter {
             CustomModelDefinition model = new CustomModelDefinition(modelId, displayName, rigId, cuboids);
 
             return new BbModelImportResult(
-                    rig, model, List.copyOf(warnings), Map.copyOf(extractedTextures.byKey()), atlasWidth, atlasHeight);
+                    rig,
+                    model,
+                    List.copyOf(warnings),
+                    Map.copyOf(extractedTextures.byKey()),
+                    Map.copyOf(extractedTextures.priorBytes()),
+                    atlasWidth,
+                    atlasHeight);
         } catch (RuntimeException failure) {
             // Restore prior bytes for overwritten paths; delete only files this import created.
             rollbackTextureWrites(extractedTextures.written(), extractedTextures.priorBytes());
@@ -129,7 +135,11 @@ public final class BbModelImporter {
         }
     }
 
-    /** Paths written during extract plus any prior content restored on import failure. */
+    /**
+     * Paths written during extract plus import-time prior snapshots.
+     * {@code priorBytes} only records content that existed <em>before</em> this batch first touched
+     * a path — never content produced earlier in the same batch.
+     */
     record TextureExtraction(Map<String, Path> byKey, List<Path> written, Map<Path, byte[]> priorBytes) {
         static final TextureExtraction EMPTY = new TextureExtraction(Map.of(), List.of(), Map.of());
     }
@@ -335,6 +345,8 @@ public final class BbModelImporter {
     static TextureExtraction extractTextures(List<BbModelFile.Texture> textures, String modelId, List<String> warnings) {
         Map<String, Path> extracted = new LinkedHashMap<>();
         Map<Path, byte[]> priorBytes = new LinkedHashMap<>();
+        // Paths already claimed by this batch (whether previously existing or newly created).
+        java.util.Set<Path> claimed = new HashSet<>();
         List<Path> written = new ArrayList<>();
         if (textures == null || textures.isEmpty()) {
             return TextureExtraction.EMPTY;
@@ -366,15 +378,24 @@ public final class BbModelImporter {
             String safeTextureKey = sanitizeTextureFileName(textureKey);
             Path target = outputRoot.resolve(safeTextureKey + ".png");
             try {
-                if (Files.exists(target) && !priorBytes.containsKey(target)) {
-                    priorBytes.put(target, Files.readAllBytes(target));
+                if (!claimed.contains(target)) {
+                    claimed.add(target);
+                    // Snapshot import-time state once: existing → priorBytes; absent → delete on rollback.
+                    if (Files.exists(target)) {
+                        priorBytes.put(target, Files.readAllBytes(target));
+                    }
+                } else if (extracted.containsKey(safeTextureKey)
+                        || extracted.values().stream().anyMatch(target::equals)) {
+                    warnings.add("贴图文件名冲突：\"" + textureKey + "\" 清理后与已写入贴图指向同一文件，后写入覆盖前值");
                 }
                 writeTextureAtomically(target, pngBytes);
-                written.add(target);
+                if (!written.contains(target)) {
+                    written.add(target);
+                }
                 // Key by sanitized id so warmup/loadFromWorld lookups match the on-disk file name.
                 extracted.put(safeTextureKey, target);
             } catch (IOException e) {
-                warnings.add("贴图 \"" + textureKey + "\" 写入失败：" + e.getMessage());
+                warnings.add("贴图 \"" + textureKey + "\" 写入失败，已回滚本批次全部贴图写入：" + e.getMessage());
                 rollbackTextureWrites(written, priorBytes);
                 return TextureExtraction.EMPTY;
             }
