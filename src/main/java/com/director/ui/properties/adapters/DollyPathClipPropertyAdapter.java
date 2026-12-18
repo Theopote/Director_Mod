@@ -103,21 +103,17 @@ public class DollyPathClipPropertyAdapter implements IPropertyAdapter<DollyPathC
         // ========== Header ==========
         renderHeader(clip);
         CameraInspectorSupport.renderDisabledReason(ownerTrack);
-        ImGui.separator();
+        com.director.ui.theme.UITheme.spacingSmall();
+        
+        renderTiming(clip);
         
         ImGui.beginDisabled(disabled);
         try {
-            // ========== Timing ==========
-            modified |= renderTiming(clip);
-            ImGui.separator();
-            
             // ========== Motion ==========
             modified |= renderMotionSection(clip);
-            ImGui.separator();
             
             // ========== Direction ==========
             modified |= renderDirectionSection(clip);
-            ImGui.separator();
             
             // ========== Advanced ==========
             modified |= renderAdvancedSection(clip);
@@ -176,26 +172,13 @@ public class DollyPathClipPropertyAdapter implements IPropertyAdapter<DollyPathC
      * Timing: 时间信息（只读）
      */
     private boolean renderTiming(DollyPathClip clip) {
-        boolean modified = false;
-        
         if (Card.begin("camera.dolly.timing_section", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.TIMING_SECTION))) {
-            ImGui.indent();
-            ImGui.beginDisabled();
-            float startTime = clip.getStartTime();
-            float endTime = clip.getEndTime();
-            float duration = clip.getDuration();
-            
-            ImGui.text(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.TIMING_START, startTime));
-            ImGui.text(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.TIMING_END, endTime));
-            ImGui.text(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.TIMING_DURATION, duration));
-            ImGui.endDisabled();
-            
+            PropertyRow.value("时间范围", String.format(java.util.Locale.ROOT, "%.2fs → %.2fs", clip.getStartTime(), clip.getEndTime()));
+            PropertyRow.value("持续时长", String.format(java.util.Locale.ROOT, "%.2fs", clip.getDuration()));
             ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.TIMING_HINT));
-            ImGui.unindent();
         }
         Card.end();
-        
-        return modified;
+        return false;
     }
     
     /**
@@ -206,7 +189,6 @@ public class DollyPathClipPropertyAdapter implements IPropertyAdapter<DollyPathC
         boolean modified = false;
         
         if (Card.begin("camera.dolly.motion_section", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.MOTION_SECTION))) {
-            ImGui.indent();
             // 方向提示独立占一行，避免被 PropertyRow.field(-1f) 挤出屏幕
             String pullBackLabel = Icons.ARROW_LEFT + " " + CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Dolly.PULL_BACK);
             String pushInLabel = CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Dolly.PUSH_IN) + " " + Icons.ARROW_RIGHT;
@@ -233,7 +215,6 @@ public class DollyPathClipPropertyAdapter implements IPropertyAdapter<DollyPathC
             
             // ⭐ 微调提示：告诉用户如何精确调整
             ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.TIP_CTRL_FINE));
-            ImGui.unindent();
         }
         Card.end();
         
@@ -248,7 +229,6 @@ public class DollyPathClipPropertyAdapter implements IPropertyAdapter<DollyPathC
         boolean modified = false;
         
         if (Card.begin("camera.dolly.direction_section", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Dolly.DIRECTION_SECTION))) {
-            ImGui.indent();
             DollyPathClip.DirectionMode mode = clip.getDirectionMode();
             
             // ⭐ 语义化选项 1：沿镜头朝向（最常用，标记为推荐）
@@ -284,13 +264,12 @@ public class DollyPathClipPropertyAdapter implements IPropertyAdapter<DollyPathC
                 ImGui.setTooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Dolly.DIRECTION_CUSTOM_TOOLTIP));
             }
             
-            // ⭐ Custom Direction 输入（仅在 FIXED_DIRECTION 模式下显示，放在可折叠子区域）
+            // ⭐ Custom Direction 输入（仅在 FIXED_DIRECTION 模式下显示）
             if (clip.getDirectionMode() == DollyPathClip.DirectionMode.FIXED_DIRECTION) {
                 ImGui.spacing();
-                ImGui.indent();
-                // 使用可折叠区域，让高级选项更"收"一些
                 if (Card.begin("camera.dolly.custom_direction_vector", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Dolly.CUSTOM_DIRECTION_VECTOR))) {
                     float[] dirArr = {fixedDirectionArr[0].get(), fixedDirectionArr[1].get(), fixedDirectionArr[2].get()};
+                    PropertyRow.field(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Dolly.CUSTOM_DIRECTION_VECTOR));
                     boolean directionChanged = ImGui.dragFloat3("##direction_vector", dirArr, 0.01f);
                     boolean isDirectionActive = ImGui.isItemActive();
                     
@@ -312,15 +291,13 @@ public class DollyPathClipPropertyAdapter implements IPropertyAdapter<DollyPathC
                     wasDirectionActive = isDirectionActive;
                     
                     if (clip.getFixedDirection().lengthSquared() < 1e-6) {
-                        com.director.ui.theme.UITheme.label("Direction vector is zero (falling back to +Z)",
+                        com.director.ui.theme.UITheme.label("方向向量为零（已回退至 +Z）",
                                 com.director.ui.theme.UITheme.DarkTheme.TEXT_WARNING);
                     }
                     ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Dolly.NORMALIZE_HINT));
                 }
                 Card.end();
-                ImGui.unindent();
             }
-            ImGui.unindent();
         }
         Card.end();
         
@@ -334,7 +311,6 @@ public class DollyPathClipPropertyAdapter implements IPropertyAdapter<DollyPathC
         boolean modified = false;
         
         if (Card.begin("camera.dolly.advanced_section", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.ADVANCED_SECTION), false)) {
-            ImGui.indent();
             alignBuffer.set(clip.isAlignStartToCurrentPosition());
             PropertyRow.label(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.ALIGN_START));
             if (ImGui.checkbox("##align_start", alignBuffer)) {
@@ -347,7 +323,6 @@ public class DollyPathClipPropertyAdapter implements IPropertyAdapter<DollyPathC
             
             // 调试信息（可折叠）
             if (Card.begin("camera.dolly.debug_info_section", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.DEBUG_INFO_SECTION), false)) {
-                ImGui.indent();
                 Vec3d startPos = clip.getStartPosition();
                 Vec3d dollyDir = clip.getDollyDirection();
                 if (startPos != null && dollyDir != null) {
@@ -364,10 +339,8 @@ public class DollyPathClipPropertyAdapter implements IPropertyAdapter<DollyPathC
                     alignFromCurrentCamera(clip);
                     modified = true;
                 }
-                ImGui.unindent(); // Debug Info 的缩进
             }
             Card.end();
-            ImGui.unindent(); // Advanced 的缩进
         }
         Card.end();
         

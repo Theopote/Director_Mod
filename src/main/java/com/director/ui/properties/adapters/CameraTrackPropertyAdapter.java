@@ -176,28 +176,42 @@ public class CameraTrackPropertyAdapter implements IPropertyAdapter<TimelineTrac
                 boolean destinationOccupied = model.getTracks().stream()
                         .anyMatch(candidate -> candidate.getType() == TrackType.CAMERA
                                 && candidate.getCameraCutTimes().stream().anyMatch(t -> Math.abs(t - playhead) < 1e-3f));
-                for (float cut : track.getCameraCutTimes()) {
-                    ImGui.text(String.format(java.util.Locale.ROOT, "%.3f s", cut));
-                    ImGui.sameLine();
-                    ImGui.beginDisabled(destinationOccupied || !Float.isFinite(playhead) || playhead < 0f);
-                    if (ImGui.smallButton(CameraPropertyAdapterI18n.tr("gui.director.camera.cut_move_to_playhead")
-                            + "##moveCut" + cut)) {
-                        var before = track.getCameraCutTimes();
-                        var after = before.stream().map(time -> time == cut ? playhead : time).toList();
-                        TimelineCommandBridge.execute(new StateChangeCommand(model, "Move camera cut",
-                                () -> track.setCameraCutTimes(before), () -> track.setCameraCutTimes(after)));
+                var cuts = track.getCameraCutTimes();
+                boolean scrollableCuts = cuts.size() > 4;
+                boolean openCuts = !scrollableCuts || ImGui.beginChild("##camera_cuts_list", 0f, UITheme.scaled(130f), true);
+                if (openCuts) {
+                    float spx = ImGui.getStyle().getItemSpacing().x;
+                    float padX = ImGui.getStyle().getFramePadding().x * 2f;
+                    String moveLabel = CameraPropertyAdapterI18n.tr("gui.director.camera.cut_move_to_playhead");
+                    String removeLabel = CameraPropertyAdapterI18n.tr("gui.director.camera.cut_remove");
+                    float actionsW = ImGui.calcTextSize(moveLabel).x + ImGui.calcTextSize(removeLabel).x + padX * 2f + spx;
+                    for (float cut : cuts) {
+                        float rowRightX = ImGui.getCursorPosX() + ImGui.getContentRegionAvailX();
+                        ImGui.alignTextToFramePadding();
+                        ImGui.text(String.format(java.util.Locale.ROOT, "%.3f s", cut));
+                        ImGui.sameLine(Math.max(ImGui.getCursorPosX() + spx, rowRightX - actionsW));
+                        ImGui.beginDisabled(destinationOccupied || !Float.isFinite(playhead) || playhead < 0f);
+                        if (ImGui.smallButton(moveLabel + "##moveCut" + cut)) {
+                            var before = track.getCameraCutTimes();
+                            var after = before.stream().map(time -> time == cut ? playhead : time).toList();
+                            TimelineCommandBridge.execute(new StateChangeCommand(model, "Move camera cut",
+                                    () -> track.setCameraCutTimes(before), () -> track.setCameraCutTimes(after)));
+                        }
+                        ImGui.endDisabled();
+                        if (destinationOccupied && playhead != cut && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                            ImGui.setTooltip(CameraPropertyAdapterI18n.tr("gui.director.camera.cut_destination_occupied"));
+                        }
+                        ImGui.sameLine();
+                        if (ImGui.smallButton(removeLabel + "##cut" + cut)) {
+                            var before = track.getCameraCutTimes();
+                            var after = before.stream().filter(time -> time != cut).toList();
+                            TimelineCommandBridge.execute(new StateChangeCommand(model, "Remove camera cut",
+                                    () -> track.setCameraCutTimes(before), () -> track.setCameraCutTimes(after)));
+                        }
                     }
-                    ImGui.endDisabled();
-                    if (destinationOccupied && playhead != cut && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
-                        ImGui.setTooltip(CameraPropertyAdapterI18n.tr("gui.director.camera.cut_destination_occupied"));
-                    }
-                    ImGui.sameLine();
-                    if (ImGui.smallButton(CameraPropertyAdapterI18n.tr("gui.director.camera.cut_remove") + "##cut" + cut)) {
-                        var before = track.getCameraCutTimes();
-                        var after = before.stream().filter(time -> time != cut).toList();
-                        TimelineCommandBridge.execute(new StateChangeCommand(model, "Remove camera cut",
-                                () -> track.setCameraCutTimes(before), () -> track.setCameraCutTimes(after)));
-                    }
+                }
+                if (scrollableCuts) {
+                    ImGui.endChild();
                 }
             } finally {
                 ImGui.endDisabled();
@@ -386,7 +400,7 @@ public class CameraTrackPropertyAdapter implements IPropertyAdapter<TimelineTrac
         if (profile.hasPreviewResolution()
                 && Math.abs(profile.getPreviewResolutionAspectRatio() - profile.getAspectRatio()) > 0.02f) {
             UITheme.spacingSmall();
-            UITheme.label(String.format(java.util.Locale.ROOT, "Preview ratio %.2f != Aspect %.2f",
+            UITheme.label(String.format(java.util.Locale.ROOT, "预览比例 %.2f 与目标画幅 %.2f 不一致",
                     profile.getPreviewResolutionAspectRatio(), profile.getAspectRatio()),
                     UITheme.DarkTheme.TEXT_WARNING);
         }

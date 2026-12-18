@@ -250,7 +250,7 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
             }
             if (Math.abs(kf.getRotation().z) > 0.01f) {
                 UITheme.spacingSmall();
-                if (ImGui.smallButton("Reset Roll (0°)##reset_cam_roll")) {
+                if (ImGui.smallButton("重置翻滚 (0°)##reset_cam_roll")) {
                     Vector3f r = kf.getRotation();
                     kf.setRotation(new Vector3f(r.x, r.y, 0f));
                     editing.set(true);
@@ -442,7 +442,7 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
             if (ImGui.isItemDeactivatedAfterEdit()) changed.set(true);
             tooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.FOCUS_TOOLTIP));
 
-            if (ImGui.smallButton(Icons.CROSSHAIR + " Pick Focus##pick_kf_focus")) {
+            if (ImGui.smallButton(Icons.CROSSHAIR + " 准星测距##pick_kf_focus")) {
                 float picked = CameraInspectorSupport.pickFocusDistanceFromCrosshair(minFocus, maxFocus);
                 if (Float.isFinite(picked)) {
                     kf.setFocusDistance(picked);
@@ -524,7 +524,7 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
      * 为上一个 UI 项添加 tooltip（如果鼠标悬停）
      */
     private void tooltip(String text) {
-        if (ImGui.isItemHovered()) {
+        if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
             ImGui.setTooltip(text);
         }
     }

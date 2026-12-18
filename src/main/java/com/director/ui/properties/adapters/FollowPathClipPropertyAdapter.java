@@ -252,17 +252,29 @@ public final class FollowPathClipPropertyAdapter implements IPropertyAdapter<Fol
                 }
 
                 Float remove = null;
-                for (var entry : clip.keys().entrySet()) {
-                    float key = entry.getKey();
-                    float absTime = clip.getStartTime() + key * clip.getDuration();
-                    Vec3d off = entry.getValue();
-                    if (ImGui.smallButton(String.format(java.util.Locale.ROOT, "%.3f s (%.1f, %.1f, %.1f)##seek_%f",
-                            absTime, off.x, off.y, off.z, key)) && model != null) {
-                        model.setCurrentTime(absTime);
-                        TimelineCameraController.getInstance().jumpToTimeAsPlayer(absTime);
+                boolean scrollableKeys = clip.keys().size() > 4;
+                boolean openKeys = !scrollableKeys || ImGui.beginChild("##follow_keys_list", 0f, UITheme.scaled(130f), true);
+                if (openKeys) {
+                    float spx = ImGui.getStyle().getItemSpacing().x;
+                    float padX = ImGui.getStyle().getFramePadding().x * 2f;
+                    String rmLabel = tr("remove");
+                    float rmW = ImGui.calcTextSize(rmLabel).x + padX;
+                    for (var entry : clip.keys().entrySet()) {
+                        float key = entry.getKey();
+                        float absTime = clip.getStartTime() + key * clip.getDuration();
+                        Vec3d off = entry.getValue();
+                        float rowRightX = ImGui.getCursorPosX() + ImGui.getContentRegionAvailX();
+                        if (ImGui.smallButton(String.format(java.util.Locale.ROOT, "%.3f s (%.1f, %.1f, %.1f)##seek_%f",
+                                absTime, off.x, off.y, off.z, key)) && model != null) {
+                            model.setCurrentTime(absTime);
+                            TimelineCameraController.getInstance().jumpToTimeAsPlayer(absTime);
+                        }
+                        ImGui.sameLine(Math.max(ImGui.getCursorPosX() + spx, rowRightX - rmW));
+                        if (ImGui.smallButton(rmLabel + "##" + key)) remove = key;
                     }
-                    ImGui.sameLine();
-                    if (ImGui.smallButton(tr("remove") + "##" + key)) remove = key;
+                }
+                if (scrollableKeys) {
+                    ImGui.endChild();
                 }
                 if (remove != null) {
                     if (clip.keys().size() == 1) clip.offset = clip.keys().get(remove);

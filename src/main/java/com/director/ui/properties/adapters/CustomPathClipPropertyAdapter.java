@@ -9,6 +9,7 @@ import com.director.ui.properties.Card;
 import com.director.ui.properties.IPropertyAdapter;
 import com.director.ui.properties.PropertyRow;
 import com.director.ui.theme.Icons;
+import com.director.ui.theme.UITheme;
 import imgui.ImGui;
 import imgui.type.ImBoolean;
 import imgui.type.ImString;
@@ -63,18 +64,29 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
 
         renderHeader(clip);
         CameraInspectorSupport.renderDisabledReason(ownerTrack);
-        ImGui.separator();
+        UITheme.spacingSmall();
 
         ImGui.beginDisabled(disabled);
         try {
             modified |= renderBasicSection(clip);
-            ImGui.separator();
+        } finally {
+            ImGui.endDisabled();
+        }
 
-            renderTimingSection(clip);
-            ImGui.separator();
+        renderTimingSection(clip);
 
+        var timelineModel = CameraInspectorSupport.findModel();
+        boolean jumpDisabled = com.director.export.video.VideoExportManager.getInstance().isExporting()
+                || (timelineModel != null && (timelineModel.isPlaying() || timelineModel.isScrubbing()));
+        ImGui.beginDisabled(jumpDisabled);
+        try {
             renderKeyframeSection(clip);
+        } finally {
+            ImGui.endDisabled();
+        }
 
+        ImGui.beginDisabled(disabled);
+        try {
             if (Card.begin("camera.custom.target_section",
                     CameraPropertyAdapterI18n.tr("gui.director.camera.look_at_actor"), false)) {
                 modified |= CameraLookAtActorProperty.render(clip);
@@ -106,7 +118,6 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
     private boolean renderBasicSection(CustomPathClip clip) {
         boolean modified = false;
         if (Card.begin("camera.custom.basic_section", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Custom.BASIC_SECTION))) {
-            ImGui.indent();
             PropertyRow.field(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Custom.NAME));
             ImGui.inputText("##name", nameBuffer);
             nameInputActive = ImGui.isItemActive();
@@ -124,7 +135,6 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
                 clip.setEnabled(enabled.get());
                 modified = true;
             }
-            ImGui.unindent();
         }
         Card.end();
         return modified;
@@ -132,21 +142,15 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
 
     private void renderTimingSection(CustomPathClip clip) {
         if (Card.begin("camera.custom.timing_section", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.TIMING_SECTION))) {
-            ImGui.indent();
-            ImGui.beginDisabled();
-            ImGui.text(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.TIMING_START, clip.getStartTime()));
-            ImGui.text(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.TIMING_END, clip.getEndTime()));
-            ImGui.text(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.TIMING_DURATION, clip.getDuration()));
-            ImGui.endDisabled();
+            PropertyRow.value("时间范围", String.format(java.util.Locale.ROOT, "%.2fs → %.2fs", clip.getStartTime(), clip.getEndTime()));
+            PropertyRow.value("持续时长", String.format(java.util.Locale.ROOT, "%.2fs", clip.getDuration()));
             ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.TIMING_HINT));
-            ImGui.unindent();
         }
         Card.end();
     }
 
     private void renderKeyframeSection(CustomPathClip clip) {
         if (Card.begin("camera.custom.keyframes_section", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Custom.KEYFRAMES_SECTION))) {
-            ImGui.indent();
             var keyframes = clip.getKeyframes();
             int count = keyframes.size();
             ImGui.text(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Custom.KEYFRAME_COUNT, count));
@@ -155,18 +159,24 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
             } else {
                 ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Custom.KEYFRAME_SELECT_HINT));
                 var model = CameraInspectorSupport.findModel();
-                for (int i = 0; i < count; i++) {
-                    CameraKeyframe kf = keyframes.get(i);
-                    String rowLabel = String.format(java.util.Locale.ROOT, "#%d · %.2fs · %s##kf_jump_%s",
-                            i + 1, kf.getTime(), kf.getName(), kf.getId());
-                    if (ImGui.smallButton(rowLabel) && model != null) {
-                        model.setCurrentTime(kf.getTime());
-                        model.selectItem(kf, false);
-                        TimelineCameraController.getInstance().jumpToTimeAsPlayer(kf.getTime());
+                boolean scrollable = count > 5;
+                boolean openList = !scrollable || ImGui.beginChild("##custom_kf_list", 0f, UITheme.scaled(160f), true);
+                if (openList) {
+                    for (int i = 0; i < count; i++) {
+                        CameraKeyframe kf = keyframes.get(i);
+                        String rowLabel = String.format(java.util.Locale.ROOT, "#%d · %.2fs · %s##kf_jump_%s",
+                                i + 1, kf.getTime(), kf.getName(), kf.getId());
+                        if (ImGui.button(rowLabel, -1f, UITheme.Spacing.BUTTON_HEIGHT) && model != null) {
+                            model.setCurrentTime(kf.getTime());
+                            model.selectItem(kf, false);
+                            TimelineCameraController.getInstance().jumpToTimeAsPlayer(kf.getTime());
+                        }
                     }
                 }
+                if (scrollable) {
+                    ImGui.endChild();
+                }
             }
-            ImGui.unindent();
         }
         Card.end();
     }

@@ -10,7 +10,7 @@ import com.director.ui.properties.PropertyAdapterRegistry;
 import com.director.ui.theme.UITheme;
 import com.director.ui.theme.Icons;
 import imgui.ImGui;
-import imgui.flag.ImGuiInputTextFlags;
+import imgui.flag.ImGuiHoveredFlags;
 import imgui.type.ImString;
 import imgui.type.ImBoolean;
 import org.slf4j.Logger;
@@ -23,6 +23,8 @@ public class CameraPropertyAdapter implements IPropertyAdapter<Object> {
     private static final Logger LOGGER = LoggerFactory.getLogger(CameraPropertyAdapter.class);
 
     private static final float[] FOV_PRESETS = {60.0f, 70.0f, 90.0f, 110.0f};
+    private final ImString animationNameBuffer = new ImString("", 256);
+    private Object lastCamera;
 
     @Override
     public boolean renderProperties(Object camera) {
@@ -88,7 +90,7 @@ public class CameraPropertyAdapter implements IPropertyAdapter<Object> {
                         UITheme.DarkTheme.TEXT);
                 String[] fovPresetNames = CameraPropertyAdapterI18n.fovPresetLabels();
                 float fovSpx = ImGui.getStyle().getItemSpacing().x;
-                float fovBtnW = Math.max(40f, (ImGui.getContentRegionAvailX() - fovSpx) * 0.5f);
+                float fovBtnW = Math.max(UITheme.scaled(40f), (ImGui.getContentRegionAvailX() - fovSpx) * 0.5f);
                 for (int i = 0; i < FOV_PRESETS.length; i++) {
                     ImGui.pushID("fov_" + i);
                     if (ImGui.button(fovPresetNames[i], fovBtnW, UITheme.Spacing.BUTTON_HEIGHT)) {
@@ -167,7 +169,7 @@ public class CameraPropertyAdapter implements IPropertyAdapter<Object> {
                             LOGGER.debug("[CameraPropertyAdapter] 焦距已更新: {}", focusDistance[0]);
                         }
                     }
-                    if (ImGui.isItemHovered()) {
+                    if (ImGui.isItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) {
                         ImGui.setTooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.FOCUS_TOOLTIP));
                     }
 
@@ -181,7 +183,7 @@ public class CameraPropertyAdapter implements IPropertyAdapter<Object> {
                             LOGGER.debug("[CameraPropertyAdapter] 光圈已更新: {}", aperture[0]);
                         }
                     }
-                    if (ImGui.isItemHovered()) {
+                    if (ImGui.isItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) {
                         ImGui.setTooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.APERTURE_TOOLTIP));
                     }
                 } finally {
@@ -192,13 +194,20 @@ public class CameraPropertyAdapter implements IPropertyAdapter<Object> {
 
             if (Card.begin("camera.section_animation", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.SECTION_ANIMATION), false)) {
                 String currentName = PropertyReflection.getString(camera, "animationName", "getAnimationName", "");
-                ImString nameBuffer = new ImString(currentName, 256);
+                if (camera != lastCamera) {
+                    animationNameBuffer.set(currentName != null ? currentName : "");
+                    lastCamera = camera;
+                }
                 PropertyRow.field(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.ANIMATION_NAME));
-                if (ImGui.inputText("##camera_animation_name",
-                        nameBuffer, ImGuiInputTextFlags.EnterReturnsTrue)) {
-                    if (PropertyReflection.setString(camera, "animationName", "setAnimationName", nameBuffer.get())) {
+                ImGui.inputText("##camera_animation_name", animationNameBuffer);
+                boolean animNameActive = ImGui.isItemActive();
+                if (ImGui.isItemDeactivatedAfterEdit()) {
+                    String nextName = animationNameBuffer.get();
+                    if (!nextName.equals(currentName) && PropertyReflection.setString(camera, "animationName", "setAnimationName", nextName)) {
                         modifiedRef[0] = true;
                     }
+                } else if (!animNameActive && currentName != null && !animationNameBuffer.get().equals(currentName)) {
+                    animationNameBuffer.set(currentName);
                 }
 
                 float currentDuration = PropertyReflection.getFloat(camera, "animationDuration", "getAnimationDuration", 5.0f);
@@ -240,49 +249,47 @@ public class CameraPropertyAdapter implements IPropertyAdapter<Object> {
             }
             Card.end();
 
-            UITheme.separator();
+            if (Card.begin("camera.section_quick_actions", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineCommon.QUICK_ACTIONS))) {
+                float spx = ImGui.getStyle().getItemSpacing().x;
+                float btnW = Math.max(UITheme.scaled(60f), (ImGui.getContentRegionAvailX() - spx * 2f) / 3f);
+                float btnH = UITheme.Spacing.BUTTON_HEIGHT;
+                if (ImGui.button(Icons.REFRESH + " "
+                        + CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.RESET),
+                        btnW, btnH)) {
+                    if (PropertyReflection.invokeVoid(camera, "reset") || PropertyReflection.invokeVoid(camera, "resetToDefault")) {
+                        modifiedRef[0] = true;
+                        LOGGER.info("[CameraPropertyAdapter] 相机已重置");
+                    }
+                }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.RESET_TOOLTIP));
+                }
 
-            UITheme.beginGroup(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineCommon.QUICK_ACTIONS));
+                ImGui.sameLine();
+                if (ImGui.button(Icons.CLIPBOARD + " "
+                        + CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.COPY),
+                        btnW, btnH)) {
+                    ImGui.setClipboardText(String.valueOf(camera));
+                    LOGGER.info("[CameraPropertyAdapter] 已复制相机设置到剪贴板");
+                }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.COPY_TOOLTIP));
+                }
 
-            if (ImGui.button(Icons.REFRESH + " "
-                    + CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.RESET),
-                    120, UITheme.Spacing.BUTTON_HEIGHT)) {
-                if (PropertyReflection.invokeVoid(camera, "reset") || PropertyReflection.invokeVoid(camera, "resetToDefault")) {
-                    modifiedRef[0] = true;
-                    LOGGER.info("[CameraPropertyAdapter] 相机已重置");
+                ImGui.sameLine();
+                if (ImGui.button(Icons.HAND + " "
+                        + CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.ALIGN_PLAYER),
+                        btnW, btnH)) {
+                    if (PropertyReflection.invokeVoid(camera, "alignToPlayer")) {
+                        modifiedRef[0] = true;
+                        LOGGER.info("[CameraPropertyAdapter] 相机已对齐到玩家");
+                    }
+                }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.ALIGN_PLAYER_TOOLTIP));
                 }
             }
-            if (ImGui.isItemHovered()) {
-                ImGui.setTooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.RESET_TOOLTIP));
-            }
-
-            ImGui.sameLine();
-
-            if (ImGui.button(Icons.CLIPBOARD + " "
-                    + CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.COPY),
-                    120, UITheme.Spacing.BUTTON_HEIGHT)) {
-                ImGui.setClipboardText(String.valueOf(camera));
-                LOGGER.info("[CameraPropertyAdapter] 已复制相机设置到剪贴板");
-            }
-            if (ImGui.isItemHovered()) {
-                ImGui.setTooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.COPY_TOOLTIP));
-            }
-
-            ImGui.sameLine();
-
-            if (ImGui.button(Icons.HAND + " "
-                    + CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.ALIGN_PLAYER),
-                    120, UITheme.Spacing.BUTTON_HEIGHT)) {
-                if (PropertyReflection.invokeVoid(camera, "alignToPlayer")) {
-                    modifiedRef[0] = true;
-                    LOGGER.info("[CameraPropertyAdapter] 相机已对齐到玩家");
-                }
-            }
-            if (ImGui.isItemHovered()) {
-                ImGui.setTooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.ALIGN_PLAYER_TOOLTIP));
-            }
-
-            UITheme.endGroup();
+            Card.end();
 
         } catch (Exception e) {
             LOGGER.error("[CameraPropertyAdapter] 渲染相机属性时出错", e);

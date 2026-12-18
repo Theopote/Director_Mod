@@ -97,17 +97,14 @@ public class CranePathClipPropertyAdapter implements IPropertyAdapter<CranePathC
         // ========== Header ==========
         renderHeader(clip);
         CameraInspectorSupport.renderDisabledReason(ownerTrack);
-        ImGui.separator();
+        com.director.ui.theme.UITheme.spacingSmall();
+        
+        renderTiming(clip);
         
         ImGui.beginDisabled(disabled);
         try {
-            // ========== Timing ==========
-            modified |= renderTiming(clip);
-            ImGui.separator();
-            
             // ========== Motion ==========
             modified |= renderMotionSection(clip);
-            ImGui.separator();
             
             // ========== Advanced ==========
             modified |= renderAdvancedSection(clip);
@@ -166,26 +163,13 @@ public class CranePathClipPropertyAdapter implements IPropertyAdapter<CranePathC
      * Timing: 时间信息（只读）
      */
     private boolean renderTiming(CranePathClip clip) {
-        boolean modified = false;
-        
         if (Card.begin("camera.crane.timing_section", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.TIMING_SECTION))) {
-            ImGui.indent();
-            ImGui.beginDisabled();
-            float startTime = clip.getStartTime();
-            float endTime = clip.getEndTime();
-            float duration = clip.getDuration();
-            
-            ImGui.text(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.TIMING_START, startTime));
-            ImGui.text(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.TIMING_END, endTime));
-            ImGui.text(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.TIMING_DURATION, duration));
-            ImGui.endDisabled();
-            
+            PropertyRow.value("时间范围", String.format(java.util.Locale.ROOT, "%.2fs → %.2fs", clip.getStartTime(), clip.getEndTime()));
+            PropertyRow.value("持续时长", String.format(java.util.Locale.ROOT, "%.2fs", clip.getDuration()));
             ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.TIMING_HINT));
-            ImGui.unindent();
         }
         Card.end();
-        
-        return modified;
+        return false;
     }
     
     /**
@@ -196,7 +180,6 @@ public class CranePathClipPropertyAdapter implements IPropertyAdapter<CranePathC
         boolean modified = false;
         
         if (Card.begin("camera.crane.motion_section", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.MOTION_SECTION))) {
-            ImGui.indent();
             // 方向提示独立占一行，避免被 PropertyRow.field(-1f) 挤出屏幕
             String downLabel = Icons.ARROW_DOWN + " " + CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Crane.DOWN);
             String upLabel = CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Crane.UP) + " " + Icons.ARROW_UP;
@@ -227,7 +210,6 @@ public class CranePathClipPropertyAdapter implements IPropertyAdapter<CranePathC
             
             // ⭐ 微调提示：告诉用户如何精确调整
             ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.TIP_CTRL_FINE));
-            ImGui.unindent();
         }
         Card.end();
         
@@ -241,7 +223,6 @@ public class CranePathClipPropertyAdapter implements IPropertyAdapter<CranePathC
         boolean modified = false;
         
         if (Card.begin("camera.crane.advanced_section", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.ADVANCED_SECTION), false)) {
-            ImGui.indent();
             alignBuffer.set(clip.isAlignStartToCurrentPosition());
             PropertyRow.label(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.ALIGN_START));
             if (ImGui.checkbox("##align_start", alignBuffer)) {
@@ -254,7 +235,6 @@ public class CranePathClipPropertyAdapter implements IPropertyAdapter<CranePathC
             
             // 调试信息（可折叠）
             if (Card.begin("camera.crane.debug_info_section", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.DEBUG_INFO_SECTION), false)) {
-                ImGui.indent();
                 Vec3d startPos = clip.getStartPosition();
                 if (startPos != null) {
                     ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.START_POSITION_FMT,
@@ -268,10 +248,8 @@ public class CranePathClipPropertyAdapter implements IPropertyAdapter<CranePathC
                     alignFromCurrentCamera(clip);
                     modified = true;
                 }
-                ImGui.unindent(); // Debug Info 的缩进
             }
             Card.end();
-            ImGui.unindent(); // Advanced 的缩进
         }
         Card.end();
         
