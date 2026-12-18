@@ -15,6 +15,8 @@ import com.director.ui.theme.UITheme;
 import com.director.ui.timeline.commands.StateChangeCommand;
 import com.director.ui.timeline.commands.TimelineCommandBridge;
 import imgui.ImGui;
+import imgui.flag.ImGuiCol;
+import imgui.flag.ImGuiHoveredFlags;
 import imgui.type.ImBoolean;
 import imgui.type.ImFloat;
 import imgui.type.ImInt;
@@ -123,7 +125,7 @@ public class TimeKeyframePropertyAdapter implements IPropertyAdapter<TimeKeyfram
 
         ImGui.beginDisabled(locked);
         try {
-            // ========== 基础信息 ==========
+            // ========== 基础信息（时间 + 插值） ==========
             if (Card.begin("time.basic", "基础信息")) {
                 float maxTime = timelineModel != null ? Math.max(1.0f, timelineModel.getDuration()) : 10_000f;
                 timeFloat.set(keyframe.getTime());
@@ -136,149 +138,10 @@ public class TimeKeyframePropertyAdapter implements IPropertyAdapter<TimeKeyfram
                 }
                 finishDragUndoIfDeactivated(keyframe, keyframeTrack, timelineModel, controller,
                         ImGui.isItemDeactivatedAfterEdit());
-
-                UITheme.spacingSmall();
-            }
-            Card.end();
-
-            // ========== 世界时间设置 ==========
-            if (Card.begin("time.world", "世界时间设置")) {
-                useNaturalTimeBool.set(keyframe.isUseNaturalTime());
-
-                if (ImGui.radioButton("使用世界时间（Minecraft 原版）", useNaturalTimeBool.get())) {
-                    if (!useNaturalTimeBool.get()) {
-                        TimeSnapshot before = TimeSnapshot.capture(keyframe);
-                        keyframe.setUseNaturalTime(true);
-                        commitInstantUndo(keyframe, keyframeTrack, timelineModel, controller,
-                                before, "切换为世界时间模式", false);
-                        parameterChanged = true;
-                    }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip("关键帧在时间线上的位置");
                 }
 
-                if (ImGui.radioButton("自定义太阳高度 / 方位（由时间轨道控制）", !useNaturalTimeBool.get())) {
-                    if (useNaturalTimeBool.get()) {
-                        TimeSnapshot before = TimeSnapshot.capture(keyframe);
-                        keyframe.setUseNaturalTime(false);
-                        commitInstantUndo(keyframe, keyframeTrack, timelineModel, controller,
-                                before, "切换为自定义太阳模式", false);
-                        parameterChanged = true;
-                    }
-                }
-
-                if (keyframe.isUseNaturalTime()) {
-                    ImGui.textDisabled("• 使用 Minecraft 原版世界时间");
-                    ImGui.textDisabled("• 播放/拖动时：原版时间推进会被冻结（避免日夜闪烁）");
-                    ImGui.textDisabled("• 太阳由 Minecraft 自动控制");
-                    ImGui.textDisabled("• 推荐：创建自然时间流逝动画（如正午到日落）");
-                } else {
-                    ImGui.textDisabled("• 完全由时间轨道控制太阳轨迹");
-                    ImGui.textDisabled("• 世界时间会被冻结");
-                    ImGui.textDisabled("• 可以自定义太阳高度和方位角");
-                    ImGui.textDisabled("• 推荐：创建自定义太阳路径（如倒放、加速）");
-                }
-
-                UITheme.spacingSmall();
-                UITheme.spacingSmall();
-
-                if (keyframe.isUseNaturalTime()) {
-                    long worldTime = keyframe.getWorldTimeTicks();
-                    long normalizedTime = Math.floorMod(worldTime, 24000L);
-                    worldTimeFloat.set(normalizedTime);
-                    PropertyRow.field("世界时间");
-                    if (ImGui.sliderFloat("##世界时间（tick）", worldTimeFloat.getData(), 0.0f, 24000.0f, "%.0f ticks")
-                            && Float.isFinite(worldTimeFloat.get())) {
-                        beginDragUndo(keyframe, "调整世界时间", false);
-                        long newWorldTime = Math.floorMod((long) worldTimeFloat.get(), 24000L);
-                        keyframe.setWorldTimeTicks(newWorldTime);
-                        parameterChanged = true;
-                    }
-                    finishDragUndoIfDeactivated(keyframe, keyframeTrack, timelineModel, controller,
-                            ImGui.isItemDeactivatedAfterEdit());
-
-                    String timeDesc = describeWorldTime(Math.floorMod(keyframe.getWorldTimeTicks(), 24000L));
-                    ImGui.textDisabled(timeDesc);
-
-                    UITheme.spacingSmall();
-
-                    ImGui.text("预设时间：");
-                    ImGui.sameLine();
-                    if (ImGui.smallButton(Icons.LIGHT + " 日出")) {
-                        applyWorldTimePreset(keyframe, keyframeTrack, timelineModel, controller, 0L, "设置日出时间");
-                        parameterChanged = true;
-                    }
-                    ImGui.sameLine();
-                    if (ImGui.smallButton(Icons.LIGHT + " 正午")) {
-                        applyWorldTimePreset(keyframe, keyframeTrack, timelineModel, controller, 6000L, "设置正午时间");
-                        parameterChanged = true;
-                    }
-                    ImGui.sameLine();
-                    if (ImGui.smallButton(Icons.TIME + " 日落")) {
-                        applyWorldTimePreset(keyframe, keyframeTrack, timelineModel, controller, 12000L, "设置日落时间");
-                        parameterChanged = true;
-                    }
-                    ImGui.sameLine();
-                    if (ImGui.smallButton(Icons.TIME + " 午夜")) {
-                        applyWorldTimePreset(keyframe, keyframeTrack, timelineModel, controller, 18000L, "设置午夜时间");
-                        parameterChanged = true;
-                    }
-
-                    UITheme.spacingSmall();
-
-                    if (ImGui.button("同步当前世界时间")) {
-                        MinecraftClient client = MinecraftClient.getInstance();
-                        if (client != null && client.world != null) {
-                            long currentTime = Math.floorMod(client.world.getTimeOfDay(), 24000L);
-                            applyWorldTimePreset(keyframe, keyframeTrack, timelineModel, controller,
-                                    currentTime, "同步当前世界时间");
-                            parameterChanged = true;
-                        }
-                    }
-
-                    UITheme.spacingSmall();
-                } else {
-                    ImGui.textDisabled("（时间被冻结，由轨道控制太阳位置）");
-                    UITheme.spacingSmall();
-                }
-
-                sunElevationFloat.set(keyframe.getSunElevation());
-
-                if (!keyframe.isUseNaturalTime()) {
-                    ImGui.separator();
-
-                    PropertyRow.field("太阳高度角");
-                    if (ImGui.sliderFloat("##太阳高度角（Elevation）", sunElevationFloat.getData(), -60.0f, 60.0f, "%.1f°")
-                            && Float.isFinite(sunElevationFloat.get())) {
-                        beginDragUndo(keyframe, "调整太阳高度角", false);
-                        keyframe.setSunElevation(sunElevationFloat.get());
-                        parameterChanged = true;
-                    }
-                    finishDragUndoIfDeactivated(keyframe, keyframeTrack, timelineModel, controller,
-                            ImGui.isItemDeactivatedAfterEdit());
-                    ImGui.textDisabled("0° = 地平线，60° = 最高点（正午），负值表示地平线以下（夜晚）");
-
-                    UITheme.spacingSmall();
-
-                    sunAzimuthFloat.set(keyframe.getSunAzimuth());
-                    PropertyRow.field("太阳方位角");
-                    if (ImGui.sliderFloat("##太阳方位角（Azimuth）", sunAzimuthFloat.getData(), 0.0f, 360.0f, "%.1f°")
-                            && Float.isFinite(sunAzimuthFloat.get())) {
-                        beginDragUndo(keyframe, "调整太阳方位角", false);
-                        keyframe.setSunAzimuth(sunAzimuthFloat.get());
-                        parameterChanged = true;
-                    }
-                    finishDragUndoIfDeactivated(keyframe, keyframeTrack, timelineModel, controller,
-                            ImGui.isItemDeactivatedAfterEdit());
-                    ImGui.textDisabled("0° = 正北，90° = 正东，180° = 正南，270° = 正西");
-
-                    UITheme.spacingSmall();
-                }
-
-                UITheme.spacingSmall();
-            }
-            Card.end();
-
-            // ========== 插值设置 ==========
-            if (Card.begin("time.interpolation", "插值设置")) {
                 TimeKeyframe.TimeInterpolation[] timeTypes = TimeKeyframe.TimeInterpolation.values();
 
                 TimeKeyframe.TimeInterpolation curPath = keyframe.getPathInterpolation() != null
@@ -296,8 +159,6 @@ public class TimeKeyframePropertyAdapter implements IPropertyAdapter<TimeKeyfram
                     }
                 }
 
-                UITheme.spacingSmall();
-
                 TimeKeyframe.TimeInterpolation curAngle = keyframe.getAngleInterpolation() != null
                         ? keyframe.getAngleInterpolation() : TimeKeyframe.TimeInterpolation.DEFAULT;
                 interpolationIndex.set(curAngle.ordinal());
@@ -312,8 +173,154 @@ public class TimeKeyframePropertyAdapter implements IPropertyAdapter<TimeKeyfram
                         parameterChanged = true;
                     }
                 }
+            }
+            Card.end();
 
-                UITheme.spacingSmall();
+            // ========== 世界时间设置 ==========
+            if (Card.begin("time.world", "世界时间设置")) {
+                useNaturalTimeBool.set(keyframe.isUseNaturalTime());
+
+                if (ImGui.radioButton("使用世界时间（Minecraft 原版）", useNaturalTimeBool.get())) {
+                    if (!useNaturalTimeBool.get()) {
+                        TimeSnapshot before = TimeSnapshot.capture(keyframe);
+                        keyframe.setUseNaturalTime(true);
+                        commitInstantUndo(keyframe, keyframeTrack, timelineModel, controller,
+                                before, "切换为世界时间模式", false);
+                        parameterChanged = true;
+                    }
+                }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip("使用 Minecraft 原版日夜时间（播放/拖动时冻结推进避免闪烁），适合自然时间流逝");
+                }
+
+                if (ImGui.radioButton("自定义太阳高度 / 方位（由时间轨道控制）", !useNaturalTimeBool.get())) {
+                    if (useNaturalTimeBool.get()) {
+                        TimeSnapshot before = TimeSnapshot.capture(keyframe);
+                        keyframe.setUseNaturalTime(false);
+                        commitInstantUndo(keyframe, keyframeTrack, timelineModel, controller,
+                                before, "切换为自定义太阳模式", false);
+                        parameterChanged = true;
+                    }
+                }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip("冻结原版时间并完全由时间轨道控制太阳高度与方位角，适合自定义光照或倒放/加速");
+                }
+
+                if (keyframe.isUseNaturalTime()) {
+                    long normalizedTime = Math.floorMod(keyframe.getWorldTimeTicks(), 24000L);
+                    worldTimeFloat.set(normalizedTime);
+                    PropertyRow.field("世界时间");
+                    if (ImGui.sliderFloat("##世界时间（tick）", worldTimeFloat.getData(), 0.0f, 24000.0f, "%.0f ticks")
+                            && Float.isFinite(worldTimeFloat.get())) {
+                        beginDragUndo(keyframe, "调整世界时间", false);
+                        long newWorldTime = Math.floorMod((long) worldTimeFloat.get(), 24000L);
+                        keyframe.setWorldTimeTicks(newWorldTime);
+                        parameterChanged = true;
+                    }
+                    finishDragUndoIfDeactivated(keyframe, keyframeTrack, timelineModel, controller,
+                            ImGui.isItemDeactivatedAfterEdit());
+
+                    long latestTicks = Math.floorMod(keyframe.getWorldTimeTicks(), 24000L);
+                    PropertyRow.value("对应时刻", describeWorldTime(latestTicks));
+
+                    // 2×2 等宽预设时间网格（高亮当前命中预设）
+                    String[] presetLabels = {
+                            Icons.LIGHT + " 日出 06:00",
+                            Icons.LIGHT + " 正午 12:00",
+                            Icons.TIME + " 日落 18:00",
+                            Icons.TIME + " 午夜 00:00"
+                    };
+                    long[] presetTicks = { 0L, 6000L, 12000L, 18000L };
+                    String[] presetDescs = { "设置日出时间", "设置正午时间", "设置日落时间", "设置午夜时间" };
+
+                    float spx = ImGui.getStyle().getItemSpacing().x;
+                    float btnW2 = Math.max(UITheme.scaled(64f), (ImGui.getContentRegionAvailX() - spx) * 0.5f);
+                    float btnH = UITheme.Spacing.BUTTON_HEIGHT;
+
+                    for (int i = 0; i < presetTicks.length; i++) {
+                        if (i % 2 != 0) {
+                            ImGui.sameLine();
+                        }
+                        boolean isActive = tickCircularDiff(latestTicks, presetTicks[i]) <= 100L;
+                        if (drawHighlightButton(presetLabels[i] + "##time_preset_" + i, isActive, btnW2, btnH)) {
+                            applyWorldTimePreset(keyframe, keyframeTrack, timelineModel, controller,
+                                    presetTicks[i], presetDescs[i]);
+                            parameterChanged = true;
+                        }
+                    }
+
+                    MinecraftClient client = MinecraftClient.getInstance();
+                    boolean hasWorld = client != null && client.world != null;
+                    ImGui.beginDisabled(!hasWorld);
+                    try {
+                        if (ImGui.button("同步当前世界时间", -1f, btnH) && hasWorld) {
+                            long currentTime = Math.floorMod(client.world.getTimeOfDay(), 24000L);
+                            applyWorldTimePreset(keyframe, keyframeTrack, timelineModel, controller,
+                                    currentTime, "同步当前世界时间");
+                            parameterChanged = true;
+                        }
+                        if (!hasWorld && !locked && ImGui.isItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) {
+                            ImGui.setTooltip("当前未进入世界，无法读取世界时间");
+                        }
+                    } finally {
+                        ImGui.endDisabled();
+                    }
+                } else {
+                    InlineNotice.drawReason("自定义太阳模式下原版世界时间将被冻结，由轨道完全控制太阳轨迹");
+
+                    sunElevationFloat.set(keyframe.getSunElevation());
+                    PropertyRow.field("太阳高度角");
+                    if (ImGui.sliderFloat("##太阳高度角（Elevation）", sunElevationFloat.getData(), -60.0f, 60.0f, "%.1f°")
+                            && Float.isFinite(sunElevationFloat.get())) {
+                        beginDragUndo(keyframe, "调整太阳高度角", false);
+                        keyframe.setSunElevation(sunElevationFloat.get());
+                        parameterChanged = true;
+                    }
+                    finishDragUndoIfDeactivated(keyframe, keyframeTrack, timelineModel, controller,
+                            ImGui.isItemDeactivatedAfterEdit());
+                    if (ImGui.isItemHovered()) {
+                        ImGui.setTooltip("0° = 地平线，60° = 最高点（正午），负值表示地平线以下（夜晚）");
+                    }
+
+                    sunAzimuthFloat.set(keyframe.getSunAzimuth());
+                    PropertyRow.field("太阳方位角");
+                    if (ImGui.sliderFloat("##太阳方位角（Azimuth）", sunAzimuthFloat.getData(), 0.0f, 360.0f, "%.1f°")
+                            && Float.isFinite(sunAzimuthFloat.get())) {
+                        beginDragUndo(keyframe, "调整太阳方位角", false);
+                        keyframe.setSunAzimuth(sunAzimuthFloat.get());
+                        parameterChanged = true;
+                    }
+                    finishDragUndoIfDeactivated(keyframe, keyframeTrack, timelineModel, controller,
+                            ImGui.isItemDeactivatedAfterEdit());
+                    if (ImGui.isItemHovered()) {
+                        ImGui.setTooltip("0° = 正北，90° = 正东，180° = 正南，270° = 正西");
+                    }
+
+                    // 4 等分单行快捷太阳方位栏
+                    String[] azNames = { "北 0°", "东 90°", "南 180°", "西 270°" };
+                    float[] azAngles = { 0f, 90f, 180f, 270f };
+                    float curAz = ((keyframe.getSunAzimuth() % 360f) + 360f) % 360f;
+                    float spx = ImGui.getStyle().getItemSpacing().x;
+                    float btnW4 = Math.max(UITheme.scaled(42f), (ImGui.getContentRegionAvailX() - spx * 3f) * 0.25f);
+                    float btnH = UITheme.Spacing.BUTTON_HEIGHT;
+
+                    for (int i = 0; i < azAngles.length; i++) {
+                        if (i > 0) {
+                            ImGui.sameLine();
+                        }
+                        float diff = Math.abs(curAz - azAngles[i]);
+                        if (diff > 180f) {
+                            diff = 360f - diff;
+                        }
+                        if (drawHighlightButton(azNames[i] + "##sun_az_" + i, diff <= 5f, btnW4, btnH)) {
+                            TimeSnapshot before = TimeSnapshot.capture(keyframe);
+                            keyframe.setSunAzimuth(azAngles[i]);
+                            commitInstantUndo(keyframe, keyframeTrack, timelineModel, controller,
+                                    before, "设置太阳快捷方位角", false);
+                            parameterChanged = true;
+                        }
+                    }
+                }
             }
             Card.end();
         } finally {
@@ -336,6 +343,25 @@ public class TimeKeyframePropertyAdapter implements IPropertyAdapter<TimeKeyfram
         }
 
         return timeChanged || parameterChanged;
+    }
+
+    private static boolean drawHighlightButton(String label, boolean active, float width, float height) {
+        if (active) {
+            float[] accent = UITheme.toFloatArrayPublic(UITheme.DarkTheme.TAB_ACTIVE);
+            ImGui.pushStyleColor(ImGuiCol.Button, accent[0], accent[1], accent[2], accent[3]);
+        }
+        try {
+            return ImGui.button(label, width, height);
+        } finally {
+            if (active) {
+                ImGui.popStyleColor();
+            }
+        }
+    }
+
+    private static long tickCircularDiff(long a, long b) {
+        long diff = Math.abs(a - b);
+        return Math.min(diff, 24000L - diff);
     }
 
     private void applyWorldTimePreset(
