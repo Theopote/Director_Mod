@@ -1,6 +1,7 @@
 package com.director.ui.timeline.ui;
 
 import com.director.timeline.model.TimelineModel;
+import com.director.timeline.model.TimelineViewportState;
 import com.director.timeline.model.camera.CameraKeyframe;
 import com.director.timeline.playback.camera.CameraCurveChannels;
 import com.director.ui.timeline.commands.ApplyCameraKeyframeEasingCommand;
@@ -54,7 +55,7 @@ class CameraGraphEditorTest {
 
     @Test
     void batchChannelCommandAppliesAndUndoesAtomically() {
-        TimelineModel model = new TimelineModel("test", 10f);
+        TimelineModel model = new TimelineModel(new TimelineViewportState(), false);
         CameraKeyframe k1 = new CameraKeyframe("K1", 1f);
         CameraKeyframe k2 = new CameraKeyframe("K2", 2f);
         k1.setPosition(new Vector3f(10f, 20f, 30f));
@@ -73,7 +74,7 @@ class CameraGraphEditorTest {
 
     @Test
     void easingPresetCommandAppliesAllPresetsAndRestoresOnUndo() {
-        TimelineModel model = new TimelineModel("test", 10f);
+        TimelineModel model = new TimelineModel(new TimelineViewportState(), false);
         CameraKeyframe k0 = new CameraKeyframe("K0", 0f);
         CameraKeyframe k1 = new CameraKeyframe("K1", 2f);
         CameraKeyframe k2 = new CameraKeyframe("K2", 4f);
