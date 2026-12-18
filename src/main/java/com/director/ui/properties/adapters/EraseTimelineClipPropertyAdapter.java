@@ -1,10 +1,11 @@
 package com.director.ui.properties.adapters;
 
 import com.director.ui.feedback.InlineNotice;
-import com.director.ui.theme.UITheme;
 import com.director.core.DirectorServices;
 import com.director.core.animation.effect.EffectInstance;
 import com.director.core.container.Container;
+import com.director.i18n.DirectorLang;
+import com.director.i18n.TimelinePropertyAdapterI18n;
 import com.director.ui.properties.IPropertyAdapter;
 import com.director.ui.properties.Card;
 
@@ -62,7 +63,7 @@ public class EraseTimelineClipPropertyAdapter implements IPropertyAdapter<Timeli
     @Override
     public boolean renderProperties(TimelineClip clip) {
         if (clip == null) {
-            ImGui.textDisabled("未选中片段");
+            ImGui.textDisabled(TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineClip.NO_SELECTION));
             return false;
         }
 
@@ -71,7 +72,8 @@ public class EraseTimelineClipPropertyAdapter implements IPropertyAdapter<Timeli
         } catch (Exception e) {
             propertyUi.cancelClipEdit();
             LOGGER.error("渲染拆除片段属性时发生异常: {}", e.getMessage(), e);
-            InlineNotice.draw(InlineNotice.Level.ERROR, "渲染错误: " + e.getMessage());
+            InlineNotice.draw(InlineNotice.Level.ERROR,
+                    TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineCommon.RENDER_ERROR, e.getMessage()));
             return false;
         }
     }
@@ -90,7 +92,7 @@ public class EraseTimelineClipPropertyAdapter implements IPropertyAdapter<Timeli
         TimelineClipPropertyUi.SectionFilter section = propertyUi.renderSectionFilterBar(clip, effects.size());
 
         if (section == TimelineClipPropertyUi.SectionFilter.ALL || section == TimelineClipPropertyUi.SectionFilter.BASIC) {
-            if (Card.begin("erase_timeline_clip.basic", "基础设置")) {
+            if (Card.begin("erase_timeline_clip.basic", TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineClip.SECTION_BASIC))) {
                 modified |= propertyUi.renderBasicProperties(clip, TimelineClipUiVariant.DEMOLITION);
             }
             Card.end();
@@ -101,7 +103,7 @@ public class EraseTimelineClipPropertyAdapter implements IPropertyAdapter<Timeli
 
         if (!wholeContainer
                 && (section == TimelineClipPropertyUi.SectionFilter.ALL || section == TimelineClipPropertyUi.SectionFilter.SEQUENCE)) {
-            if (Card.begin("erase_timeline_clip.sequence", "序列行为")) {
+            if (Card.begin("erase_timeline_clip.sequence", TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineClip.SECTION_SEQUENCE))) {
                 sequenceModified = propertyUi.renderSequenceBehavior(clip, TimelineClipUiVariant.DEMOLITION);
                 modified |= sequenceModified;
             }
@@ -109,7 +111,7 @@ public class EraseTimelineClipPropertyAdapter implements IPropertyAdapter<Timeli
         }
 
         if (section == TimelineClipPropertyUi.SectionFilter.ALL || section == TimelineClipPropertyUi.SectionFilter.ANIMATION) {
-            if (Card.begin("erase_timeline_clip.animation", "动画设置")) {
+            if (Card.begin("erase_timeline_clip.animation", TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineClip.SECTION_ANIMATION))) {
                 animationModified = propertyUi.renderAnimationSettings(clip, TimelineClipUiVariant.DEMOLITION);
                 modified |= animationModified;
             }
@@ -117,10 +119,10 @@ public class EraseTimelineClipPropertyAdapter implements IPropertyAdapter<Timeli
         }
 
         if (section == TimelineClipPropertyUi.SectionFilter.ALL || section == TimelineClipPropertyUi.SectionFilter.EFFECTS) {
-            String effectsHeader = Icons.PARTICLE + " 特效 (Effects)";
-            if (!wholeContainer && !effects.isEmpty()) {
-                effectsHeader += " (" + effects.size() + ")";
-            }
+            String effectsHeader = Icons.PARTICLE + " "
+                    + (wholeContainer || effects.isEmpty()
+                    ? TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineClip.EFFECTS_HEADER)
+                    : TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineClip.EFFECTS_HEADER_COUNT, effects.size()));
             boolean defaultOpenEffects = section == TimelineClipPropertyUi.SectionFilter.EFFECTS || !effects.isEmpty();
             if (Card.begin("erase_timeline_clip.effects", effectsHeader, defaultOpenEffects)) {
                 modified |= propertyUi.renderEffectsSection(clip);

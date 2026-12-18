@@ -39,7 +39,6 @@ import imgui.ImGui;
 import imgui.ImVec2;
 import imgui.flag.ImGuiCol;
 import imgui.flag.ImGuiHoveredFlags;
-import imgui.flag.ImGuiStyleVar;
 import imgui.flag.ImGuiTreeNodeFlags;
 import imgui.type.ImBoolean;
 import imgui.type.ImInt;
@@ -86,9 +85,60 @@ public class TimelineClipPropertyUi {
     private final ImBoolean opacityFade = new ImBoolean(false);
 
     /**
+     * 渲染顶部紧凑片段摘要条：关联容器名 + 定位容器按钮 + 起止时间与模式徽章。
+     */
+    private void renderClipSummaryStrip(TimelineClip clip) {
+        if (clip == null) {
+            return;
+        }
+        var config = clip.getAnimationConfigForEditing();
+        boolean wholeContainer = config != null && config.isWholeContainer();
+        com.director.core.container.Container container = null;
+        if (clip.getBoundContainerId() != null) {
+            try {
+                container = DirectorServices.get().containers().getContainer(clip.getBoundContainerId());
+            } catch (Exception ignored) {
+            }
+        }
+        String title = container != null && container.getName() != null && !container.getName().isEmpty()
+                ? container.getName()
+                : (clip.getName() != null && !clip.getName().isEmpty() ? clip.getName() : "未命名片段");
+
+        float btnSize = UITheme.Spacing.BUTTON_HEIGHT;
+        float spx = ImGui.getStyle().getItemSpacing().x;
+        float rowRightX = ImGui.getCursorPosX() + ImGui.getContentRegionAvailX();
+
+        ImGui.alignTextToFramePadding();
+        ImGui.text(Icons.CONTAINER + " " + title);
+        if (container != null) {
+            final com.director.core.container.Container targetContainer = container;
+            ImGui.sameLine(Math.max(ImGui.getCursorPosX() + spx, rowRightX - btnSize));
+            if (ImGui.button(Icons.CROSSHAIR + "##clip_select_container", btnSize, btnSize)) {
+                DirectorServices.get().containers().selectContainer(targetContainer);
+            }
+            if (ImGui.isItemHovered()) {
+                ImGui.setTooltip("选中关联容器");
+            }
+        }
+
+        String modeSummary;
+        if (wholeContainer) {
+            var eff = config.getWholeContainer() != null ? config.getWholeContainer().getEffect() : null;
+            modeSummary = wholeText("whole") + (eff != null ? " · " + eff.name() : "");
+        } else {
+            AnimationMode mode = config != null && config.getMode() != null ? config.getMode() : AnimationMode.INSTANT;
+            modeSummary = wholeText("per_block") + " · " + mode.getDisplayName();
+        }
+        ImGui.textDisabled(String.format("%s %.2fs %s %.2fs (%.2fs)  |  %s",
+                Icons.CLOCK, clip.getStartTime(), Icons.ARROW_RIGHT, clip.getEndTime(), clip.getLength(), modeSummary));
+        UITheme.spacingSmall();
+    }
+
+    /**
      * 渲染顶部紧凑分区切换条（全部 / 基础 / 序列 / 动画 / 特效），减少长属性面板的滚动负担。
      */
     SectionFilter renderSectionFilterBar(TimelineClip clip, int effectCount) {
+        renderClipSummaryStrip(clip);
         boolean wholeContainer = clip != null
                 && clip.getAnimationConfigForEditing() != null
                 && clip.getAnimationConfigForEditing().isWholeContainer();
@@ -102,7 +152,7 @@ public class TimelineClipPropertyUi {
 
         float spx = ImGui.getStyle().getItemSpacing().x;
         float avail = ImGui.getContentRegionAvailX();
-        float btnW = Math.max(36f, (avail - spx * (visibleSections.length - 1)) / visibleSections.length);
+        float btnW = Math.max(UITheme.scaled(36f), (avail - spx * (visibleSections.length - 1)) / visibleSections.length);
         float btnH = UITheme.Spacing.BUTTON_HEIGHT;
 
         for (int i = 0; i < visibleSections.length; i++) {
@@ -289,6 +339,34 @@ public class TimelineClipPropertyUi {
                     ? wholeText("clip_span_hint") : lengthTooltip);
         }
 
+        var timelineModel = DirectorServices.get().containerTimeline().getTimelineModel();
+        if (timelineModel != null) {
+            float playhead = Math.max(0f, timelineModel.getCurrentTime());
+            float spx = ImGui.getStyle().getItemSpacing().x;
+            float halfW = Math.max(UITheme.scaled(60f), (ImGui.getContentRegionAvailX() - spx) * 0.5f);
+            float btnH = UITheme.Spacing.BUTTON_HEIGHT;
+            if (ImGui.button(Icons.ALIGN_LEFT + " 起点对齐播放头##clip_snap_start", halfW, btnH)) {
+                clip.setStartTime(playhead);
+                modified = true;
+            }
+            if (ImGui.isItemHovered()) {
+                ImGui.setTooltip(String.format("将开始时间设为当前播放头 (%.2fs)", playhead));
+            }
+            ImGui.sameLine();
+            boolean canSnapEnd = playhead > clip.getStartTime() + 0.05f;
+            ImGui.beginDisabled(!canSnapEnd);
+            if (ImGui.button(Icons.ALIGN_RIGHT + " 终点对齐播放头##clip_snap_end", halfW, btnH) && canSnapEnd) {
+                clip.setLength(playhead - clip.getStartTime());
+                modified = true;
+            }
+            if (ImGui.isItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) {
+                ImGui.setTooltip(canSnapEnd
+                        ? String.format("调整时长使结束对齐播放头 (%.2fs，时长 %.2fs)", playhead, playhead - clip.getStartTime())
+                        : "播放头需晚于片段开始时间至少 0.05s");
+            }
+            ImGui.endDisabled();
+        }
+
         int clipColor = clip.getColor();
         float[] colorRGBA = colorIntToFloat(clipColor);
         PropertyRow.field(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.BASIC_CLIP_COLOR));
@@ -423,11 +501,40 @@ public class TimelineClipPropertyUi {
             modified = true;
         }
 
-        ImInt scope = new ImInt(config.getScope().ordinal());
-        PropertyRow.field(wholeText("scope"));
-        if (ImGui.combo("##clip_scope", scope, new String[] {wholeText("per_block"), wholeText("whole")})) {
-            config.setScope(ClipAnimationConfig.AnimationScope.values()[scope.get()]);
-            modified = true;
+        PropertyRow.label(wholeText("scope"));
+        boolean isWholeScope = config.isWholeContainer();
+        float scopeSpx = ImGui.getStyle().getItemSpacing().x;
+        float scopeBtnW = Math.max(UITheme.scaled(48f), (ImGui.getContentRegionAvailX() - scopeSpx) * 0.5f);
+        float scopeBtnH = UITheme.Spacing.BUTTON_HEIGHT;
+        float[] activeFill = UITheme.toFloatArrayPublic(UITheme.DarkTheme.TAB_ACTIVE);
+        if (!isWholeScope) {
+            ImGui.pushStyleColor(ImGuiCol.Button, activeFill[0], activeFill[1], activeFill[2], activeFill[3]);
+            ImGui.pushStyleColor(ImGuiCol.ButtonHovered, activeFill[0], activeFill[1], activeFill[2], activeFill[3]);
+        }
+        try {
+            if (ImGui.button(wholeText("per_block") + "##clip_scope_per_block", scopeBtnW, scopeBtnH) && isWholeScope) {
+                config.setScope(ClipAnimationConfig.AnimationScope.PER_BLOCK);
+                modified = true;
+            }
+        } finally {
+            if (!isWholeScope) {
+                ImGui.popStyleColor(2);
+            }
+        }
+        ImGui.sameLine();
+        if (isWholeScope) {
+            ImGui.pushStyleColor(ImGuiCol.Button, activeFill[0], activeFill[1], activeFill[2], activeFill[3]);
+            ImGui.pushStyleColor(ImGuiCol.ButtonHovered, activeFill[0], activeFill[1], activeFill[2], activeFill[3]);
+        }
+        try {
+            if (ImGui.button(wholeText("whole") + "##clip_scope_whole", scopeBtnW, scopeBtnH) && !isWholeScope) {
+                config.setScope(ClipAnimationConfig.AnimationScope.WHOLE_CONTAINER);
+                modified = true;
+            }
+        } finally {
+            if (isWholeScope) {
+                ImGui.popStyleColor(2);
+            }
         }
         if (config.isWholeContainer()) {
             return renderWholeContainerSettings(clip, config, policy) || modified;
@@ -559,8 +666,6 @@ public class TimelineClipPropertyUi {
             InlineNotice.draw(InlineNotice.Level.ERROR, ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.ERROR_GENERIC, e.getMessage()));
         }
 
-        UITheme.subheading(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.ANIMATION_EASING_HEADER));
-
         EasingFunction currentEasingFunc;
         try {
             currentEasingFunc = EasingFunction.fromString(currentEasing);
@@ -575,7 +680,7 @@ public class TimelineClipPropertyUi {
         }
         easingFunctionIndex.set(easingOrdinal);
 
-        ImGui.pushItemWidth(ImGui.getContentRegionAvailX());
+        PropertyRow.field(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.ANIMATION_EASING_HEADER));
         if (ImGui.combo("##Easing", easingFunctionIndex, easingLabels)) {
             int newIdx = easingFunctionIndex.get();
             if (newIdx < 0 || newIdx >= EasingFunction.values().length) {
@@ -586,7 +691,6 @@ public class TimelineClipPropertyUi {
             currentEasingFunc = newFunc;
             modified = true;
         }
-        ImGui.popItemWidth();
         if (ImGui.isItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) {
             ImGui.setTooltip(currentEasingFunc.getDescription());
         }
@@ -600,7 +704,8 @@ public class TimelineClipPropertyUi {
         // This modifier is implemented only for ENTER; native exit actions provide their own fade.
         if (policy.phase() == ClipAnimationConfig.AnimationPhase.ENTER && currentMode != AnimationMode.INSTANT) {
             opacityFade.set(getBooleanParam(params));
-            if (ImGui.checkbox(policy.opacityFadeLabel(), opacityFade)) {
+            PropertyRow.label(policy.opacityFadeLabel());
+            if (ImGui.checkbox("##clip_opacity_fade", opacityFade)) {
                 params.put("opacityFade", opacityFade.get());
                 modified = true;
             }
@@ -612,16 +717,11 @@ public class TimelineClipPropertyUi {
                 ImGui.sameLine();
                 float fadeIntensity = getFloatParam(params);
                 float[] fadeArr = { fadeIntensity };
-                ImGui.pushItemWidth(100.0f);
+                ImGui.setNextItemWidth(-1f);
                 if (ImGui.dragFloat("##FadeIntensity", fadeArr, 0.05f, 0.1f, 2.0f, IMGUI_FMT_FLOAT2)) {
                     params.put("opacityFadeIntensity", fadeArr[0]);
                     modified = true;
                 }
-                // 松开时也确认最终值。
-                if (ImGui.isItemDeactivatedAfterEdit()) {
-                    modified = true;
-                }
-                ImGui.popItemWidth();
                 if (ImGui.isItemHovered()) {
                     ImGui.setTooltip(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.ANIMATION_FADE_INTENSITY_TOOLTIP));
                 }
@@ -831,6 +931,7 @@ public class TimelineClipPropertyUi {
         if (!instant) {
             EasingFunction easing = EasingFunction.fromString(config.getEasing());
             easingFunctionIndex.set(easing.ordinal());
+            PropertyRow.field(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.ANIMATION_EASING_HEADER));
             if (ImGui.combo("##WholeEasing", easingFunctionIndex, getEasingFunctionLabels())) {
                 easing = EasingFunction.values()[easingFunctionIndex.get()];
                 config.setEasing(easing.name());
@@ -903,6 +1004,49 @@ public class TimelineClipPropertyUi {
         return true;
     }
 
+    private boolean isSequencePresetActive(int presetIndex, SequenceParameters params, TimelineClipUiVariant variant) {
+        if (params == null) {
+            return false;
+        }
+        boolean demolition = variant == TimelineClipUiVariant.DEMOLITION;
+        OriginType defaultOrigin = demolition ? OriginType.TOP_CENTER : OriginType.BOTTOM_CENTER;
+        boolean strictLayer = params.getPriorityWeight() >= 99.5f && Math.abs(params.getLayerStep() - 1.0f) < 0.01f;
+        return switch (presetIndex) {
+            case 0 -> params.getFlowType() == FlowType.PLANAR
+                    && params.getOriginType() == defaultOrigin
+                    && params.getFillType() == FillType.LINEAR_SCAN
+                    && params.isReverse() == demolition
+                    && !params.isAlternating()
+                    && !strictLayer;
+            case 1 -> params.getFlowType() == FlowType.RANDOM
+                    && params.getFillType() == FillType.LINEAR_SCAN
+                    && params.isReverse() == demolition
+                    && !params.isAlternating();
+            case 2 -> params.getFlowType() == FlowType.SPHERICAL
+                    && params.getOriginType() == OriginType.CENTER
+                    && params.getFillType() == FillType.RADIAL
+                    && params.isReverse() == demolition
+                    && !params.isAlternating();
+            case 3 -> params.getFlowType() == FlowType.PLANAR
+                    && params.getOriginType() == OriginType.CENTER
+                    && params.getFillType() == FillType.SPIRAL
+                    && params.isReverse() == demolition
+                    && !params.isAlternating();
+            case 4 -> params.getFlowType() == FlowType.PLANAR
+                    && params.getOriginType() == defaultOrigin
+                    && params.getFillType() == FillType.LINEAR_SCAN
+                    && params.isReverse() == demolition
+                    && !params.isAlternating()
+                    && strictLayer;
+            case 5 -> params.getFlowType() == FlowType.PLANAR
+                    && params.getOriginType() == defaultOrigin
+                    && params.getFillType() == FillType.LINEAR_SCAN
+                    && params.isReverse() == demolition
+                    && params.isAlternating();
+            default -> false;
+        };
+    }
+
     boolean renderSequenceBehavior(TimelineClip clip, TimelineClipUiVariant variant) {
         boolean modified = false;
 
@@ -959,9 +1103,21 @@ public class TimelineClipPropertyUi {
                 ImGui.setCursorPosX(buttonsStartX);
             }
 
-            // 渲染按钮并处理点击
-            if (ImGui.button(label + "##seq_preset_" + i)) {
-                modified |= applySequencePreset(i, params, variant);
+            // 渲染按钮并高亮当前匹配的预设
+            boolean presetActive = isSequencePresetActive(i, params, variant);
+            if (presetActive) {
+                float[] fill = UITheme.toFloatArrayPublic(UITheme.DarkTheme.TAB_ACTIVE);
+                ImGui.pushStyleColor(ImGuiCol.Button, fill[0], fill[1], fill[2], fill[3]);
+                ImGui.pushStyleColor(ImGuiCol.ButtonHovered, fill[0], fill[1], fill[2], fill[3]);
+            }
+            try {
+                if (ImGui.button(label + "##seq_preset_" + i)) {
+                    modified |= applySequencePreset(i, params, variant);
+                }
+            } finally {
+                if (presetActive) {
+                    ImGui.popStyleColor(2);
+                }
             }
             if (ImGui.isItemHovered()) {
                 ImGui.setTooltip(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.SEQUENCE_PRESET_TOOLTIP));
@@ -1101,17 +1257,14 @@ public class TimelineClipPropertyUi {
         boolean modified = false;
         boolean demolition = variant == TimelineClipUiVariant.DEMOLITION;
 
-        UITheme.subheading(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.SEQUENCE_FLOW_HEADER));
-
         FlowType[] flows = FlowType.values();
         ImInt flowIdx = new ImInt(params.getFlowType().ordinal());
 
-        ImGui.pushItemWidth(ImGui.getContentRegionAvailX());
+        PropertyRow.field(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.SEQUENCE_FLOW_HEADER));
         if (ImGui.combo("##SeqFlow", flowIdx, getAllEnumDisplayNames(flows))) {
             params.setFlowType(flows[flowIdx.get()]);
             modified = true;
         }
-        ImGui.popItemWidth();
 
         if (ImGui.isItemHovered()) {
             ImGui.setTooltip(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.SEQUENCE_FLOW_TOOLTIP));
@@ -1235,12 +1388,6 @@ public class TimelineClipPropertyUi {
         String originLabel = demolition
                 ? ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.SEQUENCE_ORIGIN_HEADER_DEMOLITION)
                 : ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.SEQUENCE_ORIGIN_HEADER);
-        UITheme.subheading(originLabel);
-        if (demolition) {
-            UITheme.label(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.SEQUENCE_ORIGIN_DEMOLITION_HINT),
-                    UITheme.DarkTheme.TEXT_DISABLED);
-            UITheme.spacingSmall();
-        }
 
         // 球形扩散：强制使用几何中心
         if (flow == FlowType.SPHERICAL) {
@@ -1248,7 +1395,7 @@ public class TimelineClipPropertyUi {
                 params.setOriginType(OriginType.CENTER);
                 modified = true;
             }
-            ImGui.textDisabled(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.SEQUENCE_SPHERICAL_ORIGIN_FIXED));
+            PropertyRow.value(originLabel, ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.SEQUENCE_SPHERICAL_ORIGIN_FIXED));
             if (ImGui.isItemHovered()) {
                 ImGui.setTooltip(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.SEQUENCE_SPHERICAL_ORIGIN_TOOLTIP));
             }
@@ -1291,12 +1438,11 @@ public class TimelineClipPropertyUi {
         }
 
         ImInt originIdx = new ImInt(currentIndex);
-        ImGui.pushItemWidth(ImGui.getContentRegionAvailX());
+        PropertyRow.field(originLabel);
         if (ImGui.combo("##SeqOrigin", originIdx, originLabels)) {
             params.setOriginType(availableOrigins[originIdx.get()]);
             modified = true;
         }
-        ImGui.popItemWidth();
 
         if (ImGui.isItemHovered()) {
             if (flow == FlowType.CYLINDRICAL) {
@@ -1333,17 +1479,14 @@ public class TimelineClipPropertyUi {
     boolean renderSequenceFillSection(SequenceParameters params) {
         boolean modified = false;
 
-        UITheme.subheading(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.SEQUENCE_FILL_HEADER));
-
         FillType[] fills = FillType.values();
         ImInt fillIdx = new ImInt(params.getFillType().ordinal());
 
-        ImGui.pushItemWidth(ImGui.getContentRegionAvailX());
+        PropertyRow.field(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.SEQUENCE_FILL_HEADER));
         if (ImGui.combo("##SeqFill", fillIdx, getAllEnumDisplayNames(fills))) {
             params.setFillType(fills[fillIdx.get()]);
             modified = true;
         }
-        ImGui.popItemWidth();
 
         if (ImGui.isItemHovered()) {
             ImGui.setTooltip(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.SEQUENCE_FILL_TOOLTIP));
@@ -1391,17 +1534,14 @@ public class TimelineClipPropertyUi {
 
         // FLOOD 专属参数：FloodSeedMode
         if (params.getFillType() == FillType.FLOOD) {
-            UITheme.subheading(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.SEQUENCE_FLOOD_SEED_HEADER));
-
             FloodSeedMode[] seedModes = FloodSeedMode.values();
             ImInt seedIdx = new ImInt(params.getFloodSeedMode().ordinal());
 
-            ImGui.pushItemWidth(ImGui.getContentRegionAvailX());
+            PropertyRow.field(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.SEQUENCE_FLOOD_SEED_HEADER));
             if (ImGui.combo("##FloodSeed", seedIdx, getAllEnumDisplayNames(seedModes))) {
                 params.setFloodSeedMode(seedModes[seedIdx.get()]);
                 modified = true;
             }
-            ImGui.popItemWidth();
 
             if (ImGui.isItemHovered()) {
                 ImGui.setTooltip(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.SEQUENCE_FLOOD_SEED_TOOLTIP));
@@ -1456,12 +1596,10 @@ public class TimelineClipPropertyUi {
         UITheme.subheading(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.SEQUENCE_WEIGHT_HEADER));
 
         // 层级分离度
-        ImGui.text(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.SEQUENCE_WEIGHT_LABEL));
-        ImGui.sameLine();
-
         float[] weight = { params.getPriorityWeight() };
+        PropertyRow.field(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.SEQUENCE_WEIGHT_LABEL));
         // 0 = 完全融合，100 = 严格分层
-        if (ImGui.sliderFloat("##SeqWeight", weight, 0.0f, 100.0f, "%.0f")) {
+        if (ImGui.sliderFloat("##SeqWeight", weight, 0.0f, 100.0f, "%.0f%%")) {
             params.setPriorityWeight(weight[0]);
             modified = true;
         }
@@ -1469,15 +1607,20 @@ public class TimelineClipPropertyUi {
             ImGui.setTooltip(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.SEQUENCE_WEIGHT_TOOLTIP));
         }
 
-        // 可视化提示：用文本模拟进度条
-        float weightValue = params.getPriorityWeight();
-        int filledBars = (int) (weightValue / 5.0f); // 每5%一个方块，共20个
-        StringBuilder bar = new StringBuilder("[");
-        for (int i = 0; i < 20; i++) {
-            bar.append(i < filledBars ? "#" : "-");
+        // 细条可视化指示（替代旧 ASCII 进度条）
+        float ratio = Math.clamp(params.getPriorityWeight() / 100.0f, 0.0f, 1.0f);
+        float barW = ImGui.getContentRegionAvailX();
+        float barH = UITheme.scaled(5.0f);
+        ImVec2 barPos = ImGui.getCursorScreenPos();
+        ImGui.invisibleButton("##SeqWeightBar", barW, barH);
+        ImDrawList barDl = ImGui.getWindowDrawList();
+        float barRound = barH * 0.5f;
+        barDl.addRectFilled(barPos.x, barPos.y, barPos.x + barW, barPos.y + barH,
+                ImGui.getColorU32(ImGuiCol.FrameBg), barRound);
+        if (ratio > 0.001f) {
+            barDl.addRectFilled(barPos.x, barPos.y, barPos.x + barW * ratio, barPos.y + barH,
+                    ImGui.getColorU32(ImGuiCol.PlotHistogram), barRound);
         }
-        bar.append("] ").append(String.format("%.0f%%", weightValue));
-        ImGui.textDisabled(bar.toString());
         if (ImGui.isItemHovered()) {
             ImGui.setTooltip(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.SEQUENCE_WEIGHT_BAR_HINT));
         }
@@ -1581,44 +1724,47 @@ public class TimelineClipPropertyUi {
         // ========== 1. 快捷添加 (Quick Add / Shortcuts) ==========
         UITheme.subheading(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_QUICK_ADD_HEADER));
 
-        // 第一排
-        ImBoolean flash = new ImBoolean(hasEffectType(config, EffectType.FLASH_WHITE));
-        PropertyRow.label(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_FLASH));
-        if (ImGui.checkbox("##clip_effects_flash", flash)) {
-            if (flash.get())
-                ensureEffect(config, EffectType.FLASH_WHITE, 0.0f, 0.2f);
-            else
-                removeEffects(config, EffectType.FLASH_WHITE);
-            modified = true;
-        }
-        ImBoolean dust = new ImBoolean(hasEffectType(config, EffectType.DUST_BURST));
-        PropertyRow.label(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_DUST));
-        if (ImGui.checkbox("##clip_effects_dust", dust)) {
-            if (dust.get())
-                ensureEffect(config, EffectType.DUST_BURST, 0.8f, 0.25f);
-            else
-                removeEffects(config, EffectType.DUST_BURST);
-            modified = true;
-        }
-
-        // 第二排
-        ImBoolean ripple = new ImBoolean(hasEffectType(config, EffectType.IMPACT_RIPPLE));
-        PropertyRow.label(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_RIPPLE));
-        if (ImGui.checkbox("##clip_effects_ripple", ripple)) {
-            if (ripple.get())
-                ensureEffect(config, EffectType.IMPACT_RIPPLE, 0.85f, 0.3f);
-            else
-                removeEffects(config, EffectType.IMPACT_RIPPLE);
-            modified = true;
-        }
-        ImBoolean trail = new ImBoolean(hasEffectType(config, EffectType.MOTION_TRAIL));
-        PropertyRow.label(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_TRAIL));
-        if (ImGui.checkbox("##clip_effects_trail", trail)) {
-            if (trail.get())
-                ensureEffect(config, EffectType.MOTION_TRAIL, 0.0f, 1.0f);
-            else
-                removeEffects(config, EffectType.MOTION_TRAIL);
-            modified = true;
+        // 2x2 紧凑快捷开关网格
+        if (ImGui.beginTable("##clip_effects_quick_grid", 2, imgui.flag.ImGuiTableFlags.SizingStretchSame)) {
+            ImGui.tableNextRow();
+            ImGui.tableNextColumn();
+            ImBoolean flash = new ImBoolean(hasEffectType(config, EffectType.FLASH_WHITE));
+            if (ImGui.checkbox(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_FLASH) + "##clip_effects_flash", flash)) {
+                if (flash.get())
+                    ensureEffect(config, EffectType.FLASH_WHITE, 0.0f, 0.2f);
+                else
+                    removeEffects(config, EffectType.FLASH_WHITE);
+                modified = true;
+            }
+            ImGui.tableNextColumn();
+            ImBoolean dust = new ImBoolean(hasEffectType(config, EffectType.DUST_BURST));
+            if (ImGui.checkbox(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_DUST) + "##clip_effects_dust", dust)) {
+                if (dust.get())
+                    ensureEffect(config, EffectType.DUST_BURST, 0.8f, 0.25f);
+                else
+                    removeEffects(config, EffectType.DUST_BURST);
+                modified = true;
+            }
+            ImGui.tableNextRow();
+            ImGui.tableNextColumn();
+            ImBoolean ripple = new ImBoolean(hasEffectType(config, EffectType.IMPACT_RIPPLE));
+            if (ImGui.checkbox(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_RIPPLE) + "##clip_effects_ripple", ripple)) {
+                if (ripple.get())
+                    ensureEffect(config, EffectType.IMPACT_RIPPLE, 0.85f, 0.3f);
+                else
+                    removeEffects(config, EffectType.IMPACT_RIPPLE);
+                modified = true;
+            }
+            ImGui.tableNextColumn();
+            ImBoolean trail = new ImBoolean(hasEffectType(config, EffectType.MOTION_TRAIL));
+            if (ImGui.checkbox(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_TRAIL) + "##clip_effects_trail", trail)) {
+                if (trail.get())
+                    ensureEffect(config, EffectType.MOTION_TRAIL, 0.0f, 1.0f);
+                else
+                    removeEffects(config, EffectType.MOTION_TRAIL);
+                modified = true;
+            }
+            ImGui.endTable();
         }
 
         UITheme.subheading(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_LIBRARY_HEADER));
@@ -1652,7 +1798,7 @@ public class TimelineClipPropertyUi {
 
         // 预设列表
         ImGui.textDisabled(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_PRESETS_LABEL));
-        if (ImGui.beginChild("##PresetLibrary", 0, 80.0f, true)) {
+        if (ImGui.beginChild("##PresetLibrary", 0, UITheme.scaled(84.0f), true)) {
             float availWidth = ImGui.getContentRegionAvailX();
             float btnWidth = (availWidth - ImGui.getStyle().getItemSpacingX()) * 0.5f;
             int count = 0;
@@ -1710,6 +1856,16 @@ public class TimelineClipPropertyUi {
         } else {
             UITheme.subheading(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_CURRENT));
 
+            float animLen = config.isWholeContainer()
+                    ? Math.max(0.05f, Math.min(config.getDuration(), clip.getLength()))
+                    : Math.max(0.0001f, config.getMode() == AnimationMode.INSTANT ? 0f : config.getDuration());
+            float spx = ImGui.getStyle().getItemSpacing().x;
+            float framePadX = ImGui.getStyle().getFramePadding().x;
+            float chkBoxW = ImGui.getFrameHeight();
+            float iconBtnW = ImGui.calcTextSize(Icons.COPY).x + framePadX * 2f;
+            float delBtnW = ImGui.calcTextSize(Icons.DELETE).x + framePadX * 2f;
+            float rightControlsW = chkBoxW + iconBtnW + delBtnW + spx * 2f;
+
             int index = 0;
             for (EffectInstance inst : effects) {
                 if (inst == null) {
@@ -1719,22 +1875,40 @@ public class TimelineClipPropertyUi {
                 String effectId = inst.getId().toString();
                 ImGui.pushID("effect_" + effectId);
 
-                // 折叠头
-                ImGui.alignTextToFramePadding();
-                String headerLabel = "[" + inst.getType().getDisplayName() + "]";
-                boolean open = ImGui.treeNodeEx(headerLabel, ImGuiTreeNodeFlags.DefaultOpen);
-                ImGui.sameLine();
+                float rowRightX = ImGui.getCursorPosX() + ImGui.getContentRegionAvailX();
+                float startSec = inst.getStartOffset() * animLen;
+                float durSec = inst.getDuration() > 0.0f ? inst.getDuration() * animLen : animLen;
+                String timeSummary = String.format("%.2f-%.2fs", startSec, startSec + durSec);
+                String headerLabel = inst.getType().getDisplayName() + "  [" + timeSummary + "]###effect_node_" + effectId;
 
-                // 启用/禁用开关
+                // 折叠头（禁用时文字灰显）
+                ImGui.alignTextToFramePadding();
+                boolean dimHeader = !inst.isEnabled();
+                if (dimHeader) {
+                    float[] dis = UITheme.toFloatArrayPublic(UITheme.DarkTheme.TEXT_DISABLED);
+                    ImGui.pushStyleColor(ImGuiCol.Text, dis[0], dis[1], dis[2], dis[3]);
+                }
+                boolean open;
+                try {
+                    open = ImGui.treeNodeEx(headerLabel, ImGuiTreeNodeFlags.DefaultOpen);
+                } finally {
+                    if (dimHeader) {
+                        ImGui.popStyleColor();
+                    }
+                }
+
+                // 右对齐操作区：启用开关 + 复制 + 删除
+                ImGui.sameLine(Math.max(ImGui.getCursorPosX() + spx, rowRightX - rightControlsW));
                 ImBoolean enabled = new ImBoolean(inst.isEnabled());
-                if (ImGui.checkbox(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_ENABLED) + "##enable_" + index, enabled)) {
+                if (ImGui.checkbox("##enable_" + index, enabled)) {
                     inst.setEnabled(enabled.get());
                     modified = true;
                 }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_ENABLED));
+                }
 
                 ImGui.sameLine();
-
-                // 复制按钮
                 if (ImGui.smallButton(Icons.COPY + "##copy_" + index)) {
                     EffectClipboardManager.setCopiedEffect(inst);
                 }
@@ -1743,10 +1917,7 @@ public class TimelineClipPropertyUi {
                 }
 
                 ImGui.sameLine();
-
-                // 删除按钮
                 if (ImGui.smallButton(Icons.DELETE + "##del_" + index)) {
-                    // 使用标记删除，延后统一删除
                     inst.setMarkedForRemoval(true);
                     modified = true;
                 }
@@ -2059,7 +2230,7 @@ public class TimelineClipPropertyUi {
 
         // 绘制曲线预览区域
         float totalWidth = ImGui.getContentRegionAvailX();
-        float totalHeight = 80.0f; // 固定高度，类似Unity的曲线预览
+        float totalHeight = UITheme.scaled(80.0f); // 按 UI 缩放适配曲线预览高度
 
         // 添加边距（出血区域），缩放0.9，参考 easings.net
         float padding = Math.min(totalWidth, totalHeight) * 0.05f; // 5% 边距
@@ -2158,26 +2329,13 @@ public class TimelineClipPropertyUi {
     }
 
     /**
-     * 绘制帮助提示框
+     * 绘制帮助提示框（自动换行，避免固定高度子窗口在高缩放或窄面板下裁切）
      */
     void drawHelpBox(String text) {
-
-        ImGui.pushStyleColor(ImGuiCol.ChildBg, 0.15f, 0.15f, 0.15f, 0.5f);
-        ImGui.pushStyleVar(ImGuiStyleVar.ChildRounding, 4.0f);
-        ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, 8.0f, 8.0f);
-
-        float width = ImGui.getContentRegionAvailX();
-        float height = ImGui.calcTextSize(text).y + 16.0f;
-        if (ImGui.beginChild("##HelpBox", width, height, false)) {
-
-            ImGui.textWrapped(text);
-
+        if (text == null || text.isEmpty()) {
+            return;
         }
-
-        ImGui.endChild();
-        ImGui.popStyleVar(2);
-        ImGui.popStyleColor();
-
+        InlineNotice.draw(InlineNotice.Level.INFO, text);
     }
 
     /**
@@ -2250,9 +2408,10 @@ public class TimelineClipPropertyUi {
      */
     boolean renderAxisButton(String label, boolean selected) {
         if (selected) {
-            ImGui.pushStyleColor(ImGuiCol.Button, 0.20f, 0.55f, 0.95f, 1.0f);
-            ImGui.pushStyleColor(ImGuiCol.ButtonHovered, 0.28f, 0.62f, 1.0f, 1.0f);
-            ImGui.pushStyleColor(ImGuiCol.ButtonActive, 0.16f, 0.45f, 0.85f, 1.0f);
+            float[] fill = UITheme.toFloatArrayPublic(UITheme.DarkTheme.TAB_ACTIVE);
+            ImGui.pushStyleColor(ImGuiCol.Button, fill[0], fill[1], fill[2], fill[3]);
+            ImGui.pushStyleColor(ImGuiCol.ButtonHovered, fill[0], fill[1], fill[2], fill[3]);
+            ImGui.pushStyleColor(ImGuiCol.ButtonActive, fill[0], fill[1], fill[2], fill[3]);
         }
         boolean clicked = ImGui.smallButton(label);
         if (selected) {
@@ -2342,8 +2501,10 @@ public class TimelineClipPropertyUi {
                     }
 
                     imgui.type.ImBoolean fade = new imgui.type.ImBoolean(com.director.core.animation.effect.ui.EffectUIUtils.getBoolean(params,"fadeIn",false));
-                    if (ImGui.checkbox(ClipPropertyUiI18n.tr("gui.director.animation.fall.fade_in"), fade)) {
-                        params.put("fadeIn",fade.get()); modified = true;
+                    PropertyRow.label(ClipPropertyUiI18n.tr("gui.director.animation.fall.fade_in"));
+                    if (ImGui.checkbox("##clip_transformer_fall_fade_in", fade)) {
+                        params.put("fadeIn", fade.get());
+                        modified = true;
                     }
                     // 回弹力度
                     float bounciness = getFloatParam(params, "bounciness", 0.3f);
