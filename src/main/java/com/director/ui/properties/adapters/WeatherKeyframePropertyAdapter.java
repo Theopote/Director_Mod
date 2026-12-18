@@ -97,14 +97,25 @@ public class WeatherKeyframePropertyAdapter implements IPropertyAdapter<WeatherK
 
         if (!isTrackActive) {
             UITheme.title(TITLE);
-            UITheme.label(Icons.WARNING + " 此关键帧不属于激活的天气轨道", UITheme.DarkTheme.TEXT_WARNING);
-            ImGui.textDisabled("当前激活轨道: " + (activeTrack != null ? activeTrack.getName() : "<无>"));
-            if (keyframeTrack != null) {
-                ImGui.textDisabled("关键帧所在轨道: " + keyframeTrack.getName());
+            InlineNotice.draw(InlineNotice.Level.WARNING, "此关键帧不属于当前激活的天气轨道，无法编辑或影响世界天气。");
+            if (Card.begin("weather.inactive", "轨道状态")) {
+                PropertyRow.value("当前激活轨道", activeTrack != null ? activeTrack.getName() : "（无）");
+                if (keyframeTrack != null) {
+                    PropertyRow.value("所在轨道", keyframeTrack.getName());
+                    boolean canActivate = !VideoExportManager.getInstance().isExporting()
+                            && (timelineModel == null || (!timelineModel.isPlaying() && !timelineModel.isScrubbing()));
+                    ImGui.beginDisabled(!canActivate);
+                    try {
+                        if (ImGui.button("激活此天气轨道", -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
+                            weatherController.bindActiveTrack(keyframeTrack);
+                            weatherController.previewAt(kf.getTime());
+                        }
+                    } finally {
+                        ImGui.endDisabled();
+                    }
+                }
             }
-            UITheme.spacingMedium();
-            UITheme.label("提示：只有激活轨道上的关键帧才能被编辑和影响世界中的天气。", UITheme.DarkTheme.TEXT_DISABLED);
-            UITheme.label("请点击轨道头部的激活按钮来切换激活轨道。", UITheme.DarkTheme.TEXT_DISABLED);
+            Card.end();
             return false;
         }
 
@@ -328,6 +339,10 @@ public class WeatherKeyframePropertyAdapter implements IPropertyAdapter<WeatherK
                     ImGui.setTooltip("影响雨雪的偏斜程度与飘动感，0 = 无风，1 = 狂风");
                 }
 
+                if (kf.getWindStrength() <= 0.01f) {
+                    InlineNotice.drawReason("当前风强度为 0，增大风强度后风向效果才会生效");
+                }
+
                 // 风方向可视化控件（方向盘）
                 windDirectionFloat.set(kf.getWindDirectionDegrees());
                 float[] windDirArr = { windDirectionFloat.get() };
@@ -354,13 +369,49 @@ public class WeatherKeyframePropertyAdapter implements IPropertyAdapter<WeatherK
                 if (ImGui.isItemHovered()) {
                     ImGui.setTooltip("0° = 东（+X），90° = 南（+Z），180° = 西（-X），270° = 北（-Z）");
                 }
+
+                // 东/南/西/北 快捷方向按钮（4等分单行）
+                String[] dirNames = { "东 0°", "南 90°", "西 180°", "北 270°" };
+                float[] dirAngles = { 0f, 90f, 180f, 270f };
+                float curAngle = ((kf.getWindDirectionDegrees() % 360f) + 360f) % 360f;
+                float spx = ImGui.getStyle().getItemSpacing().x;
+                float btnW = Math.max(UITheme.scaled(42f), (ImGui.getContentRegionAvailX() - spx * 3f) * 0.25f);
+                float[] activeCol = UITheme.toFloatArrayPublic(UITheme.DarkTheme.TAB_ACTIVE);
+                for (int i = 0; i < dirAngles.length; i++) {
+                    if (i > 0) {
+                        ImGui.sameLine();
+                    }
+                    float diff = Math.abs(curAngle - dirAngles[i]);
+                    if (diff > 180f) {
+                        diff = 360f - diff;
+                    }
+                    boolean isCurrentDir = diff <= 5f;
+                    if (isCurrentDir) {
+                        ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button,
+                                activeCol[0], activeCol[1], activeCol[2], activeCol[3]);
+                    }
+                    try {
+                        if (ImGui.button(dirNames[i] + "##wind_quick_" + i, btnW, UITheme.Spacing.BUTTON_HEIGHT)) {
+                            WeatherSnapshot before = WeatherSnapshot.capture(kf);
+                            markCustom(kf);
+                            kf.setWindDirectionDegrees(dirAngles[i]);
+                            commitInstantUndo(kf, timelineModel, weatherController, before, "设置快捷风向", false);
+                            parameterChanged = true;
+                        }
+                    } finally {
+                        if (isCurrentDir) {
+                            ImGui.popStyleColor();
+                        }
+                    }
+                }
             }
             Card.end();
 
             // ==========================================================
             // 雷暴 (Thunderstorm)
             // ==========================================================
-            if (Card.begin("weather.thunder", "雷暴", false)) {
+            boolean hasThunder = kf.getThunderIntensity() > 0.01f;
+            if (Card.begin("weather.thunder", "雷暴", hasThunder)) {
                 thunderFloat.set(kf.getThunderIntensity());
                 PropertyRow.field("雷暴强度");
                 if (ImGui.sliderFloat("##雷暴强度", thunderFloat.getData(), 0.0f, 1.0f, "%.2f")
@@ -375,32 +426,41 @@ public class WeatherKeyframePropertyAdapter implements IPropertyAdapter<WeatherK
                     ImGui.setTooltip("控制闪电、雷声、整体压暗效果，0 = 无雷，1 = 频繁闪电");
                 }
 
-                lightningFloat.set(kf.getLightningFrequency());
-                PropertyRow.field("闪电频率");
-                if (ImGui.sliderFloat("##闪电频率", lightningFloat.getData(), 0.0f, 5.0f, "%.2f")
-                        && Float.isFinite(lightningFloat.get())) {
-                    beginDragUndo(kf, "调整闪电频率", false);
-                    markCustom(kf);
-                    kf.setLightningFrequency(lightningFloat.get());
-                    parameterChanged = true;
+                boolean thunderSubDisabled = kf.getThunderIntensity() <= 0.01f;
+                if (thunderSubDisabled) {
+                    InlineNotice.drawReason("当前雷暴强度为 0，增大雷暴强度后以下闪电选项才会生效");
                 }
-                finishDragUndoIfDeactivated(kf, timelineModel, weatherController, ImGui.isItemDeactivatedAfterEdit());
-                if (ImGui.isItemHovered()) {
-                    ImGui.setTooltip("每秒可能触发闪电的概率因子，值越高闪电越频繁");
-                }
+                ImGui.beginDisabled(thunderSubDisabled);
+                try {
+                    lightningFloat.set(kf.getLightningFrequency());
+                    PropertyRow.field("闪电频率");
+                    if (ImGui.sliderFloat("##闪电频率", lightningFloat.getData(), 0.0f, 5.0f, "%.2f")
+                            && Float.isFinite(lightningFloat.get())) {
+                        beginDragUndo(kf, "调整闪电频率", false);
+                        markCustom(kf);
+                        kf.setLightningFrequency(lightningFloat.get());
+                        parameterChanged = true;
+                    }
+                    finishDragUndoIfDeactivated(kf, timelineModel, weatherController, ImGui.isItemDeactivatedAfterEdit());
+                    if (ImGui.isItemHovered()) {
+                        ImGui.setTooltip("每秒可能触发闪电的概率因子，值越高闪电越频繁");
+                    }
 
-                visualOnlyThunderBool.set(kf.isVisualOnlyThunder());
-                PropertyRow.label("只视觉雷暴（导演安全模式）");
-                if (ImGui.checkbox("##只视觉雷暴（导演安全模式）", visualOnlyThunderBool)) {
-                    WeatherSnapshot before = WeatherSnapshot.capture(kf);
-                    markCustom(kf);
-                    kf.setVisualOnlyThunder(visualOnlyThunderBool.get());
-                    commitInstantUndo(kf, timelineModel, weatherController, before, "切换只视觉雷暴模式", false);
-                    parameterChanged = true;
-                }
-                if (ImGui.isItemHovered()) {
-                    ImGui.setTooltip("开启：只播放闪白和雷声，不会生成真实闪电或破坏世界（推荐）\n"
-                            + "关闭：生成真实 LightningEntity，可能点火、影响世界（慎用）");
+                    visualOnlyThunderBool.set(kf.isVisualOnlyThunder());
+                    PropertyRow.label("只视觉雷暴（导演安全模式）");
+                    if (ImGui.checkbox("##只视觉雷暴（导演安全模式）", visualOnlyThunderBool)) {
+                        WeatherSnapshot before = WeatherSnapshot.capture(kf);
+                        markCustom(kf);
+                        kf.setVisualOnlyThunder(visualOnlyThunderBool.get());
+                        commitInstantUndo(kf, timelineModel, weatherController, before, "切换只视觉雷暴模式", false);
+                        parameterChanged = true;
+                    }
+                    if (ImGui.isItemHovered()) {
+                        ImGui.setTooltip("开启：只播放闪白和雷声，不会生成真实闪电或破坏世界（推荐）\n"
+                                + "关闭：生成真实 LightningEntity，可能点火、影响世界（慎用）");
+                    }
+                } finally {
+                    ImGui.endDisabled();
                 }
             }
             Card.end();
@@ -408,7 +468,8 @@ public class WeatherKeyframePropertyAdapter implements IPropertyAdapter<WeatherK
             // ==========================================================
             // 天空/光照 (Sky / Lighting)
             // ==========================================================
-            if (Card.begin("weather.sky", "天空/光照", false)) {
+            boolean hasSkyDarkness = kf.getStormDarkness() > 0.01f;
+            if (Card.begin("weather.sky", "天空/光照", hasSkyDarkness)) {
                 stormDarknessFloat.set(kf.getStormDarkness());
                 PropertyRow.field("天空变暗");
                 if (ImGui.sliderFloat("##天空变暗", stormDarknessFloat.getData(), 0.0f, 1.0f, "%.2f")

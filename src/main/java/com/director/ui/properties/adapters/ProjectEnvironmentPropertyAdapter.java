@@ -208,6 +208,10 @@ public class ProjectEnvironmentPropertyAdapter implements IPropertyAdapter<Objec
                     ImGui.setTooltip("自动模拟时间流逝");
                 }
                 
+                if (currentDayCycle) {
+                    com.director.ui.feedback.InlineNotice.drawReason("已启用昼夜循环，时间将随播放自动推进；以下设置仅作初始时间基准");
+                }
+
                 // 时间（Minecraft ticks）
                 int currentTime = PropertyReflection.getInt(env, "timeOfDay", "getTimeOfDay", 6000);
                 int[] timeOfDay = {currentTime};
@@ -227,14 +231,26 @@ public class ProjectEnvironmentPropertyAdapter implements IPropertyAdapter<Objec
                 UITheme.label("快速设置:", UITheme.DarkTheme.TEXT);
                 
                 float tSpx = ImGui.getStyle().getItemSpacing().x;
-                float tBtnW = Math.max(40f, (ImGui.getContentRegionAvailX() - tSpx) * 0.5f);
+                float tBtnW = Math.max(UITheme.scaled(40f), (ImGui.getContentRegionAvailX() - tSpx) * 0.5f);
+                float[] activeCol = UITheme.toFloatArrayPublic(UITheme.DarkTheme.TAB_ACTIVE);
                 for (int i = 0; i < TIME_PRESETS.length; i++) {
                     ImGui.pushID(i);
-                    if (ImGui.button(TIME_PRESET_NAMES[i], tBtnW, UITheme.Spacing.BUTTON_HEIGHT)) {
-                        if (PropertyReflection.setInt(env, "timeOfDay", "setTimeOfDay", TIME_PRESETS[i])) {
-                            modifiedRef[0] = true;
-                            LOGGER.debug("[ProjectEnvironmentPropertyAdapter] 时间预设已应用: {}",
-                                TIME_PRESET_NAMES[i]);
+                    boolean isCurrentPreset = Math.abs(currentTime - TIME_PRESETS[i]) <= 100;
+                    if (isCurrentPreset) {
+                        ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button,
+                                activeCol[0], activeCol[1], activeCol[2], activeCol[3]);
+                    }
+                    try {
+                        if (ImGui.button(TIME_PRESET_NAMES[i], tBtnW, UITheme.Spacing.BUTTON_HEIGHT)) {
+                            if (PropertyReflection.setInt(env, "timeOfDay", "setTimeOfDay", TIME_PRESETS[i])) {
+                                modifiedRef[0] = true;
+                                LOGGER.debug("[ProjectEnvironmentPropertyAdapter] 时间预设已应用: {}",
+                                    TIME_PRESET_NAMES[i]);
+                            }
+                        }
+                    } finally {
+                        if (isCurrentPreset) {
+                            ImGui.popStyleColor();
                         }
                     }
                     if ((i + 1) % 2 != 0 && i < TIME_PRESETS.length - 1) {
