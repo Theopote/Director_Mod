@@ -580,19 +580,10 @@ public class ContainerPropertyAdapter implements IPropertyAdapter<Container> {
     private boolean renderQuickActions(Container container) {
         boolean modified = false;
         UITheme.beginGroup(tr(DirectorLang.Properties.AdapterContainer.QUICK_ACTIONS));
+        float spx = ImGui.getStyle().getItemSpacing().x;
+        float btnW = Math.max(40f, (ImGui.getContentRegionAvailX() - spx * 2f) / 3f);
 
-        if (ImGui.button(tr(DirectorLang.Properties.AdapterContainer.CLONE), 100, UITheme.Spacing.BUTTON_HEIGHT)) {
-            Container cloned = container.clone();
-            LOGGER.info("[ContainerPropertyAdapter] 克隆容器: {} -> {}", container.getName(), cloned.getName());
-            // TODO: 添加到容器管理器
-        }
-        if (ImGui.isItemHovered()) {
-            ImGui.setTooltip(tr(DirectorLang.Properties.AdapterContainer.CLONE_TOOLTIP));
-        }
-
-        ImGui.sameLine();
-
-        if (ImGui.button(tr(DirectorLang.Properties.AdapterContainer.CLEAR_BLOCKS), 100, UITheme.Spacing.BUTTON_HEIGHT)) {
+        if (ImGui.button(tr(DirectorLang.Properties.AdapterContainer.CLEAR_BLOCKS), btnW, UITheme.Spacing.BUTTON_HEIGHT)) {
             container.clearBlocks();
             modified = true;
             LOGGER.info("[ContainerPropertyAdapter] 清空容器方块: {}", container.getName());
@@ -603,14 +594,7 @@ public class ContainerPropertyAdapter implements IPropertyAdapter<Container> {
 
         ImGui.sameLine();
 
-        if (ImGui.button(tr(DirectorLang.Properties.AdapterContainer.SYNC_WORLD), 100, UITheme.Spacing.BUTTON_HEIGHT)) {
-            LOGGER.info("[ContainerPropertyAdapter] 同步容器到世界: {}", container.getName());
-        }
-        if (ImGui.isItemHovered()) {
-            ImGui.setTooltip(tr(DirectorLang.Properties.AdapterContainer.SYNC_WORLD_TOOLTIP));
-        }
-
-        if (ImGui.button(tr(DirectorLang.Properties.AdapterContainer.REFRESH_STATS), 100, UITheme.Spacing.BUTTON_HEIGHT)) {
+        if (ImGui.button(tr(DirectorLang.Properties.AdapterContainer.REFRESH_STATS), btnW, UITheme.Spacing.BUTTON_HEIGHT)) {
             modified = true;
             LOGGER.debug("[ContainerPropertyAdapter] 刷新统计: {}", container.getName());
         }
@@ -620,7 +604,7 @@ public class ContainerPropertyAdapter implements IPropertyAdapter<Container> {
 
         ImGui.sameLine();
 
-        if (ImGui.button(tr(DirectorLang.Properties.AdapterContainer.RESET_CENTER), 100, UITheme.Spacing.BUTTON_HEIGHT)) {
+        if (ImGui.button(tr(DirectorLang.Properties.AdapterContainer.RESET_CENTER), btnW, UITheme.Spacing.BUTTON_HEIGHT)) {
             if (container.getBlockCount() > 0) {
                 container.addBlocks(java.util.Collections.emptySet());
                 modified = true;

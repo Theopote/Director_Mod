@@ -117,31 +117,6 @@ public class MaterialLibraryPropertyAdapter implements IPropertyAdapter<Object> 
                     UITheme.label("无法获取材质列表", UITheme.DarkTheme.TEXT_DISABLED);
                 }
                 
-                UITheme.spacingSmall();
-                
-                // 材质列表操作
-                if (ImGui.button("➕ 新建材质", 120, UITheme.Spacing.BUTTON_HEIGHT)) {
-                    LOGGER.info("[MaterialLibraryPropertyAdapter] 新建材质");
-                    // TODO: 创建新材质
-                    modifiedRef[0] = true;
-                }
-                if (ImGui.isItemHovered()) {
-                    ImGui.setTooltip("创建新的空白材质");
-                }
-                
-                ImGui.sameLine();
-                
-                if (ImGui.button("🗑 删除材质", 120, UITheme.Spacing.BUTTON_HEIGHT)) {
-                    if (selectedMaterialIndex >= 0) {
-                        LOGGER.info("[MaterialLibraryPropertyAdapter] 删除材质索引: {}", selectedMaterialIndex);
-                        // TODO: 删除材质
-                        selectedMaterialIndex = -1;
-                        modifiedRef[0] = true;
-                    }
-                }
-                if (ImGui.isItemHovered()) {
-                    ImGui.setTooltip("删除当前选中的材质");
-                }
             }
             Card.end();
             
@@ -247,19 +222,8 @@ public class MaterialLibraryPropertyAdapter implements IPropertyAdapter<Object> 
                         }
                         
                         UITheme.spacingSmall();
-                        
-                        // 选择纹理按钮
-                        if (ImGui.button("📂 选择纹理", 120, UITheme.Spacing.BUTTON_HEIGHT)) {
-                            LOGGER.info("[MaterialLibraryPropertyAdapter] 打开纹理选择器");
-                            // TODO: 打开文件选择对话框
-                        }
-                        if (ImGui.isItemHovered()) {
-                            ImGui.setTooltip("从文件浏览器选择纹理");
-                        }
-                        
-                        ImGui.sameLine();
-                        
-                        if (ImGui.button(Icons.REFRESH + " 重载纹理", 120, UITheme.Spacing.BUTTON_HEIGHT)) {
+
+                        if (ImGui.button(Icons.REFRESH + " 重载纹理", -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
                             if (PropertyReflection.invokeVoid(material, "reload") || PropertyReflection.invokeVoid(material, "reloadTexture")) {
                                 LOGGER.info("[MaterialLibraryPropertyAdapter] 纹理已重载");
                             }
@@ -267,10 +231,6 @@ public class MaterialLibraryPropertyAdapter implements IPropertyAdapter<Object> 
                         if (ImGui.isItemHovered()) {
                             ImGui.setTooltip("从磁盘重新加载纹理");
                         }
-                        
-                        // 纹理预览（如果支持）
-                        UITheme.spacingSmall();
-                        UITheme.label("纹理预览（未实现）", UITheme.DarkTheme.TEXT_DISABLED);
                     }
                     Card.end();
                 } else {
@@ -297,45 +257,12 @@ public class MaterialLibraryPropertyAdapter implements IPropertyAdapter<Object> 
             
             UITheme.separator();
             
-            // ========== 快捷操作 ==========
+            // ========== 快捷操作（2 列等分自适应宽度） ==========
             UITheme.beginGroup("快捷操作");
-            
-            // 材质操作
-            if (ImGui.button("📋 复制材质", 120, UITheme.Spacing.BUTTON_HEIGHT)) {
-                if (selectedMaterialIndex >= 0) {
-                    LOGGER.info("[MaterialLibraryPropertyAdapter] 复制材质: {}", selectedMaterialIndex);
-                    // TODO: 复制材质
-                    modifiedRef[0] = true;
-                }
-            }
-            if (ImGui.isItemHovered()) {
-                ImGui.setTooltip("复制当前选中的材质");
-            }
-            
-            ImGui.sameLine();
-            
-            if (ImGui.button("📥 导入材质", 120, UITheme.Spacing.BUTTON_HEIGHT)) {
-                LOGGER.info("[MaterialLibraryPropertyAdapter] 导入材质");
-                // TODO: 导入材质文件
-            }
-            if (ImGui.isItemHovered()) {
-                ImGui.setTooltip("从文件导入材质");
-            }
-            
-            ImGui.sameLine();
-            
-            if (ImGui.button("📤 导出材质", 120, UITheme.Spacing.BUTTON_HEIGHT)) {
-                if (selectedMaterialIndex >= 0) {
-                    LOGGER.info("[MaterialLibraryPropertyAdapter] 导出材质: {}", selectedMaterialIndex);
-                    // TODO: 导出材质文件
-                }
-            }
-            if (ImGui.isItemHovered()) {
-                ImGui.setTooltip("导出当前材质到文件");
-            }
-            
-            // 库操作
-            if (ImGui.button("💾 保存材质库", 120, UITheme.Spacing.BUTTON_HEIGHT)) {
+            float mSpx = ImGui.getStyle().getItemSpacing().x;
+            float mBtnW = Math.max(40f, (ImGui.getContentRegionAvailX() - mSpx) * 0.5f);
+
+            if (ImGui.button(Icons.SAVE + " 保存材质库", mBtnW, UITheme.Spacing.BUTTON_HEIGHT)) {
                 if (PropertyReflection.invokeVoid(library, "save")) {
                     LOGGER.info("[MaterialLibraryPropertyAdapter] 材质库已保存");
                 }
@@ -343,10 +270,10 @@ public class MaterialLibraryPropertyAdapter implements IPropertyAdapter<Object> 
             if (ImGui.isItemHovered()) {
                 ImGui.setTooltip("保存整个材质库");
             }
-            
+
             ImGui.sameLine();
-            
-            if (ImGui.button(Icons.REFRESH + " 重载材质库", 120, UITheme.Spacing.BUTTON_HEIGHT)) {
+
+            if (ImGui.button(Icons.REFRESH + " 重载材质库", mBtnW, UITheme.Spacing.BUTTON_HEIGHT)) {
                 if (PropertyReflection.invokeVoid(library, "reload")) {
                     LOGGER.info("[MaterialLibraryPropertyAdapter] 材质库已重载");
                 }
@@ -354,7 +281,7 @@ public class MaterialLibraryPropertyAdapter implements IPropertyAdapter<Object> 
             if (ImGui.isItemHovered()) {
                 ImGui.setTooltip("从磁盘重新加载材质库");
             }
-            
+
             UITheme.endGroup();
             
         } catch (Exception e) {

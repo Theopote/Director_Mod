@@ -54,14 +54,14 @@ import org.slf4j.LoggerFactory;
 public class ProjectEnvironmentPropertyAdapter implements IPropertyAdapter<Object> {
     private static final Logger LOGGER = LoggerFactory.getLogger(ProjectEnvironmentPropertyAdapter.class);
     
-    // 环境预设
+    // 环境预设（去除 Emoji 避免在自定义图标字体下渲染为方框）
     private static final String[] ENV_PRESETS = {
-        "☀️ 白天（明亮）",
-        "🌅 黄昏（暖色）",
-        "🌙 夜晚（暗淡）",
-        "☁️ 阴天（柔和）",
-        "🌫️ 雾天（朦胧）",
-        "🌧️ 雨天（灰暗）"
+        "白天（明亮）",
+        "黄昏（暖色）",
+        "夜晚（暗淡）",
+        "阴天（柔和）",
+        "雾天（朦胧）",
+        "雨天（灰暗）"
     };
     
     // 时间预设（Minecraft ticks）
@@ -227,12 +227,14 @@ public class ProjectEnvironmentPropertyAdapter implements IPropertyAdapter<Objec
                 UITheme.spacingSmall();
                 UITheme.label("快速设置:", UITheme.DarkTheme.TEXT);
                 
+                float tSpx = ImGui.getStyle().getItemSpacing().x;
+                float tBtnW = Math.max(40f, (ImGui.getContentRegionAvailX() - tSpx) * 0.5f);
                 for (int i = 0; i < TIME_PRESETS.length; i++) {
                     ImGui.pushID(i);
-                    if (ImGui.button(TIME_PRESET_NAMES[i], 100, UITheme.Spacing.BUTTON_HEIGHT)) {
+                    if (ImGui.button(TIME_PRESET_NAMES[i], tBtnW, UITheme.Spacing.BUTTON_HEIGHT)) {
                         if (PropertyReflection.setInt(env, "timeOfDay", "setTimeOfDay", TIME_PRESETS[i])) {
                             modifiedRef[0] = true;
-                            LOGGER.debug("[ProjectEnvironmentPropertyAdapter] 时间预设已应用: {}", 
+                            LOGGER.debug("[ProjectEnvironmentPropertyAdapter] 时间预设已应用: {}",
                                 TIME_PRESET_NAMES[i]);
                         }
                     }
@@ -355,9 +357,11 @@ public class ProjectEnvironmentPropertyAdapter implements IPropertyAdapter<Objec
                 UITheme.label("快速应用环境预设:", UITheme.DarkTheme.TEXT);
                 UITheme.spacingSmall();
                 
+                float eSpx = ImGui.getStyle().getItemSpacing().x;
+                float eBtnW = Math.max(40f, (ImGui.getContentRegionAvailX() - eSpx) * 0.5f);
                 for (int i = 0; i < ENV_PRESETS.length; i++) {
                     ImGui.pushID("preset_" + i);
-                    if (ImGui.button(ENV_PRESETS[i], 140, UITheme.Spacing.BUTTON_HEIGHT)) {
+                    if (ImGui.button(ENV_PRESETS[i], eBtnW, UITheme.Spacing.BUTTON_HEIGHT)) {
                         applyEnvironmentPreset(env, i);
                         modifiedRef[0] = true;
                         LOGGER.info("[ProjectEnvironmentPropertyAdapter] 应用环境预设: {}", ENV_PRESETS[i]);
@@ -369,13 +373,13 @@ public class ProjectEnvironmentPropertyAdapter implements IPropertyAdapter<Objec
                 }
             }
             Card.end();
-            
+
             UITheme.separator();
-            
+
             // ========== 快捷操作 ==========
             UITheme.beginGroup("快捷操作");
-            
-            if (ImGui.button(Icons.REFRESH + " 重置为默认", 120, UITheme.Spacing.BUTTON_HEIGHT)) {
+
+            if (ImGui.button(Icons.REFRESH + " 重置为默认", -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
                 if (PropertyReflection.invokeVoid(env, "resetToDefault")) {
                     modifiedRef[0] = true;
                     LOGGER.info("[ProjectEnvironmentPropertyAdapter] 环境已重置为默认值");
@@ -384,27 +388,7 @@ public class ProjectEnvironmentPropertyAdapter implements IPropertyAdapter<Objec
             if (ImGui.isItemHovered()) {
                 ImGui.setTooltip("将所有环境参数重置为默认值");
             }
-            
-            ImGui.sameLine();
-            
-            if (ImGui.button("📋 复制环境", 120, UITheme.Spacing.BUTTON_HEIGHT)) {
-                LOGGER.info("[ProjectEnvironmentPropertyAdapter] 复制环境设置");
-                // TODO: 复制到剪贴板
-            }
-            if (ImGui.isItemHovered()) {
-                ImGui.setTooltip("复制当前环境设置");
-            }
-            
-            ImGui.sameLine();
-            
-            if (ImGui.button("📥 导入环境", 120, UITheme.Spacing.BUTTON_HEIGHT)) {
-                LOGGER.info("[ProjectEnvironmentPropertyAdapter] 导入环境设置");
-                // TODO: 从文件导入
-            }
-            if (ImGui.isItemHovered()) {
-                ImGui.setTooltip("从文件导入环境设置");
-            }
-            
+
             UITheme.endGroup();
             
         } catch (Exception e) {

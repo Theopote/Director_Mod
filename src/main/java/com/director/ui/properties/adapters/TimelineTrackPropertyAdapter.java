@@ -379,37 +379,12 @@ public class TimelineTrackPropertyAdapter implements IPropertyAdapter<Object> {
             
             // ========== 快捷操作 ==========
             UITheme.beginGroup(TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineCommon.QUICK_ACTIONS));
-            
-            // 第一行
-            if (ImGui.button(TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineTrack.DUPLICATE_TRACK),
-                    100, UITheme.Spacing.BUTTON_HEIGHT)) {
-                LOGGER.info("[TimelineTrackPropertyAdapter] 复制轨道");
-                // TODO: 实现复制逻辑
-            }
-            if (ImGui.isItemHovered()) {
-                ImGui.setTooltip(TimelinePropertyAdapterI18n.tr(
-                        DirectorLang.Properties.AdapterTimelineTrack.DUPLICATE_TRACK_TOOLTIP));
-            }
-            
-            ImGui.sameLine();
-            
-            if (ImGui.button(TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineTrack.CLEAR_KEYFRAMES),
-                    100, UITheme.Spacing.BUTTON_HEIGHT)) {
-                LOGGER.info("[TimelineTrackPropertyAdapter] 清空关键帧");
-                // TODO: 实现清空逻辑
-            }
-            if (ImGui.isItemHovered()) {
-                ImGui.setTooltip(TimelinePropertyAdapterI18n.tr(
-                        DirectorLang.Properties.AdapterTimelineTrack.CLEAR_KEYFRAMES_TOOLTIP));
-            }
-            
-            ImGui.sameLine();
-            
+
             boolean locked = PropertyReflection.getBoolean(track, "locked", "isLocked", false);
             String lockText = locked
                     ? TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineTrack.UNLOCK_TRACK)
                     : TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineTrack.LOCK_TRACK);
-            if (ImGui.button(lockText, 100, UITheme.Spacing.BUTTON_HEIGHT)) {
+            if (ImGui.button(lockText, -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
                 if (PropertyReflection.setBoolean(track, "locked", "setLocked", !locked)) {
                     modifiedRef[0] = true;
                     LOGGER.info("[TimelineTrackPropertyAdapter] 轨道锁定状态: {}", !locked);

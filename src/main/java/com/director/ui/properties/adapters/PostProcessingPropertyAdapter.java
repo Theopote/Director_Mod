@@ -60,12 +60,12 @@ public class PostProcessingPropertyAdapter implements IPropertyAdapter<Object> {
         "Filmic（胶片感）"
     };
     
-    // 效果预设
+    // 效果预设（去除 Emoji 避免在自定义图标字体下渲染为方框）
     private static final String[] EFFECT_PRESETS = {
-        "🎮 游戏（清晰）",
-        "🎬 电影（柔和）",
-        "📸 写实（自然）",
-        "🌈 梦幻（鲜艳）"
+        "游戏（清晰）",
+        "电影（柔和）",
+        "写实（自然）",
+        "梦幻（鲜艳）"
     };
 
     @Override
@@ -246,8 +246,8 @@ public class PostProcessingPropertyAdapter implements IPropertyAdapter<Object> {
             
             // ========== 快捷操作 ==========
             UITheme.beginGroup("快捷操作");
-            
-            if (ImGui.button(Icons.REFRESH + " 重置为默认", 120, UITheme.Spacing.BUTTON_HEIGHT)) {
+
+            if (ImGui.button(Icons.REFRESH + " 重置为默认", -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
                 if (PropertyReflection.invokeVoid(profile, "resetToDefault")) {
                     modifiedRef[0] = true;
                     LOGGER.info("[PostProcessingPropertyAdapter] 后处理已重置");
@@ -256,17 +256,7 @@ public class PostProcessingPropertyAdapter implements IPropertyAdapter<Object> {
             if (ImGui.isItemHovered()) {
                 ImGui.setTooltip("重置所有后处理参数");
             }
-            
-            ImGui.sameLine();
-            
-            if (ImGui.button("📋 复制配置", 120, UITheme.Spacing.BUTTON_HEIGHT)) {
-                LOGGER.info("[PostProcessingPropertyAdapter] 复制后处理配置");
-                // TODO: 复制到剪贴板
-            }
-            if (ImGui.isItemHovered()) {
-                ImGui.setTooltip("复制当前后处理配置");
-            }
-            
+
             UITheme.endGroup();
             
         } catch (Exception e) {

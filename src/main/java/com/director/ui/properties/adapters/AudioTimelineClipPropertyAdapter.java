@@ -106,7 +106,10 @@ public class AudioTimelineClipPropertyAdapter implements IPropertyAdapter<AudioT
                 TimelineAudioService audioService = TimelineAudioService.getInstance();
                 TimelineClip containerClip = audioService.getContainerClipForAudioClip(clip).orElse(null);
                 if (containerClip == null) {
-                    UITheme.colored(UITheme.Semantic.DANGER, "⚠ 未找到绑定的容器片段（可能需要先生成一次自动音效）。");
+                    com.director.ui.feedback.InlineNotice.draw(
+                            com.director.ui.feedback.InlineNotice.Level.ERROR,
+                            "未找到绑定的容器片段（可能需要先生成一次自动音效）。"
+                    );
                 } else {
                     var cfg = containerClip.getAnimationConfigForEditing();
                     if (cfg == null) {

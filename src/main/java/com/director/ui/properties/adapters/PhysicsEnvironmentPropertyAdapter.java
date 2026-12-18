@@ -107,12 +107,14 @@ public class PhysicsEnvironmentPropertyAdapter implements IPropertyAdapter<Objec
                 UITheme.spacingSmall();
                 UITheme.label("快速预设:", UITheme.DarkTheme.TEXT);
                 
+                float gSpx = ImGui.getStyle().getItemSpacing().x;
+                float gBtnW = Math.max(40f, (ImGui.getContentRegionAvailX() - gSpx) * 0.5f);
                 for (int i = 0; i < GRAVITY_PRESETS.length; i++) {
                     ImGui.pushID("gravity_" + i);
-                    if (ImGui.button(GRAVITY_PRESET_NAMES[i], 100, UITheme.Spacing.BUTTON_HEIGHT)) {
+                    if (ImGui.button(GRAVITY_PRESET_NAMES[i], gBtnW, UITheme.Spacing.BUTTON_HEIGHT)) {
                         applyGravityPreset(physics, i);
                         modifiedRef[0] = true;
-                        LOGGER.debug("[PhysicsEnvironmentPropertyAdapter] 应用重力预设: {}", 
+                        LOGGER.debug("[PhysicsEnvironmentPropertyAdapter] 应用重力预设: {}",
                             GRAVITY_PRESET_NAMES[i]);
                     }
                     if ((i + 1) % 2 != 0 && i < GRAVITY_PRESETS.length - 1) {
@@ -276,10 +278,12 @@ public class PhysicsEnvironmentPropertyAdapter implements IPropertyAdapter<Objec
             
             UITheme.separator();
             
-            // ========== 快捷操作 ==========
+            // ========== 快捷操作（2 列等分自适应宽度） ==========
             UITheme.beginGroup("快捷操作");
-            
-            if (ImGui.button(Icons.REFRESH + " 重置为默认", 120, UITheme.Spacing.BUTTON_HEIGHT)) {
+            float qSpx = ImGui.getStyle().getItemSpacing().x;
+            float qBtnW = Math.max(40f, (ImGui.getContentRegionAvailX() - qSpx) * 0.5f);
+
+            if (ImGui.button(Icons.REFRESH + " 重置为默认", qBtnW, UITheme.Spacing.BUTTON_HEIGHT)) {
                 if (PropertyReflection.invokeVoid(physics, "resetToDefault")) {
                     modifiedRef[0] = true;
                     LOGGER.info("[PhysicsEnvironmentPropertyAdapter] 物理环境已重置");
@@ -288,22 +292,12 @@ public class PhysicsEnvironmentPropertyAdapter implements IPropertyAdapter<Objec
             if (ImGui.isItemHovered()) {
                 ImGui.setTooltip("重置所有物理参数为默认值");
             }
-            
+
             ImGui.sameLine();
-            
-            if (ImGui.button("📋 复制配置", 120, UITheme.Spacing.BUTTON_HEIGHT)) {
-                LOGGER.info("[PhysicsEnvironmentPropertyAdapter] 复制物理配置");
-                // TODO: 复制到剪贴板
-            }
-            if (ImGui.isItemHovered()) {
-                ImGui.setTooltip("复制当前物理配置");
-            }
-            
-            ImGui.sameLine();
-            
+
             boolean currentEnabled = PropertyReflection.getBoolean(physics, "enabled", "isEnabled", true);
             String toggleText = currentEnabled ? Icons.PAUSE + " 暂停物理" : Icons.PLAY + " 启用物理";
-            if (ImGui.button(toggleText, 120, UITheme.Spacing.BUTTON_HEIGHT)) {
+            if (ImGui.button(toggleText, qBtnW, UITheme.Spacing.BUTTON_HEIGHT)) {
                 if (PropertyReflection.setBoolean(physics, "enabled", "setEnabled", !currentEnabled)) {
                     modifiedRef[0] = true;
                     LOGGER.info("[PhysicsEnvironmentPropertyAdapter] 物理系统切换: {}", !currentEnabled);
@@ -312,7 +306,7 @@ public class PhysicsEnvironmentPropertyAdapter implements IPropertyAdapter<Objec
             if (ImGui.isItemHovered()) {
                 ImGui.setTooltip("快速启用/禁用整个物理系统");
             }
-            
+
             UITheme.endGroup();
             
         } catch (Exception e) {

@@ -87,9 +87,11 @@ public class CameraPropertyAdapter implements IPropertyAdapter<Object> {
                 UITheme.label(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.FOV_PRESETS),
                         UITheme.DarkTheme.TEXT);
                 String[] fovPresetNames = CameraPropertyAdapterI18n.fovPresetLabels();
+                float fovSpx = ImGui.getStyle().getItemSpacing().x;
+                float fovBtnW = Math.max(40f, (ImGui.getContentRegionAvailX() - fovSpx) * 0.5f);
                 for (int i = 0; i < FOV_PRESETS.length; i++) {
                     ImGui.pushID("fov_" + i);
-                    if (ImGui.button(fovPresetNames[i], 90, UITheme.Spacing.BUTTON_HEIGHT)) {
+                    if (ImGui.button(fovPresetNames[i], fovBtnW, UITheme.Spacing.BUTTON_HEIGHT)) {
                         if (PropertyReflection.setFloat(camera, "fov", "setFov", FOV_PRESETS[i])) {
                             modifiedRef[0] = true;
                             LOGGER.debug("[CameraPropertyAdapter] 应用FOV预设: {}", FOV_PRESETS[i]);

@@ -137,26 +137,28 @@ public class ColorPropertyAdapter implements IPropertyAdapter<Vector4f> {
         
         UITheme.separator();
         
-        // 快捷操作
+        // 快捷操作（3 列等分自适应宽度）
         UITheme.beginGroup("快捷操作");
-        
-        if (ImGui.button("重置为白色", 100, UITheme.Spacing.BUTTON_HEIGHT)) {
+        float spx = ImGui.getStyle().getItemSpacing().x;
+        float btnW = Math.max(40f, (ImGui.getContentRegionAvailX() - spx * 2f) / 3f);
+
+        if (ImGui.button("重置为白色", btnW, UITheme.Spacing.BUTTON_HEIGHT)) {
             color.set(1, 1, 1, 1);
             modified = true;
         }
         ImGui.sameLine();
-        
-        if (ImGui.button("重置为黑色", 100, UITheme.Spacing.BUTTON_HEIGHT)) {
+
+        if (ImGui.button("重置为黑色", btnW, UITheme.Spacing.BUTTON_HEIGHT)) {
             color.set(0, 0, 0, 1);
             modified = true;
         }
         ImGui.sameLine();
-        
-        if (ImGui.button("完全透明", 100, UITheme.Spacing.BUTTON_HEIGHT)) {
+
+        if (ImGui.button("完全透明", btnW, UITheme.Spacing.BUTTON_HEIGHT)) {
             color.w = 0.0f;
             modified = true;
         }
-        
+
         UITheme.endGroup();
         
         return modified;

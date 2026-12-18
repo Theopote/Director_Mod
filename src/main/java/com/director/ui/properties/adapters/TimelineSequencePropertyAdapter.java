@@ -306,33 +306,6 @@ public class TimelineSequencePropertyAdapter implements IPropertyAdapter<Object>
                             UITheme.DarkTheme.TEXT_DISABLED);
                 }
                 
-                UITheme.spacingSmall();
-                
-                // 添加和清空按钮
-                if (ImGui.button("➕ "
-                        + TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineSequence.ADD_TRACK),
-                        120, UITheme.Spacing.BUTTON_HEIGHT)) {
-                    LOGGER.info("[TimelineSequencePropertyAdapter] 添加新轨道");
-                    // TODO: 创建并添加新轨道
-                }
-                if (ImGui.isItemHovered()) {
-                    ImGui.setTooltip(TimelinePropertyAdapterI18n.tr(
-                            DirectorLang.Properties.AdapterTimelineSequence.ADD_TRACK_TOOLTIP));
-                }
-                
-                ImGui.sameLine();
-                
-                if (ImGui.button("🗑 "
-                        + TimelinePropertyAdapterI18n.tr(
-                                DirectorLang.Properties.AdapterTimelineSequence.CLEAR_ALL_TRACKS),
-                        120, UITheme.Spacing.BUTTON_HEIGHT)) {
-                    LOGGER.warn("[TimelineSequencePropertyAdapter] 清空所有轨道");
-                    // TODO: 清空轨道列表
-                }
-                if (ImGui.isItemHovered()) {
-                    ImGui.setTooltip(TimelinePropertyAdapterI18n.tr(
-                            DirectorLang.Properties.AdapterTimelineSequence.CLEAR_ALL_TRACKS_TOOLTIP));
-                }
             }
             Card.end();
             

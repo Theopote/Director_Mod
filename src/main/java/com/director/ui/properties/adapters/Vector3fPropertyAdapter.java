@@ -87,26 +87,30 @@ public class Vector3fPropertyAdapter implements IPropertyAdapter<Vector3f> {
         
         UITheme.separator();
         
-        // 快捷操作
+        // 快捷操作（3 列等分自适应宽度）
         UITheme.beginGroup("快捷操作");
-        
-        if (ImGui.button("归零", 80, UITheme.Spacing.BUTTON_HEIGHT)) {
+        float spx = ImGui.getStyle().getItemSpacing().x;
+        float btnW = Math.max(40f, (ImGui.getContentRegionAvailX() - spx * 2f) / 3f);
+
+        if (ImGui.button("归零", btnW, UITheme.Spacing.BUTTON_HEIGHT)) {
             target.set(0, 0, 0);
             modified = true;
         }
         ImGui.sameLine();
-        
-        if (ImGui.button("重置为 1", 80, UITheme.Spacing.BUTTON_HEIGHT)) {
+
+        if (ImGui.button("重置为 1", btnW, UITheme.Spacing.BUTTON_HEIGHT)) {
             target.set(1, 1, 1);
             modified = true;
         }
         ImGui.sameLine();
-        
-        if (ImGui.button("归一化", 80, UITheme.Spacing.BUTTON_HEIGHT)) {
-            target.normalize();
-            modified = true;
+
+        if (ImGui.button("归一化", btnW, UITheme.Spacing.BUTTON_HEIGHT)) {
+            if (target.lengthSquared() > 1e-12f) {
+                target.normalize();
+                modified = true;
+            }
         }
-        
+
         UITheme.endGroup();
         
         UITheme.separator();
