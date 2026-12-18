@@ -69,7 +69,12 @@ public class TimeKeyframe implements TimelineSelectable {
     private TimeInterpolation angleInterpolation = TimeInterpolation.DEFAULT;
     
     public TimeKeyframe(String name, float time) {
-        this.id = UUID.randomUUID();
+        this(UUID.randomUUID(), name, time);
+    }
+
+    /** Persistence / restore entry — keeps a stable identity across save/load. */
+    public TimeKeyframe(UUID id, String name, float time) {
+        this.id = id != null ? id : UUID.randomUUID();
         this.name = name;
         this.time = time;
     }

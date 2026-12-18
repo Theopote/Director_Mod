@@ -615,6 +615,8 @@ public class TimelineModelPersistence {
      */
     public static final class AutomationKeyframeDTO {
         public String type; // CameraKeyframe / TimeKeyframe / WeatherKeyframe / SeasonKeyframe
+        /** Stable selectable identity; optional on legacy files (pre Phase 1.2). */
+        public String id;
         public String name;
         public float time;
 
@@ -757,6 +759,9 @@ public class TimelineModelPersistence {
                 if (selectable == null) continue;
                 AutomationKeyframeDTO kdto = new AutomationKeyframeDTO();
                 kdto.type = selectable.getType();
+                if (selectable.getId() != null) {
+                    kdto.id = selectable.getId().toString();
+                }
                 kdto.name = selectable.getName();
                 kdto.time = selectable.getStartTime();
 
@@ -1184,33 +1189,14 @@ public class TimelineModelPersistence {
                     try {
                         switch (kdto.type) {
                             case "CameraKeyframe" -> {
-                                CameraKeyframe ck = new CameraKeyframe(kdto.name != null ? kdto.name : "Camera Keyframe", kdto.time);
-                                if (kdto.position != null) ck.setPosition(new org.joml.Vector3f(kdto.position.x, kdto.position.y, kdto.position.z));
-                                if (kdto.rotation != null) ck.setRotation(new org.joml.Vector3f(kdto.rotation.x, kdto.rotation.y, kdto.rotation.z));
-                                if (kdto.fov != null) ck.setFov(kdto.fov);
-                                if (kdto.nearPlane != null) ck.setNearPlane(kdto.nearPlane);
-                                if (kdto.farPlane != null) ck.setFarPlane(kdto.farPlane);
-                                if (kdto.cameraKeyType != null) {
-                                    ParseUtils.setEnumIfValid(kdto.cameraKeyType, CameraKeyframe.KeyType.class, "KeyType", ck::setKeyType);
-                                }
-                                if (kdto.cameraSegmentType != null) {
-                                    ParseUtils.setEnumIfValid(kdto.cameraSegmentType, CameraKeyframe.SegmentPathType.class, "SegmentPathType", ck::setSegmentType);
-                                }
-                                if (kdto.cameraRotationInterpolation != null) {
-                                    ParseUtils.setEnumIfValid(kdto.cameraRotationInterpolation, CameraKeyframe.RotationInterpolation.class, "RotationInterpolation", ck::setRotationInterpolation);
-                                }
-                                if (kdto.bezierInHandle != null) ck.setBezierInHandle(new org.joml.Vector3f(kdto.bezierInHandle.x, kdto.bezierInHandle.y, kdto.bezierInHandle.z));
-                                if (kdto.bezierOutHandle != null) ck.setBezierOutHandle(new org.joml.Vector3f(kdto.bezierOutHandle.x, kdto.bezierOutHandle.y, kdto.bezierOutHandle.z));
-                                if (kdto.cameraHandleMode != null) {
-                                    ParseUtils.setEnumIfValid(kdto.cameraHandleMode, CameraKeyframe.HandleMode.class, "HandleMode", ck::setHandleMode);
-                                }
-                                ck.setDepthOfFieldEnabled(kdto.dofEnabled);
-                                if (kdto.focusDistance != null) ck.setFocusDistance(kdto.focusDistance);
-                                if (kdto.aperture != null) ck.setAperture(kdto.aperture);
-                                restoredTrack.addAutomationKeyframe(ck);
+                                restoredTrack.addAutomationKeyframe(fromCameraKeyframeDTO(kdto));
                             }
                             case "TimeKeyframe" -> {
-                                TimeKeyframe tk = new TimeKeyframe(kdto.name != null ? kdto.name : "Time Keyframe", kdto.time);
+                                UUID timeId = ParseUtils.uuidOrNull(kdto.id, "TimeKeyframe.id");
+                                TimeKeyframe tk = new TimeKeyframe(
+                                        timeId,
+                                        kdto.name != null ? kdto.name : "Time Keyframe",
+                                        kdto.time);
                                 tk.setWorldTimeTicks(kdto.worldTimeTicks);
                                 tk.setUseNaturalTime(kdto.useNaturalTime);
                                 tk.setSunElevation(kdto.sunElevation);
@@ -1224,10 +1210,15 @@ public class TimelineModelPersistence {
                                 restoredTrack.addAutomationKeyframe(tk);
                             }
                             case "WeatherKeyframe" -> {
-                                WeatherKeyframe wk = new WeatherKeyframe(kdto.name != null ? kdto.name : "Weather Keyframe", kdto.time);
-                                // ✅ 修复：先设为 CUSTOM 阻止 applyWeatherDefaults()，
+                                UUID weatherId = ParseUtils.uuidOrNull(kdto.id, "WeatherKeyframe.id");
+                                WeatherKeyframe wk = new WeatherKeyframe(
+                                        weatherId != null ? weatherId : UUID.randomUUID(),
+                                        kdto.name != null ? kdto.name : "Weather Keyframe",
+                                        kdto.time,
+                                        WeatherKeyframe.WeatherType.CUSTOM,
+                                        TimelineInterpolation.SMOOTH);
+                                // ✅ 修复：先以 CUSTOM 构造阻止 applyWeatherDefaults()，
                                 // 再逐个恢复参数，最后设置真正的 weatherType（不触发默认值覆盖）
-                                wk.setWeatherType(WeatherKeyframe.WeatherType.CUSTOM);
                                 if (kdto.weatherInterpolation != null) {
                                     ParseUtils.setEnumIfValid(kdto.weatherInterpolation, TimelineInterpolation.class, "TimelineInterpolation", wk::setInterpolation);
                                 }
@@ -1270,7 +1261,11 @@ public class TimelineModelPersistence {
                                 restoredTrack.addAutomationKeyframe(wk);
                             }
                             case "SeasonKeyframe" -> {
-                                SeasonKeyframe sk = new SeasonKeyframe(kdto.name != null ? kdto.name : "Season Keyframe", kdto.time);
+                                UUID seasonId = ParseUtils.uuidOrNull(kdto.id, "SeasonKeyframe.id");
+                                SeasonKeyframe sk = new SeasonKeyframe(
+                                        seasonId,
+                                        kdto.name != null ? kdto.name : "Season Keyframe",
+                                        kdto.time);
                                 if (kdto.seasonType != null) {
                                     ParseUtils.setEnumIfValid(kdto.seasonType, SeasonKeyframe.SeasonType.class, "SeasonType", sk::applySeasonPreset);
                                 }
@@ -2294,6 +2289,9 @@ public class TimelineModelPersistence {
     private static AutomationKeyframeDTO toCameraKeyframeDTO(CameraKeyframe ck) {
         AutomationKeyframeDTO kdto = new AutomationKeyframeDTO();
         kdto.type = ck.getType();
+        if (ck.getId() != null) {
+            kdto.id = ck.getId().toString();
+        }
         kdto.name = ck.getName();
         kdto.time = ck.getTime();
         kdto.position = Vec3DTO.from(ck.getPosition());
@@ -2314,7 +2312,11 @@ public class TimelineModelPersistence {
     }
 
     private static CameraKeyframe fromCameraKeyframeDTO(AutomationKeyframeDTO kdto) {
-        CameraKeyframe ck = new CameraKeyframe(kdto.name != null ? kdto.name : "Camera Keyframe", kdto.time);
+        UUID id = ParseUtils.uuidOrNull(kdto.id, "CameraKeyframe.id");
+        CameraKeyframe ck = new CameraKeyframe(
+                id,
+                kdto.name != null ? kdto.name : "Camera Keyframe",
+                kdto.time);
         if (kdto.position != null) ck.setPosition(new org.joml.Vector3f(kdto.position.x, kdto.position.y, kdto.position.z));
         if (kdto.rotation != null) ck.setRotation(new org.joml.Vector3f(kdto.rotation.x, kdto.rotation.y, kdto.rotation.z));
         if (kdto.fov != null) ck.setFov(kdto.fov);

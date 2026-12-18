@@ -82,7 +82,12 @@ public class CameraKeyframe implements TimelineSelectable {
     private float aperture;
     
     public CameraKeyframe(String name, float time) {
-        this.id = UUID.randomUUID();
+        this(UUID.randomUUID(), name, time);
+    }
+
+    /** Persistence / restore entry — keeps a stable identity across save/load. */
+    public CameraKeyframe(UUID id, String name, float time) {
+        this.id = id != null ? id : UUID.randomUUID();
         this.name = name;
         this.time = time;
         this.position = new Vector3f(0, 0, 0);

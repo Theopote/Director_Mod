@@ -177,7 +177,12 @@ public class SeasonKeyframe implements TimelineSelectable, Comparable<SeasonKeyf
     // ========== 构造函数 ==========
     
     public SeasonKeyframe(String name, float time) {
-        this.id = UUID.randomUUID();
+        this(UUID.randomUUID(), name, time);
+    }
+
+    /** Persistence / restore entry — keeps a stable identity across save/load. */
+    public SeasonKeyframe(UUID id, String name, float time) {
+        this.id = id != null ? id : UUID.randomUUID();
         this.name = name;
         this.time = Float.isFinite(time) ? Math.max(0f, time) : 0f;
     }
