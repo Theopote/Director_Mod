@@ -133,7 +133,7 @@ public class TimelineTrack {
             clipSoundCollector.collectAndAddSoundEvents(clip);
         }
         if (ownerModel != null) {
-            ownerModel.markDurationDirty();
+            ownerModel.markDurationDirtyAndReconcile();
         }
         return true;
     }
@@ -202,7 +202,7 @@ public class TimelineTrack {
             clip.setParentTrack(null); // 清除父引用
             clipRangeIndexDirty = true;
             if (ownerModel != null) {
-                ownerModel.markDurationDirty();
+                ownerModel.markDurationDirtyAndReconcile();
             }
         }
     }
@@ -212,7 +212,7 @@ public class TimelineTrack {
             clipOrderDirty = true;
             clipRangeIndexDirty = true;
             if (ownerModel != null) {
-                ownerModel.markDurationDirty();
+                ownerModel.markDurationDirtyAndReconcile();
             }
         }
     }

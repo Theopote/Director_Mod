@@ -905,7 +905,7 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
         if (track != null && track.getOwnerModel() == this) {
             track.setOwnerModel(null);
         }
-        markDurationDirty(); // 轨道移除可能影响总时长
+        markDurationDirtyAndReconcile(); // 轨道移除可能缩短有效时长
         notifyModelChanged("track_removed"); // ⭐ 通知监听器轨道已移除
         trackPlaybackListener.onTrackRemoved(track);
     }
@@ -1163,23 +1163,41 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
      * <p>★ 功能：当片段的长度超过预定义的时长时，总时长自动扩张到片段的末尾
      */
     public float getDuration() {
+        refreshDurationCache();
+        // Effective duration is max(user floor, clip extent). Do not permanently raise the user
+        // floor on expand — otherwise deleting the longest clip cannot shrink the timeline.
+        // Playhead / In-Out correction belongs in {@link #reconcilePlaybackBounds()}, not this getter.
+        return Math.max(this.duration, this.cachedDynamicDuration);
+    }
+
+    private void refreshDurationCache() {
         if (isDurationDirty) {
             this.cachedDynamicDuration = calculateDynamicDuration();
             this.isDurationDirty = false;
         }
-        // Effective duration is max(user floor, clip extent). Do not permanently raise the user
-        // floor on expand — otherwise deleting the longest clip cannot shrink the timeline.
-        float effective = Math.max(this.duration, this.cachedDynamicDuration);
-        if (currentTime > effective) {
-            currentTime = effective;
-        }
+    }
+
+    /**
+     * After structural edits that may shrink effective duration, clamp playhead and In/Out through
+     * normal state paths so Seek / edit-context revisions stay consistent.
+     */
+    public void reconcilePlaybackBounds() {
+        float effective = getDuration();
+        boolean pointsChanged = false;
         if (inPoint != null && inPoint > effective) {
             inPoint = effective;
+            pointsChanged = true;
         }
         if (outPoint != null && outPoint > effective) {
             outPoint = effective;
+            pointsChanged = true;
         }
-        return effective;
+        if (pointsChanged) {
+            markDirty();
+        }
+        if (currentTime > effective) {
+            setCurrentTime(effective);
+        }
     }
     
     /**
@@ -1249,6 +1267,12 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
      */
     public void markDurationDirty() {
         this.isDurationDirty = true;
+    }
+
+    /** Marks duration dirty and reconciles playhead / In-Out if the effective length shrank. */
+    public void markDurationDirtyAndReconcile() {
+        markDurationDirty();
+        reconcilePlaybackBounds();
     }
     
     /**

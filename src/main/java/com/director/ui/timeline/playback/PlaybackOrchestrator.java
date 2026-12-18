@@ -143,6 +143,8 @@ public final class PlaybackOrchestrator {
      * 从 paused → playing 时调用
      */
     private void onPlay() {
+        // Drop any debt accumulated before this play edge (e.g. pause/resume between render ticks).
+        clearPlaybackDebt();
         runSubsystem("audio playback start", () -> TimelineAudioController.getInstance().update());
         if (LOGGER.isTraceEnabled()) {
             LOGGER.trace("[PlaybackOrchestrator] 播放开始");
@@ -177,17 +179,12 @@ public final class PlaybackOrchestrator {
         boolean canLoop = allowLoop && model.isLoopEnabled()
                 && Float.isFinite(loopLength) && loopLength >= MIN_LOOP_LENGTH_SECONDS;
 
-        // Playhead outside the legal range is a Seek correction, not a continuous PlaybackWindow.
-        boolean rangeSeek = false;
+        // Outside-range playhead: Seek this frame only; resume normal advancement next tick.
         if (previousTime < rangeStart || previousTime > rangeEnd) {
             float seekTarget = previousTime < rangeStart ? rangeStart : rangeEnd;
             model.setCurrentTime(seekTarget);
-            previousTime = model.getCurrentTime();
-            rangeSeek = true;
-            if (deltaSeconds <= 0f || !model.isPlaying()) {
-                sampleEnvironment(previousTime);
-                return actorEvents;
-            }
+            sampleEnvironment(seekTarget);
+            return actorEvents;
         }
 
         float newTime = previousTime + deltaSeconds * speed;
@@ -195,7 +192,6 @@ public final class PlaybackOrchestrator {
             newTime = previousTime;
         }
         if (newTime < rangeStart) {
-            // Still below In after correction — seek only, no gap window.
             model.setCurrentTime(rangeStart);
             sampleEnvironment(rangeStart);
             return actorEvents;
@@ -209,7 +205,7 @@ public final class PlaybackOrchestrator {
         if (reachedEnd) {
             if (canLoop) {
                 var audio = TimelineAudioController.getInstance();
-                if (!rangeSeek && previousTime < rangeEnd) {
+                if (previousTime < rangeEnd) {
                     audio.playWindow(previousTime, rangeEnd, false);
                     actorEvents.add(new PlaybackWindow(previousTime, rangeEnd, false));
                 }
@@ -223,7 +219,6 @@ public final class PlaybackOrchestrator {
                     wraps++;
                 }
                 if (remaining >= loopLength) {
-                    // Budget exceeded: keep playhead correct, do not silently invent event windows.
                     float skipped = remaining;
                     remaining = remaining % loopLength;
                     LOGGER.warn(
@@ -231,10 +226,7 @@ public final class PlaybackOrchestrator {
                                     + "degrading: stop playback after snapping (skipped ~{}s of cycles)",
                             MAX_LOOP_WRAPS_PER_TICK, skipped);
                     newTime = rangeStart + remaining;
-                    if (remaining > 0f) {
-                        audio.playWindow(rangeStart, newTime, true);
-                        actorEvents.add(new PlaybackWindow(rangeStart, newTime, true));
-                    }
+                    emitLoopHeadWindow(audio, actorEvents, rangeStart, newTime);
                     model.advancePlaybackTime(newTime);
                     model.setPlaying(false);
                     clearPlaybackDebt();
@@ -242,16 +234,13 @@ public final class PlaybackOrchestrator {
                     return actorEvents;
                 }
                 newTime = rangeStart + remaining;
-                if (remaining > 0f || wraps == 0) {
-                    audio.playWindow(rangeStart, newTime, true);
-                    actorEvents.add(new PlaybackWindow(rangeStart, newTime, true));
-                }
+                emitLoopHeadWindow(audio, actorEvents, rangeStart, newTime);
                 if (LOGGER.isTraceEnabled()) {
                     LOGGER.trace("[PlaybackOrchestrator] 播放循环，回到开始 (时间: {}s)", newTime);
                 }
             } else {
                 newTime = rangeEnd;
-                if (!rangeSeek && previousTime < rangeEnd) {
+                if (previousTime < rangeEnd) {
                     TimelineAudioController.getInstance().playWindow(previousTime, newTime, false);
                     actorEvents.add(new PlaybackWindow(previousTime, newTime, false));
                 }
@@ -263,15 +252,34 @@ public final class PlaybackOrchestrator {
             }
         }
 
-        if (!wrapped && !rangeSeek && newTime >= previousTime && model.isPlaying()) {
+        if (!wrapped && newTime >= previousTime && model.isPlaying()) {
             TimelineAudioController.getInstance().playWindow(previousTime, newTime, false);
         }
-        if (!wrapped && !rangeSeek && newTime > previousTime) {
+        if (!wrapped && newTime > previousTime) {
             actorEvents.add(new PlaybackWindow(previousTime, newTime, false));
         }
         model.advancePlaybackTime(newTime);
         sampleEnvironment(newTime);
         return actorEvents;
+    }
+
+    /**
+     * After full-cycle wraps, remaining==0 still needs an In landing window (includeStart)
+     * so In-point discrete events are not skipped.
+     */
+    private static void emitLoopHeadWindow(
+            TimelineAudioController audio,
+            List<PlaybackWindow> actorEvents,
+            float rangeStart,
+            float newTime) {
+        if (newTime > rangeStart) {
+            audio.playWindow(rangeStart, newTime, true);
+            actorEvents.add(new PlaybackWindow(rangeStart, newTime, true));
+        } else {
+            // Exact integer cycles (or Out-exact fold): land on In with includeStart.
+            audio.playWindow(rangeStart, rangeStart, true);
+            actorEvents.add(new PlaybackWindow(rangeStart, rangeStart, true));
+        }
     }
 
     private void sampleEnvironment(float sampledTime) {

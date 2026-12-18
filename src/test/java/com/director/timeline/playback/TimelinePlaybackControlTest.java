@@ -198,15 +198,45 @@ class TimelinePlaybackControlTest {
     }
 
     @Test
-    void rangeSeekDoesNotEmitGapAsPlaybackWindow() {
+    void rangeSeekDoesNotEmitGapAsPlaybackWindow() throws Exception {
         model.setInPoint(5f);
         model.setOutPoint(10f);
         model.setCurrentTime(2f); // outside; setInPoint would seek, but simulate orphaned playhead
         model.setPlaying(true);
         long seekBefore = model.getAudioSeekRevision();
-        orchestrator.tick(0.05f);
-        assertTrue(model.getCurrentTime() >= 5f);
+        var advance = PlaybackOrchestrator.class.getDeclaredMethod("advanceTime", float.class, boolean.class);
+        advance.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        var windows = (java.util.List<?>) advance.invoke(orchestrator, 0.05f, true);
+        assertEquals(5f, model.getCurrentTime(), 1e-4f);
+        assertTrue(windows.isEmpty(), "seek-only frame must not emit a playback window");
         assertTrue(model.getAudioSeekRevision() > seekBefore, "outside-range correction must seek");
+
+        // Next frame resumes normal advancement from the corrected playhead.
+        @SuppressWarnings("unchecked")
+        var next = (java.util.List<?>) advance.invoke(orchestrator, 0.1f, true);
+        assertEquals(5.1f, model.getCurrentTime(), 1e-4f);
+        assertEquals(1, next.size(), "normal advance after seek must emit its own window");
+    }
+
+    @Test
+    void exactLoopLandingEmitsIncludeStartWindowAtIn() throws Exception {
+        model.setInPoint(1f);
+        model.setOutPoint(2f);
+        model.setLoopEnabled(true);
+        model.setCurrentTime(1.9f);
+        model.setPlaying(true);
+        var advance = PlaybackOrchestrator.class.getDeclaredMethod("advanceTime", float.class, boolean.class);
+        advance.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        var windows = (java.util.List<com.director.timeline.playback.entity.ActorEventSources.PlaybackWindow>)
+                advance.invoke(orchestrator, 0.1f, true);
+        assertEquals(1f, model.getCurrentTime(), 1e-4f);
+        assertFalse(windows.isEmpty());
+        var last = windows.getLast();
+        assertEquals(1f, last.from(), 1e-4f);
+        assertEquals(1f, last.to(), 1e-4f);
+        assertTrue(last.loopStart(), "exact cycle must land with includeStart at In");
     }
 
     @Test

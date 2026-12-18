@@ -30,7 +30,7 @@ public class TimeKeyframe implements TimelineSelectable {
      * <ul>
      *   <li>DEFAULT：使用轨道默认插值类型</li>
      *   <li>LINEAR：线性插值</li>
-     *   <li>CATMULL_ROM：Catmull-Rom 平滑样条插值</li>
+     *   <li>CATMULL_ROM：运行时映射为 smoothstep 缓动（历史命名；非几何 Catmull-Rom 样条）</li>
      *   <li>BEZIER：贝塞尔曲线插值</li>
      *   <li>STEP：阶梯插值（保持值）</li>
      * </ul>

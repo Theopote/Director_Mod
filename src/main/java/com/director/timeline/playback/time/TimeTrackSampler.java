@@ -278,16 +278,18 @@ public final class TimeTrackSampler {
         return switch (interpolation) {
             case STEP -> 0f; // 保持左关键帧的值
             case LINEAR -> t; // 线性，不处理
-            case CATMULL_ROM -> smoothstep(t); // 平滑缓入缓出
+            // Historical name: UI/persistence label is CATMULL_ROM, but runtime applies smoothstep
+            // easing between the two bracketing keys (not a geometric 4-point Catmull-Rom spline).
+            case CATMULL_ROM -> smoothstep(t);
             case BEZIER -> smootherstep(t); // 更平滑的五次曲线（模拟贝塞尔的平滑度）
             default -> smoothstep(t); // DEFAULT 已在上层处理，但作为安全后备
         };
     }
 
     /**
-     * Smoothstep 函数（用于 Catmull-Rom 平滑插值）
-     * 
-     * <p>输入 x (0~1)，输出三次平滑的插值系数
+     * Smoothstep easing used when TimeInterpolation.CATMULL_ROM is selected.
+     *
+     * <p>Input x in [0,1]; cubic ease-in-out. Not a geometric Catmull-Rom spline.
      */
     private float smoothstep(float x) {
         return x * x * (3.0f - 2.0f * x);

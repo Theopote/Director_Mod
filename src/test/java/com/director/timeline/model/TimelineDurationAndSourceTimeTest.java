@@ -39,11 +39,33 @@ class TimelineDurationAndSourceTimeTest {
         model.markDurationDirty();
         model.setCurrentTime(12f);
         assertEquals(15f, model.getDuration(), 1e-4f);
+        long seekBefore = model.getAudioSeekRevision();
+        long editBefore = model.getActorEditContextRevision();
 
         track.removeClip(clip);
-        model.markDurationDirty();
         assertEquals(1f, model.getDuration(), 1e-4f);
         assertEquals(1f, model.getCurrentTime(), 1e-4f);
+        assertTrue(model.getAudioSeekRevision() > seekBefore, "shrink must notify seek revision");
+        assertTrue(model.getActorEditContextRevision() > editBefore);
+    }
+
+    @Test
+    void getDurationDoesNotSilentlyMutatePlayhead() {
+        var model = new TimelineModel(new TimelineViewportState(), false);
+        model.setSuppressPersistenceWrites(true);
+        model.setDuration(20f);
+        model.setCurrentTime(15f);
+        long seekBefore = model.getAudioSeekRevision();
+
+        // setDuration marks dirty but does not reconcile — getter must stay pure.
+        model.setDuration(5f);
+        assertEquals(5f, model.getDuration(), 1e-4f);
+        assertEquals(15f, model.getCurrentTime(), 1e-4f);
+        assertEquals(seekBefore, model.getAudioSeekRevision());
+
+        model.reconcilePlaybackBounds();
+        assertEquals(5f, model.getCurrentTime(), 1e-4f);
+        assertTrue(model.getAudioSeekRevision() > seekBefore);
     }
 
     @Test

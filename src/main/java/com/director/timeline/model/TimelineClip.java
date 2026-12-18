@@ -578,6 +578,9 @@ public class TimelineClip {
         if (keyframe.getTime() < 0 || keyframe.getTime() > clipLength) {
             return false;
         }
+        // Deterministic same-time policy: TreeSet orders by time only, so a second key at the
+        // same timestamp would be rejected. Replace the existing slot instead of silently dropping.
+        removeVisibilityKeyframeAt(keyframe.getTime());
         return visibilityKeyframes.add(keyframe);
     }
     

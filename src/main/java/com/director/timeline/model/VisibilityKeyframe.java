@@ -158,6 +158,9 @@ public final class VisibilityKeyframe implements Comparable<VisibilityKeyframe> 
     
     @Override
     public int compareTo(VisibilityKeyframe other) {
+        // Time-only ordering: TimelineClip allows at most one visibility key per timestamp
+        // (addVisibilityKeyframe replaces on collision). Do not add secondary keys here —
+        // floor/ceiling probes construct throwaway instances for time lookup.
         return Float.compare(this.time, other.time);
     }
     

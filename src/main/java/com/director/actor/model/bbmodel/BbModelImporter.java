@@ -105,7 +105,7 @@ public final class BbModelImporter {
         RigDefinition rig = new RigDefinition(rigId, displayName, bones);
         int atlasWidth = bbModel.resolution == null ? 64 : Math.max(1, bbModel.resolution.width);
         int atlasHeight = bbModel.resolution == null ? 64 : Math.max(1, bbModel.resolution.height);
-        Map<String, Path> extractedTextures = extractTextures(bbModel.textures, modelId, warnings);
+        TextureExtraction extractedTextures = extractTextures(bbModel.textures, modelId, warnings);
         try {
             List<BoneCuboid> cuboids = buildCuboids(
                     elementsByUuid,
@@ -114,26 +114,24 @@ public final class BbModelImporter {
                     defaultBlockStateId,
                     modelId,
                     bbModel.textures,
-                    extractedTextures,
+                    extractedTextures.byKey(),
                     atlasWidth,
                     atlasHeight,
                     warnings);
             CustomModelDefinition model = new CustomModelDefinition(modelId, displayName, rigId, cuboids);
 
             return new BbModelImportResult(
-                    rig, model, List.copyOf(warnings), Map.copyOf(extractedTextures), atlasWidth, atlasHeight);
+                    rig, model, List.copyOf(warnings), Map.copyOf(extractedTextures.byKey()), atlasWidth, atlasHeight);
         } catch (RuntimeException failure) {
-            // Importer owns these files until a result is returned to the editing command.
-            for (Path path : extractedTextures.values()) {
-                if (path == null) continue;
-                try {
-                    Files.deleteIfExists(path);
-                } catch (IOException ignored) {
-                    // Best-effort cleanup on failed import.
-                }
-            }
+            // Restore prior bytes for overwritten paths; delete only files this import created.
+            rollbackTextureWrites(extractedTextures.written(), extractedTextures.priorBytes());
             throw failure;
         }
+    }
+
+    /** Paths written during extract plus any prior content restored on import failure. */
+    record TextureExtraction(Map<String, Path> byKey, List<Path> written, Map<Path, byte[]> priorBytes) {
+        static final TextureExtraction EMPTY = new TextureExtraction(Map.of(), List.of(), Map.of());
     }
 
     private record OutlinerLayout(
@@ -330,23 +328,29 @@ public final class BbModelImporter {
         return cuboids;
     }
 
-    private static Map<String, Path> extractTextures(List<BbModelFile.Texture> textures, String modelId, List<String> warnings) {
+    /**
+     * Extracts textures under the model-owned directory. Overwrites backup prior bytes so a later
+     * import failure can restore foreign/previous content instead of deleting it.
+     */
+    static TextureExtraction extractTextures(List<BbModelFile.Texture> textures, String modelId, List<String> warnings) {
         Map<String, Path> extracted = new LinkedHashMap<>();
+        Map<Path, byte[]> priorBytes = new LinkedHashMap<>();
+        List<Path> written = new ArrayList<>();
         if (textures == null || textures.isEmpty()) {
-            return extracted;
+            return TextureExtraction.EMPTY;
         }
 
         Path outputRoot = textureOutputRoot(modelId);
         if (outputRoot == null) {
             warnings.add("无法保存贴图：未检测到世界存档目录（贴图数据已解析但未写入磁盘）");
-            return extracted;
+            return TextureExtraction.EMPTY;
         }
 
         try {
             Files.createDirectories(outputRoot);
         } catch (IOException e) {
             warnings.add("无法创建贴图目录：" + e.getMessage());
-            return extracted;
+            return TextureExtraction.EMPTY;
         }
 
         for (BbModelFile.Texture texture : textures) {
@@ -362,14 +366,59 @@ public final class BbModelImporter {
             String safeTextureKey = sanitizeTextureFileName(textureKey);
             Path target = outputRoot.resolve(safeTextureKey + ".png");
             try {
-                Files.write(target, pngBytes);
+                if (Files.exists(target) && !priorBytes.containsKey(target)) {
+                    priorBytes.put(target, Files.readAllBytes(target));
+                }
+                writeTextureAtomically(target, pngBytes);
+                written.add(target);
                 // Key by sanitized id so warmup/loadFromWorld lookups match the on-disk file name.
                 extracted.put(safeTextureKey, target);
             } catch (IOException e) {
                 warnings.add("贴图 \"" + textureKey + "\" 写入失败：" + e.getMessage());
+                rollbackTextureWrites(written, priorBytes);
+                return TextureExtraction.EMPTY;
             }
         }
-        return extracted;
+        return new TextureExtraction(Map.copyOf(extracted), List.copyOf(written), Map.copyOf(priorBytes));
+    }
+
+    private static void writeTextureAtomically(Path target, byte[] pngBytes) throws IOException {
+        Path temporary = Files.createTempFile(target.getParent(), "director-bbmodel-texture-", ".tmp");
+        try {
+            Files.write(temporary, pngBytes);
+            try {
+                Files.move(temporary, target,
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            } catch (java.nio.file.AtomicMoveNotSupportedException unsupported) {
+                Files.move(temporary, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(temporary);
+        }
+    }
+
+    /** Restores prior content for overwritten paths; deletes only paths that did not previously exist. */
+    static void rollbackTextureWrites(List<Path> written, Map<Path, byte[]> priorBytes) {
+        if (written == null) {
+            return;
+        }
+        for (int i = written.size() - 1; i >= 0; i--) {
+            Path path = written.get(i);
+            if (path == null) {
+                continue;
+            }
+            byte[] prior = priorBytes != null ? priorBytes.get(path) : null;
+            try {
+                if (prior != null) {
+                    Files.write(path, prior);
+                } else {
+                    Files.deleteIfExists(path);
+                }
+            } catch (IOException rollbackFailure) {
+                LOGGER.warn("[BbModelImporter] texture rollback failed for {}: {}", path, rollbackFailure.toString());
+            }
+        }
     }
 
     private static Path textureOutputRoot(String modelId) {
