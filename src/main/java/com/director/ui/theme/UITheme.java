@@ -28,6 +28,7 @@ public class UITheme {
     public static void setUiScale(float scale) {
         if (Float.isFinite(scale)) {
             uiScale = Math.clamp(scale, 0.75f, 2.0f);
+            Spacing.BUTTON_HEIGHT = scaledButtonHeight();
         }
     }
 
@@ -36,7 +37,7 @@ public class UITheme {
     }
 
     public static float scaledButtonHeight() {
-        return Math.round(Spacing.BUTTON_HEIGHT * uiScale);
+        return Math.round(Spacing.BASE_BUTTON_HEIGHT * uiScale);
     }
     
     // ==================== 颜色主题 ====================
@@ -191,10 +192,12 @@ public class UITheme {
         public static final float ELEMENT_SPACING_HORIZONTAL = 6.0f;  // 左右按钮之间
         public static final float ELEMENT_SPACING_VERTICAL = 6.0f;    // 上下元素之间
         
-        // 按钮尺寸（按实际默认字号 16px + 上下各 3px padding = 22px 推算，与 ImGui getFrameHeight 对齐）
+        // 按钮尺寸（100% 基准为 16px + 上下各 3px padding = 22px，与 ImGui getFrameHeight 对齐）
         public static final float BUTTON_PADDING_X = 6.0f;  // 按钮文字左右内边距，等于元素间距
         public static final float BUTTON_PADDING_Y = 3.0f;  // 上下内边距，适配 16px 主字体
-        public static final float BUTTON_HEIGHT = FontSize.DEFAULT + BUTTON_PADDING_Y * 2.0f;
+        public static final float BASE_BUTTON_HEIGHT = FontSize.DEFAULT + BUTTON_PADDING_Y * 2.0f;
+        /** 当前生效按钮高度（非 final，随 {@link UITheme#setUiScale(float)} 动态更新，使全项目按钮自动适配界面缩放）。 */
+        public static volatile float BUTTON_HEIGHT = BASE_BUTTON_HEIGHT;
 
         /** 纯图标或图标为主的紧凑按钮（工具栏图标模式、时间线播放键），减小内边距使字形在正方形容器内尽量占满 */
         public static final float ICON_BUTTON_PADDING_X = 2.0f;

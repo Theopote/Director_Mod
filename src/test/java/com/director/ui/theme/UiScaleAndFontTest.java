@@ -21,9 +21,10 @@ class UiScaleAndFontTest {
         assertEquals(15.0f, UITheme.FontSize.LATIN_OPTICAL, 1e-5f);
         assertEquals(
                 UITheme.FontSize.DEFAULT + UITheme.Spacing.BUTTON_PADDING_Y * 2.0f,
-                UITheme.Spacing.BUTTON_HEIGHT,
+                UITheme.Spacing.BASE_BUTTON_HEIGHT,
                 1e-5f
         );
+        assertEquals(UITheme.Spacing.BASE_BUTTON_HEIGHT, UITheme.Spacing.BUTTON_HEIGHT, 1e-5f);
     }
 
     @Test
@@ -40,7 +41,7 @@ class UiScaleAndFontTest {
     }
 
     @Test
-    void configValidatesUiScalePresetsAndThemeScalesHelpers() {
+    void configValidatesUiScalePresetsAndThemeScalesButtonHeightDynamically() {
         for (float preset : DirectorConfig.UI_SCALE_PRESETS) {
             assertTrue(DirectorConfig.isValidUiScale(preset));
         }
@@ -50,6 +51,10 @@ class UiScaleAndFontTest {
 
         UITheme.setUiScale(1.25f);
         assertEquals(1.25f, UITheme.getUiScale(), 1e-5f);
-        assertEquals(Math.round(UITheme.Spacing.BUTTON_HEIGHT * 1.25f), UITheme.scaledButtonHeight(), 1e-5f);
+        assertEquals(Math.round(UITheme.Spacing.BASE_BUTTON_HEIGHT * 1.25f), UITheme.scaledButtonHeight(), 1e-5f);
+        assertEquals(UITheme.scaledButtonHeight(), UITheme.Spacing.BUTTON_HEIGHT, 1e-5f);
+
+        UITheme.setUiScale(1.5f);
+        assertEquals(Math.round(UITheme.Spacing.BASE_BUTTON_HEIGHT * 1.5f), UITheme.Spacing.BUTTON_HEIGHT, 1e-5f);
     }
 }

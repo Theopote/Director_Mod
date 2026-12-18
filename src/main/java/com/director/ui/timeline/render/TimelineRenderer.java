@@ -75,8 +75,12 @@ public class TimelineRenderer {
     // 时间线轨道尺寸从 UITheme 中获取，保持UI规范统一
     private static final float TRACK_HEIGHT = UITheme.Spacing.TIMELINE_TRACK_HEIGHT;
     private static final float TRACK_GAP = UITheme.Spacing.TIMELINE_TRACK_GAP;
-    private static final float RULER_HEIGHT = UITheme.Spacing.BUTTON_HEIGHT - 2f;  // 时间刻度高度比按钮低2px
     private static final float RULER_BOTTOM_PADDING = UITheme.Spacing.SMALL;
+
+    /** 时间刻度高度动态跟随当前缩放后的按钮高度（比按钮低 2px）。 */
+    private static float rulerHeight() {
+        return Math.max(16f, UITheme.Spacing.BUTTON_HEIGHT - 2f);
+    }
     private static final float DEFAULT_LEFT_LABEL_WIDTH = TimelineDividerHandler.getDefaultLeftLabelWidth();
     // LEFT_LABEL_MIN 和 LEFT_LABEL_MAX 现在由 TimelineDividerHandler 管理
     @SuppressWarnings("unused")
@@ -893,7 +897,8 @@ public class TimelineRenderer {
         float labelWidth = dividerHandler.getLeftLabelWidth();
         float contentX = winX + labelWidth;
         float contentW = Math.max(0f, winW - labelWidth);
-        float rulerBottom = winY + RULER_HEIGHT;
+        float rulerH = rulerHeight();
+        float rulerBottom = winY + rulerH;
         float headerBottom = winY + getHeaderHeight();
 
         // 背景块
@@ -905,7 +910,7 @@ public class TimelineRenderer {
         drawList.addText(winX + TRACK_LABEL_TEXT_OFFSET, winY + 6, TimelineColors.COLOR_TEXT_MEDIUM,
                 DirectorI18n.translate(DirectorLang.Timeline.TRACKS_HEADER));
 
-        rulerRenderer.renderRuler(drawList, contentX, winY, contentW, RULER_HEIGHT);
+        rulerRenderer.renderRuler(drawList, contentX, winY, contentW, rulerH);
     }
 
     /**
@@ -1693,8 +1698,8 @@ public class TimelineRenderer {
     
     public static float getTrackHeight() { return TRACK_HEIGHT; }
     public static float getTrackGap() { return TRACK_GAP; }
-    public static float getRulerHeight() { return RULER_HEIGHT; }
-    public static float getHeaderHeight() { return RULER_HEIGHT + RULER_BOTTOM_PADDING; }
+    public static float getRulerHeight() { return rulerHeight(); }
+    public static float getHeaderHeight() { return rulerHeight() + RULER_BOTTOM_PADDING; }
     public static float getLeftLabelWidth() {
         return leftLabelWidth;
     }
