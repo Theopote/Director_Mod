@@ -32,6 +32,7 @@ public final class CameraHudOverlayRenderer {
 
         renderCameraViewportOverlay(context, screenW, screenH);
         CameraPathEditController.getInstance().renderHudOverlay(context);
+        InteractionHintRenderer.renderDragReadoutHud(context);
     }
 
     private static void renderCameraViewportOverlay(DrawContext context, int screenW, int screenH) {

@@ -175,24 +175,7 @@ public class GizmoRenderer {
                     }
                 }
 
-                // ✅ v4.8: 角点手柄已移至 SelectionOverlayRenderer，不再在此处渲染
-                // 避免双层角点标记（橙+黄）的问题
-                // 角点标记由 SelectionOverlayRenderer.drawCornerHandles() 在 Ctrl 按下时统一管理
-
-                // 渲染 ResizeHandle（BOUNDS 类型使用新的 ResizeHandle）
-                // 注意：对于框选工具（BoxSelectTool），面手柄由 SelectionOverlayRenderer 统一渲染为白色
-                // 这里不再渲染面手柄，避免重复渲染
-                // 其他工具如果需要 ResizeHandle，可以在这里渲染
-                if (context.getType() == GizmoType.BOUNDS) {
-                    // 框选工具的面手柄由 SelectionOverlayRenderer 渲染，这里跳过
-                    // 如果需要为其他工具渲染 ResizeHandle，可以在这里添加条件判断
-                    // try {
-                    //     renderResizeHandles(posMat, vcp, time);
-                    //     LOGGER.debug("[GizmoRenderer] ✅ ResizeHandle 渲染完成");
-                    // } catch (Exception e) {
-                    //     LOGGER.error("[GizmoRenderer] ❌ 渲染 ResizeHandle 失败", e);
-                    // }
-                }
+                // 选区面中心调整手柄由 InteractionHintRenderer 统一渲染（双 Pass 遮挡 + 轴向着色 + 悬停面高亮）
 
             }
             // Rendering and picking use the same explicit mode.
@@ -632,41 +615,5 @@ public class GizmoRenderer {
             case Y -> new float[]{0.45f, 0.95f, 0.25f, 0.8f}; // 鲜绿色
             case Z -> new float[]{0.25f, 0.50f, 0.95f, 0.8f}; // 鲜蓝色
         };
-    }
-
-    /**
-     * 渲染 ResizeHandle（面手柄和角点手柄）
-     */
-    @SuppressWarnings("unused")
-    private void renderResizeHandles(Matrix4f posMat, VertexConsumerProvider vcp, double time) {
-        VertexConsumer lineConsumer = vcp.getBuffer(RenderLayer.getLines());
-
-        List<com.director.client.gizmo.handles.ResizeHandle> resizeHandles =
-                controller.getResizeHandles();
-
-        for (com.director.client.gizmo.handles.ResizeHandle handle : resizeHandles) {
-            // 只渲染面手柄，不渲染角点手柄
-            if (handle.getHandleType() != com.director.client.gizmo.handles.ResizeHandle.Type.FACE) {
-                continue; // 跳过角点手柄
-            }
-            
-            float[] color;
-            // 面手柄：青色
-            color = new float[]{0.2f, 0.8f, 1.0f, 0.9f};
-
-            // 检查是否激活或悬停
-            GizmoHandle hovered = controller.getHoveredHandle();
-            if (hovered == handle || handle.isDragging()) {
-                // 高亮显示
-                color = new float[]{1.0f, 1.0f, 1.0f, 1.0f};
-                if (handle.isDragging()) {
-                    // 激活时脉冲效果
-                    color[3] *= (1.0f + 0.3f * (float) Math.sin(time * 10.0));
-                }
-            }
-
-            // 绘制手柄（使用 SelectionRenderer 的统一方法）
-            OverlayRenderHelper.drawHandle(lineConsumer, posMat, handle.getPosition(), color, handle.isDragging());
-        }
     }
 }

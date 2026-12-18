@@ -104,6 +104,162 @@ public final class OverlayRenderHelper {
         }
     }
 
+    /**
+     * 纯色实心手柄填充（需 POSITION_COLOR 顶点格式，如 {@link RenderLayers#getGizmoFillVisible()}）。
+     */
+    public static void drawSolidHandlePositionColor(VertexConsumer consumer, Matrix4f matrix, Vec3d pos,
+                                                    float[] color, boolean active, double distanceScale) {
+        if (consumer == null || pos == null || color == null || color.length < 4) {
+            return;
+        }
+
+        float size = handleWorldSize(active, distanceScale);
+        double halfSize = size / 2.0;
+        populateCorners(
+            pos.x - halfSize, pos.y - halfSize, pos.z - halfSize,
+            pos.x + halfSize, pos.y + halfSize, pos.z + halfSize
+        );
+
+        float alpha = Math.min(1.0f, Math.max(0.0f, color[3]));
+        for (int[] face : CUBE_FACES) {
+            emitPositionColorQuad(
+                consumer, matrix,
+                CORNERS[face[0]], CORNERS[face[1]], CORNERS[face[2]], CORNERS[face[3]],
+                color[0], color[1], color[2], alpha
+            );
+        }
+    }
+
+    /**
+     * 为手柄绘制略微外扩的深色对比描边线框，保证在亮/暗方块背景前均清晰可辨。
+     */
+    public static void drawHandleHalo(VertexConsumer consumer, Matrix4f matrix, Vec3d pos,
+                                      float[] color, boolean active, double distanceScale) {
+        if (consumer == null || pos == null || color == null || color.length < 4) {
+            return;
+        }
+
+        float size = handleWorldSize(active, distanceScale) * 1.08f;
+        drawWireCube(consumer, matrix, pos, size, color[0], color[1], color[2],
+                Math.min(1.0f, Math.max(0.0f, color[3])));
+    }
+
+    /**
+     * 绘制选区指定面的半透明高亮面片（POSITION_COLOR 顶点格式），沿法线微移以避免与方块面 Z-fighting。
+     */
+    public static void drawFaceHighlightQuad(VertexConsumer consumer, Matrix4f matrix, Box box,
+                                             int faceIndex, Vec3d camPos, float[] color, double normalOffset) {
+        if (consumer == null || matrix == null || box == null || camPos == null || color == null || color.length < 4) {
+            return;
+        }
+        float alpha = Math.min(1.0f, Math.max(0.0f, color[3]));
+        if (alpha <= 0.001f) {
+            return;
+        }
+
+        Vec3d[] quad = faceQuadCorners(box, faceIndex, camPos, normalOffset);
+        emitPositionColorQuad(consumer, matrix, quad[0], quad[1], quad[2], quad[3],
+                color[0], color[1], color[2], alpha);
+    }
+
+    /**
+     * 绘制选区指定面的高亮边框线。
+     */
+    public static void drawFaceBorder(VertexConsumer consumer, Matrix4f matrix, Box box,
+                                      int faceIndex, Vec3d camPos, float[] color, double normalOffset) {
+        if (consumer == null || matrix == null || box == null || camPos == null || color == null || color.length < 4) {
+            return;
+        }
+        float alpha = Math.min(1.0f, Math.max(0.0f, color[3]));
+        if (alpha <= 0.001f) {
+            return;
+        }
+
+        Vec3d[] q = faceQuadCorners(box, faceIndex, camPos, normalOffset);
+        for (int i = 0; i < 4; i++) {
+            Vec3d p0 = q[i];
+            Vec3d p1 = q[(i + 1) & 3];
+            consumer.vertex(matrix, (float) p0.x, (float) p0.y, (float) p0.z)
+                    .color(color[0], color[1], color[2], alpha)
+                    .normal(0, 1, 0);
+            consumer.vertex(matrix, (float) p1.x, (float) p1.y, (float) p1.z)
+                    .color(color[0], color[1], color[2], alpha)
+                    .normal(0, 1, 0);
+        }
+    }
+
+    private static Vec3d[] faceQuadCorners(Box box, int faceIndex, Vec3d camPos, double normalOffset) {
+        double minX = box.minX - camPos.x;
+        double minY = box.minY - camPos.y;
+        double minZ = box.minZ - camPos.z;
+        double maxX = box.maxX - camPos.x;
+        double maxY = box.maxY - camPos.y;
+        double maxZ = box.maxZ - camPos.z;
+
+        return switch (faceIndex) {
+            case 0 -> new Vec3d[]{ // +X
+                new Vec3d(maxX + normalOffset, minY, minZ),
+                new Vec3d(maxX + normalOffset, maxY, minZ),
+                new Vec3d(maxX + normalOffset, maxY, maxZ),
+                new Vec3d(maxX + normalOffset, minY, maxZ)
+            };
+            case 1 -> new Vec3d[]{ // -X
+                new Vec3d(minX - normalOffset, minY, maxZ),
+                new Vec3d(minX - normalOffset, maxY, maxZ),
+                new Vec3d(minX - normalOffset, maxY, minZ),
+                new Vec3d(minX - normalOffset, minY, minZ)
+            };
+            case 2 -> new Vec3d[]{ // +Y
+                new Vec3d(minX, maxY + normalOffset, minZ),
+                new Vec3d(minX, maxY + normalOffset, maxZ),
+                new Vec3d(maxX, maxY + normalOffset, maxZ),
+                new Vec3d(maxX, maxY + normalOffset, minZ)
+            };
+            case 3 -> new Vec3d[]{ // -Y
+                new Vec3d(minX, minY - normalOffset, maxZ),
+                new Vec3d(minX, minY - normalOffset, minZ),
+                new Vec3d(maxX, minY - normalOffset, minZ),
+                new Vec3d(maxX, minY - normalOffset, maxZ)
+            };
+            case 4 -> new Vec3d[]{ // +Z
+                new Vec3d(minX, minY, maxZ + normalOffset),
+                new Vec3d(maxX, minY, maxZ + normalOffset),
+                new Vec3d(maxX, maxY, maxZ + normalOffset),
+                new Vec3d(minX, maxY, maxZ + normalOffset)
+            };
+            case 5 -> new Vec3d[]{ // -Z
+                new Vec3d(maxX, minY, minZ - normalOffset),
+                new Vec3d(minX, minY, minZ - normalOffset),
+                new Vec3d(minX, maxY, minZ - normalOffset),
+                new Vec3d(maxX, maxY, minZ - normalOffset)
+            };
+            default -> new Vec3d[]{
+                new Vec3d(maxX + normalOffset, minY, minZ),
+                new Vec3d(maxX + normalOffset, maxY, minZ),
+                new Vec3d(maxX + normalOffset, maxY, maxZ),
+                new Vec3d(maxX + normalOffset, minY, maxZ)
+            };
+        };
+    }
+
+    private static void emitPositionColorQuad(VertexConsumer consumer, Matrix4f matrix,
+                                              MutableVec3d p1, MutableVec3d p2, MutableVec3d p3, MutableVec3d p4,
+                                              float r, float g, float b, float a) {
+        consumer.vertex(matrix, (float) p1.x, (float) p1.y, (float) p1.z).color(r, g, b, a);
+        consumer.vertex(matrix, (float) p2.x, (float) p2.y, (float) p2.z).color(r, g, b, a);
+        consumer.vertex(matrix, (float) p3.x, (float) p3.y, (float) p3.z).color(r, g, b, a);
+        consumer.vertex(matrix, (float) p4.x, (float) p4.y, (float) p4.z).color(r, g, b, a);
+    }
+
+    private static void emitPositionColorQuad(VertexConsumer consumer, Matrix4f matrix,
+                                              Vec3d p1, Vec3d p2, Vec3d p3, Vec3d p4,
+                                              float r, float g, float b, float a) {
+        consumer.vertex(matrix, (float) p1.x, (float) p1.y, (float) p1.z).color(r, g, b, a);
+        consumer.vertex(matrix, (float) p2.x, (float) p2.y, (float) p2.z).color(r, g, b, a);
+        consumer.vertex(matrix, (float) p3.x, (float) p3.y, (float) p3.z).color(r, g, b, a);
+        consumer.vertex(matrix, (float) p4.x, (float) p4.y, (float) p4.z).color(r, g, b, a);
+    }
+
     private static void drawWireCube(VertexConsumer consumer, Matrix4f matrix, Vec3d pos, float size,
                                      float r, float g, float b, float a) {
         double halfSize = size / 2.0;
