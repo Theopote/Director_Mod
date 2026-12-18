@@ -25,6 +25,8 @@ import imgui.type.ImString;
 
 public final class ActorTrackPropertyAdapter implements IPropertyAdapter<TimelineTrack> {
     private final InlineNotice createNotice = new InlineNotice();
+    private final ImString trackNameBuffer = new ImString("", 256);
+    private TimelineTrack lastTrack;
     @Override
     public Class<TimelineTrack> getTargetType() {
         return TimelineTrack.class;
@@ -41,12 +43,23 @@ public final class ActorTrackPropertyAdapter implements IPropertyAdapter<Timelin
         if (model == null) return false;
         UITheme.title(ActorPropertyAdapterI18n.tr("gui.director.actor.track.title"));
         if (Card.begin("actorTrack.basic", ActorPropertyAdapterI18n.tr("gui.director.actor.track.section_basic"))) {
-        var name = new ImString(track.getName(), 256);
+        if (lastTrack != track) {
+            trackNameBuffer.set(track.getName() != null ? track.getName() : "");
+            lastTrack = track;
+        }
         ImGui.beginDisabled(track.isLocked());
         PropertyRow.field(TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineTrack.TRACK_NAME));
-        if (ImGui.inputText("##actor_track_track_name",
-                name, ImGuiInputTextFlags.EnterReturnsTrue) && !name.get().isBlank() && !name.get().equals(track.getName())) {
-            TimelineCommandBridge.execute(new RenameTrackCommand(model, track, name.get().strip()));
+        ImGui.inputText("##actor_track_track_name", trackNameBuffer);
+        boolean trackNameActive = ImGui.isItemActive();
+        if (ImGui.isItemDeactivatedAfterEdit()) {
+            String stripped = trackNameBuffer.get() == null ? "" : trackNameBuffer.get().strip();
+            if (!stripped.isBlank() && !stripped.equals(track.getName())) {
+                TimelineCommandBridge.execute(new RenameTrackCommand(model, track, stripped));
+            } else {
+                trackNameBuffer.set(track.getName() != null ? track.getName() : "");
+            }
+        } else if (!trackNameActive && track.getName() != null && !track.getName().equals(trackNameBuffer.get())) {
+            trackNameBuffer.set(track.getName());
         }
         ImGui.endDisabled();
         PropertyRow.label(ActorPropertyAdapterI18n.tr("gui.director.actor.track.mute"));

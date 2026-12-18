@@ -38,15 +38,14 @@ public final class ActorPoseClipPropertyAdapter implements IPropertyAdapter<Acto
                 : com.director.actor.ActorRegistryManager.getInstance().getActor(owner.getActorRef().getActorId()).orElse(null);
         boolean supported = com.director.actor.ActorBehaviorCapabilities.supportsLegacyPose(actor);
         ImGui.textWrapped(ActorPropertyAdapterI18n.tr("gui.director.actor.pose_edit.sampling_hint"));
-        if (!supported) ImGui.textWrapped(ActorPropertyAdapterI18n.tr("gui.director.actor.pose_edit.unsupported"));
+        if (!supported) com.director.ui.feedback.InlineNotice.draw(com.director.ui.feedback.InlineNotice.Level.WARNING, ActorPropertyAdapterI18n.tr("gui.director.actor.pose_edit.unsupported"));
         if (!source.getKeyframes().isEmpty()) ImGui.textWrapped(ActorPropertyAdapterI18n.tr("gui.director.actor.pose_edit.keys_hint"));
         ImGui.beginDisabled(!supported);
         UITheme.title(getAdapterName());
 
         if (Card.begin("actor_pose_clip.section_basic", ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.SECTION_BASIC))) {
-            ImGui.text(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.START_FMT, clip.getStartTime()));
-            ImGui.text(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.END_FMT, clip.getEndTime()));
-            ImGui.text(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.DURATION_FMT, clip.getLength()));
+            PropertyRow.value("时间范围", String.format(java.util.Locale.ROOT, "%.2fs → %.2fs", clip.getStartTime(), clip.getEndTime()));
+            PropertyRow.value("持续时长", String.format(java.util.Locale.ROOT, "%.2fs", clip.getLength()));
         }
         Card.end();
 
@@ -96,17 +95,17 @@ public final class ActorPoseClipPropertyAdapter implements IPropertyAdapter<Acto
             ImGui.textWrapped(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Pose.ARM_RANGE_HINT));
             String leftArm = ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Pose.LEFT_ARM);
             String rightArm = ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Pose.RIGHT_ARM);
-            radSlider(leftArm + " Pitch##poseLeftArmPitch",
+            radSlider(leftArm + " 俯仰##poseLeftArmPitch",
                     clip.getLeftArmPitch(), clip::setLeftArmPitch);
-            radSlider(leftArm + " Yaw##poseLeftArmYaw",
+            radSlider(leftArm + " 偏航##poseLeftArmYaw",
                     clip.getLeftArmYaw(), clip::setLeftArmYaw);
-            radSlider(leftArm + " Roll##poseLeftArmRoll",
+            radSlider(leftArm + " 翻滚##poseLeftArmRoll",
                     clip.getLeftArmRoll(), clip::setLeftArmRoll);
-            radSlider(rightArm + " Pitch##poseRightArmPitch",
+            radSlider(rightArm + " 俯仰##poseRightArmPitch",
                     clip.getRightArmPitch(), clip::setRightArmPitch);
-            radSlider(rightArm + " Yaw##poseRightArmYaw",
+            radSlider(rightArm + " 偏航##poseRightArmYaw",
                     clip.getRightArmYaw(), clip::setRightArmYaw);
-            radSlider(rightArm + " Roll##poseRightArmRoll",
+            radSlider(rightArm + " 翻滚##poseRightArmRoll",
                     clip.getRightArmRoll(), clip::setRightArmRoll);
         }
         Card.end();
@@ -133,7 +132,7 @@ public final class ActorPoseClipPropertyAdapter implements IPropertyAdapter<Acto
         String imguiId      = id >= 0 ? label.substring(id)    : "##";
         PropertyRow.field(displayLabel);
         boolean changed = ImGui.sliderFloat(imguiId, degrees, -90.0f, 90.0f,
-                "%.1f deg");
+                "%.1f");
         if (changed) setter.set((float) Math.toRadians(degrees[0]));
         gesture.observe(label,changed);
         return changed;

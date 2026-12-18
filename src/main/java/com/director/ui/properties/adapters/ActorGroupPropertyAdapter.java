@@ -28,6 +28,7 @@ public final class ActorGroupPropertyAdapter implements IPropertyAdapter<ActorGr
     private final float[] spacingDraft = {1};
     private final float[] stepDraft = {0};
     private boolean editingDraft;
+    private boolean confirmDeleteGroup;
     private String error = "";
     private void commit(ActorGroup group, com.director.ui.actor.ActorProjectEditing.GroupState next) {
         try {
@@ -58,15 +59,18 @@ public final class ActorGroupPropertyAdapter implements IPropertyAdapter<ActorGr
 
         var model = com.director.core.DirectorServices.get().containerTimeline().getTimelineModel();
         boolean readOnly = model == null || model.isPlaying() || model.isScrubbing();
-        if (draftOwner != group) { memberSearch.set(""); error = ""; }
+        if (draftOwner != group) { memberSearch.set(""); error = ""; confirmDeleteGroup = false; }
         if (draftOwner != group || !editingDraft || readOnly) {
             draftOwner = group;
             nameDraft.set(group.getName()); spacingDraft[0] = group.getFormationSpacing(); stepDraft[0] = group.getDelayStepSeconds();
         }
         editingDraft = false;
         boolean changed = false;
-        ImGui.beginDisabled(readOnly);
         UITheme.title(getAdapterName());
+        if (readOnly) {
+            com.director.ui.feedback.InlineNotice.drawReason(model == null ? "未加载时间线项目" : model.isPlaying() ? "时间线正在播放，暂停后可编辑" : "正在拖动时间线播放头");
+        }
+        ImGui.beginDisabled(readOnly);
 
         if (Card.begin("actor_group.section_basic", ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.SECTION_BASIC))) {
             PropertyRow.field(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.NAME));
@@ -91,7 +95,7 @@ public final class ActorGroupPropertyAdapter implements IPropertyAdapter<ActorGr
             }
 
             PropertyRow.field(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Group.SPACING));
-            ImGui.sliderFloat("##groupFormationSpacing", spacingDraft, 0.1f, 12.0f, "%.1f blocks");
+            ImGui.sliderFloat("##groupFormationSpacing", spacingDraft, 0.1f, 12.0f, "%.1f");
             editingDraft |= ImGui.isItemActive();
             if (ImGui.isItemDeactivatedAfterEdit()) { commit(group, com.director.ui.actor.ActorProjectEditing.GroupState.capture(group).withSpacing(spacingDraft[0])); changed = true; }
 
@@ -176,7 +180,8 @@ public final class ActorGroupPropertyAdapter implements IPropertyAdapter<ActorGr
                             group, com.director.actor.action.ActorActionType.IDLE, 0);
                     for (int i = 0; i < triggers.size(); i++) {
                         var trigger = triggers.get(i);
-                        String name = registry.getActor(trigger.actorId()).map(Actor::getName).orElse(trigger.actorId().toString());
+                        String name = registry.getActor(trigger.actorId()).map(Actor::getName)
+                                .orElse("未知演员 (" + trigger.actorId().toString().substring(0, 8) + ")");
                         String trackName;
                         try {
                             trackName = model == null ? memberText("no_track") :
@@ -188,31 +193,38 @@ public final class ActorGroupPropertyAdapter implements IPropertyAdapter<ActorGr
                     ImGui.treePop();
                 }
                 var members = group.getActorIds();
-                for (UUID actorId : members) {
-                    String label = registry.getActor(actorId)
-                            .map(Actor::getName)
-                            .orElse(actorId.toString());
-                    int index = members.indexOf(actorId);
-                    ImGui.textWrapped((index + 1) + ". " + label);
-                    ImGui.beginDisabled(index == 0);
-                    boolean up = ImGui.smallButton(memberText("up") + "##memberUp" + actorId);
-                    ImGui.endDisabled(); ImGui.sameLine();
-                    ImGui.beginDisabled(index == members.size() - 1);
-                    boolean down = ImGui.smallButton(memberText("down") + "##memberDown" + actorId);
-                    ImGui.endDisabled();
-                    if (up || down) {
-                        try {
-                            com.director.ui.actor.ActorProjectEditing.moveMember(model, registry, group, actorId, up ? -1 : 1);
-                            error = ""; changed = true;
-                        } catch (IllegalArgumentException failure) { error = failure.getMessage(); }
-                        break;
+                boolean scrollableMembers = members.size() > 5;
+                boolean openMembers = !scrollableMembers || ImGui.beginChild("##group_members_list", 0f, UITheme.scaled(180f), true);
+                if (openMembers) {
+                    for (int index = 0; index < members.size(); index++) {
+                        UUID actorId = members.get(index);
+                        String label = registry.getActor(actorId)
+                                .map(Actor::getName)
+                                .orElse("未知演员 (" + actorId.toString().substring(0, 8) + ")");
+                        ImGui.textWrapped((index + 1) + ". " + label);
+                        ImGui.beginDisabled(index == 0);
+                        boolean up = ImGui.smallButton(memberText("up") + "##memberUp" + actorId);
+                        ImGui.endDisabled(); ImGui.sameLine();
+                        ImGui.beginDisabled(index == members.size() - 1);
+                        boolean down = ImGui.smallButton(memberText("down") + "##memberDown" + actorId);
+                        ImGui.endDisabled();
+                        if (up || down) {
+                            try {
+                                com.director.ui.actor.ActorProjectEditing.moveMember(model, registry, group, actorId, up ? -1 : 1);
+                                error = ""; changed = true;
+                            } catch (IllegalArgumentException failure) { error = failure.getMessage(); }
+                            break;
+                        }
+                        ImGui.sameLine();
+                        if (ImGui.smallButton(Icons.DELETE + "##removeGroupActor" + actorId)) {
+                            com.director.ui.actor.ActorProjectEditing.setMembership(model, registry, group, actorId, false);
+                            changed = true;
+                            break;
+                        }
                     }
-                    ImGui.sameLine();
-                    if (ImGui.button(Icons.DELETE + "##removeGroupActor" + actorId)) {
-                        com.director.ui.actor.ActorProjectEditing.setMembership(model, registry, group, actorId, false);
-                        changed = true;
-                        break;
-                    }
+                }
+                if (scrollableMembers) {
+                    ImGui.endChild();
                 }
             }
         } finally {
@@ -221,15 +233,32 @@ public final class ActorGroupPropertyAdapter implements IPropertyAdapter<ActorGr
 
         var projectAdapter=com.director.ui.properties.PropertyAdapterRegistry.getAdapterFor((Object)"ACTOR_PROJECT");
         if(projectAdapter instanceof ActorProjectPropertyAdapter project) project.renderGroupCommands(group);
-        if(ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.DELETE_GROUP))) {
-            com.director.ui.actor.ActorProjectEditing.deleteGroup(model, ActorRegistryManager.getInstance(), group, () -> {
-                com.director.core.DirectorServices.get().uiSelection().clearSelection();
-                com.director.ui.properties.PropertyContextService.get().clear();
-            });
-            changed=true;
+        if (!confirmDeleteGroup) {
+            if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.DELETE_GROUP))) {
+                confirmDeleteGroup = true;
+            }
+        } else {
+            float[] danger = UITheme.toFloatArrayPublic(UITheme.Semantic.DANGER);
+            ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, danger[0], danger[1], danger[2], danger[3]);
+            try {
+                if (ImGui.button("确认删除分组##confirmDeleteGroup")) {
+                    confirmDeleteGroup = false;
+                    com.director.ui.actor.ActorProjectEditing.deleteGroup(model, ActorRegistryManager.getInstance(), group, () -> {
+                        com.director.core.DirectorServices.get().uiSelection().clearSelection();
+                        com.director.ui.properties.PropertyContextService.get().clear();
+                    });
+                    changed = true;
+                }
+            } finally {
+                ImGui.popStyleColor();
+            }
+            ImGui.sameLine();
+            if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.CANCEL) + "##cancelDeleteGroup")) {
+                confirmDeleteGroup = false;
+            }
         }
         ImGui.endDisabled();
-        if (!error.isEmpty()) ImGui.textWrapped(error);
+        if (!error.isEmpty()) com.director.ui.feedback.InlineNotice.draw(com.director.ui.feedback.InlineNotice.Level.ERROR, error);
         return changed;
     }
 }

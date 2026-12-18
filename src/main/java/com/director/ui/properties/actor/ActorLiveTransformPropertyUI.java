@@ -179,7 +179,8 @@ public final class ActorLiveTransformPropertyUI {
                     EntityLookAtClip.TargetMode.WORLD_POINT,
                     EntityLookAtClip.TargetMode.CAMERA, EntityLookAtClip.TargetMode.ENTITY_UUID
             };
-            if (ImGui.combo(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LiveTransform.TARGET_MODE) + "##actorLiveLookAtMode",
+            com.director.ui.properties.PropertyRow.field(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LiveTransform.TARGET_MODE));
+            if (ImGui.combo("##actorLiveLookAtMode",
                     lookAtModeIndex, new String[]{ActorPropertyAdapterI18n.liveLookAtModeLabels()[0],
                             ActorPropertyAdapterI18n.liveLookAtModeLabels()[1],
                             ActorPropertyAdapterI18n.lookAtModeLabel(EntityLookAtClip.TargetMode.ENTITY_UUID)})) {
@@ -191,8 +192,10 @@ public final class ActorLiveTransformPropertyUI {
                 var targetId = lookSource == null ? null : lookSource.getTargetEntityUuid();
                 String preview = targetId == null
                         ? ActorPropertyAdapterI18n.tr("gui.director.actor.look_at.choose_actor")
-                        : registry.getActor(targetId).map(com.director.actor.Actor::getName).orElse(targetId.toString());
-                if(ImGui.beginCombo(ActorPropertyAdapterI18n.tr("gui.director.actor.look_at.target_actor") + "##actorLiveLookActor", preview)) {
+                        : registry.getActor(targetId).map(com.director.actor.Actor::getName)
+                                .orElse("未知演员 (" + targetId.toString().substring(0, 8) + ")");
+                com.director.ui.properties.PropertyRow.field(ActorPropertyAdapterI18n.tr("gui.director.actor.look_at.target_actor"));
+                if(ImGui.beginCombo("##actorLiveLookActor", preview)) {
                     for(var candidate:registry.getAllActors()) {
                         ImGui.beginDisabled(candidate.getActorId().equals(actorId));
                         if(ImGui.selectable(candidate.getName()+"##lookActor"+candidate.getActorId())) {
@@ -208,7 +211,8 @@ public final class ActorLiveTransformPropertyUI {
             }
 
             float[] strength = {lookAtStrength.get()};
-            boolean strengthChanged = ImGui.sliderFloat(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LiveTransform.STRENGTH) + "##actorLiveLookAtStrength",
+            com.director.ui.properties.PropertyRow.field(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LiveTransform.STRENGTH));
+            boolean strengthChanged = ImGui.sliderFloat("##actorLiveLookAtStrength",
                     strength, 0f, 1f, "%.2f");
             if (strengthChanged) {
                 lookAtStrength.set(strength[0]);
@@ -233,7 +237,7 @@ public final class ActorLiveTransformPropertyUI {
         Card.end();
 
         if (gesture != null && !widgetRendered) cancelGesture();
-        if (!error.isEmpty()) ImGui.textWrapped(error);
+        if (!error.isEmpty()) com.director.ui.feedback.InlineNotice.draw(com.director.ui.feedback.InlineNotice.Level.ERROR, error);
         ImGui.spacing();
         ImGui.textDisabled(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LiveTransform.GIZMO_HINT));
         ImGui.endDisabled();

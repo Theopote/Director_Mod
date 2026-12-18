@@ -58,7 +58,7 @@ public final class ActorRouteClipPropertyAdapter implements IPropertyAdapter<Act
         var owner = source.getTimelineClip() == null ? null : source.getTimelineClip().getParentTrack();
         ImGui.textWrapped(ActorPropertyAdapterI18n.tr("gui.director.actor.movement.route_source"));
         if (model != null && com.director.ui.actor.pose.ActorMovementSource.transformOverridesRoute(owner, model.getCurrentTime()))
-            ImGui.textWrapped(ActorPropertyAdapterI18n.tr("gui.director.actor.movement.route_conflict"));
+            com.director.ui.feedback.InlineNotice.draw(com.director.ui.feedback.InlineNotice.Level.WARNING, ActorPropertyAdapterI18n.tr("gui.director.actor.movement.route_conflict"));
         int frame = ImGui.getFrameCount();
         if (session != null && (frame != lastFrame + 1 || !session.isCurrent(model, source))) {
             session.cancel(); session = null;
@@ -120,7 +120,7 @@ public final class ActorRouteClipPropertyAdapter implements IPropertyAdapter<Act
                 }
             }
             observe("duration");
-            if (!durationError.isEmpty()) ImGui.textWrapped(durationError);
+            if (!durationError.isEmpty()) com.director.ui.feedback.InlineNotice.draw(com.director.ui.feedback.InlineNotice.Level.ERROR, durationError);
             ImGui.textWrapped(ActorPropertyAdapterI18n.tr("gui.director.actor.route.duration_hint"));
             ImGui.text(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.WAYPOINT_COUNT_FMT,
                     clip.getWaypoints().size()));
@@ -144,7 +144,7 @@ public final class ActorRouteClipPropertyAdapter implements IPropertyAdapter<Act
             float[] speed = {clip.getSpeed()};
             PropertyRow.field(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Route.SPEED));
             if (ImGui.sliderFloat("##routeSpeed",
-                    speed, 0.05f, 20.0f, "%.2f blocks/s")) {
+                    speed, 0.05f, 20.0f, "%.2f /s")) {
                 clip.setSpeed(speed[0]);
             }
 
@@ -197,27 +197,34 @@ public final class ActorRouteClipPropertyAdapter implements IPropertyAdapter<Act
             if (Card.begin("actor_route_clip.section_waypoints", ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Route.SECTION_WAYPOINTS))) {
                 if (source.getSourcePathId() != null) ImGui.textWrapped(ActorPropertyAdapterI18n.tr("gui.director.actor.route.linked_hint"));
                 ImGui.beginDisabled(source.getSourcePathId() != null);
-                for (int i = 0; i < clip.getWaypoints().size(); i++) {
-                    Vector3f point = clip.getWaypoints().get(i);
-                    float[] xyz = {point.x, point.y, point.z};
-                    PropertyRow.label(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Route.WAYPOINT_FMT, i + 1));
-                    float buttonWidth = ImGui.calcTextSize(Icons.DELETE).x + 2f * ImGui.getStyle().getFramePadding().x;
-                    float available = ImGui.getContentRegionAvailX();
-                    float fieldWidth = available - buttonWidth - ImGui.getStyle().getItemSpacing().x;
-                    boolean inline = fieldWidth >= 72f;
-                    ImGui.setNextItemWidth(inline ? fieldWidth : -1f);
-                    if (ImGui.inputFloat3("##routePoint" + i, xyz)) {
-                        if (new Vector3f(xyz[0], xyz[1], xyz[2]).isFinite()) clip.setWaypoint(i, xyz[0], xyz[1], xyz[2]);
-                    }
-                    observe("point" + i);
-                    if (inline) ImGui.sameLine();
-                    ImGui.beginDisabled(clip.getWaypoints().size() <= 2);
-                    if (ImGui.button(Icons.DELETE + "##deleteRoutePoint" + i)) {
-                        clip.removeWaypoint(i);
+                boolean scrollableWaypoints = clip.getWaypoints().size() > 5;
+                boolean openWaypoints = !scrollableWaypoints || ImGui.beginChild("##route_waypoints_list", 0f, UITheme.scaled(180f), true);
+                if (openWaypoints) {
+                    for (int i = 0; i < clip.getWaypoints().size(); i++) {
+                        Vector3f point = clip.getWaypoints().get(i);
+                        float[] xyz = {point.x, point.y, point.z};
+                        PropertyRow.label(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Route.WAYPOINT_FMT, i + 1));
+                        float buttonWidth = ImGui.calcTextSize(Icons.DELETE).x + 2f * ImGui.getStyle().getFramePadding().x;
+                        float available = ImGui.getContentRegionAvailX();
+                        float fieldWidth = available - buttonWidth - ImGui.getStyle().getItemSpacing().x;
+                        boolean inline = fieldWidth >= UITheme.scaled(72f);
+                        ImGui.setNextItemWidth(inline ? fieldWidth : -1f);
+                        if (ImGui.inputFloat3("##routePoint" + i, xyz)) {
+                            if (new Vector3f(xyz[0], xyz[1], xyz[2]).isFinite()) clip.setWaypoint(i, xyz[0], xyz[1], xyz[2]);
+                        }
+                        observe("point" + i);
+                        if (inline) ImGui.sameLine();
+                        ImGui.beginDisabled(clip.getWaypoints().size() <= 2);
+                        if (ImGui.button(Icons.DELETE + "##deleteRoutePoint" + i)) {
+                            clip.removeWaypoint(i);
+                            ImGui.endDisabled();
+                            break;
+                        }
                         ImGui.endDisabled();
-                        break;
                     }
-                    ImGui.endDisabled();
+                }
+                if (scrollableWaypoints) {
+                    ImGui.endChild();
                 }
                 ImGui.beginDisabled(clip.getWaypoints().size() >= 2048);
                 if (ImGui.button(Icons.ADD + " "
@@ -244,7 +251,7 @@ public final class ActorRouteClipPropertyAdapter implements IPropertyAdapter<Act
             } catch (RuntimeException failure) { error = failure.getMessage(); session.cancel(); }
             session = null;
         }
-        if (!error.isEmpty()) ImGui.textWrapped(error);
+        if (!error.isEmpty()) com.director.ui.feedback.InlineNotice.draw(com.director.ui.feedback.InlineNotice.Level.ERROR, error);
         // Commands mark the model dirty; do not trigger per-frame inspector persistence.
         return false;
     }

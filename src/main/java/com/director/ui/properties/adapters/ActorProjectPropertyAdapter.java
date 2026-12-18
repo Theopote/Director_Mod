@@ -218,8 +218,21 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
                 return false;
             }
         
-            PropertyRow.field("搜索演员");
+            PropertyRow.label("搜索演员");
+            boolean hasQuery = !actorSearch.get().isEmpty();
+            float clearBtnSize = UITheme.Spacing.BUTTON_HEIGHT;
+            float spx = ImGui.getStyle().getItemSpacing().x;
+            ImGui.setNextItemWidth(hasQuery ? Math.max(UITheme.scaled(40f), ImGui.getContentRegionAvailX() - clearBtnSize - spx) : -1f);
             ImGui.inputText("##actorSearch", actorSearch);
+            if (hasQuery) {
+                ImGui.sameLine();
+                if (ImGui.button(com.director.ui.theme.Icons.CLOSE + "##clearActorSearch", clearBtnSize, clearBtnSize)) {
+                    actorSearch.set("");
+                }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip("清空搜索");
+                }
+            }
             PropertyRow.field("类型筛选");
             if (ImGui.beginCombo("##actorTypeFilter", actorTypeFilter == null ? "全部类型" : ActorPropertyAdapterI18n.actorTypeLabel(actorTypeFilter))) {
                 if (ImGui.selectable("全部类型", actorTypeFilter == null)) actorTypeFilter = null;
@@ -233,7 +246,7 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
                     .filter(actor -> (actor.getName() + " (" + ActorPropertyAdapterI18n.actorTypeLabel(actor.getType()) + ")")
                             .toLowerCase(java.util.Locale.ROOT).contains(query)).toList();
             if (filtered.isEmpty()) { ImGui.textDisabled("没有匹配的演员"); return false; }
-            ImGui.beginChild("##actorBrowserRows", 0, Math.clamp(ImGui.getContentRegionAvailY() * .6f, 100f, 320f), true);
+            ImGui.beginChild("##actorBrowserRows", 0, Math.clamp(ImGui.getContentRegionAvailY() * .6f, UITheme.scaled(100f), UITheme.scaled(320f)), true);
             try {
                 imgui.ImGuiListClipper.forEach(filtered.size(), new imgui.callback.ImListClipperCallback() {
                     @Override public void accept(int index) {
@@ -335,7 +348,7 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
 
     private void renderGroupPresetAuthoring(TimelineModel model, ActorGroup group) {
         String prefix = "gui.director.properties.adapter.actor.group_preset.";
-        if (!ImGui.treeNode(ActorPropertyAdapterI18n.tr(prefix + "title") + "##" + group.getGroupId())) return;
+        if (!Card.begin("actorProjectGroupPreset_" + group.getGroupId(), ActorPropertyAdapterI18n.tr(prefix + "title"), false)) { Card.end(); return; }
         try {
             var assets = com.director.actor.animation.asset.AnimationAssetLibrary.getInstance();
             var builtins = com.director.actor.animation.AnimationLibrary.getInstance();
@@ -375,7 +388,7 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
                 }
             } finally { ImGui.endDisabled(); }
             renderGroupResult("presets", group);
-        } finally { ImGui.treePop(); }
+        } finally { Card.end(); }
     }
 
     private void renderGroupActionAuthoring(ActorGroup group) {
@@ -596,23 +609,31 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
         Actor actor = actorOpt.get();
         boolean modified = false;
         
-        Card.begin("actorProperties", ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.ACTOR_PROPERTIES));
-
-        if (!actor.getActorId().equals(nameDraftActorId) || !actor.getName().equals(nameDraftSource)) {
+        if (Card.begin("actorProperties", ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.ACTOR_PROPERTIES))) {
+        try {
+        if (!actor.getActorId().equals(nameDraftActorId)) {
             nameDraftActorId = actor.getActorId();
             nameDraftSource = actor.getName();
             editingActorName.set(nameDraftSource);
         }
         PropertyRow.field(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.NAME));
-        if (ImGui.inputText("##actor_project_name", editingActorName, ImGuiInputTextFlags.EnterReturnsTrue)) {
-            String newName = editingActorName.get();
-            if (newName != null && !newName.isBlank() && !newName.equals(actor.getName())) {
+        ImGui.inputText("##actor_project_name", editingActorName);
+        boolean nameActive = ImGui.isItemActive();
+        if (ImGui.isItemDeactivatedAfterEdit()) {
+            String newName = editingActorName.get() == null ? "" : editingActorName.get().strip();
+            if (!newName.isBlank() && !newName.equals(actor.getName())) {
                 var timeline = DirectorServices.get().containerTimeline().getTimelineModel();
                 com.director.ui.actor.ActorPropertyEditing.rename(timeline, actor, newName);
                 nameDraftSource = actor.getName();
+                editingActorName.set(nameDraftSource);
                 modified = true;
                 LOGGER.debug("[ActorProjectPropertyAdapter] Actor name changed: {}", newName);
+            } else {
+                editingActorName.set(actor.getName());
             }
+        } else if (!nameActive && !actor.getName().equals(nameDraftSource)) {
+            nameDraftSource = actor.getName();
+            editingActorName.set(nameDraftSource);
         }
         
         // ---- Type ----
@@ -698,8 +719,12 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
         }
         
         ImGui.spacing();
-
-        Card.end();
+        } finally {
+            Card.end();
+        }
+        } else {
+            Card.end();
+        }
 
         modified |= renderSelectedActorGroups(actorRegistry, actor);
 
@@ -867,9 +892,10 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
         }
         var timeline = DirectorServices.get().containerTimeline().getTimelineModel();
         var registry = ActorRegistryManager.getInstance();
-        ImGui.beginDisabled(timeline == null || timeline.isPlaying() || timeline.isScrubbing());
+        boolean skinDisabled = timeline == null || timeline.isPlaying() || timeline.isScrubbing();
         boolean modified = false;
         if (!Card.begin("actorProject6", ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Skin.SECTION))) { Card.end(); return false; }
+        ImGui.beginDisabled(skinDisabled);
         try {
             boolean skinPreview = actor.getType() == ActorType.PLAYER || actor.getType() == ActorType.CUSTOM;
             if (!skinPreview) ImGui.textWrapped(ActorPropertyAdapterI18n.tr("gui.director.actor.identity.skin_unused"));
@@ -897,7 +923,6 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
             }
 
             if (!skinPreview && actor.getSkinFileName() == null) {
-                ImGui.endDisabled();
                 return modified;
             }
             String current = actor.getSkinFileName();
@@ -923,20 +948,19 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
             if (skinPreview) ImGui.sameLine();
 
             boolean hasSkin = actor.getSkinFileName() != null;
-            if (!hasSkin) {
-                ImGui.beginDisabled();
-            }
-            if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Skin.CLEAR))) {
-                UUID id = actor.getActorId();
-                com.director.ui.actor.ActorProjectEditing.appearance(timeline, registry, actor, com.director.ui.actor.ActorProjectEditing.Appearance.capture(actor).withSkin(null), () -> ActorSkinTextureManager.invalidate(id));
-                modified = true;
-            }
-            if (!hasSkin) {
+            ImGui.beginDisabled(!hasSkin);
+            try {
+                if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Skin.CLEAR)) && hasSkin) {
+                    UUID id = actor.getActorId();
+                    com.director.ui.actor.ActorProjectEditing.appearance(timeline, registry, actor, com.director.ui.actor.ActorProjectEditing.Appearance.capture(actor).withSkin(null), () -> ActorSkinTextureManager.invalidate(id));
+                    modified = true;
+                }
+            } finally {
                 ImGui.endDisabled();
             }
-            ImGui.endDisabled();
             return modified;
         } finally {
+            ImGui.endDisabled();
             Card.end();
         }
     }
@@ -1063,14 +1087,15 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
             openCreateActorPopup();
         }
 
-        if (ImGui.beginPopupModal(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.POPUP_CREATE))) {
+        var viewport = ImGui.getMainViewport();
+        ImGui.setNextWindowPos(viewport.getCenterX(), viewport.getCenterY(), imgui.flag.ImGuiCond.Appearing, 0.5f, 0.5f);
+        if (ImGui.beginPopupModal(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.POPUP_CREATE),
+                imgui.flag.ImGuiWindowFlags.AlwaysAutoResize)) {
             ImGui.text(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.CREATE_NEW_ACTOR));
             ImGui.separator();
 
             PropertyRow.field(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.NAME));
-            if (ImGui.inputText("##actor_project_create_name", newActorName, ImGuiInputTextFlags.EnterReturnsTrue)) {
-                // Enter key pressed, but we'll handle it in the Create button
-            }
+            boolean submitOnEnter = ImGui.inputText("##actor_project_create_name", newActorName, ImGuiInputTextFlags.EnterReturnsTrue);
             
             // Type combo
             String currentTypeName = ActorPropertyAdapterI18n.actorTypeLabel(newActorType);
@@ -1095,7 +1120,7 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
             ImGui.separator();
             
             // Buttons
-            if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.CREATE))) {
+            if (submitOnEnter || ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.CREATE))) {
                 String name = newActorName.get().strip();
                 if (name.isBlank()) {
                     createError = ActorPropertyAdapterI18n.tr("gui.director.actor.identity.name_required");

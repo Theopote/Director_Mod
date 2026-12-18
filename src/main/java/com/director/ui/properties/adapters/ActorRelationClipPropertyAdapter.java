@@ -61,9 +61,8 @@ public final class ActorRelationClipPropertyAdapter implements IPropertyAdapter<
         UITheme.title(getAdapterName());
 
         if (Card.begin("actor_relation_clip.section_basic", ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.SECTION_BASIC))) {
-            ImGui.text(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.START_FMT, clip.getStartTime()));
-            ImGui.text(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.END_FMT, clip.getEndTime()));
-            ImGui.text(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.DURATION_FMT, clip.getLength()));
+            PropertyRow.value("时间范围", String.format(java.util.Locale.ROOT, "%.2fs → %.2fs", clip.getStartTime(), clip.getEndTime()));
+            PropertyRow.value("持续时长", String.format(java.util.Locale.ROOT, "%.2fs", clip.getLength()));
         }
         Card.end();
 
@@ -113,7 +112,7 @@ public final class ActorRelationClipPropertyAdapter implements IPropertyAdapter<
                 PropertyRow.field(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Relation.ANGLE));
                 if (ImGui.sliderFloat("##relationAngle",
                         angle, -180.0f, 180.0f,
-                        "%.1f deg")) {
+                        "%.1f")) {
                     clip.setAngle(angle[0]);
                     changed = true;
                 }
@@ -124,7 +123,7 @@ public final class ActorRelationClipPropertyAdapter implements IPropertyAdapter<
             if (relationType == ActorRelationClip.RelationType.CIRCLE_AROUND) {
                 float[] speed = {clip.getAngularSpeed()};
                 PropertyRow.field(ActorPropertyAdapterI18n.tr("gui.director.actor.behavior.angular_speed"));
-                boolean speedChanged = ImGui.sliderFloat("##relationAngularSpeed", speed, -360f, 360f, "%.1f deg/s");
+                boolean speedChanged = ImGui.sliderFloat("##relationAngularSpeed", speed, -360f, 360f, "%.1f /s");
                 if (speedChanged) clip.setAngularSpeed(speed[0]);
                 gesture.observe("angularSpeed", speedChanged);
             }
@@ -199,10 +198,8 @@ public final class ActorRelationClipPropertyAdapter implements IPropertyAdapter<
                 gesture.requestCommit();
             }
 
-            if (clip.getTargetActorId() != null) {
-                ImGui.textDisabled(ActorPropertyAdapterI18n.tr(
-                        DirectorLang.Properties.AdapterActor.Relation.TARGET_ACTOR_UUID_FMT,
-                        clip.getTargetActorId().toString()));
+            if (clip.getTargetActorId() != null && findActorById(actors, clip.getTargetActorId()) == null) {
+                ImGui.textDisabled("目标演员缺失 (" + clip.getTargetActorId().toString().substring(0, 8) + ")");
             }
         }
         Card.end();
