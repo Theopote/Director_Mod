@@ -2681,6 +2681,7 @@
   "gui.director.actor.path.finish_scrub": "请先结束拖动播放头再修改路径",
   "gui.director.actor.path.bad_time": "当前时间无效，请重置播放头",
   "gui.director.actor.path.locked_edit": "路径已锁定，请先解锁再重命名或删除",
+  "gui.director.actor.path.in_use": "路径仍被时间线路线片段引用，请先解除绑定后再删除",
   "gui.director.actor.path.tool_inactive": "路径工具需要已加载的世界。请进入存档后再选择路径。",
   "gui.director.actor.path.need_anchors": "请先准备至少两个锚点，并选择可编辑的目标",
   "gui.director.actor.route.unavailable": "请先暂停播放，并选择未锁定的有效演员路线。",

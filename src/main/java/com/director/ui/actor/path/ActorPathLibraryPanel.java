@@ -58,12 +58,12 @@ public final class ActorPathLibraryPanel {
             deleteConfirmPopupOpen = false; lastError = "";
         }
         // 在独立“路径”标签页中直接展开，避免点进 Tab 后还要二次展开
-        String readOnlyReason = mutationReason(null);
+        String readOnlyReason = editReason(null);
         if (!readOnlyReason.isEmpty()) {
             InlineNotice.draw(InlineNotice.Level.WARNING, readOnlyReason);
         }
         if (selectedPathId != null && library.get(selectedPathId) == null) selectedPathId = null;
-        if (renamingPathId != null && (library.get(renamingPathId) == null || !mutationReason(library.get(renamingPathId)).isEmpty()))
+        if (renamingPathId != null && (library.get(renamingPathId) == null || !editReason(library.get(renamingPathId)).isEmpty()))
             renamingPathId = null;
 
         ImGui.beginDisabled(!readOnlyReason.isEmpty());
@@ -148,15 +148,15 @@ public final class ActorPathLibraryPanel {
         float nameWidth = wrapped ? Math.max(1, available) : Math.max(1, available - controlsWidth - spacing);
         if (ImGui.selectable(label, selected, 0, nameWidth, 0)) {
             selectedPathId = path.getId();
-            String reason = mutationReason(path);
+            String reason = editReason(path);
             lastError = reason.isEmpty() ? openLibraryPath(path.getId()) : reason;
         }
         if (ImGui.isItemHovered()) {
-            String reason = mutationReason(path);
+            String reason = editReason(path);
             ImGui.setTooltip(label + (reason.isEmpty() ? "" : "\n" + reason));
         }
         if (!wrapped) ImGui.sameLine();
-        ImGui.beginDisabled(!mutationReason(null).isEmpty());
+        ImGui.beginDisabled(!editReason(null).isEmpty());
         if (iconButton(path.isLocked() ? Icons.LOCK : Icons.UNLOCK, "##lock")) {
             boolean becomingLocked = !path.isLocked();
             boolean changed = edit(model -> ActorPathEditing.setLocked(model, viewLibrary, path, becomingLocked, ActorPathController.librarySaver()));
@@ -164,39 +164,47 @@ public final class ActorPathLibraryPanel {
                 ActorPathController.getInstance().onPathRemovedFromLibrary(path.getId());
             }
         }
-        disabledTooltip(null, ActorPropertyAdapterI18n.tr(
+        disabledTooltip(ActorPropertyAdapterI18n.tr(
                 path.isLocked()
                         ? DirectorLang.Properties.AdapterActor.PathLibrary.UNLOCK
                         : DirectorLang.Properties.AdapterActor.PathLibrary.LOCK
-        ));
+        ), editReason(null));
 
         ImGui.sameLine();
         if (iconButton(path.isVisible() ? Icons.VISIBLE : Icons.INVISIBLE, "##visible")) {
             edit(model -> ActorPathEditing.setVisible(model, viewLibrary, path, !path.isVisible(), ActorPathController.librarySaver()));
         }
-        disabledTooltip(null, ActorPropertyAdapterI18n.tr(
+        disabledTooltip(ActorPropertyAdapterI18n.tr(
                 path.isVisible()
                         ? DirectorLang.Properties.AdapterActor.PathLibrary.HIDE
                         : DirectorLang.Properties.AdapterActor.PathLibrary.SHOW
-        ));
+        ), editReason(null));
 
         ImGui.endDisabled();
         if (!wrapped || available >= controlsWidth)
             ImGui.sameLine();
-        ImGui.beginDisabled(!mutationReason(path).isEmpty());
+        ImGui.beginDisabled(!editReason(path).isEmpty());
         if (iconButton(Icons.EDIT, "##rename")) {
             renamingPathId = path.getId();
             renameBuffer.set(path.getName());
         }
-        disabledTooltip(path, ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.PathLibrary.RENAME));
+        disabledTooltip(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.PathLibrary.RENAME),
+                editReason(path));
+        ImGui.endDisabled();
         ImGui.sameLine();
+        ImGui.beginDisabled(!deleteReason(path).isEmpty());
         if (iconButton(Icons.DELETE, "##delete")) openDeleteConfirmPopup(path.getId());
-        disabledTooltip(path, ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.PathLibrary.DELETE));
+        disabledTooltip(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.PathLibrary.DELETE),
+                deleteReason(path));
         ImGui.endDisabled();
     }
 
-    private String mutationReason(ActorPathDefinition path) {
-        return ActorPathEditAvailability.reason(viewModel, path);
+    private String editReason(ActorPathDefinition path) {
+        return ActorPathEditAvailability.editReason(viewModel, path);
+    }
+
+    private String deleteReason(ActorPathDefinition path) {
+        return ActorPathEditAvailability.deleteReason(viewModel, path);
     }
 
     private String openLibraryPath(UUID pathId) {
@@ -217,10 +225,9 @@ public final class ActorPathLibraryPanel {
         return "";
     }
 
-    private void disabledTooltip(ActorPathDefinition path, String action) {
+    private void disabledTooltip(String action, String reason) {
         if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
-            String reason = mutationReason(path);
-            ImGui.setTooltip(reason.isEmpty() ? action : reason);
+            ImGui.setTooltip(reason == null || reason.isEmpty() ? action : reason);
         }
     }
 
@@ -271,7 +278,7 @@ public final class ActorPathLibraryPanel {
                     ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.PathLibrary.DELETE_WARNING));
             ImGui.separator();
 
-            String reason = path == null ? "路径已删除" : mutationReason(path);
+            String reason = path == null ? "路径已删除" : deleteReason(path);
             if (!reason.isEmpty()) ImGui.textWrapped(reason);
             ImGui.beginDisabled(!reason.isEmpty());
             if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.DELETE), 100, 0)) {

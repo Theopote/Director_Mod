@@ -83,8 +83,9 @@ public final class ActorProjectEditing {
         TimelineCommandBridge.execute(new StateChangeCommand(model,"Create actor group",()->{
             requireGroup(registry,group);registry.removeGroup(group.getGroupId());ActorRegistryManager.saveImmediately();
         },()->{
-            current(registry);if(registry.getGroup(group.getGroupId()).isPresent()) throw new IllegalArgumentException("分组已存在");
-            registry.registerGroup(group);ActorRegistryManager.saveImmediately();
+            current(registry);
+            if(!registry.addGroupIfAbsent(group)) throw new IllegalArgumentException("分组已存在");
+            ActorRegistryManager.saveImmediately();
         }));return group;
     }
     public static void deleteGroup(TimelineModel model,ActorRegistry registry,ActorGroup group,Runnable clearInspection) {

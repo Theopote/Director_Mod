@@ -71,8 +71,14 @@ public final class BbModelAssetEditing {
                 },
                 () -> {
                     restoreTextures(textureBytes);
-                    rigLibrary.register(result.rig());
-                    modelLibrary.register(result.model());
+                    // Import always uses new IDs (requireNewId); never silently replace existing assets.
+                    if (!rigLibrary.addIfAbsent(result.rig())) {
+                        throw new IllegalArgumentException("骨架 ID 已存在，请填写新的 ID");
+                    }
+                    if (!modelLibrary.addIfAbsent(result.model())) {
+                        rigLibrary.remove(resolvedRigId);
+                        throw new IllegalArgumentException("模型 ID 已存在，请填写新的 ID");
+                    }
                     bindImportedModel(actor, resolvedRigId, resolvedModelId);
                     buildClientResources(result);
                 }));

@@ -2681,6 +2681,7 @@
   "gui.director.actor.path.finish_scrub": "Finish dragging the playhead before editing paths.",
   "gui.director.actor.path.bad_time": "The playhead time is invalid. Reset it before editing paths.",
   "gui.director.actor.path.locked_edit": "This path is locked. Unlock it before renaming or deleting.",
+  "gui.director.actor.path.in_use": "This path is still used by timeline route clips. Unbind them before deleting.",
   "gui.director.actor.path.tool_inactive": "The path tool needs a loaded world. Enter a world before choosing a path.",
   "gui.director.actor.path.need_anchors": "Prepare at least two anchors and an editable target.",
   "gui.director.actor.route.unavailable": "Pause playback and select a valid unlocked actor route.",

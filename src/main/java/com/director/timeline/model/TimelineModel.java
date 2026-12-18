@@ -272,15 +272,22 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
         if (timelineOk) {
             lastTimelineSave = Instant.now();
         }
-        // Coordinated project save must flush ActorRegistry to disk, not only enqueue.
+        // Coordinated project save must flush each project domain; enqueue-only is not enough.
         boolean actorOk = com.director.actor.ActorRegistryManager.saveImmediately();
+        boolean pathOk = com.director.actor.path.ActorPathLibraryManager.saveImmediately();
         boolean animationAssetOk = com.director.actor.animation.asset.AnimationAssetPersistence.saveToWorld(
                 com.director.actor.animation.asset.AnimationAssetLibrary.getEditorInstance());
         boolean customRigOk = com.director.actor.rig.skeleton.CustomRigPersistence.saveToWorld(
                 com.director.actor.rig.skeleton.CustomRigLibrary.getEditorInstance());
         boolean customModelOk = com.director.actor.model.CustomModelPersistence.saveToWorld(
                 com.director.actor.model.CustomModelLibrary.getEditorInstance());
-        return timelineOk && actorOk && animationAssetOk && customRigOk && customModelOk;
+        boolean allOk = timelineOk && actorOk && pathOk && animationAssetOk && customRigOk && customModelOk;
+        if (!allOk) {
+            LOGGER.warn(
+                    "[TimelineModel] Project save incomplete: timeline={} actors={} paths={} animations={} rigs={} models={}",
+                    timelineOk, actorOk, pathOk, animationAssetOk, customRigOk, customModelOk);
+        }
+        return allOk;
     }
 
     /** Clears one-shot overwrite authorization after a failed confirmed save attempt. */
