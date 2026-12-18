@@ -15,6 +15,9 @@ final class LightRigControls {
     private final float[] angle={45},softness={.3f},size={0};
     private UUID target;
     void render(PointLight light,boolean locked) {
+        if (light == null) return;
+        var model=PointLightEditor.model();
+        if (model == null) return;
         if(!light.equals(source)) {
             source=light;name.set(light.name());spot.set(light.rig().spotlight());
             angle[0]=light.rig().angle();softness[0]=light.rig().softness();size[0]=light.rig().emitterSize();
@@ -29,7 +32,6 @@ final class LightRigControls {
         var ids=new ArrayList<UUID>();var labels=new ArrayList<String>();
         ids.add(null);labels.add(LightsPanel.tr("follow_none"));
         ids.add(LightAttachments.CAMERA);labels.add(LightsPanel.tr("follow_camera"));
-        var model=PointLightEditor.model();
         for(var track:model.getTracks()) {
             var actor=track.getActorTrackPayload();
             if(actor==null || actor.getActorRef()==null) continue;
@@ -37,8 +39,12 @@ final class LightRigControls {
             if(!ids.contains(id)) {ids.add(id);labels.add(actor.getDisplayName());}
         }
         if(target!=null && !ids.contains(target)) {ids.add(target);labels.add(LightsPanel.tr("follow_missing"));}
-        var index=new ImInt(ids.indexOf(target));
-        if(ImGui.combo(LightsPanel.tr("follow"),index,labels.toArray(String[]::new))) target=ids.get(index.get());
+        int resolvedIdx = Math.max(0, ids.indexOf(target));
+        var index=new ImInt(resolvedIdx);
+        if(ImGui.combo(LightsPanel.tr("follow"),index,labels.toArray(String[]::new))) {
+            int picked = Math.max(0, Math.min(index.get(), ids.size() - 1));
+            target=ids.get(picked);
+        }
         ImGui.textWrapped(LightsPanel.tr("rig_hint"));
         if(ImGui.button(LightsPanel.tr("apply_rig"))) {
             PointLightController.get().cancelDrag();

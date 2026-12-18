@@ -12,14 +12,21 @@ public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<
     private final PointLightPropertyAdapter baseProperties=new PointLightPropertyAdapter();
     private LightEffectControls effects=new LightEffectControls();
     private LightTimelineClip effectOwner;
+    private LightTimelineClip resizeOwner;
+    private LightTimelineClip.State resizeBefore;
     private final LightRigControls rigControls=new LightRigControls();
     @Override public String getAdapterName() {return LightsPanel.tr("clip_properties");}
     @Override public Class<LightTimelineClip> getTargetType() {return LightTimelineClip.class;}
     @Override public boolean renderProperties(LightTimelineClip clip) {
         var model=PointLightEditor.model();if(model==null) return false;
-        var track=model.findTrackForClip(clip);if(!LightLifecycle.containsClip(model,clip)) return false;
+        var track=model.findTrackForClip(clip);if(track==null || !LightLifecycle.containsClip(model,clip)) return false;
         var base=model.getPointLight(clip.lightId());if(base==null) return false;
-        boolean locked=track.isLocked() || com.director.export.video.VideoExportManager.getInstance().isExporting();
+        if (resizeOwner != clip) { resizeOwner = clip; resizeBefore = null; }
+        boolean exporting = com.director.export.video.VideoExportManager.getInstance().isExporting();
+        boolean locked=track.isLocked() || exporting;
+        if (locked) {
+            com.director.ui.feedback.InlineNotice.drawReason(track.isLocked() ? "灯光轨道已锁定，当前不可编辑" : "视频导出进行中，当前不可编辑");
+        }
         ImGui.beginDisabled(locked);
         if(effectOwner!=clip) {effectOwner=clip;effects=new LightEffectControls();}
         ImGui.pushID(System.identityHashCode(clip));
@@ -34,14 +41,24 @@ public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<
         ImGui.popID();
         float[] start={clip.getStartTime()},end={clip.getEndTime()};
         PropertyRow.field(LightsPanel.tr("start"));
-        boolean changed=ImGui.dragFloat("##light_start",start,.01f);
+        boolean startChanged=ImGui.dragFloat("##light_start",start,.01f,0f,Math.max(0f,clip.getEndTime()-.05f),"%.2fs");
+        boolean rangeDeactivated = ImGui.isItemDeactivatedAfterEdit();
         PropertyRow.field(LightsPanel.tr("end"));
-        changed |= ImGui.dragFloat("##light_end",end,.01f);
+        boolean endChanged=ImGui.dragFloat("##light_end",end,.01f,clip.getStartTime()+.05f,Math.max(clip.getStartTime()+1f,10000f),"%.2fs");
+        rangeDeactivated |= ImGui.isItemDeactivatedAfterEdit();
+        boolean changed = startChanged || endChanged;
         if(changed && Float.isFinite(start[0]) && Float.isFinite(end[0]) && start[0]>=0 && end[0]>=start[0]+.05f) {
             PointLightParameterEditing.finish();
-            var before=clip.captureState();
-            float newStart=start[0],newEnd=end[0];
-            clip.setTimeRange(newStart,newEnd);var after=clip.captureState();
+            if (resizeBefore == null) {
+                resizeBefore = clip.captureState();
+            }
+            clip.setTimeRange(start[0], end[0]);
+            PointLightRuntime.update(model);
+        }
+        if (rangeDeactivated && resizeBefore != null) {
+            var before = resizeBefore;
+            var after = clip.captureState();
+            resizeBefore = null;
             TimelineCommandBridge.execute(new StateChangeCommand(model,"Resize light clip",
                 () -> {clip.restoreState(before);PointLightRuntime.update(model);},
                 () -> {clip.restoreState(after);PointLightRuntime.update(model);}));
@@ -56,13 +73,17 @@ public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<
         }
         ImGui.endDisabled();
         float time=model.getCurrentTime();
-        ImGui.beginDisabled(locked || time<clip.getStartTime() || time>clip.getEndTime());
+        boolean outsideClip = time < clip.getStartTime() || time > clip.getEndTime();
+        ImGui.beginDisabled(locked || outsideClip);
         if(ImGui.button(LightsPanel.tr("add_key"))) {
             PointLightParameterEditing.finish();
             var key=clip.findKeyframeAt(time,1e-4f);
             if(key==null) {key=new LightKeyframe(time,clip.sample(base,time));TimelineCommandBridge.execute(new AddClipKeyframeCommand(model,track,clip,key));}
             model.setPlaying(false);model.selectItem(key,false);
             com.director.core.DirectorServices.get().uiSelection().setSelection(SelectionType.KEYFRAME,key);
+        }
+        if (outsideClip && !locked && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+            ImGui.setTooltip(String.format(java.util.Locale.ROOT, "请先将播放头移动到片段时间范围内 (%.2fs–%.2fs)", clip.getStartTime(), clip.getEndTime()));
         }
         ImGui.endDisabled();
         ImGui.separator();

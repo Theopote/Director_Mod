@@ -44,6 +44,7 @@ public final class LightsPanel extends AbstractPanel {
     private final float[] groupGain={1};
     private LightGroup groupSource;
     private String editedGroup;
+    private UUID confirmDeleteLightId;
     private LightEffectControls groupEffects=new LightEffectControls();
 
     public LightsPanel() { setVisible(false); }
@@ -68,7 +69,11 @@ public final class LightsPanel extends AbstractPanel {
         }
         checked.removeIf(id -> model.getPointLight(id) == null);
         var controller = PointLightController.get();
-        ImGui.beginDisabled(VideoExportManager.getInstance().isExporting());
+        boolean exporting = VideoExportManager.getInstance().isExporting();
+        if (exporting) {
+            com.director.ui.feedback.InlineNotice.drawReason("视频导出进行中，当前不可编辑");
+        }
+        ImGui.beginDisabled(exporting);
         if (ImGui.button(tr("place"))) controller.startPlacement(LightType.POINT);
         if (ImGui.button(tr("place_line"))) controller.startPlacement(LightType.LINE);
         ImGui.sameLine();
@@ -82,20 +87,49 @@ public final class LightsPanel extends AbstractPanel {
         renderGroups(model, controller);
         var selected = PointLightEditor.selected();
         var base = selected == null ? null : model.getPointLight(selected.id());
-        renderGroupAssignment(model, base);
-        if(base!=null && ImGui.button(tr("duplicate"))) {
-            controller.cancelDrag();
-            var copy=new PointLight(UUID.randomUUID(),base.name()+" "+tr("copy"),base.x()+1,base.y(),base.z(),
-                    base.brightness(),base.range(),base.falloff(),base.enabled(),base.type(),base.anchors(),
-                    base.width(),base.height(),base.yaw(),base.pitch(),base.group(),base.rig());
-            PointLightEditor.change(model,null,copy);
-            controller.select(copy);
+        if (base == null || !base.id().equals(confirmDeleteLightId)) {
+            confirmDeleteLightId = null;
         }
-        if (base != null && ImGui.button(tr("delete"))) {
-            controller.cancelDrag();
-            PointLightEditor.change(model, model.getPointLight(base.id()), null);
-            checked.remove(base.id());
-        } else if (base != null && !base.group().isEmpty()) {
+        renderGroupAssignment(model, base);
+        boolean deleted = false;
+        if (base != null) {
+            float spx = ImGui.getStyle().getItemSpacing().x;
+            float halfW = Math.max(com.director.ui.theme.UITheme.scaled(60f), (ImGui.getContentRegionAvailX() - spx) * 0.5f);
+            float btnH = com.director.ui.theme.UITheme.Spacing.BUTTON_HEIGHT;
+            if (confirmDeleteLightId == null) {
+                if (ImGui.button(tr("duplicate") + "##light_dup", halfW, btnH)) {
+                    controller.cancelDrag();
+                    var copy=new PointLight(UUID.randomUUID(),base.name()+" "+tr("copy"),base.x()+1,base.y(),base.z(),
+                            base.brightness(),base.range(),base.falloff(),base.enabled(),base.type(),base.anchors(),
+                            base.width(),base.height(),base.yaw(),base.pitch(),base.group(),base.rig());
+                    PointLightEditor.change(model,null,copy);
+                    controller.select(copy);
+                }
+                ImGui.sameLine();
+                if (ImGui.button(tr("delete") + "##light_del", halfW, btnH)) {
+                    confirmDeleteLightId = base.id();
+                }
+            } else {
+                float[] danger = com.director.ui.theme.UITheme.toFloatArrayPublic(com.director.ui.theme.UITheme.Semantic.DANGER);
+                ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, danger[0], danger[1], danger[2], danger[3]);
+                try {
+                    if (ImGui.button("确认删除##light_del_confirm", halfW, btnH)) {
+                        confirmDeleteLightId = null;
+                        controller.cancelDrag();
+                        PointLightEditor.change(model, model.getPointLight(base.id()), null);
+                        checked.remove(base.id());
+                        deleted = true;
+                    }
+                } finally {
+                    ImGui.popStyleColor();
+                }
+                ImGui.sameLine();
+                if (ImGui.button("取消##light_del_cancel", halfW, btnH)) {
+                    confirmDeleteLightId = null;
+                }
+            }
+        }
+        if (!deleted && base != null && !base.group().isEmpty()) {
             renderGroupControls(model,base.group());
             renderStagger(model, base);
         }
