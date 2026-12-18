@@ -53,4 +53,14 @@ class ClientInputRecoveryTest {
             throw new AssertionError("should not run");
         }, null));
     }
+
+    @Test
+    void activeSessionIsNotPreemptedByStaleRecovery() {
+        ClientInputRecovery recovery = new ClientInputRecovery();
+        recovery.markFailed();
+        assertFalse(recovery.tryRecover(true, false, () -> {
+            throw new AssertionError("must not restore over active edit session");
+        }, null));
+        assertTrue(recovery.isPending());
+    }
 }

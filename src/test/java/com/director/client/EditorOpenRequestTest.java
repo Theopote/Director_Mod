@@ -9,34 +9,66 @@ import static org.junit.jupiter.api.Assertions.*;
 class EditorOpenRequestTest {
 
     @Test
-    void worldMismatchRejects() {
+    void differentWorldRejected() {
         UUID player = UUID.randomUUID();
-        DirectorClient.EditorOpenRequest request = new DirectorClient.EditorOpenRequest("world-a", player);
-        // Pure identity helper without Minecraft: compare fields
-        assertFalse(sameWorldAndPlayer(request, "world-b", player));
-        assertTrue(sameWorldAndPlayer(request, "world-a", player));
+        assertFalse(EditorOpenIdentity.matches(
+                "world-a", player, 1L, "minecraft:overworld",
+                "world-b", player, 1L, "minecraft:overworld"));
     }
 
     @Test
-    void playerMismatchRejects() {
+    void differentPlayerRejected() {
+        assertFalse(EditorOpenIdentity.matches(
+                "world-a", UUID.randomUUID(), 1L, "minecraft:overworld",
+                "world-a", UUID.randomUUID(), 1L, "minecraft:overworld"));
+    }
+
+    @Test
+    void differentSessionRejectedEvenIfSameWorldAndPlayer() {
+        UUID player = UUID.randomUUID();
+        assertFalse(EditorOpenIdentity.matches(
+                "world-a", player, 1L, "minecraft:overworld",
+                "world-a", player, 2L, "minecraft:overworld"));
+    }
+
+    @Test
+    void dimensionChangeRejected() {
+        UUID player = UUID.randomUUID();
+        assertFalse(EditorOpenIdentity.matches(
+                "world-a", player, 1L, "minecraft:overworld",
+                "world-a", player, 1L, "minecraft:the_nether"));
+    }
+
+    @Test
+    void matchingIdentityAccepted() {
+        UUID player = UUID.randomUUID();
+        assertTrue(EditorOpenIdentity.matches(
+                "world-a", player, 3L, "minecraft:overworld",
+                "world-a", player, 3L, "minecraft:overworld"));
+    }
+
+    @Test
+    void requestRecordUsesSharedIdentity() {
+        UUID player = UUID.randomUUID();
         DirectorClient.EditorOpenRequest request =
-                new DirectorClient.EditorOpenRequest("world-a", UUID.randomUUID());
-        assertFalse(sameWorldAndPlayer(request, "world-a", UUID.randomUUID()));
-    }
-
-    @Test
-    void nullPlayerNeverMatches() {
-        DirectorClient.EditorOpenRequest request = new DirectorClient.EditorOpenRequest("world-a", null);
-        assertFalse(sameWorldAndPlayer(request, "world-a", UUID.randomUUID()));
-    }
-
-    private static boolean sameWorldAndPlayer(DirectorClient.EditorOpenRequest request, String worldId, UUID playerId) {
-        if (request.playerId() == null || playerId == null) {
-            return false;
-        }
-        if (!request.playerId().equals(playerId)) {
-            return false;
-        }
-        return request.worldId() != null && request.worldId().equals(worldId);
+                new DirectorClient.EditorOpenRequest("world-a", player, 5L, "minecraft:overworld");
+        assertTrue(EditorOpenIdentity.matches(
+                request.worldId(),
+                request.playerId(),
+                request.sessionGeneration(),
+                request.dimensionId(),
+                "world-a",
+                player,
+                5L,
+                "minecraft:overworld"));
+        assertFalse(EditorOpenIdentity.matches(
+                request.worldId(),
+                request.playerId(),
+                request.sessionGeneration(),
+                request.dimensionId(),
+                "world-a",
+                player,
+                6L,
+                "minecraft:overworld"));
     }
 }

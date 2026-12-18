@@ -124,6 +124,7 @@ public class DirectorClient implements ClientModInitializer {
 
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             useKeyEdge.reset();
+            WorldPlaySession.bump();
             try {
                 DirectorClientController.getInstance().onClientDisconnect();
             } catch (Exception e) {
@@ -165,6 +166,7 @@ public class DirectorClient implements ClientModInitializer {
 
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
             useKeyEdge.reset();
+            WorldPlaySession.bump();
             try {
                 com.director.client.camera.CameraDepthOfField.close();
             } catch (Exception e) {
@@ -297,13 +299,14 @@ public class DirectorClient implements ClientModInitializer {
                 return;
             }
             UseKeyPhysicalState.PressState state = UseKeyPhysicalState.sample(client);
+            String bindingToken = UseKeyPhysicalState.bindingToken(client);
             if (client.currentScreen != null) {
-                useKeyEdge.noteHeldWhileBlocked(state);
+                useKeyEdge.noteHeldWhileBlocked(state, bindingToken);
                 return;
             }
             boolean arm = !com.director.client.camera.PlayerCameraRecorder.active()
                     && isHoldingDirectorTool(client.player);
-            if (useKeyEdge.observe(state, arm)) {
+            if (useKeyEdge.observe(state, arm, bindingToken)) {
                 openDirectorScreen();
                 LOGGER.info("[Director] Director工具右键点击，打开窗口");
             }
@@ -320,23 +323,33 @@ public class DirectorClient implements ClientModInitializer {
     }
 
     /**
-     * Captured at request time so delayed main-thread opens cannot cross worlds/players.
+     * Captured at request time so delayed main-thread opens cannot cross
+     * worlds / players / play sessions / dimensions.
      */
-    record EditorOpenRequest(String worldId, UUID playerId) {
+    record EditorOpenRequest(String worldId, UUID playerId, long sessionGeneration, String dimensionId) {
         static EditorOpenRequest capture(MinecraftClient client) {
             String worldId = WorldIdentifier.getCurrentWorldId();
             UUID playerId = client.player != null ? client.player.getUuid() : null;
-            return new EditorOpenRequest(worldId, playerId);
+            String dimensionId = client.world != null
+                    ? client.world.getRegistryKey().getValue().toString()
+                    : null;
+            return new EditorOpenRequest(worldId, playerId, WorldPlaySession.currentGeneration(), dimensionId);
         }
 
         boolean matches(MinecraftClient client) {
-            if (playerId == null || client.player == null) {
-                return false;
-            }
-            if (!playerId.equals(client.player.getUuid())) {
-                return false;
-            }
-            return worldId != null && worldId.equals(WorldIdentifier.getCurrentWorldId());
+            UUID currentPlayer = client.player != null ? client.player.getUuid() : null;
+            String currentDimension = client.world != null
+                    ? client.world.getRegistryKey().getValue().toString()
+                    : null;
+            return EditorOpenIdentity.matches(
+                    worldId,
+                    playerId,
+                    sessionGeneration,
+                    dimensionId,
+                    WorldIdentifier.getCurrentWorldId(),
+                    currentPlayer,
+                    WorldPlaySession.currentGeneration(),
+                    currentDimension);
         }
     }
 
