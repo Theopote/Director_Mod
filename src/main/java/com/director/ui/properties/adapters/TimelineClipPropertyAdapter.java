@@ -91,7 +91,9 @@ public class TimelineClipPropertyAdapter implements IPropertyAdapter<TimelineCli
         final float oldStartTime = clip.getStartTime();
         final float oldEndTime = clip.getEndTime();
 
-        List<EffectInstance> effects = clip.getAnimationConfigForEditing() != null ? clip.getAnimationConfigForEditing().getEffects()
+        var config = clip.getAnimationConfigForEditing();
+        boolean wholeContainer = config != null && config.isWholeContainer();
+        List<EffectInstance> effects = config != null ? config.getEffects()
                 : java.util.Collections.emptyList();
         TimelineClipPropertyUi.SectionFilter section = propertyUi.renderSectionFilterBar(clip, effects.size());
 
@@ -105,7 +107,7 @@ public class TimelineClipPropertyAdapter implements IPropertyAdapter<TimelineCli
         boolean sequenceModified = false;
         boolean animationModified = false;
 
-        if (!clip.getAnimationConfigForEditing().isWholeContainer()
+        if (!wholeContainer
                 && (section == TimelineClipPropertyUi.SectionFilter.ALL || section == TimelineClipPropertyUi.SectionFilter.SEQUENCE)) {
             if (Card.begin("timeline_clip.section_sequence", TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineClip.SECTION_SEQUENCE))) {
                 sequenceModified = propertyUi.renderSequenceBehavior(clip, TimelineClipUiVariant.CONTAINER);
@@ -124,7 +126,7 @@ public class TimelineClipPropertyAdapter implements IPropertyAdapter<TimelineCli
 
         if (section == TimelineClipPropertyUi.SectionFilter.ALL || section == TimelineClipPropertyUi.SectionFilter.EFFECTS) {
             String effectsHeader = Icons.PARTICLE + " "
-                    + (clip.getAnimationConfigForEditing().isWholeContainer() || effects.isEmpty()
+                    + (wholeContainer || effects.isEmpty()
                     ? TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineClip.EFFECTS_HEADER)
                     : TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineClip.EFFECTS_HEADER_COUNT, effects.size()));
             boolean defaultOpenEffects = section == TimelineClipPropertyUi.SectionFilter.EFFECTS || !effects.isEmpty();

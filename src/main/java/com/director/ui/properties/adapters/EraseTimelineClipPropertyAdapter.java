@@ -83,8 +83,10 @@ public class EraseTimelineClipPropertyAdapter implements IPropertyAdapter<Timeli
         final float oldStartTime = clip.getStartTime();
         final float oldEndTime = clip.getEndTime();
 
-        List<EffectInstance> effects = clip.getAnimationConfigForEditing() != null
-                ? clip.getAnimationConfigForEditing().getEffects() : Collections.emptyList();
+        var config = clip.getAnimationConfigForEditing();
+        boolean wholeContainer = config != null && config.isWholeContainer();
+        List<EffectInstance> effects = config != null
+                ? config.getEffects() : Collections.emptyList();
         TimelineClipPropertyUi.SectionFilter section = propertyUi.renderSectionFilterBar(clip, effects.size());
 
         if (section == TimelineClipPropertyUi.SectionFilter.ALL || section == TimelineClipPropertyUi.SectionFilter.BASIC) {
@@ -97,12 +99,12 @@ public class EraseTimelineClipPropertyAdapter implements IPropertyAdapter<Timeli
         boolean sequenceModified = false;
         boolean animationModified = false;
 
-        if ((section == TimelineClipPropertyUi.SectionFilter.ALL || section == TimelineClipPropertyUi.SectionFilter.SEQUENCE)
-                && Card.beginIf(!clip.getAnimationConfigForEditing().isWholeContainer(), "erase_timeline_clip.sequence", "序列行为")) {
-            sequenceModified = propertyUi.renderSequenceBehavior(clip, TimelineClipUiVariant.DEMOLITION);
-            modified |= sequenceModified;
-            Card.end();
-        } else if (section == TimelineClipPropertyUi.SectionFilter.ALL || section == TimelineClipPropertyUi.SectionFilter.SEQUENCE) {
+        if (!wholeContainer
+                && (section == TimelineClipPropertyUi.SectionFilter.ALL || section == TimelineClipPropertyUi.SectionFilter.SEQUENCE)) {
+            if (Card.begin("erase_timeline_clip.sequence", "序列行为")) {
+                sequenceModified = propertyUi.renderSequenceBehavior(clip, TimelineClipUiVariant.DEMOLITION);
+                modified |= sequenceModified;
+            }
             Card.end();
         }
 
@@ -116,7 +118,7 @@ public class EraseTimelineClipPropertyAdapter implements IPropertyAdapter<Timeli
 
         if (section == TimelineClipPropertyUi.SectionFilter.ALL || section == TimelineClipPropertyUi.SectionFilter.EFFECTS) {
             String effectsHeader = Icons.PARTICLE + " 特效 (Effects)";
-            if (!clip.getAnimationConfigForEditing().isWholeContainer() && !effects.isEmpty()) {
+            if (!wholeContainer && !effects.isEmpty()) {
                 effectsHeader += " (" + effects.size() + ")";
             }
             boolean defaultOpenEffects = section == TimelineClipPropertyUi.SectionFilter.EFFECTS || !effects.isEmpty();
