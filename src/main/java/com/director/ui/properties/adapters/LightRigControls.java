@@ -55,11 +55,23 @@ final class LightRigControls {
             target=ids.get(picked);
         }
         ImGui.textWrapped(LightsPanel.tr("rig_hint"));
-        if(ImGui.button(LightsPanel.tr("apply_rig"))) {
-            PointLightController.get().cancelDrag();
-            var next=light.named(name.get()).withRig(new LightRig(spot.get(),angle[0],softness[0],size[0],target));
-            if(!Objects.equals(target,light.rig().actorId())) next=next.at(0,0,0);
-            PointLightEditor.change(model,light,next);
+        var pendingRig = new LightRig(spot.get(), angle[0], softness[0], size[0], target);
+        boolean hasPending = !Objects.equals(name.get(), light.name()) || !pendingRig.equals(light.rig());
+        ImGui.beginDisabled(!hasPending);
+        if (hasPending) {
+            float[] accent = com.director.ui.theme.UITheme.toFloatArrayPublic(com.director.ui.theme.UITheme.DarkTheme.TAB_ACTIVE);
+            ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, accent[0], accent[1], accent[2], accent[3]);
+        }
+        try {
+            if(ImGui.button(LightsPanel.tr("apply_rig"), -1f, com.director.ui.theme.UITheme.Spacing.BUTTON_HEIGHT) && hasPending) {
+                PointLightController.get().cancelDrag();
+                var next=light.named(name.get()).withRig(pendingRig);
+                if(!Objects.equals(target,light.rig().actorId())) next=next.at(0,0,0);
+                PointLightEditor.change(model,light,next);
+            }
+        } finally {
+            if (hasPending) ImGui.popStyleColor();
+            ImGui.endDisabled();
         }
         ImGui.endDisabled();
     }

@@ -90,12 +90,23 @@ public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<
             if(effectOwner!=clip) {effectOwner=clip;effects=new LightEffectControls();}
             ImGui.pushID(System.identityHashCode(clip));
             var nextEffect=effects.render(clip.effect());
-            if(ImGui.button(LightsPanel.tr("apply_effect")) && !nextEffect.equals(clip.effect())) {
-                PointLightParameterEditing.finish();
-                var beforeEffect=clip.effect();
-                TimelineCommandBridge.execute(new StateChangeCommand(model,"Edit light effect",
-                        () -> {clip.setEffect(beforeEffect);PointLightRuntime.update(model);},
-                        () -> {clip.setEffect(nextEffect);PointLightRuntime.update(model);}));
+            boolean hasPendingEffect = !nextEffect.equals(clip.effect());
+            ImGui.beginDisabled(!hasPendingEffect);
+            if (hasPendingEffect) {
+                float[] accent = UITheme.toFloatArrayPublic(UITheme.DarkTheme.TAB_ACTIVE);
+                ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, accent[0], accent[1], accent[2], accent[3]);
+            }
+            try {
+                if(ImGui.button(LightsPanel.tr("apply_effect"), -1f, UITheme.Spacing.BUTTON_HEIGHT) && hasPendingEffect) {
+                    PointLightParameterEditing.finish();
+                    var beforeEffect=clip.effect();
+                    TimelineCommandBridge.execute(new StateChangeCommand(model,"Edit light effect",
+                            () -> {clip.setEffect(beforeEffect);PointLightRuntime.update(model);},
+                            () -> {clip.setEffect(nextEffect);PointLightRuntime.update(model);}));
+                }
+            } finally {
+                if (hasPendingEffect) ImGui.popStyleColor();
+                ImGui.endDisabled();
             }
             ImGui.popID();
             ImGui.endDisabled();
@@ -111,17 +122,21 @@ public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<
         } else {
             if (Card.begin("light.clip.keys", "关键帧 (" + keys.size() + ")")) {
                 ImGui.textWrapped(LightsPanel.tr("animation_hint"));
-                for(var item:keys) {
-                    var key=(LightKeyframe)item;
-                    ImGui.pushID(key.getId().toString());
-                    String label=String.format(java.util.Locale.ROOT,"%.3f s · %s %.2f",key.getTime(),LightsPanel.tr("brightness"),key.value().brightness());
-                    if(ImGui.selectable(label,false)) {
-                        PointLightParameterEditing.finish();model.setPlaying(false);model.setCurrentTime(key.getTime());model.selectItem(key,false);
-                        com.director.core.DirectorServices.get().uiSelection().setSelection(SelectionType.KEYFRAME,key);
-                        PointLightRuntime.update(model);
+                boolean scrollKeys = keys.size() > 5;
+                if (!scrollKeys || ImGui.beginChild("##light_clip_keys_scroll", 0f, UITheme.scaled(160f), true)) {
+                    for(var item:keys) {
+                        var key=(LightKeyframe)item;
+                        ImGui.pushID(key.getId().toString());
+                        String label=String.format(java.util.Locale.ROOT,"%.3f s · %s %.2f",key.getTime(),LightsPanel.tr("brightness"),key.value().brightness());
+                        if(ImGui.selectable(label, model.isSelected(key))) {
+                            PointLightParameterEditing.finish();model.setPlaying(false);model.setCurrentTime(key.getTime());model.selectItem(key,false);
+                            com.director.core.DirectorServices.get().uiSelection().setSelection(SelectionType.KEYFRAME,key);
+                            PointLightRuntime.update(model);
+                        }
+                        ImGui.popID();
                     }
-                    ImGui.popID();
                 }
+                if (scrollKeys) ImGui.endChild();
             }
             Card.end();
             if (Card.begin("light.clip.rig", "装备与绑定", false)) {

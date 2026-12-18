@@ -76,17 +76,34 @@ public final class LightsPanel extends AbstractPanel {
             com.director.ui.feedback.InlineNotice.drawReason("视频导出进行中，当前不可编辑");
         }
         ImGui.beginDisabled(exporting);
-        if (ImGui.button(tr("place"))) controller.startPlacement(LightType.POINT);
-        if (ImGui.button(tr("place_line"))) controller.startPlacement(LightType.LINE);
+        float topSpx = ImGui.getStyle().getItemSpacing().x;
+        float topBtnW = Math.max(com.director.ui.theme.UITheme.scaled(48f), (ImGui.getContentRegionAvailX() - topSpx * 2f) / 3f);
+        float topBtnH = com.director.ui.theme.UITheme.Spacing.BUTTON_HEIGHT;
+        if (ImGui.button(tr("place") + "##light_place_point", topBtnW, topBtnH)) controller.startPlacement(LightType.POINT);
         ImGui.sameLine();
-        if (ImGui.button(tr("place_area"))) controller.startPlacement(LightType.AREA);
+        if (ImGui.button(tr("place_line") + "##light_place_line", topBtnW, topBtnH)) controller.startPlacement(LightType.LINE);
+        ImGui.sameLine();
+        if (ImGui.button(tr("place_area") + "##light_place_area", topBtnW, topBtnH)) controller.startPlacement(LightType.AREA);
         if (controller.isActive()) {
             ImGui.textWrapped(tr(controller.isPlacing()
                     ? (controller.placementType() == LightType.LINE ? "line_hint" : "placement_hint") : "selection_hint"));
         }
         ImGui.separator();
+        boolean hasSearch = !search.get().isEmpty();
+        ImGui.setNextItemWidth(hasSearch ? Math.max(com.director.ui.theme.UITheme.scaled(40f), ImGui.getContentRegionAvailX() - topBtnH - topSpx) : -1f);
         ImGui.inputTextWithHint("##light_search",tr("search"),search);
-        renderGroups(model, controller);
+        if (hasSearch) {
+            ImGui.sameLine();
+            if (ImGui.button(com.director.ui.theme.Icons.CLOSE + "##clear_light_search", topBtnH, topBtnH)) {
+                search.set("");
+            }
+            if (ImGui.isItemHovered()) ImGui.setTooltip("清空搜索");
+        }
+        boolean scrollLights = model.getPointLights().size() > 6;
+        if (!scrollLights || ImGui.beginChild("##lights_list_scroll", 0f, com.director.ui.theme.UITheme.scaled(220f), true)) {
+            renderGroups(model, controller);
+        }
+        if (scrollLights) ImGui.endChild();
         var selected = PointLightEditor.selected();
         var base = selected == null ? null : model.getPointLight(selected.id());
         if (base == null || !base.id().equals(confirmDeleteLightId)) {
@@ -136,7 +153,9 @@ public final class LightsPanel extends AbstractPanel {
             renderStagger(model, base);
         }
         var stats=PointLightRuntime.diagnostics();
+        ImGui.pushTextWrapPos(0f);
         ImGui.textDisabled(tr("diagnostics",stats.lights(),stats.sections(),stats.sampleMillis(),stats.pendingMillis()));
+        ImGui.popTextWrapPos();
         ImGui.endDisabled();
     }
 
@@ -171,12 +190,23 @@ public final class LightsPanel extends AbstractPanel {
             PropertyRow.field(tr("group_gain"));
             ImGui.sliderFloat("##group_gain",groupGain,0,2,"%.2f");
             var effect=groupEffects.render(current.effect());
-            if(ImGui.button(tr("apply_group"), -1f, com.director.ui.theme.UITheme.Spacing.BUTTON_HEIGHT)) {
-                PointLightParameterEditing.finish();
-                var next=new LightGroup(groupEnabled.get(),groupGain[0],effect);
-                if(!next.equals(current)) TimelineCommandBridge.execute(new StateChangeCommand(model,"Edit light group",
-                        () -> {model.setLightGroup(group,current);PointLightRuntime.update(model);},
-                        () -> {model.setLightGroup(group,next);PointLightRuntime.update(model);}));
+            var next=new LightGroup(groupEnabled.get(),groupGain[0],effect);
+            boolean hasPending = !next.equals(current);
+            ImGui.beginDisabled(!hasPending);
+            if (hasPending) {
+                float[] accent = com.director.ui.theme.UITheme.toFloatArrayPublic(com.director.ui.theme.UITheme.DarkTheme.TAB_ACTIVE);
+                ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, accent[0], accent[1], accent[2], accent[3]);
+            }
+            try {
+                if(ImGui.button(tr("apply_group"), -1f, com.director.ui.theme.UITheme.Spacing.BUTTON_HEIGHT) && hasPending) {
+                    PointLightParameterEditing.finish();
+                    TimelineCommandBridge.execute(new StateChangeCommand(model,"Edit light group",
+                            () -> {model.setLightGroup(group,current);PointLightRuntime.update(model);},
+                            () -> {model.setLightGroup(group,next);PointLightRuntime.update(model);}));
+                }
+            } finally {
+                if (hasPending) ImGui.popStyleColor();
+                ImGui.endDisabled();
             }
             ImGui.popID();
         }
