@@ -17,9 +17,12 @@ import com.director.registry.ModItems;
 import com.director.client.debug.DirectorDebugger;
 import com.director.client.renderer.pipeline.DirectorRendererRegistry;
 import com.director.client.input.DirectorKeyCategories;
+import com.director.util.WorldIdentifier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.lwjgl.glfw.GLFW;
+
+import java.util.UUID;
 
 /**
  * Director 客户端入口：初始化 ImGui、快捷键与打开编辑器的输入路径。
@@ -218,6 +221,11 @@ public class DirectorClient implements ClientModInitializer {
             ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
                 DirectorMemoryRequirements.onPlayerJoin(client);
                 com.director.actor.model.texture.CustomModelResourceWarmup.scheduleForCurrentWorld();
+                try {
+                    DirectorClientController.getInstance().onClientJoin();
+                } catch (Exception e) {
+                    LOGGER.warn("[Director] Client join input recovery failed", e);
+                }
             });
 
             ClientTickEvents.END_CLIENT_TICK.register(client ->
@@ -288,16 +296,14 @@ public class DirectorClient implements ClientModInitializer {
                 useKeyEdge.reset();
                 return;
             }
-            // Prefer physical GLFW state for the bound Use key — KeyBinding.isPressed() can
-            // report false while a Screen/ImGui holds input even if the user still holds the key.
-            boolean pressed = UseKeyPhysicalState.isUseKeyDown(client);
+            UseKeyPhysicalState.PressState state = UseKeyPhysicalState.sample(client);
             if (client.currentScreen != null) {
-                useKeyEdge.noteHeldWhileBlocked(pressed);
+                useKeyEdge.noteHeldWhileBlocked(state);
                 return;
             }
             boolean arm = !com.director.client.camera.PlayerCameraRecorder.active()
                     && isHoldingDirectorTool(client.player);
-            if (useKeyEdge.observe(pressed, arm)) {
+            if (useKeyEdge.observe(state, arm)) {
                 openDirectorScreen();
                 LOGGER.info("[Director] Director工具右键点击，打开窗口");
             }
@@ -314,6 +320,27 @@ public class DirectorClient implements ClientModInitializer {
     }
 
     /**
+     * Captured at request time so delayed main-thread opens cannot cross worlds/players.
+     */
+    record EditorOpenRequest(String worldId, UUID playerId) {
+        static EditorOpenRequest capture(MinecraftClient client) {
+            String worldId = WorldIdentifier.getCurrentWorldId();
+            UUID playerId = client.player != null ? client.player.getUuid() : null;
+            return new EditorOpenRequest(worldId, playerId);
+        }
+
+        boolean matches(MinecraftClient client) {
+            if (playerId == null || client.player == null) {
+                return false;
+            }
+            if (!playerId.equals(client.player.getUuid())) {
+                return false;
+            }
+            return worldId != null && worldId.equals(WorldIdentifier.getCurrentWorldId());
+        }
+    }
+
+    /**
      * 打开 Director 屏幕。核心门禁：ImGui 服务已创建且 OpenGL 后端已初始化。
      */
     public static void openDirectorScreen() {
@@ -326,7 +353,8 @@ public class DirectorClient implements ClientModInitializer {
             return;
         }
 
-        if (!canFinalizeOpen(client)) {
+        EditorOpenRequest request = EditorOpenRequest.capture(client);
+        if (!canFinalizeOpen(client, request)) {
             if (readiness.tryLogOpenBlockedOnce()) {
                 LOGGER.warn("[Director] Editor open blocked (imguiServiceCreated={}, imguiBackendReady={}, shortcutsReady={})",
                         readiness.isImguiServiceCreated(),
@@ -337,13 +365,16 @@ public class DirectorClient implements ClientModInitializer {
         }
 
         DirectorMemoryRequirements.adviseIfLowHeap(client);
+        if (!LocalWorldBoundary.hasIntegratedServer(client)) {
+            LOGGER.debug("[Director] Opening editor without integrated server (remote/UI-only path); writes remain gated elsewhere");
+        }
 
         try {
             if (client.isOnThread()) {
-                setScreenSafely(client);
+                setScreenSafely(client, request);
             } else {
                 LOGGER.debug("[Director] Scheduling screen opening to main thread");
-                client.execute(() -> setScreenSafely(client));
+                client.execute(() -> setScreenSafely(client, request));
             }
         } catch (Exception e) {
             LOGGER.error("[Director] Failed to open Director screen", e);
@@ -353,7 +384,7 @@ public class DirectorClient implements ClientModInitializer {
     /**
      * Final gate before setScreen — also re-checked on the main-thread delayed path.
      */
-    private static boolean canFinalizeOpen(MinecraftClient client) {
+    static boolean canFinalizeOpen(MinecraftClient client, EditorOpenRequest request) {
         if (!readiness.canOpenEditor()) {
             return false;
         }
@@ -364,7 +395,10 @@ public class DirectorClient implements ClientModInitializer {
             readiness.markImguiBackendReady(false);
             return false;
         }
-        if (client.player == null || client.world == null) {
+        if (!LocalWorldBoundary.canOpenEditorUi(client)) {
+            return false;
+        }
+        if (request != null && !request.matches(client)) {
             return false;
         }
         if (com.director.client.camera.PlayerCameraRecorder.active()) {
@@ -380,15 +414,15 @@ public class DirectorClient implements ClientModInitializer {
         useKeyEdge.markScreenClosed();
     }
 
-    private static void setScreenSafely(MinecraftClient client) {
+    private static void setScreenSafely(MinecraftClient client, EditorOpenRequest request) {
         try {
             if (!client.isOnThread()) {
                 LOGGER.error("[Director] setScreenSafely called from non-main thread!");
                 return;
             }
 
-            if (!canFinalizeOpen(client)) {
-                LOGGER.debug("[Director] Final open gate failed; not setting screen");
+            if (!canFinalizeOpen(client, request)) {
+                LOGGER.debug("[Director] Final open gate failed (world/player/gate); not setting screen");
                 return;
             }
 
@@ -401,3 +435,4 @@ public class DirectorClient implements ClientModInitializer {
         }
     }
 }
+

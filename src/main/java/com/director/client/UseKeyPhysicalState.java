@@ -1,77 +1,98 @@
 package com.director.client;
 
+import com.director.mixin.accessor.KeyBindingAccessor;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.util.InputUtil;
 import org.lwjgl.glfw.GLFW;
 
-import java.lang.reflect.Field;
-
 /**
- * Resolves whether the player's Use key is physically held.
- * <p>
- * Minecraft {@link KeyBinding#isPressed()} can report false while a Screen is open or ImGui
- * has taken over input, even if the user still holds the bound mouse/keyboard key.
- * This helper reads the bound {@link InputUtil.Key} via reflection (Yarn field {@code boundKey})
- * and queries GLFW — preserving custom Use-key rebinds without hard-coding RMB only.
+ * Resolves the physical state of the player's Use key via GLFW and the real bound key
+ * from {@link KeyBindingAccessor} (no reflection / field-type guessing).
  */
 final class UseKeyPhysicalState {
-    private static final Field BOUND_KEY_FIELD = findBoundKeyField();
+
+    enum PressState {
+        /** Bound key is physically down. */
+        DOWN,
+        /** Bound key is physically up (reliable). */
+        UP,
+        /** Cannot reliably know (unbound, scancode-only, no focus, bad window). */
+        UNKNOWN
+    }
 
     private UseKeyPhysicalState() {}
 
-    static boolean isUseKeyDown(MinecraftClient client) {
+    static PressState sample(MinecraftClient client) {
         if (client == null || client.options == null) {
-            return false;
+            return PressState.UNKNOWN;
         }
         KeyBinding useKey = client.options.useKey;
-        if (useKey == null) {
-            return false;
+        if (useKey == null || useKey.isUnbound()) {
+            return PressState.UNKNOWN;
+        }
+        if (client.getWindow() == null) {
+            return PressState.UNKNOWN;
+        }
+        long handle = client.getWindow().getHandle();
+        if (handle == 0L) {
+            return PressState.UNKNOWN;
+        }
+        // Unfocused window: GLFW may report release while the user still holds the key.
+        if (GLFW.glfwGetWindowAttrib(handle, GLFW.GLFW_FOCUSED) == GLFW.GLFW_FALSE) {
+            return PressState.UNKNOWN;
         }
 
-        InputUtil.Key bound = readBoundKey(useKey);
-        if (bound != null && client.getWindow() != null) {
-            long handle = client.getWindow().getHandle();
-            InputUtil.Type type = bound.getCategory();
-            int code = bound.getCode();
-            if (type == InputUtil.Type.MOUSE) {
-                return GLFW.glfwGetMouseButton(handle, code) == GLFW.GLFW_PRESS;
-            }
-            if (type == InputUtil.Type.KEYSYM) {
-                return GLFW.glfwGetKey(handle, code) == GLFW.GLFW_PRESS;
-            }
+        InputUtil.Key bound;
+        try {
+            bound = ((KeyBindingAccessor) (Object) useKey).director$getBoundKey();
+        } catch (Throwable t) {
+            return PressState.UNKNOWN;
+        }
+        if (bound == null || bound == InputUtil.UNKNOWN_KEY) {
+            return PressState.UNKNOWN;
         }
 
-        // Fallback when bound key cannot be resolved
-        return useKey.isPressed();
+        InputUtil.Type type = bound.getCategory();
+        int code = bound.getCode();
+        if (type == InputUtil.Type.MOUSE) {
+            int state = GLFW.glfwGetMouseButton(handle, code);
+            if (state == GLFW.GLFW_PRESS) {
+                return PressState.DOWN;
+            }
+            if (state == GLFW.GLFW_RELEASE) {
+                return PressState.UP;
+            }
+            return PressState.UNKNOWN;
+        }
+        if (type == InputUtil.Type.KEYSYM) {
+            int state = GLFW.glfwGetKey(handle, code);
+            if (state == GLFW.GLFW_PRESS) {
+                return PressState.DOWN;
+            }
+            if (state == GLFW.GLFW_RELEASE) {
+                return PressState.UP;
+            }
+            return PressState.UNKNOWN;
+        }
+        // SCANCODE (and any other type): no reliable poll without a global scancode tracker.
+        return PressState.UNKNOWN;
     }
 
-    private static InputUtil.Key readBoundKey(KeyBinding binding) {
-        if (BOUND_KEY_FIELD == null) {
-            return null;
+    /** Package-visible pure helper for tests — maps GLFW-style results without a live client. */
+    static PressState fromPolled(boolean windowFocused, boolean unbound, InputUtil.Type type, Integer glfwState) {
+        if (unbound || !windowFocused || glfwState == null) {
+            return PressState.UNKNOWN;
         }
-        try {
-            Object value = BOUND_KEY_FIELD.get(binding);
-            return value instanceof InputUtil.Key key ? key : null;
-        } catch (IllegalAccessException e) {
-            return null;
+        if (type != InputUtil.Type.MOUSE && type != InputUtil.Type.KEYSYM) {
+            return PressState.UNKNOWN;
         }
-    }
-
-    private static Field findBoundKeyField() {
-        try {
-            Field field = KeyBinding.class.getDeclaredField("boundKey");
-            field.setAccessible(true);
-            return field;
-        } catch (NoSuchFieldException e) {
-            // Try common intermediary / alternate names if mappings differ
-            for (Field field : KeyBinding.class.getDeclaredFields()) {
-                if (InputUtil.Key.class.isAssignableFrom(field.getType())) {
-                    field.setAccessible(true);
-                    return field;
-                }
-            }
-            return null;
+        if (glfwState == GLFW.GLFW_PRESS) {
+            return PressState.DOWN;
         }
+        if (glfwState == GLFW.GLFW_RELEASE) {
+            return PressState.UP;
+        }
+        return PressState.UNKNOWN;
     }
 }

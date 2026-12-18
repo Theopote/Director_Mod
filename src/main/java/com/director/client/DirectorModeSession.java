@@ -3,6 +3,9 @@ package com.director.client;
 /**
  * Production state machine for director mode activate / deactivate / disconnect.
  * Kept free of Minecraft types so lifecycle transitions are unit-testable.
+ * <p>
+ * World-scoped pending (selection/season) is abandoned on disconnect.
+ * Client-scoped input recovery is tracked separately via {@link ClientInputRecovery}.
  */
 final class DirectorModeSession {
     private boolean active;
@@ -15,10 +18,13 @@ final class DirectorModeSession {
         }
     }
 
+    /**
+     * @param worldScopedSteps selection+season for one-shot world leave clear
+     * @param runClientInputRestore whether to attempt input restore now
+     */
     record DisconnectPlan(
-            DirectorModeCleanup.Pending clientLevelSteps,
-            boolean attemptSeasonIfWorldPresent,
-            boolean abandonAllPendingAfter) {}
+            DirectorModeCleanup.Pending worldScopedSteps,
+            boolean runClientInputRestore) {}
 
     boolean isActive() {
         return active;
@@ -32,21 +38,10 @@ final class DirectorModeSession {
         return pendingSteps;
     }
 
-    /**
-     * Soft-deactivate while Director UI is open must be ignored by callers.
-     */
     static boolean shouldIgnoreSoftDeactivate(boolean directorScreenOpen) {
         return directorScreenOpen;
     }
 
-    /**
-     * Plan a force-deactivate.
-     * <ul>
-     *   <li>Active → Inactive: full cleanup ({@link DirectorModeCleanup.Pending#all()})</li>
-     *   <li>Inactive + pending: retry only failed steps</li>
-     *   <li>Inactive + no pending: noop</li>
-     * </ul>
-     */
     CleanupAttempt beginForceDeactivate() {
         if (!active && !cleanupPending) {
             return CleanupAttempt.noop();
@@ -64,9 +59,6 @@ final class DirectorModeSession {
         cleanupPending = pendingSteps.any();
     }
 
-    /**
-     * Activate without discarding unfinished cleanup. Caller should retry pending once first.
-     */
     void markActive() {
         active = true;
     }
@@ -84,26 +76,28 @@ final class DirectorModeSession {
         return new CleanupAttempt(true, pendingSteps);
     }
 
-    /**
-     * Disconnect: client-level selection+input must run; season is world-scoped and abandoned after
-     * an optional one-shot clear while the old world is still available.
-     */
     DisconnectPlan beginDisconnect() {
         active = false;
+        // Selection + season are world-scoped; input is handled by ClientInputRecovery.
         return new DisconnectPlan(
-                new DirectorModeCleanup.Pending(true, true, false),
-                true,
+                new DirectorModeCleanup.Pending(true, false, true),
                 true);
     }
 
-    /** After disconnect cleanup finished (success or abandoned). */
+    /** Drop world-scoped steps after disconnect; do not fake client input success. */
+    void abandonWorldScopedPending() {
+        pendingSteps = new DirectorModeCleanup.Pending(false, pendingSteps.input(), false);
+        cleanupPending = pendingSteps.any();
+    }
+
     void clearAllPending() {
         cleanupPending = false;
         pendingSteps = DirectorModeCleanup.Pending.none();
     }
 
-    void abandonWorldScopedPending() {
-        pendingSteps = pendingSteps.withoutSeason();
-        cleanupPending = pendingSteps.any();
+    /** After disconnect: clear world steps; clear input from session pending (owned by ClientInputRecovery). */
+    void finishDisconnectSessionPending() {
+        cleanupPending = false;
+        pendingSteps = DirectorModeCleanup.Pending.none();
     }
 }

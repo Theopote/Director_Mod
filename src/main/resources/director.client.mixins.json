@@ -64,6 +64,7 @@
     "accessor.GameRendererAccessor",
     "accessor.CameraAccessorMixin",
     "accessor.MinecraftClientAccessor",
+    "accessor.KeyBindingAccessor",
     "accessor.NativeImageAccessor",
     "accessor.DisplayEntityAccessor",
     "accessor.BlockDisplayEntityAccessor",

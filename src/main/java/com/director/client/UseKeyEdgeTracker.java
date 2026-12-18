@@ -1,24 +1,23 @@
 package com.director.client;
 
 /**
- * Rising-edge detector for the Minecraft use key (right-click).
+ * Rising-edge detector for the Minecraft use key.
  * <p>
- * Key history ({@code wasPressed}) is always updated from the real pressed state.
- * Whether opening the editor is allowed ({@code armAllowed}) only gates consumption —
- * it must never wipe key history (e.g. while holding RMB and switching tools).
+ * Key history is updated only from reliable {@link UseKeyPhysicalState.PressState#DOWN}/{@code UP}.
+ * {@link UseKeyPhysicalState.PressState#UNKNOWN} must not clear suppress or invent a rising edge.
  */
 final class UseKeyEdgeTracker {
     private boolean wasPressed;
     private boolean suppressUntilRelease;
 
     /**
-     * Observe the current use-key state.
-     *
-     * @param pressed    current use-key pressed state
-     * @param armAllowed whether a rising edge may open the editor this tick
-     * @return true only on a fresh press while armed and not suppressed
+     * @return true only on a reliable fresh press while armed and not suppressed
      */
-    boolean observe(boolean pressed, boolean armAllowed) {
+    boolean observe(UseKeyPhysicalState.PressState state, boolean armAllowed) {
+        if (state == UseKeyPhysicalState.PressState.UNKNOWN) {
+            return false;
+        }
+        boolean pressed = state == UseKeyPhysicalState.PressState.DOWN;
         boolean rising = pressed && !wasPressed;
         wasPressed = pressed;
         if (!pressed) {
@@ -31,24 +30,22 @@ final class UseKeyEdgeTracker {
         return rising;
     }
 
-    /** Call when the Director screen closes while the use key may still be held. */
     void markScreenClosed() {
         suppressUntilRelease = true;
         wasPressed = true;
     }
 
-    /**
-     * While another screen is open: keep tracking pressed state.
-     * A real release while blocked clears {@link #suppressUntilRelease}.
-     */
-    void noteHeldWhileBlocked(boolean pressed) {
+    void noteHeldWhileBlocked(UseKeyPhysicalState.PressState state) {
+        if (state == UseKeyPhysicalState.PressState.UNKNOWN) {
+            return;
+        }
+        boolean pressed = state == UseKeyPhysicalState.PressState.DOWN;
         if (!pressed) {
             suppressUntilRelease = false;
         }
         wasPressed = pressed;
     }
 
-    /** Full reset — only when the player leaves / client stops. */
     void reset() {
         wasPressed = false;
         suppressUntilRelease = false;

@@ -180,7 +180,7 @@ class DirectorModeSessionTest {
     }
 
     @Test
-    void disconnectAbandonsWorldSeasonAndClearsPending() {
+    void disconnectAbandonsWorldSeasonAndClearsSessionPending() {
         DirectorModeSession session = new DirectorModeSession();
         session.markActive();
         DirectorModeSession.CleanupAttempt exit = session.beginForceDeactivate();
@@ -197,13 +197,13 @@ class DirectorModeSessionTest {
         assertTrue(session.pendingSteps().season());
 
         DirectorModeSession.DisconnectPlan plan = session.beginDisconnect();
-        assertTrue(plan.clientLevelSteps().selection());
-        assertTrue(plan.clientLevelSteps().input());
-        assertFalse(plan.clientLevelSteps().season());
-        assertTrue(plan.attemptSeasonIfWorldPresent());
-        assertTrue(plan.abandonAllPendingAfter());
+        assertTrue(plan.worldScopedSteps().selection());
+        assertFalse(plan.worldScopedSteps().input());
+        assertTrue(plan.worldScopedSteps().season());
+        assertTrue(plan.runClientInputRestore());
 
-        session.clearAllPending();
+        session.abandonWorldScopedPending();
+        session.finishDisconnectSessionPending();
         assertFalse(session.isCleanupPending());
         assertEquals(DirectorModeCleanup.Pending.none(), session.pendingSteps());
     }
