@@ -8,6 +8,7 @@ import com.director.actor.model.texture.CustomModelResourceService;
 import com.director.actor.model.bbmodel.BbModelImportResult;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.MinecraftClient;
 import com.director.actor.model.bbmodel.BbModelImporter;
 import com.director.actor.rig.skeleton.CustomRigLibrary;
 import com.director.timeline.model.TimelineModel;
@@ -17,6 +18,8 @@ import com.director.ui.timeline.commands.TimelineCommandBridge;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -52,30 +55,38 @@ public final class BbModelAssetEditing {
         BbModelImportResult result = BbModelImporter.importFile(
                 file, resolvedRigId, resolvedModelId, defaultBlockStateId);
 
-        Map<Path, byte[]> textureBytes = new java.util.LinkedHashMap<>();
-        for (Path texture : result.extractedTextures().values()) textureBytes.put(texture, Files.readAllBytes(texture));
-        String previousRigId = actor == null ? null : actor.getCustomRigId();
-        String previousModelId = actor == null ? null : actor.getCustomModelId();
-        CustomRigLibrary rigLibrary = CustomRigLibrary.getInstance();
-        CustomModelLibrary modelLibrary = CustomModelLibrary.getInstance();
+        // Importer may have already written textures to disk; clean them if we fail before/during command apply.
+        try {
+            Map<Path, byte[]> textureBytes = new java.util.LinkedHashMap<>();
+            for (Path texture : result.extractedTextures().values()) {
+                textureBytes.put(texture, Files.readAllBytes(texture));
+            }
+            String previousRigId = actor == null ? null : actor.getCustomRigId();
+            String previousModelId = actor == null ? null : actor.getCustomModelId();
+            CustomRigLibrary rigLibrary = CustomRigLibrary.getInstance();
+            CustomModelLibrary modelLibrary = CustomModelLibrary.getInstance();
 
-        TimelineCommandBridge.execute(new StateChangeCommand(model, "Import Blockbench model",
-                () -> {
-                    // Authored animations may outlive the model import command.
-                    if (com.director.actor.animation.asset.AnimationAssetLibrary.getInstance().all().stream()
-                            .noneMatch(asset -> resolvedRigId.equals(asset.rigId())))
-                        rigLibrary.remove(resolvedRigId);
-                    modelLibrary.remove(resolvedModelId);
-                    restoreActorBinding(actor, previousRigId, previousModelId);
-                    deleteExtractedTextures(result.extractedTextures());
-                },
-                () -> applyImport(result, textureBytes, actor, previousRigId, previousModelId,
-                        resolvedRigId, resolvedModelId, rigLibrary, modelLibrary)));
-        return result;
+            TimelineCommandBridge.execute(new StateChangeCommand(model, "Import Blockbench model",
+                    () -> {
+                        // Authored animations may outlive the model import command.
+                        if (com.director.actor.animation.asset.AnimationAssetLibrary.getInstance().all().stream()
+                                .noneMatch(asset -> resolvedRigId.equals(asset.rigId())))
+                            rigLibrary.remove(resolvedRigId);
+                        modelLibrary.remove(resolvedModelId);
+                        restoreActorBinding(actor, previousRigId, previousModelId);
+                        deleteExtractedTextures(result.extractedTextures());
+                    },
+                    () -> applyImport(result, textureBytes, actor, previousRigId, previousModelId,
+                            resolvedRigId, resolvedModelId, rigLibrary, modelLibrary)));
+            return result;
+        } catch (RuntimeException | IOException failure) {
+            deleteExtractedTextures(result.extractedTextures());
+            throw failure;
+        }
     }
 
     /** Execute/Redo path: pre-check IDs, then insert only this import's assets with scoped rollback. */
-    private static void applyImport(
+    static void applyImport(
             BbModelImportResult result,
             Map<Path, byte[]> textureBytes,
             Actor actor,
@@ -93,13 +104,12 @@ public final class BbModelAssetEditing {
             throw new IllegalArgumentException("模型 ID 已存在，请填写新的 ID");
         }
 
-        boolean texturesWritten = false;
+        List<Path> texturesWritten = List.of();
         boolean rigInserted = false;
         boolean modelInserted = false;
         boolean actorBound = false;
         try {
-            restoreTextures(textureBytes);
-            texturesWritten = true;
+            texturesWritten = restoreTextures(textureBytes);
             if (!rigLibrary.addIfAbsent(result.rig())) {
                 throw new IllegalArgumentException("骨架 ID 已存在，请填写新的 ID");
             }
@@ -109,8 +119,10 @@ public final class BbModelAssetEditing {
             }
             modelInserted = true;
             if (actor != null && actor.getType() == ActorType.CUSTOM) {
-                bindImportedModel(actor, resolvedRigId, resolvedModelId);
+                actor.setCustomRigId(resolvedRigId);
+                actor.setCustomModelId(resolvedModelId);
                 actorBound = true;
+                ActorRegistryManager.scheduleSave();
             }
             buildClientResources(result);
         } catch (RuntimeException failure) {
@@ -125,45 +137,60 @@ public final class BbModelAssetEditing {
                     .noneMatch(asset -> resolvedRigId.equals(asset.rigId()))) {
                 rigLibrary.remove(resolvedRigId);
             }
-            if (texturesWritten) {
-                deleteExtractedTextures(result.extractedTextures());
-            }
+            deletePaths(texturesWritten);
             throw failure;
         }
     }
 
-    private static void restoreTextures(Map<Path, byte[]> textures) {
+    /** Writes textures one-by-one; on failure deletes only paths written in this call. */
+    static List<Path> restoreTextures(Map<Path, byte[]> textures) {
+        List<Path> written = new ArrayList<>();
         try {
             for (var entry : textures.entrySet()) {
                 Files.createDirectories(entry.getKey().getParent());
                 Path temporary = Files.createTempFile(entry.getKey().getParent(), "director-texture-", ".tmp");
                 try {
                     Files.write(temporary, entry.getValue());
-                    try { Files.move(temporary, entry.getKey(), java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                            java.nio.file.StandardCopyOption.ATOMIC_MOVE); }
-                    catch (java.nio.file.AtomicMoveNotSupportedException unsupported) {
+                    try {
+                        Files.move(temporary, entry.getKey(), java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                                java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+                    } catch (java.nio.file.AtomicMoveNotSupportedException unsupported) {
                         Files.move(temporary, entry.getKey(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
                     }
-                } finally { Files.deleteIfExists(temporary); }
+                } finally {
+                    Files.deleteIfExists(temporary);
+                }
+                written.add(entry.getKey());
             }
         } catch (IOException failure) {
+            deletePaths(written);
             throw new java.io.UncheckedIOException("Unable to restore imported model textures", failure);
         }
+        return written;
     }
 
-    private static void buildClientResources(BbModelImportResult result) {
-        try {
-            if (FabricLoader.getInstance().getEnvironmentType() != EnvType.CLIENT) {
-                return;
-            }
-            CustomModelResourceService.buildForModel(
-                    result.model(),
-                    result.extractedTextures(),
-                    result.textureAtlasWidth(),
-                    result.textureAtlasHeight());
-        } catch (RuntimeException ignored) {
-            // Unit tests and dedicated servers do not have a Fabric client runtime.
+    /**
+     * Builds client GPU resources only when a real client is present.
+     * Missing client (tests / dedicated server) is skipped; real client failures propagate for rollback.
+     */
+    static void buildClientResources(BbModelImportResult result) {
+        if (FabricLoader.getInstance().getEnvironmentType() != EnvType.CLIENT) {
+            return;
         }
+        MinecraftClient client;
+        try {
+            client = MinecraftClient.getInstance();
+        } catch (RuntimeException missingBootstrap) {
+            return;
+        }
+        if (client == null) {
+            return;
+        }
+        CustomModelResourceService.buildForModel(
+                result.model(),
+                result.extractedTextures(),
+                result.textureAtlasWidth(),
+                result.textureAtlasHeight());
     }
 
     public static String suggestRigId(Path file) {
@@ -172,15 +199,6 @@ public final class BbModelAssetEditing {
 
     public static String suggestModelId(Path file) {
         return "project:" + sanitizeIdStem(file) + "_model";
-    }
-
-    private static void bindImportedModel(Actor actor, String rigId, String modelId) {
-        if (actor == null || actor.getType() != ActorType.CUSTOM) {
-            return;
-        }
-        actor.setCustomRigId(rigId);
-        actor.setCustomModelId(modelId);
-        ActorRegistryManager.scheduleSave();
     }
 
     private static void restoreActorBinding(Actor actor, String rigId, String modelId) {
@@ -196,11 +214,21 @@ public final class BbModelAssetEditing {
         if (extractedTextures == null || extractedTextures.isEmpty()) {
             return;
         }
-        for (Path path : extractedTextures.values()) {
+        deletePaths(extractedTextures.values());
+    }
+
+    private static void deletePaths(Iterable<Path> paths) {
+        if (paths == null) {
+            return;
+        }
+        for (Path path : paths) {
+            if (path == null) {
+                continue;
+            }
             try {
                 Files.deleteIfExists(path);
             } catch (IOException ignored) {
-                // Best-effort cleanup on undo; orphaned PNGs are harmless.
+                // Best-effort cleanup; orphaned PNGs are harmless.
             }
         }
     }

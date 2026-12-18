@@ -45,6 +45,10 @@ public final class PlaybackOrchestrator {
 
     // 防止长时间卡顿后的巨大跳跃
     private static final float MAX_DELTA_SECONDS = 0.1f; // 100ms
+    /** Below this length, loop is treated as stop-at-end to avoid unbounded wrap storms. */
+    private static final float MIN_LOOP_LENGTH_SECONDS = 1e-3f;
+    /** Cap full-cycle event windows emitted in a single tick (excess folds into the head window). */
+    private static final int MAX_LOOP_WRAPS_PER_TICK = 64;
 
     private PlaybackOrchestrator() {}
 
@@ -100,11 +104,10 @@ public final class PlaybackOrchestrator {
             return;
         }
 
-        // Clamp delta，避免后台/暂停造成跳跃
-        if (deltaSeconds < 0f) {
+        // Clamp delta；NaN/Infinity 必须显式拒绝（比较运算符无法过滤 NaN）
+        if (!Float.isFinite(deltaSeconds) || deltaSeconds < 0f) {
             deltaSeconds = 0f;
-        }
-        if (deltaSeconds > MAX_DELTA_SECONDS) {
+        } else if (deltaSeconds > MAX_DELTA_SECONDS) {
             deltaSeconds = MAX_DELTA_SECONDS;
         }
 
@@ -159,8 +162,18 @@ public final class PlaybackOrchestrator {
     private List<PlaybackWindow> advanceTime(float deltaSeconds, boolean allowLoop) {
         List<PlaybackWindow> actorEvents = new ArrayList<>();
         float speed = model.getPlaybackSpeed();
+        if (!Float.isFinite(speed) || speed <= 0f) {
+            speed = 1f;
+        }
         float previousTime = model.getCurrentTime();
+        if (!Float.isFinite(previousTime) || previousTime < 0f) {
+            model.setCurrentTime(0f);
+            previousTime = model.getCurrentTime();
+        }
         float newTime = previousTime + deltaSeconds * speed;
+        if (!Float.isFinite(newTime)) {
+            newTime = previousTime;
+        }
         float rangeStart = model.getPlaybackRangeStart();
         float rangeEnd = model.getPlaybackRangeEnd();
 
@@ -168,19 +181,32 @@ public final class PlaybackOrchestrator {
             newTime = rangeStart;
         }
 
-        boolean wrapped = newTime > rangeEnd && allowLoop && model.isLoopEnabled() && rangeEnd > rangeStart;
+        float loopLength = rangeEnd - rangeStart;
+        boolean canLoop = allowLoop && model.isLoopEnabled()
+                && Float.isFinite(loopLength) && loopLength >= MIN_LOOP_LENGTH_SECONDS;
+        // Inclusive Out: landing exactly on rangeEnd must stop/loop this frame (not wait for the next tick).
+        boolean reachedEnd = newTime >= rangeEnd && previousTime < rangeEnd
+                || newTime > rangeEnd;
+        boolean wrapped = reachedEnd && canLoop;
         // 处理超界：loop or stop
-        if (newTime > rangeEnd) {
-            if (allowLoop && model.isLoopEnabled() && rangeEnd > rangeStart) {
+        if (reachedEnd) {
+            if (canLoop) {
                 var audio = TimelineAudioController.getInstance();
-                audio.playWindow(previousTime, rangeEnd, false);
-                actorEvents.add(new PlaybackWindow(previousTime, rangeEnd, false));
-                float remaining = newTime - rangeEnd;
-                float length = rangeEnd - rangeStart;
-                while (remaining > length) {
+                if (previousTime < rangeEnd) {
+                    audio.playWindow(previousTime, rangeEnd, false);
+                    actorEvents.add(new PlaybackWindow(previousTime, rangeEnd, false));
+                }
+                float remaining = Math.max(0f, newTime - rangeEnd);
+                int wraps = 0;
+                while (remaining > loopLength && wraps < MAX_LOOP_WRAPS_PER_TICK) {
                     audio.playWindow(rangeStart, rangeEnd, true);
                     actorEvents.add(new PlaybackWindow(rangeStart, rangeEnd, true));
-                    remaining -= length;
+                    remaining -= loopLength;
+                    wraps++;
+                }
+                if (remaining > loopLength) {
+                    // Fold excess cycles without allocating unbounded event windows.
+                    remaining = remaining % loopLength;
                 }
                 newTime = rangeStart + remaining;
                 audio.playWindow(rangeStart, newTime, true);
@@ -189,14 +215,26 @@ public final class PlaybackOrchestrator {
                     LOGGER.trace("[PlaybackOrchestrator] 播放循环，回到开始 (时间: {}s)", newTime);
                 }
             } else {
+                // Advance to the final time before stopping so camera static preview uses rangeEnd.
                 newTime = rangeEnd;
-                TimelineAudioController.getInstance().playWindow(previousTime, newTime, false);
+                if (previousTime < rangeEnd) {
+                    TimelineAudioController.getInstance().playWindow(previousTime, newTime, false);
+                    actorEvents.add(new PlaybackWindow(previousTime, newTime, false));
+                }
+                model.advancePlaybackTime(newTime);
                 model.setPlaying(false);
-                onStop();
+                // setPlaying(false) already notifies TimelineCameraController.stopPlayback();
+                // do not call onStop() again (duplicate stop + stale-time risk).
 
                 if (LOGGER.isTraceEnabled()) {
                     LOGGER.trace("[PlaybackOrchestrator] 播放结束，停在终点 (时间: {}s)", newTime);
                 }
+                float sampledTime = newTime;
+                runSubsystem("季节采样", () -> com.director.timeline.playback.season.TimelineSeasonController
+                        .getInstance().onTimelineTick(sampledTime));
+                runSubsystem("天气采样", () -> com.director.timeline.playback.weather.TimelineWeatherController
+                        .getInstance().updateForPlayback(sampledTime));
+                return actorEvents;
             }
         }
 

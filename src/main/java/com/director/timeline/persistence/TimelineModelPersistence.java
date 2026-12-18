@@ -1118,11 +1118,11 @@ public class TimelineModelPersistence {
         model.getSnapSettings().setSnapToClipEdges(dto.snapToClipEdges);
         model.getSnapSettings().setSnapToKeyframes(dto.snapToKeyframes);
         model.getSnapSettings().setPixelThreshold(dto.snapPixelThreshold);
-        model.setFrameRate(dto.frameRate);
+        model.setFrameRate(Float.isFinite(dto.frameRate) ? dto.frameRate : 30f);
         model.setTimeUnit(dto.timeUnit);
         model.setDuration(dto.duration != null && Float.isFinite(dto.duration) ? dto.duration : 20f);
         model.setLoopEnabled(dto.loopEnabled);
-        model.setPlaybackSpeed(dto.playbackSpeed);
+        model.setPlaybackSpeed(Float.isFinite(dto.playbackSpeed) ? dto.playbackSpeed : 1f);
         
         // Replace scene lights too, including loading older files without lights.
         for (var light:model.getPointLights()) model.replacePointLight(light.id(),null);

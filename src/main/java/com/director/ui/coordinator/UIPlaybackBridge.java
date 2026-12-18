@@ -26,6 +26,11 @@ public final class UIPlaybackBridge {
 
     private float playbackDebtSeconds = 0f;
 
+    /** Clears accumulated catch-up debt (model switch / editor close / export boundaries). */
+    public void clearPlaybackDebt() {
+        playbackDebtSeconds = 0f;
+    }
+
     /**
      * 在 {@code GameRenderer.renderWorld(HEAD)} 调用：用渲染帧间隔驱动播放。
      */
@@ -37,6 +42,11 @@ public final class UIPlaybackBridge {
 
         try {
             float frameDelta = resolveFrameDeltaSeconds(tickCounter);
+            if (!Float.isFinite(frameDelta) || frameDelta < 0f) {
+                frameDelta = 0f;
+            } else if (frameDelta > MAX_FRAME_SECONDS) {
+                frameDelta = MAX_FRAME_SECONDS;
+            }
             TimelineModel model = PlaybackOrchestrator.get().getBoundModel();
             if (model == null) {
                 playbackDebtSeconds = 0f;
@@ -49,6 +59,9 @@ public final class UIPlaybackBridge {
                 return;
             }
 
+            if (!Float.isFinite(playbackDebtSeconds) || playbackDebtSeconds < 0f) {
+                playbackDebtSeconds = 0f;
+            }
             playbackDebtSeconds += frameDelta;
             float step = Math.min(playbackDebtSeconds, MAX_STEP_SECONDS);
             playbackDebtSeconds -= step;
@@ -67,7 +80,9 @@ public final class UIPlaybackBridge {
      */
     public void tick(float deltaSeconds) {
         try {
-            float clamped = Math.min(Math.max(0f, deltaSeconds), MAX_FRAME_SECONDS);
+            float clamped = !Float.isFinite(deltaSeconds) || deltaSeconds < 0f
+                    ? 0f
+                    : Math.min(deltaSeconds, MAX_FRAME_SECONDS);
             PlaybackOrchestrator.get().tick(clamped);
         } catch (Exception e) {
             if (LOGGER.isTraceEnabled()) {

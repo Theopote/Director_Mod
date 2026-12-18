@@ -620,6 +620,9 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
 
     @Override
     public void setFrameRate(float frameRate) {
+        if (!Float.isFinite(frameRate)) {
+            return;
+        }
         this.frameRate = Math.clamp(frameRate, 1.0f, 240.0f);
         markDirty();
     }
@@ -678,6 +681,10 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
     }
 
     public void setPlaybackSpeed(float playbackSpeed) {
+        // NaN/Infinity bypass Math.clamp; reject non-finite so persistence and sampling stay clean.
+        if (!Float.isFinite(playbackSpeed)) {
+            return;
+        }
         // 合理范围：防止 0 或负数导致卡死/倒放（如需倒放以后再单独实现）
         float clamped = Math.clamp(playbackSpeed, 0.1f, 8.0f);
         if (Math.abs(this.playbackSpeed - clamped) < 0.0001f) {
@@ -704,6 +711,9 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
     }
 
     public void setInPoint(float point) {
+        if (!Float.isFinite(point)) {
+            return;
+        }
         Float oldInPoint = inPoint;
         Float oldOutPoint = outPoint;
         float clamped = clamp(point, getDuration());
@@ -720,6 +730,9 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
     }
 
     public void setOutPoint(float point) {
+        if (!Float.isFinite(point)) {
+            return;
+        }
         Float oldOutPoint = outPoint;
         float clamped = clamp(point, getDuration());
         if (inPoint != null && clamped < inPoint) {
@@ -1043,7 +1056,10 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
     // ========== 工具方法 ==========
     
     private float clamp(float v, float b) {
-        return Math.max((float) 0.0, Math.min(b, v));
+        if (!Float.isFinite(v) || !Float.isFinite(b) || b < 0f) {
+            return 0f;
+        }
+        return Math.max(0f, Math.min(b, v));
     }
     
     // ========== Getters & Setters（直接管理自己的状态）==========
@@ -1066,7 +1082,12 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
      */
     public void setPlaying(boolean playing) {
         boolean wasPlaying = this.playing;
-        if(this.playing != playing) actorEditContextRevision++;
+        if (playing && this.scrubbing) {
+            // Playing and scrubbing are mutually exclusive in both directions.
+            this.scrubbing = false;
+            actorEditContextRevision++;
+        }
+        if (this.playing != playing) actorEditContextRevision++;
         this.playing = playing;
         
         // ⭐ 关键修复：播放状态改变时通知摄像机控制器
@@ -1094,7 +1115,10 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
     /**
      * 设置当前时间（自动限制在有效范围内）
      */
-    public void setCurrentTime(float currentTime) { 
+    public void setCurrentTime(float currentTime) {
+        if (!Float.isFinite(currentTime)) {
+            return;
+        }
         float nextTime = clamp(currentTime, getDuration());
         if(Float.compare(this.currentTime,nextTime)!=0) { actorEditContextRevision++; audioSeekRevision++; }
         this.currentTime = nextTime;
@@ -1228,8 +1252,11 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
      * 
      * <p>注意：如果动态计算的时长大于此值，实际时长会使用动态值
      */
-    public void setDuration(float duration) { 
-        this.duration = Math.max(0.1f, duration); 
+    public void setDuration(float duration) {
+        if (!Float.isFinite(duration)) {
+            return;
+        }
+        this.duration = Math.max(0.1f, duration);
         // 标记为需要重新计算，这样下次 getDuration() 时会重新计算并自动扩张
         this.isDurationDirty = true;
         markDirty();
