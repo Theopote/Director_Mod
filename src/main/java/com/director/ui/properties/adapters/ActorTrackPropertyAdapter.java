@@ -96,14 +96,25 @@ public final class ActorTrackPropertyAdapter implements IPropertyAdapter<Timelin
         String blocked = ActorTrackClipAuthoringService.getInstance().creationBlockReason(model, track);
         ImGui.beginDisabled(blocked != null);
         var service = ActorTrackClipAuthoringService.getInstance();
-        if (ImGui.button(TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineTrack.ACTOR_CLIP_TRANSFORM)
-                + "##actorTrackTransform", 0, UITheme.Spacing.BUTTON_HEIGHT)) {
-            if (service.openTransformInspector(model, track)) createNotice.clear();
-            else createNotice.show(track, InlineNotice.Level.WARNING, refusalText(service.lastRefusal()));
+        if (ImGui.beginTable("##actorTrackCreateGrid", 2, imgui.flag.ImGuiTableFlags.SizingStretchSame)) {
+            ImGui.tableNextRow();
+            ImGui.tableNextColumn();
+            if (ImGui.button(TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineTrack.ACTOR_CLIP_TRANSFORM)
+                    + "##actorTrackTransform", -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
+                if (service.openTransformInspector(model, track)) createNotice.clear();
+                else createNotice.show(track, InlineNotice.Level.WARNING, refusalText(service.lastRefusal()));
+            }
+            if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) ImGui.setTooltip(TimelinePropertyAdapterI18n.tr(
+                    DirectorLang.Properties.AdapterTimelineTrack.ACTOR_CLIP_TRANSFORM_TOOLTIP));
+            int col = 1;
+            for (var kind : ActorTrackClipKind.values()) {
+                if (col % 2 == 0) ImGui.tableNextRow();
+                ImGui.tableNextColumn();
+                renderActorClipButton(track, kind);
+                col++;
+            }
+            ImGui.endTable();
         }
-        if (ImGui.isItemHovered()) ImGui.setTooltip(TimelinePropertyAdapterI18n.tr(
-                DirectorLang.Properties.AdapterTimelineTrack.ACTOR_CLIP_TRANSFORM_TOOLTIP));
-        for (var kind : ActorTrackClipKind.values()) renderActorClipButton(track, kind);
         ImGui.endDisabled();
         if (blocked != null) {
             InlineNotice.drawReason(refusalText(blocked));
@@ -140,7 +151,7 @@ public final class ActorTrackPropertyAdapter implements IPropertyAdapter<Timelin
                 throw new IllegalStateException("Unhandled ActorTrackClipKind: " + kind);
         }
 
-        if (ImGui.button(label + "##actorTrackCreate" + kind, 0, UITheme.Spacing.BUTTON_HEIGHT)) {
+        if (ImGui.button(label + "##actorTrackCreate" + kind, -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
             var service = ActorTrackClipAuthoringService.getInstance();
             var clip = service.createClip(track, kind, ActionBrushState.get());
             if (clip == null) {
@@ -150,7 +161,7 @@ public final class ActorTrackPropertyAdapter implements IPropertyAdapter<Timelin
             }
             return clip != null;
         }
-        if (ImGui.isItemHovered()) {
+        if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
             ImGui.setTooltip(tooltip);
         }
         return false;

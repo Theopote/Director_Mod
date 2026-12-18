@@ -50,26 +50,30 @@ public final class ActorPoseClipPropertyAdapter implements IPropertyAdapter<Acto
         Card.end();
 
         if (Card.begin("actor_pose_clip.section_override", ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Pose.SECTION_OVERRIDE))) {
-            boolean body = clip.isOverrideBody();
-            PropertyRow.label(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Pose.BODY));
-            boolean toggleBody = ImGui.checkbox("##poseBodyEnabled", body);
-            if (toggleBody) clip.setOverrideBody(!clip.isOverrideBody());
-            gesture.observe("overrideBody",toggleBody);
-            boolean head = clip.isOverrideHead();
-            PropertyRow.label(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Pose.HEAD));
-            boolean toggleHead = ImGui.checkbox("##poseHeadEnabled", head);
-            if (toggleHead) clip.setOverrideHead(!clip.isOverrideHead());
-            gesture.observe("overrideHead",toggleHead);
-            boolean arms = clip.isOverrideArms();
-            PropertyRow.label(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Pose.ARMS));
-            boolean toggleArms = ImGui.checkbox("##poseArmsEnabled", arms);
-            if (toggleArms) clip.setOverrideArms(!clip.isOverrideArms());
-            gesture.observe("overrideArms",toggleArms);
-            boolean legs = clip.isOverrideLegs();
-            PropertyRow.label(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Pose.LEGS));
-            boolean toggleLegs = ImGui.checkbox("##poseLegsEnabled", legs);
-            if (toggleLegs) clip.setOverrideLegs(!clip.isOverrideLegs());
-            gesture.observe("overrideLegs",toggleLegs);
+            if (ImGui.beginTable("##poseOverrideGrid", 2, imgui.flag.ImGuiTableFlags.SizingStretchSame)) {
+                ImGui.tableNextRow();
+                ImGui.tableNextColumn();
+                boolean toggleBody = ImGui.checkbox(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Pose.BODY) + "##poseBodyEnabled", clip.isOverrideBody());
+                if (toggleBody) clip.setOverrideBody(!clip.isOverrideBody());
+                gesture.observe("overrideBody", toggleBody);
+
+                ImGui.tableNextColumn();
+                boolean toggleHead = ImGui.checkbox(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Pose.HEAD) + "##poseHeadEnabled", clip.isOverrideHead());
+                if (toggleHead) clip.setOverrideHead(!clip.isOverrideHead());
+                gesture.observe("overrideHead", toggleHead);
+
+                ImGui.tableNextRow();
+                ImGui.tableNextColumn();
+                boolean toggleArms = ImGui.checkbox(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Pose.ARMS) + "##poseArmsEnabled", clip.isOverrideArms());
+                if (toggleArms) clip.setOverrideArms(!clip.isOverrideArms());
+                gesture.observe("overrideArms", toggleArms);
+
+                ImGui.tableNextColumn();
+                boolean toggleLegs = ImGui.checkbox(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Pose.LEGS) + "##poseLegsEnabled", clip.isOverrideLegs());
+                if (toggleLegs) clip.setOverrideLegs(!clip.isOverrideLegs());
+                gesture.observe("overrideLegs", toggleLegs);
+                ImGui.endTable();
+            }
         }
         Card.end();
 
@@ -78,6 +82,11 @@ public final class ActorPoseClipPropertyAdapter implements IPropertyAdapter<Acto
                     clip.getHeadPitch(), clip::setHeadPitch);
             radSlider(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Pose.HEAD_YAW) + "##poseHeadYaw",
                     clip.getHeadYaw(), clip::setHeadYaw);
+            if (ImGui.smallButton(Icons.REFRESH + " 归零##resetPoseHead")) {
+                clip.setHeadPitch(0f);
+                clip.setHeadYaw(0f);
+                gesture.requestCommit();
+            }
         }
         Card.end();
 
@@ -88,6 +97,12 @@ public final class ActorPoseClipPropertyAdapter implements IPropertyAdapter<Acto
                     clip.getBodyYaw(), clip::setBodyYaw);
             radSlider(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Pose.BODY_ROLL) + "##poseBodyRoll",
                     clip.getBodyRoll(), clip::setBodyRoll);
+            if (ImGui.smallButton(Icons.REFRESH + " 归零##resetPoseBody")) {
+                clip.setBodyPitch(0f);
+                clip.setBodyYaw(0f);
+                clip.setBodyRoll(0f);
+                gesture.requestCommit();
+            }
         }
         Card.end();
 
@@ -107,6 +122,15 @@ public final class ActorPoseClipPropertyAdapter implements IPropertyAdapter<Acto
                     clip.getRightArmYaw(), clip::setRightArmYaw);
             radSlider(rightArm + " 翻滚##poseRightArmRoll",
                     clip.getRightArmRoll(), clip::setRightArmRoll);
+            if (ImGui.smallButton(Icons.REFRESH + " 归零##resetPoseArms")) {
+                clip.setLeftArmPitch(0f);
+                clip.setLeftArmYaw(0f);
+                clip.setLeftArmRoll(0f);
+                clip.setRightArmPitch(0f);
+                clip.setRightArmYaw(0f);
+                clip.setRightArmRoll(0f);
+                gesture.requestCommit();
+            }
         }
         Card.end();
 
@@ -115,6 +139,11 @@ public final class ActorPoseClipPropertyAdapter implements IPropertyAdapter<Acto
                     clip.getLeftLegPitch(), clip::setLeftLegPitch);
             radSlider(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Pose.RIGHT_LEG) + "##poseRightLeg",
                     clip.getRightLegPitch(), clip::setRightLegPitch);
+            if (ImGui.smallButton(Icons.REFRESH + " 归零##resetPoseLegs")) {
+                clip.setLeftLegPitch(0f);
+                clip.setRightLegPitch(0f);
+                gesture.requestCommit();
+            }
         }
         Card.end();
 

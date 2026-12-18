@@ -71,23 +71,29 @@ public class ActorActionClipPropertyAdapter implements IPropertyAdapter<ActorAct
         Card.end();
         if (spawn != null) { gesture.end(); return false; }
         if (Card.begin("actor_action_clip.section_time_edit", ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Action.SECTION_TIME_EDIT))) {
-            var start = new ImFloat(clip.getStartTime()); var end = new ImFloat(clip.getEndTime());
+            float maxStart = Math.max(0f, clip.getEndTime() - 0.1f);
+            float[] start = { clip.getStartTime() };
             PropertyRow.field(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.START_TIME));
-            boolean changed = ImGui.inputFloat("##actorActionStart", start);
+            boolean changed = ImGui.dragFloat("##actorActionStart", start, 0.05f, 0f, maxStart, "%.2fs",
+                    imgui.flag.ImGuiSliderFlags.AlwaysClamp);
             if (changed) {
-                if (Float.isFinite(start.get()) && start.get() >= 0 && clip.getEndTime() - start.get() >= .1f - 1e-5f)
-                    clip.setTimeRange(start.get(), clip.getEndTime());
+                if (Float.isFinite(start[0]) && start[0] >= 0f && clip.getEndTime() - start[0] >= .1f - 1e-5f)
+                    clip.setTimeRange(start[0], clip.getEndTime());
                 else gesture.report(ActorPropertyAdapterI18n.tr("gui.director.actor.behavior.invalid_time"));
             }
             gesture.observe("start", changed);
+
+            float minEnd = clip.getStartTime() + 0.1f;
+            float[] end = { clip.getEndTime() };
             PropertyRow.field(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.END_TIME));
-            changed = ImGui.inputFloat("##actorActionEnd", end);
+            changed = ImGui.dragFloat("##actorActionEnd", end, 0.05f, minEnd, Math.max(minEnd + 1f, 10000f), "%.2fs",
+                    imgui.flag.ImGuiSliderFlags.AlwaysClamp);
             if (changed) {
-                if (Float.isFinite(end.get()) && end.get() - clip.getStartTime() >= .1f - 1e-5f) clip.setTimeRange(clip.getStartTime(), end.get());
+                if (Float.isFinite(end[0]) && end[0] - clip.getStartTime() >= .1f - 1e-5f) clip.setTimeRange(clip.getStartTime(), end[0]);
                 else gesture.report(ActorPropertyAdapterI18n.tr("gui.director.actor.behavior.invalid_time"));
             }
             gesture.observe("end", changed);
-            ImGui.text(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.DURATION_FMT, clip.getLength()));
+            PropertyRow.value("持续时长", String.format(java.util.Locale.ROOT, "%.2fs", clip.getLength()));
         }
         Card.end();
         gesture.end(); return false;
