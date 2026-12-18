@@ -171,13 +171,21 @@ public final class BbModelAssetEditing {
 
     /**
      * Builds client GPU resources only when a real client is present.
-     * Missing client (tests / dedicated server) is skipped; real client failures propagate for rollback.
+     * Missing Fabric launcher / client (unit tests, dedicated server) is skipped.
+     * Real client build failures propagate so {@link #applyImport} can roll back.
      */
     static void buildClientResources(BbModelImportResult result) {
-        if (FabricLoader.getInstance().getEnvironmentType() != EnvType.CLIENT) {
+        final EnvType environment;
+        try {
+            environment = FabricLoader.getInstance().getEnvironmentType();
+        } catch (RuntimeException | ExceptionInInitializerError | NoClassDefFoundError missingLauncher) {
+            // FabricLauncherBase.getLauncher() is null in plain unit tests.
             return;
         }
-        MinecraftClient client;
+        if (environment != EnvType.CLIENT) {
+            return;
+        }
+        final MinecraftClient client;
         try {
             client = MinecraftClient.getInstance();
         } catch (RuntimeException missingBootstrap) {

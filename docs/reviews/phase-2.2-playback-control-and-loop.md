@@ -122,7 +122,7 @@ PlaybackWindow 语义：
 |------|------|
 | `restoreTextures` 部分成功 | 逐文件记录；失败删除**本调用已写**路径 |
 | 演员绑定后失败 | 先改 ID 并置 `actorBound`，再 `scheduleSave`；catch 恢复绑定 |
-| `buildClientResources` | 非 CLIENT 或 `MinecraftClient==null` 跳过；真实客户端失败 **向外抛** 以触发回滚 |
+| `buildClientResources` | Fabric launcher 缺失 / 非 CLIENT / `MinecraftClient==null` 跳过；真实客户端失败 **向外抛** 以触发回滚 |
 | Command 前已提取纹理 | `importFile` 在失败路径 `deleteExtractedTextures` |
 
 未引入全局资产事务。
@@ -193,9 +193,8 @@ PlaybackWindow 语义：
 
 ```text
 .\gradlew.bat test build
+BUILD SUCCESSFUL in 34s
 ```
-
-（见本轮最终命令输出；期望 BUILD SUCCESSFUL。）
 
 ## 16. Minecraft 人工测试清单
 
