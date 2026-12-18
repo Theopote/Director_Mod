@@ -1,50 +1,35 @@
 package com.director.ui.properties.adapters;
 
-import com.director.ui.properties.IPropertyAdapter;
-import com.director.ui.properties.PropertyRow;
-import com.director.ui.properties.Card;
-import com.director.ui.theme.Icons;
-import com.director.ui.theme.UITheme;
+import com.director.core.DirectorServices;
+import com.director.export.video.VideoExportManager;
+import com.director.timeline.model.TimelineModel;
+import com.director.timeline.model.TimelineTrack;
 import com.director.timeline.model.time.TimeKeyframe;
 import com.director.timeline.playback.time.TimelineWorldController;
+import com.director.ui.feedback.InlineNotice;
+import com.director.ui.properties.Card;
+import com.director.ui.properties.IPropertyAdapter;
+import com.director.ui.properties.PropertyRow;
+import com.director.ui.theme.Icons;
+import com.director.ui.theme.UITheme;
+import com.director.ui.timeline.commands.StateChangeCommand;
+import com.director.ui.timeline.commands.TimelineCommandBridge;
 import imgui.ImGui;
 import imgui.type.ImBoolean;
 import imgui.type.ImFloat;
 import imgui.type.ImInt;
 import net.minecraft.client.MinecraftClient;
 
-import java.util.concurrent.atomic.AtomicBoolean;
-
 /**
- * TimeKeyframePropertyAdapter v3.1 - 重新梳理后的专业版本
- * 
- * <p>核心改进：
- * <ul>
- *   <li>✅ 区分时间变化和其他参数变化，只有参数变化才触发预览</li>
- *   <li>✅ 明确两种模式的互斥性（使用世界时间 vs 自定义太阳）</li>
- *   <li>✅ 选择自定义太阳模式时自动启用时间冻结</li>
- *   <li>✅ 改进 UI 逻辑，确保模式切换时正确设置相关字段</li>
- *   <li>✅ v3.1：添加预设时间按钮，快速设置常见时间点</li>
- * </ul>
- * 
- * <p>时间关键帧属性适配器，为时间线上的时间关键帧提供属性编辑界面。
- * 
- * <p>支持的属性：
- * <ul>
- *   <li>时间位置（关键帧在时间线上的位置）</li>
- *   <li>世界时间模式（自然时间 vs 自定义太阳）</li>
- *   <li>世界时间（tick）- 支持预设按钮快速设置</li>
- *   <li>太阳高度角和方位角</li>
- *   <li>插值类型</li>
- * </ul>
- * 
- * @author Director Team
- * @version 3.1 - 添加预设时间按钮
+ * 时间关键帧属性适配器。
+ *
+ * <p>用于编辑时间轴时间轨道上的 {@link TimeKeyframe}，改动自动同步至
+ * {@link TimelineWorldController} 并记录至撤销/重做历史。</p>
  */
 public class TimeKeyframePropertyAdapter implements IPropertyAdapter<TimeKeyframe> {
-    
+
     private static final String TITLE = "时间关键帧";
-    
+
     // 复用的临时对象，减少 GC 压力
     private final ImFloat timeFloat = new ImFloat();
     private final ImFloat sunElevationFloat = new ImFloat();
@@ -52,9 +37,15 @@ public class TimeKeyframePropertyAdapter implements IPropertyAdapter<TimeKeyfram
     private final ImFloat worldTimeFloat = new ImFloat();
     private final ImInt interpolationIndex = new ImInt();
     private final ImBoolean useNaturalTimeBool = new ImBoolean();
-    
+
+    // 拖拽合并单步 Undo 状态
+    private TimeKeyframe editingKeyframe;
+    private TimeSnapshot dragOriginSnapshot;
+    private String dragOriginDescription;
+    private boolean dragTimeOnly;
+
     private static final String[] TIME_INTERPOLATION_LABELS = buildTimeInterpolationLabels();
-    
+
     private static String[] buildTimeInterpolationLabels() {
         TimeKeyframe.TimeInterpolation[] types = TimeKeyframe.TimeInterpolation.values();
         String[] labels = new String[types.length];
@@ -69,237 +60,305 @@ public class TimeKeyframePropertyAdapter implements IPropertyAdapter<TimeKeyfram
         }
         return labels;
     }
-    
+
     @Override
     public boolean renderProperties(TimeKeyframe keyframe) {
         if (keyframe == null) {
+            resetTransientState(null);
             UITheme.label("（没有选中关键帧）", UITheme.DarkTheme.TEXT_DISABLED);
             return false;
         }
-        
-        // ⭐ v3.0：分别跟踪时间变化和其他参数变化
-        AtomicBoolean timeChanged = new AtomicBoolean(false);
-        AtomicBoolean parameterChanged = new AtomicBoolean(false);
-        
-        // 标题
-        UITheme.title(Icons.CLOCK + " " + TITLE);
-        
-               // ========== 基础信息 ==========
-        if (Card.begin("time.basic", "基础信息")) {
-            timeFloat.set(keyframe.getTime());
-            PropertyRow.field("时间");
-            if (ImGui.dragFloat("##时间", timeFloat.getData(), 0.05f, 0.0f, 10_000f, "%.2fs")) {
-                keyframe.setTime(timeFloat.get());
-                timeChanged.set(true);
-                // ⭐ 关键：时间变化不触发世界预览
-            }
-            
-            UITheme.spacingSmall();
+
+        if (editingKeyframe != keyframe) {
+            resetTransientState(keyframe);
         }
-        Card.end();
-        
-        // ========== 世界时间设置 ==========
-        if (Card.begin("time.world", "世界时间设置")) {
-            // ⭐ v3.0：模式选择 - 明确两种模式的互斥性
-            useNaturalTimeBool.set(keyframe.isUseNaturalTime());
-            
-            if (ImGui.radioButton("使用世界时间（Minecraft 原版）", useNaturalTimeBool.get())) {
-                keyframe.setUseNaturalTime(true);
-                parameterChanged.set(true);
-            }
-            
-            if (ImGui.radioButton("自定义太阳高度 / 方位（由时间轨道控制）", !useNaturalTimeBool.get())) {
-                keyframe.setUseNaturalTime(false);
-                parameterChanged.set(true);
-                // ⭐ v3.0：选择自定义太阳模式时，会自动启用时间冻结（通过 TimeSample.fromCustomSun）
-                // 这由 TimeTrackSampler.toSample() 处理，这里只需要设置模式
-            }
-            
-            // ⭐ v3.3：显示模式说明和使用指导
-            if (keyframe.isUseNaturalTime()) {
-                ImGui.textDisabled("• 使用 Minecraft 原版世界时间");
-                ImGui.textDisabled("• 播放/拖动时：原版时间推进会被冻结（避免日夜闪烁）");
-                ImGui.textDisabled("• 太阳由 Minecraft 自动控制");
-                ImGui.textDisabled("• 推荐：创建自然时间流逝动画（如正午到日落）");
-            } else {
-                ImGui.textDisabled("• 完全由时间轨道控制太阳轨迹");
-                ImGui.textDisabled("• 世界时间会被冻结");
-                ImGui.textDisabled("• 可以自定义太阳高度和方位角");
-                ImGui.textDisabled("• 推荐：创建自定义太阳路径（如倒放、加速）");
-            }
-            
-            UITheme.spacingSmall();
-            UITheme.spacingSmall();
-            
-            // ⭐ v3.4：只在自然时间模式下显示世界时间输入框
-            // 自定义太阳模式下不需要这个参数，因为时间会被冻结
-            if (keyframe.isUseNaturalTime()) {
-                // 世界时间（tick）
-                long worldTime = keyframe.getWorldTimeTicks();
-                worldTimeFloat.set(worldTime);
-                PropertyRow.field("世界时间");
-                if (ImGui.sliderFloat("##世界时间（tick）", worldTimeFloat.getData(), 0.0f, 24000.0f, "%.0f ticks")) {
-                    long newWorldTime = (long)worldTimeFloat.get();
-                    keyframe.setWorldTimeTicks(newWorldTime);
-                    parameterChanged.set(true);
-                }
-                
-                // 显示对应的时间描述
-                long normalizedTime = worldTime % 24000L;
-                String timeDesc = describeWorldTime(normalizedTime);
-                ImGui.textDisabled(timeDesc);
-                
-                UITheme.spacingSmall();
-                
-                // ⭐ v3.2：预设时间按钮 - 快速设置常见时间点
-                ImGui.text("预设时间：");
-                ImGui.sameLine();
-                if (ImGui.smallButton(Icons.LIGHT + " 日出")) {
-                    keyframe.setWorldTimeTicks(0L);
-                    parameterChanged.set(true);
-                }
-                ImGui.sameLine();
-                if (ImGui.smallButton(Icons.LIGHT + " 正午")) {
-                    keyframe.setWorldTimeTicks(6000L);
-                    parameterChanged.set(true);
-                }
-                ImGui.sameLine();
-                if (ImGui.smallButton(Icons.TIME + " 日落")) {
-                    keyframe.setWorldTimeTicks(12000L);
-                    parameterChanged.set(true);
-                }
-                ImGui.sameLine();
-                if (ImGui.smallButton(Icons.TIME + " 午夜")) {
-                    keyframe.setWorldTimeTicks(18000L);
-                    parameterChanged.set(true);
-                }
-                
-                UITheme.spacingSmall();
-                
-                // 同步当前世界时间按钮（仅在自然时间模式下显示）
-                if (ImGui.button("同步当前世界时间")) {
-                    MinecraftClient client = MinecraftClient.getInstance();
-                    if (client != null && client.world != null) {
-                        long currentTime = client.world.getTimeOfDay();
-                        keyframe.setWorldTimeTicks(currentTime % 24000L);
-                        parameterChanged.set(true);
+
+        TimelineModel timelineModel = DirectorServices.get().containerTimeline().getTimelineModel();
+        TimelineTrack keyframeTrack = timelineModel != null ? timelineModel.findTrackForKeyframe(keyframe) : null;
+        TimelineWorldController controller = TimelineWorldController.getInstance();
+        TimelineTrack activeTrack = controller.getActiveTimeTrack();
+        boolean isTrackActive = (keyframeTrack != null && keyframeTrack == activeTrack);
+
+        if (!isTrackActive) {
+            UITheme.title(Icons.CLOCK + " " + TITLE);
+            InlineNotice.draw(InlineNotice.Level.WARNING, "此关键帧不属于当前激活的时间轨道，无法编辑或影响世界时间。");
+            if (Card.begin("time.inactive", "轨道状态")) {
+                PropertyRow.value("当前激活轨道", activeTrack != null ? activeTrack.getName() : "（无）");
+                if (keyframeTrack != null) {
+                    PropertyRow.value("所在轨道", keyframeTrack.getName());
+                    boolean canActivate = !VideoExportManager.getInstance().isExporting()
+                            && (timelineModel == null || (!timelineModel.isPlaying() && !timelineModel.isScrubbing()));
+                    ImGui.beginDisabled(!canActivate);
+                    try {
+                        if (ImGui.button("激活此时间轨道", -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
+                            controller.setActiveTimeTrack(keyframeTrack);
+                            controller.previewAtKeyframeTime(keyframe.getTime());
+                        }
+                    } finally {
+                        ImGui.endDisabled();
                     }
                 }
-                
-                UITheme.spacingSmall();
-            } else {
-                // 自定义太阳模式下显示提示信息
-                ImGui.textDisabled("（时间被冻结，由轨道控制太阳位置）");
-                UITheme.spacingSmall();
             }
-            
-            // ⭐ 无论模式如何，都同步 ImFloat 对象的值（确保切换模式时值正确）
-            sunElevationFloat.set(keyframe.getSunElevation());
-            
-            // 如果使用自定义太阳模式，显示太阳角度设置
-            if (!keyframe.isUseNaturalTime()) {
-                ImGui.separator();
-                
-                PropertyRow.field("太阳高度角");
-                boolean elevationChanged = ImGui.sliderFloat("##太阳高度角（Elevation）", sunElevationFloat.getData(), -60.0f, 60.0f, "%.1f°");
-                if (elevationChanged) {
-                    float newElevation = sunElevationFloat.get();
-                    keyframe.setSunElevation(newElevation);
-                    parameterChanged.set(true);
-                }
-                ImGui.textDisabled("0° = 地平线，60° = 最高点（正午），负值表示地平线以下（夜晚）");
-                
-                UITheme.spacingSmall();
-                
-                // ⭐ v3.2：太阳方位角编辑
-                sunAzimuthFloat.set(keyframe.getSunAzimuth());
-                PropertyRow.field("太阳方位角");
-                boolean azimuthChanged = ImGui.sliderFloat("##太阳方位角（Azimuth）", sunAzimuthFloat.getData(), 0.0f, 360.0f, "%.1f°");
-                if (azimuthChanged) {
-                    float newAzimuth = sunAzimuthFloat.get();
-                    keyframe.setSunAzimuth(newAzimuth);
-                    parameterChanged.set(true);
-                }
-                ImGui.textDisabled("0° = 正北，90° = 正东，180° = 正南，270° = 正西");
-                
-                UITheme.spacingSmall();
-            }
-            
-            UITheme.spacingSmall();
+            Card.end();
+            return false;
         }
-        Card.end();
-        
-        // ========== 插值设置 ==========
-        if (Card.begin("time.interpolation", "插值设置")) {
-            // 位置/时间插值类型
-            TimeKeyframe.TimeInterpolation[] timeTypes = TimeKeyframe.TimeInterpolation.values();
-            interpolationIndex.set(keyframe.getPathInterpolation().ordinal());
-            PropertyRow.field("位置插值");
-            if (ImGui.combo("##位置插值", interpolationIndex, TIME_INTERPOLATION_LABELS)) {
-                keyframe.setPathInterpolation(timeTypes[interpolationIndex.get()]);
-                parameterChanged.set(true);
-            }
-            
-            UITheme.spacingSmall();
-            
-            // 角度插值类型
-            interpolationIndex.set(keyframe.getAngleInterpolation().ordinal());
-            PropertyRow.field("方位插值");
-            if (ImGui.combo("##方位插值", interpolationIndex, TIME_INTERPOLATION_LABELS)) {
-                keyframe.setAngleInterpolation(timeTypes[interpolationIndex.get()]);
-                parameterChanged.set(true);
-            }
-            
-            UITheme.spacingSmall();
+
+        boolean trackLocked = keyframeTrack.isLocked();
+        boolean playing = timelineModel != null && timelineModel.isPlaying();
+        boolean scrubbing = timelineModel != null && timelineModel.isScrubbing();
+        boolean exporting = VideoExportManager.getInstance().isExporting();
+        boolean locked = trackLocked || playing || scrubbing || exporting;
+
+        boolean timeChanged = false;
+        boolean parameterChanged = false;
+
+        UITheme.title(Icons.CLOCK + " " + TITLE);
+
+        if (locked) {
+            InlineNotice.drawReason(trackLocked ? "时间轨道已锁定，当前不可编辑"
+                    : exporting ? "视频导出进行中，当前不可编辑"
+                    : playing ? "播放进行中，当前不可编辑"
+                    : "正在拖动播放头，当前不可编辑");
         }
-        Card.end();
-        
-        // ⭐ v3.3：修复问题1 - 参数变化时立即更新冻结状态并预览关键帧所在位置
-        // 这样可以确保设置的时间能够持久显示，不会被播放头位置的采样结果覆盖
-        // 同时确保自定义太阳模式时立即冻结时间，防止原版时间推进覆盖设置
-        if (parameterChanged.get()) {
-            TimelineWorldController controller = TimelineWorldController.getInstance();
+
+        ImGui.beginDisabled(locked);
+        try {
+            // ========== 基础信息 ==========
+            if (Card.begin("time.basic", "基础信息")) {
+                float maxTime = timelineModel != null ? Math.max(1.0f, timelineModel.getDuration()) : 10_000f;
+                timeFloat.set(keyframe.getTime());
+                PropertyRow.field("时间");
+                if (ImGui.dragFloat("##时间", timeFloat.getData(), 0.05f, 0.0f, maxTime, "%.2fs")
+                        && Float.isFinite(timeFloat.get())) {
+                    beginDragUndo(keyframe, "调整时间关键帧位置", true);
+                    keyframe.setTime(Math.max(0.0f, timeFloat.get()));
+                    timeChanged = true;
+                }
+                finishDragUndoIfDeactivated(keyframe, keyframeTrack, timelineModel, controller,
+                        ImGui.isItemDeactivatedAfterEdit());
+
+                UITheme.spacingSmall();
+            }
+            Card.end();
+
+            // ========== 世界时间设置 ==========
+            if (Card.begin("time.world", "世界时间设置")) {
+                useNaturalTimeBool.set(keyframe.isUseNaturalTime());
+
+                if (ImGui.radioButton("使用世界时间（Minecraft 原版）", useNaturalTimeBool.get())) {
+                    if (!useNaturalTimeBool.get()) {
+                        TimeSnapshot before = TimeSnapshot.capture(keyframe);
+                        keyframe.setUseNaturalTime(true);
+                        commitInstantUndo(keyframe, keyframeTrack, timelineModel, controller,
+                                before, "切换为世界时间模式", false);
+                        parameterChanged = true;
+                    }
+                }
+
+                if (ImGui.radioButton("自定义太阳高度 / 方位（由时间轨道控制）", !useNaturalTimeBool.get())) {
+                    if (useNaturalTimeBool.get()) {
+                        TimeSnapshot before = TimeSnapshot.capture(keyframe);
+                        keyframe.setUseNaturalTime(false);
+                        commitInstantUndo(keyframe, keyframeTrack, timelineModel, controller,
+                                before, "切换为自定义太阳模式", false);
+                        parameterChanged = true;
+                    }
+                }
+
+                if (keyframe.isUseNaturalTime()) {
+                    ImGui.textDisabled("• 使用 Minecraft 原版世界时间");
+                    ImGui.textDisabled("• 播放/拖动时：原版时间推进会被冻结（避免日夜闪烁）");
+                    ImGui.textDisabled("• 太阳由 Minecraft 自动控制");
+                    ImGui.textDisabled("• 推荐：创建自然时间流逝动画（如正午到日落）");
+                } else {
+                    ImGui.textDisabled("• 完全由时间轨道控制太阳轨迹");
+                    ImGui.textDisabled("• 世界时间会被冻结");
+                    ImGui.textDisabled("• 可以自定义太阳高度和方位角");
+                    ImGui.textDisabled("• 推荐：创建自定义太阳路径（如倒放、加速）");
+                }
+
+                UITheme.spacingSmall();
+                UITheme.spacingSmall();
+
+                if (keyframe.isUseNaturalTime()) {
+                    long worldTime = keyframe.getWorldTimeTicks();
+                    long normalizedTime = Math.floorMod(worldTime, 24000L);
+                    worldTimeFloat.set(normalizedTime);
+                    PropertyRow.field("世界时间");
+                    if (ImGui.sliderFloat("##世界时间（tick）", worldTimeFloat.getData(), 0.0f, 24000.0f, "%.0f ticks")
+                            && Float.isFinite(worldTimeFloat.get())) {
+                        beginDragUndo(keyframe, "调整世界时间", false);
+                        long newWorldTime = Math.floorMod((long) worldTimeFloat.get(), 24000L);
+                        keyframe.setWorldTimeTicks(newWorldTime);
+                        parameterChanged = true;
+                    }
+                    finishDragUndoIfDeactivated(keyframe, keyframeTrack, timelineModel, controller,
+                            ImGui.isItemDeactivatedAfterEdit());
+
+                    String timeDesc = describeWorldTime(Math.floorMod(keyframe.getWorldTimeTicks(), 24000L));
+                    ImGui.textDisabled(timeDesc);
+
+                    UITheme.spacingSmall();
+
+                    ImGui.text("预设时间：");
+                    ImGui.sameLine();
+                    if (ImGui.smallButton(Icons.LIGHT + " 日出")) {
+                        applyWorldTimePreset(keyframe, keyframeTrack, timelineModel, controller, 0L, "设置日出时间");
+                        parameterChanged = true;
+                    }
+                    ImGui.sameLine();
+                    if (ImGui.smallButton(Icons.LIGHT + " 正午")) {
+                        applyWorldTimePreset(keyframe, keyframeTrack, timelineModel, controller, 6000L, "设置正午时间");
+                        parameterChanged = true;
+                    }
+                    ImGui.sameLine();
+                    if (ImGui.smallButton(Icons.TIME + " 日落")) {
+                        applyWorldTimePreset(keyframe, keyframeTrack, timelineModel, controller, 12000L, "设置日落时间");
+                        parameterChanged = true;
+                    }
+                    ImGui.sameLine();
+                    if (ImGui.smallButton(Icons.TIME + " 午夜")) {
+                        applyWorldTimePreset(keyframe, keyframeTrack, timelineModel, controller, 18000L, "设置午夜时间");
+                        parameterChanged = true;
+                    }
+
+                    UITheme.spacingSmall();
+
+                    if (ImGui.button("同步当前世界时间")) {
+                        MinecraftClient client = MinecraftClient.getInstance();
+                        if (client != null && client.world != null) {
+                            long currentTime = Math.floorMod(client.world.getTimeOfDay(), 24000L);
+                            applyWorldTimePreset(keyframe, keyframeTrack, timelineModel, controller,
+                                    currentTime, "同步当前世界时间");
+                            parameterChanged = true;
+                        }
+                    }
+
+                    UITheme.spacingSmall();
+                } else {
+                    ImGui.textDisabled("（时间被冻结，由轨道控制太阳位置）");
+                    UITheme.spacingSmall();
+                }
+
+                sunElevationFloat.set(keyframe.getSunElevation());
+
+                if (!keyframe.isUseNaturalTime()) {
+                    ImGui.separator();
+
+                    PropertyRow.field("太阳高度角");
+                    if (ImGui.sliderFloat("##太阳高度角（Elevation）", sunElevationFloat.getData(), -60.0f, 60.0f, "%.1f°")
+                            && Float.isFinite(sunElevationFloat.get())) {
+                        beginDragUndo(keyframe, "调整太阳高度角", false);
+                        keyframe.setSunElevation(sunElevationFloat.get());
+                        parameterChanged = true;
+                    }
+                    finishDragUndoIfDeactivated(keyframe, keyframeTrack, timelineModel, controller,
+                            ImGui.isItemDeactivatedAfterEdit());
+                    ImGui.textDisabled("0° = 地平线，60° = 最高点（正午），负值表示地平线以下（夜晚）");
+
+                    UITheme.spacingSmall();
+
+                    sunAzimuthFloat.set(keyframe.getSunAzimuth());
+                    PropertyRow.field("太阳方位角");
+                    if (ImGui.sliderFloat("##太阳方位角（Azimuth）", sunAzimuthFloat.getData(), 0.0f, 360.0f, "%.1f°")
+                            && Float.isFinite(sunAzimuthFloat.get())) {
+                        beginDragUndo(keyframe, "调整太阳方位角", false);
+                        keyframe.setSunAzimuth(sunAzimuthFloat.get());
+                        parameterChanged = true;
+                    }
+                    finishDragUndoIfDeactivated(keyframe, keyframeTrack, timelineModel, controller,
+                            ImGui.isItemDeactivatedAfterEdit());
+                    ImGui.textDisabled("0° = 正北，90° = 正东，180° = 正南，270° = 正西");
+
+                    UITheme.spacingSmall();
+                }
+
+                UITheme.spacingSmall();
+            }
+            Card.end();
+
+            // ========== 插值设置 ==========
+            if (Card.begin("time.interpolation", "插值设置")) {
+                TimeKeyframe.TimeInterpolation[] timeTypes = TimeKeyframe.TimeInterpolation.values();
+
+                TimeKeyframe.TimeInterpolation curPath = keyframe.getPathInterpolation() != null
+                        ? keyframe.getPathInterpolation() : TimeKeyframe.TimeInterpolation.DEFAULT;
+                interpolationIndex.set(curPath.ordinal());
+                PropertyRow.field("位置插值");
+                if (ImGui.combo("##位置插值", interpolationIndex, TIME_INTERPOLATION_LABELS)) {
+                    TimeKeyframe.TimeInterpolation nextPath = timeTypes[interpolationIndex.get()];
+                    if (nextPath != curPath) {
+                        TimeSnapshot before = TimeSnapshot.capture(keyframe);
+                        keyframe.setPathInterpolation(nextPath);
+                        commitInstantUndo(keyframe, keyframeTrack, timelineModel, controller,
+                                before, "修改时间位置插值", false);
+                        parameterChanged = true;
+                    }
+                }
+
+                UITheme.spacingSmall();
+
+                TimeKeyframe.TimeInterpolation curAngle = keyframe.getAngleInterpolation() != null
+                        ? keyframe.getAngleInterpolation() : TimeKeyframe.TimeInterpolation.DEFAULT;
+                interpolationIndex.set(curAngle.ordinal());
+                PropertyRow.field("方位插值");
+                if (ImGui.combo("##方位插值", interpolationIndex, TIME_INTERPOLATION_LABELS)) {
+                    TimeKeyframe.TimeInterpolation nextAngle = timeTypes[interpolationIndex.get()];
+                    if (nextAngle != curAngle) {
+                        TimeSnapshot before = TimeSnapshot.capture(keyframe);
+                        keyframe.setAngleInterpolation(nextAngle);
+                        commitInstantUndo(keyframe, keyframeTrack, timelineModel, controller,
+                                before, "修改太阳方位插值", false);
+                        parameterChanged = true;
+                    }
+                }
+
+                UITheme.spacingSmall();
+            }
+            Card.end();
+        } finally {
+            ImGui.endDisabled();
+        }
+
+        if (parameterChanged) {
+            if (timelineModel != null) {
+                timelineModel.markDirty();
+            }
             controller.rebuildFromActiveTrack();
-            
-            // ⭐ v3.3 关键修复：
-            // 1. previewAtKeyframeTime 内部会立即更新冻结状态（如果切换为自定义模式）
-            // 2. 预览关键帧所在位置的时间，而不是当前播放头位置
-            // 3. 应用采样后立即同步冻结时间快照，防止原版时间推进覆盖
             controller.previewAtKeyframeTime(keyframe.getTime());
-        }
-        
-        // ⭐ v3.0：时间变化只通知重建采样器，不触发预览
-        // 这样拖动关键帧时间时，世界不会错误地跟随变化
-        if (timeChanged.get()) {
-            TimelineWorldController controller = TimelineWorldController.getInstance();
+        } else if (timeChanged) {
+            if (timelineModel != null) {
+                timelineModel.markDirty();
+            }
+            keyframeTrack.removeAutomationKeyframe(keyframe.getId());
+            keyframeTrack.addAutomationKeyframe(keyframe);
             controller.rebuildFromActiveTrack();
-            // 不调用预览，因为播放头位置没有改变
         }
-        
-        return timeChanged.get() || parameterChanged.get();
+
+        return timeChanged || parameterChanged;
     }
-    
+
+    private void applyWorldTimePreset(
+            TimeKeyframe keyframe,
+            TimelineTrack track,
+            TimelineModel timelineModel,
+            TimelineWorldController controller,
+            long ticks,
+            String description) {
+        TimeSnapshot before = TimeSnapshot.capture(keyframe);
+        keyframe.setWorldTimeTicks(Math.floorMod(ticks, 24000L));
+        commitInstantUndo(keyframe, track, timelineModel, controller, before, description, false);
+    }
+
     /**
-     * 描述世界时间（tick）对应的时间段
-     * 
-     * <p>Minecraft 时间映射：
-     * <ul>
-     *   <li>0 = 日出 (6:00 AM)</li>
-     *   <li>1000 = 早晨 (7:00 AM)</li>
-     *   <li>6000 = 正午 (12:00 PM)</li>
-     *   <li>12000 = 日落 (18:00 PM)</li>
-     *   <li>13000 = 傍晚 (19:00 PM)</li>
-     *   <li>18000 = 午夜 (0:00 AM)</li>
-     *   <li>23000 = 凌晨 (5:00 AM)</li>
-     * </ul>
+     * 描述世界时间（tick）对应的时间段。
      */
     private String describeWorldTime(long timeTicks) {
-        long normalized = timeTicks % 24000L;
-        // Minecraft 时间 tick 0 = 6:00 AM（日出），每 1000 tick = 1 小时
+        long normalized = Math.floorMod(timeTicks, 24000L);
         int hour = (int) ((normalized / 1000 + 6) % 24);
         int minute = (int) ((normalized % 1000) * 60 / 1000);
         String clockTime = String.format("%02d:%02d", hour, minute);
-        
+
         String period;
         if (normalized < 1000) {
             period = "日出";
@@ -322,9 +381,138 @@ public class TimeKeyframePropertyAdapter implements IPropertyAdapter<TimeKeyfram
         }
         return period + " (" + clockTime + ")";
     }
-    
+
     @Override
     public Class<TimeKeyframe> getTargetType() {
         return TimeKeyframe.class;
+    }
+
+    @Override
+    public String getAdapterName() {
+        return TITLE;
+    }
+
+    // ========== Undo/Redo 快照管理 ==========
+
+    private void resetTransientState(TimeKeyframe next) {
+        editingKeyframe = next;
+        dragOriginSnapshot = null;
+        dragOriginDescription = null;
+        dragTimeOnly = false;
+    }
+
+    private void beginDragUndo(TimeKeyframe kf, String description, boolean timeOnly) {
+        if (dragOriginSnapshot == null) {
+            dragOriginSnapshot = TimeSnapshot.capture(kf);
+            dragOriginDescription = description;
+            dragTimeOnly = timeOnly;
+        }
+    }
+
+    private void finishDragUndoIfDeactivated(
+            TimeKeyframe kf,
+            TimelineTrack track,
+            TimelineModel timelineModel,
+            TimelineWorldController controller,
+            boolean deactivated) {
+        if (!deactivated || dragOriginSnapshot == null) {
+            return;
+        }
+        TimeSnapshot before = dragOriginSnapshot;
+        TimeSnapshot after = TimeSnapshot.capture(kf);
+        String desc = dragOriginDescription != null ? dragOriginDescription : "修改时间关键帧";
+        boolean timeOnly = dragTimeOnly;
+        dragOriginSnapshot = null;
+        dragOriginDescription = null;
+        dragTimeOnly = false;
+
+        if (!after.equals(before) && timelineModel != null) {
+            before.applyTo(kf);
+            executeTimeCommand(kf, track, timelineModel, controller, before, after, desc, timeOnly);
+        }
+    }
+
+    private void commitInstantUndo(
+            TimeKeyframe kf,
+            TimelineTrack track,
+            TimelineModel timelineModel,
+            TimelineWorldController controller,
+            TimeSnapshot before,
+            String description,
+            boolean timeOnly) {
+        TimeSnapshot after = TimeSnapshot.capture(kf);
+        if (!after.equals(before) && timelineModel != null) {
+            before.applyTo(kf);
+            executeTimeCommand(kf, track, timelineModel, controller, before, after, description, timeOnly);
+        }
+    }
+
+    private static void executeTimeCommand(
+            TimeKeyframe kf,
+            TimelineTrack track,
+            TimelineModel timelineModel,
+            TimelineWorldController controller,
+            TimeSnapshot before,
+            TimeSnapshot after,
+            String description,
+            boolean timeOnly) {
+        Runnable undo = () -> {
+            before.applyTo(kf);
+            if (timeOnly && track != null) {
+                track.removeAutomationKeyframe(kf.getId());
+                track.addAutomationKeyframe(kf);
+            }
+            controller.rebuildFromActiveTrack();
+            if (!timeOnly) {
+                controller.previewAtKeyframeTime(kf.getTime());
+            }
+        };
+        Runnable redo = () -> {
+            after.applyTo(kf);
+            if (timeOnly && track != null) {
+                track.removeAutomationKeyframe(kf.getId());
+                track.addAutomationKeyframe(kf);
+            }
+            controller.rebuildFromActiveTrack();
+            if (!timeOnly) {
+                controller.previewAtKeyframeTime(kf.getTime());
+            }
+        };
+        TimelineCommandBridge.execute(new StateChangeCommand(timelineModel, description, undo, redo));
+    }
+
+    private record TimeSnapshot(
+            float time,
+            boolean useNaturalTime,
+            long worldTimeTicks,
+            float sunElevation,
+            float sunAzimuth,
+            TimeKeyframe.TimeInterpolation pathInterpolation,
+            TimeKeyframe.TimeInterpolation angleInterpolation) {
+
+        static TimeSnapshot capture(TimeKeyframe kf) {
+            return new TimeSnapshot(
+                    kf.getTime(),
+                    kf.isUseNaturalTime(),
+                    kf.getWorldTimeTicks(),
+                    kf.getSunElevation(),
+                    kf.getSunAzimuth(),
+                    kf.getPathInterpolation(),
+                    kf.getAngleInterpolation());
+        }
+
+        void applyTo(TimeKeyframe kf) {
+            kf.setTime(time);
+            kf.setUseNaturalTime(useNaturalTime);
+            kf.setWorldTimeTicks(worldTimeTicks);
+            kf.setSunElevation(sunElevation);
+            kf.setSunAzimuth(sunAzimuth);
+            if (pathInterpolation != null) {
+                kf.setPathInterpolation(pathInterpolation);
+            }
+            if (angleInterpolation != null) {
+                kf.setAngleInterpolation(angleInterpolation);
+            }
+        }
     }
 }
