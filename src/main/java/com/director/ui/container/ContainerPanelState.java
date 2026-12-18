@@ -45,12 +45,6 @@ public final class ContainerPanelState {
      */
     private final Set<UUID> expandedNodes = new HashSet<>();
 
-    /**
-     * 顶部按钮显示模式：
-     * - false：仅图标（更紧凑）
-     * - true：图标 + 文字（更易读）
-     */
-    private boolean showToolbarText = true;
 
     // ==================== EphemeralState（瞬时交互状态，不应被保存） ====================
 
@@ -153,13 +147,6 @@ public final class ContainerPanelState {
         this.pendingDeletionRequested = pendingDeletionRequested;
     }
 
-    public boolean isShowToolbarText() {
-        return showToolbarText;
-    }
-
-    public void setShowToolbarText(boolean showToolbarText) {
-        this.showToolbarText = showToolbarText;
-    }
 
     public boolean isPropertiesCollapsed() {
         return propertiesCollapsed;

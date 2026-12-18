@@ -7,13 +7,20 @@ import com.director.i18n.DirectorI18n;
 import com.director.i18n.DirectorLang;
 import com.director.ui.theme.Icons;
 import com.director.ui.theme.UITheme;
-import com.director.timeline.container.ContainerTimelineService;
+import imgui.ImDrawList;
 import imgui.ImGui;
+import imgui.flag.ImGuiCol;
+import imgui.flag.ImGuiHoveredFlags;
+import imgui.flag.ImGuiStyleVar;
 
 /**
- * 顶部工具栏组件，负责渲染所有按钮并响应用户操作。
+ * 容器面板顶部纯图标工具栏：按功能语义分组（创建/生成 | 选区吸入 | 撤销/重做与布局），
+ * 所有按钮统一为正方形图标钮并配备规范两层 Tooltip（标题/快捷键 + 说明或禁用原因）。
  */
 public class ContainerToolbar {
+
+    private static final int DIVIDER_COLOR = 0x40FFFFFF;
+    private static final float DIVIDER_GAP = 8.0f;
 
     private final ContainerPanelController controller;
 
@@ -22,178 +29,249 @@ public class ContainerToolbar {
     }
 
     public void render() {
-        renderCreationButtons();
-        renderContainerControlButtons();
-        renderSelectionInfo();
+        float btnSize = UITheme.Spacing.BUTTON_HEIGHT;
+        float padX = UITheme.Spacing.ICON_BUTTON_PADDING_X;
+        float padY = UITheme.Spacing.ICON_BUTTON_PADDING_Y;
+
+        ImGui.pushStyleVar(ImGuiStyleVar.FramePadding, padX, padY);
+        try {
+            renderCreationGroup(btnSize);
+            drawVerticalDivider(btnSize);
+            renderIntakeGroup(btnSize);
+            renderHistoryAndLayoutGroup(btnSize);
+        } finally {
+            ImGui.popStyleVar();
+        }
     }
 
     private static String tr(String key) {
         return DirectorI18n.translate(key);
     }
 
-    private static String tr(String key, Object... args) {
-        return DirectorI18n.translate(key, args);
-    }
-
-    private boolean showText() {
-        try {
-            return controller != null && controller.getState() != null && controller.getState().isShowToolbarText();
-        } catch (Exception ignored) {
-            return true;
-        }
-    }
-
-    /** 估算按钮宽度，用于换行判断（与 ToolbarPanel.getToolButtonWidth 逻辑一致）。 */
-    private float estimateButtonWidth(String icon, String text) {
-        if (showText()) {
-            float pad = ImGui.getStyle().getFramePadding().x * 2f;
-            return ImGui.calcTextSize(icon + " " + text).x + pad;
-        }
-        return UITheme.Spacing.BUTTON_HEIGHT;
-    }
-
-    /**
-     * 先 sameLine，若剩余宽度放不下下一按钮则 newLine。
-     * 与 ToolbarPanel 的 renderToolGroupWrapped / 组内换行 逻辑一致。
-     */
-    private void sameLineOrWrap(String icon, String text) {
+    private void sameLineOrWrap(float btnSize) {
         ImGui.sameLine();
         float spx = ImGui.getStyle().getItemSpacing().x;
-        if (estimateButtonWidth(icon, text) + spx > ImGui.getContentRegionAvailX()) {
+        if (btnSize + spx > ImGui.getContentRegionAvailX()) {
             ImGui.newLine();
         }
     }
 
-    private boolean toolbarButton(String id, String icon, String text, String tooltip) {
-        boolean showText = showText();
-        String label = showText ? (icon + " " + text + "##" + id) : (icon + "##" + id);
-        float w = showText ? 0 : UITheme.Spacing.BUTTON_HEIGHT;
-        boolean clicked = ImGui.button(label, w, UITheme.Spacing.BUTTON_HEIGHT);
-        if (ImGui.isItemHovered() && tooltip != null && !tooltip.isBlank()) {
-            ImGui.setTooltip(tooltip);
+    private void drawVerticalDivider(float btnSize) {
+        ImGui.sameLine(0f, 4f);
+        float avail = ImGui.getContentRegionAvailX();
+        if (avail < DIVIDER_GAP + btnSize) {
+            ImGui.newLine();
+            return;
         }
-        return clicked;
+        float x = ImGui.getCursorScreenPosX() + DIVIDER_GAP * 0.5f;
+        float y = ImGui.getCursorScreenPosY();
+        ImDrawList dl = ImGui.getWindowDrawList();
+        dl.addLine(x, y + 3f, x, y + btnSize - 3f, DIVIDER_COLOR, 1.0f);
+        ImGui.dummy(DIVIDER_GAP, btnSize);
+        ImGui.sameLine(0f, 4f);
     }
 
-    private void renderCreationButtons() {
-        String createContainer = tr(DirectorLang.ContainerPanel.Toolbar.CREATE_CONTAINER);
-        if (toolbarButton("container_create", Icons.ADD, createContainer,
-                tr(DirectorLang.ContainerPanel.Toolbar.CREATE_CONTAINER_TOOLTIP))) {
+    private boolean iconButton(String id, String icon, float btnSize, boolean activeHighlight) {
+        if (activeHighlight) {
+            ImGui.pushStyleColor(ImGuiCol.Button, 0.25f, 0.48f, 0.80f, 1.0f);
+            ImGui.pushStyleColor(ImGuiCol.ButtonHovered, 0.32f, 0.56f, 0.88f, 1.0f);
+        }
+        try {
+            return ImGui.button(icon + "##" + id, btnSize, btnSize);
+        } finally {
+            if (activeHighlight) {
+                ImGui.popStyleColor(2);
+            }
+        }
+    }
+
+    private static void renderTooltip(String title, String detail) {
+        ImGui.beginTooltip();
+        ImGui.text(title);
+        if (detail != null && !detail.isBlank()) {
+            ImGui.textDisabled(detail);
+        }
+        ImGui.endTooltip();
+    }
+
+    private void renderCreationGroup(float btnSize) {
+        if (iconButton("container_create", Icons.ADD, btnSize, false)) {
             controller.createNewContainer();
         }
+        if (ImGui.isItemHovered()) {
+            renderTooltip(
+                tr(DirectorLang.ContainerPanel.Toolbar.CREATE_CONTAINER),
+                tr(DirectorLang.ContainerPanel.Toolbar.CREATE_CONTAINER_TOOLTIP)
+            );
+        }
 
-        String createGroup = tr(DirectorLang.ContainerPanel.Toolbar.CREATE_GROUP);
-        sameLineOrWrap(Icons.FOLDER, createGroup);
-        if (toolbarButton("group_create", Icons.FOLDER, createGroup,
-                tr(DirectorLang.ContainerPanel.Toolbar.CREATE_GROUP_TOOLTIP))) {
+        sameLineOrWrap(btnSize);
+        if (iconButton("group_create", Icons.FOLDER, btnSize, false)) {
             controller.createNewGroupContainer();
         }
-
-        ImGui.beginDisabled(!ContainerSelectionUtil.hasMinecraftSelection());
-        String generateContainer = tr(DirectorLang.ContainerPanel.Toolbar.GENERATE_CONTAINER);
-        sameLineOrWrap(Icons.CONTAINER, generateContainer);
-        if (toolbarButton("container_generate", Icons.CONTAINER, generateContainer,
-                tr(DirectorLang.ContainerPanel.Toolbar.GENERATE_CONTAINER_TOOLTIP))) {
-            controller.generateContainerFromSelection();
+        if (ImGui.isItemHovered()) {
+            renderTooltip(
+                tr(DirectorLang.ContainerPanel.Toolbar.CREATE_GROUP),
+                tr(DirectorLang.ContainerPanel.Toolbar.CREATE_GROUP_TOOLTIP)
+            );
         }
 
-        String generateDemolition = tr(DirectorLang.ContainerPanel.Toolbar.GENERATE_DEMOLITION);
-        sameLineOrWrap(Icons.ERASER, generateDemolition);
-        if (toolbarButton("container_generate_demolition", Icons.ERASER, generateDemolition,
-                tr(DirectorLang.ContainerPanel.Toolbar.GENERATE_DEMOLITION_TOOLTIP))) {
+        boolean hasMcSelection = ContainerSelectionUtil.hasMinecraftSelection();
+        sameLineOrWrap(btnSize);
+        ImGui.beginDisabled(!hasMcSelection);
+        if (iconButton("container_generate", Icons.CONTAINER, btnSize, false) && hasMcSelection) {
+            controller.generateContainerFromSelection();
+        }
+        ImGui.endDisabled();
+        if (ImGui.isItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) {
+            renderTooltip(
+                tr(DirectorLang.ContainerPanel.Toolbar.GENERATE_CONTAINER),
+                hasMcSelection
+                    ? tr(DirectorLang.ContainerPanel.Toolbar.GENERATE_CONTAINER_TOOLTIP)
+                    : tr(DirectorLang.ContainerPanel.Toolbar.TOOLTIP_SELECT_BLOCKS_MC)
+            );
+        }
+
+        sameLineOrWrap(btnSize);
+        ImGui.beginDisabled(!hasMcSelection);
+        if (iconButton("container_generate_demolition", Icons.ERASER, btnSize, false) && hasMcSelection) {
             controller.generateDemolitionContainerFromSelection();
         }
         ImGui.endDisabled();
+        if (ImGui.isItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) {
+            renderTooltip(
+                tr(DirectorLang.ContainerPanel.Toolbar.GENERATE_DEMOLITION),
+                hasMcSelection
+                    ? tr(DirectorLang.ContainerPanel.Toolbar.GENERATE_DEMOLITION_TOOLTIP)
+                    : tr(DirectorLang.ContainerPanel.Toolbar.TOOLTIP_SELECT_BLOCKS_MC)
+            );
+        }
     }
 
-    private void renderContainerControlButtons() {
+    private void renderIntakeGroup(float btnSize) {
         Container selectedContainer = controller.getSelectedContainer();
         boolean hasSelection = selectedContainer != null;
         boolean isGroup = hasSelection && selectedContainer.getType() == ContainerType.GROUP;
         boolean timelineControlled = hasSelection && isTimelineControlled(selectedContainer);
-
+        boolean locked = hasSelection && selectedContainer.isLocked();
         boolean hasMinecraftSelection = ContainerSelectionUtil.hasMinecraftSelection();
 
-        String intakeSelection = tr(DirectorLang.ContainerPanel.Toolbar.INTAKE_SELECTION);
-        sameLineOrWrap(Icons.DOWNLOAD, intakeSelection);
-        boolean canIntake = hasSelection && !isGroup && !timelineControlled && hasMinecraftSelection;
-        if (hasSelection && selectedContainer.isLocked()) {
-            canIntake = false;
-        }
+        boolean canIntake = hasSelection && !isGroup && !timelineControlled && !locked && hasMinecraftSelection;
         if (!canIntake) ImGui.beginDisabled();
-        if (toolbarButton("intake_selection", Icons.DOWNLOAD, intakeSelection,
-                tr(DirectorLang.ContainerPanel.Toolbar.INTAKE_SELECTION_TOOLTIP))) {
+        if (iconButton("intake_selection", Icons.DOWNLOAD, btnSize, false) && canIntake) {
             controller.intakeCurrentSelection();
         }
         if (!canIntake) ImGui.endDisabled();
-        if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+        if (ImGui.isItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) {
+            String detail;
             if (!hasSelection) {
-                ImGui.setTooltip(tr(DirectorLang.ContainerPanel.Toolbar.TOOLTIP_SELECT_CONTAINER_FIRST));
+                detail = tr(DirectorLang.ContainerPanel.Toolbar.TOOLTIP_SELECT_CONTAINER_FIRST);
             } else if (isGroup) {
-                ImGui.setTooltip(tr(DirectorLang.ContainerPanel.Toolbar.TOOLTIP_GROUP_NO_INTAKE));
+                detail = tr(DirectorLang.ContainerPanel.Toolbar.TOOLTIP_GROUP_NO_INTAKE);
             } else if (timelineControlled) {
-                ImGui.setTooltip(tr(DirectorLang.ContainerPanel.Toolbar.TOOLTIP_TIMELINE_NO_INTAKE));
-            } else if (selectedContainer.isLocked()) {
-                ImGui.setTooltip(tr(DirectorLang.ContainerPanel.Tree.VISIBILITY_LOCKED_TOOLTIP));
+                detail = tr(DirectorLang.ContainerPanel.Toolbar.TOOLTIP_TIMELINE_NO_INTAKE);
+            } else if (locked) {
+                detail = tr(DirectorLang.ContainerPanel.Tree.VISIBILITY_LOCKED_TOOLTIP);
             } else if (!hasMinecraftSelection) {
-                ImGui.setTooltip(tr(DirectorLang.ContainerPanel.Toolbar.TOOLTIP_SELECT_BLOCKS_MC));
+                detail = tr(DirectorLang.ContainerPanel.Toolbar.TOOLTIP_SELECT_BLOCKS_MC);
             } else {
-                ImGui.setTooltip(tr(DirectorLang.ContainerPanel.Toolbar.INTAKE_SELECTION_TOOLTIP));
+                detail = tr(DirectorLang.ContainerPanel.Toolbar.INTAKE_SELECTION_TOOLTIP);
             }
+            renderTooltip(tr(DirectorLang.ContainerPanel.Toolbar.INTAKE_SELECTION), detail);
         }
 
-        boolean intakeEnabled = hasSelection && !isGroup && selectedContainer.isIntakeEnabled() && !selectedContainer.isLocked();
+        boolean intakeEnabled = hasSelection && !isGroup && selectedContainer.isIntakeEnabled() && !locked;
+        boolean canToggleIntake = hasSelection && !isGroup && !timelineControlled && !locked;
         String intakeIcon = intakeEnabled ? Icons.PAUSE : Icons.PLAY;
-        String intakeLabel = intakeEnabled
+        String intakeTitle = intakeEnabled
             ? tr(DirectorLang.ContainerPanel.Toolbar.STOP_INTAKE)
             : tr(DirectorLang.ContainerPanel.Toolbar.LIVE_INTAKE);
-        sameLineOrWrap(intakeIcon, intakeLabel);
-        if (!hasSelection || isGroup || timelineControlled || selectedContainer.isLocked()) ImGui.beginDisabled();
-        if (toolbarButton("toggle_intake", intakeIcon, intakeLabel,
-            intakeEnabled
-                ? tr(DirectorLang.ContainerPanel.Toolbar.STOP_INTAKE_TOOLTIP)
-                : tr(DirectorLang.ContainerPanel.Toolbar.LIVE_INTAKE_TOOLTIP))) {
-            if (selectedContainer != null) {
-                controller.toggleIntake(selectedContainer.getId());
-            }
+
+        sameLineOrWrap(btnSize);
+        if (!canToggleIntake) ImGui.beginDisabled();
+        if (iconButton("toggle_intake", intakeIcon, btnSize, intakeEnabled) && canToggleIntake) {
+            controller.toggleIntake(selectedContainer.getId());
         }
-        if (!hasSelection || isGroup || timelineControlled || selectedContainer.isLocked()) ImGui.endDisabled();
-        if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+        if (!canToggleIntake) ImGui.endDisabled();
+        if (ImGui.isItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) {
+            String detail;
             if (!hasSelection) {
-                ImGui.setTooltip(tr(DirectorLang.ContainerPanel.Toolbar.TOOLTIP_SELECT_CONTAINER_FIRST));
+                detail = tr(DirectorLang.ContainerPanel.Toolbar.TOOLTIP_SELECT_CONTAINER_FIRST);
             } else if (isGroup) {
-                ImGui.setTooltip(tr(DirectorLang.ContainerPanel.Toolbar.TOOLTIP_GROUP_NO_LIVE_INTAKE));
+                detail = tr(DirectorLang.ContainerPanel.Toolbar.TOOLTIP_GROUP_NO_LIVE_INTAKE);
             } else if (timelineControlled) {
-                ImGui.setTooltip(tr(DirectorLang.ContainerPanel.Toolbar.TOOLTIP_TIMELINE_NO_LIVE_INTAKE));
-            } else if (selectedContainer.isLocked()) {
-                ImGui.setTooltip(tr(DirectorLang.ContainerPanel.Tree.VISIBILITY_LOCKED_TOOLTIP));
+                detail = tr(DirectorLang.ContainerPanel.Toolbar.TOOLTIP_TIMELINE_NO_LIVE_INTAKE);
+            } else if (locked) {
+                detail = tr(DirectorLang.ContainerPanel.Tree.VISIBILITY_LOCKED_TOOLTIP);
+            } else {
+                detail = intakeEnabled
+                    ? tr(DirectorLang.ContainerPanel.Toolbar.STOP_INTAKE_TOOLTIP)
+                    : tr(DirectorLang.ContainerPanel.Toolbar.LIVE_INTAKE_TOOLTIP);
             }
+            renderTooltip(intakeTitle, detail);
+        }
+    }
+
+    private void renderHistoryAndLayoutGroup(float btnSize) {
+        float spx = ImGui.getStyle().getItemSpacing().x;
+        float rightGroupW = btnSize * 3f + spx * 2f;
+
+        ImGui.sameLine();
+        float avail = ImGui.getContentRegionAvailX();
+        if (avail >= rightGroupW + 8f) {
+            // 空间充足时右对齐，与左侧创建/吸入工具拉开清晰视觉间距
+            float targetX = ImGui.getCursorPosX() + (avail - rightGroupW);
+            ImGui.setCursorPosX(targetX);
+        } else if (avail >= rightGroupW + DIVIDER_GAP) {
+            drawVerticalDivider(btnSize);
+        } else {
+            ImGui.newLine();
         }
 
-		// 顶部不再提供“释放”按钮，释放操作保留在右键菜单中
+        boolean canUndo = controller.canUndo();
+        if (!canUndo) ImGui.beginDisabled();
+        if (iconButton("container_undo", Icons.UNDO, btnSize, false) && canUndo) {
+            controller.undo();
+        }
+        if (!canUndo) ImGui.endDisabled();
+        if (ImGui.isItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) {
+            renderTooltip("撤销 (Ctrl+Z)", canUndo ? "撤销上一步容器操作" : "当前无可撤销的操作");
+        }
+
+        ImGui.sameLine();
+        boolean canRedo = controller.canRedo();
+        if (!canRedo) ImGui.beginDisabled();
+        if (iconButton("container_redo", Icons.REDO, btnSize, false) && canRedo) {
+            controller.redo();
+        }
+        if (!canRedo) ImGui.endDisabled();
+        if (ImGui.isItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) {
+            renderTooltip("重做 (Ctrl+Y)", canRedo ? "重做已撤销的容器操作" : "当前无可重做的操作");
+        }
+
+        ImGui.sameLine();
+        if (iconButton("container_layout_menu", Icons.MORE_VERTICAL, btnSize, false)) {
+            ImGui.openPopup("ContainerLayoutPopup##layout");
+        }
+        if (ImGui.isItemHovered()) {
+            renderTooltip("布局与树视图", "展开/折叠全部节点、重置左右分割比例");
+        }
+        if (ImGui.beginPopup("ContainerLayoutPopup##layout")) {
+            ContainerPanelState state = controller.getState();
+            String expandLabel = state != null && state.isExpandAll() ? "折叠全部" : "展开全部";
+            if (ImGui.menuItem(expandLabel)) {
+                controller.toggleExpandAll();
+            }
+            if (ImGui.menuItem("重置分割") && state != null) {
+                state.setLeftPanelWidthRatio(0.5f);
+                state.setLeftRatioBeforeCollapse(0.5f);
+            }
+            ImGui.endPopup();
+        }
     }
 
     private boolean isTimelineControlled(Container container) {
         return container != null
             && DirectorServices.get().containerTimeline().isContainerOnTimeline(container.getId());
-    }
-
-    private void renderSelectionInfo() {
-        java.util.Set<Container> selected = controller.getSelectedContainers();
-        int n = selected != null ? selected.size() : 0;
-        if (n == 0) {
-            ImGui.textDisabled(tr(DirectorLang.ContainerPanel.Toolbar.NO_SELECTION));
-        } else if (n > 1) {
-            UITheme.colored(UITheme.Semantic.INFO,
-                tr(DirectorLang.ContainerPanel.Toolbar.SELECTED_COUNT, n));
-        } else {
-            Container c = controller.getSelectedContainer();
-            if (c != null) {
-                UITheme.colored(UITheme.Semantic.INFO,
-                    tr(DirectorLang.ContainerPanel.Toolbar.SELECTED_SINGLE, c.getName(), c.getType().getDisplayName()));
-            } else {
-                ImGui.textDisabled(tr(DirectorLang.ContainerPanel.Toolbar.NO_SELECTION));
-            }
-        }
     }
 }

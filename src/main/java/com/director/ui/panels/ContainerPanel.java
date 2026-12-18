@@ -113,9 +113,11 @@ public class ContainerPanel extends AbstractPanel implements ContainerManager.Co
 
         if (exporting) ImGui.beginDisabled();
         try {
-            renderHeader();
-            ImGui.separator();
+            if (com.director.core.container.persistence.ContainerPersistence.hasFailedLoadForCurrentWorld()) {
+                ImGui.textWrapped(DirectorI18n.translate("gui.director.container.load_failed_visible"));
+            }
             toolbar.render();
+            renderStatusStrip();
             ImGui.separator();
             renderResizableLayout();
         } finally {
@@ -124,89 +126,30 @@ public class ContainerPanel extends AbstractPanel implements ContainerManager.Co
         dialogs.render();
     }
 
-    private void renderHeader() {
-        if (com.director.core.container.persistence.ContainerPersistence.hasFailedLoadForCurrentWorld()) {
-            ImGui.textWrapped(DirectorI18n.translate("gui.director.container.load_failed_visible"));
-        }
+    /** 紧凑状态条：显示容器总数与当前选中项，替代原先多层 Header + SelectionInfo 堆叠。 */
+    private void renderStatusStrip() {
         ImGui.textDisabled(DirectorI18n.translate(DirectorLang.ContainerPanel.HEADER_COUNT,
                 containerManager.getContainerCount()));
 
         ImGui.sameLine();
-        String propsState = state.isPropertiesCollapsed()
-                ? DirectorLang.ContainerPanel.PROPERTIES_COLLAPSED
-                : DirectorLang.ContainerPanel.PROPERTIES_EXPANDED;
-        ImGui.textDisabled(DirectorI18n.translate(propsState));
-        if (ImGui.isItemHovered()) {
-            ImGui.beginTooltip();
-            ImGui.text(DirectorI18n.translate(DirectorLang.ContainerPanel.LAYOUT_TOOLTIP_TITLE));
-            ImGui.separator();
-            ImGui.text(DirectorI18n.translate(DirectorLang.ContainerPanel.LAYOUT_LEFT_WIDTH,
-                    state.getLeftPanelWidthRatio() * 100));
-            ImGui.text(DirectorI18n.translate(DirectorLang.ContainerPanel.LAYOUT_TOGGLE_HINT));
-            ImGui.endTooltip();
-        }
-
+        ImGui.textDisabled("·");
         ImGui.sameLine();
-        renderHeaderControls();
-    }
-
-    private void renderHeaderControls() {
-        boolean showText = state.isShowToolbarText();
-
-        boolean canUndo = controller.canUndo();
-        if (!canUndo) ImGui.beginDisabled();
-        if (ImGui.smallButton(headerButtonLabel(Icons.UNDO, "撤销", "undo"))) {
-            controller.undo();
-        }
-        if (!canUndo) ImGui.endDisabled();
-        if (ImGui.isItemHovered()) {
-            ImGui.setTooltip("撤销");
-        }
-
-        ImGui.sameLine();
-        boolean canRedo = controller.canRedo();
-        if (!canRedo) ImGui.beginDisabled();
-        if (ImGui.smallButton(headerButtonLabel(Icons.REDO, "重做", "redo"))) {
-            controller.redo();
-        }
-        if (!canRedo) ImGui.endDisabled();
-        if (ImGui.isItemHovered()) {
-            ImGui.setTooltip("重做");
-        }
-
-        // 图标/文字显示切换（与 ToolbarPanel 类似）
-        ImGui.sameLine();
-        String toggleIcon = showText ? Icons.TOOLS : Icons.TAG;
-        if (ImGui.smallButton(toggleIcon + "##containerHeaderToggleText")) {
-            state.setShowToolbarText(!showText);
-        }
-        if (ImGui.isItemHovered()) {
-            ImGui.beginTooltip();
-            ImGui.text("按钮显示");
-            ImGui.separator();
-            ImGui.text(showText ? "当前：图标 + 文字" : "当前：仅图标");
-            ImGui.text("点击切换显示方式");
-            ImGui.endTooltip();
-        }
-
-        // 布局：展开/折叠全部、重置分割 收起到弹出菜单，减轻 header 拥挤
-        ImGui.sameLine();
-        if (ImGui.smallButton(headerButtonLabel(Icons.MORE_VERTICAL, "布局", "layoutMenu"))) {
-            ImGui.openPopup("ContainerLayoutPopup##layout");
-        }
-        if (ImGui.isItemHovered()) {
-            ImGui.setTooltip("展开/折叠树、重置左右分割比例");
-        }
-        if (ImGui.beginPopup("ContainerLayoutPopup##layout")) {
-            String expandLabel = state.isExpandAll() ? "折叠全部" : "展开全部";
-            if (ImGui.menuItem(expandLabel)) {
-                controller.toggleExpandAll();
+        Set<Container> selected = controller.getSelectedContainers();
+        int n = selected != null ? selected.size() : 0;
+        if (n == 0) {
+            ImGui.textDisabled(DirectorI18n.translate(DirectorLang.ContainerPanel.Toolbar.NO_SELECTION));
+        } else if (n > 1) {
+            com.director.ui.theme.UITheme.colored(com.director.ui.theme.UITheme.Semantic.INFO,
+                    DirectorI18n.translate(DirectorLang.ContainerPanel.Toolbar.SELECTED_COUNT, n));
+        } else {
+            Container c = controller.getSelectedContainer();
+            if (c != null) {
+                com.director.ui.theme.UITheme.colored(com.director.ui.theme.UITheme.Semantic.INFO,
+                        DirectorI18n.translate(DirectorLang.ContainerPanel.Toolbar.SELECTED_SINGLE,
+                                c.getName(), c.getType().getDisplayName()));
+            } else {
+                ImGui.textDisabled(DirectorI18n.translate(DirectorLang.ContainerPanel.Toolbar.NO_SELECTION));
             }
-            if (ImGui.menuItem("重置分割")) {
-                state.setLeftPanelWidthRatio(0.5f);
-                state.setLeftRatioBeforeCollapse(0.5f);
-            }
-            ImGui.endPopup();
         }
     }
 
@@ -220,14 +163,6 @@ public class ContainerPanel extends AbstractPanel implements ContainerManager.Co
         if (!containerManager.getSelectedContainersView().isEmpty()) {
             state.setPendingDeletionRequested(true);
         }
-    }
-
-    private String headerButtonLabel(String icon, String text, String id) {
-        // smallButton 只能接收 label，所以用“##id”隔离 ID
-        if (state.isShowToolbarText()) {
-            return icon + " " + text + "##" + id;
-        }
-        return icon + "##" + id;
     }
 
     private void renderResizableLayout() {
