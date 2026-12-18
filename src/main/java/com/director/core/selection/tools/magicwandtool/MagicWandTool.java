@@ -24,7 +24,7 @@ import java.util.concurrent.Executors;
 /**
  * 🪄 MagicWandTool - 魔棒选择工具（Director Enhanced）
  * <p>
- * 泛洪式体素连通选择工具，比 Axiom 更强大：
+ * 泛洪式体素连通选择工具：
  * - 更丰富的匹配模式（方块/状态/材质/标签/过滤器）
  * - 更灵活的连通性（6/18/26邻接）
  * - 实时预览 & 渐进式填充
