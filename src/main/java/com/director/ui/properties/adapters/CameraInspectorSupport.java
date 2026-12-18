@@ -21,6 +21,8 @@ import net.minecraft.client.MinecraftClient;
 import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.Vec3d;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.NavigableMap;
 import java.util.TreeMap;
 import java.util.UUID;
@@ -153,8 +155,13 @@ final class CameraInspectorSupport {
     static final class PathClipSnapshot {
         private final String name;
         private final boolean enabled;
+        private final float startTime;
+        private final float endTime;
         private final UUID lookAtActorId;
         private final boolean followActorMovement;
+
+        // Custom
+        private Map<UUID, Float> customKeyframeTimes;
 
         // Orbit
         private Vec3d orbitCenter;
@@ -212,10 +219,19 @@ final class CameraInspectorSupport {
         private PathClipSnapshot(CameraPathClip clip) {
             this.name = clip.getName();
             this.enabled = clip.isEnabled();
+            this.startTime = clip.getStartTime();
+            this.endTime = clip.getEndTime();
             this.lookAtActorId = clip.getLookAtActorId();
             this.followActorMovement = clip.isFollowActorMovement();
 
-            if (clip instanceof OrbitPathClip o) {
+            if (clip instanceof CustomPathClip custom) {
+                this.customKeyframeTimes = new HashMap<>();
+                for (CameraKeyframe kf : custom.getKeyframes()) {
+                    if (kf != null && kf.getId() != null) {
+                        this.customKeyframeTimes.put(kf.getId(), kf.getTime());
+                    }
+                }
+            } else if (clip instanceof OrbitPathClip o) {
                 this.orbitCenter = o.getCenter();
                 this.orbitLookAt = o.getLookAt();
                 this.orbitRadius = o.getRadius();
@@ -273,10 +289,19 @@ final class CameraInspectorSupport {
         void restoreTo(CameraPathClip clip) {
             clip.setName(name);
             clip.setEnabled(enabled);
+            clip.setStartTime(startTime);
+            clip.setEndTime(endTime);
             clip.setLookAtActorId(lookAtActorId);
             clip.setFollowActorMovement(followActorMovement);
 
-            if (clip instanceof OrbitPathClip o) {
+            if (clip instanceof CustomPathClip custom && customKeyframeTimes != null) {
+                for (CameraKeyframe kf : custom.getKeyframes()) {
+                    if (kf != null && kf.getId() != null && customKeyframeTimes.containsKey(kf.getId())) {
+                        kf.setTime(customKeyframeTimes.get(kf.getId()));
+                    }
+                }
+                custom.onKeyframeChanged();
+            } else if (clip instanceof OrbitPathClip o) {
                 o.setCenter(orbitCenter);
                 o.setLookAt(orbitLookAt);
                 o.setRadiusMode(orbitRadiusMode);

@@ -5,12 +5,15 @@ import com.director.i18n.DirectorLang;
 import com.director.timeline.model.camera.CameraKeyframe;
 import com.director.timeline.model.camera.path.CustomPathClip;
 import com.director.timeline.playback.camera.TimelineCameraController;
+import com.director.ui.feedback.InlineNotice;
 import com.director.ui.properties.Card;
 import com.director.ui.properties.IPropertyAdapter;
 import com.director.ui.properties.PropertyRow;
 import com.director.ui.theme.Icons;
 import com.director.ui.theme.UITheme;
 import imgui.ImGui;
+import imgui.flag.ImGuiCol;
+import imgui.flag.ImGuiSliderFlags;
 import imgui.type.ImBoolean;
 import imgui.type.ImString;
 
@@ -22,6 +25,8 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
     private final ImString nameBuffer = new ImString("", 256);
     private final ImBoolean enabled = new ImBoolean(true);
     private boolean nameInputActive = false;
+    private boolean editingThisFrame = false;
+    private CameraInspectorSupport.PathClipSnapshot undoBefore = null;
     private CustomPathClip lastClip = null;
 
     @Override
@@ -45,6 +50,7 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
             ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Custom.NO_CLIP));
             lastClip = null;
             nameInputActive = false;
+            undoBefore = null;
             return false;
         }
 
@@ -52,6 +58,7 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
             nameBuffer.set(clip.getName());
             enabled.set(clip.isEnabled());
             nameInputActive = false;
+            undoBefore = null;
             lastClip = clip;
         }
 
@@ -60,6 +67,7 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
         var frameBefore = CameraInspectorSupport.PathClipSnapshot.capture(clip);
 
         nameInputActive = false;
+        editingThisFrame = false;
         boolean modified = false;
 
         renderHeader(clip);
@@ -69,11 +77,10 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
         ImGui.beginDisabled(disabled);
         try {
             modified |= renderBasicSection(clip);
+            modified |= renderTimingSection(clip);
         } finally {
             ImGui.endDisabled();
         }
-
-        renderTimingSection(clip);
 
         var timelineModel = CameraInspectorSupport.findModel();
         boolean jumpDisabled = com.director.export.video.VideoExportManager.getInstance().isExporting()
@@ -96,11 +103,19 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
             ImGui.endDisabled();
         }
 
+        if (editingThisFrame && undoBefore == null) {
+            undoBefore = frameBefore;
+        }
+
         if (modified) {
+            var before = undoBefore != null ? undoBefore : frameBefore;
             var after = CameraInspectorSupport.PathClipSnapshot.capture(clip);
+            undoBefore = null;
             CameraInspectorSupport.recordStateChange("Edit custom camera path",
-                    () -> frameBefore.restoreTo(clip), () -> after.restoreTo(clip));
+                    () -> before.restoreTo(clip), () -> after.restoreTo(clip));
             TimelineCameraController.getInstance().onKeyframeChanged();
+        } else if (editingThisFrame) {
+            TimelineCameraController.getInstance().onKeyframePreviewMoved();
         } else {
             syncCacheFromClip(clip);
         }
@@ -140,13 +155,48 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
         return modified;
     }
 
-    private void renderTimingSection(CustomPathClip clip) {
+    private boolean renderTimingSection(CustomPathClip clip) {
+        boolean modified = false;
         if (Card.begin("camera.custom.timing_section", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.TIMING_SECTION))) {
-            PropertyRow.value("时间范围", String.format(java.util.Locale.ROOT, "%.2fs → %.2fs", clip.getStartTime(), clip.getEndTime()));
-            PropertyRow.value("持续时长", String.format(java.util.Locale.ROOT, "%.2fs", clip.getDuration()));
-            ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.TIMING_HINT));
+            float[] startArr = { clip.getStartTime() };
+            PropertyRow.field("开始时间");
+            if (ImGui.dragFloat("##custom_start_time", startArr, 0.05f, 0f, 10000f, "%.2fs", ImGuiSliderFlags.AlwaysClamp)) {
+                float delta = Math.max(0f, startArr[0]) - clip.getStartTime();
+                if (Math.abs(delta) > 1e-4f) {
+                    clip.offsetTime(delta);
+                    editingThisFrame = true;
+                }
+            }
+            if (ImGui.isItemDeactivatedAfterEdit()) {
+                modified = true;
+            }
+            if (ImGui.isItemHovered()) {
+                ImGui.setTooltip("拖动整体平移片段及内部全部关键帧");
+            }
+
+            float[] durArr = { Math.max(0.1f, clip.getDuration()) };
+            PropertyRow.field("持续时长");
+            if (ImGui.dragFloat("##custom_duration", durArr, 0.05f, 0.1f, 10000f, "%.2fs", ImGuiSliderFlags.AlwaysClamp)) {
+                float oldStart = clip.getStartTime();
+                float oldEnd = clip.getEndTime();
+                float newEnd = oldStart + Math.max(0.1f, durArr[0]);
+                if (Math.abs(newEnd - oldEnd) > 1e-4f) {
+                    clip.setEndTime(newEnd);
+                    clip.remapKeyframes(oldStart, oldEnd, oldStart, newEnd);
+                    editingThisFrame = true;
+                }
+            }
+            if (ImGui.isItemDeactivatedAfterEdit()) {
+                modified = true;
+            }
+            if (ImGui.isItemHovered()) {
+                ImGui.setTooltip("拖动缩放时长并按比例重映射内部关键帧时间");
+            }
+
+            PropertyRow.value("结束时间", String.format(java.util.Locale.ROOT, "%.2fs", clip.getEndTime()));
         }
         Card.end();
+        return modified;
     }
 
     private void renderKeyframeSection(CustomPathClip clip) {
@@ -157,19 +207,34 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
             if (count == 0) {
                 ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Custom.KEYFRAME_EMPTY_HINT));
             } else {
+                if (count == 1) {
+                    InlineNotice.draw(InlineNotice.Level.INFO, "当前仅有 1 个关键帧，至少需要 2 个关键帧才能形成运镜路径");
+                }
                 ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Custom.KEYFRAME_SELECT_HINT));
                 var model = CameraInspectorSupport.findModel();
                 boolean scrollable = count > 5;
                 boolean openList = !scrollable || ImGui.beginChild("##custom_kf_list", 0f, UITheme.scaled(160f), true);
                 if (openList) {
+                    float[] activeFill = UITheme.toFloatArrayPublic(UITheme.DarkTheme.TAB_ACTIVE);
                     for (int i = 0; i < count; i++) {
                         CameraKeyframe kf = keyframes.get(i);
-                        String rowLabel = String.format(java.util.Locale.ROOT, "#%d · %.2fs · %s##kf_jump_%s",
-                                i + 1, kf.getTime(), kf.getName(), kf.getId());
-                        if (ImGui.button(rowLabel, -1f, UITheme.Spacing.BUTTON_HEIGHT) && model != null) {
-                            model.setCurrentTime(kf.getTime());
-                            model.selectItem(kf, false);
-                            TimelineCameraController.getInstance().jumpToTimeAsPlayer(kf.getTime());
+                        boolean selected = model != null && model.isSelected(kf);
+                        if (selected) {
+                            ImGui.pushStyleColor(ImGuiCol.Button, activeFill[0], activeFill[1], activeFill[2], activeFill[3]);
+                            ImGui.pushStyleColor(ImGuiCol.ButtonHovered, activeFill[0], activeFill[1], activeFill[2], activeFill[3]);
+                        }
+                        try {
+                            String rowLabel = String.format(java.util.Locale.ROOT, "#%d · %.2fs · %s##kf_jump_%s",
+                                    i + 1, kf.getTime(), kf.getName(), kf.getId());
+                            if (ImGui.button(rowLabel, -1f, UITheme.Spacing.BUTTON_HEIGHT) && model != null) {
+                                model.setCurrentTime(kf.getTime());
+                                model.selectItem(kf, false);
+                                TimelineCameraController.getInstance().jumpToTimeAsPlayer(kf.getTime());
+                            }
+                        } finally {
+                            if (selected) {
+                                ImGui.popStyleColor(2);
+                            }
                         }
                     }
                 }

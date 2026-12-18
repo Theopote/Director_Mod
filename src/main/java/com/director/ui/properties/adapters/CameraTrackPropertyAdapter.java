@@ -19,6 +19,7 @@ import com.director.timeline.model.TimelineTrack;
 import com.director.timeline.model.camera.CameraViewportProfile;
 import com.director.timeline.model.camera.CameraKeyframe.SegmentPathType;
 import imgui.ImGui;
+import imgui.flag.ImGuiCol;
 import imgui.type.ImBoolean;
 import imgui.type.ImInt;
 import org.slf4j.Logger;
@@ -260,30 +261,30 @@ public class CameraTrackPropertyAdapter implements IPropertyAdapter<TimelineTrac
         }
 
         UITheme.spacingSmall();
-        if (ImGui.button(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.PRESET_16_9),
-                0, UITheme.Spacing.BUTTON_HEIGHT)) {
-            profile.setAspectMode(CameraViewportProfile.AspectRatioMode.RATIO_16_9);
-            profile.setPreviewResolution(1920, 1080);
-            modifiedRef[0] = true;
+        String[] aspectPresetLabels = {
+                CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.PRESET_16_9),
+                CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.PRESET_9_16),
+                CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.PRESET_1_1),
+                "21:9"
+        };
+        CameraViewportProfile.AspectRatioMode[] aspectPresetModes = {
+                CameraViewportProfile.AspectRatioMode.RATIO_16_9,
+                CameraViewportProfile.AspectRatioMode.RATIO_9_16,
+                CameraViewportProfile.AspectRatioMode.RATIO_1_1,
+                CameraViewportProfile.AspectRatioMode.RATIO_21_9
+        };
+        int[][] aspectPresetRes = {{1920, 1080}, {1080, 1920}, {1080, 1080}, {2560, 1080}};
+        int activeAspectIdx = -1;
+        for (int i = 0; i < aspectPresetModes.length; i++) {
+            if (profile.getAspectMode() == aspectPresetModes[i]) {
+                activeAspectIdx = i;
+                break;
+            }
         }
-        ImGui.sameLine();
-        if (ImGui.button(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.PRESET_9_16),
-                0, UITheme.Spacing.BUTTON_HEIGHT)) {
-            profile.setAspectMode(CameraViewportProfile.AspectRatioMode.RATIO_9_16);
-            profile.setPreviewResolution(1080, 1920);
-            modifiedRef[0] = true;
-        }
-        ImGui.sameLine();
-        if (ImGui.button(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.PRESET_1_1),
-                0, UITheme.Spacing.BUTTON_HEIGHT)) {
-            profile.setAspectMode(CameraViewportProfile.AspectRatioMode.RATIO_1_1);
-            profile.setPreviewResolution(1080, 1080);
-            modifiedRef[0] = true;
-        }
-        ImGui.sameLine();
-        if (ImGui.button("21:9", 0, UITheme.Spacing.BUTTON_HEIGHT)) {
-            profile.setAspectMode(CameraViewportProfile.AspectRatioMode.RATIO_21_9);
-            profile.setPreviewResolution(2560, 1080);
+        int clickedAspect = renderWrappingPresetButtons("aspect_preset", aspectPresetLabels, activeAspectIdx);
+        if (clickedAspect >= 0) {
+            profile.setAspectMode(aspectPresetModes[clickedAspect]);
+            profile.setPreviewResolution(aspectPresetRes[clickedAspect][0], aspectPresetRes[clickedAspect][1]);
             modifiedRef[0] = true;
         }
 
@@ -380,21 +381,22 @@ public class CameraTrackPropertyAdapter implements IPropertyAdapter<TimelineTrac
         }
 
         UITheme.spacingSmall();
-        if (ImGui.button(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.PRESET_1080P),
-                0, UITheme.Spacing.BUTTON_HEIGHT)) {
-            profile.setPreviewResolution(1920, 1080);
-            modifiedRef[0] = true;
+        String[] resLabels = {
+                CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.PRESET_1080P),
+                CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.PRESET_720P),
+                CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.PRESET_4K)
+        };
+        int[][] resValues = {{1920, 1080}, {1280, 720}, {3840, 2160}};
+        int activeResIdx = -1;
+        for (int i = 0; i < resValues.length; i++) {
+            if (profile.getPreviewWidth() == resValues[i][0] && profile.getPreviewHeight() == resValues[i][1]) {
+                activeResIdx = i;
+                break;
+            }
         }
-        ImGui.sameLine();
-        if (ImGui.button(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.PRESET_720P),
-                0, UITheme.Spacing.BUTTON_HEIGHT)) {
-            profile.setPreviewResolution(1280, 720);
-            modifiedRef[0] = true;
-        }
-        ImGui.sameLine();
-        if (ImGui.button(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.PRESET_4K),
-                0, UITheme.Spacing.BUTTON_HEIGHT)) {
-            profile.setPreviewResolution(3840, 2160);
+        int clickedRes = renderWrappingPresetButtons("res_preset", resLabels, activeResIdx);
+        if (clickedRes >= 0) {
+            profile.setPreviewResolution(resValues[clickedRes][0], resValues[clickedRes][1]);
             modifiedRef[0] = true;
         }
         if (profile.hasPreviewResolution()
@@ -484,6 +486,39 @@ public class CameraTrackPropertyAdapter implements IPropertyAdapter<TimelineTrac
         UITheme.label(Icons.LIGHTBULB + " "
                         + CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.GUIDES_NOTE),
                 UITheme.DarkTheme.TEXT_DISABLED);
+    }
+
+    private static int renderWrappingPresetButtons(String idPrefix, String[] labels, int activeIndex) {
+        int clicked = -1;
+        float startX = ImGui.getCursorPosX();
+        float padX = ImGui.getStyle().getFramePadding().x * 2f;
+        float btnH = UITheme.Spacing.BUTTON_HEIGHT;
+        float[] activeFill = UITheme.toFloatArrayPublic(UITheme.DarkTheme.TAB_ACTIVE);
+        for (int i = 0; i < labels.length; i++) {
+            float btnW = ImGui.calcTextSize(labels[i]).x + padX;
+            if (i > 0) {
+                ImGui.sameLine();
+                if (btnW > ImGui.getContentRegionAvailX()) {
+                    ImGui.newLine();
+                    ImGui.setCursorPosX(startX);
+                }
+            }
+            boolean active = i == activeIndex;
+            if (active) {
+                ImGui.pushStyleColor(ImGuiCol.Button, activeFill[0], activeFill[1], activeFill[2], activeFill[3]);
+                ImGui.pushStyleColor(ImGuiCol.ButtonHovered, activeFill[0], activeFill[1], activeFill[2], activeFill[3]);
+            }
+            try {
+                if (ImGui.button(labels[i] + "##" + idPrefix + "_" + i, 0f, btnH)) {
+                    clicked = i;
+                }
+            } finally {
+                if (active) {
+                    ImGui.popStyleColor(2);
+                }
+            }
+        }
+        return clicked;
     }
 
     @Override

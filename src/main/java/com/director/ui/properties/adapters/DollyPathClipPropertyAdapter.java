@@ -105,6 +105,27 @@ public class DollyPathClipPropertyAdapter implements IPropertyAdapter<DollyPathC
         CameraInspectorSupport.renderDisabledReason(ownerTrack);
         com.director.ui.theme.UITheme.spacingSmall();
         
+        ImGui.beginDisabled(disabled);
+        try {
+            float[] accent = com.director.ui.theme.UITheme.toFloatArrayPublic(com.director.ui.theme.UITheme.DarkTheme.TAB_ACTIVE);
+            ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, accent[0], accent[1], accent[2], accent[3]);
+            boolean alignClicked;
+            try {
+                alignClicked = ImGui.button(Icons.CAMERA + " "
+                        + CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.ALIGN_FROM_CAMERA)
+                        + "##dolly_top_align", -1f, com.director.ui.theme.UITheme.Spacing.BUTTON_HEIGHT);
+            } finally {
+                ImGui.popStyleColor();
+            }
+            if (alignClicked) {
+                alignFromCurrentCamera(clip);
+                modified = true;
+            }
+            com.director.ui.theme.UITheme.spacingSmall();
+        } finally {
+            ImGui.endDisabled();
+        }
+
         renderTiming(clip);
         
         ImGui.beginDisabled(disabled);
