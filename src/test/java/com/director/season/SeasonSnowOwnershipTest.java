@@ -52,15 +52,28 @@ class SeasonSnowOwnershipTest {
     }
 
     @Test
-    void sessionTouchedAloneDoesNotAuthorizeWorldClear() {
+    void sessionTouchedOverlayProvenanceMayClearLeftoverButPlacedIsStronger() {
         SeasonSnowManager snow = SeasonSnowManager.get();
         BlockPos pos = new BlockPos(10, 71, 10);
         snow.putTrackedSnowForTest(pos, null, 1, false);
         snow.dropActiveOwnershipKeepSessionTouchForTest(pos);
         assertTrue(snow.sessionTouchedForTest(pos));
-        assertFalse(snow.mayClearWorldSnowForTest(pos),
-                "sessionTouched without seasonPlaced must not clear world snow");
+        // Air-overlay provenance alone may clear server leftovers after melt (container region fix).
+        assertTrue(snow.mayClearWorldSnowForTest(pos));
+        assertFalse(snow.seasonPlacedWorldSnow(pos));
         snow.markSeasonPlacedForTest(pos);
+        assertTrue(snow.mayClearWorldSnowForTest(pos));
+    }
+
+    @Test
+    void meltKeepsSeasonPlacedClaimForServerSweep() {
+        SeasonSnowManager snow = SeasonSnowManager.get();
+        BlockPos pos = new BlockPos(13, 70, 13);
+        snow.putTrackedSnowForTest(pos, null, 2, false);
+        snow.markSeasonPlacedForTest(pos);
+        snow.dropActiveOwnershipKeepSessionTouchForTest(pos);
+        assertTrue(snow.seasonPlacedWorldSnow(pos),
+                "melt/untrack must not drop LEGACY placed claim before restoreAll");
         assertTrue(snow.mayClearWorldSnowForTest(pos));
     }
 

@@ -346,7 +346,7 @@ public class SeasonSnowManager {
         if (pos == null) {
             return false;
         }
-        if (ownsPosition(pos)) {
+        if (ownsPosition(pos) || sessionSeasonPlaced.contains(pos)) {
             return true;
         }
         return isSeasonOverlayProvenance(pos);
@@ -517,6 +517,21 @@ public class SeasonSnowManager {
         }
     }
 
+    /**
+     * True when container visibility may clear ServerWorld snow as a season leftover.
+     * Keeps working after melt: {@link #sessionSeasonPlaced} is retained until {@link #restoreAll}.
+     */
+    public boolean mayClearSeasonLeftoverSnow(BlockPos pos) {
+        if (pos == null) {
+            return false;
+        }
+        if (ownsPosition(pos) || sessionSeasonPlaced.contains(pos)) {
+            return true;
+        }
+        // Overlay-on-air/non-snow provenance: safe to clear even after melt untrack.
+        return isSeasonOverlayProvenance(pos);
+    }
+
     record SnowRecordDiag(BlockState original, int currentLayers, int targetLayers, boolean displaced) {}
 
     SnowRecordDiag diag(BlockPos pos) {
@@ -592,7 +607,7 @@ public class SeasonSnowManager {
     }
 
     boolean mayClearWorldSnowForTest(BlockPos pos) {
-        return ownsPosition(pos) || seasonPlacedWorldSnow(pos);
+        return mayClearSeasonLeftoverSnow(pos);
     }
 
     private boolean applyingSeasonBlocks;
@@ -992,7 +1007,8 @@ public class SeasonSnowManager {
                         world.setBlockState(pos, restore, 3);
                         SeasonPerfStats.get().worldWrites.incrementAndGet();
                         SeasonComposition.diag("snow-melt", pos, actual, restore, restore);
-                        clearSeasonPlaced(pos);
+                        // Keep sessionSeasonPlaced until restoreAll / external edit so container
+                        // visibility can still clear ServerWorld copies (DIR-038 melt regression).
                     }
                     untrackSnow(pos);
                 } else if (actual.isAir() || actual.isOf(Blocks.SNOW)) {

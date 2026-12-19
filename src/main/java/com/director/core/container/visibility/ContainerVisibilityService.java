@@ -934,18 +934,25 @@ public class ContainerVisibilityService {
         try {
             net.minecraft.block.BlockState current = world.getBlockState(pos);
             // DIR-039-01: reject only season-overlay provenance — never blanket-ban natural/user snow.
+            // After melt, sessionSeasonPlaced / overlay provenance still allow clearing ServerWorld
+            // leftovers so container regions can finish melting (DIR-038 regression).
             if (entry.state.isOf(Blocks.SNOW)
                     && com.director.season.SeasonComposition.rejectSnowAsContainerBase(pos, entry.state)) {
                 var snow = com.director.season.SeasonSnowManager.get();
                 net.minecraft.block.BlockState baseline = snow.sessionOriginalState(pos);
-                net.minecraft.block.BlockState storeBase = baseline != null && !baseline.isAir()
-                        ? baseline : Blocks.AIR.getDefaultState();
-                // Clear world snow only when we know Director placed it (or still owns it).
-                boolean mayClear = current.isOf(Blocks.SNOW)
-                        && (com.director.season.SeasonComposition.ownsSnow(pos)
-                        || snow.seasonPlacedWorldSnow(pos));
+                net.minecraft.block.BlockState storeBase;
+                if (baseline != null && baseline.isOf(Blocks.SNOW)) {
+                    storeBase = baseline; // natural/user baseline — keep in store, do not wipe
+                } else if (baseline != null && !baseline.isAir()) {
+                    storeBase = baseline;
+                } else {
+                    storeBase = Blocks.AIR.getDefaultState();
+                }
+                boolean mayClear = current.isOf(Blocks.SNOW) && snow.mayClearSeasonLeftoverSnow(pos);
                 if (mayClear) {
-                    net.minecraft.block.BlockState restore = baseline != null ? baseline : Blocks.AIR.getDefaultState();
+                    // Restore season baseline (AIR / solid / natural snow layers) — not contaminated store snow.
+                    net.minecraft.block.BlockState restore = (baseline != null && !baseline.isAir())
+                            ? baseline : Blocks.AIR.getDefaultState();
                     changed = world.setBlockState(pos, restore, ContainerBlockUpdateFlags.BATCH);
                     if (changed) {
                         tickWrites++;
@@ -956,8 +963,8 @@ public class ContainerVisibilityService {
                     if (!mayClear && !current.isAir() && !current.isOf(Blocks.SNOW)) {
                         store.add(pos, new BlockStore.Entry(current, null));
                     } else {
-                        store.add(pos, new BlockStore.Entry(storeBase.isOf(Blocks.SNOW)
-                                ? storeBase : (storeBase.isAir() ? Blocks.AIR.getDefaultState() : storeBase), null));
+                        // Keep natural-snow baseline in the store; replace air-overlay contamination with AIR.
+                        store.add(pos, new BlockStore.Entry(storeBase, null));
                     }
                 }
                 trackAffectedChunk(affectedChunks, cx, cz);
