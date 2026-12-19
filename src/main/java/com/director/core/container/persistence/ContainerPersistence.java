@@ -231,8 +231,7 @@ public final class ContainerPersistence {
                 var snowAudit = com.director.season.SeasonComposition.auditContainerSnow(loaded);
                 if (!snowAudit.cleanablePositions().isEmpty()) {
                     LOGGER.warn(
-                            "[ContainerPersistence] 容器 '{}' 快照中检测到 {} 个积雪方块（1层={}，多层={}，疑似历史季节污染）。"
-                                    + "若非刻意保留的建筑雪层，请在容器面板右键选择“清理残留积雪”进行修复。",
+                            "[ContainerPersistence] 容器 '{}' 快照中检测到 {} 个积雪方块（1层={}，多层={}）",
                             loaded.getName(),
                             snowAudit.cleanablePositions().size(),
                             snowAudit.singleLayerCount(),

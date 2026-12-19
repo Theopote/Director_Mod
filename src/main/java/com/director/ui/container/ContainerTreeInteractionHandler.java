@@ -520,8 +520,6 @@ class ContainerTreeInteractionHandler {
         renderMenuItem(tr(DirectorLang.ContainerPanel.ContextMenu.UNGROUP_SELECTED), "", !controller.canUngroupSelection() || timelineSelection, controller::ungroupSelectedContainers);
         renderMenuItem(tr(DirectorLang.ContainerPanel.ContextMenu.MERGE_SELECTED), "", !controller.canMergeSelection() || timelineSelection, () -> controller.mergeSelection(null));
         ImGui.separator();
-        renderMenuItem(tr("gui.director.container.clean_snow.action"), "", !hasSelection,
-                () -> controller.getState().setCleanSnowRequested(true));
         renderMenuItem(tr(DirectorLang.ContainerPanel.ContextMenu.RELEASE_CONTAINER), "Del", !hasSelection || timelineSelection,
                 () -> controller.getState().setPendingDeletionRequested(true));
         ImGui.pushStyleColor(imgui.flag.ImGuiCol.Text, 1f, .37f, .32f, 1f);
