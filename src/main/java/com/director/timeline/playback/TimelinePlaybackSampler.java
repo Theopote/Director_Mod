@@ -36,18 +36,12 @@ public final class TimelinePlaybackSampler {
 
     public static void sampleWorldAt(float timeSeconds, TimelineSamplingContext context) {
         Objects.requireNonNull(context, "context");
-        if (!Float.isFinite(timeSeconds) || timeSeconds < 0) {
-            String label = context != null && context.mode() == TimelineSamplingContext.Mode.PREVIEW
-                    ? "采样" : context != null && context.mode() == TimelineSamplingContext.Mode.HEADLESS
-                    ? "无头采样" : "导出";
-            throw new IllegalArgumentException(label + "时间无效");
-        }
+        requireFiniteNonNegativeTime(timeSeconds, context);
         try (var ignored = TimelineSamplingContext.open(context)) {
             TimelineModel model = resolveModel();
             if (model == null) {
                 if (context.isStrict()) {
-                    String label = context.mode() == TimelineSamplingContext.Mode.HEADLESS ? "无头" : "导出";
-                    throw new IllegalStateException(label + "时间线已关闭或被卸载");
+                    throw new IllegalStateException(strictLabel(context) + "时间线已关闭或被卸载");
                 }
                 return;
             }
@@ -55,13 +49,60 @@ public final class TimelinePlaybackSampler {
             HeadlessPlaybackState headlessState = context.mode() == TimelineSamplingContext.Mode.HEADLESS
                     ? HeadlessPlaybackState.captureAndSuspend(model) : null;
             try {
+                // Authoritative clamp first — subsystems always see effectiveTime, never raw request.
                 model.setCurrentTime(timeSeconds);
-                // Use the model clock after clamp — never drive subsystems with a pre-clamp value.
                 driveFullWorldSample(model, model.getCurrentTime(), policy);
             } finally {
                 if (headlessState != null) headlessState.restore(model);
             }
         }
+    }
+
+    /**
+     * Bind {@link TimelineModel} to {@code requestedTimeSeconds} and return the clamped effective playhead.
+     * Camera and world export sampling must both use this value (DIR-030-01).
+     */
+    public static float bindPlayheadOrThrow(float requestedTimeSeconds) {
+        requireFiniteNonNegativeTime(requestedTimeSeconds, TimelineSamplingContext.current());
+        TimelineModel model = resolveModel();
+        if (model == null) {
+            throw new IllegalStateException("时间线已关闭或被卸载");
+        }
+        model.setCurrentTime(requestedTimeSeconds);
+        return model.getCurrentTime();
+    }
+
+    /**
+     * Drive world subsystems at the already-bound playhead under the <em>current</em> sampling context.
+     * Used by export frame preparation after {@link #bindPlayheadOrThrow} so camera/world share one clock
+     * without opening a second EXPORT scope (DIR-030-01 / DIR-030-02).
+     */
+    public static void driveWorldAtBoundPlayhead() {
+        TimelineModel model = resolveModel();
+        if (model == null) {
+            throw new IllegalStateException("时间线已关闭或被卸载");
+        }
+        TimelineSamplingContext context = TimelineSamplingContext.current();
+        driveFullWorldSample(model, model.getCurrentTime(), TimelineSamplingPolicy.forContext(context));
+    }
+
+    private static void requireFiniteNonNegativeTime(float timeSeconds, TimelineSamplingContext context) {
+        if (!Float.isFinite(timeSeconds) || timeSeconds < 0) {
+            throw new IllegalArgumentException(timeLabel(context) + "时间无效");
+        }
+    }
+
+    private static String timeLabel(TimelineSamplingContext context) {
+        if (context == null) return "采样";
+        return switch (context.mode()) {
+            case PREVIEW -> "采样";
+            case HEADLESS -> "无头采样";
+            case EXPORT -> "导出";
+        };
+    }
+
+    private static String strictLabel(TimelineSamplingContext context) {
+        return context.mode() == TimelineSamplingContext.Mode.HEADLESS ? "无头" : "导出";
     }
 
     /**

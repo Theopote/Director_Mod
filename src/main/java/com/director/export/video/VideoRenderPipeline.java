@@ -1,6 +1,7 @@
 package com.director.export.video;
 
 import com.director.timeline.playback.TimelinePlaybackSampler;
+import com.director.timeline.playback.TimelineSamplingContext;
 import com.director.timeline.model.TimelineModel;
 import com.director.timeline.model.TimelineTrack;
 import com.director.timeline.model.TrackType;
@@ -208,11 +209,23 @@ public final class VideoRenderPipeline {
         }
         try {
             head.sceneEvaluated=false; head.projection=null;
-            applyCamera(head.timeSeconds, head.settings);
-            applyTimelineTime(head.timeSeconds);
+            // One EXPORT scope for camera + world; both use TimelineModel effectiveTime (DIR-030-01/02).
+            prepareExportFrame(head.timeSeconds, head.settings);
             queue.markPrepared(head);
         } catch (Exception e) {
             head.future.completeExceptionally(e);
+        }
+    }
+
+    /**
+     * Bind playhead → sample camera → sample world under EXPORT.
+     * {@code requestedTime} may be clamped; camera and world both receive the effective clock.
+     */
+    void prepareExportFrame(float requestedTime, VideoExportSettings settings) {
+        try (var ignored = TimelineSamplingContext.open(TimelineSamplingContext.EXPORT)) {
+            float effectiveTime = TimelinePlaybackSampler.bindPlayheadOrThrow(requestedTime);
+            applyCamera(effectiveTime, settings);
+            TimelinePlaybackSampler.driveWorldAtBoundPlayhead();
         }
     }
 
@@ -313,10 +326,6 @@ public final class VideoRenderPipeline {
             return true;
         }
         return false;
-    }
-
-    private void applyTimelineTime(float timeSeconds) {
-        TimelinePlaybackSampler.sampleWorldForExport(timeSeconds);
     }
 
     static TimelineTrack requireCameraTrack(TimelineModel model, VideoExportSettings settings) {

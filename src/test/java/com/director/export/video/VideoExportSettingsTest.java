@@ -115,4 +115,16 @@ class VideoExportSettingsTest {
         assertThrows(IllegalArgumentException.class, () -> VideoExportSettings.frameCount(0, Float.MAX_VALUE, 30));
         assertThrows(IllegalArgumentException.class, () -> VideoExportSettings.frameCount(0, 86_400, 240));
     }
+
+    @Test void frameCountCoversCommonFpsCustomRangeAndTimelineEndpoints() {
+        for (int fps : new int[] {24, 25, 30, 60, 120, 240}) {
+            assertEquals(fps, VideoExportSettings.frameCount(0f, 1f, fps));
+            assertEquals(fps, VideoExportSettings.frameCount(2.5f, 3.5f, fps));
+        }
+        assertEquals(1, VideoExportSettings.frameCount(0f, 0.0001f, 24));
+        assertThrows(IllegalArgumentException.class, () -> VideoExportSettings.frameCount(5f, 5f, 30));
+        assertThrows(IllegalArgumentException.class, () -> VideoExportSettings.frameCount(5f, 4f, 30));
+        assertThrows(IllegalArgumentException.class, () -> VideoExportSettings.frameCount(0f, 1f, 0));
+        assertThrows(IllegalArgumentException.class, () -> VideoExportSettings.frameCount(0f, 1f, 241));
+    }
 }

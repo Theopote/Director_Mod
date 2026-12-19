@@ -668,6 +668,13 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         sampler.setAllowRuntimeSeed(false);
         CameraSample sample = isValidTrack(cut.track()) && !cut.track().isMuted()
                 ? sampler.sample(timeSeconds).orElse(null) : null;
+        // Path clips are [start, end). Timeline duration often equals end, so the clamped
+        // playhead can land on the exclusive bound — hold the last sampleable instant.
+        if (sample == null && isValidTrack(cut.track()) && !cut.track().isMuted()
+                && Float.isFinite(timeSeconds) && timeSeconds > 0f) {
+            float previous = Math.nextDown(timeSeconds);
+            sample = sampler.sample(previous).orElse(null);
+        }
         var runtime = CameraRuntime.getInstance();
         if (sample == null) {
             preparePlayerCameraForExport();
