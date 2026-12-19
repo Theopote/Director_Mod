@@ -220,8 +220,26 @@ public class SeasonSnowManager {
         if (pos == null || applyingSeasonBlocks) {
             return;
         }
+        // geometryCache / scanWindow are client-thread only; server callers must enqueue instead.
+        net.minecraft.client.MinecraftClient client = net.minecraft.client.MinecraftClient.getInstance();
+        if (client != null && !client.isOnThread()) {
+            SeasonWorldEffects.noteExternalBlockWrite(pos);
+            return;
+        }
         scanWindow.invalidate(pos);
-        geometryCache.keySet().removeIf(p -> p.getX() == pos.getX() && p.getZ() == pos.getZ());
+        Map<BlockPos, CachedSnowPos> cache = geometryCache;
+        if (!cache.isEmpty()) {
+            // Copy keys first — cache may be the live scan map; avoid removeIf CME.
+            java.util.ArrayList<BlockPos> doomed = new java.util.ArrayList<>();
+            for (BlockPos p : cache.keySet()) {
+                if (p.getX() == pos.getX() && p.getZ() == pos.getZ()) {
+                    doomed.add(p);
+                }
+            }
+            for (BlockPos p : doomed) {
+                cache.remove(p);
+            }
+        }
         coverageNeedsUpdate = true;
         // Mark displaced snow in this column for reactivation / release on next animate pass.
         for (Map.Entry<BlockPos, SnowRecord> entry : snowMap.entrySet()) {
@@ -241,14 +259,13 @@ public class SeasonSnowManager {
         return rec == null ? null : rec.originalState;
     }
 
-    /** Container base write landed — re-evaluate overlay at this cell / column. */
+    /** Client-thread only; server must enqueue via {@link SeasonWorldEffects#noteExternalBlockWrite}. */
     public void onBaseBlockCommitted(BlockPos pos) {
         if (pos == null) {
             return;
         }
-        invalidateColumn(pos);
-        SnowRecord rec = snowMap.get(pos);
-        if (rec != null) {
+        invalidateColumn(pos); // redirects off-thread to noteExternalBlockWrite
+        if (snowMap.containsKey(pos)) {
             snowAnimationQueue.add(pos.toImmutable());
         }
     }

@@ -98,14 +98,16 @@ public final class SeasonComposition {
         return false;
     }
 
-    /** After container successfully writes a base block, ask season to re-evaluate the column. */
+    /**
+     * After container successfully writes a base block, ask season to re-evaluate the column.
+     * Must only enqueue — container visibility runs on the server thread; season maps/caches
+     * are client-thread state. Direct invalidate here caused ConcurrentModificationException.
+     */
     public static void notifyBaseBlockCommitted(BlockPos pos) {
         if (pos == null) {
             return;
         }
         SeasonWorldEffects.noteExternalBlockWrite(pos);
-        SeasonSnowManager.get().onBaseBlockCommitted(pos);
-        WaterFreezeManager.get().onBaseBlockCommitted(pos);
         diag("base-committed", pos, null, null, null);
     }
 

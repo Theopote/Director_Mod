@@ -82,9 +82,17 @@ public final class WaterFreezeManager {
         return pos == null ? null : originalWaterStates.get(pos);
     }
 
-    /** Container base write — keep ownership if water returns; release if solid took the cell. */
+    /**
+     * Container base write hook. Safe only on the client thread; server callers must use
+     * {@link SeasonWorldEffects#noteExternalBlockWrite} via {@link SeasonComposition#notifyBaseBlockCommitted}.
+     */
     public void onBaseBlockCommitted(BlockPos pos) {
         if (pos == null) {
+            return;
+        }
+        net.minecraft.client.MinecraftClient client = MinecraftClient.getInstance();
+        if (client != null && !client.isOnThread()) {
+            SeasonWorldEffects.noteExternalBlockWrite(pos);
             return;
         }
         invalidateColumn(pos);
@@ -93,14 +101,12 @@ public final class WaterFreezeManager {
         }
         BlockState actual = ownerWorld.getBlockState(pos);
         if (actual.isOf(Blocks.WATER)) {
-            // Base water restored — re-evaluate freeze this tick.
             remainingEvaluations = Math.max(remainingEvaluations, 1);
             if (!candidates.contains(pos)) {
                 candidates.add(pos.toImmutable());
             }
             evaluate(pos);
         } else if (!actual.isOf(Blocks.ICE)) {
-            // Building/solid replaced water — drop ice ownership without rewriting the building.
             ownedIceStates.remove(pos);
             originalWaterStates.remove(pos);
             candidates.remove(pos);

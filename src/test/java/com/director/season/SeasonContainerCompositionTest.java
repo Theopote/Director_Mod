@@ -90,9 +90,10 @@ class SeasonContainerCompositionTest {
         snow.putTrackedSnowForTest(pos, null, 0, true);
         assertTrue(snow.ownsPosition(pos));
         assertEquals(1, snow.trackedSnowCount());
-        snow.onBaseBlockCommitted(pos);
-        // Still owned until animate sees solid/air; commit only queues work
+        // Server-safe path: only enqueue column dirty (no direct map mutation).
+        SeasonComposition.notifyBaseBlockCommitted(pos);
         assertTrue(snow.ownsPosition(pos));
+        assertDoesNotThrow(() -> SeasonComposition.notifyBaseBlockCommitted(pos));
     }
 
     @Test

@@ -18,8 +18,10 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class SeasonWorldEffects {
     private static int settleFrames;
-    /** Suppress invalidate work during session clear / owned restores / flush drain (DIR-036). */
+    /** Suppress invalidate work during session clear / owned restores (DIR-036). */
     private static volatile boolean suppressExternalInvalidate;
+    /** Prevents nested flush; notes may still enqueue for the next drain. */
+    private static boolean flushing;
     /** Coalesced XZ columns that need geometry refresh; flushed once per tick. */
     private static final Set<Long> dirtyColumns = ConcurrentHashMap.newKeySet();
 
@@ -64,18 +66,17 @@ public final class SeasonWorldEffects {
     }
 
     private static void flushDirtyColumns() {
-        if (dirtyColumns.isEmpty() || suppressExternalInvalidate) {
+        if (dirtyColumns.isEmpty() || suppressExternalInvalidate || flushing) {
             return;
         }
         // Drain atomically: ConcurrentHashMap keySet never throws CME under concurrent noteExternalBlockWrite.
-        Set<Long> batch = new HashSet<>(dirtyColumns.size());
+        // Do not suppress notes during drain — server visibility must still enqueue for the next tick.
+        Set<Long> batch = new HashSet<>(Math.max(16, dirtyColumns.size()));
         dirtyColumns.removeIf(batch::add);
         if (batch.isEmpty()) {
             return;
         }
-        // Suppress nested notes while invalidating so season/container writes during this pass
-        // do not re-enter flush mid-iteration on the same thread.
-        suppressExternalInvalidate = true;
+        flushing = true;
         try {
             for (long column : batch) {
                 BlockPos pos = new BlockPos(unpackX(column), 0, unpackZ(column));
@@ -86,7 +87,7 @@ public final class SeasonWorldEffects {
                     .invalidateGroundCache();
             terrainChanged();
         } finally {
-            suppressExternalInvalidate = false;
+            flushing = false;
         }
     }
 
