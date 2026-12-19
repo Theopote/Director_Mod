@@ -198,8 +198,12 @@ public final class VideoExportManager {
                     TimelineModel model = TimelinePlaybackSampler.resolveModel();
                     if (model == null) model = PlaybackOrchestrator.get().getBoundModel();
                     if (model == null) throw new IllegalStateException("Timeline is unavailable");
+                    // Identity only — full relative-entry preflight runs once below (DIR-033-01).
                     if (snapshot.cameraMode == VideoExportSettings.CAMERA_TRACK)
                         VideoRenderPipeline.requireCameraTrack(model, snapshot);
+                    float duration = model.getDuration() > 0f ? model.getDuration() : 10f;
+                    // Before freeze / suspend / audio / encoder: fail without leaving export side effects.
+                    VideoRenderPipeline.runCameraEntryPreflight(model, snapshot, duration);
                     var frozen = new ExportTimelineSnapshot(model);
                     snapshot.exportIdentity = frozen.identity();
                     ActorEffectExportDiagnostics.requireSupported(frozen.model(),snapshot);
@@ -216,8 +220,7 @@ public final class VideoExportManager {
                             || snapshot.rangeMode == VideoExportSettings.RANGE_CUSTOM || model == null) {
                         return 10f;
                     }
-                    float duration = model.getDuration();
-                    return duration > 0f ? duration : 10f;
+                    return duration;
                 }).get(10, java.util.concurrent.TimeUnit.SECONDS);
                 LOGGER.info("[VideoExport] 开始导出任务：{}x{} @{}fps, format={}, output={}",
                         snapshot.width, snapshot.height, snapshot.fps, snapshot.format, snapshot.outputPath);

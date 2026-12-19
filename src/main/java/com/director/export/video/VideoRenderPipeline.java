@@ -328,6 +328,10 @@ public final class VideoRenderPipeline {
         return false;
     }
 
+    /**
+     * Lightweight per-frame identity check only (DIR-033-01). Full relative-entry content preflight
+     * runs once per export task via {@link #runCameraEntryPreflight}.
+     */
     static TimelineTrack requireCameraTrack(TimelineModel model, VideoExportSettings settings) {
         if (model == null) throw new IllegalStateException("Timeline is unavailable");
         var tracks = getCameraTracks(model);
@@ -338,11 +342,16 @@ public final class VideoRenderPipeline {
         if (settings.cameraTrackName != null && !settings.cameraTrackName.isBlank()
                 && !settings.cameraTrackName.equals(track.getName()))
             throw new IllegalStateException("Selected timeline camera track changed");
-        // DIR-032-02: surface relative clips that lack a deterministic entry before rendering starts.
-        ExportCameraEntryPreflight.blockingIssue(track).ifPresent(reason -> {
-            throw new IllegalStateException(reason);
-        });
         return track;
+    }
+
+    /**
+     * Once-per-task camera content preflight (DIR-033-01/02/03). No-op for player-camera exports.
+     * Must run before audio encode / frame capture; must not be called from {@link #prepareExportFrame}.
+     */
+    static void runCameraEntryPreflight(TimelineModel model, VideoExportSettings settings,
+                                        float timelineDuration) {
+        ExportCameraEntryPreflight.requireOrThrow(model, settings, timelineDuration);
     }
 
     private void applyCamera(float timeSeconds, VideoExportSettings settings) {
