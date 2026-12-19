@@ -412,7 +412,7 @@ public final class ActorPathController {
 
         processDeleteShortcut();
 
-        if (DirectorServices.get().imgui().shouldCapturePrimaryMouse() && !draggingNow) {
+        if (DirectorServices.get().imgui().isPointerOverDirectorUi() && !draggingNow) {
             lastLeftMouseDown = isLeftMouseDown(client);
             lastRightMouseDown = isRightMouseDown(client);
             return;

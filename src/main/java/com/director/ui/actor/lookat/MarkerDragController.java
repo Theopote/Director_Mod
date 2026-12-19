@@ -86,7 +86,7 @@ public final class MarkerDragController {
                 || (client != null && GLFW.glfwGetKey(client.getWindow().getHandle(), GLFW.GLFW_KEY_ESCAPE) == GLFW.GLFW_PRESS))) {
             cancelDrag();
         }
-        boolean captured = DirectorServices.get().imgui().shouldCapturePrimaryMouse();
+        boolean captured = DirectorServices.get().imgui().isPointerOverDirectorUi();
         if (captured && !dragging) {
             lastLeftMouseDown = isLeftMouseDown();
             return;

@@ -12,7 +12,6 @@ import com.director.client.input.DirectorInputSystem;
 import com.director.timeline.model.TimelineModel;
 import com.director.timeline.model.TimelineTrack;
 import com.director.timeline.playback.camera.CameraAccessor;
-import imgui.ImGui;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.hit.HitResult;
@@ -262,7 +261,7 @@ public final class ActorPlacementController {
     }
 
     private boolean isMouseOverUi() {
-        return ImGui.isAnyItemHovered() || ImGui.isAnyItemActive();
+        return DirectorServices.get().imgui().isPointerOverDirectorUi();
     }
 
     private BlockHitResult resolvePlacementHit(MinecraftClient client) {

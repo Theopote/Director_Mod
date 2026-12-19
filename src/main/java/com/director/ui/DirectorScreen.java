@@ -378,13 +378,19 @@ public class DirectorScreen extends Screen {
     }
     
     /**
-     * 检查鼠标是否在Director界面上
-     * @param mouseX 鼠标X坐标
-     * @param mouseY 鼠标Y坐标
-     * @return 如果鼠标在界面上返回true，否则返回false
+     * Whether the pointer is over Director UI (panels / items / popups).
+     * Uses geometric hover and active-item state — not sticky WantCaptureMouse alone.
+     * {@code mouseX}/{@code mouseY} are reserved for future DPI-aware hit tests; ImGui
+     * already consumes cursor position via the GLFW feed path.
+     */
+    /**
+     * Scene-vs-UI hit test for Director. Coordinates are accepted for API stability with
+     * Screen mouse callbacks; geometric hover comes from the last ImGui frame via
+     * {@link com.director.ui.imgui.ImGuiRenderer#isPointerOverDirectorUi()} (panel hover /
+     * item hover / active item / open popup), not sticky {@code WantCaptureMouse} alone.
      */
     public boolean isMouseOverDirectorGui(double mouseX, double mouseY) {
-        return DirectorServices.get().imgui().shouldCapturePrimaryMouse();
+        return DirectorServices.get().imgui().isPointerOverDirectorUi();
     }
 
     /**

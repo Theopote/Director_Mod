@@ -606,7 +606,7 @@ public final class CameraPathEditController {
     }
 
     private boolean isMouseOverDirectorUi() {
-        return DirectorServices.get().imgui().shouldCapturePrimaryMouse();
+        return DirectorServices.get().imgui().isPointerOverDirectorUi();
     }
 
     private boolean isLeftMouseDown(MinecraftClient client) {

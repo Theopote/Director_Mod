@@ -729,11 +729,15 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
         int leftButtonState = org.lwjgl.glfw.GLFW.glfwGetMouseButton(windowHandle, org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_LEFT);
         boolean currentLeftMouseDown = (leftButtonState == org.lwjgl.glfw.GLFW.GLFW_PRESS);
         
-        // ⭐ Edge trigger：只在"刚按下"时处理（从 false 变为 true）
+        // Sync edge while over UI so sticky WantCapture cannot permanently eat the press.
+        if (com.director.core.DirectorServices.get().imgui().isPointerOverDirectorUi()) {
+            lastLeftMouseDown = currentLeftMouseDown;
+            return false;
+        }
         boolean justPressed = currentLeftMouseDown && !lastLeftMouseDown;
         lastLeftMouseDown = currentLeftMouseDown;
-        
-        if (justPressed && !com.director.core.DirectorServices.get().imgui().shouldCapturePrimaryMouse()) {
+
+        if (justPressed) {
             // 获取射线命中结果
             BlockHitResult hit = com.director.client.input.DirectorInputSystem.getCurrentRay();
             if (hit == null && client.crosshairTarget instanceof BlockHitResult crosshairHit) {

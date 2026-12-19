@@ -63,39 +63,42 @@ public final class PointLightController {
         cancelDrag();PointLightParameterEditing.finish(); active=false; placing=false;draft.clear();anchorIndex=-1;owner=null; world=null;
         if (ownsGizmo()) GizmoManager.get().deactivate();
     }
+    /**
+     * Event-driven scene RMB from {@link com.director.mixin.MouseMixin}.
+     * Avoids poll edge loss when UI capture was sticky on the press frame.
+     */
+    public void onSceneRightPress() {
+        if (!active || !placing) return;
+        if (com.director.export.video.VideoExportManager.getInstance().isExporting()) return;
+        rightDown = true;
+        tryPlaceAtCursor();
+    }
+
     public void update() {
         if (!active) return;
         var client=MinecraftClient.getInstance();
         if (owner==null || (owner!=PointLightEditor.model() || owner.getActorEditContextRevision()!=revision) || world!=client.world || client.world==null) { stop(); return; }
         boolean left=down(client,GLFW.GLFW_MOUSE_BUTTON_LEFT), right=down(client,GLFW.GLFW_MOUSE_BUTTON_RIGHT);
-        boolean leftPressed=left&&!leftDown, rightPressed=right&&!rightDown;
-        leftDown=left;rightDown=right;
         if (!DirectorServices.get().imgui().isPrimaryWindowTextInputActive()
                 && GLFW.glfwGetKey(client.getWindow().getHandle(),GLFW.GLFW_KEY_ESCAPE)==GLFW.GLFW_PRESS) { stop(); return; }
-        if (com.director.export.video.VideoExportManager.getInstance().isExporting()) return;
+        if (com.director.export.video.VideoExportManager.getInstance().isExporting()) {
+            leftDown=left; rightDown=right;
+            return;
+        }
         PointLight light=PointLightEditor.selected();
         if (!placing && light==null) { stop(); return; }
         if (!placing && dragBefore == null) attach(light);
         if (light==null && ownsGizmo()) { cancelDrag(); GizmoManager.get().deactivate(); }
-        if (DirectorServices.get().imgui().shouldCapturePrimaryMouse()
-                || DirectorServices.get().imgui().isPrimaryWindowTextInputActive()) return;
-        if (placing && rightPressed) {
-            var hit=DirectorInputSystem.raycastFromImGui();
-            if (hit!=null && hit.getType()==HitResult.Type.BLOCK) {
-                Vec3d p=hit.getPos().add(Vec3d.of(hit.getSide().getVector()).multiply(.35));
-                if(placementType==LightType.LINE) {
-                    if(draft.size()<128 && (draft.isEmpty() || new Vec3d(draft.getLast().x(),draft.getLast().y(),draft.getLast().z()).squaredDistanceTo(p)>1e-6))
-                        draft.add(new LightPoint(p.x,p.y,p.z));
-                } else {
-                    Vec3d n=Vec3d.of(hit.getSide().getVector());
-                    PointLight created=placementType==LightType.AREA
-                        ? PointLight.createArea(p.x,p.y,p.z,(float)Math.toDegrees(Math.atan2(n.x,n.z)),(float)-Math.toDegrees(Math.asin(n.y)))
-                        : PointLight.create(p.x,p.y,p.z);
-                    PointLightEditor.change(owner,null,created); select(created);
-                }
-            }
+        // Sync edges while blocked so a sticky WantCapture frame cannot permanently eat the press.
+        boolean blockScene = DirectorServices.get().imgui().isPointerOverDirectorUi()
+                || DirectorServices.get().imgui().isPrimaryWindowTextInputActive();
+        if (blockScene) {
+            leftDown=left; rightDown=right;
             return;
         }
+        boolean leftPressed=left&&!leftDown;
+        leftDown=left; rightDown=right;
+        // RMB placement is event-driven via onSceneRightPress (MouseMixin); do not also poll-place.
         if(placing && placementType==LightType.LINE && leftPressed) {
             if(draft.size()>=2) { var created=PointLight.createLine(draft);PointLightEditor.change(owner,null,created);select(created); }
             return;
@@ -207,6 +210,22 @@ public final class PointLightController {
         }
         return position(light);
     }
+    private void tryPlaceAtCursor() {
+        var hit=DirectorInputSystem.raycastFromImGui();
+        if (hit==null || hit.getType()!=HitResult.Type.BLOCK) return;
+        Vec3d p=hit.getPos().add(Vec3d.of(hit.getSide().getVector()).multiply(.35));
+        if(placementType==LightType.LINE) {
+            if(draft.size()<128 && (draft.isEmpty() || new Vec3d(draft.getLast().x(),draft.getLast().y(),draft.getLast().z()).squaredDistanceTo(p)>1e-6))
+                draft.add(new LightPoint(p.x,p.y,p.z));
+            return;
+        }
+        Vec3d n=Vec3d.of(hit.getSide().getVector());
+        PointLight created=placementType==LightType.AREA
+            ? PointLight.createArea(p.x,p.y,p.z,(float)Math.toDegrees(Math.atan2(n.x,n.z)),(float)-Math.toDegrees(Math.asin(n.y)))
+            : PointLight.create(p.x,p.y,p.z);
+        PointLightEditor.change(owner,null,created); select(created);
+    }
+
     private static Box markerBox(Vec3d p) { return new Box(p.x-.25,p.y-.25,p.z-.25,p.x+.25,p.y+.25,p.z+.25); }
     public static Vec3d position(PointLight light) { return new Vec3d(light.x(),light.y(),light.z()); }
     public static Box box(PointLight light) { Vec3d p=position(light);return new Box(p.x-.25,p.y-.25,p.z-.25,p.x+.25,p.y+.25,p.z+.25); }

@@ -357,6 +357,33 @@ public class ImGuiRenderer {
         }
     }
 
+    /**
+     * Geometric / interaction hover for scene-vs-UI routing.
+     * Unlike {@link #shouldCapturePrimaryMouse()}, this does not treat a sticky
+     * {@code WantCaptureMouse} alone as "over UI" after the pointer leaves panels.
+     */
+    public boolean isPointerOverDirectorUi() {
+        if (!isPrimaryWindowInputActive() || !isPrimaryWindowHovered()) {
+            return false;
+        }
+        try {
+            activateDirectorContext();
+            if (com.director.ui.input.InputFocusManager.getInstance().isPanelHoveredRaw()) {
+                return true;
+            }
+            if (ImGui.isAnyItemHovered() || ImGui.isAnyItemActive()) {
+                return true;
+            }
+            // Context menus / modal popups: block scene while open and ImGui wants the mouse.
+            if (ImGui.isPopupOpen("", imgui.flag.ImGuiPopupFlags.AnyPopup)) {
+                return ImGui.getIO().getWantCaptureMouse();
+            }
+            return false;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
     public boolean isPrimaryWindowTextInputActive() {
         if (!isPrimaryWindowInputActive() || !isPrimaryWindowFocused()) {
             return false;

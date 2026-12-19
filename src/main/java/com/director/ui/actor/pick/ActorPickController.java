@@ -97,7 +97,7 @@ public final class ActorPickController {
         }
 
         // ImGui 正在使用鼠标（拖 UI / Gizmo / Timeline），不要抢输入
-        if (DirectorServices.get().imgui().shouldCapturePrimaryMouse()) {
+        if (DirectorServices.get().imgui().isPointerOverDirectorUi()) {
             lastLeftMouseDown = isLeftMouseDown(client);
             lastRightMouseDown = isRightMouseDown(client);
             return;
@@ -216,8 +216,8 @@ public final class ActorPickController {
      * @param client MinecraftClient
      */
     private void handlePlacementMode(MinecraftClient client) {
-        // ImGui 正在使用鼠标，不要抢输入
-        if (DirectorServices.get().imgui().shouldCapturePrimaryMouse()) {
+        // Geometric UI hover (not sticky WantCapture alone)
+        if (DirectorServices.get().imgui().isPointerOverDirectorUi()) {
             lastRightMouseDown = isRightMouseDown(client);
             return;
         }

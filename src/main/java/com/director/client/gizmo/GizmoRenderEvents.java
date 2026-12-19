@@ -154,7 +154,7 @@ public class GizmoRenderEvents {
             boolean mouseReleased = lastMouseDown && !mouseDown;
             lastMouseDown = mouseDown;
             if (!gm.isActive()) return;
-            if (DirectorServices.get().imgui().shouldCapturePrimaryMouse()) {
+            if (DirectorServices.get().imgui().isPointerOverDirectorUi()) {
                 var controller=gm.getController();
                 if(controller!=null) {
                     controller.clearHover();

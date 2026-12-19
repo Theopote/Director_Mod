@@ -123,8 +123,8 @@ public final class ActorLookAtGizmoController {
             return;
         }
 
-        // 3️⃣ 检查 ImGui 是否占用鼠标
-        if (DirectorServices.get().imgui().shouldCapturePrimaryMouse()) {
+        // 3️⃣ Geometric UI hover (not sticky WantCapture alone)
+        if (DirectorServices.get().imgui().isPointerOverDirectorUi()) {
             lastLeftMouseDown = isLeftMouseDown();
             return;
         }

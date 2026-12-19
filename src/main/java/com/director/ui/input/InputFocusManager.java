@@ -126,4 +126,21 @@ public class InputFocusManager {
                 && DirectorServices.get().imgui().isPrimaryWindowHovered()
                 && panelHoveredThisFrame;
     }
+
+    /** Raw panel-hover flag from the last ImGui frame (no window-attribute gates). */
+    public boolean isPanelHoveredRaw() {
+        return panelHoveredThisFrame;
+    }
+
+    /**
+     * True when scene tools must not consume the current pointer position.
+     * Prefer this over {@link com.director.ui.imgui.ImGuiRenderer#shouldCapturePrimaryMouse()}
+     * for hit-testing scene vs UI.
+     */
+    public boolean shouldBlockScenePointer() {
+        if (!directorScreenActive) {
+            return false;
+        }
+        return DirectorServices.get().imgui().isPointerOverDirectorUi();
+    }
 }
