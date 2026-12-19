@@ -184,7 +184,7 @@ public class SeasonSnowManager {
     public void onSeasonSampleChanged(SeasonSample sample) {
         SeasonSample newSample = sample != null ? sample : SeasonSample.disabledCopy();
         
-        // 如果参数没有变化，跳过
+        // 如果参数没有变化，跳过 — DIR-035-01: identical targets must not reset scan/settle work.
         if (newSample.equals(this.currentSample)) {
             return;
         }
@@ -204,6 +204,36 @@ public class SeasonSnowManager {
             }
         }
     }
+
+    /**
+     * DIR-035-02: local geometry invalidation when an external system changes a column's surface
+     * (block animation / world write). Season's own snow writes are suppressed via {@link #applyingSeasonBlocks}.
+     */
+    public void invalidateColumn(BlockPos pos) {
+        if (pos == null || applyingSeasonBlocks) {
+            return;
+        }
+        scanWindow.invalidate(pos);
+        geometryCache.keySet().removeIf(p -> p.getX() == pos.getX() && p.getZ() == pos.getZ());
+        geometryCacheDirty = true;
+        coverageNeedsUpdate = true;
+        com.director.timeline.playback.weather.WeatherParticleController.getInstance().invalidateGroundCache();
+    }
+
+    /** Drain the apply queue with the normal per-tick budget; used by export await loops. */
+    public void flushPendingApplications(ClientWorld world) {
+        if (world == null || snowAnimationQueue.isEmpty()) {
+            return;
+        }
+        animateSnowLayers(world);
+    }
+
+    /** Package/test: current desired sample without world mutation. */
+    SeasonSample desiredSample() {
+        return currentSample;
+    }
+
+    private boolean applyingSeasonBlocks;
     
     // ====================================================
     // 入口 2：每 tick 调用（由客户端 Tick）
@@ -499,12 +529,17 @@ public class SeasonSnowManager {
                 it.remove(); snowMap.remove(pos); geometryCacheDirty = true; scanWindow.invalidate(pos);
                 continue;
             }
-            if (rec.targetLayers == 0) {
-                if (rec.originalState != null) world.setBlockState(pos, rec.originalState, 3);
-                snowMap.remove(pos);
-            } else {
-                world.setBlockState(pos, Blocks.SNOW.getDefaultState().with(SnowBlock.LAYERS, rec.targetLayers), 3);
-                rec.currentLayers = rec.targetLayers;
+            applyingSeasonBlocks = true;
+            try {
+                if (rec.targetLayers == 0) {
+                    if (rec.originalState != null) world.setBlockState(pos, rec.originalState, 3);
+                    snowMap.remove(pos);
+                } else {
+                    world.setBlockState(pos, Blocks.SNOW.getDefaultState().with(SnowBlock.LAYERS, rec.targetLayers), 3);
+                    rec.currentLayers = rec.targetLayers;
+                }
+            } finally {
+                applyingSeasonBlocks = false;
             }
             it.remove();
         }
@@ -569,13 +604,18 @@ public class SeasonSnowManager {
                 if (world == null || !world.getChunkManager().isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) continue;
                 BlockState actual = world.getBlockState(pos);
                 if (rec.currentLayers == 0 || !actual.isOf(Blocks.SNOW) || actual.get(SnowBlock.LAYERS) != rec.currentLayers) continue;
-                if (originalState != null) {
-                    world.setBlockState(pos, originalState, 3);
-                } else {
-                    BlockState currentState = world.getBlockState(pos);
-                    if (currentState.isOf(Blocks.SNOW)) {
-                        world.removeBlock(pos, false);
+                applyingSeasonBlocks = true;
+                try {
+                    if (originalState != null) {
+                        world.setBlockState(pos, originalState, 3);
+                    } else {
+                        BlockState currentState = world.getBlockState(pos);
+                        if (currentState.isOf(Blocks.SNOW)) {
+                            world.removeBlock(pos, false);
+                        }
                     }
+                } finally {
+                    applyingSeasonBlocks = false;
                 }
                 restoredCount++;
             } catch (Exception e) {

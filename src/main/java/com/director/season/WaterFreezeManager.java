@@ -28,10 +28,49 @@ public final class WaterFreezeManager {
     public void onSeasonSampleChanged(SeasonSample sample) { applySeasonSample(sample); }
     public void applySeasonSample(SeasonSample sample) {
         float before = coverage();
-        lastSample = sample == null ? null : sample.copy();
+        SeasonSample next = sample == null ? null : sample.copy();
+        // DIR-035-01: identical freeze targets must not restart evaluation work.
+        if (Objects.equals(lastSample, next)) {
+            return;
+        }
+        lastSample = next;
         if (coverage() <= .01f) { restoreOwned(); remainingEvaluations = 0; }
         else if (before != coverage()) remainingEvaluations = candidates.size();
     }
+
+    /** DIR-035-02: drop cached water/ice for one column after external terrain edits. */
+    public void invalidateColumn(BlockPos pos) {
+        if (pos == null || applyingFreezeBlocks) {
+            return;
+        }
+        scanWindow.invalidate(pos);
+        BlockPos surfaceKey = null;
+        for (BlockPos candidate : originalWaterStates.keySet()) {
+            if (candidate.getX() == pos.getX() && candidate.getZ() == pos.getZ()) {
+                surfaceKey = candidate;
+                break;
+            }
+        }
+        if (surfaceKey != null) {
+            BlockState owned = ownedIceStates.remove(surfaceKey);
+            BlockState original = originalWaterStates.remove(surfaceKey);
+            candidates.remove(surfaceKey);
+            if (owned != null && ownerWorld != null
+                    && ownerWorld.getChunkManager().isChunkLoaded(surfaceKey.getX() >> 4, surfaceKey.getZ() >> 4)
+                    && ownerWorld.getBlockState(surfaceKey).equals(owned) && original != null) {
+                applyingFreezeBlocks = true;
+                try {
+                    ownerWorld.setBlockState(surfaceKey, original, 3);
+                } finally {
+                    applyingFreezeBlocks = false;
+                }
+            }
+            remainingEvaluations = candidates.size();
+        }
+        com.director.timeline.playback.weather.WeatherParticleController.getInstance().invalidateGroundCache();
+    }
+
+    private boolean applyingFreezeBlocks;
     private float coverage() {
         return lastSample != null && lastSample.enabled && Float.isFinite(lastSample.freezeStrength)
                 ? Math.max(0, Math.min(.92f, lastSample.freezeStrength)) : 0;
@@ -71,14 +110,19 @@ public final class WaterFreezeManager {
             ownedIceStates.remove(pos); originalWaterStates.put(pos,actual);
             return; // Server/user changes take precedence over our visual overlay.
         }
-        if (NoiseField.iceCoverage(pos)<coverage()) {
-            if (actual.isOf(Blocks.WATER)) {
-                originalWaterStates.put(pos,actual);
-                BlockState ice=Blocks.ICE.getDefaultState();
-                ownerWorld.setBlockState(pos,ice,3); ownedIceStates.put(pos,ice);
+        applyingFreezeBlocks = true;
+        try {
+            if (NoiseField.iceCoverage(pos)<coverage()) {
+                if (actual.isOf(Blocks.WATER)) {
+                    originalWaterStates.put(pos,actual);
+                    BlockState ice=Blocks.ICE.getDefaultState();
+                    ownerWorld.setBlockState(pos,ice,3); ownedIceStates.put(pos,ice);
+                }
+            } else if (owned != null) {
+                ownerWorld.setBlockState(pos,originalWaterStates.get(pos),3); ownedIceStates.remove(pos);
             }
-        } else if (owned != null) {
-            ownerWorld.setBlockState(pos,originalWaterStates.get(pos),3); ownedIceStates.remove(pos);
+        } finally {
+            applyingFreezeBlocks = false;
         }
     }
     private void restoreOwned() {

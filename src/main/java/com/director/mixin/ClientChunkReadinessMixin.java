@@ -20,6 +20,9 @@ public abstract class ClientChunkReadinessMixin {
         var world = ((WorldChunk) (Object) this).getWorld();
         if (world instanceof ClientWorld && cir.getReturnValue() != null) {
             ClientSectionInvalidation.getInstance().invalidateBlock(world, pos);
+            // DIR-035-02: season snow/ice geometry must notice external surface edits
+            // (block animation / container writes). Season-owned writes no-op via manager flags.
+            com.director.season.SeasonWorldEffects.notifyExternalBlockChange(pos);
         }
     }
 }

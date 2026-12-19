@@ -48,7 +48,7 @@ public final class NoiseField {
         return Float.isFinite(coverage)&&Float.isFinite(noise)&&noise<Math.max(0,Math.min(1,coverage));
     }
     /** Thin edges build up continuously toward a patch interior, then quantize to vanilla layers. */
-    static int snowLayers(int thickness,float drift,float threshold,float noise,boolean leaf) {
+    public static int snowLayers(int thickness,float drift,float threshold,float noise,boolean leaf) {
         if(thickness<=0 || noise>=threshold)return 0;
         float edge=Math.max(0,Math.min(1,(threshold-noise)/.12f));
         edge=edge*edge*(3-2*edge);

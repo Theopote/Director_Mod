@@ -132,8 +132,8 @@ public final class TimelineSeasonController extends AbstractModelTimelinePlaybac
     @Override
     public synchronized void previewAt(float timeSeconds) {
         previewTime = Float.isFinite(timeSeconds) ? Math.max(0, timeSeconds) : 0;
-        if (!enabled || !isPlaybackTrackLive(activeTrack)) {
-            // Mute/disable must clear seasonal world effects, not leave the last preview (DIR-028-R01).
+        if (!enabled || !isPlaybackTrackLive(activeTrack) || sampler.isEmpty()) {
+            // Mute/disable/empty must clear seasonal world effects (DIR-028-R01 / DIR-035-05).
             if (currentSample != null && currentSample.enabled) {
                 setCurrentSample(SeasonSample.disabled());
                 propagateToWorld();
@@ -141,11 +141,14 @@ public final class TimelineSeasonController extends AbstractModelTimelinePlaybac
             return;
         }
         SeasonSample sample = sampler.sampleAt(timeSeconds);
-        if (sample.enabled) {
-            setCurrentSample(sample);
-            propagateToWorld();
-            logger.debug("[TimelineSeason] 预览季节 @ {}s: {}", timeSeconds, sample);
+        // Match onTimelineTick: always commit enabled and disabled samples so scrub/undo
+        // cannot leave a stale override when the sampler returns disabled.
+        if (currentSample != null && currentSample.equals(sample)) {
+            return;
         }
+        setCurrentSample(sample);
+        propagateToWorld();
+        logger.debug("[TimelineSeason] 预览季节 @ {}s: {}", timeSeconds, sample);
     }
 
     public synchronized void previewAtKeyframeTime(float keyframeTime) {

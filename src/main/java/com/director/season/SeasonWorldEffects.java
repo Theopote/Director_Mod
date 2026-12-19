@@ -23,6 +23,18 @@ public final class SeasonWorldEffects {
         return hash;
     }
     public static void terrainChanged() { settleFrames=2; }
+
+    /**
+     * DIR-035-02: notify season caches that an external block write changed a surface.
+     * Season-owned writes suppress via manager flags; this must not become a full-world rescan.
+     */
+    public static void notifyExternalBlockChange(BlockPos pos) {
+        if (pos == null) return;
+        SeasonSnowManager.get().invalidateColumn(pos);
+        WaterFreezeManager.get().invalidateColumn(pos);
+        terrainChanged();
+    }
+
     public static void tick() {
         MinecraftClient client=MinecraftClient.getInstance();
         if(client==null || client.world==null || client.gameRenderer==null) return;
@@ -38,6 +50,12 @@ public final class SeasonWorldEffects {
         TimelineSeasonController.getInstance().flushRerender(true);
         MinecraftClient client=MinecraftClient.getInstance();
         if(client==null || client.world==null) return false;
+        // DIR-035-01: advance one apply budget while waiting so export can converge without
+        // removing awaitTerrain or forcing a full-world scan.
+        Vec3d pos=cameraPosition(client);
+        SeasonSnowManager.get().tick(client.world, pos);
+        SeasonSnowManager.get().flushPendingApplications(client.world);
+        WaterFreezeManager.get().tick(client.world, pos);
         return SeasonSnowManager.get().hasPendingWork() || WaterFreezeManager.get().hasPendingWork()
                 || settleFrames>0 || !settled(client);
     }
