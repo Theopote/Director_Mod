@@ -1,19 +1,23 @@
 package com.director.ui.panels;
 
 import com.director.core.selection.block_filters.BlockFilter;
-import com.director.ui.properties.Card;
 import com.director.core.selection.block_filters.FilterIds;
 import com.director.i18n.DirectorI18n;
 import com.director.i18n.DirectorLang;
 import com.director.ui.PanelId;
 import com.director.ui.PanelWindows;
+import com.director.ui.aware.ICommandsAware;
 import com.director.ui.commands.SelectionFilterCommands;
 import com.director.ui.commands.UICommandFacade;
+import com.director.ui.feedback.InlineNotice;
+import com.director.ui.properties.Card;
+import com.director.ui.properties.PropertyRow;
 import com.director.ui.theme.Icons;
 import com.director.ui.theme.UITheme;
-import com.director.ui.aware.ICommandsAware;
 import imgui.ImGui;
-import imgui.flag.ImGuiTreeNodeFlags;
+import imgui.flag.ImGuiCond;
+import imgui.flag.ImGuiHoveredFlags;
+import imgui.flag.ImGuiWindowFlags;
 import imgui.type.ImString;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -32,10 +36,8 @@ import java.util.List;
  * <p>
  * 三层语义（底层共用 BlockFilterPipeline）：
  * - 层 1「选择内容」：基础 Checkbox，人话（忽略空气/水/岩浆，仅固体/植物/可替换）
- * - 层 2「选择模式」：Preset 的 UI 语义（切换、保存为模式）
+ * - 层 2「选择模式」：Preset 的 UI 语义（切换、保存、删除自定义模式）
  * - 层 3「高级过滤器」：规则选择、当前规则列表、清空
- * <p>
- * Commands / Core 完全不变
  */
 public class SelectionFilterPanel extends AbstractPanel implements ICommandsAware {
     private static final Comparator<String> PRESET_ID_COMPARATOR = Comparator
@@ -49,15 +51,11 @@ public class SelectionFilterPanel extends AbstractPanel implements ICommandsAwar
 
     public static final String PANEL_NAME = PanelId.SELECTION_FILTER;
     private static final Logger LOGGER = LoggerFactory.getLogger(SelectionFilterPanel.class);
+    private static final String DELETE_PRESET_POPUP_ID = "删除自定义模式确认##confirmDeleteFilterPreset";
 
     private UICommandFacade commands;
 
-    public SelectionFilterPanel() {
-        super();
-        setVisible(false);  // 默认布局不打开，需从菜单「选择过滤」打开
-    }
-
-    /** 当前选择的过滤器ID（高级区） */
+    /** 当前选择的过滤器 ID（高级区） */
     private String selectedFilterId = "";
 
     /** 当前选择的模式 / 预设 */
@@ -68,6 +66,14 @@ public class SelectionFilterPanel extends AbstractPanel implements ICommandsAwar
 
     /** 保存模式被拒绝时的提示（如使用内置名），成功保存后清空 */
     private String saveBlockedReason = null;
+
+    /** 待确认删除的自定义模式 ID */
+    private String pendingDeletePresetId = null;
+
+    public SelectionFilterPanel() {
+        super();
+        setVisible(false);  // 默认布局不打开，需从菜单「选择过滤」打开
+    }
 
     @Override
     public void setCommands(UICommandFacade commands) {
@@ -95,7 +101,7 @@ public class SelectionFilterPanel extends AbstractPanel implements ICommandsAwar
 
     @Override
     protected int getWindowFlags() {
-        return 0;
+        return super.getWindowFlags();
     }
 
     @Override
@@ -106,43 +112,40 @@ public class SelectionFilterPanel extends AbstractPanel implements ICommandsAwar
             return;
         }
 
-        // ===============================
-        // 🟢 层 1：基础内容过滤（普通用户）
-        // ===============================
+        int activeCount = sf.size();
+
+        // ===== 层 1：基础内容过滤（普通用户） =====
         if (Card.begin("selFilter1", Icons.TARGET + " " + t(DirectorLang.SelectionFilterPanel.SECTION_BASIC))) {
             renderBasicFilters(sf);
         }
         Card.end();
 
-        // ===============================
-        // 🟣 层 2：选择模式（预设）
-        // ===============================
+        // ===== 层 2：选择模式（预设） =====
         if (Card.begin("selFilter2", Icons.BOOKMARK + " " + t(DirectorLang.SelectionFilterPanel.SECTION_MODES), false)) {
             renderModes(sf);
         }
         Card.end();
 
-        // ===============================
-        // 🔵 层 3：高级过滤（专家）
-        // ===============================
-        if (Card.begin("selFilter3", Icons.TOOLS + " " + t(DirectorLang.SelectionFilterPanel.SECTION_ADVANCED), false)) {
+        // ===== 层 3：高级过滤（实时展示生效规则数） =====
+        String advTitle = Icons.TOOLS + " " + t(DirectorLang.SelectionFilterPanel.SECTION_ADVANCED)
+                + " (" + activeCount + ")";
+        if (Card.begin("selFilter3", advTitle, false)) {
             renderAdvancedFilters(sf);
         }
         Card.end();
     }
 
     // -------------------------------------------------
-    // 🟢 基础内容过滤（Checkbox，人话；filterId 见 FilterIds / docs/selection-filter-ids.md）
+    // 层 1：基础内容过滤（Checkbox，人话）
     // -------------------------------------------------
     private void renderBasicFilters(SelectionFilterCommands sf) {
-        ImGui.indent();
-
+        UITheme.subheading("排除项");
         checkboxFilter(sf, t(DirectorLang.SelectionFilterPanel.BASIC_EXCLUDE_AIR), FilterIds.EXCLUDE_AIR);
         checkboxFilter(sf, t(DirectorLang.SelectionFilterPanel.BASIC_EXCLUDE_WATER), FilterIds.EXCLUDE_WATER);
         checkboxFilter(sf, t(DirectorLang.SelectionFilterPanel.BASIC_EXCLUDE_LAVA), FilterIds.EXCLUDE_LAVA);
 
-        ImGui.separator();
-
+        ImGui.spacing();
+        UITheme.subheading("仅保留项");
         checkboxFilter(sf, t(DirectorLang.SelectionFilterPanel.BASIC_SOLID_ONLY), FilterIds.SOLID_ONLY);
         checkboxFilter(sf, t(DirectorLang.SelectionFilterPanel.BASIC_PLANT_ONLY), FilterIds.PLANT_ONLY);
         checkboxFilter(sf, t(DirectorLang.SelectionFilterPanel.BASIC_REPLACEABLE_ONLY), FilterIds.REPLACEABLE_ONLY);
@@ -151,10 +154,8 @@ public class SelectionFilterPanel extends AbstractPanel implements ICommandsAwar
         String conflict = getBasicConflictHint(sf);
         if (conflict != null) {
             ImGui.spacing();
-            UITheme.label(conflict, UITheme.DarkTheme.TEXT_WARNING);
+            InlineNotice.draw(InlineNotice.Level.WARNING, conflict);
         }
-
-        ImGui.unindent();
     }
 
     /** 检测基础层互斥组合：solid_only 与 plant/replaceable/transparent 同时开易导致选不到。仅提示，不自动取消。 */
@@ -170,7 +171,8 @@ public class SelectionFilterPanel extends AbstractPanel implements ICommandsAwar
 
     private void checkboxFilter(SelectionFilterCommands sf, String label, String filterId) {
         boolean enabled = sf.isFilterEnabled(filterId);
-        if (ImGui.checkbox(label + "##" + filterId, enabled)) {
+        PropertyRow.label(label);
+        if (ImGui.checkbox("##" + filterId, enabled)) {
             sf.setFilterEnabled(filterId, !enabled);
             selectedPresetId = "";
             LOGGER.info("[SelectionFilter] {} -> {}", filterId, !enabled);
@@ -178,16 +180,29 @@ public class SelectionFilterPanel extends AbstractPanel implements ICommandsAwar
     }
 
     // -------------------------------------------------
-    // 🟣 选择模式（Preset 的 UI 语义；显示名见 FilterIds.getPresetDisplayName）
+    // 层 2：选择模式（Preset 切换、保存、删除）
     // -------------------------------------------------
     private void renderModes(SelectionFilterCommands sf) {
-        ImGui.indent();
-
         List<String> presetIds = new ArrayList<>(sf.getPresetIds());
         presetIds.sort(PRESET_ID_COMPARATOR);
-        String current = selectedPresetId.isEmpty() ? t(DirectorLang.SelectionFilterPanel.MODE_CUSTOM) : FilterIds.getPresetDisplayName(selectedPresetId);
+        if (!selectedPresetId.isEmpty() && !presetIds.contains(selectedPresetId)) {
+            selectedPresetId = "";
+        }
+        String current = selectedPresetId.isEmpty()
+                ? t(DirectorLang.SelectionFilterPanel.MODE_CUSTOM)
+                : FilterIds.getPresetDisplayName(selectedPresetId);
+        boolean canDeletePreset = !selectedPresetId.isEmpty() && !FilterIds.isBuiltinPresetId(selectedPresetId);
 
-        if (ImGui.beginCombo(t(DirectorLang.SelectionFilterPanel.MODE_CURRENT_LABEL) + "##modeSelect", current)) {
+        float spacing = UITheme.Spacing.SMALL;
+        float rowHeight = ImGui.getFrameHeight();
+
+        PropertyRow.label(t(DirectorLang.SelectionFilterPanel.MODE_CURRENT_LABEL));
+        float comboAvail = ImGui.getContentRegionAvailX();
+        float comboWidth = canDeletePreset
+                ? Math.max(UITheme.scaled(64.0f), comboAvail - rowHeight - spacing)
+                : -1f;
+        ImGui.setNextItemWidth(comboWidth);
+        if (ImGui.beginCombo("##modeSelect", current)) {
             for (String id : presetIds) {
                 boolean selected = id.equals(selectedPresetId);
                 String label = FilterIds.getPresetDisplayName(id);
@@ -200,120 +215,200 @@ public class SelectionFilterPanel extends AbstractPanel implements ICommandsAwar
             }
             ImGui.endCombo();
         }
-
-        ImGui.spacing();
-        ImGui.separator();
-        ImGui.spacing();
-
-        UITheme.label(t(DirectorLang.SelectionFilterPanel.MODE_SAVE_LABEL), UITheme.DarkTheme.TEXT);
-        ImGui.inputText("##newModeName", presetNameInput);
-        ImGui.sameLine();
-        if (ImGui.button(t(DirectorLang.SelectionFilterPanel.MODE_SAVE_BUTTON))) {
-            String name = presetNameInput.get().trim();
-            saveBlockedReason = null;
-            if (name.isEmpty()) {
-                // 不保存
-            } else if (FilterIds.isBuiltinPresetId(name)) {
-                saveBlockedReason = t(DirectorLang.SelectionFilterPanel.MODE_SAVE_BUILTIN_BLOCKED);
-            } else if (sf.isEmpty()) {
-                // 不保存空管道
-            } else {
-                sf.savePreset(name);
-                presetNameInput.set("");
-                LOGGER.info("[SelectionFilter] 保存新模式: {}", name);
+        if (canDeletePreset) {
+            ImGui.sameLine(0f, spacing);
+            if (ImGui.button(Icons.DELETE + "##deletePreset", rowHeight, rowHeight)) {
+                pendingDeletePresetId = selectedPresetId;
+                ImGui.openPopup(DELETE_PRESET_POPUP_ID);
+            }
+            if (ImGui.isItemHovered()) {
+                ImGui.setTooltip("删除自定义模式");
             }
         }
-        if (saveBlockedReason != null) {
-            UITheme.label(saveBlockedReason, UITheme.DarkTheme.TEXT_WARNING);
-        }
+        renderDeletePresetConfirmModal(sf);
 
-        ImGui.unindent();
+        ImGui.spacing();
+
+        PropertyRow.label(t(DirectorLang.SelectionFilterPanel.MODE_SAVE_LABEL));
+        String saveBtnLabel = t(DirectorLang.SelectionFilterPanel.MODE_SAVE_BUTTON);
+        float saveBtnW = ImGui.calcTextSize(saveBtnLabel).x + ImGui.getStyle().getFramePaddingX() * 2f + UITheme.scaled(8.0f);
+        float inputW = Math.max(UITheme.scaled(64.0f), ImGui.getContentRegionAvailX() - saveBtnW - spacing);
+        ImGui.setNextItemWidth(inputW);
+        ImGui.inputText("##newModeName", presetNameInput);
+        ImGui.sameLine(0f, spacing);
+
+        String trimmedName = presetNameInput.get().trim();
+        boolean canSave = !trimmedName.isEmpty() && !sf.isEmpty();
+        ImGui.beginDisabled(!canSave);
+        try {
+            if (ImGui.button(saveBtnLabel + "##savePresetBtn", saveBtnW, rowHeight)) {
+                saveBlockedReason = null;
+                if (FilterIds.isBuiltinPresetId(trimmedName)) {
+                    saveBlockedReason = t(DirectorLang.SelectionFilterPanel.MODE_SAVE_BUILTIN_BLOCKED);
+                } else {
+                    sf.savePreset(trimmedName);
+                    selectedPresetId = trimmedName;
+                    presetNameInput.set("");
+                    LOGGER.info("[SelectionFilter] 保存新模式: {}", trimmedName);
+                }
+            }
+        } finally {
+            ImGui.endDisabled();
+        }
+        if (!canSave && ImGui.isItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) {
+            ImGui.setTooltip(sf.isEmpty() ? "当前过滤规则为空，无法保存为模式" : "请先输入模式名称");
+        }
+        if (saveBlockedReason != null) {
+            ImGui.spacing();
+            InlineNotice.draw(InlineNotice.Level.WARNING, saveBlockedReason);
+        }
+    }
+
+    private void renderDeletePresetConfirmModal(SelectionFilterCommands sf) {
+        var center = ImGui.getMainViewport().getCenter();
+        ImGui.setNextWindowPos(center.x, center.y, ImGuiCond.Appearing, 0.5f, 0.5f);
+        int flags = ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoSavedSettings;
+        if (ImGui.beginPopupModal(DELETE_PRESET_POPUP_ID, flags)) {
+            try {
+                String targetName = pendingDeletePresetId != null
+                        ? FilterIds.getPresetDisplayName(pendingDeletePresetId)
+                        : "";
+                ImGui.pushTextWrapPos(ImGui.getCursorPosX() + UITheme.scaled(300.0f));
+                try {
+                    ImGui.textWrapped("确认删除自定义模式「" + targetName + "」？删除后无法恢复。");
+                } finally {
+                    ImGui.popTextWrapPos();
+                }
+                ImGui.spacing();
+                float btnW = UITheme.scaled(100.0f);
+                if (ImGui.button("确认删除##confirmDelPreset", btnW, UITheme.Spacing.BUTTON_HEIGHT)) {
+                    if (pendingDeletePresetId != null && !pendingDeletePresetId.isEmpty()) {
+                        sf.deletePreset(pendingDeletePresetId);
+                        if (pendingDeletePresetId.equals(selectedPresetId)) {
+                            selectedPresetId = "";
+                        }
+                        LOGGER.info("[SelectionFilter] 删除自定义模式: {}", pendingDeletePresetId);
+                    }
+                    pendingDeletePresetId = null;
+                    ImGui.closeCurrentPopup();
+                }
+                ImGui.sameLine();
+                if (ImGui.button("取消##cancelDelPreset", btnW, UITheme.Spacing.BUTTON_HEIGHT)) {
+                    pendingDeletePresetId = null;
+                    ImGui.closeCurrentPopup();
+                }
+            } finally {
+                ImGui.endPopup();
+            }
+        }
     }
 
     // -------------------------------------------------
-    // 🔵 高级过滤（完整系统，语义：规则 / 当前规则列表）
+    // 层 3：高级过滤（规则选择、紧凑单行规则列表、清空）
     // -------------------------------------------------
     private void renderAdvancedFilters(SelectionFilterCommands sf) {
-        ImGui.indent();
-
-        // --- 添加规则 ---
         List<String> ids = new ArrayList<>(sf.getFilterIds());
         ids.sort(FILTER_ID_COMPARATOR);
         String currentName = selectedFilterId.isEmpty()
                 ? t(DirectorLang.SelectionFilterPanel.ADV_RULE_PLACEHOLDER)
                 : FilterIds.getFilterDisplayName(selectedFilterId);
 
-        if (ImGui.beginCombo(t(DirectorLang.SelectionFilterPanel.ADV_ADD_RULE_LABEL) + "##filterType", currentName)) {
+        float spacing = UITheme.Spacing.SMALL;
+        float rowHeight = ImGui.getFrameHeight();
+        String addBtnLabel = t(DirectorLang.SelectionFilterPanel.ADV_ADD_RULE_BUTTON);
+        float addBtnW = ImGui.calcTextSize(addBtnLabel).x + ImGui.getStyle().getFramePaddingX() * 2f + UITheme.scaled(8.0f);
+
+        PropertyRow.label(t(DirectorLang.SelectionFilterPanel.ADV_ADD_RULE_LABEL));
+        float comboW = Math.max(UITheme.scaled(64.0f), ImGui.getContentRegionAvailX() - addBtnW - spacing);
+        ImGui.setNextItemWidth(comboW);
+        if (ImGui.beginCombo("##filterType", currentName)) {
             for (String id : ids) {
                 boolean selected = id.equals(selectedFilterId);
+                boolean active = sf.isFilterEnabled(id);
                 String label = FilterIds.getFilterDisplayName(id);
-                if (ImGui.selectable(label + "##" + id, selected)) selectedFilterId = id;
+                String itemLabel = active ? Icons.CHECK + " " + label : label;
+                if (ImGui.selectable(itemLabel + "##" + id, selected)) {
+                    selectedFilterId = id;
+                }
                 if (selected) ImGui.setItemDefaultFocus();
             }
             ImGui.endCombo();
         }
 
-        if (!selectedFilterId.isEmpty()) {
-            BlockFilter filter = sf.getFilter(selectedFilterId);
-            if (filter != null) {
-                ImGui.sameLine();
-                if (ImGui.button(t(DirectorLang.SelectionFilterPanel.ADV_ADD_RULE_BUTTON))) {
-                    sf.appendFilter(filter);
-                    selectedPresetId = "";
-                    LOGGER.info("[SelectionFilter] 添加高级规则: {}", selectedFilterId);
-                }
+        BlockFilter pendingFilter = selectedFilterId.isEmpty() ? null : sf.getFilter(selectedFilterId);
+        ImGui.sameLine(0f, spacing);
+        ImGui.beginDisabled(pendingFilter == null);
+        try {
+            if (ImGui.button(addBtnLabel + "##addRuleBtn", addBtnW, rowHeight) && pendingFilter != null) {
+                sf.appendFilter(pendingFilter);
+                selectedPresetId = "";
+                LOGGER.info("[SelectionFilter] 添加高级规则: {}", selectedFilterId);
             }
-        }
-
-        ImGui.separator();
-
-        // --- 当前规则列表 ---
-        List<BlockFilter> filters = new ArrayList<>(sf.getFilters());
-        if (filters.isEmpty()) {
-            UITheme.label(t(DirectorLang.SelectionFilterPanel.ADV_EMPTY), UITheme.DarkTheme.TEXT_DISABLED);
-        } else {
-            for (int i = 0; i < filters.size(); i++) {
-                BlockFilter filter = filters.get(i);
-                String filterId = sf.getFilterId(filter);
-                String name = filterId != null
-                        ? FilterIds.getFilterDisplayName(filterId)
-                        : t(DirectorLang.SelectionFilterPanel.ADV_UNREGISTERED_FILTER);
-
-                boolean open = ImGui.treeNodeEx(
-                        "[" + (i + 1) + "] " + name + "##card" + i,
-                        ImGuiTreeNodeFlags.DefaultOpen
-                );
-
-                ImGui.sameLine(ImGui.getContentRegionMaxX() - 24);
-                if (ImGui.button(Icons.DELETE + "##rm" + i)) {
-                    sf.removeFilterAt(i);
-                    selectedPresetId = "";
-                    LOGGER.info("[SelectionFilter] 移除规则: {}", name);
-                    if (open) ImGui.treePop();
-                    break;
-                }
-
-                if (open) {
-                    ImGui.indent();
-                    if (filterId != null && !filterId.isBlank()) {
-                        UITheme.label(filterId, UITheme.DarkTheme.TEXT_DISABLED);
-                    } else {
-                        UITheme.label(t(DirectorLang.SelectionFilterPanel.ADV_UNREGISTERED_FILTER), UITheme.DarkTheme.TEXT_DISABLED);
-                    }
-                    ImGui.unindent();
-                    ImGui.treePop();
-                }
-            }
+        } finally {
+            ImGui.endDisabled();
         }
 
         ImGui.spacing();
-        if (ImGui.button(t(DirectorLang.SelectionFilterPanel.ADV_CLEAR_ALL))) {
-            sf.clear();
-            selectedPresetId = "";
-            LOGGER.info("[SelectionFilter] 清空所有规则");
+        UITheme.subheading("当前生效规则");
+
+        List<BlockFilter> filters = new ArrayList<>(sf.getFilters());
+        if (filters.isEmpty()) {
+            UITheme.label(t(DirectorLang.SelectionFilterPanel.ADV_EMPTY), UITheme.DarkTheme.TEXT_DISABLED);
+        } else if (filters.size() > 6) {
+            if (ImGui.beginChild("##activeFilterList", -1f, UITheme.scaled(180.0f), true)) {
+                renderRuleRows(sf, filters);
+            }
+            ImGui.endChild();
+        } else {
+            renderRuleRows(sf, filters);
         }
 
-        ImGui.unindent();
+        ImGui.spacing();
+        ImGui.beginDisabled(filters.isEmpty());
+        try {
+            if (ImGui.button(Icons.DELETE + " " + t(DirectorLang.SelectionFilterPanel.ADV_CLEAR_ALL) + "##clearRules",
+                    -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
+                sf.clear();
+                selectedPresetId = "";
+                LOGGER.info("[SelectionFilter] 清空所有规则");
+            }
+        } finally {
+            ImGui.endDisabled();
+        }
+    }
+
+    private void renderRuleRows(SelectionFilterCommands sf, List<BlockFilter> filters) {
+        float spacing = UITheme.Spacing.SMALL;
+        float rmBtnSize = ImGui.getFrameHeight();
+        for (int i = 0; i < filters.size(); i++) {
+            BlockFilter filter = filters.get(i);
+            String filterId = sf.getFilterId(filter);
+            String name = filterId != null
+                    ? FilterIds.getFilterDisplayName(filterId)
+                    : t(DirectorLang.SelectionFilterPanel.ADV_UNREGISTERED_FILTER);
+            String rowText = (i + 1) + ". " + name;
+
+            float textWidth = Math.max(UITheme.scaled(60.0f), ImGui.getContentRegionAvailX() - rmBtnSize - spacing);
+            ImGui.alignTextToFramePadding();
+            ImGui.selectable(rowText + "##ruleRow" + i, false, 0, textWidth, rmBtnSize);
+            if (ImGui.isItemHovered()) {
+                String tooltip = (filterId != null && !filterId.isBlank())
+                        ? name + " (" + filterId + ")"
+                        : name + " (" + t(DirectorLang.SelectionFilterPanel.ADV_UNREGISTERED_FILTER) + ")";
+                ImGui.setTooltip(tooltip);
+            }
+
+            ImGui.sameLine(0f, spacing);
+            if (ImGui.button(Icons.DELETE + "##rm" + i, rmBtnSize, rmBtnSize)) {
+                sf.removeFilterAt(i);
+                selectedPresetId = "";
+                LOGGER.info("[SelectionFilter] 移除规则: {}", name);
+                break;
+            }
+            if (ImGui.isItemHovered()) {
+                ImGui.setTooltip("移除此规则");
+            }
+        }
     }
 
     private static String t(String key, Object... args) {
