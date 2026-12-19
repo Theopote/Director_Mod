@@ -39,11 +39,7 @@ class SettledBlockSectionsTest {
         var budget = TimelinePlacementBudget.class.getDeclaredField("catchUpFramesRemaining"); budget.setAccessible(true);
         int previousCatchUp = budget.getInt(null); budget.setInt(null, 0);
         try {
-            for (var value : Map.<String, Object>of("lastHandledRevision", 1L, "lastHandledSectionRevision", tracker.revision(),
-                    "lastHandledPreviewTime", model.getCurrentTime(), "timelineDrivingPaused", true).entrySet()) {
-                var field = TimelineClipBlockController.class.getDeclaredField(value.getKey()); field.setAccessible(true);
-                field.set(controller, value.getValue());
-            }
+            seedSettledPaused(controller, model, tracker.revision());
             assertFalse(controller.needsClipBlockUpdate(model));
             tracker.invalidateBlock(world, BlockPos.ORIGIN);
             assertTrue(controller.needsClipBlockUpdate(model));
@@ -76,12 +72,7 @@ class SettledBlockSectionsTest {
         int previousCatchUp = budget.getInt(null);
         budget.setInt(null, 0);
         try {
-            for (var value : Map.<String, Object>of("lastHandledRevision", 1L, "lastHandledSectionRevision", tracker.revision(),
-                    "lastHandledPreviewTime", model.getCurrentTime(), "timelineDrivingPaused", true).entrySet()) {
-                var field = TimelineClipBlockController.class.getDeclaredField(value.getKey());
-                field.setAccessible(true);
-                field.set(controller, value.getValue());
-            }
+            seedSettledPaused(controller, model, tracker.revision());
             var fingerprintField = TimelineClipBlockController.class.getDeclaredField("sectionFingerprintByContainer");
             fingerprintField.setAccessible(true);
             @SuppressWarnings("unchecked")
@@ -96,6 +87,27 @@ class SettledBlockSectionsTest {
             budget.setInt(null, previousCatchUp);
             tracker.reset(null);
             if (manager.isRegistered(container)) manager.removeContainer(container);
+        }
+    }
+
+    /** Mirror a completed pause pass, including mute/visible/locked gate hash (DIR-028-R02). */
+    private static void seedSettledPaused(
+            TimelineClipBlockController controller,
+            com.director.timeline.model.TimelineModel model,
+            long sectionRevision) throws Exception {
+        var gate = TimelineClipBlockController.class.getDeclaredMethod("blockTrackGateHash",
+                com.director.timeline.model.TimelineModel.class);
+        gate.setAccessible(true);
+        for (var value : Map.<String, Object>of(
+                "lastHandledRevision", 1L,
+                "lastHandledSectionRevision", sectionRevision,
+                "lastHandledPreviewTime", model.getCurrentTime(),
+                "timelineDrivingPaused", true,
+                "lastBlockTrackGateHash", gate.invoke(null, model),
+                "lastObservedPlaying", false).entrySet()) {
+            var field = TimelineClipBlockController.class.getDeclaredField(value.getKey());
+            field.setAccessible(true);
+            field.set(controller, value.getValue());
         }
     }
 

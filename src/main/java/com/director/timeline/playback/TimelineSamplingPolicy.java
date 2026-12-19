@@ -17,6 +17,7 @@ enum TimelineSamplingPolicy {
     }
 
     void run(String subsystem, float timeSeconds, Runnable sample) {
+        PlaybackSubsystemTrace.record(subsystem);
         try {
             sample.run();
         } catch (RuntimeException failure) {

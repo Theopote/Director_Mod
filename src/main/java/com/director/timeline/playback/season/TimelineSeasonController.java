@@ -133,6 +133,11 @@ public final class TimelineSeasonController extends AbstractModelTimelinePlaybac
     public synchronized void previewAt(float timeSeconds) {
         previewTime = Float.isFinite(timeSeconds) ? Math.max(0, timeSeconds) : 0;
         if (!enabled || !isPlaybackTrackLive(activeTrack)) {
+            // Mute/disable must clear seasonal world effects, not leave the last preview (DIR-028-R01).
+            if (currentSample != null && currentSample.enabled) {
+                setCurrentSample(SeasonSample.disabled());
+                propagateToWorld();
+            }
             return;
         }
         SeasonSample sample = sampler.sampleAt(timeSeconds);

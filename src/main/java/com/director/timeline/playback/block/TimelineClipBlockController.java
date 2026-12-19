@@ -94,6 +94,8 @@ public class TimelineClipBlockController {
     /** 时间线模型变更代数（用于静止预览短路）。 */
     private long timelineRevision = 1L;
     private long lastHandledRevision = -1L;
+    /** Mute/visible/locked fingerprint so mute flips wake one update without model notify (DIR-028-R02). */
+    private long lastBlockTrackGateHash = Long.MIN_VALUE;
     private float lastHandledPreviewTime = Float.NaN;
     private boolean timelineDrivingPaused = true;
     private boolean worldHandoffPending;
@@ -595,6 +597,7 @@ public class TimelineClipBlockController {
     public void invalidateState() {
         timelineRevision++;
         lastHandledRevision = -1L;
+        lastBlockTrackGateHash = Long.MIN_VALUE;
         lastHandledPreviewTime = Float.NaN;
         timelineDrivingPaused = false;
     }
@@ -618,6 +621,8 @@ public class TimelineClipBlockController {
             lastHandledSectionRevision = observedRevision;
         }
         if (timelineRevision != lastHandledRevision || playing != lastObservedPlaying) return true;
+        long gateHash = blockTrackGateHash(model);
+        if (gateHash != lastBlockTrackGateHash) return true;
 
         float currentTime = model.getCurrentTime();
         if (playing) {
@@ -642,6 +647,17 @@ public class TimelineClipBlockController {
         if (timeChanged) return true;
         // A paused timeline may still owe the visibility service one final pause call.
         return !timelineDrivingPaused;
+    }
+
+    /** Compact mute/visible/locked signature for CONTAINER/VOXEL tracks. */
+    private static long blockTrackGateHash(TimelineModel model) {
+        long hash = 1L;
+        for (TimelineTrack track : model.getAllTracks()) {
+            if (track == null || !isBlockTrackType(track.getType())) continue;
+            hash = 31 * hash + Objects.hash(
+                    System.identityHashCode(track), track.isMuted(), track.isVisible(), track.isLocked());
+        }
+        return hash;
     }
 
     /**
@@ -1342,6 +1358,7 @@ public class TimelineClipBlockController {
             wholeRenderCacheByContainer.keySet().retainAll(retainedContainerIds);
             perBlockRenderCacheByContainer.keySet().retainAll(retainedContainerIds);
             lastHandledRevision = timelineRevision;
+            lastBlockTrackGateHash = blockTrackGateHash(activeModel);
             lastHandledPreviewTime = currentTime;
             lastObservedPlaying = playing;
             if (!playing && !scrubbing) {

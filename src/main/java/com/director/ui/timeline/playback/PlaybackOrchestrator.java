@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import com.director.export.video.VideoExportManager;
 import com.director.timeline.model.TimelineModel;
+import com.director.timeline.playback.PlaybackSubsystemTrace;
 import com.director.timeline.playback.TimelinePlaybackSampler;
 import com.director.timeline.playback.TimelineSamplingContext;
 import com.director.timeline.playback.camera.TimelineCameraController;
@@ -356,6 +357,10 @@ public final class PlaybackOrchestrator {
     }
 
     private void runSubsystem(String name, Runnable action) {
+        var trace = PlaybackSubsystemTrace.current();
+        if (trace != null) {
+            trace.add(name);
+        }
         try {
             action.run();
         } catch (RuntimeException e) {

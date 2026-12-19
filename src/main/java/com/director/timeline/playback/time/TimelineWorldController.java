@@ -162,7 +162,9 @@ public final class TimelineWorldController extends AbstractModelTimelinePlayback
             return;
         }
 
-        if (!enabled || !isPlaybackTrackLive(activeTrack)) {
+        if (!isPlaybackTrackLive(activeTrack)) {
+            // Mute/disable must release freeze + Mixin cache, not merely skip updates (DIR-028-R01).
+            releaseOverrideIfHeld();
             return;
         }
 
@@ -189,12 +191,20 @@ public final class TimelineWorldController extends AbstractModelTimelinePlayback
             return;
         }
 
-        if (!enabled || !isPlaybackTrackLive(activeTrack)) {
+        if (!isPlaybackTrackLive(activeTrack)) {
+            releaseOverrideIfHeld();
             return;
         }
 
         // ⭐ 与无参 update() 保持一致：面板驱动时暂停也维持预览
         applyTimeSample(currentTime);
+    }
+
+    /** Drop held time override once when the active track can no longer drive the world. */
+    private void releaseOverrideIfHeld() {
+        if (hasCustomSample || currentSample != null || freezeTimeActive || savedDoDaylightCycle != null) {
+            clear();
+        }
     }
 
     /**
@@ -247,6 +257,7 @@ public final class TimelineWorldController extends AbstractModelTimelinePlayback
         }
 
         if (!enabled || !isPlaybackTrackLive(activeTrack)) {
+            releaseOverrideIfHeld();
             LOGGER.warn("[TimelineWorld] previewAt() - 未启用、静音或无有效轨道");
             return;
         }

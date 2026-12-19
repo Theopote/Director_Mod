@@ -59,6 +59,7 @@ public final class TimelinePlaybackSampler {
                 // Use the model clock after clamp — never drive subsystems with a pre-clamp value.
                 float effectiveTime = model.getCurrentTime();
                 driveSubsystems(effectiveTime, policy);
+                // Lights after actors (driveSubsystems); blocks last — keep order for DIR-028 probes.
                 policy.run("点光源", effectiveTime, () -> com.director.lighting.PointLightRuntime.update(model));
                 policy.run("方块片段", effectiveTime, () -> TimelineClipBlockController.getInstance().update());
             } finally {
@@ -112,6 +113,11 @@ public final class TimelinePlaybackSampler {
         policy.run("演员运行时", timeSeconds, () -> com.director.actor.runtime.ActorRuntimeController.getInstance().update());
         policy.run("WeatherRenderer", timeSeconds, () -> com.director.client.renderer.weather.WeatherRenderer.get().tick());
         policy.run("天气事件", timeSeconds, () -> TimelineWeatherController.getInstance().tickEvents(timeSeconds));
+    }
+
+    /** Package-visible for DIR-028 offline order probes (no model side effects required). */
+    static void driveSubsystemsForTest(float timeSeconds, TimelineSamplingPolicy policy) {
+        driveSubsystems(timeSeconds, policy);
     }
 
 }

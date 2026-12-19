@@ -62,6 +62,9 @@ class ActorHistoricalTargetTest {
         assertEquals(a,controller.sampleHistoricalActorEye(id,2));
         assertNull(controller.sampleHistoricalActorEye(id,12));assertNull(controller.sampleHistoricalActorEye(id,Float.NaN));
         tracks.getFirst().setMuted(true);assertNull(controller.sampleHistoricalActorEye(id,2));
+        tracks.getFirst().setMuted(false);
+        assertEquals(a, controller.sampleHistoricalActorEye(id, 2),
+                "unmute must restore the same historical eye at the same time");
     }
     @Test void mutualGazeDoesNotRecurseOrDependOnQueryOrder() {
         var a=actor();var b=actor();
