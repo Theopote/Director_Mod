@@ -579,9 +579,11 @@ public final class DirectorRendererRegistry {
         );
     }
 
-    /** DIR-038 / R4.1 experimental virtual snow (no world BlockState writes). */
+    /** DIR-038 / R4.5.3: virtual snow+ice overlays (no world BlockState writes). */
     private static void renderSeasonVirtualSnow(WorldRenderContext context) {
-        if (!isDirectorActive() || !com.director.season.SeasonBackend.isVirtual()) {
+        // Export may hide the Director UI; season overlays must still reach the capture framebuffer.
+        boolean allow = isDirectorActive() || VideoExportManager.getInstance().isExporting();
+        if (!allow || !com.director.season.SeasonBackend.isVirtual()) {
             return;
         }
         MatrixStack matrices = context.matrices();
@@ -594,7 +596,8 @@ public final class DirectorRendererRegistry {
     }
 
     private static void renderBlockAnimations(WorldRenderContext context) {
-        if (!isDirectorActive()) {
+        // Same export visibility rule as season overlays (R4.5.3).
+        if (!isDirectorActive() && !VideoExportManager.getInstance().isExporting()) {
             return;
         }
         MatrixStack matrices = context.matrices();

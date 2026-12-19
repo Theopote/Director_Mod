@@ -1,22 +1,34 @@
 package com.director.season;
 
+import com.director.export.video.VideoExportManager;
+import com.director.timeline.playback.TimelineSamplingContext;
 import com.director.timeline.playback.camera.CameraRuntime;
 import com.director.timeline.playback.season.TimelineSeasonController;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.world.ClientWorld;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 
 /**
  * Shared render-time season progress and capture barrier.
  * Column dirty notes may arrive from the server thread (chunk packets / visibility writes)
  * while the render thread flushes — the dirty set must be concurrency-safe.
+ *
+ * <p>Export capture must not treat a single {@link WaterFreezeManager#tick} as season
+ * convergence (DIR-043-01). {@link #awaitTerrain()} advances one budgeted batch, keeps
+ * the barrier closed while scan/eval/dirty columns remain, and only releases after actors
+ * have been synced to the current {@link WaterFreezeManager#iceDataVersion()}.</p>
  */
 public final class SeasonWorldEffects {
+    private static final Logger LOGGER = LoggerFactory.getLogger(SeasonWorldEffects.class);
+
     private static int settleFrames;
     /** Suppress invalidate work during session clear / owned restores (DIR-036). */
     private static volatile boolean suppressExternalInvalidate;
@@ -24,6 +36,13 @@ public final class SeasonWorldEffects {
     private static boolean flushing;
     /** Coalesced XZ columns that need geometry refresh; flushed once per tick. */
     private static final Set<Long> dirtyColumns = ConcurrentHashMap.newKeySet();
+    /**
+     * Ice data version last successfully applied to {@code ActorRuntimeController}.
+     * Export must wait until this matches {@link WaterFreezeManager#iceDataVersion()} (DIR-043-01).
+     */
+    private static long actorsSyncedIceVersion = Long.MIN_VALUE;
+    /** Test seam for DIR-043-02; production leaves null and uses ActorRuntimeController. */
+    private static volatile Consumer<Boolean> actorRefreshHook;
 
     private SeasonWorldEffects() {}
 
@@ -113,27 +132,122 @@ public final class SeasonWorldEffects {
         SeasonPerfStats.get().tickCount.incrementAndGet();
     }
 
+    /**
+     * One budgeted season settle step for export / capture barriers.
+     *
+     * @return {@code true} when the scene is still pending and capture must wait
+     */
     public static boolean awaitTerrain() {
+        long waitStarted = System.nanoTime();
         TimelineSeasonController.getInstance().flushRerender(true);
         MinecraftClient client = MinecraftClient.getInstance();
         if (client == null || client.world == null) return false;
         flushDirtyColumns();
         Vec3d pos = cameraPosition(client);
-        // DIR-041-05 / DIR-042-05: ice first, then refresh actors if virtual ice changed while
-        // settling, then snow (matches live preview order for export parity).
-        long iceVersionBefore = WaterFreezeManager.get().iceDataVersion();
+        // DIR-041-05 / DIR-042-05 / DIR-043-01: ice first (one budgeted tick ≠ convergence),
+        // sync actors to the resulting iceDataVersion, then snow.
         WaterFreezeManager.get().tick(client.world, pos);
-        if (SeasonBackend.isVirtual() && WaterFreezeManager.get().iceDataVersion() != iceVersionBefore) {
-            try {
-                com.director.actor.runtime.ActorRuntimeController.getInstance().update();
-            } catch (Exception ignored) {
-                // actor runtime may be inactive during isolated tests
-            }
-        }
+        boolean actorsPending = syncActorsToIceVersion(requiresStrictActorSample());
         SeasonSnowManager.get().tick(client.world, pos);
         SeasonSnowManager.get().flushPendingApplications(client.world);
-        return SeasonSnowManager.get().hasPendingWork() || WaterFreezeManager.get().hasPendingWork()
-                || settleFrames > 0 || !settled(client);
+        boolean dirtyPending = !dirtyColumns.isEmpty();
+        boolean seasonPending = SeasonSnowManager.get().hasPendingWork()
+                || WaterFreezeManager.get().hasPendingWork()
+                || dirtyPending
+                || actorsPending;
+        boolean pending = seasonPending || settleFrames > 0 || !settled(client);
+        if (pending) {
+            SeasonPerfStats.get().exportAwaitCalls.incrementAndGet();
+            SeasonPerfStats.get().exportAwaitNanos.addAndGet(System.nanoTime() - waitStarted);
+        }
+        return pending;
+    }
+
+    /**
+     * DIR-043-01 / DIR-043-02: keep actors aligned with the latest virtual ice membership.
+     *
+     * @param strict when true (video export / EXPORT|HEADLESS sampling), actor refresh failures
+     *               abort the sample instead of silently capturing a wrong frame
+     * @return {@code true} when actors still need another sync attempt
+     */
+    static boolean syncActorsToIceVersion(boolean strict) {
+        if (!SeasonBackend.isVirtual()) {
+            actorsSyncedIceVersion = WaterFreezeManager.get().iceDataVersion();
+            return false;
+        }
+        long iceVersion = WaterFreezeManager.get().iceDataVersion();
+        if (actorsSyncedIceVersion == iceVersion) {
+            return false;
+        }
+        try {
+            refreshActorsAfterIceChange(strict);
+            actorsSyncedIceVersion = iceVersion;
+            SeasonPerfStats.get().exportActorIceSyncs.incrementAndGet();
+            return false;
+        } catch (RuntimeException failure) {
+            if (strict) {
+                throw failure;
+            }
+            LOGGER.warn("[Season] actor refresh after ice change failed (preview continues)", failure);
+            // Preview: leave actorsSyncedIceVersion stale so a later settle can retry.
+            return true;
+        }
+    }
+
+    /** True during formal video export or a strict sampling scope (EXPORT / HEADLESS). */
+    static boolean requiresStrictActorSample() {
+        if (VideoExportManager.getInstance().isExporting()) {
+            return true;
+        }
+        return TimelineSamplingContext.current().isStrict();
+    }
+
+    private static void refreshActorsAfterIceChange(boolean strict) {
+        Consumer<Boolean> hook = actorRefreshHook;
+        if (hook != null) {
+            try {
+                hook.accept(strict);
+            } catch (RuntimeException failure) {
+                throw wrapActorRefreshFailure(failure, strict);
+            }
+            return;
+        }
+        try {
+            com.director.actor.runtime.ActorRuntimeController.getInstance().update();
+        } catch (RuntimeException failure) {
+            throw wrapActorRefreshFailure(failure, strict);
+        }
+    }
+
+    private static RuntimeException wrapActorRefreshFailure(RuntimeException failure, boolean strict) {
+        if (!strict) {
+            return failure;
+        }
+        return new IllegalStateException(
+                "导出场景采样失败：虚拟冰面变化后演员刷新异常 — " + failure.getMessage(), failure);
+    }
+
+    /** Test-only actor refresh seam (DIR-043-02). Pass {@code null} to restore production path. */
+    static void setActorRefreshHookForTest(Consumer<Boolean> hook) {
+        actorRefreshHook = hook;
+    }
+
+    /** Test helper: ice version actors were last synced to. */
+    static long actorsSyncedIceVersionForTest() {
+        return actorsSyncedIceVersion;
+    }
+
+    /** Test helper: mark actors as already synced to the given ice version. */
+    static void markActorsSyncedIceVersionForTest(long iceVersion) {
+        actorsSyncedIceVersion = iceVersion;
+    }
+
+    /**
+     * Called after a successful production actor sample so export barriers do not force a
+     * redundant refresh when ice membership did not change (DIR-043-01).
+     */
+    public static void markActorsSyncedToCurrentIce() {
+        actorsSyncedIceVersion = WaterFreezeManager.get().iceDataVersion();
     }
 
     private static boolean settled(MinecraftClient client) {
@@ -154,6 +268,8 @@ public final class SeasonWorldEffects {
             SeasonSnowManager.get().shutdown();
             WaterFreezeManager.get().clearAll();
             settleFrames = 0;
+            actorsSyncedIceVersion = Long.MIN_VALUE;
+            actorRefreshHook = null;
         } finally {
             suppressExternalInvalidate = false;
         }

@@ -44,6 +44,10 @@ public final class SeasonPerfStats {
     public final AtomicInteger iceEvalQueueRemaining = new AtomicInteger();
     public final AtomicInteger iceStateChanges = new AtomicInteger();
     public final AtomicInteger iceSectionRebuilds = new AtomicInteger();
+    // DIR-043 / R4.5.6: export readiness wait + ice/actor sync counters
+    public final AtomicInteger exportAwaitCalls = new AtomicInteger();
+    public final AtomicLong exportAwaitNanos = new AtomicLong();
+    public final AtomicInteger exportActorIceSyncs = new AtomicInteger();
     private volatile boolean lastExporting;
 
     private SeasonPerfStats() {}
@@ -104,6 +108,9 @@ public final class SeasonPerfStats {
         iceEvalQueueRemaining.set(0);
         iceStateChanges.set(0);
         iceSectionRebuilds.set(0);
+        exportAwaitCalls.set(0);
+        exportAwaitNanos.set(0);
+        exportActorIceSyncs.set(0);
         lastExporting = false;
     }
 
@@ -116,9 +123,10 @@ public final class SeasonPerfStats {
         double prepMs = renderPrepareNanos.get() / 1_000_000.0;
         return String.format(
                 "backend=%s exporting=%s seasonTicks=%d avgTickMs=%.3f worldWrites=%d iceWorldWrites=%d "
-                        + "snow=%d visible=%d ice=%d visibleIce=%d cacheHit=%d entryNew=%d dirtyPart=%d meshRebuild=%d "
+                        + "snow=%d visible=%d ice=%d visibleIce=%d waterCache=%d iceEvalQ=%d iceFlip=%d "
+                        + "cacheHit=%d entryNew=%d dirtyPart=%d meshRebuild=%d iceSectionRebuild=%d "
                         + "verBump=%d iceVerBump=%d safetyCap=%d prepMs=%.3f avgFrameMs=%.3f peakFrameMs=%.3f "
-                        + "geom=%d queue=%d scanCols=%d",
+                        + "exportAwait=%d exportAwaitMs=%.3f actorIceSync=%d geom=%d queue=%d scanCols=%d",
                 SeasonBackend.mode(),
                 lastExporting,
                 tickCount.get(),
@@ -129,16 +137,23 @@ public final class SeasonPerfStats {
                 visibleSnowCells.get(),
                 totalIceCells.get(),
                 visibleIceCells.get(),
+                iceWaterCacheSize.get(),
+                iceEvalQueueRemaining.get(),
+                iceStateChanges.get(),
                 renderCacheHits.get(),
                 renderEntriesCreated.get(),
                 dirtyPartitions.get(),
                 meshRebuilds.get(),
+                iceSectionRebuilds.get(),
                 snowDataVersionBumps.get(),
                 iceDataVersionBumps.get(),
                 renderSafetyCaps.get(),
                 prepMs,
                 avgFrameMs,
                 peakFrameMs,
+                exportAwaitCalls.get(),
+                exportAwaitNanos.get() / 1_000_000.0,
+                exportActorIceSyncs.get(),
                 geometryCacheSize.get(),
                 animationQueueSize.get(),
                 scanColumnsProcessed.get());

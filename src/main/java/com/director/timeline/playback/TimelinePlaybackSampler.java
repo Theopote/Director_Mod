@@ -163,8 +163,8 @@ public final class TimelinePlaybackSampler {
     static void driveFullWorldSample(TimelineModel model, float timeSeconds, TimelineSamplingPolicy policy) {
         policy.run("季节采样", timeSeconds, () -> {
             TimelineSeasonController.getInstance().onTimelineTick(timeSeconds);
-            // DIR-042-05: advance virtual ice before actor ground sampling so sudden Summer↔Winter
-            // seeks and export frames evaluate ActorGroundTerrain against the current timestamp's ice.
+            // DIR-042-05 / DIR-043-01: advance at most one budgeted virtual-ice tick before actors.
+            // This is NOT season convergence — export still waits via SeasonWorldEffects.awaitTerrain().
             if (com.director.season.SeasonBackend.isVirtual()
                     && com.director.season.WaterFreezeManager.get().hasPendingWork()) {
                 var client = net.minecraft.client.MinecraftClient.getInstance();
@@ -176,7 +176,11 @@ public final class TimelinePlaybackSampler {
         });
         policy.run("天气采样", timeSeconds, () -> TimelineWeatherController.getInstance().updateForPlayback(timeSeconds));
         policy.run("世界时间", timeSeconds, () -> TimelineWorldController.getInstance().update());
-        policy.run("演员运行时", timeSeconds, () -> com.director.actor.runtime.ActorRuntimeController.getInstance().update());
+        policy.run("演员运行时", timeSeconds, () -> {
+            com.director.actor.runtime.ActorRuntimeController.getInstance().update();
+            // DIR-043-01: successful actor sample observes the ice version present at this clock.
+            com.director.season.SeasonWorldEffects.markActorsSyncedToCurrentIce();
+        });
         policy.run("WeatherRenderer", timeSeconds, () -> com.director.client.renderer.weather.WeatherRenderer.get().tick());
         policy.run("天气事件", timeSeconds, () -> TimelineWeatherController.getInstance().tickEvents(timeSeconds));
         policy.run("点光源", timeSeconds, () -> com.director.lighting.PointLightRuntime.update(model));

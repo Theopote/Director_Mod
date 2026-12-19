@@ -95,6 +95,7 @@ public class DirectorClient implements ClientModInitializer {
 
         ClientLifecycleEvents.CLIENT_STARTED.register(client -> {
             DirectorMemoryRequirements.onClientStarted(client);
+            com.director.season.SeasonRenderCompat.logOnce();
             LOGGER.info("[Director] Minecraft client started, proceeding with ImGui initialization.");
             try {
                 ImGuiRenderer imgui = DirectorServices.isInitialized()

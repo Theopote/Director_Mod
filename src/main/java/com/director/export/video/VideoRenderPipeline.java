@@ -294,10 +294,17 @@ public final class VideoRenderPipeline {
         return requireCameraTrack(model,req.settings).getCameraViewportProfile();
     }
 
+    /**
+     * R4.5.1 export readiness barrier. Season settle advances one budgeted ice/snow batch per
+     * call via {@link com.director.season.SeasonWorldEffects#awaitTerrain()}; capture stays
+     * blocked until ice/snow pending work, dirty columns, actor↔ice sync, lights, chunks and
+     * terrain meshes are stable for two consecutive passes ({@link ExportSceneReadiness}).
+     */
     private boolean awaitScene(CaptureRequest head, MinecraftClient client) {
         // Light changes (including switching off) are baked into terrain meshes.
         // Wait at the requested time until visible rebuilds/uploads settle.
         boolean terrainPending = com.director.lighting.PointLightRuntime.awaitTerrain();
+        // DIR-043-01/02: may throw when export actor refresh fails after ice membership changes.
         terrainPending |= com.director.season.SeasonWorldEffects.awaitTerrain();
         if (head.settings.waitForScene) {
             boolean resourcesPending;
