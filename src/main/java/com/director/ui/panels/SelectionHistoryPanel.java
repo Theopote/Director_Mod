@@ -377,11 +377,13 @@ public class SelectionHistoryPanel extends AbstractPanel {
                 ImGui.tableSetupScrollFreeze(0, 1);
                 ImGui.tableSetupColumn("#", ImGuiTableColumnFlags.WidthFixed, UITheme.scaled(48.0f));
                 ImGui.tableSetupColumn("描述", ImGuiTableColumnFlags.WidthStretch);
-                ImGui.tableSetupColumn("时间", ImGuiTableColumnFlags.WidthFixed, UITheme.scaled(90.0f));
-                ImGui.tableSetColumnEnabled(2, settings.isTimestampsEnabled());
+                int timeFlags = ImGuiTableColumnFlags.WidthFixed
+                        | (settings.isTimestampsEnabled() ? 0 : ImGuiTableColumnFlags.DefaultHide);
+                ImGui.tableSetupColumn("时间", timeFlags, UITheme.scaled(90.0f));
                 ImGui.tableHeadersRow();
 
-                int selFlags = ImGuiSelectableFlags.SpanAllColumns | ImGuiSelectableFlags.AllowOverlap;
+                // Bound ImGui build lacks AllowOverlap; SpanAllColumns is enough for row select.
+                int selFlags = ImGuiSelectableFlags.SpanAllColumns;
                 for (SelectionHistoryManager.SelectionHistoryInfo info : entries) {
                     ImGui.tableNextRow();
 
