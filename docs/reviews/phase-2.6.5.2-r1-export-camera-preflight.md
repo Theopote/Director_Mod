@@ -112,5 +112,6 @@ prepareExportFrame / framing / 场景等待重试
 
 | 项 | 值 |
 |----|----|
-| 最终 commit SHA | （提交后回填） |
+| 最终 commit SHA | `a69fca8222624c46218802efdfea492a4833d03a` |
+| 构建 | `.\gradlew.bat test build` → **BUILD SUCCESSFUL** |
 | 结论 | Phase 2.6.5.2-R1 完成；停止等待独立验收；**不**进入 2.6.5.3 |
