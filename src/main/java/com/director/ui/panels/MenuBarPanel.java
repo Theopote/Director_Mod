@@ -3,7 +3,9 @@ package com.director.ui.panels;
 import com.director.core.DirectorServices;
 import com.director.core.container.persistence.ContainerPersistence;
 import com.director.export.video.VideoExportManager;
+import imgui.flag.ImGuiCol;
 import imgui.flag.ImGuiCond;
+import imgui.flag.ImGuiStyleVar;
 import imgui.flag.ImGuiWindowFlags;
 import com.director.i18n.DirectorI18n;
 import com.director.i18n.DirectorLang;
@@ -99,12 +101,30 @@ public class MenuBarPanel extends AbstractPanel implements IPanelRegistryAware, 
 
         boolean exporting = VideoExportManager.getInstance().isExporting();
         try {
-            renderFileMenu(exporting);
-            renderEditMenu(exporting);
-            renderTimelineMenu(exporting);
-            renderPlaybackMenu(exporting);
-            renderWindowMenu();
-            renderHelpMenu();
+            // DockSpace 宿主窗口设置了 WindowPadding=(0,0) / Border=0，
+            // 这里为所有一级下拉菜单与嵌套子菜单统一恢复高 DPI 内边距、圆角、描边与条目间距
+            float[] popupBg = UITheme.toFloatArrayPublic(UITheme.DarkTheme.POPUP_BG);
+            float[] borderCol = UITheme.toFloatArrayPublic(UITheme.DarkTheme.BORDER);
+            float[] hoverCol = UITheme.toFloatArrayPublic(UITheme.DarkTheme.BUTTON_HOVERED);
+            ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, UITheme.scaled(10.0f), UITheme.scaled(7.0f));
+            ImGui.pushStyleVar(ImGuiStyleVar.PopupRounding, UITheme.scaled(6.0f));
+            ImGui.pushStyleVar(ImGuiStyleVar.PopupBorderSize, 1.0f);
+            ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing, UITheme.scaled(10.0f), UITheme.scaled(6.0f));
+            ImGui.pushStyleColor(ImGuiCol.PopupBg, popupBg[0], popupBg[1], popupBg[2], Math.max(0.96f, popupBg[3]));
+            ImGui.pushStyleColor(ImGuiCol.Border, borderCol[0], borderCol[1], borderCol[2], 0.75f);
+            ImGui.pushStyleColor(ImGuiCol.HeaderHovered, hoverCol[0], hoverCol[1], hoverCol[2], 0.90f);
+            ImGui.pushStyleColor(ImGuiCol.Separator, borderCol[0], borderCol[1], borderCol[2], 0.45f);
+            try {
+                renderFileMenu(exporting);
+                renderEditMenu(exporting);
+                renderTimelineMenu(exporting);
+                renderPlaybackMenu(exporting);
+                renderWindowMenu();
+                renderHelpMenu();
+            } finally {
+                ImGui.popStyleColor(4);
+                ImGui.popStyleVar(4);
+            }
             renderRightSideControls(exporting);
         } catch (Exception e) {
             logger.error("[MenuBar] Render error", e);
