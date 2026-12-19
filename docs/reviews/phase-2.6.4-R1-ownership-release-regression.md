@@ -91,8 +91,8 @@
 | 项 | 值 |
 |----|----|
 | 本地构建 | `.\gradlew.bat test build` → **BUILD SUCCESSFUL** |
-| 最终 commit SHA | （提交后回填） |
-| GitHub Actions CI | 提交推送后由独立验收确认 |
+| 最终 commit SHA | `c5c9399faa98554d253ef725c99084f68138881a` |
+| GitHub Actions CI | 推送后由独立验收确认（本机已 BUILD SUCCESSFUL） |
 
 ## 10. 阶段结论
 
