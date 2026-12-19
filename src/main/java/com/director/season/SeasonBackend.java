@@ -26,13 +26,13 @@ public final class SeasonBackend {
         }
         try {
             String raw = DirectorConfig.getConfig().debug.seasonBackend;
-            if (raw != null && raw.equalsIgnoreCase("VIRTUAL")) {
-                return Mode.VIRTUAL;
+            if (raw != null && raw.equalsIgnoreCase("LEGACY")) {
+                return Mode.LEGACY;
             }
         } catch (Exception ignored) {
             // config may be uninitialized in unit tests
         }
-        return Mode.LEGACY;
+        return Mode.VIRTUAL;
     }
 
     public static boolean isVirtual() {

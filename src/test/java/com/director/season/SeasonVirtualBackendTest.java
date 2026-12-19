@@ -24,10 +24,20 @@ class SeasonVirtualBackendTest {
     }
 
     @Test
-    void defaultBackendIsLegacy() {
+    void defaultBackendIsVirtual() {
         SeasonBackend.clearOverride();
-        assertEquals(SeasonBackend.Mode.LEGACY, SeasonBackend.mode());
-        assertTrue(SeasonBackend.isLegacy());
+        assertEquals(SeasonBackend.Mode.VIRTUAL, SeasonBackend.mode());
+        assertTrue(SeasonBackend.isVirtual());
+    }
+
+    @Test
+    void virtualSnowVisualStateRendersOpaqueWithWorldSuppression() {
+        var state = SeasonOverlayRenderer.virtualSnowVisualState();
+        assertTrue(state.shouldSuppressWorldRendering(),
+                "must suppress world rendering so BlockAnimationRenderer does not skip NORMAL entries");
+        assertTrue(state.shouldWriteDepth(), "virtual snow must write depth like vanilla snow");
+        assertFalse(state.isHidden());
+        assertEquals(1.0f, state.getAlphaMultiplier(), 0.001f);
     }
 
     @Test

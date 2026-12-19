@@ -31,7 +31,7 @@ public final class SeasonOverlayRenderer {
      * Soft safety cap when view-distance still yields an extreme entry count (degraded mode).
      * Preview and export share the same frustum selection — this cap is only a last-resort brake.
      */
-    private static final int SAFETY_ENTRY_CAP = 24000;
+    private static final int SAFETY_ENTRY_CAP = 65536;
 
     private long cachedVersion = -1L;
     private Map<Long, List<BlockVisualStateManager.RenderEntry>> entriesByChunk = Map.of();
@@ -170,6 +170,16 @@ public final class SeasonOverlayRenderer {
         SeasonPerfStats.get().meshRebuilds.incrementAndGet();
     }
 
+    /**
+     * Visual state for virtual snow overlays: opaque solid terrain pass with depth write AND
+     * {@code suppressWorldRendering=true} so {@link BlockAnimationRenderer} renders the native
+     * {@code Blocks.SNOW} model with full AO, smooth lighting, and neighbor face culling
+     * (without {@code suppressWorldRendering=true}, BlockAnimationRenderer skips NORMAL entries).
+     */
+    static BlockVisualStateManager.BlockVisualState virtualSnowVisualState() {
+        return BlockVisualStateManager.BlockVisualState.normal().withSuppressWorldRendering(true);
+    }
+
     private static BlockVisualStateManager.RenderEntry toEntry(BlockPos pos, int layers) {
         int clamped = Math.max(1, Math.min(8, layers));
         var state = Blocks.SNOW.getDefaultState().with(SnowBlock.LAYERS, clamped);
@@ -177,7 +187,7 @@ public final class SeasonOverlayRenderer {
         snapshot.markFullyVisible();
         snapshot.setTransform(null);
         return new BlockVisualStateManager.RenderEntry(
-                pos, state, BlockVisualStateManager.BlockVisualState.normal(), null, null, snapshot);
+                pos, state, virtualSnowVisualState(), null, null, snapshot);
     }
 
     private static int resolveViewDistanceChunks(MinecraftClient client) {

@@ -1075,6 +1075,11 @@ public class SeasonSnowManager {
                     rec.currentLayers = 0;
                     syncVirtualChunkIndex(pos, rec);
                     untrackSnow(pos);
+                } else if (actual.isOf(Blocks.SNOW) && actual.get(SnowBlock.LAYERS) >= rec.targetLayers) {
+                    // Natural/user snow is already at least as thick: avoid Z-fighting duplicate overlay.
+                    rec.currentLayers = 0;
+                    rec.displaced = false;
+                    syncVirtualChunkIndex(pos, rec);
                 } else if (rec.currentLayers != rec.targetLayers) {
                     // DIR-039-04: advance display thickness toward target.
                     rec.currentLayers = rec.targetLayers;
