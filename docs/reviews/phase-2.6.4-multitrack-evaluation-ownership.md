@@ -172,4 +172,4 @@ Pause ≠ Close：pause 不 teardown。
 | 项 | 值 |
 |----|----|
 | 本地 | `.\gradlew.bat test build` → **BUILD SUCCESSFUL** |
-| 最终 commit SHA | _填写于提交后_ |
+| 最终 commit SHA | `a66abd1cfba7072e67bb3e78eddaa2bff3a5d27b` |
