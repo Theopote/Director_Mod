@@ -1,7 +1,7 @@
 # Phase 2.6.5.3-A-R4.2 — 虚拟积雪缓存与世界方块安全收口
 
 **Baseline:** `96851d6baf7468c4aa72d93881c1cc229c341aee`  
-**最终 commit SHA:** （推送后填入）
+**最终 commit SHA:** `3da5708b571d9b9f8787bc6e8384fe6747295c41`
 
 ## 1. 四项问题处理结果
 
@@ -80,7 +80,7 @@ SeasonOverlayRenderer
 
 - 新增 `SeasonSnowOwnershipTest`
 - 扩展 `SeasonVirtualBackendTest`
-- `gradlew.bat test build`：（构建结果见交付）
+- `gradlew.bat test build`：**通过**（exit 0）
 
 ## 8. 修改文件
 
