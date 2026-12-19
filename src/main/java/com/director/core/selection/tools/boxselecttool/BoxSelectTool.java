@@ -126,19 +126,9 @@ public class BoxSelectTool implements SelectionTool, SelectionOperationSupport {
     @Override
     public void onRightClick(World world, BlockPos pos) {
         if (world == null) return;
-
-        if (pendingBox != null) {
-            pendingBox = null;
-            clearPreview();
-        }
-        // 右键用于取消当前两点式框选（不参与确认第二角点）
-        if (firstCorner != null) {
-            clearPreview();
-            LOGGER.info("[BoxSelectTool] 取消两点式框选，已清除第一角点: {}", firstCorner);
-            firstCorner = null;
-            previewCorner = null;
-            phase = SelectionPhase.IDLE;
-        }
+        // Cancel in-progress two-point gesture and clear any completed selection.
+        LOGGER.info("[BoxSelectTool] 右键取消选中 / 取消两点式框选");
+        clearSelection();
     }
 
     @Override

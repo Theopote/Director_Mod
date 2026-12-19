@@ -142,13 +142,12 @@ public class MagicWandTool implements SelectionTool, SelectionOperationSupport {
     
     @Override
     public void onRightClick(World world, BlockPos pos) {
-        // 右键可以用来快速减选
-        if (!isDirectorModeActive() || world == null || pos == null) {
+        // Right-click anywhere clears the selection (not subtract-at-hit).
+        if (!isDirectorModeActive() || world == null) {
             return;
         }
-        
-        LOGGER.info("[MagicWandTool] 右键减选: pos={}", pos);
-        executeSelection(world, pos, SelectionOperation.SUBTRACT);
+        LOGGER.info("[MagicWandTool] 右键取消选中");
+        clearSelection();
     }
 
     @Override
