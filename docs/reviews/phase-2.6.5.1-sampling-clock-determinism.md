@@ -93,5 +93,5 @@ onRenderWorldHead(requested)
 
 | 项 | 值 |
 |----|----|
-| 最终 commit SHA | （提交后回填） |
+| 最终 commit SHA | `c48b2ccf9f768348147619d05e9b179a1bf61d4e` |
 | 阶段结论 | Phase 2.6.5.1 完成；停止等待独立审查；**不**进入 2.6.5.2 |
