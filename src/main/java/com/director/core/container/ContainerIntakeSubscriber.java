@@ -15,40 +15,24 @@ import java.util.Set;
 
 /**
  * 容器实时接收订阅器
- * 
- * <p>监听选择系统的变化,当有激活容器且实时接收开关打开时,
- * 自动将新选中的方块添加到容器中
- * 
- * <p>功能流程：
- * <ol>
- *   <li>监听SelectionManager的选择变化事件</li>
- *   <li>检查是否有激活容器且实时接收开关打开</li>
- *   <li>计算新增的方块（delta）</li>
- *   <li>将新增方块添加到容器</li>
- *   <li>如果容器是隐藏状态,方块立即从世界中消失</li>
- *   <li>清空选区（可选）</li>
- * </ol>
- * 
- * @author Director Team
- * @version 5.0
+ *
+ * <p>DIR-049-01: selection cleanup only removes positions that intake confirmed
+ * (committed / already owned). Rejected or partial failures never wipe the selection.
  */
 public final class ContainerIntakeSubscriber {
     
     private static final Logger LOGGER = LoggerFactory.getLogger(ContainerIntakeSubscriber.class);
     private static final MinecraftClient MC = MinecraftClient.getInstance();
     
-    // ========== 实例 ==========
     private static ContainerIntakeSubscriber instance;
     
-    // ========== 状态追踪 ==========
     private Set<BlockPos> lastSelection = new HashSet<>();
     private boolean enabled = true;
-    
-    // ========== 配置选项 ==========
-    private boolean clearSelectionAfterIntake = true; // 收纳后是否清空选区
+    private boolean clearSelectionAfterIntake = true;
+    /** Suppress recursive intake while we surgically edit the selection. */
+    private boolean suppressingSelectionEvents;
     
     private ContainerIntakeSubscriber() {
-        // 注册监听器
         SelectionManager selectionManager = DirectorServices.get().selection();
         if (selectionManager != null) {
             selectionManager.addSelectionChangeListener(this::onSelectionChanged);
@@ -65,25 +49,16 @@ public final class ContainerIntakeSubscriber {
         return instance;
     }
     
-    /**
-     * 初始化订阅器（在模组初始化时调用）
-     */
     public static void initialize() {
         getInstance();
         LOGGER.info("[ContainerIntakeSubscriber] 初始化完成");
     }
     
-    /**
-     * 选择变化回调
-     * 
-     * @param newSelection 新的选择状态
-     */
     private void onSelectionChanged(SelectionState newSelection) {
-        if (!enabled) {
+        if (!enabled || suppressingSelectionEvents) {
             return;
         }
         
-        // 检查是否有激活容器
         ContainerManager manager = DirectorServices.get().containers();
         if (manager == null) {
             return;
@@ -91,14 +66,11 @@ public final class ContainerIntakeSubscriber {
         
         Container activeContainer = manager.getActive();
         if (activeContainer == null) {
-            // 没有激活容器,更新lastSelection后返回
             updateLastSelection(newSelection);
             return;
         }
         
-        // 检查实时接收开关
         if (!activeContainer.isIntakeEnabled()) {
-            // 实时接收未开启,更新lastSelection后返回
             updateLastSelection(newSelection);
             return;
         }
@@ -111,7 +83,6 @@ public final class ContainerIntakeSubscriber {
             return;
         }
         
-        // 计算新增的方块
         Set<BlockPos> currentSelection = newSelection != null && !newSelection.isEmpty() 
             ? new HashSet<>(newSelection.getSelectedBlocks()) 
             : new HashSet<>();
@@ -119,12 +90,10 @@ public final class ContainerIntakeSubscriber {
         Set<BlockPos> delta = calculateDelta(currentSelection);
         
         if (delta.isEmpty()) {
-            // 没有新增方块
             updateLastSelection(newSelection);
             return;
         }
         
-        // 将新增方块添加到容器（DIR-048: only committed positions leave the selection）
         World world = MC.world;
         ContainerIntake.Result intake = null;
         if (world != null) {
@@ -133,35 +102,18 @@ public final class ContainerIntakeSubscriber {
                     intake.committed().size(), activeContainer.getName(), delta.size());
         }
 
-        // Full clear only when every requested block was committed or already owned.
-        if (clearSelectionAfterIntake && intake != null
-                && intake.missingChunk().isEmpty() && intake.failed().isEmpty()
-                && intake.skippedLimit().isEmpty()) {
-            SelectionManager selectionManager = DirectorServices.get().selection();
-            if (selectionManager != null) {
-                MC.execute(selectionManager::clearSelection);
-            }
-        }
-        
-        // 更新lastSelection
-        updateLastSelection(newSelection);
+        applySelectionCleanup(intake, true);
+        updateLastSelection(DirectorServices.get().selection() != null
+                ? DirectorServices.get().selection().getCurrentSelection()
+                : newSelection);
     }
     
-    /**
-     * 计算新增的方块（delta）
-     * 
-     * @param currentSelection 当前选区
-     * @return 新增的方块集合
-     */
     private Set<BlockPos> calculateDelta(Set<BlockPos> currentSelection) {
         Set<BlockPos> delta = new HashSet<>(currentSelection);
         delta.removeAll(lastSelection);
         return delta;
     }
     
-    /**
-     * 更新lastSelection
-     */
     private void updateLastSelection(SelectionState newSelection) {
         if (newSelection != null && !newSelection.isEmpty()) {
             lastSelection = new HashSet<>(newSelection.getSelectedBlocks());
@@ -170,16 +122,10 @@ public final class ContainerIntakeSubscriber {
         }
     }
     
-    /**
-     * 清空追踪的选区状态
-     */
     public void clearState() {
         lastSelection.clear();
     }
     
-    /**
-     * 启用/禁用订阅器
-     */
     public void setEnabled(boolean enabled) {
         this.enabled = enabled;
         LOGGER.info("[ContainerIntakeSubscriber] {}", enabled ? "已启用" : "已禁用");
@@ -189,9 +135,6 @@ public final class ContainerIntakeSubscriber {
         return enabled;
     }
     
-    /**
-     * 设置收纳后是否清空选区
-     */
     public void setClearSelectionAfterIntake(boolean clear) {
         this.clearSelectionAfterIntake = clear;
     }
@@ -202,9 +145,6 @@ public final class ContainerIntakeSubscriber {
     
     /**
      * 手动触发收纳当前选区
-     * <p>不检查实时接收开关,直接收纳当前选区到指定容器或激活容器
-     * 
-     * @param targetContainer 目标容器，如果为null则使用激活容器或选中容器
      */
     public void intakeCurrentSelection(Container targetContainer) {
         ContainerManager manager = DirectorServices.get().containers();
@@ -213,7 +153,6 @@ public final class ContainerIntakeSubscriber {
             return;
         }
         
-        // 确定目标容器：优先使用传入的容器，其次激活容器，最后选中的容器
         Container container = targetContainer;
         if (container == null) {
             container = manager.getActive();
@@ -226,7 +165,6 @@ public final class ContainerIntakeSubscriber {
             return;
         }
         
-        // 组容器不能收纳方块
         if (container.getType() == ContainerType.GROUP) {
             LOGGER.warn("[ContainerIntakeSubscriber] 组容器无法收纳方块: {}", container.getName());
             return;
@@ -258,20 +196,53 @@ public final class ContainerIntakeSubscriber {
             ContainerIntake.Result intake = manager.addBlocksResult(container.getId(), blocks, world);
             LOGGER.info("[ContainerIntakeSubscriber] 手动收纳 {} 个方块到容器 {} (请求 {})",
                     intake.committed().size(), container.getName(), blocks.size());
-
-            if (clearSelectionAfterIntake
-                    && intake.missingChunk().isEmpty() && intake.failed().isEmpty()
-                    && intake.skippedLimit().isEmpty()) {
-                selectionManager.clearSelection();
-            }
+            applySelectionCleanup(intake, false);
         }
     }
     
-    /**
-     * 手动触发收纳当前选区（使用激活容器或选中容器）
-     */
     public void intakeCurrentSelection() {
         intakeCurrentSelection(null);
+    }
+
+    /**
+     * DIR-049-01: remove only intake-confirmed positions. Never {@code clearSelection()}.
+     * Deferred removals use a frozen position set so later user picks are preserved.
+     */
+    private void applySelectionCleanup(ContainerIntake.Result intake, boolean defer) {
+        if (!clearSelectionAfterIntake || intake == null) {
+            return;
+        }
+        Set<BlockPos> removable = ContainerIntake.selectionRemovals(intake);
+        if (removable.isEmpty()) {
+            return;
+        }
+        SelectionManager selectionManager = DirectorServices.get().selection();
+        if (selectionManager == null) {
+            return;
+        }
+        Set<BlockPos> frozen = Set.copyOf(removable);
+        Runnable task = () -> removePositionsFromSelection(selectionManager, frozen);
+        if (defer && MC != null) {
+            MC.execute(task);
+        } else {
+            task.run();
+        }
+    }
+
+    private void removePositionsFromSelection(SelectionManager selectionManager, Set<BlockPos> positions) {
+        if (selectionManager == null || positions == null || positions.isEmpty()) {
+            return;
+        }
+        suppressingSelectionEvents = true;
+        try {
+            for (BlockPos pos : positions) {
+                if (pos != null) {
+                    selectionManager.removeFromSelection(pos);
+                }
+            }
+        } finally {
+            suppressingSelectionEvents = false;
+        }
     }
 
     private boolean isTimelineControlled(Container container) {
@@ -279,4 +250,3 @@ public final class ContainerIntakeSubscriber {
             && DirectorServices.get().containerTimeline().isContainerOnTimeline(container.getId());
     }
 }
-

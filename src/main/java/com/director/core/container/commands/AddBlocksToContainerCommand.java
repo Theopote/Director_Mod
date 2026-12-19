@@ -98,7 +98,8 @@ public class AddBlocksToContainerCommand implements ContainerCommand {
         }
         var visibilityService = DirectorServices.get().visibilityOrNull();
         if (visibilityService != null) {
-            visibilityService.hideContainer(container);
+            // DIR-049-04: enqueue + one deferred retry; do not roll back snapshots.
+            visibilityService.requestHideAfterIntake(container);
         }
     }
 

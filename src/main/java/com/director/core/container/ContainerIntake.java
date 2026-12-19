@@ -143,7 +143,8 @@ public final class ContainerIntake {
         }
 
         BlockStore.CaptureBatchResult capture = container.getBlockStore().captureNewFromWorld(limited, world);
-        Set<BlockPos> toCommit = new LinkedHashSet<>(capture.captured());
+        Set<BlockPos> newlyCaptured = new LinkedHashSet<>(capture.captured());
+        Set<BlockPos> toCommit = new LinkedHashSet<>(newlyCaptured);
         // Positions already in store but not in geometry are rare; treat as already owned.
         alreadyOwned.addAll(capture.alreadyPresent());
 
@@ -155,14 +156,25 @@ public final class ContainerIntake {
                     Collections.unmodifiableSet(skippedLimit));
         }
 
-        // Bind dimension only after at least one successful capture (DIR-048-01).
-        if (bindDimensionWhenUnset && container.getLevelKey() == null && sourceKey != null) {
-            container.setLevelKey(sourceKey);
-        }
-
         container.addBlocks(toCommit);
         // Defensive: only keep what geometry actually accepted.
         toCommit.removeIf(pos -> !container.containsBlock(pos));
+
+        // DIR-049-03: roll back snapshots captured this call that never entered geometry.
+        rollbackUncommittedCaptures(container.getBlockStore(), newlyCaptured, toCommit);
+
+        if (toCommit.isEmpty()) {
+            return new Result(Status.NO_CHANGE, Set.of(), Collections.unmodifiableSet(alreadyOwned),
+                    Collections.unmodifiableSet(capture.missingChunk()),
+                    Collections.unmodifiableSet(capture.failed()),
+                    Collections.unmodifiableSet(skippedOwnedByOthers),
+                    Collections.unmodifiableSet(skippedLimit));
+        }
+
+        // Bind dimension only after at least one successful geometry commit (DIR-048-01 / DIR-049-03).
+        if (bindDimensionWhenUnset && container.getLevelKey() == null && sourceKey != null) {
+            container.setLevelKey(sourceKey);
+        }
 
         return new Result(Status.APPLIED, Collections.unmodifiableSet(toCommit),
                 Collections.unmodifiableSet(alreadyOwned),
@@ -170,6 +182,41 @@ public final class ContainerIntake {
                 Collections.unmodifiableSet(capture.failed()),
                 Collections.unmodifiableSet(skippedOwnedByOthers),
                 Collections.unmodifiableSet(skippedLimit));
+    }
+
+    /**
+     * DIR-049-03: remove only this call's newly captured orphans; never touch pre-existing entries.
+     */
+    static void rollbackUncommittedCaptures(BlockStore store,
+                                            Set<BlockPos> newlyCaptured,
+                                            Set<BlockPos> committed) {
+        if (store == null || newlyCaptured == null || newlyCaptured.isEmpty()) {
+            return;
+        }
+        for (BlockPos pos : newlyCaptured) {
+            if (pos != null && (committed == null || !committed.contains(pos))) {
+                store.remove(pos);
+            }
+        }
+    }
+
+    /**
+     * DIR-049-01: positions that may leave the selection after intake.
+     * Rejected intakes return empty — never clear the whole selection.
+     */
+    public static Set<BlockPos> selectionRemovals(Result intake) {
+        if (intake == null) {
+            return Set.of();
+        }
+        if (intake.status() == Status.REJECTED_DIMENSION
+                || intake.status() == Status.REJECTED_LOCKED
+                || intake.status() == Status.REJECTED_EMPTY) {
+            return Set.of();
+        }
+        Set<BlockPos> removable = new LinkedHashSet<>();
+        removable.addAll(intake.committed());
+        removable.addAll(intake.alreadyOwned());
+        return Collections.unmodifiableSet(removable);
     }
 
     private static Result empty(Status status) {

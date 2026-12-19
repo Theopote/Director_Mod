@@ -1422,14 +1422,10 @@ public class ContainerManager {
         }
 
         if (container.isHidden()) {
-            try {
-                var visibilityService = DirectorServices.get().visibilityOrNull();
-                if (visibilityService != null) {
-                    visibilityService.hideContainer(container);
-                }
-            } catch (Exception e) {
-                LOGGER.warn("[ContainerManager] 隐藏新加入方块失败 (容器 {}): {}",
-                        container.getName(), e.getMessage());
+            // DIR-049-04: data commit succeeded; visibility sync is separate and retried.
+            var visibilityService = DirectorServices.get().visibilityOrNull();
+            if (visibilityService != null) {
+                visibilityService.requestHideAfterIntake(container);
             }
         }
 

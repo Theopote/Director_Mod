@@ -1,5 +1,6 @@
 package com.director.core.container.visibility;
 
+import com.director.core.DirectorServices;
 import com.director.core.container.BlockStore;
 import com.director.core.container.BlockEntityNbtIO;
 import com.director.core.container.Container;
@@ -738,33 +739,115 @@ public class ContainerVisibilityService {
     }
 
     /**
-     * DIR-048-06: Ensure a durable runtime snapshot exists before discarding
-     * {@link Container#getBlockStore()}. Returns true when restore responsibility
-     * has been handed off (existing snapshot or a fresh copy from blockStore).
+     * DIR-048-06 / DIR-049-02: Ensure a <em>complete</em> durable runtime snapshot exists
+     * before discarding {@link Container#getBlockStore()}. Non-empty is not enough —
+     * every geometry coordinate must have a valid BlockState (and BE NBT when the source has it).
      */
     public boolean ensureReleaseSnapshot(Container container) {
         if (container == null) {
             return false;
         }
+        if (container.getBlockCount() == 0) {
+            return true;
+        }
         if (hasSnapshot(container)) {
             BlockStore existing = snapshots.get(container.getId());
-            if (existing != null && !existing.isEmpty()) {
-                // Refresh any missing geometry entries while the source store still exists.
+            if (existing != null) {
                 backfillSnapshotIfNeeded(container, existing);
-                return existing.size() > 0 || container.getBlockCount() == 0;
+                if (isCompleteReleaseSnapshot(container, existing)) {
+                    return true;
+                }
             }
         }
-        return createSnapshotFromBlockStore(container);
+        if (!createSnapshotFromBlockStore(container)) {
+            return false;
+        }
+        return isCompleteReleaseSnapshot(container, snapshots.get(container.getId()));
+    }
+
+    /**
+     * DIR-049-02: every geometry block must have a restoreable entry in {@code snapshot}.
+     */
+    public static boolean isCompleteReleaseSnapshot(Container container, BlockStore snapshot) {
+        if (container == null || snapshot == null) {
+            return false;
+        }
+        if (container.getBlockCount() == 0) {
+            return true;
+        }
+        com.director.core.container.BlockStore source = container.getBlockStore();
+        for (BlockPos pos : container.getBlocksView()) {
+            if (pos == null) {
+                continue;
+            }
+            BlockStore.Entry entry = snapshot.get(pos);
+            if (entry == null || entry.state == null) {
+                return false;
+            }
+            if (source != null) {
+                BlockStore.Entry src = source.get(pos);
+                if (src != null && src.beNbt != null && entry.beNbt == null) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /**
+     * DIR-049-04: after successful intake into a hidden container, enqueue hide via the
+     * existing pendingTasks path. On submission failure, schedule one deferred retry that
+     * re-resolves the live container (released / shown / deleted containers are skipped).
+     * Does not roll back BlockStore snapshots.
+     */
+    public void requestHideAfterIntake(Container container) {
+        if (container == null || !container.isHidden()) {
+            return;
+        }
+        UUID id = container.getId();
+        runOnServer(() -> {
+            Container live = DirectorServices.get().containers().getContainer(id);
+            if (!shouldRetryHideAfterIntake(live)) {
+                return;
+            }
+            try {
+                hideContainerOnServer(live);
+            } catch (RuntimeException first) {
+                LOGGER.warn("[Visibility] 收纳后隐藏提交失败，将重试一次 (容器 {}): {}",
+                        live.getName(), first.getMessage());
+                runOnServer(() -> {
+                    Container again = DirectorServices.get().containers().getContainer(id);
+                    if (!shouldRetryHideAfterIntake(again)) {
+                        return;
+                    }
+                    try {
+                        hideContainerOnServer(again);
+                    } catch (RuntimeException retry) {
+                        LOGGER.warn("[Visibility] 收纳后隐藏重试失败 (容器 {}): {}",
+                                again.getName(), retry.getMessage());
+                    }
+                });
+            }
+        });
+    }
+
+    /** DIR-049-04: stale/released/visible containers must not continue hide work. */
+    public static boolean shouldRetryHideAfterIntake(Container live) {
+        return live != null && live.isHidden() && live.getBlockCount() > 0;
     }
 
     /**
      * 从容器持久化 blockStore 快速创建运行时快照（不扫描世界）。
      *
-     * @return 是否成功（blockStore 非空时为 true）
+     * @return 是否成功且对当前几何完整
      */
     public boolean createSnapshotFromBlockStore(Container container) {
         if (container == null) return false;
-        if (snapshots.containsKey(container.getId())) return true;
+        if (snapshots.containsKey(container.getId())) {
+            BlockStore existing = snapshots.get(container.getId());
+            backfillSnapshotIfNeeded(container, existing);
+            return isCompleteReleaseSnapshot(container, existing);
+        }
 
         com.director.core.container.BlockStore src = container.getBlockStore();
         if (src == null || src.isEmpty()) return false;
@@ -773,7 +856,7 @@ public class ContainerVisibilityService {
         long version = container.getGeometryRevision();
         long sourceVersion = container.getBlockStore().getRevision();
         backfillSnapshotFromBlockStore(container, snapshot);
-        if (snapshot.isEmpty()) {
+        if (!isCompleteReleaseSnapshot(container, snapshot)) {
             return false;
         }
         snapshots.put(container.getId(), snapshot);

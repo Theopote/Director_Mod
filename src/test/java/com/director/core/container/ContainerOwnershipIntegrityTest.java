@@ -84,9 +84,14 @@ class ContainerOwnershipIntegrityTest {
         nbt.putString("marker", "base");
         store.add(pos, new BlockStore.Entry(null, nbt));
         long rev = store.getRevision();
+        // Null world must not invent/overwrite entries (same guard as captureNewFromWorld).
+        var capture = store.captureNewFromWorld(List.of(pos), null);
+        assertTrue(capture.captured().isEmpty());
         store.addAllFromWorld(List.of(pos), null);
         assertEquals(rev, store.getRevision());
         assertEquals("base", store.get(pos).beNbt.getString("marker").orElse(""));
+        // Already-present path still refuses overwrite when entry exists.
+        assertTrue(store.contains(pos));
     }
 
     @Test
@@ -114,12 +119,15 @@ class ContainerOwnershipIntegrityTest {
 
         var command = new AddBlocksToContainerCommand(container, List.of(existing), null);
         assertEquals(AddBlocksToContainerCommand.Result.NO_CHANGE, command.executeResult());
+        assertEquals(AddBlocksToContainerCommand.Result.NO_CHANGE, command.undoResult());
+        assertEquals(AddBlocksToContainerCommand.Result.NO_CHANGE, command.executeResult());
         assertTrue(container.containsBlock(existing));
         assertEquals("yes", container.getBlockStore().get(existing).beNbt.getString("keep").orElse(""));
     }
 
     @Test
     void clearBlocksOnHiddenWithoutVisibilityKeepsSnapshot() {
+        assertNull(DirectorServices.get().visibilityOrNull());
         var container = register("hidden");
         var pos = BlockPos.ORIGIN;
         container.addBlocks(List.of(pos));
@@ -127,12 +135,10 @@ class ContainerOwnershipIntegrityTest {
         nbt.putString("brick", "1");
         container.getBlockStore().add(pos, new BlockStore.Entry(null, nbt));
         container.setState(ContainerState.HIDDEN);
-        if (DirectorServices.get().visibilityOrNull() == null) {
-            assertFalse(container.clearBlocks());
-            assertTrue(container.containsBlock(pos));
-            assertFalse(container.getBlockStore().isEmpty());
-            assertEquals("1", container.getBlockStore().get(pos).beNbt.getString("brick").orElse(""));
-        }
+        assertFalse(container.clearBlocks());
+        assertTrue(container.containsBlock(pos));
+        assertFalse(container.getBlockStore().isEmpty());
+        assertEquals("1", container.getBlockStore().get(pos).beNbt.getString("brick").orElse(""));
     }
 
     @Test
