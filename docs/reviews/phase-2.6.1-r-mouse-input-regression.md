@@ -177,7 +177,7 @@ BUILD SUCCESSFUL
 
 ## 10. 最终提交
 
-- 完成提交 SHA：见本轮 commit（本文件随提交写入）
+- 完成提交 SHA：`0c593391cd0d7e0e1f13e77918bd12cf5d2045ec`
 - 基线：`1131a849ade94d5edb739a18a6c5df65cf7d059a`
 
 **停止于此，等待验收。不进入 Phase 2.6.2。**
