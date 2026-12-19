@@ -65,6 +65,29 @@ class SeasonWorldRestorationHotfixTest {
     }
 
     @Test
+    void concurrentNotesDuringFlushDoNotThrow() throws Exception {
+        Method flush = SeasonWorldEffects.class.getDeclaredMethod("flushDirtyColumns");
+        flush.setAccessible(true);
+        for (int i = 0; i < 256; i++) {
+            SeasonWorldEffects.noteExternalBlockWrite(new BlockPos(i, 64, i));
+        }
+        Thread writer = new Thread(() -> {
+            for (int i = 0; i < 512; i++) {
+                SeasonWorldEffects.noteExternalBlockWrite(new BlockPos(i + 1000, 64, i));
+            }
+        }, "season-dirty-writer");
+        writer.start();
+        assertDoesNotThrow(() -> {
+            for (int n = 0; n < 8; n++) {
+                flush.invoke(null);
+            }
+        });
+        writer.join(5000);
+        assertFalse(writer.isAlive());
+        flush.invoke(null);
+    }
+
+    @Test
     void seasonClearSuppressesThenReleasesExternalInvalidate() {
         SeasonSnowManager.get().putTrackedSnowForTest(new BlockPos(4, 70, 4), null, 1, false);
         assertTrue(SeasonSnowManager.get().trackedSnowCount() >= 1);

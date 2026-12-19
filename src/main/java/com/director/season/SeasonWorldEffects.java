@@ -9,14 +9,19 @@ import net.minecraft.util.math.Vec3d;
 
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
-/** Shared render-time season progress and capture barrier. All methods run on the client thread. */
+/**
+ * Shared render-time season progress and capture barrier.
+ * Column dirty notes may arrive from the server thread (chunk packets / visibility writes)
+ * while the render thread flushes — the dirty set must be concurrency-safe.
+ */
 public final class SeasonWorldEffects {
     private static int settleFrames;
-    /** Suppress invalidate work during session clear / owned restores (DIR-036). */
-    private static boolean suppressExternalInvalidate;
+    /** Suppress invalidate work during session clear / owned restores / flush drain (DIR-036). */
+    private static volatile boolean suppressExternalInvalidate;
     /** Coalesced XZ columns that need geometry refresh; flushed once per tick. */
-    private static final Set<Long> dirtyColumns = new HashSet<>();
+    private static final Set<Long> dirtyColumns = ConcurrentHashMap.newKeySet();
 
     private SeasonWorldEffects() {}
 
@@ -62,17 +67,26 @@ public final class SeasonWorldEffects {
         if (dirtyColumns.isEmpty() || suppressExternalInvalidate) {
             return;
         }
-        Set<Long> batch = Set.copyOf(dirtyColumns);
-        dirtyColumns.clear();
-        for (long column : batch) {
-            BlockPos pos = new BlockPos(unpackX(column), 0, unpackZ(column));
-            SeasonSnowManager.get().invalidateColumn(pos);
-            WaterFreezeManager.get().invalidateColumn(pos);
+        // Drain atomically: ConcurrentHashMap keySet never throws CME under concurrent noteExternalBlockWrite.
+        Set<Long> batch = new HashSet<>(dirtyColumns.size());
+        dirtyColumns.removeIf(batch::add);
+        if (batch.isEmpty()) {
+            return;
         }
-        if (!batch.isEmpty()) {
+        // Suppress nested notes while invalidating so season/container writes during this pass
+        // do not re-enter flush mid-iteration on the same thread.
+        suppressExternalInvalidate = true;
+        try {
+            for (long column : batch) {
+                BlockPos pos = new BlockPos(unpackX(column), 0, unpackZ(column));
+                SeasonSnowManager.get().invalidateColumn(pos);
+                WaterFreezeManager.get().invalidateColumn(pos);
+            }
             com.director.timeline.playback.weather.WeatherParticleController.getInstance()
                     .invalidateGroundCache();
             terrainChanged();
+        } finally {
+            suppressExternalInvalidate = false;
         }
     }
 
