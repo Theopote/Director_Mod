@@ -100,5 +100,6 @@ TimelineModel（权威时间）
 
 | 项 | 值 |
 |----|----|
-| 最终 commit SHA | （提交后回填） |
+| 最终 commit SHA | `b9b2ec54b612f3986b6b77c10be13d3bf0b620ad` |
+| 构建 | `.\gradlew.bat test build` → **BUILD SUCCESSFUL** |
 | 结论 | Phase 2.6.5.2 代码交付完成；停止等待独立审查；**不**进入 2.6.5.3 |
