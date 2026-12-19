@@ -44,11 +44,10 @@ public final class SelectionToContainerAction {
                 if (color != null) {
                     // 如需设置颜色，可在此处调用 container.setColor(...)
                 }
-                LOGGER.info("[SelectionToContainerAction] 从选区生成容器 '{}' ({} 个方块)", name, set.size());
-                
-                // 清空选区（容器创建成功后清除）
-                DirectorServices.get().selection().clearSelection();
-                LOGGER.debug("[SelectionToContainerAction] 已清除选区");
+                // createFromSelection already removes committed blocks from the selection;
+                // uncaptured (e.g. unloaded-chunk) positions stay selected (DIR-048-03).
+                LOGGER.info("[SelectionToContainerAction] 从选区生成容器 '{}' (提交 {} 个方块)",
+                        name, container.getBlockCount());
             }
 
         } catch (Exception e) {

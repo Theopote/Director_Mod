@@ -584,9 +584,12 @@ public class ContainerPropertyAdapter implements IPropertyAdapter<Container> {
         float btnW = Math.max(40f, (ImGui.getContentRegionAvailX() - spx * 2f) / 3f);
 
         if (ImGui.button(tr(DirectorLang.Properties.AdapterContainer.CLEAR_BLOCKS), btnW, UITheme.Spacing.BUTTON_HEIGHT)) {
-            container.clearBlocks();
-            modified = true;
-            LOGGER.info("[ContainerPropertyAdapter] 清空容器方块: {}", container.getName());
+            if (container.clearBlocks()) {
+                modified = true;
+                LOGGER.info("[ContainerPropertyAdapter] 清空容器方块: {}", container.getName());
+            } else {
+                LOGGER.warn("[ContainerPropertyAdapter] 清空容器方块被拒绝（保留快照）: {}", container.getName());
+            }
         }
         if (ImGui.isItemHovered()) {
             ImGui.setTooltip(tr(DirectorLang.Properties.AdapterContainer.CLEAR_BLOCKS_TOOLTIP));

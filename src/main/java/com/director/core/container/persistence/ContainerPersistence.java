@@ -846,17 +846,20 @@ public final class ContainerPersistence {
             c.addBlocks(positions);
         }
 
-        // blockStore snapshots
+        // blockStore snapshots — use addAll so revision / section invalidation stay consistent (DIR-048-05).
         if (!c.isGroup()) {
             NbtList snaps = tag.getList("snapshots").orElseGet(NbtList::new);
-            Map<BlockPos, BlockStore.Entry> store = c.getBlockStore().raw();
+            Map<BlockPos, BlockStore.Entry> loaded = new java.util.HashMap<>();
             for (int i = 0; i < snaps.size(); i++) {
                 NbtCompound snap = snaps.getCompound(i).orElse(null);
                 if (snap == null) continue;
                 BlockPos pos = BlockPos.fromLong(snap.getLong("pos", 0L));
                 BlockState state = decodeBlockState(snap.getCompound("state").orElseGet(NbtCompound::new));
                 NbtCompound be = snap.getCompound("be").orElse(null);
-                store.put(pos, new BlockStore.Entry(state, be));
+                loaded.put(pos, new BlockStore.Entry(state, be));
+            }
+            if (!loaded.isEmpty()) {
+                c.getBlockStore().addAll(loaded);
             }
         }
         if (decodedState != c.getState()) {

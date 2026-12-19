@@ -197,22 +197,37 @@ public class Container {
         }
     }
     
-    public void clearBlocks() {
+    /**
+     * Clear geometry and snapshots. For hidden containers, DIR-048-06 requires a durable
+     * restore handoff before discarding the only base snapshot.
+     *
+     * @return false when a hidden restore snapshot could not be prepared (data retained)
+     */
+    public boolean clearBlocks() {
         if (isGroup()) {
-            return;
+            return true;
         }
         if (locked) {
             LOGGER.warn("[Container] 容器 {} 已锁定，禁止 clearBlocks 操作", name);
-            return;
+            return false;
         }
         if (isHidden() && !blocks.isEmpty()) {
+            var visibilityService = DirectorServices.get().visibilityOrNull();
+            if (visibilityService == null) {
+                LOGGER.warn("[Container] 清空隐藏容器 {} 失败：可见性服务不可用，保留原始快照", name);
+                return false;
+            }
             try {
-                var visibilityService = DirectorServices.get().visibilityOrNull();
-                if (visibilityService != null) {
-                    visibilityService.restoreContainerBlocks(this, new java.util.ArrayList<>(blocks));
+                // Handoff responsibility to the runtime snapshot before discarding blockStore.
+                if (!visibilityService.ensureReleaseSnapshot(this)) {
+                    LOGGER.warn("[Container] 清空隐藏容器 {} 失败：无法移交恢复快照，保留原始数据", name);
+                    return false;
                 }
+                visibilityService.restoreContainerBlocks(this, new java.util.ArrayList<>(blocks));
             } catch (Exception e) {
-                LOGGER.warn("[Container] 清空隐藏容器 {} 前释放方块失败: {}", name, e.getMessage());
+                LOGGER.warn("[Container] 清空隐藏容器 {} 前释放方块失败，保留原始快照: {}",
+                        name, e.getMessage());
+                return false;
             }
         }
         if (!blocks.isEmpty() && registeredManager != null) {
@@ -225,6 +240,7 @@ public class Container {
         cachedBounds = null;
         center = null;
         markModified();
+        return true;
     }
 
     /**

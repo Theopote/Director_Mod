@@ -124,20 +124,21 @@ public final class ContainerIntakeSubscriber {
             return;
         }
         
-        // 将新增方块添加到容器
+        // 将新增方块添加到容器（DIR-048: only committed positions leave the selection）
         World world = MC.world;
+        ContainerIntake.Result intake = null;
         if (world != null) {
-            manager.addBlocks(activeContainer.getId(), delta, world);
-            
-            LOGGER.info("[ContainerIntakeSubscriber] 实时接收 {} 个方块到容器 {}", 
-                delta.size(), activeContainer.getName());
+            intake = manager.addBlocksResult(activeContainer.getId(), delta, world);
+            LOGGER.info("[ContainerIntakeSubscriber] 实时接收 {} 个方块到容器 {} (请求 {})",
+                    intake.committed().size(), activeContainer.getName(), delta.size());
         }
-        
-        // 清空选区（可选）
-        if (clearSelectionAfterIntake) {
+
+        // Full clear only when every requested block was committed or already owned.
+        if (clearSelectionAfterIntake && intake != null
+                && intake.missingChunk().isEmpty() && intake.failed().isEmpty()
+                && intake.skippedLimit().isEmpty()) {
             SelectionManager selectionManager = DirectorServices.get().selection();
             if (selectionManager != null) {
-                // 延迟清空,避免在回调中修改选区导致问题
                 MC.execute(selectionManager::clearSelection);
             }
         }
@@ -254,11 +255,13 @@ public final class ContainerIntakeSubscriber {
         World world = MC.world;
         
         if (world != null && !blocks.isEmpty()) {
-            manager.addBlocks(container.getId(), blocks, world);
-            LOGGER.info("[ContainerIntakeSubscriber] 手动收纳 {} 个方块到容器 {}", 
-                blocks.size(), container.getName());
-                
-            if (clearSelectionAfterIntake) {
+            ContainerIntake.Result intake = manager.addBlocksResult(container.getId(), blocks, world);
+            LOGGER.info("[ContainerIntakeSubscriber] 手动收纳 {} 个方块到容器 {} (请求 {})",
+                    intake.committed().size(), container.getName(), blocks.size());
+
+            if (clearSelectionAfterIntake
+                    && intake.missingChunk().isEmpty() && intake.failed().isEmpty()
+                    && intake.skippedLimit().isEmpty()) {
                 selectionManager.clearSelection();
             }
         }

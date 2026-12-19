@@ -738,6 +738,26 @@ public class ContainerVisibilityService {
     }
 
     /**
+     * DIR-048-06: Ensure a durable runtime snapshot exists before discarding
+     * {@link Container#getBlockStore()}. Returns true when restore responsibility
+     * has been handed off (existing snapshot or a fresh copy from blockStore).
+     */
+    public boolean ensureReleaseSnapshot(Container container) {
+        if (container == null) {
+            return false;
+        }
+        if (hasSnapshot(container)) {
+            BlockStore existing = snapshots.get(container.getId());
+            if (existing != null && !existing.isEmpty()) {
+                // Refresh any missing geometry entries while the source store still exists.
+                backfillSnapshotIfNeeded(container, existing);
+                return existing.size() > 0 || container.getBlockCount() == 0;
+            }
+        }
+        return createSnapshotFromBlockStore(container);
+    }
+
+    /**
      * 从容器持久化 blockStore 快速创建运行时快照（不扫描世界）。
      *
      * @return 是否成功（blockStore 非空时为 true）
@@ -753,6 +773,9 @@ public class ContainerVisibilityService {
         long version = container.getGeometryRevision();
         long sourceVersion = container.getBlockStore().getRevision();
         backfillSnapshotFromBlockStore(container, snapshot);
+        if (snapshot.isEmpty()) {
+            return false;
+        }
         snapshots.put(container.getId(), snapshot);
         backfilledContainers.put(container.getId(), new BackfillState(
                 version, sourceVersion, snapshot.getRevision()));

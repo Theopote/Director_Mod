@@ -8,8 +8,10 @@ import net.minecraft.world.World;
 import net.minecraft.block.entity.BlockEntity;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -174,11 +176,34 @@ public class BlockStore {
     }
 
     /**
-     * 批量从世界中抓取方块快照（兼容旧代码）
+     * Result of a batch world capture (DIR-048-03/04).
+     * Existing store entries are never overwritten — they appear in {@link #alreadyPresent}.
      */
-    public void addAllFromWorld(java.util.Collection<BlockPos> positions, World world) {
+    public static final class CaptureBatchResult {
+        private final Set<BlockPos> captured = new LinkedHashSet<>();
+        private final Set<BlockPos> alreadyPresent = new LinkedHashSet<>();
+        private final Set<BlockPos> missingChunk = new LinkedHashSet<>();
+        private final Set<BlockPos> failed = new LinkedHashSet<>();
+
+        public Set<BlockPos> captured() { return Collections.unmodifiableSet(captured); }
+        public Set<BlockPos> alreadyPresent() { return Collections.unmodifiableSet(alreadyPresent); }
+        public Set<BlockPos> missingChunk() { return Collections.unmodifiableSet(missingChunk); }
+        public Set<BlockPos> failed() { return Collections.unmodifiableSet(failed); }
+        public boolean isEmpty() {
+            return captured.isEmpty() && alreadyPresent.isEmpty()
+                    && missingChunk.isEmpty() && failed.isEmpty();
+        }
+    }
+
+    /**
+     * Capture snapshots for positions that are not already in this store.
+     * Never overwrites an existing entry (protects hidden-container AIR from clobbering base data).
+     * Does not force-load chunks.
+     */
+    public CaptureBatchResult captureNewFromWorld(java.util.Collection<BlockPos> positions, World world) {
+        CaptureBatchResult result = new CaptureBatchResult();
         if (positions == null || positions.isEmpty() || world == null) {
-            return;
+            return result;
         }
 
         Set<Long> loadedChunks = new HashSet<>();
@@ -188,25 +213,46 @@ public class BlockStore {
             if (pos == null) {
                 continue;
             }
-            int chunkX = pos.getX() >> 4;
-            int chunkZ = pos.getZ() >> 4;
+            BlockPos stored = pos.toImmutable();
+            if (data.containsKey(stored)) {
+                result.alreadyPresent.add(stored);
+                continue;
+            }
+            int chunkX = stored.getX() >> 4;
+            int chunkZ = stored.getZ() >> 4;
             long chunkKey = (((long) chunkX) << 32) ^ (chunkZ & 0xffffffffL);
             if (!loadedChunks.contains(chunkKey)) {
                 if (missingChunks.contains(chunkKey)) {
+                    result.missingChunk.add(stored);
                     continue;
                 }
                 if (!isChunkLoaded(world, chunkX, chunkZ)) {
                     missingChunks.add(chunkKey);
+                    result.missingChunk.add(stored);
                     continue;
                 }
                 loadedChunks.add(chunkKey);
             }
-            written.add(putCaptured(world, pos));
+            try {
+                written.add(putCaptured(world, stored));
+                result.captured.add(stored);
+            } catch (RuntimeException ex) {
+                result.failed.add(stored);
+            }
         }
         if (!written.isEmpty()) {
             revision++;
             com.director.core.container.visibility.ClientSectionInvalidation.getInstance().invalidatePositions(written);
         }
+        return result;
+    }
+
+    /**
+     * Batch capture that never overwrites existing snapshots (DIR-048-04).
+     * Prefer {@link #captureNewFromWorld} when the caller needs the result breakdown.
+     */
+    public void addAllFromWorld(java.util.Collection<BlockPos> positions, World world) {
+        captureNewFromWorld(positions, world);
     }
 
     /**

@@ -36,10 +36,9 @@ public final class SelectionToDemolitionContainerAction {
             Container container = DirectorServices.get().containers().createFromSelection(selectionState, world, hiddenDefault);
             if (container != null) {
                 container.setType(ContainerType.DEMOLITION);
-                // 清空选区（创建成功后清除）
-                DirectorServices.get().selection().clearSelection();
-                LOGGER.info("[SelectionToDemolitionContainerAction] 从选区生成拆除容器 '{}' ({} 个方块)",
-                    container.getName(), set.size());
+                // createFromSelection removes only committed positions; keep the rest selected.
+                LOGGER.info("[SelectionToDemolitionContainerAction] 从选区生成拆除容器 '{}' (提交 {} 个方块)",
+                    container.getName(), container.getBlockCount());
             }
         } catch (Exception e) {
             LOGGER.error("[SelectionToDemolitionContainerAction] 生成拆除容器失败", e);

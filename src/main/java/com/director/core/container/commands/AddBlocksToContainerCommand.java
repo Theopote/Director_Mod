@@ -2,8 +2,8 @@ package com.director.core.container.commands;
 
 import com.director.core.DirectorServices;
 import com.director.core.container.Container;
+import com.director.core.container.ContainerIntake;
 import com.director.core.container.ContainerManager;
-import com.director.core.container.visibility.ContainerServices;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 import org.slf4j.Logger;
@@ -14,11 +14,8 @@ import java.util.HashSet;
 import java.util.Set;
 
 /**
- * 添加方块到容器命令 (v5.0)
- * <p>支持撤销/重做</p>
- * 
- * @author Director Team
- * @version 5.0
+ * 添加方块到容器命令 (v5.0 / DIR-048)
+ * <p>支持撤销/重做；与 {@link ContainerIntake} 共享捕获-提交语义。</p>
  */
 public class AddBlocksToContainerCommand implements ContainerCommand {
     
@@ -46,33 +43,26 @@ public class AddBlocksToContainerCommand implements ContainerCommand {
     public Result executeResult() {
         if (container.isLocked() || container.isGroup()) return Result.REJECTED;
         actuallyAdded.clear();
-        Collection<BlockPos> acceptedBlocks = filterUnownedBlocks();
+
         ContainerManager manager = DirectorServices.get().containers();
-        if (manager != null) {
-            acceptedBlocks = manager.limitBlocksForContainer(container, acceptedBlocks);
-        }
-        for (BlockPos pos : acceptedBlocks) {
-            if (pos != null && !container.containsBlock(pos)) {
-                actuallyAdded.add(pos);
-            }
+        if (manager == null) {
+            return Result.REJECTED;
         }
 
-        // 添加方块
-        container.addBlocks(acceptedBlocks);
-        actuallyAdded.removeIf(pos -> pos == null || !container.containsBlock(pos));
-        
-        if (actuallyAdded.isEmpty()) return Result.NO_CHANGE;
-
-        // 捕获方块快照
-        if (world != null) {
-            container.getBlockStore().addAllFromWorld(actuallyAdded, world);
+        ContainerIntake.Result intake = ContainerIntake.commit(
+                manager, container, blocksToAdd, world, true);
+        if (intake.status() == ContainerIntake.Status.REJECTED_DIMENSION
+                || intake.status() == ContainerIntake.Status.REJECTED_LOCKED) {
+            return Result.REJECTED;
+        }
+        actuallyAdded.addAll(intake.committed());
+        if (actuallyAdded.isEmpty()) {
+            return Result.NO_CHANGE;
         }
 
         syncHiddenContainer();
-        
-        // v5.2: 如果容器是隐藏状态，可见性由ContainerVisibilityService管理
-        LOGGER.debug("[AddBlocksToContainerCommand] 添加 {} 个方块到容器 {}", 
-            blocksToAdd.size(), container.getName());
+        LOGGER.debug("[AddBlocksToContainerCommand] 添加 {} 个方块到容器 {} (请求 {})",
+                actuallyAdded.size(), container.getName(), blocksToAdd.size());
         return Result.APPLIED;
     }
     
@@ -85,15 +75,13 @@ public class AddBlocksToContainerCommand implements ContainerCommand {
     public Result undoResult() {
         if (container.isLocked()) return Result.REJECTED;
         if (actuallyAdded.isEmpty()) return Result.NO_CHANGE;
-        // 移除方块
+        // Only remove blocks this command introduced — never wipe pre-existing snapshots.
         releaseFromHiddenContainer(actuallyAdded);
         for (BlockPos pos : actuallyAdded) {
             container.removeBlock(pos);
         }
-        
-        // v5.2: 如果容器是隐藏状态，可见性由ContainerVisibilityService管理
-        LOGGER.debug("[AddBlocksToContainerCommand] 撤销：从容器 {} 移除 {} 个方块", 
-            container.getName(), blocksToAdd.size());
+        LOGGER.debug("[AddBlocksToContainerCommand] 撤销：从容器 {} 移除 {} 个方块",
+                container.getName(), actuallyAdded.size());
         return Result.APPLIED;
     }
     
@@ -123,14 +111,4 @@ public class AddBlocksToContainerCommand implements ContainerCommand {
             visibilityService.restoreContainerBlocks(container, blocks);
         }
     }
-
-    private Collection<BlockPos> filterUnownedBlocks() {
-        ContainerManager manager = DirectorServices.get().containers();
-        if (manager == null) {
-            return blocksToAdd;
-        }
-        var worldKey = world != null ? world.getRegistryKey() : container.getLevelKey();
-        return manager.filterUnownedBlocks(blocksToAdd, worldKey, container.getId());
-    }
 }
-

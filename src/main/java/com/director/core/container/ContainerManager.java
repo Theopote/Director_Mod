@@ -1324,46 +1324,46 @@ public class ContainerManager {
             return null;
         }
         
-        RegistryKey<net.minecraft.world.World> worldKey = world != null ? world.getRegistryKey() : null;
-        Set<net.minecraft.util.math.BlockPos> blocks = filterUnownedBlocks(sel.getSelectedBlocks(), worldKey, null);
-        if (blocks.isEmpty()) {
-            LOGGER.warn("[ContainerManager] 无法从选区创建容器：选区方块已被其他容器占用");
-            return null;
-        }
-        int maxBlocks = getMaxBlocksPerContainer();
-        if (maxBlocks > 0 && blocks.size() > maxBlocks) {
-            LOGGER.warn("[ContainerManager] 无法从选区创建容器：选区方块数 {} 超过上限 {}",
-                    blocks.size(), maxBlocks);
-            return null;
-        }
-        warnIfLargeContainer("从选区创建容器", blocks.size());
-
         String name = generateUniqueName("选区容器");
         Container container = createContainer(name, ContainerType.GENERAL);
-        
-        // 设置容器的世界归属（v5.2新增）
-        if (world != null) {
-            container.setLevelKey(worldKey);
+
+        // DIR-048-01..04: capture before commit; bind dimension only on success.
+        ContainerIntake.Result intake = ContainerIntake.commit(
+                this, container, sel.getSelectedBlocks(), world, true);
+        if (!intake.applied()) {
+            // Roll back empty shell — do not leave a dimension-bound empty container.
+            removeContainer(container);
+            if (intake.status() == ContainerIntake.Status.REJECTED_DIMENSION) {
+                LOGGER.warn("[ContainerManager] 无法从选区创建容器：维度不匹配");
+            } else if (!intake.missingChunk().isEmpty()) {
+                LOGGER.warn("[ContainerManager] 无法从选区创建容器：区块未加载，缺少快照 {} 个",
+                        intake.missingChunk().size());
+            } else {
+                LOGGER.warn("[ContainerManager] 无法从选区创建容器：无可用方块（占用/上限/捕获失败）");
+            }
+            return null;
         }
 
-        // 先添加方块，再设置状态：确保可见性服务能够正确处理所有方块
-        container.addBlocks(blocks);
-        
-        // 捕获方块快照（必须在添加方块后、设置状态前完成）
-        if (world != null) {
-            container.getBlockStore().addAllFromWorld(blocks, world);
-        }
-        
-        // 设置状态（若需要隐藏）：此时方块已添加，可见性服务能正确处理
         if (hiddenDefault) {
             container.setState(ContainerState.HIDDEN);
         } else {
             container.setState(ContainerState.VISIBLE);
         }
-        
-        LOGGER.info("[ContainerManager] 从选区创建容器: {} ({} 个方块)", 
-            name, blocks.size());
-        
+
+        // Leave uncaptured blocks in the selection (DIR-048-03).
+        try {
+            var selectionManager = DirectorServices.get().selection();
+            if (selectionManager != null) {
+                for (net.minecraft.util.math.BlockPos pos : intake.committed()) {
+                    selectionManager.removeFromSelection(pos);
+                }
+            }
+        } catch (Exception e) {
+            LOGGER.warn("[ContainerManager] 从选区移除已收纳方块失败: {}", e.getMessage());
+        }
+
+        LOGGER.info("[ContainerManager] 从选区创建容器: {} (提交 {} 个方块, 未加载跳过 {})",
+                name, intake.committed().size(), intake.missingChunk().size());
         return container;
     }
     
@@ -1376,61 +1376,51 @@ public class ContainerManager {
      */
     public void addBlocks(UUID id, Collection<net.minecraft.util.math.BlockPos> positions, 
                          net.minecraft.world.World world) {
+        addBlocksResult(id, positions, world);
+    }
+
+    /**
+     * DIR-048 intake entry used by production callers; returns the commit breakdown.
+     */
+    public ContainerIntake.Result addBlocksResult(UUID id,
+                                                  Collection<net.minecraft.util.math.BlockPos> positions,
+                                                  net.minecraft.world.World world) {
         Container container = getContainer(id);
         if (container == null) {
             LOGGER.warn("[ContainerManager] 无法添加方块：容器 {} 不存在", id);
-            return;
+            return ContainerIntake.commit(this, null, positions, world, true);
         }
-        
         if (!requireEditable(container, "添加方块")) {
-            return;
+            return ContainerIntake.commit(this, container, java.util.List.of(), world, true);
         }
 
-        if (positions == null || positions.isEmpty()) {
-            return;
-        }
-        
-        // 设置容器的世界归属（如果还没有设置）
-        if (world != null && container.getLevelKey() == null) {
-            container.setLevelKey(world.getRegistryKey());
-        }
-        
-        java.util.Set<net.minecraft.util.math.BlockPos> accepted =
-                filterUnownedBlocks(positions, container.getLevelKey(), container.getId());
-        if (accepted.isEmpty()) {
-            LOGGER.warn("[ContainerManager] 容器 {} 添加方块失败：目标方块已被其他容器占用",
+        ContainerIntake.Result intake = ContainerIntake.commit(this, container, positions, world, true);
+        if (intake.status() == ContainerIntake.Status.REJECTED_DIMENSION) {
+            LOGGER.warn("[ContainerManager] 容器 {} 添加方块失败：维度与容器绑定不一致",
                     container.getName());
-            return;
+            return intake;
         }
-
-        int ownershipAccepted = accepted.size();
-        accepted = limitBlocksForContainer(container, accepted);
-        if (accepted.isEmpty()) {
-            LOGGER.warn("[ContainerManager] 容器 {} 添加方块失败：已达到单容器方块上限 {}",
-                    container.getName(), getMaxBlocksPerContainer());
-            return;
-        }
-
-        int ownershipSkipped = positions.size() - ownershipAccepted;
-        if (ownershipSkipped > 0) {
+        if (!intake.skippedOwnedByOthers().isEmpty()) {
             LOGGER.warn("[ContainerManager] 容器 {} 跳过 {} 个已被其他容器占用的方块",
-                    container.getName(), ownershipSkipped);
+                    container.getName(), intake.skippedOwnedByOthers().size());
         }
-        int limitSkipped = ownershipAccepted - accepted.size();
-        if (limitSkipped > 0) {
+        if (!intake.skippedLimit().isEmpty()) {
             LOGGER.warn("[ContainerManager] 容器 {} 因数量上限跳过 {} 个方块",
-                    container.getName(), limitSkipped);
+                    container.getName(), intake.skippedLimit().size());
+        }
+        if (!intake.missingChunk().isEmpty()) {
+            LOGGER.warn("[ContainerManager] 容器 {} 跳过 {} 个未加载区块中的方块（保留在选区）",
+                    container.getName(), intake.missingChunk().size());
+        }
+        if (!intake.applied()) {
+            if (intake.committed().isEmpty() && intake.alreadyOwned().isEmpty()
+                    && intake.skippedOwnedByOthers().isEmpty() && intake.skippedLimit().isEmpty()
+                    && intake.missingChunk().isEmpty()) {
+                LOGGER.warn("[ContainerManager] 容器 {} 添加方块失败：无可用方块", container.getName());
+            }
+            return intake;
         }
 
-        // 添加方块
-        container.addBlocks(accepted);
-        
-        // 捕获方块快照
-        if (world != null) {
-            container.getBlockStore().addAllFromWorld(accepted, world);
-        }
-        
-        // 若容器当前为隐藏状态，立刻应用可见性到新加入的方块，避免需手动切换一次才生效
         if (container.isHidden()) {
             try {
                 var visibilityService = DirectorServices.get().visibilityOrNull();
@@ -1438,19 +1428,18 @@ public class ContainerManager {
                     visibilityService.hideContainer(container);
                 }
             } catch (Exception e) {
-                LOGGER.warn("[ContainerManager] 隐藏新加入方块失败 (容器 {}): {}", 
-                    container.getName(), e.getMessage());
+                LOGGER.warn("[ContainerManager] 隐藏新加入方块失败 (容器 {}): {}",
+                        container.getName(), e.getMessage());
             }
         }
-        
-        // 从选区中移除已收纳的方块（如果它们在选区中的话）
+
         try {
             var selectionManager = DirectorServices.get().selection();
             if (selectionManager != null) {
                 var selectionSet = selectionManager.getSelectionSet();
                 if (selectionSet != null && !selectionSet.isEmpty()) {
                     int removedCount = 0;
-                    for (net.minecraft.util.math.BlockPos pos : accepted) {
+                    for (net.minecraft.util.math.BlockPos pos : intake.committed()) {
                         if (selectionSet.contains(pos)) {
                             selectionManager.removeFromSelection(pos);
                             removedCount++;
@@ -1462,12 +1451,13 @@ public class ContainerManager {
                 }
             }
         } catch (Exception e) {
-            LOGGER.warn("[ContainerManager] 从选区移除已收纳方块失败 (容器 {}): {}", 
-                container.getName(), e.getMessage());
+            LOGGER.warn("[ContainerManager] 从选区移除已收纳方块失败 (容器 {}): {}",
+                    container.getName(), e.getMessage());
         }
-        
-        LOGGER.debug("[ContainerManager] 容器 {} 添加 {} 个方块", 
-            container.getName(), accepted.size());
+
+        LOGGER.debug("[ContainerManager] 容器 {} 添加 {} 个方块",
+                container.getName(), intake.committed().size());
+        return intake;
     }
 
     public java.util.Set<net.minecraft.util.math.BlockPos> filterUnownedBlocks(
