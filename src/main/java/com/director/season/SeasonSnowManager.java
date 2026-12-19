@@ -104,7 +104,7 @@ public class SeasonSnowManager {
      * 雪记录（跟踪每个位置的雪状态）。
      * 
      */
-    private static class SnowRecord {
+    static class SnowRecord {
         /** 原始方块状态，用于完整恢复天然雪层或空气等原始状态 */
         BlockState originalState;
 
@@ -123,12 +123,19 @@ public class SeasonSnowManager {
         /** 最近一次被覆盖评估命中的代际。 */
         int lastCoverageGeneration;
 
+        /**
+         * World no longer shows our snow (e.g. container hide → AIR), but session restore
+         * must still reclaim if snow reappears from an intermediate container snapshot.
+         */
+        boolean displaced;
+
         SnowRecord() {
             this.currentLayers = 0;
             this.targetLayers = 0;
             this.meltDelay = 0;
             this.singleLayerOnly = false;
             this.lastCoverageGeneration = 0;
+            this.displaced = false;
         }
     }
 
@@ -217,7 +224,6 @@ public class SeasonSnowManager {
         geometryCache.keySet().removeIf(p -> p.getX() == pos.getX() && p.getZ() == pos.getZ());
         geometryCacheDirty = true;
         coverageNeedsUpdate = true;
-        com.director.timeline.playback.weather.WeatherParticleController.getInstance().invalidateGroundCache();
     }
 
     /** Drain the apply queue with the normal per-tick budget; used by export await loops. */
@@ -231,6 +237,32 @@ public class SeasonSnowManager {
     /** Package/test: current desired sample without world mutation. */
     SeasonSample desiredSample() {
         return currentSample;
+    }
+
+    /**
+     * DIR-036-01: session restore writes originalState only when the world still shows snow
+     * we tracked (any layer). Never wipe non-snow / natural blocks / container AIR.
+     */
+    static boolean shouldRestoreOwnedSnow(BlockState actual, SnowRecord rec) {
+        if (actual == null || rec == null) {
+            return false;
+        }
+        return actual.isOf(Blocks.SNOW);
+    }
+
+    /** Package/test: retained ownership count (includes displaced). */
+    int trackedSnowCount() {
+        return snowMap.size();
+    }
+
+    /** Package/test: seed a tracked record without world writes. */
+    void putTrackedSnowForTest(BlockPos pos, BlockState original, int currentLayers, boolean displaced) {
+        SnowRecord rec = new SnowRecord();
+        rec.originalState = original;
+        rec.currentLayers = currentLayers;
+        rec.targetLayers = currentLayers;
+        rec.displaced = displaced;
+        snowMap.put(pos.toImmutable(), rec);
     }
 
     private boolean applyingSeasonBlocks;
@@ -521,12 +553,30 @@ public class SeasonSnowManager {
                 it.remove(); snowMap.remove(pos); continue;
             }
             BlockState actual = world.getBlockState(pos);
-            if (rec.currentLayers > 0 && (!actual.isOf(Blocks.SNOW) || actual.get(SnowBlock.LAYERS) != rec.currentLayers)) {
+            // DIR-036-01: container hide/show and layer drift must not drop snowMap ownership.
+            // Intermediate snapshots can reintroduce snow after we clear; retained records fix that.
+            if (actual.isOf(Blocks.SNOW)) {
+                int layers = actual.get(SnowBlock.LAYERS);
+                if (rec.currentLayers != layers) {
+                    rec.currentLayers = layers;
+                }
+                rec.displaced = false;
+            } else if (rec.currentLayers > 0 || rec.displaced) {
+                // Temporary AIR/other (container visibility) — keep originalState for session restore.
+                rec.displaced = true;
+                rec.currentLayers = 0;
+                it.remove();
+                geometryCacheDirty = true;
+                scanWindow.invalidate(pos);
+                continue;
+            } else if (rec.currentLayers == 0 && rec.originalState != null
+                    && !actual.equals(rec.originalState) && rec.targetLayers == 0) {
+                // Permanent external edit at a fully melted site — release.
                 it.remove(); snowMap.remove(pos); geometryCacheDirty = true; scanWindow.invalidate(pos);
                 continue;
             }
-            if (rec.currentLayers == 0 && rec.originalState != null && !actual.equals(rec.originalState)) {
-                it.remove(); snowMap.remove(pos); geometryCacheDirty = true; scanWindow.invalidate(pos);
+            if (rec.displaced) {
+                it.remove();
                 continue;
             }
             applyingSeasonBlocks = true;
@@ -593,7 +643,8 @@ public class SeasonSnowManager {
         cancelGeometryScan();
         scanWindow.clear();
         
-        // 立即恢复所有原始方块（不通过队列，直接执行）
+        // DIR-036-01: restore any tracked snow regardless of layer drift / displaced flag.
+        // Do not require exact layer match. Do not rewrite non-snow (container may still own AIR).
         int restoredCount = 0;
         for (Map.Entry<BlockPos, SnowRecord> entry : snowMap.entrySet()) {
             BlockPos pos = entry.getKey();
@@ -603,16 +654,13 @@ public class SeasonSnowManager {
             try {
                 if (world == null || !world.getChunkManager().isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) continue;
                 BlockState actual = world.getBlockState(pos);
-                if (rec.currentLayers == 0 || !actual.isOf(Blocks.SNOW) || actual.get(SnowBlock.LAYERS) != rec.currentLayers) continue;
+                if (!shouldRestoreOwnedSnow(actual, rec)) continue;
                 applyingSeasonBlocks = true;
                 try {
                     if (originalState != null) {
                         world.setBlockState(pos, originalState, 3);
                     } else {
-                        BlockState currentState = world.getBlockState(pos);
-                        if (currentState.isOf(Blocks.SNOW)) {
-                            world.removeBlock(pos, false);
-                        }
+                        world.removeBlock(pos, false);
                     }
                 } finally {
                     applyingSeasonBlocks = false;

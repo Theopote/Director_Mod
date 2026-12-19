@@ -38,36 +38,34 @@ public final class WaterFreezeManager {
         else if (before != coverage()) remainingEvaluations = candidates.size();
     }
 
-    /** DIR-035-02: drop cached water/ice for one column after external terrain edits. */
+    /**
+     * DIR-035-02 / DIR-036: mark a column dirty after external terrain edits.
+     * Must not write blocks here — writes from invalidate re-entered setBlockState and
+     * could ConcurrentModification during close (DIR-036-02).
+     * Must not drop owned ice / original water without restore — that orphaned ice in
+     * container regions (DIR-036-01).
+     */
     public void invalidateColumn(BlockPos pos) {
         if (pos == null || applyingFreezeBlocks) {
             return;
         }
         scanWindow.invalidate(pos);
-        BlockPos surfaceKey = null;
-        for (BlockPos candidate : originalWaterStates.keySet()) {
-            if (candidate.getX() == pos.getX() && candidate.getZ() == pos.getZ()) {
-                surfaceKey = candidate;
-                break;
-            }
+        // Keep ownedIceStates / originalWaterStates; clearAll/restoreOwned handles session exit.
+        remainingEvaluations = candidates.size();
+    }
+
+    /** Package/test: whether ice ownership is retained for a surface key. */
+    boolean hasOwnedIceForTest(BlockPos surface) {
+        return ownedIceStates.containsKey(surface);
+    }
+
+    /** Package/test: seed owned ice without world writes. */
+    void putOwnedIceForTest(BlockPos surface, BlockState originalWater, BlockState ice) {
+        originalWaterStates.put(surface.toImmutable(), originalWater);
+        ownedIceStates.put(surface.toImmutable(), ice);
+        if (!candidates.contains(surface)) {
+            candidates.add(surface.toImmutable());
         }
-        if (surfaceKey != null) {
-            BlockState owned = ownedIceStates.remove(surfaceKey);
-            BlockState original = originalWaterStates.remove(surfaceKey);
-            candidates.remove(surfaceKey);
-            if (owned != null && ownerWorld != null
-                    && ownerWorld.getChunkManager().isChunkLoaded(surfaceKey.getX() >> 4, surfaceKey.getZ() >> 4)
-                    && ownerWorld.getBlockState(surfaceKey).equals(owned) && original != null) {
-                applyingFreezeBlocks = true;
-                try {
-                    ownerWorld.setBlockState(surfaceKey, original, 3);
-                } finally {
-                    applyingFreezeBlocks = false;
-                }
-            }
-            remainingEvaluations = candidates.size();
-        }
-        com.director.timeline.playback.weather.WeatherParticleController.getInstance().invalidateGroundCache();
     }
 
     private boolean applyingFreezeBlocks;

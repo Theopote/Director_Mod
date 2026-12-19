@@ -20,9 +20,11 @@ public abstract class ClientChunkReadinessMixin {
         var world = ((WorldChunk) (Object) this).getWorld();
         if (world instanceof ClientWorld && cir.getReturnValue() != null) {
             ClientSectionInvalidation.getInstance().invalidateBlock(world, pos);
-            // DIR-035-02: season snow/ice geometry must notice external surface edits
-            // (block animation / container writes). Season-owned writes no-op via manager flags.
-            com.director.season.SeasonWorldEffects.notifyExternalBlockChange(pos);
+            // DIR-036: never run season invalidate from the hot setBlockState path.
+            // Per-write hooks re-entered during season/container restore, orphaned snow ownership
+            // in container regions, and could ConcurrentModification during close.
+            // Terrain invalidation is deferred/coalesced via SeasonWorldEffects.
+            com.director.season.SeasonWorldEffects.noteExternalBlockWrite(pos);
         }
     }
 }

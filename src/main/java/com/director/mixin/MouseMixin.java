@@ -123,6 +123,11 @@ public abstract class MouseMixin {
         }
 
         DirectorScreen screen = (DirectorScreen) client.currentScreen;
+        // DIR-036-02: init-failure / blank screen must keep vanilla widget clicks (返回游戏).
+        if (screen.isInitializationFailed()) {
+            director$routing.clearAll();
+            return;
+        }
         boolean overUi = isHoveringDirectorUI(screen);
         boolean exporting = VideoExportManager.getInstance().isExporting();
 

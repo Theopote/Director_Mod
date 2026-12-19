@@ -181,9 +181,29 @@ public class DirectorScreen extends Screen {
 
     private void markInitializationFailed() {
         initializationFailed = true;
-        errorReturnButton = ButtonWidget.builder(Text.literal("返回游戏"), button -> close())
+        // Must be a Screen child so vanilla click routing works; ImGui hover is unavailable.
+        errorReturnButton = ButtonWidget.builder(Text.literal("返回游戏"), button -> forceCloseAfterInitFailure())
                 .dimensions(width / 2 - 60, height / 2 + 50, 120, 20)
                 .build();
+        addDrawableChild(errorReturnButton);
+        try {
+            InputFocusManager.getInstance().setDirectorScreenActive(false);
+        } catch (Exception e) {
+            LOGGER.warn("[Director] Failed to release input focus after init failure", e);
+        }
+    }
+
+    /** Error-screen close must not be blocked by a stuck ImGui frame/stack (DIR-036-02). */
+    private void forceCloseAfterInitFailure() {
+        deferredCloseRequested = false;
+        frameInProgress = false;
+        try {
+            com.director.ui.imgui.ImGuiStateChecker.forceCleanupStack("DirectorScreen init-failure close");
+        } catch (Exception e) {
+            LOGGER.warn("[Director] ImGui stack cleanup on init-failure close failed", e);
+        }
+        performCloseCleanup("init-failure");
+        super.close();
     }
 
     @Override
@@ -333,6 +353,10 @@ public class DirectorScreen extends Screen {
      */
     @Override
     public boolean mouseClicked(Click click, boolean doubleClick) {
+        // Init-failure path: no ImGui hover; route vanilla widgets (返回游戏).
+        if (initializationFailed || !isInitialized) {
+            return super.mouseClicked(click, doubleClick);
+        }
         if (isMouseOverDirectorGui(click.x(), click.y())) {
             return super.mouseClicked(click, doubleClick);
         }
@@ -504,17 +528,20 @@ public class DirectorScreen extends Screen {
         // 样式隔离已改为 DirectorStyleScope（每帧 push/pop），不再需要上下文切换或恢复
 
         LOGGER.info("[Director] 🧭 退出导演模式界面 (source={})", source);
-        exitDirectorMode();
 
-        // 关闭 UI：必须强制停用（否则 controller 会因 UI 打开而忽略 soft-deactivate）
-        DirectorClientController.getInstance().forceDeactivateDirectorMode();
-
-        // ⭐ 单一摄像机系统：关闭窗口时通知时间线控制器停止驱动摄像机
+        // DIR-036-03: stop timeline / block writes BEFORE season+world restore.
+        // Previously season cleared first; container timeline could then restore intermediate
+        // snapshots that reintroduced temporary snow after ownership maps were wiped.
         try {
             com.director.timeline.playback.camera.TimelineCameraController.getInstance().onTimelineUiClosed();
             LOGGER.info("[Director] 已通知 TimelineCameraController 关闭窗口");
         } catch (Exception e) {
             LOGGER.warn("[Director] 通知 TimelineCameraController 关闭窗口时出错", e);
+        }
+        try {
+            com.director.core.container.visibility.BlockVisualStateManager.getInstance().finishFrame();
+        } catch (Exception e) {
+            LOGGER.warn("[Director] finishFrame on close failed", e);
         }
 
         // ⭐ 时间轨道系统：关闭窗口时清理时间控制器状态
@@ -525,20 +552,26 @@ public class DirectorScreen extends Screen {
             LOGGER.warn("[Director] 清理 TimelineWorldController 状态时出错", e);
         }
 
-        // ⭐ 季节轨道系统：关闭窗口时清理季节控制器状态
-        try {
-            com.director.timeline.playback.season.TimelineSeasonController.getInstance().clear();
-            LOGGER.info("[Director] 已清理 TimelineSeasonController 状态");
-        } catch (Exception e) {
-            LOGGER.warn("[Director] 清理 TimelineSeasonController 状态时出错", e);
-        }
-
-        // ⭐ 天气轨道系统：关闭窗口时清理天气控制器状态
+        // ⭐ 天气轨道系统：关闭窗口时清理天气控制器状态（停止新环境写入）
         try {
             com.director.timeline.playback.weather.TimelineWeatherController.getInstance().clear();
             LOGGER.info("[Director] 已清理 TimelineWeatherController 状态");
         } catch (Exception e) {
             LOGGER.warn("[Director] 清理 TimelineWeatherController 状态时出错", e);
+        }
+
+        // World restore + season clear (via forceDeactivate inside exitDirectorMode)
+        exitDirectorMode();
+
+        // 关闭 UI：必须强制停用（否则 controller 会因 UI 打开而忽略 soft-deactivate）
+        DirectorClientController.getInstance().forceDeactivateDirectorMode();
+
+        // ⭐ 季节轨道系统：幂等二次清理（记录已在 SeasonWorldEffects.clear 中恢复）
+        try {
+            com.director.timeline.playback.season.TimelineSeasonController.getInstance().clear();
+            LOGGER.info("[Director] 已清理 TimelineSeasonController 状态");
+        } catch (Exception e) {
+            LOGGER.warn("[Director] 清理 TimelineSeasonController 状态时出错", e);
         }
 
         RenderOverrideSnapshots.clearAll();
@@ -737,16 +770,17 @@ public class DirectorScreen extends Screen {
                     LOGGER.trace("[Director] 实体保持自由移动");
                 }
 
-                // 真正退出导演模式：强制停用（恢复输入/清季节效果）
-                DirectorClientController.getInstance().forceDeactivateDirectorMode();
-                if (LOGGER.isTraceEnabled()) {
-                    LOGGER.trace("[Director] 时间流动恢复");
-                }
-
-                // 3️⃣ 恢复世界快照（方块状态）
+                // DIR-036-03: restore session/world snapshot before season clear so retained
+                // snow ownership can still remove temporary snow reintroduced by intermediate state.
                 if (snapshotManager != null) {
                     snapshotManager.restoreSnapshot();
                     LOGGER.info("[Director] 世界快照恢复完成");
+                }
+
+                // 强制停用：恢复输入并清除季节积雪/结冰（必须在时间轴停止之后）
+                DirectorClientController.getInstance().forceDeactivateDirectorMode();
+                if (LOGGER.isTraceEnabled()) {
+                    LOGGER.trace("[Director] 时间流动恢复");
                 }
 
                 restoreUiSessionState();
