@@ -9,12 +9,14 @@ import com.director.timeline.model.TimelineModel;
 import com.director.timeline.model.TimelineViewportState;
 import com.director.ui.timeline.render.TimelineRenderer; // 引入 Renderer 获取常量
 import com.director.client.renderer.CameraPathRenderer;
+import com.director.ui.feedback.InlineNotice;
 import com.director.ui.theme.Icons;
 import com.director.ui.theme.UITheme;
 import imgui.ImGui;
 import imgui.flag.ImGuiCol;
 import imgui.flag.ImGuiStyleVar;
-import imgui.type.ImBoolean;
+
+import java.util.Locale;
 
 /**
  * 时间线控制栏 (v8.1 修复版)
@@ -58,9 +60,12 @@ public class TimelineControlBar {
     // ========== 性能优化：复用数据容器，避免每帧 GC ==========
     // 这些数组在构造函数中分配一次，在 render() 方法中复用
     // 避免每帧创建新数组导致的 GC 压力（60 FPS 下每秒创建 180 个数组对象）
+    private static final String[] SPEED_LABELS = { "0.5x", "1x", "2x", "3x" };
+    private static final float[] SPEED_VALUES = { 0.5f, 1.0f, 2.0f, 3.0f };
     private final float[] tempDuration = new float[1];
     private final float[] tempCurrentTime = new float[1];
     private final float[] tempPps = new float[1];
+    private final float[] tempSnapFloat = new float[1];
     private final TimelineTimecodeField durationField = new TimelineTimecodeField();
     private final TimelineTimecodeField jumpField = new TimelineTimecodeField();
     private final TimelineTimecodeField scrubField = new TimelineTimecodeField();
@@ -136,162 +141,189 @@ public class TimelineControlBar {
      */
     public void render() {
         boolean exporting = VideoExportManager.getInstance().isExporting();
-        if (exporting) ImGui.beginDisabled();
+        ImGui.beginDisabled(exporting);
         try {
-        pushControlBarStyle();
+            pushControlBarStyle();
+            try {
+                // ========== 轨道管理按钮 ==========
+                if (ImGui.button(btnLabel(Icons.ADD, DirectorLang.Timeline.NEW_TRACK), 0, UITheme.Spacing.BUTTON_HEIGHT)) {
+                    callbacks.onAddTrackClicked();
+                }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip(tr(DirectorLang.Timeline.NEW_TRACK));
+                }
 
-        // ========== 轨道管理按钮 ==========
-        if (ImGui.button(btnLabel(Icons.ADD, DirectorLang.Timeline.NEW_TRACK), 0, UITheme.Spacing.BUTTON_HEIGHT)) {
-            callbacks.onAddTrackClicked();
-        }
+                ImGui.sameLine();
 
-        ImGui.sameLine();
+                boolean canDelete = canDeleteSelection();
+                ImGui.beginDisabled(!canDelete);
+                try {
+                    if (ImGui.button(btnLabel(Icons.DELETE, DirectorLang.Common.DELETE), 0, UITheme.Spacing.BUTTON_HEIGHT)) {
+                        callbacks.onDeleteSelectedClicked();
+                    }
+                } finally {
+                    ImGui.endDisabled();
+                }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip(tr(DirectorLang.Common.DELETE) + " (Delete)");
+                }
 
-        boolean canDelete = canDeleteSelection();
-        if (!canDelete) ImGui.beginDisabled();
-        if (ImGui.button(btnLabel(Icons.DELETE, DirectorLang.Common.DELETE), 0, UITheme.Spacing.BUTTON_HEIGHT)) {
-            callbacks.onDeleteSelectedClicked();
-        }
-        if (!canDelete) ImGui.endDisabled();
+                renderSeparator();
 
-        renderSeparator();
+                // ========== 撤销/重做按钮 ==========
+                boolean canUndo = commandHistory.canUndo();
+                ImGui.beginDisabled(!canUndo);
+                try {
+                    if (ImGui.button(btnLabel(Icons.UNDO, DirectorLang.Menu.EDIT_UNDO), 0, UITheme.Spacing.BUTTON_HEIGHT)) {
+                        commandHistory.undo();
+                    }
+                } finally {
+                    ImGui.endDisabled();
+                }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip(tr(DirectorLang.Menu.EDIT_UNDO) + " (Ctrl+Z)");
+                }
 
-        // ========== 撤销/重做按钮 ==========
-        boolean canUndo = commandHistory.canUndo();
-        if (!canUndo) ImGui.beginDisabled();
-        if (ImGui.button(btnLabel(Icons.UNDO, DirectorLang.Menu.EDIT_UNDO), 0, UITheme.Spacing.BUTTON_HEIGHT)) {
-            commandHistory.undo();
-        }
-        if (!canUndo) ImGui.endDisabled();
+                ImGui.sameLine();
 
-        ImGui.sameLine();
+                boolean canRedo = commandHistory.canRedo();
+                ImGui.beginDisabled(!canRedo);
+                try {
+                    if (ImGui.button(btnLabel(Icons.REDO, DirectorLang.Menu.EDIT_REDO), 0, UITheme.Spacing.BUTTON_HEIGHT)) {
+                        commandHistory.redo();
+                    }
+                } finally {
+                    ImGui.endDisabled();
+                }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip(tr(DirectorLang.Menu.EDIT_REDO) + " (Ctrl+Y / Ctrl+Shift+Z)");
+                }
 
-        boolean canRedo = commandHistory.canRedo();
-        if (!canRedo) ImGui.beginDisabled();
-        if (ImGui.button(btnLabel(Icons.REDO, DirectorLang.Menu.EDIT_REDO), 0, UITheme.Spacing.BUTTON_HEIGHT)) {
-            commandHistory.redo();
-        }
-        if (!canRedo) ImGui.endDisabled();
+                ImGui.sameLine();
 
-        ImGui.sameLine();
-        
-        // 使用 alignTextToFramePadding 确保纯文本与按钮垂直对齐
-        ImGui.alignTextToFramePadding();
-        UITheme.label(String.format("(%d/%d)", 
-            commandHistory.getUndoSize(), 
-            commandHistory.getRedoSize()), UITheme.DarkTheme.TEXT_DISABLED);
+                // 使用 alignTextToFramePadding 确保纯文本与按钮垂直对齐
+                ImGui.alignTextToFramePadding();
+                UITheme.label(String.format("(%d/%d)",
+                        commandHistory.getUndoSize(),
+                        commandHistory.getRedoSize()), UITheme.DarkTheme.TEXT_DISABLED);
 
-        renderSeparator();
+                renderSeparator();
 
-        renderToolToggle(btnLabel(Icons.CURVE, DirectorLang.Timeline.CAMERA_GRAPH), callbacks.isCameraGraphOpen(),
-                callbacks::onCameraGraphToggled);
-        ImGui.sameLine();
-        renderToolToggle(btnLabel(Icons.CLIPBOARD, DirectorLang.Timeline.COMMAND_HISTORY), callbacks.isHistoryOpen(),
-                callbacks::onHistoryToggled);
-        ImGui.sameLine();
+                renderToolToggle(btnLabel(Icons.CURVE, DirectorLang.Timeline.CAMERA_GRAPH), callbacks.isCameraGraphOpen(),
+                        callbacks::onCameraGraphToggled);
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip("打开/关闭" + tr(DirectorLang.Timeline.CAMERA_GRAPH));
+                }
+                ImGui.sameLine();
+                renderToolToggle(btnLabel(Icons.CLIPBOARD, DirectorLang.Timeline.COMMAND_HISTORY), callbacks.isHistoryOpen(),
+                        callbacks::onHistoryToggled);
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip("打开/关闭" + tr(DirectorLang.Timeline.COMMAND_HISTORY));
+                }
+                ImGui.sameLine();
 
-        ImGui.pushStyleVar(ImGuiStyleVar.FramePadding, UITheme.Spacing.ICON_BUTTON_PADDING_X, UITheme.Spacing.ICON_BUTTON_PADDING_Y);
+                ImGui.pushStyleVar(ImGuiStyleVar.FramePadding, UITheme.Spacing.ICON_BUTTON_PADDING_X, UITheme.Spacing.ICON_BUTTON_PADDING_Y);
+                try {
+                    // ========== 播放控制（Facade 架构）==========
+                    if (ImGui.button(Icons.SKIP_BACK, 0, UITheme.Spacing.BUTTON_HEIGHT)) {
+                        if (commands != null && commands.playback() != null) {
+                            commands.playback().goToStart();
+                        } else {
+                            model.jumpToStart();
+                        }
+                    }
+                    if (ImGui.isItemHovered()) {
+                        ImGui.setTooltip("跳到时间线开头 (Home)");
+                    }
+                    ImGui.sameLine();
+                    String playPauseKey = model.isPlaying()
+                            ? DirectorLang.Menu.PLAYBACK_PAUSE
+                            : DirectorLang.Menu.PLAYBACK_PLAY;
+                    String playPauseIcon = model.isPlaying() ? Icons.PAUSE : Icons.PLAY;
+                    if (ImGui.button(btnLabel(playPauseIcon, playPauseKey), 0, UITheme.Spacing.BUTTON_HEIGHT)) {
+                        if (commands != null && commands.playback() != null) {
+                            commands.playback().togglePlayPause();
+                        } else {
+                            model.togglePlay();
+                        }
+                    }
+                    if (ImGui.isItemHovered()) {
+                        ImGui.setTooltip(tr(playPauseKey) + " (Space)");
+                    }
+                    ImGui.sameLine();
+                    if (ImGui.button(Icons.SKIP_FORWARD, 0, UITheme.Spacing.BUTTON_HEIGHT)) {
+                        if (commands != null && commands.playback() != null) {
+                            commands.playback().goToEnd();
+                        } else {
+                            model.jumpToEnd();
+                        }
+                    }
+                    if (ImGui.isItemHovered()) {
+                        ImGui.setTooltip("跳到时间线结尾 (End)");
+                    }
+                } finally {
+                    ImGui.popStyleVar();
+                }
 
-        // ========== 播放控制（Facade 架构）==========
-        if (ImGui.button(Icons.SKIP_BACK, 0, UITheme.Spacing.BUTTON_HEIGHT)) {
-            if (commands != null && commands.playback() != null) {
-                commands.playback().goToStart();
-            } else {
-                // 降级方案：直接调用 model（向后兼容）
-                model.jumpToStart();
-            }
-        }
-        ImGui.sameLine();
-        String playPauseKey = model.isPlaying()
-                ? DirectorLang.Menu.PLAYBACK_PAUSE
-                : DirectorLang.Menu.PLAYBACK_PLAY;
-        String playPauseIcon = model.isPlaying() ? Icons.PAUSE : Icons.PLAY;
-        if (ImGui.button(btnLabel(playPauseIcon, playPauseKey), 0, UITheme.Spacing.BUTTON_HEIGHT)) {
-            if (commands != null && commands.playback() != null) {
-                commands.playback().togglePlayPause();
-            } else {
-                // 降级方案：直接调用 model（向后兼容）
-                model.togglePlay();
-            }
-        }
-        ImGui.sameLine();
-        if (ImGui.button(Icons.SKIP_FORWARD, 0, UITheme.Spacing.BUTTON_HEIGHT)) {
-            if (commands != null && commands.playback() != null) {
-                commands.playback().goToEnd();
-            } else {
-                // 降级方案：直接调用 model（向后兼容）
-                model.jumpToEnd();
-            }
-        }
+                ImGui.sameLine();
+                // 轨迹显示开关（状态以 CameraPathRenderer 为准，便于摄像机路径工具自动同步）
+                boolean pathEnabled = CameraPathRenderer.getInstance().isEnabled();
+                if (ImGui.checkbox(btnLabel(Icons.CAMERA, DirectorLang.Timeline.CAMERA_PATH), pathEnabled)) {
+                    CameraPathRenderer.getInstance().setEnabled(!pathEnabled);
+                }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip(tr(DirectorLang.Timeline.CAMERA_PATH_TOOLTIP));
+                }
 
-        ImGui.popStyleVar();
+                ImGui.sameLine();
+                ImGui.alignTextToFramePadding();
+                ImGui.text(tr(DirectorLang.Timeline.TIME_LABEL));
 
-        ImGui.sameLine();
-        // 轨迹显示开关（状态以 CameraPathRenderer 为准，便于摄像机路径工具自动同步）
-        imgui.type.ImBoolean pathFlag = new imgui.type.ImBoolean(CameraPathRenderer.getInstance().isEnabled());
-        if (ImGui.checkbox(btnLabel(Icons.CAMERA, DirectorLang.Timeline.CAMERA_PATH), pathFlag)) {
-            CameraPathRenderer.getInstance().setEnabled(pathFlag.get());
-        }
-        if (ImGui.isItemHovered()) {
-            ImGui.setTooltip(tr(DirectorLang.Timeline.CAMERA_PATH_TOOLTIP));
-        }
+                // ========== 当前时间显示 (只读) ==========
+                ImGui.sameLine();
+                ImGui.alignTextToFramePadding();
+                ImGui.textUnformatted(TimelineTimecode.format(model.getCurrentTime()));
+                ImGui.sameLine();
+                ImGui.text("/");
 
-        ImGui.sameLine();
-        ImGui.alignTextToFramePadding();
-        ImGui.text(tr(DirectorLang.Timeline.TIME_LABEL));
+                // ========== 总时长输入（可编辑）==========
+                ImGui.sameLine();
+                tempDuration[0] = model.getDuration();
 
-        // ========== 当前时间显示 (只读) ==========
-        ImGui.sameLine();
-        ImGui.alignTextToFramePadding();
-        ImGui.textUnformatted(TimelineTimecode.format(model.getCurrentTime()));
-        ImGui.sameLine();
-        ImGui.text("/");
+                ImGui.pushItemWidth(timecodeFieldWidth(MAX_DURATION));
+                ImGui.pushStyleColor(ImGuiCol.FrameBg, 0.15f, 0.25f, 0.45f, 0.8f);
+                ImGui.pushStyleColor(ImGuiCol.FrameBgHovered, 0.2f, 0.35f, 0.6f, 0.9f);
+                ImGui.pushStyleColor(ImGuiCol.FrameBgActive, 0.25f, 0.4f, 0.7f, 1.0f);
+                try {
+                    if (durationField.drag("##duration", tempDuration, DURATION_DRAG_STEP, MIN_DURATION, MAX_DURATION)) {
+                        float newDuration = Math.max(MIN_DURATION, Math.min(MAX_DURATION, tempDuration[0]));
+                        model.setDuration(newDuration);
+                    }
+                } finally {
+                    ImGui.popStyleColor(3);
+                    ImGui.popItemWidth();
+                }
 
-        // ========== 总时长输入（可编辑）==========
-        ImGui.sameLine();
-        
-        // 数据同步：Model -> UI
-        tempDuration[0] = model.getDuration();
-        
-        ImGui.pushItemWidth(timecodeFieldWidth(MAX_DURATION));
-        ImGui.pushStyleColor(ImGuiCol.FrameBg, 0.15f, 0.25f, 0.45f, 0.8f);
-        ImGui.pushStyleColor(ImGuiCol.FrameBgHovered, 0.2f, 0.35f, 0.6f, 0.9f);
-        ImGui.pushStyleColor(ImGuiCol.FrameBgActive, 0.25f, 0.4f, 0.7f, 1.0f);
-        
-        // 优化：扩大最大时长支持到 24小时 (86400s)
-        if (durationField.drag("##duration", tempDuration, DURATION_DRAG_STEP, MIN_DURATION, MAX_DURATION)) {
-            // 数据同步：UI -> Model
-            float newDuration = Math.max(MIN_DURATION, Math.min(MAX_DURATION, tempDuration[0]));
-            model.setDuration(newDuration);
-        }
-        
-        ImGui.popStyleColor(3);
-        ImGui.popItemWidth();
+                durationField.showTooltip(tr(DirectorLang.Timeline.DURATION_TOOLTIP_TITLE) + "\n"
+                        + tr(DirectorLang.Timeline.DURATION_TOOLTIP_HINT), MIN_DURATION, MAX_DURATION);
 
-        durationField.showTooltip(tr(DirectorLang.Timeline.DURATION_TOOLTIP_TITLE) + "\n"
-                + tr(DirectorLang.Timeline.DURATION_TOOLTIP_HINT), MIN_DURATION, MAX_DURATION);
+                // ========== 精确时间输入 (跳转) ==========
+                renderSeparator();
+                ImGui.alignTextToFramePadding();
+                ImGui.text(tr(DirectorLang.Timeline.JUMP_LABEL));
 
-        // ========== 精确时间输入 (跳转) ==========
-        ImGui.sameLine();
-        renderSeparator();
-        
-        ImGui.sameLine();
-        ImGui.alignTextToFramePadding();
-        ImGui.text(tr(DirectorLang.Timeline.JUMP_LABEL));
-        
-        ImGui.sameLine();
-        
-        // 数据同步
-        tempCurrentTime[0] = model.getCurrentTime();
-        
-        ImGui.pushItemWidth(timecodeFieldWidth(model.getDuration()));
-        if (jumpField.drag("##currentTime", tempCurrentTime, TIME_JUMP_DRAG_STEP, 0, model.getDuration())) {
-            model.setCurrentTime(tempCurrentTime[0]);
-            // ★ 功能：时间跳转时，立即更新片段方块显示状态
-            com.director.timeline.playback.block.TimelineClipBlockController.getInstance().update();
-        }
-        ImGui.popItemWidth();
-        jumpField.showTooltip(tr(DirectorLang.Timeline.TIMECODE_EDIT_HINT), 0f, model.getDuration());
+                ImGui.sameLine();
+                tempCurrentTime[0] = model.getCurrentTime();
+
+                ImGui.pushItemWidth(timecodeFieldWidth(model.getDuration()));
+                try {
+                    if (jumpField.drag("##currentTime", tempCurrentTime, TIME_JUMP_DRAG_STEP, 0, model.getDuration())) {
+                        seekToTime(tempCurrentTime[0]);
+                    }
+                } finally {
+                    ImGui.popItemWidth();
+                }
+                jumpField.showTooltip(tr(DirectorLang.Timeline.TIMECODE_EDIT_HINT), 0f, model.getDuration());
 
         ImGui.sameLine();
 
@@ -341,109 +373,117 @@ public class TimelineControlBar {
         // 计算剩余空间
         float availWidth = ImGui.getContentRegionAvailX();
         
-        // 缩放滑块逻辑：
-        // 优先保证缩放滑块显示。如果空间很小，缩放滑块至少保留最小宽度，
-        // 如果连最小宽度都没有，ImGui 会自动处理（可能会重叠或换行），我们这里做一个软保护
-        float zoomSliderWidth = Math.min(Math.max(ZOOM_SLIDER_MIN_WIDTH, availWidth * ZOOM_SLIDER_RATIO), ZOOM_SLIDER_MAX_WIDTH);
-        
-        if (availWidth > MIN_AVAILABLE_WIDTH) { 
-            ImGui.pushItemWidth(zoomSliderWidth);
-            if (ImGui.sliderFloat("##zoom", tempPps, viewportState.getMinPixelsPerSecond(), viewportState.getMaxPixelsPerSecond(), "%.1f")) {
-                viewportState.setPixelsPerSecond(tempPps[0]);
-            }
-            ImGui.popItemWidth();
-        }
-        
-        // 更新剩余空间
-        ImGui.sameLine();
-        renderSeparator();
-        ImGui.sameLine();
-        
-        // ========== 时间定位滑块 (Scrubber) ==========
-        // 这是一个很好的功能，但也是最容易破坏布局的组件。
-        // 我们只在有足够剩余空间时显示它。
-        
-        float remainingForScrubber = ImGui.getContentRegionAvailX();
-        // 在最右侧预留“播放速度”下拉的空间
-        final float speedSectionWidth = 130f; // 文本 + 下拉宽度的经验值
-        float remainingForScrubberAfterReserve = Math.max(0f, remainingForScrubber - speedSectionWidth);
-        
-        // 阈值：如果剩余空间小于最小阈值，就不显示这个长滑块了，避免挤压
-        if (remainingForScrubberAfterReserve > SCRUBBER_MIN_REMAINING_WIDTH) {
-            ImGui.alignTextToFramePadding();
-            ImGui.textDisabled(tr(DirectorLang.Timeline.SCRUB_LABEL));
-            ImGui.sameLine();
-            
-            float duration = model.getDuration();
-            tempCurrentTime[0] = Math.max(0f, Math.min(duration, model.getCurrentTime()));
-            
-            // 占满剩余空间，但留一点右边距以防 ImGui 计算误差导致换行
-            float scrubberWidth = Math.min(remainingForScrubberAfterReserve - SCRUBBER_RIGHT_MARGIN, SCRUBBER_MAX_WIDTH); 
-            
-            ImGui.pushItemWidth(scrubberWidth);
-            
-            if (scrubField.slider("##timePosition", tempCurrentTime, 0f, duration)) {
-                float newTime = Math.max(0f, Math.min(duration, tempCurrentTime[0]));
-                // ⭐ Facade 架构：通过 Facade 统一处理 seek（包括时间更新、季节/天气/相机采样一致化）
-                if (commands != null && commands.playback() != null) {
-                    commands.playback().seek(newTime);
-                } else {
-                    // 降级方案：直接调用 model（向后兼容）
-                    model.setCurrentTime(newTime);
+                float zoomMinW = UITheme.scaled(ZOOM_SLIDER_MIN_WIDTH);
+                float zoomMaxW = UITheme.scaled(ZOOM_SLIDER_MAX_WIDTH);
+                float zoomSliderWidth = Math.min(Math.max(zoomMinW, availWidth * ZOOM_SLIDER_RATIO), zoomMaxW);
+
+                if (availWidth > UITheme.scaled(MIN_AVAILABLE_WIDTH)) {
+                    ImGui.pushItemWidth(zoomSliderWidth);
+                    try {
+                        if (ImGui.sliderFloat("##zoom", tempPps, viewportState.getMinPixelsPerSecond(), viewportState.getMaxPixelsPerSecond(), "%.1f")) {
+                            viewportState.setPixelsPerSecond(tempPps[0]);
+                        }
+                    } finally {
+                        ImGui.popItemWidth();
+                    }
                 }
-                
-                // ★ 修复后的自动跟随逻辑
-                ensurePlayheadVisible();
+
+                renderSeparator();
+
+                // ========== 时间定位滑块 (Scrubber) ==========
+                float remainingForScrubber = ImGui.getContentRegionAvailX();
+                String speedLabelText = tr(DirectorLang.Timeline.SPEED_LABEL);
+                float speedComboWidth = UITheme.scaled(72f);
+                float speedSectionWidth = ImGui.calcTextSize(speedLabelText).x + speedComboWidth + UITheme.scaled(28f);
+                float remainingForScrubberAfterReserve = Math.max(0f, remainingForScrubber - speedSectionWidth);
+
+                if (remainingForScrubberAfterReserve > UITheme.scaled(SCRUBBER_MIN_REMAINING_WIDTH)) {
+                    ImGui.alignTextToFramePadding();
+                    ImGui.textDisabled(tr(DirectorLang.Timeline.SCRUB_LABEL));
+                    ImGui.sameLine();
+
+                    float duration = model.getDuration();
+                    tempCurrentTime[0] = Math.max(0f, Math.min(duration, model.getCurrentTime()));
+
+                    float scrubberWidth = Math.min(
+                            remainingForScrubberAfterReserve - UITheme.scaled(SCRUBBER_RIGHT_MARGIN),
+                            UITheme.scaled(SCRUBBER_MAX_WIDTH)
+                    );
+
+                    ImGui.pushItemWidth(scrubberWidth);
+                    try {
+                        if (scrubField.slider("##timePosition", tempCurrentTime, 0f, duration)) {
+                            seekToTime(tempCurrentTime[0]);
+                        }
+                        scrubField.showTooltip(tr(DirectorLang.Timeline.SCRUB_TOOLTIP) + "\n"
+                                + tr(DirectorLang.Timeline.TIMECODE_EDIT_HINT), 0f, duration);
+                    } finally {
+                        ImGui.popItemWidth();
+                    }
+                    renderSeparator();
+                }
+
+                // ===== 播放速度预设（最右侧，支持非预设自定义倍速准确显示）=====
+                ImGui.alignTextToFramePadding();
+                ImGui.textDisabled(speedLabelText);
+                ImGui.sameLine();
+
+                float currentSpeed = model.getPlaybackSpeed();
+                String speedPreview = formatSpeedPreview(currentSpeed);
+                ImGui.pushItemWidth(speedComboWidth);
+                try {
+                    if (ImGui.beginCombo("##playSpeedPreset", speedPreview)) {
+                        try {
+                            for (int i = 0; i < SPEED_LABELS.length; i++) {
+                                boolean selected = Math.abs(currentSpeed - SPEED_VALUES[i]) < 0.001f;
+                                if (ImGui.selectable(SPEED_LABELS[i], selected)) {
+                                    float newSpeed = SPEED_VALUES[i];
+                                    if (commands != null && commands.playback() != null) {
+                                        commands.playback().setPlaybackSpeed(newSpeed);
+                                    } else {
+                                        model.setPlaybackSpeed(newSpeed);
+                                    }
+                                }
+                                if (selected) {
+                                    ImGui.setItemDefaultFocus();
+                                }
+                            }
+                        } finally {
+                            ImGui.endCombo();
+                        }
+                    }
+                } finally {
+                    ImGui.popItemWidth();
+                }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip(tr(DirectorLang.Timeline.SPEED_TOOLTIP));
+                }
+            } finally {
+                ImGui.popStyleVar(2);
             }
-            
-            scrubField.showTooltip(tr(DirectorLang.Timeline.SCRUB_TOOLTIP) + "\n"
-                    + tr(DirectorLang.Timeline.TIMECODE_EDIT_HINT), 0f, duration);
-            
-            ImGui.popItemWidth();
-        }
-
-        // ===== 播放速度预设（最右侧）=====
-        ImGui.sameLine();
-        renderSeparator();
-        ImGui.sameLine();
-        ImGui.alignTextToFramePadding();
-        ImGui.textDisabled(tr(DirectorLang.Timeline.SPEED_LABEL));
-        ImGui.sameLine();
-
-        String[] speedLabels = new String[] { "0.5x", "1x", "2x", "3x" };
-        float currentSpeed = model.getPlaybackSpeed();
-        int speedIdx = (Math.abs(currentSpeed - 0.5f) < 0.001f) ? 0
-                : (Math.abs(currentSpeed - 1.0f) < 0.001f) ? 1
-                : (Math.abs(currentSpeed - 2.0f) < 0.001f) ? 2
-                : (Math.abs(currentSpeed - 3.0f) < 0.001f) ? 3
-                : 1; // 默认回到 1x
-
-        imgui.type.ImInt speedBuf = new imgui.type.ImInt(speedIdx);
-        ImGui.pushItemWidth(70f);
-        if (ImGui.combo("##playSpeedPreset", speedBuf, speedLabels)) {
-            float newSpeed = switch (speedBuf.get()) {
-                case 0 -> 0.5f;
-                case 2 -> 2.0f;
-                case 3 -> 3.0f;
-                default -> 1.0f;
-            };
-            // ⭐ Facade 架构：通过 Facade 统一控制播放速度
-            if (commands != null && commands.playback() != null) {
-                commands.playback().setPlaybackSpeed(newSpeed);
-            } else {
-                // 降级方案：直接调用 model（向后兼容）
-                model.setPlaybackSpeed(newSpeed);
-            }
-        }
-        ImGui.popItemWidth();
-        if (ImGui.isItemHovered()) {
-            ImGui.setTooltip(tr(DirectorLang.Timeline.SPEED_TOOLTIP));
-        }
-
-        ImGui.popStyleVar(2);
         } finally {
-            if (exporting) ImGui.endDisabled();
+            ImGui.endDisabled();
         }
+    }
+
+    private static String formatSpeedPreview(float speed) {
+        for (int i = 0; i < SPEED_VALUES.length; i++) {
+            if (Math.abs(speed - SPEED_VALUES[i]) < 0.001f) {
+                return SPEED_LABELS[i];
+            }
+        }
+        return String.format(Locale.ROOT, "%.2gx", speed);
+    }
+
+    private void seekToTime(float time) {
+        float clamped = Math.max(0f, Math.min(model.getDuration(), time));
+        if (commands != null && commands.playback() != null) {
+            commands.playback().seek(clamped);
+        } else {
+            model.setCurrentTime(clamped);
+            com.director.timeline.playback.block.TimelineClipBlockController.getInstance().update();
+        }
+        ensurePlayheadVisible();
     }
     
     /**
@@ -498,28 +538,41 @@ public class TimelineControlBar {
      */
     private void renderSnapTargetsPopup() {
         if (!ImGui.beginPopup("##directorSnapTargets")) return;
-        var settings = model.getSnapSettings();
-        ImBoolean grid = new ImBoolean(settings.isSnapToGrid());
-        if (ImGui.checkbox(tr(DirectorLang.SystemDialog.TimelineSettings.SNAP_TO_GRID), grid)) {
-            settings.setSnapToGrid(grid.get());
+        try {
+            if (!model.isSnappingEnabled()) {
+                InlineNotice.draw(InlineNotice.Level.INFO, "当前吸附总开关已关闭，开启后以下规则生效");
+                ImGui.spacing();
+            }
+            var settings = model.getSnapSettings();
+            boolean gridEnabled = settings.isSnapToGrid();
+            if (ImGui.checkbox(tr(DirectorLang.SystemDialog.TimelineSettings.SNAP_TO_GRID), gridEnabled)) {
+                gridEnabled = !gridEnabled;
+                settings.setSnapToGrid(gridEnabled);
+            }
+            ImGui.beginDisabled(!gridEnabled);
+            try {
+                tempSnapFloat[0] = settings.getGridInterval();
+                if (ImGui.dragFloat(tr(DirectorLang.SystemDialog.TimelineSettings.GRID_INTERVAL), tempSnapFloat, 0.01f, 0.001f, 10f, "%.3f")) {
+                    settings.setGridInterval(tempSnapFloat[0]);
+                }
+            } finally {
+                ImGui.endDisabled();
+            }
+            boolean edgesEnabled = settings.isSnapToClipEdges();
+            if (ImGui.checkbox(tr(DirectorLang.SystemDialog.TimelineSettings.SNAP_TO_CLIP_EDGES), edgesEnabled)) {
+                settings.setSnapToClipEdges(!edgesEnabled);
+            }
+            boolean keysEnabled = settings.isSnapToKeyframes();
+            if (ImGui.checkbox(tr(DirectorLang.SystemDialog.TimelineSettings.SNAP_TO_KEYFRAMES), keysEnabled)) {
+                settings.setSnapToKeyframes(!keysEnabled);
+            }
+            tempSnapFloat[0] = settings.getPixelThreshold();
+            if (ImGui.dragFloat(tr(DirectorLang.SystemDialog.TimelineSettings.PIXEL_THRESHOLD), tempSnapFloat, 1f, 1f, 50f, "%.0f")) {
+                settings.setPixelThreshold(tempSnapFloat[0]);
+            }
+        } finally {
+            ImGui.endPopup();
         }
-        float[] interval = {settings.getGridInterval()};
-        if (ImGui.dragFloat(tr(DirectorLang.SystemDialog.TimelineSettings.GRID_INTERVAL), interval, 0.01f, 0.001f, 10f, "%.3f")) {
-            settings.setGridInterval(interval[0]);
-        }
-        ImBoolean edges = new ImBoolean(settings.isSnapToClipEdges());
-        if (ImGui.checkbox(tr(DirectorLang.SystemDialog.TimelineSettings.SNAP_TO_CLIP_EDGES), edges)) {
-            settings.setSnapToClipEdges(edges.get());
-        }
-        ImBoolean keys = new ImBoolean(settings.isSnapToKeyframes());
-        if (ImGui.checkbox(tr(DirectorLang.SystemDialog.TimelineSettings.SNAP_TO_KEYFRAMES), keys)) {
-            settings.setSnapToKeyframes(keys.get());
-        }
-        float[] threshold = {settings.getPixelThreshold()};
-        if (ImGui.dragFloat(tr(DirectorLang.SystemDialog.TimelineSettings.PIXEL_THRESHOLD), threshold, 1f, 1f, 50f, "%.0f")) {
-            settings.setPixelThreshold(threshold[0]);
-        }
-        ImGui.endPopup();
     }
 
     private void renderToolToggle(String label, boolean open, Runnable action) {
@@ -527,8 +580,11 @@ public class TimelineControlBar {
             float[] color = UITheme.toFloatArrayPublic(UITheme.DarkTheme.BUTTON_ACTIVE);
             ImGui.pushStyleColor(ImGuiCol.Button, color[0], color[1], color[2], color[3]);
         }
-        if (ImGui.button(label, 0, UITheme.Spacing.BUTTON_HEIGHT)) action.run();
-        if (open) ImGui.popStyleColor();
+        try {
+            if (ImGui.button(label, 0, UITheme.Spacing.BUTTON_HEIGHT)) action.run();
+        } finally {
+            if (open) ImGui.popStyleColor();
+        }
     }
 
     private void renderSeparator() {
@@ -565,14 +621,13 @@ public class TimelineControlBar {
         // 注意：在 ControlBar 渲染结束时调用此方法，getContentRegionAvailX 可能不准确，
         // 因为我们在同一行。更稳健的方法是使用 WindowWidth - LabelWidth。
         float winW = ImGui.getWindowWidth();
-        float contentW = winW - leftLabelWidth - SCROLLBAR_WIDTH_ESTIMATE; // 减去滚动条大致宽度
+        float contentW = winW - leftLabelWidth - UITheme.scaled(SCROLLBAR_WIDTH_ESTIMATE);
         
         if (contentW <= 0) {
             return;
         }
         
         // 5. 调用导航处理器进行滚动
-        // 使用与播放时相同的边距
-        navigationHandler.ensurePlayheadVisible(contentX, contentW, PLAYHEAD_AUTO_FOLLOW_MARGIN);
+        navigationHandler.ensurePlayheadVisible(contentX, contentW, UITheme.scaled(PLAYHEAD_AUTO_FOLLOW_MARGIN));
     }
 }
