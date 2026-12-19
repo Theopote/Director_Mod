@@ -45,6 +45,11 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
             (actorId, time) -> com.director.actor.runtime.ActorRuntimeController.getInstance()
                     .sampleHistoricalActorEye(actorId, time));
 
+    /** Package-visible for DIR-027-R01/R04 mode-lifecycle tests. */
+    CameraTrackSampler sampler() {
+        return sampler;
+    }
+
     /** 用于 UI / 世界渲染的路径采样管理 */
     private final TimelineCameraPathManager pathManager = new TimelineCameraPathManager();
 
@@ -406,10 +411,10 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         var cut = resolveCameraCut(sampleTime);
         if (isValidTrack(cut.track()) && (playing || scrubbing || previewing)) {
             ensureCameraDataBuilt(cut);
-            // Scrub / static preview must not borrow Minecraft free-look as PathClip entry.
-            if (scrubbing || (previewing && !playing)) {
-                sampler.setAllowRuntimeSeed(false);
-            }
+            // Derive each frame from mode — do not sticky-close after scrub (DIR-027-R01).
+            // Scheduled cuts / static preview / scrub never borrow free-look; live play may.
+            boolean allowRuntimeSeed = playing && !scrubbing && !cut.scheduled();
+            sampler.setAllowRuntimeSeed(allowRuntimeSeed);
             if (playing || scrubbing) {
                 sampled = sampler.tick(timelineModel).orElse(null);
             } else {
@@ -553,6 +558,7 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
 
         var cut = resolveCameraCut(timeSeconds);
         ensureCameraDataBuilt(cut);
+        // Static preview is offline-deterministic; never sticky-alter play permissions alone.
         sampler.setAllowRuntimeSeed(false);
         this.previewSample = applySampleAtTime(timeSeconds).orElse(null);
 
@@ -654,6 +660,8 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         clearPreviewState();
         var cut = resolveCameraCut(timeSeconds);
         ensureCameraDataBuilt(cut);
+        // Export frames are offline-deterministic — never borrow free-look entry seeds.
+        sampler.setAllowRuntimeSeed(false);
         CameraSample sample = isValidTrack(cut.track()) ? sampler.sample(timeSeconds).orElse(null) : null;
         var runtime = CameraRuntime.getInstance();
         if (sample == null) {

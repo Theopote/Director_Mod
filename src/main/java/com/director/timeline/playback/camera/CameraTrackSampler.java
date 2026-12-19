@@ -64,13 +64,19 @@ public final class CameraTrackSampler {
 
     /** ⭐ 是否正在接管摄像机控制权（用于 tick() 状态管理） */
     private boolean active = false;
-    private final Map<CameraPathClip, CameraPathEnterContext> entries = new IdentityHashMap<>();
+    /** Deterministic project/cut seeds vs temporary Minecraft free-look seeds (DIR-027-R02). */
+    enum EntrySource { DETERMINISTIC, RUNTIME }
+
+    private record EnterCache(CameraPathEnterContext context, EntrySource source) {}
+
+    private final Map<CameraPathClip, EnterCache> entries = new IdentityHashMap<>();
     private final Set<CameraPathClip> resolving = Collections.newSetFromMap(new IdentityHashMap<>());
     private CameraSample entrySeed;
+    private EntrySource entrySeedSource;
     private boolean allowRuntimeSeed=true;
     public void resetPathState() {
         entries.clear(); resolving.clear(); lastActivePathClip = null;
-        entryOrientationClip = null; lastSample = null; entrySeed = null;
+        entryOrientationClip = null; lastSample = null; entrySeed = null; entrySeedSource = null;
     }
 
     private final DoubleSupplier defaultFov;
@@ -137,6 +143,7 @@ public final class CameraTrackSampler {
     public void onStop() {
         entries.clear();
         entrySeed = null;
+        entrySeedSource = null;
         lastActivePathClip = null;
         entryOrientationClip = null;
         // Keep the previous sample for orientation fallback.
@@ -226,6 +233,7 @@ public final class CameraTrackSampler {
     void setScheduledEntry(boolean scheduled, CameraSample seed) {
         allowRuntimeSeed = !scheduled;
         entrySeed = seed;
+        entrySeedSource = seed == null ? null : EntrySource.DETERMINISTIC;
         lastSample = null;
         entries.clear();
         lastActivePathClip = null;
@@ -233,20 +241,45 @@ public final class CameraTrackSampler {
     }
 
     /**
-     * Toggle runtime entry-seed policy without clearing PathClip enter caches.
-     * Scrubbing / static preview should disable player-camera fallback (DIR-027-01).
+     * Apply runtime entry-seed policy for the current sampling mode.
+     * Transitioning to {@code false} drops RUNTIME caches/seeds once — not every frame.
      */
     void setAllowRuntimeSeed(boolean allow) {
+        if (this.allowRuntimeSeed == allow) {
+            return;
+        }
         this.allowRuntimeSeed = allow;
+        if (!allow) {
+            discardRuntimeEntryState();
+        }
     }
 
     boolean allowsRuntimeSeed() {
         return allowRuntimeSeed;
     }
 
+    EntrySource entrySeedSource() {
+        return entrySeedSource;
+    }
+
+    /** Drop temporary free-look seeds/caches; keep deterministic cut/keyframe entries. */
+    private void discardRuntimeEntryState() {
+        if (entrySeedSource == EntrySource.RUNTIME) {
+            entrySeed = null;
+            entrySeedSource = null;
+        }
+        entries.entrySet().removeIf(e -> e.getValue().source() == EntrySource.RUNTIME);
+        // Force re-enter so PathClip.onEnter cannot keep a RUNTIME-aligned start pose.
+        lastActivePathClip = null;
+        entryOrientationClip = null;
+    }
+
     /** Query on detached clips/keys; never consumes playback entry state or current camera. */
     public Optional<CameraSample> sampleSnapshot(TimelineTrack source,Collection<CameraKeyframe> frames,float time) {
-        return sampleSnapshot(source, frames, time, source == cameraTrack ? entrySeed : null);
+        // Only deterministic scheduled/cut seeds may cross into snapshot (DIR-027-R03).
+        CameraSample seed = source == cameraTrack && entrySeedSource == EntrySource.DETERMINISTIC
+                ? entrySeed : null;
+        return sampleSnapshot(source, frames, time, seed);
     }
 
     Optional<CameraSample> sampleSnapshot(TimelineTrack source, Collection<CameraKeyframe> frames,
@@ -276,7 +309,9 @@ public final class CameraTrackSampler {
         }
         var query=new CameraTrackSampler(defaultFov, actorEyeAt);query.setCameraTrack(track);
         query.setKeyframes(frames.stream().map(CameraKeyframe::copy).toList());
-        query.entrySeed=seed;query.allowRuntimeSeed=false;
+        query.entrySeed = seed;
+        query.entrySeedSource = seed == null ? null : EntrySource.DETERMINISTIC;
+        query.allowRuntimeSeed = false;
         return query.sample(time);
     }
 
@@ -557,7 +592,13 @@ public final class CameraTrackSampler {
     private CameraPathEnterContext resolvePathClipEnterContext(CameraPathClip enteringClip) {
         if (enteringClip == null) return null;
         var cached = entries.get(enteringClip);
-        if (cached != null) return cached;
+        if (cached != null) {
+            if (cached.source() == EntrySource.RUNTIME && !allowRuntimeSeed) {
+                entries.remove(enteringClip);
+            } else {
+                return cached.context();
+            }
+        }
         if (!resolving.add(enteringClip)) return null;
         try {
             float entryTime = enteringClip.getStartTime();
@@ -578,32 +619,43 @@ public final class CameraTrackSampler {
                 }
             }
             Optional<CameraSample> before = Optional.empty();
+            EntrySource source = EntrySource.DETERMINISTIC;
             if (previous != null && previous != enteringClip
                     && previous.getStartTime() < entryTime) {
                 before = samplePredecessorAt(predecessorSampleTime, previous);
+                if (before.isPresent()) {
+                    var prev = entries.get(previous);
+                    // Predecessor that itself needed RUNTIME must not become a "deterministic" entry.
+                    source = prev != null ? prev.source() : EntrySource.DETERMINISTIC;
+                }
             }
-            if (before.isEmpty() && !keyframes.isEmpty()) before = pathManager.sample(entryTime);
-            CameraSample seed = before.orElseGet(() -> {
-                if (entrySeed != null) {
-                    return entrySeed;
-                }
-                if (!allowRuntimeSeed) {
+            if (before.isEmpty() && !keyframes.isEmpty()) {
+                before = pathManager.sample(entryTime);
+                source = EntrySource.DETERMINISTIC;
+            }
+            CameraSample seed = before.orElse(null);
+            if (seed == null) {
+                if (entrySeed != null
+                        && (entrySeedSource != EntrySource.RUNTIME || allowRuntimeSeed)) {
+                    seed = entrySeed;
+                    source = entrySeedSource == null ? EntrySource.DETERMINISTIC : entrySeedSource;
+                } else if (allowRuntimeSeed) {
+                    // Live sequential play may align relative PathClips to the current camera
+                    // (including an explicit EMPTY sample). Never invent EMPTY when null.
+                    var sample = CameraRuntime.getInstance().getCurrentSample();
+                    if (sample == null) {
+                        return null;
+                    }
+                    entrySeed = sample;
+                    entrySeedSource = EntrySource.RUNTIME;
+                    seed = entrySeed;
+                    source = EntrySource.RUNTIME;
+                } else {
                     return null;
                 }
-                // Live sequential play may align relative PathClips to the current camera
-                // (including an explicit EMPTY sample). Scrub / snapshot / scheduled offline
-                // paths set allowRuntimeSeed=false so this branch never runs — and we never
-                // invent EMPTY when getCurrentSample() is null.
-                var sample = CameraRuntime.getInstance().getCurrentSample();
-                if (sample == null) {
-                    return null;
-                }
-                entrySeed = sample;
-                return entrySeed;
-            });
-            if(seed==null) return null;
+            }
             var ctx = new CameraPathEnterContext(seed.position(), seed.yaw(), seed.pitch());
-            entries.put(enteringClip, ctx);
+            entries.put(enteringClip, new EnterCache(ctx, source));
             return ctx;
         } finally { resolving.remove(enteringClip); }
     }
