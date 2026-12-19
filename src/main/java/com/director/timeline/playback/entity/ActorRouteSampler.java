@@ -12,7 +12,12 @@ import java.util.List;
  */
 public final class ActorRouteSampler {
 
-    private static final int CURVE_SAMPLES_PER_SEGMENT = 12;
+    /** Floor / ceiling for adaptive curve discretization (DIR-026-05). */
+    private static final int MIN_CURVE_SAMPLES_PER_SEGMENT = 8;
+    private static final int MAX_CURVE_SAMPLES_PER_SEGMENT = 48;
+    /** Legacy density used as the baseline for short, gentle segments. */
+    private static final int BASE_CURVE_SAMPLES_PER_SEGMENT = 12;
+    private static final float TARGET_SAMPLES_PER_BLOCK = 0.5f;
     private static final float MIN_SEGMENT_LENGTH = 1.0e-6f;
 
     private ActorRouteSampler() {
@@ -150,12 +155,13 @@ public final class ActorRouteSampler {
         for (int i = 0; i < waypoints.size() - 1; i++) {
             Vector3f from = waypoints.get(i);
             Vector3f to = waypoints.get(i + 1);
-            int samples = i == waypoints.size() - 2 ? CURVE_SAMPLES_PER_SEGMENT + 1 : CURVE_SAMPLES_PER_SEGMENT;
+            int density = samplesForSegment(from.distance(to), 0f);
+            int samples = i == waypoints.size() - 2 ? density + 1 : density;
             for (int s = 0; s < samples; s++) {
                 if (i > 0 && s == 0) {
                     continue;
                 }
-                float t = s / (float) CURVE_SAMPLES_PER_SEGMENT;
+                float t = s / (float) density;
                 float eased = t * t * (3.0f - 2.0f * t);
                 result.add(new Vec3d(
                         from.x + (to.x - from.x) * eased,
@@ -174,16 +180,34 @@ public final class ActorRouteSampler {
             Vector3f p1 = waypoints.get(i);
             Vector3f p2 = waypoints.get(i + 1);
             Vector3f p3 = waypoints.get(Math.min(waypoints.size() - 1, i + 2));
-            int samples = i == waypoints.size() - 2 ? CURVE_SAMPLES_PER_SEGMENT + 1 : CURVE_SAMPLES_PER_SEGMENT;
+            float chord = p1.distance(p2);
+            Vec3d mid = catmullRom(p0, p1, p2, p3, 0.5f);
+            float bend = (float) mid.distanceTo(new Vec3d(
+                    (p1.x + p2.x) * 0.5, (p1.y + p2.y) * 0.5, (p1.z + p2.z) * 0.5));
+            int density = samplesForSegment(chord, bend);
+            int samples = i == waypoints.size() - 2 ? density + 1 : density;
             for (int s = 0; s < samples; s++) {
                 if (i > 0 && s == 0) {
                     continue;
                 }
-                float t = s / (float) CURVE_SAMPLES_PER_SEGMENT;
+                float t = s / (float) density;
                 result.add(catmullRom(p0, p1, p2, p3, t));
             }
         }
         return result;
+    }
+
+    /**
+     * Adaptive density: short gentle segments stay near the legacy 12-sample baseline;
+     * long or sharply bent segments densify up to {@link #MAX_CURVE_SAMPLES_PER_SEGMENT}.
+     */
+    static int samplesForSegment(float chordLength, float midChordBend) {
+        float length = Math.max(0f, chordLength);
+        float bend = Math.max(0f, midChordBend);
+        int byLength = Math.round(length * TARGET_SAMPLES_PER_BLOCK);
+        int byBend = Math.round(bend * 6f);
+        int density = Math.max(BASE_CURVE_SAMPLES_PER_SEGMENT, Math.max(byLength, byBend));
+        return Math.clamp(density, MIN_CURVE_SAMPLES_PER_SEGMENT, MAX_CURVE_SAMPLES_PER_SEGMENT);
     }
 
     private static Vec3d catmullRom(Vector3f p0, Vector3f p1, Vector3f p2, Vector3f p3, float t) {

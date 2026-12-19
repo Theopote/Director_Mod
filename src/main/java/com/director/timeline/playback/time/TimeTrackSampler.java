@@ -56,7 +56,9 @@ public final class TimeTrackSampler {
         keyframes.clear();
         if (frames != null && !frames.isEmpty()) {
             keyframes.addAll(frames);
-            keyframes.sort(Comparator.comparingDouble(TimeKeyframe::getTime));
+            keyframes.sort(Comparator
+                    .comparingDouble(TimeKeyframe::getTime)
+                    .thenComparing(k -> String.valueOf(k.getId())));
             if (LOGGER.isDebugEnabled()) {
                 LOGGER.debug("[TimeTrackSampler] 关键帧数量: {}", keyframes.size());
             }
@@ -77,6 +79,7 @@ public final class TimeTrackSampler {
      * @return 如果成功采样则返回 TimeSample，否则返回 empty
      */
     public Optional<TimeSample> sample(float timeSeconds) {
+        timeSeconds = com.director.timeline.playback.KeyframeSamplingSupport.sanitizeSampleTime(timeSeconds);
         if (keyframes.isEmpty()) {
             return Optional.empty();
         }
@@ -85,7 +88,7 @@ public final class TimeTrackSampler {
             return Optional.of(toSample(keyframes.getFirst()));
         }
 
-        // 找到 time 所在的关键帧区间 [prev, next]
+        // Half-open [prev, next): last key with time <= t is left; first with time > t is right.
         TimeKeyframe a = null, b = null;
         for (TimeKeyframe k : keyframes) {
             if (k.getTime() <= timeSeconds) {

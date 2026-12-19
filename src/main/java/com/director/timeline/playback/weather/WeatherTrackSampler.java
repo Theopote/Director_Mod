@@ -64,7 +64,10 @@ public class WeatherTrackSampler {
                 list.add(wk);
             }
         }
-        list.sort(Comparator.comparingDouble(WeatherKeyframe::getTime));
+        // Time then stable id: duplicate times keep deterministic order across save/load.
+        list.sort(Comparator
+                .comparingDouble(WeatherKeyframe::getTime)
+                .thenComparing(k -> k.getId().toString()));
         this.keyframes = list;
         this.effects = new WeatherEffectSampler(this);
     }
@@ -105,6 +108,8 @@ public class WeatherTrackSampler {
      * @return 天气采样结果
      */
     public WeatherSample sampleAt(float timeSeconds) {
+        timeSeconds = com.director.timeline.playback.KeyframeSamplingSupport.sanitizeSampleTime(timeSeconds);
+
         // 0) 无关键帧 → 返回默认晴天
         if (keyframes.isEmpty()) {
             return defaultClearWeather();
@@ -115,7 +120,7 @@ public class WeatherTrackSampler {
             return toSample(keyframes.getFirst());
         }
 
-        // 2) 找到时间段 [kfA, kfB]
+        // 2) 找到时间段 [kfA, kfB)
         WeatherKeyframe kfA = keyframes.getFirst();
         WeatherKeyframe kfB = keyframes.getLast();
 
@@ -124,17 +129,18 @@ public class WeatherTrackSampler {
             return toSample(kfA);
         }
 
-        // 如果时间在最后
+        // 如果时间在最后（含精确命中末关键帧）
         if (timeSeconds >= kfB.getTime()) {
             return toSample(kfB);
         }
 
-        // 遍历查找区段
+        // 半开区间 [a, b)：精确命中中间关键帧时落入以该帧为左端的下一段
         for (int i = 0; i < keyframes.size() - 1; i++) {
             WeatherKeyframe a = keyframes.get(i);
             WeatherKeyframe b = keyframes.get(i + 1);
 
-            if (timeSeconds >= a.getTime() && timeSeconds <= b.getTime()) {
+            if (com.director.timeline.playback.KeyframeSamplingSupport.inHalfOpen(
+                    timeSeconds, a.getTime(), b.getTime())) {
                 return interpolateBetween(a, b, timeSeconds);
             }
         }

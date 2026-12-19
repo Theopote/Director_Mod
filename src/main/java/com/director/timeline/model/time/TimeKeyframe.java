@@ -30,16 +30,17 @@ public class TimeKeyframe implements TimelineSelectable {
      * <ul>
      *   <li>DEFAULT：使用轨道默认插值类型</li>
      *   <li>LINEAR：线性插值</li>
-     *   <li>CATMULL_ROM：运行时映射为 smoothstep 缓动（历史命名；非几何 Catmull-Rom 样条）</li>
-     *   <li>BEZIER：贝塞尔曲线插值</li>
-     *   <li>STEP：阶梯插值（保持值）</li>
+     *   <li>CATMULL_ROM：历史序列化名；运行时为 smoothstep 缓动（非几何 Catmull-Rom 样条）</li>
+     *   <li>BEZIER：历史序列化名；运行时为 smootherstep 五次缓动（非可控点 Bézier）</li>
+     *   <li>STEP：阶梯插值（保持左关键帧直到下一关键帧）</li>
      * </ul>
+     * <p>枚举常量名保持不变，以免破坏旧工程文件。
      */
     public enum TimeInterpolation {
         DEFAULT,      // 使用轨道默认类型
         LINEAR,       // 线性插值
-        CATMULL_ROM,  // Catmull-Rom 样条插值
-        BEZIER,       // 贝塞尔曲线插值
+        CATMULL_ROM,  // UI: 平滑(Smoothstep)；持久化名仍为 CATMULL_ROM
+        BEZIER,       // UI: 更平滑(Smootherstep)；持久化名仍为 BEZIER
         STEP          // 阶梯插值（保持值）
     }
     

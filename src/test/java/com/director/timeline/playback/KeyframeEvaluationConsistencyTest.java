@@ -122,6 +122,22 @@ class KeyframeEvaluationConsistencyTest {
     }
 
     @Test
+    void timeTrackBezierLabelUsesSmootherstepNotLinear() {
+        var k0 = new TimeKeyframe("a", 0f);
+        k0.setWorldTimeTicks(0L);
+        k0.setPathInterpolation(TimeKeyframe.TimeInterpolation.BEZIER);
+        var k1 = new TimeKeyframe("b", 10f);
+        k1.setWorldTimeTicks(1000L);
+
+        var sampler = new TimeTrackSampler();
+        sampler.setKeyframes(List.of(k0, k1));
+        // smootherstep(0.25)=0.103515625 — below linear 0.25
+        double atQuarter = sampler.sample(2.5f).orElseThrow().getWorldTimeOfDay();
+        assertTrue(atQuarter < 250.0, "smootherstep should lag linear early in the segment: " + atQuarter);
+        assertTrue(atQuarter > 50.0);
+    }
+
+    @Test
     void voxelPoseInterpolationPreservesMultiTurnYaw() {
         var a = new VoxelGraphic.Pose(0, 0, 0, 0f, 1f);
         var b = new VoxelGraphic.Pose(0, 0, 0, 720f, 1f);

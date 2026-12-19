@@ -101,21 +101,29 @@ public class SeasonTrackSampler {
             return toSample(keyframes.getFirst());
         }
 
-        // 找到 kf0 <= time <= kf1
+        // Half-open [kf0, kf1); exact middle key becomes left of the next segment.
         SeasonKeyframe kf0 = keyframes.getFirst();
         SeasonKeyframe kf1 = keyframes.getLast();
+
+        if (timeSeconds <= kf0.getTime()) {
+            return toSample(kf0);
+        }
+        if (timeSeconds >= kf1.getTime()) {
+            return toSample(kf1);
+        }
 
         for (int i = 0; i < keyframes.size() - 1; i++) {
             SeasonKeyframe a = keyframes.get(i);
             SeasonKeyframe b = keyframes.get(i + 1);
-            if (timeSeconds >= a.getTime() && timeSeconds <= b.getTime()) {
+            if (com.director.timeline.playback.KeyframeSamplingSupport.inHalfOpen(
+                    timeSeconds, a.getTime(), b.getTime())) {
                 kf0 = a;
                 kf1 = b;
                 break;
             }
         }
 
-        // 边界处理
+        // Zero-length / duplicate-time fallback
         if (timeSeconds <= kf0.getTime()) {
             return toSample(kf0);
         }

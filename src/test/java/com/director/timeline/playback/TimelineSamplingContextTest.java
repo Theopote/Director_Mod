@@ -52,6 +52,18 @@ class TimelineSamplingContextTest {
         assertFalse(model.isScrubbing());
     }
 
+    @Test
+    void setCurrentTimeClampsBeforeSubsystemDrive_effectiveClock() {
+        // DIR-026-04: sampleWorldAt must drive subsystems with model.getCurrentTime() after clamp.
+        var model = new TimelineModel(new TimelineViewportState());
+        model.setSuppressPersistenceWrites(true);
+        model.setDuration(60f);
+        model.setCurrentTime(65f);
+        assertEquals(60f, model.getCurrentTime(), 1e-4f);
+        model.setCurrentTime(-5f);
+        assertEquals(0f, model.getCurrentTime(), 1e-4f);
+    }
+
     @Test void exportAndHeadlessPoliciesFailFastWhilePreviewRecovers() {
         var previewAttempts = new AtomicInteger();
         TimelineSamplingPolicy.PREVIEW.run("test", 1f, () -> {

@@ -149,8 +149,9 @@ public class WeatherSample {
             return;
         }
 
+        // Hold left key for the whole half-open [a,b). Exact time b is sampled as the next left key.
         if (interpolation == TimelineInterpolation.STEP) {
-            copyFrom(t < 1f ? a : b);
+            copyFrom(a);
             return;
         }
 

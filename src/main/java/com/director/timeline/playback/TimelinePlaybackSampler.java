@@ -56,9 +56,11 @@ public final class TimelinePlaybackSampler {
                     ? HeadlessPlaybackState.captureAndSuspend(model) : null;
             try {
                 model.setCurrentTime(timeSeconds);
-                driveSubsystems(timeSeconds, policy);
-                policy.run("点光源", timeSeconds, () -> com.director.lighting.PointLightRuntime.update(model));
-                policy.run("方块片段", timeSeconds, () -> TimelineClipBlockController.getInstance().update());
+                // Use the model clock after clamp — never drive subsystems with a pre-clamp value.
+                float effectiveTime = model.getCurrentTime();
+                driveSubsystems(effectiveTime, policy);
+                policy.run("点光源", effectiveTime, () -> com.director.lighting.PointLightRuntime.update(model));
+                policy.run("方块片段", effectiveTime, () -> TimelineClipBlockController.getInstance().update());
             } finally {
                 if (headlessState != null) headlessState.restore(model);
             }

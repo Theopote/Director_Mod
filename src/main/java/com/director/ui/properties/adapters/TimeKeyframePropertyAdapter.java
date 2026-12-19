@@ -55,8 +55,8 @@ public class TimeKeyframePropertyAdapter implements IPropertyAdapter<TimeKeyfram
             labels[i] = switch (types[i]) {
                 case DEFAULT -> "默认（跟随轨道）";
                 case LINEAR -> "线性";
-                case CATMULL_ROM -> "平滑（Catmull-Rom）";
-                case BEZIER -> "贝塞尔曲线";
+                case CATMULL_ROM -> "平滑（Smoothstep）";
+                case BEZIER -> "更平滑（Smootherstep）";
                 case STEP -> "阶梯";
             };
         }
