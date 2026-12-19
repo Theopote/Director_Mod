@@ -864,6 +864,11 @@ public class SeasonSnowManager {
         this.lastGeometryScanCenter = null;
         cancelGeometryScan();
         scanWindow.clear();
+
+        // Snapshot before clearing — melt may have dropped snowMap ownership while server still
+        // holds breakable SNOW written by contaminated container visibility restores.
+        java.util.HashSet<BlockPos> purgeTargets = new java.util.HashSet<>(sessionTouched);
+        purgeTargets.addAll(snowMap.keySet());
         
         // DIR-036-01: restore any tracked snow regardless of layer drift / displaced flag.
         // Do not require exact layer match. Do not rewrite non-snow (container may still own AIR).
@@ -879,10 +884,10 @@ public class SeasonSnowManager {
                 if (!shouldRestoreOwnedSnow(actual, rec)) continue;
                 applyingSeasonBlocks = true;
                 try {
-                    if (originalState != null) {
+                    if (originalState != null && !originalState.isOf(Blocks.SNOW)) {
                         world.setBlockState(pos, originalState, 3);
                     } else {
-                        world.removeBlock(pos, false);
+                        world.setBlockState(pos, Blocks.AIR.getDefaultState(), 3);
                     }
                 } finally {
                     applyingSeasonBlocks = false;
@@ -892,6 +897,10 @@ public class SeasonSnowManager {
                 LOGGER.warn("[SeasonSnowManager] 恢复方块失败: {}", pos, e);
             }
         }
+
+        // DIR-038-01: also strip leftover session snow that melt already untracked from snowMap.
+        restoredCount += purgeSessionSnowBlocks(world, purgeTargets);
+        scheduleIntegratedServerSnowPurge(world, purgeTargets);
         
         snowMap.clear();
         snowByColumn.clear();
@@ -904,6 +913,69 @@ public class SeasonSnowManager {
         } else {
             LOGGER.debug("[SeasonSnowManager] 无需恢复积雪");
         }
+    }
+
+    /** Clear SNOW at session-touched cells on a world (client or server). */
+    private int purgeSessionSnowBlocks(net.minecraft.world.World world, java.util.Set<BlockPos> positions) {
+        if (world == null || positions == null || positions.isEmpty()) {
+            return 0;
+        }
+        int cleared = 0;
+        applyingSeasonBlocks = true;
+        try {
+            for (BlockPos pos : positions) {
+                if (pos == null) continue;
+                try {
+                    if (!world.getChunkManager().isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) continue;
+                    if (!world.getBlockState(pos).isOf(Blocks.SNOW)) continue;
+                    world.setBlockState(pos, Blocks.AIR.getDefaultState(), 3);
+                    cleared++;
+                } catch (Exception e) {
+                    LOGGER.warn("[SeasonSnowManager] 清除会话积雪失败: {}", pos, e);
+                }
+            }
+        } finally {
+            applyingSeasonBlocks = false;
+        }
+        return cleared;
+    }
+
+    /**
+     * Container visibility writes ServerWorld; LEGACY season writes ClientWorld. On integrated
+     * singleplayer, leftover server SNOW must be purged on the server thread or it stays breakable.
+     */
+    private void scheduleIntegratedServerSnowPurge(ClientWorld clientWorld, java.util.Set<BlockPos> positions) {
+        if (clientWorld == null || positions == null || positions.isEmpty()) {
+            return;
+        }
+        net.minecraft.client.MinecraftClient client = net.minecraft.client.MinecraftClient.getInstance();
+        if (client == null || client.getServer() == null) {
+            return;
+        }
+        net.minecraft.server.MinecraftServer server = client.getServer();
+        net.minecraft.registry.RegistryKey<net.minecraft.world.World> key = clientWorld.getRegistryKey();
+        java.util.Set<BlockPos> copy = java.util.Set.copyOf(positions);
+        server.execute(() -> {
+            net.minecraft.server.world.ServerWorld serverWorld = server.getWorld(key);
+            if (serverWorld == null) {
+                return;
+            }
+            int cleared = 0;
+            for (BlockPos pos : copy) {
+                if (pos == null) continue;
+                try {
+                    if (!serverWorld.getChunkManager().isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) continue;
+                    if (!serverWorld.getBlockState(pos).isOf(Blocks.SNOW)) continue;
+                    serverWorld.setBlockState(pos, Blocks.AIR.getDefaultState(), 3);
+                    cleared++;
+                } catch (Exception e) {
+                    LOGGER.warn("[SeasonSnowManager] 服务端清除会话积雪失败: {}", pos, e);
+                }
+            }
+            if (cleared > 0) {
+                LOGGER.info("[SeasonSnowManager] 已在集成服务端清除 {} 处会话积雪残留", cleared);
+            }
+        });
     }
 
     // ====================================================

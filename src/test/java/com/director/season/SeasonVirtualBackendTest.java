@@ -62,6 +62,12 @@ class SeasonVirtualBackendTest {
     }
 
     @Test
+    void rejectSnowAsContainerBaseIsNullSafeWithoutBootstrap() {
+        // Full Blocks.SNOW path needs game bootstrap; contract for null stays unit-testable.
+        assertFalse(SeasonComposition.rejectSnowAsContainerBase(new BlockPos(4, 72, 4), null));
+    }
+
+    @Test
     void columnInvalidateUsesIndexNotFullScan() {
         SeasonSnowManager snow = SeasonSnowManager.get();
         for (int i = 0; i < 50; i++) {

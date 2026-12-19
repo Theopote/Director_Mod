@@ -780,12 +780,12 @@ public class ContainerVisibilityService {
             LOGGER.warn("[Visibility] Timeline-show snapshot entry is missing/invalid at {}", pos);
             return TimelineVisibilityWork.ApplyResult.FAILED;
         }
-        return restoreBlockEntry(world, pos, entry, affectedChunks);
+        return restoreBlockEntry(world, store, pos, entry, affectedChunks);
     }
 
     /**
-     * DIR-037-03: if the runtime snapshot still holds season-owned snow/ice, rewrite the entry to
-     * the session base so container show cannot reintroduce melted overlays.
+     * DIR-037-03: strip season-owned ice from runtime snapshots.
+     * Season snow is handled in {@link #restoreBlockEntry} (must not rewrite store to AIR over solids).
      */
     private BlockStore.Entry sanitizeSeasonOverlayEntry(BlockStore store, BlockPos pos) {
         BlockStore.Entry entry = store.get(pos);
@@ -793,15 +793,6 @@ public class ContainerVisibilityService {
             return entry;
         }
         net.minecraft.block.BlockState state = entry.state;
-        // DIR-038-01: strip session season snow even after ownership was dropped on melt.
-        if (state.isOf(Blocks.SNOW) && (com.director.season.SeasonComposition.ownsSnow(pos)
-                || com.director.season.SeasonComposition.wasSeasonSnow(pos))) {
-            net.minecraft.block.BlockState base = com.director.season.SeasonComposition.baseStateForCapture(
-                    null, pos, state);
-            BlockStore.Entry cleaned = new BlockStore.Entry(base, null);
-            store.add(pos, cleaned);
-            return cleaned;
-        }
         if (state.isOf(Blocks.ICE) && com.director.season.SeasonComposition.ownsIce(pos)) {
             net.minecraft.block.BlockState base = com.director.season.SeasonComposition.baseStateForCapture(
                     null, pos, state);
@@ -928,8 +919,8 @@ public class ContainerVisibilityService {
         return TimelineVisibilityWork.ApplyResult.SUCCESS;
     }
 
-    private TimelineVisibilityWork.ApplyResult restoreBlockEntry(ServerWorld world, BlockPos pos, BlockStore.Entry entry,
-                                   LongOpenHashSet affectedChunks) {
+    private TimelineVisibilityWork.ApplyResult restoreBlockEntry(ServerWorld world, BlockStore store, BlockPos pos,
+                                   BlockStore.Entry entry, LongOpenHashSet affectedChunks) {
         if (world == null || pos == null || entry == null || entry.state == null) {
             return TimelineVisibilityWork.ApplyResult.FAILED;
         }
@@ -942,6 +933,31 @@ public class ContainerVisibilityService {
         boolean restoredNbt = false;
         try {
             net.minecraft.block.BlockState current = world.getBlockState(pos);
+            // DIR-038-01: never write season-session snow onto the server. Contaminated snapshots
+            // previously re-seeded breakable snow every tick and after Director close.
+            if (entry.state.isOf(Blocks.SNOW)
+                    && com.director.season.SeasonComposition.rejectSnowAsContainerBase(pos, entry.state)) {
+                if (current.isOf(Blocks.SNOW)) {
+                    changed = world.setBlockState(pos, Blocks.AIR.getDefaultState(),
+                            ContainerBlockUpdateFlags.BATCH);
+                    if (changed) {
+                        tickWrites++;
+                        com.director.season.SeasonComposition.notifyBaseBlockCommitted(pos);
+                    }
+                    if (store != null) {
+                        store.add(pos, new BlockStore.Entry(Blocks.AIR.getDefaultState(), null));
+                    }
+                } else if (store != null) {
+                    if (!current.isAir()) {
+                        // Adopt the live building/terrain as the real base — stop carrying SNOW in the store.
+                        store.add(pos, new BlockStore.Entry(current, null));
+                    } else {
+                        store.add(pos, new BlockStore.Entry(Blocks.AIR.getDefaultState(), null));
+                    }
+                }
+                trackAffectedChunk(affectedChunks, cx, cz);
+                return TimelineVisibilityWork.ApplyResult.SUCCESS;
+            }
             // DIR-037-02: season-owned overlays must not force container rewrite loops.
             boolean stateMatches = com.director.season.SeasonComposition.baseSatisfied(pos, entry.state, current);
             net.minecraft.block.entity.BlockEntity existing = entry.beNbt == null ? null : world.getBlockEntity(pos);
@@ -1097,16 +1113,16 @@ public class ContainerVisibilityService {
         }
 
         private TimelineVisibilityWork.ApplyResult showOne(BlockPos pos) {
-            BlockStore.Entry entry = store.get(pos);
+            BlockStore.Entry entry = sanitizeSeasonOverlayEntry(store, pos);
             if (entry == null) return TimelineVisibilityWork.ApplyResult.FAILED;
-            return restoreBlockEntry(world, pos, entry, affectedChunks);
+            return restoreBlockEntry(world, store, pos, entry, affectedChunks);
         }
 
         private TimelineVisibilityWork.ApplyResult restoreOne(BlockPos pos) {
-            BlockStore.Entry entry = store.get(pos);
+            BlockStore.Entry entry = sanitizeSeasonOverlayEntry(store, pos);
             if (entry == null && fallbackStore != null) entry = fallbackStore.get(pos);
             if (entry == null) return TimelineVisibilityWork.ApplyResult.FAILED;
-            TimelineVisibilityWork.ApplyResult result = restoreBlockEntry(world, pos, entry, affectedChunks);
+            TimelineVisibilityWork.ApplyResult result = restoreBlockEntry(world, store, pos, entry, affectedChunks);
             if (result == TimelineVisibilityWork.ApplyResult.SUCCESS) {
                 store.remove(pos);
                 if (shown != null) shown.remove(pos.asLong());

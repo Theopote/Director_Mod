@@ -52,6 +52,16 @@ public final class SeasonComposition {
         return pos != null && SeasonSnowManager.get().wasTouchedThisSession(pos);
     }
 
+    /**
+     * Container visibility must never materialize {@link Blocks#SNOW} as building base.
+     * Season owns temporary snow (client overlay / LEGACY client blocks). Writing SNOW through
+     * ServerWorld restore re-seeds breakable snow that fights melt and survives Director close —
+     * including after {@code sessionTouched} is cleared.
+     */
+    public static boolean rejectSnowAsContainerBase(BlockPos pos, BlockState desired) {
+        return desired != null && desired.isOf(Blocks.SNOW);
+    }
+
     /** True when season currently tracks this cell as temporary ice. */
     public static boolean ownsIce(BlockPos pos) {
         return pos != null && WaterFreezeManager.get().ownsPosition(pos);
@@ -97,6 +107,7 @@ public final class SeasonComposition {
             return true;
         }
         // Season snow sits in a cell whose container base is typically AIR (above a solid).
+        // Only while actively owned — after melt, wasSeasonSnow alone must NOT skip clearing leftover snow.
         if (desiredBase.isAir() && actual.isOf(Blocks.SNOW) && ownsSnow(pos)) {
             return true;
         }
