@@ -85,13 +85,13 @@ public class StatusBarPanel extends AbstractPanel implements IPanelRegistryAware
     }
 
     private void renderStatusBar() {
-        float barHeight = 22.0f;
-        float displayHeight = ImGui.getIO().getDisplaySizeY();
-        float displayWidth = ImGui.getIO().getDisplaySizeX();
+        float barHeight = Math.max(UITheme.scaled(22.0f), ImGui.getTextLineHeight() + UITheme.scaled(6.0f));
+        var viewport = ImGui.getMainViewport();
 
-        // ⭐ 必须在 begin() 之前设置窗口位置和大小
-        ImGui.setNextWindowPos(0, displayHeight - barHeight);
-        ImGui.setNextWindowSize(displayWidth, barHeight);
+        // ⭐ 必须在 begin() 之前设置窗口位置、大小和所属视口
+        ImGui.setNextWindowPos(viewport.getWorkPosX(), viewport.getWorkPosY() + viewport.getWorkSizeY() - barHeight);
+        ImGui.setNextWindowSize(viewport.getWorkSizeX(), barHeight);
+        ImGui.setNextWindowViewport(viewport.getID());
 
         int flags =
                 ImGuiWindowFlags.NoTitleBar |
@@ -99,11 +99,14 @@ public class StatusBarPanel extends AbstractPanel implements IPanelRegistryAware
                 ImGuiWindowFlags.NoMove |
                 ImGuiWindowFlags.NoScrollbar |
                 ImGuiWindowFlags.NoScrollWithMouse |
-                ImGuiWindowFlags.NoCollapse;
+                ImGuiWindowFlags.NoCollapse |
+                ImGuiWindowFlags.NoSavedSettings |
+                ImGuiWindowFlags.NoFocusOnAppearing |
+                ImGuiWindowFlags.NoBringToFrontOnFocus;
 
         // 应用扁平样式
-        ImGui.pushStyleVar(imgui.flag.ImGuiStyleVar.WindowPadding, 0.0f, 0.0f);
-        ImGui.pushStyleVar(imgui.flag.ImGuiStyleVar.WindowRounding, 0.0f);
+        ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, 0.0f, 0.0f);
+        ImGui.pushStyleVar(ImGuiStyleVar.WindowRounding, 0.0f);
 
         try {
             boolean visible = ImGui.begin(getWindowName(), flags);
@@ -122,7 +125,7 @@ public class StatusBarPanel extends AbstractPanel implements IPanelRegistryAware
     // ==================== Content ====================
 
     private void renderContent(float barHeight) {
-        float y = (barHeight - ImGui.getTextLineHeight()) * 0.5f;
+        float y = Math.max(0f, (barHeight - ImGui.getTextLineHeight()) * 0.5f);
         float padding = ImGui.getStyle().getFramePadding().x;
         float gap = UITheme.Spacing.LARGE;
         float fps = ImGui.getIO().getFramerate();
@@ -196,11 +199,12 @@ public class StatusBarPanel extends AbstractPanel implements IPanelRegistryAware
             }
         }
 
-        // 7. Panels
+        // 7. Panels（仅统计视图菜单中可显隐的工作面板，排除 MenuBar / StatusBar 等常驻系统栏）
         if (panelRegistry != null) {
             int total = 0;
             int visible = 0;
             for (IPanel p : panelRegistry.getAllPanels()) {
+                if (!p.isHideableInView()) continue;
                 total++;
                 if (p.isVisible()) visible++;
             }
@@ -210,7 +214,7 @@ public class StatusBarPanel extends AbstractPanel implements IPanelRegistryAware
             );
         }
 
-        // 7. Containers
+        // 8. Containers
         try {
             ContainerManager cm = DirectorServices.get().containers();
             if (cm.getContainerCount() > 0) {
@@ -223,10 +227,65 @@ public class StatusBarPanel extends AbstractPanel implements IPanelRegistryAware
     }
 
     private void segment(float limit, String text, int color) {
-        if (ImGui.getCursorPosX() + ImGui.calcTextSize(text).x <= limit) {
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        float remaining = limit - ImGui.getCursorPosX();
+        if (remaining <= 0f) {
+            return;
+        }
+        if (ImGui.calcTextSize(text).x <= remaining) {
             UITheme.label(text, color);
             separator();
+            return;
         }
+        float minTruncatedWidth = ImGui.calcTextSize("...").x + UITheme.scaled(24.0f);
+        if (remaining >= minTruncatedWidth) {
+            String truncated = truncateToWidth(text, remaining);
+            if (!truncated.isEmpty()) {
+                UITheme.label(truncated, color);
+                if (ImGui.isItemHovered()) {
+                    ImGui.beginTooltip();
+                    ImGui.pushTextWrapPos(UITheme.scaled(360.0f));
+                    ImGui.textUnformatted(text);
+                    ImGui.popTextWrapPos();
+                    ImGui.endTooltip();
+                }
+                separator();
+            }
+        }
+    }
+
+    private static String truncateToWidth(String text, float maxWidth) {
+        String ellipsis = "...";
+        float ellipsisWidth = ImGui.calcTextSize(ellipsis).x;
+        if (maxWidth <= ellipsisWidth) {
+            return "";
+        }
+        int len = text.length();
+        int low = 0;
+        int high = len;
+        while (low < high) {
+            int mid = (low + high + 1) >>> 1;
+            int safeMid = mid;
+            if (safeMid < len && Character.isLowSurrogate(text.charAt(safeMid))) {
+                safeMid--;
+            }
+            String candidate = text.substring(0, safeMid) + ellipsis;
+            if (ImGui.calcTextSize(candidate).x <= maxWidth) {
+                low = mid;
+            } else {
+                high = mid - 1;
+            }
+        }
+        int end = low;
+        if (end < len && Character.isLowSurrogate(text.charAt(end))) {
+            end--;
+        }
+        if (end <= 0) {
+            return "";
+        }
+        return text.substring(0, end).stripTrailing() + ellipsis;
     }
 
     // ==================== Helpers ====================
@@ -252,11 +311,13 @@ public class StatusBarPanel extends AbstractPanel implements IPanelRegistryAware
     }
 
     private float lampRowWidth(boolean compact) {
+        float padX = UITheme.scaled(2.0f);
         float width = 0f;
         PersistenceSaveStatus.Domain[] domains = PersistenceSaveStatus.Domain.values();
         for (int index = 0; index < domains.length; index++) {
             if (index > 0) width += UITheme.Spacing.SMALL;
-            width += ImGui.calcTextSize(lampLabel(domains[index], compact)).x + 8f;
+            boolean failed = PersistenceSaveStatus.hasFailure(domains[index]);
+            width += ImGui.calcTextSize(lampLabel(domains[index], compact, failed)).x + 2f * padX;
         }
         return width;
     }
@@ -271,13 +332,14 @@ public class StatusBarPanel extends AbstractPanel implements IPanelRegistryAware
 
     private void renderSaveLamp(PersistenceSaveStatus.Domain domain, boolean compact) {
         boolean failed = PersistenceSaveStatus.hasFailure(domain);
-        String label = lampLabel(domain, compact);
+        String label = lampLabel(domain, compact, failed);
         String popup = "##saveLamp" + domain.name();
+        float padX = UITheme.scaled(2.0f);
         int semantic = failed ? UITheme.Semantic.DANGER : UITheme.Semantic.SUCCESS;
         float[] color = UITheme.toFloatArrayPublic(semantic);
         ImGui.pushStyleColor(ImGuiCol.Text, color[0], color[1], color[2], color[3]);
         ImGui.pushStyleColor(ImGuiCol.Button, 0);
-        ImGui.pushStyleVar(ImGuiStyleVar.FramePadding, 0f, 0f);
+        ImGui.pushStyleVar(ImGuiStyleVar.FramePadding, padX, 0f);
         boolean clicked;
         try {
             clicked = ImGui.smallButton(label + "###saveLamp" + domain.name());
@@ -300,37 +362,68 @@ public class StatusBarPanel extends AbstractPanel implements IPanelRegistryAware
     }
 
     private void renderSavePopup(PersistenceSaveStatus.Domain domain) {
-        ImGui.textUnformatted(DirectorI18n.translate(domainKey(domain)));
-        var failures = PersistenceSaveStatus.failures(domain);
-        if (failures.isEmpty()) {
-            ImGui.textDisabled(DirectorI18n.translate(Status.SAVE_OK));
-        }
-        for (var failure : failures) {
-            ImGui.separator();
-            ImGui.textUnformatted(DirectorI18n.translate(sourceKey(failure.source())));
-            String detail = shownDetail(failure.detail());
-            if (!detail.isBlank()) ImGui.textWrapped(detail);
-            if (failure.path() != null) {
-                ImGui.textWrapped(DirectorI18n.translate(Status.SAVE_PATH, failure.path()));
+        float wrapWidth = UITheme.scaled(360.0f);
+        ImGui.pushTextWrapPos(ImGui.getCursorPosX() + wrapWidth);
+        try {
+            ImGui.textUnformatted(DirectorI18n.translate(domainKey(domain)));
+            var failures = PersistenceSaveStatus.failures(domain);
+            boolean hasFailures = !failures.isEmpty();
+            if (!hasFailures) {
+                ImGui.textDisabled(DirectorI18n.translate(Status.SAVE_OK));
+            } else if (failures.size() == 1) {
+                var failure = failures.get(0);
+                ImGui.separator();
+                ImGui.textUnformatted(DirectorI18n.translate(sourceKey(failure.source())));
+                String detail = shownDetail(failure.detail());
+                if (!detail.isBlank()) ImGui.textWrapped(detail);
+                if (failure.path() != null) {
+                    ImGui.textWrapped(DirectorI18n.translate(Status.SAVE_PATH, failure.path()));
+                }
+            } else {
+                float listHeight = Math.min(UITheme.scaled(200.0f), failures.size() * UITheme.scaled(72.0f));
+                if (ImGui.beginChild("##saveFailures_" + domain.name(), wrapWidth, listHeight, true)) {
+                    for (int i = 0; i < failures.size(); i++) {
+                        var failure = failures.get(i);
+                        if (i > 0) ImGui.separator();
+                        ImGui.textUnformatted(DirectorI18n.translate(sourceKey(failure.source())));
+                        String detail = shownDetail(failure.detail());
+                        if (!detail.isBlank()) ImGui.textWrapped(detail);
+                        if (failure.path() != null) {
+                            ImGui.textWrapped(DirectorI18n.translate(Status.SAVE_PATH, failure.path()));
+                        }
+                    }
+                }
+                ImGui.endChild();
             }
+            ImGui.spacing();
+            var lastSuccess = PersistenceSaveStatus.lastSuccess(domain);
+            ImGui.textDisabled(lastSuccess == null
+                    ? DirectorI18n.translate(Status.SAVE_NEVER)
+                    : DirectorI18n.translate(Status.SAVE_LAST_SUCCESS,
+                            SAVE_TIME.format(lastSuccess.atZone(ZoneId.systemDefault()))));
+            ImGui.spacing();
+            boolean canOpenPanel = commands != null && commands.view() != null;
+            if (hasFailures && ImGui.button(DirectorI18n.translate(Status.SAVE_DISMISS), 0f, UITheme.Spacing.BUTTON_HEIGHT)) {
+                PersistenceSaveStatus.dismiss(domain);
+            }
+            if (hasFailures && canOpenPanel) {
+                ImGui.sameLine();
+            }
+            if (canOpenPanel && ImGui.button(DirectorI18n.translate(Status.SAVE_OPEN_PANEL), 0f, UITheme.Spacing.BUTTON_HEIGHT)) {
+                commands.view().showPanel(panelFor(domain));
+                ImGui.closeCurrentPopup();
+            }
+            if (hasFailures) {
+                ImGui.textDisabled(DirectorI18n.translate(Status.SAVE_FAILED_HINT));
+            }
+        } finally {
+            ImGui.popTextWrapPos();
         }
-        var lastSuccess = PersistenceSaveStatus.lastSuccess(domain);
-        ImGui.textDisabled(lastSuccess == null
-                ? DirectorI18n.translate(Status.SAVE_NEVER)
-                : DirectorI18n.translate(Status.SAVE_LAST_SUCCESS,
-                        SAVE_TIME.format(lastSuccess.atZone(ZoneId.systemDefault()))));
-        if (!failures.isEmpty() && ImGui.button(DirectorI18n.translate(Status.SAVE_DISMISS))) {
-            PersistenceSaveStatus.dismiss(domain);
-        }
-        if (!failures.isEmpty()) ImGui.sameLine();
-        if (commands != null && commands.view() != null && ImGui.button(DirectorI18n.translate(Status.SAVE_OPEN_PANEL))) {
-            commands.view().showPanel(panelFor(domain));
-        }
-        if (!failures.isEmpty()) ImGui.textDisabled(DirectorI18n.translate(Status.SAVE_FAILED_HINT));
     }
 
-    private static String lampLabel(PersistenceSaveStatus.Domain domain, boolean compact) {
-        return compact ? "●" : DirectorI18n.translate(domainKey(domain));
+    private static String lampLabel(PersistenceSaveStatus.Domain domain, boolean compact, boolean failed) {
+        String icon = failed ? Icons.ERROR : Icons.CHECK_CIRCLE;
+        return compact ? icon : icon + " " + DirectorI18n.translate(domainKey(domain));
     }
 
     private static String domainKey(PersistenceSaveStatus.Domain domain) {
