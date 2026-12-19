@@ -139,7 +139,7 @@ PlaybackOrchestrator → TimelineSeasonController
 | 项 | 结果 |
 |----|------|
 | `gradlew.bat test build` | SUCCESS |
-| Final commit SHA | （提交后回填） |
+| Final commit SHA | `b83b7e4f7eb7aeead094daefc66802344c7357b9` |
 
 ## 10. 真机待验收
 
