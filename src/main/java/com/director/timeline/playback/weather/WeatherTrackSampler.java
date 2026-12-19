@@ -64,11 +64,12 @@ public class WeatherTrackSampler {
                 list.add(wk);
             }
         }
-        // Time then stable id: duplicate times keep deterministic order across save/load.
+        // Time then stable id; continuous sampling keeps last key per distinct time.
         list.sort(Comparator
                 .comparingDouble(WeatherKeyframe::getTime)
                 .thenComparing(k -> k.getId().toString()));
-        this.keyframes = list;
+        this.keyframes = com.director.timeline.playback.KeyframeSamplingSupport
+                .collapseSameTimeKeys(list, WeatherKeyframe::getTime);
         this.effects = new WeatherEffectSampler(this);
     }
 

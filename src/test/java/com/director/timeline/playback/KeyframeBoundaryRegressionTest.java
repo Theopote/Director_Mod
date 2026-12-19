@@ -62,8 +62,75 @@ class KeyframeBoundaryRegressionTest {
         float at = sampler.sampleAt(5f).rainIntensity;
         float again = new WeatherTrackSampler(track).sampleAt(5f).rainIntensity;
         assertEquals(at, again, 0f);
-        // Last key with time<=5 after sort(time,id) is `high` (second id).
+        // Sampling view collapses same-time keys; last by id wins.
         assertEquals(0.8f, at, 1e-4f);
+        assertEquals(3, track.getAutomationKeyframes().size(), "project keys are not deleted");
+        assertEquals(2, sampler.getKeyframes().size(), "sampling view collapses same-time keys");
+    }
+
+    @Test
+    void weatherDuplicateStartTimeDoesNotJumpJustAfterZero() {
+        UUID aId = UUID.fromString("00000000-0000-0000-0000-000000000001");
+        UUID bId = UUID.fromString("00000000-0000-0000-0000-000000000002");
+        var a = new WeatherKeyframe(aId, "A", 0f, WeatherKeyframe.WeatherType.HEAVY_RAIN, TimelineInterpolation.LINEAR);
+        a.setRainStrength(0.2f);
+        var b = new WeatherKeyframe(bId, "B", 0f, WeatherKeyframe.WeatherType.HEAVY_RAIN, TimelineInterpolation.LINEAR);
+        b.setRainStrength(0.8f);
+        var c = new WeatherKeyframe("C", 10f, WeatherKeyframe.WeatherType.HEAVY_RAIN, TimelineInterpolation.LINEAR);
+        c.setRainStrength(1.0f);
+
+        var track = new TimelineTrack("w", TrackType.WEATHER);
+        track.addAutomationKeyframe(a);
+        track.addAutomationKeyframe(b);
+        track.addAutomationKeyframe(c);
+        var sampler = new WeatherTrackSampler(track);
+
+        float atZero = sampler.sampleAt(0f).rainIntensity;
+        float justAfter = sampler.sampleAt(0.0001f).rainIntensity;
+        assertEquals(0.8f, atZero, 1e-4f, "last-wins at t=0");
+        assertEquals(atZero, justAfter, 1e-3f, "no jump immediately after duplicate start");
+    }
+
+    @Test
+    void weatherDuplicateEndAndAllSameTimeAreStable() {
+        UUID aId = UUID.fromString("00000000-0000-0000-0000-00000000000a");
+        UUID bId = UUID.fromString("00000000-0000-0000-0000-00000000000b");
+        var start = new WeatherKeyframe("s", 0f, WeatherKeyframe.WeatherType.HEAVY_RAIN, TimelineInterpolation.STEP);
+        start.setRainStrength(0.1f);
+        var endA = new WeatherKeyframe(aId, "endA", 10f, WeatherKeyframe.WeatherType.HEAVY_RAIN, TimelineInterpolation.STEP);
+        endA.setRainStrength(0.4f);
+        var endB = new WeatherKeyframe(bId, "endB", 10f, WeatherKeyframe.WeatherType.HEAVY_RAIN, TimelineInterpolation.STEP);
+        endB.setRainStrength(0.9f);
+
+        var track = new TimelineTrack("w", TrackType.WEATHER);
+        track.addAutomationKeyframe(endB);
+        track.addAutomationKeyframe(start);
+        track.addAutomationKeyframe(endA);
+        var sampler = new WeatherTrackSampler(track);
+        assertEquals(0.9f, sampler.sampleAt(10f).rainIntensity, 1e-4f);
+        assertEquals(0.9f, sampler.sampleAt(10.0001f).rainIntensity, 1e-4f);
+
+        var onlyA = new WeatherKeyframe(aId, "onlyA", 3f, WeatherKeyframe.WeatherType.HEAVY_RAIN, TimelineInterpolation.STEP);
+        onlyA.setRainStrength(0.3f);
+        var onlyB = new WeatherKeyframe(bId, "onlyB", 3f, WeatherKeyframe.WeatherType.HEAVY_RAIN, TimelineInterpolation.STEP);
+        onlyB.setRainStrength(0.7f);
+        var allSame = new TimelineTrack("w2", TrackType.WEATHER);
+        allSame.addAutomationKeyframe(onlyB);
+        allSame.addAutomationKeyframe(onlyA);
+        assertEquals(0.7f, new WeatherTrackSampler(allSame).sampleAt(3f).rainIntensity, 1e-4f);
+        assertEquals(0.7f, new WeatherTrackSampler(allSame).sampleAt(0f).rainIntensity, 1e-4f);
+    }
+
+    @Test
+    void collapseSameTimeKeysLastWinsOnSortedList() {
+        record K(double t, String id) {}
+        var a = new K(0, "1");
+        var b = new K(0, "2");
+        var c = new K(5, "3");
+        var collapsed = KeyframeSamplingSupport.collapseSameTimeKeys(List.of(a, b, c), K::t);
+        assertEquals(2, collapsed.size());
+        assertEquals("2", collapsed.getFirst().id());
+        assertEquals("3", collapsed.getLast().id());
     }
 
     @Test

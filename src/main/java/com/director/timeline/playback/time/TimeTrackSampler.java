@@ -59,6 +59,10 @@ public final class TimeTrackSampler {
             keyframes.sort(Comparator
                     .comparingDouble(TimeKeyframe::getTime)
                     .thenComparing(k -> String.valueOf(k.getId())));
+            List<TimeKeyframe> collapsed = com.director.timeline.playback.KeyframeSamplingSupport
+                    .collapseSameTimeKeys(keyframes, TimeKeyframe::getTime);
+            keyframes.clear();
+            keyframes.addAll(collapsed);
             if (LOGGER.isDebugEnabled()) {
                 LOGGER.debug("[TimeTrackSampler] 关键帧数量: {}", keyframes.size());
             }

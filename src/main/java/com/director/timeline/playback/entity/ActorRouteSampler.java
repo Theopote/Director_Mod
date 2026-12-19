@@ -156,8 +156,8 @@ public final class ActorRouteSampler {
             Vector3f from = waypoints.get(i);
             Vector3f to = waypoints.get(i + 1);
             int density = samplesForSegment(from.distance(to), 0f);
-            int samples = i == waypoints.size() - 2 ? density + 1 : density;
-            for (int s = 0; s < samples; s++) {
+            // Include both t=0 and t=1; skip only the duplicate start on later segments.
+            for (int s = 0; s <= density; s++) {
                 if (i > 0 && s == 0) {
                     continue;
                 }
@@ -181,12 +181,10 @@ public final class ActorRouteSampler {
             Vector3f p2 = waypoints.get(i + 1);
             Vector3f p3 = waypoints.get(Math.min(waypoints.size() - 1, i + 2));
             float chord = p1.distance(p2);
-            Vec3d mid = catmullRom(p0, p1, p2, p3, 0.5f);
-            float bend = (float) mid.distanceTo(new Vec3d(
-                    (p1.x + p2.x) * 0.5, (p1.y + p2.y) * 0.5, (p1.z + p2.z) * 0.5));
+            float bend = maxChordDeviation(p0, p1, p2, p3);
             int density = samplesForSegment(chord, bend);
-            int samples = i == waypoints.size() - 2 ? density + 1 : density;
-            for (int s = 0; s < samples; s++) {
+            // Include both t=0 and t=1; skip only the duplicate start on later segments.
+            for (int s = 0; s <= density; s++) {
                 if (i > 0 && s == 0) {
                     continue;
                 }
@@ -205,9 +203,30 @@ public final class ActorRouteSampler {
         float length = Math.max(0f, chordLength);
         float bend = Math.max(0f, midChordBend);
         int byLength = Math.round(length * TARGET_SAMPLES_PER_BLOCK);
-        int byBend = Math.round(bend * 6f);
-        int density = Math.max(BASE_CURVE_SAMPLES_PER_SEGMENT, Math.max(byLength, byBend));
+        // Additive bend so S-curves with small mid deviation still densify above the baseline.
+        int byBend = Math.round(bend * 8f);
+        int density = Math.max(BASE_CURVE_SAMPLES_PER_SEGMENT, byLength) + byBend;
         return Math.clamp(density, MIN_CURVE_SAMPLES_PER_SEGMENT, MAX_CURVE_SAMPLES_PER_SEGMENT);
+    }
+
+    /** Chord deviation of the Catmull-Rom sample at parameter {@code t}. */
+    static float chordDeviation(Vector3f p0, Vector3f p1, Vector3f p2, Vector3f p3, float t) {
+        Vec3d onCurve = catmullRom(p0, p1, p2, p3, t);
+        Vec3d onChord = new Vec3d(
+                p1.x + (p2.x - p1.x) * t,
+                p1.y + (p2.y - p1.y) * t,
+                p1.z + (p2.z - p1.z) * t);
+        return (float) onCurve.distanceTo(onChord);
+    }
+
+    /**
+     * Max chord deviation at t=0.25 / 0.5 / 0.75 so S-curves with a mid-chord crossing
+     * still densify (DIR-026-R04).
+     */
+    static float maxChordDeviation(Vector3f p0, Vector3f p1, Vector3f p2, Vector3f p3) {
+        return Math.max(chordDeviation(p0, p1, p2, p3, 0.25f),
+                Math.max(chordDeviation(p0, p1, p2, p3, 0.5f),
+                        chordDeviation(p0, p1, p2, p3, 0.75f)));
     }
 
     private static Vec3d catmullRom(Vector3f p0, Vector3f p1, Vector3f p2, Vector3f p3, float t) {

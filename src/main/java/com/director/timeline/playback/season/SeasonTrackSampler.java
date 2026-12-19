@@ -42,6 +42,10 @@ public class SeasonTrackSampler {
         if (keyframes != null) {
             this.keyframes.addAll(keyframes);
             this.keyframes.sort(Comparator.comparingDouble(SeasonKeyframe::getTime).thenComparing(SeasonKeyframe::getId));
+            List<SeasonKeyframe> collapsed = com.director.timeline.playback.KeyframeSamplingSupport
+                    .collapseSameTimeKeys(this.keyframes, SeasonKeyframe::getTime);
+            this.keyframes.clear();
+            this.keyframes.addAll(collapsed);
         }
     }
 
@@ -80,6 +84,10 @@ public class SeasonTrackSampler {
         }
 
         keyframes.sort(Comparator.comparingDouble(SeasonKeyframe::getTime).thenComparing(SeasonKeyframe::getId));
+        List<SeasonKeyframe> collapsed = com.director.timeline.playback.KeyframeSamplingSupport
+                .collapseSameTimeKeys(keyframes, SeasonKeyframe::getTime);
+        keyframes.clear();
+        keyframes.addAll(collapsed);
     }
 
     /**
@@ -87,7 +95,7 @@ public class SeasonTrackSampler {
      * 如果没有任何关键帧，返回 disabled()。
      */
     public SeasonSample sampleAt(float timeSeconds) {
-        timeSeconds = Float.isFinite(timeSeconds) ? Math.max(0, timeSeconds) : 0;
+        timeSeconds = com.director.timeline.playback.KeyframeSamplingSupport.sanitizeSampleTime(timeSeconds);
         SeasonSample out = new SeasonSample();
 
         if (keyframes.isEmpty()) {
