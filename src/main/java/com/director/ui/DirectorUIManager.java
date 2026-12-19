@@ -746,10 +746,17 @@ public class DirectorUIManager {
      */
     private int renderDockSpaceWithPanels() {
         imgui.ImGuiViewport viewport = imgui.ImGui.getMainViewport();
+        float dockHeight = viewport.getWorkSizeY();
+        com.director.ui.panels.StatusBarPanel statusBar = panelRegistry != null
+                ? panelRegistry.getPanel(com.director.ui.panels.StatusBarPanel.class)
+                : null;
+        if (statusBar != null && statusBar.isVisible()) {
+            dockHeight = Math.max(1.0f, dockHeight - statusBar.getBarHeight());
+        }
 
-        // 使用一个统一的宿主窗口承载菜单栏和整个 DockSpace
+        // 使用一个统一的宿主窗口承载菜单栏和整个 DockSpace（状态栏开启时在底部为其预留独立空间）
         imgui.ImGui.setNextWindowPos(viewport.getWorkPosX(), viewport.getWorkPosY());
-        imgui.ImGui.setNextWindowSize(viewport.getWorkSizeX(), viewport.getWorkSizeY());
+        imgui.ImGui.setNextWindowSize(viewport.getWorkSizeX(), dockHeight);
         imgui.ImGui.setNextWindowViewport(viewport.getID());
 
         int dockspaceId = -1;

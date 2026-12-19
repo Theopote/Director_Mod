@@ -69,7 +69,14 @@ public class StatusBarPanel extends AbstractPanel implements IPanelRegistryAware
 
     @Override
     public boolean isHideableInView() {
-        return false;
+        return true;
+    }
+
+    /**
+     * 返回当前 DPI 下状态栏的实际高度（供 DockSpace 预留底部独立空间）。
+     */
+    public float getBarHeight() {
+        return Math.max(UITheme.scaled(22.0f), ImGui.getTextLineHeight() + UITheme.scaled(6.0f));
     }
 
     @Override
@@ -85,10 +92,10 @@ public class StatusBarPanel extends AbstractPanel implements IPanelRegistryAware
     }
 
     private void renderStatusBar() {
-        float barHeight = Math.max(UITheme.scaled(22.0f), ImGui.getTextLineHeight() + UITheme.scaled(6.0f));
+        float barHeight = getBarHeight();
         var viewport = ImGui.getMainViewport();
 
-        // ⭐ 必须在 begin() 之前设置窗口位置、大小和所属视口
+        // ⭐ 必须在 begin() 之前设置窗口位置、大小和所属视口（始终贴合主视口最底部）
         ImGui.setNextWindowPos(viewport.getWorkPosX(), viewport.getWorkPosY() + viewport.getWorkSizeY() - barHeight);
         ImGui.setNextWindowSize(viewport.getWorkSizeX(), barHeight);
         ImGui.setNextWindowViewport(viewport.getID());
@@ -100,9 +107,9 @@ public class StatusBarPanel extends AbstractPanel implements IPanelRegistryAware
                 ImGuiWindowFlags.NoScrollbar |
                 ImGuiWindowFlags.NoScrollWithMouse |
                 ImGuiWindowFlags.NoCollapse |
+                ImGuiWindowFlags.NoDocking |
                 ImGuiWindowFlags.NoSavedSettings |
-                ImGuiWindowFlags.NoFocusOnAppearing |
-                ImGuiWindowFlags.NoBringToFrontOnFocus;
+                ImGuiWindowFlags.NoFocusOnAppearing;
 
         // 应用扁平样式
         ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, 0.0f, 0.0f);
