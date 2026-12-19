@@ -529,9 +529,17 @@ public class DirectorScreen extends Screen {
 
         LOGGER.info("[Director] 🧭 退出导演模式界面 (source={})", source);
 
-        // DIR-036-03: stop timeline / block writes BEFORE season+world restore.
-        // Previously season cleared first; container timeline could then restore intermediate
-        // snapshots that reintroduced temporary snow after ownership maps were wiped.
+        // DIR-036-03 / DIR-040-01: stop timeline & pending container visibility writes BEFORE
+        // season+world restore so server-side playback tasks cannot write blocks while/after
+        // season restore runs.
+        try {
+            var visibility = DirectorServices.isInitialized() ? DirectorServices.get().visibilityOrNull() : null;
+            if (visibility != null) {
+                visibility.cancelTimelineWorkOnClose();
+            }
+        } catch (Exception e) {
+            LOGGER.warn("[Director] 取消容器时间线可见性任务时出错", e);
+        }
         try {
             com.director.timeline.playback.camera.TimelineCameraController.getInstance().onTimelineUiClosed();
             LOGGER.info("[Director] 已通知 TimelineCameraController 关闭窗口");

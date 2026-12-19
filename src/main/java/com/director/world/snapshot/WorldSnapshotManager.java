@@ -81,8 +81,10 @@ public class WorldSnapshotManager {
             for (int dx = -radius * 16; dx <= radius * 16; dx++) {
                 for (int dz = -radius * 16; dz <= radius * 16; dz++) {
                     BlockPos pos = playerPos.add(dx, 0, dz);
-                    BlockState state = world.getBlockState(pos);
-                    if (!state.isAir()) {
+                    BlockState raw = world.getBlockState(pos);
+                    BlockState state = com.director.season.SeasonComposition.baseStateForCapture(
+                            world, pos, raw, null, com.director.season.SeasonComposition.Side.CLIENT);
+                    if (state != null && !state.isAir()) {
                         blockSnapshot.put(pos.toImmutable(), state);
                     }
                 }
@@ -139,6 +141,9 @@ public class WorldSnapshotManager {
             for (Map.Entry<BlockPos, BlockState> entry : blockSnapshot.entrySet()) {
                 BlockPos pos = entry.getKey();
                 BlockState state = entry.getValue();
+                if (com.director.season.SeasonComposition.rejectSnowAsContainerBase(pos, state)) {
+                    continue;
+                }
                 BlockState current = world.getBlockState(pos);
                 if (!current.equals(state)) {
                     world.setBlockState(pos, state, 3);

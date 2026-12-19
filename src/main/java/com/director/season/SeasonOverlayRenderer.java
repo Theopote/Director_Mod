@@ -17,6 +17,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * DIR-038 / R4.2: batch-render virtual snow without world BlockState writes.
@@ -104,6 +105,36 @@ public final class SeasonOverlayRenderer {
             return;
         }
         Map<Long, Map<BlockPos, Integer>> byChunk = snow.virtualSnowByChunk();
+        Set<Long> dirtyChunks = snow.drainDirtyVirtualChunks();
+
+        // DIR-040-05: Incremental partition rebuild when cache is already warm and only a subset
+        // of chunk partitions changed (e.g. container building appearing/disappearing).
+        if (cachedVersion >= 0 && !entriesByChunk.isEmpty() && !dirtyChunks.isEmpty() && !byChunk.isEmpty()) {
+            Map<Long, List<BlockVisualStateManager.RenderEntry>> updated = new HashMap<>(entriesByChunk);
+            int count = cachedEntryCount;
+            for (Long ck : dirtyChunks) {
+                List<BlockVisualStateManager.RenderEntry> oldList = updated.remove(ck);
+                if (oldList != null) {
+                    count -= oldList.size();
+                }
+                Map<BlockPos, Integer> cells = byChunk.get(ck);
+                if (cells != null && !cells.isEmpty()) {
+                    List<BlockVisualStateManager.RenderEntry> list = new ArrayList<>(cells.size());
+                    for (Map.Entry<BlockPos, Integer> cell : cells.entrySet()) {
+                        list.add(toEntry(cell.getKey(), cell.getValue()));
+                        count++;
+                        SeasonPerfStats.get().renderEntriesCreated.incrementAndGet();
+                    }
+                    updated.put(ck, list);
+                }
+            }
+            entriesByChunk = updated;
+            cachedEntryCount = Math.max(0, count);
+            cachedVersion = version;
+            SeasonPerfStats.get().meshRebuilds.incrementAndGet();
+            return;
+        }
+
         if (byChunk.isEmpty()) {
             // Fallback: rebuild from flat list when index empty but cells exist.
             List<SeasonSnowManager.VirtualSnowCell> cells = snow.virtualSnowCells();

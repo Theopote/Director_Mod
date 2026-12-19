@@ -593,8 +593,14 @@ public class ContainerVisibilityService {
                     if (source != null) store.add(pos, source.copy());
                     else store.capture(world, pos);
                 }
-                if (world.getChunkManager().isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)
-                        && !world.getBlockState(pos).isAir()) shown.add(pos.asLong());
+                if (world.getChunkManager().isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) {
+                    net.minecraft.block.BlockState worldState = world.getBlockState(pos);
+                    // DIR-040-02: temporary seasonal snow sitting on air must not be mistaken for a shown container block.
+                    if (!worldState.isAir()
+                            && !com.director.season.SeasonComposition.isTemporarySeasonSnowOnAir(pos, worldState)) {
+                        shown.add(pos.asLong());
+                    }
+                }
             }
             return used;
         }
@@ -611,6 +617,28 @@ public class ContainerVisibilityService {
     public void pauseTimelineDriving() {}
 
     public void resumeTimelineDriving() {}
+
+    /**
+     * DIR-040-01 / DIR-040-02: called when Director closes to prevent queued timeline playback
+     * visibility tasks from continuing to write blocks while/after season restore runs.
+     * Safe to invoke from the client thread; clears submitted targets immediately and cancels
+     * server-thread work on the server executor.
+     */
+    public void cancelTimelineWorkOnClose() {
+        submittedTargets.clear();
+        if (server == null) {
+            timelineWork.clear();
+            timelineVisibilityTargets.clear();
+            preparations.clear();
+            return;
+        }
+        runOnServer(() -> {
+            submittedTargets.clear();
+            timelineWork.clear();
+            timelineVisibilityTargets.clear();
+            preparations.clear();
+        });
+    }
 
     /**
      * 写入时间线可见性目标，等待 tick() 分帧追平。
@@ -784,8 +812,8 @@ public class ContainerVisibilityService {
     }
 
     /**
-     * DIR-037-03: strip season-owned ice from runtime snapshots.
-     * Season snow is handled in {@link #restoreBlockEntry} (must not rewrite store to AIR over solids).
+     * DIR-037-03 / DIR-040-02: strip season-owned temporary ice and season-overlay snow from
+     * runtime snapshots before restore. Never overwrites natural/user snow baselines.
      */
     private BlockStore.Entry sanitizeSeasonOverlayEntry(BlockStore store, BlockPos pos) {
         BlockStore.Entry entry = store.get(pos);
@@ -795,7 +823,7 @@ public class ContainerVisibilityService {
         net.minecraft.block.BlockState state = entry.state;
         if (state.isOf(Blocks.ICE) && com.director.season.SeasonComposition.ownsIce(pos)) {
             net.minecraft.block.BlockState base = com.director.season.SeasonComposition.baseStateForCapture(
-                    null, pos, state);
+                    null, pos, state, null, com.director.season.SeasonComposition.Side.SERVER);
             BlockStore.Entry cleaned = new BlockStore.Entry(base, null);
             store.add(pos, cleaned);
             return cleaned;
@@ -905,7 +933,9 @@ public class ContainerVisibilityService {
             }
             if (world.setBlockState(pos, Blocks.AIR.getDefaultState(), ContainerBlockUpdateFlags.BATCH)) {
                 tickWrites++;
-                com.director.season.SeasonComposition.notifyBaseBlockCommitted(pos);
+                com.director.season.SeasonComposition.notifyBaseBlockCommitted(
+                        pos, null, com.director.season.SeasonComposition.Side.SERVER,
+                        current, Blocks.AIR.getDefaultState());
             }
         } catch (Exception e) {
             LOGGER.warn("[Visibility] Failed to hide block at {}: {}", pos, e.toString());
@@ -956,7 +986,8 @@ public class ContainerVisibilityService {
                     changed = world.setBlockState(pos, restore, ContainerBlockUpdateFlags.BATCH);
                     if (changed) {
                         tickWrites++;
-                        com.director.season.SeasonComposition.notifyBaseBlockCommitted(pos);
+                        com.director.season.SeasonComposition.notifyBaseBlockCommitted(
+                                pos, null, com.director.season.SeasonComposition.Side.SERVER, current, restore);
                     }
                 }
                 if (store != null) {
@@ -982,7 +1013,8 @@ public class ContainerVisibilityService {
                 // Building base always wins over temporary season overlays at this cell.
                 changed = world.setBlockState(pos, entry.state, ContainerBlockUpdateFlags.BATCH);
                 if (changed) tickWrites++;
-                com.director.season.SeasonComposition.notifyBaseBlockCommitted(pos);
+                com.director.season.SeasonComposition.notifyBaseBlockCommitted(
+                        pos, null, com.director.season.SeasonComposition.Side.SERVER, current, entry.state);
             }
             net.minecraft.block.BlockState after = world.getBlockState(pos);
             if (!com.director.season.SeasonComposition.baseSatisfied(pos, entry.state, after)

@@ -110,9 +110,21 @@ public class BlockStore {
                 continue; // 确实无法加载时，保底跳过
             }
 
+            // DIR-040-02: never write season-temporary snow back as container base data.
+            BlockState targetState = entry.state;
+            if (targetState != null && com.director.season.SeasonComposition.rejectSnowAsContainerBase(pos, targetState)) {
+                targetState = com.director.season.SeasonComposition.resolveSnowBaseline(pos);
+            }
+            if (targetState == null) {
+                continue;
+            }
+
             // 写回方块（SKIP_BLOCK_ADDED_CALLBACK：避免雕刻南瓜等触发 BlockPattern NPE）
             try {
-                world.setBlockState(pos, entry.state, ContainerBlockUpdateFlags.BATCH);
+                BlockState before = world.getBlockState(pos);
+                world.setBlockState(pos, targetState, ContainerBlockUpdateFlags.BATCH);
+                com.director.season.SeasonComposition.notifyBaseBlockCommitted(
+                        pos, null, com.director.season.SeasonComposition.Side.SERVER, before, targetState);
             } catch (Exception writeError) {
                 continue;
             }
@@ -218,8 +230,11 @@ public class BlockStore {
 
     private BlockPos putCaptured(World world, BlockPos pos) {
         BlockState raw = world.getBlockState(pos);
-        // DIR-037-03: never bake season-owned temporary snow/ice into container base snapshots.
-        BlockState state = com.director.season.SeasonComposition.baseStateForCapture(world, pos, raw);
+        // DIR-037-03 / DIR-040-02: never bake season-owned temporary snow/ice into container base snapshots.
+        com.director.season.SeasonComposition.Side side = world.isClient()
+                ? com.director.season.SeasonComposition.Side.CLIENT
+                : com.director.season.SeasonComposition.Side.SERVER;
+        BlockState state = com.director.season.SeasonComposition.baseStateForCapture(world, pos, raw, null, side);
         BlockEntity blockEntity = state == raw ? world.getBlockEntity(pos) : null;
         NbtCompound nbt = blockEntity != null ? BlockEntityNbtIO.capture(world, blockEntity) : null;
         BlockPos stored = pos.toImmutable();

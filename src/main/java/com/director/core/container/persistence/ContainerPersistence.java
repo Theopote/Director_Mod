@@ -616,11 +616,19 @@ public final class ContainerPersistence {
         // blockStore（快照）
         NbtList snapshots = new NbtList();
         for (Map.Entry<BlockPos, BlockStore.Entry> e : c.getBlockStore().raw().entrySet()) {
+            BlockPos pos = e.getKey();
+            BlockStore.Entry entry = e.getValue();
+            if (pos == null || entry == null || entry.state == null) {
+                continue;
+            }
+            // DIR-040-02: never persist temporary seasonal snow/ice as container base data.
+            BlockState baseState = com.director.season.SeasonComposition.baseStateForPersistence(
+                    pos, entry.state, c.getId());
             NbtCompound snap = new NbtCompound();
-            snap.putLong("pos", e.getKey().asLong());
-            snap.put("state", encodeBlockState(e.getValue().state));
-            if (e.getValue().beNbt != null) {
-                snap.put("be", e.getValue().beNbt);
+            snap.putLong("pos", pos.asLong());
+            snap.put("state", encodeBlockState(baseState));
+            if (entry.beNbt != null && baseState == entry.state) {
+                snap.put("be", entry.beNbt);
             }
             snapshots.add(snap);
         }
