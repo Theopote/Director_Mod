@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-19  
 **Baseline:** `5f308a603f7390ee2b1e115f46bce4722caa4bc8`  
-**Implementation commit:** _(filled after push)_
+**Implementation commit:** `d8108c6f022fd6922d3344bccafb18293cfd6669`
 
 ## 1. Root causes (confirmed in production paths)
 
