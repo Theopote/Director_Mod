@@ -357,10 +357,7 @@ public final class PlaybackOrchestrator {
     }
 
     private void runSubsystem(String name, Runnable action) {
-        var trace = PlaybackSubsystemTrace.current();
-        if (trace != null) {
-            trace.add(name);
-        }
+        PlaybackSubsystemTrace.record(name);
         try {
             action.run();
         } catch (RuntimeException e) {

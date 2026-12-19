@@ -26,10 +26,6 @@ public final class PlaybackSubsystemTrace {
         return current == null ? List.of() : Collections.unmodifiableList(new ArrayList<>(current));
     }
 
-    public static List<String> current() {
-        return TRACE.get();
-    }
-
     public static void record(String name) {
         List<String> current = TRACE.get();
         if (current != null) {

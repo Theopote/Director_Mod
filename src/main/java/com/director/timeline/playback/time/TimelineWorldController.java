@@ -218,20 +218,21 @@ public final class TimelineWorldController extends AbstractModelTimelinePlayback
             LOGGER.trace("[TimelineWorld] applyTimeSample: t={}s", timeSeconds);
         }
 
+        // Final world-side-effect gate: mute/invalid track must not re-take ownership (DIR-029-03).
+        if (!enabled || !isPlaybackTrackLive(activeTrack)) {
+            releaseOverrideIfHeld();
+            return;
+        }
+
         // 没启用/没关键帧：不要每帧 clear + warn（会导致 FPS 掉个位数），只在必要时清一次。
-        if (!enabled || sampler.getKeyframes().isEmpty()) {
-            if (hasCustomSample || currentSample != null || freezeTimeActive) {
-                clear();
-            }
+        if (sampler.getKeyframes().isEmpty()) {
+            releaseOverrideIfHeld();
             return;
         }
 
         Optional<TimeSample> sampleOpt = sampler.sample(timeSeconds);
         if (sampleOpt.isEmpty()) {
-            // 采样失败：同样避免刷屏，只在有状态时清一次
-            if (hasCustomSample || currentSample != null || freezeTimeActive) {
-                clear();
-            }
+            releaseOverrideIfHeld();
             return;
         }
 
@@ -258,13 +259,17 @@ public final class TimelineWorldController extends AbstractModelTimelinePlayback
 
         if (!enabled || !isPlaybackTrackLive(activeTrack)) {
             releaseOverrideIfHeld();
-            LOGGER.warn("[TimelineWorld] previewAt() - 未启用、静音或无有效轨道");
+            if (LOGGER.isDebugEnabled()) {
+                LOGGER.debug("[TimelineWorld] previewAt() - 未启用、静音或无有效轨道");
+            }
             return;
         }
 
         Optional<TimeSample> sampleOpt = sampler.sample(timeSeconds);
         if (sampleOpt.isEmpty()) {
-            LOGGER.warn("[TimelineWorld] previewAt() - 采样失败");
+            if (LOGGER.isDebugEnabled()) {
+                LOGGER.debug("[TimelineWorld] previewAt() - 采样失败");
+            }
             return;
         }
 
@@ -301,8 +306,11 @@ public final class TimelineWorldController extends AbstractModelTimelinePlayback
                     keyframeTime, freezeTimeActive);
         }
 
-        if (!enabled) {
-            LOGGER.warn("[TimelineWorld] previewAtKeyframeTime() - 未启用");
+        if (!enabled || !isPlaybackTrackLive(activeTrack)) {
+            releaseOverrideIfHeld();
+            if (LOGGER.isDebugEnabled()) {
+                LOGGER.debug("[TimelineWorld] previewAtKeyframeTime() - 未启用、静音或无有效轨道");
+            }
             return;
         }
 
@@ -469,7 +477,14 @@ public final class TimelineWorldController extends AbstractModelTimelinePlayback
             LOGGER.debug("[TimelineWorld] Rebuild from track '{}', keyframes = {}",
                     activeTrack.getName(), kfs.size());
         }
-        
+
+        // Mute/disable: refresh sampler data only — never re-take world ownership from an editor rebuild.
+        if (!enabled || !isPlaybackTrackLive(activeTrack)) {
+            releaseOverrideIfHeld();
+            updateTimeFreezeState();
+            return;
+        }
+
         // ⭐ v3.0 核心改进：每次重建采样器后立即检查冻结状态
         // 这样在添加/删除/修改关键帧时，冻结状态会立即更新
         updateTimeFreezeState();

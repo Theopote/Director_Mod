@@ -365,6 +365,7 @@ public class TimelineClipBlockController {
         final boolean lastObservedPlaying = TimelineClipBlockController.this.lastObservedPlaying;
         final long lastHandledRevision = TimelineClipBlockController.this.lastHandledRevision;
         final long lastHandledSectionRevision = TimelineClipBlockController.this.lastHandledSectionRevision;
+        final long lastBlockTrackGateHash = TimelineClipBlockController.this.lastBlockTrackGateHash;
         final float lastHandledPreviewTime = TimelineClipBlockController.this.lastHandledPreviewTime;
         final int cacheCleanupCounter = TimelineClipBlockController.this.cacheCleanupCounter;
         final long frameSequenceVisits = TimelineClipBlockController.this.frameSequenceVisits;
@@ -392,6 +393,7 @@ public class TimelineClipBlockController {
             TimelineClipBlockController.this.lastObservedPlaying = lastObservedPlaying;
             TimelineClipBlockController.this.lastHandledRevision = lastHandledRevision;
             TimelineClipBlockController.this.lastHandledSectionRevision = lastHandledSectionRevision;
+            TimelineClipBlockController.this.lastBlockTrackGateHash = lastBlockTrackGateHash;
             TimelineClipBlockController.this.lastHandledPreviewTime = lastHandledPreviewTime;
             TimelineClipBlockController.this.cacheCleanupCounter = cacheCleanupCounter;
             TimelineClipBlockController.this.frameSequenceVisits = frameSequenceVisits;
@@ -649,13 +651,15 @@ public class TimelineClipBlockController {
         return !timelineDrivingPaused;
     }
 
-    /** Compact mute/visible/locked signature for CONTAINER/VOXEL tracks. */
+    /** Compact mute/visible/locked signature for CONTAINER/VOXEL tracks (no boxed Objects.hash). */
     private static long blockTrackGateHash(TimelineModel model) {
         long hash = 1L;
         for (TimelineTrack track : model.getAllTracks()) {
             if (track == null || !isBlockTrackType(track.getType())) continue;
-            hash = 31 * hash + Objects.hash(
-                    System.identityHashCode(track), track.isMuted(), track.isVisible(), track.isLocked());
+            hash = 31 * hash + System.identityHashCode(track);
+            hash = 31 * hash + (track.isMuted() ? 1 : 0);
+            hash = 31 * hash + (track.isVisible() ? 1 : 0);
+            hash = 31 * hash + (track.isLocked() ? 1 : 0);
         }
         return hash;
     }
@@ -875,6 +879,7 @@ public class TimelineClipBlockController {
             lastHandledSectionRevision = sectionRevision;
         }
 
+        // Must match needsClipBlockUpdate gate checks — mute/visible/locked wake must not early-return (DIR-029-01).
         if (preview && !playing
                 && !scrubbing
                 && playing == lastObservedPlaying
@@ -883,7 +888,8 @@ public class TimelineClipBlockController {
                 && !worldHandoffPending
                 && !TimelinePlacementBudget.isCatchUp()
                 && sectionRevision == lastHandledSectionRevision
-                && timelineRevision == lastHandledRevision) {
+                && timelineRevision == lastHandledRevision
+                && blockTrackGateHash(activeModel) == lastBlockTrackGateHash) {
             timelineDrivingPaused = true;
             return;
         }

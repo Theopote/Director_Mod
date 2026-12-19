@@ -57,11 +57,7 @@ public final class TimelinePlaybackSampler {
             try {
                 model.setCurrentTime(timeSeconds);
                 // Use the model clock after clamp — never drive subsystems with a pre-clamp value.
-                float effectiveTime = model.getCurrentTime();
-                driveSubsystems(effectiveTime, policy);
-                // Lights after actors (driveSubsystems); blocks last — keep order for DIR-028 probes.
-                policy.run("点光源", effectiveTime, () -> com.director.lighting.PointLightRuntime.update(model));
-                policy.run("方块片段", effectiveTime, () -> TimelineClipBlockController.getInstance().update());
+                driveFullWorldSample(model, model.getCurrentTime(), policy);
             } finally {
                 if (headlessState != null) headlessState.restore(model);
             }
@@ -106,18 +102,19 @@ public final class TimelinePlaybackSampler {
         return service.getTimelineModel();
     }
 
-    private static void driveSubsystems(float timeSeconds, TimelineSamplingPolicy policy) {
+    /**
+     * Production offline/export subsystem order (actors before lights; blocks last).
+     * Shared by {@link #sampleWorldAt} and DIR-029 order probes — do not duplicate in tests.
+     */
+    static void driveFullWorldSample(TimelineModel model, float timeSeconds, TimelineSamplingPolicy policy) {
         policy.run("季节采样", timeSeconds, () -> TimelineSeasonController.getInstance().onTimelineTick(timeSeconds));
         policy.run("天气采样", timeSeconds, () -> TimelineWeatherController.getInstance().updateForPlayback(timeSeconds));
         policy.run("世界时间", timeSeconds, () -> TimelineWorldController.getInstance().update());
         policy.run("演员运行时", timeSeconds, () -> com.director.actor.runtime.ActorRuntimeController.getInstance().update());
         policy.run("WeatherRenderer", timeSeconds, () -> com.director.client.renderer.weather.WeatherRenderer.get().tick());
         policy.run("天气事件", timeSeconds, () -> TimelineWeatherController.getInstance().tickEvents(timeSeconds));
-    }
-
-    /** Package-visible for DIR-028 offline order probes (no model side effects required). */
-    static void driveSubsystemsForTest(float timeSeconds, TimelineSamplingPolicy policy) {
-        driveSubsystems(timeSeconds, policy);
+        policy.run("点光源", timeSeconds, () -> com.director.lighting.PointLightRuntime.update(model));
+        policy.run("方块片段", timeSeconds, () -> TimelineClipBlockController.getInstance().update());
     }
 
 }
