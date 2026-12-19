@@ -188,6 +188,81 @@ public class ContainerPanelController {
         commandService.erase(command);
     }
 
+    public record SnowCleanupSummary(
+            int containerCount,
+            int cleanableCount,
+            int singleLayerCount,
+            int multiLayerCount,
+            java.util.List<com.director.season.SeasonComposition.ContainerSnowAudit> audits) {}
+
+    SnowCleanupSummary auditSelectedContainersSnow() {
+        java.util.List<Container> targets = collectSelectedLeafContainers();
+        java.util.List<com.director.season.SeasonComposition.ContainerSnowAudit> audits = new java.util.ArrayList<>();
+        int totalCleanable = 0;
+        int singleLayer = 0;
+        int multiLayer = 0;
+        for (Container c : targets) {
+            var audit = com.director.season.SeasonComposition.auditContainerSnow(c);
+            if (!audit.cleanablePositions().isEmpty()) {
+                audits.add(audit);
+                totalCleanable += audit.cleanablePositions().size();
+                singleLayer += audit.singleLayerCount();
+                multiLayer += audit.multiLayerCount();
+            }
+        }
+        return new SnowCleanupSummary(audits.size(), totalCleanable, singleLayer, multiLayer, audits);
+    }
+
+    int cleanSelectedContainersSnow() {
+        cancelEditingIfActive();
+        java.util.List<Container> targets = collectSelectedLeafContainers();
+        var visibility = com.director.core.DirectorServices.isInitialized()
+                ? com.director.core.DirectorServices.get().visibilityOrNull() : null;
+        int totalCleaned = 0;
+        for (Container c : targets) {
+            var audit = com.director.season.SeasonComposition.auditContainerSnow(c);
+            var cleanable = audit.cleanablePositions();
+            if (cleanable.isEmpty()) {
+                continue;
+            }
+            java.util.List<net.minecraft.util.math.BlockPos> removed =
+                    com.director.season.SeasonComposition.cleanConfirmedHistoricalSnow(
+                            c, new java.util.HashSet<>(cleanable));
+            if (!removed.isEmpty()) {
+                totalCleaned += removed.size();
+                if (visibility != null) {
+                    visibility.clearConfirmedHistoricalSnow(c, removed);
+                }
+            }
+        }
+        if (totalCleaned > 0) {
+            com.director.core.container.persistence.ContainerPersistence.saveForCurrentWorld(containerManager);
+            com.director.core.container.persistence.ContainerPersistence.requestAutoSave();
+            org.slf4j.LoggerFactory.getLogger(ContainerPanelController.class)
+                    .info("[ContainerPanelController] 已清理选中容器中的 {} 处残留积雪并保存容器存档", totalCleaned);
+        }
+        return totalCleaned;
+    }
+
+    private java.util.List<Container> collectSelectedLeafContainers() {
+        java.util.LinkedHashSet<Container> out = new java.util.LinkedHashSet<>();
+        for (Container c : getSelectedContainers()) {
+            collectLeafContainersRec(c, out);
+        }
+        return new java.util.ArrayList<>(out);
+    }
+
+    private void collectLeafContainersRec(Container c, java.util.Set<Container> out) {
+        if (c == null) return;
+        if (!c.isGroup()) {
+            out.add(c);
+            return;
+        }
+        for (Container child : c.getChildren()) {
+            collectLeafContainersRec(child, out);
+        }
+    }
+
     public void clearAllContainers() {
         org.slf4j.LoggerFactory.getLogger(ContainerPanelController.class).debug("[ContainerPanelController] 执行清空所有容器");
         commandService.clearAllContainers();

@@ -40,6 +40,47 @@ public class ContainerDialogs {
     private String eraseError;
     private final ImBoolean acknowledged = new ImBoolean();
     private final ImBoolean largeConfirmed = new ImBoolean();
+    private ContainerPanelController.SnowCleanupSummary snowCleanupSummary;
+
+    private void renderCleanSnowDialog() {
+        String title = tr("gui.director.container.clean_snow.action") + "###ConfirmCleanSnow";
+        if (state.isCleanSnowRequested()) {
+            state.setCleanSnowRequested(false);
+            snowCleanupSummary = controller.auditSelectedContainersSnow();
+            ImGui.openPopup(title);
+        }
+        ImVec2 center = ImGui.getMainViewport().getCenter();
+        ImGui.setNextWindowPos(center.x, center.y, ImGuiCond.Appearing, 0.5f, 0.5f);
+        if (!ImGui.beginPopupModal(title, ImGuiWindowFlags.AlwaysAutoResize)) return;
+        try {
+            if (snowCleanupSummary == null || snowCleanupSummary.cleanableCount() <= 0) {
+                ImGui.textUnformatted(tr("gui.director.container.clean_snow.none"));
+            } else {
+                ImGui.textUnformatted(tr("gui.director.container.clean_snow.stats",
+                        snowCleanupSummary.containerCount(),
+                        snowCleanupSummary.cleanableCount(),
+                        snowCleanupSummary.singleLayerCount(),
+                        snowCleanupSummary.multiLayerCount()));
+                ImGui.separator();
+                ImGui.textWrapped(tr("gui.director.container.clean_snow.warning"));
+            }
+            ImGui.separator();
+            if (ImGui.button(tr(DirectorLang.Common.CANCEL), com.director.ui.theme.UITheme.scaled(120f), 0)) {
+                snowCleanupSummary = null;
+                ImGui.closeCurrentPopup();
+            }
+            if (snowCleanupSummary != null && snowCleanupSummary.cleanableCount() > 0) {
+                ImGui.sameLine();
+                if (ImGui.button(tr("gui.director.container.clean_snow.confirm"), com.director.ui.theme.UITheme.scaled(180f), 0)) {
+                    controller.cleanSelectedContainersSnow();
+                    snowCleanupSummary = null;
+                    ImGui.closeCurrentPopup();
+                }
+            }
+        } finally {
+            ImGui.endPopup();
+        }
+    }
 
     private void renderEraseDialog() {
         String title = tr("gui.director.container.erase.action") + "###EraseWorldBlocks";
@@ -96,6 +137,7 @@ public class ContainerDialogs {
 
     public void render() {
         renderEraseDialog();
+        renderCleanSnowDialog();
         if (state.isPendingDeletionRequested() && !ImGui.isPopupOpen(tr(DirectorLang.ContainerPanel.ContextMenu.RELEASE_CONTAINER) + "###ConfirmDeletion")) {
             LOGGER.debug("[ContainerDialogs] pending deletion detected, opening ConfirmDeletion");
             ImGui.openPopup(tr(DirectorLang.ContainerPanel.ContextMenu.RELEASE_CONTAINER) + "###ConfirmDeletion");

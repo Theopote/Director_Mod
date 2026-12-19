@@ -80,10 +80,22 @@ public final class SeasonComposition {
             String containerName,
             List<BlockPos> newSessionTemporary,
             List<BlockPos> historicalCandidates,
-            List<BlockPos> naturalOrUserSnow) {
+            List<BlockPos> naturalOrUserSnow,
+            int singleLayerCount,
+            int multiLayerCount) {
 
         public int totalSnowEntries() {
             return newSessionTemporary.size() + historicalCandidates.size() + naturalOrUserSnow.size();
+        }
+
+        public List<BlockPos> cleanablePositions() {
+            if (newSessionTemporary.isEmpty() && historicalCandidates.isEmpty()) {
+                return List.of();
+            }
+            List<BlockPos> all = new ArrayList<>(newSessionTemporary.size() + historicalCandidates.size());
+            all.addAll(newSessionTemporary);
+            all.addAll(historicalCandidates);
+            return Collections.unmodifiableList(all);
         }
     }
 
@@ -318,16 +330,31 @@ public final class SeasonComposition {
      */
     public static ContainerSnowAudit auditContainerSnow(Container container) {
         if (container == null) {
-            return new ContainerSnowAudit(null, "", List.of(), List.of(), List.of());
+            return new ContainerSnowAudit(null, "", List.of(), List.of(), List.of(), 0, 0);
         }
         List<BlockPos> newTemp = new ArrayList<>();
         List<BlockPos> historical = new ArrayList<>();
         List<BlockPos> natural = new ArrayList<>();
+        int singleLayer = 0;
+        int multiLayer = 0;
         for (var e : container.getBlockStore().raw().entrySet()) {
             BlockPos pos = e.getKey();
             BlockStore.Entry entry = e.getValue();
             if (pos == null || entry == null || entry.state == null || !isSnowState(entry.state)) {
                 continue;
+            }
+            int layers = 1;
+            try {
+                if (entry.state.contains(SnowBlock.LAYERS)) {
+                    layers = entry.state.get(SnowBlock.LAYERS);
+                }
+            } catch (Exception ignored) {
+                layers = 1;
+            }
+            if (layers > 1) {
+                multiLayer++;
+            } else {
+                singleLayer++;
             }
             switch (classifyContainerBlock(pos, entry.state)) {
                 case NEW_SESSION_TEMPORARY -> newTemp.add(pos.toImmutable());
@@ -341,21 +368,24 @@ public final class SeasonComposition {
                 container.getName(),
                 Collections.unmodifiableList(newTemp),
                 Collections.unmodifiableList(historical),
-                Collections.unmodifiableList(natural));
+                Collections.unmodifiableList(natural),
+                singleLayer,
+                multiLayer);
     }
 
     /**
      * Targeted, explicit cleanup for user-confirmed historical snow pollution inside a container.
-     * Only touches the explicitly confirmed positions (never blanket-deletes all snow).
+     * Removes confirmed snow coordinates from both the container's geometry and its BlockStore
+     * (never blanket-deletes natural snow baselines or non-snow blocks).
      *
-     * @return number of snapshot entries cleaned
+     * @return list of cleaned positions
      */
-    public static int cleanConfirmedHistoricalSnow(Container container, Set<BlockPos> confirmedPositions) {
+    public static List<BlockPos> cleanConfirmedHistoricalSnow(Container container, Set<BlockPos> confirmedPositions) {
         if (container == null || confirmedPositions == null || confirmedPositions.isEmpty()) {
-            return 0;
+            return List.of();
         }
         BlockStore store = container.getBlockStore();
-        int cleaned = 0;
+        List<BlockPos> cleaned = new ArrayList<>();
         for (BlockPos pos : confirmedPositions) {
             if (pos == null) continue;
             BlockStore.Entry entry = store.get(pos);
@@ -365,13 +395,17 @@ public final class SeasonComposition {
             if (classifyContainerBlock(pos, entry.state) == SnowCategory.NATURAL_OR_USER_SNOW) {
                 continue;
             }
-            store.add(pos, new BlockStore.Entry(Blocks.AIR.getDefaultState(), null));
-            traceWrite("historical-snow-clean", Side.SERVER, pos, entry.state, entry.state,
+            BlockPos immutable = pos.toImmutable();
+            store.remove(immutable);
+            cleaned.add(immutable);
+            traceWrite("historical-snow-clean", Side.SERVER, immutable, entry.state, entry.state,
                     Blocks.AIR.getDefaultState(), container.getId(),
                     SeasonSnowManager.get().sessionGeneration());
-            cleaned++;
         }
-        return cleaned;
+        for (BlockPos pos : cleaned) {
+            container.removeBlock(pos);
+        }
+        return Collections.unmodifiableList(cleaned);
     }
 
     /**

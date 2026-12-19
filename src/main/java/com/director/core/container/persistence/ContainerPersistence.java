@@ -223,6 +223,22 @@ public final class ContainerPersistence {
             if (conflicts > 0 || unbound > 0) {
                 LOGGER.warn("[ContainerPersistence] 归属重叠坐标 {} 个，未绑定维度的非空容器 {} 个。保留原归属，请检查维度绑定。", conflicts, unbound);
             }
+            // DIR-040-02: non-destructive load-time audit for historical snow pollution in container snapshots.
+            for (Container loaded : decoded.orderedContainers()) {
+                if (loaded == null || loaded.isGroup() || loaded.getBlockStore().isEmpty()) {
+                    continue;
+                }
+                var snowAudit = com.director.season.SeasonComposition.auditContainerSnow(loaded);
+                if (!snowAudit.cleanablePositions().isEmpty()) {
+                    LOGGER.warn(
+                            "[ContainerPersistence] 容器 '{}' 快照中检测到 {} 个积雪方块（1层={}，多层={}，疑似历史季节污染）。"
+                                    + "若非刻意保留的建筑雪层，请在容器面板右键选择“清理残留积雪”进行修复。",
+                            loaded.getName(),
+                            snowAudit.cleanablePositions().size(),
+                            snowAudit.singleLayerCount(),
+                            snowAudit.multiLayerCount());
+                }
+            }
 
             // 容器存档先于时间线加载。映射保留在服务中，时间线模型绑定或重载时再统一应用。
             // 修复后的容器存档可能在同一世界初始化流程中再次加载；此时不能丢掉仍待时间线消费的映射。

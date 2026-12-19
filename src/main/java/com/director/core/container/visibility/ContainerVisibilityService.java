@@ -479,6 +479,64 @@ public class ContainerVisibilityService {
         runOnServer(() -> restoreContainerBlocksOnServer(container, blocks));
     }
 
+    /**
+     * DIR-040-02: User-confirmed cleanup for historical snow pollution inside a container.
+     * Removes those coordinates from runtime snapshots and clears matching {@link Blocks#SNOW}
+     * blocks in {@link ServerWorld} (never modifies non-snow blocks).
+     */
+    public void clearConfirmedHistoricalSnow(Container container, Collection<BlockPos> positions) {
+        if (container == null || positions == null || positions.isEmpty()) {
+            return;
+        }
+        List<BlockPos> copy = new ArrayList<>(positions.size());
+        for (BlockPos p : positions) {
+            if (p != null) {
+                copy.add(p.toImmutable());
+            }
+        }
+        if (copy.isEmpty()) {
+            return;
+        }
+        runOnServer(() -> clearConfirmedHistoricalSnowOnServer(container, copy));
+    }
+
+    private void clearConfirmedHistoricalSnowOnServer(Container container, List<BlockPos> positions) {
+        UUID id = container.getId();
+        BlockStore runtimeStore = snapshots.get(id);
+        LongSet shown = lastShownBlocks.get(id);
+        ServerWorld world = resolveWorld(container);
+        LongOpenHashSet affectedChunks = new LongOpenHashSet();
+        int clearedWorld = 0;
+
+        for (BlockPos pos : positions) {
+            if (runtimeStore != null) {
+                runtimeStore.remove(pos);
+            }
+            if (shown != null) {
+                shown.remove(pos.asLong());
+            }
+            if (world != null && world.getChunkManager().isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) {
+                net.minecraft.block.BlockState actual = world.getBlockState(pos);
+                if (actual.isOf(Blocks.SNOW)) {
+                    if (world.setBlockState(pos, Blocks.AIR.getDefaultState(), ContainerBlockUpdateFlags.BATCH)) {
+                        clearedWorld++;
+                        trackAffectedChunk(affectedChunks, pos.getX() >> 4, pos.getZ() >> 4);
+                        com.director.season.SeasonComposition.notifyBaseBlockCommitted(
+                                pos, id, com.director.season.SeasonComposition.Side.SERVER,
+                                actual, Blocks.AIR.getDefaultState());
+                    }
+                }
+            }
+        }
+        lastAcceptedBlocks.remove(id);
+        backfilledContainers.remove(id);
+        if (!affectedChunks.isEmpty()) {
+            flushLightingForChunks(world, affectedChunks);
+        }
+        LOGGER.info("[Visibility] 已清理容器 '{}' 确认的残留积雪：快照移除 {} 个，世界清除 {} 个雪层",
+                container.getName(), positions.size(), clearedWorld);
+    }
+
     private void restoreContainerBlocksOnServer(Container container, Collection<BlockPos> blocks) {
         ServerWorld world = resolveWorld(container);
         if (world == null) {
