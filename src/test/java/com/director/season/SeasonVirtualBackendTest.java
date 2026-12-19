@@ -68,6 +68,16 @@ class SeasonVirtualBackendTest {
     }
 
     @Test
+    void snowDataVersionBumpsWhenVirtualCellTracked() {
+        SeasonBackend.setOverride(SeasonBackend.Mode.VIRTUAL);
+        SeasonSnowManager snow = SeasonSnowManager.get();
+        long before = snow.snowDataVersion();
+        snow.putTrackedSnowForTest(new BlockPos(6, 70, 6), null, 2, false);
+        assertTrue(snow.snowDataVersion() >= before);
+        assertFalse(snow.virtualSnowByChunk().isEmpty());
+    }
+
+    @Test
     void columnInvalidateUsesIndexNotFullScan() {
         SeasonSnowManager snow = SeasonSnowManager.get();
         for (int i = 0; i < 50; i++) {

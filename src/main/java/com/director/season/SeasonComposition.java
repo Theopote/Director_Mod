@@ -53,13 +53,20 @@ public final class SeasonComposition {
     }
 
     /**
-     * Container visibility must never materialize {@link Blocks#SNOW} as building base.
-     * Season owns temporary snow (client overlay / LEGACY client blocks). Writing SNOW through
-     * ServerWorld restore re-seeds breakable snow that fights melt and survives Director close —
-     * including after {@code sessionTouched} is cleared.
+     * Reject container restore of {@link Blocks#SNOW} only when provenance says this cell is a
+     * Director season overlay (active ownership or overlay-on-air/non-snow baseline).
+     * Natural snow, user-placed snow, and designed snow in snapshots must still restore.
      */
     public static boolean rejectSnowAsContainerBase(BlockPos pos, BlockState desired) {
-        return desired != null && desired.isOf(Blocks.SNOW);
+        if (pos == null || desired == null || !desired.isOf(Blocks.SNOW)) {
+            return false;
+        }
+        return SeasonSnowManager.get().shouldRejectSnowRestore(pos);
+    }
+
+    /** Test helper: reject decision without BlockState bootstrap. */
+    static boolean rejectSnowRestoreDecision(boolean ownsSnow, boolean seasonOverlayProvenance) {
+        return ownsSnow || seasonOverlayProvenance;
     }
 
     /** True when season currently tracks this cell as temporary ice. */
@@ -81,8 +88,16 @@ public final class SeasonComposition {
         }
         if (current.isOf(Blocks.SNOW) && (ownsSnow(pos) || wasSeasonSnow(pos))) {
             BlockState original = SeasonSnowManager.get().sessionOriginalState(pos);
-            BlockState base = original != null && !original.isOf(Blocks.SNOW)
-                    ? original : Blocks.AIR.getDefaultState();
+            BlockState base;
+            if (original != null && original.isOf(Blocks.SNOW)) {
+                // Natural / user baseline snow — keep it in the container snapshot.
+                base = original;
+            } else if (original != null && !original.isAir()) {
+                base = original;
+            } else {
+                // Season overlay on air (or unknown air baseline).
+                base = Blocks.AIR.getDefaultState();
+            }
             diag("capture-snow", pos, current, base, null);
             return base;
         }

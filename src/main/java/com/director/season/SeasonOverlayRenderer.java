@@ -14,16 +14,27 @@ import net.minecraft.util.math.Vec3d;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
-import java.util.PriorityQueue;
+import java.util.Map;
 
 /**
- * DIR-038 / R4.1: batch-render virtual snow from SeasonSnowManager without world BlockState writes.
- * Uses the same textured block path as timeline overlays (not per-snow entities).
+ * DIR-038 / R4.2: batch-render virtual snow without world BlockState writes.
+ * Caches RenderEntry objects by {@link SeasonSnowManager#snowDataVersion()}; camera motion only
+ * changes which chunks are drawn (frustum / view-distance), not the entry cache itself.
  */
 public final class SeasonOverlayRenderer {
     private static final SeasonOverlayRenderer INSTANCE = new SeasonOverlayRenderer();
-    private static final int PREVIEW_LIMIT = 8000;
+
+    /**
+     * Soft safety cap when view-distance still yields an extreme entry count (degraded mode).
+     * Preview and export share the same frustum selection — this cap is only a last-resort brake.
+     */
+    private static final int SAFETY_ENTRY_CAP = 24000;
+
+    private long cachedVersion = -1L;
+    private Map<Long, List<BlockVisualStateManager.RenderEntry>> entriesByChunk = Map.of();
+    private int cachedEntryCount;
 
     private SeasonOverlayRenderer() {}
 
@@ -31,45 +42,132 @@ public final class SeasonOverlayRenderer {
         return INSTANCE;
     }
 
+    public void invalidateCache() {
+        cachedVersion = -1L;
+        entriesByChunk = Map.of();
+        cachedEntryCount = 0;
+    }
+
     public void render(MatrixStack matrices, VertexConsumerProvider consumers, Vec3d camera) {
         if (!SeasonBackend.isVirtual()) {
             return;
         }
         MinecraftClient client = MinecraftClient.getInstance();
-        if (client == null || client.world == null) {
+        if (client == null || client.world == null || camera == null) {
             return;
         }
-        List<SeasonSnowManager.VirtualSnowCell> cells = SeasonSnowManager.get().virtualSnowCells();
-        if (cells.isEmpty()) {
-            return;
-        }
-        boolean exporting = VideoExportManager.getInstance().isExporting();
-        Iterable<SeasonSnowManager.VirtualSnowCell> candidates = cells;
-        if (!exporting && cells.size() > PREVIEW_LIMIT) {
-            var nearest = new PriorityQueue<SeasonSnowManager.VirtualSnowCell>(
-                    PREVIEW_LIMIT,
-                    Comparator.comparingDouble((SeasonSnowManager.VirtualSnowCell c) ->
-                            c.pos().getSquaredDistance(camera)).reversed());
-            for (SeasonSnowManager.VirtualSnowCell cell : cells) {
-                if (nearest.size() < PREVIEW_LIMIT) {
-                    nearest.add(cell);
-                } else if (cell.pos().getSquaredDistance(camera) < nearest.peek().pos().getSquaredDistance(camera)) {
-                    nearest.poll();
-                    nearest.add(cell);
-                }
+        long t0 = System.nanoTime();
+        SeasonSnowManager snow = SeasonSnowManager.get();
+        ensureEntryCache(snow);
+
+        int viewChunks = resolveViewDistanceChunks(client);
+        int camCx = net.minecraft.util.math.MathHelper.floor(camera.x) >> 4;
+        int camCz = net.minecraft.util.math.MathHelper.floor(camera.z) >> 4;
+
+        List<BlockVisualStateManager.RenderEntry> visible = new ArrayList<>();
+        int dirtyChunksVisited = 0;
+        for (Map.Entry<Long, List<BlockVisualStateManager.RenderEntry>> e : entriesByChunk.entrySet()) {
+            long key = e.getKey();
+            int cx = (int) (key >> 32);
+            int cz = (int) key;
+            if (Math.abs(cx - camCx) > viewChunks || Math.abs(cz - camCz) > viewChunks) {
+                continue;
             }
-            candidates = nearest;
+            dirtyChunksVisited++;
+            visible.addAll(e.getValue());
         }
-        var entries = new ArrayList<BlockVisualStateManager.RenderEntry>();
-        for (SeasonSnowManager.VirtualSnowCell cell : candidates) {
-            int layers = Math.max(1, Math.min(8, cell.layers()));
-            var state = Blocks.SNOW.getDefaultState().with(SnowBlock.LAYERS, layers);
-            var snapshot = new BlockAnimationSnapshot(cell.pos(), state);
-            snapshot.markFullyVisible();
-            snapshot.setTransform(null);
-            entries.add(new BlockVisualStateManager.RenderEntry(
-                    cell.pos(), state, BlockVisualStateManager.BlockVisualState.normal(), null, null, snapshot));
+
+        boolean exporting = VideoExportManager.getInstance().isExporting();
+        // DIR-039-03: same frustum rule for preview and export. Safety cap is shared if hit.
+        if (visible.size() > SAFETY_ENTRY_CAP) {
+            visible = nearestCap(visible, camera, SAFETY_ENTRY_CAP);
+            SeasonPerfStats.get().renderSafetyCaps.incrementAndGet();
         }
-        BlockAnimationRenderer.renderEntries(client.world, matrices, consumers, entries);
+
+        SeasonPerfStats.get().visibleSnowCells.set(visible.size());
+        SeasonPerfStats.get().totalSnowCells.set(cachedEntryCount);
+        SeasonPerfStats.get().dirtyPartitions.set(dirtyChunksVisited);
+        if (cachedVersion == snow.snowDataVersion()) {
+            SeasonPerfStats.get().renderCacheHits.incrementAndGet();
+        }
+
+        if (!visible.isEmpty()) {
+            BlockAnimationRenderer.renderEntries(client.world, matrices, consumers, visible);
+        }
+        SeasonPerfStats.get().renderPrepareNanos.addAndGet(System.nanoTime() - t0);
+        SeasonPerfStats.get().noteExporting(exporting);
+    }
+
+    private void ensureEntryCache(SeasonSnowManager snow) {
+        long version = snow.snowDataVersion();
+        if (version == cachedVersion && !entriesByChunk.isEmpty()) {
+            return;
+        }
+        Map<Long, Map<BlockPos, Integer>> byChunk = snow.virtualSnowByChunk();
+        if (byChunk.isEmpty()) {
+            // Fallback: rebuild from flat list when index empty but cells exist.
+            List<SeasonSnowManager.VirtualSnowCell> cells = snow.virtualSnowCells();
+            Map<Long, List<BlockVisualStateManager.RenderEntry>> rebuilt = new HashMap<>();
+            int count = 0;
+            for (SeasonSnowManager.VirtualSnowCell cell : cells) {
+                long key = chunkKey(cell.pos());
+                rebuilt.computeIfAbsent(key, k -> new ArrayList<>()).add(toEntry(cell.pos(), cell.layers()));
+                count++;
+                SeasonPerfStats.get().renderEntriesCreated.incrementAndGet();
+            }
+            entriesByChunk = rebuilt;
+            cachedEntryCount = count;
+            cachedVersion = version;
+            SeasonPerfStats.get().meshRebuilds.incrementAndGet();
+            return;
+        }
+
+        Map<Long, List<BlockVisualStateManager.RenderEntry>> rebuilt = new HashMap<>();
+        int count = 0;
+        for (Map.Entry<Long, Map<BlockPos, Integer>> chunk : byChunk.entrySet()) {
+            List<BlockVisualStateManager.RenderEntry> list = new ArrayList<>(chunk.getValue().size());
+            for (Map.Entry<BlockPos, Integer> cell : chunk.getValue().entrySet()) {
+                list.add(toEntry(cell.getKey(), cell.getValue()));
+                count++;
+                SeasonPerfStats.get().renderEntriesCreated.incrementAndGet();
+            }
+            rebuilt.put(chunk.getKey(), list);
+        }
+        entriesByChunk = rebuilt;
+        cachedEntryCount = count;
+        cachedVersion = version;
+        SeasonPerfStats.get().meshRebuilds.incrementAndGet();
+    }
+
+    private static BlockVisualStateManager.RenderEntry toEntry(BlockPos pos, int layers) {
+        int clamped = Math.max(1, Math.min(8, layers));
+        var state = Blocks.SNOW.getDefaultState().with(SnowBlock.LAYERS, clamped);
+        var snapshot = new BlockAnimationSnapshot(pos, state);
+        snapshot.markFullyVisible();
+        snapshot.setTransform(null);
+        return new BlockVisualStateManager.RenderEntry(
+                pos, state, BlockVisualStateManager.BlockVisualState.normal(), null, null, snapshot);
+    }
+
+    private static int resolveViewDistanceChunks(MinecraftClient client) {
+        try {
+            int rd = client.options.getViewDistance().getValue();
+            return Math.max(2, Math.min(32, rd + 1));
+        } catch (Exception e) {
+            return 8;
+        }
+    }
+
+    private static long chunkKey(BlockPos pos) {
+        return ((long) (pos.getX() >> 4) << 32) | ((pos.getZ() >> 4) & 0xffffffffL);
+    }
+
+    private static List<BlockVisualStateManager.RenderEntry> nearestCap(
+            List<BlockVisualStateManager.RenderEntry> source, Vec3d camera, int cap) {
+        if (source.size() <= cap) {
+            return source;
+        }
+        source.sort(Comparator.comparingDouble(e -> e.pos().getSquaredDistance(camera)));
+        return new ArrayList<>(source.subList(0, cap));
     }
 }

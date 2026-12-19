@@ -933,26 +933,31 @@ public class ContainerVisibilityService {
         boolean restoredNbt = false;
         try {
             net.minecraft.block.BlockState current = world.getBlockState(pos);
-            // DIR-038-01: never write season-session snow onto the server. Contaminated snapshots
-            // previously re-seeded breakable snow every tick and after Director close.
+            // DIR-039-01: reject only season-overlay provenance — never blanket-ban natural/user snow.
             if (entry.state.isOf(Blocks.SNOW)
                     && com.director.season.SeasonComposition.rejectSnowAsContainerBase(pos, entry.state)) {
-                if (current.isOf(Blocks.SNOW)) {
-                    changed = world.setBlockState(pos, Blocks.AIR.getDefaultState(),
-                            ContainerBlockUpdateFlags.BATCH);
+                var snow = com.director.season.SeasonSnowManager.get();
+                net.minecraft.block.BlockState baseline = snow.sessionOriginalState(pos);
+                net.minecraft.block.BlockState storeBase = baseline != null && !baseline.isAir()
+                        ? baseline : Blocks.AIR.getDefaultState();
+                // Clear world snow only when we know Director placed it (or still owns it).
+                boolean mayClear = current.isOf(Blocks.SNOW)
+                        && (com.director.season.SeasonComposition.ownsSnow(pos)
+                        || snow.seasonPlacedWorldSnow(pos));
+                if (mayClear) {
+                    net.minecraft.block.BlockState restore = baseline != null ? baseline : Blocks.AIR.getDefaultState();
+                    changed = world.setBlockState(pos, restore, ContainerBlockUpdateFlags.BATCH);
                     if (changed) {
                         tickWrites++;
                         com.director.season.SeasonComposition.notifyBaseBlockCommitted(pos);
                     }
-                    if (store != null) {
-                        store.add(pos, new BlockStore.Entry(Blocks.AIR.getDefaultState(), null));
-                    }
-                } else if (store != null) {
-                    if (!current.isAir()) {
-                        // Adopt the live building/terrain as the real base — stop carrying SNOW in the store.
+                }
+                if (store != null) {
+                    if (!mayClear && !current.isAir() && !current.isOf(Blocks.SNOW)) {
                         store.add(pos, new BlockStore.Entry(current, null));
                     } else {
-                        store.add(pos, new BlockStore.Entry(Blocks.AIR.getDefaultState(), null));
+                        store.add(pos, new BlockStore.Entry(storeBase.isOf(Blocks.SNOW)
+                                ? storeBase : (storeBase.isAir() ? Blocks.AIR.getDefaultState() : storeBase), null));
                     }
                 }
                 trackAffectedChunk(affectedChunks, cx, cz);

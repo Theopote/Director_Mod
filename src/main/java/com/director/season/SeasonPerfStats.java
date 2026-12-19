@@ -3,7 +3,7 @@ package com.director.season;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
-/** Aggregated season-tick counters for DIR-038-02; cheap and safe to sample on the client thread. */
+/** Aggregated season counters for DIR-038 / DIR-039; cheap client-thread sampling. */
 public final class SeasonPerfStats {
     private static final SeasonPerfStats INSTANCE = new SeasonPerfStats();
 
@@ -18,6 +18,22 @@ public final class SeasonPerfStats {
     public final AtomicInteger scanColumnsProcessed = new AtomicInteger();
     public final AtomicLong lastSnapshotMs = new AtomicLong();
 
+    // DIR-039-02 / §6
+    public final AtomicInteger totalSnowCells = new AtomicInteger();
+    public final AtomicInteger visibleSnowCells = new AtomicInteger();
+    public final AtomicInteger renderCacheHits = new AtomicInteger();
+    public final AtomicInteger renderEntriesCreated = new AtomicInteger();
+    public final AtomicInteger dirtyPartitions = new AtomicInteger();
+    public final AtomicInteger meshRebuilds = new AtomicInteger();
+    public final AtomicInteger snowDataVersionBumps = new AtomicInteger();
+    public final AtomicInteger renderSafetyCaps = new AtomicInteger();
+    public final AtomicLong renderPrepareNanos = new AtomicLong();
+    public final AtomicLong scanNanos = new AtomicLong();
+    public final AtomicLong frameNanosSum = new AtomicLong();
+    public final AtomicInteger frameSamples = new AtomicInteger();
+    public final AtomicLong frameNanosP95Bucket = new AtomicLong();
+    private volatile boolean lastExporting;
+
     private SeasonPerfStats() {}
 
     public static SeasonPerfStats get() {
@@ -31,6 +47,20 @@ public final class SeasonPerfStats {
         lastSnapshotMs.set(System.currentTimeMillis());
     }
 
+    public void noteExporting(boolean exporting) {
+        lastExporting = exporting;
+    }
+
+    public void noteFrameNanos(long nanos) {
+        frameNanosSum.addAndGet(nanos);
+        frameSamples.incrementAndGet();
+        // Cheap running max as a stand-in until a true histogram is wired; not claimed as lab P95.
+        long cur = frameNanosP95Bucket.get();
+        if (nanos > cur) {
+            frameNanosP95Bucket.compareAndSet(cur, nanos);
+        }
+    }
+
     public void reset() {
         tickNanos.set(0);
         tickCount.set(0);
@@ -38,22 +68,52 @@ public final class SeasonPerfStats {
         dirtyColumnsFlushed.set(0);
         invalidateColumns.set(0);
         scanColumnsProcessed.set(0);
+        totalSnowCells.set(0);
+        visibleSnowCells.set(0);
+        renderCacheHits.set(0);
+        renderEntriesCreated.set(0);
+        dirtyPartitions.set(0);
+        meshRebuilds.set(0);
+        snowDataVersionBumps.set(0);
+        renderSafetyCaps.set(0);
+        renderPrepareNanos.set(0);
+        scanNanos.set(0);
+        frameNanosSum.set(0);
+        frameSamples.set(0);
+        frameNanosP95Bucket.set(0);
+        lastExporting = false;
     }
 
     public String summaryLine() {
         int ticks = Math.max(1, tickCount.get());
         double avgMs = tickNanos.get() / 1_000_000.0 / ticks;
+        int frames = Math.max(1, frameSamples.get());
+        double avgFrameMs = frameNanosSum.get() / 1_000_000.0 / frames;
+        double peakFrameMs = frameNanosP95Bucket.get() / 1_000_000.0;
+        double prepMs = renderPrepareNanos.get() / 1_000_000.0;
         return String.format(
-                "seasonTicks=%d avgTickMs=%.3f worldWrites=%d dirtyFlush=%d invalidate=%d geom=%d snow=%d queue=%d scanCols=%d backend=%s",
+                "backend=%s exporting=%s seasonTicks=%d avgTickMs=%.3f worldWrites=%d "
+                        + "snow=%d visible=%d cacheHit=%d entryNew=%d dirtyPart=%d meshRebuild=%d "
+                        + "verBump=%d safetyCap=%d prepMs=%.3f avgFrameMs=%.3f peakFrameMs=%.3f "
+                        + "geom=%d queue=%d scanCols=%d",
+                SeasonBackend.mode(),
+                lastExporting,
                 tickCount.get(),
                 avgMs,
                 worldWrites.get(),
-                dirtyColumnsFlushed.get(),
-                invalidateColumns.get(),
+                totalSnowCells.get() > 0 ? totalSnowCells.get() : snowMapSize.get(),
+                visibleSnowCells.get(),
+                renderCacheHits.get(),
+                renderEntriesCreated.get(),
+                dirtyPartitions.get(),
+                meshRebuilds.get(),
+                snowDataVersionBumps.get(),
+                renderSafetyCaps.get(),
+                prepMs,
+                avgFrameMs,
+                peakFrameMs,
                 geometryCacheSize.get(),
-                snowMapSize.get(),
                 animationQueueSize.get(),
-                scanColumnsProcessed.get(),
-                SeasonBackend.mode());
+                scanColumnsProcessed.get());
     }
 }

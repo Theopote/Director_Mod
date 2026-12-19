@@ -75,6 +75,38 @@ public class SeasonSnowManager {
      */
     private final Set<BlockPos> sessionTouched = ConcurrentHashMap.newKeySet();
 
+    /**
+     * DIR-039-01: baseline before season overlay (non-air). Absent + {@link #sessionOriginalWasAir}
+     * means the overlay sat on air. Survives {@link #untrackSnow}.
+     */
+    private final Map<BlockPos, BlockState> sessionOriginals = new ConcurrentHashMap<>();
+    private final Set<BlockPos> sessionOriginalWasAir = ConcurrentHashMap.newKeySet();
+
+    /**
+     * DIR-039-01: cells where LEGACY mode actually wrote {@code Blocks.SNOW} this session.
+     * Only these (plus active snowMap restores) may be cleared from the real world on close.
+     * sessionTouched alone is never enough to delete world snow.
+     */
+    private final Set<BlockPos> sessionSeasonPlaced = ConcurrentHashMap.newKeySet();
+
+    /** Bumped when delayed server purge must not run against a newer Director session. */
+    private final java.util.concurrent.atomic.AtomicLong sessionGeneration =
+            new java.util.concurrent.atomic.AtomicLong(1);
+
+    /**
+     * DIR-039-01: token for in-flight close restores. Incremented at the start of each
+     * {@link #restoreAll}; delayed server tasks abort if a newer restore superseded them.
+     */
+    private final java.util.concurrent.atomic.AtomicLong purgeToken =
+            new java.util.concurrent.atomic.AtomicLong(0);
+
+    /** DIR-039-02: bumped when virtual snow membership or display layers change. */
+    private final java.util.concurrent.atomic.AtomicLong snowDataVersion =
+            new java.util.concurrent.atomic.AtomicLong(1);
+
+    /** ChunkKey (cx,cz) → virtual snow cells for partitioned render walks. */
+    private final Map<Long, Map<BlockPos, Integer>> virtualByChunk = new ConcurrentHashMap<>();
+
     /** 当前仍需要推进层数动画的位置。 */
     private final Set<BlockPos> snowAnimationQueue = ConcurrentHashMap.newKeySet();
 
@@ -273,23 +305,167 @@ public class SeasonSnowManager {
         ArrayList<VirtualSnowCell> out = new ArrayList<>(snowMap.size());
         for (Map.Entry<BlockPos, SnowRecord> e : snowMap.entrySet()) {
             SnowRecord rec = e.getValue();
-            int layers = Math.max(rec.currentLayers, rec.targetLayers);
-            if (layers > 0 && !rec.displaced) {
+            // DIR-039-04: display uses animated currentLayers only (not max with target).
+            int layers = displayLayers(rec);
+            if (layers > 0) {
                 out.add(new VirtualSnowCell(e.getKey(), layers));
             }
         }
         return out;
     }
 
+    /** DIR-039-02: chunk → (pos → display layers) for frustum-local walks. */
+    public Map<Long, Map<BlockPos, Integer>> virtualSnowByChunk() {
+        return virtualByChunk;
+    }
+
+    public long snowDataVersion() {
+        return snowDataVersion.get();
+    }
+
+    public long sessionGeneration() {
+        return sessionGeneration.get();
+    }
+
+    /**
+     * DIR-039-04: unified display thickness — the animated current layer count.
+     * Target alone must not paint snow before the animation step advances currentLayers.
+     */
+    static int displayLayers(SnowRecord rec) {
+        if (rec == null || rec.displaced) {
+            return 0;
+        }
+        return Math.max(0, rec.currentLayers);
+    }
+
+    /**
+     * DIR-039-01: container must not restore SNOW when this cell is an active overlay or an
+     * overlay placed on air/non-snow (temporary). Natural/user snow baselines are not rejected.
+     */
+    public boolean shouldRejectSnowRestore(BlockPos pos) {
+        if (pos == null) {
+            return false;
+        }
+        if (ownsPosition(pos)) {
+            return true;
+        }
+        return isSeasonOverlayProvenance(pos);
+    }
+
+    /**
+     * True when this session treated the cell as season overlay on a non-snow base (or air).
+     * Does not alone authorize deleting world snow — see {@link #sessionSeasonPlaced}.
+     */
+    public boolean isSeasonOverlayProvenance(BlockPos pos) {
+        if (pos == null || !sessionTouched.contains(pos)) {
+            return false;
+        }
+        boolean hasNonAir = sessionOriginals.containsKey(pos);
+        boolean originalIsSnow = false;
+        if (hasNonAir) {
+            BlockState orig = sessionOriginals.get(pos);
+            // Avoid touching Blocks when original is null; isSnowBlock is bootstrap-safe via identity checks in tests.
+            originalIsSnow = orig != null && isSnowBlockState(orig);
+        }
+        return overlayProvenanceDecision(
+                true,
+                hasNonAir,
+                sessionOriginalWasAir.contains(pos),
+                originalIsSnow);
+    }
+
+    /** Uses {@link SnowBlock} instanceof — avoids forcing {@link Blocks} class init in unit tests. */
+    private static boolean isSnowBlockState(BlockState state) {
+        return state != null && state.getBlock() instanceof SnowBlock;
+    }
+
+    /**
+     * Testable provenance rule without requiring a live world.
+     * Natural/user snow baselines ({@code originalIsSnow}) are never treated as temporary overlays.
+     */
+    static boolean overlayProvenanceDecision(boolean touched, boolean hasNonAirOriginal,
+                                             boolean wasAir, boolean originalIsSnow) {
+        if (!touched) {
+            return false;
+        }
+        if (originalIsSnow) {
+            return false;
+        }
+        // Air baseline, unknown baseline, or non-snow solid baseline → season overlay claim.
+        return wasAir || !hasNonAirOriginal || hasNonAirOriginal;
+    }
+
+    /** True if LEGACY wrote snow here this session (safe world-clear candidate). */
+    public boolean seasonPlacedWorldSnow(BlockPos pos) {
+        return pos != null && sessionSeasonPlaced.contains(pos);
+    }
+
     private static long columnKey(int x, int z) {
         return ((long) x << 32) | (z & 0xffffffffL);
+    }
+
+    private static long chunkKey(BlockPos pos) {
+        return columnKey(pos.getX() >> 4, pos.getZ() >> 4);
+    }
+
+    private void rememberSessionOriginal(BlockPos key, BlockState original) {
+        if (original == null || original.isAir()) {
+            sessionOriginalWasAir.add(key);
+            sessionOriginals.remove(key);
+        } else {
+            sessionOriginalWasAir.remove(key);
+            sessionOriginals.putIfAbsent(key, original);
+        }
+    }
+
+    private void markSeasonPlaced(BlockPos pos) {
+        if (pos == null || SeasonBackend.isVirtual()) {
+            return;
+        }
+        sessionSeasonPlaced.add(pos.toImmutable());
+    }
+
+    private void clearSeasonPlaced(BlockPos pos) {
+        if (pos != null) {
+            sessionSeasonPlaced.remove(pos);
+        }
+    }
+
+    private void bumpSnowDataVersion() {
+        snowDataVersion.incrementAndGet();
+        SeasonPerfStats.get().snowDataVersionBumps.incrementAndGet();
+    }
+
+    private void syncVirtualChunkIndex(BlockPos key, SnowRecord rec) {
+        if (key == null) {
+            return;
+        }
+        long ck = chunkKey(key);
+        int layers = displayLayers(rec);
+        if (!SeasonBackend.isVirtual() || layers <= 0) {
+            Map<BlockPos, Integer> chunk = virtualByChunk.get(ck);
+            if (chunk != null && chunk.remove(key) != null) {
+                if (chunk.isEmpty()) {
+                    virtualByChunk.remove(ck, chunk);
+                }
+                bumpSnowDataVersion();
+            }
+            return;
+        }
+        Map<BlockPos, Integer> chunk = virtualByChunk.computeIfAbsent(ck, k -> new ConcurrentHashMap<>());
+        Integer prev = chunk.put(key, layers);
+        if (prev == null || prev != layers) {
+            bumpSnowDataVersion();
+        }
     }
 
     private void trackSnow(BlockPos pos, SnowRecord rec) {
         BlockPos key = pos.toImmutable();
         snowMap.put(key, rec);
         sessionTouched.add(key);
+        rememberSessionOriginal(key, rec.originalState);
         snowByColumn.computeIfAbsent(columnKey(key.getX(), key.getZ()), k -> ConcurrentHashMap.newKeySet()).add(key);
+        syncVirtualChunkIndex(key, rec);
     }
 
     private void untrackSnow(BlockPos pos) {
@@ -304,6 +480,7 @@ public class SeasonSnowManager {
                 snowByColumn.remove(columnKey(pos.getX(), pos.getZ()), col);
             }
         }
+        syncVirtualChunkIndex(pos, null);
     }
 
     private void indexGeometry(BlockPos pos) {
@@ -316,8 +493,17 @@ public class SeasonSnowManager {
     }
 
     public BlockState sessionOriginalState(BlockPos pos) {
-        SnowRecord rec = pos == null ? null : snowMap.get(pos);
-        return rec == null ? null : rec.originalState;
+        if (pos == null) {
+            return null;
+        }
+        SnowRecord rec = snowMap.get(pos);
+        if (rec != null) {
+            return rec.originalState;
+        }
+        if (sessionOriginalWasAir.contains(pos)) {
+            return null;
+        }
+        return sessionOriginals.get(pos);
     }
 
     /** Client-thread only; server must enqueue via {@link SeasonWorldEffects#noteExternalBlockWrite}. */
@@ -380,9 +566,33 @@ public class SeasonSnowManager {
         trackSnow(pos, rec);
     }
 
+    /** Package/test: mark LEGACY world-write provenance without touching the world. */
+    void markSeasonPlacedForTest(BlockPos pos) {
+        if (pos != null) {
+            sessionSeasonPlaced.add(pos.toImmutable());
+        }
+    }
+
+    /** Package/test: change target without advancing currentLayers (DIR-039-04). */
+    void setTargetLayersForTest(BlockPos pos, int targetLayers) {
+        SnowRecord rec = pos == null ? null : snowMap.get(pos);
+        if (rec != null) {
+            rec.targetLayers = Math.max(0, Math.min(MAX_LAYERS, targetLayers));
+        }
+    }
+
     /** Package/test: drop active snowMap ownership but keep sessionTouched (post-melt sanitize). */
     void dropActiveOwnershipKeepSessionTouchForTest(BlockPos pos) {
         untrackSnow(pos);
+    }
+
+    /** Package/test helpers for ownership decisions. */
+    boolean sessionTouchedForTest(BlockPos pos) {
+        return wasTouchedThisSession(pos);
+    }
+
+    boolean mayClearWorldSnowForTest(BlockPos pos) {
+        return ownsPosition(pos) || seasonPlacedWorldSnow(pos);
     }
 
     private boolean applyingSeasonBlocks;
@@ -720,24 +930,30 @@ public class SeasonSnowManager {
                     coverageNeedsUpdate = true;
                     continue;
                 }
-                // Strip any leftover legacy world snow so containers cannot keep baking it.
-                if (actual.isOf(Blocks.SNOW)) {
+                // Only strip world snow we previously placed in LEGACY (sessionSeasonPlaced).
+                // VIRTUAL must not delete natural/user snow just because a virtual record exists.
+                if (actual.isOf(Blocks.SNOW) && sessionSeasonPlaced.contains(pos)) {
                     applyingSeasonBlocks = true;
                     try {
                         BlockState restore = rec.originalState != null && !rec.originalState.isOf(Blocks.SNOW)
                                 ? rec.originalState : Blocks.AIR.getDefaultState();
                         world.setBlockState(pos, restore, 3);
                         SeasonPerfStats.get().worldWrites.incrementAndGet();
+                        clearSeasonPlaced(pos);
                     } finally {
                         applyingSeasonBlocks = false;
                     }
                     actual = Blocks.AIR.getDefaultState();
                 }
                 if (rec.targetLayers == 0) {
+                    rec.currentLayers = 0;
+                    syncVirtualChunkIndex(pos, rec);
                     untrackSnow(pos);
-                } else {
+                } else if (rec.currentLayers != rec.targetLayers) {
+                    // DIR-039-04: advance display thickness toward target (same snap-per-tick as LEGACY).
                     rec.currentLayers = rec.targetLayers;
                     rec.displaced = false;
+                    syncVirtualChunkIndex(pos, rec);
                 }
                 it.remove();
                 continue;
@@ -770,18 +986,20 @@ public class SeasonSnowManager {
             applyingSeasonBlocks = true;
             try {
                 if (rec.targetLayers == 0) {
-                    if (actual.isOf(Blocks.SNOW)) {
+                    if (actual.isOf(Blocks.SNOW) && (sessionSeasonPlaced.contains(pos) || shouldRestoreOwnedSnow(actual, rec))) {
                         BlockState restore = rec.originalState != null
                                 ? rec.originalState : Blocks.AIR.getDefaultState();
                         world.setBlockState(pos, restore, 3);
                         SeasonPerfStats.get().worldWrites.incrementAndGet();
                         SeasonComposition.diag("snow-melt", pos, actual, restore, restore);
+                        clearSeasonPlaced(pos);
                     }
                     untrackSnow(pos);
                 } else if (actual.isAir() || actual.isOf(Blocks.SNOW)) {
                     BlockState snow = Blocks.SNOW.getDefaultState().with(SnowBlock.LAYERS, rec.targetLayers);
                     world.setBlockState(pos, snow, 3);
                     SeasonPerfStats.get().worldWrites.incrementAndGet();
+                    markSeasonPlaced(pos);
                     rec.currentLayers = rec.targetLayers;
                     rec.displaced = false;
                     SeasonComposition.diag("snow-place", pos, actual, snow, snow);
@@ -865,13 +1083,34 @@ public class SeasonSnowManager {
         cancelGeometryScan();
         scanWindow.clear();
 
-        // Snapshot before clearing — melt may have dropped snowMap ownership while server still
-        // holds breakable SNOW written by contaminated container visibility restores.
-        java.util.HashSet<BlockPos> purgeTargets = new java.util.HashSet<>(sessionTouched);
-        purgeTargets.addAll(snowMap.keySet());
+        // Unit tests call shutdown() with no owner world — never touch Blocks registry there.
+        if (world == null) {
+            purgeToken.incrementAndGet();
+            sessionGeneration.incrementAndGet();
+            clearSessionStateOnly();
+            return;
+        }
+
+        // Supersede any older delayed server restore; this token stays stable until the next restoreAll.
+        long token = purgeToken.incrementAndGet();
+        sessionGeneration.incrementAndGet();
+
+        // DIR-039-01: only cells where LEGACY actually wrote snow may be world-cleared.
+        // sessionTouched alone must never authorize deleting natural/user snow.
+        Map<BlockPos, BlockState> placedRestore = new HashMap<>();
+        BlockState air = Blocks.AIR.getDefaultState();
+        for (BlockPos pos : sessionSeasonPlaced) {
+            BlockState orig = sessionOriginals.get(pos);
+            if (orig == null && sessionOriginalWasAir.contains(pos)) {
+                placedRestore.put(pos, air);
+            } else if (orig != null) {
+                placedRestore.put(pos, orig);
+            } else {
+                placedRestore.put(pos, air);
+            }
+        }
         
         // DIR-036-01: restore any tracked snow regardless of layer drift / displaced flag.
-        // Do not require exact layer match. Do not rewrite non-snow (container may still own AIR).
         int restoredCount = 0;
         for (Map.Entry<BlockPos, SnowRecord> entry : snowMap.entrySet()) {
             BlockPos pos = entry.getKey();
@@ -882,31 +1121,28 @@ public class SeasonSnowManager {
                 if (world == null || !world.getChunkManager().isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) continue;
                 BlockState actual = world.getBlockState(pos);
                 if (!shouldRestoreOwnedSnow(actual, rec)) continue;
+                // VIRTUAL never writes snow; skip world clears unless we have LEGACY placed proof.
+                if (SeasonBackend.isVirtual() && !sessionSeasonPlaced.contains(pos)) {
+                    continue;
+                }
                 applyingSeasonBlocks = true;
                 try {
-                    if (originalState != null && !originalState.isOf(Blocks.SNOW)) {
-                        world.setBlockState(pos, originalState, 3);
-                    } else {
-                        world.setBlockState(pos, Blocks.AIR.getDefaultState(), 3);
-                    }
+                    BlockState restore = originalState != null ? originalState : Blocks.AIR.getDefaultState();
+                    world.setBlockState(pos, restore, 3);
+                    SeasonPerfStats.get().worldWrites.incrementAndGet();
                 } finally {
                     applyingSeasonBlocks = false;
                 }
                 restoredCount++;
+                placedRestore.remove(pos);
             } catch (Exception e) {
                 LOGGER.warn("[SeasonSnowManager] 恢复方块失败: {}", pos, e);
             }
         }
 
-        // DIR-038-01: also strip leftover session snow that melt already untracked from snowMap.
-        restoredCount += purgeSessionSnowBlocks(world, purgeTargets);
-        scheduleIntegratedServerSnowPurge(world, purgeTargets);
-        
-        snowMap.clear();
-        snowByColumn.clear();
-        snowAnimationQueue.clear();
-        clearGeometryIndex();
-        sessionTouched.clear();
+        restoredCount += restorePlacedSnow(world, placedRestore, token);
+        scheduleIntegratedServerSnowRestore(world, placedRestore, token);
+        clearSessionStateOnly();
 
         if (restoredCount > 0) {
             LOGGER.info("[SeasonSnowManager] 已立即清除所有积雪并恢复原始方块，共恢复 {} 个位置", restoredCount);
@@ -915,23 +1151,49 @@ public class SeasonSnowManager {
         }
     }
 
-    /** Clear SNOW at session-touched cells on a world (client or server). */
-    private int purgeSessionSnowBlocks(net.minecraft.world.World world, java.util.Set<BlockPos> positions) {
-        if (world == null || positions == null || positions.isEmpty()) {
+    private void clearSessionStateOnly() {
+        snowMap.clear();
+        snowByColumn.clear();
+        snowAnimationQueue.clear();
+        clearGeometryIndex();
+        virtualByChunk.clear();
+        sessionTouched.clear();
+        sessionOriginals.clear();
+        sessionOriginalWasAir.clear();
+        sessionSeasonPlaced.clear();
+        bumpSnowDataVersion();
+        SeasonOverlayRenderer.get().invalidateCache();
+    }
+
+    /**
+     * DIR-039-01: restore only LEGACY-placed snow to its recorded baseline.
+     * Never deletes snow merely because sessionTouched contains the position.
+     */
+    private int restorePlacedSnow(net.minecraft.world.World world, Map<BlockPos, BlockState> placedRestore,
+                                  long expectedToken) {
+        if (world == null || placedRestore == null || placedRestore.isEmpty()) {
+            return 0;
+        }
+        if (expectedToken != purgeToken.get()) {
             return 0;
         }
         int cleared = 0;
         applyingSeasonBlocks = true;
         try {
-            for (BlockPos pos : positions) {
-                if (pos == null) continue;
+            for (Map.Entry<BlockPos, BlockState> e : placedRestore.entrySet()) {
+                BlockPos pos = e.getKey();
+                BlockState restore = e.getValue() != null ? e.getValue() : Blocks.AIR.getDefaultState();
                 try {
                     if (!world.getChunkManager().isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) continue;
-                    if (!world.getBlockState(pos).isOf(Blocks.SNOW)) continue;
-                    world.setBlockState(pos, Blocks.AIR.getDefaultState(), 3);
+                    BlockState actual = world.getBlockState(pos);
+                    if (!actual.isOf(Blocks.SNOW)) continue;
+                    // If baseline was already snow, restore that baseline — do not wipe to air.
+                    world.setBlockState(pos, restore.isOf(Blocks.SNOW) || !restore.isAir()
+                            ? restore : Blocks.AIR.getDefaultState(), 3);
+                    SeasonPerfStats.get().worldWrites.incrementAndGet();
                     cleared++;
-                } catch (Exception e) {
-                    LOGGER.warn("[SeasonSnowManager] 清除会话积雪失败: {}", pos, e);
+                } catch (Exception ex) {
+                    LOGGER.warn("[SeasonSnowManager] 恢复会话积雪失败: {}", pos, ex);
                 }
             }
         } finally {
@@ -941,11 +1203,13 @@ public class SeasonSnowManager {
     }
 
     /**
-     * Container visibility writes ServerWorld; LEGACY season writes ClientWorld. On integrated
-     * singleplayer, leftover server SNOW must be purged on the server thread or it stays breakable.
+     * Integrated-server mirror of {@link #restorePlacedSnow}. Aborts if a newer
+     * {@link #restoreAll} superseded this token (user may have placed snow meanwhile).
      */
-    private void scheduleIntegratedServerSnowPurge(ClientWorld clientWorld, java.util.Set<BlockPos> positions) {
-        if (clientWorld == null || positions == null || positions.isEmpty()) {
+    private void scheduleIntegratedServerSnowRestore(ClientWorld clientWorld,
+                                                     Map<BlockPos, BlockState> placedRestore,
+                                                     long expectedToken) {
+        if (clientWorld == null || placedRestore == null || placedRestore.isEmpty()) {
             return;
         }
         net.minecraft.client.MinecraftClient client = net.minecraft.client.MinecraftClient.getInstance();
@@ -954,26 +1218,20 @@ public class SeasonSnowManager {
         }
         net.minecraft.server.MinecraftServer server = client.getServer();
         net.minecraft.registry.RegistryKey<net.minecraft.world.World> key = clientWorld.getRegistryKey();
-        java.util.Set<BlockPos> copy = java.util.Set.copyOf(positions);
+        Map<BlockPos, BlockState> copy = Map.copyOf(placedRestore);
         server.execute(() -> {
-            net.minecraft.server.world.ServerWorld serverWorld = server.getWorld(key);
-            if (serverWorld == null) {
+            if (expectedToken != purgeToken.get()) {
+                LOGGER.debug("[SeasonSnowManager] 跳过过期的服务端积雪恢复任务 token={} current={}",
+                        expectedToken, purgeToken.get());
                 return;
             }
-            int cleared = 0;
-            for (BlockPos pos : copy) {
-                if (pos == null) continue;
-                try {
-                    if (!serverWorld.getChunkManager().isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) continue;
-                    if (!serverWorld.getBlockState(pos).isOf(Blocks.SNOW)) continue;
-                    serverWorld.setBlockState(pos, Blocks.AIR.getDefaultState(), 3);
-                    cleared++;
-                } catch (Exception e) {
-                    LOGGER.warn("[SeasonSnowManager] 服务端清除会话积雪失败: {}", pos, e);
-                }
+            net.minecraft.server.world.ServerWorld serverWorld = server.getWorld(key);
+            if (serverWorld == null || !serverWorld.getRegistryKey().equals(key)) {
+                return;
             }
+            int cleared = restorePlacedSnow(serverWorld, copy, expectedToken);
             if (cleared > 0) {
-                LOGGER.info("[SeasonSnowManager] 已在集成服务端清除 {} 处会话积雪残留", cleared);
+                LOGGER.info("[SeasonSnowManager] 已在集成服务端恢复 {} 处 LEGACY 会话积雪", cleared);
             }
         });
     }
