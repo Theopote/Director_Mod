@@ -73,6 +73,40 @@ public final class WaterFreezeManager {
         return lastSample != null && lastSample.enabled && Float.isFinite(lastSample.freezeStrength)
                 ? Math.max(0, Math.min(.92f, lastSample.freezeStrength)) : 0;
     }
+
+    public boolean ownsPosition(BlockPos pos) {
+        return pos != null && ownedIceStates.containsKey(pos);
+    }
+
+    public BlockState sessionOriginalState(BlockPos pos) {
+        return pos == null ? null : originalWaterStates.get(pos);
+    }
+
+    /** Container base write — keep ownership if water returns; release if solid took the cell. */
+    public void onBaseBlockCommitted(BlockPos pos) {
+        if (pos == null) {
+            return;
+        }
+        invalidateColumn(pos);
+        if (ownerWorld == null || !ownedIceStates.containsKey(pos)) {
+            return;
+        }
+        BlockState actual = ownerWorld.getBlockState(pos);
+        if (actual.isOf(Blocks.WATER)) {
+            // Base water restored — re-evaluate freeze this tick.
+            remainingEvaluations = Math.max(remainingEvaluations, 1);
+            if (!candidates.contains(pos)) {
+                candidates.add(pos.toImmutable());
+            }
+            evaluate(pos);
+        } else if (!actual.isOf(Blocks.ICE)) {
+            // Building/solid replaced water — drop ice ownership without rewriting the building.
+            ownedIceStates.remove(pos);
+            originalWaterStates.remove(pos);
+            candidates.remove(pos);
+            SeasonComposition.diag("ice-release-base", pos, actual, null, null);
+        }
+    }
     public void tick(ClientWorld world, Vec3d cameraPos) {
         if (world == null || cameraPos == null) return;
         if (ownerWorld != world) { restoreOwned(); resetGeometry(); ownerWorld = world; }
@@ -104,9 +138,15 @@ public final class WaterFreezeManager {
     private void evaluate(BlockPos pos) {
         if (!ownerWorld.getChunkManager().isChunkLoaded(pos.getX()>>4,pos.getZ()>>4)) return;
         BlockState actual=ownerWorld.getBlockState(pos), owned=ownedIceStates.get(pos);
-        if (owned != null && !actual.equals(owned)) {
-            ownedIceStates.remove(pos); originalWaterStates.put(pos,actual);
-            return; // Server/user changes take precedence over our visual overlay.
+        // DIR-037: container/base took the cell — release without rewriting solids (no water↔ice flicker).
+        if (owned != null && !actual.equals(owned) && !actual.isOf(Blocks.WATER) && !actual.isOf(Blocks.ICE)) {
+            ownedIceStates.remove(pos);
+            originalWaterStates.remove(pos);
+            return;
+        }
+        if (owned != null && actual.isOf(Blocks.WATER)) {
+            // Overlay was wiped (packet/hide); keep original water and re-apply if still freezing.
+            ownedIceStates.remove(pos);
         }
         applyingFreezeBlocks = true;
         try {
@@ -115,9 +155,15 @@ public final class WaterFreezeManager {
                     originalWaterStates.put(pos,actual);
                     BlockState ice=Blocks.ICE.getDefaultState();
                     ownerWorld.setBlockState(pos,ice,3); ownedIceStates.put(pos,ice);
+                    SeasonComposition.diag("ice-place", pos, actual, ice, ice);
                 }
-            } else if (owned != null) {
-                ownerWorld.setBlockState(pos,originalWaterStates.get(pos),3); ownedIceStates.remove(pos);
+            } else if (ownedIceStates.containsKey(pos)) {
+                BlockState water = originalWaterStates.get(pos);
+                if (water != null && actual.isOf(Blocks.ICE)) {
+                    ownerWorld.setBlockState(pos, water, 3);
+                    SeasonComposition.diag("ice-melt", pos, actual, water, water);
+                }
+                ownedIceStates.remove(pos);
             }
         } finally {
             applyingFreezeBlocks = false;

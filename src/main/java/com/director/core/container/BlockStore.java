@@ -217,8 +217,10 @@ public class BlockStore {
     }
 
     private BlockPos putCaptured(World world, BlockPos pos) {
-        BlockState state = world.getBlockState(pos);
-        BlockEntity blockEntity = world.getBlockEntity(pos);
+        BlockState raw = world.getBlockState(pos);
+        // DIR-037-03: never bake season-owned temporary snow/ice into container base snapshots.
+        BlockState state = com.director.season.SeasonComposition.baseStateForCapture(world, pos, raw);
+        BlockEntity blockEntity = state == raw ? world.getBlockEntity(pos) : null;
         NbtCompound nbt = blockEntity != null ? BlockEntityNbtIO.capture(world, blockEntity) : null;
         BlockPos stored = pos.toImmutable();
         data.put(stored, new Entry(state, nbt));

@@ -213,8 +213,8 @@ public class SeasonSnowManager {
     }
 
     /**
-     * DIR-035-02: local geometry invalidation when an external system changes a column's surface
-     * (block animation / world write). Season's own snow writes are suppressed via {@link #applyingSeasonBlocks}.
+     * DIR-035-02 / DIR-037-04: local geometry invalidation when an external system changes a column.
+     * Re-queues only that XZ column — does not restart a full-window scan (avoids thrash while building).
      */
     public void invalidateColumn(BlockPos pos) {
         if (pos == null || applyingSeasonBlocks) {
@@ -222,8 +222,45 @@ public class SeasonSnowManager {
         }
         scanWindow.invalidate(pos);
         geometryCache.keySet().removeIf(p -> p.getX() == pos.getX() && p.getZ() == pos.getZ());
-        geometryCacheDirty = true;
         coverageNeedsUpdate = true;
+        // Mark displaced snow in this column for reactivation / release on next animate pass.
+        for (Map.Entry<BlockPos, SnowRecord> entry : snowMap.entrySet()) {
+            BlockPos p = entry.getKey();
+            if (p.getX() == pos.getX() && p.getZ() == pos.getZ()) {
+                snowAnimationQueue.add(p);
+            }
+        }
+    }
+
+    public boolean ownsPosition(BlockPos pos) {
+        return pos != null && snowMap.containsKey(pos);
+    }
+
+    public BlockState sessionOriginalState(BlockPos pos) {
+        SnowRecord rec = pos == null ? null : snowMap.get(pos);
+        return rec == null ? null : rec.originalState;
+    }
+
+    /** Container base write landed — re-evaluate overlay at this cell / column. */
+    public void onBaseBlockCommitted(BlockPos pos) {
+        if (pos == null) {
+            return;
+        }
+        invalidateColumn(pos);
+        SnowRecord rec = snowMap.get(pos);
+        if (rec != null) {
+            snowAnimationQueue.add(pos.toImmutable());
+        }
+    }
+
+    record SnowRecordDiag(BlockState original, int currentLayers, int targetLayers, boolean displaced) {}
+
+    SnowRecordDiag diag(BlockPos pos) {
+        SnowRecord rec = pos == null ? null : snowMap.get(pos);
+        if (rec == null) {
+            return null;
+        }
+        return new SnowRecordDiag(rec.originalState, rec.currentLayers, rec.targetLayers, rec.displaced);
     }
 
     /** Drain the apply queue with the normal per-tick budget; used by export await loops. */
@@ -331,10 +368,16 @@ public class SeasonSnowManager {
                     || lastGeometryScanCenter == null
                     || Math.floorDiv(playerPos.getX(),16) != Math.floorDiv(lastGeometryScanCenter.getX(),16)
                     || Math.floorDiv(playerPos.getZ(),16) != Math.floorDiv(lastGeometryScanCenter.getZ(),16);
+            // DIR-037-04: column invalidates re-queue into scanWindow; resume without full dirty restart.
+            boolean needsColumnRefresh = !needsGeometry && scanWindow.pending();
 
-            if (needsGeometry && !scanRunning) {
-                geometryCacheDirty = false;
-                startGeometryScan(world, playerPos);
+            if ((needsGeometry || needsColumnRefresh) && !scanRunning) {
+                if (needsGeometry) {
+                    geometryCacheDirty = false;
+                    startGeometryScan(world, playerPos);
+                } else {
+                    resumeColumnScan(world, lastGeometryScanCenter != null ? lastGeometryScanCenter : playerPos);
+                }
             }
             processGeometryScanBatch(world);
 
@@ -385,6 +428,13 @@ public class SeasonSnowManager {
         activeGeometryScan = new GeometryScanState(world, playerPos, retained);
         scanRunning = true;
         LOGGER.debug("[SeasonSnowManager] 开始分批几何扫描，中心 {}", playerPos);
+    }
+
+    /** Process pending invalidated columns without recentering the whole window. */
+    private void resumeColumnScan(ClientWorld world, BlockPos center) {
+        activeGeometryScan = new GeometryScanState(world, center, new HashMap<>(geometryCache));
+        scanRunning = true;
+        coverageNeedsUpdate = true;
     }
 
     private void cancelGeometryScan() {
@@ -553,40 +603,59 @@ public class SeasonSnowManager {
                 it.remove(); snowMap.remove(pos); continue;
             }
             BlockState actual = world.getBlockState(pos);
-            // DIR-036-01: container hide/show and layer drift must not drop snowMap ownership.
-            // Intermediate snapshots can reintroduce snow after we clear; retained records fix that.
+            // DIR-037-01: displaced lifecycle — release when base occupies cell; reactivate on AIR;
+            // session originalState is only for close restore / melt of actual snow, never overwrite buildings.
             if (actual.isOf(Blocks.SNOW)) {
                 int layers = actual.get(SnowBlock.LAYERS);
                 if (rec.currentLayers != layers) {
                     rec.currentLayers = layers;
                 }
                 rec.displaced = false;
-            } else if (rec.currentLayers > 0 || rec.displaced) {
-                // Temporary AIR/other (container visibility) — keep originalState for session restore.
+            } else if (!actual.isAir()) {
+                // Building / solid took this cell (container growth). Drop runtime overlay ownership;
+                // column invalidation discovers the new roof surface.
+                it.remove();
+                snowMap.remove(pos);
+                scanWindow.invalidate(pos);
+                coverageNeedsUpdate = true;
+                SeasonComposition.diag("snow-release-base", pos, actual, null, null);
+                continue;
+            } else {
+                // AIR: container hide or melted cell.
                 rec.displaced = true;
                 rec.currentLayers = 0;
-                it.remove();
-                geometryCacheDirty = true;
-                scanWindow.invalidate(pos);
-                continue;
-            } else if (rec.currentLayers == 0 && rec.originalState != null
-                    && !actual.equals(rec.originalState) && rec.targetLayers == 0) {
-                // Permanent external edit at a fully melted site — release.
-                it.remove(); snowMap.remove(pos); geometryCacheDirty = true; scanWindow.invalidate(pos);
-                continue;
-            }
-            if (rec.displaced) {
-                it.remove();
-                continue;
+                if (rec.targetLayers == 0) {
+                    // Runtime melt complete at empty cell — keep session record only if we still
+                    // need close restore; with AIR and target 0, release runtime entry.
+                    it.remove();
+                    snowMap.remove(pos);
+                    continue;
+                }
+                // targetLayers > 0: reactivate placement onto current base (AIR above solid).
+                rec.displaced = false;
             }
             applyingSeasonBlocks = true;
             try {
                 if (rec.targetLayers == 0) {
-                    if (rec.originalState != null) world.setBlockState(pos, rec.originalState, 3);
+                    // Only rewrite when snow is actually present — never smash a building with session original.
+                    if (actual.isOf(Blocks.SNOW)) {
+                        BlockState restore = rec.originalState != null
+                                ? rec.originalState : Blocks.AIR.getDefaultState();
+                        world.setBlockState(pos, restore, 3);
+                        SeasonComposition.diag("snow-melt", pos, actual, restore, restore);
+                    }
                     snowMap.remove(pos);
-                } else {
-                    world.setBlockState(pos, Blocks.SNOW.getDefaultState().with(SnowBlock.LAYERS, rec.targetLayers), 3);
+                } else if (actual.isAir() || actual.isOf(Blocks.SNOW)) {
+                    BlockState snow = Blocks.SNOW.getDefaultState().with(SnowBlock.LAYERS, rec.targetLayers);
+                    world.setBlockState(pos, snow, 3);
                     rec.currentLayers = rec.targetLayers;
+                    rec.displaced = false;
+                    SeasonComposition.diag("snow-place", pos, actual, snow, snow);
+                } else {
+                    // Should not reach — non-air handled above.
+                    it.remove();
+                    snowMap.remove(pos);
+                    continue;
                 }
             } finally {
                 applyingSeasonBlocks = false;
@@ -597,7 +666,27 @@ public class SeasonSnowManager {
 
     public boolean hasPendingWork() {
         boolean desired = currentSample.enabled && currentSample.snowAmount > .01f && currentSample.snowThickness > 0;
-        return !snowAnimationQueue.isEmpty() || (desired && (geometryCacheDirty || lastGeometryScanCenter == null || scanRunning || coverageNeedsUpdate));
+        return !snowAnimationQueue.isEmpty()
+                || (desired && (geometryCacheDirty || lastGeometryScanCenter == null || scanRunning
+                || coverageNeedsUpdate || scanWindow.pending()));
+    }
+
+    /**
+     * DIR-037-01 pure decision helper for tests: what to do when animating a tracked cell.
+     * 0=apply overlay/melt, 1=release (solid base), 2=wait/reactivate on air.
+     */
+    static int runtimeAction(boolean actualIsSnow, boolean actualIsAir, boolean displaced,
+                             int currentLayers, int targetLayers) {
+        if (actualIsSnow) {
+            return 0;
+        }
+        if (!actualIsAir) {
+            return 1;
+        }
+        if (targetLayers == 0) {
+            return 1; // release empty melted cell
+        }
+        return 0; // place onto air
     }
 
     private static class GeometryScanState {

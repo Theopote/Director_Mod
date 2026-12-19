@@ -33,7 +33,14 @@ final class SeasonScanWindow {
         if(!visited.contains(c) && loaded.test(c))pending.add(c);
     }
     boolean wasVisited(BlockPos pos) { return visited.contains(column(pos.getX(),pos.getZ())); }
-    void invalidate(BlockPos pos) { visited.remove(column(pos.getX(),pos.getZ())); }
+    /** Drop visited so the column is rediscovered; re-queue if still inside the window. */
+    void invalidate(BlockPos pos) {
+        long c = column(pos.getX(), pos.getZ());
+        visited.remove(c);
+        if (initialized && contains(pos.getX(), pos.getZ()) && !pending.contains(c)) {
+            pending.addFirst(c);
+        }
+    }
     Long poll() { return pending.poll(); }
     void visited(long column) { visited.add(column); }
     boolean pending() { return !pending.isEmpty(); }

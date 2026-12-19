@@ -775,12 +775,39 @@ public class ContainerVisibilityService {
                                    LongOpenHashSet affectedChunks) {
         int cx = pos.getX() >> 4, cz = pos.getZ() >> 4;
         if (!world.getChunkManager().isChunkLoaded(cx, cz)) return TimelineVisibilityWork.ApplyResult.WAITING;
-        BlockStore.Entry entry = store.get(pos);
+        BlockStore.Entry entry = sanitizeSeasonOverlayEntry(store, pos);
         if (entry == null || entry.state == null) {
             LOGGER.warn("[Visibility] Timeline-show snapshot entry is missing/invalid at {}", pos);
             return TimelineVisibilityWork.ApplyResult.FAILED;
         }
         return restoreBlockEntry(world, pos, entry, affectedChunks);
+    }
+
+    /**
+     * DIR-037-03: if the runtime snapshot still holds season-owned snow/ice, rewrite the entry to
+     * the session base so container show cannot reintroduce melted overlays.
+     */
+    private BlockStore.Entry sanitizeSeasonOverlayEntry(BlockStore store, BlockPos pos) {
+        BlockStore.Entry entry = store.get(pos);
+        if (entry == null || entry.state == null) {
+            return entry;
+        }
+        net.minecraft.block.BlockState state = entry.state;
+        if (state.isOf(Blocks.SNOW) && com.director.season.SeasonComposition.ownsSnow(pos)) {
+            net.minecraft.block.BlockState base = com.director.season.SeasonComposition.baseStateForCapture(
+                    null, pos, state);
+            BlockStore.Entry cleaned = new BlockStore.Entry(base, null);
+            store.add(pos, cleaned);
+            return cleaned;
+        }
+        if (state.isOf(Blocks.ICE) && com.director.season.SeasonComposition.ownsIce(pos)) {
+            net.minecraft.block.BlockState base = com.director.season.SeasonComposition.baseStateForCapture(
+                    null, pos, state);
+            BlockStore.Entry cleaned = new BlockStore.Entry(base, null);
+            store.add(pos, cleaned);
+            return cleaned;
+        }
+        return entry;
     }
 
 
@@ -885,6 +912,7 @@ public class ContainerVisibilityService {
             }
             if (world.setBlockState(pos, Blocks.AIR.getDefaultState(), ContainerBlockUpdateFlags.BATCH)) {
                 tickWrites++;
+                com.director.season.SeasonComposition.notifyBaseBlockCommitted(pos);
             }
         } catch (Exception e) {
             LOGGER.warn("[Visibility] Failed to hide block at {}: {}", pos, e.toString());
@@ -912,7 +940,8 @@ public class ContainerVisibilityService {
         boolean restoredNbt = false;
         try {
             net.minecraft.block.BlockState current = world.getBlockState(pos);
-            boolean stateMatches = current.equals(entry.state);
+            // DIR-037-02: season-owned overlays must not force container rewrite loops.
+            boolean stateMatches = com.director.season.SeasonComposition.baseSatisfied(pos, entry.state, current);
             net.minecraft.block.entity.BlockEntity existing = entry.beNbt == null ? null : world.getBlockEntity(pos);
             if (!stateMatches || entry.beNbt != null && existing == null) {
                 if (stateMatches && !world.setBlockState(pos, Blocks.AIR.getDefaultState(),
@@ -920,10 +949,14 @@ public class ContainerVisibilityService {
                     LOGGER.warn("[Visibility] Could not replace block with missing block entity at {}", pos);
                     return TimelineVisibilityWork.ApplyResult.RETRY;
                 }
+                // Building base always wins over temporary season overlays at this cell.
                 changed = world.setBlockState(pos, entry.state, ContainerBlockUpdateFlags.BATCH);
                 if (changed) tickWrites++;
+                com.director.season.SeasonComposition.notifyBaseBlockCommitted(pos);
             }
-            if (!world.getBlockState(pos).equals(entry.state)) {
+            net.minecraft.block.BlockState after = world.getBlockState(pos);
+            if (!com.director.season.SeasonComposition.baseSatisfied(pos, entry.state, after)
+                    && !after.equals(entry.state)) {
                 LOGGER.warn("[Visibility] Restore did not materialize at {}", pos);
                 return TimelineVisibilityWork.ApplyResult.RETRY;
             }
