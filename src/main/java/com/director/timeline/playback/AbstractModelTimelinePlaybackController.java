@@ -118,6 +118,14 @@ public abstract class AbstractModelTimelinePlaybackController<TSample>
         return timelineModel != null && timelineModel.getTracks().contains(track);
     }
 
+    /**
+     * Track is bound and should drive the world this frame.
+     * Mute must stop runtime effects for env/camera controllers (DIR-028-03).
+     */
+    protected boolean isPlaybackTrackLive(TimelineTrack track) {
+        return isValidTrack(track) && !track.isMuted();
+    }
+
     protected TimelineTrack findFirstTrackOfType() {
         if (timelineModel == null) {
             return null;

@@ -354,6 +354,10 @@ public final class CameraTrackSampler {
     }
 
     private Optional<CameraSample> sampleAtTime(float timeSeconds) {
+        // Live tick/sample must honor mute the same way as sampleSnapshot (DIR-028-03).
+        if (cameraTrack != null && cameraTrack.isMuted()) {
+            return Optional.empty();
+        }
         if (pathManager.setDefaultInterpolation(trackInterpolation())) {
             entries.clear();
             lastActivePathClip = null;

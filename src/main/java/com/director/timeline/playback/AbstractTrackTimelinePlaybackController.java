@@ -130,7 +130,8 @@ public abstract class AbstractTrackTimelinePlaybackController<TSample>
     }
 
     public synchronized void updateForPlayback(float timelineTimeSeconds) {
-        if (!enabled || activeTrack == null || !hasActiveSampler()) {
+        // Mute must release env override the same way as missing/disabled tracks (DIR-028-03).
+        if (!enabled || activeTrack == null || activeTrack.isMuted() || !hasActiveSampler()) {
             clearOverride();
             return;
         }
@@ -150,7 +151,8 @@ public abstract class AbstractTrackTimelinePlaybackController<TSample>
 
     @Override
     protected boolean computeHasOverride() {
-        return enabled && activeTrack != null && hasActiveSampler() && currentSample != null;
+        return enabled && activeTrack != null && !activeTrack.isMuted()
+                && hasActiveSampler() && currentSample != null;
     }
 
     protected static float resolveCurrentTimelineTime() {

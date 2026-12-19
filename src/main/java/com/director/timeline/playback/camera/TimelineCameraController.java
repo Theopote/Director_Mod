@@ -239,6 +239,10 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
                 }
             }
         }
+        // Muted active track with no unmuted cut must release camera ownership.
+        if (latest < 0f && selected != null && selected.isMuted()) {
+            selected = null;
+        }
         return new CameraCut(selected, latest);
     }
 
@@ -409,7 +413,7 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         CameraSample sampled = null;
         float sampleTime = (playing || scrubbing) ? timelineModel.getCurrentTime() : previewTimeSeconds;
         var cut = resolveCameraCut(sampleTime);
-        if (isValidTrack(cut.track()) && (playing || scrubbing || previewing)) {
+        if (isValidTrack(cut.track()) && !cut.track().isMuted() && (playing || scrubbing || previewing)) {
             ensureCameraDataBuilt(cut);
             // Derive each frame from mode — do not sticky-close after scrub (DIR-027-R01).
             // Scheduled cuts / static preview / scrub never borrow free-look; live play may.
@@ -662,7 +666,8 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         ensureCameraDataBuilt(cut);
         // Export frames are offline-deterministic — never borrow free-look entry seeds.
         sampler.setAllowRuntimeSeed(false);
-        CameraSample sample = isValidTrack(cut.track()) ? sampler.sample(timeSeconds).orElse(null) : null;
+        CameraSample sample = isValidTrack(cut.track()) && !cut.track().isMuted()
+                ? sampler.sample(timeSeconds).orElse(null) : null;
         var runtime = CameraRuntime.getInstance();
         if (sample == null) {
             preparePlayerCameraForExport();

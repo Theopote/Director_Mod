@@ -112,7 +112,7 @@ public final class TimelineSeasonController extends AbstractModelTimelinePlaybac
             return;
         }
 
-        if (!isValidTrack(activeTrack) || sampler.isEmpty()) {
+        if (!isPlaybackTrackLive(activeTrack) || sampler.isEmpty()) {
             if (currentSample == null || !currentSample.enabled) {
                 return;
             }
@@ -132,7 +132,7 @@ public final class TimelineSeasonController extends AbstractModelTimelinePlaybac
     @Override
     public synchronized void previewAt(float timeSeconds) {
         previewTime = Float.isFinite(timeSeconds) ? Math.max(0, timeSeconds) : 0;
-        if (!enabled || !isValidTrack(activeTrack)) {
+        if (!enabled || !isPlaybackTrackLive(activeTrack)) {
             return;
         }
         SeasonSample sample = sampler.sampleAt(timeSeconds);
@@ -159,7 +159,7 @@ public final class TimelineSeasonController extends AbstractModelTimelinePlaybac
 
         sampler.setFromTrack(activeTrack);
 
-        if (enabled && timelineModel != null && !sampler.isEmpty()) {
+        if (enabled && isPlaybackTrackLive(activeTrack) && timelineModel != null && !sampler.isEmpty()) {
             setCurrentSample(sampler.sampleAt(previewTime != null ? previewTime : currentTimelineTime()));
             propagateToWorld();
             logger.debug("[TimelineSeason] 重新构建轨道，已更新当前时间点的季节状态");
@@ -194,7 +194,7 @@ public final class TimelineSeasonController extends AbstractModelTimelinePlaybac
 
     @Override
     protected boolean computeHasOverride() {
-        if (!enabled || !isValidTrack(activeTrack) || !sampler.hasKeyframes() || currentSample == null || !currentSample.enabled) {
+        if (!enabled || !isPlaybackTrackLive(activeTrack) || !sampler.hasKeyframes() || currentSample == null || !currentSample.enabled) {
             return false;
         }
         return currentSample.hasAnyEffect();

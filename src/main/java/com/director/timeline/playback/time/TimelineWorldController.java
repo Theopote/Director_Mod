@@ -162,7 +162,7 @@ public final class TimelineWorldController extends AbstractModelTimelinePlayback
             return;
         }
 
-        if (!enabled || !isValidTrack(activeTrack)) {
+        if (!enabled || !isPlaybackTrackLive(activeTrack)) {
             return;
         }
 
@@ -189,7 +189,7 @@ public final class TimelineWorldController extends AbstractModelTimelinePlayback
             return;
         }
 
-        if (!enabled || !isValidTrack(activeTrack)) {
+        if (!enabled || !isPlaybackTrackLive(activeTrack)) {
             return;
         }
 
@@ -246,8 +246,8 @@ public final class TimelineWorldController extends AbstractModelTimelinePlayback
             LOGGER.trace("[TimelineWorld] previewAt: t={}s", timeSeconds);
         }
 
-        if (!enabled || !isValidTrack(activeTrack)) {
-            LOGGER.warn("[TimelineWorld] previewAt() - 未启用或无有效轨道");
+        if (!enabled || !isPlaybackTrackLive(activeTrack)) {
+            LOGGER.warn("[TimelineWorld] previewAt() - 未启用、静音或无有效轨道");
             return;
         }
 
@@ -741,7 +741,7 @@ public final class TimelineWorldController extends AbstractModelTimelinePlayback
      * </ul>
      */
     public synchronized boolean shouldFreezeTime() {
-        if (!enabled || !isValidTrack(activeTrack)) {
+        if (!enabled || !isPlaybackTrackLive(activeTrack)) {
             return false;
         }
 
