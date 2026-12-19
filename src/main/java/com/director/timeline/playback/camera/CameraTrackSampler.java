@@ -232,6 +232,18 @@ public final class CameraTrackSampler {
         entryOrientationClip = null;
     }
 
+    /**
+     * Toggle runtime entry-seed policy without clearing PathClip enter caches.
+     * Scrubbing / static preview should disable player-camera fallback (DIR-027-01).
+     */
+    void setAllowRuntimeSeed(boolean allow) {
+        this.allowRuntimeSeed = allow;
+    }
+
+    boolean allowsRuntimeSeed() {
+        return allowRuntimeSeed;
+    }
+
     /** Query on detached clips/keys; never consumes playback entry state or current camera. */
     public Optional<CameraSample> sampleSnapshot(TimelineTrack source,Collection<CameraKeyframe> frames,float time) {
         return sampleSnapshot(source, frames, time, source == cameraTrack ? entrySeed : null);
@@ -572,11 +584,21 @@ public final class CameraTrackSampler {
             }
             if (before.isEmpty() && !keyframes.isEmpty()) before = pathManager.sample(entryTime);
             CameraSample seed = before.orElseGet(() -> {
-                if (entrySeed == null) {
-                    if(!allowRuntimeSeed) return null;
-                    var runtime = CameraRuntime.getInstance().getCurrentSample();
-                    entrySeed = runtime == null ? CameraSample.EMPTY : runtime;
+                if (entrySeed != null) {
+                    return entrySeed;
                 }
+                if (!allowRuntimeSeed) {
+                    return null;
+                }
+                // Live sequential play may align relative PathClips to the current camera
+                // (including an explicit EMPTY sample). Scrub / snapshot / scheduled offline
+                // paths set allowRuntimeSeed=false so this branch never runs — and we never
+                // invent EMPTY when getCurrentSample() is null.
+                var sample = CameraRuntime.getInstance().getCurrentSample();
+                if (sample == null) {
+                    return null;
+                }
+                entrySeed = sample;
                 return entrySeed;
             });
             if(seed==null) return null;

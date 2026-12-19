@@ -72,4 +72,17 @@ class VideoExportPlaybackStateTest {
     @Test void missingModelHasNoPlaybackStateToRestore() {
         assertNull(VideoExportPlaybackState.capture(null));
     }
+
+    @Test void restoreKeepsExactDoublePlayheadNotFloatNarrowing() {
+        var model = model();
+        double precise = 1.0 / 3.0;
+        model.setCurrentTimePrecise(precise);
+        model.setPlaying(true);
+        var saved = VideoExportPlaybackState.capture(model);
+        saved.suspend();
+        model.setCurrentTimePrecise(19.75);
+        saved.restore();
+        assertEquals(precise, model.getCurrentTimePrecise(), 0.0);
+        assertTrue(model.isPlaying());
+    }
 }

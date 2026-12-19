@@ -67,16 +67,22 @@ public final class TimelinePlaybackSampler {
         }
     }
 
-    static record HeadlessPlaybackState(float time, boolean playing, boolean scrubbing) {
+    /**
+     * Captures authoritative playhead + transport flags for HEADLESS queries.
+     * Restores the clock only — continuous world state is left for the caller / next UI tick
+     * (HEADLESS has no production callers today; see Phase 2.6.3 report).
+     */
+    static record HeadlessPlaybackState(double time, boolean playing, boolean scrubbing) {
         static HeadlessPlaybackState captureAndSuspend(TimelineModel model) {
-            var state = new HeadlessPlaybackState(model.getCurrentTime(), model.isPlaying(), model.isScrubbing());
+            var state = new HeadlessPlaybackState(
+                    model.getCurrentTimePrecise(), model.isPlaying(), model.isScrubbing());
             model.setPlaying(false);
             model.setScrubbing(false);
             return state;
         }
 
         void restore(TimelineModel model) {
-            model.setCurrentTime(time);
+            model.setCurrentTimePrecise(time);
             model.setScrubbing(scrubbing);
             model.setPlaying(playing);
         }

@@ -162,6 +162,8 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
      */
     public synchronized void onKeyframeChanged() {
         cameraDataDirty = true;
+        // Drop PathClip enter caches so predecessor / seed resolution cannot reuse stale clips.
+        sampler.resetPathState();
         rebuildFromActiveTrack();
         if (previewing && timelineModel != null && !timelineModel.isPlaying() && !timelineModel.isScrubbing()) {
             setStaticPreviewAt(previewTimeSeconds);
@@ -404,6 +406,10 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         var cut = resolveCameraCut(sampleTime);
         if (isValidTrack(cut.track()) && (playing || scrubbing || previewing)) {
             ensureCameraDataBuilt(cut);
+            // Scrub / static preview must not borrow Minecraft free-look as PathClip entry.
+            if (scrubbing || (previewing && !playing)) {
+                sampler.setAllowRuntimeSeed(false);
+            }
             if (playing || scrubbing) {
                 sampled = sampler.tick(timelineModel).orElse(null);
             } else {
@@ -547,6 +553,7 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
 
         var cut = resolveCameraCut(timeSeconds);
         ensureCameraDataBuilt(cut);
+        sampler.setAllowRuntimeSeed(false);
         this.previewSample = applySampleAtTime(timeSeconds).orElse(null);
 
         if (previewSample == null) {
@@ -601,12 +608,12 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
     }
 
     /** State belongs to the editor session that started the export. */
-    public record ExportState(TimelineModel model, float time, boolean playing,
+    public record ExportState(TimelineModel model, double time, boolean playing,
             TimelineTrack track, boolean previewing, float previewTime, CameraSample previewSample) {}
 
     public synchronized ExportState saveStateForExport() {
         var state = new ExportState(timelineModel,
-                timelineModel == null ? 0 : timelineModel.getCurrentTime(),
+                timelineModel == null ? 0.0 : timelineModel.getCurrentTimePrecise(),
                 timelineModel != null && timelineModel.isPlaying(),
                 activeTrack, previewing, previewTimeSeconds, previewSample);
         if (timelineModel != null) timelineModel.setPlaying(false);
@@ -627,7 +634,7 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         } finally {
             // Playback state must survive a camera-track/sampler restoration failure.
             if (timelineModel != null) {
-                timelineModel.setCurrentTime(state.time());
+                timelineModel.setCurrentTimePrecise(state.time());
                 timelineModel.setPlaying(state.playing());
             }
         }
