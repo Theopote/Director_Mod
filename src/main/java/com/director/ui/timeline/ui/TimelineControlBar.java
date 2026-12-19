@@ -212,13 +212,13 @@ public class TimelineControlBar {
                 renderToolToggle(btnLabel(Icons.CURVE, DirectorLang.Timeline.CAMERA_GRAPH), callbacks.isCameraGraphOpen(),
                         callbacks::onCameraGraphToggled);
                 if (ImGui.isItemHovered()) {
-                    ImGui.setTooltip("打开/关闭" + tr(DirectorLang.Timeline.CAMERA_GRAPH));
+                    ImGui.setTooltip("打开/关闭" + tr(DirectorLang.Timeline.CAMERA_GRAPH_TITLE));
                 }
                 ImGui.sameLine();
                 renderToolToggle(btnLabel(Icons.CLIPBOARD, DirectorLang.Timeline.COMMAND_HISTORY), callbacks.isHistoryOpen(),
                         callbacks::onHistoryToggled);
                 if (ImGui.isItemHovered()) {
-                    ImGui.setTooltip("打开/关闭" + tr(DirectorLang.Timeline.COMMAND_HISTORY));
+                    ImGui.setTooltip("打开/关闭" + tr(DirectorLang.Timeline.COMMAND_HISTORY_TITLE));
                 }
                 ImGui.sameLine();
 

@@ -465,14 +465,14 @@ public class TimelinePanel extends AbstractPanel
     }
 
     private void renderDetachedEditors() {
-        renderDetachedWindow(cameraGraphOpen, com.director.i18n.DirectorLang.Timeline.CAMERA_GRAPH,
+        renderDetachedWindow(cameraGraphOpen, com.director.i18n.DirectorLang.Timeline.CAMERA_GRAPH_TITLE,
                 "###DirectorCameraGraph", UITheme.scaled(640f), UITheme.scaled(280f),
                 UITheme.scaled(24f), UITheme.scaled(40f), open -> cameraGraphOpen = open,
                 () -> cameraGraphEditor.render(model, commandHistory,
                         TimelineViewRange.start(viewportState.getScrollX(), viewportState.getPixelsPerSecond()),
                         TimelineViewRange.end(viewportState.getScrollX(), cachedContentW,
                                 viewportState.getPixelsPerSecond(), model.getDuration())));
-        renderDetachedWindow(historyOpen, com.director.i18n.DirectorLang.Timeline.COMMAND_HISTORY,
+        renderDetachedWindow(historyOpen, com.director.i18n.DirectorLang.Timeline.COMMAND_HISTORY_TITLE,
                 "###DirectorTimelineHistory", UITheme.scaled(420f), UITheme.scaled(320f),
                 UITheme.scaled(24f), UITheme.scaled(340f), open -> historyOpen = open,
                 () -> historyStrip.render(commandHistory));
