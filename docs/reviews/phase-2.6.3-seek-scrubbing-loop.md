@@ -134,5 +134,5 @@ EntityClipSampler.sampleSnapshot → actionEvents 恒空
 
 | 项 | 值 |
 |----|----|
-| 本地 | `.\gradlew.bat test build`（见交付提交说明） |
-| 最终 commit SHA | _填写于提交后_ |
+| 本地 | `.\gradlew.bat test build` → **BUILD SUCCESSFUL** |
+| 最终 commit SHA | `6fbcf986746a01dd6b9d2af71c63c7b5301c9922` |
