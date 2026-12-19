@@ -668,12 +668,10 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         sampler.setAllowRuntimeSeed(false);
         CameraSample sample = isValidTrack(cut.track()) && !cut.track().isMuted()
                 ? sampler.sample(timeSeconds).orElse(null) : null;
-        // Path clips are [start, end). Timeline duration often equals end, so the clamped
-        // playhead can land on the exclusive bound — hold the last sampleable instant.
-        if (sample == null && isValidTrack(cut.track()) && !cut.track().isMuted()
-                && Float.isFinite(timeSeconds) && timeSeconds > 0f) {
-            float previous = Math.nextDown(timeSeconds);
-            sample = sampler.sample(previous).orElse(null);
+        // Path clips are [start, end). Only at the true timeline duration may we hold the
+        // last sampleable instant of the clip that ends exactly there (DIR-031-01).
+        if (sample == null) {
+            sample = holdExportEndpointSample(cut.track(), timeSeconds);
         }
         var runtime = CameraRuntime.getInstance();
         if (sample == null) {
@@ -685,6 +683,30 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         CameraRenderOverride.publishTimelineActive(true);
         setCameraInputHidden(true);
         commitState();
+    }
+
+    /**
+     * Hold the last sampleable camera frame when the clamped playhead lands on an exclusive
+     * path-clip end that coincides with {@link TimelineModel#getDuration()}.
+     * Mid-timeline gaps and internal clip ends must not fall back.
+     */
+    private CameraSample holdExportEndpointSample(TimelineTrack track, float timeSeconds) {
+        if (!isValidTrack(track) || track.isMuted() || timelineModel == null) return null;
+        if (!Float.isFinite(timeSeconds) || timeSeconds <= 0f) return null;
+        float duration = timelineModel.getDuration();
+        if (!Float.isFinite(duration) || duration <= 0f) return null;
+        if (Float.compare(timeSeconds, duration) != 0) return null;
+
+        float previous = Math.nextDown(timeSeconds);
+        if (previous < 0f) return null;
+        var previousCut = resolveCameraCut(previous);
+        if (previousCut.track() != track) return null;
+
+        var clip = track.findActivePathClip(previous);
+        if (clip == null || Float.compare(clip.getEndTime(), duration) != 0) return null;
+
+        // Snapshot query — must not mutate live sampler enter/seed state for the empty instant.
+        return sampler.sampleSnapshot(track, collectTrackCameraKeyframes(track), previous).orElse(null);
     }
 
 

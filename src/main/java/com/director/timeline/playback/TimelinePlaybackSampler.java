@@ -83,7 +83,20 @@ public final class TimelinePlaybackSampler {
             throw new IllegalStateException("时间线已关闭或被卸载");
         }
         TimelineSamplingContext context = TimelineSamplingContext.current();
+        var observer = boundPlayheadDriveObserver;
+        if (observer != null) {
+            observer.accept(context, model.getCurrentTime());
+        }
         driveFullWorldSample(model, model.getCurrentTime(), TimelineSamplingPolicy.forContext(context));
+    }
+
+    /** Test seam for DIR-031-02: observes the context/clock used by the production bound-drive path. */
+    private static volatile java.util.function.BiConsumer<TimelineSamplingContext, Float> boundPlayheadDriveObserver;
+
+    /** Install or clear the bound-drive observer (tests only; production leaves null). */
+    public static void setBoundPlayheadDriveObserver(
+            java.util.function.BiConsumer<TimelineSamplingContext, Float> observer) {
+        boundPlayheadDriveObserver = observer;
     }
 
     private static void requireFiniteNonNegativeTime(float timeSeconds, TimelineSamplingContext context) {
