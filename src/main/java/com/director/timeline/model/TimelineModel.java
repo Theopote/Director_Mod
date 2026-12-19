@@ -50,19 +50,33 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
         if(!before.equals(selectedItems) || previousLast != lastClickedItem) actorEditContextRevision++;
     }
     private boolean playing = false;
-    private float currentTime = 0f;
+    /** High-precision playhead; {@link #getCurrentTime()} exposes float for existing samplers. */
+    private double currentTime = 0.0;
     private long audioSeekRevision;
     public long getAudioSeekRevision() { return audioSeekRevision; }
     @Override public long getEventSeekRevision() { return audioSeekRevision; }
     /** Bumps whenever playing flips via model APIs (including scrub-forced stop). */
     private long playbackStateRevision;
     public long getPlaybackStateRevision() { return playbackStateRevision; }
+    /**
+     * Bumps on editor seek, scrub edges, speed/range changes — clears preview catch-up debt.
+     * Not bumped by {@link #advancePlaybackTime(float)} / {@link #advancePlaybackTimePrecise(double)}.
+     */
+    private long playbackClockEpoch;
+    public long getPlaybackClockEpoch() { return playbackClockEpoch; }
 
     /** Playback progression is distinct from an editor seek. */
     public void advancePlaybackTime(float time) {
-        long revision = audioSeekRevision;
-        setCurrentTime(time);
-        audioSeekRevision = revision;
+        advancePlaybackTimePrecise(time);
+    }
+
+    /** Double-precision playback progression without seek / clock-epoch side effects. */
+    public void advancePlaybackTimePrecise(double time) {
+        long seekRevision = audioSeekRevision;
+        long clockEpoch = playbackClockEpoch;
+        setCurrentTimePrecise(time);
+        audioSeekRevision = seekRevision;
+        playbackClockEpoch = clockEpoch;
     }
 
     private float duration = 20.0f; // 默认持续时间
@@ -549,7 +563,9 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
         scrubbing = false;
         loopEnabled = false;
         playbackSpeed = 1.0f;
-        currentTime = 0f;
+        currentTime = 0.0;
+        playbackClockEpoch++;
+        playbackStateRevision++;
         frameRate = DirectorConfig.getDefaultFrameRate();
         timeUnit = 0;
         duration = 20.0f;
@@ -694,6 +710,7 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
             return;
         }
         this.playbackSpeed = clamped;
+        playbackClockEpoch++;
         markDirty();
     }
 
@@ -728,6 +745,7 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
             setCurrentTime(clamped);
         }
         if (!java.util.Objects.equals(oldInPoint, inPoint) || !java.util.Objects.equals(oldOutPoint, outPoint)) {
+            playbackClockEpoch++;
             markDirty();
         }
     }
@@ -746,6 +764,7 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
             setCurrentTime(clamped);
         }
         if (!java.util.Objects.equals(oldOutPoint, outPoint)) {
+            playbackClockEpoch++;
             markDirty();
         }
     }
@@ -756,6 +775,7 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
         }
         inPoint = null;
         outPoint = null;
+        playbackClockEpoch++;
         markDirty();
     }
 
@@ -1058,6 +1078,20 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
 
     // ========== 工具方法 ==========
     
+    private double clampPrecise(double v, float bound) {
+        float b = bound;
+        if (!Float.isFinite(b) || b < 0f) {
+            b = 0f;
+        }
+        if (v < 0.0) {
+            return 0.0;
+        }
+        if (v > b) {
+            return b;
+        }
+        return v;
+    }
+
     private float clamp(float v, float b) {
         if (!Float.isFinite(v) || !Float.isFinite(b) || b < 0f) {
             return 0f;
@@ -1110,21 +1144,35 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
     }
     
     /**
-     * 获取当前时间
+     * 获取当前时间（float 采样兼容视图）
      */
-    public float getCurrentTime() { 
-        return this.currentTime; 
+    public float getCurrentTime() {
+        return (float) this.currentTime;
+    }
+
+    /** High-precision playhead for accumulation / export alignment. */
+    public double getCurrentTimePrecise() {
+        return this.currentTime;
     }
     
     /**
      * 设置当前时间（自动限制在有效范围内）
      */
     public void setCurrentTime(float currentTime) {
-        if (!Float.isFinite(currentTime)) {
+        setCurrentTimePrecise(currentTime);
+    }
+
+    /** Editor/export seek with double precision; bumps seek + clock epoch when the value changes. */
+    public void setCurrentTimePrecise(double currentTime) {
+        if (!Double.isFinite(currentTime)) {
             return;
         }
-        float nextTime = clamp(currentTime, getDuration());
-        if(Float.compare(this.currentTime,nextTime)!=0) { actorEditContextRevision++; audioSeekRevision++; }
+        double nextTime = clampPrecise(currentTime, getDuration());
+        if (Double.compare(this.currentTime, nextTime) != 0) {
+            actorEditContextRevision++;
+            audioSeekRevision++;
+            playbackClockEpoch++;
+        }
         this.currentTime = nextTime;
     }
     
@@ -1146,7 +1194,10 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
      */
     public void setScrubbing(boolean scrubbing) {
         boolean wasScrubbing = this.scrubbing;
-        if(wasScrubbing != scrubbing) actorEditContextRevision++;
+        if (wasScrubbing != scrubbing) {
+            actorEditContextRevision++;
+            playbackClockEpoch++;
+        }
         if (scrubbing && this.playing) {
             // scrubbing 和 playing 互斥，如果开始 scrubbing，先停止播放
             actorEditContextRevision++;
@@ -1156,7 +1207,8 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
         }
         this.scrubbing = scrubbing;
         if (wasScrubbing && !scrubbing && !this.playing) {
-            com.director.timeline.playback.camera.TimelineCameraController.getInstance().endScrubbing(currentTime);
+            com.director.timeline.playback.camera.TimelineCameraController.getInstance()
+                    .endScrubbing((float) currentTime);
         }
     }
     

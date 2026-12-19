@@ -44,7 +44,8 @@ import imgui.ImGui;
  * <h3>职责协调器（4 个子模块）：</h3>
  * <ul>
  *   <li><strong>UIPanelManager</strong> - 面板注册、依赖注入、renderAll、show/hide/toggle</li>
- *   <li><strong>UIPlaybackBridge</strong> - UI 帧循环 ↔ PlaybackOrchestrator.tick(delta)</li>
+ *   <li><strong>UIPlaybackBridge</strong> - GameRenderer.renderWorld HEAD ↔ PlaybackOrchestrator
+ *       (debt-gated preview clock; not an ImGui wall-clock driver)</li>
  *   <li><strong>UIShortcutCoordinator</strong> - 持有 ShortcutDispatcher，统一快捷键入口</li>
  *   <li><strong>UIDialogCoordinator</strong> - 持有 DialogManager，统一 dialog 渲染</li>
  * </ul>

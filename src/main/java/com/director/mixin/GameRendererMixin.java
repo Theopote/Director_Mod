@@ -19,10 +19,14 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * 🎬 GameRendererMixin - 统一相机系统版
+ * GameRendererMixin — camera overrides + preview playback clock entry.
  * <p>
- * - 继续隐藏手 / 玩家实体的逻辑（保持你原来的功能）
- * - 在 getFov(...) 时，如果当前 owner=TIMELINE，则使用 CameraRenderOverride.sample().fov
+ * Preview timeline advancement runs in {@code renderWorld} HEAD via
+ * {@link com.director.ui.coordinator.UIPlaybackBridge#tickFromRenderWorldHead} so the same
+ * frame's world render samples an up-to-date playhead. Do not reintroduce a second UIManager
+ * wall-clock driver.
+ * <p>
+ * Also keeps hand/player hide behaviour and timeline FOV override when owner=TIMELINE.
  */
 @Mixin(GameRenderer.class)
 public class GameRendererMixin {

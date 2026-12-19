@@ -8,67 +8,99 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * UI 与播放系统的桥接 - 连接渲染帧循环与 {@link PlaybackOrchestrator}。
+ * Bridges the Minecraft render loop to {@link PlaybackOrchestrator}.
  * <p>
- * 播放驱动必须在 {@code GameRenderer.renderWorld} 之前执行，确保当帧世界渲染
- * 使用与当前时间线一致的采样结果。此前在 ImGui {@code UIManager.render()} 中
- * 用墙钟计时会与世界渲染不同步，并在掉帧时因 delta 上限永久丢失时间，表现为卡顿。
+ * Playback must advance in {@code GameRenderer.renderWorld} HEAD so the same frame's world
+ * render samples the updated timeline. Delta comes from Yarn-mapped
+ * {@link RenderTickCounter#getDynamicDeltaTicks()} (Loom remaps for production). When the
+ * counter is unavailable, a monotonic nano-time fallback is used — never a fixed 1/60 s.
+ * <p>
+ * Preview catch-up debt is bounded: occasional hitches repay over subsequent frames; sustained
+ * low FPS or long hangs discard excess wall time instead of accumulating unbounded debt.
  */
 public final class UIPlaybackBridge {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(UIPlaybackBridge.class);
 
-    /** 单帧最多推进的播放时间（秒）；超出部分累积到下一帧，避免掉帧后永久丢时间 */
+    /** Max timeline seconds applied to the orchestrator in one render frame. */
     private static final float MAX_STEP_SECONDS = 0.1f;
-
-    /** 单帧原始间隔的硬上限，防止调试断点/挂起后一次性推进过多 */
+    /** Hard clamp on a single measured frame interval (hangs / breakpoints). */
     private static final float MAX_FRAME_SECONDS = 0.5f;
+    /** Preview catch-up budget; excess wall time is dropped (export uses a fixed clock). */
+    private static final float MAX_DEBT_SECONDS = 0.5f;
+    /** Gaps at or above this reset mono baseline and clear debt (debugger / suspend). */
+    private static final float SUSPEND_GAP_SECONDS = 1.0f;
 
     private float playbackDebtSeconds = 0f;
+    private long monoBaselineNanos = Long.MIN_VALUE;
+    private boolean catchUpDegraded;
+    private int degradationLogBudget = 1;
+    private long lastSyncedClockEpoch = Long.MIN_VALUE;
+    private long lastSyncedPlaybackRevision = Long.MIN_VALUE;
 
-    /** Clears accumulated catch-up debt (model switch / editor close / export boundaries). */
+    public enum DeltaStatus {
+        /** Finite positive interval — advance normally. */
+        OK,
+        /** Legitimate zero — do not invent time. */
+        ZERO,
+        /** Negative / NaN / Inf — reject; may use mono fallback at call site. */
+        INVALID,
+        /** API missing — use mono fallback. */
+        UNAVAILABLE
+    }
+
+    /** Resolved frame interval in seconds plus classification. */
+    public record FrameDelta(float seconds, DeltaStatus status) {
+        public static FrameDelta zero() {
+            return new FrameDelta(0f, DeltaStatus.ZERO);
+        }
+
+        public static FrameDelta unavailable() {
+            return new FrameDelta(0f, DeltaStatus.UNAVAILABLE);
+        }
+
+        public static FrameDelta invalid() {
+            return new FrameDelta(0f, DeltaStatus.INVALID);
+        }
+
+        public static FrameDelta ok(float seconds) {
+            return new FrameDelta(seconds, DeltaStatus.OK);
+        }
+    }
+
+    /** Clears catch-up debt and resets the monotonic fallback baseline. */
     public void clearPlaybackDebt() {
         playbackDebtSeconds = 0f;
+        catchUpDegraded = false;
+        monoBaselineNanos = Long.MIN_VALUE;
+        degradationLogBudget = 1;
+        lastSyncedClockEpoch = Long.MIN_VALUE;
+        lastSyncedPlaybackRevision = Long.MIN_VALUE;
+    }
+
+    public boolean isCatchUpDegraded() {
+        return catchUpDegraded;
+    }
+
+    /** Test/observability: current unpaid catch-up seconds. */
+    public float getPlaybackDebtSeconds() {
+        return playbackDebtSeconds;
     }
 
     /**
-     * 在 {@code GameRenderer.renderWorld(HEAD)} 调用：用渲染帧间隔驱动播放。
+     * Driven from {@code GameRenderer.renderWorld(HEAD)} with the live render tick counter.
      */
     public void tickFromRenderWorldHead(RenderTickCounter tickCounter) {
         if (VideoExportManager.getInstance().isExporting()) {
-            playbackDebtSeconds = 0f;
+            clearPlaybackDebt();
             return;
         }
 
         try {
-            float frameDelta = resolveFrameDeltaSeconds(tickCounter);
-            if (!Float.isFinite(frameDelta) || frameDelta < 0f) {
-                frameDelta = 0f;
-            } else if (frameDelta > MAX_FRAME_SECONDS) {
-                frameDelta = MAX_FRAME_SECONDS;
-            }
-            TimelineModel model = PlaybackOrchestrator.get().getBoundModel();
-            if (model == null) {
-                playbackDebtSeconds = 0f;
-                return;
-            }
-
-            if (!model.isPlaying()) {
-                playbackDebtSeconds = 0f;
-                PlaybackOrchestrator.get().tick(frameDelta);
-                return;
-            }
-
-            if (!Float.isFinite(playbackDebtSeconds) || playbackDebtSeconds < 0f) {
-                playbackDebtSeconds = 0f;
-            }
-            playbackDebtSeconds += frameDelta;
-            float step = Math.min(playbackDebtSeconds, MAX_STEP_SECONDS);
-            playbackDebtSeconds -= step;
-            if (step > 0f) {
-                PlaybackOrchestrator.get().tick(step);
-            }
-        } catch (Exception e) {
+            FrameDelta resolved = resolveFrameDelta(tickCounter);
+            float frameDelta = secondsForPreview(resolved);
+            drivePreviewFrame(frameDelta, resolved.status() == DeltaStatus.ZERO);
+        } catch (RuntimeException e) {
             if (LOGGER.isTraceEnabled()) {
                 LOGGER.trace("[UIPlaybackBridge] 播放 tick 异常", e);
             }
@@ -76,7 +108,30 @@ public final class UIPlaybackBridge {
     }
 
     /**
-     * 使用外部提供的 delta 驱动一帧（用于与已有 delta 计算逻辑集成）。
+     * Production-equivalent debt path with an injected frame interval (unit tests).
+     * Does not invent time for zero; still runs lifecycle ticks at 0 delta.
+     */
+    public void tickPreviewFrameSeconds(float frameDeltaSeconds) {
+        if (VideoExportManager.getInstance().isExporting()) {
+            clearPlaybackDebt();
+            return;
+        }
+        float frameDelta = frameDeltaSeconds;
+        DeltaStatus status = DeltaStatus.OK;
+        if (!Float.isFinite(frameDelta) || frameDelta < 0f) {
+            frameDelta = 0f;
+            status = DeltaStatus.INVALID;
+        } else if (frameDelta == 0f) {
+            status = DeltaStatus.ZERO;
+        }
+        // Keep raw magnitude so suspend-gap detection sees hangs before MAX_FRAME clamp.
+        drivePreviewFrame(frameDelta, status == DeltaStatus.ZERO);
+    }
+
+    /**
+     * Legacy entry that bypasses debt accounting. Prefer {@link #tickFromRenderWorldHead} or
+     * {@link #tickPreviewFrameSeconds}. Kept for Facade compatibility; must not be the preview
+     * render-loop driver.
      */
     public void tick(float deltaSeconds) {
         try {
@@ -84,50 +139,156 @@ public final class UIPlaybackBridge {
                     ? 0f
                     : Math.min(deltaSeconds, MAX_FRAME_SECONDS);
             PlaybackOrchestrator.get().tick(clamped);
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             if (LOGGER.isTraceEnabled()) {
                 LOGGER.trace("[UIPlaybackBridge] 播放 tick 异常", e);
             }
         }
     }
 
-    /**
-     * 解析当前渲染帧的真实间隔（秒）。
-     * <p>
-     * 优先使用 {@code RenderTickCounter.getDynamicDeltaTicks()}（单位为 game tick），
-     * 与 Minecraft 渲染循环对齐；反射兜底以兼容 IDE 索引差异。
-     */
-    public static float resolveFrameDeltaSeconds(RenderTickCounter tickCounter) {
-        if (tickCounter == null) {
-            return 1f / 60f;
+    private void drivePreviewFrame(float frameDelta, boolean zeroInterval) {
+        TimelineModel model = PlaybackOrchestrator.get().getBoundModel();
+        if (model == null) {
+            clearPlaybackDebt();
+            return;
         }
 
-        float ticks = invokeFloat(tickCounter, "getDynamicDeltaTicks");
-        if (ticks > 0f && Float.isFinite(ticks)) {
-            return Math.min(ticks / 20f, MAX_FRAME_SECONDS);
+        // Seek / speed / pause-resume / range changes must drop stale debt before this frame accrues.
+        syncDebtLifecycle(model);
+
+        if (!model.isPlaying()) {
+            playbackDebtSeconds = 0f;
+            catchUpDegraded = false;
+            monoBaselineNanos = Long.MIN_VALUE;
+            PlaybackOrchestrator.get().tick(0f);
+            return;
         }
 
-        ticks = invokeFloat(tickCounter, "getFixedDeltaTicks");
-        if (ticks > 0f && Float.isFinite(ticks)) {
-            return Math.min(ticks / 20f, MAX_FRAME_SECONDS);
+        if (zeroInterval) {
+            // Legitimate stall: refresh static preview / lifecycle, no discrete time advance.
+            PlaybackOrchestrator.get().tick(0f);
+            return;
         }
 
-        return 1f / 60f;
+        if (frameDelta >= SUSPEND_GAP_SECONDS) {
+            // Long hang / debugger: do not repay suspended wall time via debt.
+            playbackDebtSeconds = 0f;
+            catchUpDegraded = false;
+            float hangStep = Math.min(frameDelta, MAX_STEP_SECONDS);
+            PlaybackOrchestrator.get().tick(hangStep);
+            return;
+        }
+
+        if (frameDelta > MAX_FRAME_SECONDS) {
+            frameDelta = MAX_FRAME_SECONDS;
+        }
+
+        if (!Float.isFinite(playbackDebtSeconds) || playbackDebtSeconds < 0f) {
+            playbackDebtSeconds = 0f;
+        }
+
+        float projected = playbackDebtSeconds + frameDelta;
+        if (projected > MAX_DEBT_SECONDS) {
+            float dropped = projected - MAX_DEBT_SECONDS;
+            playbackDebtSeconds = MAX_DEBT_SECONDS;
+            markCatchUpDegraded(dropped);
+        } else {
+            playbackDebtSeconds = projected;
+        }
+
+        float step = Math.min(playbackDebtSeconds, MAX_STEP_SECONDS);
+        playbackDebtSeconds -= step;
+        if (step > 0f) {
+            PlaybackOrchestrator.get().tick(step);
+        } else {
+            PlaybackOrchestrator.get().tick(0f);
+        }
     }
 
-    private static float invokeFloat(Object target, String methodName) {
-        try {
-            var method = target.getClass().getMethod(methodName);
-            Object value = method.invoke(target);
-            if (value instanceof Float f) {
-                return f;
-            }
-            if (value instanceof Double d) {
-                return d.floatValue();
-            }
-        } catch (ReflectiveOperationException ignored) {
-            // fall through
+    private void syncDebtLifecycle(TimelineModel model) {
+        long epoch = model.getPlaybackClockEpoch();
+        long revision = model.getPlaybackStateRevision();
+        if (epoch != lastSyncedClockEpoch || revision != lastSyncedPlaybackRevision) {
+            playbackDebtSeconds = 0f;
+            catchUpDegraded = false;
+            monoBaselineNanos = Long.MIN_VALUE;
+            lastSyncedClockEpoch = epoch;
+            lastSyncedPlaybackRevision = revision;
         }
-        return -1f;
+    }
+
+    private void markCatchUpDegraded(float droppedSeconds) {
+        catchUpDegraded = true;
+        if (degradationLogBudget > 0) {
+            degradationLogBudget--;
+            LOGGER.warn(
+                    "[UIPlaybackBridge] preview catch-up budget exceeded; dropping ~{}s wall time "
+                            + "(debt capped at {}s). Continuous sampling slows; discrete events in "
+                            + "dropped time are not synthesized. Export uses a fixed frame clock.",
+                    droppedSeconds, MAX_DEBT_SECONDS);
+        }
+    }
+
+    private float secondsForPreview(FrameDelta resolved) {
+        // Do not clamp to MAX_FRAME here — drivePreviewFrame needs raw gaps for suspend detection.
+        return switch (resolved.status()) {
+            case OK -> resolved.seconds();
+            case ZERO -> 0f;
+            case INVALID, UNAVAILABLE -> readMonotonicDeltaSeconds();
+        };
+    }
+
+    /**
+     * Direct Yarn API — Loom remaps for production. Never uses fixed 1/60 as a nominal source.
+     */
+    public static FrameDelta resolveFrameDelta(RenderTickCounter tickCounter) {
+        if (tickCounter == null) {
+            return FrameDelta.unavailable();
+        }
+        float ticks = tickCounter.getDynamicDeltaTicks();
+        if (!Float.isFinite(ticks)) {
+            ticks = tickCounter.getFixedDeltaTicks();
+        }
+        if (!Float.isFinite(ticks)) {
+            return FrameDelta.invalid();
+        }
+        if (ticks < 0f) {
+            return FrameDelta.invalid();
+        }
+        if (ticks == 0f) {
+            return FrameDelta.zero();
+        }
+        float seconds = ticks / 20f;
+        if (!Float.isFinite(seconds) || seconds < 0f) {
+            return FrameDelta.invalid();
+        }
+        if (seconds == 0f) {
+            return FrameDelta.zero();
+        }
+        return FrameDelta.ok(seconds);
+    }
+
+    /**
+     * Float view of {@link #resolveFrameDelta(RenderTickCounter)}. Zero stays zero;
+     * unavailable/invalid return 0 (callers that need fallback should use the bridge tick path).
+     */
+    public static float resolveFrameDeltaSeconds(RenderTickCounter tickCounter) {
+        FrameDelta delta = resolveFrameDelta(tickCounter);
+        return delta.status() == DeltaStatus.OK ? delta.seconds() : 0f;
+    }
+
+    private float readMonotonicDeltaSeconds() {
+        long now = System.nanoTime();
+        if (monoBaselineNanos == Long.MIN_VALUE) {
+            monoBaselineNanos = now;
+            return 0f;
+        }
+        double seconds = (now - monoBaselineNanos) / 1_000_000_000.0;
+        monoBaselineNanos = now;
+        if (!Double.isFinite(seconds) || seconds < 0.0) {
+            return 0f;
+        }
+        // Preserve large gaps so drivePreviewFrame can classify suspend vs hitch.
+        return (float) seconds;
     }
 }

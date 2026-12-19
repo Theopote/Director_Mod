@@ -4,8 +4,6 @@ import com.director.timeline.playback.entity.ActorEventSources.PlaybackWindow;
 import java.util.ArrayList;
 import java.util.List;
 import com.director.export.video.VideoExportManager;
-import net.minecraft.client.MinecraftClient;
-import com.director.ui.coordinator.UIPlaybackBridge;
 import com.director.timeline.model.TimelineModel;
 import com.director.timeline.playback.TimelinePlaybackSampler;
 import com.director.timeline.playback.TimelineSamplingContext;
@@ -16,20 +14,23 @@ import org.slf4j.LoggerFactory;
 /**
  * PlaybackOrchestrator
  * <p>
- * ✅ 单一播放驱动入口（替代 TimelinePanel 内的 updatePlayback + 一堆 Controller.tick）
- * ✅ 每帧由 UIManager 调用 tick(deltaSeconds)
- * ✅ TimelineModel 作为单一真相源（playing/currentTime/speed/loop/scrubbing）
+ * Single playback driver for preview. Time advances via
+ * {@link com.director.ui.coordinator.UIPlaybackBridge#tickFromRenderWorldHead} from
+ * {@code GameRenderer.renderWorld} HEAD (not from ImGui / UIManager wall-clock).
+ * {@link TimelineModel} remains the sole timeline authority
+ * (playing / currentTime / speed / loop / scrubbing).
  *
- * <p>设计目标：
+ * <p>Design goals:
  * <ul>
- *   <li>TimelinePanel 只做"编辑器视图"，不做系统驱动</li>
- *   <li>播放系统在任何情况下（面板隐藏/失焦）都保持一致</li>
- *   <li>Facade 负责改 TimelineModel 的播放状态</li>
- *   <li>Orchestrator 负责"把 TimelineModel 的状态变成世界表现"</li>
+ *   <li>TimelinePanel is an editor view only — not a system driver</li>
+ *   <li>Playback stays consistent when the panel is hidden or unfocused</li>
+ *   <li>Facade mutates TimelineModel playback state</li>
+ *   <li>Orchestrator turns model state into world presentation</li>
+ *   <li>Offline export uses a fixed frame clock and must not go through preview debt</li>
  * </ul>
- * 
+ *
  * @author Director Team
- * @version 1.2 - 生命周期钩子、模型绑定优化、Facade 闭环对齐
+ * @version 1.3 - clock epoch debt clear, double playhead, end-boundary hardening
  */
 public final class PlaybackOrchestrator {
 
@@ -41,17 +42,23 @@ public final class PlaybackOrchestrator {
     }
 
     private TimelineModel model;
-    private boolean lastPlaying = false; // 用于检测播放状态变化
+    private boolean lastPlaying = false;
     /** Tracks {@link TimelineModel#getPlaybackStateRevision()} across ticks. */
     private long lastPlaybackStateRevision = Long.MIN_VALUE;
+    /** Tracks {@link TimelineModel#getPlaybackClockEpoch()} (seek / speed / range / scrub). */
+    private long lastPlaybackClockEpoch = Long.MIN_VALUE;
     private Runnable playbackDebtClear = () -> {};
 
-    // 防止长时间卡顿后的巨大跳跃
-    private static final float MAX_DELTA_SECONDS = 0.1f; // 100ms
+    private static final float MAX_DELTA_SECONDS = 0.1f;
     /** Below this length, loop is treated as stop-at-end to avoid unbounded wrap storms. */
     private static final float MIN_LOOP_LENGTH_SECONDS = 1e-3f;
     /** Cap full-cycle event windows emitted in a single tick. */
     private static final int MAX_LOOP_WRAPS_PER_TICK = 64;
+    /**
+     * Inclusive Out / loop detection epsilon so float-authored times stored in double still
+     * cross rangeEnd (e.g. 1.9f + 0.1f).
+     */
+    private static final double END_EPSILON = 1e-5;
 
     private PlaybackOrchestrator() {}
 
@@ -65,30 +72,24 @@ public final class PlaybackOrchestrator {
     }
 
     /**
-     * 绑定 TimelineModel（通常来自 TimelinePanel）
-     * 可重复绑定（例如世界切换/重建模型）
-     * 
-     * <p>v1.2 改进：避免重复绑定相同模型，只在生命周期节点绑定
+     * Bind TimelineModel (typically from TimelinePanel). Safe to re-bind on world switch.
      */
     public void bindModel(TimelineModel model) {
         if (this.model == model) {
-            return; // 避免重复绑定
+            return;
         }
         this.model = model;
         onModelBound(model);
     }
-    
-    /**
-     * 模型绑定后的初始化（v1.2 新增）
-     */
+
     private void onModelBound(TimelineModel model) {
-        // 初始化播放状态（必要时）
         if (model != null && model.isPlaying()) {
-            model.setPlaying(false); // 确保初始状态为暂停
+            model.setPlaying(false);
         }
         TimelineAudioController.getInstance().setTimelineModel(model);
-        lastPlaying = false; // 重置状态追踪
+        lastPlaying = false;
         lastPlaybackStateRevision = model != null ? model.getPlaybackStateRevision() : Long.MIN_VALUE;
+        lastPlaybackClockEpoch = model != null ? model.getPlaybackClockEpoch() : Long.MIN_VALUE;
         clearPlaybackDebt();
     }
 
@@ -97,8 +98,7 @@ public final class PlaybackOrchestrator {
     }
 
     /**
-     * 每帧更新（由 UIManager 驱动）
-     * @param deltaSeconds UI帧间隔秒数（建议已做clamp）
+     * Per-frame update. {@code deltaSeconds} is already debt-gated by UIPlaybackBridge for preview.
      */
     public void tick(float deltaSeconds) {
         tick(deltaSeconds, true);
@@ -118,22 +118,23 @@ public final class PlaybackOrchestrator {
             return;
         }
 
-        // Clamp delta；NaN/Infinity 必须显式拒绝（比较运算符无法过滤 NaN）
         if (!Float.isFinite(deltaSeconds) || deltaSeconds < 0f) {
             deltaSeconds = 0f;
         } else if (deltaSeconds > MAX_DELTA_SECONDS) {
             deltaSeconds = MAX_DELTA_SECONDS;
         }
 
-        // Playback state revision catches pause/resume that happen between render ticks
-        // where lastPlaying would otherwise stay true→true and miss onPause/onPlay.
         long playbackRevision = model.getPlaybackStateRevision();
         if (playbackRevision != lastPlaybackStateRevision) {
             clearPlaybackDebt();
             lastPlaybackStateRevision = playbackRevision;
         }
+        long clockEpoch = model.getPlaybackClockEpoch();
+        if (clockEpoch != lastPlaybackClockEpoch) {
+            clearPlaybackDebt();
+            lastPlaybackClockEpoch = clockEpoch;
+        }
 
-        // ⭐ v1.2 改进：检测播放状态变化并触发生命周期钩子
         boolean playing = model.isPlaying();
         if (playing && !lastPlaying) {
             onPlay();
@@ -142,30 +143,18 @@ public final class PlaybackOrchestrator {
         }
         lastPlaying = playing;
 
-        // 1) 驱动"播放时间推进"（只有 playing 时推进）
         List<PlaybackWindow> actorEvents = playing ? advanceTime(deltaSeconds, allowLoop) : List.of();
-
-        // 2) 驱动"子系统更新"（每帧都跑：内部可根据 scrubbing/playing 自行决定行为）
         driveSubsystems(deltaSeconds, actorEvents);
     }
-    
-    /**
-     * 播放生命周期钩子：开始播放（v1.2 新增）
-     * 从 paused → playing 时调用
-     */
+
     private void onPlay() {
-        // Drop any debt accumulated before this play edge (e.g. pause/resume between render ticks).
         clearPlaybackDebt();
         runSubsystem("audio playback start", () -> TimelineAudioController.getInstance().update());
         if (LOGGER.isTraceEnabled()) {
             LOGGER.trace("[PlaybackOrchestrator] 播放开始");
         }
     }
-    
-    /**
-     * 播放生命周期钩子：暂停播放（v1.2 新增）
-     * 从 playing → paused 时调用
-     */
+
     private void onPause() {
         clearPlaybackDebt();
         if (LOGGER.isTraceEnabled()) {
@@ -179,16 +168,26 @@ public final class PlaybackOrchestrator {
         if (!Float.isFinite(speed) || speed <= 0f) {
             speed = 1f;
         }
-        float previousTime = model.getCurrentTime();
-        if (!Float.isFinite(previousTime) || previousTime < 0f) {
-            model.setCurrentTime(0f);
-            previousTime = model.getCurrentTime();
+        double previousTime = model.getCurrentTimePrecise();
+        if (!Double.isFinite(previousTime) || previousTime < 0.0) {
+            model.setCurrentTimePrecise(0.0);
+            previousTime = model.getCurrentTimePrecise();
         }
         float rangeStart = model.getPlaybackRangeStart();
         float rangeEnd = model.getPlaybackRangeEnd();
         float loopLength = rangeEnd - rangeStart;
         boolean canLoop = allowLoop && model.isLoopEnabled()
                 && Float.isFinite(loopLength) && loopLength >= MIN_LOOP_LENGTH_SECONDS;
+
+        // Degenerate / zero-length range: never remain in continuous play.
+        if (!(Float.isFinite(loopLength)) || loopLength < MIN_LOOP_LENGTH_SECONDS) {
+            double land = Float.isFinite(rangeEnd) ? rangeEnd : previousTime;
+            model.advancePlaybackTimePrecise(land);
+            model.setPlaying(false);
+            clearPlaybackDebt();
+            sampleEnvironment((float) land);
+            return actorEvents;
+        }
 
         // Outside-range playhead: Seek this frame only; resume normal advancement next tick.
         if (previousTime < rangeStart || previousTime > rangeEnd) {
@@ -198,8 +197,8 @@ public final class PlaybackOrchestrator {
             return actorEvents;
         }
 
-        float newTime = previousTime + deltaSeconds * speed;
-        if (!Float.isFinite(newTime)) {
+        double newTime = previousTime + (double) deltaSeconds * (double) speed;
+        if (!Double.isFinite(newTime)) {
             newTime = previousTime;
         }
         if (newTime < rangeStart) {
@@ -208,21 +207,23 @@ public final class PlaybackOrchestrator {
             return actorEvents;
         }
 
-        // Inclusive Out: landing exactly on rangeEnd must stop/loop this frame.
-        boolean reachedEnd = newTime >= rangeEnd && previousTime < rangeEnd
-                || newTime > rangeEnd;
+        // Inclusive Out: landing on / stuck at rangeEnd must stop or loop this frame.
+        // Also stop when already at Out with zero delta / float stall while non-looping.
+        boolean crossedEnd = newTime + END_EPSILON >= rangeEnd && previousTime < rangeEnd - END_EPSILON * 0.5;
+        boolean pastEnd = newTime > rangeEnd + END_EPSILON;
+        boolean stuckAtEnd = !canLoop && previousTime + END_EPSILON >= rangeEnd;
+        boolean reachedEnd = crossedEnd || pastEnd || stuckAtEnd;
         boolean wrapped = reachedEnd && canLoop;
 
         if (reachedEnd) {
             if (canLoop) {
                 var audio = TimelineAudioController.getInstance();
                 if (previousTime < rangeEnd) {
-                    audio.playWindow(previousTime, rangeEnd, false);
-                    actorEvents.add(new PlaybackWindow(previousTime, rangeEnd, false));
+                    audio.playWindow((float) previousTime, rangeEnd, false);
+                    actorEvents.add(new PlaybackWindow((float) previousTime, rangeEnd, false));
                 }
-                float remaining = Math.max(0f, newTime - rangeEnd);
+                double remaining = Math.max(0.0, newTime - rangeEnd);
                 int wraps = 0;
-                // >= so an exact integer number of cycles lands on In, not Out.
                 while (remaining >= loopLength && wraps < MAX_LOOP_WRAPS_PER_TICK) {
                     audio.playWindow(rangeStart, rangeEnd, true);
                     actorEvents.add(new PlaybackWindow(rangeStart, rangeEnd, true));
@@ -230,54 +231,52 @@ public final class PlaybackOrchestrator {
                     wraps++;
                 }
                 if (remaining >= loopLength) {
-                    float skipped = remaining;
+                    double skipped = remaining;
                     remaining = remaining % loopLength;
                     LOGGER.warn(
                             "[PlaybackOrchestrator] loop wrap budget exceeded (max {}); "
                                     + "degrading: stop playback after snapping (skipped ~{}s of cycles)",
                             MAX_LOOP_WRAPS_PER_TICK, skipped);
                     newTime = rangeStart + remaining;
-                    emitLoopHeadWindow(audio, actorEvents, rangeStart, newTime);
-                    model.advancePlaybackTime(newTime);
+                    emitLoopHeadWindow(audio, actorEvents, rangeStart, (float) newTime);
+                    model.advancePlaybackTimePrecise(newTime);
                     model.setPlaying(false);
                     clearPlaybackDebt();
-                    sampleEnvironment(newTime);
+                    sampleEnvironment((float) newTime);
                     return actorEvents;
                 }
                 newTime = rangeStart + remaining;
-                emitLoopHeadWindow(audio, actorEvents, rangeStart, newTime);
+                emitLoopHeadWindow(audio, actorEvents, rangeStart, (float) newTime);
                 if (LOGGER.isTraceEnabled()) {
                     LOGGER.trace("[PlaybackOrchestrator] 播放循环，回到开始 (时间: {}s)", newTime);
                 }
             } else {
                 newTime = rangeEnd;
                 if (previousTime < rangeEnd) {
-                    TimelineAudioController.getInstance().playWindow(previousTime, newTime, false);
-                    actorEvents.add(new PlaybackWindow(previousTime, newTime, false));
+                    TimelineAudioController.getInstance()
+                            .playWindow((float) previousTime, (float) newTime, false);
+                    actorEvents.add(new PlaybackWindow((float) previousTime, (float) newTime, false));
                 }
-                model.advancePlaybackTime(newTime);
+                model.advancePlaybackTimePrecise(newTime);
                 model.setPlaying(false);
                 clearPlaybackDebt();
-                sampleEnvironment(newTime);
+                sampleEnvironment((float) newTime);
                 return actorEvents;
             }
         }
 
         if (!wrapped && newTime >= previousTime && model.isPlaying()) {
-            TimelineAudioController.getInstance().playWindow(previousTime, newTime, false);
+            TimelineAudioController.getInstance()
+                    .playWindow((float) previousTime, (float) newTime, false);
         }
         if (!wrapped && newTime > previousTime) {
-            actorEvents.add(new PlaybackWindow(previousTime, newTime, false));
+            actorEvents.add(new PlaybackWindow((float) previousTime, (float) newTime, false));
         }
-        model.advancePlaybackTime(newTime);
-        sampleEnvironment(newTime);
+        model.advancePlaybackTimePrecise(newTime);
+        sampleEnvironment((float) newTime);
         return actorEvents;
     }
 
-    /**
-     * After full-cycle wraps, remaining==0 still needs an In landing window (includeStart)
-     * so In-point discrete events are not skipped.
-     */
     private static void emitLoopHeadWindow(
             TimelineAudioController audio,
             List<PlaybackWindow> actorEvents,
@@ -287,7 +286,6 @@ public final class PlaybackOrchestrator {
             audio.playWindow(rangeStart, newTime, true);
             actorEvents.add(new PlaybackWindow(rangeStart, newTime, true));
         } else {
-            // Exact integer cycles (or Out-exact fold): land on In with includeStart.
             audio.playWindow(rangeStart, rangeStart, true);
             actorEvents.add(new PlaybackWindow(rangeStart, rangeStart, true));
         }
@@ -314,7 +312,6 @@ public final class PlaybackOrchestrator {
         TimelineAudioController.getInstance().reset();
     }
 
-    /** 在指定时间点采样整条时间线（交互预览 / 离线抓帧）。 */
     public void sampleAt(float timeSeconds) {
         sampleAt(timeSeconds, TimelineSamplingContext.PREVIEW);
     }
@@ -332,8 +329,6 @@ public final class PlaybackOrchestrator {
     }
 
     private void driveSubsystems(float deltaSeconds, List<PlaybackWindow> actorEvents) {
-        float renderDelta = getRenderDeltaFallback(deltaSeconds);
-
         runSubsystem("TimelineClipBlockController", () -> {
             var clipController = com.director.timeline.playback.block.TimelineClipBlockController.getInstance();
             if (clipController.needsClipBlockUpdate(model)) {
@@ -349,8 +344,8 @@ public final class PlaybackOrchestrator {
         runSubsystem("ActorRuntimeController", () ->
                 com.director.actor.runtime.ActorRuntimeController.getInstance().update(actorEvents));
         runSubsystem("PointLightRuntime", () ->
-                com.director.lighting.PointLightRuntime.update(com.director.timeline.playback.TimelinePlaybackSampler.resolveModel()));
-        // ActorGizmoController：改由 DirectorScreen.tick 驱动（与 Gizmo 交互同帧）
+                com.director.lighting.PointLightRuntime.update(
+                        com.director.timeline.playback.TimelinePlaybackSampler.resolveModel()));
         runSubsystem("WeatherRenderer", () ->
                 com.director.client.renderer.weather.WeatherRenderer.get().tick());
 
@@ -366,13 +361,5 @@ public final class PlaybackOrchestrator {
         } catch (RuntimeException e) {
             LOGGER.warn("[PlaybackOrchestrator] {} 失败", name, e);
         }
-    }
-
-    private float getRenderDeltaFallback(float deltaSeconds) {
-        MinecraftClient client = MinecraftClient.getInstance();
-        if (client != null && client.getRenderTickCounter() != null) {
-            return UIPlaybackBridge.resolveFrameDeltaSeconds(client.getRenderTickCounter());
-        }
-        return deltaSeconds;
     }
 }
