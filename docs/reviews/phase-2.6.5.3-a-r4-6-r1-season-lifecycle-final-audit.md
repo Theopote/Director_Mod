@@ -134,7 +134,7 @@ Director 会话锁（`sessionMode`）在 `releaseExportHold` 后仍由 Director 
 
 ## 10. 最终 Commit SHA
 
-（提交后回填）
+- **实现与测试提交**：`6502b4f471a526420d81ec78fe8632e0d1ba703f`
 
 ---
 
