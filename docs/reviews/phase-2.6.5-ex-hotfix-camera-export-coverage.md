@@ -1,8 +1,8 @@
 # Phase 2.6.5-EX-Hotfix — Camera Sampling Coverage & Video Export Reliability
 
-**Date:** 2026-04-19  
+**Date:** 2026-12-19  
 **Baseline:** `9560a77687c43772dc21c9c177c3ed3ca761b09a`  
-**Implementation commit:** _(filled after push)_  
+**Implementation commit:** `2e202a77b50526dc8f4e7c3bf86aead3e2872257`  
 **Scope:** DIR-046-01 / DIR-046-02 (P0). DIR-046-03 performance noted only — deferred to Phase 2.6.6.
 
 ## 1. Root cause
