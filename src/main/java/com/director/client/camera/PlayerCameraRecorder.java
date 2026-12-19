@@ -260,7 +260,8 @@ public final class PlayerCameraRecorder {
             if (level == null || player == null || player.getEntityWorld() != level || !player.isAlive()
                     || !server.isHost(player.getPlayerConfigEntry()) || player.hasVehicle()) return;
             var block = net.minecraft.util.math.BlockPos.ofFloored(pos);
-            if (!level.getWorldBorder().contains(block) || !level.isChunkLoaded(block)
+            if (!level.getWorldBorder().contains(block)
+                    || !level.getChunkManager().isChunkLoaded(block.getX() >> 4, block.getZ() >> 4)
                     || !level.isSpaceEmpty(player, player.getBoundingBox().offset(pos.subtract(player.getEntityPos())))) return;
             player.networkHandler.requestTeleport(pos.x, pos.y, pos.z, yaw, pitch);
         });
