@@ -22,6 +22,7 @@ import com.director.timeline.model.camera.CameraKeyframe;
 import com.director.timeline.model.entity.EntityClipKeyframe;
 import com.director.timeline.model.time.TimeKeyframe;
 import com.director.timeline.model.weather.WeatherKeyframe;
+import com.director.ui.theme.UITheme;
 import com.director.ui.timeline.render.TimelineColors;
 import com.director.ui.timeline.render.TimelineRenderer;
 import com.director.ui.timeline.audio.TimelineAudioService;
@@ -169,6 +170,12 @@ public class TimelinePanel extends AbstractPanel
     // ⭐ 标记拖动状态跟踪（右键拖动标记）
     private com.director.timeline.model.TimelineMarker draggedMarker = null;
     private float markerDragStartX = -1f;
+    // 右键标尺空白区菜单（跨帧保留并渲染，避免局部变量打开后丢失）
+    private TimelineContextMenu rulerContextMenu = null;
+    // 轨道内联重命名首帧聚焦跟踪（避免每帧反复强制聚焦打断光标）
+    private TimelineTrack lastFocusedInlineTrack = null;
+    // 复用独立编辑窗口关闭标志，避免每帧分配 ImBoolean
+    private final ImBoolean detachedWindowOpenBuf = new ImBoolean(true);
 
     // ========== 常量定义 ==========
     private static final int MAX_HISTORY_SIZE = 100;
@@ -310,17 +317,34 @@ public class TimelinePanel extends AbstractPanel
         com.director.ui.timeline.playback.PlaybackOrchestrator.get().bindModel(model);
     }
 
+    private static boolean isExporting() {
+        return com.director.export.video.VideoExportManager.getInstance().isExporting();
+    }
+
+    private void resetLocalRulerInteractions() {
+        rangeDrag = RangeDrag.NONE;
+        rulerClickStartX = -1f;
+        rulerClickStartY = -1f;
+        draggedMarker = null;
+        markerDragStartX = -1f;
+        lastFocusedInlineTrack = null;
+    }
+
     /**
-     * 是否有进行中的时间线交互（拖动片段、框选等），供 ShortcutDispatcher 路由 Esc。
+     * 是否有进行中的时间线交互（拖动片段、框选、入/出点拖动、标记拖动等），供 ShortcutDispatcher 路由 Esc。
      */
     public boolean isInteractionActive() {
-        return interactionManager.isInteracting() || renderer.isActorKeyInteractionActive();
+        return interactionManager.isInteracting()
+                || renderer.isActorKeyInteractionActive()
+                || rangeDrag != RangeDrag.NONE
+                || draggedMarker != null;
     }
 
     /**
      * 取消进行中的时间线交互（Esc 快捷键）。
      */
     public void cancelInteraction() {
+        resetLocalRulerInteractions();
         renderer.cancelActorKeyInteraction();
         interactionHandler.cancelAllInteractionsSilently();
         autoSave.markDirty();
@@ -347,6 +371,9 @@ public class TimelinePanel extends AbstractPanel
 
     @Override
     protected void onContentUnavailable() {
+        isTimelinePanelFocused = false;
+        resetLocalRulerInteractions();
+        rulerContextMenu = null;
         renderer.cancelActorKeyInteraction();
         interactionHandler.cancelAllInteractionsSilently();
     }
@@ -357,6 +384,9 @@ public class TimelinePanel extends AbstractPanel
             return;
         }
         disposed = true;
+        isTimelinePanelFocused = false;
+        resetLocalRulerInteractions();
+        rulerContextMenu = null;
 
         LOGGER.debug("[TimelinePanel] 开始清理面板资源");
         renderer.cancelActorKeyInteraction();
@@ -419,18 +449,6 @@ public class TimelinePanel extends AbstractPanel
         // 3. 渲染控制栏（优先给专职的组件）
         renderControlBar();
 
-
-        // 控制栏与分隔线之间的间距（等于按钮与按钮之间的间距，4像素）
-        // 注意：控制栏设置了 ItemSpacing=4px，控制栏结束后会自动添加 4px 间距
-        // 所以控制栏到 separator 之间已经有 4px 间距了，我们不需要再手动添加
-        // 但需要临时清除 ItemSpacing 以避免 separator 也自动添加间距
-        ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing, 0f, 0f);
-        //ImGui.separator();
-        // 分隔线与时间刻度栏之间的间距（等于按钮与按钮之间的间距，4像素）
-        // 使用固定的像素间距，确保 Header 与 Separator 不太紧
-        //ImGui.dummy(0f, UITheme.Spacing.ELEMENT_SPACING); // 4px: 分隔线到时间刻度栏的间距
-        ImGui.popStyleVar(); // 恢复 ItemSpacing
-
         // 4. 渲染时间线画布
         renderTimelineCanvas();
 
@@ -448,13 +466,15 @@ public class TimelinePanel extends AbstractPanel
 
     private void renderDetachedEditors() {
         renderDetachedWindow(cameraGraphOpen, com.director.i18n.DirectorLang.Timeline.CAMERA_GRAPH,
-                "###DirectorCameraGraph", 640f, 280f, 24f, 40f, open -> cameraGraphOpen = open,
+                "###DirectorCameraGraph", UITheme.scaled(640f), UITheme.scaled(280f),
+                UITheme.scaled(24f), UITheme.scaled(40f), open -> cameraGraphOpen = open,
                 () -> cameraGraphEditor.render(model, commandHistory,
                         TimelineViewRange.start(viewportState.getScrollX(), viewportState.getPixelsPerSecond()),
                         TimelineViewRange.end(viewportState.getScrollX(), cachedContentW,
                                 viewportState.getPixelsPerSecond(), model.getDuration())));
         renderDetachedWindow(historyOpen, com.director.i18n.DirectorLang.Timeline.COMMAND_HISTORY,
-                "###DirectorTimelineHistory", 420f, 320f, 24f, 340f, open -> historyOpen = open,
+                "###DirectorTimelineHistory", UITheme.scaled(420f), UITheme.scaled(320f),
+                UITheme.scaled(24f), UITheme.scaled(340f), open -> historyOpen = open,
                 () -> historyStrip.render(commandHistory));
     }
 
@@ -466,11 +486,11 @@ public class TimelinePanel extends AbstractPanel
         String title = com.director.i18n.DirectorI18n.translate(titleKey) + windowId;
         ImGui.setNextWindowSize(width, height, ImGuiCond.FirstUseEver);
         ImGui.setNextWindowPos(ImGui.getWindowPosX() + xOffset, ImGui.getWindowPosY() + yOffset, ImGuiCond.FirstUseEver);
-        ImBoolean close = new ImBoolean(true);
+        detachedWindowOpenBuf.set(true);
         com.director.ui.imgui.ImGuiStateChecker.recordBegin("Panel", title);
         try {
-            if (ImGui.begin(title, close, 0)) {
-                boolean exporting = com.director.export.video.VideoExportManager.getInstance().isExporting();
+            if (ImGui.begin(title, detachedWindowOpenBuf, 0)) {
+                boolean exporting = isExporting();
                 if (exporting) ImGui.beginDisabled();
                 try {
                     content.run();
@@ -482,7 +502,7 @@ public class TimelinePanel extends AbstractPanel
             ImGui.end();
             com.director.ui.imgui.ImGuiStateChecker.recordEnd("Panel", title);
         }
-        if (!close.get()) setOpen.accept(false);
+        if (!detachedWindowOpenBuf.get()) setOpen.accept(false);
     }
 
     // ⚠️ updatePlayback() 方法已迁移到 PlaybackCommandsImpl.tick()（Facade 架构）
@@ -576,8 +596,6 @@ public class TimelinePanel extends AbstractPanel
 
     public void reloadForCurrentWorld() {
         clearWorkspaceEditingState();
-        com.director.ui.actor.selection.ActorSelectionHub.clearSelection();
-        com.director.ui.actor.pose.ActorAnimationEditingLifecycle.cancelTransientWork();
         var runtime=com.director.actor.runtime.ActorRuntimeController.getInstance();
         boolean enabled=runtime.isEnabled();
         runtime.setEnabled(false);
@@ -739,12 +757,14 @@ public class TimelinePanel extends AbstractPanel
                 layout.winX(), layout.winY(),
                 layout.winX() + layout.winW(), layout.winY() + layout.headerHeight()
         );
-        renderer.renderTimelineHeader(drawList, layout.winX(), layout.winY(), layout.winW());
-        drawList.popClipRect();
+        try {
+            renderer.renderTimelineHeader(drawList, layout.winX(), layout.winY(), layout.winW());
+        } finally {
+            drawList.popClipRect();
+        }
     }
 
     private void renderTimelineTrackRegion(TimelineCanvasLayout layout, ImDrawList drawList) {
-        int trackCount = model.getTrackCount();
         float trackHeight = TimelineRenderer.getTrackHeight();
         float trackGap = TimelineRenderer.getTrackGap();
         float rowHeight = trackHeight + trackGap;
@@ -760,34 +780,38 @@ public class TimelinePanel extends AbstractPanel
 
         ImGui.setCursorScreenPos(layout.winX(), layout.trackRegionTop());
         ImGui.beginChild("##TimelineTrackRegion", layout.winW(), layout.trackViewportHeight(), false, resizeActor ? ImGuiWindowFlags.NoScrollWithMouse : ImGuiWindowFlags.None);
+        try {
+            float totalTracksHeightWithPadding = totalTracksHeight + DUMMY_SCROLL_PADDING;
+            if (totalTracksHeightWithPadding > layout.trackViewportHeight()) {
+                ImGui.setCursorPos(0, totalTracksHeightWithPadding);
+                ImGui.dummy(1.0f, 1.0f);
+                ImGui.setCursorPos(0, 0);
+            }
 
-        float totalTracksHeightWithPadding = totalTracksHeight + DUMMY_SCROLL_PADDING;
-        if (totalTracksHeightWithPadding > layout.trackViewportHeight()) {
-            ImGui.setCursorPos(0, totalTracksHeightWithPadding);
-            ImGui.dummy(1.0f, 1.0f);
-            ImGui.setCursorPos(0, 0);
+            float scrollY = resizeActor ? viewportState.getScrollY() : ImGui.getScrollY();
+            if (resizeActor) ImGui.setScrollY(scrollY);
+            viewportState.setScrollY(scrollY);
+
+            pushClipRectSafe(
+                    drawList,
+                    layout.winX(), layout.trackRegionTop(),
+                    layout.winX() + layout.winW(), layout.trackRegionTop() + layout.trackViewportHeight()
+            );
+            try {
+                renderer.renderTrackArea(
+                        drawList, layout.winX(), layout.trackRegionTop(), layout.winW(), layout.trackViewportHeight()
+                );
+                renderTimelineTrackOverlays(layout, drawList, scrollY, rowHeight);
+            } finally {
+                drawList.popClipRect();
+            }
+
+            renderTimelineTrackEditors(layout, scrollY);
+            renderTimelineTrackDialogs();
+            renderTimelineTrackInteractions(layout, scrollY, totalTracksHeight);
+        } finally {
+            ImGui.endChild();
         }
-
-        float scrollY = resizeActor ? viewportState.getScrollY() : ImGui.getScrollY();
-        if (resizeActor) ImGui.setScrollY(scrollY);
-        viewportState.setScrollY(scrollY);
-
-        pushClipRectSafe(
-                drawList,
-                layout.winX(), layout.trackRegionTop(),
-                layout.winX() + layout.winW(), layout.trackRegionTop() + layout.trackViewportHeight()
-        );
-        renderer.renderTrackArea(
-                drawList, layout.winX(), layout.trackRegionTop(), layout.winW(), layout.trackViewportHeight()
-        );
-        renderTimelineTrackOverlays(layout, drawList, scrollY, rowHeight);
-        drawList.popClipRect();
-
-        renderTimelineTrackEditors(layout, scrollY);
-        renderTimelineTrackDialogs();
-        renderTimelineTrackInteractions(layout, scrollY, totalTracksHeight);
-
-        ImGui.endChild();
     }
 
     private void renderTimelineTrackOverlays(
@@ -849,9 +873,12 @@ public class TimelinePanel extends AbstractPanel
                 layout.winX(), layout.trackRegionTop(),
                 layout.winX() + layout.winW(), layout.trackRegionTop() + layout.trackViewportHeight()
         );
-        interactionHandler.renderActionPaintPreview(drawList, layout.contentX(), layout.trackRegionTop(), scrollY);
-        interactionHandler.renderMarqueeOverlay(drawList);
-        drawList.popClipRect();
+        try {
+            interactionHandler.renderActionPaintPreview(drawList, layout.contentX(), layout.trackRegionTop(), scrollY);
+            interactionHandler.renderMarqueeOverlay(drawList);
+        } finally {
+            drawList.popClipRect();
+        }
 
         renderer.renderActorIntervalMenu();
         interactionHandler.updateMenuState();
@@ -868,13 +895,16 @@ public class TimelinePanel extends AbstractPanel
                 layout.contentX(), layout.winY(),
                 layout.contentX() + layout.contentW(), trackAreaBottom
         );
-        renderPlaybackRangeGuides(
-                drawList, layout.contentX(), layout.winY(), layout.contentW(), trackAreaBottom
-        );
-        renderer.renderPlayhead(
-                drawList, layout.contentX(), layout.winY(), layout.contentW(), layout.availH()
-        );
-        drawList.popClipRect();
+        try {
+            renderPlaybackRangeGuides(
+                    drawList, layout.contentX(), layout.winY(), layout.contentW(), trackAreaBottom
+            );
+            renderer.renderPlayhead(
+                    drawList, layout.contentX(), layout.winY(), layout.contentW(), layout.availH()
+            );
+        } finally {
+            drawList.popClipRect();
+        }
     }
 
     private void renderPlaybackRangeGuides(
@@ -926,6 +956,7 @@ public class TimelinePanel extends AbstractPanel
         }
 
         if (hasOut) {
+            float scaledTagH = Math.max(UITheme.scaled(RANGE_TAG_HEIGHT), ImGui.getTextLineHeight() + UITheme.scaled(2f));
             renderPlaybackRangeGuide(
                     drawList,
                     contentX,
@@ -936,7 +967,7 @@ public class TimelinePanel extends AbstractPanel
                     "OUT",
                     false,
                     TimelineColors.rgba(255, 185, 70, 210),
-                    overlap ? (RANGE_TAG_HEIGHT + 2f) : 0f
+                    overlap ? (scaledTagH + UITheme.scaled(2f)) : 0f
             );
         }
     }
@@ -965,19 +996,25 @@ public class TimelinePanel extends AbstractPanel
         drawList.addRectFilled(xAligned - 1.5f, rulerTop, xAligned + 1.5f, trackAreaBottom, TimelineColors.rgba(0, 0, 0, 70));
         drawList.addRectFilled(xAligned - 0.5f, rulerTop, xAligned + 0.5f, trackAreaBottom, lineColor);
 
-        float tagTop = rulerTop + 2f + tagYOffset;
-        float tagBottom = tagTop + RANGE_TAG_HEIGHT;
+        float tagW = Math.max(UITheme.scaled(RANGE_TAG_WIDTH), ImGui.calcTextSize(label).x + UITheme.scaled(8f));
+        float tagH = Math.max(UITheme.scaled(RANGE_TAG_HEIGHT), ImGui.getTextLineHeight() + UITheme.scaled(2f));
+        float tagGap = UITheme.scaled(RANGE_TAG_GAP);
+        float tagTop = rulerTop + UITheme.scaled(2f) + tagYOffset;
+        float tagBottom = tagTop + tagH;
         float tagLeft = placeRight
-                ? xAligned + RANGE_TAG_GAP
-                : xAligned - RANGE_TAG_GAP - RANGE_TAG_WIDTH;
-        tagLeft = clamp(tagLeft, contentX, maxX - RANGE_TAG_WIDTH);
-        float tagRight = tagLeft + RANGE_TAG_WIDTH;
+                ? xAligned + tagGap
+                : xAligned - tagGap - tagW;
+        tagLeft = clamp(tagLeft, contentX, maxX - tagW);
+        float tagRight = tagLeft + tagW;
 
         int tagBg = TimelineColors.adjustAlpha(lineColor, 55);
         int tagBorder = TimelineColors.adjustAlpha(lineColor, 200);
-        drawList.addRectFilled(tagLeft, tagTop, tagRight, tagBottom, tagBg, 2.0f);
-        drawList.addRect(tagLeft, tagTop, tagRight, tagBottom, tagBorder, 2.0f, 0, 1.0f);
-        drawList.addText(tagLeft + 5f, tagTop + 2f, TimelineColors.COLOR_TEXT_LIGHT, label);
+        float rounding = UITheme.scaled(2.0f);
+        drawList.addRectFilled(tagLeft, tagTop, tagRight, tagBottom, tagBg, rounding);
+        drawList.addRect(tagLeft, tagTop, tagRight, tagBottom, tagBorder, rounding, 0, 1.0f);
+        float textX = tagLeft + (tagW - ImGui.calcTextSize(label).x) * 0.5f;
+        float textY = tagTop + (tagH - ImGui.getTextLineHeight()) * 0.5f;
+        drawList.addText(textX, textY, TimelineColors.COLOR_TEXT_LIGHT, label);
     }
 
     /**
@@ -1028,10 +1065,16 @@ public class TimelinePanel extends AbstractPanel
 
         boolean hovered = ImGui.isItemHovered();
 
+        // 视频导出中锁定时间标尺交互（防止误点跳转播放头、修改入/出点或拖动标记）
+        if (isExporting()) {
+            resetLocalRulerInteractions();
+            return;
+        }
+
         // ⭐ 修复：区分点击时间标尺和拖动播放头
         if (ImGui.isMouseClicked(ImGuiMouseButton.Left) && (isInRulerArea || hovered)) {
             RangeDrag handle = hitRangeHandle(mouseX, mouseY, contentX, winY, contentW);
-            if (handle != RangeDrag.NONE && !com.director.export.video.VideoExportManager.getInstance().isExporting()) {
+            if (handle != RangeDrag.NONE) {
                 rangeDrag = handle;
                 rangeDragIn = model.hasInPoint() ? model.getInPoint() : null;
                 rangeDragOut = model.hasOutPoint() ? model.getOutPoint() : null;
@@ -1041,15 +1084,11 @@ public class TimelinePanel extends AbstractPanel
                 rulerClickStartX = -1f;
                 rulerClickStartY = -1f;
             } else {
-            // 记录点击位置，用于后续判断是否真的拖动
-            rulerClickStartX = mouseX;
-            rulerClickStartY = mouseY;
-            
-            // 如果正在播放，先暂停（Facade 架构）
-            // 通过 Facade 查询播放状态，然后通过 Facade 暂停
-            if (commands != null && commands.playback() != null && commands.playback().isPlaying()) {
-                commands.playback().pause();
-            }
+                rulerClickStartX = mouseX;
+                rulerClickStartY = mouseY;
+                if (commands != null && commands.playback() != null && commands.playback().isPlaying()) {
+                    commands.playback().pause();
+                }
             }
         }
 
@@ -1068,14 +1107,11 @@ public class TimelinePanel extends AbstractPanel
             float deltaX = Math.abs(mouseX - rulerClickStartX);
             float deltaY = Math.abs(mouseY - rulerClickStartY);
             
-            // 如果移动距离超过阈值，认为是拖动
             if (deltaX > DRAG_THRESHOLD || deltaY > DRAG_THRESHOLD) {
-                // 开始拖动播放头（scrubbing）
                 if (!model.isScrubbing()) {
                     interactionHandler.startPlayheadDrag(rulerClickStartX, contentX);
                 }
-                // 已经在拖动时，位置更新由 TimelineInteractionHandler.handleDrag() 处理
-                rulerClickStartX = -1f; // 标记已进入拖动模式
+                rulerClickStartX = -1f;
             }
         }
         
@@ -1084,75 +1120,64 @@ public class TimelinePanel extends AbstractPanel
             if (rangeDrag != RangeDrag.NONE) {
                 commitRangeDrag();
             } else if (rulerClickStartX >= 0f) {
-                // 如果点击位置还在，说明是点击而不是拖动
                 float clickTime = renderer.xToTime(rulerClickStartX, contentX);
-                // ⭐ Facade 架构：通过 Facade 统一处理 seek（包括时间更新、季节/天气/相机采样一致化）
                 if (commands != null && commands.playback() != null) {
                     commands.playback().seek(clickTime);
                     LOGGER.debug("[TimelinePanel] 点击时间标尺，跳转到 {}s (通过 Facade)", clickTime);
                 } else {
-                    // 降级方案：使用原有的 handler（向后兼容）
                     interactionHandler.clickTimeRuler(rulerClickStartX, contentX);
                     LOGGER.debug("[TimelinePanel] 点击时间标尺，跳转到 {}s (降级方案)", clickTime);
                 }
             }
-            // 如果已经在拖动，endInteractionIfNeeded 会处理结束逻辑
             rulerClickStartX = -1f;
             rulerClickStartY = -1f;
         }
         
         // ⭐ 右键点击时间标尺：检测标记或打开空白菜单
         if (ImGui.isMouseClicked(ImGuiMouseButton.Right) && (isInRulerArea || hovered)) {
-            // 先检测是否点击了标记
             com.director.timeline.model.TimelineMarker clickedMarker = hitTestMarker(mouseX, mouseY, contentX, winY, rulerHeight);
             if (clickedMarker != null) {
-                // 点击了标记：开始拖动（右键按住拖动）
                 draggedMarker = clickedMarker;
                 markerDragStartX = mouseX;
-                // 选择标记
-                model.selectItem(clickedMarker, false);  // 单选标记
-                // 同步到属性面板
+                model.selectItem(clickedMarker, false);
                 DirectorServices.get().uiSelection().setCurrentSelection(clickedMarker);
                 LOGGER.debug("[TimelinePanel] 右键点击标记，开始拖动: {}", clickedMarker.getName());
             } else {
-                // 没有点击标记：打开空白菜单（可以添加标记）
                 float clickTime = renderer.xToTime(mouseX, contentX);
-                // 创建并打开空白菜单
                 TimelineContextMenuFactory menuFactory = TimelineContextMenuFactory.forPanel(this, model, commandHistory);
-                TimelineContextMenu menu = menuFactory.createEmptyAreaMenu(clickTime);
-                if (menu != null) {
-                    menu.open();
+                rulerContextMenu = menuFactory.createEmptyAreaMenu(clickTime);
+                if (rulerContextMenu != null) {
+                    rulerContextMenu.open();
                 }
             }
         }
         
         // ⭐ 右键拖动标记
         if (ImGui.isMouseDown(ImGuiMouseButton.Right) && draggedMarker != null) {
-            // 检测是否真的拖动（移动距离超过阈值）
             float deltaX = Math.abs(mouseX - markerDragStartX);
             if (deltaX > DRAG_THRESHOLD) {
-                // 开始拖动标记
                 if (!interactionHandler.isDraggingMarker()) {
                     interactionHandler.startMarkerDrag(draggedMarker, markerDragStartX, contentX);
                 }
-                // 更新拖动位置
                 interactionHandler.updateMarkerDrag(mouseX, contentX);
             }
         }
         
-        // ⭐ 右键松开：结束拖动或打开属性面板
+        // ⭐ 右键松开：结束拖动
         if (ImGui.isMouseReleased(ImGuiMouseButton.Right)) {
             if (draggedMarker != null) {
                 float deltaX = Math.abs(mouseX - markerDragStartX);
                 if (deltaX > DRAG_THRESHOLD) {
-                    // 是拖动：结束拖动
                     interactionHandler.endMarkerDrag();
-                } else {
-                    // 是点击：打开属性面板（已在点击时处理）
                 }
                 draggedMarker = null;
                 markerDragStartX = -1f;
             }
+        }
+
+        // 渲染右键标尺空白区菜单（确保与 open() 位于同一窗口上下文）
+        if (rulerContextMenu != null) {
+            rulerContextMenu.render();
         }
     }
     
@@ -1166,7 +1191,7 @@ public class TimelinePanel extends AbstractPanel
         }
         
         float centerY = rulerTop + rulerHeight * 0.5f;
-        float hitRadius = 6.0f;  // 6px 半径
+        float hitRadius = UITheme.scaled(6.0f);
         
         java.util.List<com.director.timeline.model.TimelineMarker> markers = model.getMarkers();
         if (markers == null || markers.isEmpty()) {
@@ -1203,14 +1228,17 @@ public class TimelinePanel extends AbstractPanel
      * </ul>
      */
     private void handleKeyframeDoubleClick(TimelineClip clip, float mouseX, float contentX) {
+        if (isExporting()) {
+            return;
+        }
         if (clip == null) {
-            LOGGER.warn("[TimelinePanel] ????????????????????????????????????");
+            LOGGER.warn("[TimelinePanel] 双击关键帧失败：目标片段为 null");
             return;
         }
 
         TimelineTrack track = model.findTrackForClip(clip);
         if (track != null && track.isLocked()) {
-            LOGGER.debug("[TimelinePanel] ??????????????????????????????????????? {}", track.getName());
+            LOGGER.debug("[TimelinePanel] 轨道已锁定，跳过双击关键帧操作: {}", track.getName());
             return;
         }
 
@@ -1239,7 +1267,7 @@ public class TimelinePanel extends AbstractPanel
                 RemoveClipKeyframeCommand cmd = new RemoveClipKeyframeCommand(model, track, clip, existing);
                 commandHistory.executeCommand(cmd);
                 markDataChanged();
-                LOGGER.debug("[TimelinePanel] ????????????????????? at {}s (??????: {})",
+                LOGGER.debug("[TimelinePanel] 删除音频音量关键帧 at {}s (片段: {})",
                         String.format("%.2f", existing.getTime()), clip.getLabel());
             } else {
                 float volume = com.director.ui.timeline.audio.TimelineAudioService.getInstance()
@@ -1248,7 +1276,7 @@ public class TimelinePanel extends AbstractPanel
                 AddClipKeyframeCommand cmd = new AddClipKeyframeCommand(model, track, clip, audioKeyframe);
                 commandHistory.executeCommand(cmd);
                 markDataChanged();
-                LOGGER.debug("[TimelinePanel] ????????????????????? at {}s (??????: {})",
+                LOGGER.debug("[TimelinePanel] 添加音频音量关键帧 at {}s (片段: {})",
                         String.format("%.2f", clickTime), clip.getLabel());
             }
             return;
@@ -1326,56 +1354,66 @@ public class TimelinePanel extends AbstractPanel
     }
 
     private void renderInlineEdit(float winX, float trackRegionTop, float scrollY) {
+        if (isExporting()) {
+            if (TrackRenameDialog.isEditingAny()) {
+                TrackRenameDialog.finishInlineEdit(false);
+            }
+            lastFocusedInlineTrack = null;
+            return;
+        }
         if (!TrackRenameDialog.isEditingAny()) {
+            lastFocusedInlineTrack = null;
             return;
         }
 
         TimelineTrack editingTrack = TrackRenameDialog.getEditingTrack();
         if (editingTrack == null) {
             TrackRenameDialog.finishInlineEdit(false);
+            lastFocusedInlineTrack = null;
             return;
         }
 
         int trackIndex = model.getTracks().indexOf(editingTrack);
         if (trackIndex < 0) {
             TrackRenameDialog.finishInlineEdit(false);
+            lastFocusedInlineTrack = null;
             return;
         }
 
-        float rowHeight = TimelineRenderer.getTrackHeight() + TimelineRenderer.getTrackGap();
         float trackY = trackRegionTop - scrollY + renderer.getMath().trackContentY(trackIndex);
 
-        // ⭐ v9.0 优化：使用常量代替魔法数值，便于后期 UI 微调
-        float nameX = winX + TRACK_EDIT_OFFSET_X;
-        float nameY = trackY + TRACK_EDIT_OFFSET_Y;
-        float inputWidth = TimelineRenderer.getLeftLabelWidth() - TRACK_EDIT_WIDTH_SUBTRACT;
+        float nameX = winX + UITheme.scaled(TRACK_EDIT_OFFSET_X);
+        float nameY = trackY + UITheme.scaled(TRACK_EDIT_OFFSET_Y);
+        float inputWidth = TimelineRenderer.getLeftLabelWidth() - UITheme.scaled(TRACK_EDIT_WIDTH_SUBTRACT);
 
-        // 确保输入框不会过小无法输入
-        if (inputWidth < TRACK_EDIT_MIN_WIDTH) {
+        if (inputWidth < UITheme.scaled(TRACK_EDIT_MIN_WIDTH)) {
             return;
         }
 
         ImGui.setCursorScreenPos(nameX, nameY);
         ImGui.pushItemWidth(inputWidth);
+        boolean enterPressed;
+        try {
+            // 仅在进入编辑首帧聚焦，避免每帧强制聚焦打断光标定位
+            if (lastFocusedInlineTrack != editingTrack) {
+                ImGui.setKeyboardFocusHere();
+                lastFocusedInlineTrack = editingTrack;
+            }
+            enterPressed = ImGui.inputText("##TrackNameEdit", TrackRenameDialog.getInlineBuffer(),
+                    ImGuiInputTextFlags.EnterReturnsTrue);
+        } finally {
+            ImGui.popItemWidth();
+        }
 
-        ImGui.setKeyboardFocusHere();
-        boolean enterPressed = ImGui.inputText("##TrackNameEdit", TrackRenameDialog.getInlineBuffer(),
-                ImGuiInputTextFlags.EnterReturnsTrue);
-        ImGui.popItemWidth();
-
-        // Enter 键确认
         if (enterPressed) {
             TrackRenameDialog.finishInlineEdit(true);
-        }
-
-        // ESC 键取消
-        if (ImGui.isKeyPressed(ImGuiKey.Escape)) {
+            lastFocusedInlineTrack = null;
+        } else if (ImGui.isKeyPressed(ImGuiKey.Escape)) {
             TrackRenameDialog.finishInlineEdit(false);
-        }
-
-        // 点击其他地方完成编辑
-        if (ImGui.isMouseClicked(ImGuiMouseButton.Left) && !ImGui.isItemHovered()) {
+            lastFocusedInlineTrack = null;
+        } else if (ImGui.isMouseClicked(ImGuiMouseButton.Left) && !ImGui.isItemHovered()) {
             TrackRenameDialog.finishInlineEdit(true);
+            lastFocusedInlineTrack = null;
         }
     }
 
@@ -1383,6 +1421,7 @@ public class TimelinePanel extends AbstractPanel
      * 剪切选中的片段（快捷键，供 Facade 调用）
      */
     public void cutSelected() {
+        if (isExporting()) return;
         if(renderer.handleActorKeyCommand("cut")) return;
         TimelineClip selectedClip = model.getSelectedClip();
         if (selectedClip == null) return;
@@ -1409,6 +1448,7 @@ public class TimelinePanel extends AbstractPanel
      * 粘贴片段（快捷键，供 Facade 调用）
      */
     public void paste() {
+        if (isExporting()) return;
         if(renderer.handleActorKeyCommand("paste")) return;
         clipboard.paste(model);
         markDataChanged();
@@ -1418,6 +1458,7 @@ public class TimelinePanel extends AbstractPanel
      * 删除选中的项（公共方法，供 Facade 调用）
      */
     public void deleteSelected() {
+        if (isExporting()) return;
         if(renderer.handleActorKeyCommand("delete")) return;
         java.util.List<Object> items = model.getSelectedItems();
         if (items == null || items.isEmpty()) {
@@ -1436,7 +1477,7 @@ public class TimelinePanel extends AbstractPanel
      * 执行时间线命令（公共方法，供 Facade 调用）。
      */
     public void executeCommand(TimelineCommand command) {
-        if (command == null) {
+        if (isExporting() || command == null) {
             return;
         }
         commandHistory.executeCommand(command);
@@ -1447,6 +1488,7 @@ public class TimelinePanel extends AbstractPanel
      * 撤销最近一次操作（公共方法，供 Facade 调用）
      */
     public void undo() {
+        if (isExporting()) return;
         commandHistory.undo();
     }
     
@@ -1454,6 +1496,7 @@ public class TimelinePanel extends AbstractPanel
      * 重做上一次撤销的操作（公共方法，供 Facade 调用）
      */
     public void redo() {
+        if (isExporting()) return;
         commandHistory.redo();
     }
 
@@ -1518,7 +1561,7 @@ public class TimelinePanel extends AbstractPanel
 
     @Override
     public void onAddKeyframeToTrack(TimelineTrack track) {
-        if (track == null) {
+        if (isExporting() || track == null) {
             return;
         }
 
@@ -1688,8 +1731,8 @@ public class TimelinePanel extends AbstractPanel
 
         TimeKeyframe timeKeyframe =
             new TimeKeyframe("Time @" + timeLabel, time);
-        // 只记录时间-of-day（0~23999），避免保存世界总 tick 导致插值 diff 巨大引发闪烁
-        timeKeyframe.setWorldTimeTicks(currentWorldTime % 24000L);
+        // 只记录时间-of-day（0~23999），使用 floorMod 避免负数世界时间产生负 tick
+        timeKeyframe.setWorldTimeTicks(Math.floorMod(currentWorldTime, 24000L));
         return timeKeyframe;
     }
 
@@ -1729,8 +1772,9 @@ public class TimelinePanel extends AbstractPanel
 
     @Override
     public void onFitToViewClicked() {
-        // 委托给 NavigationHandler
-        float availableWidth = ImGui.getContentRegionAvailX() - TimelineRenderer.getLeftLabelWidth();
+        float availableWidth = cachedContentW > 0f
+                ? cachedContentW
+                : ImGui.getContentRegionAvailX() - TimelineRenderer.getLeftLabelWidth();
         navigationHandler.fitToView(availableWidth);
     }
 
@@ -1799,7 +1843,9 @@ public class TimelinePanel extends AbstractPanel
      */
     public void zoomToFit() {
         if (navigationHandler != null) {
-            float availableWidth = ImGui.getContentRegionAvailX() - TimelineRenderer.getLeftLabelWidth();
+            float availableWidth = cachedContentW > 0f
+                    ? cachedContentW
+                    : ImGui.getContentRegionAvailX() - TimelineRenderer.getLeftLabelWidth();
             navigationHandler.fitToView(availableWidth);
         }
     }
@@ -1823,18 +1869,19 @@ public class TimelinePanel extends AbstractPanel
         float inPoint = model.getInPoint();
         float outPoint = model.getOutPoint();
         boolean overlap = model.hasInPoint() && model.hasOutPoint() && Math.abs(inPoint - outPoint) < 0.001f;
+        float scaledTagH = Math.max(UITheme.scaled(RANGE_TAG_HEIGHT), ImGui.getTextLineHeight() + UITheme.scaled(2f));
         RangeDrag best = RangeDrag.NONE;
         float bestDistance = Float.MAX_VALUE;
         if (model.hasInPoint()) {
-            float distance = rangeHandleDistance(mouseX, mouseY, contentX, contentW, winY, inPoint, true, 0f, inRuler);
+            float distance = rangeHandleDistance(mouseX, mouseY, contentX, contentW, winY, inPoint, "IN", true, 0f, inRuler);
             if (distance < bestDistance) {
                 bestDistance = distance;
                 best = RangeDrag.IN;
             }
         }
         if (model.hasOutPoint()) {
-            float offset = overlap ? RANGE_TAG_HEIGHT + 2f : 0f;
-            float distance = rangeHandleDistance(mouseX, mouseY, contentX, contentW, winY, outPoint, false, offset, inRuler);
+            float offset = overlap ? scaledTagH + UITheme.scaled(2f) : 0f;
+            float distance = rangeHandleDistance(mouseX, mouseY, contentX, contentW, winY, outPoint, "OUT", false, offset, inRuler);
             if (distance < bestDistance) {
                 best = RangeDrag.OUT;
             }
@@ -1849,6 +1896,7 @@ public class TimelinePanel extends AbstractPanel
             float contentW,
             float rulerTop,
             float time,
+            String label,
             boolean placeRight,
             float tagYOffset,
             boolean inRuler
@@ -1859,18 +1907,21 @@ public class TimelinePanel extends AbstractPanel
             return Float.MAX_VALUE;
         }
         float xAligned = (float) Math.floor(x) + 0.5f;
-        float tagTop = rulerTop + 2f + tagYOffset;
-        float tagBottom = tagTop + RANGE_TAG_HEIGHT;
+        float tagW = Math.max(UITheme.scaled(RANGE_TAG_WIDTH), ImGui.calcTextSize(label).x + UITheme.scaled(8f));
+        float tagH = Math.max(UITheme.scaled(RANGE_TAG_HEIGHT), ImGui.getTextLineHeight() + UITheme.scaled(2f));
+        float tagGap = UITheme.scaled(RANGE_TAG_GAP);
+        float tagTop = rulerTop + UITheme.scaled(2f) + tagYOffset;
+        float tagBottom = tagTop + tagH;
         float tagLeft = placeRight
-                ? xAligned + RANGE_TAG_GAP
-                : xAligned - RANGE_TAG_GAP - RANGE_TAG_WIDTH;
-        tagLeft = clamp(tagLeft, contentX, maxX - RANGE_TAG_WIDTH);
-        float tagRight = tagLeft + RANGE_TAG_WIDTH;
+                ? xAligned + tagGap
+                : xAligned - tagGap - tagW;
+        tagLeft = clamp(tagLeft, contentX, maxX - tagW);
+        float tagRight = tagLeft + tagW;
         if (mouseX >= tagLeft && mouseX <= tagRight && mouseY >= tagTop && mouseY <= tagBottom) {
             return 0f;
         }
         float lineDistance = Math.abs(mouseX - xAligned);
-        if (inRuler && lineDistance <= 5f) {
+        if (inRuler && lineDistance <= UITheme.scaled(5f)) {
             return lineDistance;
         }
         return Float.MAX_VALUE;
