@@ -31,8 +31,8 @@ public class HotbarMixin {
     @Inject(method = "renderHotbar", at = @At("HEAD"), cancellable = true)
     private void onRenderHotbar(DrawContext context, RenderTickCounter tickCounter, CallbackInfo ci) {
         DirectorClientController controller = DirectorClientController.getInstance();
-        if (controller != null && controller.shouldHideCrosshair()) {
-            ci.cancel(); // 🚫 不渲染物品栏
+        if (controller != null && controller.shouldHideVanillaHud()) {
+            ci.cancel(); // 🚫 不渲染物品栏（含视频导出，类似 F1）
         }
     }
 
@@ -44,7 +44,7 @@ public class HotbarMixin {
     @Inject(method = "renderStatusBars", at = @At("HEAD"), cancellable = true)
     private void onRenderStatusBars(DrawContext context, CallbackInfo ci) {
         DirectorClientController controller = DirectorClientController.getInstance();
-        if (controller != null && controller.shouldHideCrosshair()) {
+        if (controller != null && controller.shouldHideVanillaHud()) {
             ci.cancel(); // 🚫 不渲染状态栏
         }
     }
@@ -57,7 +57,7 @@ public class HotbarMixin {
     @Inject(method = "renderChat", at = @At("HEAD"), cancellable = true)
     private void onRenderChat(DrawContext context, RenderTickCounter tickCounter, CallbackInfo ci) {
         DirectorClientController controller = DirectorClientController.getInstance();
-        if (controller != null && controller.shouldHideCrosshair()) {
+        if (controller != null && controller.shouldHideVanillaHud()) {
             ci.cancel(); // 🚫 不渲染聊天
         }
     }
@@ -74,7 +74,7 @@ public class HotbarMixin {
     @Inject(method = "renderStatusEffectOverlay", at = @At("HEAD"), cancellable = true)
     private void onRenderStatusEffectOverlay(DrawContext context, RenderTickCounter tickCounter, CallbackInfo ci) {
         DirectorClientController controller = DirectorClientController.getInstance();
-        if (controller != null && controller.shouldHideCrosshair()) {
+        if (controller != null && controller.shouldHideVanillaHud()) {
             ci.cancel(); // 🚫 不渲染状态效果
         }
     }
@@ -87,7 +87,7 @@ public class HotbarMixin {
     @Inject(method = "renderMainHud", at = @At("HEAD"), cancellable = true)
     private void onRenderMainHud(DrawContext context, RenderTickCounter tickCounter, CallbackInfo ci) {
         DirectorClientController controller = DirectorClientController.getInstance();
-        if (controller != null && controller.shouldHideCrosshair()) {
+        if (controller != null && controller.shouldHideVanillaHud()) {
             ci.cancel(); // 🚫 不渲染主HUD
         }
     }

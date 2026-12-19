@@ -36,12 +36,31 @@ public class GameRendererMixin {
         VideoRenderPipeline.getInstance().renderWorld(ticks, () -> original.call(ticks));
     }
 
-    @Inject(method = "renderHand", at = @At("HEAD"), cancellable = true)
-    private void director$onRenderHand(float tickDelta, boolean renderEntity, org.joml.Matrix4f matrix4f, CallbackInfo ci) {
+    /**
+     * Skip first-person held items/arms only — do not cancel the whole {@code renderHand}
+     * (it also flushes deferred entity draws after the depth clear).
+     */
+    @WrapOperation(
+            method = "renderHand",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lnet/minecraft/client/render/item/HeldItemRenderer;renderItem(F"
+                            + "Lnet/minecraft/client/util/math/MatrixStack;"
+                            + "Lnet/minecraft/client/render/command/OrderedRenderCommandQueue;"
+                            + "Lnet/minecraft/client/network/ClientPlayerEntity;I)V"))
+    private void director$skipFirstPersonHands(
+            net.minecraft.client.render.item.HeldItemRenderer instance,
+            float tickProgress,
+            net.minecraft.client.util.math.MatrixStack matrices,
+            net.minecraft.client.render.command.OrderedRenderCommandQueue queue,
+            net.minecraft.client.network.ClientPlayerEntity player,
+            int light,
+            Operation<Void> original) {
         if (com.director.client.camera.PlayerCameraRecorder.active()
-                || DirectorClientController.getInstance().shouldHideCrosshair()) {
-            ci.cancel();
+                || DirectorClientController.getInstance().shouldHideVanillaHud()) {
+            return;
         }
+        original.call(instance, tickProgress, matrices, queue, player, light);
     }
 
     @Inject(method = "renderWorld", at = @At("HEAD"))
@@ -58,11 +77,8 @@ public class GameRendererMixin {
 
         // 🎥 视频导出：在世界渲染开始前驱动时间线/相机（避免额外 renderWorld）
         VideoRenderPipeline.getInstance().onRenderWorldHead(tickCounter);
-
-        var controller = DirectorClientController.getInstance();
-        if (mc.player != null) {
-            mc.player.setInvisible(controller.shouldHideCrosshair());
-        }
+        // Keep F1 hide pinned for the capture framebuffer (hands gate on hudHidden).
+        com.director.export.video.ExportVanillaHudLock.reassert();
     }
 
     @Inject(method = "renderWorld", at = @At(value = "INVOKE", shift = At.Shift.AFTER,

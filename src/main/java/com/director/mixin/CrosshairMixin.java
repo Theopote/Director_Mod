@@ -24,7 +24,7 @@ public class CrosshairMixin {
     @Inject(method = "renderCrosshair", at = @At("HEAD"), cancellable = true)
     private void onRenderCrosshair(DrawContext context, RenderTickCounter tickCounter, CallbackInfo ci) {
         DirectorClientController controller = DirectorClientController.getInstance();
-        if (controller.shouldHideCrosshair()) {
+        if (controller.shouldHideVanillaHud()) {
             ci.cancel();
         }
     }

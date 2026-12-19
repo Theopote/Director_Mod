@@ -263,6 +263,8 @@ public final class VideoRenderPipeline {
     }
 
     private static boolean advanced(VideoExportSettings settings) { return settings.exportDepth || settings.transparentBackground; }
+    /** True for the in-flight export world pass (hands must stay suppressed for this framebuffer). */
+    public boolean isExportWorldPass() { return activeWorldRequest != null; }
     public boolean transparentPass() { return activeWorldRequest != null && activeWorldRequest.settings.transparentBackground; }
     public boolean auxiliaryPass() { return activeWorldRequest != null && advanced(activeWorldRequest.settings); }
     public void recordProjection(org.joml.Matrix4f projection) {

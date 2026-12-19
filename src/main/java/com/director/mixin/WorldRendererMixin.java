@@ -110,8 +110,8 @@ public abstract class WorldRendererMixin {
                                            WorldRenderState renderState,
                                            CallbackInfo ci) {
         DirectorClientController controller = DirectorClientController.getInstance();
-        if (controller != null && controller.shouldHideCrosshair()) {
-            // 🚫 在Director模式下完全取消原版方块边框渲染
+        if (controller != null && controller.shouldHideVanillaHud()) {
+            // 🚫 Director / 视频导出时取消原版方块边框（类似 F1）
             ci.cancel();
         }
     }

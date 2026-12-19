@@ -74,6 +74,14 @@ public final class VideoExportManager {
         return exporting.get();
     }
 
+    /**
+     * True while frames are capturing <em>or</em> the F1 hud lock is still held through restore.
+     * Prefer this over {@link #isExporting()} for first-person hand / vanilla HUD suppression.
+     */
+    public boolean shouldSuppressVanillaHud() {
+        return isExporting() || ExportVanillaHudLock.isHeld();
+    }
+
     public float getExportProgress() {
         return exportProgress;
     }
@@ -217,6 +225,8 @@ public final class VideoExportManager {
                     frozenTimeline.set(frozen);
                     frozen.install();
                     model = frozen.model();
+                    // F1-equivalent: hide first-person hands for every captured world frame.
+                    ExportVanillaHudLock.acquire();
                     PlaybackOrchestrator.get().onExportStarted();
                     if (snapshot.format == VideoExportSettings.FORMAT_PNG_STILL
                             || snapshot.rangeMode == VideoExportSettings.RANGE_CUSTOM || model == null) {
@@ -292,6 +302,7 @@ public final class VideoExportManager {
                                 outcome.set(new Outcome(false, false, DirectorI18n.translate("gui.director.video_export.progress.restore_failed", restoreFailure.getMessage() == null ? restoreFailure.getClass().getSimpleName() : restoreFailure.getMessage())));
                             }
                         } finally {
+                            ExportVanillaHudLock.release();
                             com.director.season.SeasonBackend.releaseExportHold();
                         }
                     }
@@ -311,6 +322,7 @@ public final class VideoExportManager {
                         outcome.set(new Outcome(false, false, DirectorI18n.translate("gui.director.video_export.progress.restore_failed", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage())));
                         exporting.set(false);
                         activeEncoder = null;
+                        ExportVanillaHudLock.release();
                         com.director.season.SeasonBackend.releaseExportHold();
                         Outcome result = outcome.get();
                         if (result.canceled()) observed.onCanceled(result.error());
@@ -322,6 +334,7 @@ public final class VideoExportManager {
                     if (frozen != null) frozen.releaseResources();
                     exporting.set(false);
                     activeEncoder = null;
+                    ExportVanillaHudLock.release();
                     com.director.season.SeasonBackend.releaseExportHold();
                     Outcome result = outcome.get();
                     if (result.canceled()) observed.onCanceled(result.error());

@@ -15,6 +15,7 @@
     "KeyboardInputMixin",
     "ClientPlayerInteractionManagerMixin",
     "GameRendererMixin",
+    "HeldItemRendererMixin",
     "VideoExportWindowMixin",
     "VideoExportWorldLayersMixin",
     "VideoExportTerrainMixin",

@@ -29,7 +29,7 @@ public class DebugHudMixin {
     @Inject(method = "render", at = @At("HEAD"), cancellable = true)
     private void onRender(DrawContext context, CallbackInfo ci) {
         DirectorClientController controller = DirectorClientController.getInstance();
-        if (controller != null && controller.shouldHideCrosshair()) {
+        if (controller != null && controller.shouldHideVanillaHud()) {
             ci.cancel(); // 🚫 不渲染调试信息
         }
     }

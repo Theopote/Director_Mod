@@ -204,6 +204,22 @@ public class DirectorClientController {
         }
         return session.isActive();
     }
+
+    /**
+     * F1-like: hide vanilla hotbar, status bars, and first-person hands while Director is
+     * active or a video export is capturing / restoring. Capture is before HUD, but hands
+     * are drawn inside {@code renderWorld}; timeline cameras often keep first-person
+     * perspective so hands would otherwise sit in the corner of cinematic shots.
+     */
+    public boolean shouldHideVanillaHud() {
+        if (shouldHideCrosshair()) {
+            return true;
+        }
+        if (com.director.export.video.VideoExportManager.getInstance().shouldSuppressVanillaHud()) {
+            return true;
+        }
+        return com.director.export.video.VideoRenderPipeline.getInstance().isExportWorldPass();
+    }
     
     public boolean shouldDisableBlockInteraction() {
         if (client != null && client.currentScreen instanceof DirectorScreen) {
