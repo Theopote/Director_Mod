@@ -118,5 +118,5 @@ update / applyTimeSample / previewAt / previewAtKeyframeTime / rebuildFromActive
 
 | 项 | 值 |
 |----|----|
-| 最终 commit SHA | （提交后回填） |
+| 最终 commit SHA | `7b7d2e587cf0a0d9af71e97ef95495c9b9df86cb` |
 | 阶段结论 | Phase 2.6.4-R2 完成；停止等待独立验收；不进入 2.6.5 |
