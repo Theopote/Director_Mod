@@ -64,4 +64,61 @@ public final class RenderSettings {
     public boolean useSharedMeshCache = true;
     public boolean fallbackHugeArea = true;
     public int hugeAreaThreshold = 15000;
+
+    /**
+     * 将全部全局渲染设置恢复为默认初始值（与字段初始值保持单一真相来源）。
+     */
+    public void resetToDefaults() {
+        // Selection
+        selection_showOutline = true;
+        selection_showFill = true;
+        selection_enableGreedy = true;
+        selection_showBoundingBox = true;
+        selection_bboxShowFill = true;
+        selection_greedyThreshold = 1;
+        selection_maxRenderDistance = 64;
+        selection_enableFrustumCull = true;
+        selection_enableOcclusionCull = false;
+        selection_outlineColor = setRgba(selection_outlineColor, 0.05f, 0.7f, 1.0f, 0.95f);
+        selection_fillColor = setRgba(selection_fillColor, 1.0f, 1.0f, 1.0f, 0.392f);
+        selection_outlineWidth = 1.0f;
+        selection_highlightIntensity = 1.0f;
+        selection_bboxOutlineColor = setRgba(selection_bboxOutlineColor, 0.20f, 0.90f, 0.40f, 0.90f);
+        selection_bboxFillColor = setRgba(selection_bboxFillColor, 0.20f, 0.90f, 0.40f, 0.18f);
+        selection_bboxOutlineWidth = 1.0f;
+
+        // Tool Preview
+        tool_showOutline = true;
+        tool_showFill = true;
+        tool_enableGreedy = true;
+        tool_outlineColor = setRgba(tool_outlineColor, 0.2f, 0.6f, 1.0f, 0.7f);
+        tool_fillColor = setRgba(tool_fillColor, 1.0f, 0.8f, 0.0f, 0.275f);
+        tool_outlineWidth = 1.0f;
+
+        // Container
+        container_showOutline = true;
+        container_showFill = false;
+        container_enableGreedy = true;
+        container_greedyThreshold = 1;
+        container_showBoundingBox = false;
+        container_outlineWidth = 1.0f;
+        container_outlineColor = setRgba(container_outlineColor, 0.4f, 1.0f, 0.5f, 0.588f);
+        container_fillColor = setRgba(container_fillColor, 0.4f, 1.0f, 0.5f, 0.2f);
+
+        // Global Mesh / Performance
+        useSharedMeshCache = true;
+        fallbackHugeArea = true;
+        hugeAreaThreshold = 15000;
+    }
+
+    private static float[] setRgba(float[] target, float r, float g, float b, float a) {
+        if (target == null || target.length < 4) {
+            return new float[]{r, g, b, a};
+        }
+        target[0] = r;
+        target[1] = g;
+        target[2] = b;
+        target[3] = a;
+        return target;
+    }
 }
