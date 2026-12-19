@@ -9,20 +9,32 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.ChunkSectionPos;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.Heightmap;
+import net.minecraft.world.World;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * DIR-041 / R4.4: Unified client-thread water-freeze manager supporting both:
+ * DIR-041 / DIR-042 (R4.4-R1): Unified client-thread water-freeze manager supporting:
  * <ul>
  *   <li><b>VIRTUAL</b> (default): non-destructive overlay ice rendered via
  *       {@link SeasonOverlayRenderer} with local water-mesh suppression in
- *       {@link com.director.mixin.BlockRenderManagerMixin}. Performs ZERO world
- *       {@code setBlockState} calls and ZERO {@code FluidState} mutations.</li>
+ *       {@link com.director.mixin.BlockRenderManagerMixin}. Zero {@code setBlockState}
+ *       and zero {@code FluidState} mutations.</li>
  *   <li><b>LEGACY</b>: client-side {@code Blocks.ICE} block replacement retained for
  *       explicit backward compatibility.</li>
+ * </ul>
+ *
+ * <p>R4.4-R1 fixes:
+ * <ul>
+ *   <li>DIR-042-01: Separated {@link #virtualIceByColumn} from {@link #waterByColumn} and
+ *       reconciles active virtual ice against newly scanned column water on every rescan.</li>
+ *   <li>DIR-042-02: Distinguishes chunk unload vs leaving scan window while loaded, scheduling
+ *       local section rebuilds to restore vanilla water meshes for loaded retired chunks.</li>
+ *   <li>DIR-042-03: Bounded shoreline neighborhood invalidation (radius <= 8) for existing
+ *       cached water columns when a shoreline changes.</li>
+ *   <li>DIR-042-04: Delta-only evaluation queue rebuilds + queue/sort/rebuild stats.</li>
  * </ul>
  */
 public final class WaterFreezeManager {
@@ -45,12 +57,99 @@ public final class WaterFreezeManager {
         }
     }
 
+    /**
+     * Production world-read & section-rebuild seam so unit tests can exercise the exact
+     * production {@link #tickVirtualWithAccess} state machine without Minecraft bootstrap.
+     */
+    interface VirtualWorldAccess {
+        Object worldIdentity();
+        boolean isChunkLoaded(int chunkX, int chunkZ);
+        int loadedChunkStamp(BlockPos center, int radiusChunks);
+        /** Returns exposed still water surface at (x, z), or null if none/covered/solid. */
+        BlockPos findExposedWaterSurface(int x, int z);
+        /** Returns true if {@code pos} currently holds still water. */
+        boolean isStillWater(BlockPos pos);
+        /** Returns original water BlockState if available (may be null in headless tests). */
+        BlockState blockStateOrNull(BlockPos pos);
+        /** Returns true if {@code pos} is a solid/non-water shore block. */
+        boolean isShoreBlock(BlockPos pos);
+        /** Requests local client chunk-section rebuild to restore/suppress water mesh. */
+        void scheduleSectionRebuild(int sectionX, int sectionY, int sectionZ);
+    }
+
+    private static final class ClientVirtualWorldAccess implements VirtualWorldAccess {
+        private final ClientWorld world;
+
+        ClientVirtualWorldAccess(ClientWorld world) {
+            this.world = world;
+        }
+
+        @Override
+        public Object worldIdentity() {
+            return world;
+        }
+
+        @Override
+        public boolean isChunkLoaded(int chunkX, int chunkZ) {
+            return world.getChunkManager().isChunkLoaded(chunkX, chunkZ);
+        }
+
+        @Override
+        public int loadedChunkStamp(BlockPos center, int radiusChunks) {
+            return SeasonWorldEffects.loadedChunkStamp(world, center, radiusChunks);
+        }
+
+        @Override
+        public BlockPos findExposedWaterSurface(int x, int z) {
+            BlockPos surface = world.getTopPosition(Heightmap.Type.WORLD_SURFACE, new BlockPos(x, 0, z)).down();
+            if (surface.getY() < world.getBottomY()) {
+                return null;
+            }
+            BlockState state = world.getBlockState(surface);
+            if (!state.isOf(Blocks.WATER) || !state.getFluidState().isStill()) {
+                return null;
+            }
+            return surface.toImmutable();
+        }
+
+        @Override
+        public boolean isStillWater(BlockPos pos) {
+            BlockState state = world.getBlockState(pos);
+            return state.isOf(Blocks.WATER) && state.getFluidState().isStill();
+        }
+
+        @Override
+        public BlockState blockStateOrNull(BlockPos pos) {
+            return world.getBlockState(pos);
+        }
+
+        @Override
+        public boolean isShoreBlock(BlockPos pos) {
+            if (!isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) {
+                return false;
+            }
+            BlockState state = world.getBlockState(pos);
+            return !state.isAir() && !state.isOf(Blocks.WATER) && !state.isOf(Blocks.ICE);
+        }
+
+        @Override
+        public void scheduleSectionRebuild(int sectionX, int sectionY, int sectionZ) {
+            MinecraftClient client = MinecraftClient.getInstance();
+            if (client == null || client.worldRenderer == null || client.world != world) {
+                return;
+            }
+            int minX = sectionX << 4, minY = sectionY << 4, minZ = sectionZ << 4;
+            client.worldRenderer.scheduleBlockRenders(minX, minY, minZ, minX + 15, minY + 15, minZ + 15);
+        }
+    }
+
     // ========= Shared / LEGACY state =========
     private final Map<BlockPos, BlockState> originalWaterStates = new LinkedHashMap<>();
     private final Map<BlockPos, BlockState> ownedIceStates = new HashMap<>();
     private final List<BlockPos> candidates = new ArrayList<>();
     private SeasonSample lastSample;
     private ClientWorld ownerWorld;
+    private Object ownerWorldIdentity;
     private BlockPos center;
     private int evaluationCursor;
     private int remainingEvaluations;
@@ -58,11 +157,13 @@ public final class WaterFreezeManager {
     private final SeasonScanWindow scanWindow = new SeasonScanWindow(RADIUS);
     private boolean applyingFreezeBlocks;
 
-    // ========= DIR-041 VIRTUAL state =========
+    // ========= DIR-041 / DIR-042 VIRTUAL state =========
     /** Discovered exposed water surface cells in the rolling scan window. */
     private final Map<BlockPos, WaterSurfaceCell> waterSurfaceCache = new ConcurrentHashMap<>();
-    /** XZ column -> water surface positions for O(1) local invalidation. */
+    /** XZ column -> cached water surface positions (geometry index only). */
     private final Map<Long, Set<BlockPos>> waterByColumn = new ConcurrentHashMap<>();
+    /** DIR-042-01: XZ column -> active virtual ice positions (independent from waterByColumn!). */
+    private final Map<Long, Set<BlockPos>> virtualIceByColumn = new ConcurrentHashMap<>();
     /** Active virtual ice positions (thread-safe reads by FluidRenderer mixin, snow, and actors). */
     private final Set<BlockPos> virtualIcePositions = ConcurrentHashMap.newKeySet();
     /** ChunkKey (cx,cz) -> virtual ice positions for frustum-local render walks. */
@@ -73,7 +174,9 @@ public final class WaterFreezeManager {
     private final AtomicLong iceDataVersion = new AtomicLong(1L);
     /** Coalesced client chunk sections needing water-mesh rebuild this tick. */
     private final Set<Long> pendingSectionRebuilds = new HashSet<>();
-    /** Ordered evaluation queue for deterministic organic freeze/thaw transitions. */
+    /** Last active VirtualWorldAccess (used to flush rebuilds on clear/close). */
+    private VirtualWorldAccess activeWorldAccess;
+    /** Delta evaluation queue for deterministic organic freeze/thaw transitions. */
     private boolean virtualCoverageDirty = false;
     private final ArrayDeque<BlockPos> virtualEvalQueue = new ArrayDeque<>();
 
@@ -105,6 +208,7 @@ public final class WaterFreezeManager {
                 clearVirtualIceOverlay(true);
                 virtualCoverageDirty = false;
                 virtualEvalQueue.clear();
+                SeasonPerfStats.get().iceEvalQueueRemaining.set(0);
             } else if (before != after) {
                 virtualCoverageDirty = true;
             }
@@ -120,30 +224,56 @@ public final class WaterFreezeManager {
     }
 
     /**
-     * DIR-035-02 / DIR-036 / DIR-041-03: mark a column dirty after external terrain/container edits.
-     * Never writes world blocks here. In VIRTUAL mode, drops stale water/ice records in that column
-     * immediately so disappearing water or newly placed solids never leave floating virtual ice.
+     * DIR-035-02 / DIR-036 / DIR-042-01 / DIR-042-03: mark a column (and bounded shoreline
+     * neighbors within {@link IceTargetSampler#MAX_SHORE_SEARCH_RADIUS} that already have cached
+     * water) dirty after external terrain/container edits.
+     *
+     * <p>Never writes world blocks here and never drops {@link #virtualIceByColumn} prematurely
+     * (prevents 1-frame flicker when water still exists; rescan reconciles and evicts stale ice).
      */
     public void invalidateColumn(BlockPos pos) {
         if (pos == null || applyingFreezeBlocks) {
             return;
         }
-        scanWindow.invalidate(pos);
-        long colKey = columnKey(pos.getX(), pos.getZ());
         if (SeasonBackend.isVirtual()) {
-            // Drop cached geometry for this column and re-queue rescan without prematurely
-            // flashing ice off if water is still present; next tick evicts if water vanished.
-            Set<BlockPos> cachedCols = waterByColumn.remove(colKey);
-            if (cachedCols != null) {
-                for (BlockPos p : cachedCols) {
-                    waterSurfaceCache.remove(p);
+            invalidateWaterGeometryColumn(pos.getX(), pos.getZ(), true);
+            // DIR-042-03: bounded shoreline neighborhood invalidation for existing cached water only.
+            int cx = pos.getX();
+            int cz = pos.getZ();
+            int maxR = IceTargetSampler.MAX_SHORE_SEARCH_RADIUS;
+            if (!waterByColumn.isEmpty()) {
+                for (int dx = -maxR; dx <= maxR; dx++) {
+                    for (int dz = -maxR; dz <= maxR; dz++) {
+                        if (dx == 0 && dz == 0) {
+                            continue;
+                        }
+                        int nx = cx + dx;
+                        int nz = cz + dz;
+                        if (waterByColumn.containsKey(columnKey(nx, nz))) {
+                            invalidateWaterGeometryColumn(nx, nz, false);
+                        }
+                    }
                 }
             }
             virtualCoverageDirty = true;
             return;
         }
         // LEGACY: Keep ownedIceStates / originalWaterStates; clearAll/restoreOwned handles session exit.
+        scanWindow.invalidate(pos);
         remainingEvaluations = candidates.size();
+    }
+
+    private void invalidateWaterGeometryColumn(int x, int z, boolean alwaysRequeue) {
+        long colKey = columnKey(x, z);
+        Set<BlockPos> cachedCols = waterByColumn.remove(colKey);
+        if (cachedCols != null) {
+            for (BlockPos p : cachedCols) {
+                waterSurfaceCache.remove(p);
+            }
+            scanWindow.invalidate(new BlockPos(x, 0, z));
+        } else if (alwaysRequeue) {
+            scanWindow.invalidate(new BlockPos(x, 0, z));
+        }
     }
 
     // ========= Public VIRTUAL queries =========
@@ -151,6 +281,17 @@ public final class WaterFreezeManager {
     /** True when VIRTUAL mode currently renders ice at {@code pos}. Thread-safe. */
     public boolean isVirtualIceAt(BlockPos pos) {
         return pos != null && SeasonBackend.isVirtual() && virtualIcePositions.contains(pos);
+    }
+
+    /** DIR-042-05: world-qualified virtual ice query for ActorGroundTerrain. */
+    public boolean isVirtualIceAt(World world, BlockPos pos) {
+        if (pos == null || !SeasonBackend.isVirtual()) {
+            return false;
+        }
+        if (world != null && ownerWorldIdentity != null && ownerWorldIdentity != world) {
+            return false;
+        }
+        return virtualIcePositions.contains(pos);
     }
 
     /** Fast check to skip collision/render hooks when no virtual ice exists. */
@@ -243,104 +384,143 @@ public final class WaterFreezeManager {
         if (world == null || cameraPos == null) {
             return;
         }
-        if (ownerWorld != world) {
-            if (SeasonBackend.isVirtual()) {
-                clearVirtualIceOverlay(false);
-                resetVirtualGeometry();
-            } else {
-                restoreOwned();
-                resetLegacyGeometry();
-            }
-            ownerWorld = world;
-        }
-
         if (SeasonBackend.isVirtual()) {
-            tickVirtual(world, cameraPos);
+            ClientVirtualWorldAccess access = (activeWorldAccess instanceof ClientVirtualWorldAccess cwa
+                    && cwa.world == world) ? cwa : new ClientVirtualWorldAccess(world);
+            ownerWorld = world;
+            tickVirtualWithAccess(access, cameraPos, VIRTUAL_SCAN_BUDGET, VIRTUAL_EVAL_BUDGET);
             return;
+        }
+        if (ownerWorld != world) {
+            restoreOwned();
+            resetLegacyGeometry();
+            ownerWorld = world;
+            ownerWorldIdentity = world;
         }
         tickLegacy(world, cameraPos);
     }
 
-    private void tickVirtual(ClientWorld world, Vec3d cameraPos) {
+    /**
+     * Production VIRTUAL tick state machine (shared directly by live ClientWorld and
+     * DIR-042-06 production-path unit tests).
+     */
+    void tickVirtualWithAccess(VirtualWorldAccess access, Vec3d cameraPos, int scanBudget, int evalBudget) {
+        if (access == null || cameraPos == null) {
+            return;
+        }
+        Object worldId = access.worldIdentity();
+        if (ownerWorldIdentity != worldId) {
+            // World/dimension switch: clear virtual data without applying old rebuilds to new world
+            clearVirtualIceOverlay(false);
+            resetVirtualGeometry();
+            ownerWorldIdentity = worldId;
+        }
+        activeWorldAccess = access;
+
         float freeze = coverage();
         if (freeze <= IceTargetSampler.MIN_ACTIVE_FREEZE) {
             if (!virtualIcePositions.isEmpty()) {
                 clearVirtualIceOverlay(true);
             }
-            flushPendingSectionRebuilds();
+            flushPendingSectionRebuilds(access);
             SeasonPerfStats.get().totalIceCells.set(0);
+            SeasonPerfStats.get().iceWaterCacheSize.set(waterSurfaceCache.size());
+            SeasonPerfStats.get().iceEvalQueueRemaining.set(0);
             return;
         }
 
         BlockPos camBlock = BlockPos.ofFloored(cameraPos);
-        int stamp = SeasonWorldEffects.loadedChunkStamp(world, camBlock, 8);
+        int stamp = access.loadedChunkStamp(camBlock, 8);
         boolean recentered = center == null
                 || Math.floorDiv(camBlock.getX(), 16) != Math.floorDiv(center.getX(), 16)
                 || Math.floorDiv(camBlock.getZ(), 16) != Math.floorDiv(center.getZ(), 16)
                 || stamp != chunkStamp;
         if (recentered) {
-            scanWindow.moveTo(camBlock, c -> world.getChunkManager().isChunkLoaded(
+            scanWindow.moveTo(camBlock, c -> access.isChunkLoaded(
                     SeasonScanWindow.x(c) >> 4, SeasonScanWindow.z(c) >> 4));
-            retireVirtualOutsideWindow();
+            retireVirtualOutsideWindow(access);
             center = new BlockPos(Math.floorDiv(camBlock.getX(), 16) * 16 + 8, 0,
                     Math.floorDiv(camBlock.getZ(), 16) * 16 + 8);
             chunkStamp = stamp;
         }
 
         // 1. Discover exposed water surfaces within per-tick scan budget (ZERO world writes)
-        boolean discoveredAny = false;
-        for (int n = 0; n < VIRTUAL_SCAN_BUDGET; n++) {
+        int scanned = 0;
+        while (scanned < scanBudget) {
             Long column = scanWindow.poll();
             if (column == null) {
                 break;
             }
             int x = SeasonScanWindow.x(column);
             int z = SeasonScanWindow.z(column);
-            if (!world.getChunkManager().isChunkLoaded(x >> 4, z >> 4)) {
+            if (!access.isChunkLoaded(x >> 4, z >> 4)) {
                 continue;
             }
             scanWindow.visited(column);
-            BlockPos surface = findExposedWaterSurface(world, x, z);
+            scanned++;
+
+            BlockPos surface = access.findExposedWaterSurface(x, z);
+            // DIR-042-01: always reconcile active virtual ice in column (x, z) against discovered surface.
+            // Evicts any stale virtual ice if water disappeared OR changed Y height, with ZERO flicker if unchanged.
+            reconcileColumnVirtualIce(x, z, surface);
+
             if (surface == null) {
-                // Ensure any stale water/ice in this column is gone
-                evictColumnVirtualState(x, z);
+                Set<BlockPos> staleWater = waterByColumn.remove(columnKey(x, z));
+                if (staleWater != null) {
+                    for (BlockPos p : staleWater) {
+                        waterSurfaceCache.remove(p);
+                    }
+                }
                 continue;
             }
-            BlockState state = world.getBlockState(surface);
+
             float iceNoise = NoiseField.iceCoverage(surface);
-            int shoreDist = estimateShoreDistance(world, surface);
+            int shoreDist = estimateShoreDistance(access, surface);
             float threshold = IceTargetSampler.computeThreshold(iceNoise, shoreDist);
-            WaterSurfaceCell cell = new WaterSurfaceCell(surface, iceNoise, shoreDist, threshold, state);
+            WaterSurfaceCell cell = new WaterSurfaceCell(
+                    surface, iceNoise, shoreDist, threshold, access.blockStateOrNull(surface));
             waterSurfaceCache.put(surface, cell);
-            waterByColumn.computeIfAbsent(columnKey(x, z), k -> ConcurrentHashMap.newKeySet()).add(surface);
+            Set<BlockPos> colSet = waterByColumn.computeIfAbsent(columnKey(x, z), k -> ConcurrentHashMap.newKeySet());
+            // Remove any old-height water cache entry in this column
+            colSet.removeIf(old -> {
+                if (!old.equals(surface)) {
+                    waterSurfaceCache.remove(old);
+                    return true;
+                }
+                return false;
+            });
+            colSet.add(surface);
             applyVirtualTarget(cell, freeze);
-            discoveredAny = true;
         }
 
-        // 2. When freezeStrength changed, enqueue cached water surfaces in organic threshold order
+        // 2. DIR-042-04: when freezeStrength changed, enqueue ONLY delta cells whose frozen state flips
         if (virtualCoverageDirty) {
             virtualCoverageDirty = false;
             rebuildVirtualEvalQueue(freeze);
         }
 
-        // 3. Process bounded virtual evaluations (fast: pure math + map update, zero world writes)
-        int evalBudget = VIRTUAL_EVAL_BUDGET;
-        while (evalBudget-- > 0 && !virtualEvalQueue.isEmpty()) {
+        // 3. Process bounded virtual evaluations (pure math + map update, zero world writes)
+        int remainingBudget = evalBudget;
+        while (remainingBudget-- > 0 && !virtualEvalQueue.isEmpty()) {
             BlockPos pos = virtualEvalQueue.pollFirst();
             WaterSurfaceCell cell = waterSurfaceCache.get(pos);
             if (cell == null) {
                 continue;
             }
-            if (!world.getChunkManager().isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) {
+            boolean loaded = access.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4);
+            if (!loaded) {
                 if (removeVirtualIce(pos, false)) {
                     notifySnowColumnChanged(pos);
                 }
                 continue;
             }
             // Verify water still exists in real world (protects against container solid replacement)
-            BlockState actual = world.getBlockState(pos);
-            if (!actual.isOf(Blocks.WATER)) {
+            if (!access.isStillWater(pos)) {
                 waterSurfaceCache.remove(pos);
+                Set<BlockPos> col = waterByColumn.get(columnKey(pos.getX(), pos.getZ()));
+                if (col != null) {
+                    col.remove(pos);
+                }
                 if (removeVirtualIce(pos, true)) {
                     notifySnowColumnChanged(pos);
                 }
@@ -349,35 +529,85 @@ public final class WaterFreezeManager {
             applyVirtualTarget(cell, freeze);
         }
 
-        if (discoveredAny || !pendingSectionRebuilds.isEmpty()) {
-            flushPendingSectionRebuilds();
-        }
+        flushPendingSectionRebuilds(access);
         SeasonPerfStats.get().totalIceCells.set(virtualIcePositions.size());
+        SeasonPerfStats.get().iceWaterCacheSize.set(waterSurfaceCache.size());
+        SeasonPerfStats.get().iceEvalQueueRemaining.set(virtualEvalQueue.size());
     }
 
-    private void rebuildVirtualEvalQueue(float freeze) {
-        virtualEvalQueue.clear();
-        if (waterSurfaceCache.isEmpty()) {
+    /**
+     * DIR-042-01: Reconcile active virtual ice in column (x, z) against the newly scanned
+     * {@code currentWaterSurface}. Any active virtual ice at a different Y (or any ice when
+     * {@code currentWaterSurface == null}) is immediately evicted, requesting section rebuild
+     * and snow-column invalidation. Active ice at the exact same {@code currentWaterSurface}
+     * is untouched (zero flicker).
+     */
+    private void reconcileColumnVirtualIce(int x, int z, BlockPos currentWaterSurface) {
+        long colKey = columnKey(x, z);
+        Set<BlockPos> activeInCol = virtualIceByColumn.get(colKey);
+        if (activeInCol == null || activeInCol.isEmpty()) {
             return;
         }
-        List<WaterSurfaceCell> cells = new ArrayList<>(waterSurfaceCache.values());
-        cells.sort((a, b) -> {
-            // Prioritize shore-first / low-threshold when freezing, high-threshold when thawing
-            boolean aFrozen = virtualIcePositions.contains(a.pos());
-            boolean bFrozen = virtualIcePositions.contains(b.pos());
-            double pa = aFrozen ? (1.0 - a.threshold()) : a.threshold();
-            double pb = bFrozen ? (1.0 - b.threshold()) : b.threshold();
-            int cmp = Double.compare(pa, pb);
-            if (cmp != 0) {
-                return cmp;
+        List<BlockPos> stale = null;
+        for (BlockPos existing : activeInCol) {
+            if (currentWaterSurface == null || !existing.equals(currentWaterSurface)) {
+                if (stale == null) {
+                    stale = new ArrayList<>(2);
+                }
+                stale.add(existing);
             }
-            return Long.compare(
-                    NoiseField.spatialOrderKey(a.pos().getX(), a.pos().getZ()),
-                    NoiseField.spatialOrderKey(b.pos().getX(), b.pos().getZ()));
-        });
-        for (WaterSurfaceCell cell : cells) {
-            virtualEvalQueue.addLast(cell.pos());
         }
+        if (stale != null) {
+            for (BlockPos oldPos : stale) {
+                if (removeVirtualIce(oldPos, true)) {
+                    notifySnowColumnChanged(oldPos);
+                }
+            }
+        }
+    }
+
+    /**
+     * DIR-042-04: Delta-only evaluation queue rebuild — only queues cached water cells whose
+     * target frozen state differs from their current virtual ice state, eliminating starvation
+     * and cutting sort overhead during continuous freezeStrength changes.
+     */
+    private void rebuildVirtualEvalQueue(float freeze) {
+        long t0 = System.nanoTime();
+        virtualEvalQueue.clear();
+        if (waterSurfaceCache.isEmpty()) {
+            SeasonPerfStats.get().iceEvalQueueRemaining.set(0);
+            return;
+        }
+        List<WaterSurfaceCell> delta = new ArrayList<>();
+        for (WaterSurfaceCell cell : waterSurfaceCache.values()) {
+            boolean currentlyFrozen = virtualIcePositions.contains(cell.pos());
+            boolean desiredFrozen = IceTargetSampler.sample(
+                    cell.pos(), freeze, cell.iceNoise(), cell.shoreDistance(), true).frozen();
+            if (currentlyFrozen != desiredFrozen) {
+                delta.add(cell);
+            }
+        }
+        if (!delta.isEmpty()) {
+            delta.sort((a, b) -> {
+                boolean aThawing = virtualIcePositions.contains(a.pos());
+                boolean bThawing = virtualIcePositions.contains(b.pos());
+                double pa = aThawing ? (1.0 - a.threshold()) : a.threshold();
+                double pb = bThawing ? (1.0 - b.threshold()) : b.threshold();
+                int cmp = Double.compare(pa, pb);
+                if (cmp != 0) {
+                    return cmp;
+                }
+                return Long.compare(
+                        NoiseField.spatialOrderKey(a.pos().getX(), a.pos().getZ()),
+                        NoiseField.spatialOrderKey(b.pos().getX(), b.pos().getZ()));
+            });
+            for (WaterSurfaceCell cell : delta) {
+                virtualEvalQueue.addLast(cell.pos());
+            }
+        }
+        SeasonPerfStats.get().iceEvalQueueRebuilds.incrementAndGet();
+        SeasonPerfStats.get().iceEvalQueueSortNanos.addAndGet(System.nanoTime() - t0);
+        SeasonPerfStats.get().iceEvalQueueRemaining.set(virtualEvalQueue.size());
     }
 
     private void applyVirtualTarget(WaterSurfaceCell cell, float freeze) {
@@ -400,9 +630,12 @@ public final class WaterFreezeManager {
             return false;
         }
         long ck = chunkKey(key);
+        long colKey = columnKey(key.getX(), key.getZ());
         virtualIceByChunk.computeIfAbsent(ck, k -> ConcurrentHashMap.newKeySet()).add(key);
+        virtualIceByColumn.computeIfAbsent(colKey, k -> ConcurrentHashMap.newKeySet()).add(key);
         dirtyVirtualIceChunks.add(ck);
         bumpIceDataVersion();
+        SeasonPerfStats.get().iceStateChanges.incrementAndGet();
         markSectionForRebuild(key);
         return true;
     }
@@ -412,14 +645,18 @@ public final class WaterFreezeManager {
             return false;
         }
         long ck = chunkKey(pos);
+        long colKey = columnKey(pos.getX(), pos.getZ());
         Set<BlockPos> chunk = virtualIceByChunk.get(ck);
-        if (chunk != null && chunk.remove(pos)) {
-            if (chunk.isEmpty()) {
-                virtualIceByChunk.remove(ck, chunk);
-            }
+        if (chunk != null && chunk.remove(pos) && chunk.isEmpty()) {
+            virtualIceByChunk.remove(ck, chunk);
+        }
+        Set<BlockPos> col = virtualIceByColumn.get(colKey);
+        if (col != null && col.remove(pos) && col.isEmpty()) {
+            virtualIceByColumn.remove(colKey, col);
         }
         dirtyVirtualIceChunks.add(ck);
         bumpIceDataVersion();
+        SeasonPerfStats.get().iceStateChanges.incrementAndGet();
         if (rebuildSection) {
             markSectionForRebuild(pos);
         }
@@ -438,50 +675,65 @@ public final class WaterFreezeManager {
         }
         virtualIcePositions.clear();
         virtualIceByChunk.clear();
+        virtualIceByColumn.clear();
         dirtyVirtualIceChunks.clear();
         bumpIceDataVersion();
         SeasonOverlayRenderer.get().invalidateIceCache();
         SeasonPerfStats.get().totalIceCells.set(0);
-        if (rebuildSections) {
-            flushPendingSectionRebuilds();
+        if (rebuildSections && activeWorldAccess != null) {
+            flushPendingSectionRebuilds(activeWorldAccess);
+        } else if (!rebuildSections) {
+            pendingSectionRebuilds.clear();
         }
     }
 
-    private void retireVirtualOutsideWindow() {
-        if (waterSurfaceCache.isEmpty()) {
-            return;
-        }
-        Iterator<Map.Entry<BlockPos, WaterSurfaceCell>> it = waterSurfaceCache.entrySet().iterator();
-        while (it.hasNext()) {
-            BlockPos pos = it.next().getKey();
-            boolean keep = scanWindow.contains(pos)
-                    && ownerWorld != null
-                    && ownerWorld.getChunkManager().isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4);
-            if (!keep) {
-                it.remove();
-                Set<BlockPos> col = waterByColumn.get(columnKey(pos.getX(), pos.getZ()));
-                if (col != null) {
-                    col.remove(pos);
-                    if (col.isEmpty()) {
-                        waterByColumn.remove(columnKey(pos.getX(), pos.getZ()), col);
+    /**
+     * DIR-042-02: Retire water/ice cells that left the scan window or whose chunk unloaded.
+     * Distinguishes chunk-unloaded (release data only) vs chunk-still-loaded (release virtual ice
+     * AND schedule local section rebuild so suppressed vanilla water meshes reappear!).
+     */
+    private void retireVirtualOutsideWindow(VirtualWorldAccess access) {
+        // 1. Retire water cache entries outside window or in unloaded chunks
+        if (!waterSurfaceCache.isEmpty()) {
+            Iterator<Map.Entry<BlockPos, WaterSurfaceCell>> it = waterSurfaceCache.entrySet().iterator();
+            while (it.hasNext()) {
+                BlockPos pos = it.next().getKey();
+                boolean loaded = access.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4);
+                boolean keep = scanWindow.contains(pos) && loaded;
+                if (!keep) {
+                    it.remove();
+                    Set<BlockPos> col = waterByColumn.get(columnKey(pos.getX(), pos.getZ()));
+                    if (col != null) {
+                        col.remove(pos);
+                        if (col.isEmpty()) {
+                            waterByColumn.remove(columnKey(pos.getX(), pos.getZ()), col);
+                        }
                     }
-                }
-                if (removeVirtualIce(pos, false)) {
-                    notifySnowColumnChanged(pos);
+                    if (removeVirtualIce(pos, loaded)) {
+                        notifySnowColumnChanged(pos);
+                    }
                 }
             }
         }
-    }
-
-    private void evictColumnVirtualState(int x, int z) {
-        Set<BlockPos> col = waterByColumn.remove(columnKey(x, z));
-        if (col == null) {
-            return;
-        }
-        for (BlockPos p : col) {
-            waterSurfaceCache.remove(p);
-            if (removeVirtualIce(p, true)) {
-                notifySnowColumnChanged(p);
+        // 2. Also sweep any virtualIcePositions whose water cache was previously invalidated
+        if (!virtualIcePositions.isEmpty()) {
+            List<BlockPos> toRetire = null;
+            for (BlockPos pos : virtualIcePositions) {
+                boolean loaded = access.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4);
+                if (!scanWindow.contains(pos) || !loaded) {
+                    if (toRetire == null) {
+                        toRetire = new ArrayList<>();
+                    }
+                    toRetire.add(pos);
+                }
+            }
+            if (toRetire != null) {
+                for (BlockPos pos : toRetire) {
+                    boolean loaded = access.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4);
+                    if (removeVirtualIce(pos, loaded)) {
+                        notifySnowColumnChanged(pos);
+                    }
+                }
             }
         }
     }
@@ -489,6 +741,7 @@ public final class WaterFreezeManager {
     private void resetVirtualGeometry() {
         waterSurfaceCache.clear();
         waterByColumn.clear();
+        virtualIceByColumn.clear();
         virtualEvalQueue.clear();
         virtualCoverageDirty = false;
         center = null;
@@ -497,31 +750,11 @@ public final class WaterFreezeManager {
     }
 
     /**
-     * Finds the sky-exposed water surface at column (x, z).
-     * Underground water, natural ice, and covered pools return null.
-     */
-    private static BlockPos findExposedWaterSurface(ClientWorld world, int x, int z) {
-        BlockPos surface = world.getTopPosition(Heightmap.Type.WORLD_SURFACE, new BlockPos(x, 0, z)).down();
-        if (surface.getY() < world.getBottomY()) {
-            return null;
-        }
-        BlockState state = world.getBlockState(surface);
-        if (!state.isOf(Blocks.WATER)) {
-            return null;
-        }
-        // Only still / top-level water surfaces (exclude waterfalls / steep flowing water).
-        if (!state.getFluidState().isStill()) {
-            return null;
-        }
-        return surface.toImmutable();
-    }
-
-    /**
      * Bounded local shore-distance search (radius <= {@link IceTargetSampler#MAX_SHORE_SEARCH_RADIUS}).
      * Returns 1 when immediately adjacent to a non-water solid shore block, up to
      * {@code MAX_SHORE_SEARCH_RADIUS + 1} for open water. Never performs unbounded world searches.
      */
-    private static int estimateShoreDistance(ClientWorld world, BlockPos surface) {
+    private static int estimateShoreDistance(VirtualWorldAccess access, BlockPos surface) {
         int sx = surface.getX();
         int sy = surface.getY();
         int sz = surface.getZ();
@@ -529,27 +762,19 @@ public final class WaterFreezeManager {
         int maxR = IceTargetSampler.MAX_SHORE_SEARCH_RADIUS;
         for (int r = 1; r <= maxR; r++) {
             for (int d = -r; d <= r; d++) {
-                if (isShoreBlock(world, cursor.set(sx + d, sy, sz - r))
-                        || isShoreBlock(world, cursor.set(sx + d, sy, sz + r))) {
+                if (access.isShoreBlock(cursor.set(sx + d, sy, sz - r))
+                        || access.isShoreBlock(cursor.set(sx + d, sy, sz + r))) {
                     return r;
                 }
             }
             for (int d = -r + 1; d < r; d++) {
-                if (isShoreBlock(world, cursor.set(sx - r, sy, sz + d))
-                        || isShoreBlock(world, cursor.set(sx + r, sy, sz + d))) {
+                if (access.isShoreBlock(cursor.set(sx - r, sy, sz + d))
+                        || access.isShoreBlock(cursor.set(sx + r, sy, sz + d))) {
                     return r;
                 }
             }
         }
         return maxR + 1;
-    }
-
-    private static boolean isShoreBlock(ClientWorld world, BlockPos pos) {
-        if (!world.getChunkManager().isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) {
-            return false;
-        }
-        BlockState state = world.getBlockState(pos);
-        return !state.isAir() && !state.isOf(Blocks.WATER) && !state.isOf(Blocks.ICE);
     }
 
     /** One-way DAG notification: virtual ice change invalidates snow in that column only. */
@@ -576,12 +801,11 @@ public final class WaterFreezeManager {
         pendingSectionRebuilds.add(ChunkSectionPos.asLong(pos.getX() >> 4, pos.getY() >> 4, pos.getZ() >> 4));
     }
 
-    private void flushPendingSectionRebuilds() {
+    private void flushPendingSectionRebuilds(VirtualWorldAccess access) {
         if (pendingSectionRebuilds.isEmpty()) {
             return;
         }
-        MinecraftClient client = MinecraftClient.getInstance();
-        if (client == null || client.worldRenderer == null) {
+        if (access == null || access.worldIdentity() != ownerWorldIdentity) {
             pendingSectionRebuilds.clear();
             return;
         }
@@ -589,8 +813,8 @@ public final class WaterFreezeManager {
             int cx = ChunkSectionPos.unpackX(section);
             int cy = ChunkSectionPos.unpackY(section);
             int cz = ChunkSectionPos.unpackZ(section);
-            int minX = cx << 4, minY = cy << 4, minZ = cz << 4;
-            client.worldRenderer.scheduleBlockRenders(minX, minY, minZ, minX + 15, minY + 15, minZ + 15);
+            access.scheduleSectionRebuild(cx, cy, cz);
+            SeasonPerfStats.get().iceSectionRebuilds.incrementAndGet();
         }
         pendingSectionRebuilds.clear();
     }
@@ -645,7 +869,6 @@ public final class WaterFreezeManager {
             return;
         }
         BlockState actual = ownerWorld.getBlockState(pos), owned = ownedIceStates.get(pos);
-        // DIR-037: container/base took the cell — release without rewriting solids (no water↔ice flicker).
         if (owned != null && !actual.equals(owned) && !actual.isOf(Blocks.WATER) && !actual.isOf(Blocks.ICE)) {
             ownedIceStates.remove(pos);
             originalWaterStates.remove(pos);
@@ -738,11 +961,13 @@ public final class WaterFreezeManager {
 
     public void clearAll() {
         lastSample = null;
-        clearVirtualIceOverlay(ownerWorld != null);
+        clearVirtualIceOverlay(activeWorldAccess != null);
         resetVirtualGeometry();
         restoreOwned();
         resetLegacyGeometry();
         ownerWorld = null;
+        ownerWorldIdentity = null;
+        activeWorldAccess = null;
     }
 
     /** World unload is reusable; there is no permanently closed singleton executor. */
@@ -758,6 +983,10 @@ public final class WaterFreezeManager {
     }
 
     // ========= Package / test helpers =========
+
+    WaterSurfaceCell cachedWaterCellForTest(BlockPos pos) {
+        return pos == null ? null : waterSurfaceCache.get(pos);
+    }
 
     boolean hasOwnedIceForTest(BlockPos surface) {
         return ownsPosition(surface);
@@ -775,7 +1004,6 @@ public final class WaterFreezeManager {
         }
     }
 
-    /** Package/test: seed a water surface cell and evaluate virtual freeze without world writes. */
     void seedVirtualWaterAndFreezeForTest(BlockPos pos, int shoreDistance, float freezeStrength) {
         BlockPos key = pos.toImmutable();
         float noise = NoiseField.iceCoverage(key);
@@ -786,7 +1014,6 @@ public final class WaterFreezeManager {
         applyVirtualTarget(cell, IceTargetSampler.applyFreezeLimit(freezeStrength));
     }
 
-    /** Package/test: directly add a virtual ice cell (for snow/actor composition tests). */
     void putVirtualIceForTest(BlockPos pos) {
         BlockPos key = pos.toImmutable();
         float noise = NoiseField.iceCoverage(key);
@@ -796,16 +1023,17 @@ public final class WaterFreezeManager {
         addVirtualIce(key);
     }
 
-    /** Package/test: simulate rescan discovering that water vanished or was replaced by solid. */
     void evictColumnForTest(BlockPos pos) {
         if (pos == null) return;
-        evictColumnVirtualState(pos.getX(), pos.getZ());
-        if (removeVirtualIce(pos, false)) {
-            notifySnowColumnChanged(pos);
+        reconcileColumnVirtualIce(pos.getX(), pos.getZ(), null);
+        Set<BlockPos> col = waterByColumn.remove(columnKey(pos.getX(), pos.getZ()));
+        if (col != null) {
+            for (BlockPos p : col) {
+                waterSurfaceCache.remove(p);
+            }
         }
     }
 
-    /** Package/test: re-evaluate all cached virtual water cells at a given freezeStrength. */
     void evaluateAllVirtualForTest(float freezeStrength) {
         float effective = IceTargetSampler.applyFreezeLimit(freezeStrength);
         if (effective <= IceTargetSampler.MIN_ACTIVE_FREEZE) {

@@ -48,7 +48,7 @@ public final class ActorGroundTerrain implements GroundRoute.Terrain {
                     for (int x = minX; x <= maxX; x++) {
                         for (int y = minY; y <= maxY; y++) {
                             for (int z = minZ; z <= maxZ; z++) {
-                                if (ice.isVirtualIceAt(cursor.set(x, y, z))) {
+                                if (ice.isVirtualIceAt(world, cursor.set(x, y, z))) {
                                     Box iceBox = new Box(x, y, z, x + 1.0, y + 1.0, z + 1.0);
                                     if (iceBox.intersects(box)) {
                                         result.add(iceBox);
@@ -73,7 +73,7 @@ public final class ActorGroundTerrain implements GroundRoute.Terrain {
                     for (int x = minX; x <= maxX; x++) {
                         for (int y = minY; y <= maxY; y++) {
                             for (int z = minZ; z <= maxZ; z++) {
-                                if (ice.isVirtualIceAt(cursor.set(x, y, z))) {
+                                if (ice.isVirtualIceAt(world, cursor.set(x, y, z))) {
                                     Box iceBox = new Box(x, y, z, x + 1.0, y + 1.0, z + 1.0);
                                     if (iceBox.intersects(box)) {
                                         return true;

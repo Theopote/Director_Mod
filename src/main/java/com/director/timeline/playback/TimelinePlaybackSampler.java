@@ -161,7 +161,19 @@ public final class TimelinePlaybackSampler {
      * Shared by {@link #sampleWorldAt} and DIR-029 order probes — do not duplicate in tests.
      */
     static void driveFullWorldSample(TimelineModel model, float timeSeconds, TimelineSamplingPolicy policy) {
-        policy.run("季节采样", timeSeconds, () -> TimelineSeasonController.getInstance().onTimelineTick(timeSeconds));
+        policy.run("季节采样", timeSeconds, () -> {
+            TimelineSeasonController.getInstance().onTimelineTick(timeSeconds);
+            // DIR-042-05: advance virtual ice before actor ground sampling so sudden Summer↔Winter
+            // seeks and export frames evaluate ActorGroundTerrain against the current timestamp's ice.
+            if (com.director.season.SeasonBackend.isVirtual()
+                    && com.director.season.WaterFreezeManager.get().hasPendingWork()) {
+                var client = net.minecraft.client.MinecraftClient.getInstance();
+                if (client != null && client.world != null && client.gameRenderer != null) {
+                    com.director.season.WaterFreezeManager.get().tick(
+                            client.world, com.director.season.SeasonWorldEffects.cameraPosition(client));
+                }
+            }
+        });
         policy.run("天气采样", timeSeconds, () -> TimelineWeatherController.getInstance().updateForPlayback(timeSeconds));
         policy.run("世界时间", timeSeconds, () -> TimelineWorldController.getInstance().update());
         policy.run("演员运行时", timeSeconds, () -> com.director.actor.runtime.ActorRuntimeController.getInstance().update());

@@ -119,8 +119,17 @@ public final class SeasonWorldEffects {
         if (client == null || client.world == null) return false;
         flushDirtyColumns();
         Vec3d pos = cameraPosition(client);
-        // DIR-041-05: ice first, then snow (matches live preview order for export parity).
+        // DIR-041-05 / DIR-042-05: ice first, then refresh actors if virtual ice changed while
+        // settling, then snow (matches live preview order for export parity).
+        long iceVersionBefore = WaterFreezeManager.get().iceDataVersion();
         WaterFreezeManager.get().tick(client.world, pos);
+        if (SeasonBackend.isVirtual() && WaterFreezeManager.get().iceDataVersion() != iceVersionBefore) {
+            try {
+                com.director.actor.runtime.ActorRuntimeController.getInstance().update();
+            } catch (Exception ignored) {
+                // actor runtime may be inactive during isolated tests
+            }
+        }
         SeasonSnowManager.get().tick(client.world, pos);
         SeasonSnowManager.get().flushPendingApplications(client.world);
         return SeasonSnowManager.get().hasPendingWork() || WaterFreezeManager.get().hasPendingWork()

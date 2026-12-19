@@ -32,12 +32,18 @@ public final class SeasonPerfStats {
     public final AtomicLong frameNanosSum = new AtomicLong();
     public final AtomicInteger frameSamples = new AtomicInteger();
     public final AtomicLong frameNanosP95Bucket = new AtomicLong();
-    // DIR-041-06: virtual ice counters
+    // DIR-041-06 / DIR-042-04: virtual ice & evaluation queue counters
     public final AtomicInteger totalIceCells = new AtomicInteger();
     public final AtomicInteger visibleIceCells = new AtomicInteger();
     public final AtomicInteger iceDataVersionBumps = new AtomicInteger();
     public final AtomicInteger iceMeshRebuilds = new AtomicInteger();
     public final AtomicInteger iceWorldWrites = new AtomicInteger();
+    public final AtomicInteger iceWaterCacheSize = new AtomicInteger();
+    public final AtomicInteger iceEvalQueueRebuilds = new AtomicInteger();
+    public final AtomicLong iceEvalQueueSortNanos = new AtomicLong();
+    public final AtomicInteger iceEvalQueueRemaining = new AtomicInteger();
+    public final AtomicInteger iceStateChanges = new AtomicInteger();
+    public final AtomicInteger iceSectionRebuilds = new AtomicInteger();
     private volatile boolean lastExporting;
 
     private SeasonPerfStats() {}
@@ -92,6 +98,12 @@ public final class SeasonPerfStats {
         iceDataVersionBumps.set(0);
         iceMeshRebuilds.set(0);
         iceWorldWrites.set(0);
+        iceWaterCacheSize.set(0);
+        iceEvalQueueRebuilds.set(0);
+        iceEvalQueueSortNanos.set(0);
+        iceEvalQueueRemaining.set(0);
+        iceStateChanges.set(0);
+        iceSectionRebuilds.set(0);
         lastExporting = false;
     }
 
