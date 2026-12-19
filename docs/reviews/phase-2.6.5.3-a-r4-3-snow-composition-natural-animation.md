@@ -152,4 +152,4 @@
 
 - **命令**：`.\gradlew.bat test build`
 - **结果**：`BUILD SUCCESSFUL`（2,562 tests passed, 0 failed, 3 skipped）
-- **Commit SHA**：见后续记录提交
+- **Commit SHA**：`cb5d6085c08d688c25c217823bde7175a05e8758`（实现与测试提交）
