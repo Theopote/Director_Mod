@@ -5,16 +5,16 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Season presentation backend (DIR-038 / DIR-044).
+ * Season presentation backend (DIR-038 / DIR-044 / DIR-045).
  *
  * <ul>
  *   <li>{@link Mode#VIRTUAL} — non-destructive overlays; default for new installs.</li>
  *   <li>{@link Mode#LEGACY} — client world snow/ice writes; debug / compatibility fallback only.</li>
  * </ul>
  *
- * <p>R4.6: effective mode is session-locked while Director is active so config reloads and
- * mid-session edits cannot flip backends without cleanup. Test {@link #setOverride} wins over
- * the session lock; leftover overrides are cleared when a production session begins.</p>
+ * <p>Effective mode is session-locked while Director owns a season session. Test
+ * {@link #setOverride}/{@link #clearOverride} share one synchronized gate that compares
+ * effective mode before/after so export hold cannot be bypassed with {@code null} (DIR-045-01).</p>
  */
 public final class SeasonBackend {
     private static final Logger LOGGER = LoggerFactory.getLogger(SeasonBackend.class);
@@ -30,21 +30,25 @@ public final class SeasonBackend {
     private static volatile Mode sessionMode;
     /** Sticky: LEGACY ownership may still need restore even if config later says VIRTUAL. */
     private static volatile boolean sessionUsedLegacy;
-    /** Export hold: backend must stay stable for the capture lifetime. */
+    /** Export hold: backend must stay stable through capture and restore (DIR-045-04). */
     private static volatile boolean exportHold;
 
     private SeasonBackend() {}
 
     /**
      * Effective backend: test override → session lock → live config (outside a session).
+     * Reads volatiles; mutations go through synchronized methods (DIR-045-01).
      */
     public static Mode mode() {
-        if (override != null) {
-            return override;
+        return effectiveMode(override, sessionMode);
+    }
+
+    static Mode effectiveMode(Mode overrideValue, Mode sessionValue) {
+        if (overrideValue != null) {
+            return overrideValue;
         }
-        Mode locked = sessionMode;
-        if (locked != null) {
-            return locked;
+        if (sessionValue != null) {
+            return sessionValue;
         }
         return resolveConfiguredMode();
     }
@@ -117,6 +121,11 @@ public final class SeasonBackend {
             return;
         }
         if (override != null) {
+            Mode before = effectiveMode(override, null);
+            Mode after = effectiveMode(null, null);
+            if (exportHold && before != after) {
+                throw new IllegalStateException("导出期间禁止切换季节后端");
+            }
             LOGGER.warn("[SeasonBackend] clearing leftover test override {} before production session", override);
             override = null;
         }
@@ -133,6 +142,7 @@ public final class SeasonBackend {
         exportHold = true;
     }
 
+    /** Idempotent; safe from all export failure paths (DIR-045-04). */
     public static synchronized void releaseExportHold() {
         exportHold = false;
     }
@@ -146,7 +156,7 @@ public final class SeasonBackend {
     }
 
     /**
-     * End the session after season caches / LEGACY ownership have been cleared.
+     * End the session after season ownership restore succeeded.
      * Does not clear test overrides (tests manage {@link #clearOverride} themselves).
      */
     public static synchronized void endSession() {
@@ -159,23 +169,35 @@ public final class SeasonBackend {
         }
     }
 
-    /** Debug/tests: force mode; null restores config / session mode. Forbidden to flip during export. */
-    public static void setOverride(Mode mode) {
-        if (exportHold && mode != null && mode != mode()) {
-            throw new IllegalStateException("导出期间禁止切换季节后端");
-        }
-        Mode prev = mode();
-        override = mode;
-        if (mode != null && mode != prev) {
-            LOGGER.info("[SeasonBackend] override {} -> {}", prev, mode);
-        }
-        if (mode == Mode.LEGACY) {
-            sessionUsedLegacy = true;
-        }
+    /** Debug/tests: force mode; null clears override. Unified with {@link #clearOverride()}. */
+    public static synchronized void setOverride(Mode mode) {
+        applyOverride(mode);
     }
 
-    public static void clearOverride() {
-        override = null;
+    /** Clears test override; blocked during export when it would change effective mode. */
+    public static synchronized void clearOverride() {
+        applyOverride(null);
+    }
+
+    /**
+     * DIR-045-01: single gate for override mutations. Compares effective backend before/after;
+     * export hold rejects any change including {@code setOverride(null)} / {@code clearOverride()}.
+     */
+    private static void applyOverride(Mode nextOverride) {
+        Mode before = effectiveMode(override, sessionMode);
+        Mode after = effectiveMode(nextOverride, sessionMode);
+        if (exportHold && before != after) {
+            throw new IllegalStateException("导出期间禁止切换季节后端");
+        }
+        if (nextOverride != null && nextOverride != before) {
+            LOGGER.info("[SeasonBackend] override {} -> {}", before, nextOverride);
+        } else if (override != null && nextOverride == null && before != after) {
+            LOGGER.info("[SeasonBackend] override cleared ({} -> {})", before, after);
+        }
+        override = nextOverride;
+        if (nextOverride == Mode.LEGACY) {
+            sessionUsedLegacy = true;
+        }
     }
 
     /** Test helper: reset all session lock state. */

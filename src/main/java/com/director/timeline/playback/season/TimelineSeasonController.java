@@ -192,11 +192,19 @@ public final class TimelineSeasonController extends AbstractModelTimelinePlaybac
         return currentSample;
     }
 
-    @Override
-    public synchronized void clear() {
+    /**
+     * DIR-045-02: drop playback/sample state without restoring world ownership.
+     * {@link com.director.season.SeasonWorldEffects#clear()} owns snow/ice restore ordering.
+     */
+    public synchronized void clearPlaybackState() {
         init(null);
         sampler.clear();
         setCurrentSample(SeasonSample.disabled());
+    }
+
+    @Override
+    public synchronized void clear() {
+        clearPlaybackState();
         cleanupSeasonEffects();
     }
 
@@ -280,10 +288,38 @@ public final class TimelineSeasonController extends AbstractModelTimelinePlaybac
         rerenderPending = false;
     }
 
+    /** Independent snow/ice restore so one failure cannot skip the other (DIR-045-02). */
     private void cleanupSeasonEffects() {
-        com.director.season.SeasonSnowManager.get().shutdown();
-        com.director.season.WaterFreezeManager.get().clearAll();
-        com.director.season.SeasonWorldEffects.terrainChanged();
-        flushRerender(true);
+        RuntimeException first = null;
+        try {
+            com.director.season.SeasonSnowManager.get().shutdown();
+        } catch (RuntimeException snowFailure) {
+            logger.warn("[TimelineSeason] SeasonSnowManager shutdown failed during cleanup", snowFailure);
+            first = snowFailure;
+        }
+        try {
+            com.director.season.WaterFreezeManager.get().clearAll();
+        } catch (RuntimeException iceFailure) {
+            logger.warn("[TimelineSeason] WaterFreezeManager clearAll failed during cleanup", iceFailure);
+            if (first == null) {
+                first = iceFailure;
+            } else {
+                first.addSuppressed(iceFailure);
+            }
+        }
+        try {
+            com.director.season.SeasonWorldEffects.terrainChanged();
+            flushRerender(true);
+        } catch (RuntimeException flushFailure) {
+            logger.warn("[TimelineSeason] terrain flush failed during cleanup", flushFailure);
+            if (first == null) {
+                first = flushFailure;
+            } else {
+                first.addSuppressed(flushFailure);
+            }
+        }
+        if (first != null) {
+            throw first;
+        }
     }
 }

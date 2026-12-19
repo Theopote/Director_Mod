@@ -86,6 +86,8 @@ class SeasonBackendSessionTest {
         assertTrue(SeasonBackend.isExportHold());
         assertThrows(IllegalStateException.class,
                 () -> SeasonBackend.setOverride(SeasonBackend.Mode.LEGACY));
+        // No-op clear when override is already absent does not change effective mode.
+        assertDoesNotThrow(SeasonBackend::clearOverride);
         SeasonBackend.releaseExportHold();
         SeasonBackend.setOverride(SeasonBackend.Mode.LEGACY);
         assertEquals(SeasonBackend.Mode.LEGACY, SeasonBackend.mode());

@@ -242,53 +242,57 @@ public final class VideoExportManager {
                 outcome.set(new Outcome(false, isCancelRequested(), isCancelRequested() ? DirectorI18n.translate("gui.director.video_export.progress.canceled") : DirectorI18n.translate("gui.director.video_export.progress.failed", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage())));
             } finally {
                 Runnable restore = () -> {
-                    // Release ownership on the client thread, with admission locked until restoration ends.
+                    // Capture flag clears early so UI/editing semantics resume; season exportHold
+                    // stays until restore finishes (DIR-045-04).
                     synchronized (VideoExportManager.this) {
                         exporting.set(false);
                         activeEncoder = null;
-                        com.director.season.SeasonBackend.releaseExportHold();
                         Exception restoreFailure = null;
                         try {
-                            VideoRenderPipeline.getInstance().releaseRenderTargets();
-                        } catch (RuntimeException cleanup) {
-                            restoreFailure = cleanup;
-                            LOGGER.warn("[VideoExport] 离屏渲染目标清理失败", cleanup);
-                        }
-                        try {
-                            var frozen = frozenTimeline.get();
-                            if (frozen != null) frozen.close();
-                        } catch (Exception e) {
-                            if (restoreFailure == null) restoreFailure = e;
-                            LOGGER.error("[VideoExport] 恢复原工程绑定失败", e);
-                        }
-                        try {
-                            com.director.timeline.playback.camera.TimelineCameraController.getInstance()
-                                    .restoreStateAfterExport(savedCameraState.get());
-                        } catch (Exception e) {
-                            if (restoreFailure == null) restoreFailure = e;
-                            LOGGER.error("[VideoExport] 恢复相机状态失败", e);
-                        }
-                        try {
-                            VideoExportPlaybackState playback = savedPlaybackState.get();
-                            if (playback != null) playback.restore();
-                        } catch (Exception e) {
-                            if (restoreFailure == null) restoreFailure = e;
-                            LOGGER.error("[VideoExport] 恢复播放态失败", e);
-                        }
-                        try {
-                            PlaybackOrchestrator.get().onExportFinished();
-                        } catch (Exception e) {
-                            if (restoreFailure == null) restoreFailure = e;
-                            LOGGER.error("[VideoExport] 重置导出播放协调器失败", e);
-                        }
-                        try {
-                            com.director.client.RenderOverrideSnapshots.resyncAfterVideoExport();
-                        } catch (Exception e) {
-                            if (restoreFailure == null) restoreFailure = e;
-                            LOGGER.error("[VideoExport] 重同步渲染覆盖失败", e);
-                        }
-                        if (restoreFailure != null) {
-                            outcome.set(new Outcome(false, false, DirectorI18n.translate("gui.director.video_export.progress.restore_failed", restoreFailure.getMessage() == null ? restoreFailure.getClass().getSimpleName() : restoreFailure.getMessage())));
+                            try {
+                                VideoRenderPipeline.getInstance().releaseRenderTargets();
+                            } catch (RuntimeException cleanup) {
+                                restoreFailure = cleanup;
+                                LOGGER.warn("[VideoExport] 离屏渲染目标清理失败", cleanup);
+                            }
+                            try {
+                                var frozen = frozenTimeline.get();
+                                if (frozen != null) frozen.close();
+                            } catch (Exception e) {
+                                if (restoreFailure == null) restoreFailure = e;
+                                LOGGER.error("[VideoExport] 恢复原工程绑定失败", e);
+                            }
+                            try {
+                                com.director.timeline.playback.camera.TimelineCameraController.getInstance()
+                                        .restoreStateAfterExport(savedCameraState.get());
+                            } catch (Exception e) {
+                                if (restoreFailure == null) restoreFailure = e;
+                                LOGGER.error("[VideoExport] 恢复相机状态失败", e);
+                            }
+                            try {
+                                VideoExportPlaybackState playback = savedPlaybackState.get();
+                                if (playback != null) playback.restore();
+                            } catch (Exception e) {
+                                if (restoreFailure == null) restoreFailure = e;
+                                LOGGER.error("[VideoExport] 恢复播放态失败", e);
+                            }
+                            try {
+                                PlaybackOrchestrator.get().onExportFinished();
+                            } catch (Exception e) {
+                                if (restoreFailure == null) restoreFailure = e;
+                                LOGGER.error("[VideoExport] 重置导出播放协调器失败", e);
+                            }
+                            try {
+                                com.director.client.RenderOverrideSnapshots.resyncAfterVideoExport();
+                            } catch (Exception e) {
+                                if (restoreFailure == null) restoreFailure = e;
+                                LOGGER.error("[VideoExport] 重同步渲染覆盖失败", e);
+                            }
+                            if (restoreFailure != null) {
+                                outcome.set(new Outcome(false, false, DirectorI18n.translate("gui.director.video_export.progress.restore_failed", restoreFailure.getMessage() == null ? restoreFailure.getClass().getSimpleName() : restoreFailure.getMessage())));
+                            }
+                        } finally {
+                            com.director.season.SeasonBackend.releaseExportHold();
                         }
                     }
                     Outcome result = outcome.get();

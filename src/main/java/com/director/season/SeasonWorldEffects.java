@@ -43,8 +43,37 @@ public final class SeasonWorldEffects {
     private static long actorsSyncedIceVersion = Long.MIN_VALUE;
     /** Test seam for DIR-043-02; production leaves null and uses ActorRuntimeController. */
     private static volatile Consumer<Boolean> actorRefreshHook;
+    /** Test seam for DIR-045-02 fault injection on named clear steps; production leaves null. */
+    private static volatile Consumer<String> clearStepHook;
+
+    /** Outcome of {@link #clear()} for callers and tests (DIR-045-02). */
+    public enum ClearOutcome {
+        SUCCESS,
+        PARTIAL_FAILURE,
+        WORLD_UNAVAILABLE
+    }
 
     private SeasonWorldEffects() {}
+
+    /**
+     * DIR-045-03: only Director mode or an in-flight export may own/start a season session.
+     * WorldRenderer still calls {@link #tick()} every frame; without this gate a post-close
+     * tick would call {@link SeasonBackend#beginSession()} and revive a closed session.
+     */
+    static boolean hasLegitimateSessionOwner() {
+        try {
+            if (VideoExportManager.getInstance().isExporting() || SeasonBackend.isExportHold()) {
+                return true;
+            }
+        } catch (RuntimeException ignored) {
+            // export manager unavailable in some headless fixtures
+        }
+        try {
+            return com.director.client.DirectorClientController.getInstance().isDirectorModeActive();
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
 
     public static Vec3d cameraPosition(MinecraftClient client) {
         var runtime = CameraRuntime.getInstance();
@@ -113,7 +142,10 @@ public final class SeasonWorldEffects {
     public static void tick() {
         MinecraftClient client = MinecraftClient.getInstance();
         if (client == null || client.world == null || client.gameRenderer == null) return;
-        // DIR-044-01: ensure a session-locked backend before any season work.
+        // DIR-045-03: do not revive a season session from a stray WorldRenderer callback.
+        if (!hasLegitimateSessionOwner()) {
+            return;
+        }
         SeasonBackend.beginSession();
         long t0 = System.nanoTime();
         int dirtyBefore = dirtyColumns.size();
@@ -141,7 +173,13 @@ public final class SeasonWorldEffects {
      */
     public static boolean awaitTerrain() {
         long waitStarted = System.nanoTime();
-        SeasonBackend.beginSession();
+        // Export / capture is a legitimate owner; refuse to begin a session from orphan awaits.
+        if (!hasLegitimateSessionOwner() && !SeasonBackend.isSessionActive()) {
+            return false;
+        }
+        if (hasLegitimateSessionOwner()) {
+            SeasonBackend.beginSession();
+        }
         TimelineSeasonController.getInstance().flushRerender(true);
         MinecraftClient client = MinecraftClient.getInstance();
         if (client == null || client.world == null) return false;
@@ -264,20 +302,46 @@ public final class SeasonWorldEffects {
     }
 
     /**
-     * DIR-044-04: idempotent season session teardown. Continues remaining steps when one fails.
-     * Ends the {@link SeasonBackend} session lock after ownership maps are cleared / restored.
+     * DIR-044-04 / DIR-045-02: idempotent season teardown.
+     * Continues remaining steps when one fails; ends the backend session only when
+     * ownership-critical restore steps succeed. Throws on partial failure so
+     * {@link com.director.client.DirectorModeCleanup} can retry.
      */
     public static void clear() {
+        ClearOutcome outcome = clearInternal(worldAvailable());
+        if (outcome == ClearOutcome.PARTIAL_FAILURE) {
+            throw new IllegalStateException("季节清理未完成：所有权恢复失败，将在下一安全生命周期点重试");
+        }
+    }
+
+    /** Same as {@link #clear()} but returns the outcome without throwing (tests / diagnostics). */
+    public static ClearOutcome clearReturningOutcome() {
+        return clearInternal(worldAvailable());
+    }
+
+    private static boolean worldAvailable() {
+        MinecraftClient client = MinecraftClient.getInstance();
+        return client != null && client.world != null;
+    }
+
+    private static ClearOutcome clearInternal(boolean worldLive) {
         suppressExternalInvalidate = true;
         dirtyColumns.clear();
         RuntimeException firstFailure = null;
+        boolean snowOk = true;
+        boolean iceOk = true;
         try {
+            // Playback-state only — ownership restore is explicit below (avoids nested double-clear races).
             firstFailure = runClearStep(firstFailure, "TimelineSeasonController",
-                    () -> TimelineSeasonController.getInstance().clear());
-            firstFailure = runClearStep(firstFailure, "SeasonSnowManager",
-                    () -> SeasonSnowManager.get().shutdown());
-            firstFailure = runClearStep(firstFailure, "WaterFreezeManager",
-                    () -> WaterFreezeManager.get().clearAll());
+                    () -> TimelineSeasonController.getInstance().clearPlaybackState());
+            snowOk = runOwnershipStep("SeasonSnowManager", () -> SeasonSnowManager.get().shutdown());
+            if (!snowOk && firstFailure == null) {
+                firstFailure = new IllegalStateException("SeasonSnowManager shutdown failed");
+            }
+            iceOk = runOwnershipStep("WaterFreezeManager", () -> WaterFreezeManager.get().clearAll());
+            if (!iceOk && firstFailure == null) {
+                firstFailure = new IllegalStateException("WaterFreezeManager clearAll failed");
+            }
             firstFailure = runClearStep(firstFailure, "SeasonOverlayRenderer",
                     () -> SeasonOverlayRenderer.get().invalidateCache());
             settleFrames = 0;
@@ -287,16 +351,32 @@ public final class SeasonWorldEffects {
                     () -> SeasonPerfStats.get().reset());
         } finally {
             suppressExternalInvalidate = false;
+        }
+
+        boolean ownershipOk = snowOk && iceOk;
+        if (ownershipOk) {
             SeasonBackend.endSession();
+            if (firstFailure != null) {
+                LOGGER.warn("[Season] clear finished with non-ownership failures", firstFailure);
+            }
+            return ClearOutcome.SUCCESS;
         }
-        if (firstFailure != null) {
-            LOGGER.warn("[Season] clear completed with failures", firstFailure);
+
+        if (!worldLive) {
+            // Cannot retry world writes; abandon leftover ownership to avoid cross-world pollution.
+            LOGGER.warn("[Season] ownership restore incomplete and world unavailable — abandoning session",
+                    firstFailure);
+            SeasonBackend.endSession();
+            return ClearOutcome.WORLD_UNAVAILABLE;
         }
+
+        LOGGER.error("[Season] ownership restore incomplete; keeping session lock for retry", firstFailure);
+        return ClearOutcome.PARTIAL_FAILURE;
     }
 
     private static RuntimeException runClearStep(RuntimeException first, String name, Runnable step) {
         try {
-            step.run();
+            invokeClearStep(name, step);
             return first;
         } catch (RuntimeException failure) {
             LOGGER.warn("[Season] clear step failed: {}", name, failure);
@@ -306,6 +386,34 @@ public final class SeasonWorldEffects {
             first.addSuppressed(failure);
             return first;
         }
+    }
+
+    private static boolean runOwnershipStep(String name, Runnable step) {
+        try {
+            invokeClearStep(name, step);
+            return true;
+        } catch (RuntimeException failure) {
+            LOGGER.warn("[Season] ownership clear step failed: {}", name, failure);
+            return false;
+        }
+    }
+
+    private static void invokeClearStep(String name, Runnable step) {
+        Consumer<String> hook = clearStepHook;
+        if (hook != null) {
+            hook.accept(name);
+        }
+        step.run();
+    }
+
+    /** Test-only clear-step fault injection (DIR-045-05). Pass {@code null} to clear. */
+    static void setClearStepHookForTest(Consumer<String> hook) {
+        clearStepHook = hook;
+    }
+
+    /** Test helper: drive {@link #clearInternal} with an explicit world-live flag. */
+    static ClearOutcome clearInternalForTest(boolean worldLive) {
+        return clearInternal(worldLive);
     }
 
     /** Test/package: whether external invalidate is currently suppressed. */

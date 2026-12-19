@@ -172,16 +172,20 @@ public class DirectorClientController {
     }
 
     private void clearSeasonEffectsBestEffort() {
+        // World gone: abandon ownership without retry (DIR-045-02 WORLD_UNAVAILABLE).
         if (client == null || client.world == null) {
+            var outcome = com.director.season.SeasonWorldEffects.clearReturningOutcome();
+            if (outcome != com.director.season.SeasonWorldEffects.ClearOutcome.SUCCESS
+                    && outcome != com.director.season.SeasonWorldEffects.ClearOutcome.WORLD_UNAVAILABLE) {
+                throw new IllegalStateException("季节清理在世界不可用时仍返回部分失败: " + outcome);
+            }
             return;
         }
         clearSeasonEffects();
     }
 
     private void clearSeasonEffects() {
-        if (client == null || client.world == null) {
-            return;
-        }
+        // Throws on PARTIAL_FAILURE so DirectorModeCleanup marks season pending for retry.
         com.director.season.SeasonWorldEffects.clear();
         long now = System.currentTimeMillis();
         if (now - lastDeactivateLogMs > 2000L) {
