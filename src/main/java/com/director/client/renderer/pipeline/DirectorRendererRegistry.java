@@ -249,6 +249,9 @@ public final class DirectorRendererRegistry {
                 registerRenderer(RendererStage.SELECTION_OVERLAY, "BlockAnimations",
                     DirectorRendererRegistry::renderBlockAnimations,
                     overlayOrder + 15);
+                registerRenderer(RendererStage.SELECTION_OVERLAY, "SeasonVirtualSnow",
+                    DirectorRendererRegistry::renderSeasonVirtualSnow,
+                    overlayOrder + 12);
             }
 
             if (RendererStage.TOOL_PREVIEW.isEnabled()) {
@@ -574,6 +577,20 @@ public final class DirectorRendererRegistry {
             consumers, 
             camera.getPos()
         );
+    }
+
+    /** DIR-038 / R4.1 experimental virtual snow (no world BlockState writes). */
+    private static void renderSeasonVirtualSnow(WorldRenderContext context) {
+        if (!isDirectorActive() || !com.director.season.SeasonBackend.isVirtual()) {
+            return;
+        }
+        MatrixStack matrices = context.matrices();
+        VertexConsumerProvider consumers = context.consumers();
+        Camera camera = getCamera();
+        if (matrices == null || consumers == null || camera == null) {
+            return;
+        }
+        com.director.season.SeasonOverlayRenderer.get().render(matrices, consumers, camera.getPos());
     }
 
     private static void renderBlockAnimations(WorldRenderContext context) {

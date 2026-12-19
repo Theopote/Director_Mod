@@ -94,7 +94,10 @@ public final class SeasonWorldEffects {
     public static void tick() {
         MinecraftClient client = MinecraftClient.getInstance();
         if (client == null || client.world == null || client.gameRenderer == null) return;
+        long t0 = System.nanoTime();
+        int dirtyBefore = dirtyColumns.size();
         flushDirtyColumns();
+        SeasonPerfStats.get().dirtyColumnsFlushed.addAndGet(Math.max(0, dirtyBefore - dirtyColumns.size()));
         Vec3d pos = cameraPosition(client);
         var snow = SeasonSnowManager.get();
         var ice = WaterFreezeManager.get();
@@ -104,6 +107,8 @@ public final class SeasonWorldEffects {
         TimelineSeasonController.getInstance().flushRerender(false);
         if (work || snow.hasPendingWork() || ice.hasPendingWork()) terrainChanged();
         else if (settleFrames > 0 && settled(client)) settleFrames--;
+        SeasonPerfStats.get().tickNanos.addAndGet(System.nanoTime() - t0);
+        SeasonPerfStats.get().tickCount.incrementAndGet();
     }
 
     public static boolean awaitTerrain() {

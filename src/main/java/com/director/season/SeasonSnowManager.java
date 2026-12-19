@@ -63,8 +63,22 @@ public class SeasonSnowManager {
     /** 雪记录映射（位置 → 雪记录） */
     private final Map<BlockPos, SnowRecord> snowMap = new ConcurrentHashMap<>();
 
+    /** DIR-038: XZ column → snow positions (avoids O(n) invalidate scans). */
+    private final Map<Long, Set<BlockPos>> snowByColumn = new ConcurrentHashMap<>();
+
+    /** DIR-038: XZ column → geometry cache positions. */
+    private final Map<Long, Set<BlockPos>> geometryByColumn = new ConcurrentHashMap<>();
+
+    /**
+     * Positions season wrote or tracked this Director session (survives melt ownership drop).
+     * Used so container snapshots cannot re-bake temporary snow after melt (DIR-038-01).
+     */
+    private final Set<BlockPos> sessionTouched = ConcurrentHashMap.newKeySet();
+
     /** 当前仍需要推进层数动画的位置。 */
     private final Set<BlockPos> snowAnimationQueue = ConcurrentHashMap.newKeySet();
+
+    public record VirtualSnowCell(BlockPos pos, int layers) {}
 
     /** 覆盖评估代际，用于避免每次分配 activePositions 集合。 */
     private int coverageGeneration = 0;
@@ -226,32 +240,79 @@ public class SeasonSnowManager {
             SeasonWorldEffects.noteExternalBlockWrite(pos);
             return;
         }
+        SeasonPerfStats.get().invalidateColumns.incrementAndGet();
         scanWindow.invalidate(pos);
+        long key = columnKey(pos.getX(), pos.getZ());
+        Set<BlockPos> geom = geometryByColumn.remove(key);
         Map<BlockPos, CachedSnowPos> cache = geometryCache;
-        if (!cache.isEmpty()) {
-            // Copy keys first — cache may be the live scan map; avoid removeIf CME.
-            java.util.ArrayList<BlockPos> doomed = new java.util.ArrayList<>();
-            for (BlockPos p : cache.keySet()) {
-                if (p.getX() == pos.getX() && p.getZ() == pos.getZ()) {
-                    doomed.add(p);
-                }
-            }
-            for (BlockPos p : doomed) {
+        if (geom != null && !cache.isEmpty()) {
+            for (BlockPos p : geom) {
                 cache.remove(p);
             }
         }
         coverageNeedsUpdate = true;
-        // Mark displaced snow in this column for reactivation / release on next animate pass.
-        for (Map.Entry<BlockPos, SnowRecord> entry : snowMap.entrySet()) {
-            BlockPos p = entry.getKey();
-            if (p.getX() == pos.getX() && p.getZ() == pos.getZ()) {
-                snowAnimationQueue.add(p);
-            }
+        Set<BlockPos> snowCols = snowByColumn.get(key);
+        if (snowCols != null) {
+            snowAnimationQueue.addAll(snowCols);
         }
     }
 
     public boolean ownsPosition(BlockPos pos) {
         return pos != null && snowMap.containsKey(pos);
+    }
+
+    public boolean wasTouchedThisSession(BlockPos pos) {
+        return pos != null && sessionTouched.contains(pos);
+    }
+
+    /** VIRTUAL backend: cells that should be drawn as overlay snow. */
+    public List<VirtualSnowCell> virtualSnowCells() {
+        if (!SeasonBackend.isVirtual() || snowMap.isEmpty()) {
+            return List.of();
+        }
+        ArrayList<VirtualSnowCell> out = new ArrayList<>(snowMap.size());
+        for (Map.Entry<BlockPos, SnowRecord> e : snowMap.entrySet()) {
+            SnowRecord rec = e.getValue();
+            int layers = Math.max(rec.currentLayers, rec.targetLayers);
+            if (layers > 0 && !rec.displaced) {
+                out.add(new VirtualSnowCell(e.getKey(), layers));
+            }
+        }
+        return out;
+    }
+
+    private static long columnKey(int x, int z) {
+        return ((long) x << 32) | (z & 0xffffffffL);
+    }
+
+    private void trackSnow(BlockPos pos, SnowRecord rec) {
+        BlockPos key = pos.toImmutable();
+        snowMap.put(key, rec);
+        sessionTouched.add(key);
+        snowByColumn.computeIfAbsent(columnKey(key.getX(), key.getZ()), k -> ConcurrentHashMap.newKeySet()).add(key);
+    }
+
+    private void untrackSnow(BlockPos pos) {
+        if (pos == null) {
+            return;
+        }
+        snowMap.remove(pos);
+        Set<BlockPos> col = snowByColumn.get(columnKey(pos.getX(), pos.getZ()));
+        if (col != null) {
+            col.remove(pos);
+            if (col.isEmpty()) {
+                snowByColumn.remove(columnKey(pos.getX(), pos.getZ()), col);
+            }
+        }
+    }
+
+    private void indexGeometry(BlockPos pos) {
+        geometryByColumn.computeIfAbsent(columnKey(pos.getX(), pos.getZ()), k -> ConcurrentHashMap.newKeySet())
+                .add(pos.toImmutable());
+    }
+
+    private void clearGeometryIndex() {
+        geometryByColumn.clear();
     }
 
     public BlockState sessionOriginalState(BlockPos pos) {
@@ -316,7 +377,12 @@ public class SeasonSnowManager {
         rec.currentLayers = currentLayers;
         rec.targetLayers = currentLayers;
         rec.displaced = displaced;
-        snowMap.put(pos.toImmutable(), rec);
+        trackSnow(pos, rec);
+    }
+
+    /** Package/test: drop active snowMap ownership but keep sessionTouched (post-melt sanitize). */
+    void dropActiveOwnershipKeepSessionTouchForTest(BlockPos pos) {
+        untrackSnow(pos);
     }
 
     private boolean applyingSeasonBlocks;
@@ -413,10 +479,10 @@ public class SeasonSnowManager {
         }
 
         // 5) ⭐ 动画更新 — 无论堆雪还是融雪，只要 snowMap 非空就必须运行
-        //    这是修复的关键：确保 snowAmount=0 时融雪动画仍然能执行
         if (!snowMap.isEmpty()) {
             animateSnowLayers(world);
         }
+        SeasonPerfStats.get().snapshotSizes(geometryCache.size(), snowMap.size(), snowAnimationQueue.size());
     }
 
     // ====================================================
@@ -447,11 +513,27 @@ public class SeasonSnowManager {
         LOGGER.debug("[SeasonSnowManager] 开始分批几何扫描，中心 {}", playerPos);
     }
 
-    /** Process pending invalidated columns without recentering the whole window. */
+    /** Process pending invalidated columns without recentering or copying the whole cache. */
     private void resumeColumnScan(ClientWorld world, BlockPos center) {
-        activeGeometryScan = new GeometryScanState(world, center, new HashMap<>(geometryCache));
+        Map<BlockPos, CachedSnowPos> live = geometryCache;
+        if (live.isEmpty()) {
+            live = new HashMap<>();
+            geometryCache = live;
+        } else if (!(live instanceof HashMap)) {
+            live = new HashMap<>(live);
+            geometryCache = live;
+            rebuildGeometryIndex(live);
+        }
+        activeGeometryScan = new GeometryScanState(world, center, live);
         scanRunning = true;
         coverageNeedsUpdate = true;
+    }
+
+    private void rebuildGeometryIndex(Map<BlockPos, CachedSnowPos> cache) {
+        clearGeometryIndex();
+        for (BlockPos p : cache.keySet()) {
+            indexGeometry(p);
+        }
     }
 
     private void cancelGeometryScan() {
@@ -488,6 +570,7 @@ public class SeasonSnowManager {
             this.coverageNeedsUpdate = true;
             this.activeGeometryScan = null;
             this.scanRunning = false;
+            rebuildGeometryIndex(scan.cache);
             LOGGER.debug("[SeasonSnowManager] 几何扫描完成，缓存 {} 个位置", scan.cache.size());
         }
     }
@@ -510,6 +593,8 @@ public class SeasonSnowManager {
 
         scan.cache.put(snowPlacePos, new CachedSnowPos(
                 snowPlacePos, noiseValue, thicknessNoise, isLeaf, originalState));
+        indexGeometry(snowPlacePos);
+        SeasonPerfStats.get().scanColumnsProcessed.incrementAndGet();
     }
 
     // ====================================================
@@ -559,39 +644,32 @@ public class SeasonSnowManager {
             }
 
             // 更新或创建 SnowRecord
-            snowMap.compute(csp.pos, (p, rec) -> {
-                if (rec == null) {
-                    rec = new SnowRecord();
-                    // 使用缓存中的原始方块状态，确保融雪后能完整恢复天然雪层、空气或其他状态。
-                    rec.originalState = csp.originalState;
-                    
-                    // 检查当前是否已经有雪（可能是上次扫描留下的）
-                    try {
-                        BlockState currentState = world.getBlockState(p);
-                        if (currentState.isOf(Blocks.SNOW)) {
-                            rec.currentLayers = currentState.get(SnowBlock.LAYERS);
-                        } else {
-                            rec.currentLayers = 0;
-                            if (rec.originalState == null) {
-                                rec.originalState = currentState;
-                            }
-                        }
-                    } catch (Exception e) {
+            SnowRecord rec = snowMap.get(csp.pos);
+            if (rec == null) {
+                rec = new SnowRecord();
+                rec.originalState = csp.originalState;
+                try {
+                    BlockState currentState = world.getBlockState(csp.pos);
+                    if (!SeasonBackend.isVirtual() && currentState.isOf(Blocks.SNOW)) {
+                        rec.currentLayers = currentState.get(SnowBlock.LAYERS);
+                    } else {
                         rec.currentLayers = 0;
+                        if (rec.originalState == null) {
+                            rec.originalState = currentState.isOf(Blocks.SNOW)
+                                    ? Blocks.AIR.getDefaultState() : currentState;
+                        }
                     }
-                    
-                    // 随机延迟，使积雪出现不同步（更自然）
-                    Random posRandom = new Random(Objects.hash(p.getX(), p.getZ()));
-                    rec.meltDelay = posRandom.nextInt(13);
+                } catch (Exception e) {
+                    rec.currentLayers = 0;
                 }
-
-                rec.singleLayerOnly = csp.isLeaf;
-                rec.lastCoverageGeneration = generation;
-
-                setTargetLayers(p, rec, NoiseField.snowLayers(snowThickness, csp.thicknessNoise, threshold, csp.noiseValue, csp.isLeaf));
-
-                return rec;
-            });
+                Random posRandom = new Random(Objects.hash(csp.pos.getX(), csp.pos.getZ()));
+                rec.meltDelay = posRandom.nextInt(13);
+                trackSnow(csp.pos, rec);
+            }
+            rec.singleLayerOnly = csp.isLeaf;
+            rec.lastCoverageGeneration = generation;
+            setTargetLayers(csp.pos, rec, NoiseField.snowLayers(
+                    snowThickness, csp.thicknessNoise, threshold, csp.noiseValue, csp.isLeaf));
         }
 
         // 不在活跃集合中的位置 → 设置目标为 0（融雪）
@@ -602,14 +680,25 @@ public class SeasonSnowManager {
                 rec.meltDelay = 0;
             }
         }
+        reindexSnowColumns();
+    }
+
+    private void reindexSnowColumns() {
+        snowByColumn.clear();
+        for (BlockPos pos : snowMap.keySet()) {
+            snowByColumn.computeIfAbsent(columnKey(pos.getX(), pos.getZ()), k -> ConcurrentHashMap.newKeySet())
+                    .add(pos);
+            sessionTouched.add(pos);
+        }
     }
 
     // ====================================================
     // 动画更新（主线程）
     // ====================================================
 
-    /** Apply the latest timeline target directly; no game-tick layer animation or stale write queue. */
+    /** Apply the latest timeline target; VIRTUAL updates overlay state only (no snow BlockState writes). */
     private void animateSnowLayers(ClientWorld world) {
+        boolean virtual = SeasonBackend.isVirtual();
         int processed = 0;
         Iterator<BlockPos> it = snowAnimationQueue.iterator();
         while (it.hasNext() && processed++ < MAX_SNOW_ANIMATIONS_PER_TICK) {
@@ -617,11 +706,44 @@ public class SeasonSnowManager {
             SnowRecord rec = snowMap.get(pos);
             if (rec == null) { it.remove(); continue; }
             if (!world.getChunkManager().isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) {
-                it.remove(); snowMap.remove(pos); continue;
+                it.remove(); untrackSnow(pos); continue;
             }
             BlockState actual = world.getBlockState(pos);
-            // DIR-037-01: displaced lifecycle — release when base occupies cell; reactivate on AIR;
-            // session originalState is only for close restore / melt of actual snow, never overwrite buildings.
+            sessionTouched.add(pos.toImmutable());
+
+            if (virtual) {
+                // Base solid (building) occupies the snow cell → release overlay; rescan finds new roof.
+                if (!actual.isAir() && !actual.isOf(Blocks.SNOW)) {
+                    it.remove();
+                    untrackSnow(pos);
+                    scanWindow.invalidate(pos);
+                    coverageNeedsUpdate = true;
+                    continue;
+                }
+                // Strip any leftover legacy world snow so containers cannot keep baking it.
+                if (actual.isOf(Blocks.SNOW)) {
+                    applyingSeasonBlocks = true;
+                    try {
+                        BlockState restore = rec.originalState != null && !rec.originalState.isOf(Blocks.SNOW)
+                                ? rec.originalState : Blocks.AIR.getDefaultState();
+                        world.setBlockState(pos, restore, 3);
+                        SeasonPerfStats.get().worldWrites.incrementAndGet();
+                    } finally {
+                        applyingSeasonBlocks = false;
+                    }
+                    actual = Blocks.AIR.getDefaultState();
+                }
+                if (rec.targetLayers == 0) {
+                    untrackSnow(pos);
+                } else {
+                    rec.currentLayers = rec.targetLayers;
+                    rec.displaced = false;
+                }
+                it.remove();
+                continue;
+            }
+
+            // —— LEGACY world-block path ——
             if (actual.isOf(Blocks.SNOW)) {
                 int layers = actual.get(SnowBlock.LAYERS);
                 if (rec.currentLayers != layers) {
@@ -629,49 +751,43 @@ public class SeasonSnowManager {
                 }
                 rec.displaced = false;
             } else if (!actual.isAir()) {
-                // Building / solid took this cell (container growth). Drop runtime overlay ownership;
-                // column invalidation discovers the new roof surface.
                 it.remove();
-                snowMap.remove(pos);
+                untrackSnow(pos);
                 scanWindow.invalidate(pos);
                 coverageNeedsUpdate = true;
                 SeasonComposition.diag("snow-release-base", pos, actual, null, null);
                 continue;
             } else {
-                // AIR: container hide or melted cell.
                 rec.displaced = true;
                 rec.currentLayers = 0;
                 if (rec.targetLayers == 0) {
-                    // Runtime melt complete at empty cell — keep session record only if we still
-                    // need close restore; with AIR and target 0, release runtime entry.
                     it.remove();
-                    snowMap.remove(pos);
+                    untrackSnow(pos);
                     continue;
                 }
-                // targetLayers > 0: reactivate placement onto current base (AIR above solid).
                 rec.displaced = false;
             }
             applyingSeasonBlocks = true;
             try {
                 if (rec.targetLayers == 0) {
-                    // Only rewrite when snow is actually present — never smash a building with session original.
                     if (actual.isOf(Blocks.SNOW)) {
                         BlockState restore = rec.originalState != null
                                 ? rec.originalState : Blocks.AIR.getDefaultState();
                         world.setBlockState(pos, restore, 3);
+                        SeasonPerfStats.get().worldWrites.incrementAndGet();
                         SeasonComposition.diag("snow-melt", pos, actual, restore, restore);
                     }
-                    snowMap.remove(pos);
+                    untrackSnow(pos);
                 } else if (actual.isAir() || actual.isOf(Blocks.SNOW)) {
                     BlockState snow = Blocks.SNOW.getDefaultState().with(SnowBlock.LAYERS, rec.targetLayers);
                     world.setBlockState(pos, snow, 3);
+                    SeasonPerfStats.get().worldWrites.incrementAndGet();
                     rec.currentLayers = rec.targetLayers;
                     rec.displaced = false;
                     SeasonComposition.diag("snow-place", pos, actual, snow, snow);
                 } else {
-                    // Should not reach — non-air handled above.
                     it.remove();
-                    snowMap.remove(pos);
+                    untrackSnow(pos);
                     continue;
                 }
             } finally {
@@ -777,13 +893,12 @@ public class SeasonSnowManager {
             }
         }
         
-        // 清空所有记录
         snowMap.clear();
+        snowByColumn.clear();
         snowAnimationQueue.clear();
-        
-        // 清空主线程任务队列（避免执行已过期的任务）
+        clearGeometryIndex();
+        sessionTouched.clear();
 
-        
         if (restoredCount > 0) {
             LOGGER.info("[SeasonSnowManager] 已立即清除所有积雪并恢复原始方块，共恢复 {} 个位置", restoredCount);
         } else {

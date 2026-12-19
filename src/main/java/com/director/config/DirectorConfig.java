@@ -104,6 +104,12 @@ public class DirectorConfig {
         
         public static class DebugSettings {
             public boolean enableDebugMode = false;
+            /**
+             * Season presentation backend (DIR-038).
+             * LEGACY = client world snow/ice blocks (default).
+             * VIRTUAL = experimental overlay snow without snow BlockState writes.
+             */
+            public String seasonBackend = "LEGACY";
         }
         
         public static class CompatibilitySettings {

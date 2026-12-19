@@ -793,7 +793,9 @@ public class ContainerVisibilityService {
             return entry;
         }
         net.minecraft.block.BlockState state = entry.state;
-        if (state.isOf(Blocks.SNOW) && com.director.season.SeasonComposition.ownsSnow(pos)) {
+        // DIR-038-01: strip session season snow even after ownership was dropped on melt.
+        if (state.isOf(Blocks.SNOW) && (com.director.season.SeasonComposition.ownsSnow(pos)
+                || com.director.season.SeasonComposition.wasSeasonSnow(pos))) {
             net.minecraft.block.BlockState base = com.director.season.SeasonComposition.baseStateForCapture(
                     null, pos, state);
             BlockStore.Entry cleaned = new BlockStore.Entry(base, null);

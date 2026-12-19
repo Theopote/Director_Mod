@@ -44,6 +44,14 @@ public final class SeasonComposition {
         return pos != null && SeasonSnowManager.get().ownsPosition(pos);
     }
 
+    /**
+     * DIR-038-01: true if season touched this cell during the current Director session,
+     * even after melt removed active ownership — used to keep temporary snow out of snapshots.
+     */
+    public static boolean wasSeasonSnow(BlockPos pos) {
+        return pos != null && SeasonSnowManager.get().wasTouchedThisSession(pos);
+    }
+
     /** True when season currently tracks this cell as temporary ice. */
     public static boolean ownsIce(BlockPos pos) {
         return pos != null && WaterFreezeManager.get().ownsPosition(pos);
@@ -61,9 +69,10 @@ public final class SeasonComposition {
         if (world == null || pos == null || current == null) {
             return current;
         }
-        if (ownsSnow(pos) && current.isOf(Blocks.SNOW)) {
+        if (current.isOf(Blocks.SNOW) && (ownsSnow(pos) || wasSeasonSnow(pos))) {
             BlockState original = SeasonSnowManager.get().sessionOriginalState(pos);
-            BlockState base = original != null ? original : Blocks.AIR.getDefaultState();
+            BlockState base = original != null && !original.isOf(Blocks.SNOW)
+                    ? original : Blocks.AIR.getDefaultState();
             diag("capture-snow", pos, current, base, null);
             return base;
         }
