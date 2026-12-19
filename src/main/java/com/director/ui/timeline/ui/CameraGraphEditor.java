@@ -1,5 +1,6 @@
 package com.director.ui.timeline.ui;
 
+import com.director.export.video.VideoExportManager;
 import com.director.i18n.DirectorI18n;
 import com.director.i18n.DirectorLang;
 import com.director.timeline.model.TimelineModel;
@@ -11,6 +12,7 @@ import com.director.timeline.playback.camera.CameraCurveChannels;
 import com.director.timeline.playback.camera.TimelineCameraController;
 import com.director.timeline.playback.camera.TimelineCameraPathManager;
 import com.director.ui.theme.Icons;
+import com.director.ui.theme.UITheme;
 import com.director.ui.timeline.commands.AddAutomationKeyframeCommand;
 import com.director.ui.timeline.commands.AddCameraPathKeyframeCommand;
 import com.director.ui.timeline.commands.ApplyCameraKeyframeEasingCommand;
@@ -83,7 +85,17 @@ public final class CameraGraphEditor {
     private enum Drag { NONE, VALUE, IN, OUT, MARQUEE, PAN }
 
     private int channelIndex;
+    private final String[] channelLabels = buildInitialChannelLabels();
     private final EnumSet<CameraCurveChannels> hiddenChannels = EnumSet.noneOf(CameraCurveChannels.class);
+
+    private static String[] buildInitialChannelLabels() {
+        String[] labels = new String[CHANNELS.length + 1];
+        labels[0] = "All";
+        for (int i = 0; i < CHANNELS.length; i++) {
+            labels[i + 1] = CHANNELS[i].label();
+        }
+        return labels;
+    }
     private final EnumSet<CameraCurveChannels> lockedChannels = EnumSet.noneOf(CameraCurveChannels.class);
 
     private Drag drag = Drag.NONE;
@@ -121,8 +133,30 @@ public final class CameraGraphEditor {
     private float viewStart;
     private float viewSpan = 1f;
 
+    private void cancelEditDrag() {
+        if (drag != Drag.PAN) {
+            drag = Drag.NONE;
+        }
+        dragKey = null;
+        dragChannel = null;
+        marqueeActive = false;
+    }
+
+    private void cancelAllDrags() {
+        drag = Drag.NONE;
+        dragKey = null;
+        dragChannel = null;
+        marqueeActive = false;
+        panChannel = null;
+    }
+
     public void render(TimelineModel model, TimelineCommandHistory history, float visibleStart, float visibleEnd) {
         if (model == null || history == null) return;
+        boolean exporting = VideoExportManager.getInstance().isExporting();
+        if (exporting) {
+            cancelEditDrag();
+        }
+
         float externalStart = Math.max(0f, visibleStart);
         float externalSpan = Math.max(MIN_TIME_SPAN, visibleEnd - externalStart);
         if (hasCustomTimeView) {
@@ -135,6 +169,10 @@ public final class CameraGraphEditor {
 
         TimelineTrack track = activeTrack(model);
         if (track == null) {
+            cancelAllDrags();
+            selectedKeys.clear();
+            selectedChannel = null;
+            contextMenuKey = null;
             ImGui.textDisabled(DirectorI18n.translate(DirectorLang.Timeline.CAMERA_GRAPH_EMPTY));
             return;
         }
@@ -144,12 +182,16 @@ public final class CameraGraphEditor {
         if (selectedKeys.isEmpty()) {
             selectedChannel = null;
         }
+        if (contextMenuKey != null && !keys.contains(contextMenuKey)) {
+            contextMenuKey = null;
+        }
 
-        renderToolbar(keys, model.getDuration());
+        renderToolbar(keys, model.getDuration(), track.isLocked(), exporting);
         renderChannelToggles();
 
         List<CameraCurveChannels> activeChannels = resolveVisibleChannels();
         if (activeChannels.isEmpty()) {
+            cancelAllDrags();
             ImGui.textDisabled("所有通道已隐藏，请点击上方眼睛图标显示通道");
             return;
         }
@@ -164,8 +206,10 @@ public final class CameraGraphEditor {
         float plotH = Math.max(20f, ImGui.getContentRegionAvailY());
         ImGui.invisibleButton("##cameraPlot", plotW, plotH);
 
-        float gutterW = plotW >= MIN_PLOT_W_FOR_GUTTER ? AXIS_GUTTER_W : 0f;
-        float rulerH = plotH >= 64f ? TIME_RULER_H : 0f;
+        float gutterW = plotW >= UITheme.scaled(MIN_PLOT_W_FOR_GUTTER) ? UITheme.scaled(AXIS_GUTTER_W) : 0f;
+        float rulerH = plotH >= UITheme.scaled(64f)
+                ? Math.max(UITheme.scaled(TIME_RULER_H), ImGui.getTextLineHeight() + UITheme.scaled(4f))
+                : 0f;
         float curveX = plotX + gutterW;
         float curveY = plotY + rulerH;
         float curveW = Math.max(16f, plotW - gutterW);
@@ -178,9 +222,20 @@ public final class CameraGraphEditor {
         // 先处理视图快捷键、缩放平移与交互，保证本帧即呈现最新状态
         boolean plotHovered = ImGui.isItemHovered();
         handleViewNavigation(plotHovered, keys, model.getDuration(), sampler, activeChannels, curveX, curveY, curveW, laneH, samples);
-        if (plotHovered || drag != Drag.NONE) {
+        if (!exporting && !track.isLocked() && !selectedKeys.isEmpty()
+                && (plotHovered || ImGui.isWindowFocused()) && !ImGui.getIO().getWantTextInput()
+                && (selectedChannel == null || !lockedChannels.contains(selectedChannel))
+                && ImGui.isKeyPressed(GLFW.GLFW_KEY_DELETE)) {
+            List<CameraKeyframe> toDelete = new ArrayList<>(selectedKeys);
+            selectedKeys.clear();
+            selectedChannel = null;
+            for (CameraKeyframe key : toDelete) {
+                remove(history, model, track, key);
+            }
+        }
+        if (!exporting && (plotHovered || drag != Drag.NONE)) {
             interact(history, model, track, sampler, keys, activeChannels, curveX, curveY, curveW, laneH, samples);
-        } else {
+        } else if (exporting || (!plotHovered && drag == Drag.NONE)) {
             hoveredTarget = null;
             hoveredChannel = null;
         }
@@ -196,62 +251,65 @@ public final class CameraGraphEditor {
 
         ImDrawList draw = ImGui.getWindowDrawList();
         draw.pushClipRect(plotX, plotY, plotX + plotW, plotY + plotH, true);
-
-        draw.addRectFilled(plotX, plotY, plotX + plotW, plotY + plotH, COL_BG_PLOT);
-        if (gutterW > 0f) {
-            draw.addRectFilled(plotX, curveY, curveX, plotY + plotH, COL_BG_GUTTER);
-        }
-        if (rulerH > 0f) {
-            draw.addRectFilled(plotX, plotY, plotX + plotW, curveY, COL_BG_RULER);
-            draw.addLine(plotX, curveY, plotX + plotW, curveY, COL_LANE_SEP, 1f);
-        }
-
-        drawTimeGrid(draw, curveX, plotY, curveY, curveW, curveH, rulerH);
-
-        if (gutterW > 0f) {
-            draw.addLine(curveX, plotY, curveX, plotY + plotH, COL_LANE_SEP, 1f);
-        }
-
-        float playhead = model.getCurrentTime();
-        for (int lane = 0; lane < lanes; lane++) {
-            CameraCurveChannels channel = activeChannels.get(lane);
-            float laneTop = curveY + lane * laneH;
-            if (lane > 0) {
-                draw.addLine(plotX, laneTop, plotX + plotW, laneTop, COL_LANE_SEP, 1f);
+        try {
+            draw.addRectFilled(plotX, plotY, plotX + plotW, plotY + plotH, COL_BG_PLOT);
+            if (gutterW > 0f) {
+                draw.addRectFilled(plotX, curveY, curveX, plotY + plotH, COL_BG_GUTTER);
             }
-            drawLane(draw, sampler, keys, channel, plotX, gutterW, curveX, laneTop, curveW, laneH, playhead, samples);
+            if (rulerH > 0f) {
+                draw.addRectFilled(plotX, plotY, plotX + plotW, curveY, COL_BG_RULER);
+                draw.addLine(plotX, curveY, plotX + plotW, curveY, COL_LANE_SEP, 1f);
+            }
+
+            drawTimeGrid(draw, curveX, plotY, curveY, curveW, curveH, rulerH);
+
+            if (gutterW > 0f) {
+                draw.addLine(curveX, plotY, curveX, plotY + plotH, COL_LANE_SEP, 1f);
+            }
+
+            float playhead = model.getCurrentTime();
+            for (int lane = 0; lane < lanes; lane++) {
+                CameraCurveChannels channel = activeChannels.get(lane);
+                float laneTop = curveY + lane * laneH;
+                if (lane > 0) {
+                    draw.addLine(plotX, laneTop, plotX + plotW, laneTop, COL_LANE_SEP, 1f);
+                }
+                drawLane(draw, sampler, keys, channel, plotX, gutterW, curveX, laneTop, curveW, laneH, playhead, samples);
+            }
+
+            if (rulerH > 0f && playhead >= viewStart && playhead <= viewStart + viewSpan) {
+                float playX = toX(curveX, curveW, playhead);
+                float triHalfW = UITheme.scaled(4f);
+                float triH = UITheme.scaled(7f);
+                draw.addTriangleFilled(
+                    playX - triHalfW, curveY - triH,
+                    playX + triHalfW, curveY - triH,
+                    playX, curveY,
+                    COL_WHITE
+                );
+            }
+
+            // 框选矩形
+            if (drag == Drag.MARQUEE && marqueeActive) {
+                float x1 = Math.min(marqueeStartX, marqueeCurX);
+                float y1 = Math.min(marqueeStartY, marqueeCurY);
+                float x2 = Math.max(marqueeStartX, marqueeCurX);
+                float y2 = Math.max(marqueeStartY, marqueeCurY);
+                draw.addRectFilled(x1, y1, x2, y2, COL_MARQUEE_FILL, 1.5f);
+                draw.addRect(x1, y1, x2, y2, COL_MARQUEE_BORDER, 1.5f);
+            }
+
+            // 拖动时的实时"时间 / 数值"浮动读数
+            if ((drag == Drag.VALUE || drag == Drag.IN || drag == Drag.OUT) && dragKey != null && dragChannel != null) {
+                drawDragReadout(draw, plotX, plotY, plotW, plotH, dragKey, dragChannel, drag, dragValue);
+            }
+        } finally {
+            draw.popClipRect();
         }
 
-        if (rulerH > 0f && playhead >= viewStart && playhead <= viewStart + viewSpan) {
-            float playX = toX(curveX, curveW, playhead);
-            draw.addTriangleFilled(
-                playX - 4f, curveY - 7f,
-                playX + 4f, curveY - 7f,
-                playX, curveY,
-                COL_WHITE
-            );
-        }
+        renderEasingContextMenu(history, model, track, keys, exporting);
 
-        // 框选矩形
-        if (drag == Drag.MARQUEE && marqueeActive) {
-            float x1 = Math.min(marqueeStartX, marqueeCurX);
-            float y1 = Math.min(marqueeStartY, marqueeCurY);
-            float x2 = Math.max(marqueeStartX, marqueeCurX);
-            float y2 = Math.max(marqueeStartY, marqueeCurY);
-            draw.addRectFilled(x1, y1, x2, y2, COL_MARQUEE_FILL, 1.5f);
-            draw.addRect(x1, y1, x2, y2, COL_MARQUEE_BORDER, 1.5f);
-        }
-
-        // 拖动时的实时"时间 / 数值"浮动读数
-        if ((drag == Drag.VALUE || drag == Drag.IN || drag == Drag.OUT) && dragKey != null && dragChannel != null) {
-            drawDragReadout(draw, plotX, plotY, plotW, plotH, dragKey, dragChannel, drag, dragValue);
-        }
-
-        draw.popClipRect();
-
-        renderEasingContextMenu(history, model, track, keys);
-
-        if (drag != Drag.NONE && drag != Drag.PAN && ImGui.isMouseReleased(ImGuiMouseButton.Left)) {
+        if (!exporting && drag != Drag.NONE && drag != Drag.PAN && ImGui.isMouseReleased(ImGuiMouseButton.Left)) {
             if (drag == Drag.MARQUEE) {
                 finishMarqueeSelection(sampler, keys, activeChannels, curveX, curveY, curveW, laneH, samples);
             } else {
@@ -264,23 +322,24 @@ public final class CameraGraphEditor {
         }
     }
 
-    private void renderToolbar(List<CameraKeyframe> keys, float duration) {
-        String[] labels = new String[CHANNELS.length + 1];
-        labels[0] = DirectorI18n.translate(DirectorLang.Timeline.CAMERA_GRAPH_ALL);
-        for (int i = 0; i < CHANNELS.length; i++) labels[i + 1] = CHANNELS[i].label();
-        channelIndex = Math.clamp(channelIndex, 0, labels.length - 1);
+    private void renderToolbar(List<CameraKeyframe> keys, float duration, boolean trackLocked, boolean exporting) {
+        channelLabels[0] = DirectorI18n.translate(DirectorLang.Timeline.CAMERA_GRAPH_ALL);
+        channelIndex = Math.clamp(channelIndex, 0, channelLabels.length - 1);
 
-        ImGui.setNextItemWidth(110f);
-        if (ImGui.beginCombo("##cameraChannel", labels[channelIndex])) {
-            for (int i = 0; i < labels.length; i++) {
-                if (ImGui.selectable(labels[i], i == channelIndex)) {
-                    channelIndex = i;
-                    if (i > 0) {
-                        hiddenChannels.remove(CHANNELS[i - 1]);
+        ImGui.setNextItemWidth(UITheme.scaled(110f));
+        if (ImGui.beginCombo("##cameraChannel", channelLabels[channelIndex])) {
+            try {
+                for (int i = 0; i < channelLabels.length; i++) {
+                    if (ImGui.selectable(channelLabels[i], i == channelIndex)) {
+                        channelIndex = i;
+                        if (i > 0) {
+                            hiddenChannels.remove(CHANNELS[i - 1]);
+                        }
                     }
                 }
+            } finally {
+                ImGui.endCombo();
             }
-            ImGui.endCombo();
         }
 
         ImGui.sameLine();
@@ -296,65 +355,87 @@ public final class CameraGraphEditor {
             resetView();
         }
         if (ImGui.isItemHovered()) {
-            ImGui.setTooltip("复位视图并恢复跟随主时间线 (快捷键 Home)\n滚轮缩放时间 | Ctrl+滚轮缩放纵轴 | 中键平移");
+            ImGui.setTooltip("复位视图并恢复跟随主时间线 (快捷键 Home)\n滚轮缩放时间 | Ctrl+滚轮缩放纵轴 | 中键平移 | Delete 删除选中 | Esc 取消");
         }
 
-        if (!selectedKeys.isEmpty()) {
+        if (exporting) {
             ImGui.sameLine();
-            ImGui.textDisabled(String.format(Locale.ROOT, "已选 %d 帧（右键设缓动）", selectedKeys.size()));
+            ImGui.textDisabled(Icons.LOCK + " 导出锁定");
+        } else if (trackLocked) {
+            ImGui.sameLine();
+            ImGui.textDisabled(Icons.LOCK + " 轨道已锁定");
+        } else if (!selectedKeys.isEmpty()) {
+            ImGui.sameLine();
+            ImGui.textDisabled(String.format(Locale.ROOT, "已选 %d 帧（右键设缓动 / Delete 删除）", selectedKeys.size()));
         }
     }
 
     private void renderChannelToggles() {
+        float windowRightX = ImGui.getWindowPosX() + ImGui.getWindowContentRegionMaxX();
+        float groupGap = UITheme.scaled(6f);
+        float innerGap = UITheme.scaled(1f);
+        float framePadX = ImGui.getStyle().getFramePaddingX();
+        float iconBtnsW = ImGui.calcTextSize(Icons.VISIBLE).x + ImGui.calcTextSize(Icons.LOCK).x + framePadX * 4f + innerGap * 2f;
+
         for (int i = 0; i < CHANNELS.length; i++) {
             CameraCurveChannels ch = CHANNELS[i];
             boolean visible = !hiddenChannels.contains(ch);
             boolean locked = lockedChannels.contains(ch);
-            if (i > 0) {
-                ImGui.sameLine(0f, 6f);
+            float groupW = ImGui.calcTextSize(ch.label()).x + framePadX * 2f + iconBtnsW;
+            if (i > 0 && ImGui.getItemRectMaxX() + groupGap + groupW <= windowRightX) {
+                ImGui.sameLine(0f, groupGap);
             }
 
             // 通道名（点击快速切换单通道/全部）
             int labelCol = visible ? color(ch) : 0xFF666C7A;
             ImGui.pushStyleColor(ImGuiCol.Text, labelCol);
-            if (ImGui.smallButton(ch.label() + "##chSolo_" + ch.name())) {
-                int targetIndex = ch.ordinal() + 1;
-                if (channelIndex == targetIndex) {
-                    channelIndex = 0;
-                } else {
-                    channelIndex = targetIndex;
-                    hiddenChannels.remove(ch);
-                }
-            }
-            ImGui.popStyleColor();
-
-            ImGui.sameLine(0f, 1f);
-            ImGui.pushStyleColor(ImGuiCol.Text, visible ? COL_TEXT_LABEL : 0xFF646A78);
-            if (ImGui.smallButton((visible ? Icons.VISIBLE : Icons.INVISIBLE) + "##chVis_" + ch.name())) {
-                if (visible) {
-                    hiddenChannels.add(ch);
-                    if (channelIndex == ch.ordinal() + 1) {
+            try {
+                if (ImGui.smallButton(ch.label() + "##chSolo_" + ch.name())) {
+                    int targetIndex = ch.ordinal() + 1;
+                    if (channelIndex == targetIndex) {
                         channelIndex = 0;
+                    } else {
+                        channelIndex = targetIndex;
+                        hiddenChannels.remove(ch);
                     }
-                } else {
-                    hiddenChannels.remove(ch);
                 }
+            } finally {
+                ImGui.popStyleColor();
             }
-            ImGui.popStyleColor();
+
+            ImGui.sameLine(0f, innerGap);
+            ImGui.pushStyleColor(ImGuiCol.Text, visible ? COL_TEXT_LABEL : 0xFF646A78);
+            try {
+                if (ImGui.smallButton((visible ? Icons.VISIBLE : Icons.INVISIBLE) + "##chVis_" + ch.name())) {
+                    if (visible) {
+                        hiddenChannels.add(ch);
+                        if (channelIndex == ch.ordinal() + 1) {
+                            channelIndex = 0;
+                        }
+                    } else {
+                        hiddenChannels.remove(ch);
+                    }
+                }
+            } finally {
+                ImGui.popStyleColor();
+            }
             if (ImGui.isItemHovered()) {
                 ImGui.setTooltip(visible ? "隐藏 " + ch.label() + " 通道" : "显示 " + ch.label() + " 通道");
             }
 
-            ImGui.sameLine(0f, 1f);
+            ImGui.sameLine(0f, innerGap);
             ImGui.pushStyleColor(ImGuiCol.Text, locked ? 0xFF66CCFF : 0xFF7B8394);
-            if (ImGui.smallButton((locked ? Icons.LOCK : Icons.UNLOCK) + "##chLock_" + ch.name())) {
-                if (locked) {
-                    lockedChannels.remove(ch);
-                } else {
-                    lockedChannels.add(ch);
+            try {
+                if (ImGui.smallButton((locked ? Icons.LOCK : Icons.UNLOCK) + "##chLock_" + ch.name())) {
+                    if (locked) {
+                        lockedChannels.remove(ch);
+                    } else {
+                        lockedChannels.add(ch);
+                    }
                 }
+            } finally {
+                ImGui.popStyleColor();
             }
-            ImGui.popStyleColor();
             if (ImGui.isItemHovered()) {
                 ImGui.setTooltip(locked ? "解锁 " + ch.label() + " 通道" : "锁定 " + ch.label() + " 通道（防止误改）");
             }
@@ -383,9 +464,16 @@ public final class CameraGraphEditor {
                                       float curveX, float curveY, float curveW, float laneH, int samples) {
         ImGuiIO io = ImGui.getIO();
 
-        // 快捷键 F（适配全部）与 Home（复位）
+        // 快捷键 F（适配全部）、Home（复位）与 Esc（取消拖动或清空选区）
         if ((plotHovered || ImGui.isWindowFocused()) && !io.getWantTextInput()) {
-            if (ImGui.isKeyPressed(GLFW.GLFW_KEY_F)) {
+            if (ImGui.isKeyPressed(GLFW.GLFW_KEY_ESCAPE)) {
+                if (drag != Drag.NONE) {
+                    cancelAllDrags();
+                } else if (!selectedKeys.isEmpty()) {
+                    selectedKeys.clear();
+                    selectedChannel = null;
+                }
+            } else if (ImGui.isKeyPressed(GLFW.GLFW_KEY_F)) {
                 fitAllView(keys, duration);
             } else if (ImGui.isKeyPressed(GLFW.GLFW_KEY_HOME)) {
                 resetView();
@@ -486,11 +574,15 @@ public final class CameraGraphEditor {
     }
 
     private void renderEasingContextMenu(TimelineCommandHistory history, TimelineModel model,
-                                         TimelineTrack track, List<CameraKeyframe> keys) {
+                                         TimelineTrack track, List<CameraKeyframe> keys, boolean exporting) {
         if (!ImGui.beginPopup(EASING_POPUP_ID)) {
             return;
         }
         try {
+            if (exporting) {
+                ImGui.textDisabled("视频导出中，曲线编辑已锁定");
+                return;
+            }
             if (track.isLocked() || (contextMenuChannel != null && lockedChannels.contains(contextMenuChannel))) {
                 ImGui.textDisabled("通道或轨道已锁定");
                 return;
@@ -498,6 +590,10 @@ public final class CameraGraphEditor {
             List<CameraKeyframe> targets = selectedKeys.isEmpty() && contextMenuKey != null
                     ? List.of(contextMenuKey)
                     : new ArrayList<>(selectedKeys);
+            if (targets.isEmpty()) {
+                ImGui.textDisabled("无可编辑的关键帧");
+                return;
+            }
             ImGui.textDisabled(String.format(Locale.ROOT, "缓动预设（%d 帧）", targets.size()));
             ImGui.separator();
             for (ApplyCameraKeyframeEasingCommand.EasingPreset preset : ApplyCameraKeyframeEasingCommand.EasingPreset.values()) {
@@ -512,13 +608,16 @@ public final class CameraGraphEditor {
 
     private void drawTimeGrid(ImDrawList draw, float curveX, float plotY, float curveY,
                               float curveW, float curveH, float rulerH) {
-        int targetTicks = Math.max(2, (int) (curveW / 85f));
+        int targetTicks = Math.max(2, (int) (curveW / UITheme.scaled(85f)));
         float majorStep = chooseNiceStep(viewSpan, targetTicks);
         if (majorStep <= 0f || !Float.isFinite(majorStep)) return;
 
         float minorStep = majorStep * 0.5f;
         float firstMinor = (float) Math.ceil(viewStart / minorStep) * minorStep;
         float viewEnd = viewStart + viewSpan;
+        float tickH = UITheme.scaled(4f);
+        float labelPadX = UITheme.scaled(3f);
+        float labelPadY = Math.max(1f, (rulerH - ImGui.getTextLineHeight()) * 0.5f);
 
         for (float t = firstMinor; t <= viewEnd + minorStep * 0.01f; t += minorStep) {
             float tx = toX(curveX, curveW, t);
@@ -527,9 +626,9 @@ public final class CameraGraphEditor {
             boolean isMajor = ratio < 0.02f;
             draw.addLine(tx, curveY, tx, curveY + curveH, isMajor ? COL_GRID_MAJOR : COL_GRID_MINOR, 1f);
             if (isMajor && rulerH > 0f) {
-                draw.addLine(tx, curveY - 4f, tx, curveY, COL_TEXT_TICK, 1f);
+                draw.addLine(tx, curveY - tickH, tx, curveY, COL_TEXT_TICK, 1f);
                 String tickLabel = formatTimeTick(t, majorStep);
-                draw.addText(tx + 3f, plotY + 2f, COL_TEXT_TICK, tickLabel);
+                draw.addText(tx + labelPadX, plotY + labelPadY, COL_TEXT_TICK, tickLabel);
             }
         }
     }
@@ -546,6 +645,7 @@ public final class CameraGraphEditor {
 
         // 2. 自适应采样平滑曲线
         draw.pushClipRect(curveX, y, curveX + w, y + h, true);
+        try {
         float previousX = curveX;
         float previousY = toY(y, h, range, valueAt(sampler, channel, viewStart));
         for (int i = 1; i <= samples; i++) {
@@ -591,17 +691,20 @@ public final class CameraGraphEditor {
             }
 
             if (isDraggingKey) {
-                draw.addCircleFilled(kx, ky, 5.5f, COL_DRAG_DOT);
-                draw.addCircle(kx, ky, 5.5f, COL_WHITE, 0, 1.8f);
+                float r = UITheme.scaled(5.5f);
+                draw.addCircleFilled(kx, ky, r, COL_DRAG_DOT);
+                draw.addCircle(kx, ky, r, COL_WHITE, 0, UITheme.scaled(1.8f));
             } else if (isSelected) {
-                draw.addCircleFilled(kx, ky, 5.2f, chColor);
-                draw.addCircle(kx, ky, 5.2f, COL_WHITE, 0, 1.8f);
+                float r = UITheme.scaled(5.2f);
+                draw.addCircleFilled(kx, ky, r, chColor);
+                draw.addCircle(kx, ky, r, COL_WHITE, 0, UITheme.scaled(1.8f));
             } else if (isHoveredKey) {
-                draw.addCircleFilled(kx, ky, 5.0f, chColor);
-                draw.addCircle(kx, ky, 5.8f, 0xCCFFFFFF, 0, 1.2f);
+                draw.addCircleFilled(kx, ky, UITheme.scaled(5.0f), chColor);
+                draw.addCircle(kx, ky, UITheme.scaled(5.8f), 0xCCFFFFFF, 0, UITheme.scaled(1.2f));
             } else {
-                draw.addCircleFilled(kx, ky, 3.8f, chColor);
-                draw.addCircle(kx, ky, 3.8f, COL_KEY_OUTLINE, 0, 1.0f);
+                float r = UITheme.scaled(3.8f);
+                draw.addCircleFilled(kx, ky, r, chColor);
+                draw.addCircle(kx, ky, r, COL_KEY_OUTLINE, 0, UITheme.scaled(1.0f));
             }
         }
 
@@ -611,14 +714,16 @@ public final class CameraGraphEditor {
             float playX = toX(curveX, w, playhead);
             float playY = toY(y, h, range, playValue);
             draw.addLine(playX, y, playX, y + h, COL_PLAYHEAD, 1f);
-            draw.addCircleFilled(playX, playY, 3.2f, chColor);
-            draw.addCircle(playX, playY, 3.6f, COL_WHITE, 0, 1.1f);
+            draw.addCircleFilled(playX, playY, UITheme.scaled(3.2f), chColor);
+            draw.addCircle(playX, playY, UITheme.scaled(3.6f), COL_WHITE, 0, UITheme.scaled(1.1f));
         }
 
         // 5. 通道名与当前播放头数值徽章（锁定时附加锁标识）
         String badgeLabel = locked ? Icons.LOCK + " " + channel.label() : channel.label();
         drawChannelBadge(draw, curveX, y, chColor, badgeLabel, playValue);
-        draw.popClipRect();
+        } finally {
+            draw.popClipRect();
+        }
     }
 
     private void drawValueGrid(ImDrawList draw, float plotX, float gutterW, float curveX,
@@ -680,16 +785,16 @@ public final class CameraGraphEditor {
         ImVec2 labelSize = ImGui.calcTextSize(label);
         ImVec2 totalSize = ImGui.calcTextSize(combined);
 
-        float bx = curveX + 6f;
-        float by = y + 3f;
-        float padX = 5f;
-        float padY = 2f;
-        float accentW = 3f;
+        float bx = curveX + UITheme.scaled(6f);
+        float by = y + UITheme.scaled(3f);
+        float padX = UITheme.scaled(5f);
+        float padY = UITheme.scaled(2f);
+        float accentW = UITheme.scaled(3f);
         float bw = accentW + padX + totalSize.x + padX;
         float bh = totalSize.y + padY * 2f;
 
-        draw.addRectFilled(bx, by, bx + bw, by + bh, COL_BADGE_BG, 2f);
-        draw.addRectFilled(bx, by, bx + accentW, by + bh, chColor, 1f);
+        draw.addRectFilled(bx, by, bx + bw, by + bh, COL_BADGE_BG, UITheme.scaled(2f));
+        draw.addRectFilled(bx, by, bx + accentW, by + bh, chColor, UITheme.scaled(1f));
         float textX = bx + accentW + padX;
         float textY = by + padY;
         draw.addText(textX, textY, COL_TEXT_LABEL, label);
@@ -700,16 +805,18 @@ public final class CameraGraphEditor {
                             Range range, float time, float value, boolean hovered, boolean dragging) {
         float hx = toX(x, w, time);
         float hy = toY(y, h, range, value);
-        draw.addLine(kx, ky, hx, hy, dragging ? COL_WHITE : COL_HANDLE_LINE, dragging ? 1.5f : 1.1f);
+        draw.addLine(kx, ky, hx, hy, dragging ? COL_WHITE : COL_HANDLE_LINE, UITheme.scaled(dragging ? 1.5f : 1.1f));
         if (dragging) {
-            draw.addCircleFilled(hx, hy, 4.5f, COL_DRAG_DOT);
-            draw.addCircle(hx, hy, 4.5f, COL_WHITE, 0, 1.5f);
+            float r = UITheme.scaled(4.5f);
+            draw.addCircleFilled(hx, hy, r, COL_DRAG_DOT);
+            draw.addCircle(hx, hy, r, COL_WHITE, 0, UITheme.scaled(1.5f));
         } else if (hovered) {
-            draw.addCircleFilled(hx, hy, 4.2f, COL_HANDLE_DOT);
-            draw.addCircle(hx, hy, 4.2f, COL_WHITE, 0, 1.3f);
+            float r = UITheme.scaled(4.2f);
+            draw.addCircleFilled(hx, hy, r, COL_HANDLE_DOT);
+            draw.addCircle(hx, hy, r, COL_WHITE, 0, UITheme.scaled(1.3f));
         } else {
-            draw.addCircleFilled(hx, hy, 3.2f, COL_BG_PLOT);
-            draw.addCircle(hx, hy, 3.5f, COL_HANDLE_DOT, 0, 1.5f);
+            draw.addCircleFilled(hx, hy, UITheme.scaled(3.2f), COL_BG_PLOT);
+            draw.addCircle(hx, hy, UITheme.scaled(3.5f), COL_HANDLE_DOT, 0, UITheme.scaled(1.5f));
         }
     }
 
@@ -728,18 +835,20 @@ public final class CameraGraphEditor {
                 : String.format(Locale.ROOT, "%s  T %.2fs / V %s", tag, key.getTime(), formatReadoutValue(value));
         ImVec2 textSize = ImGui.calcTextSize(text);
 
-        float accentW = 3f;
-        float padX = 6f;
-        float padY = 3f;
+        float accentW = UITheme.scaled(3f);
+        float padX = UITheme.scaled(6f);
+        float padY = UITheme.scaled(3f);
+        float margin = UITheme.scaled(4f);
         float bw = accentW + padX + textSize.x + padX;
         float bh = textSize.y + padY * 2f;
 
-        float bx = Math.clamp(ImGui.getMousePosX() + 12f, plotX + 4f, Math.max(plotX + 4f, plotX + plotW - bw - 4f));
-        float by = Math.clamp(ImGui.getMousePosY() - bh - 10f, plotY + 4f, Math.max(plotY + 4f, plotY + plotH - bh - 4f));
+        float bx = Math.clamp(ImGui.getMousePosX() + UITheme.scaled(12f), plotX + margin, Math.max(plotX + margin, plotX + plotW - bw - margin));
+        float by = Math.clamp(ImGui.getMousePosY() - bh - UITheme.scaled(10f), plotY + margin, Math.max(plotY + margin, plotY + plotH - bh - margin));
 
-        draw.addRectFilled(bx, by, bx + bw, by + bh, COL_READOUT_BG, 3f);
-        draw.addRect(bx, by, bx + bw, by + bh, COL_READOUT_BORDER, 3f);
-        draw.addRectFilled(bx, by, bx + accentW, by + bh, color(channel), 1f);
+        float rounding = UITheme.scaled(3f);
+        draw.addRectFilled(bx, by, bx + bw, by + bh, COL_READOUT_BG, rounding);
+        draw.addRect(bx, by, bx + bw, by + bh, COL_READOUT_BORDER, rounding);
+        draw.addRectFilled(bx, by, bx + accentW, by + bh, color(channel), UITheme.scaled(1f));
         draw.addText(bx + accentW + padX, by + padY, COL_WHITE, text);
     }
 
@@ -916,6 +1025,8 @@ public final class CameraGraphEditor {
         float delta = value - dragStartValue;
         drag = Drag.NONE;
         dragKey = null;
+        dragChannel = null;
+        if (VideoExportManager.getInstance().isExporting()) return;
         if (key == null || channel == null || kind == Drag.NONE || !Float.isFinite(value)) return;
         TimelineTrack track = ownerTrack(model, key);
         if (track == null || track.isLocked() || lockedChannels.contains(channel)) return;
@@ -951,7 +1062,7 @@ public final class CameraGraphEditor {
     private Target pick(List<CameraKeyframe> keys, CameraCurveChannels channel, float x, float y, float w, float h,
                         Range range, float mouseX, float mouseY) {
         Target best = null;
-        double bestDistance = 9.0;
+        double bestDistance = UITheme.scaled(9.0f);
         for (int i = 0; i < keys.size(); i++) {
             CameraKeyframe key = keys.get(i);
             double keyDistance = Math.hypot(mouseX - toX(x, w, key.getTime()), mouseY - toY(y, h, range, pointValue(key, channel)));
