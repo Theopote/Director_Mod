@@ -204,7 +204,10 @@ public class PropertiesPanel extends AbstractPanel implements ICommandsAware {
         OrbitPathClipPropertyAdapter previous = orbitInspector;
         orbitInspector = null;
         boolean exporting = VideoExportManager.getInstance().isExporting();
-        if (exporting) ImGui.beginDisabled();
+        if (exporting) {
+            InlineNotice.drawReason("视频导出进行中，属性面板暂不可编辑");
+            ImGui.beginDisabled();
+        }
         try {
             renderInspector();
         } finally {
@@ -255,8 +258,16 @@ public class PropertiesPanel extends AbstractPanel implements ICommandsAware {
                 if (ad != null) {
                     currentSelection = target;
                     currentAdapter = ad;
-                    UITheme.title(ad.getAdapterName());
-                    ad.renderProperties(target, PropertyAdapterContext.of(1f, false));
+                    try {
+                        UITheme.title(ad.getAdapterName());
+                        if (ad.renderProperties(target, PropertyAdapterContext.of(1f, false))) {
+                            var timelineModel = DirectorServices.get().containerTimeline().getTimelineModel();
+                            if (timelineModel != null) timelineModel.markDirty();
+                        }
+                    } catch (Exception e) {
+                        LOGGER.error("[PropertiesPanel] 渲染 TOOL 属性时出错", e);
+                        renderErrorMessage(e);
+                    }
                     return;
                 }
             }
@@ -317,38 +328,59 @@ public class PropertiesPanel extends AbstractPanel implements ICommandsAware {
         UITheme.title(tr(DirectorLang.Properties.Overview.TITLE));
 
         if (model == null) {
-            ImGui.textDisabled(tr(DirectorLang.Properties.AdapterActor.Project.TIMELINE_NOT_READY));
+            InlineNotice.draw(InlineNotice.Level.INFO, tr(DirectorLang.Properties.AdapterActor.Project.TIMELINE_NOT_READY));
             return;
         }
 
-        long cameras = model.getTracks().stream().filter(track -> track.getType() == TrackType.CAMERA).count();
-        PropertyRow.value(tr(DirectorLang.Properties.Overview.DURATION),
-                tr(DirectorLang.Properties.Overview.SECONDS, model.getDuration()));
-        PropertyRow.value(tr(DirectorLang.Properties.Overview.CAMERAS), Long.toString(cameras));
-        PropertyRow.value(tr(DirectorLang.Properties.Overview.ACTORS), Integer.toString(actors.size()));
-        PropertyRow.value(tr(DirectorLang.Properties.Overview.TRACKS), Integer.toString(model.getTrackCount()));
-        var lastSaved = model.getLastTimelineSave();
-        PropertyRow.value(tr(DirectorLang.Properties.Overview.LAST_SAVE),
-                lastSaved == null ? tr(DirectorLang.Properties.Overview.NEVER_SAVED)
-                        : SAVE_TIME.format(lastSaved.atZone(ZoneId.systemDefault())));
+        if (com.director.ui.properties.Card.begin("properties.project.overview", tr(DirectorLang.Properties.Overview.TITLE))) {
+            long cameras = model.getTracks().stream().filter(track -> track.getType() == TrackType.CAMERA).count();
+            PropertyRow.value(tr(DirectorLang.Properties.Overview.DURATION),
+                    tr(DirectorLang.Properties.Overview.SECONDS, model.getDuration()));
+            PropertyRow.value(tr(DirectorLang.Properties.Overview.CAMERAS), Long.toString(cameras));
+            PropertyRow.value(tr(DirectorLang.Properties.Overview.ACTORS), Integer.toString(actors.size()));
+            PropertyRow.value(tr(DirectorLang.Properties.Overview.TRACKS), Integer.toString(model.getTrackCount()));
+            var lastSaved = model.getLastTimelineSave();
+            PropertyRow.value(tr(DirectorLang.Properties.Overview.LAST_SAVE),
+                    lastSaved == null ? tr(DirectorLang.Properties.Overview.NEVER_SAVED)
+                            : SAVE_TIME.format(lastSaved.atZone(ZoneId.systemDefault())));
+        }
+        com.director.ui.properties.Card.end();
 
-        UITheme.separator();
         boolean busy = model.isPlaying() || model.isScrubbing();
         var timeline = commands == null ? null : commands.timeline();
-        ImGui.beginDisabled(busy || timeline == null);
-        if (ImGui.button(tr(DirectorLang.Properties.Overview.NEW_CAMERA))) {
-            if (timeline != null) {
-                timeline.addCameraTrack(CameraPathType.CUSTOM);
+        IPropertyAdapter<?> adapter = PropertyAdapterRegistry.getAdapterFor("ACTOR_PROJECT");
+        ActorProjectPropertyAdapter actorProject = adapter instanceof ActorProjectPropertyAdapter ap ? ap : null;
+        boolean openCreateActor = false;
+
+        if (com.director.ui.properties.Card.begin("properties.project.actions", "快捷创建")) {
+            if (busy) {
+                InlineNotice.drawReason(model.isPlaying() ? "播放进行中，暂不可创建轨道或演员" : "正在拖动播放头，暂不可创建轨道或演员");
+            }
+            float spx = ImGui.getStyle().getItemSpacing().x;
+            float btnH = UITheme.Spacing.BUTTON_HEIGHT;
+            float btnW = actorProject != null
+                    ? Math.max(UITheme.scaled(80f), (ImGui.getContentRegionAvailX() - spx) * 0.5f)
+                    : -1f;
+
+            ImGui.beginDisabled(busy || timeline == null);
+            if (ImGui.button(tr(DirectorLang.Properties.Overview.NEW_CAMERA), btnW, btnH)) {
+                if (timeline != null) {
+                    timeline.addCameraTrack(CameraPathType.CUSTOM);
+                }
+            }
+            ImGui.endDisabled();
+
+            if (actorProject != null) {
+                ImGui.sameLine();
+                ImGui.beginDisabled(busy);
+                openCreateActor = ImGui.button(tr(DirectorLang.Properties.AdapterActor.Project.ADD_ACTOR), btnW, btnH);
+                ImGui.endDisabled();
             }
         }
-        ImGui.endDisabled();
+        com.director.ui.properties.Card.end();
 
-        IPropertyAdapter<?> adapter = PropertyAdapterRegistry.getAdapterFor("ACTOR_PROJECT");
-        if (adapter instanceof ActorProjectPropertyAdapter actorProject) {
-            ImGui.beginDisabled(busy);
-            boolean add = ImGui.button(tr(DirectorLang.Properties.AdapterActor.Project.ADD_ACTOR));
-            ImGui.endDisabled();
-            actorProject.renderCreateActorDialog(add);
+        if (actorProject != null) {
+            actorProject.renderCreateActorDialog(openCreateActor);
         }
     }
 
@@ -433,11 +465,8 @@ public class PropertiesPanel extends AbstractPanel implements ICommandsAware {
     }
 
     private void renderObjectTypeHeader() {
-        if (currentAdapter != null) {
-            // 适配器名称（带图标）
-            String adapterName = currentAdapter.getAdapterName();
-            UITheme.title(adapterName);
-        } else if (currentSelection != null) {
+        // 各专用适配器均自行渲染 UITheme.title(...)，此处仅在无适配器时显示回退类型标签，避免顶部双标题重复
+        if (currentAdapter == null && currentSelection != null) {
             String typeName = currentSelection.getClass().getSimpleName();
             UITheme.label(tr(DirectorLang.Properties.OBJECT_LABEL, typeName), UITheme.DarkTheme.TEXT);
             UITheme.separator();
@@ -448,93 +477,82 @@ public class PropertiesPanel extends AbstractPanel implements ICommandsAware {
      * 渲染无适配器消息
      */
     private void renderNoAdapterMessage() {
-        //UITheme.spacingLarge();
         UITheme.title(Icons.WARNING + " " + tr(DirectorLang.Properties.NO_ADAPTER_TITLE));
-        
+        if (currentSelection == null) {
+            InlineNotice.draw(InlineNotice.Level.WARNING, tr(DirectorLang.Properties.NO_ADAPTER_MESSAGE, "null"));
+            return;
+        }
+
         String typeName = currentSelection.getClass().getSimpleName();
         String fullClassName = currentSelection.getClass().getName();
-        
+
         InlineNotice.draw(InlineNotice.Level.WARNING,
-            tr(DirectorLang.Properties.NO_ADAPTER_MESSAGE, typeName));
-        
-        UITheme.separator();
-        
-        ImGui.text(Icons.PACKAGE + " " + tr(DirectorLang.Properties.OBJECT_INFO));
-        ImGui.indent();
-        ImGui.bullet(); ImGui.text(tr(DirectorLang.Properties.CLASS_NAME, typeName));
-        ImGui.bullet(); ImGui.text(tr(DirectorLang.Properties.FULL_CLASS_NAME, fullClassName));
-        ImGui.bullet(); ImGui.text(tr(DirectorLang.Properties.PACKAGE_NAME, currentSelection.getClass().getPackageName()));
-        ImGui.unindent();
-        
-        UITheme.separator();
-        
-        ImGui.text(Icons.LIGHTBULB + " " + tr(DirectorLang.Properties.SOLUTION));
-        ImGui.indent();
-        ImGui.text(Icons.PLUS + " " + tr(DirectorLang.Properties.CREATE_ADAPTER));
-        ImGui.indent();
-        ImGui.bulletText(tr(DirectorLang.Properties.CREATE_ADAPTER_IMPL));
-        ImGui.bulletText(tr(DirectorLang.Properties.CREATE_ADAPTER_REGISTER));
-        ImGui.unindent();
-        
-        ImGui.text(Icons.SETTINGS + " " + tr(DirectorLang.Properties.USE_GENERIC_ADAPTER));
-        ImGui.indent();
-        ImGui.bulletText(tr(DirectorLang.Properties.USE_GENERIC_ENSURE));
-        ImGui.bulletText(tr(DirectorLang.Properties.USE_GENERIC_INIT));
-        ImGui.unindent();
-        ImGui.unindent();
-        
-        UITheme.separator();
-        
-        if (ImGui.button(Icons.SEARCH + " " + tr(DirectorLang.Properties.VIEW_REGISTRY), 200, 25)) {
-            LOGGER.info("[PropertiesPanel] 注册表状态:\n{}", 
-                PropertyAdapterRegistry.getDebugInfo());
+                tr(DirectorLang.Properties.NO_ADAPTER_MESSAGE, typeName));
+
+        if (com.director.ui.properties.Card.begin("properties.no_adapter.info", tr(DirectorLang.Properties.OBJECT_INFO))) {
+            PropertyRow.value("类型", typeName);
+            PropertyRow.value("包名", currentSelection.getClass().getPackageName());
+            ImGui.textDisabled(fullClassName);
+        }
+        com.director.ui.properties.Card.end();
+
+        if (com.director.ui.properties.Card.begin("properties.no_adapter.solution", tr(DirectorLang.Properties.SOLUTION), false)) {
+            ImGui.textWrapped(Icons.PLUS + " " + tr(DirectorLang.Properties.CREATE_ADAPTER));
+            ImGui.bulletText(tr(DirectorLang.Properties.CREATE_ADAPTER_IMPL));
+            ImGui.bulletText(tr(DirectorLang.Properties.CREATE_ADAPTER_REGISTER));
+            UITheme.spacingSmall();
+            ImGui.textWrapped(Icons.SETTINGS + " " + tr(DirectorLang.Properties.USE_GENERIC_ADAPTER));
+            ImGui.bulletText(tr(DirectorLang.Properties.USE_GENERIC_ENSURE));
+            ImGui.bulletText(tr(DirectorLang.Properties.USE_GENERIC_INIT));
+        }
+        com.director.ui.properties.Card.end();
+
+        if (ImGui.button(Icons.SEARCH + " " + tr(DirectorLang.Properties.VIEW_REGISTRY), -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
+            LOGGER.info("[PropertiesPanel] 注册表状态:\n{}",
+                    PropertyAdapterRegistry.getDebugInfo());
         }
         if (ImGui.isItemHovered()) {
             ImGui.setTooltip(tr(DirectorLang.Properties.VIEW_REGISTRY_TOOLTIP));
         }
     }
-    
+
     /**
      * 渲染错误消息
      */
     private void renderErrorMessage(Exception e) {
-        //UITheme.spacingLarge();
         UITheme.title(Icons.ERROR + " " + tr(DirectorLang.Properties.RENDER_ERROR_TITLE));
-        
         InlineNotice.draw(InlineNotice.Level.ERROR, tr(DirectorLang.Properties.RENDER_ERROR_MESSAGE));
-        
-        UITheme.separator();
-        
-        ImGui.text(Icons.CLIPBOARD + " " + tr(DirectorLang.Properties.ERROR_DETAILS));
-        ImGui.indent();
-        ImGui.bullet(); ImGui.text(tr(DirectorLang.Properties.EXCEPTION_TYPE, e.getClass().getSimpleName()));
-        ImGui.bullet(); ImGui.text(tr(DirectorLang.Properties.ERROR_MESSAGE,
-                e.getMessage() != null ? e.getMessage() : tr(DirectorLang.Properties.NO_MESSAGE)));
-        ImGui.unindent();
-        
-        if (ImGui.collapsingHeader(Icons.SEARCH + " " + tr(DirectorLang.Properties.STACK_TRACE))) {
-            ImGui.indent();
-            StackTraceElement[] stackTrace = e.getStackTrace();
-            for (int i = 0; i < Math.min(stackTrace.length, 10); i++) {
-                ImGui.bulletText(stackTrace[i].toString());
-            }
-            if (stackTrace.length > 10) {
-                ImGui.text(tr(DirectorLang.Properties.STACK_TRACE_MORE, stackTrace.length - 10));
-            }
-            ImGui.unindent();
+
+        if (com.director.ui.properties.Card.begin("properties.error.details", tr(DirectorLang.Properties.ERROR_DETAILS))) {
+            PropertyRow.value("异常类型", e.getClass().getSimpleName());
+            String msg = e.getMessage() != null ? e.getMessage() : tr(DirectorLang.Properties.NO_MESSAGE);
+            ImGui.textWrapped(tr(DirectorLang.Properties.ERROR_MESSAGE, msg));
         }
-        
-        UITheme.separator();
-        
-        ImGui.text(Icons.LIGHTBULB + " " + tr(DirectorLang.Properties.SUGGESTIONS));
-        ImGui.indent();
-        ImGui.bulletText(tr(DirectorLang.Properties.SUGGEST_CHECK_PROPERTIES));
-        ImGui.bulletText(tr(DirectorLang.Properties.SUGGEST_CHECK_LOG));
-        ImGui.bulletText(tr(DirectorLang.Properties.SUGGEST_CHECK_ADAPTER));
-        ImGui.bulletText(tr(DirectorLang.Properties.SUGGEST_RESELECT));
-        ImGui.unindent();
-        
-        if (ImGui.button(Icons.REFRESH + " " + tr(DirectorLang.Properties.CLEAR_SELECTION_RETRY), 150, 25)) {
+        com.director.ui.properties.Card.end();
+
+        if (com.director.ui.properties.Card.begin("properties.error.stack", tr(DirectorLang.Properties.STACK_TRACE), false)) {
+            StackTraceElement[] stackTrace = e.getStackTrace();
+            if (ImGui.beginChild("##properties_error_stack", 0f, UITheme.scaled(160f), true)) {
+                for (int i = 0; i < Math.min(stackTrace.length, 15); i++) {
+                    ImGui.bulletText(stackTrace[i].toString());
+                }
+                if (stackTrace.length > 15) {
+                    ImGui.textDisabled(tr(DirectorLang.Properties.STACK_TRACE_MORE, stackTrace.length - 15));
+                }
+            }
+            ImGui.endChild();
+        }
+        com.director.ui.properties.Card.end();
+
+        if (com.director.ui.properties.Card.begin("properties.error.suggestions", tr(DirectorLang.Properties.SUGGESTIONS), false)) {
+            ImGui.bulletText(tr(DirectorLang.Properties.SUGGEST_CHECK_PROPERTIES));
+            ImGui.bulletText(tr(DirectorLang.Properties.SUGGEST_CHECK_LOG));
+            ImGui.bulletText(tr(DirectorLang.Properties.SUGGEST_CHECK_ADAPTER));
+            ImGui.bulletText(tr(DirectorLang.Properties.SUGGEST_RESELECT));
+        }
+        com.director.ui.properties.Card.end();
+
+        if (ImGui.button(Icons.REFRESH + " " + tr(DirectorLang.Properties.CLEAR_SELECTION_RETRY), -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
             DirectorServices.get().uiSelection().clearSelection();
             updateSelection(null);
         }
