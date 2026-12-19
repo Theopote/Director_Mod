@@ -97,6 +97,6 @@ WorldRenderer → WeatherParticleController：清空预览粒子池（不开放�
 
 | 项 | 值 |
 |----|----|
-| 构建 | `.\gradlew.bat test build` → （提交前执行） |
-| 最终 commit SHA | （提交后回填） |
+| 构建 | `.\gradlew.bat test build` → **BUILD SUCCESSFUL** |
+| 最终 commit SHA | `93bda3f626ab6dc8a5340bff01e7eb348f21fb96` |
 | 结论 | Phase 2.6.5.3-A 交付；停止；**不**进入 2.6.5.3-B |
