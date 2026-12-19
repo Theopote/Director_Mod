@@ -338,6 +338,10 @@ public final class VideoRenderPipeline {
         if (settings.cameraTrackName != null && !settings.cameraTrackName.isBlank()
                 && !settings.cameraTrackName.equals(track.getName()))
             throw new IllegalStateException("Selected timeline camera track changed");
+        // DIR-032-02: surface relative clips that lack a deterministic entry before rendering starts.
+        ExportCameraEntryPreflight.blockingIssue(track).ifPresent(reason -> {
+            throw new IllegalStateException(reason);
+        });
         return track;
     }
 

@@ -217,7 +217,8 @@ public final class CameraTrackSampler {
      * @param clip 时间（秒）
      * @return 如果成功采样则返回 CameraSample，否则返回 empty
      */
-    private static boolean hasExplicitEntry(CameraPathClip clip) {
+    /** Package-visible for export preflight / tests (DIR-032-02). */
+    static boolean hasExplicitEntry(CameraPathClip clip) {
         if (clip instanceof RecordedPathClip || clip instanceof CustomPathClip || clip instanceof com.director.timeline.model.camera.path.FollowPathClip) return true;
         if(clip instanceof com.director.timeline.model.camera.path.DollyPathClip value)
             return !value.isAlignStartToCurrentPosition() && value.getStartPosition()!=null && value.getDollyDirection()!=null;
@@ -228,6 +229,17 @@ public final class CameraTrackSampler {
                     && value.getRadiusMode()==com.director.timeline.model.camera.path.OrbitPathClip.RadiusMode.ABSOLUTE
                     && value.getStartAngleMode()==com.director.timeline.model.camera.path.OrbitPathClip.StartAngleMode.CUSTOM;
         return false;
+    }
+
+    /**
+     * Relative Dolly/Crane/Orbit that need a deterministic predecessor, cut seed, or fixed anchor
+     * before offline export (DIR-032-02). Explicit anchors and self-contained clips return false.
+     */
+    public static boolean needsRelativeDeterministicEntry(CameraPathClip clip) {
+        if (clip == null || hasExplicitEntry(clip)) return false;
+        return clip instanceof com.director.timeline.model.camera.path.DollyPathClip
+                || clip instanceof com.director.timeline.model.camera.path.CranePathClip
+                || clip instanceof com.director.timeline.model.camera.path.OrbitPathClip;
     }
 
     void setScheduledEntry(boolean scheduled, CameraSample seed) {
@@ -459,27 +471,38 @@ public final class CameraTrackSampler {
                     yaw = (float) Math.toDegrees(Math.atan2(-direction.x, direction.z));
                     pitch = (float) Math.toDegrees(Math.asin(clampedY));
                 } else {
-                    // lookAt 为 null：锁定片段入口朝向，保持 Dolly/Crane 构图
+                    // lookAt 为 null：锁定片段入口朝向，保持 Dolly/Crane 构图。
+                    // DIR-032-01: lastSample is preview continuity only — never an unconditional
+                    // deterministic/export orientation source (order/history must not change yaw/pitch).
                     if (activePathClip == entryOrientationClip) {
                         yaw = entryOrientationYaw;
                         pitch = entryOrientationPitch;
-                    } else if (lastSample != null) {
-                        yaw = lastSample.yaw();
-                        pitch = lastSample.pitch();
-                    } else if (!keyframes.isEmpty()) {
-                        Optional<CameraSample> keyframeSample = pathManager.sample(timeSeconds);
-                        if (keyframeSample.isPresent()) {
-                            CameraSample kfSample = keyframeSample.get();
-                            cachedKeyframeSample = kfSample;
-                            yaw = kfSample.yaw();
-                            pitch = kfSample.pitch();
+                    } else {
+                        CameraPathEnterContext rebound = resolvePathClipEnterContext(activePathClip);
+                        if (rebound != null) {
+                            entryOrientationClip = activePathClip;
+                            entryOrientationYaw = rebound.yaw;
+                            entryOrientationPitch = rebound.pitch;
+                            yaw = rebound.yaw;
+                            pitch = rebound.pitch;
+                        } else if (allowRuntimeSeed && lastSample != null) {
+                            yaw = lastSample.yaw();
+                            pitch = lastSample.pitch();
+                        } else if (!keyframes.isEmpty()) {
+                            Optional<CameraSample> keyframeSample = pathManager.sample(timeSeconds);
+                            if (keyframeSample.isPresent()) {
+                                CameraSample kfSample = keyframeSample.get();
+                                cachedKeyframeSample = kfSample;
+                                yaw = kfSample.yaw();
+                                pitch = kfSample.pitch();
+                            } else {
+                                yaw = 0f;
+                                pitch = 0f;
+                            }
                         } else {
                             yaw = 0f;
                             pitch = 0f;
                         }
-                    } else {
-                        yaw = 0f;
-                        pitch = 0f;
                     }
                 }
 
