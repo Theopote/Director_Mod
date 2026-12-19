@@ -181,7 +181,7 @@ VideoExportManager.start()
 
 ## 10. 最终 Commit SHA
 
-（提交后回填）
+- **实现与测试提交**：`aaf93fadb38fbe7d85101cfd00d32e7537876ec5`
 
 ---
 
