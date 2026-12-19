@@ -21,7 +21,8 @@ import java.util.function.Consumer;
 
 /** A confirmed selection, scoped to one integrated server and one dimension. */
 public final class DeleteWorldBlocksCommand implements ContainerCommand {
-    public static final int LIMIT = 4096;
+    /** Sync world delete cap — high enough for typical large containers, still bounded. */
+    public static final int LIMIT = 32768;
     private final ContainerManager manager;
     private final List<Container> roots;
     private final Map<UUID, Member> members = new LinkedHashMap<>();

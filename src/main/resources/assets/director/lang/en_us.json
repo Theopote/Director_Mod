@@ -3553,7 +3553,7 @@
   "gui.director.container.erase.empty": "No blocks to delete. Use Release instead.",
   "gui.director.container.erase.blocked": "Show and unlock containers, unbind timeline clips and wait for updates. Demolition containers can only be released.",
   "gui.director.container.erase.dimension": "World or dimension mismatch. Operation rejected.",
-  "gui.director.container.erase.limit": "Select up to 4096 blocks per operation.",
+  "gui.director.container.erase.limit": "Select up to 32768 blocks per operation.",
   "gui.director.container.erase.conflict": "Block, snapshot, ownership or inventory conflict. Operation rejected.",
   "gui.director.container.erase.unloaded": "Blocks out of bounds or chunks not loaded.",
   "gui.director.container.erase.busy": "Server busy. Operation did not start.",

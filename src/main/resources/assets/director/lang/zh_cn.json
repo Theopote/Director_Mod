@@ -3553,7 +3553,7 @@
   "gui.director.container.erase.empty": "没有可删除的方块。请使用释放容器。",
   "gui.director.container.erase.blocked": "请先显示并解锁容器、解除时间线控制并等待可见性更新。拆除容器仅支持释放。",
   "gui.director.container.erase.dimension": "世界或维度不匹配，操作已拒绝。",
-  "gui.director.container.erase.limit": "单次最多删除 4096 个方块，请分批选择。",
+  "gui.director.container.erase.limit": "单次最多删除 32768 个方块，请分批选择。",
   "gui.director.container.erase.conflict": "方块、快照、归属或物品内容有冲突，操作已拒绝。",
   "gui.director.container.erase.unloaded": "方块超出边界或区块尚未加载。",
   "gui.director.container.erase.busy": "服务器忙，操作未开始。",
