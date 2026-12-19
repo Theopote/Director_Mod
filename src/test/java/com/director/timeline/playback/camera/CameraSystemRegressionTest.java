@@ -735,11 +735,22 @@ class CameraSystemRegressionTest {
     }
 
     @Test void emptyExportTrackReleasesOwnerInsteadOfExportingOldShot() {
+        // Truly empty track — must not keep a stale preview pose under export ownership.
+        var empty = new TimelineTrack("Empty", TrackType.CAMERA);
+        var controller=TimelineCameraController.getInstance(); controller.init(model(empty));
+        CameraRuntime.getInstance().setOwner(CameraRuntime.Owner.TIMELINE);
+        assertThrows(IllegalStateException.class, () -> controller.applySampleForExport(6));
+        assertTrue(CameraRuntime.getInstance().isPlayerOwner());
+    }
+
+    @Test void exportPastClipEndHoldsLastDeterministicPose() {
+        // DIR-046-01 scenario C: shot [0,5) holds through t=6.
         var controller=TimelineCameraController.getInstance(); controller.init(model(shot("A",100)));
         controller.previewAt(1);
         assertTrue(CameraRuntime.getInstance().isTimelineOwner());
-        assertThrows(IllegalStateException.class, () -> controller.applySampleForExport(6));
-        assertTrue(CameraRuntime.getInstance().isPlayerOwner());
+        controller.applySampleForExport(6);
+        assertTrue(CameraRuntime.getInstance().isTimelineOwner());
+        assertEquals(100, CameraRuntime.getInstance().getCurrentSample().position().x, 1e-2);
     }
     @Test void playerExportReleasesStaticPreviewWithoutMovingPlayer() {
         var controller=TimelineCameraController.getInstance(); controller.init(model(shot("A",100)));

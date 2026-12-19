@@ -409,7 +409,8 @@ public final class CameraTrackSampler {
                 entryOrientationClip = activePathClip;
                 entryOrientationYaw = ctx.yaw;
                 entryOrientationPitch = ctx.pitch;
-            } else if (LOGGER.isWarnEnabled()) {
+            } else if (!hasExplicitEntry(activePathClip) && LOGGER.isWarnEnabled()) {
+                // Custom/Recorded/Follow are self-contained — missing enter context is not an error.
                 LOGGER.warn("[CameraTrackSampler] 无法解析 PathClip 进入上下文: {} @ {}s",
                         activePathClip.getClass().getSimpleName(), timeSeconds);
             }

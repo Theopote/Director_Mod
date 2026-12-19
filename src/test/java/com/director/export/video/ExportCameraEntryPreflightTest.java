@@ -272,6 +272,78 @@ class ExportCameraEntryPreflightTest {
         var track = new TimelineTrack("cam", TrackType.CAMERA);
         track.addCameraPathClip(new CranePathClip("Crane", 5, 10));
         assertTrue(ExportCameraEntryPreflight.blockingIssue(track, 5f, 10f).isPresent());
-        assertTrue(ExportCameraEntryPreflight.blockingIssue(track, 0f, 4f).isEmpty());
+        // Leading gap would hold the crane start — but relative crane has no deterministic start.
+        assertTrue(ExportCameraEntryPreflight.blockingIssue(track, 0f, 4f).isPresent());
+    }
+
+    @Test
+    void coveragePreflightAllowsCameraEndingBeforeProjectEnd() {
+        var track = new TimelineTrack("cam", TrackType.CAMERA);
+        var custom = new CustomPathClip("A", 0, 53.8f);
+        custom.addKeyframe(key(0, 0));
+        custom.addKeyframe(key(53.7f, 10));
+        track.addCameraPathClip(custom);
+        assertTrue(ExportCameraEntryPreflight.blockingIssue(track, 0f, 54.73f, 30).isEmpty());
+    }
+
+    @Test
+    void coveragePreflightAllowsMidGapHold() {
+        var track = new TimelineTrack("cam", TrackType.CAMERA);
+        var a = new CustomPathClip("A", 0, 4);
+        a.addKeyframe(key(0, 0));
+        a.addKeyframe(key(3.9f, 10));
+        var b = new CustomPathClip("B", 6, 10);
+        b.addKeyframe(key(6, 100));
+        b.addKeyframe(key(9.9f, 110));
+        track.addCameraPathClip(a);
+        track.addCameraPathClip(b);
+        assertTrue(ExportCameraEntryPreflight.blockingIssue(track, 0f, 10f, 30).isEmpty());
+    }
+
+    @Test
+    void coveragePreflightRejectsEmptyTrack() {
+        var track = new TimelineTrack("cam", TrackType.CAMERA);
+        var issue = ExportCameraEntryPreflight.blockingIssue(track, 0f, 5f);
+        assertTrue(issue.isPresent());
+        assertTrue(issue.get().contains("no camera clips"));
+    }
+
+    @Test
+    void coveragePreflightReportsTrackTimeAndAdvice() {
+        var track = new TimelineTrack("cam", TrackType.CAMERA);
+        track.addCameraPathClip(relativeDolly("Relative", 0, 2));
+        var issue = ExportCameraEntryPreflight.blockingIssue(track, 0f, 2f).orElseThrow();
+        assertTrue(issue.contains("track='cam'"));
+        assertTrue(issue.contains("time="));
+        assertTrue(issue.contains("Fix") || issue.contains("anchor") || issue.contains("preceding"));
+    }
+
+    @Test
+    void customRangeEntirelyInTailHoldPasses() {
+        var track = new TimelineTrack("cam", TrackType.CAMERA);
+        var custom = new CustomPathClip("A", 0, 4);
+        custom.addKeyframe(key(0, 0));
+        custom.addKeyframe(key(3.9f, 10));
+        track.addCameraPathClip(custom);
+        var model = model(track);
+        var settings = trackSettings(4.5f, 8f);
+        assertTrue(ExportCameraEntryPreflight.blockingIssue(model, settings, 30f).isEmpty());
+    }
+
+    @Test
+    void pngStillInTailHoldPasses() {
+        var track = new TimelineTrack("cam", TrackType.CAMERA);
+        var custom = new CustomPathClip("A", 0, 4);
+        custom.addKeyframe(key(0, 0));
+        custom.addKeyframe(key(3.9f, 10));
+        track.addCameraPathClip(custom);
+        var model = model(track);
+        var settings = new VideoExportSettings();
+        settings.cameraMode = VideoExportSettings.CAMERA_TRACK;
+        settings.cameraTrackIndex = 0;
+        settings.cameraTrackName = "cam";
+        settings.format = VideoExportSettings.FORMAT_PNG_STILL;
+        settings.stillTime = 7.5f;
+        assertTrue(ExportCameraEntryPreflight.blockingIssue(model, settings, 30f).isEmpty());
     }
 }

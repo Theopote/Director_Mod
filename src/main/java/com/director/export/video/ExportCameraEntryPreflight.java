@@ -15,11 +15,12 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * DIR-032-02 / DIR-033: Reject relative camera clips that cannot be sampled without a player pose.
+ * DIR-032 / DIR-033 / DIR-046-02: Reject camera-track exports that cannot be sampled
+ * deterministically across the actual export window.
  *
- * <p>Runs once per export task (not per frame). Scopes checks to the actual export time window while
- * still allowing predecessors outside that window to supply deterministic entry. Uses the same
- * track-level keyframes and {@link CameraTrackSampler#sampleSnapshot} rules as export sampling.
+ * <p>Runs once per export task (not per frame). Shares coverage-hold semantics with
+ * {@link ExportCameraCoverage} / {@code TimelineCameraController.applySampleForExport}.
+ * Must finish before FFmpeg, audio encode, or world capture.
  */
 public final class ExportCameraEntryPreflight {
     private static final AtomicInteger INVOCATIONS = new AtomicInteger();
@@ -76,7 +77,7 @@ public final class ExportCameraEntryPreflight {
                     : identity.getMessage());
         }
         float[] range = resolveExportRange(settings, timelineDuration);
-        return blockingIssue(track, range[0], range[1]);
+        return blockingIssue(track, range[0], range[1], settings.fps);
     }
 
     /**
@@ -96,19 +97,24 @@ public final class ExportCameraEntryPreflight {
         return blockingIssue(track, 0f, end <= 0f ? Float.MAX_VALUE : end);
     }
 
-    /**
-     * Check relative clips that can be active in {@code [rangeStart, rangeEnd)} (still: single time).
-     * Predecessors before {@code rangeStart} remain available through snapshot entry resolution.
-     */
+    /** Defaults to 30 fps probe density when settings are unavailable. */
     public static Optional<String> blockingIssue(TimelineTrack track, float rangeStart, float rangeEnd) {
+        return blockingIssue(track, rangeStart, rangeEnd, 30);
+    }
+
+    /**
+     * Validate relative-entry clips and full coverage (including hold regions) for
+     * {@code [rangeStart, rangeEnd]} (still: single time).
+     */
+    public static Optional<String> blockingIssue(TimelineTrack track, float rangeStart, float rangeEnd,
+                                                 int fps) {
         if (track == null || track.getType() != TrackType.CAMERA) {
             return Optional.empty();
         }
         if (track.isMuted()) {
-            return Optional.of("Selected camera track is muted");
-        }
-        if (!track.hasCameraPathClips()) {
-            return Optional.empty();
+            return Optional.of(formatIssue(track, null, rangeStart, -1,
+                    "Selected camera track is muted",
+                    "Unmute the camera track, or choose another camera track for export."));
         }
         if (!Float.isFinite(rangeStart) || !Float.isFinite(rangeEnd) || rangeStart < 0f) {
             return Optional.of("Invalid export range for camera entry preflight");
@@ -118,9 +124,42 @@ public final class ExportCameraEntryPreflight {
             return Optional.of("Invalid export range for camera entry preflight");
         }
 
+        boolean hasPathClips = track.hasCameraPathClips();
         List<CameraKeyframe> keyframes = collectTrackCameraKeyframes(track);
+        if (!hasPathClips && keyframes.isEmpty()) {
+            return Optional.of(formatIssue(track, null, rangeStart, -1,
+                    "Selected camera track has no camera clips or keyframes",
+                    "Add a camera path clip covering the export range."));
+        }
+
         var probe = new CameraTrackSampler();
 
+        // 1) Relative clips that need deterministic entry (DIR-032/033).
+        Optional<String> relative = relativeEntryIssue(track, keyframes, probe, rangeStart, rangeEnd, still);
+        if (relative.isPresent()) {
+            return relative;
+        }
+
+        // 2) Coverage across the export window (DIR-046-02), including hold gaps.
+        if (hasPathClips) {
+            Optional<String> coverage = coverageIssue(track, keyframes, probe, rangeStart, rangeEnd, fps);
+            if (coverage.isPresent()) {
+                return coverage;
+            }
+        }
+
+        return Optional.empty();
+    }
+
+    static void requireOrThrow(TimelineModel model, VideoExportSettings settings, float timelineDuration) {
+        blockingIssue(model, settings, timelineDuration).ifPresent(reason -> {
+            throw new IllegalStateException(reason);
+        });
+    }
+
+    private static Optional<String> relativeEntryIssue(TimelineTrack track, List<CameraKeyframe> keyframes,
+                                                       CameraTrackSampler probe, float rangeStart,
+                                                       float rangeEnd, boolean still) {
         for (CameraPathClip clip : track.getCameraPathClips()) {
             if (clip == null || !clip.isEnabled() || clip.getEndTime() <= clip.getStartTime()) {
                 continue;
@@ -132,26 +171,80 @@ public final class ExportCameraEntryPreflight {
                 continue;
             }
             float probeTime = probeTime(clip, rangeStart, rangeEnd, still);
-            // Covered / inactive at the probe: formal sampling will not use this clip there.
             if (track.findActivePathClip(probeTime) != clip) {
                 continue;
             }
             if (probe.sampleSnapshot(track, keyframes, probeTime).isEmpty()) {
-                String name = clip.getName() == null || clip.getName().isBlank()
-                        ? clip.getClass().getSimpleName()
-                        : clip.getName();
-                return Optional.of("Camera clip '" + name
-                        + "' has no deterministic entry for export. "
-                        + "Fix its start anchor in the inspector, or place a preceding shot / cut.");
+                String name = clipName(clip);
+                return Optional.of(formatIssue(track, name, probeTime, -1,
+                        "Camera clip '" + name + "' has no deterministic entry for export",
+                        "Fix its start anchor in the inspector, or place a preceding shot / cut."));
             }
         }
         return Optional.empty();
     }
 
-    static void requireOrThrow(TimelineModel model, VideoExportSettings settings, float timelineDuration) {
-        blockingIssue(model, settings, timelineDuration).ifPresent(reason -> {
-            throw new IllegalStateException(reason);
-        });
+    private static Optional<String> coverageIssue(TimelineTrack track, List<CameraKeyframe> keyframes,
+                                                  CameraTrackSampler probe, float rangeStart,
+                                                  float rangeEnd, int fps) {
+        List<Float> probes = ExportCameraCoverage.coverageProbeTimes(track, rangeStart, rangeEnd, fps);
+        int frameIndex = 0;
+        for (Float time : probes) {
+            if (time == null || !Float.isFinite(time)) {
+                continue;
+            }
+            if (!ExportCameraCoverage.canResolve(probe, track, keyframes, time)) {
+                String clipLabel = activeOrNeighborClipName(track, time);
+                String reason = track.findActivePathClip(time) != null
+                        ? "Camera sample unavailable inside clip"
+                        : "Camera coverage gap cannot hold a deterministic pose";
+                String advice = track.findActivePathClip(time) != null
+                        ? "Repair the clip data or relative entry anchors around this time."
+                        : "Extend the camera clip to cover this time, or ensure the preceding/following "
+                        + "shot has a sampleable start/end pose.";
+                return Optional.of(formatIssue(track, clipLabel, time, frameIndex, reason, advice));
+            }
+            frameIndex++;
+        }
+        return Optional.empty();
+    }
+
+    private static String activeOrNeighborClipName(TimelineTrack track, float time) {
+        CameraPathClip active = track.findActivePathClip(time);
+        if (active != null) {
+            return clipName(active);
+        }
+        CameraPathClip pred = ExportCameraCoverage.latestClipEndingOnOrBefore(track, time);
+        if (pred != null) {
+            return clipName(pred);
+        }
+        CameraPathClip first = ExportCameraCoverage.earliestEnabledClip(track);
+        return first == null ? null : clipName(first);
+    }
+
+    private static String clipName(CameraPathClip clip) {
+        if (clip == null) {
+            return null;
+        }
+        return clip.getName() == null || clip.getName().isBlank()
+                ? clip.getClass().getSimpleName()
+                : clip.getName();
+    }
+
+    private static String formatIssue(TimelineTrack track, String clipName, float time, int frameIndex,
+                                      String reason, String advice) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(reason);
+        sb.append(" (track='").append(track != null ? track.getName() : "?").append('\'');
+        if (clipName != null && !clipName.isBlank()) {
+            sb.append(", clip='").append(clipName).append('\'');
+        }
+        sb.append(", time=").append(String.format(java.util.Locale.ROOT, "%.3f", time)).append('s');
+        if (frameIndex >= 0) {
+            sb.append(", probe#").append(frameIndex);
+        }
+        sb.append("). ").append(advice);
+        return sb.toString();
     }
 
     /** Half-open window overlap, or exact still time inside the clip. */
@@ -161,7 +254,6 @@ public final class ExportCameraEntryPreflight {
             return clip.isActiveAt(rangeStart)
                     || (rangeStart == clip.getEndTime() && clip.getEndTime() > clip.getStartTime());
         }
-        // Overlap of [start,end) with export [rangeStart, rangeEnd)
         return clip.getStartTime() < rangeEnd && clip.getEndTime() > rangeStart;
     }
 
@@ -172,13 +264,11 @@ public final class ExportCameraEntryPreflight {
             if (clip.isActiveAt(rangeStart)) {
                 return rangeStart;
             }
-            // Endpoint hold: sample just inside the clip that ends at the still time.
             return Math.nextDown(clipEnd);
         }
         float windowStart = Math.max(clipStart, rangeStart);
         float windowEnd = Math.min(clipEnd, rangeEnd);
         if (!(windowEnd > windowStart)) {
-            // Degenerate overlap at a boundary — probe just inside the clip if possible.
             return clipStart < clipEnd ? Math.min(clipStart, Math.nextDown(clipEnd)) : clipStart;
         }
         float span = windowEnd - windowStart;
@@ -189,7 +279,6 @@ public final class ExportCameraEntryPreflight {
         if (probe < windowStart) {
             probe = windowStart;
         }
-        // Keep probe inside the half-open clip interval.
         if (probe >= clipEnd) {
             probe = Math.nextDown(clipEnd);
         }

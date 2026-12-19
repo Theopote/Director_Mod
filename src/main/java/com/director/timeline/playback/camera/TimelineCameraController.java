@@ -666,12 +666,16 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         ensureCameraDataBuilt(cut);
         // Export frames are offline-deterministic — never borrow free-look entry seeds.
         sampler.setAllowRuntimeSeed(false);
-        CameraSample sample = isValidTrack(cut.track()) && !cut.track().isMuted()
-                ? sampler.sample(timeSeconds).orElse(null) : null;
-        // Path clips are [start, end). Only at the true timeline duration may we hold the
-        // last sampleable instant of the clip that ends exactly there (DIR-031-01).
-        if (sample == null) {
-            sample = holdExportEndpointSample(cut.track(), timeSeconds);
+        TimelineTrack track = cut.track();
+        CameraSample sample = null;
+        if (isValidTrack(track) && !track.isMuted()) {
+            sample = sampler.sample(timeSeconds).orElse(null);
+            // DIR-046-01: uncovered intervals hold a deterministic predecessor/successor pose.
+            if (sample == null) {
+                sample = com.director.export.video.ExportCameraCoverage
+                        .holdSample(sampler, track, collectTrackCameraKeyframes(track), timeSeconds)
+                        .orElse(null);
+            }
         }
         var runtime = CameraRuntime.getInstance();
         if (sample == null) {
@@ -686,27 +690,23 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
     }
 
     /**
-     * Hold the last sampleable camera frame when the clamped playhead lands on an exclusive
-     * path-clip end that coincides with {@link TimelineModel#getDuration()}.
-     * Mid-timeline gaps and internal clip ends must not fall back.
+     * Offline query matching {@link #applySampleForExport} coverage rules without taking ownership.
+     * Used by export preflight (DIR-046-02).
      */
-    private CameraSample holdExportEndpointSample(TimelineTrack track, float timeSeconds) {
-        if (!isValidTrack(track) || track.isMuted() || timelineModel == null) return null;
-        if (!Float.isFinite(timeSeconds) || timeSeconds <= 0f) return null;
-        float duration = timelineModel.getDuration();
-        if (!Float.isFinite(duration) || duration <= 0f) return null;
-        if (Float.compare(timeSeconds, duration) != 0) return null;
-
-        float previous = Math.nextDown(timeSeconds);
-        if (previous < 0f) return null;
-        var previousCut = resolveCameraCut(previous);
-        if (previousCut.track() != track) return null;
-
-        var clip = track.findActivePathClip(previous);
-        if (clip == null || Float.compare(clip.getEndTime(), duration) != 0) return null;
-
-        // Snapshot query — must not mutate live sampler enter/seed state for the empty instant.
-        return sampler.sampleSnapshot(track, collectTrackCameraKeyframes(track), previous).orElse(null);
+    public synchronized Optional<CameraSample> resolveExportSample(float timeSeconds) {
+        var cut = resolveCameraCut(timeSeconds);
+        ensureCameraDataBuilt(cut);
+        sampler.setAllowRuntimeSeed(false);
+        TimelineTrack track = cut.track();
+        if (!isValidTrack(track) || track.isMuted()) {
+            return Optional.empty();
+        }
+        var frames = collectTrackCameraKeyframes(track);
+        var live = sampler.sampleSnapshot(track, frames, timeSeconds);
+        if (live.isPresent()) {
+            return live;
+        }
+        return com.director.export.video.ExportCameraCoverage.holdSample(sampler, track, frames, timeSeconds);
     }
 
 

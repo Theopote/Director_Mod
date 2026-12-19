@@ -20,7 +20,10 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** DIR-031-01: export endpoint hold must not back-fill mid-timeline gaps. */
+/**
+ * DIR-031-01 / DIR-046-01: export coverage hold for timeline gaps and duration endpoints.
+ * Holds use {@link ExportCameraCoverage} snapshots — never runtime lastSample.
+ */
 class ExportCameraEndpointHoldTest {
 
     private TimelineModel model;
@@ -70,7 +73,7 @@ class ExportCameraEndpointHoldTest {
     private static CameraKeyframe key(float time, float x) {
         var k = new CameraKeyframe("k@" + time, time);
         k.setPosition(new Vector3f(x, 64, 0));
-        k.setRotation(new Vector3f(0, 0, 7)); // roll distinguishable for stability checks
+        k.setRotation(new Vector3f(0, 0, 7));
         k.setFov(55);
         return k;
     }
@@ -98,16 +101,21 @@ class ExportCameraEndpointHoldTest {
     }
 
     @Test
-    void internalClipEndWithoutFollowingShotDoesNotEndpointHold() {
-        // Duration longer than the only camera clip — t=clipEnd is NOT the timeline endpoint.
+    void cameraEndingEarlyHoldsLastPoseUntilProjectEnd() {
+        // DIR-046-01 scenario C — user failure shape (~53.8s camera / ~54.7s project).
         trackWith(custom("A", 0, 4f, 0));
         model.setDuration(10f);
         assertEquals(10f, model.getDuration(), 1e-3f);
 
-        assertThrows(IllegalStateException.class, () -> camera.applySampleForExport(4f));
-        assertThrows(IllegalStateException.class, () -> camera.applySampleForExport(4.1f));
-        // Timeline end with no clip ending there — still no hold from the earlier shot.
-        assertThrows(IllegalStateException.class, () -> camera.applySampleForExport(10f));
+        camera.applySampleForExport(4f);
+        assertEquals(10f, CameraRuntime.getInstance().getCurrentSample().position().x, 1e-2f);
+
+        camera.applySampleForExport(4.1f);
+        assertEquals(10f, CameraRuntime.getInstance().getCurrentSample().position().x, 1e-2f);
+
+        camera.applySampleForExport(10f);
+        assertEquals(10f, CameraRuntime.getInstance().getCurrentSample().position().x, 1e-2f);
+        assertEquals(7f, CameraRuntime.getInstance().getCurrentSample().roll(), 1e-3f);
     }
 
     @Test
@@ -116,18 +124,29 @@ class ExportCameraEndpointHoldTest {
         model.setDuration(1f);
 
         camera.applySampleForExport(4f);
-        // t=4 is the start of B ([start,end)), not an endpoint hold of A.
         assertEquals(200f, CameraRuntime.getInstance().getCurrentSample().position().x, 1e-2f);
     }
 
     @Test
-    void discontinuousClipEndpointHoldOnlyAtDuration() {
+    void midGapHoldsPredecessorEndPose() {
         trackWith(custom("A", 0, 4f, 0), custom("B", 6, 10f, 100));
         model.setDuration(1f);
+
+        camera.applySampleForExport(5f);
+        assertEquals(10f, CameraRuntime.getInstance().getCurrentSample().position().x, 1e-2f);
 
         VideoRenderPipeline.getInstance().prepareExportFrame(99f, trackSettings());
         assertEquals(10f, model.getCurrentTime(), 1e-4f);
         assertEquals(110f, CameraRuntime.getInstance().getCurrentSample().position().x, 1e-2f);
+    }
+
+    @Test
+    void leadingGapHoldsFirstClipStartPose() {
+        trackWith(custom("A", 2f, 8f, 50));
+        model.setDuration(1f);
+
+        camera.applySampleForExport(0.5f);
+        assertEquals(50f, CameraRuntime.getInstance().getCurrentSample().position().x, 1e-2f);
     }
 
     @Test
@@ -190,6 +209,27 @@ class ExportCameraEndpointHoldTest {
                 assertEquals(first.roll(), sample.roll(), 1e-5f);
                 assertEquals(first.fov(), sample.fov(), 1e-5f);
             }
+        }
+    }
+
+    @Test
+    void randomAndReverseSamplingMatchesForwardHold() {
+        trackWith(custom("A", 0, 53.8f, 0));
+        model.setDuration(54.73f);
+        float[] times = {53.8f, 54.0f, 54.73f, 53.9f, 54.5f};
+        CameraSample expected = null;
+        for (float t : new float[]{53.8f, 54.73f}) {
+            camera.applySampleForExport(t);
+            var sample = CameraRuntime.getInstance().getCurrentSample();
+            if (expected == null) expected = sample;
+            else {
+                assertEquals(expected.position().x, sample.position().x, 1e-4);
+                assertEquals(expected.roll(), sample.roll(), 1e-4f);
+            }
+        }
+        for (int i = times.length - 1; i >= 0; i--) {
+            camera.applySampleForExport(times[i]);
+            assertEquals(expected.position().x, CameraRuntime.getInstance().getCurrentSample().position().x, 1e-4);
         }
     }
 }
