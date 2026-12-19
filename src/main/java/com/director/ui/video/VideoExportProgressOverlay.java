@@ -80,9 +80,12 @@ public final class VideoExportProgressOverlay {
         }
 
         var viewport = ImGui.getMainViewport();
-        // 左上角轻量提示窗
-        ImGui.setNextWindowPos(viewport.getWorkPosX() + 16, viewport.getWorkPosY() + 48, ImGuiCond.Always);
-        ImGui.setNextWindowSize(420, 0, ImGuiCond.Always);
+        // 左上角轻量提示窗（高 DPI 自适应缩放）
+        ImGui.setNextWindowPos(
+                viewport.getWorkPosX() + UITheme.scaled(16f),
+                viewport.getWorkPosY() + UITheme.scaled(48f),
+                ImGuiCond.Always);
+        ImGui.setNextWindowSize(UITheme.scaled(420f), 0, ImGuiCond.Always);
 
         int flags = ImGuiWindowFlags.NoDecoration
                 | ImGuiWindowFlags.NoSavedSettings
@@ -115,20 +118,24 @@ public final class VideoExportProgressOverlay {
                 ImGui.textDisabled(DirectorI18n.translate("gui.director.video_export.progress.input_locked"));
             }
 
+            float btnH = UITheme.Spacing.BUTTON_HEIGHT;
             if (!finished) {
                 ImGui.beginDisabled(current == Status.CANCELING);
-                if (ImGui.button(current == Status.CANCELING ? DirectorI18n.translate("gui.director.video_export.progress.canceling") : Icons.CLOSE + " " + DirectorI18n.translate("gui.director.video_export.progress.cancel"))) {
+                if (ImGui.button(current == Status.CANCELING
+                        ? DirectorI18n.translate("gui.director.video_export.progress.canceling")
+                        : Icons.CLOSE + " " + DirectorI18n.translate("gui.director.video_export.progress.cancel"),
+                        0f, btnH)) {
                     if (uiManager != null && beginCancel()) uiManager.requestCancelVideoExport();
                 }
                 ImGui.endDisabled();
             } else {
                 if (current == Status.SUCCEEDED && completedOutput != null && !completedOutput.isBlank()) {
-                    if (ImGui.button(DirectorI18n.translate("gui.director.video_export.open_folder"))) {
+                    if (ImGui.button(DirectorI18n.translate("gui.director.video_export.open_folder"), 0f, btnH)) {
                         openContainingFolder(completedOutput);
                     }
                     ImGui.sameLine();
                 }
-                if (ImGui.button(Icons.CLOSE + " " + DirectorI18n.translate("gui.director.video_export.progress.close"))) {
+                if (ImGui.button(Icons.CLOSE + " " + DirectorI18n.translate("gui.director.video_export.progress.close"), 0f, btnH)) {
                     hide();
                 }
             }

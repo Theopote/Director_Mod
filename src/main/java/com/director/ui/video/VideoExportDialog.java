@@ -152,265 +152,241 @@ public final class VideoExportDialog {
         float footerReserve = UITheme.scaled(118f)
                 + (lastError != null ? UITheme.scaled(38f) : 0f)
                 + (exportingNow ? UITheme.scaled(32f) : 0f);
+        float btnH = UITheme.Spacing.BUTTON_HEIGHT;
         if (ImGui.beginChild("##video_export_scroll", 0f, -footerReserve, false)) {
+            // =============================
+            // 1. 输出与格式
+            // =============================
+            if (com.director.ui.properties.Card.begin("video_export.output", tr("output"))) {
+                float spx = ImGui.getStyle().getItemSpacing().x;
+                float browseW = UITheme.scaled(96f);
+                float pathW = Math.max(UITheme.scaled(160f), ImGui.getContentRegionAvailX() - browseW - spx);
+                ImGui.pushItemWidth(pathW);
+                String outputHint = settings.format == VideoExportSettings.FORMAT_WEBM ? tr("webm_path") : settings.isVideo() ? tr("mp4_path") : tr("png_path");
+                ImGui.inputText("##video_export_path", outputPathBuffer, ImGuiInputTextFlags.ReadOnly);
+                if (ImGui.isItemHovered() && outputPathBuffer.get() != null && !outputPathBuffer.get().isBlank()) {
+                    ImGui.setTooltip(outputPathBuffer.get());
+                }
+                ImGui.popItemWidth();
+                ImGui.sameLine();
+                if (ImGui.button(tr("browse"), browseW, btnH)) {
+                    openOutputPathDialog();
+                }
+                if (outputPathBuffer.get() == null || outputPathBuffer.get().isBlank()) {
+                    ImGui.textDisabled(outputHint);
+                }
 
-        // =============================
-        // 输出文件
-        // =============================
-        UITheme.subheading(tr("output"));
+                String[] formatOptions = { "H.264 (MP4)", tr("png_sequence"), "WebM (VP9)" };
+                if (ImGui.combo(tr("format"), formatInt, formatOptions, formatOptions.length)) {
+                    settings.format = formatInt.get() == 2 ? VideoExportSettings.FORMAT_WEBM : formatInt.get();
+                    if (settings.format != VideoExportSettings.FORMAT_PNG_SEQUENCE) {
+                        settings.resumeSequence = false;
+                        settings.exportDepth = false;
+                    }
+                    if (settings.format == VideoExportSettings.FORMAT_H264_MP4) {
+                        settings.transparentBackground = false;
+                    }
+                    syncOutputPathExtensionForFormat();
+                }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip(tr("format_hint"));
+                }
 
-        ImGui.pushItemWidth(UITheme.Spacing.INPUT_WIDTH_LARGE);
-        String outputHint = settings.format == VideoExportSettings.FORMAT_WEBM ? tr("webm_path") : settings.isVideo() ? tr("mp4_path") : tr("png_path");
-        ImGui.inputText(outputHint, outputPathBuffer, ImGuiInputTextFlags.ReadOnly);
-        ImGui.popItemWidth();
-
-        ImGui.sameLine();
-        if (ImGui.button(tr("browse"))) {
-            openOutputPathDialog();
-        }
-
-        UITheme.spacingSmall();
-
-        // =============================
-        // 分辨率 / FPS
-        // =============================
-        UITheme.subheading(tr("video_parameters"));
-
-        // 同步分辨率到 ImInt（在摄像机选择变化后，这里的值会被自动更新）
-        widthInt.set(settings.width);
-        heightInt.set(settings.height);
-        
-        ImGui.inputInt(tr("width"), widthInt);
-        ImGui.inputInt(tr("height"), heightInt);
-        
-        // 分辨率预设快捷按钮（根据当前画幅比例计算）
-        UITheme.spacingSmall();
-        ImGui.textDisabled(tr("presets"));
-        ImGui.sameLine();
-        
-        // 计算当前画幅比例（用于预设按钮）
-        float currentAspect = (settings.height > 0) ? (float) settings.width / (float) settings.height : 16f / 9f;
-        
-        // 1080p 预设
-        if (ImGui.button("1080p", 80, 0)) {
-            applyResolutionPreset(currentAspect, 1080);
-        }
-        ImGui.sameLine();
-        
-        // 2K 预设 (1440p)
-        if (ImGui.button("2K (1440p)", 100, 0)) {
-            applyResolutionPreset(currentAspect, 1440);
-        }
-        ImGui.sameLine();
-        
-        // 4K 预设 (2160p)
-        if (ImGui.button("4K (2160p)", 100, 0)) {
-            applyResolutionPreset(currentAspect, 2160);
-        }
-        
-        if (ImGui.isItemHovered()) {
-            ImGui.setTooltip(tr("preset_hint"));
-        }
-        
-        UITheme.spacingSmall();
-        ImGui.sliderInt("FPS", fpsInt.getData(), 1, 240);
-        ImGui.textDisabled(tr("offline_hint"));
-
-        settings.width = Math.max(16, widthInt.get());
-        settings.height = Math.max(16, heightInt.get());
-        settings.fps = Math.clamp(fpsInt.get(), 1, 240);
-
-        UITheme.spacingSmall();
-
-        // =============================
-        // 格式
-        // =============================
-        String[] formatOptions = { "H.264 (MP4)", tr("png_sequence"), "WebM (VP9)" };
-        if (ImGui.combo(tr("format"), formatInt, formatOptions, formatOptions.length)) {
-            settings.format = formatInt.get() == 2 ? VideoExportSettings.FORMAT_WEBM : formatInt.get();
-            if(settings.format != VideoExportSettings.FORMAT_PNG_SEQUENCE) { settings.resumeSequence=false; settings.exportDepth=false; }
-            if(settings.format == VideoExportSettings.FORMAT_H264_MP4) settings.transparentBackground=false;
-            syncOutputPathExtensionForFormat();
-        }
-        ImGui.textDisabled(tr("format_hint"));
-
-        if (settings.isVideo()) {
-            renderFFmpegStatus();
-        }
-
-        UITheme.spacingSmall();
-
-        // =============================
-        // 编码（MP4 / x264）
-        // =============================
-        if (settings.isVideo()) {
-            UITheme.subheading(tr("encoding"));
-
-            if(settings.format == VideoExportSettings.FORMAT_H264_MP4) {
-            // preset：速度 vs 压缩效率
-            String[] presetOptions = { "ultrafast", "fast", "medium", "slow" };
-            int presetIdx = 3;
-            String p = settings.x264Preset != null ? settings.x264Preset.trim().toLowerCase(Locale.ROOT) : "";
-            for (int i = 0; i < presetOptions.length; i++) {
-                if (presetOptions[i].equals(p)) {
-                    presetIdx = i;
-                    break;
+                if (settings.format == VideoExportSettings.FORMAT_PNG_SEQUENCE) {
+                    if (ImGui.checkbox(tr("resume_sequence"), settings.resumeSequence)) settings.resumeSequence = !settings.resumeSequence;
+                    if (ImGui.isItemHovered()) ImGui.setTooltip(tr("sequence_hint"));
+                    if (ImGui.checkbox(tr("depth_sequence"), settings.exportDepth)) settings.exportDepth = !settings.exportDepth;
+                    if (ImGui.isItemHovered()) ImGui.setTooltip(tr("depth_hint"));
+                }
+                if (settings.format != VideoExportSettings.FORMAT_H264_MP4) {
+                    if (ImGui.checkbox(tr("transparent_background"), settings.transparentBackground)) settings.transparentBackground = !settings.transparentBackground;
+                    if (ImGui.isItemHovered()) ImGui.setTooltip(tr("alpha_hint"));
+                }
+                if (settings.isVideo()) {
+                    renderFFmpegStatus();
                 }
             }
-            x264PresetIndexInt.set(presetIdx);
-            ImGui.combo(tr("preset_speed"), x264PresetIndexInt, presetOptions, presetOptions.length);
-            settings.x264Preset = presetOptions[Math.clamp(x264PresetIndexInt.get(), 0, presetOptions.length - 1)];
+            com.director.ui.properties.Card.end();
 
+            // =============================
+            // 2. 视频参数（分辨率 / 预设 / FPS）
+            // =============================
+            if (com.director.ui.properties.Card.begin("video_export.video", tr("video_parameters"))) {
+                widthInt.set(settings.width);
+                heightInt.set(settings.height);
+                ImGui.inputInt(tr("width"), widthInt);
+                ImGui.inputInt(tr("height"), heightInt);
+
+                float currentAspect = (settings.height > 0) ? (float) settings.width / (float) settings.height : 16f / 9f;
+                float spx = ImGui.getStyle().getItemSpacing().x;
+                float presetW = Math.max(UITheme.scaled(72f), (ImGui.getContentRegionAvailX() - spx * 2f) / 3f);
+                if (drawHighlightButton("1080p", settings.height == 1080, presetW, btnH)) {
+                    applyResolutionPreset(currentAspect, 1080);
+                }
+                if (ImGui.isItemHovered()) ImGui.setTooltip(tr("preset_hint"));
+                ImGui.sameLine();
+                if (drawHighlightButton("2K (1440p)", settings.height == 1440, presetW, btnH)) {
+                    applyResolutionPreset(currentAspect, 1440);
+                }
+                if (ImGui.isItemHovered()) ImGui.setTooltip(tr("preset_hint"));
+                ImGui.sameLine();
+                if (drawHighlightButton("4K (2160p)", settings.height == 2160, presetW, btnH)) {
+                    applyResolutionPreset(currentAspect, 2160);
+                }
+                if (ImGui.isItemHovered()) ImGui.setTooltip(tr("preset_hint"));
+
+                ImGui.sliderInt("FPS", fpsInt.getData(), 1, 240);
+                if (ImGui.isItemHovered()) ImGui.setTooltip(tr("offline_hint"));
+
+                settings.width = Math.max(16, widthInt.get());
+                settings.height = Math.max(16, heightInt.get());
+                settings.fps = Math.clamp(fpsInt.get(), 1, 240);
             }
-            // CRF：质量 vs 体积（越低越清晰）
-            int maxCrf=settings.format == VideoExportSettings.FORMAT_WEBM?63:51;
-            ImGui.sliderInt(tr("crf"), x264CrfInt.getData(), 0, maxCrf);
-            settings.x264Crf = Math.clamp(x264CrfInt.get(), 0, maxCrf);
-            ImGui.textDisabled(tr(settings.format == VideoExportSettings.FORMAT_WEBM ? "webm_hint" : "crf_hint"));
+            com.director.ui.properties.Card.end();
 
-            UITheme.spacingSmall();
-        }
-
-        if(settings.format == VideoExportSettings.FORMAT_PNG_SEQUENCE) {
-            if(ImGui.checkbox(tr("resume_sequence"),settings.resumeSequence))settings.resumeSequence=!settings.resumeSequence;
-            ImGui.textDisabled(tr("sequence_hint"));
-            if(ImGui.checkbox(tr("depth_sequence"),settings.exportDepth))settings.exportDepth=!settings.exportDepth;
-            ImGui.textDisabled(tr("depth_hint"));
-        }
-        if(settings.format != VideoExportSettings.FORMAT_H264_MP4) {
-            if(ImGui.checkbox(tr("transparent_background"),settings.transparentBackground))settings.transparentBackground=!settings.transparentBackground;
-            ImGui.textDisabled(tr("alpha_hint"));
-        }
-        // =============================
-        // 导出范围
-        // =============================
-        UITheme.subheading(tr("range"));
-
-        String[] rangeOptions = { tr("timeline_range"), tr("custom_range") };
-        if (ImGui.combo(tr("range_mode"), rangeModeInt, rangeOptions, rangeOptions.length)) {
-            settings.rangeMode = rangeModeInt.get();
-        }
-
-        if (settings.rangeMode == VideoExportSettings.RANGE_CUSTOM) {
-            ImGui.inputFloat(tr("start_time"), rangeStartFloat, 0.1f, 1.0f, "%.2f");
-            ImGui.inputFloat(tr("end_time"), rangeEndFloat, 0.1f, 1.0f, "%.2f");
-            settings.customStartTime = Math.max(0f, rangeStartFloat.get());
-            settings.customEndTime = Math.max(settings.customStartTime, rangeEndFloat.get());
-        } else {
-            ImGui.textDisabled(tr("range_hint"));
-        }
-
-        UITheme.spacingSmall();
-
-        // =============================
-        // 摄像机
-        // =============================
-        UITheme.subheading(tr("camera"));
-
-        String[] cameraOptions = { tr("player_camera"), tr("timeline_camera") };
-        if (ImGui.combo(tr("camera_source"), cameraModeInt, cameraOptions, cameraOptions.length)) {
-            settings.cameraMode = cameraModeInt.get();
-        }
-
-        List<TimelineTrack> cameraTracks = getCameraTracks();
-        if (settings.cameraMode == VideoExportSettings.CAMERA_TRACK) {
-            if (cameraTracks.isEmpty()) {
-                UITheme.colored(UITheme.Semantic.WARNING,
-                        Icons.WARNING + " " + tr("no_camera_track"));
-                settings.cameraTrackIndex = 0;
-                settings.cameraTrackName = "";
-                lastCameraTrackIndex = -1;
-            } else {
-                String[] trackNames = cameraTracks.stream()
-                        .map(t -> t.getName() != null ? t.getName() : tr("unnamed_track"))
-                        .toArray(String[]::new);
-                
-                // 确保索引有效
-                cameraTrackIndexInt.set(Math.max(0, Math.min(settings.cameraTrackIndex, trackNames.length - 1)));
-                
-                // 使用下拉框选择摄像机轨道
-                if (ImGui.combo(tr("camera_track"), cameraTrackIndexInt, trackNames, trackNames.length)) {
-                    // 下拉框选择变化时，更新设置并触发自动填充分辨率
-                    settings.cameraTrackIndex = cameraTrackIndexInt.get();
-                    settings.cameraTrackName = trackNames[settings.cameraTrackIndex];
-                    autoFillResolutionFromCamera(cameraTracks, settings.cameraTrackIndex);
-                    lastCameraTrackIndex = settings.cameraTrackIndex;
+            // =============================
+            // 3. 范围与摄像机
+            // =============================
+            if (com.director.ui.properties.Card.begin("video_export.range_camera", tr("range") + " / " + tr("camera"))) {
+                String[] rangeOptions = { tr("timeline_range"), tr("custom_range") };
+                if (ImGui.combo(tr("range_mode"), rangeModeInt, rangeOptions, rangeOptions.length)) {
+                    settings.rangeMode = rangeModeInt.get();
+                }
+                if (settings.rangeMode == VideoExportSettings.RANGE_CUSTOM) {
+                    ImGui.inputFloat(tr("start_time"), rangeStartFloat, 0.1f, 1.0f, "%.2f");
+                    ImGui.inputFloat(tr("end_time"), rangeEndFloat, 0.1f, 1.0f, "%.2f");
+                    settings.customStartTime = Math.max(0f, rangeStartFloat.get());
+                    settings.customEndTime = Math.max(settings.customStartTime, rangeEndFloat.get());
                 } else {
-                    // 下拉框未变化，但如果是首次选择（lastCameraTrackIndex == -1），也要填充
-                    settings.cameraTrackIndex = cameraTrackIndexInt.get();
-                    settings.cameraTrackName = trackNames[settings.cameraTrackIndex];
-                    if (lastCameraTrackIndex != settings.cameraTrackIndex) {
-                        autoFillResolutionFromCamera(cameraTracks, settings.cameraTrackIndex);
-                        lastCameraTrackIndex = settings.cameraTrackIndex;
+                    ImGui.textDisabled(tr("range_hint"));
+                }
+
+                String[] cameraOptions = { tr("player_camera"), tr("timeline_camera") };
+                if (ImGui.combo(tr("camera_source"), cameraModeInt, cameraOptions, cameraOptions.length)) {
+                    settings.cameraMode = cameraModeInt.get();
+                }
+
+                List<TimelineTrack> cameraTracks = getCameraTracks();
+                if (settings.cameraMode == VideoExportSettings.CAMERA_TRACK) {
+                    if (cameraTracks.isEmpty()) {
+                        com.director.ui.feedback.InlineNotice.draw(
+                                com.director.ui.feedback.InlineNotice.Level.WARNING, tr("no_camera_track"));
+                        settings.cameraTrackIndex = 0;
+                        settings.cameraTrackName = "";
+                        lastCameraTrackIndex = -1;
+                    } else {
+                        String[] trackNames = cameraTracks.stream()
+                                .map(t -> t.getName() != null ? t.getName() : tr("unnamed_track"))
+                                .toArray(String[]::new);
+                        cameraTrackIndexInt.set(Math.max(0, Math.min(settings.cameraTrackIndex, trackNames.length - 1)));
+                        if (ImGui.combo(tr("camera_track"), cameraTrackIndexInt, trackNames, trackNames.length)) {
+                            settings.cameraTrackIndex = cameraTrackIndexInt.get();
+                            settings.cameraTrackName = trackNames[settings.cameraTrackIndex];
+                            autoFillResolutionFromCamera(cameraTracks, settings.cameraTrackIndex);
+                            lastCameraTrackIndex = settings.cameraTrackIndex;
+                        } else {
+                            settings.cameraTrackIndex = cameraTrackIndexInt.get();
+                            settings.cameraTrackName = trackNames[settings.cameraTrackIndex];
+                            if (lastCameraTrackIndex != settings.cameraTrackIndex) {
+                                autoFillResolutionFromCamera(cameraTracks, settings.cameraTrackIndex);
+                                lastCameraTrackIndex = settings.cameraTrackIndex;
+                            }
+                        }
+                    }
+                } else {
+                    lastCameraTrackIndex = -1;
+                }
+            }
+            com.director.ui.properties.Card.end();
+
+            // =============================
+            // 4. 编码与音频（视频格式，默认折叠）
+            // =============================
+            if (settings.isVideo()) {
+                if (com.director.ui.properties.Card.begin("video_export.encoding", tr("encoding") + " / " + tr("audio"), false)) {
+                    if (settings.format == VideoExportSettings.FORMAT_H264_MP4) {
+                        String[] presetOptions = { "ultrafast", "fast", "medium", "slow" };
+                        int presetIdx = 3;
+                        String p = settings.x264Preset != null ? settings.x264Preset.trim().toLowerCase(Locale.ROOT) : "";
+                        for (int i = 0; i < presetOptions.length; i++) {
+                            if (presetOptions[i].equals(p)) {
+                                presetIdx = i;
+                                break;
+                            }
+                        }
+                        x264PresetIndexInt.set(presetIdx);
+                        ImGui.combo(tr("preset_speed"), x264PresetIndexInt, presetOptions, presetOptions.length);
+                        settings.x264Preset = presetOptions[Math.clamp(x264PresetIndexInt.get(), 0, presetOptions.length - 1)];
+                    }
+                    int maxCrf = settings.format == VideoExportSettings.FORMAT_WEBM ? 63 : 51;
+                    ImGui.sliderInt(tr("crf"), x264CrfInt.getData(), 0, maxCrf);
+                    settings.x264Crf = Math.clamp(x264CrfInt.get(), 0, maxCrf);
+                    ImGui.textDisabled(tr(settings.format == VideoExportSettings.FORMAT_WEBM ? "webm_hint" : "crf_hint"));
+
+                    if (ImGui.checkbox(tr("audio") + "##enable_audio", audioEnabledBool)) {
+                        settings.enableAudio = audioEnabledBool.get();
+                    }
+                    if (settings.enableAudio) {
+                        ImGui.textDisabled(tr("audio_format", settings.audioSampleRate, settings.audioChannels));
+                    }
+                }
+                com.director.ui.properties.Card.end();
+            }
+
+            // =============================
+            // 5. 渲染质量（默认折叠）
+            // =============================
+            if (com.director.ui.properties.Card.begin("video_export.quality", tr("render_quality"), false)) {
+                ImGui.beginDisabled(settings.supersampling > 1f || settings.format == VideoExportSettings.FORMAT_PNG_SEQUENCE
+                        || settings.transparentBackground || settings.exportDepth);
+                if (ImGui.checkbox(tr("native_resolution"), settings.usesOffscreenRendering()))
+                    settings.nativeResolution = !settings.nativeResolution;
+                ImGui.endDisabled();
+                ImGui.textDisabled(settings.usesOffscreenRendering() ? tr("native_hint") : tr("window_hint"));
+
+                ImInt sampling = new ImInt(settings.supersampling == 2f ? 2 : settings.supersampling == 1.5f ? 1 : 0);
+                if (ImGui.combo(tr("supersampling"), sampling, new String[] { tr("sampling_off"), "1.5×", "2×" }, 3))
+                    settings.supersampling = new float[] { 1f, 1.5f, 2f }[sampling.get()];
+                if (ImGui.isItemHovered()) ImGui.setTooltip(tr("supersampling_hint"));
+                if (settings.usesOffscreenRendering())
+                    ImGui.textDisabled(tr("render_size", settings.renderWidth(), settings.renderHeight()));
+
+                if (ImGui.checkbox(tr("wait_scene"), settings.waitForScene)) settings.waitForScene = !settings.waitForScene;
+                if (ImGui.isItemHovered()) ImGui.setTooltip(tr("wait_scene_hint"));
+                if (settings.waitForScene) {
+                    ImInt timeout = new ImInt(settings.sceneTimeoutSeconds);
+                    ImGui.sliderInt(tr("scene_timeout"), timeout.getData(), 10, 300);
+                    settings.sceneTimeoutSeconds = timeout.get();
+                }
+            }
+            com.director.ui.properties.Card.end();
+
+            // =============================
+            // 6. 导出队列（有任务时自动展开，超 4 条限高滚动）
+            // =============================
+            var queuedPaths = VideoExportQueue.get().outputPaths();
+            if (com.director.ui.properties.Card.begin("video_export.queue",
+                    tr("queue") + " (" + queuedPaths.size() + ")", !queuedPaths.isEmpty())) {
+                if (queuedPaths.isEmpty()) {
+                    ImGui.textDisabled(tr("queue_empty"));
+                } else {
+                    boolean scrollQueue = queuedPaths.size() > 4;
+                    if (!scrollQueue || ImGui.beginChild("##video_export_queue_scroll", 0f, UITheme.scaled(120f), true)) {
+                        for (int index = 0; index < queuedPaths.size(); index++) {
+                            ImGui.bulletText((index + 1) + ". " + queuedPaths.get(index));
+                        }
+                    }
+                    if (scrollQueue) {
+                        ImGui.endChild();
                     }
                 }
             }
-        } else {
-            // 切换到玩家摄像机时，重置跟踪索引
-            lastCameraTrackIndex = -1;
+            com.director.ui.properties.Card.end();
         }
-
-        UITheme.spacingSmall();
-
-        // =============================
-        // 渲染质量（简化）
-        // =============================
-        UITheme.subheading(tr("render_quality"));
-
-        ImGui.beginDisabled(settings.supersampling > 1f || settings.format == VideoExportSettings.FORMAT_PNG_SEQUENCE
-                || settings.transparentBackground || settings.exportDepth);
-        if (ImGui.checkbox(tr("native_resolution"), settings.usesOffscreenRendering()))
-            settings.nativeResolution = !settings.nativeResolution;
-        ImGui.endDisabled();
-        ImGui.textDisabled(settings.usesOffscreenRendering()
-                ? tr("native_hint")
-                : tr("window_hint"));
-        ImInt sampling = new ImInt(settings.supersampling == 2f ? 2 : settings.supersampling == 1.5f ? 1 : 0);
-        if (ImGui.combo(tr("supersampling"), sampling, new String[] {tr("sampling_off"), "1.5×", "2×"}, 3))
-            settings.supersampling = new float[] {1f, 1.5f, 2f}[sampling.get()];
-        ImGui.textDisabled(tr("supersampling_hint"));
-        if (settings.usesOffscreenRendering())
-            ImGui.textDisabled(tr("render_size", settings.renderWidth(), settings.renderHeight()));
-        if (ImGui.checkbox(tr("wait_scene"), settings.waitForScene)) settings.waitForScene = !settings.waitForScene;
-        ImGui.textDisabled(tr("wait_scene_hint"));
-        if (settings.waitForScene) {
-            ImInt timeout = new ImInt(settings.sceneTimeoutSeconds);
-            ImGui.sliderInt(tr("scene_timeout"), timeout.getData(), 10, 300);
-            settings.sceneTimeoutSeconds = timeout.get();
-        }
-        UITheme.spacingSmall();
-
-        // =============================
-        // 音频（视频格式）
-        // =============================
-        if (settings.isVideo()) {
-            UITheme.subheading(tr("audio"));
-
-            if (ImGui.checkbox(tr("audio") + "##enable_audio", audioEnabledBool)) {
-                settings.enableAudio = audioEnabledBool.get();
-            }
-            if (settings.enableAudio) {
-                ImGui.textDisabled(tr("audio_format", settings.audioSampleRate, settings.audioChannels));
-            }
-            UITheme.spacingSmall();
-        }
-
-        // 导出队列列表（放在滚动区内，避免长队列撑爆弹窗）
-        UITheme.subheading(tr("queue"));
-        var queuedPaths = VideoExportQueue.get().outputPaths();
-        if (queuedPaths.isEmpty()) {
-            ImGui.textDisabled(tr("queue_empty"));
-        } else {
-            for (int index = 0; index < queuedPaths.size(); index++) {
-                ImGui.bulletText((index + 1) + ". " + queuedPaths.get(index));
-            }
-        }
-
-        } // end scroll child
         ImGui.endChild();
 
         // =============================
-        // 底部固定区：错误提示与操作按钮
+        // 底部固定区：错误提示与自适应操作栏
         // =============================
         if (exportingNow) {
             com.director.ui.feedback.InlineNotice.drawReason("视频导出进行中，可先将新任务加入队列");
@@ -430,27 +406,30 @@ public final class VideoExportDialog {
         }
 
         var gizmo = com.director.client.gizmo.GizmoManager.get();
-        if (gizmo.isDraggingHandle() && ImGui.button(tr("finish_current_drag"))) {
+        if (gizmo.isDraggingHandle() && ImGui.button(tr("finish_current_drag"), -1f, btnH)) {
             gizmo.getController().finishDrag();
             var actorGizmo = com.director.ui.actor.gizmo.ActorGizmoController.getInstance();
             if (actorGizmo.isDragging()) actorGizmo.handleGizmoDragEnd();
             gizmo.endDrag();
         }
 
+        float footerSpx = ImGui.getStyle().getItemSpacing().x;
+        float footerAvail = ImGui.getContentRegionAvailX();
+        float primaryW = Math.max(UITheme.scaled(100f), (footerAvail - footerSpx * 2f) * 0.44f);
+        float secondaryW = Math.max(UITheme.scaled(80f), (footerAvail - footerSpx * 2f - primaryW) * 0.5f);
+
         ImGui.beginDisabled(exportingNow);
-        if (ImGui.button(Icons.EXPORT + " " + tr("start"), 160, UITheme.Spacing.BUTTON_HEIGHT)) {
+        if (ImGui.button(Icons.EXPORT + " " + tr("start"), primaryW, btnH)) {
             String validation = rejectionReason();
             if (validation != null) {
                 lastError = validation;
             } else if (uiManager == null) {
                 lastError = tr("ui_unavailable");
             } else {
-                // 目标存在性检查：同名文件/目录应提示用户
                 ExistingTarget existing = findExistingOutputTarget();
                 if (existing != null) {
                     pendingStartSettings = copySettings();
                     pendingOverwriteWarning = existing.warningMessage;
-                    // 打开确认弹窗
                     ImGui.openPopup(overwritePopupTitle());
                 } else {
                     lastError = null;
@@ -462,7 +441,7 @@ public final class VideoExportDialog {
         ImGui.endDisabled();
 
         ImGui.sameLine();
-        if (ImGui.button(tr("enqueue"), 120, UITheme.Spacing.BUTTON_HEIGHT)) {
+        if (ImGui.button(tr("enqueue"), secondaryW, btnH)) {
             String validation = rejectionReason();
             if (validation != null) {
                 lastError = validation;
@@ -479,22 +458,36 @@ public final class VideoExportDialog {
         }
 
         ImGui.sameLine();
-
-        if (ImGui.button(tr("cancel"), 120, UITheme.Spacing.BUTTON_HEIGHT)) {
+        if (ImGui.button(tr("cancel"), secondaryW, btnH)) {
             lastError = null;
             ImGui.closeCurrentPopup();
         }
 
         int queued = VideoExportQueue.get().size();
+        float queueBtnW = Math.max(UITheme.scaled(90f), (footerAvail - footerSpx) * 0.5f);
         if (exportingNow || queued == 0) ImGui.beginDisabled();
-        if (ImGui.button(tr("start_queue"), 120, UITheme.Spacing.BUTTON_HEIGHT) && uiManager != null && !exportingNow) {
+        if (ImGui.button(tr("start_queue"), queueBtnW, btnH) && uiManager != null && !exportingNow) {
             uiManager.startNextQueuedExport();
         }
         if (exportingNow || queued == 0) ImGui.endDisabled();
         ImGui.sameLine();
         if (queued == 0) ImGui.beginDisabled();
-        if (ImGui.button(tr("clear_queue"), 120, UITheme.Spacing.BUTTON_HEIGHT)) VideoExportQueue.get().clear();
+        if (ImGui.button(tr("clear_queue"), queueBtnW, btnH)) VideoExportQueue.get().clear();
         if (queued == 0) ImGui.endDisabled();
+    }
+
+    private static boolean drawHighlightButton(String label, boolean active, float width, float height) {
+        if (active) {
+            float[] accent = UITheme.toFloatArrayPublic(UITheme.DarkTheme.TAB_ACTIVE);
+            ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, accent[0], accent[1], accent[2], accent[3]);
+        }
+        try {
+            return ImGui.button(label, width, height);
+        } finally {
+            if (active) {
+                ImGui.popStyleColor();
+            }
+        }
     }
 
     private static void syncOutputPathExtensionForFormat() {
@@ -565,7 +558,7 @@ public final class VideoExportDialog {
             }
 
             if (ImGui.button(Icons.EXPORT + " " + tr(pendingStartSettings!=null && pendingStartSettings.format==VideoExportSettings.FORMAT_PNG_SEQUENCE
-                    ? "new_sequence_archive" : "overwrite"), 160, UITheme.Spacing.BUTTON_HEIGHT) && canStart) {
+                    ? "new_sequence_archive" : "overwrite"), UITheme.scaled(160f), UITheme.Spacing.BUTTON_HEIGHT) && canStart) {
                 lastError = null;
                 ImGui.closeCurrentPopup(); // 关闭覆盖确认弹窗
                 closeParentAfterOverwrite = true; // 回到外层弹窗后关闭导出设置弹窗
@@ -576,7 +569,7 @@ public final class VideoExportDialog {
 
             ImGui.sameLine();
 
-            if (ImGui.button(tr("cancel"), 120, UITheme.Spacing.BUTTON_HEIGHT)) {
+            if (ImGui.button(tr("cancel"), UITheme.scaled(120f), UITheme.Spacing.BUTTON_HEIGHT)) {
                 pendingStartSettings = null;
                 pendingOverwriteWarning = null;
                 ImGui.closeCurrentPopup();
