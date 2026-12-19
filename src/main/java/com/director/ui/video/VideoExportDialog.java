@@ -68,6 +68,7 @@ public final class VideoExportDialog {
     private static final String OVERWRITE_POPUP_ID = "###DirectorVideoExportOverwriteConfirm";
     private static VideoExportSettings pendingStartSettings = null;
     private static String pendingOverwriteWarning = null;
+    private static boolean closeParentAfterOverwrite = false;
 
     // FFmpeg 状态缓存（仅用于 UI 展示/校验）
     private record FFmpegProbe(FFmpegLocator.Result result, boolean executable) {}
@@ -90,6 +91,7 @@ public final class VideoExportDialog {
     public static void open() {
         shouldOpen = true;
         lastError = null;
+        closeParentAfterOverwrite = false;
         ffmpegChecked = false;
         ffmpegProbe = null;
         ffmpegOk = false;
@@ -112,16 +114,24 @@ public final class VideoExportDialog {
             shouldOpen = false;
         }
 
-        // 居中（与 ContainerDialogs 类似）
-        var center = ImGui.getMainViewport().getCenter();
+        // 居中并限制窗口高度不超过视口，防止底部按钮掉出屏幕
+        var viewport = ImGui.getMainViewport();
+        var center = viewport.getCenter();
+        float maxW = Math.max(UITheme.scaled(520f), viewport.getWorkSizeX() * 0.9f);
+        float maxH = Math.max(UITheme.scaled(360f), viewport.getWorkSizeY() * 0.88f);
+        float defaultW = Math.min(UITheme.scaled(600f), maxW);
+        float defaultH = Math.min(UITheme.scaled(740f), maxH);
         ImGui.setNextWindowPos(center.x, center.y, ImGuiCond.Appearing, 0.5f, 0.5f);
+        ImGui.setNextWindowSize(defaultW, defaultH, ImGuiCond.Appearing);
+        ImGui.setNextWindowSizeConstraints(UITheme.scaled(460f), UITheme.scaled(320f), maxW, maxH);
 
-        if (ImGui.beginPopupModal(popupId, ImGuiWindowFlags.AlwaysAutoResize)) {
+        if (ImGui.beginPopupModal(popupId, ImGuiWindowFlags.None)) {
             renderBody(uiManager);
             ImGui.endPopup();
         } else {
             // 如果 popup 已关闭，清掉错误（避免下次打开残留）
             lastError = null;
+            closeParentAfterOverwrite = false;
         }
     }
 
@@ -137,6 +147,12 @@ public final class VideoExportDialog {
         cameraTrackIndexInt.set(settings.cameraTrackIndex);
         audioEnabledBool.set(settings.enableAudio);
         x264CrfInt.set(settings.x264Crf);
+
+        boolean exportingNow = VideoExportManager.getInstance().isExporting();
+        float footerReserve = UITheme.scaled(118f)
+                + (lastError != null ? UITheme.scaled(38f) : 0f)
+                + (exportingNow ? UITheme.scaled(32f) : 0f);
+        if (ImGui.beginChild("##video_export_scroll", 0f, -footerReserve, false)) {
 
         // =============================
         // 输出文件
@@ -214,6 +230,7 @@ public final class VideoExportDialog {
             settings.format = formatInt.get() == 2 ? VideoExportSettings.FORMAT_WEBM : formatInt.get();
             if(settings.format != VideoExportSettings.FORMAT_PNG_SEQUENCE) { settings.resumeSequence=false; settings.exportDepth=false; }
             if(settings.format == VideoExportSettings.FORMAT_H264_MP4) settings.transparentBackground=false;
+            syncOutputPathExtensionForFormat();
         }
         ImGui.textDisabled(tr("format_hint"));
 
@@ -364,33 +381,53 @@ public final class VideoExportDialog {
         UITheme.spacingSmall();
 
         // =============================
-        // 音频（MP4）
+        // 音频（视频格式）
         // =============================
         if (settings.isVideo()) {
             UITheme.subheading(tr("audio"));
 
-            settings.enableAudio = audioEnabledBool.get();
-
-            ImGui.textDisabled(tr("audio_format", settings.audioSampleRate, settings.audioChannels));
+            if (ImGui.checkbox(tr("audio") + "##enable_audio", audioEnabledBool)) {
+                settings.enableAudio = audioEnabledBool.get();
+            }
+            if (settings.enableAudio) {
+                ImGui.textDisabled(tr("audio_format", settings.audioSampleRate, settings.audioChannels));
+            }
             UITheme.spacingSmall();
         }
 
+        // 导出队列列表（放在滚动区内，避免长队列撑爆弹窗）
+        UITheme.subheading(tr("queue"));
+        var queuedPaths = VideoExportQueue.get().outputPaths();
+        if (queuedPaths.isEmpty()) {
+            ImGui.textDisabled(tr("queue_empty"));
+        } else {
+            for (int index = 0; index < queuedPaths.size(); index++) {
+                ImGui.bulletText((index + 1) + ". " + queuedPaths.get(index));
+            }
+        }
+
+        } // end scroll child
+        ImGui.endChild();
+
         // =============================
-        // 错误提示
+        // 底部固定区：错误提示与操作按钮
         // =============================
+        if (exportingNow) {
+            com.director.ui.feedback.InlineNotice.drawReason("视频导出进行中，可先将新任务加入队列");
+        }
         if (lastError != null) {
-            ImGui.separator();
-            UITheme.colored(UITheme.Semantic.DANGER, Icons.ERROR + " " + lastError);
-            UITheme.spacingSmall();
+            com.director.ui.feedback.InlineNotice.draw(com.director.ui.feedback.InlineNotice.Level.ERROR, lastError);
         }
 
-        // =============================
-        // 操作按钮
-        // =============================
         ImGui.separator();
 
         // 覆盖确认弹窗（嵌套在导出对话框内部）
         renderOverwriteConfirmPopupIfNeeded(uiManager);
+        if (closeParentAfterOverwrite) {
+            closeParentAfterOverwrite = false;
+            ImGui.closeCurrentPopup();
+            return;
+        }
 
         var gizmo = com.director.client.gizmo.GizmoManager.get();
         if (gizmo.isDraggingHandle() && ImGui.button(tr("finish_current_drag"))) {
@@ -400,6 +437,7 @@ public final class VideoExportDialog {
             gizmo.endDrag();
         }
 
+        ImGui.beginDisabled(exportingNow);
         if (ImGui.button(Icons.EXPORT + " " + tr("start"), 160, UITheme.Spacing.BUTTON_HEIGHT)) {
             String validation = rejectionReason();
             if (validation != null) {
@@ -421,6 +459,7 @@ public final class VideoExportDialog {
                 }
             }
         }
+        ImGui.endDisabled();
 
         ImGui.sameLine();
         if (ImGui.button(tr("enqueue"), 120, UITheme.Spacing.BUTTON_HEIGHT)) {
@@ -446,23 +485,36 @@ public final class VideoExportDialog {
             ImGui.closeCurrentPopup();
         }
 
-        boolean exporting = VideoExportManager.getInstance().isExporting();
         int queued = VideoExportQueue.get().size();
-        if (exporting || queued == 0) ImGui.beginDisabled();
-        if (ImGui.button(tr("start_queue"), 120, UITheme.Spacing.BUTTON_HEIGHT) && uiManager != null && !exporting) {
+        if (exportingNow || queued == 0) ImGui.beginDisabled();
+        if (ImGui.button(tr("start_queue"), 120, UITheme.Spacing.BUTTON_HEIGHT) && uiManager != null && !exportingNow) {
             uiManager.startNextQueuedExport();
         }
-        if (exporting || queued == 0) ImGui.endDisabled();
+        if (exportingNow || queued == 0) ImGui.endDisabled();
         ImGui.sameLine();
         if (queued == 0) ImGui.beginDisabled();
         if (ImGui.button(tr("clear_queue"), 120, UITheme.Spacing.BUTTON_HEIGHT)) VideoExportQueue.get().clear();
         if (queued == 0) ImGui.endDisabled();
-        ImGui.textDisabled(tr("queue"));
-        var queuedPaths = VideoExportQueue.get().outputPaths();
-        if (queuedPaths.isEmpty()) ImGui.textDisabled(tr("queue_empty"));
-        for (int index = 0; index < queuedPaths.size(); index++) {
-            ImGui.bulletText((index + 1) + ". " + queuedPaths.get(index));
+    }
+
+    private static void syncOutputPathExtensionForFormat() {
+        String current = outputPathBuffer.get() != null ? outputPathBuffer.get().trim() : "";
+        if (current.isBlank()) {
+            return;
         }
+        String targetExt = settings.format == VideoExportSettings.FORMAT_WEBM ? ".webm"
+                : settings.format == VideoExportSettings.FORMAT_PNG_SEQUENCE ? ".png"
+                : ".mp4";
+        String lower = current.toLowerCase(Locale.ROOT);
+        String updated = current;
+        if (lower.endsWith(".mp4") || lower.endsWith(".webm") || lower.endsWith(".png")) {
+            int dot = current.lastIndexOf('.');
+            updated = current.substring(0, dot) + targetExt;
+        } else {
+            updated = current + targetExt;
+        }
+        outputPathBuffer.set(updated);
+        settings.outputPath = updated;
     }
 
     /** Same checks the start button used before the overwrite confirmation. */
@@ -493,6 +545,8 @@ public final class VideoExportDialog {
     }
 
     private static void renderOverwriteConfirmPopupIfNeeded(DirectorUIManager uiManager) {
+        var center = ImGui.getMainViewport().getCenter();
+        ImGui.setNextWindowPos(center.x, center.y, ImGuiCond.Appearing, 0.5f, 0.5f);
         if (ImGui.beginPopupModal(overwritePopupTitle(), ImGuiWindowFlags.AlwaysAutoResize)) {
             ImGui.text(tr(pendingStartSettings!=null && pendingStartSettings.format==VideoExportSettings.FORMAT_PNG_SEQUENCE
                     ? "sequence_archive" : "existing_target"));
@@ -514,7 +568,7 @@ public final class VideoExportDialog {
                     ? "new_sequence_archive" : "overwrite"), 160, UITheme.Spacing.BUTTON_HEIGHT) && canStart) {
                 lastError = null;
                 ImGui.closeCurrentPopup(); // 关闭覆盖确认弹窗
-                ImGui.closeCurrentPopup(); // 关闭导出设置弹窗
+                closeParentAfterOverwrite = true; // 回到外层弹窗后关闭导出设置弹窗
                 uiManager.startVideoExport(pendingStartSettings);
                 pendingStartSettings = null;
                 pendingOverwriteWarning = null;

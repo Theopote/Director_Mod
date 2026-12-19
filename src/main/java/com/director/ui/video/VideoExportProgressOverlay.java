@@ -111,7 +111,9 @@ public final class VideoExportProgressOverlay {
             long elapsed = finished ? elapsedAtFinish : System.nanoTime() - startedAt;
             ImGui.textDisabled(DirectorI18n.translate("gui.director.video_export.progress.elapsed",
                     java.util.concurrent.TimeUnit.NANOSECONDS.toSeconds(Math.max(0, elapsed))));
-            ImGui.textDisabled(DirectorI18n.translate("gui.director.video_export.progress.input_locked"));
+            if (!finished) {
+                ImGui.textDisabled(DirectorI18n.translate("gui.director.video_export.progress.input_locked"));
+            }
 
             if (!finished) {
                 ImGui.beginDisabled(current == Status.CANCELING);
@@ -135,15 +137,21 @@ public final class VideoExportProgressOverlay {
     }
 
     private static void openContainingFolder(String output) {
-        try {
-            java.nio.file.Path path = java.nio.file.Path.of(output.trim());
-            java.nio.file.Path folder = java.nio.file.Files.isDirectory(path) ? path : path.getParent();
-            if (folder != null && java.awt.Desktop.isDesktopSupported()) {
-                java.awt.Desktop.getDesktop().open(folder.toFile());
-            }
-        } catch (Exception ignored) {
-            // The progress window stays open when the folder cannot be shown.
+        String trimmed = output != null ? output.trim() : "";
+        if (trimmed.isBlank()) {
+            return;
         }
+        java.util.concurrent.CompletableFuture.runAsync(() -> {
+            try {
+                java.nio.file.Path path = java.nio.file.Path.of(trimmed);
+                java.nio.file.Path folder = java.nio.file.Files.isDirectory(path) ? path : path.getParent();
+                if (folder != null && java.awt.Desktop.isDesktopSupported()) {
+                    java.awt.Desktop.getDesktop().open(folder.toFile());
+                }
+            } catch (Exception ignored) {
+                // The progress window stays open when the folder cannot be shown.
+            }
+        });
     }
 }
 
