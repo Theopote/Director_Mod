@@ -46,23 +46,37 @@ final class BlockThumbnail {
         return result;
     }
 
-    void draw(BlockStateModel model,int texture,float x,float y) {
-        if (cache.size()>512) cache.clear();
-        var faces = cache.computeIfAbsent(model,key -> {
+    void draw(BlockStateModel model, int texture, float x, float y) {
+        draw(model, texture, x, y, 44f);
+    }
+
+    void draw(BlockStateModel model, int texture, float x, float y, float size) {
+        if (cache.size() > 512) cache.clear();
+        var faces = cache.computeIfAbsent(model, key -> {
             try { return project(key); }
             catch (RuntimeException unsupported) { return List.of(); }
         });
+        float scale = size / 44f;
         var list = ImGui.getWindowDrawList();
-        list.pushClipRect(x,y,x+44,y+44,true);
-        if (faces.isEmpty()) {
-            var s = model.particleSprite();
-            list.addImage(texture,x+5,y+5,x+39,y+39,s.getMinU(),s.getMinV(),s.getMaxU(),s.getMaxV());
+        list.pushClipRect(x, y, x + size, y + size, true);
+        try {
+            if (faces.isEmpty()) {
+                var s = model.particleSprite();
+                float pad = 5f * scale;
+                list.addImage(texture, x + pad, y + pad, x + size - pad, y + size - pad,
+                        s.getMinU(), s.getMinV(), s.getMaxU(), s.getMaxV());
+            }
+            for (var face : faces) {
+                var p = face.data;
+                list.addImageQuad(texture,
+                        x + p[0] * scale, y + p[1] * scale,
+                        x + p[2] * scale, y + p[3] * scale,
+                        x + p[4] * scale, y + p[5] * scale,
+                        x + p[6] * scale, y + p[7] * scale,
+                        p[8], p[9], p[10], p[11], p[12], p[13], p[14], p[15], face.shade);
+            }
+        } finally {
+            list.popClipRect();
         }
-        for (var face : faces) {
-            var p = face.data;
-            list.addImageQuad(texture,x+p[0],y+p[1],x+p[2],y+p[3],x+p[4],y+p[5],x+p[6],y+p[7],
-                    p[8],p[9],p[10],p[11],p[12],p[13],p[14],p[15],face.shade);
-        }
-        list.popClipRect();
     }
 }
