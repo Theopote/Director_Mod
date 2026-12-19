@@ -73,5 +73,5 @@ prepareExportFrame(requested)
 
 | 项 | 值 |
 |----|----|
-| 最终 commit SHA | （提交后回填） |
+| 最终 commit SHA | `50a96c5dae8aca9b8e1ab49236df2847d61bacd5` |
 | 结论 | Phase 2.6.5.1-R1 完成；停止等待独立审查；**不**进入 2.6.5.2 |
