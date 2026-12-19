@@ -37,11 +37,51 @@ public final class ActorGroundTerrain implements GroundRoute.Terrain {
             public Iterable<Box> collisions(Box box) {
                 var result=new ArrayList<Box>();
                 for(var shape:world.getBlockCollisions(null,box)) result.addAll(shape.getBoundingBoxes());
+                // DIR-041 (Plan A): treat active virtual ice cells as read-only walking support for actors
+                // without writing any real ice blocks or collision shapes into the Minecraft world.
+                var ice = com.director.season.WaterFreezeManager.get();
+                if (ice.hasVirtualIce()) {
+                    int minX = (int) Math.floor(box.minX), maxX = (int) Math.floor(box.maxX);
+                    int minY = (int) Math.floor(box.minY), maxY = (int) Math.floor(box.maxY);
+                    int minZ = (int) Math.floor(box.minZ), maxZ = (int) Math.floor(box.maxZ);
+                    BlockPos.Mutable cursor = new BlockPos.Mutable();
+                    for (int x = minX; x <= maxX; x++) {
+                        for (int y = minY; y <= maxY; y++) {
+                            for (int z = minZ; z <= maxZ; z++) {
+                                if (ice.isVirtualIceAt(cursor.set(x, y, z))) {
+                                    Box iceBox = new Box(x, y, z, x + 1.0, y + 1.0, z + 1.0);
+                                    if (iceBox.intersects(box)) {
+                                        result.add(iceBox);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 return result;
             }
             public boolean blocked(Box box) {
                 for(var shape:world.getBlockCollisions(null,box)) {
                     if(!shape.isEmpty()) return true;
+                }
+                var ice = com.director.season.WaterFreezeManager.get();
+                if (ice.hasVirtualIce()) {
+                    int minX = (int) Math.floor(box.minX), maxX = (int) Math.floor(box.maxX);
+                    int minY = (int) Math.floor(box.minY), maxY = (int) Math.floor(box.maxY);
+                    int minZ = (int) Math.floor(box.minZ), maxZ = (int) Math.floor(box.maxZ);
+                    BlockPos.Mutable cursor = new BlockPos.Mutable();
+                    for (int x = minX; x <= maxX; x++) {
+                        for (int y = minY; y <= maxY; y++) {
+                            for (int z = minZ; z <= maxZ; z++) {
+                                if (ice.isVirtualIceAt(cursor.set(x, y, z))) {
+                                    Box iceBox = new Box(x, y, z, x + 1.0, y + 1.0, z + 1.0);
+                                    if (iceBox.intersects(box)) {
+                                        return true;
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 return false;
             }

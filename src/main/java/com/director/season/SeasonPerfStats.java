@@ -32,6 +32,12 @@ public final class SeasonPerfStats {
     public final AtomicLong frameNanosSum = new AtomicLong();
     public final AtomicInteger frameSamples = new AtomicInteger();
     public final AtomicLong frameNanosP95Bucket = new AtomicLong();
+    // DIR-041-06: virtual ice counters
+    public final AtomicInteger totalIceCells = new AtomicInteger();
+    public final AtomicInteger visibleIceCells = new AtomicInteger();
+    public final AtomicInteger iceDataVersionBumps = new AtomicInteger();
+    public final AtomicInteger iceMeshRebuilds = new AtomicInteger();
+    public final AtomicInteger iceWorldWrites = new AtomicInteger();
     private volatile boolean lastExporting;
 
     private SeasonPerfStats() {}
@@ -81,6 +87,11 @@ public final class SeasonPerfStats {
         frameNanosSum.set(0);
         frameSamples.set(0);
         frameNanosP95Bucket.set(0);
+        totalIceCells.set(0);
+        visibleIceCells.set(0);
+        iceDataVersionBumps.set(0);
+        iceMeshRebuilds.set(0);
+        iceWorldWrites.set(0);
         lastExporting = false;
     }
 
@@ -92,22 +103,26 @@ public final class SeasonPerfStats {
         double peakFrameMs = frameNanosP95Bucket.get() / 1_000_000.0;
         double prepMs = renderPrepareNanos.get() / 1_000_000.0;
         return String.format(
-                "backend=%s exporting=%s seasonTicks=%d avgTickMs=%.3f worldWrites=%d "
-                        + "snow=%d visible=%d cacheHit=%d entryNew=%d dirtyPart=%d meshRebuild=%d "
-                        + "verBump=%d safetyCap=%d prepMs=%.3f avgFrameMs=%.3f peakFrameMs=%.3f "
+                "backend=%s exporting=%s seasonTicks=%d avgTickMs=%.3f worldWrites=%d iceWorldWrites=%d "
+                        + "snow=%d visible=%d ice=%d visibleIce=%d cacheHit=%d entryNew=%d dirtyPart=%d meshRebuild=%d "
+                        + "verBump=%d iceVerBump=%d safetyCap=%d prepMs=%.3f avgFrameMs=%.3f peakFrameMs=%.3f "
                         + "geom=%d queue=%d scanCols=%d",
                 SeasonBackend.mode(),
                 lastExporting,
                 tickCount.get(),
                 avgMs,
                 worldWrites.get(),
+                iceWorldWrites.get(),
                 totalSnowCells.get() > 0 ? totalSnowCells.get() : snowMapSize.get(),
                 visibleSnowCells.get(),
+                totalIceCells.get(),
+                visibleIceCells.get(),
                 renderCacheHits.get(),
                 renderEntriesCreated.get(),
                 dirtyPartitions.get(),
                 meshRebuilds.get(),
                 snowDataVersionBumps.get(),
+                iceDataVersionBumps.get(),
                 renderSafetyCaps.get(),
                 prepMs,
                 avgFrameMs,

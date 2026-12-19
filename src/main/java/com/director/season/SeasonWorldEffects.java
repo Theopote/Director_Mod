@@ -102,8 +102,10 @@ public final class SeasonWorldEffects {
         var snow = SeasonSnowManager.get();
         var ice = WaterFreezeManager.get();
         boolean work = snow.hasPendingWork() || ice.hasPendingWork();
-        snow.tick(client.world, pos);
+        // DIR-041-05: evaluate virtual ice BEFORE virtual snow so frozen water surfaces
+        // immediately act as logical snow support surfaces in the same tick.
         ice.tick(client.world, pos);
+        snow.tick(client.world, pos);
         TimelineSeasonController.getInstance().flushRerender(false);
         if (work || snow.hasPendingWork() || ice.hasPendingWork()) terrainChanged();
         else if (settleFrames > 0 && settled(client)) settleFrames--;
@@ -117,9 +119,10 @@ public final class SeasonWorldEffects {
         if (client == null || client.world == null) return false;
         flushDirtyColumns();
         Vec3d pos = cameraPosition(client);
+        // DIR-041-05: ice first, then snow (matches live preview order for export parity).
+        WaterFreezeManager.get().tick(client.world, pos);
         SeasonSnowManager.get().tick(client.world, pos);
         SeasonSnowManager.get().flushPendingApplications(client.world);
-        WaterFreezeManager.get().tick(client.world, pos);
         return SeasonSnowManager.get().hasPendingWork() || WaterFreezeManager.get().hasPendingWork()
                 || settleFrames > 0 || !settled(client);
     }

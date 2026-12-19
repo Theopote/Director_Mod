@@ -1610,10 +1610,19 @@ public class SeasonSnowManager {
                     continue;
                 }
 
-                // 遇到流体或冰面：其下方属于水体/室内，直接停止，不穿透
-                if (state.getBlock() instanceof FluidBlock
-                        || state.isOf(Blocks.ICE)
-                        || state.isOf(Blocks.FROSTED_ICE)) {
+                // DIR-041-05: VIRTUAL 结冰水面可作为积雪的逻辑支撑面（不在真实世界写冰块或雪层）。
+                // 未结冰的流体/天然冰面直接停止，不向水下或室内穿透。
+                if (state.getBlock() instanceof FluidBlock) {
+                    if (SeasonBackend.isVirtual() && WaterFreezeManager.get().isVirtualIceAt(mutable)) {
+                        BlockPos abovePos = mutable.up();
+                        BlockState aboveState = world.getBlockState(abovePos);
+                        if (aboveState.isAir() || aboveState.isOf(Blocks.SNOW)) {
+                            return abovePos.toImmutable();
+                        }
+                    }
+                    return null;
+                }
+                if (state.isOf(Blocks.ICE) || state.isOf(Blocks.FROSTED_ICE)) {
                     return null;
                 }
 

@@ -37,6 +37,11 @@ public final class SeasonOverlayRenderer {
     private Map<Long, List<BlockVisualStateManager.RenderEntry>> entriesByChunk = Map.of();
     private int cachedEntryCount;
 
+    // DIR-041-04: independent chunk-partitioned render cache for virtual ice
+    private long cachedIceVersion = -1L;
+    private Map<Long, List<BlockVisualStateManager.RenderEntry>> iceEntriesByChunk = Map.of();
+    private int cachedIceEntryCount;
+
     private SeasonOverlayRenderer() {}
 
     public static SeasonOverlayRenderer get() {
@@ -47,6 +52,13 @@ public final class SeasonOverlayRenderer {
         cachedVersion = -1L;
         entriesByChunk = Map.of();
         cachedEntryCount = 0;
+        invalidateIceCache();
+    }
+
+    public void invalidateIceCache() {
+        cachedIceVersion = -1L;
+        iceEntriesByChunk = Map.of();
+        cachedIceEntryCount = 0;
     }
 
     public void render(MatrixStack matrices, VertexConsumerProvider consumers, Vec3d camera) {
@@ -59,7 +71,9 @@ public final class SeasonOverlayRenderer {
         }
         long t0 = System.nanoTime();
         SeasonSnowManager snow = SeasonSnowManager.get();
+        WaterFreezeManager ice = WaterFreezeManager.get();
         ensureEntryCache(snow);
+        ensureIceEntryCache(ice);
 
         int viewChunks = resolveViewDistanceChunks(client);
         int camCx = net.minecraft.util.math.MathHelper.floor(camera.x) >> 4;
@@ -78,22 +92,44 @@ public final class SeasonOverlayRenderer {
             visible.addAll(e.getValue());
         }
 
+        List<BlockVisualStateManager.RenderEntry> visibleIce = new ArrayList<>();
+        for (Map.Entry<Long, List<BlockVisualStateManager.RenderEntry>> e : iceEntriesByChunk.entrySet()) {
+            long key = e.getKey();
+            int cx = (int) (key >> 32);
+            int cz = (int) key;
+            if (Math.abs(cx - camCx) > viewChunks || Math.abs(cz - camCz) > viewChunks) {
+                continue;
+            }
+            visibleIce.addAll(e.getValue());
+        }
+
         boolean exporting = VideoExportManager.getInstance().isExporting();
         // DIR-039-03: same frustum rule for preview and export. Safety cap is shared if hit.
         if (visible.size() > SAFETY_ENTRY_CAP) {
             visible = nearestCap(visible, camera, SAFETY_ENTRY_CAP);
             SeasonPerfStats.get().renderSafetyCaps.incrementAndGet();
         }
+        if (visibleIce.size() > SAFETY_ENTRY_CAP) {
+            visibleIce = nearestCap(visibleIce, camera, SAFETY_ENTRY_CAP);
+            SeasonPerfStats.get().renderSafetyCaps.incrementAndGet();
+        }
 
         SeasonPerfStats.get().visibleSnowCells.set(visible.size());
         SeasonPerfStats.get().totalSnowCells.set(cachedEntryCount);
+        SeasonPerfStats.get().visibleIceCells.set(visibleIce.size());
+        SeasonPerfStats.get().totalIceCells.set(cachedIceEntryCount);
         SeasonPerfStats.get().dirtyPartitions.set(dirtyChunksVisited);
         if (cachedVersion == snow.snowDataVersion()) {
             SeasonPerfStats.get().renderCacheHits.incrementAndGet();
         }
 
+        // Render opaque virtual snow first (writes depth), then translucent virtual ice
+        // (uses WholeContainerRenderLayers.FADED with BlendFunction.TRANSLUCENT + depthWrite=true).
         if (!visible.isEmpty()) {
             BlockAnimationRenderer.renderEntries(client.world, matrices, consumers, visible);
+        }
+        if (!visibleIce.isEmpty()) {
+            BlockAnimationRenderer.renderEntries(client.world, matrices, consumers, visibleIce);
         }
         SeasonPerfStats.get().renderPrepareNanos.addAndGet(System.nanoTime() - t0);
         SeasonPerfStats.get().noteExporting(exporting);
@@ -168,6 +204,88 @@ public final class SeasonOverlayRenderer {
         cachedEntryCount = count;
         cachedVersion = version;
         SeasonPerfStats.get().meshRebuilds.incrementAndGet();
+    }
+
+    private void ensureIceEntryCache(WaterFreezeManager ice) {
+        long version = ice.iceDataVersion();
+        if (version == cachedIceVersion && (!iceEntriesByChunk.isEmpty() || !ice.hasVirtualIce())) {
+            return;
+        }
+        Map<Long, Set<BlockPos>> byChunk = ice.virtualIceByChunk();
+        Set<Long> dirtyChunks = ice.drainDirtyVirtualIceChunks();
+
+        // Incremental dirty-chunk rebuild when warm
+        if (cachedIceVersion >= 0 && !iceEntriesByChunk.isEmpty() && !dirtyChunks.isEmpty() && !byChunk.isEmpty()) {
+            Map<Long, List<BlockVisualStateManager.RenderEntry>> updated = new HashMap<>(iceEntriesByChunk);
+            int count = cachedIceEntryCount;
+            for (Long ck : dirtyChunks) {
+                List<BlockVisualStateManager.RenderEntry> oldList = updated.remove(ck);
+                if (oldList != null) {
+                    count -= oldList.size();
+                }
+                Set<BlockPos> cells = byChunk.get(ck);
+                if (cells != null && !cells.isEmpty()) {
+                    List<BlockVisualStateManager.RenderEntry> list = new ArrayList<>(cells.size());
+                    for (BlockPos pos : cells) {
+                        list.add(toIceEntry(pos));
+                        count++;
+                        SeasonPerfStats.get().renderEntriesCreated.incrementAndGet();
+                    }
+                    updated.put(ck, list);
+                }
+            }
+            iceEntriesByChunk = updated;
+            cachedIceEntryCount = Math.max(0, count);
+            cachedIceVersion = version;
+            SeasonPerfStats.get().iceMeshRebuilds.incrementAndGet();
+            return;
+        }
+
+        if (byChunk.isEmpty()) {
+            iceEntriesByChunk = Map.of();
+            cachedIceEntryCount = 0;
+            cachedIceVersion = version;
+            return;
+        }
+
+        Map<Long, List<BlockVisualStateManager.RenderEntry>> rebuilt = new HashMap<>(byChunk.size());
+        int count = 0;
+        for (Map.Entry<Long, Set<BlockPos>> chunk : byChunk.entrySet()) {
+            Set<BlockPos> cells = chunk.getValue();
+            if (cells == null || cells.isEmpty()) {
+                continue;
+            }
+            List<BlockVisualStateManager.RenderEntry> list = new ArrayList<>(cells.size());
+            for (BlockPos pos : cells) {
+                list.add(toIceEntry(pos));
+                count++;
+                SeasonPerfStats.get().renderEntriesCreated.incrementAndGet();
+            }
+            rebuilt.put(chunk.getKey(), list);
+        }
+        iceEntriesByChunk = rebuilt;
+        cachedIceEntryCount = count;
+        cachedIceVersion = version;
+        SeasonPerfStats.get().iceMeshRebuilds.incrementAndGet();
+    }
+
+    /**
+     * DIR-041-04: Visual state for virtual ice overlays.
+     * Uses {@code suppressWorldRendering=true} and {@code depthWrite=true}; BlockAnimationRenderer
+     * detects {@code Blocks.ICE}'s {@code BlockRenderLayer.TRANSLUCENT} and routes it to
+     * {@code WholeContainerRenderLayers.FADED} (translucent blending + depth write + AO + neighbor culling).
+     */
+    static BlockVisualStateManager.BlockVisualState virtualIceVisualState() {
+        return BlockVisualStateManager.BlockVisualState.normal().withSuppressWorldRendering(true);
+    }
+
+    private static BlockVisualStateManager.RenderEntry toIceEntry(BlockPos pos) {
+        var state = Blocks.ICE.getDefaultState();
+        var snapshot = new BlockAnimationSnapshot(pos, state);
+        snapshot.markFullyVisible();
+        snapshot.setTransform(null);
+        return new BlockVisualStateManager.RenderEntry(
+                pos, state, virtualIceVisualState(), null, null, snapshot);
     }
 
     /**
