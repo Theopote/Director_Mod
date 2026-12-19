@@ -15,6 +15,18 @@ public final class TimelineCommandBridge {
         return history != null;
     }
 
+    /** Whether there is a command available to undo. */
+    public static boolean canUndo() {
+        TimelineCommandHistory current = history;
+        return current != null && current.canUndo();
+    }
+
+    /** Whether there is a command available to redo. */
+    public static boolean canRedo() {
+        TimelineCommandHistory current = history;
+        return current != null && current.canRedo();
+    }
+
     public static TimelineCommand.Result execute(TimelineCommand command) {
         if (command == null) return TimelineCommand.Result.NO_CHANGE;
         TimelineCommandHistory current = history;

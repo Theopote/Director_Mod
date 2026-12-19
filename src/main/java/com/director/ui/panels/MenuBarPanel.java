@@ -2,6 +2,8 @@ package com.director.ui.panels;
 
 import com.director.core.DirectorServices;
 import com.director.core.container.persistence.ContainerPersistence;
+import com.director.export.video.VideoExportManager;
+import imgui.flag.ImGuiCond;
 import imgui.flag.ImGuiWindowFlags;
 import com.director.i18n.DirectorI18n;
 import com.director.i18n.DirectorLang;
@@ -13,6 +15,7 @@ import imgui.ImGui;
 import com.director.ui.commands.UICommandFacade;
 import com.director.ui.di.IPanelRegistry;
 import com.director.ui.theme.Icons;
+import com.director.ui.theme.UITheme;
 import com.director.ui.PanelId;
 import com.director.timeline.model.camera.path.CameraPathType;
 
@@ -94,15 +97,15 @@ public class MenuBarPanel extends AbstractPanel implements IPanelRegistryAware, 
             if (!startedGlobal) return;
         }
 
+        boolean exporting = VideoExportManager.getInstance().isExporting();
         try {
-            renderFileMenu();
-            renderContainerRetryConfirmation();
-            renderEditMenu();
-            renderTimelineMenu();
-            renderPlaybackMenu();
+            renderFileMenu(exporting);
+            renderEditMenu(exporting);
+            renderTimelineMenu(exporting);
+            renderPlaybackMenu(exporting);
             renderWindowMenu();
             renderHelpMenu();
-            renderRightSideControls();
+            renderRightSideControls(exporting);
         } catch (Exception e) {
             logger.error("[MenuBar] Render error", e);
         } finally {
@@ -112,24 +115,49 @@ public class MenuBarPanel extends AbstractPanel implements IPanelRegistryAware, 
                 ImGui.endMainMenuBar();
             }
         }
+
+        // 模态确认弹窗必须在菜单栏结束后渲染，避免与菜单栏 ID/Popup 栈冲突
+        renderContainerRetryConfirmation();
     }
 
     // ==================== Right Side ====================
 
-    private void renderRightSideControls() {
+    private void renderRightSideControls(boolean exporting) {
+        int queued = com.director.export.video.VideoExportQueue.get().size();
+        String statusText = exporting
+                ? (Icons.VIDEO + " 导出中")
+                : (queued > 0 ? (Icons.VIDEO + " 队列 " + queued) : null);
+
+        float itemSpacingX = ImGui.getStyle().getItemSpacing().x;
         float closeButtonWidth = ImGui.calcTextSize(Icons.CLOSE).x
                 + ImGui.getStyle().getFramePadding().x * 2.0f;
+        float statusWidth = statusText != null ? ImGui.calcTextSize(statusText).x + itemSpacingX : 0f;
         float rightX = ImGui.getWindowWidth()
                 - closeButtonWidth
+                - statusWidth
                 - ImGui.getStyle().getWindowPadding().x;
 
         ImGui.sameLine(Math.max(ImGui.getCursorPosX(), rightX));
 
+        if (statusText != null) {
+            if (exporting) {
+                UITheme.colored(UITheme.Semantic.WARNING, statusText);
+            } else {
+                ImGui.textDisabled(statusText);
+            }
+            ImGui.sameLine();
+        }
+
         if (ImGui.button(Icons.CLOSE + "##closeDirector")) {
             MinecraftClient client = MinecraftClient.getInstance();
-            if (client.currentScreen != null) {
+            if (client != null && client.currentScreen != null) {
                 client.currentScreen.close();
             }
+        }
+        if (ImGui.isItemHovered()) {
+            ImGui.setTooltip(exporting
+                    ? "关闭 Director 界面（视频导出将在后台继续）"
+                    : "关闭 Director 界面 (Esc)");
         }
     }
 
@@ -143,17 +171,21 @@ public class MenuBarPanel extends AbstractPanel implements IPanelRegistryAware, 
             ImGui.openPopup(popup);
             requestContainerRetry = false;
         }
+        var center = ImGui.getMainViewport().getCenter();
+        ImGui.setNextWindowPos(center.x, center.y, ImGuiCond.Appearing, 0.5f, 0.5f);
         if (!ImGui.beginPopupModal(popup, ImGuiWindowFlags.AlwaysAutoResize)) return;
         try {
-            ImGui.text(tr("gui.director.menu.file.retry_containers_warning"));
-            if (ImGui.button(tr("gui.director.menu.file.retry_containers"))) {
+            ImGui.textWrapped(tr("gui.director.menu.file.retry_containers_warning"));
+            UITheme.spacingSmall();
+            float btnH = UITheme.Spacing.BUTTON_HEIGHT;
+            if (ImGui.button(tr("gui.director.menu.file.retry_containers"), 0f, btnH)) {
                 ImGui.closeCurrentPopup();
                 if (ContainerPersistence.hasFailedLoadForCurrentWorld()) {
                     ContainerPersistence.loadForCurrentWorld(DirectorServices.get().containers());
                 }
             }
             ImGui.sameLine();
-            if (ImGui.button(tr("gui.director.menu.file.retry_cancel"))) {
+            if (ImGui.button(tr("gui.director.menu.file.retry_cancel"), 0f, btnH)) {
                 ImGui.closeCurrentPopup();
             }
         } finally {
@@ -161,30 +193,30 @@ public class MenuBarPanel extends AbstractPanel implements IPanelRegistryAware, 
         }
     }
 
-    private void renderFileMenu() {
+    private void renderFileMenu(boolean exporting) {
         if (commands == null) return;
 
         if (ImGui.beginMenu(menuLabel(Icons.FOLDER, DirectorLang.Menu.FILE))) {
-            if (ImGui.menuItem(tr(DirectorLang.Menu.FILE_NEW_PROJECT), "Ctrl+N")) {
+            if (ImGui.menuItem(tr(DirectorLang.Menu.FILE_NEW_PROJECT), "Ctrl+N", false, !exporting)) {
                 commands.project().newProject();
             }
-            if (ImGui.menuItem(tr(DirectorLang.Menu.FILE_RELOAD_PROJECT), "Ctrl+O")) {
+            if (ImGui.menuItem(tr(DirectorLang.Menu.FILE_RELOAD_PROJECT), "Ctrl+O", false, !exporting)) {
                 commands.project().openProject();
             }
 
             if (ContainerPersistence.hasFailedLoadForCurrentWorld()
-                    && ImGui.menuItem(tr("gui.director.menu.file.retry_containers"))) {
+                    && ImGui.menuItem(tr("gui.director.menu.file.retry_containers"), "", false, !exporting)) {
                 requestContainerRetry = true;
             }
             ImGui.separator();
 
-            if (ImGui.menuItem(tr(DirectorLang.Menu.FILE_SAVE), "Ctrl+S")) {
+            if (ImGui.menuItem(tr(DirectorLang.Menu.FILE_SAVE), "Ctrl+S", false, !exporting)) {
                 commands.project().saveProject();
             }
 
             ImGui.separator();
 
-            if (ImGui.menuItem(Icons.EXPORT + " 导出当前帧 PNG")) {
+            if (ImGui.menuItem(Icons.EXPORT + " 导出当前帧 PNG", "", false, !exporting)) {
                 com.director.ui.video.StillExportDialog.open();
             }
             if (ImGui.menuItem(menuLabel(Icons.VIDEO, DirectorLang.Menu.FILE_EXPORT_VIDEO))) {
@@ -203,20 +235,38 @@ public class MenuBarPanel extends AbstractPanel implements IPanelRegistryAware, 
 
     // ==================== Edit ====================
 
-    private void renderEditMenu() {
+    private void renderEditMenu(boolean exporting) {
         if (commands == null) return;
 
         if (ImGui.beginMenu(menuLabel(Icons.EDIT, DirectorLang.Menu.EDIT))) {
-            if (ImGui.menuItem(menuLabel(Icons.UNDO, DirectorLang.Menu.EDIT_UNDO), "Ctrl+Z")) {
+            boolean canUndo = !exporting && com.director.ui.timeline.commands.TimelineCommandBridge.canUndo();
+            boolean canRedo = !exporting && com.director.ui.timeline.commands.TimelineCommandBridge.canRedo();
+            var model = DirectorServices.get().containerTimeline().getTimelineModel();
+            boolean hasSelection = !exporting && model != null
+                    && model.getSelectedItems() != null && !model.getSelectedItems().isEmpty();
+
+            if (ImGui.menuItem(menuLabel(Icons.UNDO, DirectorLang.Menu.EDIT_UNDO), "Ctrl+Z", false, canUndo)) {
                 commands.timeline().undo();
             }
-            if (ImGui.menuItem(menuLabel(Icons.REDO, DirectorLang.Menu.EDIT_REDO), "Ctrl+Y")) {
+            if (ImGui.menuItem(menuLabel(Icons.REDO, DirectorLang.Menu.EDIT_REDO), "Ctrl+Y", false, canRedo)) {
                 commands.timeline().redo();
             }
 
             ImGui.separator();
 
-            if (ImGui.menuItem(menuLabel(Icons.DELETE, DirectorLang.Menu.EDIT_DELETE_SELECTED), "Del")) {
+            if (ImGui.menuItem("剪切", "Ctrl+X", false, hasSelection)) {
+                commands.timeline().cutSelected();
+            }
+            if (ImGui.menuItem("复制", "Ctrl+C", false, hasSelection)) {
+                commands.timeline().copySelected();
+            }
+            if (ImGui.menuItem("粘贴", "Ctrl+V", false, !exporting)) {
+                commands.timeline().paste();
+            }
+
+            ImGui.separator();
+
+            if (ImGui.menuItem(menuLabel(Icons.DELETE, DirectorLang.Menu.EDIT_DELETE_SELECTED), "Del", false, hasSelection)) {
                 commands.timeline().deleteSelected();
             }
 
@@ -226,24 +276,24 @@ public class MenuBarPanel extends AbstractPanel implements IPanelRegistryAware, 
 
     // ==================== Timeline ====================
 
-    private void renderTimelineMenu() {
+    private void renderTimelineMenu(boolean exporting) {
         if (commands == null) return;
 
         if (ImGui.beginMenu(menuLabel(Icons.TIMELINE, DirectorLang.Menu.TIMELINE))) {
-            if (ImGui.menuItem(tr(DirectorLang.Menu.TIMELINE_SETTINGS))) {
+            if (ImGui.menuItem(tr(DirectorLang.Menu.TIMELINE_SETTINGS), "", false, !exporting)) {
                 commands.timeline().openTimelineSettings();
             }
 
             ImGui.separator();
 
-            if (ImGui.beginMenu(menuLabel(Icons.ADD, DirectorLang.Menu.TIMELINE_ADD_TRACK))) {
+            if (ImGui.beginMenu(menuLabel(Icons.ADD, DirectorLang.Menu.TIMELINE_ADD_TRACK), !exporting)) {
                 if (ImGui.menuItem(menuLabel(Icons.CAMERA, DirectorLang.Menu.TIMELINE_TRACK_CAMERA))) {
                     commands.timeline().addCameraTrack(CameraPathType.CUSTOM);
                 }
                 if (ImGui.menuItem(menuLabel(Icons.TARGET, DirectorLang.Menu.TIMELINE_TRACK_ACTOR))) {
                     commands.timeline().addActorTrack();
                 }
-                if (ImGui.menuItem(menuLabel(Icons.LIGHT, DirectorLang.Menu.TIMELINE_TRACK_WEATHER))) {
+                if (ImGui.menuItem(menuLabel(Icons.LIGHTNING, DirectorLang.Menu.TIMELINE_TRACK_WEATHER))) {
                     commands.timeline().addWeatherTrack();
                 }
                 if (ImGui.menuItem(menuLabel(Icons.MUSIC, DirectorLang.Menu.TIMELINE_TRACK_AUDIO))) {
@@ -254,10 +304,22 @@ public class MenuBarPanel extends AbstractPanel implements IPanelRegistryAware, 
 
             ImGui.separator();
 
-            if (ImGui.menuItem(tr(DirectorLang.Menu.TIMELINE_SCROLL_TO_PLAYHEAD))) {
+            var model = DirectorServices.get().containerTimeline().getTimelineModel();
+            boolean hasSelection = !exporting && model != null
+                    && model.getSelectedItems() != null && !model.getSelectedItems().isEmpty();
+            if (ImGui.menuItem("在播放头分割片段", "S", false, hasSelection)) {
+                commands.timeline().splitSelectedClip();
+            }
+            if (ImGui.menuItem("在播放头添加标记", "M", false, !exporting)) {
+                commands.timeline().addMarkerAtPlayhead();
+            }
+
+            ImGui.separator();
+
+            if (ImGui.menuItem(tr(DirectorLang.Menu.TIMELINE_SCROLL_TO_PLAYHEAD), "", false, !exporting)) {
                 commands.timeline().scrollToPlayhead();
             }
-            if (ImGui.menuItem(tr(DirectorLang.Menu.TIMELINE_ZOOM_TO_FIT))) {
+            if (ImGui.menuItem(tr(DirectorLang.Menu.TIMELINE_ZOOM_TO_FIT), "", false, !exporting)) {
                 commands.timeline().zoomToFit();
             }
 
@@ -267,7 +329,7 @@ public class MenuBarPanel extends AbstractPanel implements IPanelRegistryAware, 
 
     // ==================== Playback ====================
 
-    private void renderPlaybackMenu() {
+    private void renderPlaybackMenu(boolean exporting) {
         if (commands == null) return;
 
         if (ImGui.beginMenu(menuLabel(Icons.PLAY, DirectorLang.Menu.PLAYBACK))) {
@@ -275,18 +337,18 @@ public class MenuBarPanel extends AbstractPanel implements IPanelRegistryAware, 
             String playPauseLabel = isPlaying
                     ? menuLabel(Icons.PAUSE, DirectorLang.Menu.PLAYBACK_PAUSE)
                     : menuLabel(Icons.PLAY, DirectorLang.Menu.PLAYBACK_PLAY);
-            if (ImGui.menuItem(playPauseLabel, "Enter")) {
+            if (ImGui.menuItem(playPauseLabel, "Enter", false, !exporting)) {
                 commands.playback().togglePlayPause();
             }
 
-            if (ImGui.menuItem(tr(DirectorLang.Menu.PLAYBACK_STOP))) {
+            if (ImGui.menuItem(tr(DirectorLang.Menu.PLAYBACK_STOP), "", false, !exporting)) {
                 commands.playback().stop();
             }
 
             ImGui.separator();
 
             float currentSpeed = commands.playback().getPlaybackSpeed();
-            if (ImGui.beginMenu(tr(DirectorLang.Menu.PLAYBACK_SPEED))) {
+            if (ImGui.beginMenu(tr(DirectorLang.Menu.PLAYBACK_SPEED), !exporting)) {
                 if (ImGui.menuItem("0.25x", "", Math.abs(currentSpeed - 0.25f) < 0.01f)) {
                     commands.playback().setPlaybackSpeed(0.25f);
                 }
@@ -303,16 +365,16 @@ public class MenuBarPanel extends AbstractPanel implements IPanelRegistryAware, 
             }
 
             boolean isLooping = commands.playback().isLooping();
-            if (ImGui.menuItem(tr(DirectorLang.Menu.PLAYBACK_TOGGLE_LOOP), "", isLooping)) {
+            if (ImGui.menuItem(tr(DirectorLang.Menu.PLAYBACK_TOGGLE_LOOP), "", isLooping, !exporting)) {
                 commands.playback().toggleLoop();
             }
 
             ImGui.separator();
 
-            if (ImGui.menuItem(tr(DirectorLang.Menu.PLAYBACK_SET_IN), "I")) {
+            if (ImGui.menuItem(tr(DirectorLang.Menu.PLAYBACK_SET_IN), "I", false, !exporting)) {
                 commands.playback().setInPoint();
             }
-            if (ImGui.menuItem(tr(DirectorLang.Menu.PLAYBACK_SET_OUT), "O")) {
+            if (ImGui.menuItem(tr(DirectorLang.Menu.PLAYBACK_SET_OUT), "O", false, !exporting)) {
                 commands.playback().setOutPoint();
             }
 
@@ -325,16 +387,16 @@ public class MenuBarPanel extends AbstractPanel implements IPanelRegistryAware, 
                     : tr(DirectorLang.Menu.PLAYBACK_RANGE_FULL);
             ImGui.menuItem(rangeLabel, "", false, false);
 
-            if (ImGui.menuItem(tr(DirectorLang.Menu.PLAYBACK_CLEAR_IN_OUT), "", false, hasIn || hasOut)) {
+            if (ImGui.menuItem(tr(DirectorLang.Menu.PLAYBACK_CLEAR_IN_OUT), "", false, !exporting && (hasIn || hasOut))) {
                 commands.playback().clearInOut();
             }
 
             ImGui.separator();
 
-            if (ImGui.menuItem(tr(DirectorLang.Menu.PLAYBACK_GO_TO_START), "Home")) {
+            if (ImGui.menuItem(tr(DirectorLang.Menu.PLAYBACK_GO_TO_START), "Home", false, !exporting)) {
                 commands.playback().goToStart();
             }
-            if (ImGui.menuItem(tr(DirectorLang.Menu.PLAYBACK_GO_TO_END), "End")) {
+            if (ImGui.menuItem(tr(DirectorLang.Menu.PLAYBACK_GO_TO_END), "End", false, !exporting)) {
                 commands.playback().goToEnd();
             }
 
@@ -359,7 +421,7 @@ public class MenuBarPanel extends AbstractPanel implements IPanelRegistryAware, 
 
             if (panelRegistry != null && ImGui.beginMenu(tr(DirectorLang.Menu.WINDOW_TOGGLE_PANELS))) {
                 for (IPanel panel : panelRegistry.getAllPanels()) {
-                    if (panel == this) continue;
+                    if (panel == this || !panel.isHideableInView()) continue;
 
                     String id = PanelId.fromPanel(panel);
                     if (id == null) continue;
@@ -373,18 +435,16 @@ public class MenuBarPanel extends AbstractPanel implements IPanelRegistryAware, 
 
             ImGui.separator();
 
-            boolean detachedWindow = false;
             MinecraftClient client = MinecraftClient.getInstance();
-            if (client.currentScreen instanceof com.director.ui.DirectorScreen directorScreen) {
-                detachedWindow = DirectorServices.get().imgui().isDetachedDirectorOpen(directorScreen);
-            }
-            if (ImGui.menuItem(menuLabel(Icons.WINDOW, DirectorLang.Menu.WINDOW_EXTERNAL), "", detachedWindow)) {
-                if (client.currentScreen instanceof com.director.ui.DirectorScreen directorScreen) {
-                    if (detachedWindow) {
-                        DirectorServices.get().imgui().closeDetachedDirectorWindow(directorScreen);
-                    } else {
-                        DirectorServices.get().imgui().openDetachedDirectorWindow(directorScreen);
-                    }
+            com.director.ui.DirectorScreen directorScreen = (client != null
+                    && client.currentScreen instanceof com.director.ui.DirectorScreen ds) ? ds : null;
+            boolean detachedWindow = directorScreen != null
+                    && DirectorServices.get().imgui().isDetachedDirectorOpen(directorScreen);
+            if (ImGui.menuItem(menuLabel(Icons.WINDOW, DirectorLang.Menu.WINDOW_EXTERNAL), "", detachedWindow, directorScreen != null)) {
+                if (detachedWindow) {
+                    DirectorServices.get().imgui().closeDetachedDirectorWindow(directorScreen);
+                } else {
+                    DirectorServices.get().imgui().openDetachedDirectorWindow(directorScreen);
                 }
             }
 
