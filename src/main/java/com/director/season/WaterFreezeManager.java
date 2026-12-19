@@ -884,6 +884,7 @@ public final class WaterFreezeManager {
                     originalWaterStates.put(pos, actual);
                     BlockState ice = Blocks.ICE.getDefaultState();
                     ownerWorld.setBlockState(pos, ice, 3);
+                    SeasonBackend.noteLegacyWorldOwnership();
                     SeasonPerfStats.get().iceWorldWrites.incrementAndGet();
                     ownedIceStates.put(pos, ice);
                     SeasonComposition.diag("ice-place", pos, actual, ice, ice);

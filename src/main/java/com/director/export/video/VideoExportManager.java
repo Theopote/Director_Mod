@@ -180,6 +180,8 @@ public final class VideoExportManager {
         exportMessage = DirectorI18n.translate("gui.director.video_export.progress.preparing");
         cancelRequested.set(false);
         exporting.set(true);
+        // DIR-044-01: pin season backend for the entire export lifetime.
+        com.director.season.SeasonBackend.holdForExport();
 
         workerThread = new Thread(() -> {
             var savedCameraState = new java.util.concurrent.atomic.AtomicReference<
@@ -244,6 +246,7 @@ public final class VideoExportManager {
                     synchronized (VideoExportManager.this) {
                         exporting.set(false);
                         activeEncoder = null;
+                        com.director.season.SeasonBackend.releaseExportHold();
                         Exception restoreFailure = null;
                         try {
                             VideoRenderPipeline.getInstance().releaseRenderTargets();
@@ -304,6 +307,7 @@ public final class VideoExportManager {
                         outcome.set(new Outcome(false, false, DirectorI18n.translate("gui.director.video_export.progress.restore_failed", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage())));
                         exporting.set(false);
                         activeEncoder = null;
+                        com.director.season.SeasonBackend.releaseExportHold();
                         Outcome result = outcome.get();
                         if (result.canceled()) observed.onCanceled(result.error());
                         else observed.onCompleted(result.success(), result.error());
@@ -314,6 +318,7 @@ public final class VideoExportManager {
                     if (frozen != null) frozen.releaseResources();
                     exporting.set(false);
                     activeEncoder = null;
+                    com.director.season.SeasonBackend.releaseExportHold();
                     Outcome result = outcome.get();
                     if (result.canceled()) observed.onCanceled(result.error());
                     else observed.onCompleted(result.success(), result.error());

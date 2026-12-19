@@ -63,6 +63,8 @@ public class DirectorClientController {
             // New edit session owns input — do not run stale disconnect recovery over it.
             inputRecovery.clear();
             session.markActive();
+            // DIR-044-01: lock season backend for this Director session before any season work.
+            com.director.season.SeasonBackend.beginSession();
             DirectorMod.LOGGER.info("Director模式已激活 - 十字星已隐藏，游戏交互已禁用");
             
         } catch (Exception e) {

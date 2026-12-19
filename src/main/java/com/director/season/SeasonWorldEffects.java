@@ -113,6 +113,8 @@ public final class SeasonWorldEffects {
     public static void tick() {
         MinecraftClient client = MinecraftClient.getInstance();
         if (client == null || client.world == null || client.gameRenderer == null) return;
+        // DIR-044-01: ensure a session-locked backend before any season work.
+        SeasonBackend.beginSession();
         long t0 = System.nanoTime();
         int dirtyBefore = dirtyColumns.size();
         flushDirtyColumns();
@@ -139,6 +141,7 @@ public final class SeasonWorldEffects {
      */
     public static boolean awaitTerrain() {
         long waitStarted = System.nanoTime();
+        SeasonBackend.beginSession();
         TimelineSeasonController.getInstance().flushRerender(true);
         MinecraftClient client = MinecraftClient.getInstance();
         if (client == null || client.world == null) return false;
@@ -260,18 +263,48 @@ public final class SeasonWorldEffects {
         return true;
     }
 
+    /**
+     * DIR-044-04: idempotent season session teardown. Continues remaining steps when one fails.
+     * Ends the {@link SeasonBackend} session lock after ownership maps are cleared / restored.
+     */
     public static void clear() {
         suppressExternalInvalidate = true;
         dirtyColumns.clear();
+        RuntimeException firstFailure = null;
         try {
-            TimelineSeasonController.getInstance().clear();
-            SeasonSnowManager.get().shutdown();
-            WaterFreezeManager.get().clearAll();
+            firstFailure = runClearStep(firstFailure, "TimelineSeasonController",
+                    () -> TimelineSeasonController.getInstance().clear());
+            firstFailure = runClearStep(firstFailure, "SeasonSnowManager",
+                    () -> SeasonSnowManager.get().shutdown());
+            firstFailure = runClearStep(firstFailure, "WaterFreezeManager",
+                    () -> WaterFreezeManager.get().clearAll());
+            firstFailure = runClearStep(firstFailure, "SeasonOverlayRenderer",
+                    () -> SeasonOverlayRenderer.get().invalidateCache());
             settleFrames = 0;
             actorsSyncedIceVersion = Long.MIN_VALUE;
             actorRefreshHook = null;
+            firstFailure = runClearStep(firstFailure, "SeasonPerfStats",
+                    () -> SeasonPerfStats.get().reset());
         } finally {
             suppressExternalInvalidate = false;
+            SeasonBackend.endSession();
+        }
+        if (firstFailure != null) {
+            LOGGER.warn("[Season] clear completed with failures", firstFailure);
+        }
+    }
+
+    private static RuntimeException runClearStep(RuntimeException first, String name, Runnable step) {
+        try {
+            step.run();
+            return first;
+        } catch (RuntimeException failure) {
+            LOGGER.warn("[Season] clear step failed: {}", name, failure);
+            if (first == null) {
+                return failure;
+            }
+            first.addSuppressed(failure);
+            return first;
         }
     }
 

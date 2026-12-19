@@ -1127,6 +1127,7 @@ public class SeasonSnowManager {
                 } else if (actual.isAir() || actual.isOf(Blocks.SNOW)) {
                     BlockState snow = Blocks.SNOW.getDefaultState().with(SnowBlock.LAYERS, rec.targetLayers);
                     world.setBlockState(pos, snow, 3);
+                    SeasonBackend.noteLegacyWorldOwnership();
                     SeasonPerfStats.get().worldWrites.incrementAndGet();
                     markSeasonPlaced(pos);
                     rec.currentLayers = rec.targetLayers;

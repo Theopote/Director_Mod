@@ -340,7 +340,8 @@ class SeasonExportReadinessTest {
         String line = SeasonRenderCompat.summaryLine();
         assertTrue(line.contains("sodium="));
         assertTrue(line.contains("iris="));
-        assertTrue(line.contains("vanillaWaterSuppress="));
+        assertTrue(line.contains("waterSuppress="));
+        assertTrue(line.contains("sodiumAdapter=none"));
         SeasonRenderCompat.resetLoggedForTest();
         SeasonRenderCompat.logOnce();
         SeasonRenderCompat.logOnce(); // second call must be a no-op

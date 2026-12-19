@@ -105,9 +105,10 @@ public class DirectorConfig {
         public static class DebugSettings {
             public boolean enableDebugMode = false;
             /**
-             * Season presentation backend (DIR-038 / DIR-040-05).
-             * VIRTUAL = non-destructive overlay snow without snow BlockState writes (default).
-             * LEGACY = client world snow/ice blocks.
+             * Debug-only season presentation backend (DIR-038 / DIR-044).
+             * VIRTUAL = non-destructive overlays (default for new installs and missing fields).
+             * LEGACY = client world snow/ice writes — retained for debug / compatibility fallback only;
+             * not exposed as a normal user setting. Effective runtime mode is session-locked.
              */
             public String seasonBackend = "VIRTUAL";
         }
@@ -179,6 +180,7 @@ public class DirectorConfig {
         if (loaded.compatibility == null) loaded.compatibility = defaults.compatibility;
         if (loaded.compatibility.requiredMods == null) loaded.compatibility.requiredMods = defaults.compatibility.requiredMods;
         if (loaded.compatibility.optionalMods == null) loaded.compatibility.optionalMods = defaults.compatibility.optionalMods;
+        migrateSeasonBackend(loaded, configJson);
         if (!isValidDefaultFrameRate(loaded.ui.defaultFps)) loaded.ui.defaultFps = DEFAULT_FRAME_RATE;
         loaded.ui.autoSaveIntervalSeconds = Math.clamp(loaded.ui.autoSaveIntervalSeconds,
                 MIN_AUTO_SAVE_INTERVAL_SECONDS, MAX_AUTO_SAVE_INTERVAL_SECONDS);
@@ -198,6 +200,39 @@ public class DirectorConfig {
         perf.timelineVisibilityServerTickMultiplierScrubbing = Math.max(1, perf.timelineVisibilityServerTickMultiplierScrubbing);
         perf.timelineVisibilityServerTickMultiplierCatchUp = Math.max(1, perf.timelineVisibilityServerTickMultiplierCatchUp);
         return loaded;
+    }
+
+    /**
+     * R4.6 / DIR-044-01 seasonBackend migration (idempotent).
+     *
+     * <ul>
+     *   <li>Missing / null / blank → VIRTUAL (new installs and pre-field configs).</li>
+     *   <li>Illegal values → VIRTUAL + warn.</li>
+     *   <li>Explicit LEGACY preserved (cannot distinguish old auto-default vs user debug intent).</li>
+     *   <li>VIRTUAL / legacy casing normalized to canonical uppercase.</li>
+     * </ul>
+     */
+    static void migrateSeasonBackend(ConfigData loaded, JsonObject configJson) {
+        if (loaded.debug == null) {
+            loaded.debug = new ConfigData.DebugSettings();
+        }
+        String raw = loaded.debug.seasonBackend;
+        boolean fieldPresent = configJson != null
+                && configJson.has("debug")
+                && configJson.get("debug").isJsonObject()
+                && configJson.getAsJsonObject("debug").has("seasonBackend");
+        var mode = com.director.season.SeasonBackend.parseConfiguredMode(raw, fieldPresent);
+        String canonical = com.director.season.SeasonBackend.canonicalConfigValue(mode);
+        if (!canonical.equals(raw)) {
+            if (!fieldPresent || raw == null || raw.isBlank()) {
+                LOGGER.info("[DirectorConfig] seasonBackend missing/blank — defaulting to VIRTUAL");
+            } else if (!raw.equalsIgnoreCase("LEGACY") && !raw.equalsIgnoreCase("VIRTUAL")) {
+                LOGGER.warn("[DirectorConfig] seasonBackend '{}' illegal — migrated to VIRTUAL", raw);
+            } else {
+                LOGGER.debug("[DirectorConfig] seasonBackend normalized {} -> {}", raw, canonical);
+            }
+            loaded.debug.seasonBackend = canonical;
+        }
     }
 
     public static synchronized boolean reload() {
