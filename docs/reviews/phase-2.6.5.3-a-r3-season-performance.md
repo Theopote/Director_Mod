@@ -84,7 +84,7 @@
 | 项 | 结果 |
 |----|------|
 | `gradlew.bat test build` | SUCCESS |
-| Final commit SHA | （提交后回填） |
+| Final commit SHA | `d8b7bd28bd017c3281f5ec5aa9377c90e4109309` |
 
 ## 7. 真机待验收（R3）
 
