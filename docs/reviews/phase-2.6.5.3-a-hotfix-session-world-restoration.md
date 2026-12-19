@@ -116,7 +116,7 @@ DirectorScreen.performCloseCleanup
 |----|------|
 | `test` | SUCCESS |
 | `build` | SUCCESS (`gradlew.bat test build`) |
-| Final commit SHA | （提交后回填） |
+| Final commit SHA | `dbca7be5029b795a9fec8c83dac0d358c0a5db16` |
 
 ## 8. 真机待验收
 
