@@ -1,12 +1,16 @@
 package com.director.core.animation;
 
+import com.director.core.container.visibility.BlockVisualStateManager;
 import net.minecraft.block.BlockState;
+import net.minecraft.block.Blocks;
 import net.minecraft.block.entity.BlockEntity;
 import net.minecraft.fluid.FluidState;
+import net.minecraft.registry.RegistryKey;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
 import net.minecraft.world.BlockRenderView;
 import net.minecraft.world.LightType;
+import net.minecraft.world.World;
 import net.minecraft.world.biome.ColorResolver;
 import net.minecraft.world.chunk.light.LightingProvider;
 import org.joml.Matrix3f;
@@ -16,7 +20,12 @@ import java.util.Map;
 
 /** Snapshot neighbors for AO/culling, with light and biome sampling at the displayed world position. */
 public final class WholeContainerRenderView implements BlockRenderView {
+    private static final int[] NEIGHBOR_DX = {0, 1, -1, 0, 0, 0};
+    private static final int[] NEIGHBOR_DY = {1, 0, 0, 0, 0, -1};
+    private static final int[] NEIGHBOR_DZ = {0, 0, 0, 1, -1, 0};
+
     private final BlockRenderView world;
+    private final RegistryKey<World> levelKey;
     private final Map<BlockPos, BlockState> states;
     private final BlockPos origin;
     private final Matrix4f transform;
@@ -35,6 +44,7 @@ public final class WholeContainerRenderView implements BlockRenderView {
             BlockPos origin, Matrix4f transform, boolean cullNeighbors, boolean worldCoordinates) {
         this.cullNeighbors = cullNeighbors;
         this.world = world; this.states = states; this.origin = origin;
+        this.levelKey = world instanceof World w ? w.getRegistryKey() : null;
         this.transform = new Matrix4f(transform);
         this.normalTransform = new Matrix3f(transform);
         this.worldCoordinates = worldCoordinates;
@@ -72,7 +82,11 @@ public final class WholeContainerRenderView implements BlockRenderView {
     }
     @Override public BlockState getBlockState(BlockPos pos) {
         var state = states.get(pos);
-        return state != null ? state : world.getBlockState(displayedPosition(pos));
+        if (state != null) return state;
+        BlockPos worldPos = displayedPosition(pos);
+        // Suppressed real blocks are visually hidden and must not occlude or cast AO onto animated meshes.
+        if (isSuppressed(worldPos)) return Blocks.AIR.getDefaultState();
+        return world.getBlockState(worldPos);
     }
     @Override public FluidState getFluidState(BlockPos pos) { return getBlockState(pos).getFluidState(); }
     @Override public BlockEntity getBlockEntity(BlockPos pos) { return world.getBlockEntity(displayedPosition(pos)); }
@@ -88,7 +102,47 @@ public final class WholeContainerRenderView implements BlockRenderView {
                 + normal.z * normal.z * world.getBrightness(normal.z >= 0 ? Direction.SOUTH : Direction.NORTH, true);
     }
     @Override public LightingProvider getLightingProvider() { return world.getLightingProvider(); }
-    @Override public int getLightLevel(LightType type, BlockPos pos) { return world.getLightLevel(type, displayedPosition(pos)); }
+    @Override public int getLightLevel(LightType type, BlockPos pos) {
+        BlockPos worldPos = displayedPosition(pos);
+        int light = world.getLightLevel(type, worldPos);
+        if (light == 0 && isSuppressed(worldPos)) {
+            return sampleUnsuppressedLight(type, worldPos);
+        }
+        return light;
+    }
+
+    private boolean isSuppressed(BlockPos worldPos) {
+        return BlockVisualStateManager.hasAnyWorldSuppressedFast()
+                && BlockVisualStateManager.isWorldRenderingSuppressedThreadSafe(levelKey, worldPos);
+    }
+
+    private int sampleUnsuppressedLight(LightType type, BlockPos center) {
+        int best = 0;
+        BlockPos.Mutable probe = new BlockPos.Mutable();
+        for (int i = 0; i < 6; i++) {
+            int nx = center.getX() + NEIGHBOR_DX[i];
+            int ny = center.getY() + NEIGHBOR_DY[i];
+            int nz = center.getZ() + NEIGHBOR_DZ[i];
+            if (BlockVisualStateManager.isWorldRenderingSuppressedThreadSafe(levelKey, nx, ny, nz)) continue;
+            probe.set(nx, ny, nz);
+            int l = world.getLightLevel(type, probe);
+            if (l > best) best = l;
+        }
+        if (best == 0 && type == LightType.SKY) {
+            for (int up = 2; up <= 16; up++) {
+                probe.set(center.getX(), center.getY() + up, center.getZ());
+                int l = world.getLightLevel(LightType.SKY, probe);
+                if (l > best) {
+                    best = l;
+                    break;
+                }
+            }
+            if (best == 0 && world instanceof World w && w.getDimension().hasSkyLight()) {
+                best = 15;
+            }
+        }
+        return best;
+    }
     @Override public int getBaseLightLevel(BlockPos pos, int darkness) { return world.getBaseLightLevel(displayedPosition(pos), darkness); }
     @Override public int getColor(BlockPos pos, ColorResolver resolver) { return world.getColor(displayedPosition(pos), resolver); }
 }

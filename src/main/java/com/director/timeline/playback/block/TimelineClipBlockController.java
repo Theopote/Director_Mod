@@ -390,6 +390,9 @@ public class TimelineClipBlockController {
      * 避免在逐步清除时出现“黑洞/虚空（区块未及时重渲染）”的视觉问题。
      */
     private final Map<UUID, Set<BlockPos>> lastFrameVisibleBlocks = new HashMap<>();
+    /** Separate render-visible set tracked during non-destructive EXPORT so preview state is never mutated or staled. */
+    private final Map<UUID, Set<BlockPos>> lastExportVisibleBlocks = new HashMap<>();
+    private boolean lastUpdateWasExport;
 
     /**
      * 上一帧“世界中真实存在”的方块集合（用于驱动 showContainerBlocks 与区块重渲染）。
@@ -679,6 +682,7 @@ public class TimelineClipBlockController {
             settledScanWatermarkByContainer.remove(container.getId());
             sectionFingerprintByContainer.remove(container.getId());
             lastFrameVisibleBlocks.remove(container.getId());
+            lastExportVisibleBlocks.remove(container.getId());
             lastFrameWorldBlocks.remove(container.getId());
             lastVisualParamsByContainerId.remove(container.getId());
 
@@ -825,6 +829,8 @@ public class TimelineClipBlockController {
     public void clearAllCachesForSessionReset() {
         clearDerivedCaches();
         lastFrameVisibleBlocks.clear();
+        lastExportVisibleBlocks.clear();
+        lastUpdateWasExport = false;
         lastFrameWorldBlocks.clear();
         lastVisualParamsByContainerId.clear();
         stableFramesByContainer.clear();
@@ -1365,10 +1371,12 @@ public class TimelineClipBlockController {
             worldSetChangedByContainer.put(containerId, changed);
         }
         Map<UUID, Boolean> renderSetChangedByContainer = new HashMap<>();
+        final boolean contextModeSwitched = (!preview) != lastUpdateWasExport;
+        final Map<UUID, Set<BlockPos>> activeLastVisibleBlocks = preview ? lastFrameVisibleBlocks : lastExportVisibleBlocks;
         for (Map.Entry<UUID, Set<BlockPos>> entry : currentFrameVisibleBlocks.entrySet()) {
             UUID containerId = entry.getKey();
             Set<BlockPos> now = entry.getValue() != null ? entry.getValue() : java.util.Collections.emptySet();
-            Set<BlockPos> prev = lastFrameVisibleBlocks.get(containerId);
+            Set<BlockPos> prev = activeLastVisibleBlocks.get(containerId);
             if (prev == now) {
                 renderSetChangedByContainer.put(containerId, false);
                 continue;
@@ -1442,7 +1450,7 @@ public class TimelineClipBlockController {
             long containerMod = container.getGeometryRevision();
             long storeRev = blockStoreRevision(container);
             LastVisualParams lastParams = lastVisualParamsByContainerId.get(containerId);
-            boolean containerStructureChanged = forceStructureRefresh || (lastParams == null)
+            boolean containerStructureChanged = forceStructureRefresh || contextModeSwitched || (lastParams == null)
                     || lastParams.container != container
                     || (lastParams.geometryRevision != containerMod)
                     || (lastParams.blockStoreRevision != storeRev)
@@ -1508,7 +1516,7 @@ public class TimelineClipBlockController {
                 registerWholeContainerEntries(visualStateManager, container, occludedClip,
                         frameConfig, currentTime, renderBlocks, opacity);
             } else {
-                Set<BlockPos> prevVisible = lastFrameVisibleBlocks.getOrDefault(containerId,
+                Set<BlockPos> prevVisible = activeLastVisibleBlocks.getOrDefault(containerId,
                         java.util.Collections.emptySet());
 
                 if (containerStructureChanged) {
@@ -1658,10 +1666,14 @@ public class TimelineClipBlockController {
                 failedContainerIds);
         int visualCandidates = visualStateManager.getChangeCandidateCount();
 
-        for (var pos : rerender) {
-            if (visualStateManager.hasWorldSuppressionChanged(pos))
-                com.director.core.animation.WholeContainerRenderSections.getInstance()
-                        .request(MinecraftClient.getInstance().world, pos);
+        var client = MinecraftClient.getInstance();
+        var clientWorld = client != null ? client.world : null;
+        if (clientWorld != null) {
+            for (var pos : rerender) {
+                if (visualStateManager.hasWorldSuppressionChanged(pos))
+                    com.director.core.animation.WholeContainerRenderSections.getInstance()
+                            .request(clientWorld, pos);
+            }
         }
 
         // Suppression changes above are queued by section and drained with a render budget.
@@ -1670,6 +1682,8 @@ public class TimelineClipBlockController {
         final long tAfterRerender = System.nanoTime();
 
         if (preview) {
+            lastExportVisibleBlocks.clear();
+            lastUpdateWasExport = false;
             // 更新 lastFrameVisibleBlocks（渲染可见集）与 lastFrameWorldBlocks（世界落地集），并清理已不存在的容器
             Set<UUID> retainedContainerIds = new HashSet<>(currentFrameContainers.keySet());
             retainedContainerIds.addAll(failedContainerIds);
@@ -1705,6 +1719,17 @@ public class TimelineClipBlockController {
             } else {
                 timelineDrivingPaused = false;
             }
+        } else {
+            // Non-destructive EXPORT tracks its own visual diff set so blocks hidden at t=0
+            // un-hide cleanly as the build clip advances, without mutating preview state.
+            Set<UUID> retainedExportIds = new HashSet<>(currentFrameContainers.keySet());
+            retainedExportIds.addAll(failedContainerIds);
+            lastExportVisibleBlocks.keySet().retainAll(retainedExportIds);
+            for (Map.Entry<UUID, Set<BlockPos>> e : currentFrameVisibleBlocks.entrySet()) {
+                Set<BlockPos> s = e.getValue();
+                lastExportVisibleBlocks.put(e.getKey(), s != null ? s : java.util.Collections.emptySet());
+            }
+            lastUpdateWasExport = true;
         }
 
         // ✅ 修复：定期清理不再活跃的容器/片段缓存，防止内存泄漏
@@ -1814,7 +1839,16 @@ public class TimelineClipBlockController {
         return new ClipFrameSample(visibility, opacity, staticTimeBucket(clip, currentTime, trackEnabled, container));
     }
 
+    private static RegistryKey<World> clientWorldKeyOverrideForTesting;
+
+    static void setClientWorldKeyOverrideForTesting(RegistryKey<World> key) {
+        clientWorldKeyOverrideForTesting = key;
+    }
+
     static RegistryKey<World> currentClientWorldKey() {
+        if (clientWorldKeyOverrideForTesting != null) {
+            return clientWorldKeyOverrideForTesting;
+        }
         try {
             var world = MinecraftClient.getInstance().world;
             return world == null ? null : world.getRegistryKey();

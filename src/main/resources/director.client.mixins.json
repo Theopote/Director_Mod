@@ -1,6 +1,7 @@
 {
   "required": false,
   "package": "com.director.mixin",
+  "plugin": "com.director.mixin.DirectorMixinPlugin",
   "compatibilityLevel": "JAVA_21",
   "client": [
     "PlayerJointConnectorMixin",
@@ -70,7 +71,11 @@
     "accessor.NativeImageAccessor",
     "accessor.DisplayEntityAccessor",
     "accessor.BlockDisplayEntityAccessor",
-    "client.DirectorRuntimeResourcePackMixin"
+    "client.DirectorRuntimeResourcePackMixin",
+    "sodium.SodiumBlockRendererMixin",
+    "sodium.SodiumBlockOcclusionCacheMixin",
+    "sodium.SodiumDefaultFluidRendererMixin",
+    "sodium.SodiumLightDataAccessMixin"
   ],
   "injectors": {
     "defaultRequire": 1

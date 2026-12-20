@@ -44,6 +44,9 @@ public abstract class WorldRendererMixin {
     @org.spongepowered.asm.mixin.Shadow private net.minecraft.client.render.BuiltChunkStorage chunks;
     @org.spongepowered.asm.mixin.Shadow private net.minecraft.client.render.chunk.ChunkBuilder chunkBuilder;
     @org.spongepowered.asm.mixin.Shadow private net.minecraft.client.world.ClientWorld world;
+    @org.spongepowered.asm.mixin.Shadow private void scheduleChunkRender(int x, int y, int z, boolean important) {
+        throw new AssertionError();
+    }
 
     @Inject(method = "setWorld(Lnet/minecraft/client/world/ClientWorld;)V", at = @At("HEAD"))
     private void director$resetReadiness(net.minecraft.client.world.ClientWorld nextWorld, CallbackInfo ci) {
@@ -137,7 +140,11 @@ public abstract class WorldRendererMixin {
             boolean thickFog,
             CallbackInfo ci
     ) {
-        com.director.core.animation.WholeContainerRenderSections.getInstance().onRenderFrame(world);
+        var handoffSections = com.director.core.animation.WholeContainerRenderSections.getInstance();
+        handoffSections.onRenderFrame(world);
+        if (world != null && handoffSections.isSodiumMode()) {
+            handoffSections.drainSodiumDirtySections(world, (sx, sy, sz) -> this.scheduleChunkRender(sx, sy, sz, true));
+        }
         com.director.core.animation.StaticSectionMeshRenderer.setActiveProjection(projectionMatrix);
         com.director.export.video.VideoRenderPipeline.getInstance().recordProjection(projectionMatrix);
         WorldRenderOverride state = WorldRenderOverride.get();

@@ -13,6 +13,7 @@ import net.minecraft.world.World;
 
 import java.util.*;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Client-side visual overrides, render entries and their frame journal.
@@ -23,7 +24,7 @@ import java.util.UUID;
  * the container's current block set.</p>
  */
 public class BlockVisualStateManager {
-    private static BlockVisualStateManager instance;
+    private static volatile BlockVisualStateManager instance;
 
     /** A dimension-qualified block coordinate. A null level is retained for headless legacy APIs. */
     public record PositionKey(RegistryKey<World> level, BlockPos pos) {
@@ -105,8 +106,13 @@ public class BlockVisualStateManager {
         }
 
         public void setSuppressWorldRendering(boolean suppressWorldRendering) {
-            if (this.suppressWorldRendering != suppressWorldRendering) beforeMutation();
-            this.suppressWorldRendering = suppressWorldRendering;
+            if (this.suppressWorldRendering != suppressWorldRendering) {
+                beforeMutation();
+                this.suppressWorldRendering = suppressWorldRendering;
+                if (managedReferences > 0 && instance != null) {
+                    instance.syncSuppressedForState(this);
+                }
+            }
         }
 
         public BlockVisualState withSuppressWorldRendering(boolean suppressWorldRendering) {
@@ -206,6 +212,13 @@ public class BlockVisualStateManager {
     private final Map<RegistryKey<World>, Set<BlockPos>> overlayByLevel = new HashMap<>();
     private final Map<RegistryKey<World>, Set<BlockPos>> overlayViewByLevel = new HashMap<>();
     private final Map<RegistryKey<World>, Set<BlockPos>> overlayRefreshByLevel = new HashMap<>();
+    /**
+     * Thread-safe world-rendering suppression index for background chunk-meshing workers (Sodium).
+     * Stores {@link BlockPos#asLong()} per dimension; read lock-free without calling {@link #syncWorld()}.
+     */
+    private final ConcurrentHashMap<RegistryKey<World>, Set<Long>> suppressedByLevel = new ConcurrentHashMap<>();
+    private final Set<Long> suppressedNullLevel = ConcurrentHashMap.newKeySet();
+    private volatile boolean anyWorldSuppressed;
 
     private Map<PositionKey, FrameState> frameBefore = new HashMap<>();
     private final Map<PositionKey, UUID> visualOwners = new HashMap<>();
@@ -386,6 +399,71 @@ public class BlockVisualStateManager {
         }
     }
 
+    private void syncSuppressedForState(BlockVisualState state) {
+        for (var levelEntry : visualByLevel.entrySet()) {
+            for (var blockEntry : levelEntry.getValue().entrySet()) {
+                if (blockEntry.getValue() == state) {
+                    syncSuppressed(levelEntry.getKey(), blockEntry.getKey(), state);
+                }
+            }
+        }
+    }
+
+    private Set<Long> suppressedSet(RegistryKey<World> level, boolean create) {
+        if (level == null) return suppressedNullLevel;
+        return create ? suppressedByLevel.computeIfAbsent(level, ignored -> ConcurrentHashMap.newKeySet())
+                : suppressedByLevel.get(level);
+    }
+
+    private void syncSuppressed(RegistryKey<World> level, BlockPos pos, BlockVisualState state) {
+        if (pos == null) return;
+        boolean suppress = state != null && state.shouldSuppressWorldRendering();
+        long packed = pos.asLong();
+        if (suppress) {
+            suppressedSet(level, true).add(packed);
+            anyWorldSuppressed = true;
+        } else {
+            Set<Long> set = suppressedSet(level, false);
+            if (set != null && set.remove(packed)) {
+                refreshAnyWorldSuppressed();
+            }
+        }
+    }
+
+    private void refreshAnyWorldSuppressed() {
+        if (!suppressedNullLevel.isEmpty()) {
+            anyWorldSuppressed = true;
+            return;
+        }
+        for (var set : suppressedByLevel.values()) {
+            if (!set.isEmpty()) {
+                anyWorldSuppressed = true;
+                return;
+            }
+        }
+        anyWorldSuppressed = false;
+    }
+
+    /** Lock-free O(1) fast-path check safe for Sodium chunk-meshing worker threads. */
+    public static boolean hasAnyWorldSuppressedFast() {
+        BlockVisualStateManager mgr = instance;
+        return mgr != null && mgr.anyWorldSuppressed;
+    }
+
+    /** Lock-free check safe for Sodium chunk-meshing worker threads (zero BlockPos allocation). */
+    public static boolean isWorldRenderingSuppressedThreadSafe(RegistryKey<World> level, int x, int y, int z) {
+        BlockVisualStateManager mgr = instance;
+        if (mgr == null || !mgr.anyWorldSuppressed) return false;
+        Set<Long> set = level == null ? mgr.suppressedNullLevel : mgr.suppressedByLevel.get(level);
+        return set != null && !set.isEmpty() && set.contains(BlockPos.asLong(x, y, z));
+    }
+
+    /** Lock-free check safe for Sodium chunk-meshing worker threads. */
+    public static boolean isWorldRenderingSuppressedThreadSafe(RegistryKey<World> level, BlockPos pos) {
+        if (pos == null) return false;
+        return isWorldRenderingSuppressedThreadSafe(level, pos.getX(), pos.getY(), pos.getZ());
+    }
+
     private void updateOverlay(RegistryKey<World> level, BlockPos pos, BlockVisualState state) {
         if (state != null && state.shouldUseOverlay() && !state.isHidden()) overlays(level).add(pos);
         else overlays(level).remove(pos);
@@ -405,6 +483,7 @@ public class BlockVisualStateManager {
             previous.managedReferences--;
             levelMap.remove(key.pos());
             if (levelMap.isEmpty()) visualByLevel.remove(key.level());
+            syncSuppressed(key.level(), key.pos(), null);
             updateOverlay(key.level(), key.pos(), null);
             invalidateVisual(key);
         }
@@ -440,6 +519,9 @@ public class BlockVisualStateManager {
             if (Objects.equals(level, activeWorld)) ClientSectionInvalidation.getInstance().invalidateAllVisual();
         }
         renderByLevel.remove(level);
+        if (level == null) suppressedNullLevel.clear();
+        else suppressedByLevel.remove(level);
+        refreshAnyWorldSuppressed();
         animationBaseByLevel.remove(level);
         overlayByLevel.remove(level);
         overlayViewByLevel.remove(level);
@@ -479,6 +561,9 @@ public class BlockVisualStateManager {
             }
         }
         visualByLevel.clear();
+        suppressedByLevel.clear();
+        suppressedNullLevel.clear();
+        anyWorldSuppressed = false;
         renderByLevel.clear();
         animationBaseByLevel.clear();
         overlayByLevel.clear();
@@ -639,6 +724,7 @@ public class BlockVisualStateManager {
             levelMap.put(key.pos(), state);
         }
         if (!same) invalidateVisual(key);
+        syncSuppressed(key.level(), key.pos(), state);
         updateOverlay(key.level(), key.pos(), state);
         overlayRefresh(key.level()).remove(key.pos());
         trackOwner(key, owner);
@@ -839,6 +925,9 @@ public class BlockVisualStateManager {
         ClientSectionInvalidation.getInstance().invalidateAllVisual();
         for (var states : visualByLevel.values()) for (var state : states.values()) state.managedReferences--;
         visualByLevel.clear();
+        suppressedByLevel.clear();
+        suppressedNullLevel.clear();
+        anyWorldSuppressed = false;
         renderByLevel.clear();
         animationBaseByLevel.clear();
         overlayByLevel.clear();

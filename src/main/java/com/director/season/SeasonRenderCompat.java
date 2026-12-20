@@ -1,5 +1,6 @@
 package com.director.season;
 
+import com.director.compat.SodiumRenderCompatState;
 import net.fabricmc.loader.api.FabricLoader;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -35,9 +36,10 @@ public final class SeasonRenderCompat {
     public enum WaterSuppressStatus {
         /** Vanilla BlockRenderManager.renderFluid mixin is the active path. */
         VANILLA_MIXIN_ASSUMED,
+        /** Optional Sodium DefaultFluidRenderer mixin is active (Phase 2.6.5.3-B.3). */
+        SODIUM_MIXIN_ACTIVE,
         /**
-         * Sodium present: chunk fluid meshing likely bypasses BlockRenderManager.renderFluid.
-         * Not claimed compatible until a validated adapter exists.
+         * Sodium present, but the optional DefaultFluidRenderer mixin did not apply.
          */
         SODIUM_UNVERIFIED_GAP
     }
@@ -53,7 +55,12 @@ public final class SeasonRenderCompat {
     }
 
     public static WaterSuppressStatus waterSuppressStatus() {
-        return SODIUM ? WaterSuppressStatus.SODIUM_UNVERIFIED_GAP : WaterSuppressStatus.VANILLA_MIXIN_ASSUMED;
+        if (!SODIUM) {
+            return WaterSuppressStatus.VANILLA_MIXIN_ASSUMED;
+        }
+        return SodiumRenderCompatState.isFluidRendererApplied()
+                ? WaterSuppressStatus.SODIUM_MIXIN_ACTIVE
+                : WaterSuppressStatus.SODIUM_UNVERIFIED_GAP;
     }
 
     /**
@@ -81,12 +88,13 @@ public final class SeasonRenderCompat {
 
     public static String summaryLine() {
         return String.format(
-                "mc=1.21.10 sodium=%s iris=%s waterSuppress=%s irisTerrainBridge=%s virtualOverlay=%s sodiumAdapter=none",
+                "mc=1.21.10 sodium=%s iris=%s waterSuppress=%s irisTerrainBridge=%s virtualOverlay=%s sodiumAdapter=%s",
                 SODIUM,
                 IRIS,
                 waterSuppressStatus(),
                 IRIS ? "optional-bridge" : "n/a",
-                "SeasonOverlayRenderer+BlockAnimationRenderer");
+                "SeasonOverlayRenderer+BlockAnimationRenderer",
+                SodiumRenderCompatState.adapterSummary());
     }
 
     /** Safe when Sodium is absent: class loads without Sodium types on the classpath. */

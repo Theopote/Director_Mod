@@ -47,6 +47,7 @@ class AnimationDeterminismRegressionTest {
         DirectorServices.initialize();
         TimelineClipBlockController controller = TimelineClipBlockController.getInstance();
         controller.setPostApplyFaultInjectorForTesting(null);
+        TimelineClipBlockController.setClientWorldKeyOverrideForTesting(null);
         controller.resetCacheBudgetForTesting();
         controller.clearAllCachesForSessionReset();
         controller.resetCacheDiagnostics();
@@ -57,6 +58,7 @@ class AnimationDeterminismRegressionTest {
     void tearDown() {
         TimelineClipBlockController controller = TimelineClipBlockController.getInstance();
         controller.setPostApplyFaultInjectorForTesting(null);
+        TimelineClipBlockController.setClientWorldKeyOverrideForTesting(null);
         controller.resetCacheBudgetForTesting();
         var containers = DirectorServices.get().containers();
         for (Container c : created) containers.removeContainer(c);
@@ -279,6 +281,72 @@ class AnimationDeterminismRegressionTest {
             }
             assertEquals(0, controller.getCacheDiagnostics().sequenceCacheSize(),
                     "removing all containers must release all cached sequences");
+        }
+    }
+
+    @Test
+    void exportAfterPreviewUnhidesBuildContainerAndHidesDemolitionContainer() {
+        TimelineClipBlockController controller = TimelineClipBlockController.getInstance();
+        BlockVisualStateManager visualMgr = BlockVisualStateManager.getInstance();
+        TimelineClipBlockController.setClientWorldKeyOverrideForTesting(TEST_WORLD);
+        visualMgr.onClientWorldChanged(TEST_WORLD);
+
+        Container build = newContainer("export_build", ContainerType.GENERAL, 20, 0);
+        Container demo = newContainer("export_demo", ContainerType.DEMOLITION, 20, 100);
+
+        TimelineClip buildClip = new TimelineClip("build_clip", 0.5f, 10.5f, 0);
+        buildClip.bindToContainer(build.getId(), build.getName());
+        buildClip.getAnimationConfig().setPhase(ClipAnimationConfig.AnimationPhase.ENTER);
+        buildClip.getAnimationConfig().setMode(AnimationMode.FALL_DOWN);
+        buildClip.getAnimationConfig().setDuration(0.2f);
+
+        TimelineClip demoClip = new TimelineClip("demo_clip", 0.5f, 10.5f, 0);
+        demoClip.bindToContainer(demo.getId(), demo.getName());
+        demoClip.getAnimationConfig().setPhase(ClipAnimationConfig.AnimationPhase.EXIT);
+        demoClip.getAnimationConfig().setMode(AnimationMode.FLY_OUT);
+        demoClip.getAnimationConfig().setDuration(0.2f);
+
+        TimelineModel model = modelWith(buildClip, demoClip);
+        controller.setTimelineModel(model);
+
+        // 1. Simulate preview ending at t=10.5s (build container fully visible, demolition container empty)
+        model.setCurrentTime(10.5f);
+        controller.update();
+
+        // 2. Start non-destructive EXPORT from t=0.0s -> t=5.5s -> t=10.5s
+        try (var ignored = TimelineSamplingContext.open(TimelineSamplingContext.EXPORT)) {
+            model.setCurrentTime(0.0f);
+            controller.update();
+
+            int buildHiddenAt0 = 0;
+            for (BlockPos p : build.getBlocksView()) {
+                if (visualMgr.getBlockState(TEST_WORLD, p).isHidden()) buildHiddenAt0++;
+            }
+            assertEquals(20, buildHiddenAt0, "at EXPORT t=0.0s all build blocks must be hidden");
+
+            model.setCurrentTime(5.5f);
+            controller.update();
+
+            int buildVisibleAt5 = 0;
+            for (BlockPos p : build.getBlocksView()) {
+                if (!visualMgr.getBlockState(TEST_WORLD, p).isHidden()) buildVisibleAt5++;
+            }
+            assertTrue(buildVisibleAt5 > 0 && buildVisibleAt5 < 20,
+                    "at EXPORT t=5.5s build container must progressively un-hide (got " + buildVisibleAt5 + ")");
+
+            model.setCurrentTime(10.5f);
+            controller.update();
+
+            int buildVisibleAt10 = 0;
+            for (BlockPos p : build.getBlocksView()) {
+                if (!visualMgr.getBlockState(TEST_WORLD, p).isHidden()) buildVisibleAt10++;
+            }
+            int demoHiddenAt10 = 0;
+            for (BlockPos p : demo.getBlocksView()) {
+                if (visualMgr.getBlockState(TEST_WORLD, p).isHidden()) demoHiddenAt10++;
+            }
+            assertEquals(20, buildVisibleAt10, "at EXPORT t=10.5s all build blocks must be un-hidden");
+            assertEquals(20, demoHiddenAt10, "at EXPORT t=10.5s all demolition blocks must be hidden");
         }
     }
 }

@@ -360,21 +360,7 @@ public class BlockAnimationRenderer {
             com.director.client.renderer.BlockColorRenderContext.push(world, pos);
             try {
                 // ✅ 使用世界实时光照（否则动画方块会“永远全亮”，夜晚也不变暗）
-                int light = net.minecraft.client.render.WorldRenderer.getLightmapCoordinates(world, lightPos);
-
-                // 🔥 修复：如果当前位置是完整方块（光源被遮挡导致 light=0），
-                // 且我们需要渲染 overlay（双重渲染用于遮缝），则 overlay 会变成全黑。
-                // 此时尝试使用该方块自身的发光亮度，或者如果它不发光，则采集上方/邻近亮度。
-                if (light == 0 && state.isOpaqueFullCube()) {
-                    // 1. 检查自身是否发光
-                    int luminance = state.getLuminance();
-                    if (luminance > 0) {
-                        light = net.minecraft.client.render.LightmapTextureManager.pack(luminance, 0);
-                    } else {
-                        // 2. 自身不发光且为不透明方块，采集上方亮度（模拟环境光照）
-                        light = net.minecraft.client.render.WorldRenderer.getLightmapCoordinates(world, lightPos.up());
-                    }
-                }
+                int light = sampleAnimationLightmap(world, lightPos, state);
 
                 // 1.21.10+：使用 BlockRenderManager#renderBlockAsEntity（避免底层 model renderer 签名变化）
                 manager.renderBlockAsEntity(
@@ -392,6 +378,51 @@ public class BlockAnimationRenderer {
         } finally {
             GlStateManager._depthMask(true);
         }
+    }
+
+    private static final int[] LIGHT_PROBE_DX = {0, 1, -1, 0, 0, 0};
+    private static final int[] LIGHT_PROBE_DY = {1, 0, 0, 0, 0, -1};
+    private static final int[] LIGHT_PROBE_DZ = {0, 0, 0, 1, -1, 0};
+
+    /**
+     * Samples world lightmap for an animated block, falling back across all 6 cardinal neighbors
+     * and upward open sky when {@code lightPos} sits inside a still-solid/suppressed real block
+     * (prevents pitch-black blocks during demolition or non-destructive export).
+     */
+    private static int sampleAnimationLightmap(ClientWorld world, BlockPos lightPos, BlockState state) {
+        int light = net.minecraft.client.render.WorldRenderer.getLightmapCoordinates(world, lightPos);
+        if (light != 0) {
+            return light;
+        }
+        int luminance = state.getLuminance();
+        int bestBlock = luminance;
+        int bestSky = 0;
+        BlockPos.Mutable probe = new BlockPos.Mutable();
+        for (int i = 0; i < 6; i++) {
+            probe.set(lightPos.getX() + LIGHT_PROBE_DX[i],
+                    lightPos.getY() + LIGHT_PROBE_DY[i],
+                    lightPos.getZ() + LIGHT_PROBE_DZ[i]);
+            int nLight = net.minecraft.client.render.WorldRenderer.getLightmapCoordinates(world, probe);
+            int bl = net.minecraft.client.render.LightmapTextureManager.getBlockLightCoordinates(nLight);
+            int sl = net.minecraft.client.render.LightmapTextureManager.getSkyLightCoordinates(nLight);
+            if (bl > bestBlock) bestBlock = bl;
+            if (sl > bestSky) bestSky = sl;
+        }
+        if (bestBlock == 0 && bestSky == 0) {
+            for (int up = 2; up <= 16; up++) {
+                probe.set(lightPos.getX(), lightPos.getY() + up, lightPos.getZ());
+                int nLight = net.minecraft.client.render.WorldRenderer.getLightmapCoordinates(world, probe);
+                int bl = net.minecraft.client.render.LightmapTextureManager.getBlockLightCoordinates(nLight);
+                int sl = net.minecraft.client.render.LightmapTextureManager.getSkyLightCoordinates(nLight);
+                if (bl > bestBlock) bestBlock = bl;
+                if (sl > bestSky) bestSky = sl;
+                if (bestSky >= 15) break;
+            }
+            if (bestBlock == 0 && bestSky == 0 && world.getDimension().hasSkyLight()) {
+                bestSky = 15;
+            }
+        }
+        return net.minecraft.client.render.LightmapTextureManager.pack(bestBlock, bestSky);
     }
 
     public static RenderLayer finalWorldLayer(BlockRenderLayer type, float alpha) {
