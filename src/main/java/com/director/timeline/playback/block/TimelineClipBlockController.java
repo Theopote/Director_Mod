@@ -348,6 +348,47 @@ public class TimelineClipBlockController {
     private final Map<TimelineClip, Integer> lastStaticBucketByClip = new IdentityHashMap<>();
     private final Map<UUID, WholeRenderCache> wholeRenderCacheByContainer = new HashMap<>();
     private final Map<UUID, PerBlockRenderCache> perBlockRenderCacheByContainer = new HashMap<>();
+    private final Map<UUID, SettledScanWatermark> settledScanWatermarkByContainer = new HashMap<>();
+
+    /**
+     * Tracks monotonic settled ranges during forward per-block playback so already-landed
+     * ENTER blocks [0, enterSettledPrefix) and untouched EXIT blocks [exitStartedCount, N)
+     * are not rescanned via world.getBlockState() on every render frame.
+     */
+    private static final class SettledScanWatermark {
+        TimelineClip clip;
+        List<BlockSequenceEntry> entries;
+        long geometryRevision;
+        RegistryKey<World> level;
+        ClipAnimationConfig.AnimationPhase phase;
+        float lastTime = Float.NEGATIVE_INFINITY;
+        int enterSettledPrefix;
+        boolean exitUnstartedVerified;
+
+        boolean matches(TimelineClip clip, List<BlockSequenceEntry> entries,
+                        long geometryRevision, RegistryKey<World> level,
+                        ClipAnimationConfig.AnimationPhase phase, float currentTime) {
+            return this.clip == clip
+                    && this.entries == entries
+                    && this.geometryRevision == geometryRevision
+                    && Objects.equals(this.level, level)
+                    && this.phase == phase
+                    && currentTime >= this.lastTime - 1e-4f;
+        }
+
+        void reset(TimelineClip clip, List<BlockSequenceEntry> entries,
+                   long geometryRevision, RegistryKey<World> level,
+                   ClipAnimationConfig.AnimationPhase phase, float currentTime) {
+            this.clip = clip;
+            this.entries = entries;
+            this.geometryRevision = geometryRevision;
+            this.level = level;
+            this.phase = phase;
+            this.lastTime = currentTime;
+            this.enterSettledPrefix = 0;
+            this.exitUnstartedVerified = false;
+        }
+    }
     /** 已绑定容器上次观察的 section 指纹。无关 section 失效时用它跳过整表重采样。 */
     private final Map<UUID, Long> sectionFingerprintByContainer = new HashMap<>();
 
@@ -1395,6 +1436,7 @@ public class TimelineClipBlockController {
             stableFramesByContainer.keySet().retainAll(retainedContainerIds);
             wholeRenderCacheByContainer.keySet().retainAll(retainedContainerIds);
             perBlockRenderCacheByContainer.keySet().retainAll(retainedContainerIds);
+            settledScanWatermarkByContainer.keySet().retainAll(retainedContainerIds);
             lastHandledRevision = timelineRevision;
             lastBlockTrackGateHash = blockTrackGateHash(activeModel);
             lastHandledPreviewTime = currentTime;
@@ -2023,11 +2065,32 @@ public class TimelineClipBlockController {
         Float rangePrevious = previousEffectsTime;
         if (rangePrevious != null && !(currentTime > rangePrevious)) rangePrevious = Math.nextDown(currentTime);
         boolean hasEffects = !config.getEffects().isEmpty();
+        boolean isExit = phase == ClipAnimationConfig.AnimationPhase.EXIT;
+        SettledScanWatermark watermark = settledScanWatermarkByContainer.computeIfAbsent(
+                container.getId(), ignored -> new SettledScanWatermark());
+        if (opacity < 0.999f || !watermark.matches(clip, sequenceEntries, geometryRevision, level, phase, currentTime)) {
+            watermark.reset(clip, sequenceEntries, geometryRevision, level, phase, currentTime);
+        } else {
+            watermark.lastTime = currentTime;
+        }
+
+        int rangeFrom = visibleRange != null ? visibleRange[0] : 0;
+        int rangeTo = visibleRange != null ? visibleRange[1] : sequenceEntries.size();
+        int exitStartedCount = isExit && !isInstant
+                ? PerBlockFrameRanges.upperBound(sequenceEntries, timing, currentTime, false)
+                : sequenceEntries.size();
+        if (opacity >= 0.999f) {
+            if (!isExit && watermark.enterSettledPrefix > rangeFrom) {
+                rangeFrom = Math.min(watermark.enterSettledPrefix, rangeTo);
+            } else if (isExit && !isInstant && watermark.exitUnstartedVerified) {
+                rangeTo = Math.min(rangeTo, exitStartedCount);
+            }
+        }
         var ranges = PerBlockFrameRanges.select(sequenceEntries, timing, currentTime,
                 hasEffects ? rangePrevious : null,
-                phase == ClipAnimationConfig.AnimationPhase.EXIT, isInstant,
-                visibleRange != null ? visibleRange[0] : 0,
-                visibleRange != null ? visibleRange[1] : sequenceEntries.size());
+                isExit, isInstant,
+                rangeFrom,
+                rangeTo);
         // 已建成容器被半透明淡化（如遮挡透视）时，PerBlockFrameRanges 会跳过已结束的静态块；
         // 必须通过 registerSettledContainerEntries 将全部可见方块提交到半透明渲染层。
         if (opacity < 0.999f && ranges.isEmpty()) {
@@ -2044,6 +2107,9 @@ public class TimelineClipBlockController {
                         currentTime, isInstant, config, particlePlans)
                 : 0;
         boolean containerHandoffPending = false;
+        int nextEnterPrefix = watermark.enterSettledPrefix;
+        boolean canAdvanceEnterPrefix = opacity >= 0.999f && !isExit;
+        boolean allExitUnstartedReady = isExit && !isInstant && opacity >= 0.999f && !watermark.exitUnstartedVerified;
         var handoffSections = com.director.core.animation.WholeContainerRenderSections.getInstance();
         try {
         // Merge render and event ranges so each position keeps its original event/sample ordering.
@@ -2135,7 +2201,18 @@ public class TimelineClipBlockController {
                             && (handoffSections.isBlockSectionPending(world, pos)
                             || visualStateManager.wasWorldSuppressedBeforeFrame(
                                     new BlockVisualStateManager.PositionKey(level, pos)));
-                    if (expected == null || (worldReady && !sectionPending)) continue;
+                    if (expected == null || (worldReady && !sectionPending)) {
+                        if (canAdvanceEnterPrefix && index == nextEnterPrefix && worldReady && !sectionPending) {
+                            nextEnterPrefix++;
+                        }
+                        continue;
+                    }
+                    if (canAdvanceEnterPrefix && index == nextEnterPrefix) {
+                        canAdvanceEnterPrefix = false;
+                    }
+                    if (allExitUnstartedReady && index >= exitStartedCount) {
+                        allExitUnstartedReady = false;
+                    }
                     containerHandoffPending = true;
                     if (TimelineSamplingContext.current().isPreview()) worldHandoffPending = true;
                     if (worldReady && sectionPending) {
@@ -2198,6 +2275,12 @@ public class TimelineClipBlockController {
             if (!needsOverlay) {
                 continue;
             }
+            if (canAdvanceEnterPrefix && index == nextEnterPrefix) {
+                canAdvanceEnterPrefix = false;
+            }
+            if (allExitUnstartedReady && index >= exitStartedCount) {
+                allExitUnstartedReady = false;
+            }
 
             if (!handoffBridgeOnly) {
                 visualState = visualState.withSuppressWorldRendering(true);
@@ -2226,6 +2309,13 @@ public class TimelineClipBlockController {
         }
         } finally {
             if (shareParticles) com.director.core.animation.effect.BlockParticleBudget.endWave();
+        }
+        if (opacity >= 0.999f) {
+            if (!isExit) {
+                watermark.enterSettledPrefix = nextEnterPrefix;
+            } else if (allExitUnstartedReady && !containerHandoffPending) {
+                watermark.exitUnstartedVerified = true;
+            }
         }
 
         if (staticWrites != null && !containerHandoffPending) {
@@ -2279,6 +2369,7 @@ public class TimelineClipBlockController {
                 stableFramesByContainer.remove(containerId);
                 wholeRenderCacheByContainer.remove(containerId);
                 perBlockRenderCacheByContainer.remove(containerId);
+                settledScanWatermarkByContainer.remove(containerId);
             } else {
                 failedContainerIds.add(containerId);
                 containersNeedingRetry.add(containerId);
