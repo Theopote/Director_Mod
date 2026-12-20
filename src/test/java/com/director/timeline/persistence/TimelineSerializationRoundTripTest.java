@@ -225,7 +225,7 @@ class TimelineSerializationRoundTripTest {
     }
 
     @Test
-    void runtimePlaybackStateIsNotSerialized() {
+    void runtimePlaybackStateIsNotSerializedWhilePlayheadRestoresPaused() {
         TimelineModel source = new TimelineModel(new TimelineViewportState(), false);
         source.setSuppressPersistenceWrites(true);
         source.setCurrentTime(9.5f);
@@ -234,9 +234,13 @@ class TimelineSerializationRoundTripTest {
         TimelineModelPersistence.TimelineDTO dto = TimelineModelPersistence.toDTO(source, source.getViewportState());
         String json = GSON.toJson(dto);
         assertFalse(json.contains("\"playing\""));
-        assertFalse(json.contains("\"currentTime\""));
+        assertTrue(json.contains("\"currentTime\""));
         assertFalse(json.contains("\"scrubbing\""));
         assertFalse(json.contains("selectedItems"));
+
+        TimelineModel restored = roundTrip(source);
+        assertEquals(9.5f, restored.getCurrentTime(), 1e-4f);
+        assertFalse(restored.isPlaying());
     }
 
     @Test

@@ -445,6 +445,8 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
         playbackSpeed = restored.playbackSpeed;
         inPoint = restored.inPoint;
         outPoint = restored.outPoint;
+        currentTime = Math.max(0.0, restored.currentTime);
+        playing = false;
         snapSettings.copyFrom(restoredSnapSettings);
         cachedDynamicDuration = 0f;
         isDurationDirty = true;

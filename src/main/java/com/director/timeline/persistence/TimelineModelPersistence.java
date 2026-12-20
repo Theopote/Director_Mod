@@ -142,6 +142,7 @@ public class TimelineModelPersistence {
         public boolean loopEnabled = false;
         public float playbackSpeed = 1.0f;
         public Float duration = null;
+        public Float currentTime = null;
         public Float inPoint = null;
         public Float outPoint = null;
         public List<MarkerDTO> markers = new ArrayList<>();
@@ -721,6 +722,7 @@ public class TimelineModelPersistence {
         dto.loopEnabled = model.isLoopEnabled();
         dto.playbackSpeed = model.getPlaybackSpeed();
         dto.duration = model.getDuration();
+        dto.currentTime = model.getCurrentTime();
         dto.inPoint = model.hasInPoint() ? model.getInPoint() : null;
         dto.outPoint = model.hasOutPoint() ? model.getOutPoint() : null;
         dto.timestamp = System.currentTimeMillis();
@@ -1762,6 +1764,9 @@ public class TimelineModelPersistence {
         }
         if (dto.outPoint != null) {
             model.setOutPoint(dto.outPoint);
+        }
+        if (dto.currentTime != null && Float.isFinite(dto.currentTime)) {
+            model.setCurrentTime(dto.currentTime);
         }
         
         LOGGER.info("[TimelineModelPersistence] 成功恢复 {} 条轨道", restoredTrackCount);
