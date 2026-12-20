@@ -380,49 +380,53 @@ public class BlockAnimationRenderer {
         }
     }
 
-    private static final int[] LIGHT_PROBE_DX = {0, 1, -1, 0, 0, 0};
-    private static final int[] LIGHT_PROBE_DY = {1, 0, 0, 0, 0, -1};
-    private static final int[] LIGHT_PROBE_DZ = {0, 0, 0, 1, -1, 0};
-
     /**
-     * Samples world lightmap for an animated block, falling back across all 6 cardinal neighbors
-     * and upward open sky when {@code lightPos} sits inside a still-solid/suppressed real block
-     * (prevents pitch-black blocks during demolition or non-destructive export).
+     * Samples world lightmap for an animated block via {@link AnimationLightSampler} when
+     * {@code lightPos} reads 0 due to a solid/suppressed real block, preserving true darkness in
+     * enclosed underground spaces (DIR-061-05: never forces {@code skyLight=15}).
      */
     private static int sampleAnimationLightmap(ClientWorld world, BlockPos lightPos, BlockState state) {
         int light = net.minecraft.client.render.WorldRenderer.getLightmapCoordinates(world, lightPos);
         if (light != 0) {
             return light;
         }
-        int luminance = state.getLuminance();
-        int bestBlock = luminance;
-        int bestSky = 0;
+        var levelKey = world.getRegistryKey();
         BlockPos.Mutable probe = new BlockPos.Mutable();
-        for (int i = 0; i < 6; i++) {
-            probe.set(lightPos.getX() + LIGHT_PROBE_DX[i],
-                    lightPos.getY() + LIGHT_PROBE_DY[i],
-                    lightPos.getZ() + LIGHT_PROBE_DZ[i]);
-            int nLight = net.minecraft.client.render.WorldRenderer.getLightmapCoordinates(world, probe);
-            int bl = net.minecraft.client.render.LightmapTextureManager.getBlockLightCoordinates(nLight);
-            int sl = net.minecraft.client.render.LightmapTextureManager.getSkyLightCoordinates(nLight);
-            if (bl > bestBlock) bestBlock = bl;
-            if (sl > bestSky) bestSky = sl;
-        }
-        if (bestBlock == 0 && bestSky == 0) {
-            for (int up = 2; up <= 16; up++) {
-                probe.set(lightPos.getX(), lightPos.getY() + up, lightPos.getZ());
-                int nLight = net.minecraft.client.render.WorldRenderer.getLightmapCoordinates(world, probe);
-                int bl = net.minecraft.client.render.LightmapTextureManager.getBlockLightCoordinates(nLight);
-                int sl = net.minecraft.client.render.LightmapTextureManager.getSkyLightCoordinates(nLight);
-                if (bl > bestBlock) bestBlock = bl;
-                if (sl > bestSky) bestSky = sl;
-                if (bestSky >= 15) break;
-            }
-            if (bestBlock == 0 && bestSky == 0 && world.getDimension().hasSkyLight()) {
-                bestSky = 15;
-            }
-        }
-        return net.minecraft.client.render.LightmapTextureManager.pack(bestBlock, bestSky);
+        AnimationLightSampler.LightSample sample = AnimationLightSampler.sampleCompensatedLight(
+                new AnimationLightSampler.LightGrid() {
+                    @Override
+                    public boolean inBounds(int px, int py, int pz) {
+                        return py >= world.getBottomY() && py <= world.getTopYInclusive();
+                    }
+
+                    @Override
+                    public boolean isSuppressed(int px, int py, int pz) {
+                        return BlockVisualStateManager.isWorldRenderingSuppressedThreadSafe(world, levelKey, px, py, pz);
+                    }
+
+                    @Override
+                    public boolean isOpaqueOccluder(int px, int py, int pz) {
+                        probe.set(px, py, pz);
+                        return world.getBlockState(probe).isOpaqueFullCube();
+                    }
+
+                    @Override
+                    public int getBlockLight(int px, int py, int pz) {
+                        probe.set(px, py, pz);
+                        return world.getLightLevel(net.minecraft.world.LightType.BLOCK, probe);
+                    }
+
+                    @Override
+                    public int getSkyLight(int px, int py, int pz) {
+                        probe.set(px, py, pz);
+                        return world.getLightLevel(net.minecraft.world.LightType.SKY, probe);
+                    }
+                },
+                lightPos.getX(), lightPos.getY(), lightPos.getZ(),
+                state.getLuminance(),
+                AnimationLightSampler.DEFAULT_MAX_UP_SCAN,
+                world.getDimension().hasSkyLight());
+        return net.minecraft.client.render.LightmapTextureManager.pack(sample.blockLight(), sample.skyLight());
     }
 
     public static RenderLayer finalWorldLayer(BlockRenderLayer type, float alpha) {

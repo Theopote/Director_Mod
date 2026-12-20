@@ -348,5 +348,32 @@ class AnimationDeterminismRegressionTest {
             assertEquals(20, buildVisibleAt10, "at EXPORT t=10.5s all build blocks must be un-hidden");
             assertEquals(20, demoHiddenAt10, "at EXPORT t=10.5s all demolition blocks must be hidden");
         }
+
+        // 3. DIR-061-10: Return to preview mid-pause (t=5.5s), then run a second consecutive export
+        //    and an aborted export, verifying suppression index & playhead recover cleanly every time.
+        model.setCurrentTime(5.5f);
+        controller.update();
+        int previewVisibleMid = 0;
+        for (BlockPos p : build.getBlocksView()) {
+            if (!visualMgr.getBlockState(TEST_WORLD, p).isHidden()) previewVisibleMid++;
+        }
+        assertTrue(previewVisibleMid > 0 && previewVisibleMid < 20,
+                "returning to preview t=5.5s after export must restore partial build visibility");
+
+        // Second consecutive export (aborted at t=2.0s) followed by immediate preview recovery at t=10.5s
+        try (var ignored = TimelineSamplingContext.open(TimelineSamplingContext.EXPORT)) {
+            model.setCurrentTime(0.0f);
+            controller.update();
+            model.setCurrentTime(2.0f);
+            controller.update();
+        }
+        model.setCurrentTime(10.5f);
+        controller.update();
+        int recoveredBuildVisible = 0;
+        for (BlockPos p : build.getBlocksView()) {
+            if (!visualMgr.getBlockState(TEST_WORLD, p).isHidden()) recoveredBuildVisible++;
+        }
+        assertEquals(20, recoveredBuildVisible,
+                "after aborted second export, preview t=10.5s must fully restore all 20 build blocks");
     }
 }

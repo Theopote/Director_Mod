@@ -54,7 +54,7 @@ public abstract class WorldRendererMixin {
         com.director.core.animation.WholeContainerRenderSections.getInstance().reset(nextWorld);
         com.director.core.container.visibility.ClientSectionInvalidation.getInstance().reset(nextWorld);
         com.director.core.container.visibility.BlockVisualStateManager.getInstance().onClientWorldChanged(
-                nextWorld == null ? null : nextWorld.getRegistryKey());
+                nextWorld, nextWorld == null ? null : nextWorld.getRegistryKey());
     }
 
     @Inject(method = "reload()V", at = @At("HEAD"))
@@ -92,11 +92,15 @@ public abstract class WorldRendererMixin {
         director$maxHandoffMs = Math.max(director$maxHandoffMs, (now - started) / 1_000_000.0);
         if (now - director$lastHandoffLog >= 5_000_000_000L) {
             var diag = sections.diagnostics(world);
-            director$handoffLogger.info("[Perf][ContainerSections] rebuilt={} pending={} maxPending={} maxBatchMs={} req={} sodiumRefreshes={} sodiumExpired={} maxHoldMs={}",
+            director$handoffLogger.info("[Perf][ContainerSections] rebuilt={} pending={} maxPending={} maxBatchMs={} req={} sodiumRefreshes={} sodiumExpired={} cumHoldMs={} singleHoldMs={} dirtyQueued={} dirtySubmitted={} dirtyPending={} dirtyFail={} maxDrainMs={}",
                     director$handoffRebuilds, diag.pendingCount(), diag.maxPendingObserved(),
                     String.format(java.util.Locale.ROOT, "%.2f", director$maxHandoffMs),
                     diag.totalRequests(), diag.sodiumGraceRefreshes(), diag.sodiumGraceExpirations(),
-                    String.format(java.util.Locale.ROOT, "%.1f", diag.maxSodiumGraceHoldMs()));
+                    String.format(java.util.Locale.ROOT, "%.1f", diag.maxSodiumGraceHoldMs()),
+                    String.format(java.util.Locale.ROOT, "%.1f", diag.maxSingleHandoffGraceMs()),
+                    diag.sodiumDirtyQueuedTotal(), diag.sodiumDirtySubmittedTotal(),
+                    diag.sodiumDirtyPendingCount(), diag.sodiumDirtyScheduleFailures(),
+                    String.format(java.util.Locale.ROOT, "%.2f", diag.maxSodiumDirtyDrainMs()));
             director$lastHandoffLog = now;
             director$handoffRebuilds = 0;
             director$maxHandoffMs = 0;

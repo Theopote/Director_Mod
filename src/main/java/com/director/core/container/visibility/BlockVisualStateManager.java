@@ -226,8 +226,11 @@ public class BlockVisualStateManager {
     private final Map<UUID, Set<PositionKey>> positionsByOwner = new HashMap<>();
     private final Map<UUID, Set<PositionKey>> renderPositionsByOwner = new HashMap<>();
     private final Map<UUID, Set<PositionKey>> basePositionsByOwner = new HashMap<>();
+    /** Identity reverse index: BlockVisualState -> positions holding that instance (eliminates O(N) global scans, DIR-061-04). */
+    private final IdentityHashMap<BlockVisualState, Set<PositionKey>> positionsByState = new IdentityHashMap<>();
     private final Map<UUID, ContainerCheckpoint> openCheckpoints = new HashMap<>();
-    private RegistryKey<World> activeWorld = currentClientWorldKey();
+    private volatile RegistryKey<World> activeWorld = currentClientWorldKey();
+    private volatile Object activeClientWorldInstance = currentClientWorldInstance();
     private boolean explicitWorldPending;
     private RegistryKey<World> explicitWorld;
 
@@ -244,6 +247,14 @@ public class BlockVisualStateManager {
         try {
             var world = MinecraftClient.getInstance().world;
             return world == null ? null : world.getRegistryKey();
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    private static Object currentClientWorldInstance() {
+        try {
+            return MinecraftClient.getInstance().world;
         } catch (RuntimeException ignored) {
             return null;
         }
@@ -281,26 +292,41 @@ public class BlockVisualStateManager {
             if (Objects.equals(next, explicitWorld)) explicitWorldPending = false;
             else return;
         }
-        if (!Objects.equals(activeWorld, next)) {
+        Object nextInstance = currentClientWorldInstance();
+        if (!Objects.equals(activeWorld, next) || (nextInstance != null && activeClientWorldInstance != null && nextInstance != activeClientWorldInstance)) {
             RegistryKey<World> previous = activeWorld;
             // Rollback while the old dimension is still active, then discard it. Otherwise
             // finishFrame could resurrect an old-world baseline after the handoff.
             activeWorld = next;
+            activeClientWorldInstance = nextInstance;
             for (var checkpoint : new ArrayList<>(openCheckpoints.values())) rollback(checkpoint);
             clearDimension(previous);
             frameBefore = new HashMap<>();
+        } else if (nextInstance != null && activeClientWorldInstance == null) {
+            activeClientWorldInstance = nextInstance;
         }
     }
 
     /** Explicit world-handoff hook; clears the previous dimension instead of leaking coordinates. */
     public void onClientWorldChanged(RegistryKey<World> nextWorld) {
-        if (Objects.equals(activeWorld, nextWorld) && Objects.equals(explicitWorld, nextWorld)) {
+        onClientWorldChanged(null, nextWorld);
+    }
+
+    /**
+     * Explicit world-instance handoff hook (DIR-061-02): distinguishes two different saves sharing
+     * the same {@link RegistryKey} (e.g. Overworld -> Overworld) so stale Sodium worker tasks from
+     * the previous {@code ClientWorld} instance can never read the new world's suppression state.
+     */
+    public void onClientWorldChanged(Object nextWorldInstance, RegistryKey<World> nextWorld) {
+        boolean sameInstance = nextWorldInstance == activeClientWorldInstance;
+        if (sameInstance && Objects.equals(activeWorld, nextWorld) && Objects.equals(explicitWorld, nextWorld)) {
             explicitWorldPending = false;
             return;
         }
         for (var checkpoint : new ArrayList<>(openCheckpoints.values())) rollback(checkpoint);
         clearDimension(activeWorld);
         activeWorld = nextWorld;
+        activeClientWorldInstance = nextWorldInstance;
         explicitWorld = nextWorld;
         explicitWorldPending = true;
         frameBefore = new HashMap<>();
@@ -316,14 +342,26 @@ public class BlockVisualStateManager {
 
     private void rememberMutation(BlockVisualState state) {
         // Compatibility path for callers retaining and directly mutating an installed state.
-        for (var levelEntry : visualByLevel.entrySet()) {
-            for (var blockEntry : levelEntry.getValue().entrySet()) {
-                if (blockEntry.getValue() == state) {
-                    var key = key(levelEntry.getKey(), blockEntry.getKey());
-                    rememberBefore(key, state);
-                    overlayRefresh(levelEntry.getKey()).add(blockEntry.getKey());
-                }
+        // DIR-061-04: O(positions sharing state) via IdentityHashMap instead of O(N) global scan.
+        Set<PositionKey> keys = positionsByState.get(state);
+        if (keys == null || keys.isEmpty()) return;
+        for (PositionKey key : keys) {
+            rememberBefore(key, state);
+            overlayRefresh(key.level()).add(key.pos());
+        }
+    }
+
+    private void trackStateIdentity(PositionKey key, BlockVisualState previous, BlockVisualState next) {
+        if (previous == next || key == null) return;
+        if (previous != null) {
+            Set<PositionKey> prevSet = positionsByState.get(previous);
+            if (prevSet != null) {
+                prevSet.remove(key);
+                if (prevSet.isEmpty()) positionsByState.remove(previous);
             }
+        }
+        if (next != null) {
+            positionsByState.computeIfAbsent(next, ignored -> new HashSet<>()).add(key);
         }
     }
 
@@ -400,12 +438,11 @@ public class BlockVisualStateManager {
     }
 
     private void syncSuppressedForState(BlockVisualState state) {
-        for (var levelEntry : visualByLevel.entrySet()) {
-            for (var blockEntry : levelEntry.getValue().entrySet()) {
-                if (blockEntry.getValue() == state) {
-                    syncSuppressed(levelEntry.getKey(), blockEntry.getKey(), state);
-                }
-            }
+        // DIR-061-04: O(positions sharing state) via IdentityHashMap instead of O(N) global scan.
+        Set<PositionKey> keys = positionsByState.get(state);
+        if (keys == null || keys.isEmpty()) return;
+        for (PositionKey key : keys) {
+            syncSuppressed(key.level(), key.pos(), state);
         }
     }
 
@@ -452,8 +489,22 @@ public class BlockVisualStateManager {
 
     /** Lock-free check safe for Sodium chunk-meshing worker threads (zero BlockPos allocation). */
     public static boolean isWorldRenderingSuppressedThreadSafe(RegistryKey<World> level, int x, int y, int z) {
+        return isWorldRenderingSuppressedThreadSafe(null, level, x, y, z);
+    }
+
+    /**
+     * Lock-free world-instance-qualified check safe for Sodium chunk-meshing worker threads
+     * (DIR-061-02): rejects stale worker tasks from a previous {@code ClientWorld} instance even
+     * when two saves share the same {@link RegistryKey}.
+     */
+    public static boolean isWorldRenderingSuppressedThreadSafe(
+            Object worldInstance, RegistryKey<World> level, int x, int y, int z) {
         BlockVisualStateManager mgr = instance;
         if (mgr == null || !mgr.anyWorldSuppressed) return false;
+        Object activeInstance = mgr.activeClientWorldInstance;
+        if (worldInstance != null && activeInstance != null && worldInstance != activeInstance) {
+            return false;
+        }
         Set<Long> set = level == null ? mgr.suppressedNullLevel : mgr.suppressedByLevel.get(level);
         return set != null && !set.isEmpty() && set.contains(BlockPos.asLong(x, y, z));
     }
@@ -461,7 +512,26 @@ public class BlockVisualStateManager {
     /** Lock-free check safe for Sodium chunk-meshing worker threads. */
     public static boolean isWorldRenderingSuppressedThreadSafe(RegistryKey<World> level, BlockPos pos) {
         if (pos == null) return false;
-        return isWorldRenderingSuppressedThreadSafe(level, pos.getX(), pos.getY(), pos.getZ());
+        return isWorldRenderingSuppressedThreadSafe(null, level, pos.getX(), pos.getY(), pos.getZ());
+    }
+
+    /**
+     * Lock-free check against the active client dimension for chunk occlusion graph building
+     * ({@code ChunkOcclusionDataBuilder#markClosed}), which only receives a {@link BlockPos}.
+     */
+    public static boolean isWorldRenderingSuppressedActiveWorldThreadSafe(BlockPos pos) {
+        BlockVisualStateManager mgr = instance;
+        if (mgr == null || !mgr.anyWorldSuppressed || pos == null) return false;
+        RegistryKey<World> level = mgr.activeWorld;
+        Set<Long> set = level == null ? mgr.suppressedNullLevel : mgr.suppressedByLevel.get(level);
+        return set != null && !set.isEmpty() && set.contains(pos.asLong());
+    }
+
+    /** Lock-free world-instance-qualified check safe for Sodium chunk-meshing worker threads. */
+    public static boolean isWorldRenderingSuppressedThreadSafe(
+            Object worldInstance, RegistryKey<World> level, BlockPos pos) {
+        if (pos == null) return false;
+        return isWorldRenderingSuppressedThreadSafe(worldInstance, level, pos.getX(), pos.getY(), pos.getZ());
     }
 
     private void updateOverlay(RegistryKey<World> level, BlockPos pos, BlockVisualState state) {
@@ -483,6 +553,7 @@ public class BlockVisualStateManager {
             previous.managedReferences--;
             levelMap.remove(key.pos());
             if (levelMap.isEmpty()) visualByLevel.remove(key.level());
+            trackStateIdentity(key, previous, null);
             syncSuppressed(key.level(), key.pos(), null);
             updateOverlay(key.level(), key.pos(), null);
             invalidateVisual(key);
@@ -515,7 +586,11 @@ public class BlockVisualStateManager {
         boolean hadVisuals = visualByLevel.containsKey(level);
         var visuals = visualByLevel.remove(level);
         if (visuals != null) {
-            for (var state : visuals.values()) state.managedReferences--;
+            for (var entry : visuals.entrySet()) {
+                BlockVisualState state = entry.getValue();
+                state.managedReferences--;
+                trackStateIdentity(key(level, entry.getKey()), state, null);
+            }
             if (Objects.equals(level, activeWorld)) ClientSectionInvalidation.getInstance().invalidateAllVisual();
         }
         renderByLevel.remove(level);
@@ -574,6 +649,7 @@ public class BlockVisualStateManager {
         positionsByOwner.clear();
         renderPositionsByOwner.clear();
         basePositionsByOwner.clear();
+        positionsByState.clear();
     }
 
     /** Restore last frame's animation baselines, then discard its render entries. */
@@ -722,6 +798,7 @@ public class BlockVisualStateManager {
             if (previous != null) previous.managedReferences--;
             state.managedReferences++;
             levelMap.put(key.pos(), state);
+            trackStateIdentity(key, previous, state);
         }
         if (!same) invalidateVisual(key);
         syncSuppressed(key.level(), key.pos(), state);
@@ -938,6 +1015,7 @@ public class BlockVisualStateManager {
         positionsByOwner.clear();
         renderPositionsByOwner.clear();
         basePositionsByOwner.clear();
+        positionsByState.clear();
         frameBefore = new HashMap<>();
     }
 

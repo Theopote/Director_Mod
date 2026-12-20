@@ -38,17 +38,21 @@ public final class WholeContainerRenderSections {
         void schedule(int sectionX, int sectionY, int sectionZ);
     }
 
-    private record SodiumGrace(long untilFrame, long untilNanos, long createdNanos) {
+    private record SodiumGrace(long untilFrame, long untilNanos, long createdNanos, long lastRefreshNanos) {
         boolean expired(long frameIndex, long nowNanos) {
             return frameIndex >= untilFrame && nowNanos >= untilNanos;
         }
     }
 
-    /** Throttled handoff diagnostics (DIR-058-02). */
+    /** Throttled handoff diagnostics (DIR-058-02 / DIR-061-09). */
     public record Diagnostics(
             boolean sodiumMode, int pendingCount, int maxPendingObserved,
             long totalRequests, long sodiumGraceRefreshes, long sodiumGraceExpirations,
-            double maxSodiumGraceHoldMs) {}
+            double maxSodiumGraceHoldMs,
+            double maxSingleHandoffGraceMs,
+            long sodiumDirtyQueuedTotal, long sodiumDirtySubmittedTotal,
+            int sodiumDirtyPendingCount, long sodiumDirtyScheduleFailures,
+            double maxSodiumDirtyDrainMs, double oldestSodiumDirtyWaitMs) {}
 
     private static boolean detectSodium() {
         try {
@@ -62,14 +66,15 @@ public final class WholeContainerRenderSections {
     private long generation;
     private long renderFrameIndex;
     private long totalRequests, sodiumGraceRefreshes, sodiumGraceExpirations;
+    private long sodiumDirtyQueuedTotal, sodiumDirtySubmittedTotal, sodiumDirtyScheduleFailures;
     private int maxPendingObserved;
-    private double maxSodiumGraceHoldMs;
+    private double maxSodiumGraceHoldMs, maxSingleHandoffGraceMs, maxSodiumDirtyDrainMs;
     private final Set<Long> pending = new LinkedHashSet<>();
     private final Map<Long, Long> requestedGeneration = new HashMap<>();
     private final Map<Long, Long> uploadedGeneration = new HashMap<>();
     private final Map<Long, SodiumGrace> sodiumGraceUntilFrame = new HashMap<>();
-    /** Coalesced chunk sections whose suppression changed under Sodium and must be marked dirty. */
-    private final Set<Long> pendingSodiumDirtySections = new LinkedHashSet<>();
+    /** Coalesced chunk sections whose suppression changed under Sodium and must be marked dirty (value = first-queued nanos). */
+    private final Map<Long, Long> pendingSodiumDirtySections = new java.util.LinkedHashMap<>();
     private Boolean sodiumModeOverride;
 
     public static WholeContainerRenderSections getInstance() { return INSTANCE; }
@@ -86,8 +91,23 @@ public final class WholeContainerRenderSections {
     public synchronized Diagnostics diagnostics(Object currentWorld) {
         switchWorld(currentWorld);
         int currentPending = pendingCount(currentWorld);
+        double oldestWaitMs = 0.0;
+        if (!pendingSodiumDirtySections.isEmpty()) {
+            long now = System.nanoTime();
+            long oldestNanos = Long.MAX_VALUE;
+            for (long ts : pendingSodiumDirtySections.values()) {
+                if (ts < oldestNanos) oldestNanos = ts;
+            }
+            if (oldestNanos < now) {
+                oldestWaitMs = (now - oldestNanos) / 1_000_000.0;
+            }
+        }
         return new Diagnostics(isSodiumMode(), currentPending, maxPendingObserved,
-                totalRequests, sodiumGraceRefreshes, sodiumGraceExpirations, maxSodiumGraceHoldMs);
+                totalRequests, sodiumGraceRefreshes, sodiumGraceExpirations,
+                maxSodiumGraceHoldMs, maxSingleHandoffGraceMs,
+                sodiumDirtyQueuedTotal, sodiumDirtySubmittedTotal,
+                pendingSodiumDirtySections.size(), sodiumDirtyScheduleFailures,
+                maxSodiumDirtyDrainMs, oldestWaitMs);
     }
 
     public synchronized void onRenderFrame(Object currentWorld) {
@@ -102,8 +122,10 @@ public final class WholeContainerRenderSections {
         while (it.hasNext()) {
             SodiumGrace grace = it.next();
             if (grace.expired(renderFrameIndex, now)) {
-                double holdMs = (now - grace.createdNanos()) / 1_000_000.0;
-                if (holdMs > maxSodiumGraceHoldMs) maxSodiumGraceHoldMs = holdMs;
+                double cumulativeHoldMs = (now - grace.createdNanos()) / 1_000_000.0;
+                double singleWaitMs = (now - grace.lastRefreshNanos()) / 1_000_000.0;
+                if (cumulativeHoldMs > maxSodiumGraceHoldMs) maxSodiumGraceHoldMs = cumulativeHoldMs;
+                if (singleWaitMs > maxSingleHandoffGraceMs) maxSingleHandoffGraceMs = singleWaitMs;
                 sodiumGraceExpirations++;
                 it.remove();
             }
@@ -123,7 +145,8 @@ public final class WholeContainerRenderSections {
             sodiumGraceUntilFrame.put(key, new SodiumGrace(
                     renderFrameIndex + SODIUM_UPLOAD_GRACE_FRAMES,
                     now + SODIUM_UPLOAD_GRACE_NANOS,
-                    created));
+                    created,
+                    now));
             // Also dirty 1-block boundary neighbor sections so BlockOcclusionCache re-evaluates exposed faces.
             int x = pos.getX() >> 4, y = pos.getY() >> 4, z = pos.getZ() >> 4;
             for (int sx = x - ((pos.getX() & 15) == 0 ? 1 : 0);
@@ -132,7 +155,8 @@ public final class WholeContainerRenderSections {
                         sy <= y + ((pos.getY() & 15) == 15 ? 1 : 0); sy++)
                     for (int sz = z - ((pos.getZ() & 15) == 0 ? 1 : 0);
                             sz <= z + ((pos.getZ() & 15) == 15 ? 1 : 0); sz++) {
-                        pendingSodiumDirtySections.add(ChunkSectionPos.asLong(sx, sy, sz));
+                        sodiumDirtyQueuedTotal++;
+                        pendingSodiumDirtySections.putIfAbsent(ChunkSectionPos.asLong(sx, sy, sz), now);
                     }
             if (sodiumGraceUntilFrame.size() > maxPendingObserved) {
                 maxPendingObserved = sodiumGraceUntilFrame.size();
@@ -276,24 +300,52 @@ public final class WholeContainerRenderSections {
      * Drains deduplicated dirty sections queued by suppression transitions under Sodium and invokes
      * {@code callback} (outside the lock) so {@code WorldRenderer.scheduleChunkRender} triggers
      * immediate Sodium section remeshing even during non-destructive {@code EXPORT}.
+     *
+     * <p>DIR-061-09: Exception-safe — if {@code callback.schedule} throws midway, the failed section
+     * and all remaining unsubmitted sections are re-queued so no dirty section is silently lost.</p>
      */
     public int drainSodiumDirtySections(Object currentWorld, SectionRebuildCallback callback) {
-        List<Long> toSchedule;
+        List<Map.Entry<Long, Long>> toSchedule;
         synchronized (this) {
             switchWorld(currentWorld);
             if (pendingSodiumDirtySections.isEmpty() || callback == null) {
                 return 0;
             }
-            toSchedule = new ArrayList<>(pendingSodiumDirtySections);
+            toSchedule = new ArrayList<>(pendingSodiumDirtySections.entrySet());
             pendingSodiumDirtySections.clear();
         }
-        for (long sectionKey : toSchedule) {
-            callback.schedule(
-                    ChunkSectionPos.unpackX(sectionKey),
-                    ChunkSectionPos.unpackY(sectionKey),
-                    ChunkSectionPos.unpackZ(sectionKey));
+        long started = System.nanoTime();
+        int submitted = 0;
+        try {
+            for (var entry : toSchedule) {
+                long sectionKey = entry.getKey();
+                callback.schedule(
+                        ChunkSectionPos.unpackX(sectionKey),
+                        ChunkSectionPos.unpackY(sectionKey),
+                        ChunkSectionPos.unpackZ(sectionKey));
+                submitted++;
+            }
+        } catch (Throwable failure) {
+            synchronized (this) {
+                if (world == currentWorld) {
+                    sodiumDirtyScheduleFailures++;
+                    for (int i = submitted; i < toSchedule.size(); i++) {
+                        var unsubmitted = toSchedule.get(i);
+                        pendingSodiumDirtySections.putIfAbsent(unsubmitted.getKey(), unsubmitted.getValue());
+                    }
+                }
+            }
+            throw failure;
+        } finally {
+            double drainMs = (System.nanoTime() - started) / 1_000_000.0;
+            synchronized (this) {
+                if (world == currentWorld) {
+                    sodiumDirtySubmittedTotal += submitted;
+                    if (drainMs > maxSodiumDirtyDrainMs) maxSodiumDirtyDrainMs = drainMs;
+                }
+            }
         }
-        return toSchedule.size();
+        return submitted;
     }
 
     public synchronized int pendingCount(Object currentWorld) {
@@ -316,8 +368,9 @@ public final class WholeContainerRenderSections {
         sodiumGraceUntilFrame.clear();
         pendingSodiumDirtySections.clear();
         totalRequests = sodiumGraceRefreshes = sodiumGraceExpirations = 0L;
+        sodiumDirtyQueuedTotal = sodiumDirtySubmittedTotal = sodiumDirtyScheduleFailures = 0L;
         maxPendingObserved = 0;
-        maxSodiumGraceHoldMs = 0.0;
+        maxSodiumGraceHoldMs = maxSingleHandoffGraceMs = maxSodiumDirtyDrainMs = 0.0;
         world = nextWorld;
     }
 

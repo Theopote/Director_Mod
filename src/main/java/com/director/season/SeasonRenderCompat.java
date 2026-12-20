@@ -36,10 +36,14 @@ public final class SeasonRenderCompat {
     public enum WaterSuppressStatus {
         /** Vanilla BlockRenderManager.renderFluid mixin is the active path. */
         VANILLA_MIXIN_ASSUMED,
-        /** Optional Sodium DefaultFluidRenderer mixin is active (Phase 2.6.5.3-B.3). */
-        SODIUM_MIXIN_ACTIVE,
+        /** Sodium is present; DefaultFluidRenderer has not been class-loaded yet. */
+        SODIUM_PENDING,
+        /** Optional Sodium DefaultFluidRenderer mixin injected into target bytecode; awaiting runtime confirmation. */
+        SODIUM_MIXIN_APPLIED,
+        /** Optional Sodium DefaultFluidRenderer mixin applied AND confirmed executing at runtime. */
+        SODIUM_MIXIN_CONFIRMED,
         /**
-         * Sodium present, but the optional DefaultFluidRenderer mixin did not apply.
+         * Sodium present, and the optional DefaultFluidRenderer mixin failed injection or version is unsupported.
          */
         SODIUM_UNVERIFIED_GAP
     }
@@ -55,12 +59,20 @@ public final class SeasonRenderCompat {
     }
 
     public static WaterSuppressStatus waterSuppressStatus() {
-        if (!SODIUM) {
+        if (!SodiumRenderCompatState.isSodiumLoaded()) {
             return WaterSuppressStatus.VANILLA_MIXIN_ASSUMED;
         }
-        return SodiumRenderCompatState.isFluidRendererApplied()
-                ? WaterSuppressStatus.SODIUM_MIXIN_ACTIVE
-                : WaterSuppressStatus.SODIUM_UNVERIFIED_GAP;
+        if (SodiumRenderCompatState.isFluidRendererConfirmed()) {
+            return WaterSuppressStatus.SODIUM_MIXIN_CONFIRMED;
+        }
+        if (SodiumRenderCompatState.isFluidRendererApplied()) {
+            return WaterSuppressStatus.SODIUM_MIXIN_APPLIED;
+        }
+        SodiumRenderCompatState.CompatStatus compatStatus = SodiumRenderCompatState.status();
+        if (compatStatus == SodiumRenderCompatState.CompatStatus.PENDING) {
+            return WaterSuppressStatus.SODIUM_PENDING;
+        }
+        return WaterSuppressStatus.SODIUM_UNVERIFIED_GAP;
     }
 
     /**
@@ -78,23 +90,31 @@ public final class SeasonRenderCompat {
         }
         logged = true;
         LOGGER.info("[SeasonRenderCompat] {}", summaryLine());
-        if (waterSuppressStatus() == WaterSuppressStatus.SODIUM_UNVERIFIED_GAP) {
-            LOGGER.warn("[SeasonRenderCompat] Sodium detected: virtual-ice water-mesh suppression via "
-                    + "BlockRenderManager.renderFluid is an unverified gap (Sodium DefaultFluidRenderer "
-                    + "bypasses that entry). Overlay snow/ice may still draw; water/ice double-draw is "
-                    + "possible. No Sodium fluid adapter is shipped until GPU-validated.");
+        WaterSuppressStatus ws = waterSuppressStatus();
+        if (ws == WaterSuppressStatus.SODIUM_PENDING) {
+            LOGGER.info("[SeasonRenderCompat] Sodium {} detected: fluid/block compatibility mixins are armed and "
+                            + "will verify on first world chunk build (status={}).",
+                    SodiumRenderCompatState.sodiumVersion(), SodiumRenderCompatState.status());
+        } else if (ws == WaterSuppressStatus.SODIUM_UNVERIFIED_GAP) {
+            LOGGER.warn("[SeasonRenderCompat] Sodium {} detected but fluid-mesh suppression adapter is NOT active "
+                            + "(status={}, applied={}): virtual-ice water/ice double-draw is possible.",
+                    SodiumRenderCompatState.sodiumVersion(), SodiumRenderCompatState.status(),
+                    SodiumRenderCompatState.adapterSummary());
         }
     }
 
     public static String summaryLine() {
         return String.format(
-                "mc=1.21.10 sodium=%s iris=%s waterSuppress=%s irisTerrainBridge=%s virtualOverlay=%s sodiumAdapter=%s",
-                SODIUM,
+                "mc=1.21.10 sodium=%s(%s) iris=%s waterSuppress=%s compatStatus=%s irisTerrainBridge=%s virtualOverlay=%s sodiumAdapter=%s confirmed=%s",
+                SodiumRenderCompatState.isSodiumLoaded(),
+                SodiumRenderCompatState.sodiumVersion(),
                 IRIS,
                 waterSuppressStatus(),
+                SodiumRenderCompatState.status(),
                 IRIS ? "optional-bridge" : "n/a",
                 "SeasonOverlayRenderer+BlockAnimationRenderer",
-                SodiumRenderCompatState.adapterSummary());
+                SodiumRenderCompatState.adapterSummary(),
+                SodiumRenderCompatState.confirmedSummary());
     }
 
     /** Safe when Sodium is absent: class loads without Sodium types on the classpath. */

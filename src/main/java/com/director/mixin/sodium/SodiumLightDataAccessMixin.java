@@ -1,10 +1,18 @@
 package com.director.mixin.sodium;
 
+import com.director.compat.SodiumLevelSliceAccess;
+import com.director.compat.SodiumLightDataEncoder;
+import com.director.compat.SodiumRenderCompatState;
+import com.director.core.animation.AnimationLightSampler;
 import com.director.core.container.visibility.BlockVisualStateManager;
-import net.minecraft.client.MinecraftClient;
+import net.minecraft.block.BlockState;
+import net.minecraft.client.world.ClientWorld;
+import net.minecraft.registry.RegistryKey;
+import net.minecraft.util.math.BlockBox;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.BlockRenderView;
 import net.minecraft.world.LightType;
+import net.minecraft.world.World;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.Shadow;
@@ -13,87 +21,87 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * COMPAT-01 lighting companion (Phase 2.6.5.3-B.3): Prevents Sodium's {@code LightDataAccess} from
+ * COMPAT-01 lighting companion (Phase 2.6.5.3-B.3-A): Prevents Sodium's {@code LightDataAccess} from
  * treating a world-rendering-suppressed cell as an opaque light-0 solid cube.
  *
- * <p>When a real solid block is suppressed by {@link SodiumBlockRendererMixin} (e.g. during
- * non-destructive {@code EXPORT} or before real block removal completes), Minecraft's light engine
- * still stores skyLight=0 / blockLight=0 inside that solid cell. Returning non-opaque air flags
- * ({@code OP=0, FO=0, FC=0, AO=1.0f}) with ambient light borrowed from nearby unsuppressed cells
- * eliminates pitch-black shadows on ground and neighboring terrain faces.</p>
+ * <p>Preserves the cell's own real sky/block light first (when the real block is already air during
+ * preview) so lit cavities are never overwritten with 0, and only falls back to
+ * {@link AnimationLightSampler} when the real cell still holds a light-0 solid block.</p>
  */
 @Pseudo
 @Mixin(targets = "net.caffeinemc.mods.sodium.client.model.light.data.LightDataAccess", remap = false)
 public abstract class SodiumLightDataAccessMixin {
-
-    private static final int[] NEIGHBOR_DX = {0, 1, -1, 0, 0, 0};
-    private static final int[] NEIGHBOR_DY = {1, 0, 0, 0, 0, -1};
-    private static final int[] NEIGHBOR_DZ = {0, 0, 0, 1, -1, 0};
-    /** Sodium LightDataAccess.packAO(1.0f) == ((int)(1.0f * 4096.0f) & 0xFFFF) << 12. */
-    private static final int PACKED_AO_FULL = 4096 << 12;
 
     @Shadow
     protected BlockRenderView level;
 
     @Inject(method = "compute", at = @At("HEAD"), cancellable = true, require = 0)
     private void director$onSodiumComputeLight(int x, int y, int z, CallbackInfoReturnable<Integer> cir) {
+        SodiumRenderCompatState.confirmLightDataAccessExecuted();
         if (!BlockVisualStateManager.hasAnyWorldSuppressedFast()) {
             return;
         }
         BlockRenderView view = this.level;
-        if (view == null) {
+        if (!(view instanceof SodiumLevelSliceAccess sliceAccess)) {
             return;
         }
-        var client = MinecraftClient.getInstance();
-        var clientWorld = client != null ? client.world : null;
-        if (clientWorld == null) {
+        ClientWorld taskWorld = sliceAccess.director$getClientWorld();
+        if (taskWorld == null) {
             return;
         }
-        var levelKey = clientWorld.getRegistryKey();
-        if (!BlockVisualStateManager.isWorldRenderingSuppressedThreadSafe(levelKey, x, y, z)) {
+        RegistryKey<World> levelKey = taskWorld.getRegistryKey();
+        if (!BlockVisualStateManager.isWorldRenderingSuppressedThreadSafe(taskWorld, levelKey, x, y, z)) {
             return;
         }
 
-        int bestBlock = 0;
-        int bestSky = 0;
-        BlockPos.Mutable probe = new BlockPos.Mutable();
-        for (int i = 0; i < 6; i++) {
-            int nx = x + NEIGHBOR_DX[i];
-            int ny = y + NEIGHBOR_DY[i];
-            int nz = z + NEIGHBOR_DZ[i];
-            if (BlockVisualStateManager.isWorldRenderingSuppressedThreadSafe(levelKey, nx, ny, nz)) {
-                continue;
-            }
-            probe.set(nx, ny, nz);
-            try {
-                int bl = view.getLightLevel(LightType.BLOCK, probe);
-                int sl = view.getLightLevel(LightType.SKY, probe);
-                if (bl > bestBlock) bestBlock = bl;
-                if (sl > bestSky) bestSky = sl;
-            } catch (RuntimeException ignored) {
-                // Out of LevelSlice bounds; skip safely.
-            }
-        }
-        if (bestSky == 0 && bestBlock == 0) {
-            for (int up = 2; up <= 15; up++) {
-                probe.set(x, y + up, z);
-                try {
-                    int sl = view.getLightLevel(LightType.SKY, probe);
-                    int bl = view.getLightLevel(LightType.BLOCK, probe);
-                    if (sl > bestSky) bestSky = sl;
-                    if (bl > bestBlock) bestBlock = bl;
-                    if (bestSky >= 15) break;
-                } catch (RuntimeException ignored) {
-                    break;
-                }
-            }
-            if (bestSky == 0 && bestBlock == 0 && clientWorld.getDimension().hasSkyLight()) {
-                bestSky = 15;
-            }
+        BlockBox volume = sliceAccess.director$getVolume();
+        BlockPos.Mutable probe = new BlockPos.Mutable(x, y, z);
+        // 1. If the real block at (x, y, z) is already non-opaque (e.g. removed to AIR in preview),
+        //    trust its real Minecraft light directly. If it is still a solid opaque block (EXPORT),
+        //    run AnimationLightSampler so a weak leaked skyLight (1..3) never short-circuits probing.
+        boolean inVol = volume == null || volume.contains(x, y, z);
+        if (inVol && !view.getBlockState(probe).isOpaqueFullCube()) {
+            int ownBlock = view.getLightLevel(LightType.BLOCK, probe);
+            int ownSky = view.getLightLevel(LightType.SKY, probe);
+            cir.setReturnValue(SodiumLightDataEncoder.packTransparentAirLight(ownBlock, ownSky, 0));
+            return;
         }
 
-        // Exact Sodium LightDataAccess bit layout: BL[0..3] | SL[4..7] | LU[8..11]=0 | AO[12..27]=1.0f | EM=OP=FO=FC=0.
-        int packed = (bestBlock & 15) | ((bestSky & 15) << 4) | PACKED_AO_FULL;
-        cir.setReturnValue(packed);
+        // 2. Real block is still solid (light=0) or unlit: use unified bounded light sampler.
+        AnimationLightSampler.LightSample sample = AnimationLightSampler.sampleCompensatedLight(
+                new AnimationLightSampler.LightGrid() {
+                    @Override
+                    public boolean inBounds(int px, int py, int pz) {
+                        return volume == null || volume.contains(px, py, pz);
+                    }
+
+                    @Override
+                    public boolean isSuppressed(int px, int py, int pz) {
+                        return BlockVisualStateManager.isWorldRenderingSuppressedThreadSafe(taskWorld, levelKey, px, py, pz);
+                    }
+
+                    @Override
+                    public boolean isOpaqueOccluder(int px, int py, int pz) {
+                        probe.set(px, py, pz);
+                        BlockState st = view.getBlockState(probe);
+                        return st.isOpaqueFullCube();
+                    }
+
+                    @Override
+                    public int getBlockLight(int px, int py, int pz) {
+                        probe.set(px, py, pz);
+                        return view.getLightLevel(LightType.BLOCK, probe);
+                    }
+
+                    @Override
+                    public int getSkyLight(int px, int py, int pz) {
+                        probe.set(px, py, pz);
+                        return view.getLightLevel(LightType.SKY, probe);
+                    }
+                },
+                x, y, z, 0, AnimationLightSampler.DEFAULT_MAX_UP_SCAN,
+                taskWorld.getDimension().hasSkyLight());
+
+        cir.setReturnValue(SodiumLightDataEncoder.packTransparentAirLight(sample.blockLight(), sample.skyLight(), 0));
     }
 }

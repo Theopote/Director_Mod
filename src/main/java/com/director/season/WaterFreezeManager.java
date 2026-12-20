@@ -149,7 +149,7 @@ public final class WaterFreezeManager {
     private final List<BlockPos> candidates = new ArrayList<>();
     private SeasonSample lastSample;
     private ClientWorld ownerWorld;
-    private Object ownerWorldIdentity;
+    private volatile Object ownerWorldIdentity;
     private BlockPos center;
     private int evaluationCursor;
     private int remainingEvaluations;

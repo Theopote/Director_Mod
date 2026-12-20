@@ -1,28 +1,48 @@
 package com.director.mixin.sodium;
 
+import com.director.compat.SodiumLevelSliceAccess;
+import com.director.compat.SodiumRenderCompatState;
 import com.director.core.container.visibility.BlockVisualStateManager;
 import net.minecraft.block.BlockState;
-import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.render.model.BlockStateModel;
+import net.minecraft.client.world.ClientWorld;
 import net.minecraft.util.math.BlockPos;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Coerce;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * COMPAT-01 (Phase 2.6.5.3-B.3): Optional Sodium block-meshing suppression hook.
+ * COMPAT-01 (Phase 2.6.5.3-B.3-A): Optional Sodium block-meshing suppression hook.
  *
- * <p>Sodium's {@code BlockRenderer} bypasses Vanilla {@code BlockRenderManager.renderBlock}.
- * Without this hook, non-destructive video export ({@code TimelineSamplingContext.EXPORT}),
- * demolition hiding, and occlusion fading cannot hide real solid blocks when Sodium is active.
- * Runs on Sodium's background chunk-meshing worker threads and therefore uses ONLY the
- * lock-free {@link BlockVisualStateManager#isWorldRenderingSuppressedThreadSafe} fast-path.</p>
+ * <p>Captures the meshing task's {@code LevelSlice} in {@code BlockRenderer#prepare} (and clears
+ * it in {@code release}) instead of shadowing superclass fields, so stale worker tasks from a
+ * previous world/save never read the new world's suppression index (DIR-061-02).</p>
  */
 @Pseudo
 @Mixin(targets = "net.caffeinemc.mods.sodium.client.render.chunk.compile.pipeline.BlockRenderer", remap = false)
 public class SodiumBlockRendererMixin {
+
+    @Unique
+    private SodiumLevelSliceAccess director$activeSlice;
+
+    @Inject(method = "prepare", at = @At("HEAD"), require = 0)
+    private void director$onSodiumPrepare(
+            @Coerce Object buffers,
+            @Coerce Object level,
+            @Coerce Object collector,
+            CallbackInfo ci
+    ) {
+        this.director$activeSlice = (level instanceof SodiumLevelSliceAccess slice) ? slice : null;
+    }
+
+    @Inject(method = "release", at = @At("HEAD"), require = 0)
+    private void director$onSodiumRelease(CallbackInfo ci) {
+        this.director$activeSlice = null;
+    }
 
     @Inject(method = "renderModel", at = @At("HEAD"), cancellable = true, require = 0)
     private void director$onSodiumRenderModel(
@@ -32,15 +52,20 @@ public class SodiumBlockRendererMixin {
             BlockPos origin,
             CallbackInfo ci
     ) {
+        SodiumRenderCompatState.confirmBlockRendererExecuted();
         if (!BlockVisualStateManager.hasAnyWorldSuppressedFast()) {
             return;
         }
-        var client = MinecraftClient.getInstance();
-        var clientWorld = client != null ? client.world : null;
-        if (clientWorld == null) {
+        SodiumLevelSliceAccess sliceAccess = this.director$activeSlice;
+        if (sliceAccess == null) {
             return;
         }
-        if (BlockVisualStateManager.isWorldRenderingSuppressedThreadSafe(clientWorld.getRegistryKey(), pos)) {
+        ClientWorld taskWorld = sliceAccess.director$getClientWorld();
+        if (taskWorld == null) {
+            return;
+        }
+        if (BlockVisualStateManager.isWorldRenderingSuppressedThreadSafe(
+                taskWorld, taskWorld.getRegistryKey(), pos)) {
             ci.cancel();
         }
     }

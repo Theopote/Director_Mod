@@ -20,11 +20,8 @@ import java.util.Map;
 
 /** Snapshot neighbors for AO/culling, with light and biome sampling at the displayed world position. */
 public final class WholeContainerRenderView implements BlockRenderView {
-    private static final int[] NEIGHBOR_DX = {0, 1, -1, 0, 0, 0};
-    private static final int[] NEIGHBOR_DY = {1, 0, 0, 0, 0, -1};
-    private static final int[] NEIGHBOR_DZ = {0, 0, 0, 1, -1, 0};
-
     private final BlockRenderView world;
+    private final Object worldInstance;
     private final RegistryKey<World> levelKey;
     private final Map<BlockPos, BlockState> states;
     private final BlockPos origin;
@@ -44,6 +41,7 @@ public final class WholeContainerRenderView implements BlockRenderView {
             BlockPos origin, Matrix4f transform, boolean cullNeighbors, boolean worldCoordinates) {
         this.cullNeighbors = cullNeighbors;
         this.world = world; this.states = states; this.origin = origin;
+        this.worldInstance = world instanceof World ? world : null;
         this.levelKey = world instanceof World w ? w.getRegistryKey() : null;
         this.transform = new Matrix4f(transform);
         this.normalTransform = new Matrix3f(transform);
@@ -113,35 +111,44 @@ public final class WholeContainerRenderView implements BlockRenderView {
 
     private boolean isSuppressed(BlockPos worldPos) {
         return BlockVisualStateManager.hasAnyWorldSuppressedFast()
-                && BlockVisualStateManager.isWorldRenderingSuppressedThreadSafe(levelKey, worldPos);
+                && BlockVisualStateManager.isWorldRenderingSuppressedThreadSafe(worldInstance, levelKey, worldPos);
     }
 
     private int sampleUnsuppressedLight(LightType type, BlockPos center) {
-        int best = 0;
         BlockPos.Mutable probe = new BlockPos.Mutable();
-        for (int i = 0; i < 6; i++) {
-            int nx = center.getX() + NEIGHBOR_DX[i];
-            int ny = center.getY() + NEIGHBOR_DY[i];
-            int nz = center.getZ() + NEIGHBOR_DZ[i];
-            if (BlockVisualStateManager.isWorldRenderingSuppressedThreadSafe(levelKey, nx, ny, nz)) continue;
-            probe.set(nx, ny, nz);
-            int l = world.getLightLevel(type, probe);
-            if (l > best) best = l;
-        }
-        if (best == 0 && type == LightType.SKY) {
-            for (int up = 2; up <= 16; up++) {
-                probe.set(center.getX(), center.getY() + up, center.getZ());
-                int l = world.getLightLevel(LightType.SKY, probe);
-                if (l > best) {
-                    best = l;
-                    break;
-                }
-            }
-            if (best == 0 && world instanceof World w && w.getDimension().hasSkyLight()) {
-                best = 15;
-            }
-        }
-        return best;
+        AnimationLightSampler.LightSample sample = AnimationLightSampler.sampleCompensatedLight(
+                new AnimationLightSampler.LightGrid() {
+                    @Override
+                    public boolean inBounds(int px, int py, int pz) {
+                        return py >= world.getBottomY() && py < world.getTopYInclusive() + 1;
+                    }
+
+                    @Override
+                    public boolean isSuppressed(int px, int py, int pz) {
+                        return BlockVisualStateManager.isWorldRenderingSuppressedThreadSafe(worldInstance, levelKey, px, py, pz);
+                    }
+
+                    @Override
+                    public boolean isOpaqueOccluder(int px, int py, int pz) {
+                        probe.set(px, py, pz);
+                        return world.getBlockState(probe).isOpaqueFullCube();
+                    }
+
+                    @Override
+                    public int getBlockLight(int px, int py, int pz) {
+                        probe.set(px, py, pz);
+                        return world.getLightLevel(LightType.BLOCK, probe);
+                    }
+
+                    @Override
+                    public int getSkyLight(int px, int py, int pz) {
+                        probe.set(px, py, pz);
+                        return world.getLightLevel(LightType.SKY, probe);
+                    }
+                },
+                center.getX(), center.getY(), center.getZ(), 0, AnimationLightSampler.DEFAULT_MAX_UP_SCAN,
+                world instanceof World w && w.getDimension().hasSkyLight());
+        return type == LightType.SKY ? sample.skyLight() : sample.blockLight();
     }
     @Override public int getBaseLightLevel(BlockPos pos, int darkness) { return world.getBaseLightLevel(displayedPosition(pos), darkness); }
     @Override public int getColor(BlockPos pos, ColorResolver resolver) { return world.getColor(displayedPosition(pos), resolver); }
