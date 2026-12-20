@@ -111,4 +111,22 @@ public final class TimelineDragHandles {
             this.currentEndTime = startTime;
         }
     }
+
+    public static final class TrackReorderHandle {
+        public final TimelineTrack track;
+        public final int sourceIndex;
+        public final float startMouseY;
+        public boolean active;
+        public int insertSlot;
+        public int targetIndex;
+
+        public TrackReorderHandle(TimelineTrack track, int sourceIndex, float startMouseY) {
+            this.track = track;
+            this.sourceIndex = sourceIndex;
+            this.startMouseY = startMouseY;
+            this.active = false;
+            this.insertSlot = sourceIndex;
+            this.targetIndex = sourceIndex;
+        }
+    }
 }

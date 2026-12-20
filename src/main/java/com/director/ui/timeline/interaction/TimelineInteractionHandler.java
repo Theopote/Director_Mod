@@ -64,6 +64,7 @@ public class TimelineInteractionHandler {
     private final TimelineClipDragHandler clipDragHandler;
     private final TimelineKeyframeDragHandler keyframeDragHandler;
     private final TimelinePathClipDragHandler pathClipDragHandler;
+    private final TimelineTrackDragHandler trackDragHandler;
 
     private float lastClickTime = 0f;
     private float lastClickX = 0f;
@@ -191,6 +192,14 @@ public class TimelineInteractionHandler {
                     }
                 },
                 this::syncPropertiesSelection);
+
+        this.trackDragHandler = new TimelineTrackDragHandler(
+                model, interactionManager, commandHistory, renderer,
+                () -> {
+                    if (callbacks != null) {
+                        callbacks.onDataChanged();
+                    }
+                });
     }
     
     public void setCallbacks(InteractionCallbacks callbacks) {
@@ -458,6 +467,23 @@ public class TimelineInteractionHandler {
     }
 
     /**
+     * 渲染轨道拖拽排序高亮与插入线。
+     */
+    public void renderTrackReorderOverlay(
+            ImDrawList drawList,
+            float winX,
+            float winW,
+            float trackAreaTop,
+            float viewportH,
+            float scrollY) {
+        trackDragHandler.renderOverlay(drawList, winX, winW, trackAreaTop, viewportH, scrollY);
+    }
+
+    public boolean isTrackReorderDragging() {
+        return trackDragHandler.isDraggingActive();
+    }
+
+    /**
      * 关键帧多选时，属性面板不应显示某一个关键帧的属性，否则会造成误解。
      * 这里根据 TimelineModel 的 selectedItems 决定提交给属性面板的对象：
      * - 单选：提交该对象本身
@@ -683,8 +709,9 @@ public class TimelineInteractionHandler {
                         if (isDoubleClick) seekMarker(marker);
                     }
                 }
+                case TRACK_HEADER -> trackDragHandler.startCandidate(hit, mouseX, mouseY, contentX);
                 case EMPTY -> marqueeSelector.startCandidate(mouseX, mouseY);
-                default -> { /* NONE / TRACK_HEADER 在这里忽略 */ }
+                default -> { /* NONE 在这里忽略 */ }
             }
         }
 
@@ -697,7 +724,11 @@ public class TimelineInteractionHandler {
                 return;
             }
             if (interactionManager.isInteracting()) {
-                endInteractionIfNeeded();
+                if (interactionManager.isInteracting(InteractionMode.DRAG_TRACK_REORDER)) {
+                    interactionManager.cancelInteraction();
+                } else {
+                    endInteractionIfNeeded();
+                }
                 return;
             }
             
@@ -742,6 +773,7 @@ public class TimelineInteractionHandler {
         }
         clipDragHandler.updateResizeCursor(hit, contentX, mouseX);
         pathClipDragHandler.updateResizeCursor(hit, contentX, mouseX);
+        trackDragHandler.updateHoverCursor(hit, mouseX, contentX);
     }
 
     private void onClipClicked(TimelineHitResult hit, float mouseX, float contentX, boolean isDoubleClick) {
@@ -772,7 +804,8 @@ public class TimelineInteractionHandler {
         Object obj = interactionManager.getActiveObject();
         if (!clipDragHandler.finishInteraction(mode, obj)
                 && !keyframeDragHandler.finishInteraction(mode, obj)
-                && !pathClipDragHandler.finishInteraction(mode, obj)) {
+                && !pathClipDragHandler.finishInteraction(mode, obj)
+                && !trackDragHandler.finishInteraction(mode, obj)) {
             if (mode == InteractionMode.DRAG_MARKER && obj instanceof MarkerHandle handle) {
                 playheadMarkerController.finishMarkerDragOnRelease(handle);
         } else if (mode == InteractionMode.DRAG_PLAYHEAD) {
@@ -811,6 +844,7 @@ public class TimelineInteractionHandler {
             case DRAG_PATH_CLIP -> pathClipDragHandler.dragPathClip(mouseX, contentX);
             case RESIZE_PATH_CLIP_LEFT -> pathClipDragHandler.resizePathClipLeft(mouseX, contentX);
             case RESIZE_PATH_CLIP_RIGHT -> pathClipDragHandler.resizePathClipRight(mouseX, contentX);
+            case DRAG_TRACK_REORDER -> trackDragHandler.updateDrag(mouseY, trackAreaTop, scrollY);
             default -> { }
         }
     }

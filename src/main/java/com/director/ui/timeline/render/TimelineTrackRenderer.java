@@ -44,8 +44,12 @@ public final class TimelineTrackRenderer {
     private static final float TRACK_LOCK_OFFSET_X = -(BUTTON_AREA_MARGIN + CONTROL_ICON_SIZE + BUTTON_SPACING + CONTROL_ICON_SIZE);
     // 关键帧按钮：锁定位置 - 20px - 16px = -94px（保持20px间距）
     private static final float TRACK_KEYFRAME_OFFSET_X = -(BUTTON_AREA_MARGIN + CONTROL_ICON_SIZE + BUTTON_SPACING + CONTROL_ICON_SIZE + BUTTON_SPACING + CONTROL_ICON_SIZE);
-    // 名称和按钮之间的分割位置：关键帧位置 - 6px = -100px
+    // 名称和按钮之间的分割位置：关键帧位置 - 6px = -68px
     private static final float TRACK_NAME_BUTTONS_SEPARATOR_OFFSET = -(BUTTON_AREA_MARGIN + CONTROL_ICON_SIZE + BUTTON_SPACING + CONTROL_ICON_SIZE + BUTTON_SPACING + CONTROL_ICON_SIZE + BUTTON_AREA_MARGIN);
+
+    public static float getNameButtonsSeparatorOffset() {
+        return TRACK_NAME_BUTTONS_SEPARATOR_OFFSET;
+    }
 
     private final TimelineRenderViewport viewport;
 
@@ -95,6 +99,16 @@ public final class TimelineTrackRenderer {
         // 4. 绘制左侧彩色指示条
         int typeIndicatorColor = type != null ? type.getClipColor() : TimelineColors.rgba(100, 100, 100, 255);
         drawList.addRectFilled(winX, y, winX + 3, y + height, typeIndicatorColor);
+
+        // 4.5 绘制低调的拖拽排序把手圆点（仅未锁定轨道显示，位于彩色条与文字之间，不占用名称宽度）
+        if (!track.isLocked()) {
+            float gripCenterY = y + Math.min(height, TRACK_HEIGHT) * 0.5f;
+            float gripX = winX + 4.5f;
+            int gripColor = TimelineColors.rgba(165, 165, 165, 95);
+            drawList.addRectFilled(gripX, gripCenterY - 4.5f, gripX + 1.5f, gripCenterY - 3.0f, gripColor);
+            drawList.addRectFilled(gripX, gripCenterY - 0.75f, gripX + 1.5f, gripCenterY + 0.75f, gripColor);
+            drawList.addRectFilled(gripX, gripCenterY + 3.0f, gripX + 1.5f, gripCenterY + 4.5f, gripColor);
+        }
 
         // 5. 绘制全贯通分割线（v9.1 优化：调整绘制顺序）
         // 位置：轨道的底部边缘。

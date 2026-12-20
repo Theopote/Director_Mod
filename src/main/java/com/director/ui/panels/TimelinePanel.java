@@ -867,6 +867,21 @@ public class TimelinePanel extends AbstractPanel
                 scrollY, rightClickedOnCanvas
         );
 
+        if (interactionHandler.isTrackReorderDragging()) {
+            float scrollDelta = com.director.ui.timeline.interaction.TimelineTrackDragHandler.computeAutoScrollDelta(
+                    ImGui.getIO().getMousePosY(),
+                    layout.trackRegionTop(),
+                    layout.trackViewportHeight(),
+                    ImGui.getIO().getDeltaTime());
+            if (Math.abs(scrollDelta) > 0.01f) {
+                float maxScroll = Math.max(0f, ImGui.getScrollMaxY());
+                float nextScrollY = clamp(scrollY + scrollDelta, 0f, maxScroll);
+                ImGui.setScrollY(nextScrollY);
+                viewportState.setScrollY(nextScrollY);
+                scrollY = nextScrollY;
+            }
+        }
+
         ImDrawList drawList = ImGui.getWindowDrawList();
         pushClipRectSafe(
                 drawList,
@@ -876,6 +891,11 @@ public class TimelinePanel extends AbstractPanel
         try {
             interactionHandler.renderActionPaintPreview(drawList, layout.contentX(), layout.trackRegionTop(), scrollY);
             interactionHandler.renderMarqueeOverlay(drawList);
+            interactionHandler.renderTrackReorderOverlay(
+                    drawList,
+                    layout.winX(), layout.winW(),
+                    layout.trackRegionTop(), layout.trackViewportHeight(),
+                    scrollY);
         } finally {
             drawList.popClipRect();
         }

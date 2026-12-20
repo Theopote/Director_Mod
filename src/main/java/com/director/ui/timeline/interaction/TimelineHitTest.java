@@ -78,7 +78,7 @@ public final class TimelineHitTest {
         }
 
         TimelineTrack track = model.getTrackAt(trackIndex);
-        if (track == null || !track.isVisible()) {
+        if (track == null) {
             float time = renderer.xToTime(mouseX, contentX);
             return TimelineHitResult.empty(time);
         }
@@ -98,7 +98,7 @@ public final class TimelineHitTest {
             return TimelineHitResult.empty(time);
         }
 
-        // 2) 判定是否命中 TrackHeader（必须在 clip/keyframe 前，不然会被内容误判）
+        // 2) 判定是否命中 TrackHeader（必须在 clip/keyframe 与隐藏检查前，确保隐藏轨道也可右键或拖拽排序）
         // 使用 getTrackHeaderBounds 进行精确检测
         TimelineRenderer.Rect headerRect = renderer.getTrackHeaderBounds(trackIndex, contentX, trackAreaTop, scrollY);
         if (headerRect.contains(mouseX, mouseY)) {
@@ -109,6 +109,11 @@ public final class TimelineHitTest {
             }
             // 否则返回 TRACK_HEADER（点击头部空白区域）
             return TimelineHitResult.track(track, trackIndex);
+        }
+
+        if (!track.isVisible()) {
+            float time = renderer.xToTime(mouseX, contentX);
+            return TimelineHitResult.empty(time);
         }
 
         // 在内容区右侧之外

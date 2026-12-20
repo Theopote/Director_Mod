@@ -29,7 +29,8 @@ public class TimelineInteractionManager {
         PAINT_ACTION,             // ⭐ 涂抹 Action（Action 区间编辑）
         DRAG_PATH_CLIP,            // ⭐ 拖动 Path Clip（整体移动）
         RESIZE_PATH_CLIP_LEFT,     // ⭐ 调整 Path Clip 左边缘
-        RESIZE_PATH_CLIP_RIGHT     // ⭐ 调整 Path Clip 右边缘
+        RESIZE_PATH_CLIP_RIGHT,    // ⭐ 调整 Path Clip 右边缘
+        DRAG_TRACK_REORDER         // ⭐ 拖动轨道头部调整上下顺序
     }
     
     private InteractionMode currentMode = InteractionMode.NONE;
