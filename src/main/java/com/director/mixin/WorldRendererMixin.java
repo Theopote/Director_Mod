@@ -92,13 +92,17 @@ public abstract class WorldRendererMixin {
         director$maxHandoffMs = Math.max(director$maxHandoffMs, (now - started) / 1_000_000.0);
         if (now - director$lastHandoffLog >= 5_000_000_000L) {
             var diag = sections.diagnostics(world);
-            director$handoffLogger.info("[Perf][ContainerSections] rebuilt={} pending={} maxPending={} maxBatchMs={} req={} sodiumRefreshes={} sodiumExpired={} cumHoldMs={} singleHoldMs={} dirtyQueued={} dirtySubmitted={} dirtyPending={} dirtyFail={} maxDrainMs={}",
+            director$handoffLogger.info("[Perf][ContainerSections] rebuilt={} pending={} maxPending={} maxBatchMs={} req={} ackActive={} inFlight={} ack={} estReady={} stale={} budgetHit={} timeouts={} cumHoldMs={} singleHoldMs={} maxReadyMs={} dirtyQueued={} dirtyCoalesced={} dirtySubmitted={} dirtyPending={} dirtyFail={} maxDrainMs={}",
                     director$handoffRebuilds, diag.pendingCount(), diag.maxPendingObserved(),
                     String.format(java.util.Locale.ROOT, "%.2f", director$maxHandoffMs),
-                    diag.totalRequests(), diag.sodiumGraceRefreshes(), diag.sodiumGraceExpirations(),
+                    diag.totalRequests(), diag.uploadAckActive(), diag.inFlightSections(),
+                    diag.uploadAcknowledgements(), diag.estimatedReadyCount(), diag.staleResultsDiscarded(),
+                    diag.schedulingBudgetExhausted(), diag.handoffTimeouts(),
                     String.format(java.util.Locale.ROOT, "%.1f", diag.maxSodiumGraceHoldMs()),
                     String.format(java.util.Locale.ROOT, "%.1f", diag.maxSingleHandoffGraceMs()),
-                    diag.sodiumDirtyQueuedTotal(), diag.sodiumDirtySubmittedTotal(),
+                    String.format(java.util.Locale.ROOT, "%.1f", diag.maxMeshReadyLatencyMs()),
+                    diag.sodiumDirtyQueuedTotal(), diag.sodiumDirtyCoalescedTotal(),
+                    diag.sodiumDirtySubmittedTotal(),
                     diag.sodiumDirtyPendingCount(), diag.sodiumDirtyScheduleFailures(),
                     String.format(java.util.Locale.ROOT, "%.2f", diag.maxSodiumDirtyDrainMs()));
             director$lastHandoffLog = now;
@@ -147,7 +151,20 @@ public abstract class WorldRendererMixin {
         var handoffSections = com.director.core.animation.WholeContainerRenderSections.getInstance();
         handoffSections.onRenderFrame(world);
         if (world != null && handoffSections.isSodiumMode()) {
-            handoffSections.drainSodiumDirtySections(world, (sx, sy, sz) -> this.scheduleChunkRender(sx, sy, sz, true));
+            boolean exportPass = com.director.export.video.VideoRenderPipeline.getInstance().isExportWorldPass();
+            var camBlock = camera != null ? camera.getBlockPos() : net.minecraft.util.math.BlockPos.ORIGIN;
+            int maxSections = exportPass
+                    ? com.director.core.animation.WholeContainerRenderSections.DEFAULT_SODIUM_DIRTY_MAX_SECTIONS_EXPORT
+                    : com.director.core.animation.WholeContainerRenderSections.DEFAULT_SODIUM_DIRTY_MAX_SECTIONS_PREVIEW;
+            handoffSections.drainSodiumDirtySections(
+                    world,
+                    maxSections,
+                    com.director.core.animation.WholeContainerRenderSections.DEFAULT_SODIUM_DIRTY_BUDGET_NANOS,
+                    camBlock.getX() >> 4,
+                    camBlock.getY() >> 4,
+                    camBlock.getZ() >> 4,
+                    exportPass,
+                    (sx, sy, sz, important) -> this.scheduleChunkRender(sx, sy, sz, important));
         }
         com.director.core.animation.StaticSectionMeshRenderer.setActiveProjection(projectionMatrix);
         com.director.export.video.VideoRenderPipeline.getInstance().recordProjection(projectionMatrix);

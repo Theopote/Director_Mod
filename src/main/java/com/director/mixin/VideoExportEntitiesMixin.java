@@ -2,6 +2,7 @@ package com.director.mixin;
 
 import com.director.actor.preview.ActorPreviewManager;
 import com.director.client.DirectorClientController;
+import com.director.client.LocalPlayerSuppressionPolicy;
 import com.director.export.video.VideoRenderPipeline;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.render.Frustum;
@@ -41,11 +42,10 @@ public abstract class VideoExportEntitiesMixin {
 
     @Unique
     private static boolean director$shouldSuppressLocalPlayer() {
-        if (VideoRenderPipeline.getInstance().isExportWorldPass()) {
-            return true;
-        }
+        boolean exportPass = VideoRenderPipeline.getInstance().isExportWorldPass();
         DirectorClientController controller = DirectorClientController.getInstance();
-        return controller != null && controller.shouldHideVanillaHud();
+        boolean hideHud = controller != null && controller.shouldHideVanillaHud();
+        return LocalPlayerSuppressionPolicy.shouldSuppressLocalPlayer(exportPass, hideHud);
     }
 
     @Unique
@@ -86,12 +86,11 @@ public abstract class VideoExportEntitiesMixin {
         if (state == null) {
             return;
         }
-        if (director$shouldSuppressLocalPlayer() && director$isLocalPlayer(entity)) {
+        if (LocalPlayerSuppressionPolicy.updateSuppressedRenderState(
+                director$suppressedLocalPlayerStates, state,
+                director$shouldSuppressLocalPlayer(), director$isLocalPlayer(entity))) {
             state.shadowPieces.clear();
             state.shadowRadius = 0.0f;
-            director$suppressedLocalPlayerStates.add(state);
-        } else {
-            director$suppressedLocalPlayerStates.remove(state);
         }
     }
 
@@ -106,9 +105,8 @@ public abstract class VideoExportEntitiesMixin {
             OrderedRenderCommandQueue queue,
             CallbackInfo ci
     ) {
-        if (state != null
-                && director$shouldSuppressLocalPlayer()
-                && director$suppressedLocalPlayerStates.contains(state)) {
+        if (LocalPlayerSuppressionPolicy.shouldCancelEntityRender(
+                director$suppressedLocalPlayerStates, state, director$shouldSuppressLocalPlayer())) {
             ci.cancel();
         }
     }

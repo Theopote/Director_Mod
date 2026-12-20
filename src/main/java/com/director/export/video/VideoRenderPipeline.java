@@ -57,6 +57,7 @@ public final class VideoRenderPipeline {
         volatile int missingChunks;
         org.joml.Matrix4f projection;
         boolean sceneEvaluated, sceneWaiting;
+        long waitStartNanos;
         float[] depth;
         final java.util.concurrent.atomic.AtomicReference<NativeImage> channelColor = new java.util.concurrent.atomic.AtomicReference<>();
         void releaseChannels() { var image=channelColor.getAndSet(null); if(image!=null)image.close(); }
@@ -305,9 +306,18 @@ public final class VideoRenderPipeline {
     private boolean awaitScene(CaptureRequest head, MinecraftClient client) {
         // Light changes (including switching off) are baked into terrain meshes.
         // Wait at the requested time until visible rebuilds/uploads settle.
+        if (head.waitStartNanos == 0L) {
+            head.waitStartNanos = System.nanoTime();
+        }
         boolean terrainPending = com.director.lighting.PointLightRuntime.awaitTerrain();
         // DIR-043-01/02: may throw when export actor refresh fails after ice membership changes.
         terrainPending |= com.director.season.SeasonWorldEffects.awaitTerrain();
+        // DIR-062-08: Always gate export capture on active container section generation readiness
+        // across normal, transparent, depth, and advanced export passes.
+        if (client != null && client.world != null) {
+            terrainPending |= com.director.core.animation.WholeContainerRenderSections.getInstance()
+                    .pendingCount(client.world) > 0;
+        }
         if (head.settings.waitForScene) {
             boolean resourcesPending;
             try { resourcesPending = com.director.actor.model.texture.DirectorRuntimeResourcePack.awaitingReload(); }
@@ -322,17 +332,24 @@ public final class VideoRenderPipeline {
             int radius = ExportSceneReadiness.radius(client.options.getClampedViewDistance());
             int missing = ExportSceneReadiness.missingChunks(position.x, position.z, radius,
                     (x, z) -> client.world.getChunkManager().isChunkLoaded(x, z));
-            terrainPending |= com.director.core.animation.WholeContainerRenderSections.getInstance()
-                    .pendingCount(client.world) > 0;
             head.missingChunks = missing;
             head.waitingKey = missing > 0 ? "gui.director.video_export.progress.wait_chunks"
                     : resourcesPending ? "gui.director.video_export.progress.wait_resources"
                     : terrainPending ? "gui.director.video_export.progress.wait_terrain"
                     : "gui.director.video_export.progress.wait_stable";
-            return !head.readiness.ready(missing, terrainPending);
+            boolean waiting = !head.readiness.ready(missing, terrainPending);
+            if (!waiting && head.waitStartNanos > 0L) {
+                com.director.core.animation.WholeContainerRenderSections.getInstance()
+                        .recordExportSceneWaitMs((System.nanoTime() - head.waitStartNanos) / 1_000_000.0);
+            }
+            return waiting;
         } else if (terrainPending) {
             head.waitingKey = "gui.director.video_export.progress.wait_terrain";
             return true;
+        }
+        if (head.waitStartNanos > 0L) {
+            com.director.core.animation.WholeContainerRenderSections.getInstance()
+                    .recordExportSceneWaitMs((System.nanoTime() - head.waitStartNanos) / 1_000_000.0);
         }
         return false;
     }

@@ -40,12 +40,16 @@ public final class SodiumRenderCompatState {
     private static volatile boolean fluidRendererApplied;
     private static volatile boolean lightDataAccessApplied;
     private static volatile boolean levelSliceApplied;
+    private static volatile boolean sectionManagerApplied;
+    private static volatile boolean uploadAckApplied;
 
     private static volatile boolean blockRendererConfirmed;
     private static volatile boolean occlusionCacheConfirmed;
     private static volatile boolean fluidRendererConfirmed;
     private static volatile boolean lightDataAccessConfirmed;
     private static volatile boolean levelSliceConfirmed;
+    private static volatile boolean sectionManagerConfirmed;
+    private static volatile boolean uploadAckConfirmed;
 
     private static volatile boolean anyHookInjectionFailed;
     private static volatile boolean confirmedSummaryLogged;
@@ -85,6 +89,8 @@ public final class SodiumRenderCompatState {
     public static void markFluidRendererApplied() { fluidRendererApplied = true; }
     public static void markLightDataAccessApplied() { lightDataAccessApplied = true; }
     public static void markLevelSliceApplied() { levelSliceApplied = true; }
+    public static void markSectionManagerApplied() { sectionManagerApplied = true; }
+    public static void markUploadAckApplied() { uploadAckApplied = true; }
     public static void markHookInjectionFailed() { anyHookInjectionFailed = true; }
 
     public static void confirmBlockRendererExecuted() {
@@ -122,6 +128,20 @@ public final class SodiumRenderCompatState {
         }
     }
 
+    public static void confirmSectionManagerExecuted() {
+        if (!sectionManagerConfirmed) {
+            sectionManagerConfirmed = true;
+            maybeLogConfirmedSummary();
+        }
+    }
+
+    public static void confirmUploadAckExecuted() {
+        if (!uploadAckConfirmed) {
+            uploadAckConfirmed = true;
+            maybeLogConfirmedSummary();
+        }
+    }
+
     private static void maybeLogConfirmedSummary() {
         if (!confirmedSummaryLogged && blockRendererConfirmed && occlusionCacheConfirmed
                 && lightDataAccessConfirmed && levelSliceConfirmed) {
@@ -136,12 +156,21 @@ public final class SodiumRenderCompatState {
     public static boolean isFluidRendererApplied() { return fluidRendererApplied; }
     public static boolean isLightDataAccessApplied() { return lightDataAccessApplied; }
     public static boolean isLevelSliceApplied() { return levelSliceApplied; }
+    public static boolean isSectionManagerApplied() { return sectionManagerApplied; }
+    public static boolean isUploadAckApplied() { return uploadAckApplied; }
 
     public static boolean isBlockRendererConfirmed() { return blockRendererConfirmed; }
     public static boolean isOcclusionCacheConfirmed() { return occlusionCacheConfirmed; }
     public static boolean isFluidRendererConfirmed() { return fluidRendererConfirmed; }
     public static boolean isLightDataAccessConfirmed() { return lightDataAccessConfirmed; }
     public static boolean isLevelSliceConfirmed() { return levelSliceConfirmed; }
+    public static boolean isSectionManagerConfirmed() { return sectionManagerConfirmed; }
+    public static boolean isUploadAckConfirmed() { return uploadAckConfirmed; }
+
+    /** True when both Sodium task-creation and upload-ack hooks are applied and confirmed. */
+    public static boolean isRealUploadAckAvailable() {
+        return sectionManagerApplied && uploadAckApplied;
+    }
 
     public static boolean isAnyAdapterApplied() {
         return blockRendererApplied || occlusionCacheApplied || fluidRendererApplied
@@ -221,11 +250,15 @@ public final class SodiumRenderCompatState {
         fluidRendererApplied = false;
         lightDataAccessApplied = false;
         levelSliceApplied = false;
+        sectionManagerApplied = false;
+        uploadAckApplied = false;
         blockRendererConfirmed = false;
         occlusionCacheConfirmed = false;
         fluidRendererConfirmed = false;
         lightDataAccessConfirmed = false;
         levelSliceConfirmed = false;
+        sectionManagerConfirmed = false;
+        uploadAckConfirmed = false;
         anyHookInjectionFailed = false;
         confirmedSummaryLogged = false;
     }

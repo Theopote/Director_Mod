@@ -831,6 +831,7 @@ public class TimelineClipBlockController {
         lastFrameVisibleBlocks.clear();
         lastExportVisibleBlocks.clear();
         lastUpdateWasExport = false;
+        com.director.core.animation.WholeContainerRenderSections.getInstance().advanceSessionEpoch();
         lastFrameWorldBlocks.clear();
         lastVisualParamsByContainerId.clear();
         stableFramesByContainer.clear();
@@ -1669,10 +1670,11 @@ public class TimelineClipBlockController {
         var client = MinecraftClient.getInstance();
         var clientWorld = client != null ? client.world : null;
         if (clientWorld != null) {
+            boolean exportPriority = !preview;
             for (var pos : rerender) {
                 if (visualStateManager.hasWorldSuppressionChanged(pos))
                     com.director.core.animation.WholeContainerRenderSections.getInstance()
-                            .request(clientWorld, pos);
+                            .request(clientWorld, pos, exportPriority);
             }
         }
 

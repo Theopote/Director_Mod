@@ -116,6 +116,12 @@ public class DirectorMixinPlugin implements IMixinConfigPlugin {
         } else if (mixinClassName.endsWith(".SodiumLevelSliceMixin")) {
             verified = hasMethodPrefix(targetClass, "director$getClientWorld");
             if (verified) SodiumRenderCompatState.markLevelSliceApplied();
+        } else if (mixinClassName.endsWith(".SodiumRenderSectionManagerMixin")) {
+            verified = hasMethodPrefix(targetClass, "director$onSodiumCreateRebuildTask");
+            if (verified) SodiumRenderCompatState.markSectionManagerApplied();
+        } else if (mixinClassName.endsWith(".SodiumRenderSectionMixin")) {
+            verified = hasMethodPrefix(targetClass, "director$onSodiumSetLastUploadFrame");
+            if (verified) SodiumRenderCompatState.markUploadAckApplied();
         }
 
         if (verified) {
