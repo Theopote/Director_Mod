@@ -24,7 +24,7 @@ public class RenameTrackCommand extends BaseTimelineCommand {
 
     @Override
     protected void doExecute() {
-        if (track == null || newName == null || newName.isBlank()) {
+        if (track == null || track.isLocked() || newName == null || newName.isBlank()) {
             setResult(TimelineCommand.Result.REJECTED);
             return;
         }

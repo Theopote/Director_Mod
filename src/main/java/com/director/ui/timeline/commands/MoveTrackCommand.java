@@ -27,6 +27,11 @@ public class MoveTrackCommand extends BaseTimelineCommand {
             setResult(TimelineCommand.Result.NO_CHANGE);
             return;
         }
+        var track = model.getTrackAt(fromIndex);
+        if (track != null && track.isLocked()) {
+            setResult(TimelineCommand.Result.REJECTED);
+            return;
+        }
         model.moveTrack(fromIndex, toIndex);
         LOGGER.debug("[Timeline] 移动轨道: 索引 {} -> {}", fromIndex, toIndex);
     }

@@ -46,7 +46,7 @@ public final class TrackRenameDialog {
      * 打开弹窗模式
      */
     public static void open(TimelineTrack track) {
-        if (track == null) {
+        if (track == null || track.isLocked()) {
             return;
         }
         popupTarget = track;
@@ -58,7 +58,7 @@ public final class TrackRenameDialog {
      * 开始原位编辑模式
      */
     public static void startInlineEdit(TimelineTrack track) {
-        if (track == null) {
+        if (track == null || track.isLocked()) {
             return;
         }
         inlineTarget = track;

@@ -85,13 +85,12 @@ class TimelineTrackDragHandlerTest {
     }
 
     @Test
-    void finishInteractionExecutesUndoableMoveAndPreservesLockedHiddenState() {
+    void finishInteractionExecutesUndoableMoveAndPreservesHiddenState() {
         TimelineViewportState viewportState = new TimelineViewportState();
         TimelineModel model = new TimelineModel(viewportState, false);
         TimelineTrack t0 = new TimelineTrack("Container 1", TrackType.CONTAINER);
         TimelineTrack t1 = new TimelineTrack("Camera 1", TrackType.CAMERA);
         TimelineTrack t2 = new TimelineTrack("Season 1", TrackType.SEASON);
-        t0.setLocked(true);
         t0.setVisible(false);
         model.addTrack(t0);
         model.addTrack(t1);
@@ -114,7 +113,7 @@ class TimelineTrackDragHandlerTest {
         assertEquals(0, dataChanges.get());
         assertFalse(history.canUndo());
 
-        // 2) 超过阈值后松手提交 MoveTrackCommand，锁定与隐藏状态保持不变
+        // 2) 超过阈值后松手提交 MoveTrackCommand，隐藏状态保持不变
         TrackReorderHandle active = new TrackReorderHandle(t0, 0, 100f);
         active.active = true;
         active.insertSlot = 3;
@@ -122,7 +121,6 @@ class TimelineTrackDragHandlerTest {
         assertTrue(handler.finishInteraction(InteractionMode.DRAG_TRACK_REORDER, active));
         assertEquals(List.of(t1, t2, t0), model.getTracks());
         assertEquals(1, dataChanges.get());
-        assertTrue(t0.isLocked());
         assertFalse(t0.isVisible());
 
         // 3) 支持撤销与重做
@@ -132,5 +130,45 @@ class TimelineTrackDragHandlerTest {
         assertTrue(history.canRedo());
         history.redo();
         assertEquals(List.of(t1, t2, t0), model.getTracks());
+    }
+
+    @Test
+    void lockedTrackRejectsDragMoveAndRename() {
+        TimelineViewportState viewportState = new TimelineViewportState();
+        TimelineModel model = new TimelineModel(viewportState, false);
+        TimelineTrack locked = new TimelineTrack("Locked Track", TrackType.CONTAINER);
+        TimelineTrack other = new TimelineTrack("Other Track", TrackType.CAMERA);
+        locked.setLocked(true);
+        model.addTrack(locked);
+        model.addTrack(other);
+
+        TimelineInteractionManager interactionManager = new TimelineInteractionManager();
+        TimelineCommandHistory history = new TimelineCommandHistory();
+        TimelineRenderer renderer = new TimelineRenderer(model, viewportState);
+        AtomicInteger dataChanges = new AtomicInteger();
+        TimelineTrackDragHandler handler = new TimelineTrackDragHandler(
+                model, interactionManager, history, renderer, dataChanges::incrementAndGet);
+
+        // 1) 拖拽启动被拒绝
+        assertFalse(handler.startCandidate(TimelineHitResult.track(locked, 0), 40f, 10f, 200f));
+        assertFalse(interactionManager.isInteracting());
+
+        // 2) 即使直接提交手柄也不会移动
+        TrackReorderHandle handle = new TrackReorderHandle(locked, 0, 10f);
+        handle.active = true;
+        handle.targetIndex = 1;
+        assertTrue(handler.finishInteraction(InteractionMode.DRAG_TRACK_REORDER, handle));
+        assertEquals(List.of(locked, other), model.getTracks());
+        assertEquals(0, dataChanges.get());
+
+        // 3) MoveTrackCommand 拒绝移动锁定轨道
+        var moveResult = history.executeCommand(new com.director.ui.timeline.commands.MoveTrackCommand(model, 0, 1));
+        assertEquals(com.director.ui.timeline.commands.TimelineCommand.Result.REJECTED, moveResult);
+        assertEquals(List.of(locked, other), model.getTracks());
+
+        // 4) RenameTrackCommand 拒绝重命名锁定轨道
+        var renameResult = history.executeCommand(new com.director.ui.timeline.commands.RenameTrackCommand(model, locked, "Renamed"));
+        assertEquals(com.director.ui.timeline.commands.TimelineCommand.Result.REJECTED, renameResult);
+        assertEquals("Locked Track", locked.getName());
     }
 }

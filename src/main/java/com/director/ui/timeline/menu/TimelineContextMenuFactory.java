@@ -488,8 +488,9 @@ public class TimelineContextMenuFactory {
         }
 
         List<TimelineTrack> tracks = model.getTracks();
-        boolean canMoveUp = trackIndex > 0;
-        boolean canMoveDown = trackIndex >= 0 && trackIndex < tracks.size() - 1;
+        boolean locked = track.isLocked();
+        boolean canMoveUp = !locked && trackIndex > 0;
+        boolean canMoveDown = !locked && trackIndex >= 0 && trackIndex < tracks.size() - 1;
 
         String trackName = track.getName();
         DeleteTrackCommand deleteTrackCmd = new DeleteTrackCommand(model, track, tracks);
@@ -499,12 +500,12 @@ public class TimelineContextMenuFactory {
                 .disabledItem(tr(DirectorLang.Timeline.ContextMenu.TRACK_LABEL, trackName))
                 .disabledItem(tr(DirectorLang.Timeline.ContextMenu.TRACK_TYPE, track.getType().getDisplayName()))
                 .separator()
-                .command(track.isLocked()
+                .command(locked
                         ? tr(DirectorLang.Timeline.ContextMenu.UNLOCK_TRACK)
                         : tr(DirectorLang.Timeline.ContextMenu.LOCK_TRACK),
                     new ToggleTrackLockCommand(model, track))
                 .separator()
-                .item(tr(DirectorLang.Timeline.ContextMenu.RENAME_TRACK), () -> TrackRenameDialog.open(track))
+                .item(tr(DirectorLang.Timeline.ContextMenu.RENAME_TRACK), () -> TrackRenameDialog.open(track), null, !locked)
                 .separator()
                 .command(tr(DirectorLang.Timeline.ContextMenu.MOVE_TRACK_UP),
                     new MoveTrackCommand(model, trackIndex, trackIndex - 1),
@@ -515,7 +516,7 @@ public class TimelineContextMenuFactory {
                     "Alt+Down",
                     canMoveDown)
                 .separator()
-                .command(tr(DirectorLang.Timeline.ContextMenu.DELETE_TRACK), deleteTrackCmd, "Del")
+                .command(tr(DirectorLang.Timeline.ContextMenu.DELETE_TRACK), deleteTrackCmd, "Del", !locked)
                 .separator();
 
         addTrackTypeSpecificMenu(builder, track);
