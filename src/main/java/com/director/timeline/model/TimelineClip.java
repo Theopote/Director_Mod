@@ -45,7 +45,7 @@ public class TimelineClip {
     private String boundContainerName = null;
     private boolean autoFadePreviousClips = true;
     private float autoFadeOpacity = 0.35f;
-    private boolean autoFadeOnlyOccluding = false;
+    private boolean autoFadeOnlyOccluding = true;
     
     // ========== Post-Animation Fade 状态（问题2修复）==========
     /** 动画结束后的淡化开始时间（相对于有效动画完成时间，秒）*/

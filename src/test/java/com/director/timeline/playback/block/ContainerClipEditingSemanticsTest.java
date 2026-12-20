@@ -45,6 +45,7 @@ class ContainerClipEditingSemanticsTest {
     void cleanup() {
         ClipboardManager.getInstance().clear();
         ClipboardManager.getInstance().clearContainerClipProperties();
+        TimelineClipBlockController.getInstance().setCameraViewOverrideForTesting(null);
         TimelineClipBlockController.getInstance().setTimelineModel(null);
         ContainerManager mgr = DirectorServices.get().containers();
         for (Container c : createdContainers) {
@@ -145,11 +146,13 @@ class ContainerClipEditingSemanticsTest {
         TimelineClip clip2 = new TimelineClip("mid_a", 2f, 6f, 0);
         clip2.bindToContainer(c2.getId(), c2.getName());
         clip2.setAutoFadePreviousClips(true);
+        clip2.setAutoFadeOnlyOccluding(false);
         clip2.setAutoFadeOpacity(0.60f);
 
         TimelineClip clip3 = new TimelineClip("mid_b", 3f, 6f, 0);
         clip3.bindToContainer(c3.getId(), c3.getName());
         clip3.setAutoFadePreviousClips(true);
+        clip3.setAutoFadeOnlyOccluding(false);
         clip3.setAutoFadeOpacity(0.20f);
 
         track.addClip(clip1);
@@ -322,6 +325,7 @@ class ContainerClipEditingSemanticsTest {
         TimelineClip clip2 = new TimelineClip("c2", 2f, 4f, 0);
         clip2.bindToContainer(c2.getId(), c2.getName());
         clip2.setAutoFadePreviousClips(true);
+        clip2.setAutoFadeOnlyOccluding(false);
         clip2.setAutoFadeOpacity(0.30f);
 
         track.addClip(clip1);
@@ -387,5 +391,80 @@ class ContainerClipEditingSemanticsTest {
         assertEquals(TimelineCommand.Result.APPLIED,
                 new SetClipLengthCommand(model, clip1, 1.5f).executeResult());
         assertEquals(1.5f, clip1.getLength(), 1e-4f);
+    }
+
+    @Test
+    void cameraLineOfSightOcclusionFadesForegroundAcrossTracksAndRestoresWhenCameraMoves() {
+        // Front wall at z=10 (x in [-4, 4], y in [64, 68]), back building at z=22 (x in [-2, 2], y in [64, 67])
+        // Zero 3D AABB overlap!
+        Container frontWall = newRegisteredContainer("front_wall", ContainerType.GENERAL,
+                new BlockPos(-4, 64, 10), new BlockPos(4, 68, 10));
+        Container backBuilding = newRegisteredContainer("back_building", ContainerType.GENERAL,
+                new BlockPos(-2, 64, 22), new BlockPos(2, 67, 22));
+
+        TimelineModel model = new TimelineModel(new TimelineViewportState());
+        TimelineTrack track1 = new TimelineTrack("Track 1 - Front", TrackType.CONTAINER);
+        TimelineTrack track2 = new TimelineTrack("Track 2 - Back", TrackType.CONTAINER);
+        model.addTrack(track1);
+        model.addTrack(track2);
+
+        TimelineClip frontClip = new TimelineClip("front", 0f, 2f, 0);
+        frontClip.bindToContainer(frontWall.getId(), frontWall.getName());
+        TimelineClip backClip = new TimelineClip("back", 2f, 6f, 0);
+        backClip.bindToContainer(backBuilding.getId(), backBuilding.getName());
+        backClip.setAutoFadePreviousClips(true);
+        backClip.setAutoFadeOpacity(0.30f);
+        assertTrue(backClip.isAutoFadeOnlyOccluding(), "new clips should default to camera-occlusion mode");
+
+        track1.addClip(frontClip);
+        track2.addClip(backClip);
+
+        TimelineClipBlockController controller = TimelineClipBlockController.getInstance();
+        controller.setTimelineModel(model);
+        model.setCurrentTime(3.0f);
+
+        Map<UUID, Set<BlockPos>> visible = Map.of(
+                frontWall.getId(), Set.of(new BlockPos(0, 65, 10)),
+                backBuilding.getId(), Set.of(new BlockPos(0, 65, 22)));
+        Map<UUID, TimelineClip> clipMap = Map.of(
+                frontWall.getId(), frontClip,
+                backBuilding.getId(), backClip);
+
+        // 1) Camera in front looking +Z: frontWall blocks view of backBuilding -> fades across tracks!
+        controller.setCameraViewOverrideForTesting(
+                BlockOcclusionResolver.CameraView.fromPolar(0.5, 66.0, 0.0, 0f, 0f, 70.0, 16.0 / 9.0));
+        Map<UUID, Float> opacityBlocked = new LinkedHashMap<>(Map.of(frontWall.getId(), 1.0f, backBuilding.getId(), 1.0f));
+        Set<UUID> occluded = new HashSet<>();
+        controller.applyOcclusionOverrides(3.0f, visible, opacityBlocked, occluded, clipMap, new HashSet<>());
+        assertEquals(0.30f, opacityBlocked.get(frontWall.getId()), 1e-4f,
+                "foreground container on Track 1 must fade when blocking camera view of Track 2");
+        assertEquals(1.0f, opacityBlocked.get(backBuilding.getId()), 1e-4f);
+        assertTrue(occluded.contains(frontWall.getId()));
+
+        // 2) Camera orbits to side looking -X: frontWall no longer blocks backBuilding -> wakes update & restores 1.0
+        controller.setCameraViewOverrideForTesting(
+                BlockOcclusionResolver.CameraView.fromPolar(25.0, 66.0, 16.0, 90f, 0f, 70.0, 16.0 / 9.0));
+        assertTrue(controller.needsClipBlockUpdate(model), "camera movement must wake occlusion re-evaluation");
+        Map<UUID, Float> opacitySide = new LinkedHashMap<>(Map.of(frontWall.getId(), 1.0f, backBuilding.getId(), 1.0f));
+        controller.applyOcclusionOverrides(3.0f, visible, opacitySide, new HashSet<>(), clipMap, new HashSet<>());
+        assertEquals(1.0f, opacitySide.get(frontWall.getId()), 1e-4f,
+                "foreground container must restore to opaque when camera moves to side");
+
+        // 3) Camera behind backBuilding looking -Z: backBuilding is closer than frontWall -> frontWall stays opaque
+        controller.setCameraViewOverrideForTesting(
+                BlockOcclusionResolver.CameraView.fromPolar(0.5, 66.0, 35.0, 180f, 0f, 70.0, 16.0 / 9.0));
+        Map<UUID, Float> opacityBehind = new LinkedHashMap<>(Map.of(frontWall.getId(), 1.0f, backBuilding.getId(), 1.0f));
+        controller.applyOcclusionOverrides(3.0f, visible, opacityBehind, new HashSet<>(), clipMap, new HashSet<>());
+        assertEquals(1.0f, opacityBehind.get(frontWall.getId()), 1e-4f,
+                "container behind target relative to camera must not fade");
+
+        // 4) Opt-out on frontClip (occlusionTransparencyEnabled = false) protects frontWall from fading
+        frontClip.getAnimationConfigForEditing().setOcclusionTransparencyEnabled(false);
+        controller.setCameraViewOverrideForTesting(
+                BlockOcclusionResolver.CameraView.fromPolar(0.5, 66.0, 0.0, 0f, 0f, 70.0, 16.0 / 9.0));
+        Map<UUID, Float> opacityProtected = new LinkedHashMap<>(Map.of(frontWall.getId(), 1.0f, backBuilding.getId(), 1.0f));
+        controller.applyOcclusionOverrides(3.0f, visible, opacityProtected, new HashSet<>(), clipMap, new HashSet<>());
+        assertEquals(1.0f, opacityProtected.get(frontWall.getId()), 1e-4f,
+                "disabling occlusionTransparencyEnabled on foreground clip must keep it opaque");
     }
 }

@@ -389,6 +389,9 @@ public class TimelineClipPropertyUi {
             clip.setAutoFadePreviousClips(autoFade.get());
             modified = true;
         }
+        if (ImGui.isItemHovered()) {
+            ImGui.setTooltip(com.director.i18n.DirectorI18n.translate("gui.director.properties.clip.auto_fade_previous_tooltip"));
+        }
 
         if (clip.isAutoFadePreviousClips()) {
             float[] opacity = { clip.getAutoFadeOpacity() };
@@ -397,11 +400,17 @@ public class TimelineClipPropertyUi {
                 clip.setAutoFadeOpacity(opacity[0]);
                 modified = true;
             }
+            if (ImGui.isItemHovered()) {
+                ImGui.setTooltip(com.director.i18n.DirectorI18n.translate("gui.director.properties.clip.auto_fade_opacity_tooltip"));
+            }
             ImBoolean onlyOccluding = new ImBoolean(clip.isAutoFadeOnlyOccluding());
             PropertyRow.label(com.director.i18n.DirectorI18n.translate("gui.director.properties.clip.auto_fade_only_occluding"));
             if (ImGui.checkbox("##clip_basic_auto_fade_only_occluding", onlyOccluding)) {
                 clip.setAutoFadeOnlyOccluding(onlyOccluding.get());
                 modified = true;
+            }
+            if (ImGui.isItemHovered()) {
+                ImGui.setTooltip(com.director.i18n.DirectorI18n.translate("gui.director.properties.clip.auto_fade_only_occluding_tooltip"));
             }
         }
 
@@ -411,6 +420,9 @@ public class TimelineClipPropertyUi {
             if (ImGui.checkbox("##clip_basic_occlusion_transparency", occlusionTransparency)) {
                 config.setOcclusionTransparencyEnabled(occlusionTransparency.get());
                 modified = true;
+            }
+            if (ImGui.isItemHovered()) {
+                ImGui.setTooltip(com.director.i18n.DirectorI18n.translate("gui.director.properties.clip.occlusion_transparency_tooltip"));
             }
         }
 

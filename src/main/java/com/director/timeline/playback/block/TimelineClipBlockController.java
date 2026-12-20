@@ -98,6 +98,8 @@ public class TimelineClipBlockController {
     private long lastBlockTrackGateHash = Long.MIN_VALUE;
     private float lastHandledPreviewTime = Float.NaN;
     private boolean timelineDrivingPaused = true;
+    private long lastOcclusionCameraSignature = Long.MIN_VALUE;
+    private BlockOcclusionResolver.CameraView cameraViewOverrideForTesting = null;
     private boolean worldHandoffPending;
     private boolean previewResyncPending;
     private long frameSequenceVisits;
@@ -633,6 +635,13 @@ public class TimelineClipBlockController {
         if (gateHash != lastBlockTrackGateHash) return true;
 
         float currentTime = model.getCurrentTime();
+        if (hasActiveCameraOcclusionFade(model, currentTime)) {
+            BlockOcclusionResolver.CameraView cam = resolveOcclusionCameraView();
+            long sig = cam != null ? cam.quantizedSignature() : Long.MIN_VALUE;
+            if (sig != lastOcclusionCameraSignature) {
+                return true;
+            }
+        }
         if (playing) {
             // Stable playback buckets retain their render entries and do no set diff or sampling.
             // A bucket transition (including a loop/seek to another static phase) still gets one pass.
@@ -992,6 +1001,37 @@ public class TimelineClipBlockController {
             desiredWorldBlocks.put(entry.getKey(), worldSet != null ? worldSet : Collections.emptySet());
         }
 
+        // ⭐ 步骤2：应用遮挡检测（容器之间的半透明效果，必须在世界落地集 diff 前执行）
+        // 构建容器ID到片段的映射
+        Map<UUID, TimelineClip> containerToClipMap = new HashMap<>();
+        for (TimelineTrack track : activeModel.getAllTracks()) {
+            if (track == null)
+                continue;
+            if (!isBlockTrackType(track.getType())) {
+                continue;
+            }
+            for (TimelineClip clip : track.getClips()) {
+                if (clip != null && clip.getBoundContainerId() != null) {
+                    containerToClipMap.put(clip.getBoundContainerId(), clip);
+                }
+            }
+        }
+
+        Set<UUID> occludedContainers = new HashSet<>();
+        applyOcclusionOverrides(currentTime, currentFrameVisibleBlocks, currentFrameOpacity,
+                                occludedContainers, containerToClipMap, failedContainerIds);
+        final long tAfterOcclusion = System.nanoTime();
+
+        // 半透明容器（遮挡透视 / 动画后淡化 / 可见性关键帧）必须暂时隐藏真实世界中的不透明方块，
+        // 交由 BlockAnimationRenderer 半透明渲染；否则在 Sodium/Iris 下真实不透明方块会完全盖住半透明层。
+        for (Map.Entry<UUID, Float> opEntry : currentFrameOpacity.entrySet()) {
+            if (opEntry.getValue() != null && opEntry.getValue() < 0.999f) {
+                UUID fadedId = opEntry.getKey();
+                desiredWorldBlocks.put(fadedId, java.util.Collections.emptySet());
+                currentFrameWorldBlocks.put(fadedId, java.util.Collections.emptySet());
+            }
+        }
+
         // Submit the complete sampled target. Only the server tick budgets actual world work;
         // render FPS must never limit the rate at which a completed container can land.
         Map<UUID, Set<BlockPos>> visibilityWorldBlocks = desiredWorldBlocks;
@@ -1075,29 +1115,6 @@ public class TimelineClipBlockController {
         }
 
         final long tAfterDiff = System.nanoTime();
-
-        // ⭐ 步骤2：应用遮挡检测（容器之间的半透明效果）
-        // 现在主要性能问题（音频渲染）已经解决，可以重新启用遮挡检测
-        // 构建容器ID到片段的映射
-        Map<UUID, TimelineClip> containerToClipMap = new HashMap<>();
-        for (TimelineTrack track : activeModel.getAllTracks()) {
-            if (track == null)
-                continue;
-            if (!isBlockTrackType(track.getType())) {
-                continue;
-            }
-            for (TimelineClip clip : track.getClips()) {
-                if (clip != null && clip.getBoundContainerId() != null) {
-                    containerToClipMap.put(clip.getBoundContainerId(), clip);
-                }
-            }
-        }
-
-        // ⭐ 重新启用遮挡检测
-        Set<UUID> occludedContainers = new HashSet<>();
-        applyOcclusionOverrides(currentTime, currentFrameVisibleBlocks, currentFrameOpacity,
-                                occludedContainers, containerToClipMap, failedContainerIds);
-        final long tAfterOcclusion = System.nanoTime();
 
         // Capture before beginTimelineFrame restores animation baselines and clears entries.
         Set<UUID> checkpointIds = new HashSet<>(currentFrameContainers.keySet());
@@ -1209,7 +1226,7 @@ public class TimelineClipBlockController {
                         visualStateManager.setBlocksState(all, BlockVisualStateManager.BlockVisualState.hidden(),
                                 containerId, container.getLevelKey());
                         BlockVisualStateManager.BlockVisualState visibleState = (opacity < 1.0f)
-                                ? BlockVisualStateManager.BlockVisualState.ghost(opacity, true, true)
+                                ? BlockVisualStateManager.BlockVisualState.ghost(opacity, false, true)
                                 .withSuppressWorldRendering(true)
                                 : BlockVisualStateManager.BlockVisualState.normal();
                         visualStateManager.setBlocksState(renderBlocks, visibleState, containerId, container.getLevelKey());
@@ -1218,7 +1235,7 @@ public class TimelineClipBlockController {
                     if (renderSetChanged) {
                         var hidden = BlockVisualStateManager.BlockVisualState.hidden();
                         var visible = opacity < 1.0f
-                                ? BlockVisualStateManager.BlockVisualState.ghost(opacity, true, true)
+                                ? BlockVisualStateManager.BlockVisualState.ghost(opacity, false, true)
                                 .withSuppressWorldRendering(true)
                                 : BlockVisualStateManager.BlockVisualState.normal();
                         SequenceVisibility.forEachDifference(prevVisible, renderBlocks,
@@ -1232,7 +1249,7 @@ public class TimelineClipBlockController {
                     if (visualParamsChanged) {
                         if (renderBlocks != null && !renderBlocks.isEmpty()) {
                             BlockVisualStateManager.BlockVisualState visibleState = (opacity < 1.0f)
-                                    ? BlockVisualStateManager.BlockVisualState.ghost(opacity, true, true)
+                                    ? BlockVisualStateManager.BlockVisualState.ghost(opacity, false, true)
                                     .withSuppressWorldRendering(true)
                                     : BlockVisualStateManager.BlockVisualState.normal();
                             visualStateManager.setBlocksState(renderBlocks, visibleState, containerId, container.getLevelKey());
@@ -1856,7 +1873,8 @@ public class TimelineClipBlockController {
     /** Final-pose fallback must not depend on a nonempty animation sequence. */
     private void registerSettledContainerEntries(BlockVisualStateManager manager, Container container,
             TimelineClip clip, Set<BlockPos> visibleBlocks, float opacity) {
-        var world = MinecraftClient.getInstance().world;
+        var client = MinecraftClient.getInstance();
+        var world = client != null ? client.world : null;
         getCachedContainerBlocks(container);
         var settled = blocksCacheByContainer.get(container).settled;
         if (opacity < 0.999f) {
@@ -1869,13 +1887,15 @@ public class TimelineClipBlockController {
             BlockState state = resolveBlockStateForRender(container, pos);
             if (state == null) return false;
             boolean ready = world != null && state.equals(world.getBlockState(pos));
-            if (TimelineSamplingContext.current().isPreview() && !ready) worldHandoffPending = true;
+            if (opacity >= 0.999f && TimelineSamplingContext.current().isPreview() && !ready) {
+                worldHandoffPending = true;
+            }
             if (opacity >= 0.999f && ready && visual.isNormal() && !visual.shouldSuppressWorldRendering()) return true;
             var snapshot = new BlockAnimationSnapshot(pos, state);
             snapshot.markFullyVisible();
             snapshot.setTransform(null);
             var overlay = opacity < 0.999f
-                    ? BlockVisualStateManager.BlockVisualState.ghost(opacity, true, true).withSuppressWorldRendering(true)
+                    ? BlockVisualStateManager.BlockVisualState.ghost(opacity, false, true).withSuppressWorldRendering(true)
                     : visual.withSuppressWorldRendering(true);
             manager.setAnimatedBlockState(pos, overlay, container.getId(), container.getLevelKey());
             manager.addRenderEntry(new BlockVisualStateManager.RenderEntry(pos, state, overlay, clip, null, snapshot),
@@ -1972,6 +1992,12 @@ public class TimelineClipBlockController {
                 phase == ClipAnimationConfig.AnimationPhase.EXIT, isInstant,
                 visibleRange != null ? visibleRange[0] : 0,
                 visibleRange != null ? visibleRange[1] : sequenceEntries.size());
+        // 已建成容器被半透明淡化（如遮挡透视）时，PerBlockFrameRanges 会跳过已结束的静态块；
+        // 必须通过 registerSettledContainerEntries 将全部可见方块提交到半透明渲染层。
+        if (opacity < 0.999f && ranges.isEmpty()) {
+            registerSettledContainerEntries(visualStateManager, container, clip, visibleBlocks, opacity);
+            return;
+        }
         int registeredEntries = 0;
         for (var range : ranges) frameSequenceVisits += range.to() - range.from();
         boolean shareParticles = !previewMode && hasEffects;
@@ -2255,6 +2281,36 @@ public class TimelineClipBlockController {
      *       and auto-fade never raises an already lower opacity.</li>
      * </ul>
      */
+    void setCameraViewOverrideForTesting(BlockOcclusionResolver.CameraView cameraView) {
+        this.cameraViewOverrideForTesting = cameraView;
+        this.lastOcclusionCameraSignature = Long.MIN_VALUE;
+    }
+
+    private BlockOcclusionResolver.CameraView resolveOcclusionCameraView() {
+        return cameraViewOverrideForTesting != null
+                ? cameraViewOverrideForTesting
+                : BlockOcclusionResolver.CameraView.fromMinecraftClient();
+    }
+
+    private boolean hasActiveCameraOcclusionFade(TimelineModel model, float currentTime) {
+        for (TimelineTrack track : model.getAllTracks()) {
+            if (track == null || !track.isVisible() || track.isMuted() || !isBlockTrackType(track.getType())) {
+                continue;
+            }
+            for (TimelineClip clip : track.getClips()) {
+                if (clip != null
+                        && clip.getBoundContainerId() != null
+                        && clip.isAutoFadePreviousClips()
+                        && clip.isAutoFadeOnlyOccluding()
+                        && currentTime >= clip.getStartTime()
+                        && currentTime <= clip.getEndTime()) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     void applyOcclusionOverrides(float currentTime,
                                  Map<UUID, Set<BlockPos>> currentFrameVisibleBlocks,
                                  Map<UUID, Float> currentFrameOpacity,
@@ -2263,6 +2319,9 @@ public class TimelineClipBlockController {
                                  Set<UUID> failedContainerIds) {
         TimelineModel model = resolveActiveModel();
         if (model == null) return;
+
+        BlockOcclusionResolver.CameraView cameraView = resolveOcclusionCameraView();
+        lastOcclusionCameraSignature = cameraView != null ? cameraView.quantizedSignature() : Long.MIN_VALUE;
 
         for (TimelineTrack track : model.getAllTracks()) {
             if (track == null || !track.isVisible() || track.isMuted()
@@ -2282,13 +2341,14 @@ public class TimelineClipBlockController {
                     if (activeContainer == null) return;
 
                     List<Container> candidates = collectPreviousContainers(
-                            track, activeClip, currentTime, currentFrameVisibleBlocks);
+                            model, activeClip, currentTime, currentFrameVisibleBlocks);
                     if (candidates.isEmpty()) return;
 
                     boolean onlyOccluding = activeClip.isAutoFadeOnlyOccluding();
                     Set<UUID> targetContainerIds;
                     if (onlyOccluding) {
-                        targetContainerIds = occlusionResolver.resolveOccludingContainers(activeContainer, candidates);
+                        targetContainerIds = occlusionResolver.resolveOccludingContainers(
+                                activeContainer, candidates, cameraView);
                     } else {
                         targetContainerIds = new LinkedHashSet<>(candidates.size());
                         for (Container c : candidates) {
@@ -2342,46 +2402,57 @@ public class TimelineClipBlockController {
         }
     }
 
-    private List<Container> collectPreviousContainers(TimelineTrack activeTrack,
+    /**
+     * 跨轨道收集所有已建成且当前可见的前序容器（支持同轨道与跨轨道遮挡透视）。
+     */
+    private List<Container> collectPreviousContainers(TimelineModel model,
                                                       TimelineClip activeClip,
                                                       float currentTime,
                                                       Map<UUID, Set<BlockPos>> currentFrameVisibleBlocks) {
-        if (activeTrack == null || activeClip == null) {
+        if (model == null || activeClip == null) {
             return List.of();
         }
         List<Container> result = new ArrayList<>();
+        Set<UUID> seen = new HashSet<>();
         float activeStart = activeClip.getStartTime();
+        float activeEnd = activeClip.getEndTime();
         UUID activeContainerId = activeClip.getBoundContainerId();
 
-        for (TimelineClip clip : activeTrack.getClips()) {
-            if (clip == null || clip == activeClip) {
+        for (TimelineTrack candidateTrack : model.getAllTracks()) {
+            if (candidateTrack == null || !candidateTrack.isVisible() || candidateTrack.isMuted()
+                    || !isBlockTrackType(candidateTrack.getType())) {
                 continue;
             }
-            UUID containerId = clip.getBoundContainerId();
-            if (containerId == null || containerId.equals(activeContainerId)) {
-                continue;
+            for (TimelineClip clip : candidateTrack.getClips()) {
+                if (clip == null || clip == activeClip) {
+                    continue;
+                }
+                UUID containerId = clip.getBoundContainerId();
+                if (containerId == null || containerId.equals(activeContainerId) || !seen.add(containerId)) {
+                    continue;
+                }
+                ClipAnimationConfig cfg = clip.getAnimationConfigForEditing();
+                float effectiveEnd = cfg == null ? clip.getEndTime()
+                        : com.director.core.animation.PerBlockAnimationTiming.effectiveAnimationEndTime(
+                        cfg, clip.getStartTime(), clip.getEndTime());
+                float completionBoundary = Math.min(clip.getEndTime(), effectiveEnd);
+                // 仅处理先开始或先完成、且当前时刻已经完成出现的容器
+                if (clip.getStartTime() >= activeStart && completionBoundary >= activeEnd - 1e-4f) {
+                    continue;
+                }
+                if (currentTime < completionBoundary - 1e-4f) {
+                    continue;
+                }
+                Container container = DirectorServices.get().containers().getContainer(containerId);
+                if (container == null) {
+                    continue;
+                }
+                Set<BlockPos> visible = currentFrameVisibleBlocks.get(container.getId());
+                if (visible == null || visible.isEmpty()) {
+                    continue;
+                }
+                result.add(container);
             }
-            // Only previous clips that started before activeClip and have already finished by currentTime.
-            if (clip.getStartTime() >= activeStart) {
-                continue;
-            }
-            ClipAnimationConfig cfg = clip.getAnimationConfigForEditing();
-            float effectiveEnd = cfg == null ? clip.getEndTime()
-                    : com.director.core.animation.PerBlockAnimationTiming.effectiveAnimationEndTime(
-                    cfg, clip.getStartTime(), clip.getEndTime());
-            float completionBoundary = Math.min(clip.getEndTime(), effectiveEnd);
-            if (currentTime < completionBoundary - 1e-4f) {
-                continue;
-            }
-            Container container = DirectorServices.get().containers().getContainer(containerId);
-            if (container == null) {
-                continue;
-            }
-            Set<BlockPos> visible = currentFrameVisibleBlocks.get(container.getId());
-            if (visible == null || visible.isEmpty()) {
-                continue;
-            }
-            result.add(container);
         }
         return result;
     }
