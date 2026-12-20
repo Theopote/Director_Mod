@@ -98,6 +98,7 @@ public class ContainerVisibilityService {
     private final Deque<VisibilityTask> pendingTasks = new ArrayDeque<>();
     private final Set<ServerWorld> lightingWorlds = new HashSet<>();
     private final Map<UUID, Long> firstTargetNanos = new HashMap<>();
+    private final Map<UUID, Long> latestTargetNanos = new HashMap<>();
     private long lastPerfLogNanos;
     private long perfAttempts, perfWrites, perfTicks, perfLightingSchedules;
     private long perfAcceptedTargets, perfReusedTargets;
@@ -239,6 +240,8 @@ public class ContainerVisibilityService {
         lightingWorlds.clear();
         firstTargetNanos.keySet().removeIf(id -> !preparations.containsKey(id) && !submittedTargets.containsKey(id)
                 && !timelineWork.containsKey(id));
+        latestTargetNanos.keySet().removeIf(id -> !preparations.containsKey(id) && !submittedTargets.containsKey(id)
+                && !timelineWork.containsKey(id));
         if (hadWork || tickWrites > 0) {
             perfTicks++;
             perfAttempts += initialBudget - budget;
@@ -249,12 +252,15 @@ public class ContainerVisibilityService {
             if (now - lastPerfLogNanos >= 5_000_000_000L) {
                 long oldest = now;
                 for (long time : firstTargetNanos.values()) oldest = Math.min(oldest, time);
-                LOGGER.info("[Perf][ContainerVisibility] ticks={} budgetUsed={} writes={} maxTickMs={} preparing={} working={} submitted={} quarantined={} acceptedTargets={} reusedTargets={} lightingSchedules={} transientWaits={} permanentFailures={} retriesExhausted={} missingSnapshots={} missingWorlds={} oldestTargetMs={}",
+                long oldestLatest = now;
+                for (long time : latestTargetNanos.values()) oldestLatest = Math.min(oldestLatest, time);
+                LOGGER.info("[Perf][ContainerVisibility] ticks={} budgetUsed={} writes={} maxTickMs={} preparing={} working={} submitted={} quarantined={} acceptedTargets={} reusedTargets={} lightingSchedules={} transientWaits={} permanentFailures={} retriesExhausted={} missingSnapshots={} missingWorlds={} oldestTargetMs={} latestTargetWaitMs={}",
                         perfTicks, perfAttempts, perfWrites, String.format(java.util.Locale.ROOT, "%.2f", perfMaxTickMs),
                         preparations.size(), timelineWork.size(), submittedTargets.size(), quarantined.size(),
                         perfAcceptedTargets, perfReusedTargets, perfLightingSchedules,
                         perfTransientWaits, perfPermanentFailures, perfRetriesExhausted,
-                        perfMissingSnapshots, perfMissingWorlds, (now - oldest) / 1_000_000L);
+                        perfMissingSnapshots, perfMissingWorlds,
+                        (now - oldest) / 1_000_000L, (now - oldestLatest) / 1_000_000L);
                 lastPerfLogNanos = now;
                 perfAttempts = perfWrites = perfTicks = perfLightingSchedules = 0;
                 perfAcceptedTargets = perfReusedTargets = 0;
@@ -377,6 +383,7 @@ public class ContainerVisibilityService {
         lastAcceptedBlocks.remove(id);
         lastShownBlocks.remove(id);
         firstTargetNanos.remove(id);
+        latestTargetNanos.remove(id);
         quarantined.put(id, new QuarantineSignature(new VisibilityFailure(reason, timeline), level, container.getGeometryRevision(),
                 snapshot == null ? -1 : snapshot.getRevision(), targetSignature(target),
                 !worldMissing && level != null && server != null && server.getWorld(level) != null));
@@ -594,7 +601,9 @@ public class ContainerVisibilityService {
                 || preparations.containsKey(id)) return;
         quarantined.remove(id);
         cancelPendingTasks(id);
-        firstTargetNanos.putIfAbsent(id, System.nanoTime());
+        long nowNanos = System.nanoTime();
+        firstTargetNanos.putIfAbsent(id, nowNanos);
+        latestTargetNanos.put(id, nowNanos);
         preparations.put(id, new TimelinePreparation(container));
     }
 
@@ -714,7 +723,9 @@ public class ContainerVisibilityService {
         UUID containerId = container.getId();
         cancelPendingTasks(containerId);
         LongSet shown = lastShownBlocks.computeIfAbsent(containerId, id -> new LongOpenHashSet());
-        firstTargetNanos.putIfAbsent(containerId, System.nanoTime());
+        long nowNanos = System.nanoTime();
+        firstTargetNanos.putIfAbsent(containerId, nowNanos);
+        latestTargetNanos.put(containerId, nowNanos);
         timelineVisibilityTargets.put(containerId, targetLongs);
         // Retain the current scan's progress; new targets cancel obsolete retries immediately.
         timelineWork.computeIfAbsent(containerId, id -> new TimelineVisibilityWork(shown, targetLongs))
@@ -943,6 +954,7 @@ public class ContainerVisibilityService {
         quarantined.clear();
         lightingWorlds.clear();
         firstTargetNanos.clear();
+        latestTargetNanos.clear();
         perfAttempts = perfWrites = perfTicks = perfLightingSchedules = 0;
         perfAcceptedTargets = perfReusedTargets = 0;
         perfTransientWaits = perfPermanentFailures = perfRetriesExhausted = 0;

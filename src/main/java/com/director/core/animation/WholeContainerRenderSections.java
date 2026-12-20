@@ -24,9 +24,20 @@ import java.util.function.LongPredicate;
 public final class WholeContainerRenderSections {
     private static final WholeContainerRenderSections INSTANCE = new WholeContainerRenderSections();
     private static final int MAX_TRACKED_GENERATIONS = 8192;
-    /** Number of render frames to bridge Sodium's async chunk mesh upload so blocks never blink blank. */
-    private static final int SODIUM_UPLOAD_GRACE_FRAMES = 3;
+    /**
+     * Minimum frames and wall-clock time to bridge Sodium's async chunk mesh + Iris shadow rebuild
+     * so newly landed blocks never blink blank between virtual overlay exit and GPU mesh upload.
+     * Measuring only frame count fails at 60–120 FPS (3 frames = 25–50ms < Sodium worker rebuild latency).
+     */
+    private static final int SODIUM_UPLOAD_GRACE_FRAMES = 4;
+    private static final long SODIUM_UPLOAD_GRACE_NANOS = 250_000_000L;
     private static final boolean SODIUM_LOADED = detectSodium();
+
+    private record SodiumGrace(long untilFrame, long untilNanos) {
+        boolean expired(long frameIndex, long nowNanos) {
+            return frameIndex >= untilFrame && nowNanos >= untilNanos;
+        }
+    }
 
     private static boolean detectSodium() {
         try {
@@ -42,7 +53,7 @@ public final class WholeContainerRenderSections {
     private final Set<Long> pending = new LinkedHashSet<>();
     private final Map<Long, Long> requestedGeneration = new HashMap<>();
     private final Map<Long, Long> uploadedGeneration = new HashMap<>();
-    private final Map<Long, Long> sodiumGraceUntilFrame = new HashMap<>();
+    private final Map<Long, SodiumGrace> sodiumGraceUntilFrame = new HashMap<>();
 
     public static WholeContainerRenderSections getInstance() { return INSTANCE; }
 
@@ -50,7 +61,8 @@ public final class WholeContainerRenderSections {
         switchWorld(currentWorld);
         renderFrameIndex++;
         if (!sodiumGraceUntilFrame.isEmpty()) {
-            sodiumGraceUntilFrame.values().removeIf(until -> renderFrameIndex >= until);
+            long now = System.nanoTime();
+            sodiumGraceUntilFrame.values().removeIf(grace -> grace.expired(renderFrameIndex, now));
         }
     }
 
@@ -59,7 +71,9 @@ public final class WholeContainerRenderSections {
         if (currentWorld == null || pos == null) return;
         if (SODIUM_LOADED) {
             long key = ChunkSectionPos.asLong(pos.getX() >> 4, pos.getY() >> 4, pos.getZ() >> 4);
-            sodiumGraceUntilFrame.put(key, renderFrameIndex + SODIUM_UPLOAD_GRACE_FRAMES);
+            sodiumGraceUntilFrame.put(key, new SodiumGrace(
+                    renderFrameIndex + SODIUM_UPLOAD_GRACE_FRAMES,
+                    System.nanoTime() + SODIUM_UPLOAD_GRACE_NANOS));
             return;
         }
         long gen = ++generation;
@@ -90,8 +104,8 @@ public final class WholeContainerRenderSections {
         switchWorld(currentWorld);
         if (currentWorld == null) return false;
         if (SODIUM_LOADED) {
-            Long until = sodiumGraceUntilFrame.get(sectionKey);
-            return until != null && renderFrameIndex < until;
+            SodiumGrace grace = sodiumGraceUntilFrame.get(sectionKey);
+            return grace != null && !grace.expired(renderFrameIndex, System.nanoTime());
         }
         if (pending.contains(sectionKey)) return true;
         Long req = requestedGeneration.get(sectionKey);
@@ -199,7 +213,8 @@ public final class WholeContainerRenderSections {
         switchWorld(currentWorld);
         if (SODIUM_LOADED) {
             if (!sodiumGraceUntilFrame.isEmpty()) {
-                sodiumGraceUntilFrame.values().removeIf(until -> renderFrameIndex >= until);
+                long now = System.nanoTime();
+                sodiumGraceUntilFrame.values().removeIf(grace -> grace.expired(renderFrameIndex, now));
             }
             return sodiumGraceUntilFrame.size();
         }

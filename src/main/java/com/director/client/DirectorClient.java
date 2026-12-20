@@ -149,6 +149,12 @@ public class DirectorClient implements ClientModInitializer {
                 LOGGER.warn("[Director] Section invalidation reset failed", e);
             }
             try {
+                com.director.core.animation.WholeContainerRenderSections.getInstance().reset(null);
+                com.director.timeline.playback.block.TimelineClipBlockController.getInstance().clearAllCachesForSessionReset();
+            } catch (Exception e) {
+                LOGGER.warn("[Director] Animation cache reset on disconnect failed", e);
+            }
+            try {
                 com.director.actor.runtime.ActorRuntimeController.getInstance().clearWorldPreviews();
             } catch (Exception e) {
                 LOGGER.warn("[Director] Actor preview clear on disconnect failed", e);
