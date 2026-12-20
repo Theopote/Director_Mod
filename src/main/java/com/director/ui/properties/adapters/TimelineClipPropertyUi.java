@@ -60,20 +60,20 @@ public class TimelineClipPropertyUi {
     private static final Logger LOGGER = LoggerFactory.getLogger(TimelineClipPropertyUi.class);
 
     enum SectionFilter {
-        ALL("全部"),
-        BASIC("基础"),
-        SEQUENCE("序列"),
-        ANIMATION("动画"),
-        EFFECTS("特效");
+        ALL("gui.director.properties.clip.tab_all"),
+        BASIC("gui.director.properties.clip.tab_basic"),
+        ANIMATION("gui.director.properties.clip.tab_animation"),
+        SEQUENCE("gui.director.properties.clip.tab_sequence"),
+        EFFECTS("gui.director.properties.clip.tab_effects");
 
-        private final String label;
+        private final String langKey;
 
-        SectionFilter(String label) {
-            this.label = label;
+        SectionFilter(String langKey) {
+            this.langKey = langKey;
         }
 
         String label() {
-            return label;
+            return com.director.i18n.DirectorI18n.translate(langKey);
         }
     }
 
@@ -104,7 +104,9 @@ public class TimelineClipPropertyUi {
                 ? container.getName()
                 : (clip.getBoundContainerName() != null && !clip.getBoundContainerName().isEmpty()
                         ? clip.getBoundContainerName()
-                        : (clip.getLabel() != null && !clip.getLabel().isEmpty() ? clip.getLabel() : "未命名片段"));
+                        : (clip.getLabel() != null && !clip.getLabel().isEmpty()
+                                ? clip.getLabel()
+                                : com.director.i18n.DirectorI18n.translate("gui.director.properties.clip.unnamed")));
 
         float btnSize = UITheme.Spacing.BUTTON_HEIGHT;
         float spx = ImGui.getStyle().getItemSpacing().x;
@@ -119,14 +121,15 @@ public class TimelineClipPropertyUi {
                 DirectorServices.get().containers().selectContainer(targetContainer);
             }
             if (ImGui.isItemHovered()) {
-                ImGui.setTooltip("选中关联容器");
+                ImGui.setTooltip(com.director.i18n.DirectorI18n.translate("gui.director.properties.clip.select_bound_container"));
             }
         }
 
         String modeSummary;
         if (wholeContainer) {
             var eff = config.getWholeContainer() != null ? config.getWholeContainer().getEffect() : null;
-            modeSummary = wholeText("whole") + (eff != null ? " · " + eff.name() : "");
+            boolean exitPhase = config.getPhase() == ClipAnimationConfig.AnimationPhase.EXIT;
+            modeSummary = wholeText("whole") + (eff != null ? " · " + wholeEffectDisplayName(eff, exitPhase) : "");
         } else {
             AnimationMode mode = config != null && config.getMode() != null ? config.getMode() : AnimationMode.INSTANT;
             modeSummary = wholeText("per_block") + " · " + mode.getDisplayName();
@@ -347,24 +350,30 @@ public class TimelineClipPropertyUi {
             float spx = ImGui.getStyle().getItemSpacing().x;
             float halfW = Math.max(UITheme.scaled(60f), (ImGui.getContentRegionAvailX() - spx) * 0.5f);
             float btnH = UITheme.Spacing.BUTTON_HEIGHT;
-            if (ImGui.button(Icons.ALIGN_LEFT + " 起点对齐播放头##clip_snap_start", halfW, btnH)) {
+            if (ImGui.button(Icons.ALIGN_LEFT + " "
+                    + com.director.i18n.DirectorI18n.translate("gui.director.properties.clip.snap_start")
+                    + "##clip_snap_start", halfW, btnH)) {
                 clip.setStartTime(playhead);
                 modified = true;
             }
             if (ImGui.isItemHovered()) {
-                ImGui.setTooltip(String.format("将开始时间设为当前播放头 (%.2fs)", playhead));
+                ImGui.setTooltip(com.director.i18n.DirectorI18n.translate(
+                        "gui.director.properties.clip.snap_start_tooltip", playhead));
             }
             ImGui.sameLine();
             boolean canSnapEnd = playhead > clip.getStartTime() + 0.05f;
             ImGui.beginDisabled(!canSnapEnd);
-            if (ImGui.button(Icons.ALIGN_RIGHT + " 终点对齐播放头##clip_snap_end", halfW, btnH) && canSnapEnd) {
+            if (ImGui.button(Icons.ALIGN_RIGHT + " "
+                    + com.director.i18n.DirectorI18n.translate("gui.director.properties.clip.snap_end")
+                    + "##clip_snap_end", halfW, btnH) && canSnapEnd) {
                 clip.setLength(playhead - clip.getStartTime());
                 modified = true;
             }
             if (ImGui.isItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) {
                 ImGui.setTooltip(canSnapEnd
-                        ? String.format("调整时长使结束对齐播放头 (%.2fs，时长 %.2fs)", playhead, playhead - clip.getStartTime())
-                        : "播放头需晚于片段开始时间至少 0.05s");
+                        ? com.director.i18n.DirectorI18n.translate(
+                                "gui.director.properties.clip.snap_end_tooltip", playhead, playhead - clip.getStartTime())
+                        : com.director.i18n.DirectorI18n.translate("gui.director.properties.clip.snap_end_disabled"));
             }
             ImGui.endDisabled();
         }
@@ -381,7 +390,17 @@ public class TimelineClipPropertyUi {
             modified = true;
         }
 
-        ImGui.separator();
+        return modified;
+    }
+
+    /**
+     * 渲染独立的「淡化与透视」卡片内容（遮挡透视 + 动画后淡化），默认折叠以保持首屏整洁。
+     */
+    boolean renderFadeAndVisibilitySection(TimelineClip clip) {
+        boolean modified = false;
+        ClipAnimationConfig config = clip.getAnimationConfigForEditing();
+
+        UITheme.subheading(com.director.i18n.DirectorI18n.translate("gui.director.properties.clip.occlusion_fade_subheading"));
 
         ImBoolean autoFade = new ImBoolean(clip.isAutoFadePreviousClips());
         PropertyRow.label(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.BASIC_AUTO_FADE_PREVIOUS));
@@ -428,54 +447,60 @@ public class TimelineClipPropertyUi {
 
         ImGui.separator();
 
-        if (Card.begin("clip.post_animation_fade", ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.BASIC_POST_ANIMATION_FADE_HEADER), false)) {
-            ImGui.indent();
-            ImBoolean fadeEnabled = new ImBoolean(clip.isPostAnimationFadeEnabled());
-            PropertyRow.label(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.BASIC_POST_ANIMATION_FADE_HEADER));
-            if (ImGui.checkbox("##enabled", fadeEnabled)) {
-                clip.setPostAnimationFadeEnabled(fadeEnabled.get());
-                modified = true;
-            }
-            ImGui.textDisabled(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.BASIC_POST_ANIMATION_FADE_HINT));
-            UITheme.spacingSmall();
-
-            boolean postFadeActive = fadeEnabled.get();
-            ImGui.beginDisabled(!postFadeActive);
-            float[] fadeStart = { clip.getPostAnimationFadeStart() };
-            PropertyRow.field(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.BASIC_FADE_START_SECONDS));
-            if (ImGui.dragFloat("##clip_basic_fade_start_seconds", fadeStart, 0.1f, 0.0f, 10.0f, "%.1fs")) {
-                clip.setPostAnimationFadeStart(fadeStart[0]);
-                if (clip.getPostAnimationFadeEnd() < fadeStart[0]) {
-                    clip.setPostAnimationFadeEnd(fadeStart[0]);
-                }
-                modified = true;
-            }
-
-            float[] fadeEnd = { Math.max(fadeStart[0], clip.getPostAnimationFadeEnd()) };
-            PropertyRow.field(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.BASIC_FADE_END_SECONDS));
-            if (ImGui.dragFloat("##clip_basic_fade_end_seconds", fadeEnd, 0.1f, fadeStart[0], 30.0f, "%.1fs")) {
-                clip.setPostAnimationFadeEnd(Math.max(fadeStart[0], fadeEnd[0]));
-                modified = true;
-            }
-            ImGui.endDisabled();
-
-            if (!postFadeActive) {
-                ImGui.textDisabled(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.BASIC_FADE_DISABLED));
-            } else if (fadeEnd[0] > fadeStart[0]) {
-                float fadeDuration = fadeEnd[0] - fadeStart[0];
-                ImGui.textDisabled(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.BASIC_FADE_DURATION_INFO,
-                        fadeDuration, fadeStart[0], fadeEnd[0]));
-            } else if (fadeEnd[0] == fadeStart[0] && fadeStart[0] > 0.0f) {
-                InlineNotice.draw(InlineNotice.Level.WARNING, ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.BASIC_FADE_INSTANT_WARNING));
-            } else {
-                ImGui.textDisabled(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.BASIC_FADE_DISABLED));
-            }
-
-            ImGui.unindent();
+        UITheme.subheading(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.BASIC_POST_ANIMATION_FADE_HEADER));
+        ImBoolean fadeEnabled = new ImBoolean(clip.isPostAnimationFadeEnabled());
+        PropertyRow.label(com.director.i18n.DirectorI18n.translate("gui.director.properties.clip.post_fade_enable"));
+        if (ImGui.checkbox("##clip_post_fade_enabled", fadeEnabled)) {
+            clip.setPostAnimationFadeEnabled(fadeEnabled.get());
+            modified = true;
         }
-        Card.end();
+        ImGui.textWrapped(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.BASIC_POST_ANIMATION_FADE_HINT));
+        UITheme.spacingSmall();
+
+        boolean postFadeActive = fadeEnabled.get();
+        ImGui.beginDisabled(!postFadeActive);
+        float[] fadeStart = { clip.getPostAnimationFadeStart() };
+        PropertyRow.field(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.BASIC_FADE_START_SECONDS));
+        if (ImGui.dragFloat("##clip_basic_fade_start_seconds", fadeStart, 0.1f, 0.0f, 10.0f, "%.1fs")) {
+            clip.setPostAnimationFadeStart(fadeStart[0]);
+            if (clip.getPostAnimationFadeEnd() < fadeStart[0]) {
+                clip.setPostAnimationFadeEnd(fadeStart[0]);
+            }
+            modified = true;
+        }
+
+        float[] fadeEnd = { Math.max(fadeStart[0], clip.getPostAnimationFadeEnd()) };
+        PropertyRow.field(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.BASIC_FADE_END_SECONDS));
+        if (ImGui.dragFloat("##clip_basic_fade_end_seconds", fadeEnd, 0.1f, fadeStart[0], 30.0f, "%.1fs")) {
+            clip.setPostAnimationFadeEnd(Math.max(fadeStart[0], fadeEnd[0]));
+            modified = true;
+        }
+        ImGui.endDisabled();
+
+        if (!postFadeActive) {
+            ImGui.textDisabled(com.director.i18n.DirectorI18n.translate("gui.director.properties.clip.post_fade_disabled_off"));
+        } else if (fadeEnd[0] > fadeStart[0]) {
+            float fadeDuration = fadeEnd[0] - fadeStart[0];
+            ImGui.textDisabled(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.BASIC_FADE_DURATION_INFO,
+                    fadeDuration, fadeStart[0], fadeEnd[0]));
+        } else if (fadeEnd[0] == fadeStart[0] && fadeStart[0] > 0.0f) {
+            InlineNotice.draw(InlineNotice.Level.WARNING, ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.BASIC_FADE_INSTANT_WARNING));
+        } else {
+            ImGui.textDisabled(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.BASIC_FADE_DISABLED));
+        }
 
         return modified;
+    }
+
+    private static String wholeEffectDisplayName(WholeContainerAnimationConfig.Effect effect, boolean exit) {
+        return switch (effect) {
+            case SCALE -> wholeText(exit ? "shrink" : "scale");
+            case FLY -> wholeText(exit ? "fly_out" : "fly_in");
+            case ROTATE -> wholeText(exit ? "rotate_out" : "rotate_in");
+            case TRANSFORM -> wholeText(exit ? "transform_out" : "transform_in");
+            case FADE -> wholeText(exit ? "fade_out" : "fade_in");
+            case INSTANT -> wholeText(exit ? "instant_out" : "instant_in");
+        };
     }
 
     boolean renderAnimationSettings(TimelineClip clip, TimelineClipUiVariant variant) {
@@ -1373,6 +1398,9 @@ public class TimelineClipPropertyUi {
                     ImGui.setTooltip(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.SEQUENCE_ALIGN_CAMERA_TOOLTIP_BUILD));
                 }
             }
+            ImGui.textDisabled(com.director.i18n.DirectorI18n.translate(
+                    "gui.director.properties.clip.sequence_plane_summary",
+                    params.getPlaneYaw(), params.getPlanePitch()));
         }
 
         return modified;

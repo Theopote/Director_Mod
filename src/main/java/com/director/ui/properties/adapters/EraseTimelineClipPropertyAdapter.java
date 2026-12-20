@@ -109,6 +109,14 @@ public class EraseTimelineClipPropertyAdapter implements IPropertyAdapter<Timeli
         boolean sequenceModified = false;
         boolean animationModified = false;
 
+        if (section == TimelineClipPropertyUi.SectionFilter.ALL || section == TimelineClipPropertyUi.SectionFilter.ANIMATION) {
+            if (Card.begin("erase_timeline_clip.animation", TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineClip.SECTION_ANIMATION))) {
+                animationModified = propertyUi.renderAnimationSettings(clip, TimelineClipUiVariant.DEMOLITION);
+                modified |= animationModified;
+            }
+            Card.end();
+        }
+
         if (!wholeContainer
                 && (section == TimelineClipPropertyUi.SectionFilter.ALL || section == TimelineClipPropertyUi.SectionFilter.SEQUENCE)) {
             if (Card.begin("erase_timeline_clip.sequence", TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineClip.SECTION_SEQUENCE))) {
@@ -118,10 +126,12 @@ public class EraseTimelineClipPropertyAdapter implements IPropertyAdapter<Timeli
             Card.end();
         }
 
-        if (section == TimelineClipPropertyUi.SectionFilter.ALL || section == TimelineClipPropertyUi.SectionFilter.ANIMATION) {
-            if (Card.begin("erase_timeline_clip.animation", TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineClip.SECTION_ANIMATION))) {
-                animationModified = propertyUi.renderAnimationSettings(clip, TimelineClipUiVariant.DEMOLITION);
-                modified |= animationModified;
+        if (section == TimelineClipPropertyUi.SectionFilter.ALL || section == TimelineClipPropertyUi.SectionFilter.BASIC) {
+            boolean defaultOpenFade = clip.isAutoFadePreviousClips() || clip.isPostAnimationFadeEnabled();
+            if (Card.begin("erase_timeline_clip.fade",
+                    com.director.i18n.DirectorI18n.translate("gui.director.properties.clip.section_fade"),
+                    defaultOpenFade)) {
+                modified |= propertyUi.renderFadeAndVisibilitySection(clip);
             }
             Card.end();
         }
