@@ -393,8 +393,14 @@ public class TimelineClipPropertyUi {
         if (clip.isAutoFadePreviousClips()) {
             float[] opacity = { clip.getAutoFadeOpacity() };
             PropertyRow.field(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.BASIC_FADE_OPACITY));
-            if (ImGui.sliderFloat("##clip_basic_fade_opacity", opacity, 0.05f, 0.95f, "%.2f")) {
+            if (ImGui.sliderFloat("##clip_basic_fade_opacity", opacity, 0.0f, 1.0f, "%.2f")) {
                 clip.setAutoFadeOpacity(opacity[0]);
+                modified = true;
+            }
+            ImBoolean onlyOccluding = new ImBoolean(clip.isAutoFadeOnlyOccluding());
+            PropertyRow.label(com.director.i18n.DirectorI18n.translate("gui.director.properties.clip.auto_fade_only_occluding"));
+            if (ImGui.checkbox("##clip_basic_auto_fade_only_occluding", onlyOccluding)) {
+                clip.setAutoFadeOnlyOccluding(onlyOccluding.get());
                 modified = true;
             }
         }

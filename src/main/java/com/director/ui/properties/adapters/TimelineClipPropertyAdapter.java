@@ -156,6 +156,7 @@ public class TimelineClipPropertyAdapter implements IPropertyAdapter<TimelineCli
                     timelineModel.markDirty();
                     timelineModel.markDurationDirty();
                 }
+                com.director.timeline.playback.block.TimelineClipBlockController.getInstance().requestPreviewResync();
             }
         }
 

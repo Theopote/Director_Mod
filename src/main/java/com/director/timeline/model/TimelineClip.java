@@ -45,6 +45,7 @@ public class TimelineClip {
     private String boundContainerName = null;
     private boolean autoFadePreviousClips = true;
     private float autoFadeOpacity = 0.35f;
+    private boolean autoFadeOnlyOccluding = false;
     
     // ========== Post-Animation Fade 状态（问题2修复）==========
     /** 动画结束后的淡化开始时间（相对于有效动画完成时间，秒）*/
@@ -100,6 +101,7 @@ public class TimelineClip {
         this.boundContainerName = other.boundContainerName;
         this.autoFadePreviousClips = other.autoFadePreviousClips;
         this.autoFadeOpacity = other.autoFadeOpacity;
+        this.autoFadeOnlyOccluding = other.autoFadeOnlyOccluding;
         this.postAnimationFadeStart = other.postAnimationFadeStart;
         this.postAnimationFadeEnabled = other.postAnimationFadeEnabled;
         this.postAnimationFadeEnd = other.postAnimationFadeEnd;
@@ -128,6 +130,7 @@ public class TimelineClip {
         boundContainerName = source.boundContainerName;
         autoFadePreviousClips = source.autoFadePreviousClips;
         autoFadeOpacity = source.autoFadeOpacity;
+        autoFadeOnlyOccluding = source.autoFadeOnlyOccluding;
         postAnimationFadeStart = source.postAnimationFadeStart;
         postAnimationFadeEnabled = source.postAnimationFadeEnabled;
         postAnimationFadeEnd = source.postAnimationFadeEnd;
@@ -145,6 +148,7 @@ public class TimelineClip {
                 || !Objects.equals(boundContainerName, other.boundContainerName)
                 || autoFadePreviousClips != other.autoFadePreviousClips
                 || Float.compare(autoFadeOpacity, other.autoFadeOpacity) != 0
+                || autoFadeOnlyOccluding != other.autoFadeOnlyOccluding
                 || postAnimationFadeEnabled != other.postAnimationFadeEnabled
                 || Float.compare(postAnimationFadeStart, other.postAnimationFadeStart) != 0
                 || Float.compare(postAnimationFadeEnd, other.postAnimationFadeEnd) != 0
@@ -471,6 +475,14 @@ public class TimelineClip {
         requireFinite(autoFadeOpacity, "Auto fade opacity");
         this.autoFadeOpacity = UIUtils.clamp(autoFadeOpacity, 0f, 1f);
         invalidateRestoreTimeCache();
+    }
+
+    public boolean isAutoFadeOnlyOccluding() {
+        return autoFadeOnlyOccluding;
+    }
+
+    public void setAutoFadeOnlyOccluding(boolean autoFadeOnlyOccluding) {
+        this.autoFadeOnlyOccluding = autoFadeOnlyOccluding;
     }
     
     /**

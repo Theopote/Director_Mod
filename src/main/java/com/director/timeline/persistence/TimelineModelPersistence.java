@@ -501,6 +501,7 @@ public class TimelineModelPersistence {
         public String boundContainerName;
         public boolean autoFadePreviousClips = true;
         public float autoFadeOpacity = 0.35f;
+        public boolean autoFadeOnlyOccluding = false;
     }
 
     /**
@@ -932,6 +933,7 @@ public class TimelineModelPersistence {
                 clipDTO.boundContainerName = clip.getBoundContainerName();
                 clipDTO.autoFadePreviousClips = clip.isAutoFadePreviousClips();
                 clipDTO.autoFadeOpacity = clip.getAutoFadeOpacity();
+                clipDTO.autoFadeOnlyOccluding = clip.isAutoFadeOnlyOccluding();
                 
                 trackDTO.clips.add(clipDTO);
             }
@@ -1368,6 +1370,7 @@ public class TimelineModelPersistence {
                     voxel.setEffects(clipDTO.voxelEffects);
                 clip.setAutoFadePreviousClips(clipDTO.autoFadePreviousClips);
                 clip.setAutoFadeOpacity(clipDTO.autoFadeOpacity);
+                clip.setAutoFadeOnlyOccluding(clipDTO.autoFadeOnlyOccluding);
                 ClipAnimationConfig config = clip.getAnimationConfigForEditing();
                 if (clipDTO.animationMode != null) {
                     AnimationMode mode = ParseUtils.enumOrNull(clipDTO.animationMode, AnimationMode.class, "Clip.animationMode");

@@ -25,6 +25,10 @@ final class SettledBlockSections {
 
     SettledBlockSections(ClientSectionInvalidation changes) { this.changes = changes; }
 
+    void reset() {
+        for (var section : sections) section.ready = false;
+    }
+
     Visits visit(Object currentWorld, Set<BlockPos> visible, long contentRevision, Predicate<BlockPos> verify) {
         if (positions != visible) {
             var grouped = new LinkedHashMap<Long, Section>();

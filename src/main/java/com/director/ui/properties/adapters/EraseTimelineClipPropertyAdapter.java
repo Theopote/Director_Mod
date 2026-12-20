@@ -139,12 +139,15 @@ public class EraseTimelineClipPropertyAdapter implements IPropertyAdapter<Timeli
         if (timeChanged) {
             com.director.ui.timeline.audio.TimelineAudioService.getInstance()
                     .onClipTimeRangeChanged(clip, oldStartTime, oldEndTime, newStart, newEnd);
-
+        }
+        if (modified || timeChanged) {
             var timelineModel = DirectorServices.get().containerTimeline()
                     .getTimelineModel();
             if (timelineModel != null) {
                 timelineModel.markDirty();
+                timelineModel.markDurationDirty();
             }
+            com.director.timeline.playback.block.TimelineClipBlockController.getInstance().requestPreviewResync();
         }
 
         propertyUi.endClipEdit(clip, modified);
