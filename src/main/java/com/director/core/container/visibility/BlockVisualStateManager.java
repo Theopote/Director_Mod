@@ -212,6 +212,7 @@ public class BlockVisualStateManager {
     private final Map<PositionKey, UUID> renderOwners = new HashMap<>();
     private final Map<UUID, Set<PositionKey>> positionsByOwner = new HashMap<>();
     private final Map<UUID, Set<PositionKey>> renderPositionsByOwner = new HashMap<>();
+    private final Map<UUID, Set<PositionKey>> basePositionsByOwner = new HashMap<>();
     private final Map<UUID, ContainerCheckpoint> openCheckpoints = new HashMap<>();
     private RegistryKey<World> activeWorld = currentClientWorldKey();
     private boolean explicitWorldPending;
@@ -315,17 +316,33 @@ public class BlockVisualStateManager {
 
     private void trackOwner(PositionKey key, UUID owner) {
         if (owner == null) return;
-        visualOwners.put(key, owner);
+        UUID previousOwner = visualOwners.put(key, owner);
+        if (previousOwner != null && !previousOwner.equals(owner)) {
+            var prevSet = positionsByOwner.get(previousOwner);
+            if (prevSet != null) {
+                prevSet.remove(key);
+                if (prevSet.isEmpty()) positionsByOwner.remove(previousOwner);
+            }
+        }
         positionsByOwner.computeIfAbsent(owner, ignored -> new HashSet<>()).add(key);
     }
 
     private void trackRenderOwner(PositionKey key, UUID owner) {
         if (owner == null) return;
-        renderOwners.put(key, owner);
+        UUID previousOwner = renderOwners.put(key, owner);
+        if (previousOwner != null && !previousOwner.equals(owner)) {
+            var prevSet = renderPositionsByOwner.get(previousOwner);
+            if (prevSet != null) {
+                prevSet.remove(key);
+                if (prevSet.isEmpty()) renderPositionsByOwner.remove(previousOwner);
+            }
+        }
         renderPositionsByOwner.computeIfAbsent(owner, ignored -> new HashSet<>()).add(key);
         var checkpoint = openCheckpoints.get(owner);
         if (checkpoint != null) checkpoint.renderTouched.add(key);
     }
+
+    private record VisualSnapshot(BlockVisualState state, UUID previousOwner) {}
 
     private void recordVisualBeforeMutation(PositionKey key, UUID writeOwner, BlockVisualState previousVisual) {
         if (openCheckpoints.isEmpty() || key == null) return;
@@ -333,13 +350,14 @@ public class BlockVisualStateManager {
         if (existingOwner != null) {
             var cp = openCheckpoints.get(existingOwner);
             if (cp != null && !cp.visualBefore.containsKey(key)) {
-                cp.visualBefore.put(key, previousVisual);
+                cp.visualBefore.put(key, new VisualSnapshot(previousVisual, existingOwner));
             }
         }
         if (writeOwner != null && !writeOwner.equals(existingOwner)) {
             var cp = openCheckpoints.get(writeOwner);
             if (cp != null && !cp.visualBefore.containsKey(key)) {
-                cp.visualBefore.put(key, null);
+                // Preserve previous owner & state if writeOwner overwrote another container's coordinate (DIR-059-01).
+                cp.visualBefore.put(key, new VisualSnapshot(previousVisual, existingOwner));
             }
         }
     }
@@ -439,6 +457,11 @@ public class BlockVisualStateManager {
             owner.removeIf(key -> Objects.equals(key.level(), level));
             if (owner.isEmpty()) iterator.remove();
         }
+        for (var iterator = basePositionsByOwner.entrySet().iterator(); iterator.hasNext();) {
+            var owner = iterator.next().getValue();
+            owner.removeIf(key -> Objects.equals(key.level(), level));
+            if (owner.isEmpty()) iterator.remove();
+        }
         if (hadVisuals && !Objects.equals(level, activeWorld)) {
             // Old-dimension invalidation must never dirty a same-numbered section in the new world.
             overlayByLevel.remove(level);
@@ -465,6 +488,7 @@ public class BlockVisualStateManager {
         renderOwners.clear();
         positionsByOwner.clear();
         renderPositionsByOwner.clear();
+        basePositionsByOwner.clear();
     }
 
     /** Restore last frame's animation baselines, then discard its render entries. */
@@ -476,6 +500,7 @@ public class BlockVisualStateManager {
             }
         }
         animationBaseByLevel.clear();
+        basePositionsByOwner.clear();
         renderByLevel.clear();
         renderOwners.clear();
         renderPositionsByOwner.clear();
@@ -494,6 +519,7 @@ public class BlockVisualStateManager {
             baseMap.put(pos, getBlockState(level, pos));
             UUID effectiveOwner = owner != null ? owner : visualOwners.get(key);
             if (effectiveOwner != null) {
+                basePositionsByOwner.computeIfAbsent(effectiveOwner, ignored -> new HashSet<>()).add(key);
                 var cp = openCheckpoints.get(effectiveOwner);
                 if (cp != null) cp.baseTouched.add(key);
             }
@@ -539,6 +565,11 @@ public class BlockVisualStateManager {
             var bases = animationBaseByLevel.get(key.level());
             if (bases != null && bases.remove(key.pos()) != null && bases.isEmpty()) {
                 animationBaseByLevel.remove(key.level());
+            }
+            var ownerBases = basePositionsByOwner.get(owner);
+            if (ownerBases != null) {
+                ownerBases.remove(key);
+                if (ownerBases.isEmpty()) basePositionsByOwner.remove(owner);
             }
             overlays(key.level()).remove(key.pos());
             overlayRefresh(key.level()).remove(key.pos());
@@ -817,6 +848,7 @@ public class BlockVisualStateManager {
         renderOwners.clear();
         positionsByOwner.clear();
         renderPositionsByOwner.clear();
+        basePositionsByOwner.clear();
         frameBefore = new HashMap<>();
     }
 
@@ -905,9 +937,25 @@ public class BlockVisualStateManager {
      * write. Reduces per-frame steady-state checkpoint cost on 100k-block containers from O(N) to
      * O(mutated + activeRenderEntries) with identical rollback semantics.
      */
+    public int openCheckpointCount() {
+        return openCheckpoints.size();
+    }
+
+    public int totalVisualStateCount() {
+        int total = 0;
+        for (var map : visualByLevel.values()) total += map.size();
+        return total;
+    }
+
+    public int totalRenderEntryCount() {
+        int total = 0;
+        for (var map : renderByLevel.values()) total += map.size();
+        return total;
+    }
+
     public final class ContainerCheckpoint {
         private final UUID owner;
-        private final Map<PositionKey, BlockVisualState> visualBefore = new HashMap<>();
+        private final Map<PositionKey, VisualSnapshot> visualBefore = new HashMap<>();
         private final Map<PositionKey, BlockVisualState> savedBases = new HashMap<>();
         private final Map<PositionKey, RenderEntry> savedEntries = new HashMap<>();
         private final Set<PositionKey> renderTouched = new HashSet<>();
@@ -922,15 +970,12 @@ public class BlockVisualStateManager {
                     if (entry != null) savedEntries.put(key, entry);
                 }
             }
-            if (!animationBaseByLevel.isEmpty()) {
-                for (var levelEntry : animationBaseByLevel.entrySet()) {
-                    RegistryKey<World> level = levelEntry.getKey();
-                    for (var blockEntry : levelEntry.getValue().entrySet()) {
-                        var key = key(level, blockEntry.getKey());
-                        if (owner.equals(visualOwners.get(key))) {
-                            savedBases.put(key, blockEntry.getValue());
-                        }
-                    }
+            // DIR-059-02: Iterate only this owner's indexed animation bases (O(ownerBases), never global scan).
+            var baseKeys = basePositionsByOwner.get(owner);
+            if (baseKeys != null && !baseKeys.isEmpty()) {
+                for (var key : baseKeys) {
+                    var base = animationBaseByLevel.getOrDefault(key.level(), Collections.emptyMap()).get(key.pos());
+                    if (base != null) savedBases.put(key, base);
                 }
             }
         }
@@ -962,9 +1007,13 @@ public class BlockVisualStateManager {
                 PositionKey key = entry.getKey();
                 var currentVisualOwner = visualOwners.get(key);
                 if (currentVisualOwner == null || currentVisualOwner.equals(checkpoint.owner)) {
-                    BlockVisualState baseline = entry.getValue();
-                    if (baseline == null) removeVisual(key, checkpoint.owner, false);
-                    else setBlockState(key, baseline, checkpoint.owner);
+                    VisualSnapshot snap = entry.getValue();
+                    if (snap == null || snap.state() == null) {
+                        removeVisual(key, checkpoint.owner, false);
+                    } else {
+                        UUID restoreOwner = snap.previousOwner() != null ? snap.previousOwner() : checkpoint.owner;
+                        setBlockState(key, snap.state(), restoreOwner);
+                    }
                 }
             }
         }
@@ -991,9 +1040,15 @@ public class BlockVisualStateManager {
                     if (baselineBase != null) {
                         animationBaseByLevel.computeIfAbsent(key.level(), ignored -> new HashMap<>())
                                 .put(key.pos(), baselineBase);
+                        basePositionsByOwner.computeIfAbsent(checkpoint.owner, ignored -> new HashSet<>()).add(key);
                     } else if (baseMap != null) {
                         baseMap.remove(key.pos());
                         if (baseMap.isEmpty()) animationBaseByLevel.remove(key.level());
+                        var ownerBases = basePositionsByOwner.get(checkpoint.owner);
+                        if (ownerBases != null) {
+                            ownerBases.remove(key);
+                            if (ownerBases.isEmpty()) basePositionsByOwner.remove(checkpoint.owner);
+                        }
                     }
                 }
             }

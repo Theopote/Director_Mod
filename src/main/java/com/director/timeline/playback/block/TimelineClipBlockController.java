@@ -362,7 +362,7 @@ public class TimelineClipBlockController {
         next.entries = (generated != null) ? generated : List.of();
         next.visibility = new SequenceVisibility(next.entries, getCachedAllBlocks(container));
         sequenceCacheByClip.put(clip, next);
-        enforceClipCacheLimit();
+        enforceClipCacheLimit(clip);
 
         return next.entries;
     }
@@ -708,24 +708,74 @@ public class TimelineClipBlockController {
      * <p>
      * 序列缓存同时限制条目数和累计方块数，按最近访问顺序驱逐。
      */
+    private Set<TimelineClip> collectActiveModelClips() {
+        TimelineModel model = resolveActiveModel();
+        if (model == null) return Collections.emptySet();
+        float now = model.getCurrentTime();
+        boolean hasActivePlayhead = model.isPlaying() || now > 0f;
+        if (!hasActivePlayhead) return Collections.emptySet();
+        Set<TimelineClip> active = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (TimelineTrack track : model.getAllTracks()) {
+            if (track == null || !track.isVisible() || track.isMuted() || !isBlockTrackType(track.getType())) continue;
+            for (TimelineClip clip : track.getClips()) {
+                if (clip == null || clip.getBoundContainerId() == null) continue;
+                ClipAnimationConfig cfg = clip.getAnimationConfigForEditing();
+                float effectiveEnd = cfg == null ? clip.getEndTime()
+                        : com.director.core.animation.PerBlockAnimationTiming.effectiveAnimationEndTime(
+                        cfg, clip.getStartTime(), clip.getEndTime());
+                if (now >= clip.getStartTime() - 1e-4f && now <= effectiveEnd + 1e-4f) {
+                    active.add(clip);
+                }
+            }
+        }
+        return active;
+    }
+
+    private void evictClipSequenceEntry(Iterator<Map.Entry<TimelineClip, ClipSequenceCache>> it,
+                                        Map.Entry<TimelineClip, ClipSequenceCache> entry) {
+        TimelineClip evictedClip = entry.getKey();
+        List<BlockSequenceEntry> evictedEntries = entry.getValue().entries;
+        visibleBlocksCacheByClip.remove(evictedClip);
+        lastStaticBucketByClip.remove(evictedClip);
+        // Break strong references from SettledScanWatermark to evicted sequence entry lists (DIR-057-06).
+        settledScanWatermarkByContainer.values().removeIf(
+                wm -> wm != null && (wm.clip == evictedClip || wm.entries == evictedEntries));
+        diagSeqEvictions++;
+        it.remove();
+    }
+
     private void enforceClipCacheLimit() {
-        // 清理序列缓存
-        // Roughly bounds the two entry lists and visibility maps to ~160 MiB.
+        enforceClipCacheLimit(null);
+    }
+
+    private void enforceClipCacheLimit(TimelineClip protectedClip) {
+        // 清理序列缓存：先淘汰非活跃历史片段，避免多个同时活跃的大型容器互相淘汰抖动（DIR-059-04）。
         long cachedBlocks = sequenceCacheByClip.values().stream().mapToLong(c -> c.entries.size()).sum();
-        var oldest = sequenceCacheByClip.entrySet().iterator();
-        while (sequenceCacheByClip.size() > 1 && (cachedBlocks > sequenceEntryBudgetForTesting
-                || sequenceCacheByClip.size() > clipCacheLimitForTesting) && oldest.hasNext()) {
-            var entry = oldest.next();
-            TimelineClip evictedClip = entry.getKey();
-            List<BlockSequenceEntry> evictedEntries = entry.getValue().entries;
-            cachedBlocks -= evictedEntries.size();
-            visibleBlocksCacheByClip.remove(evictedClip);
-            lastStaticBucketByClip.remove(evictedClip);
-            // Break strong references from SettledScanWatermark to evicted sequence entry lists (DIR-057-06).
-            settledScanWatermarkByContainer.values().removeIf(
-                    wm -> wm != null && (wm.clip == evictedClip || wm.entries == evictedEntries));
-            diagSeqEvictions++;
-            oldest.remove();
+        if (sequenceCacheByClip.size() > 1 && (cachedBlocks > sequenceEntryBudgetForTesting
+                || sequenceCacheByClip.size() > clipCacheLimitForTesting)) {
+            Set<TimelineClip> activeClips = collectActiveModelClips();
+            // Pass 1: evict inactive historical clips first in LRU order.
+            var it = sequenceCacheByClip.entrySet().iterator();
+            while (sequenceCacheByClip.size() > 1 && (cachedBlocks > sequenceEntryBudgetForTesting
+                    || sequenceCacheByClip.size() > clipCacheLimitForTesting) && it.hasNext()) {
+                var entry = it.next();
+                TimelineClip clip = entry.getKey();
+                if (clip == protectedClip || activeClips.contains(clip)) continue;
+                cachedBlocks -= entry.getValue().entries.size();
+                evictClipSequenceEntry(it, entry);
+            }
+            // Pass 2: if still over hard clip-count limit (or inactive-free budget with no active model),
+            // evict oldest entries while preserving active model clips from per-frame block-budget thrashing.
+            var oldest = sequenceCacheByClip.entrySet().iterator();
+            while (sequenceCacheByClip.size() > 1 && oldest.hasNext()) {
+                boolean overCount = sequenceCacheByClip.size() > clipCacheLimitForTesting;
+                boolean overBudgetWithoutActiveModel = activeClips.isEmpty() && cachedBlocks > sequenceEntryBudgetForTesting;
+                if (!overCount && !overBudgetWithoutActiveModel) break;
+                var entry = oldest.next();
+                if (entry.getKey() == protectedClip) continue;
+                cachedBlocks -= entry.getValue().entries.size();
+                evictClipSequenceEntry(oldest, entry);
+            }
         }
         // 清理可见方块缓存
         if (visibleBlocksCacheByClip.size() > clipCacheLimitForTesting) {

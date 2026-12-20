@@ -254,6 +254,10 @@ public final class WholeContainerRenderSections {
         return pending.size();
     }
 
+    public synchronized int trackedGenerationCount() {
+        return requestedGeneration.size();
+    }
+
     public synchronized void reset(Object nextWorld) {
         pending.clear();
         requestedGeneration.clear();
@@ -271,6 +275,9 @@ public final class WholeContainerRenderSections {
             requestedGeneration.clear();
             uploadedGeneration.clear();
             sodiumGraceUntilFrame.clear();
+            totalRequests = sodiumGraceRefreshes = sodiumGraceExpirations = 0L;
+            maxPendingObserved = 0;
+            maxSodiumGraceHoldMs = 0.0;
             world = currentWorld;
         }
     }
