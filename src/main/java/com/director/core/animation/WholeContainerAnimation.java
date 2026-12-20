@@ -74,7 +74,17 @@ public final class WholeContainerAnimation {
     }
 
     private static Window window(float clipStart, float clipEnd, float delay, float duration) {
-        float start = Math.min(clipEnd, clipStart + Math.max(0, delay));
+        // DIR-055 / B2-DEBT-04: match sample() finite guards for standalone window() callers.
+        if (!Float.isFinite(clipStart)) clipStart = 0f;
+        if (!Float.isFinite(clipEnd)) clipEnd = clipStart;
+        if (clipEnd < clipStart) {
+            float swap = clipStart;
+            clipStart = clipEnd;
+            clipEnd = swap;
+        }
+        if (!Float.isFinite(delay) || delay < 0f) delay = 0f;
+        if (!Float.isFinite(duration) || duration < 0f) duration = 0f;
+        float start = Math.min(clipEnd, clipStart + delay);
         return new Window(start, Math.min(clipEnd, start + duration));
     }
 

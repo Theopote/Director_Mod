@@ -64,18 +64,15 @@ public final class BlockAnimationSnapshot {
     private float sequenceNormalizedTime;
 
     /**
-     * 动画是否已经完成（超过动画结束时间）
+     * 动画是否已经到达或超过结束时间（{@code now >= blockEndTime}）。
      *
-     * <p>用于区分两种状态：
-     * <ul>
-     *   <li>rawProgress = 1.0 且 animationFinished = false：动画刚好结束（t = endTime）</li>
-     *   <li>rawProgress = 1.0 且 animationFinished = true：动画已经结束一段时间（t > endTime）</li>
-     * </ul>
+     * <p>DIR-055-03：生产采样在 {@code t == end} 与 {@code t > end} 均置为 {@code true}，
+     * 并配合 {@code rawProgress = 1.0}。不要用“刚好结束 vs 已结束一段时间”区分该标志。
      *
-     * <p>这个标记主要用于特效系统，帮助判断：
+     * <p>主要用于特效系统：
      * <ul>
-     *   <li>CONTINUOUS 特效：在动画结束后应该停止</li>
-     *   <li>后段特效（如 DUST_BURST）：只在动画刚结束时触发一次</li>
+     *   <li>CONTINUOUS：结束后应停止</li>
+     *   <li>后段 ONE_SHOT（如 DUST_BURST）：可在刚完成时触发一次</li>
      * </ul>
      */
     private boolean animationFinished;

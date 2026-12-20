@@ -1435,7 +1435,7 @@
 
   "gui.director.properties.clip_ui.easing.linear_fallback": "线性",
   "gui.director.properties.clip_ui.easing.preview_empty": "无法预览：缓动函数为空",
-  "gui.director.properties.clip_ui.easing.preview_tooltip": "缓动曲线预览\nX轴：时间进度 (0.0 - 1.0)\nY轴：缓动值 (0.0 - 1.0)\n虚线：线性参考",
+  "gui.director.properties.clip_ui.easing.preview_tooltip": "缓动曲线预览\nX轴：时间进度 (0.0 - 1.0)\nY轴：缓动值（通常 0.0 - 1.0；Back/Elastic 允许越界回弹）\n虚线：线性参考",
 
   "gui.director.properties.clip_ui.sequence.config_empty": "动画配置为空，无法编辑序列行为",
   "gui.director.properties.clip_ui.sequence.params_empty": "序列参数为空，使用默认配置",

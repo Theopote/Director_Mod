@@ -6,7 +6,9 @@ import com.director.i18n.EasingFunctionI18n;
  * 缓动函数枚举
  *
  * <p>定义各种缓动曲线，用于将线性进度转换为平滑的动画效果。
- * 所有函数接受 t (0.0 - 1.0) 并返回缓动后的值 (0.0 - 1.0)。
+ * 输入 {@code t} 会被规范到 {@code [0, 1]}（非有限值视为 0）。
+ * 输出通常在 {@code [0, 1]}，但 {@link #EASE_OUT_BACK} / {@link #EASE_OUT_ELASTIC}
+ * 等曲线允许设计上的 overshoot（DIR-055-06：不得为贴合注释而强制 clamp 几何缓动输出）。
  *
  * <p>参考：https://easings.net/
  */

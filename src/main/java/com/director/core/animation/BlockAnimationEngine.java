@@ -223,12 +223,15 @@ public final class BlockAnimationEngine {
                     snapshot.setAlpha(1.0f);
                 }
             } else {
-                // ENTER：在 blockStartTime 之前隐藏，之后完全可见
+                // ENTER：在 blockStartTime 之前隐藏，之后完全可见（零时长终态）
                 if (now >= blockStartTime) {
                     snapshot.markFullyVisible();
                     snapshot.setSequenceNormalizedTime(seqNormalizedTime);
                     snapshot.setTransform(null); // null = identity
                     snapshot.setAlpha(1.0f);
+                    // DIR-055-02/03: INSTANT is a true zero-duration window; terminal must mark finished
+                    // (matches the blockEnd<=blockStart branch and EXIT INSTANT path).
+                    snapshot.setAnimationFinished(true);
                     // 允许触发特效（虽然 INSTANT 模式通常不需要特效，但保留兼容性）
                     if (emitEffects && TimelineSamplingContext.current().allowsParticles()) {
                         applyEffectsSafe(snapshot, config, now, randomSeed);

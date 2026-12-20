@@ -1435,7 +1435,7 @@
 
   "gui.director.properties.clip_ui.easing.linear_fallback": "Linear",
   "gui.director.properties.clip_ui.easing.preview_empty": "Cannot preview: easing function is null",
-  "gui.director.properties.clip_ui.easing.preview_tooltip": "Easing curve preview\nX-axis: time progress (0.0 - 1.0)\nY-axis: eased value (0.0 - 1.0)\nDashed line: linear reference",
+  "gui.director.properties.clip_ui.easing.preview_tooltip": "Easing curve preview\nX-axis: time progress (0.0 - 1.0)\nY-axis: eased value (usually 0.0 - 1.0; Back/Elastic may overshoot)\nDashed line: linear reference",
 
   "gui.director.properties.clip_ui.sequence.config_empty": "Animation config is empty; cannot edit sequence behavior",
   "gui.director.properties.clip_ui.sequence.params_empty": "Sequence parameters empty; using defaults",
