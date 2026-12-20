@@ -234,10 +234,11 @@ class ContainerTimelineServiceTest {
         // Attach first and restore the binding to model that persisted state without the live add guard.
         UUID boundId = clip.getBoundContainerId();
         String boundName = clip.getBoundContainerName();
-        clip.setBoundContainerId(null);
+        clip.forceBoundContainerId(null);
         clip.setBoundContainerName(null);
         boolean added = track.addClip(clip);
-        clip.setBoundContainerId(boundId);
+        // Legacy duplicate UUID materialization (pre-uniqueness) uses the trusted write.
+        clip.forceBoundContainerId(boundId);
         clip.setBoundContainerName(boundName);
         assertTrue(added);
         model.addTrack(track);

@@ -217,6 +217,15 @@ public class TimelineTrack {
         }
     }
 
+    /**
+     * DIR-052: true when {@code clip}'s current {@code boundContainerId} already belongs to
+     * another live CONTAINER clip (same track or another CONTAINER track on the owner model).
+     * Used by {@link TimelineClip#setBoundContainerId} so rebinding cannot bypass {@link #canAddClip}.
+     */
+    boolean hasConflictingContainerBinding(TimelineClip clip) {
+        return isContainerAlreadyOnOtherTimelineClip(clip);
+    }
+
     private boolean isContainerAlreadyOnOtherTimelineClip(TimelineClip candidate) {
         UUID containerId = candidate != null ? candidate.getBoundContainerId() : null;
         if (containerId == null) {

@@ -3,6 +3,8 @@ package com.director.timeline.model;
 import com.director.core.animation.ClipAnimationConfig;
 import com.director.core.container.ContainerAnimationPreset;
 import com.director.ui.util.UIUtils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.*;
 import java.util.UUID;
@@ -26,6 +28,7 @@ import java.util.UUID;
  * @version 7.4
  */
 public class TimelineClip {
+    private static final Logger LOGGER = LoggerFactory.getLogger(TimelineClip.class);
     private static final float MINIMUM_LENGTH = 0.05f; // 定义最小片段长度常量
     private static final float DEFAULT_POST_ANIMATION_FADE_END = 2.0f;
 
@@ -293,7 +296,34 @@ public class TimelineClip {
     public void setColor(int color) { this.color = color; }
 
     public UUID getBoundContainerId() { return boundContainerId; }
-    public void setBoundContainerId(UUID boundContainerId) { this.boundContainerId = boundContainerId; }
+
+    /**
+     * DIR-052: bind/unbind container id. When this clip is already on a track, refuse a rebind
+     * that would create a second live CONTAINER clip for the same container (product uniqueness).
+     * Clearing ({@code null}) is always allowed.
+     *
+     * <p>Legacy load / recovery that must materialize pre-uniqueness duplicates should call
+     * {@link #forceBoundContainerId(UUID)} instead; callers own conflict resolution afterward.
+     */
+    public void setBoundContainerId(UUID boundContainerId) {
+        if (Objects.equals(this.boundContainerId, boundContainerId)) {
+            return;
+        }
+        UUID previous = this.boundContainerId;
+        this.boundContainerId = boundContainerId;
+        if (boundContainerId != null && parentTrack != null
+                && parentTrack.hasConflictingContainerBinding(this)) {
+            this.boundContainerId = previous;
+            LOGGER.warn("[TimelineClip] 拒绝将片段 {} 绑定到已占用的容器 {}", label, boundContainerId);
+        }
+    }
+
+    /**
+     * Trusted write for persistence/recovery remapping. Does not enforce uniqueness.
+     */
+    public void forceBoundContainerId(UUID boundContainerId) {
+        this.boundContainerId = boundContainerId;
+    }
 
     public String getBoundContainerName() { return boundContainerName; }
     public void setBoundContainerName(String boundContainerName) {

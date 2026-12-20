@@ -148,12 +148,13 @@ public class ContainerTimelineService {
                 if (target == null) {
                     LOGGER.warn("[ContainerTimelineService] 片段 {} 的容器绑定 {} 无法唯一确定，已解除绑定",
                         clip.getLabel(), originalId);
-                    clip.setBoundContainerId(null);
+                    // Trusted clear: recovery may temporarily hold duplicate original UUIDs.
+                    clip.forceBoundContainerId(null);
                     clip.setBoundContainerName(null);
                     changedReferences++;
                 } else if (!originalId.equals(target.id())
                         || !Objects.equals(clip.getBoundContainerName(), target.name())) {
-                    clip.setBoundContainerId(target.id());
+                    clip.forceBoundContainerId(target.id());
                     clip.setBoundContainerName(target.name());
                     LOGGER.warn("[ContainerTimelineService] 片段 {} 的容器绑定已重映射: {} -> {} ({})",
                         clip.getLabel(), originalId, target.id(), target.name());
