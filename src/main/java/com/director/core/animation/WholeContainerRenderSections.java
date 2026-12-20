@@ -33,11 +33,17 @@ public final class WholeContainerRenderSections {
     private static final long SODIUM_UPLOAD_GRACE_NANOS = 250_000_000L;
     private static final boolean SODIUM_LOADED = detectSodium();
 
-    private record SodiumGrace(long untilFrame, long untilNanos) {
+    private record SodiumGrace(long untilFrame, long untilNanos, long createdNanos) {
         boolean expired(long frameIndex, long nowNanos) {
             return frameIndex >= untilFrame && nowNanos >= untilNanos;
         }
     }
+
+    /** Throttled handoff diagnostics (DIR-058-02). */
+    public record Diagnostics(
+            boolean sodiumMode, int pendingCount, int maxPendingObserved,
+            long totalRequests, long sodiumGraceRefreshes, long sodiumGraceExpirations,
+            double maxSodiumGraceHoldMs) {}
 
     private static boolean detectSodium() {
         try {
@@ -50,6 +56,9 @@ public final class WholeContainerRenderSections {
     private Object world;
     private long generation;
     private long renderFrameIndex;
+    private long totalRequests, sodiumGraceRefreshes, sodiumGraceExpirations;
+    private int maxPendingObserved;
+    private double maxSodiumGraceHoldMs;
     private final Set<Long> pending = new LinkedHashSet<>();
     private final Map<Long, Long> requestedGeneration = new HashMap<>();
     private final Map<Long, Long> uploadedGeneration = new HashMap<>();
@@ -57,23 +66,50 @@ public final class WholeContainerRenderSections {
 
     public static WholeContainerRenderSections getInstance() { return INSTANCE; }
 
+    public synchronized Diagnostics diagnostics(Object currentWorld) {
+        switchWorld(currentWorld);
+        int currentPending = pendingCount(currentWorld);
+        return new Diagnostics(SODIUM_LOADED, currentPending, maxPendingObserved,
+                totalRequests, sodiumGraceRefreshes, sodiumGraceExpirations, maxSodiumGraceHoldMs);
+    }
+
     public synchronized void onRenderFrame(Object currentWorld) {
         switchWorld(currentWorld);
         renderFrameIndex++;
-        if (!sodiumGraceUntilFrame.isEmpty()) {
-            long now = System.nanoTime();
-            sodiumGraceUntilFrame.values().removeIf(grace -> grace.expired(renderFrameIndex, now));
+        pruneExpiredSodiumGrace(System.nanoTime());
+    }
+
+    private void pruneExpiredSodiumGrace(long now) {
+        if (sodiumGraceUntilFrame.isEmpty()) return;
+        var it = sodiumGraceUntilFrame.values().iterator();
+        while (it.hasNext()) {
+            SodiumGrace grace = it.next();
+            if (grace.expired(renderFrameIndex, now)) {
+                double holdMs = (now - grace.createdNanos()) / 1_000_000.0;
+                if (holdMs > maxSodiumGraceHoldMs) maxSodiumGraceHoldMs = holdMs;
+                sodiumGraceExpirations++;
+                it.remove();
+            }
         }
     }
 
     public synchronized void request(Object currentWorld, BlockPos pos) {
         switchWorld(currentWorld);
         if (currentWorld == null || pos == null) return;
+        totalRequests++;
         if (SODIUM_LOADED) {
             long key = ChunkSectionPos.asLong(pos.getX() >> 4, pos.getY() >> 4, pos.getZ() >> 4);
+            long now = System.nanoTime();
+            SodiumGrace prev = sodiumGraceUntilFrame.get(key);
+            long created = prev != null ? prev.createdNanos() : now;
+            if (prev != null) sodiumGraceRefreshes++;
             sodiumGraceUntilFrame.put(key, new SodiumGrace(
                     renderFrameIndex + SODIUM_UPLOAD_GRACE_FRAMES,
-                    System.nanoTime() + SODIUM_UPLOAD_GRACE_NANOS));
+                    now + SODIUM_UPLOAD_GRACE_NANOS,
+                    created));
+            if (sodiumGraceUntilFrame.size() > maxPendingObserved) {
+                maxPendingObserved = sodiumGraceUntilFrame.size();
+            }
             return;
         }
         long gen = ++generation;
@@ -212,10 +248,7 @@ public final class WholeContainerRenderSections {
     public synchronized int pendingCount(Object currentWorld) {
         switchWorld(currentWorld);
         if (SODIUM_LOADED) {
-            if (!sodiumGraceUntilFrame.isEmpty()) {
-                long now = System.nanoTime();
-                sodiumGraceUntilFrame.values().removeIf(grace -> grace.expired(renderFrameIndex, now));
-            }
+            pruneExpiredSodiumGrace(System.nanoTime());
             return sodiumGraceUntilFrame.size();
         }
         return pending.size();
@@ -226,6 +259,9 @@ public final class WholeContainerRenderSections {
         requestedGeneration.clear();
         uploadedGeneration.clear();
         sodiumGraceUntilFrame.clear();
+        totalRequests = sodiumGraceRefreshes = sodiumGraceExpirations = 0L;
+        maxPendingObserved = 0;
+        maxSodiumGraceHoldMs = 0.0;
         world = nextWorld;
     }
 

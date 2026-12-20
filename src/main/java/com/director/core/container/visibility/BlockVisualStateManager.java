@@ -317,8 +317,6 @@ public class BlockVisualStateManager {
         if (owner == null) return;
         visualOwners.put(key, owner);
         positionsByOwner.computeIfAbsent(owner, ignored -> new HashSet<>()).add(key);
-        var checkpoint = openCheckpoints.get(owner);
-        if (checkpoint != null) checkpoint.touched.add(key);
     }
 
     private void trackRenderOwner(PositionKey key, UUID owner) {
@@ -326,7 +324,24 @@ public class BlockVisualStateManager {
         renderOwners.put(key, owner);
         renderPositionsByOwner.computeIfAbsent(owner, ignored -> new HashSet<>()).add(key);
         var checkpoint = openCheckpoints.get(owner);
-        if (checkpoint != null) checkpoint.touched.add(key);
+        if (checkpoint != null) checkpoint.renderTouched.add(key);
+    }
+
+    private void recordVisualBeforeMutation(PositionKey key, UUID writeOwner, BlockVisualState previousVisual) {
+        if (openCheckpoints.isEmpty() || key == null) return;
+        UUID existingOwner = visualOwners.get(key);
+        if (existingOwner != null) {
+            var cp = openCheckpoints.get(existingOwner);
+            if (cp != null && !cp.visualBefore.containsKey(key)) {
+                cp.visualBefore.put(key, previousVisual);
+            }
+        }
+        if (writeOwner != null && !writeOwner.equals(existingOwner)) {
+            var cp = openCheckpoints.get(writeOwner);
+            if (cp != null && !cp.visualBefore.containsKey(key)) {
+                cp.visualBefore.put(key, null);
+            }
+        }
     }
 
     private void releaseOwner(PositionKey key, UUID owner, boolean requireMatch) {
@@ -367,6 +382,7 @@ public class BlockVisualStateManager {
         var levelMap = visualByLevel.get(key.level());
         var previous = levelMap == null ? null : levelMap.get(key.pos());
         if (previous != null) {
+            recordVisualBeforeMutation(key, owner, previous);
             rememberBefore(key, previous);
             previous.managedReferences--;
             levelMap.remove(key.pos());
@@ -473,7 +489,15 @@ public class BlockVisualStateManager {
         syncWorld();
         if (pos == null || state == null) return;
         var key = key(level, pos);
-        bases(level).putIfAbsent(pos, getBlockState(level, pos));
+        var baseMap = bases(level);
+        if (!baseMap.containsKey(pos)) {
+            baseMap.put(pos, getBlockState(level, pos));
+            UUID effectiveOwner = owner != null ? owner : visualOwners.get(key);
+            if (effectiveOwner != null) {
+                var cp = openCheckpoints.get(effectiveOwner);
+                if (cp != null) cp.baseTouched.add(key);
+            }
+        }
         setBlockState(key, state, owner);
     }
 
@@ -574,6 +598,9 @@ public class BlockVisualStateManager {
         var levelMap = visuals(key.level());
         var previous = levelMap.get(key.pos());
         boolean same = sameVisualState(previous, state);
+        if (!same || (owner != null && !owner.equals(visualOwners.get(key)))) {
+            recordVisualBeforeMutation(key, owner, previous);
+        }
         if (previous == null || !same) rememberBefore(key, previous);
         if (previous != state) {
             if (previous != null) previous.managedReferences--;
@@ -871,30 +898,40 @@ public class BlockVisualStateManager {
     }
 
     /**
-     * Per-container rollback unit. Baselines are captured before beginTimelineFrame so a
-     * failed container can retain exactly its previous stable visual/render state while
-     * other containers commit normally.
+     * Per-container copy-on-write rollback unit (DIR-058-07).
+     *
+     * <p>Eagerly snapshots only the small active render entries and animation baselines cleared by
+     * {@link #beginTimelineFrame()}, while recording {@code visualByLevel} mutations lazily on first
+     * write. Reduces per-frame steady-state checkpoint cost on 100k-block containers from O(N) to
+     * O(mutated + activeRenderEntries) with identical rollback semantics.
      */
     public final class ContainerCheckpoint {
         private final UUID owner;
-        private final Set<PositionKey> baselineKeys;
-        private final Map<PositionKey, BlockVisualState> visuals = new HashMap<>();
-        private final Map<PositionKey, BlockVisualState> bases = new HashMap<>();
-        private final Map<PositionKey, RenderEntry> entries = new HashMap<>();
-        private final Set<PositionKey> touched = new HashSet<>();
+        private final Map<PositionKey, BlockVisualState> visualBefore = new HashMap<>();
+        private final Map<PositionKey, BlockVisualState> savedBases = new HashMap<>();
+        private final Map<PositionKey, RenderEntry> savedEntries = new HashMap<>();
+        private final Set<PositionKey> renderTouched = new HashSet<>();
+        private final Set<PositionKey> baseTouched = new HashSet<>();
 
         private ContainerCheckpoint(UUID owner) {
             this.owner = owner;
-            var keys = new HashSet<>(positionsByOwner.getOrDefault(owner, Collections.emptySet()));
-            keys.addAll(renderPositionsByOwner.getOrDefault(owner, Collections.emptySet()));
-            baselineKeys = keys;
-            for (var key : keys) {
-                var visual = visualByLevel.getOrDefault(key.level(), Collections.emptyMap()).get(key.pos());
-                visuals.put(key, visual);
-                var base = animationBaseByLevel.getOrDefault(key.level(), Collections.emptyMap()).get(key.pos());
-                if (base != null) bases.put(key, base);
-                var entry = renderByLevel.getOrDefault(key.level(), Collections.emptyMap()).get(key.pos());
-                if (entry != null) entries.put(key, entry);
+            var renderKeys = renderPositionsByOwner.get(owner);
+            if (renderKeys != null && !renderKeys.isEmpty()) {
+                for (var key : renderKeys) {
+                    var entry = renderByLevel.getOrDefault(key.level(), Collections.emptyMap()).get(key.pos());
+                    if (entry != null) savedEntries.put(key, entry);
+                }
+            }
+            if (!animationBaseByLevel.isEmpty()) {
+                for (var levelEntry : animationBaseByLevel.entrySet()) {
+                    RegistryKey<World> level = levelEntry.getKey();
+                    for (var blockEntry : levelEntry.getValue().entrySet()) {
+                        var key = key(level, blockEntry.getKey());
+                        if (owner.equals(visualOwners.get(key))) {
+                            savedBases.put(key, blockEntry.getValue());
+                        }
+                    }
+                }
             }
         }
     }
@@ -920,39 +957,44 @@ public class BlockVisualStateManager {
 
     private void rollback(ContainerCheckpoint checkpoint) {
         openCheckpoints.remove(checkpoint.owner, checkpoint);
-        var keys = new HashSet<>(checkpoint.baselineKeys);
-        keys.addAll(checkpoint.touched);
-        for (var key : keys) {
-            var currentVisualOwner = visualOwners.get(key);
-            boolean ownsVisual = currentVisualOwner == null || currentVisualOwner.equals(checkpoint.owner);
-            if (ownsVisual) {
-                var baseline = checkpoint.visuals.get(key);
-                if (checkpoint.baselineKeys.contains(key)) {
+        if (!checkpoint.visualBefore.isEmpty()) {
+            for (var entry : checkpoint.visualBefore.entrySet()) {
+                PositionKey key = entry.getKey();
+                var currentVisualOwner = visualOwners.get(key);
+                if (currentVisualOwner == null || currentVisualOwner.equals(checkpoint.owner)) {
+                    BlockVisualState baseline = entry.getValue();
                     if (baseline == null) removeVisual(key, checkpoint.owner, false);
                     else setBlockState(key, baseline, checkpoint.owner);
-                } else {
-                    removeVisual(key, checkpoint.owner, false);
                 }
             }
-            var currentRenderOwner = renderOwners.get(key);
-            if (currentRenderOwner == null || currentRenderOwner.equals(checkpoint.owner)) {
-                var entry = checkpoint.entries.get(key);
-                if (checkpoint.baselineKeys.contains(key)) {
+        }
+        if (!checkpoint.savedEntries.isEmpty() || !checkpoint.renderTouched.isEmpty()) {
+            var renderKeys = new HashSet<>(checkpoint.savedEntries.keySet());
+            renderKeys.addAll(checkpoint.renderTouched);
+            for (var key : renderKeys) {
+                var currentRenderOwner = renderOwners.get(key);
+                if (currentRenderOwner == null || currentRenderOwner.equals(checkpoint.owner)) {
+                    var entry = checkpoint.savedEntries.get(key);
                     if (entry == null) removeRender(key, checkpoint.owner, false);
                     else addRenderEntry(entry, checkpoint.owner, key.level());
-                } else {
-                    removeRender(key, checkpoint.owner, false);
                 }
             }
-            if (ownsVisual) {
-                var baseMap = animationBaseByLevel.get(key.level());
-                var baselineBase = checkpoint.bases.get(key);
-                if (baselineBase != null) {
-                    animationBaseByLevel.computeIfAbsent(key.level(), ignored -> new HashMap<>())
-                            .put(key.pos(), baselineBase);
-                } else if (baseMap != null) {
-                    baseMap.remove(key.pos());
-                    if (baseMap.isEmpty()) animationBaseByLevel.remove(key.level());
+        }
+        if (!checkpoint.savedBases.isEmpty() || !checkpoint.baseTouched.isEmpty()) {
+            var baseKeys = new HashSet<>(checkpoint.savedBases.keySet());
+            baseKeys.addAll(checkpoint.baseTouched);
+            for (var key : baseKeys) {
+                var currentVisualOwner = visualOwners.get(key);
+                if (currentVisualOwner == null || currentVisualOwner.equals(checkpoint.owner)) {
+                    var baseMap = animationBaseByLevel.get(key.level());
+                    var baselineBase = checkpoint.savedBases.get(key);
+                    if (baselineBase != null) {
+                        animationBaseByLevel.computeIfAbsent(key.level(), ignored -> new HashMap<>())
+                                .put(key.pos(), baselineBase);
+                    } else if (baseMap != null) {
+                        baseMap.remove(key.pos());
+                        if (baseMap.isEmpty()) animationBaseByLevel.remove(key.level());
+                    }
                 }
             }
         }

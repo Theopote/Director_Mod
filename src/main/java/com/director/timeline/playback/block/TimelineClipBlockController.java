@@ -87,7 +87,42 @@ public class TimelineClipBlockController {
     // ⭐ 缓存容量限制：防止内存无限增长
     private static final int MAX_CONTAINER_CACHE_SIZE = 100;
     private static final int MAX_CLIP_CACHE_SIZE = 200;
+    private static final long DEFAULT_SEQUENCE_ENTRY_BUDGET = 1_000_000L;
     private static final int CACHE_CLEANUP_INTERVAL = 300; // 每300帧检查一次（约5秒）
+
+    /** Package-private test seams (production defaults unchanged; DIR-058-04 / DIR-058-05). */
+    private long sequenceEntryBudgetForTesting = DEFAULT_SEQUENCE_ENTRY_BUDGET;
+    private int clipCacheLimitForTesting = MAX_CLIP_CACHE_SIZE;
+    private java.util.function.Consumer<UUID> postApplyFaultInjectorForTesting = null;
+
+    void setCacheBudgetForTesting(long maxSequenceEntries, int maxClipEntries) {
+        this.sequenceEntryBudgetForTesting = maxSequenceEntries > 0 ? maxSequenceEntries : DEFAULT_SEQUENCE_ENTRY_BUDGET;
+        this.clipCacheLimitForTesting = maxClipEntries > 0 ? maxClipEntries : MAX_CLIP_CACHE_SIZE;
+    }
+
+    void resetCacheBudgetForTesting() {
+        this.sequenceEntryBudgetForTesting = DEFAULT_SEQUENCE_ENTRY_BUDGET;
+        this.clipCacheLimitForTesting = MAX_CLIP_CACHE_SIZE;
+    }
+
+    void setPostApplyFaultInjectorForTesting(java.util.function.Consumer<UUID> injector) {
+        this.postApplyFaultInjectorForTesting = injector;
+    }
+
+    int settledPrefixForTesting(UUID containerId) {
+        SettledScanWatermark wm = settledScanWatermarkByContainer.get(containerId);
+        return wm != null ? wm.enterSettledPrefix : -1;
+    }
+
+    void setSettledPrefixForTesting(UUID containerId, TimelineClip clip, int prefix) {
+        var seqCache = sequenceCacheByClip.get(clip);
+        SettledScanWatermark wm = settledScanWatermarkByContainer.computeIfAbsent(
+                containerId, ignored -> new SettledScanWatermark());
+        wm.clip = clip;
+        wm.entries = seqCache != null ? seqCache.entries : List.of();
+        wm.enterSettledPrefix = prefix;
+        wm.lastTime = 0f;
+    }
 
     /** 上一 UI 帧是否在拖动播放头（用于松手后的追帧预算）。 */
     private boolean wasScrubbing;
@@ -161,13 +196,13 @@ public class TimelineClipBlockController {
         VisibleBlocksResult result;
     }
 
-    /** Lightweight diagnostic counters (throttled in logs, readable in tests; DIR-057-08). */
+    /** Lightweight diagnostic counters (throttled in logs, readable in tests; DIR-057-08 / DIR-058-03). */
     public record CacheDiagnostics(
             long sequenceHits, long sequenceMisses, long sequenceEvictions,
             long visibleHits, long visibleMisses,
             long renderHits, long renderMisses,
             int containerCacheSize, int sequenceCacheSize, int visibleCacheSize,
-            long cachedSequenceEntries, int watermarkCount) {}
+            long cachedSequenceEntries, int watermarkCount, int overBudgetActiveClips) {}
 
     private long diagSeqHits, diagSeqMisses, diagSeqEvictions;
     private long diagVisibleHits, diagVisibleMisses;
@@ -175,15 +210,20 @@ public class TimelineClipBlockController {
 
     public CacheDiagnostics getCacheDiagnostics() {
         long totalEntries = 0L;
+        int overBudgetClips = 0;
         for (ClipSequenceCache c : sequenceCacheByClip.values()) {
-            if (c != null && c.entries != null) totalEntries += c.entries.size();
+            if (c != null && c.entries != null) {
+                int sz = c.entries.size();
+                totalEntries += sz;
+                if (sz > sequenceEntryBudgetForTesting) overBudgetClips++;
+            }
         }
         return new CacheDiagnostics(
                 diagSeqHits, diagSeqMisses, diagSeqEvictions,
                 diagVisibleHits, diagVisibleMisses,
                 diagRenderHits, diagRenderMisses,
                 blocksCacheByContainer.size(), sequenceCacheByClip.size(), visibleBlocksCacheByClip.size(),
-                totalEntries, settledScanWatermarkByContainer.size());
+                totalEntries, settledScanWatermarkByContainer.size(), overBudgetClips);
     }
 
     public void resetCacheDiagnostics() {
@@ -673,8 +713,8 @@ public class TimelineClipBlockController {
         // Roughly bounds the two entry lists and visibility maps to ~160 MiB.
         long cachedBlocks = sequenceCacheByClip.values().stream().mapToLong(c -> c.entries.size()).sum();
         var oldest = sequenceCacheByClip.entrySet().iterator();
-        while (sequenceCacheByClip.size() > 1 && (cachedBlocks > 1_000_000
-                || sequenceCacheByClip.size() > MAX_CLIP_CACHE_SIZE) && oldest.hasNext()) {
+        while (sequenceCacheByClip.size() > 1 && (cachedBlocks > sequenceEntryBudgetForTesting
+                || sequenceCacheByClip.size() > clipCacheLimitForTesting) && oldest.hasNext()) {
             var entry = oldest.next();
             TimelineClip evictedClip = entry.getKey();
             List<BlockSequenceEntry> evictedEntries = entry.getValue().entries;
@@ -688,8 +728,8 @@ public class TimelineClipBlockController {
             oldest.remove();
         }
         // 清理可见方块缓存
-        if (visibleBlocksCacheByClip.size() > MAX_CLIP_CACHE_SIZE) {
-            int toRemove = visibleBlocksCacheByClip.size() - MAX_CLIP_CACHE_SIZE;
+        if (visibleBlocksCacheByClip.size() > clipCacheLimitForTesting) {
+            int toRemove = visibleBlocksCacheByClip.size() - clipCacheLimitForTesting;
             Iterator<TimelineClip> iter = visibleBlocksCacheByClip.keySet().iterator();
             for (int i = 0; i < toRemove && iter.hasNext(); i++) {
                 iter.next();
@@ -1473,6 +1513,9 @@ public class TimelineClipBlockController {
                         previewMode,
                         currentFrameStaticBuckets.getOrDefault(containerId, -1));
             }
+            }
+            if (postApplyFaultInjectorForTesting != null) {
+                postApplyFaultInjectorForTesting.accept(containerId);
             }
             });
             if (applied) {

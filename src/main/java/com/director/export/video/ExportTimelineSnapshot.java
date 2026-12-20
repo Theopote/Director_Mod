@@ -55,7 +55,7 @@ final class ExportTimelineSnapshot implements AutoCloseable {
         var gson = new Gson();
         var root = new com.google.gson.JsonObject();
         var timeline = gson.toJsonTree(TimelineModelPersistence.toDTO(frozen, frozen.getViewportState())).getAsJsonObject();
-        for (String key : new String[] {"timestamp", "pixelsPerSecond", "scrollX", "snapEnabled", "snapInterval",
+        for (String key : new String[] {"timestamp", "currentTime", "pixelsPerSecond", "scrollX", "snapEnabled", "snapInterval",
                 "snapToGrid", "snapToClipEdges", "snapToKeyframes", "snapPixelThreshold", "timeUnit", "loopEnabled", "playbackSpeed"}) timeline.remove(key);
         root.add("timeline", timeline);
         root.addProperty("timeTrack", original.getTracks().indexOf(timeTrack));

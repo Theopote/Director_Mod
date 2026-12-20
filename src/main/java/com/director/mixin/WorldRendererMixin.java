@@ -88,9 +88,12 @@ public abstract class WorldRendererMixin {
         long now = System.nanoTime();
         director$maxHandoffMs = Math.max(director$maxHandoffMs, (now - started) / 1_000_000.0);
         if (now - director$lastHandoffLog >= 5_000_000_000L) {
-            director$handoffLogger.info("[Perf][ContainerSections] rebuilt={} pending={} maxBatchMs={}",
-                    director$handoffRebuilds, sections.pendingCount(world),
-                    String.format(java.util.Locale.ROOT, "%.2f", director$maxHandoffMs));
+            var diag = sections.diagnostics(world);
+            director$handoffLogger.info("[Perf][ContainerSections] rebuilt={} pending={} maxPending={} maxBatchMs={} req={} sodiumRefreshes={} sodiumExpired={} maxHoldMs={}",
+                    director$handoffRebuilds, diag.pendingCount(), diag.maxPendingObserved(),
+                    String.format(java.util.Locale.ROOT, "%.2f", director$maxHandoffMs),
+                    diag.totalRequests(), diag.sodiumGraceRefreshes(), diag.sodiumGraceExpirations(),
+                    String.format(java.util.Locale.ROOT, "%.1f", diag.maxSodiumGraceHoldMs()));
             director$lastHandoffLog = now;
             director$handoffRebuilds = 0;
             director$maxHandoffMs = 0;
@@ -126,9 +129,9 @@ public abstract class WorldRendererMixin {
             RenderTickCounter tickCounter,
             boolean renderBlockOutline,
             net.minecraft.client.render.Camera camera,
-            Matrix4f projectionMatrix,
             Matrix4f positionMatrix,
-            Matrix4f viewMatrix,
+            Matrix4f frustumProjectionMatrix,
+            Matrix4f projectionMatrix,
             GpuBufferSlice buffer,
             Vector4f frustum,
             boolean thickFog,
