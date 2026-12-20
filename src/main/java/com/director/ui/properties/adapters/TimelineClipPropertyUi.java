@@ -1361,21 +1361,8 @@ public class TimelineClipPropertyUi {
                     ? ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.SEQUENCE_ALIGN_CAMERA_NEAR_FAR, Icons.ARROW_RIGHT)
                     : ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.SEQUENCE_ALIGN_CAMERA_FAR_NEAR, Icons.ARROW_RIGHT);
             if (ImGui.button(cameraButtonLabel)) {
-                Vec3d dir = null;
-                MinecraftClient client = MinecraftClient.getInstance();
-                if (client != null && client.player != null) {
-                    dir = client.player.getRotationVec(1.0f);
-                }
-
-                if (dir != null && dir.lengthSquared() > 1.0e-6) {
-                    dir = dir.normalize();
-                    if (!demolition) {
-                        dir = dir.multiply(-1.0);
-                    }
-                    float yaw = (float) Math.toDegrees(Math.atan2(dir.x, dir.z));
-                    float pitch = (float) Math.toDegrees(Math.asin(dir.y));
-                    params.setPlaneYaw(yaw);
-                    params.setPlanePitch(pitch);
+                Vec3d dir = resolveActiveCameraViewDirection();
+                if (alignPlaneAnglesToViewDirection(params, dir, demolition)) {
                     modified = true;
                 }
             }
@@ -1389,6 +1376,48 @@ public class TimelineClipPropertyUi {
         }
 
         return modified;
+    }
+
+    /**
+     * 获取当前画面实际使用的摄像机视线方向（优先取 gameRenderer.getCamera()，
+     * 兼容自由摄像机与摄像机轨道预览；不可用时再回退到玩家实体朝向）。
+     */
+    private static Vec3d resolveActiveCameraViewDirection() {
+        MinecraftClient client = MinecraftClient.getInstance();
+        if (client == null) {
+            return null;
+        }
+        if (client.gameRenderer != null && client.gameRenderer.getCamera() != null) {
+            var camera = client.gameRenderer.getCamera();
+            Vec3d camDir = Vec3d.fromPolar(camera.getPitch(), camera.getYaw());
+            if (camDir.lengthSquared() > 1.0e-6) {
+                return camDir;
+            }
+        }
+        if (client.player != null) {
+            return client.player.getRotationVec(1.0f);
+        }
+        return null;
+    }
+
+    /**
+     * 将序列平面角度对齐到指定视线方向，并清除 reverse 标志以保证方向语义一致：
+     * 建造片段（!demolition）为远→近，拆除片段（demolition）为近→远。
+     */
+    static boolean alignPlaneAnglesToViewDirection(SequenceParameters params, Vec3d viewDir, boolean demolition) {
+        if (params == null || viewDir == null || viewDir.lengthSquared() <= 1.0e-6) {
+            return false;
+        }
+        Vec3d dir = viewDir.normalize();
+        if (!demolition) {
+            dir = dir.multiply(-1.0);
+        }
+        float yaw = (float) Math.toDegrees(Math.atan2(dir.x, dir.z));
+        float pitch = (float) Math.toDegrees(Math.asin(Math.clamp(dir.y, -1.0, 1.0)));
+        params.setPlaneYaw(yaw);
+        params.setPlanePitch(pitch);
+        params.setReverse(false);
+        return true;
     }
 
     /**
