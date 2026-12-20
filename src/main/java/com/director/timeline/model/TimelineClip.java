@@ -43,7 +43,7 @@ public class TimelineClip {
     private ClipAnimationConfig animationConfig = ClipAnimationConfig.defaultConfig();
     private UUID boundContainerId = null;
     private String boundContainerName = null;
-    private boolean autoFadePreviousClips = true;
+    private boolean autoFadePreviousClips = false;
     private float autoFadeOpacity = 0.35f;
     private boolean autoFadeOnlyOccluding = true;
     

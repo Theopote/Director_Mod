@@ -318,7 +318,7 @@ class TimelineClipEditSessionTest {
             clip.setStartTime(12);
             clip.setLength(5);
             clip.setColor(0x123456);
-            clip.setAutoFadePreviousClips(false);
+            clip.setAutoFadePreviousClips(true);
             clip.setAutoFadeOpacity(0.7f);
             clip.setPostAnimationFadeEnabled(true);
             clip.setPostAnimationFadeStart(1);
@@ -332,7 +332,7 @@ class TimelineClipEditSessionTest {
         assertEquals(10, clip.getStartTime());
         assertEquals(20, clip.getEndTime());
         assertEquals(0, clip.getColor());
-        assertTrue(clip.isAutoFadePreviousClips());
+        assertFalse(clip.isAutoFadePreviousClips());
         assertEquals(0.35f, clip.getAutoFadeOpacity());
         assertFalse(clip.isPostAnimationFadeEnabled());
         assertEquals(ids, clip.getClipKeyframes().stream().map(k -> k.getId()).toList());
@@ -341,7 +341,7 @@ class TimelineClipEditSessionTest {
         assertEquals(12, clip.getStartTime());
         assertEquals(17, clip.getEndTime());
         assertEquals(0x123456, clip.getColor());
-        assertFalse(clip.isAutoFadePreviousClips());
+        assertTrue(clip.isAutoFadePreviousClips());
         assertEquals(0.7f, clip.getAutoFadeOpacity());
         assertTrue(clip.isPostAnimationFadeEnabled());
         assertEquals(VisibilityKeyframe.hide(1), clip.getVisibilityKeyframes().first());

@@ -412,9 +412,10 @@ class ContainerClipEditingSemanticsTest {
         frontClip.bindToContainer(frontWall.getId(), frontWall.getName());
         TimelineClip backClip = new TimelineClip("back", 2f, 6f, 0);
         backClip.bindToContainer(backBuilding.getId(), backBuilding.getName());
+        assertFalse(backClip.isAutoFadePreviousClips(), "autoFadePreviousClips should default to false");
+        assertTrue(backClip.isAutoFadeOnlyOccluding(), "new clips should default to camera-occlusion mode");
         backClip.setAutoFadePreviousClips(true);
         backClip.setAutoFadeOpacity(0.30f);
-        assertTrue(backClip.isAutoFadeOnlyOccluding(), "new clips should default to camera-occlusion mode");
 
         track1.addClip(frontClip);
         track2.addClip(backClip);
