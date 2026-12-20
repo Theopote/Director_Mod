@@ -1,5 +1,7 @@
 package com.director.ui.properties.tool;
 
+import com.director.core.selection.block_filters.ToolBlockRule;
+import com.director.ui.blocklibrary.BlockPicker;
 import com.director.ui.feedback.InlineNotice;
 import com.director.core.selection.SelectionOperation;
 import com.director.core.selection.SelectionOperationSupport;
@@ -264,22 +266,26 @@ public final class ToolPropertyRendering {
         public Class<LassoSelectTool> getToolClass() { return LassoSelectTool.class; }
     }
 
-    private static final class BrushToolRenderer implements ToolPropertyRenderer<BrushSelectTool> {
-        private final com.director.ui.blocklibrary.BlockPicker picker = new com.director.ui.blocklibrary.BlockPicker();
-
-        private void brushBlocks(BrushSelectTool tool) {
-            var mode = new imgui.type.ImInt(tool.blockMode().ordinal());
-            ImGui.combo(com.director.ui.blocklibrary.BlockPicker.tr("mode"),mode,
-                    com.director.ui.blocklibrary.BlockPicker.tr("modes").split(","));
-            var chosen = picker.draw(tool.chosen(),false);
-            boolean changed = !chosen.equals(tool.chosen());
-            if (changed && mode.get()==0 && !chosen.isEmpty()) mode.set(1);
-            if (changed || mode.get()!=tool.blockMode().ordinal()) tool.setBlockRule(BrushSelectTool.BlockMode.values()[mode.get()],chosen);
-            if (mode.get()!=0 && chosen.isEmpty()) ImGui.textWrapped(com.director.ui.blocklibrary.BlockPicker.tr("required"));
+    private static void blockControls(BlockPicker picker, ToolBlockRule rule,
+                                      java.util.function.Consumer<ToolBlockRule> apply) {
+        var mode = new imgui.type.ImInt(rule.mode().ordinal());
+        ImGui.combo(BlockPicker.tr("mode"),mode,BlockPicker.tr("modes").split(","));
+        var choices = picker.draw(rule.choices(),false);
+        if (!choices.equals(rule.choices()) && mode.get()==0 && !choices.isEmpty()) mode.set(1);
+        boolean exact = rule.exact();
+        if (mode.get()!=0) {
+            if (ImGui.checkbox(BlockPicker.tr("exact"),exact)) exact=!exact;
+            if (choices.isEmpty()) ImGui.textWrapped(BlockPicker.tr("required"));
         }
+        if (mode.get()!=rule.mode().ordinal() || exact!=rule.exact() || !choices.equals(rule.choices()))
+            apply.accept(new ToolBlockRule(ToolBlockRule.BlockMode.values()[mode.get()],choices,exact));
+    }
+
+    private static final class BrushToolRenderer implements ToolPropertyRenderer<BrushSelectTool> {
+        private final BlockPicker picker = new BlockPicker();
         @Override
         public void render(BrushSelectTool tool, IToolPropertyRenderContext ctx) {
-            brushBlocks(tool);
+            blockControls(picker,tool.blockRule(),tool::setBlockRule);
             // 1) 几何形状（与魔棒「匹配规则」同级，进退关系）
             if (Card.begin("selection_tool.brush.geometry", "几何形状")) {
                 ImGui.indent();
@@ -470,11 +476,13 @@ public final class ToolPropertyRendering {
     }
 
     private static final class FloodFillToolRenderer implements ToolPropertyRenderer<SelectionTool> {
+        private final BlockPicker picker = new BlockPicker();
         @Override
         public void render(SelectionTool tool, IToolPropertyRenderContext ctx) {
             if (tool instanceof MagicWandTool wt) renderMagicWand(wt, ctx);
         }
         private void renderMagicWand(MagicWandTool tool, IToolPropertyRenderContext ctx) {
+            blockControls(picker,tool.blockRule(),tool::setBlockRule);
             MagicWandConfig c = tool.getConfig();
             if (Card.begin("selection_tool.wand.spread", "选择方式")) {
                 ImGui.indent();
@@ -508,6 +516,8 @@ public final class ToolPropertyRendering {
             Card.end();
             if (Card.begin("selection_tool.wand.match", "匹配规则")) {
                 ImGui.indent();
+                if (tool.blockRule().matchesGroup()) ImGui.textWrapped(BlockPicker.tr("wandGroup"));
+                ImGui.beginDisabled(tool.blockRule().matchesGroup());
                 MagicWandConfig.CompareMode m = c.getCompareMode();
                 PropertyRow.field("比较模式");
                 if (ImGui.beginCombo("##wandCompareMode", m.getDisplayName())) {
@@ -541,6 +551,7 @@ public final class ToolPropertyRendering {
                         tool.requestPreviewRefresh();
                     }
                 }
+                ImGui.endDisabled();
                 ImGui.unindent();
             }
             Card.end();
@@ -643,8 +654,10 @@ public final class ToolPropertyRendering {
     }
 
     private static final class BoxV3ToolRenderer implements ToolPropertyRenderer<BoxSelectTool> {
+        private final BlockPicker picker = new BlockPicker();
         @Override
         public void render(BoxSelectTool tool, IToolPropertyRenderContext ctx) {
+            blockControls(picker,tool.blockRule(),tool::setBlockRule);
             // 1) 框选设置（与魔棒结构一致，暂无扩展参数）
             if (Card.begin("selection_tool.box", "框选设置")) {
                 ImGui.indent();

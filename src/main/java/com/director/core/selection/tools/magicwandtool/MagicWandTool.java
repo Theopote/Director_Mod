@@ -1,5 +1,6 @@
 package com.director.core.selection.tools.magicwandtool;
 
+import com.director.core.selection.block_filters.ToolBlockRule;
 import com.director.core.DirectorServices;
 import com.director.client.renderer.ToolPreviewManager;
 import com.director.core.selection.SelectionManager;
@@ -219,7 +220,9 @@ public class MagicWandTool implements SelectionTool, SelectionOperationSupport {
             DirectorServices.get().selection().getCurrentSelection() : null;
         
         // 创建任务
-        MagicWandTask task = new MagicWandTask(world, seed, config, limitRegion, getActiveFilterPipeline());
+        var pipeline = getActiveFilterPipeline();
+        if (pipeline==null) return;
+        MagicWandTask task = new MagicWandTask(world, seed, taskConfig(), limitRegion, pipeline);
         
         // 异步执行
         LOGGER.debug("[MagicWandTool] 开始执行分批泛洪填充...");
@@ -344,7 +347,7 @@ public class MagicWandTool implements SelectionTool, SelectionOperationSupport {
             previewDirty = false;
             
             // 创建预览配置（限制最大数量）
-            MagicWandConfig previewConfig = config.clone();
+            MagicWandConfig previewConfig = taskConfig();
             previewConfig.setMaxBlocks(Math.min(config.getMaxBlocks(), PREVIEW_LIMIT));
             
             // 获取限定区域
@@ -353,7 +356,10 @@ public class MagicWandTool implements SelectionTool, SelectionOperationSupport {
             
             // 创建预览任务
             BlockPos seedCopy = hoverSeed; // 避免并发修改
-            MagicWandTask task = new MagicWandTask(world, seedCopy, previewConfig, limitRegion, getActiveFilterPipeline());
+            var pipeline = getActiveFilterPipeline();
+            if (pipeline==null) return;
+            var previewRule = rule;
+            MagicWandTask task = new MagicWandTask(world, seedCopy, previewConfig, limitRegion, pipeline);
             
             // 决定使用渐进式还是一次性预览
             // 如果预计方块数较大，使用渐进式预览以获得平滑体验
@@ -371,6 +377,7 @@ public class MagicWandTool implements SelectionTool, SelectionOperationSupport {
                             // 进度回调：实时更新预览
                             if (update.partialResult() != null && !update.partialResult().isEmpty()) {
                                 net.minecraft.client.MinecraftClient.getInstance().execute(() -> {
+                                    if (rule!=previewRule || !seedCopy.equals(hoverSeed)) return;
                                     ToolPreviewManager.getInstance().updateMagicWandPreview(
                                         update.partialResult().blocks(),
                                         update.partialResult().depthMap()
@@ -392,7 +399,9 @@ public class MagicWandTool implements SelectionTool, SelectionOperationSupport {
                 previewFuture = executeOnClientInBatches(task, STEPS_PER_FRAME);
                 
                 // 完成后更新结果（在主线程中执行）
-                previewFuture.thenAcceptAsync(result -> {
+                var pending = previewFuture;
+                pending.thenAcceptAsync(result -> {
+                    if (previewFuture!=pending || rule!=previewRule || !seedCopy.equals(hoverSeed)) return;
                     lastPreviewResult = result;
                     
                     // 更新 ToolPreviewManager 的预览（带深度信息用于渐变效果）
@@ -411,7 +420,9 @@ public class MagicWandTool implements SelectionTool, SelectionOperationSupport {
                         LOGGER.error("[MagicWandTool] 预览失败", ex);
                     }
                     // 清除预览也要在主线程执行
-                    net.minecraft.client.MinecraftClient.getInstance().execute(() -> ToolPreviewManager.getInstance().clearMagicWandPreview());
+                    net.minecraft.client.MinecraftClient.getInstance().execute(() -> {
+                        if (previewFuture==pending) ToolPreviewManager.getInstance().clearMagicWandPreview();
+                    });
                     return null;
                 });
             }
@@ -522,13 +533,29 @@ public class MagicWandTool implements SelectionTool, SelectionOperationSupport {
     private BlockFilterPipeline getActiveFilterPipeline() {
         SelectionManager manager = DirectorServices.get().selection();
         if (manager == null) {
-            return new BlockFilterPipeline().add(com.director.core.selection.block_filters.BlockFilters.nonAir());
+            return rule.pipeline(new BlockFilterPipeline().add(com.director.core.selection.block_filters.BlockFilters.nonAir()));
         }
-        return manager.getEffectiveFilterPipeline();
+        return rule.pipeline(manager.getEffectiveFilterPipeline());
     }
     
     // ==================== 配置访问 ====================
     
+    private ToolBlockRule rule = ToolBlockRule.DEFAULT;
+    public ToolBlockRule blockRule() { return rule; }
+    public void setBlockRule(ToolBlockRule value) {
+        var seed = hoverSeed;
+        cancelAllTasks();
+        rule = value;
+        hoverSeed = seed;
+        requestPreviewRefresh();
+    }
+
+    private MagicWandConfig taskConfig() {
+        var snapshot = config.clone();
+        if (rule.matchesGroup()) snapshot.setCompareMode(MagicWandConfig.CompareMode.NON_AIR);
+        return snapshot;
+    }
+
     public MagicWandConfig getConfig() {
         return config;
     }

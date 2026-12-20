@@ -76,7 +76,8 @@ public final class StructureBlocks {
         return state.with(property,property.parse(value).orElseThrow(IllegalArgumentException::new));
     }
 
-    public static BlockState resolve(VoxelStructure.State value) {
+    /** Selection accepts every registered state. World edits must use resolve instead. */
+    public static BlockState resolveForSelection(VoxelStructure.State value) {
         var id=Identifier.tryParse(value.id());
         if (id==null || !Registries.BLOCK.containsId(id)) throw new IllegalArgumentException();
         var state=Registries.BLOCK.get(id).getDefaultState();
@@ -86,6 +87,11 @@ public final class StructureBlocks {
             if (raw==null) throw new IllegalArgumentException();
             state=apply(state,property,raw);
         }
+        return state;
+    }
+
+    public static BlockState resolve(VoxelStructure.State value) {
+        var state = resolveForSelection(value);
         if (!supported(state) || state.getHardness(EmptyBlockView.INSTANCE,BlockPos.ORIGIN)<0)
             throw new IllegalArgumentException();
         return state;

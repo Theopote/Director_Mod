@@ -1,5 +1,6 @@
 package com.director.core.selection.tools.boxselecttool;
 
+import com.director.core.selection.block_filters.ToolBlockRule;
 import com.director.core.DirectorServices;
 import com.director.client.gizmo.GizmoManager;
 import com.director.client.gizmo.GizmoType;
@@ -63,6 +64,12 @@ public class BoxSelectTool implements SelectionTool, SelectionOperationSupport {
     // ====================== 操作模式 ======================
     private SelectionOperation operation = SelectionOperation.NEW;
     private PendingBox pendingBox;
+    private ToolBlockRule rule = ToolBlockRule.DEFAULT;
+    public ToolBlockRule blockRule() { return rule; }
+    public void setBlockRule(ToolBlockRule value) {
+        if (pendingBox!=null) { pendingBox=null; clearPreview(); }
+        rule = value;
+    }
 
     private record PendingBox(BoxScan scan, Box bounds, SelectionOperation operation) {}
 
@@ -113,7 +120,9 @@ public class BoxSelectTool implements SelectionTool, SelectionOperationSupport {
         int scanLimit = effectiveOperation == SelectionOperation.ADD
                 ? SelectionLimits.remaining(manager.getSelectionSet().size())
                 : SelectionLimits.maxBlocks();
-        BoxScan scan = new BoxScan(world, box, manager.getEffectiveFilterPipeline()::test, scanLimit);
+        var pipeline = rule.pipeline(manager.getEffectiveFilterPipeline());
+        if (pipeline==null) return;
+        BoxScan scan = new BoxScan(world, box, pipeline::test, scanLimit);
         pendingBox = new PendingBox(scan, box, effectiveOperation);
         ToolPreviewManager.getInstance().setPreviewBox(box.expand(0.01));
         advanceBoxSelection(world);

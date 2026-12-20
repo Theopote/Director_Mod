@@ -34,6 +34,49 @@ public final class BlockPicker {
     private final Map<String, String> displayNames = new HashMap<>();
     private final Map<String, State> draft = new LinkedHashMap<>();
     private int page;
+    private String editing;
+    private State pending;
+
+    private static <T extends Comparable<T>> String[] options(net.minecraft.state.property.Property<T> property) {
+        return property.getValues().stream().map(property::name).toArray(String[]::new);
+    }
+
+    private void stateEditor(String id,boolean fill) {
+        String title = tr("state")+"###state";
+        if (ImGui.smallButton(tr("editState"))) {
+            editing=id;
+            pending=draft.get(id);
+            ImGui.openPopup(title);
+        }
+        if (!id.equals(editing) || !ImGui.beginPopupModal(title,ImGuiWindowFlags.AlwaysAutoResize)) return;
+        try {
+            ImGui.textUnformatted(id);
+            var state = StructureBlocks.resolveForSelection(pending);
+            for (var property : state.getProperties()) {
+                var values = options(property);
+                String key = property.getName();
+                var selected = new ImInt(Arrays.asList(values).indexOf(pending.properties().get(key)));
+                if (ImGui.combo(key,selected,values)) {
+                    var props = new TreeMap<>(pending.properties());
+                    props.put(key,values[selected.get()]);
+                    pending = new State(id,props);
+                }
+            }
+            boolean supported = !fill || StructureBlocks.fillable(StructureBlocks.resolveForSelection(pending));
+            if (!supported) ImGui.textWrapped(tr("unsupported"));
+            if (ImGui.button(tr("cancel"))) ImGui.closeCurrentPopup();
+            ImGui.sameLine();
+            ImGui.beginDisabled(!supported);
+            if (ImGui.button(tr("confirm"))) {
+                draft.put(id,pending);
+                ImGui.closeCurrentPopup();
+            }
+            ImGui.endDisabled();
+        } catch (IllegalArgumentException invalid) {
+            ImGui.textWrapped(tr("unsupported"));
+            if (ImGui.button(tr("cancel"))) ImGui.closeCurrentPopup();
+        } finally { ImGui.endPopup(); }
+    }
     private final BlockThumbnail thumbnails = new BlockThumbnail();
     private final Map<String, ImInt> ratios = new HashMap<>();
     private final ImString name = new ImString(200);
@@ -448,6 +491,10 @@ public final class BlockPicker {
                                     if (ImGui.inputInt("##weight", ratio)) ratio.set(Math.clamp(ratio.get(), 1, 100));
                                     if (ImGui.isItemHovered()) ImGui.setTooltip(tr("weight"));
                                     ImGui.sameLine(0f, spacing);
+                                }
+                                if (!draft.get(id).properties().isEmpty()) {
+                                    stateEditor(id,fill);
+                                    ImGui.sameLine(0f,spacing);
                                 }
                                 String blockName = displayNames.getOrDefault(id, id);
                                 String rowLabel = blockName.equals(id)
