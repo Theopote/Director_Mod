@@ -129,12 +129,15 @@ public final class BlockSequenceGenerator {
     private static List<BlockSequenceEntry> generateDefault(List<BlockPos> sourceBlocks, Container container) {
         List<BlockPos> blocks;
         if (sourceBlocks != null && !sourceBlocks.isEmpty()) {
-            blocks = sourceBlocks;
+            blocks = new ArrayList<>(sourceBlocks);
         } else if (container != null) {
             blocks = new ArrayList<>(container.getBlocksView());
         } else {
             blocks = List.of();
         }
+
+        // DIR-054-02: stable order independent of HashSet / ConcurrentHashMap iteration.
+        blocks.sort(Comparator.comparingLong(BlockPos::asLong));
 
         List<BlockSequenceEntry> entries = new ArrayList<>(blocks.size());
         int n = blocks.size();
@@ -185,12 +188,18 @@ public final class BlockSequenceGenerator {
             groups.computeIfAbsent(item.getGroupId(), k -> new ArrayList<>()).add(item);
         }
 
-        // 全局随机种子（用于 GLOBAL_RANDOM / LAYER_RANDOM 的确定性伪随机）
+        // DIR-054-02: translation-invariant seed (extent + count), not absolute world coords.
         long globalSeed = 0;
         if (bbox != null) {
             BlockPos min = bbox.getMin();
             BlockPos max = bbox.getMax();
-            globalSeed = min.asLong() ^ (max.asLong() * 31L) ^ items.size();
+            int sx = max.getX() - min.getX();
+            int sy = max.getY() - min.getY();
+            int sz = max.getZ() - min.getZ();
+            globalSeed = (((long) sx) * 73856093L)
+                    ^ (((long) sy) * 19349663L)
+                    ^ (((long) sz) * 83492791L)
+                    ^ (long) items.size();
         }
 
         for (Map.Entry<Integer, List<BlockSequenceItem>> entry : groups.entrySet()) {
@@ -305,20 +314,45 @@ public final class BlockSequenceGenerator {
                 return new BlockPos(minX, minY, minZ);
             }
             case LAYER_RANDOM -> {
-                // 基于 groupId 的确定性伪随机索引
+                // DIR-054-02: index into a translation-stable ordered list (not HashSet iteration order).
                 long layerSeed = globalSeed ^ (groupId * 7919L);
-                int idx = (int) ((layerSeed & 0x7FFFFFFFL) % groupItems.size());
-                return groupItems.get(idx).getPos();
+                return pickStableRandomPos(groupItems, bbox, layerSeed);
             }
             case GLOBAL_RANDOM -> {
-                // 基于全局种子的确定性伪随机：在所有组间共享同一个逻辑起点
-                // 以 bbox 中心做偏移后选取
-                int idx = (int) ((globalSeed & 0x7FFFFFFFL) % groupItems.size());
-                return groupItems.get(idx).getPos();
+                return pickStableRandomPos(groupItems, bbox, globalSeed);
             }
         }
         // fallback: 第一个方块
         return groupItems.get(0).getPos();
+    }
+
+    /**
+     * Deterministic pick: sort by position relative to bbox min, then index with seed.
+     * Independent of input list / ConcurrentHashMap iteration order.
+     */
+    private static BlockPos pickStableRandomPos(List<BlockSequenceItem> groupItems,
+                                                Container.BoundingBox bbox,
+                                                long seed) {
+        BlockPos origin = bbox != null ? bbox.getMin() : BlockPos.ORIGIN;
+        List<BlockPos> ordered = new ArrayList<>(groupItems.size());
+        for (BlockSequenceItem item : groupItems) {
+            if (item != null && item.getPos() != null) {
+                ordered.add(item.getPos());
+            }
+        }
+        if (ordered.isEmpty()) {
+            return BlockPos.ORIGIN;
+        }
+        ordered.sort(Comparator.comparingLong(pos -> relativePacked(pos, origin)));
+        int idx = (int) ((seed & 0x7FFFFFFFL) % ordered.size());
+        return ordered.get(idx);
+    }
+
+    private static long relativePacked(BlockPos pos, BlockPos origin) {
+        return BlockPos.asLong(
+                pos.getX() - origin.getX(),
+                pos.getY() - origin.getY(),
+                pos.getZ() - origin.getZ());
     }
 
     /**

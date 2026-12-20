@@ -893,7 +893,9 @@ public class TimelineModelPersistence {
                 clipDTO.postAnimationFadeStart = clip.getPostAnimationFadeStart();
                 clipDTO.postAnimationFadeEnabled = clip.isPostAnimationFadeEnabled();
                 clipDTO.postAnimationFadeEnd = clip.getPostAnimationFadeEnd();
-                for (var effect : config.getEffects()) if (effect != null) clipDTO.animationEffects.add(effect.copy());
+                // DIR-054-03: snapshot keeps effect UUID for reproducible particle RNG across save/load.
+                // Paste/edit still uses EffectInstance.copy() (fresh id) elsewhere.
+                for (var effect : config.getEffects()) if (effect != null) clipDTO.animationEffects.add(effect.snapshot());
                 clipDTO.wholeContainerAnimation = config.getWholeContainer().copy();
                 clipDTO.animationDuration = config.getDuration();
                 clipDTO.animationDelay = config.getDelay();
@@ -1395,7 +1397,7 @@ public class TimelineModelPersistence {
                 clip.setPostAnimationFadeEnd(clipDTO.postAnimationFadeEnd);
                 config.clearEffects();
                 if (clipDTO.animationEffects != null)
-                    for (var effect : clipDTO.animationEffects) if (effect != null) config.addEffect(effect.copy());
+                    for (var effect : clipDTO.animationEffects) if (effect != null) config.addEffect(effect.snapshot());
                 config.setDelay(Math.max(0.0f, clipDTO.animationDelay));
                 if (clipDTO.animationEasing != null) {
                     config.setEasing(clipDTO.animationEasing);

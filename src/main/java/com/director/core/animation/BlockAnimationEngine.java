@@ -377,8 +377,10 @@ public final class BlockAnimationEngine {
                 for (var entry : AnimationTransformerFactory.getInstance().defaultsFor(mode).entrySet()) {
                     if (tempParams.get(entry.getKey()) == null) tempParams.put(entry.getKey(), entry.getValue());
                 }
+                // DIR-054-01: callers already pass containerLSB ^ pos; do not XOR pos again
+                // (that cancelled per-block variation and collapsed all blocks to one stream).
                 Random rand = SEED_SOURCE.get();
-                rand.setSeed(randomSeed ^ pos.asLong());
+                rand.setSeed(randomSeed);
                 // Minecraft Random → java.util.Random
                 java.util.Random javaRandom = TRANSFORM_RANDOM.get();
                 javaRandom.setSeed(rand.nextLong());
