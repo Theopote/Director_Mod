@@ -226,11 +226,9 @@ public class BlockAnimationRenderer {
         if (visualState.getMode() == BlockRenderMode.HIDDEN) {
             return;
         }
-
-        // 1.1 NORMAL 且不需要抑制原版渲染：直接交给原版世界网格即可
-        if (visualState.isNormal() && !visualState.shouldSuppressWorldRendering()) {
-            return;
-        }
+        // Note: active handoff bridge entries intentionally use normal() with suppressWorldRendering=false
+        // so chunk rebuilds bake the real block while the bridge covers until upload; completed bridges
+        // have already been filtered out by isCompletedHandoffBridge() above.
 
         // 2. 计算最终 alpha（动画 × 可见性）
         float animAlpha = snapshot.getAlpha();

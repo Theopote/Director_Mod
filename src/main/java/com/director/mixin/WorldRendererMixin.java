@@ -134,6 +134,7 @@ public abstract class WorldRendererMixin {
             boolean thickFog,
             CallbackInfo ci
     ) {
+        com.director.core.animation.WholeContainerRenderSections.getInstance().onRenderFrame(world);
         com.director.core.animation.StaticSectionMeshRenderer.setActiveProjection(projectionMatrix);
         com.director.export.video.VideoRenderPipeline.getInstance().recordProjection(projectionMatrix);
         WorldRenderOverride state = WorldRenderOverride.get();

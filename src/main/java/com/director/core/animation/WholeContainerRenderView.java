@@ -47,6 +47,18 @@ public final class WholeContainerRenderView implements BlockRenderView {
     public boolean cullNeighbors() { return cullNeighbors; }
     public Matrix3f getNormalTransform() { return normalTransform; }
     public BlockPos displayedPosition(BlockPos pos) {
+        if (!worldCoordinates && !cullNeighbors && origin != null) {
+            // Independent per-block animation (may include scale/rotation): translate the block center
+            // without shrinking neighbor offsets into the block's own interior (which breaks light/AO).
+            var center = transform.transformPosition(new Vector3f(0.5f, 0.5f, 0.5f));
+            int dx = pos.getX() - origin.getX();
+            int dy = pos.getY() - origin.getY();
+            int dz = pos.getZ() - origin.getZ();
+            return BlockPos.ofFloored(
+                    origin.getX() + (double) center.x + dx,
+                    origin.getY() + (double) center.y + dy,
+                    origin.getZ() + (double) center.z + dz);
+        }
         var p = worldCoordinates
                 ? transform.transformPosition(new Vector3f(
                         pos.getX() + 0.5f, pos.getY() + 0.5f, pos.getZ() + 0.5f))

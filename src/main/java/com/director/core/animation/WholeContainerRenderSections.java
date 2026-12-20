@@ -24,6 +24,8 @@ import java.util.function.LongPredicate;
 public final class WholeContainerRenderSections {
     private static final WholeContainerRenderSections INSTANCE = new WholeContainerRenderSections();
     private static final int MAX_TRACKED_GENERATIONS = 8192;
+    /** Number of render frames to bridge Sodium's async chunk mesh upload so blocks never blink blank. */
+    private static final int SODIUM_UPLOAD_GRACE_FRAMES = 3;
     private static final boolean SODIUM_LOADED = detectSodium();
 
     private static boolean detectSodium() {
@@ -36,15 +38,30 @@ public final class WholeContainerRenderSections {
 
     private Object world;
     private long generation;
+    private long renderFrameIndex;
     private final Set<Long> pending = new LinkedHashSet<>();
     private final Map<Long, Long> requestedGeneration = new HashMap<>();
     private final Map<Long, Long> uploadedGeneration = new HashMap<>();
+    private final Map<Long, Long> sodiumGraceUntilFrame = new HashMap<>();
 
     public static WholeContainerRenderSections getInstance() { return INSTANCE; }
 
+    public synchronized void onRenderFrame(Object currentWorld) {
+        switchWorld(currentWorld);
+        renderFrameIndex++;
+        if (!sodiumGraceUntilFrame.isEmpty()) {
+            sodiumGraceUntilFrame.values().removeIf(until -> renderFrameIndex >= until);
+        }
+    }
+
     public synchronized void request(Object currentWorld, BlockPos pos) {
         switchWorld(currentWorld);
-        if (SODIUM_LOADED || currentWorld == null || pos == null) return;
+        if (currentWorld == null || pos == null) return;
+        if (SODIUM_LOADED) {
+            long key = ChunkSectionPos.asLong(pos.getX() >> 4, pos.getY() >> 4, pos.getZ() >> 4);
+            sodiumGraceUntilFrame.put(key, renderFrameIndex + SODIUM_UPLOAD_GRACE_FRAMES);
+            return;
+        }
         long gen = ++generation;
         int x = pos.getX() >> 4, y = pos.getY() >> 4, z = pos.getZ() >> 4;
         for (int sx = x - ((pos.getX() & 15) == 0 ? 1 : 0);
@@ -72,6 +89,10 @@ public final class WholeContainerRenderSections {
     public synchronized boolean isSectionPending(Object currentWorld, long sectionKey) {
         switchWorld(currentWorld);
         if (currentWorld == null) return false;
+        if (SODIUM_LOADED) {
+            Long until = sodiumGraceUntilFrame.get(sectionKey);
+            return until != null && renderFrameIndex < until;
+        }
         if (pending.contains(sectionKey)) return true;
         Long req = requestedGeneration.get(sectionKey);
         if (req == null) return false;
@@ -183,6 +204,7 @@ public final class WholeContainerRenderSections {
         pending.clear();
         requestedGeneration.clear();
         uploadedGeneration.clear();
+        sodiumGraceUntilFrame.clear();
         world = nextWorld;
     }
 
@@ -191,6 +213,7 @@ public final class WholeContainerRenderSections {
             pending.clear();
             requestedGeneration.clear();
             uploadedGeneration.clear();
+            sodiumGraceUntilFrame.clear();
             world = currentWorld;
         }
     }
