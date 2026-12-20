@@ -8,14 +8,71 @@ import org.slf4j.LoggerFactory;
 
 import java.lang.reflect.Method;
 
-/** Optional Iris 1.9.x integration; no Iris classes are required to load Director. */
-final class IrisTerrainCompat {
+/**
+ * Optional Iris 1.9.x integration; no Iris classes are required to load Director
+ * (Phase 2.6.5.3-B.3-C, DIR-063-01 / 02 / 03 / 09 / 10).
+ *
+ * <p>Distinguishes absent Iris, shader pack disabled, shader pack active, transient query
+ * failure (with bounded recovery on renderer reload / world switch), and permanent API
+ * incompatibility without per-frame reflection or log spam.</p>
+ */
+public final class IrisTerrainCompat {
     private static final Logger LOGGER = LoggerFactory.getLogger(IrisTerrainCompat.class);
-    private static final boolean IRIS_PRESENT = FabricLoader.getInstance().isModLoaded("iris");
+    static final int MAX_RECOVERY_ATTEMPTS = 3;
+
+    public enum CompatState {
+        NOT_PRESENT,
+        SHADER_DISABLED,
+        SHADER_ACTIVE,
+        TRANSIENT_QUERY_FAILURE,
+        INCOMPATIBLE
+    }
+
+    public record Diagnostics(
+            boolean irisPresent,
+            String irisVersion,
+            boolean shaderPackActive,
+            boolean terrainPipelineMapped,
+            boolean shadowPipelineMapped,
+            CompatState compatibilityState,
+            long pipelineMappingFailures,
+            long shaderQueryFailures,
+            long compatibilityRecoveries) {}
+
+    private static final boolean IRIS_PRESENT = detectIris();
+    private static final String IRIS_VERSION = detectIrisVersion();
     private static final Bridge BRIDGE = discover();
+
     private static boolean queryFailed;
+    private static boolean permanentlyIncompatible;
+    private static int recoveryAttempts;
+    private static boolean lastObservedShaderPackActive;
+    private static boolean terrainPipelineMapped;
+    private static boolean shadowPipelineMapped;
+    private static long pipelineMappingFailures;
+    private static long shaderQueryFailures;
+    private static long compatibilityRecoveries;
 
     private IrisTerrainCompat() {}
+
+    private static boolean detectIris() {
+        try {
+            return FabricLoader.getInstance().isModLoaded("iris");
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static String detectIrisVersion() {
+        if (!IRIS_PRESENT) return "absent";
+        try {
+            return FabricLoader.getInstance().getModContainer("iris")
+                    .map(c -> c.getMetadata().getVersion().getFriendlyString())
+                    .orElse("unknown");
+        } catch (Throwable ignored) {
+            return "unknown";
+        }
+    }
 
     private static Bridge discover() {
         if (!IRIS_PRESENT) return null;
@@ -23,40 +80,136 @@ final class IrisTerrainCompat {
             return new Bridge(Class.forName("net.irisshaders.iris.api.v0.IrisApi"),
                     Class.forName("net.irisshaders.iris.pipeline.IrisPipelines"));
         } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
-            LOGGER.warn("[Director] Iris terrain integration unavailable; using native translucent pipelines", e);
+            permanentlyIncompatible = true;
+            LOGGER.warn("[Director] Iris {} terrain integration unavailable; using native translucent pipelines",
+                    IRIS_VERSION, e);
             return null;
         }
     }
 
     static RenderPipeline terrain(RenderPipeline pipeline) {
         if (!IRIS_PRESENT) return pipeline;
-        if (BRIDGE == null) return RenderPipelines.TRANSLUCENT;
+        if (BRIDGE == null) {
+            pipelineMappingFailures++;
+            return RenderPipelines.TRANSLUCENT;
+        }
         return terrain(pipeline, BRIDGE);
     }
 
     static RenderPipeline terrain(RenderPipeline pipeline, Bridge bridge) {
         try {
             // Iris 1.9.7's public assignPipeline only assigns the main pass. copyPipeline
-            // inherits both main and shadow mappings while preserving our blend/depth state.
+            // copies both coreShaderMap (main) and coreShaderMapShadow (shadow) while preserving
+            // Director's custom blend/depth state.
             bridge.copy(RenderPipelines.TRANSLUCENT, pipeline);
+            terrainPipelineMapped = true;
+            shadowPipelineMapped = true;
             return pipeline;
         } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
-            LOGGER.warn("[Director] Could not map {} into Iris; using native translucent pipeline",
-                    pipeline.getLocation(), e);
+            pipelineMappingFailures++;
+            if (!pipeline.isWriteDepth()) {
+                LOGGER.warn("[Director] Could not map {} (depthWrite=false) into Iris; falling back to native "
+                                + "TRANSLUCENT (depthWrite=true degraded semantic)",
+                        pipeline.getLocation(), e);
+            } else {
+                LOGGER.warn("[Director] Could not map {} into Iris; using native translucent pipeline",
+                        pipeline.getLocation(), e);
+            }
             return RenderPipelines.TRANSLUCENT;
         }
     }
 
-    static boolean shaderPackInUse() {
+    public static boolean shaderPackInUse() {
         if (!IRIS_PRESENT) return false;
-        if (BRIDGE == null || queryFailed) return true;
-        try {
-            return BRIDGE.shaderPackInUse();
-        } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
-            queryFailed = true;
-            LOGGER.warn("[Director] Could not query Iris shader state; disabling custom tiled terrain shaders", e);
+        return queryShaderPackInUse(BRIDGE);
+    }
+
+    /** Package-visible query entry for deterministic transient-failure and recovery testing. */
+    static boolean queryShaderPackInUse(Bridge bridge) {
+        if (bridge == null || permanentlyIncompatible) {
+            lastObservedShaderPackActive = true;
             return true;
         }
+        if (queryFailed) {
+            lastObservedShaderPackActive = true;
+            return true;
+        }
+        try {
+            boolean active = bridge.shaderPackInUse();
+            if (recoveryAttempts > 0) {
+                compatibilityRecoveries++;
+                recoveryAttempts = 0;
+            }
+            lastObservedShaderPackActive = active;
+            return active;
+        } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
+            shaderQueryFailures++;
+            queryFailed = true;
+            if (recoveryAttempts >= MAX_RECOVERY_ATTEMPTS) {
+                permanentlyIncompatible = true;
+                LOGGER.warn("[Director] Iris shader state query failed after {} recoveries; locking conservative fallback",
+                        MAX_RECOVERY_ATTEMPTS, e);
+            } else {
+                LOGGER.warn("[Director] Could not query Iris shader state (attempt {}/{}); "
+                                + "using conservative fallback until next renderer reload/world switch",
+                        recoveryAttempts + 1, MAX_RECOVERY_ATTEMPTS + 1, e);
+            }
+            lastObservedShaderPackActive = true;
+            return true;
+        }
+    }
+
+    /**
+     * DIR-063-01 / DIR-063-09: Called on verified renderer lifecycle events (F3+R resource reload
+     * or world switch) to allow bounded recovery from a transient Iris query failure without
+     * per-frame reflection or log spam.
+     */
+    public static void onRendererLifecycleReset() {
+        if (queryFailed && !permanentlyIncompatible) {
+            if (recoveryAttempts < MAX_RECOVERY_ATTEMPTS) {
+                recoveryAttempts++;
+                queryFailed = false;
+            } else {
+                permanentlyIncompatible = true;
+            }
+        }
+    }
+
+    public static CompatState compatibilityState() {
+        if (!IRIS_PRESENT) return CompatState.NOT_PRESENT;
+        return computeCompatState(BRIDGE != null);
+    }
+
+    static CompatState computeCompatState(boolean bridgePresent) {
+        if (!bridgePresent || permanentlyIncompatible) return CompatState.INCOMPATIBLE;
+        if (queryFailed) return CompatState.TRANSIENT_QUERY_FAILURE;
+        return lastObservedShaderPackActive ? CompatState.SHADER_ACTIVE : CompatState.SHADER_DISABLED;
+    }
+
+    public static Diagnostics diagnostics() {
+        return new Diagnostics(
+                IRIS_PRESENT,
+                IRIS_VERSION,
+                IRIS_PRESENT && lastObservedShaderPackActive,
+                terrainPipelineMapped,
+                shadowPipelineMapped,
+                compatibilityState(),
+                pipelineMappingFailures,
+                shaderQueryFailures,
+                compatibilityRecoveries);
+    }
+
+    /** Test-only reset helper. */
+    static void resetStateForTest() {
+        queryFailed = false;
+        permanentlyIncompatible = false;
+        recoveryAttempts = 0;
+        lastObservedShaderPackActive = false;
+        terrainPipelineMapped = false;
+        shadowPipelineMapped = false;
+        pipelineMappingFailures = 0L;
+        shaderQueryFailures = 0L;
+        compatibilityRecoveries = 0L;
     }
 
     /** Resolve once; pipeline creation and one query per overlay pass use cached methods. */

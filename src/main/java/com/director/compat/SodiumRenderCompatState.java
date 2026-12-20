@@ -208,16 +208,17 @@ public final class SodiumRenderCompatState {
 
     public static String adapterSummary() {
         return formatFlags(blockRendererApplied, occlusionCacheApplied, fluidRendererApplied,
-                lightDataAccessApplied, levelSliceApplied);
+                lightDataAccessApplied, levelSliceApplied, sectionManagerApplied, uploadAckApplied);
     }
 
     public static String confirmedSummary() {
         return formatFlags(blockRendererConfirmed, occlusionCacheConfirmed, fluidRendererConfirmed,
-                lightDataAccessConfirmed, levelSliceConfirmed);
+                lightDataAccessConfirmed, levelSliceConfirmed, sectionManagerConfirmed, uploadAckConfirmed);
     }
 
-    private static String formatFlags(boolean block, boolean occlusion, boolean fluid, boolean light, boolean slice) {
-        if (!block && !occlusion && !fluid && !light && !slice) {
+    private static String formatFlags(boolean block, boolean occlusion, boolean fluid, boolean light,
+                                      boolean slice, boolean sectionMgr, boolean uploadAck) {
+        if (!block && !occlusion && !fluid && !light && !slice && !sectionMgr && !uploadAck) {
             return "none";
         }
         StringBuilder sb = new StringBuilder();
@@ -226,6 +227,8 @@ public final class SodiumRenderCompatState {
         appendFlag(sb, fluid, "fluid");
         appendFlag(sb, light, "light");
         appendFlag(sb, slice, "slice");
+        appendFlag(sb, sectionMgr, "sectionMgr");
+        appendFlag(sb, uploadAck, "uploadAck");
         return sb.toString();
     }
 

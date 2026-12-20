@@ -55,6 +55,7 @@ public abstract class WorldRendererMixin {
         com.director.core.container.visibility.ClientSectionInvalidation.getInstance().reset(nextWorld);
         com.director.core.container.visibility.BlockVisualStateManager.getInstance().onClientWorldChanged(
                 nextWorld, nextWorld == null ? null : nextWorld.getRegistryKey());
+        com.director.core.animation.IrisTerrainCompat.onRendererLifecycleReset();
     }
 
     @Inject(method = "reload()V", at = @At("HEAD"))
@@ -62,6 +63,7 @@ public abstract class WorldRendererMixin {
         com.director.core.animation.StaticSectionMeshRenderer.release();
         com.director.core.animation.WholeContainerRenderSections.getInstance().reset(world);
         com.director.core.container.visibility.ClientSectionInvalidation.getInstance().reset(world);
+        com.director.core.animation.IrisTerrainCompat.onRendererLifecycleReset();
     }
 
     @Inject(method = "scheduleChunkRender(IIIZ)V", at = @At("HEAD"))
