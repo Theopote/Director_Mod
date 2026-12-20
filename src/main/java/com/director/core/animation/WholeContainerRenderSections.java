@@ -197,6 +197,12 @@ public final class WholeContainerRenderSections {
 
     public synchronized int pendingCount(Object currentWorld) {
         switchWorld(currentWorld);
+        if (SODIUM_LOADED) {
+            if (!sodiumGraceUntilFrame.isEmpty()) {
+                sodiumGraceUntilFrame.values().removeIf(until -> renderFrameIndex >= until);
+            }
+            return sodiumGraceUntilFrame.size();
+        }
         return pending.size();
     }
 

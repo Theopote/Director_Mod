@@ -217,6 +217,7 @@ public class TimelineClipBlockController {
         stableFramesByContainer.remove(container.getId());
         wholeRenderCacheByContainer.remove(container.getId());
         perBlockRenderCacheByContainer.remove(container.getId());
+        settledScanWatermarkByContainer.remove(container.getId());
         lastVisualParamsByContainerId.remove(container.getId());
         if (TimelineSamplingContext.current().isPreview()) resetPerBlockEffects();
     }
@@ -557,6 +558,7 @@ public class TimelineClipBlockController {
             stableFramesByContainer.remove(container.getId());
             wholeRenderCacheByContainer.remove(container.getId());
             perBlockRenderCacheByContainer.remove(container.getId());
+            settledScanWatermarkByContainer.remove(container.getId());
             lastFrameVisibleBlocks.remove(container.getId());
             lastFrameWorldBlocks.remove(container.getId());
             lastVisualParamsByContainerId.remove(container.getId());
@@ -663,10 +665,7 @@ public class TimelineClipBlockController {
         if (model.isScrubbing()) return true;
         if (!containersNeedingRetry.isEmpty()) return true;
         if (worldHandoffPending || TimelinePlacementBudget.isCatchUp()) return true;
-        MinecraftClient clientForHandoff = MinecraftClient.getInstance();
-        if (clientForHandoff != null && clientForHandoff.world != null
-                && com.director.core.animation.WholeContainerRenderSections.getInstance()
-                .pendingCount(clientForHandoff.world) > 0) {
+        if (hasPendingHandoffSections()) {
             return true;
         }
         var sectionChanges = com.director.core.container.visibility.ClientSectionInvalidation.getInstance();
@@ -682,12 +681,8 @@ public class TimelineClipBlockController {
         if (gateHash != lastBlockTrackGateHash) return true;
 
         float currentTime = model.getCurrentTime();
-        if (hasActiveCameraOcclusionFade(model, currentTime)) {
-            BlockOcclusionResolver.CameraView cam = resolveOcclusionCameraView();
-            long sig = cam != null ? cam.quantizedSignature() : Long.MIN_VALUE;
-            if (sig != lastOcclusionCameraSignature) {
-                return true;
-            }
+        if (cameraOcclusionSignatureChanged(model, currentTime)) {
+            return true;
         }
         if (playing) {
             // Stable playback buckets retain their render entries and do no set diff or sampling.
@@ -942,13 +937,15 @@ public class TimelineClipBlockController {
             lastHandledSectionRevision = sectionRevision;
         }
 
-        // Must match needsClipBlockUpdate gate checks — mute/visible/locked wake must not early-return (DIR-029-01).
+        // Must match needsClipBlockUpdate gate checks — mute/visible/locked/handoff/camera wake must not early-return (DIR-029-01 / DIR-056-02).
         if (preview && !playing
                 && !scrubbing
                 && playing == lastObservedPlaying
                 && !previewResyncPending
                 && !previewTimeChanged
                 && !worldHandoffPending
+                && !hasPendingHandoffSections()
+                && !cameraOcclusionSignatureChanged(activeModel, currentTime)
                 && !TimelinePlacementBudget.isCatchUp()
                 && sectionRevision == lastHandledSectionRevision
                 && timelineRevision == lastHandledRevision
@@ -2435,6 +2432,22 @@ public class TimelineClipBlockController {
         return cameraViewOverrideForTesting != null
                 ? cameraViewOverrideForTesting
                 : BlockOcclusionResolver.CameraView.fromMinecraftClient();
+    }
+
+    private boolean hasPendingHandoffSections() {
+        MinecraftClient client = MinecraftClient.getInstance();
+        return client != null && client.world != null
+                && com.director.core.animation.WholeContainerRenderSections.getInstance()
+                .pendingCount(client.world) > 0;
+    }
+
+    private boolean cameraOcclusionSignatureChanged(TimelineModel model, float currentTime) {
+        if (!hasActiveCameraOcclusionFade(model, currentTime)) {
+            return false;
+        }
+        BlockOcclusionResolver.CameraView cam = resolveOcclusionCameraView();
+        long sig = cam != null ? cam.quantizedSignature() : Long.MIN_VALUE;
+        return sig != lastOcclusionCameraSignature;
     }
 
     private boolean hasActiveCameraOcclusionFade(TimelineModel model, float currentTime) {
