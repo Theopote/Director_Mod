@@ -132,6 +132,8 @@ public class TimelineClipBlockController {
     /** Mute/visible/locked fingerprint so mute flips wake one update without model notify (DIR-028-R02). */
     private long lastBlockTrackGateHash = Long.MIN_VALUE;
     private float lastHandledPreviewTime = Float.NaN;
+    /** Active sampling time during update() (covers paused at t=0 and EXPORT; DIR-060-02). */
+    private float activeUpdateSamplingTime = Float.NaN;
     private boolean timelineDrivingPaused = true;
     private long lastOcclusionCameraSignature = Long.MIN_VALUE;
     private BlockOcclusionResolver.CameraView cameraViewOverrideForTesting = null;
@@ -711,8 +713,9 @@ public class TimelineClipBlockController {
     private Set<TimelineClip> collectActiveModelClips() {
         TimelineModel model = resolveActiveModel();
         if (model == null) return Collections.emptySet();
-        float now = model.getCurrentTime();
-        boolean hasActivePlayhead = model.isPlaying() || now > 0f;
+        boolean inUpdate = Float.isFinite(activeUpdateSamplingTime);
+        float now = inUpdate ? activeUpdateSamplingTime : model.getCurrentTime();
+        boolean hasActivePlayhead = inUpdate || model.isPlaying() || now > 0f;
         if (!hasActivePlayhead) return Collections.emptySet();
         Set<TimelineClip> active = Collections.newSetFromMap(new IdentityHashMap<>());
         for (TimelineTrack track : model.getAllTracks()) {
@@ -1204,6 +1207,8 @@ public class TimelineClipBlockController {
 
         BlockVisualStateManager visualStateManager = BlockVisualStateManager.getInstance();
         PreviewFrameState savedPreviewState = preview ? null : new PreviewFrameState();
+        float prevActiveUpdateSamplingTime = activeUpdateSamplingTime;
+        activeUpdateSamplingTime = currentTime;
 
         try {
             runFrame(() -> {
@@ -1787,6 +1792,7 @@ public class TimelineClipBlockController {
             });
             if (preview) previewResyncPending = false;
         } finally {
+            activeUpdateSamplingTime = prevActiveUpdateSamplingTime;
             if (savedPreviewState != null) {
                 savedPreviewState.restore();
                 previewResyncPending = true;

@@ -1010,9 +1010,12 @@ public class BlockVisualStateManager {
                     VisualSnapshot snap = entry.getValue();
                     if (snap == null || snap.state() == null) {
                         removeVisual(key, checkpoint.owner, false);
+                    } else if (snap.previousOwner() != null) {
+                        setBlockState(key, snap.state(), snap.previousOwner());
                     } else {
-                        UUID restoreOwner = snap.previousOwner() != null ? snap.previousOwner() : checkpoint.owner;
-                        setBlockState(key, snap.state(), restoreOwner);
+                        // DIR-060-01: Preserve original unowned visual state without reassigning ownership.
+                        releaseOwner(key, checkpoint.owner, true);
+                        setBlockState(key, snap.state(), null);
                     }
                 }
             }
