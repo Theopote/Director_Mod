@@ -80,6 +80,16 @@ public final class WholeContainerAnimation {
 
     public static Frame sample(ClipAnimationConfig config, float clipStart, float clipEnd,
                                float time, boolean exit) {
+        // DIR-051-01: keep whole-container sampling finite and ordered (matches per-block engine).
+        if (!Float.isFinite(clipStart)) clipStart = 0f;
+        if (!Float.isFinite(clipEnd)) clipEnd = clipStart;
+        if (clipEnd < clipStart) {
+            float swap = clipStart;
+            clipStart = clipEnd;
+            clipEnd = swap;
+        }
+        if (!Float.isFinite(time)) time = clipStart;
+
         Window window = window(config, clipStart, clipEnd);
         float start = window.start(), end = window.end();
         if (time < start) return stationary(exit, 0);

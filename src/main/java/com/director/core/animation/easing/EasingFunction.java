@@ -48,7 +48,12 @@ public enum EasingFunction {
      * 应用缓动函数
      */
     public float apply(float t) {
-        t = Math.max(0.0f, Math.min(1.0f, t));
+        // DIR-051-01: Math.max/min do not sanitize NaN; treat non-finite as t=0.
+        if (!Float.isFinite(t)) {
+            t = 0.0f;
+        } else {
+            t = Math.max(0.0f, Math.min(1.0f, t));
+        }
 
         return switch (this) {
             case LINEAR -> t;

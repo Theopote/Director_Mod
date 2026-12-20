@@ -167,6 +167,19 @@ public final class BlockAnimationEngine {
             float clipStart, float clipEnd, float now, long randomSeed, boolean emitEffects) {
         BlockAnimationSnapshot snapshot = new BlockAnimationSnapshot(pos, state);
 
+        // DIR-051-01: reject non-finite timeline inputs so progress/easing never see NaN/Infinity.
+        // TimelineModel already clamps the playhead; this guards direct/engine callers.
+        if (!Float.isFinite(clipStart)) clipStart = 0f;
+        if (!Float.isFinite(clipEnd)) clipEnd = clipStart;
+        if (clipEnd < clipStart) {
+            float swap = clipStart;
+            clipStart = clipEnd;
+            clipEnd = swap;
+        }
+        if (!Float.isFinite(now)) {
+            now = clipStart;
+        }
+
         // ===== 0. 无配置：纯瞬时渲染 =====
         if (config == null) {
             if (now >= clipStart) {
