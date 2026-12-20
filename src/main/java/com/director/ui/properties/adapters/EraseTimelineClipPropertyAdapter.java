@@ -89,7 +89,8 @@ public class EraseTimelineClipPropertyAdapter implements IPropertyAdapter<Timeli
         boolean wholeContainer = config != null && config.isWholeContainer();
         List<EffectInstance> effects = config != null
                 ? config.getEffects() : Collections.emptyList();
-        TimelineClipPropertyUi.SectionFilter section = propertyUi.renderSectionFilterBar(clip, effects.size());
+        TimelineClipPropertyUi.SectionFilter section = propertyUi.renderSectionFilterBar(
+                clip, effects.size(), TimelineClipUiVariant.DEMOLITION);
 
         boolean trackLocked = clip.getParentTrack() != null && clip.getParentTrack().isLocked();
         if (trackLocked) {
@@ -127,11 +128,11 @@ public class EraseTimelineClipPropertyAdapter implements IPropertyAdapter<Timeli
         }
 
         if (section == TimelineClipPropertyUi.SectionFilter.ALL || section == TimelineClipPropertyUi.SectionFilter.BASIC) {
-            boolean defaultOpenFade = clip.isAutoFadePreviousClips() || clip.isPostAnimationFadeEnabled();
+            boolean defaultOpenFade = clip.isAutoFadePreviousClips();
             if (Card.begin("erase_timeline_clip.fade",
-                    com.director.i18n.DirectorI18n.translate("gui.director.properties.clip.section_fade"),
+                    com.director.i18n.DirectorI18n.translate("gui.director.properties.clip.occlusion_fade_subheading"),
                     defaultOpenFade)) {
-                modified |= propertyUi.renderFadeAndVisibilitySection(clip);
+                modified |= propertyUi.renderFadeAndVisibilitySection(clip, TimelineClipUiVariant.DEMOLITION);
             }
             Card.end();
         }

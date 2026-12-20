@@ -87,10 +87,11 @@ public class TimelineClipPropertyUi {
     /**
      * 渲染顶部紧凑片段摘要条：关联容器名 + 定位容器按钮 + 起止时间与模式徽章。
      */
-    private void renderClipSummaryStrip(TimelineClip clip) {
+    private void renderClipSummaryStrip(TimelineClip clip, TimelineClipUiVariant variant) {
         if (clip == null) {
             return;
         }
+        boolean demolition = variant == TimelineClipUiVariant.DEMOLITION;
         var config = clip.getAnimationConfigForEditing();
         boolean wholeContainer = config != null && config.isWholeContainer();
         com.director.core.container.Container container = null;
@@ -112,8 +113,12 @@ public class TimelineClipPropertyUi {
         float spx = ImGui.getStyle().getItemSpacing().x;
         float rowRightX = ImGui.getCursorPosX() + ImGui.getContentRegionAvailX();
 
+        String kindBadge = com.director.i18n.DirectorI18n.translate(demolition
+                ? "gui.director.properties.clip.badge_demolition"
+                : "gui.director.properties.clip.badge_build");
+
         ImGui.alignTextToFramePadding();
-        ImGui.text(Icons.CONTAINER + " " + title);
+        ImGui.text(Icons.CONTAINER + " [" + kindBadge + "] " + title);
         if (container != null) {
             final com.director.core.container.Container targetContainer = container;
             ImGui.sameLine(Math.max(ImGui.getCursorPosX() + spx, rowRightX - btnSize));
@@ -143,7 +148,11 @@ public class TimelineClipPropertyUi {
      * 渲染顶部紧凑分区切换条（全部 / 基础 / 序列 / 动画 / 特效），减少长属性面板的滚动负担。
      */
     SectionFilter renderSectionFilterBar(TimelineClip clip, int effectCount) {
-        renderClipSummaryStrip(clip);
+        return renderSectionFilterBar(clip, effectCount, TimelineClipUiVariant.CONTAINER);
+    }
+
+    SectionFilter renderSectionFilterBar(TimelineClip clip, int effectCount, TimelineClipUiVariant variant) {
+        renderClipSummaryStrip(clip, variant);
         boolean wholeContainer = clip != null
                 && clip.getAnimationConfigForEditing() != null
                 && clip.getAnimationConfigForEditing().isWholeContainer();
@@ -395,12 +404,16 @@ public class TimelineClipPropertyUi {
 
     /**
      * 渲染独立的「淡化与透视」卡片内容（遮挡透视 + 动画后淡化），默认折叠以保持首屏整洁。
+     * 拆除片段播完后不留方块，仅保留「淡化前方已建容器」，隐藏无意义的「允许被后续片段淡化」与「动画后淡化」。
      */
-    boolean renderFadeAndVisibilitySection(TimelineClip clip) {
+    boolean renderFadeAndVisibilitySection(TimelineClip clip, TimelineClipUiVariant variant) {
         boolean modified = false;
+        boolean demolition = variant == TimelineClipUiVariant.DEMOLITION;
         ClipAnimationConfig config = clip.getAnimationConfigForEditing();
 
-        UITheme.subheading(com.director.i18n.DirectorI18n.translate("gui.director.properties.clip.occlusion_fade_subheading"));
+        if (!demolition) {
+            UITheme.subheading(com.director.i18n.DirectorI18n.translate("gui.director.properties.clip.occlusion_fade_subheading"));
+        }
 
         ImBoolean autoFade = new ImBoolean(clip.isAutoFadePreviousClips());
         PropertyRow.label(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.BASIC_AUTO_FADE_PREVIOUS));
@@ -431,6 +444,10 @@ public class TimelineClipPropertyUi {
             if (ImGui.isItemHovered()) {
                 ImGui.setTooltip(com.director.i18n.DirectorI18n.translate("gui.director.properties.clip.auto_fade_only_occluding_tooltip"));
             }
+        }
+
+        if (demolition) {
+            return modified;
         }
 
         if (config != null) {

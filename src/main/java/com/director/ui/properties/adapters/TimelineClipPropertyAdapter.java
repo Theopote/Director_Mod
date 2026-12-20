@@ -95,7 +95,8 @@ public class TimelineClipPropertyAdapter implements IPropertyAdapter<TimelineCli
         boolean wholeContainer = config != null && config.isWholeContainer();
         List<EffectInstance> effects = config != null ? config.getEffects()
                 : java.util.Collections.emptyList();
-        TimelineClipPropertyUi.SectionFilter section = propertyUi.renderSectionFilterBar(clip, effects.size());
+        TimelineClipPropertyUi.SectionFilter section = propertyUi.renderSectionFilterBar(
+                clip, effects.size(), TimelineClipUiVariant.CONTAINER);
 
         TimelineTrack parentTrack = clip.getParentTrack();
         boolean trackLocked = parentTrack != null && parentTrack.isLocked();
@@ -138,7 +139,7 @@ public class TimelineClipPropertyAdapter implements IPropertyAdapter<TimelineCli
             if (Card.begin("timeline_clip.section_fade",
                     com.director.i18n.DirectorI18n.translate("gui.director.properties.clip.section_fade"),
                     defaultOpenFade)) {
-                modified |= propertyUi.renderFadeAndVisibilitySection(clip);
+                modified |= propertyUi.renderFadeAndVisibilitySection(clip, TimelineClipUiVariant.CONTAINER);
             }
             Card.end();
         }
