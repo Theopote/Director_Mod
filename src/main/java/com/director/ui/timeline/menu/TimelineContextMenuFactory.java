@@ -193,14 +193,33 @@ public class TimelineContextMenuFactory {
             return builder.build();
         }
 
-        // ⭐ 容器片段和其他片段：完整菜单
-        builder.command(tr(DirectorLang.Timeline.ContextMenu.DUPLICATE_CLIP), new DuplicateClipCommand(model, track, clip), "Ctrl+D")
-               .item(tr(DirectorLang.Timeline.ContextMenu.DELETE_CLIP), () -> deleteClipAndClearSelection(deleteCmd, clip), "Del");
-        appendSplit(builder, clip);
+        // ⭐ 容器片段（DIR-053-02）：移除无效的"复制片段"，改为"复制片段属性 / 粘贴片段属性"
+        boolean isContainerTrack = track.getType() == TrackType.CONTAINER || containerId != null;
+        boolean locked = track.isLocked();
+        if (isContainerTrack) {
+            var clipboard = com.director.ui.timeline.state.ClipboardManager.getInstance();
+            builder.item(tr("gui.director.timeline.context.copy_clip_properties"),
+                    () -> clipboard.copyContainerClipProperties(clip),
+                    "Ctrl+C")
+                   .command(tr("gui.director.timeline.context.paste_clip_properties"),
+                    new com.director.ui.timeline.commands.PasteClipPropertiesCommand(
+                            model, track, clip, clipboard.getContainerClipProperties()),
+                    "Ctrl+V",
+                    !locked && clipboard.hasContainerClipProperties())
+                   .separator()
+                   .item(tr(DirectorLang.Timeline.ContextMenu.DELETE_CLIP),
+                    () -> deleteClipAndClearSelection(deleteCmd, clip),
+                    "Del",
+                    !locked);
+        } else {
+            builder.command(tr(DirectorLang.Timeline.ContextMenu.DUPLICATE_CLIP), new DuplicateClipCommand(model, track, clip), "Ctrl+D", !locked)
+                   .item(tr(DirectorLang.Timeline.ContextMenu.DELETE_CLIP), () -> deleteClipAndClearSelection(deleteCmd, clip), "Del", !locked);
+            appendSplit(builder, clip);
+        }
         builder.separator()
-               .command(tr(DirectorLang.Timeline.ContextMenu.SET_DURATION_1S), new SetClipLengthCommand(model, clip, 1.0f))
-               .command(tr(DirectorLang.Timeline.ContextMenu.SET_DURATION_2S), new SetClipLengthCommand(model, clip, 2.0f))
-               .command(tr(DirectorLang.Timeline.ContextMenu.SET_DURATION_5S), new SetClipLengthCommand(model, clip, 5.0f))
+               .command(tr(DirectorLang.Timeline.ContextMenu.SET_DURATION_1S), new SetClipLengthCommand(model, clip, 1.0f), null, !locked)
+               .command(tr(DirectorLang.Timeline.ContextMenu.SET_DURATION_2S), new SetClipLengthCommand(model, clip, 2.0f), null, !locked)
+               .command(tr(DirectorLang.Timeline.ContextMenu.SET_DURATION_5S), new SetClipLengthCommand(model, clip, 5.0f), null, !locked)
                .separator();
 
         // ⭐ 新增：容器片段的"生成音频"菜单项
@@ -213,19 +232,19 @@ public class TimelineContextMenuFactory {
                     // 刷新面板显示
                     panel.onDataChanged();
                 }
-            });
+            }, null, !locked);
             builder.separator();
         }
 
         if (panel != null) {
-            builder.item(tr(DirectorLang.Timeline.ContextMenu.RENAME_CLIP), () -> panel.requestClipRename(clip));
-            builder.item(tr(DirectorLang.Timeline.ContextMenu.BIND_CONTAINER), () -> panel.requestClipContainerBinding(clip));
+            builder.item(tr(DirectorLang.Timeline.ContextMenu.RENAME_CLIP), () -> panel.requestClipRename(clip), null, !locked);
+            builder.item(tr(DirectorLang.Timeline.ContextMenu.BIND_CONTAINER), () -> panel.requestClipContainerBinding(clip), null, !locked);
         }
 
         builder.command(tr(DirectorLang.Timeline.ContextMenu.UNBIND_CONTAINER),
                 new BindClipToContainerCommand(model, clip, null, null),
                 null,
-                containerId != null);
+                !locked && containerId != null);
 
         return builder.build();  // ⭐⭐ 修复：使用 build() 而不是 open()，由 openContextMenuForHit 统一打开
     }

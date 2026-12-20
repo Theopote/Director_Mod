@@ -22,6 +22,7 @@ public final class ClipboardManager {
     }
     
     private TimelineClip clip;
+    private ContainerClipPropertiesSnapshot containerClipProperties;
     private TimelineClip cutSource;
     private TimelineModel cutSourceModel;
     private boolean isCut;
@@ -70,6 +71,44 @@ public final class ClipboardManager {
         LOGGER.info("[Timeline] 剪切片段: {}", clip.getLabel());
     }
 
+    public static boolean isContainerClip(TimelineClip clip) {
+        if (clip == null) {
+            return false;
+        }
+        if (clip instanceof com.director.timeline.model.audio.AudioTimelineClip
+                || clip instanceof com.director.lighting.LightTimelineClip
+                || clip instanceof com.director.core.voxel.VoxelClip
+                || clip instanceof com.director.timeline.model.entity.EntityTimelineClip) {
+            return false;
+        }
+        if (clip.getBoundContainerId() != null) {
+            return true;
+        }
+        TimelineTrack parent = clip.getParentTrack();
+        return parent != null && parent.getType() == TrackType.CONTAINER;
+    }
+
+    /** DIR-053-02: Copy whitelisted animation/fade/effect properties of a container clip. */
+    public void copyContainerClipProperties(TimelineClip sourceClip) {
+        if (sourceClip == null) {
+            return;
+        }
+        this.containerClipProperties = ContainerClipPropertiesSnapshot.capture(sourceClip);
+        LOGGER.info("[Timeline] 已复制容器片段属性: {}", sourceClip.getLabel());
+    }
+
+    public boolean hasContainerClipProperties() {
+        return containerClipProperties != null;
+    }
+
+    public ContainerClipPropertiesSnapshot getContainerClipProperties() {
+        return containerClipProperties != null ? containerClipProperties.copy() : null;
+    }
+
+    public void clearContainerClipProperties() {
+        containerClipProperties = null;
+    }
+
     /**
      * 复制片段
      */
@@ -78,6 +117,11 @@ public final class ClipboardManager {
     }
     public void copy(TimelineClip clip,TimelineModel model) {
         if (clip == null) {
+            return;
+        }
+        // DIR-053-02: Container clips never duplicate via Ctrl+C; copy their whitelisted properties instead.
+        if (isContainerClip(clip)) {
+            copyContainerClipProperties(clip);
             return;
         }
         captureLight(clip,model);
@@ -138,6 +182,19 @@ public final class ClipboardManager {
      * 粘贴片段（自动选择目标轨道）
      */
     public void paste(TimelineModel model) {
+        if (model == null) {
+            return;
+        }
+        // DIR-053-02: When a container clip is selected and property clipboard is populated,
+        // Ctrl+V pastes whitelisted properties instead of attempting to duplicate a container clip.
+        TimelineClip selected = model.getSelectedClip();
+        if (selected != null && isContainerClip(selected) && hasContainerClipProperties() && !isCut) {
+            TimelineTrack track = model.findTrackForClip(selected);
+            var cmd = new com.director.ui.timeline.commands.PasteClipPropertiesCommand(
+                    model, track, selected, getContainerClipProperties());
+            com.director.ui.timeline.commands.TimelineCommandBridge.execute(cmd);
+            return;
+        }
         if (!hasClip()) {
             return;
         }
