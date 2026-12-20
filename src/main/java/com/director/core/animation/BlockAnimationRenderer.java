@@ -18,6 +18,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -73,6 +74,31 @@ public class BlockAnimationRenderer {
             LOGGER.trace("[BlockAnimationRenderer] renderEntries called with {} entries", entries.size());
         }
 
+        var handoffSections = WholeContainerRenderSections.getInstance();
+        // DIR-055-R1-02: Drop settled handoff bridge entries whose section mesh has already been
+        // uploaded earlier in this render frame, preventing any 1-frame double draw with real terrain.
+        Collection<BlockVisualStateManager.RenderEntry> activeEntries = entries;
+        List<BlockVisualStateManager.RenderEntry> filtered = null;
+        for (var entry : entries) {
+            if (isCompletedHandoffBridge(world, entry, handoffSections)) {
+                if (filtered == null) {
+                    filtered = new ArrayList<>(entries.size());
+                    for (var prev : entries) {
+                        if (prev == entry) break;
+                        filtered.add(prev);
+                    }
+                }
+            } else if (filtered != null) {
+                filtered.add(entry);
+            }
+        }
+        if (filtered != null) {
+            if (filtered.isEmpty()) {
+                return;
+            }
+            activeEntries = filtered;
+        }
+
         Vec3d cameraPos = MinecraftClient.getInstance().gameRenderer != null
                 && MinecraftClient.getInstance().gameRenderer.getCamera() != null
                         ? MinecraftClient.getInstance().gameRenderer.getCamera().getPos()
@@ -81,7 +107,7 @@ public class BlockAnimationRenderer {
         Map<TimelineClip, WholeContainerRenderView> views = new IdentityHashMap<>();
         Map<TimelineClip, Map<BlockPos, BlockState>> staticAssemblies = new IdentityHashMap<>();
         Map<TimelineClip, WholeContainerRenderView> staticViews = new IdentityHashMap<>();
-        for (var entry : entries) {
+        for (var entry : activeEntries) {
             if (entry != null && entry.pos() != null && entry.clip() != null
                     && entry.clip().getAnimationConfigForEditing() != null && entry.clip().getAnimationConfigForEditing().isWholeContainer()
                     && entry.overrideSnapshot() != null && entry.overrideSnapshot().getSharedWorldTransform() != null
@@ -93,7 +119,7 @@ public class BlockAnimationRenderer {
         for (var group : staticAssemblies.entrySet())
             staticViews.put(group.getKey(), new WholeContainerRenderView(world, group.getValue(),
                     group.getValue().keySet().iterator().next(), new org.joml.Matrix4f()));
-        for (var entry : entries) {
+        for (var entry : activeEntries) {
             if (entry == null || entry.pos() == null || entry.overrideSnapshot() == null
                     || !assemblies.containsKey(entry.clip()) || views.containsKey(entry.clip())) continue;
             var snapshot = entry.overrideSnapshot();
@@ -110,11 +136,11 @@ public class BlockAnimationRenderer {
         matrices.push();
         matrices.translate(-cameraPos.x, -cameraPos.y, -cameraPos.z);
         try {
-            var shell = OcclusionSurfaceRenderer.prepare(world, entries, IrisTerrainCompat.shaderPackInUse(),
+            var shell = OcclusionSurfaceRenderer.prepare(world, activeEntries, IrisTerrainCompat.shaderPackInUse(),
                     StaticSectionMeshRenderer.activeFrustum(matrices));
-            var cached = StaticSectionMeshRenderer.draw(world, matrices, entries, staticAssemblies, staticViews,
+            var cached = StaticSectionMeshRenderer.draw(world, matrices, activeEntries, staticAssemblies, staticViews,
                     shell.handled(), BlockAnimationRenderer::isStaticOpaqueEntry);
-            for (BlockVisualStateManager.RenderEntry entry : entries) {
+            for (BlockVisualStateManager.RenderEntry entry : activeEntries) {
                 if (entry == null || entry.pos() == null || shell.handled().contains(entry.pos()) || cached.contains(entry.pos())) {
                     continue;
                 }
@@ -160,6 +186,22 @@ public class BlockAnimationRenderer {
         } finally {
             matrices.pop();
         }
+    }
+
+    static boolean isCompletedHandoffBridge(
+            ClientWorld world,
+            BlockVisualStateManager.RenderEntry entry,
+            WholeContainerRenderSections handoffSections) {
+        if (world == null || handoffSections == null || !isStaticOpaqueEntry(entry)) {
+            return false;
+        }
+        if (entry.visualState().shouldSuppressWorldRendering()) {
+            return false;
+        }
+        if (handoffSections.isBlockSectionPending(world, entry.pos())) {
+            return false;
+        }
+        return entry.blockState().equals(world.getBlockState(entry.pos()));
     }
 
     private static boolean isStaticOpaqueEntry(BlockVisualStateManager.RenderEntry entry) {

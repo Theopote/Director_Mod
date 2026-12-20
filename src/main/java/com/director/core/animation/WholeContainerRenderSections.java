@@ -2,55 +2,211 @@ package com.director.core.animation;
 
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.ChunkSectionPos;
+
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.LongPredicate;
 
-/** Render-thread handoff requests; only suppression transitions rebuild, never animation frames. */
+/**
+ * Render-thread section handoff queue with per-section generation readiness tracking.
+ *
+ * <p>Tracks both pending rebuild requests and uploaded generations so callers can distinguish:
+ * <ul>
+ *   <li>request submitted (in {@code pending}, {@code uploadedGen < requestedGen})</li>
+ *   <li>rebuilt and uploaded to GPU ({@code uploadedGen >= requestedGen}, not in {@code pending})</li>
+ * </ul>
+ * Only suppression transitions request rebuilds, never ordinary animation frames.</p>
+ */
 public final class WholeContainerRenderSections {
     private static final WholeContainerRenderSections INSTANCE = new WholeContainerRenderSections();
+    private static final int MAX_TRACKED_GENERATIONS = 8192;
+    private static final boolean SODIUM_LOADED = detectSodium();
+
+    private static boolean detectSodium() {
+        try {
+            return net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("sodium");
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     private Object world;
+    private long generation;
     private final Set<Long> pending = new LinkedHashSet<>();
+    private final Map<Long, Long> requestedGeneration = new HashMap<>();
+    private final Map<Long, Long> uploadedGeneration = new HashMap<>();
+
     public static WholeContainerRenderSections getInstance() { return INSTANCE; }
 
-    public void request(Object currentWorld, BlockPos pos) {
+    public synchronized void request(Object currentWorld, BlockPos pos) {
         switchWorld(currentWorld);
-        if (currentWorld == null) return;
+        if (SODIUM_LOADED || currentWorld == null || pos == null) return;
+        long gen = ++generation;
         int x = pos.getX() >> 4, y = pos.getY() >> 4, z = pos.getZ() >> 4;
         for (int sx = x - ((pos.getX() & 15) == 0 ? 1 : 0);
                 sx <= x + ((pos.getX() & 15) == 15 ? 1 : 0); sx++)
             for (int sy = y - ((pos.getY() & 15) == 0 ? 1 : 0);
                     sy <= y + ((pos.getY() & 15) == 15 ? 1 : 0); sy++)
                 for (int sz = z - ((pos.getZ() & 15) == 0 ? 1 : 0);
-                        sz <= z + ((pos.getZ() & 15) == 15 ? 1 : 0); sz++)
-                    pending.add(ChunkSectionPos.asLong(sx, sy, sz));
+                        sz <= z + ((pos.getZ() & 15) == 15 ? 1 : 0); sz++) {
+                    long key = ChunkSectionPos.asLong(sx, sy, sz);
+                    pending.add(key);
+                    requestedGeneration.put(key, gen);
+                }
+        pruneSettledGenerationsIfNeeded();
     }
 
-    public Set<Long> take(Object currentWorld) {
+    public synchronized void requestSection(Object currentWorld, long sectionKey) {
+        switchWorld(currentWorld);
+        if (currentWorld == null) return;
+        long gen = ++generation;
+        pending.add(sectionKey);
+        requestedGeneration.put(sectionKey, gen);
+        pruneSettledGenerationsIfNeeded();
+    }
+
+    public synchronized boolean isSectionPending(Object currentWorld, long sectionKey) {
+        switchWorld(currentWorld);
+        if (currentWorld == null) return false;
+        if (pending.contains(sectionKey)) return true;
+        Long req = requestedGeneration.get(sectionKey);
+        if (req == null) return false;
+        return uploadedGeneration.getOrDefault(sectionKey, 0L) < req;
+    }
+
+    public boolean isBlockSectionPending(Object currentWorld, BlockPos pos) {
+        if (currentWorld == null || pos == null) return false;
+        long key = ChunkSectionPos.asLong(pos.getX() >> 4, pos.getY() >> 4, pos.getZ() >> 4);
+        return isSectionPending(currentWorld, key);
+    }
+
+    public synchronized long requestedGeneration(Object currentWorld, long sectionKey) {
+        switchWorld(currentWorld);
+        return requestedGeneration.getOrDefault(sectionKey, 0L);
+    }
+
+    public synchronized long uploadedGeneration(Object currentWorld, long sectionKey) {
+        switchWorld(currentWorld);
+        return uploadedGeneration.getOrDefault(sectionKey, 0L);
+    }
+
+    public synchronized Set<Long> take(Object currentWorld) {
         switchWorld(currentWorld);
         var result = Set.copyOf(pending);
+        for (long key : result) {
+            long req = requestedGeneration.getOrDefault(key, 0L);
+            if (req > 0L) {
+                uploadedGeneration.put(key, req);
+            }
+        }
         pending.clear();
         return result;
     }
 
     /** A failed/unavailable rebuild stays queued. Budgets never discard unprocessed sections. */
     public int drain(Object currentWorld, int maxSections, long deadlineNanos, LongPredicate rebuild) {
-        switchWorld(currentWorld);
+        return drainAndUpload(currentWorld, maxSections, deadlineNanos, rebuild, null);
+    }
+
+    /**
+     * Drains up to {@code maxSections} within {@code deadlineNanos}, runs {@code uploadAction},
+     * and only marks sections as uploaded AFTER {@code uploadAction} completes. If a newer
+     * request arrived for a section during rebuild/upload, that section stays pending.
+     */
+    public int drainAndUpload(Object currentWorld, int maxSections, long deadlineNanos,
+                              LongPredicate rebuild, Runnable uploadAction) {
+        List<long[]> batch;
+        synchronized (this) {
+            switchWorld(currentWorld);
+            if (pending.isEmpty() || maxSections <= 0) {
+                return 0;
+            }
+            batch = new ArrayList<>(Math.min(maxSections, pending.size()));
+            var iterator = pending.iterator();
+            while (iterator.hasNext() && batch.size() < maxSections) {
+                long section = iterator.next();
+                long reqGen = requestedGeneration.getOrDefault(section, 0L);
+                batch.add(new long[]{section, reqGen});
+            }
+        }
+
+        List<long[]> rebuilt = new ArrayList<>(batch.size());
         int attempted = 0;
-        var iterator = pending.iterator();
-        while (iterator.hasNext() && attempted < maxSections && System.nanoTime() < deadlineNanos) {
-            long section = iterator.next();
+        for (long[] item : batch) {
+            if (System.nanoTime() >= deadlineNanos) {
+                break;
+            }
             attempted++;
-            if (rebuild.test(section)) iterator.remove();
+            if (rebuild.test(item[0])) {
+                rebuilt.add(item);
+            }
+        }
+
+        if (!rebuilt.isEmpty() && uploadAction != null) {
+            uploadAction.run();
+        }
+
+        if (!rebuilt.isEmpty()) {
+            synchronized (this) {
+                if (world != currentWorld) {
+                    return attempted;
+                }
+                for (long[] item : rebuilt) {
+                    long section = item[0];
+                    long builtGen = item[1];
+                    long currentReq = requestedGeneration.getOrDefault(section, 0L);
+                    long prevUploaded = uploadedGeneration.getOrDefault(section, 0L);
+                    if (builtGen > prevUploaded) {
+                        uploadedGeneration.put(section, builtGen);
+                    }
+                    // Only remove from pending if no newer request invalidated this section in the meantime.
+                    if (currentReq <= builtGen) {
+                        pending.remove(section);
+                    }
+                }
+                pruneSettledGenerationsIfNeeded();
+            }
         }
         return attempted;
     }
 
-    public int pendingCount(Object currentWorld) {
+    public synchronized int pendingCount(Object currentWorld) {
         switchWorld(currentWorld);
         return pending.size();
     }
+
+    public synchronized void reset(Object nextWorld) {
+        pending.clear();
+        requestedGeneration.clear();
+        uploadedGeneration.clear();
+        world = nextWorld;
+    }
+
     private void switchWorld(Object currentWorld) {
-        if (world != currentWorld) { pending.clear(); world = currentWorld; }
+        if (world != currentWorld) {
+            pending.clear();
+            requestedGeneration.clear();
+            uploadedGeneration.clear();
+            world = currentWorld;
+        }
+    }
+
+    private void pruneSettledGenerationsIfNeeded() {
+        if (requestedGeneration.size() <= MAX_TRACKED_GENERATIONS) {
+            return;
+        }
+        var it = requestedGeneration.entrySet().iterator();
+        while (it.hasNext() && requestedGeneration.size() > MAX_TRACKED_GENERATIONS / 2) {
+            var entry = it.next();
+            long key = entry.getKey();
+            if (!pending.contains(key) && uploadedGeneration.getOrDefault(key, 0L) >= entry.getValue()) {
+                it.remove();
+                uploadedGeneration.remove(key);
+            }
+        }
     }
 }

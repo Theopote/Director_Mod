@@ -48,6 +48,7 @@ public abstract class WorldRendererMixin {
     @Inject(method = "setWorld(Lnet/minecraft/client/world/ClientWorld;)V", at = @At("HEAD"))
     private void director$resetReadiness(net.minecraft.client.world.ClientWorld nextWorld, CallbackInfo ci) {
         com.director.core.animation.StaticSectionMeshRenderer.release();
+        com.director.core.animation.WholeContainerRenderSections.getInstance().reset(nextWorld);
         com.director.core.container.visibility.ClientSectionInvalidation.getInstance().reset(nextWorld);
         com.director.core.container.visibility.BlockVisualStateManager.getInstance().onClientWorldChanged(
                 nextWorld == null ? null : nextWorld.getRegistryKey());
@@ -56,6 +57,7 @@ public abstract class WorldRendererMixin {
     @Inject(method = "reload()V", at = @At("HEAD"))
     private void director$reloadReadiness(CallbackInfo ci) {
         com.director.core.animation.StaticSectionMeshRenderer.release();
+        com.director.core.animation.WholeContainerRenderSections.getInstance().reset(world);
         com.director.core.container.visibility.ClientSectionInvalidation.getInstance().reset(world);
     }
 
@@ -72,7 +74,7 @@ public abstract class WorldRendererMixin {
         if (sections.pendingCount(world) == 0) return;
         long started = System.nanoTime();
         var regions = new net.minecraft.client.render.chunk.ChunkRendererRegionBuilder();
-        sections.drain(world, 2, System.nanoTime() + 2_000_000L, section -> {
+        sections.drainAndUpload(world, 2, System.nanoTime() + 2_000_000L, section -> {
             for (var chunk : chunks.chunks) {
                 if (chunk == null || chunk.getSectionPos() != section) continue;
                 chunkBuilder.rebuild(chunk, regions);
@@ -82,9 +84,7 @@ public abstract class WorldRendererMixin {
             }
             // Nonresident sections have no old mesh; their next normal build reads current state.
             return true;
-        });
-        // Only this small batch must be ready before terrain drawing. The rest stays queued.
-        chunkBuilder.upload();
+        }, () -> chunkBuilder.upload());
         long now = System.nanoTime();
         director$maxHandoffMs = Math.max(director$maxHandoffMs, (now - started) / 1_000_000.0);
         if (now - director$lastHandoffLog >= 5_000_000_000L) {

@@ -727,6 +727,15 @@ public class BlockVisualStateManager {
         return (current != null && current.shouldSuppressWorldRendering()) != previous.suppress();
     }
 
+    /** Returns true if {@code key} had world rendering suppressed in the previous frame snapshot. */
+    public boolean wasWorldSuppressedBeforeFrame(PositionKey key) {
+        if (key == null) return false;
+        var previous = frameBefore.get(key);
+        if (previous != null) return previous.suppress();
+        var current = getBlockState(key);
+        return current != null && current.shouldSuppressWorldRendering();
+    }
+
     public boolean hasStateChanged(BlockPos pos) {
         syncWorld();
         return hasStateChanged(key(activeWorld, pos));

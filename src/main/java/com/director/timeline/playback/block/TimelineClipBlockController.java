@@ -622,6 +622,12 @@ public class TimelineClipBlockController {
         if (model.isScrubbing()) return true;
         if (!containersNeedingRetry.isEmpty()) return true;
         if (worldHandoffPending || TimelinePlacementBudget.isCatchUp()) return true;
+        MinecraftClient clientForHandoff = MinecraftClient.getInstance();
+        if (clientForHandoff != null && clientForHandoff.world != null
+                && com.director.core.animation.WholeContainerRenderSections.getInstance()
+                .pendingCount(clientForHandoff.world) > 0) {
+            return true;
+        }
         var sectionChanges = com.director.core.container.visibility.ClientSectionInvalidation.getInstance();
         // A write during the fingerprint scan must remain pending for the next pass.
         long observedRevision = sectionChanges.revision();
@@ -1219,11 +1225,12 @@ public class TimelineClipBlockController {
 
                 if (containerStructureChanged) {
                     List<BlockPos> all = getCachedContainerBlocks(container);
+                    var hiddenState = BlockVisualStateManager.BlockVisualState.hidden().withSuppressWorldRendering(true);
                     if (renderBlocks == null || renderBlocks.isEmpty()) {
-                        visualStateManager.setBlocksState(all, BlockVisualStateManager.BlockVisualState.hidden(),
+                        visualStateManager.setBlocksState(all, hiddenState,
                                 containerId, container.getLevelKey());
                     } else {
-                        visualStateManager.setBlocksState(all, BlockVisualStateManager.BlockVisualState.hidden(),
+                        visualStateManager.setBlocksState(all, hiddenState,
                                 containerId, container.getLevelKey());
                         BlockVisualStateManager.BlockVisualState visibleState = (opacity < 1.0f)
                                 ? BlockVisualStateManager.BlockVisualState.ghost(opacity, false, true)
@@ -1233,7 +1240,7 @@ public class TimelineClipBlockController {
                     }
                 } else {
                     if (renderSetChanged) {
-                        var hidden = BlockVisualStateManager.BlockVisualState.hidden();
+                        var hidden = BlockVisualStateManager.BlockVisualState.hidden().withSuppressWorldRendering(true);
                         var visible = opacity < 1.0f
                                 ? BlockVisualStateManager.BlockVisualState.ghost(opacity, false, true)
                                 .withSuppressWorldRendering(true)
@@ -1775,18 +1782,28 @@ public class TimelineClipBlockController {
         List<BlockPos> all = getCachedContainerBlocks(container);
         manager.setBlocksState(all, hidden, container.getId(), level);
         for (BlockPos pos : all) writes.add(new VisualWrite(pos, hidden));
+        var client = MinecraftClient.getInstance();
+        var clientWorld = client != null ? client.world : null;
+        var handoffSections = com.director.core.animation.WholeContainerRenderSections.getInstance();
+        boolean containerHandoffPending = false;
         var sharedTransform = frame.worldTransform(pivot);
         for (BlockPos pos : visibleBlocks) {
             BlockState state = resolveBlockStateForRender(container, pos);
             if (state == null) continue;
             var visual = opacity < 0.999f
-                    ? BlockVisualStateManager.BlockVisualState.ghost(opacity, true, true)
+                    ? BlockVisualStateManager.BlockVisualState.ghost(opacity, false, true)
                     : BlockVisualStateManager.BlockVisualState.normal();
-            boolean worldReady = MinecraftClient.getInstance().world != null
-                    && MinecraftClient.getInstance().world.getBlockState(pos).equals(state);
-            if (TimelineSamplingContext.current().isPreview() && !frame.animating() && !worldReady)
-                worldHandoffPending = true;
-            boolean overlay = frame.animating() || !worldReady || opacity < 0.999f;
+            boolean worldReady = clientWorld != null && clientWorld.getBlockState(pos).equals(state);
+            boolean sectionPending = worldReady
+                    && (handoffSections.isBlockSectionPending(clientWorld, pos)
+                    || manager.wasWorldSuppressedBeforeFrame(new BlockVisualStateManager.PositionKey(level, pos)));
+            if (!frame.animating() && (!worldReady || sectionPending)) {
+                containerHandoffPending = true;
+                if (TimelineSamplingContext.current().isPreview()) {
+                    worldHandoffPending = true;
+                }
+            }
+            boolean overlay = frame.animating() || !worldReady || sectionPending || opacity < 0.999f;
             if (!overlay) {
                 manager.setBlockState(new BlockVisualStateManager.PositionKey(level, pos), visual, container.getId());
                 writes.add(new VisualWrite(pos, visual));
@@ -1799,7 +1816,12 @@ public class TimelineClipBlockController {
             // biome color and BlockEntity display-coordinate queries.
             snapshot.setSharedWorldTransform(sharedTransform);
             snapshot.setAlpha(frame.alpha());
-            visual = visual.withSuppressWorldRendering(true);
+            // When worldReady && sectionPending (handoff bridge), leave suppressWorldRendering=false so
+            // WorldRendererMixin bakes the real block while the virtual overlay bridges until upload.
+            boolean suppressWorld = frame.animating() || !worldReady || opacity < 0.999f;
+            if (suppressWorld) {
+                visual = visual.withSuppressWorldRendering(true);
+            }
             manager.setBlockState(new BlockVisualStateManager.PositionKey(level, pos), visual, container.getId());
             writes.add(new VisualWrite(pos, visual));
             var renderEntry = new BlockVisualStateManager.RenderEntry(pos, state, visual, clip,
@@ -1807,13 +1829,16 @@ public class TimelineClipBlockController {
             entries.add(renderEntry);
             manager.addRenderEntry(renderEntry, container.getId(), level);
         }
-        wholeRenderCacheByContainer.put(container.getId(), new WholeRenderCache(config.copy(), geometry, opacity,
-                visibleBlocks, frame, pivot, sectionFingerprint, level, List.copyOf(writes), List.copyOf(entries)));
+        if (!containerHandoffPending) {
+            wholeRenderCacheByContainer.put(container.getId(), new WholeRenderCache(config.copy(), geometry, opacity,
+                    visibleBlocks, frame, pivot, sectionFingerprint, level, List.copyOf(writes), List.copyOf(entries)));
+        } else {
+            wholeRenderCacheByContainer.remove(container.getId());
+        }
         // Rebuild old uploaded meshes before the next world draw, including large selections.
-        var world = MinecraftClient.getInstance().world;
         for (var pos : all) {
             if (manager.hasWorldSuppressionChanged(pos))
-                com.director.core.animation.WholeContainerRenderSections.getInstance().request(world, pos);
+                handoffSections.request(clientWorld, pos);
         }
     }
 
@@ -1880,6 +1905,7 @@ public class TimelineClipBlockController {
         if (opacity < 0.999f) {
             settled.reset();
         }
+        var handoffSections = com.director.core.animation.WholeContainerRenderSections.getInstance();
         var visits = settled.visit(world, visibleBlocks,
                 container.getBlockStore().getRevision(), pos -> {
             var visual = manager.getBlockState(container.getLevelKey(), pos);
@@ -1887,16 +1913,26 @@ public class TimelineClipBlockController {
             BlockState state = resolveBlockStateForRender(container, pos);
             if (state == null) return false;
             boolean ready = world != null && state.equals(world.getBlockState(pos));
-            if (opacity >= 0.999f && TimelineSamplingContext.current().isPreview() && !ready) {
+            boolean sectionPending = ready
+                    && (handoffSections.isBlockSectionPending(world, pos)
+                    || manager.wasWorldSuppressedBeforeFrame(
+                            new BlockVisualStateManager.PositionKey(container.getLevelKey(), pos)));
+            if (opacity >= 0.999f && (!ready || sectionPending) && TimelineSamplingContext.current().isPreview()) {
                 worldHandoffPending = true;
             }
-            if (opacity >= 0.999f && ready && visual.isNormal() && !visual.shouldSuppressWorldRendering()) return true;
+            if (opacity >= 0.999f && ready && !sectionPending && visual.isNormal() && !visual.shouldSuppressWorldRendering()) {
+                return true;
+            }
             var snapshot = new BlockAnimationSnapshot(pos, state);
             snapshot.markFullyVisible();
             snapshot.setTransform(null);
+            // Bridge overlay while section rebuild is pending: keep suppressWorldRendering=false so
+            // the queued rebuild bakes the real block.
             var overlay = opacity < 0.999f
                     ? BlockVisualStateManager.BlockVisualState.ghost(opacity, false, true).withSuppressWorldRendering(true)
-                    : visual.withSuppressWorldRendering(true);
+                    : (ready && sectionPending)
+                            ? BlockVisualStateManager.BlockVisualState.normal()
+                            : visual.withSuppressWorldRendering(true);
             manager.setAnimatedBlockState(pos, overlay, container.getId(), container.getLevelKey());
             manager.addRenderEntry(new BlockVisualStateManager.RenderEntry(pos, state, overlay, clip, null, snapshot),
                     container.getId(), container.getLevelKey());
@@ -2007,6 +2043,8 @@ public class TimelineClipBlockController {
                 ? countParticleEmitters(sequenceEntries, ranges, timing, visibleBlocks, previousEffectsTime,
                         currentTime, isInstant, config, particlePlans)
                 : 0;
+        boolean containerHandoffPending = false;
+        var handoffSections = com.director.core.animation.WholeContainerRenderSections.getInstance();
         try {
         // Merge render and event ranges so each position keeps its original event/sample ordering.
         for (var range : ranges) for (int index = range.from(); index < range.to(); index++) {
@@ -2085,15 +2123,26 @@ public class TimelineClipBlockController {
 
             // World and overlay never draw the same block simultaneously.
 
+            boolean handoffBridgeOnly = false;
             if (!inAnimWindow && !shouldSampleForEffects) {
-                // 静态块：如果视觉状态是 NORMAL 且不抑制世界渲染，完全不需要 overlay / snapshot
-                // ✅ 关键修复：但如果处于交接窗口内，必须继续渲染 overlay 以遮盖区块重建延迟
+                // 静态块：如果视觉状态是 NORMAL 且不抑制世界渲染，只有在世界状态与区块网格都就绪时才退出 overlay
                 if (visualState.isNormal() && !visualState.shouldSuppressWorldRendering()) {
                     var expected = resolveBlockStateForRender(container, pos);
-                    var world = MinecraftClient.getInstance().world;
-                    if (expected == null || world != null && expected.equals(world.getBlockState(pos))) continue;
+                    var clientInst = MinecraftClient.getInstance();
+                    var world = clientInst != null ? clientInst.world : null;
+                    boolean worldReady = expected != null && world != null && expected.equals(world.getBlockState(pos));
+                    boolean sectionPending = worldReady
+                            && (handoffSections.isBlockSectionPending(world, pos)
+                            || visualStateManager.wasWorldSuppressedBeforeFrame(
+                                    new BlockVisualStateManager.PositionKey(level, pos)));
+                    if (expected == null || (worldReady && !sectionPending)) continue;
+                    containerHandoffPending = true;
                     if (TimelineSamplingContext.current().isPreview()) worldHandoffPending = true;
-                    visualState = visualState.withSuppressWorldRendering(true);
+                    if (worldReady && sectionPending) {
+                        handoffBridgeOnly = true;
+                    } else {
+                        visualState = visualState.withSuppressWorldRendering(true);
+                    }
                 }
 
                 // 🔥 步骤 3：静态但需要 overlay，才解析方块状态（避免每帧对海量静态块做 world.getBlockState）
@@ -2139,7 +2188,8 @@ public class TimelineClipBlockController {
             }
 
             // 动画模型独占渲染；真实网格接管时不再叠加缩放模型。
-            boolean needsOverlay = !visualState.isNormal()
+            boolean needsOverlay = handoffBridgeOnly
+                    || !visualState.isNormal()
                     || snapshot.getAlpha() < 0.999f
                     || !isIdentityTransform(snapshot)
                     || (phase == ClipAnimationConfig.AnimationPhase.EXIT && inAnimWindow)
@@ -2149,7 +2199,9 @@ public class TimelineClipBlockController {
                 continue;
             }
 
-            visualState = visualState.withSuppressWorldRendering(true);
+            if (!handoffBridgeOnly) {
+                visualState = visualState.withSuppressWorldRendering(true);
+            }
             visualStateManager.setAnimatedBlockState(pos, visualState, container.getId(), level);
             if (staticWrites != null) staticWrites.add(new VisualWrite(pos, visualState));
 
@@ -2176,10 +2228,12 @@ public class TimelineClipBlockController {
             if (shareParticles) com.director.core.animation.effect.BlockParticleBudget.endWave();
         }
 
-        if (staticWrites != null) {
+        if (staticWrites != null && !containerHandoffPending) {
             perBlockRenderCacheByContainer.put(container.getId(), new PerBlockRenderCache(config.copy(),
                     geometryRevision, opacity, visibleBlocks, staticBucket, sectionFingerprint, level,
                     List.copyOf(staticWrites), List.copyOf(staticEntries)));
+        } else if (containerHandoffPending) {
+            perBlockRenderCacheByContainer.remove(container.getId());
         }
         if (LOGGER.isTraceEnabled()) {
             LOGGER.trace("[TimelineClipBlockController] registerRenderEntries completed: {} entries added",

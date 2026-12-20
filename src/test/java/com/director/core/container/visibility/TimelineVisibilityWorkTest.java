@@ -205,4 +205,45 @@ class TimelineVisibilityWorkTest {
         assertTrue(work.isComplete());
         assertTrue(shown.isEmpty());
     }
+
+    @Test void incrementalBuildAndDemolitionPrioritizeRealDiffsWithoutStarvingBudget() {
+        // 50,000 already-shown blocks + 500 newly revealed blocks: all 500 must land in 1 tick with budget=500.
+        var shown = new LongOpenHashSet(50_500);
+        var buildTarget = new LongOpenHashSet(50_500);
+        for (int i = 0; i < 50_000; i++) {
+            shown.add(i);
+            buildTarget.add(i);
+        }
+        for (int i = 50_000; i < 50_500; i++) {
+            buildTarget.add(i);
+        }
+        var buildWork = new TimelineVisibilityWork(shown, buildTarget);
+        var buildWrites = new AtomicInteger();
+        int buildUsed = buildWork.process(500, Long.MAX_VALUE, (pos, visible) -> {
+            assertTrue(visible);
+            assertTrue(pos >= 50_000, "Phase 1b must place new blocks before re-verifying already-shown blocks");
+            buildWrites.incrementAndGet();
+            return SUCCESS;
+        });
+        assertEquals(500, buildWrites.get());
+        assertEquals(500, buildUsed);
+        assertEquals(50_500, shown.size());
+
+        // Demolition: remove 500 blocks from 50,500 shown: all 500 must delete in 1 tick with budget=500.
+        var demoTarget = new LongOpenHashSet(50_000);
+        for (int i = 0; i < 50_000; i++) {
+            demoTarget.add(i);
+        }
+        var demoWork = new TimelineVisibilityWork(shown, demoTarget);
+        var demoDeletes = new AtomicInteger();
+        int demoUsed = demoWork.process(500, Long.MAX_VALUE, (pos, visible) -> {
+            assertFalse(visible);
+            assertTrue(pos >= 50_000);
+            demoDeletes.incrementAndGet();
+            return SUCCESS;
+        });
+        assertEquals(500, demoDeletes.get());
+        assertEquals(500, demoUsed);
+        assertEquals(50_000, shown.size());
+    }
 }

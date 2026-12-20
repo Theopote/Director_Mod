@@ -6,7 +6,14 @@ import it.unimi.dsi.fastutil.longs.LongArrayFIFOQueue;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongSet;
 
-/** Resumable, server-thread-only reconciliation. Every inspected position consumes budget. */
+/**
+ * Resumable, server-thread-only reconciliation.
+ *
+ * <p>Prioritizes actual world diffs (hides not in {@code latestTarget}, shows not yet in {@code shown})
+ * so in-memory set skips never starve real placements/deletions on 100k-block containers, while still
+ * bounded by {@code deadlineNanos}. Pre-existing visible blocks are deferred to Phase 2 verification
+ * and skipped immediately if superseded by a newer target during playback.</p>
+ */
 final class TimelineVisibilityWork {
     enum ApplyResult {
         SUCCESS,
@@ -23,12 +30,14 @@ final class TimelineVisibilityWork {
     }
 
     static final int MAX_TRANSIENT_ATTEMPTS = 12;
+    private static final int SKIP_DEADLINE_CHECK_MASK = 255;
 
     private final LongSet shown;
     private final LongSet target;
     private LongSet latestTarget;
     private final LongIterator hides;
     private LongIterator shows;
+    private final LongArrayFIFOQueue verifyQueue = new LongArrayFIFOQueue();
     private final LongArrayFIFOQueue retry = new LongArrayFIFOQueue();
     private final Long2ObjectMap<RetryState> retryStates = new Long2ObjectOpenHashMap<>();
     private final Long2ObjectOpenHashMap<Boolean> terminalFailures = new Long2ObjectOpenHashMap<>();
@@ -60,26 +69,87 @@ final class TimelineVisibilityWork {
             boolean desired = latestTarget.contains(entry.getLongKey());
             return desired != entry.getValue() || shown.contains(entry.getLongKey()) == desired;
         });
+        if (budget <= 0 || System.nanoTime() >= deadlineNanos) {
+            return 0;
+        }
+
         int inspected = 0;
-        while (shows == null && hides.hasNext() && inspected < budget && System.nanoTime() < deadlineNanos) {
+        int skips = 0;
+
+        // Phase 1a: Actual hides (in shown, NOT in latestTarget). In-memory skips do not burn write budget.
+        while (shows == null && hides.hasNext() && inspected < budget) {
+            if ((skips & SKIP_DEADLINE_CHECK_MASK) == 0 && System.nanoTime() >= deadlineNanos) {
+                return inspected;
+            }
             long pos = hides.nextLong();
+            if (latestTarget.contains(pos)) {
+                skips++;
+                continue;
+            }
             inspected++;
-            if (latestTarget.contains(pos)) continue;
             ApplyResult result = apply.at(pos, false);
             if (result == ApplyResult.SUCCESS) hides.remove();
             else if (recordFailure(pos, false, result)) retry.enqueue(pos);
+            if (System.nanoTime() >= deadlineNanos) {
+                return inspected;
+            }
         }
-        if (shows == null && !hides.hasNext()) shows = target.iterator();
-        while (shows != null && shows.hasNext() && inspected < budget && System.nanoTime() < deadlineNanos) {
+
+        if (shows == null && !hides.hasNext()) {
+            shows = target.iterator();
+        }
+
+        // Phase 1b: Actual new shows (in target & latestTarget, NOT yet in shown).
+        // Pre-existing shown blocks are queued for Phase 2 background verification only if not superseded.
+        while (shows != null && shows.hasNext() && inspected < budget) {
+            if ((skips & SKIP_DEADLINE_CHECK_MASK) == 0 && System.nanoTime() >= deadlineNanos) {
+                return inspected;
+            }
             long pos = shows.nextLong();
+            if (!latestTarget.contains(pos)) {
+                skips++;
+                continue;
+            }
+            if (shown.contains(pos)) {
+                if (latestTarget == target) {
+                    verifyQueue.enqueue(pos);
+                }
+                skips++;
+                continue;
+            }
             inspected++;
-            if (!latestTarget.contains(pos)) continue;
             ApplyResult result = apply.at(pos, true);
             if (result == ApplyResult.SUCCESS) shown.add(pos);
             else if (recordFailure(pos, true, result)) retry.enqueue(pos);
+            if (System.nanoTime() >= deadlineNanos) {
+                return inspected;
+            }
         }
-        // Do not mutate shown outside its hide iterator until the initial scan is finished.
-        if (shows != null && !shows.hasNext()) {
+
+        // Phase 2: Background verification of pre-existing visible blocks (dropped immediately if superseded).
+        if (latestTarget != target && !verifyQueue.isEmpty()) {
+            verifyQueue.clear();
+        }
+        while (shows != null && !shows.hasNext() && !verifyQueue.isEmpty() && inspected < budget) {
+            if ((skips & SKIP_DEADLINE_CHECK_MASK) == 0 && System.nanoTime() >= deadlineNanos) {
+                return inspected;
+            }
+            long pos = verifyQueue.dequeueLong();
+            if (!latestTarget.contains(pos)) {
+                skips++;
+                continue;
+            }
+            inspected++;
+            ApplyResult result = apply.at(pos, true);
+            if (result == ApplyResult.SUCCESS) shown.add(pos);
+            else if (recordFailure(pos, true, result)) retry.enqueue(pos);
+            if (System.nanoTime() >= deadlineNanos) {
+                return inspected;
+            }
+        }
+
+        // Phase 3: Bounded retries once initial scans finish.
+        if (shows != null && !shows.hasNext() && verifyQueue.isEmpty()) {
             int remainingRetries = retry.size();
             while (remainingRetries-- > 0 && inspected < budget && System.nanoTime() < deadlineNanos) {
                 long pos = retry.dequeueLong();
@@ -87,8 +157,6 @@ final class TimelineVisibilityWork {
                 if (state == null) continue;
                 boolean visible = latestTarget.contains(pos);
                 if (state.visible != visible) {
-                    // A newer target supersedes the old request. Retry immediately only if the
-                    // recorded world state does not already match that newer target.
                     if (shown.contains(pos) == visible) {
                         retryStates.remove(pos);
                     } else {
@@ -126,9 +194,6 @@ final class TimelineVisibilityWork {
         RetryState state = retryStates.computeIfAbsent(pos, ignored -> new RetryState(visible));
         if (result == ApplyResult.WAITING) {
             transientWaits++;
-            // An unloaded chunk is a suspended dependency, not evidence of corruption
-            // or a write failure. Keep waiting for chunk load without exhausting the
-            // retry budget and quarantining an otherwise valid target.
             state.attempts = 0;
             state.nextAttemptTick = tick + 20;
             return true;
@@ -150,7 +215,8 @@ final class TimelineVisibilityWork {
     }
 
     boolean isComplete() {
-        return shows != null && !shows.hasNext() && retryStates.isEmpty();
+        boolean verifyDone = latestTarget != target || verifyQueue.isEmpty();
+        return shows != null && !shows.hasNext() && verifyDone && retryStates.isEmpty();
     }
 
     boolean hasFailures() {
@@ -164,5 +230,10 @@ final class TimelineVisibilityWork {
 
     LongSet target() { return target; }
 
-    void updateLatestTarget(LongSet latest) { latestTarget = latest; }
+    void updateLatestTarget(LongSet latest) {
+        latestTarget = latest;
+        if (latest != target && !verifyQueue.isEmpty()) {
+            verifyQueue.clear();
+        }
+    }
 }
