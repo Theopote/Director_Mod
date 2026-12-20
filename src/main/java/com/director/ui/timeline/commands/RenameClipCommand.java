@@ -34,6 +34,11 @@ public class RenameClipCommand extends BaseTimelineCommand {
             setResult(TimelineCommand.Result.REJECTED);
             return;
         }
+        if (clip.getParentTrack() != null && clip.getParentTrack().isLocked()) {
+            LOGGER.info("[Timeline] 轨道已锁定，拒绝重命名片段: {}", clip.getLabel());
+            setResult(TimelineCommand.Result.REJECTED);
+            return;
+        }
         oldLabel = clip.getLabel();
         oldContainerId = clip.getBoundContainerId();
         oldContainerName = clip.getBoundContainerName();

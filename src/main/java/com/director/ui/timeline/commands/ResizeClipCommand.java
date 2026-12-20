@@ -57,6 +57,11 @@ public class ResizeClipCommand extends BaseTimelineCommand {
             setResult(TimelineCommand.Result.REJECTED);
             return;
         }
+        if (clip.getParentTrack() != null && clip.getParentTrack().isLocked()) {
+            LOGGER.info("[Timeline] 轨道已锁定，拒绝调整片段范围");
+            setResult(TimelineCommand.Result.REJECTED);
+            return;
+        }
         if (Float.compare(oldStartTime, newStartTime) == 0
                 && Float.compare(oldEndTime, newEndTime) == 0) {
             setResult(TimelineCommand.Result.NO_CHANGE);

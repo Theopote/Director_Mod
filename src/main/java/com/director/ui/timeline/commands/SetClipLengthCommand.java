@@ -33,6 +33,11 @@ public class SetClipLengthCommand extends BaseTimelineCommand {
             setResult(TimelineCommand.Result.REJECTED);
             return;
         }
+        if (clip.getParentTrack() != null && clip.getParentTrack().isLocked()) {
+            LOGGER.info("[Timeline] 轨道已锁定，拒绝修改片段时长");
+            setResult(TimelineCommand.Result.REJECTED);
+            return;
+        }
         if (Float.compare(clip.getLength(), newLength) == 0) {
             setResult(TimelineCommand.Result.NO_CHANGE);
             return;

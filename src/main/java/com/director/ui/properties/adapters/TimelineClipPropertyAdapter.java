@@ -97,6 +97,15 @@ public class TimelineClipPropertyAdapter implements IPropertyAdapter<TimelineCli
                 : java.util.Collections.emptyList();
         TimelineClipPropertyUi.SectionFilter section = propertyUi.renderSectionFilterBar(clip, effects.size());
 
+        TimelineTrack parentTrack = clip.getParentTrack();
+        boolean trackLocked = parentTrack != null && parentTrack.isLocked();
+        if (trackLocked) {
+            InlineNotice.draw(InlineNotice.Level.INFO,
+                    com.director.i18n.DirectorI18n.translate("gui.director.properties.clip.track_locked_readonly"));
+        }
+
+        if (trackLocked) ImGui.beginDisabled(true);
+        try {
         if (section == TimelineClipPropertyUi.SectionFilter.ALL || section == TimelineClipPropertyUi.SectionFilter.BASIC) {
             if (Card.begin("timeline_clip.section_basic", TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineClip.SECTION_BASIC))) {
                 modified |= propertyUi.renderBasicProperties(clip, TimelineClipUiVariant.CONTAINER);
@@ -136,6 +145,12 @@ public class TimelineClipPropertyAdapter implements IPropertyAdapter<TimelineCli
             Card.end();
         }
 
+        if (trackLocked) {
+            modified = false;
+            sequenceModified = false;
+            animationModified = false;
+        }
+
         TimelineTrack parent = clip.getParentTrack();
         TrackType type = parent != null ? parent.getType() : null;
         boolean isBlockClip = type == TrackType.CONTAINER;
@@ -143,8 +158,8 @@ public class TimelineClipPropertyAdapter implements IPropertyAdapter<TimelineCli
         if (isBlockClip) {
             float newStart = clip.getStartTime();
             float newEnd = clip.getEndTime();
-            boolean timeChanged = Math.abs(newStart - oldStartTime) > 0.0005f
-                    || Math.abs(newEnd - oldEndTime) > 0.0005f;
+            boolean timeChanged = !trackLocked && (Math.abs(newStart - oldStartTime) > 0.0005f
+                    || Math.abs(newEnd - oldEndTime) > 0.0005f);
             if (timeChanged) {
                 com.director.ui.timeline.audio.TimelineAudioService.getInstance()
                         .onClipTimeRangeChanged(clip, oldStartTime, oldEndTime, newStart, newEnd);
@@ -158,6 +173,9 @@ public class TimelineClipPropertyAdapter implements IPropertyAdapter<TimelineCli
                 }
                 com.director.timeline.playback.block.TimelineClipBlockController.getInstance().requestPreviewResync();
             }
+        }
+        } finally {
+            if (trackLocked) ImGui.endDisabled();
         }
 
         propertyUi.endClipEdit(clip, modified);

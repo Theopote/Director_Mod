@@ -154,6 +154,14 @@ public class MoveClipCommand extends BaseTimelineCommand {
             setResult(TimelineCommand.Result.REJECTED);
             return;
         }
+        TimelineTrack currentTrack = timelineClip != null ? timelineClip.getParentTrack() : null;
+        if ((oldTrack != null && oldTrack.isLocked())
+                || (newTrack != null && newTrack.isLocked())
+                || (currentTrack != null && currentTrack.isLocked())) {
+            LOGGER.info("[Timeline] 轨道已锁定，拒绝移动片段");
+            setResult(TimelineCommand.Result.REJECTED);
+            return;
+        }
         if (Float.compare(oldStartTime, newStartTime) == 0
                 && Float.compare(oldEndTime, newEndTime) == 0 && oldTrack == newTrack) {
             setResult(TimelineCommand.Result.NO_CHANGE);

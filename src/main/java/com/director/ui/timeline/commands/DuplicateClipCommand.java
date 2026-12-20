@@ -36,6 +36,11 @@ public class DuplicateClipCommand extends BaseTimelineCommand {
             setResult(TimelineCommand.Result.REJECTED);
             return;
         }
+        if (track.isLocked()) {
+            LOGGER.info("[Timeline] 轨道已锁定，拒绝复制片段: {}", originalClip.getLabel());
+            setResult(TimelineCommand.Result.REJECTED);
+            return;
+        }
         if (originalClip.getBoundContainerId() != null
             && !(originalClip instanceof com.director.timeline.model.audio.AudioTimelineClip)) {
             LOGGER.warn("[Timeline] 容器片段不支持直接复制，请从容器列表重新拖入或移动现有片段: {}",

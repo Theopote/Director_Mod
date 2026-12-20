@@ -43,6 +43,15 @@ public class BindClipToContainerCommand extends BaseTimelineCommand {
             setResult(TimelineCommand.Result.REJECTED);
             return;
         }
+        var parentTrack = clip.getParentTrack();
+        if (parentTrack == null && model != null) {
+            parentTrack = model.findTrackForClip(clip);
+        }
+        if (parentTrack != null && parentTrack.isLocked()) {
+            LOGGER.info("[Timeline] 轨道已锁定，拒绝修改片段容器绑定: {}", clip.getLabel());
+            setResult(TimelineCommand.Result.REJECTED);
+            return;
+        }
         oldContainerId = clip.getBoundContainerId();
         oldContainerName = clip.getBoundContainerName();
         if (Objects.equals(oldContainerId, newContainerId)

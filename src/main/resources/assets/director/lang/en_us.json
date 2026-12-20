@@ -3546,6 +3546,7 @@
   "gui.director.properties.clip.auto_fade_only_occluding": "Fade occluding only",
   "gui.director.timeline.context.copy_clip_properties": "Copy Clip Properties",
   "gui.director.timeline.context.paste_clip_properties": "Paste Clip Properties",
+  "gui.director.properties.clip.track_locked_readonly": "Read-only: unlock track to edit",
   "gui.director.container.erase.scope": "Selected containers: %s   Dimension: %s",
   "gui.director.container.erase.stats": "Containers: %s    Blocks: %s    Block entities: %s    Linked clips: 0",
   "gui.director.container.erase.warning": "This changes the world save and deletes block entity contents, including inventories.",

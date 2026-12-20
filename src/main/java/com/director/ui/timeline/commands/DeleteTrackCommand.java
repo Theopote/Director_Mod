@@ -40,6 +40,12 @@ public class DeleteTrackCommand extends BaseTimelineCommand {
     protected void doExecute() {
         if (track == null || trackList == null) {
             LOGGER.warn("[Timeline] 删除轨道失败：track 或 trackList 为 null");
+            setResult(TimelineCommand.Result.REJECTED);
+            return;
+        }
+        if (track.isLocked()) {
+            LOGGER.info("[Timeline] 轨道已锁定，拒绝删除轨道: {}", track.getName());
+            setResult(TimelineCommand.Result.REJECTED);
             return;
         }
         removedLights=List.of();

@@ -91,6 +91,14 @@ public class EraseTimelineClipPropertyAdapter implements IPropertyAdapter<Timeli
                 ? config.getEffects() : Collections.emptyList();
         TimelineClipPropertyUi.SectionFilter section = propertyUi.renderSectionFilterBar(clip, effects.size());
 
+        boolean trackLocked = clip.getParentTrack() != null && clip.getParentTrack().isLocked();
+        if (trackLocked) {
+            InlineNotice.draw(InlineNotice.Level.INFO,
+                    com.director.i18n.DirectorI18n.translate("gui.director.properties.clip.track_locked_readonly"));
+        }
+
+        if (trackLocked) ImGui.beginDisabled(true);
+        try {
         if (section == TimelineClipPropertyUi.SectionFilter.ALL || section == TimelineClipPropertyUi.SectionFilter.BASIC) {
             if (Card.begin("erase_timeline_clip.basic", TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineClip.SECTION_BASIC))) {
                 modified |= propertyUi.renderBasicProperties(clip, TimelineClipUiVariant.DEMOLITION);
@@ -130,12 +138,18 @@ public class EraseTimelineClipPropertyAdapter implements IPropertyAdapter<Timeli
             Card.end();
         }
 
+        if (trackLocked) {
+            modified = false;
+            sequenceModified = false;
+            animationModified = false;
+        }
+
         propertyUi.queueSoundRefresh(clip, sequenceModified || animationModified);
 
         float newStart = clip.getStartTime();
         float newEnd = clip.getEndTime();
-        boolean timeChanged = Math.abs(newStart - oldStartTime) > 0.0005f
-                || Math.abs(newEnd - oldEndTime) > 0.0005f;
+        boolean timeChanged = !trackLocked && (Math.abs(newStart - oldStartTime) > 0.0005f
+                || Math.abs(newEnd - oldEndTime) > 0.0005f);
         if (timeChanged) {
             com.director.ui.timeline.audio.TimelineAudioService.getInstance()
                     .onClipTimeRangeChanged(clip, oldStartTime, oldEndTime, newStart, newEnd);
@@ -148,6 +162,9 @@ public class EraseTimelineClipPropertyAdapter implements IPropertyAdapter<Timeli
                 timelineModel.markDurationDirty();
             }
             com.director.timeline.playback.block.TimelineClipBlockController.getInstance().requestPreviewResync();
+        }
+        } finally {
+            if (trackLocked) ImGui.endDisabled();
         }
 
         propertyUi.endClipEdit(clip, modified);

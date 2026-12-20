@@ -3546,6 +3546,7 @@
   "gui.director.properties.clip.auto_fade_only_occluding": "仅淡化遮挡容器",
   "gui.director.timeline.context.copy_clip_properties": "复制片段属性",
   "gui.director.timeline.context.paste_clip_properties": "粘贴片段属性",
+  "gui.director.properties.clip.track_locked_readonly": "只读：请先解锁轨道",
   "gui.director.container.erase.scope": "所选容器：%s   维度：%s",
   "gui.director.container.erase.stats": "容器 %s 个   方块 %s 个   方块实体 %s 个   关联片段 0 个",
   "gui.director.container.erase.warning": "将直接修改世界存档，箱子等方块实体的内容也会删除。",

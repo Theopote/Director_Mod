@@ -638,7 +638,7 @@ public class TimelineClipBlockController {
             // A bucket transition (including a loop/seek to another static phase) still gets one pass.
             for (TimelineTrack track : model.getAllTracks()) {
                 if (track == null || !isBlockTrackType(track.getType())) continue;
-                boolean enabled = !track.isLocked() && track.isVisible() && !track.isMuted();
+                boolean enabled = track.isVisible() && !track.isMuted();
                 for (TimelineClip clip : track.getClips()) {
                     if (clip == null || clip.getBoundContainerId() == null) continue;
                     Container container = DirectorServices.get().containers().getContainer(clip.getBoundContainerId());
@@ -657,7 +657,7 @@ public class TimelineClipBlockController {
         return !timelineDrivingPaused;
     }
 
-    /** Compact mute/visible/locked signature for CONTAINER/VOXEL tracks (no boxed Objects.hash). */
+    /** Compact mute/visible signature for CONTAINER/VOXEL tracks (locked is edit-only, DIR-053-03). */
     private static long blockTrackGateHash(TimelineModel model) {
         long hash = 1L;
         for (TimelineTrack track : model.getAllTracks()) {
@@ -665,7 +665,6 @@ public class TimelineClipBlockController {
             hash = 31 * hash + System.identityHashCode(track);
             hash = 31 * hash + (track.isMuted() ? 1 : 0);
             hash = 31 * hash + (track.isVisible() ? 1 : 0);
-            hash = 31 * hash + (track.isLocked() ? 1 : 0);
         }
         return hash;
     }
@@ -943,7 +942,7 @@ public class TimelineClipBlockController {
         // the rest of the frame; a previous stable sample is retained until the next success.
         for (TimelineTrack track : activeModel.getAllTracks()) {
             if (track == null) continue;
-            boolean trackEnabled = !track.isLocked() && track.isVisible() && !track.isMuted();
+            boolean trackEnabled = track.isVisible() && !track.isMuted();
             if (!isBlockTrackType(track.getType())) continue;
             for (TimelineClip clip : track.getClips()) {
                 if (clip == null || clip.getBoundContainerId() == null) continue;
@@ -1723,8 +1722,7 @@ public class TimelineClipBlockController {
         if (clip == null || container.getLevelKey() == null) return;
         boolean exit = container.getType() == ContainerType.DEMOLITION;
         boolean enabled = clip.getParentTrack() == null
-                || (!clip.getParentTrack().isLocked() && clip.getParentTrack().isVisible()
-                && !clip.getParentTrack().isMuted());
+                || (clip.getParentTrack().isVisible() && !clip.getParentTrack().isMuted());
         var frame = com.director.core.animation.WholeContainerAnimation.sample(
                 config, clip.getStartTime(), clip.getEndTime(), enabled ? time : clip.getStartTime() - 1, exit);
         if (TimelineSamplingContext.current().isPreview() && enabled && opacity > 0 && config.getWholeContainer().isDustEnabled()
