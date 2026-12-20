@@ -823,7 +823,8 @@ public class ContainerVisibilityService {
                     try {
                         hideContainerOnServer(again);
                     } catch (RuntimeException retry) {
-                        LOGGER.warn("[Visibility] 收纳后隐藏重试失败 (容器 {}): {}",
+                        // DIR-050-03: no further scheduler. Keep BlockStore; user can re-hide/show.
+                        LOGGER.warn("[Visibility] 收纳后隐藏重试仍失败，保留快照待手动恢复 (容器 {}): {}",
                                 again.getName(), retry.getMessage());
                     }
                 });
