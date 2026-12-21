@@ -80,9 +80,9 @@ public class BlockRenderManagerMixin {
     }
 
     /**
-     * DIR-041-04: Suppress vanilla water mesh ONLY at active virtual-ice coordinates so
-     * SeasonOverlayRenderer draws native Blocks.ICE in the exact water cell with zero Z-fighting
-     * and zero real FluidState/BlockState mutation.
+     * DIR-041-04 / DIR-065-04: Suppress vanilla fluid mesh at active virtual-ice coordinates
+     * (so SeasonOverlayRenderer draws native Blocks.ICE in the exact water cell with zero
+     * Z-fighting) and at container-suppressed coordinates (parity with SodiumDefaultFluidRendererMixin).
      */
     @Inject(
         method = "renderFluid(Lnet/minecraft/util/math/BlockPos;" +
@@ -104,7 +104,16 @@ public class BlockRenderManagerMixin {
         if (world instanceof com.director.core.animation.WholeContainerRenderView) {
             return;
         }
-        if (com.director.season.WaterFreezeManager.get().isVirtualIceAt(pos)) {
+        var clientWorld = MinecraftClient.getInstance().world;
+        if (com.director.season.WaterFreezeManager.get().isVirtualIceAt(clientWorld, pos)) {
+            ci.cancel();
+            return;
+        }
+        if (clientWorld == null || !BlockVisualStateManager.hasAnyWorldSuppressedFast()) {
+            return;
+        }
+        if (BlockVisualStateManager.isWorldRenderingSuppressedThreadSafe(
+                clientWorld, clientWorld.getRegistryKey(), pos)) {
             ci.cancel();
         }
     }

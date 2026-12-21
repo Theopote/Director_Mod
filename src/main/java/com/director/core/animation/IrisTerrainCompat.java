@@ -57,6 +57,7 @@ public final class IrisTerrainCompat {
     private static boolean recoveryPending;
     private static boolean permanentlyIncompatible;
     private static int consecutiveRecoveryAttempts;
+    private static boolean hasObservedQuery;
     private static boolean lastObservedShaderPackActive;
     private static long pipelineMappingSuccesses;
     private static long pipelineMappingFailures;
@@ -146,6 +147,7 @@ public final class IrisTerrainCompat {
                 recoveryPending = false;
             }
             consecutiveRecoveryAttempts = 0;
+            hasObservedQuery = true;
             lastObservedShaderPackActive = active;
             return active;
         } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
@@ -209,23 +211,38 @@ public final class IrisTerrainCompat {
     }
 
     public static Diagnostics diagnostics() {
+        return diagnostics(IRIS_PRESENT, BRIDGE != null);
+    }
+
+    /**
+     * Package-visible diagnostics snapshot allowing unit tests to exercise Iris-present states
+     * (DIR-064-01 / DIR-064-02) without requiring Iris on the test classpath.
+     */
+    static Diagnostics diagnostics(boolean irisPresent, boolean bridgePresent) {
         PipelineMappingStatus mappingStatus = computePipelineMappingStatus();
         boolean allMapped = mappingStatus == PipelineMappingStatus.ALL_MAPPED;
-        boolean confirmedActive = IRIS_PRESENT && !permanentlyIncompatible && !queryFailed
+        CompatState state = irisPresent ? computeCompatState(bridgePresent) : CompatState.NOT_PRESENT;
+        boolean confirmedActive = irisPresent && bridgePresent && hasObservedQuery
+                && !permanentlyIncompatible && !queryFailed
                 && !recoveryPending && lastObservedShaderPackActive;
         return new Diagnostics(
-                IRIS_PRESENT,
-                IRIS_VERSION,
+                irisPresent,
+                irisPresent ? IRIS_VERSION : "absent",
                 confirmedActive,
                 recoveryPending,
                 allMapped,
                 allMapped,
                 mappingStatus,
-                compatibilityState(),
+                state,
                 pipelineMappingSuccesses,
                 pipelineMappingFailures,
                 shaderQueryFailures,
                 compatibilityRecoveries);
+    }
+
+    /** Package-visible query observation flag (DIR-064-01). */
+    static boolean hasObservedQuery() {
+        return hasObservedQuery;
     }
 
     /** Test-only reset helper. */
@@ -234,6 +251,7 @@ public final class IrisTerrainCompat {
         recoveryPending = false;
         permanentlyIncompatible = false;
         consecutiveRecoveryAttempts = 0;
+        hasObservedQuery = false;
         lastObservedShaderPackActive = false;
         pipelineMappingSuccesses = 0L;
         pipelineMappingFailures = 0L;

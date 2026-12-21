@@ -1,5 +1,7 @@
 package com.director.season;
 
+import com.director.compat.SodiumRenderCompatState;
+import com.director.core.animation.IrisTerrainCompat;
 import com.director.timeline.playback.TimelineSamplingContext;
 import com.director.timeline.playback.season.SeasonSample;
 import net.minecraft.util.math.BlockPos;
@@ -121,7 +123,9 @@ class SeasonExportReadinessTest {
     @AfterEach
     void cleanup() {
         SeasonWorldEffects.setActorRefreshHookForTest(null);
+        SeasonBackend.releaseExportHold();
         SeasonBackend.clearOverride();
+        SodiumRenderCompatState.resetForTest();
         WaterFreezeManager.get().clearAll();
         SeasonSnowManager.get().shutdown();
         SeasonWorldEffects.clear();
@@ -374,5 +378,110 @@ class SeasonExportReadinessTest {
         assertEquals(0, SeasonPerfStats.get().iceWorldWrites.get());
         assertEquals(0, SeasonPerfStats.get().worldWrites.get());
         assertFalse(waters.isEmpty());
+    }
+
+    @Test
+    void dir065_02_seasonRenderCompatReusesIrisDiagnosticsWithoutReflection() {
+        var notPresent = new IrisTerrainCompat.Diagnostics(
+                false, "absent", false, false, false, false,
+                IrisTerrainCompat.PipelineMappingStatus.NOT_ATTEMPTED,
+                IrisTerrainCompat.CompatState.NOT_PRESENT, 0, 0, 0, 0);
+        String lineNotPresent = SeasonRenderCompat.formatSummaryLine(notPresent);
+        assertTrue(lineNotPresent.contains("iris=false(absent)"));
+        assertTrue(lineNotPresent.contains("irisTerrainBridge=n/a"));
+        assertTrue(lineNotPresent.contains("irisState=NOT_PRESENT"));
+        assertTrue(lineNotPresent.contains("irisPipelineMapping=NOT_ATTEMPTED"));
+
+        var active = new IrisTerrainCompat.Diagnostics(
+                true, "1.9.7", true, false, true, true,
+                IrisTerrainCompat.PipelineMappingStatus.ALL_MAPPED,
+                IrisTerrainCompat.CompatState.SHADER_ACTIVE, 2, 0, 0, 0);
+        String lineActive = SeasonRenderCompat.formatSummaryLine(active);
+        assertTrue(lineActive.contains("iris=true(1.9.7)"));
+        assertTrue(lineActive.contains("irisTerrainBridge=active"));
+        assertTrue(lineActive.contains("irisState=SHADER_ACTIVE"));
+        assertTrue(lineActive.contains("irisRecoveryPending=false"));
+        assertTrue(lineActive.contains("irisPipelineMapping=ALL_MAPPED"));
+
+        var recovering = new IrisTerrainCompat.Diagnostics(
+                true, "1.9.7", false, true, false, false,
+                IrisTerrainCompat.PipelineMappingStatus.PARTIAL_MAPPED,
+                IrisTerrainCompat.CompatState.TRANSIENT_QUERY_FAILURE, 1, 1, 1, 0);
+        String lineRecovering = SeasonRenderCompat.formatSummaryLine(recovering);
+        assertTrue(lineRecovering.contains("irisTerrainBridge=recovering"));
+        assertTrue(lineRecovering.contains("irisState=TRANSIENT_QUERY_FAILURE"));
+        assertTrue(lineRecovering.contains("irisRecoveryPending=true"));
+        assertTrue(lineRecovering.contains("irisPipelineMapping=PARTIAL_MAPPED"));
+
+        var incompatible = new IrisTerrainCompat.Diagnostics(
+                true, "1.9.7", false, false, false, false,
+                IrisTerrainCompat.PipelineMappingStatus.ALL_FAILED,
+                IrisTerrainCompat.CompatState.INCOMPATIBLE, 0, 2, 4, 3);
+        String lineIncompat = SeasonRenderCompat.formatSummaryLine(incompatible);
+        assertTrue(lineIncompat.contains("irisTerrainBridge=incompatible"));
+        assertTrue(lineIncompat.contains("irisState=INCOMPATIBLE"));
+        assertTrue(lineIncompat.contains("irisPipelineMapping=ALL_FAILED"));
+    }
+
+    @Test
+    void dir065_03_sodiumFluidSuppressionTransitionsPendingAppliedConfirmedAndGap() {
+        SodiumRenderCompatState.resetForTest();
+        SodiumRenderCompatState.setSodiumEnvironmentForTest(false, "absent");
+        assertEquals(SeasonRenderCompat.WaterSuppressStatus.VANILLA_MIXIN_ASSUMED,
+                SeasonRenderCompat.waterSuppressStatus());
+
+        // Supported Sodium loaded, target classes not loaded yet -> SODIUM_PENDING
+        SodiumRenderCompatState.setSodiumEnvironmentForTest(true, "0.7.3+mc1.21.10");
+        assertEquals(SeasonRenderCompat.WaterSuppressStatus.SODIUM_PENDING,
+                SeasonRenderCompat.waterSuppressStatus());
+
+        // Mixins applied -> SODIUM_MIXIN_APPLIED
+        SodiumRenderCompatState.markBlockRendererApplied();
+        SodiumRenderCompatState.markOcclusionCacheApplied();
+        SodiumRenderCompatState.markFluidRendererApplied();
+        SodiumRenderCompatState.markLightDataAccessApplied();
+        SodiumRenderCompatState.markLevelSliceApplied();
+        assertEquals(SeasonRenderCompat.WaterSuppressStatus.SODIUM_MIXIN_APPLIED,
+                SeasonRenderCompat.waterSuppressStatus());
+
+        // Terrain hooks confirm first, then late fluid chunk confirms -> SODIUM_MIXIN_CONFIRMED & HOOK_CONFIRMED
+        SodiumRenderCompatState.confirmBlockRendererExecuted();
+        SodiumRenderCompatState.confirmOcclusionCacheExecuted();
+        SodiumRenderCompatState.confirmLightDataAccessExecuted();
+        SodiumRenderCompatState.confirmLevelSliceExecuted();
+        assertEquals(SeasonRenderCompat.WaterSuppressStatus.SODIUM_MIXIN_APPLIED,
+                SeasonRenderCompat.waterSuppressStatus());
+        SodiumRenderCompatState.confirmFluidRendererExecuted();
+        assertEquals(SeasonRenderCompat.WaterSuppressStatus.SODIUM_MIXIN_CONFIRMED,
+                SeasonRenderCompat.waterSuppressStatus());
+        assertEquals(SodiumRenderCompatState.CompatStatus.HOOK_CONFIRMED,
+                SodiumRenderCompatState.status());
+
+        // Injection failure without fluid hook -> SODIUM_UNVERIFIED_GAP
+        SodiumRenderCompatState.resetForTest();
+        SodiumRenderCompatState.setSodiumEnvironmentForTest(true, "0.7.3+mc1.21.10");
+        SodiumRenderCompatState.markHookInjectionFailed();
+        assertEquals(SeasonRenderCompat.WaterSuppressStatus.SODIUM_UNVERIFIED_GAP,
+                SeasonRenderCompat.waterSuppressStatus());
+
+        // Unsupported Sodium version -> SODIUM_UNVERIFIED_GAP
+        SodiumRenderCompatState.resetForTest();
+        SodiumRenderCompatState.setSodiumEnvironmentForTest(true, "0.8.0+mc1.21.10");
+        assertEquals(SeasonRenderCompat.WaterSuppressStatus.SODIUM_UNVERIFIED_GAP,
+                SeasonRenderCompat.waterSuppressStatus());
+    }
+
+    @Test
+    void dir065_05_seasonBackendExportHoldPinsSessionOwnerUntilRelease() {
+        SeasonBackend.setOverride(SeasonBackend.Mode.VIRTUAL);
+        assertFalse(SeasonBackend.isExportHold());
+        SeasonBackend.holdForExport();
+        assertTrue(SeasonBackend.isExportHold());
+        assertTrue(SeasonWorldEffects.hasLegitimateSessionOwner(),
+                "exportHold must keep season session owned until export restore finishes");
+        assertTrue(SeasonBackend.isVirtual());
+
+        SeasonBackend.releaseExportHold();
+        assertFalse(SeasonBackend.isExportHold());
     }
 }

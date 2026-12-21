@@ -1,30 +1,34 @@
 package com.director.season;
 
 import com.director.compat.SodiumRenderCompatState;
+import com.director.core.animation.IrisTerrainCompat;
 import net.fabricmc.loader.api.FabricLoader;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * R4.5.4 / R4.6.4: season rendering compatibility inventory for Sodium / Iris.
+ * R4.5.4 / R4.6.4 / Phase 2.6.5.3-B.3-D: season rendering compatibility inventory for Sodium / Iris.
  *
- * <p>Does not disable shaders and does not add per-shader-pack branches. Reports known
- * pipeline assumptions so unsupported combinations are explicit rather than silent.</p>
+ * <p>Does not disable shaders and does not add per-shader-pack branches. Reports actual
+ * Sodium fluid/block adapter state ({@link SodiumRenderCompatState}) and Iris terrain bridge
+ * diagnostics ({@link IrisTerrainCompat#diagnostics()}) so supported and degraded paths are
+ * explicit rather than silent.</p>
  *
- * <h2>Evidence (R4.6.4)</h2>
+ * <h2>Evidence (B.3-A / B.3-C.1 / B.3-D)</h2>
  * <ul>
  *   <li>Target: Minecraft {@code 1.21.10}, Fabric API {@code 0.138.4+}, Yarn {@code 1.21.10+build.3}.</li>
- *   <li>Vanilla water suppression: {@code BlockRenderManagerMixin#renderFluid} cancels when
- *       {@link WaterFreezeManager#isVirtualIceAt} is true.</li>
- *   <li>Sodium 0.6+ fabric fluid path uses {@code FluidRendererImpl} → {@code DefaultFluidRenderer}
- *       and bypasses {@code BlockRenderManager.renderFluid} for chunk meshing (CaffeineMC docs /
- *       Sodium source). Therefore the vanilla mixin does <b>not</b> guarantee water suppression
- *       under Sodium.</li>
- *   <li>No Sodium compile dependency and no validated GPU environment in this phase — a dedicated
- *       Sodium fluid mixin / Fabric {@code FluidRenderHandler} wrap is <b>not</b> shipped here
- *       (DIR-044-02: diagnosis ≠ fix; do not submit unverified high-risk mixins).</li>
- *   <li>Iris: optional {@code IrisTerrainCompat} bridge for Director translucent pipelines;
- *       season overlays reuse {@code BlockAnimationRenderer} / faded layers. No per-pack branches.</li>
+ *   <li>Vanilla water &amp; container fluid suppression: {@code BlockRenderManagerMixin#renderFluid}
+ *       cancels when {@link WaterFreezeManager#isVirtualIceAt(net.minecraft.world.World, net.minecraft.util.math.BlockPos)}
+ *       or {@code BlockVisualStateManager.isWorldRenderingSuppressedThreadSafe(...)} is true.</li>
+ *   <li>Sodium {@code 0.7.x} fluid suppression: {@code SodiumDefaultFluidRendererMixin} (with
+ *       {@code SodiumLevelSliceMixin}) intercepts {@code DefaultFluidRenderer#render} for both
+ *       world-qualified virtual ice and container-suppressed fluids, tracked through
+ *       {@link WaterSuppressStatus} ({@code SODIUM_PENDING} → {@code SODIUM_MIXIN_APPLIED} →
+ *       {@code SODIUM_MIXIN_CONFIRMED}, or {@code SODIUM_UNVERIFIED_GAP} on failure/unsupported version).</li>
+ *   <li>Iris: optional {@link IrisTerrainCompat} bridge for Director translucent pipelines;
+ *       season overlays reuse {@code BlockAnimationRenderer} / faded layers. Diagnostics are
+ *       read directly from {@link IrisTerrainCompat#diagnostics()} without triggering reflection
+ *       or per-pack branches. Final GPU visual verification with shader packs remains manual.</li>
  * </ul>
  */
 public final class SeasonRenderCompat {
@@ -104,17 +108,45 @@ public final class SeasonRenderCompat {
     }
 
     public static String summaryLine() {
+        return formatSummaryLine(IrisTerrainCompat.diagnostics());
+    }
+
+    /**
+     * DIR-065-02: Reuse {@link IrisTerrainCompat.Diagnostics} directly without triggering
+     * reflection or altering render switches. Package-visible helper for deterministic testing.
+     */
+    static String formatSummaryLine(IrisTerrainCompat.Diagnostics irisDiag) {
+        IrisTerrainCompat.Diagnostics diag = irisDiag != null ? irisDiag : IrisTerrainCompat.diagnostics();
         return String.format(
-                "mc=1.21.10 sodium=%s(%s) iris=%s waterSuppress=%s compatStatus=%s irisTerrainBridge=%s virtualOverlay=%s sodiumAdapter=%s confirmed=%s",
+                "mc=1.21.10 sodium=%s(%s) iris=%s(%s) waterSuppress=%s compatStatus=%s "
+                        + "irisTerrainBridge=%s irisState=%s irisRecoveryPending=%s irisPipelineMapping=%s "
+                        + "virtualOverlay=%s sodiumAdapter=%s confirmed=%s",
                 SodiumRenderCompatState.isSodiumLoaded(),
                 SodiumRenderCompatState.sodiumVersion(),
-                IRIS,
+                diag.irisPresent(),
+                diag.irisVersion(),
                 waterSuppressStatus(),
                 SodiumRenderCompatState.status(),
-                IRIS ? "optional-bridge" : "n/a",
+                formatIrisBridgeLabel(diag),
+                diag.compatibilityState(),
+                diag.recoveryPending(),
+                diag.pipelineMappingStatus(),
                 "SeasonOverlayRenderer+BlockAnimationRenderer",
                 SodiumRenderCompatState.adapterSummary(),
                 SodiumRenderCompatState.confirmedSummary());
+    }
+
+    private static String formatIrisBridgeLabel(IrisTerrainCompat.Diagnostics diag) {
+        if (!diag.irisPresent()) {
+            return "n/a";
+        }
+        return switch (diag.compatibilityState()) {
+            case NOT_PRESENT -> "n/a";
+            case SHADER_ACTIVE -> "active";
+            case SHADER_DISABLED -> "ready-disabled";
+            case TRANSIENT_QUERY_FAILURE -> diag.recoveryPending() ? "recovering" : "degraded-transient";
+            case INCOMPATIBLE -> "incompatible";
+        };
     }
 
     /** Safe when Sodium is absent: class loads without Sodium types on the classpath. */

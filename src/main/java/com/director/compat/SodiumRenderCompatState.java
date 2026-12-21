@@ -53,6 +53,7 @@ public final class SodiumRenderCompatState {
 
     private static volatile boolean anyHookInjectionFailed;
     private static volatile boolean confirmedSummaryLogged;
+    private static volatile boolean fluidConfirmedLogged;
 
     private SodiumRenderCompatState() {}
 
@@ -111,6 +112,14 @@ public final class SodiumRenderCompatState {
         if (!fluidRendererConfirmed) {
             fluidRendererConfirmed = true;
             maybeLogConfirmedSummary();
+            // DIR-065-03: if the initial terrain hook summary already ran before the first fluid
+            // chunk was meshed, emit one confirmation log so SODIUM_MIXIN_CONFIRMED is observable.
+            if (confirmedSummaryLogged && !fluidConfirmedLogged) {
+                fluidConfirmedLogged = true;
+                LOGGER.info("[SodiumRenderCompat] Fluid suppression hook confirmed at runtime: "
+                                + "status={} version={} applied={} confirmed={}",
+                        status(), sodiumVersion(), adapterSummary(), confirmedSummary());
+            }
         }
     }
 
@@ -146,6 +155,9 @@ public final class SodiumRenderCompatState {
         if (!confirmedSummaryLogged && blockRendererConfirmed && occlusionCacheConfirmed
                 && lightDataAccessConfirmed && levelSliceConfirmed) {
             confirmedSummaryLogged = true;
+            if (fluidRendererConfirmed) {
+                fluidConfirmedLogged = true;
+            }
             LOGGER.info("[SodiumRenderCompat] Runtime hooks confirmed: status={} version={} applied={} confirmed={}",
                     status(), sodiumVersion(), adapterSummary(), confirmedSummary());
         }
@@ -264,5 +276,6 @@ public final class SodiumRenderCompatState {
         uploadAckConfirmed = false;
         anyHookInjectionFailed = false;
         confirmedSummaryLogged = false;
+        fluidConfirmedLogged = false;
     }
 }

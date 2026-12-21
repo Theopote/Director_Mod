@@ -208,4 +208,43 @@ class IrisTerrainCompatTest {
         assertEquals(0, allFailed.pipelineMappingSuccesses());
         assertEquals(2, allFailed.pipelineMappingFailures());
     }
+
+    @Test void simulatedIrisPresentDiagnosticsVerifyPositiveActiveAndRecoveryTransitions() throws Exception {
+        var bridge = new IrisTerrainCompat.Bridge(Api.class, Pipelines.class);
+        // DIR-064-01: Before any real query, hasObservedQuery is false and shaderPackActive is false
+        assertFalse(IrisTerrainCompat.hasObservedQuery());
+        var preQuery = IrisTerrainCompat.diagnostics(true, true);
+        assertTrue(preQuery.irisPresent());
+        assertFalse(preQuery.shaderPackActive());
+
+        // DIR-064-02: Real query returning true -> diagnostics(true, true).shaderPackActive() is positively true
+        Api.INSTANCE.enabled = true;
+        assertTrue(IrisTerrainCompat.queryShaderPackInUse(bridge));
+        assertTrue(IrisTerrainCompat.hasObservedQuery());
+        var active = IrisTerrainCompat.diagnostics(true, true);
+        assertTrue(active.shaderPackActive());
+        assertEquals(IrisTerrainCompat.CompatState.SHADER_ACTIVE, active.compatibilityState());
+
+        // Failure -> conservative fallback suppresses confirmed shaderPackActive
+        Api.INSTANCE.throwOnQuery = true;
+        assertTrue(IrisTerrainCompat.queryShaderPackInUse(bridge));
+        var failed = IrisTerrainCompat.diagnostics(true, true);
+        assertFalse(failed.shaderPackActive());
+        assertEquals(IrisTerrainCompat.CompatState.TRANSIENT_QUERY_FAILURE, failed.compatibilityState());
+
+        // Lifecycle reset -> recoveryPending=true, still not claiming SHADER_ACTIVE before next query
+        Api.INSTANCE.throwOnQuery = false;
+        IrisTerrainCompat.onRendererLifecycleReset();
+        var recovering = IrisTerrainCompat.diagnostics(true, true);
+        assertTrue(recovering.recoveryPending());
+        assertFalse(recovering.shaderPackActive());
+        assertEquals(IrisTerrainCompat.CompatState.TRANSIENT_QUERY_FAILURE, recovering.compatibilityState());
+
+        // Verified query succeeds -> positively back to SHADER_ACTIVE
+        assertTrue(IrisTerrainCompat.queryShaderPackInUse(bridge));
+        var recovered = IrisTerrainCompat.diagnostics(true, true);
+        assertFalse(recovered.recoveryPending());
+        assertTrue(recovered.shaderPackActive());
+        assertEquals(IrisTerrainCompat.CompatState.SHADER_ACTIVE, recovered.compatibilityState());
+    }
 }
