@@ -119,19 +119,41 @@ class IrisTerrainCompatTest {
         Api.INSTANCE.throwOnQuery = true;
         assertTrue(IrisTerrainCompat.queryShaderPackInUse(bridge));
         assertEquals(IrisTerrainCompat.CompatState.TRANSIENT_QUERY_FAILURE, IrisTerrainCompat.computeCompatState(true));
+        assertFalse(IrisTerrainCompat.diagnostics().shaderPackActive());
+        assertFalse(IrisTerrainCompat.diagnostics().recoveryPending());
         int callsAfterFailure = Api.INSTANCE.queryCalls;
         assertTrue(IrisTerrainCompat.queryShaderPackInUse(bridge));
         assertEquals(callsAfterFailure, Api.INSTANCE.queryCalls, "must not re-poll every frame while failed");
 
-        // Renderer reload / world switch allows bounded recovery
+        // DIR-063-R01: After lifecycle reset but BEFORE next query, state must NOT falsely report SHADER_ACTIVE
         Api.INSTANCE.throwOnQuery = false;
         Api.INSTANCE.enabled = false;
         IrisTerrainCompat.onRendererLifecycleReset();
+        assertTrue(IrisTerrainCompat.diagnostics().recoveryPending());
+        assertEquals(IrisTerrainCompat.CompatState.TRANSIENT_QUERY_FAILURE, IrisTerrainCompat.computeCompatState(true));
+        assertFalse(IrisTerrainCompat.diagnostics().shaderPackActive());
+
+        // First real query after reset succeeds -> recovery confirmed with real shaderPack=false
         assertFalse(IrisTerrainCompat.queryShaderPackInUse(bridge));
+        assertFalse(IrisTerrainCompat.diagnostics().recoveryPending());
         assertEquals(IrisTerrainCompat.CompatState.SHADER_DISABLED, IrisTerrainCompat.computeCompatState(true));
-        var diag = IrisTerrainCompat.diagnostics();
-        assertEquals(1, diag.shaderQueryFailures());
-        assertEquals(1, diag.compatibilityRecoveries());
+        var diag1 = IrisTerrainCompat.diagnostics();
+        assertEquals(1, diag1.shaderQueryFailures());
+        assertEquals(1, diag1.compatibilityRecoveries());
+
+        // DIR-063-R05 #3: Second transient failure after recovery -> recovers again cleanly (recoveries == 2)
+        Api.INSTANCE.throwOnQuery = true;
+        assertTrue(IrisTerrainCompat.queryShaderPackInUse(bridge));
+        assertEquals(IrisTerrainCompat.CompatState.TRANSIENT_QUERY_FAILURE, IrisTerrainCompat.computeCompatState(true));
+        Api.INSTANCE.throwOnQuery = false;
+        Api.INSTANCE.enabled = true;
+        IrisTerrainCompat.onRendererLifecycleReset();
+        assertTrue(IrisTerrainCompat.diagnostics().recoveryPending());
+        assertTrue(IrisTerrainCompat.queryShaderPackInUse(bridge));
+        assertEquals(IrisTerrainCompat.CompatState.SHADER_ACTIVE, IrisTerrainCompat.computeCompatState(true));
+        var diag2 = IrisTerrainCompat.diagnostics();
+        assertEquals(2, diag2.shaderQueryFailures());
+        assertEquals(2, diag2.compatibilityRecoveries());
     }
 
     @Test void exhaustedRecoveriesLockPermanentIncompatibleFallback() throws Exception {
@@ -142,6 +164,7 @@ class IrisTerrainCompatTest {
             IrisTerrainCompat.onRendererLifecycleReset();
         }
         assertEquals(IrisTerrainCompat.CompatState.INCOMPATIBLE, IrisTerrainCompat.computeCompatState(true));
+        assertFalse(IrisTerrainCompat.diagnostics().recoveryPending());
         int callsWhenLocked = Api.INSTANCE.queryCalls;
         Api.INSTANCE.throwOnQuery = false;
         IrisTerrainCompat.onRendererLifecycleReset();
@@ -149,16 +172,40 @@ class IrisTerrainCompatTest {
         assertEquals(callsWhenLocked, Api.INSTANCE.queryCalls, "permanently incompatible bridge must stop retrying");
     }
 
-    @Test void mappingDiagnosticsTrackSuccessAndFailure() throws Exception {
+    @Test void mappingDiagnosticsDistinguishAllPartialAndAllFailed() throws Exception {
         var goodBridge = new IrisTerrainCompat.Bridge(Api.class, Pipelines.class);
-        IrisTerrainCompat.terrain(pipeline(true), goodBridge);
-        var okDiag = IrisTerrainCompat.diagnostics();
-        assertTrue(okDiag.terrainPipelineMapped());
-        assertTrue(okDiag.shadowPipelineMapped());
-        assertEquals(0, okDiag.pipelineMappingFailures());
-
         var brokenBridge = new IrisTerrainCompat.Bridge(Api.class, BrokenPipelines.class);
+
+        // 1. Both FADED and FADED_NO_DEPTH succeed -> ALL_MAPPED
+        IrisTerrainCompat.terrain(pipeline(true), goodBridge);
+        IrisTerrainCompat.terrain(pipeline(false), goodBridge);
+        var allOk = IrisTerrainCompat.diagnostics();
+        assertEquals(IrisTerrainCompat.PipelineMappingStatus.ALL_MAPPED, allOk.pipelineMappingStatus());
+        assertTrue(allOk.terrainPipelineMapped());
+        assertTrue(allOk.shadowPipelineMapped());
+        assertEquals(2, allOk.pipelineMappingSuccesses());
+        assertEquals(0, allOk.pipelineMappingFailures());
+
+        // 2. DIR-063-R02: FADED succeeds, FADED_NO_DEPTH fails -> PARTIAL_MAPPED (never claims full mapping!)
+        IrisTerrainCompat.resetStateForTest();
+        IrisTerrainCompat.terrain(pipeline(true), goodBridge);
         assertSame(RenderPipelines.TRANSLUCENT, IrisTerrainCompat.terrain(pipeline(false), brokenBridge));
-        assertEquals(1, IrisTerrainCompat.diagnostics().pipelineMappingFailures());
+        var partial = IrisTerrainCompat.diagnostics();
+        assertEquals(IrisTerrainCompat.PipelineMappingStatus.PARTIAL_MAPPED, partial.pipelineMappingStatus());
+        assertFalse(partial.terrainPipelineMapped());
+        assertFalse(partial.shadowPipelineMapped());
+        assertEquals(1, partial.pipelineMappingSuccesses());
+        assertEquals(1, partial.pipelineMappingFailures());
+
+        // 3. Both fail -> ALL_FAILED
+        IrisTerrainCompat.resetStateForTest();
+        assertSame(RenderPipelines.TRANSLUCENT, IrisTerrainCompat.terrain(pipeline(true), brokenBridge));
+        assertSame(RenderPipelines.TRANSLUCENT, IrisTerrainCompat.terrain(pipeline(false), brokenBridge));
+        var allFailed = IrisTerrainCompat.diagnostics();
+        assertEquals(IrisTerrainCompat.PipelineMappingStatus.ALL_FAILED, allFailed.pipelineMappingStatus());
+        assertFalse(allFailed.terrainPipelineMapped());
+        assertFalse(allFailed.shadowPipelineMapped());
+        assertEquals(0, allFailed.pipelineMappingSuccesses());
+        assertEquals(2, allFailed.pipelineMappingFailures());
     }
 }

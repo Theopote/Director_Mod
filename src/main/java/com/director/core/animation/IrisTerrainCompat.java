@@ -10,11 +10,11 @@ import java.lang.reflect.Method;
 
 /**
  * Optional Iris 1.9.x integration; no Iris classes are required to load Director
- * (Phase 2.6.5.3-B.3-C, DIR-063-01 / 02 / 03 / 09 / 10).
+ * (Phase 2.6.5.3-B.3-C / B.3-C.1, DIR-063-R01 through R05).
  *
  * <p>Distinguishes absent Iris, shader pack disabled, shader pack active, transient query
- * failure (with bounded recovery on renderer reload / world switch), and permanent API
- * incompatibility without per-frame reflection or log spam.</p>
+ * failure (including recovery-pending between renderer reset and next verified query), and
+ * permanent API incompatibility without per-frame reflection lookup or log spam.</p>
  */
 public final class IrisTerrainCompat {
     private static final Logger LOGGER = LoggerFactory.getLogger(IrisTerrainCompat.class);
@@ -28,13 +28,23 @@ public final class IrisTerrainCompat {
         INCOMPATIBLE
     }
 
+    public enum PipelineMappingStatus {
+        NOT_ATTEMPTED,
+        ALL_MAPPED,
+        PARTIAL_MAPPED,
+        ALL_FAILED
+    }
+
     public record Diagnostics(
             boolean irisPresent,
             String irisVersion,
             boolean shaderPackActive,
+            boolean recoveryPending,
             boolean terrainPipelineMapped,
             boolean shadowPipelineMapped,
+            PipelineMappingStatus pipelineMappingStatus,
             CompatState compatibilityState,
+            long pipelineMappingSuccesses,
             long pipelineMappingFailures,
             long shaderQueryFailures,
             long compatibilityRecoveries) {}
@@ -44,11 +54,11 @@ public final class IrisTerrainCompat {
     private static final Bridge BRIDGE = discover();
 
     private static boolean queryFailed;
+    private static boolean recoveryPending;
     private static boolean permanentlyIncompatible;
-    private static int recoveryAttempts;
+    private static int consecutiveRecoveryAttempts;
     private static boolean lastObservedShaderPackActive;
-    private static boolean terrainPipelineMapped;
-    private static boolean shadowPipelineMapped;
+    private static long pipelineMappingSuccesses;
     private static long pipelineMappingFailures;
     private static long shaderQueryFailures;
     private static long compatibilityRecoveries;
@@ -102,8 +112,7 @@ public final class IrisTerrainCompat {
             // copies both coreShaderMap (main) and coreShaderMapShadow (shadow) while preserving
             // Director's custom blend/depth state.
             bridge.copy(RenderPipelines.TRANSLUCENT, pipeline);
-            terrainPipelineMapped = true;
-            shadowPipelineMapped = true;
+            pipelineMappingSuccesses++;
             return pipeline;
         } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
             pipelineMappingFailures++;
@@ -126,51 +135,51 @@ public final class IrisTerrainCompat {
 
     /** Package-visible query entry for deterministic transient-failure and recovery testing. */
     static boolean queryShaderPackInUse(Bridge bridge) {
-        if (bridge == null || permanentlyIncompatible) {
-            lastObservedShaderPackActive = true;
-            return true;
-        }
-        if (queryFailed) {
-            lastObservedShaderPackActive = true;
+        if (bridge == null || permanentlyIncompatible || queryFailed) {
+            // Conservative rendering policy: disable custom tiled shaders while Iris state is unconfirmed.
             return true;
         }
         try {
             boolean active = bridge.shaderPackInUse();
-            if (recoveryAttempts > 0) {
+            if (recoveryPending) {
                 compatibilityRecoveries++;
-                recoveryAttempts = 0;
+                recoveryPending = false;
             }
+            consecutiveRecoveryAttempts = 0;
             lastObservedShaderPackActive = active;
             return active;
         } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
             shaderQueryFailures++;
             queryFailed = true;
-            if (recoveryAttempts >= MAX_RECOVERY_ATTEMPTS) {
+            recoveryPending = false;
+            if (consecutiveRecoveryAttempts >= MAX_RECOVERY_ATTEMPTS) {
                 permanentlyIncompatible = true;
                 LOGGER.warn("[Director] Iris shader state query failed after {} recoveries; locking conservative fallback",
                         MAX_RECOVERY_ATTEMPTS, e);
             } else {
                 LOGGER.warn("[Director] Could not query Iris shader state (attempt {}/{}); "
                                 + "using conservative fallback until next renderer reload/world switch",
-                        recoveryAttempts + 1, MAX_RECOVERY_ATTEMPTS + 1, e);
+                        consecutiveRecoveryAttempts + 1, MAX_RECOVERY_ATTEMPTS + 1, e);
             }
-            lastObservedShaderPackActive = true;
             return true;
         }
     }
 
     /**
-     * DIR-063-01 / DIR-063-09: Called on verified renderer lifecycle events (F3+R resource reload
-     * or world switch) to allow bounded recovery from a transient Iris query failure without
-     * per-frame reflection or log spam.
+     * DIR-063-R01: Called on verified renderer lifecycle events (F3+R resource reload or world
+     * switch) to allow bounded recovery from a transient Iris query failure. Sets
+     * {@code recoveryPending} so diagnostics never falsely report {@code SHADER_ACTIVE} before
+     * the next actual query succeeds.
      */
     public static void onRendererLifecycleReset() {
         if (queryFailed && !permanentlyIncompatible) {
-            if (recoveryAttempts < MAX_RECOVERY_ATTEMPTS) {
-                recoveryAttempts++;
+            if (consecutiveRecoveryAttempts < MAX_RECOVERY_ATTEMPTS) {
+                consecutiveRecoveryAttempts++;
                 queryFailed = false;
+                recoveryPending = true;
             } else {
                 permanentlyIncompatible = true;
+                recoveryPending = false;
             }
         }
     }
@@ -182,18 +191,38 @@ public final class IrisTerrainCompat {
 
     static CompatState computeCompatState(boolean bridgePresent) {
         if (!bridgePresent || permanentlyIncompatible) return CompatState.INCOMPATIBLE;
-        if (queryFailed) return CompatState.TRANSIENT_QUERY_FAILURE;
+        if (queryFailed || recoveryPending) return CompatState.TRANSIENT_QUERY_FAILURE;
         return lastObservedShaderPackActive ? CompatState.SHADER_ACTIVE : CompatState.SHADER_DISABLED;
     }
 
+    static PipelineMappingStatus computePipelineMappingStatus() {
+        if (pipelineMappingSuccesses == 0 && pipelineMappingFailures == 0) {
+            return PipelineMappingStatus.NOT_ATTEMPTED;
+        }
+        if (pipelineMappingFailures == 0) {
+            return PipelineMappingStatus.ALL_MAPPED;
+        }
+        if (pipelineMappingSuccesses > 0) {
+            return PipelineMappingStatus.PARTIAL_MAPPED;
+        }
+        return PipelineMappingStatus.ALL_FAILED;
+    }
+
     public static Diagnostics diagnostics() {
+        PipelineMappingStatus mappingStatus = computePipelineMappingStatus();
+        boolean allMapped = mappingStatus == PipelineMappingStatus.ALL_MAPPED;
+        boolean confirmedActive = IRIS_PRESENT && !permanentlyIncompatible && !queryFailed
+                && !recoveryPending && lastObservedShaderPackActive;
         return new Diagnostics(
                 IRIS_PRESENT,
                 IRIS_VERSION,
-                IRIS_PRESENT && lastObservedShaderPackActive,
-                terrainPipelineMapped,
-                shadowPipelineMapped,
+                confirmedActive,
+                recoveryPending,
+                allMapped,
+                allMapped,
+                mappingStatus,
                 compatibilityState(),
+                pipelineMappingSuccesses,
                 pipelineMappingFailures,
                 shaderQueryFailures,
                 compatibilityRecoveries);
@@ -202,17 +231,17 @@ public final class IrisTerrainCompat {
     /** Test-only reset helper. */
     static void resetStateForTest() {
         queryFailed = false;
+        recoveryPending = false;
         permanentlyIncompatible = false;
-        recoveryAttempts = 0;
+        consecutiveRecoveryAttempts = 0;
         lastObservedShaderPackActive = false;
-        terrainPipelineMapped = false;
-        shadowPipelineMapped = false;
+        pipelineMappingSuccesses = 0L;
         pipelineMappingFailures = 0L;
         shaderQueryFailures = 0L;
         compatibilityRecoveries = 0L;
     }
 
-    /** Resolve once; pipeline creation and one query per overlay pass use cached methods. */
+    /** Resolve once; pipeline creation and overlay passes use cached Method.invoke(). */
     static final class Bridge {
         private final Object api;
         private final Method shaderPackInUse;
