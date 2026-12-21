@@ -51,6 +51,37 @@ public class BlockAnimationRenderer {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(BlockAnimationRenderer.class);
 
+    /** Render-pass partition so opaque virtual blocks render in AFTER_ENTITIES (G-Buffer, before weather/fog)
+     *  while translucent/fading blocks render in END_MAIN (after translucent). */
+    public enum RenderPassFilter {
+        ALL,
+        OPAQUE_ONLY,
+        TRANSLUCENT_ONLY
+    }
+
+    /** Returns true when {@code entry} requires translucent blending or non-depth-writing pass (END_MAIN). */
+    static boolean isTranslucentPassEntry(BlockVisualStateManager.RenderEntry entry) {
+        if (entry == null || entry.overrideSnapshot() == null) {
+            return false;
+        }
+        var visualState = entry.visualState() != null
+                ? entry.visualState()
+                : BlockVisualStateManager.BlockVisualState.normal();
+        if (!visualState.shouldWriteDepth()) {
+            return true;
+        }
+        float finalAlpha = entry.overrideSnapshot().getAlpha() * visualState.getAlphaMultiplier();
+        if (finalAlpha < 0.999f) {
+            return true;
+        }
+        BlockState state = entry.blockState();
+        if (state != null) {
+            BlockRenderLayer layer = RenderLayers.getBlockLayer(state);
+            return layer == BlockRenderLayer.TRANSLUCENT || layer == BlockRenderLayer.TRIPWIRE;
+        }
+        return false;
+    }
+
 
     /**
      * 批量渲染当前帧所有"需要覆盖层渲染"的条目（时间线主通路）
@@ -65,13 +96,23 @@ public class BlockAnimationRenderer {
             @NotNull MatrixStack matrices,
             @NotNull VertexConsumerProvider consumers,
             @NotNull Collection<BlockVisualStateManager.RenderEntry> entries) {
+        renderEntries(world, matrices, consumers, entries, RenderPassFilter.ALL);
+    }
+
+    public static void renderEntries(
+            @NotNull ClientWorld world,
+            @NotNull MatrixStack matrices,
+            @NotNull VertexConsumerProvider consumers,
+            @NotNull Collection<BlockVisualStateManager.RenderEntry> entries,
+            @NotNull RenderPassFilter filter) {
         if (entries.isEmpty()) {
             return;
         }
 
         // 性能敏感：时间线渲染每帧都会调用，禁止 info 刷屏。
         if (LOGGER.isTraceEnabled()) {
-            LOGGER.trace("[BlockAnimationRenderer] renderEntries called with {} entries", entries.size());
+            LOGGER.trace("[BlockAnimationRenderer] renderEntries called with {} entries (filter={})",
+                    entries.size(), filter);
         }
 
         var handoffSections = WholeContainerRenderSections.getInstance();
@@ -80,7 +121,9 @@ public class BlockAnimationRenderer {
         Collection<BlockVisualStateManager.RenderEntry> activeEntries = entries;
         List<BlockVisualStateManager.RenderEntry> filtered = null;
         for (var entry : entries) {
-            if (isCompletedHandoffBridge(world, entry, handoffSections)) {
+            boolean skipForFilter = filter != RenderPassFilter.ALL
+                    && ((filter == RenderPassFilter.OPAQUE_ONLY) == isTranslucentPassEntry(entry));
+            if (skipForFilter || isCompletedHandoffBridge(world, entry, handoffSections)) {
                 if (filtered == null) {
                     filtered = new ArrayList<>(entries.size());
                     for (var prev : entries) {

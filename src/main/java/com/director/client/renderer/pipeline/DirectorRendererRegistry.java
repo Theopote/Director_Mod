@@ -208,6 +208,15 @@ public final class DirectorRendererRegistry {
                     ctx -> SelectionRenderer.getInstance()
                         .renderOutlineOnly(ctx.matrices(), ctx.consumers(), getTickDelta()),
                     baseOrder);
+                // Opaque virtual snow & animated blocks render in AFTER_ENTITIES (G-Buffer,
+                // before Iris deferred rain-wetness/fog and weather curtains) to prevent
+                // two-layer atmosphere mismatch & flickering during rain/storm/snow.
+                registerRenderer(RendererStage.SELECTION_BASE, "SeasonVirtualSnowOpaque",
+                    DirectorRendererRegistry::renderSeasonVirtualSnowOpaque,
+                    baseOrder + 2);
+                registerRenderer(RendererStage.SELECTION_BASE, "BlockAnimationsOpaque",
+                    DirectorRendererRegistry::renderBlockAnimationsOpaque,
+                    baseOrder + 5);
             }
 
             if (RendererStage.INTERACTION_HINT.isEnabled()) {
@@ -607,7 +616,22 @@ public final class DirectorRendererRegistry {
         );
     }
 
-    /** DIR-038 / R4.5.3: virtual snow+ice overlays (no world BlockState writes). */
+    /** DIR-038 / R4.5.3: opaque virtual snow in AFTER_ENTITIES (receives shader weather/fog). */
+    private static void renderSeasonVirtualSnowOpaque(WorldRenderContext context) {
+        boolean allow = isDirectorActive() || VideoExportManager.getInstance().isExporting();
+        if (!allow || !com.director.season.SeasonBackend.isVirtual()) {
+            return;
+        }
+        MatrixStack matrices = context.matrices();
+        VertexConsumerProvider consumers = context.consumers();
+        Camera camera = getCamera();
+        if (matrices == null || consumers == null || camera == null) {
+            return;
+        }
+        com.director.season.SeasonOverlayRenderer.get().renderOpaque(matrices, consumers, camera.getPos());
+    }
+
+    /** DIR-038 / R4.5.3: translucent virtual ice in END_MAIN (translucent pass). */
     private static void renderSeasonVirtualSnow(WorldRenderContext context) {
         // Export may hide the Director UI; season overlays must still reach the capture framebuffer.
         boolean allow = isDirectorActive() || VideoExportManager.getInstance().isExporting();
@@ -620,10 +644,20 @@ public final class DirectorRendererRegistry {
         if (matrices == null || consumers == null || camera == null) {
             return;
         }
-        com.director.season.SeasonOverlayRenderer.get().render(matrices, consumers, camera.getPos());
+        com.director.season.SeasonOverlayRenderer.get().renderTranslucent(matrices, consumers, camera.getPos());
+    }
+
+    private static void renderBlockAnimationsOpaque(WorldRenderContext context) {
+        renderBlockAnimations(context, BlockAnimationRenderer.RenderPassFilter.OPAQUE_ONLY);
     }
 
     private static void renderBlockAnimations(WorldRenderContext context) {
+        renderBlockAnimations(context, BlockAnimationRenderer.RenderPassFilter.TRANSLUCENT_ONLY);
+    }
+
+    private static void renderBlockAnimations(
+            WorldRenderContext context,
+            BlockAnimationRenderer.RenderPassFilter filter) {
         // Same export visibility rule as season overlays (R4.5.3).
         if (!isDirectorActive() && !VideoExportManager.getInstance().isExporting()) {
             return;
@@ -643,7 +677,7 @@ public final class DirectorRendererRegistry {
         if (entries == null || entries.isEmpty()) {
             return;
         }
-        BlockAnimationRenderer.renderEntries(world, matrices, consumers, entries);
+        BlockAnimationRenderer.renderEntries(world, matrices, consumers, entries, filter);
     }
 
     // ---------------------------------------------------------------------

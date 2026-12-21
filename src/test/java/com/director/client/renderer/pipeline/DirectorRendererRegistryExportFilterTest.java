@@ -34,7 +34,9 @@ class DirectorRendererRegistryExportFilterTest {
     @Test
     void exportPassPreservesSceneContentRenderers() {
         for (String content : new String[] {
+                "BlockAnimationsOpaque",
                 "BlockAnimations",
+                "SeasonVirtualSnowOpaque",
                 "SeasonVirtualSnow",
                 "LightEmitters",
                 "VoxelGraphics"

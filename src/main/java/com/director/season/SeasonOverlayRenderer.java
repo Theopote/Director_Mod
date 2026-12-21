@@ -62,6 +62,21 @@ public final class SeasonOverlayRenderer {
     }
 
     public void render(MatrixStack matrices, VertexConsumerProvider consumers, Vec3d camera) {
+        renderFiltered(matrices, consumers, camera, true, true);
+    }
+
+    /** Renders opaque virtual snow in AFTER_ENTITIES (G-Buffer, before Iris deferred/weather/fog). */
+    public void renderOpaque(MatrixStack matrices, VertexConsumerProvider consumers, Vec3d camera) {
+        renderFiltered(matrices, consumers, camera, true, false);
+    }
+
+    /** Renders translucent virtual ice in END_MAIN (translucent pass). */
+    public void renderTranslucent(MatrixStack matrices, VertexConsumerProvider consumers, Vec3d camera) {
+        renderFiltered(matrices, consumers, camera, false, true);
+    }
+
+    private void renderFiltered(MatrixStack matrices, VertexConsumerProvider consumers, Vec3d camera,
+                                boolean drawOpaqueSnow, boolean drawTranslucentIce) {
         if (!SeasonBackend.isVirtual()) {
             return;
         }
@@ -123,12 +138,12 @@ public final class SeasonOverlayRenderer {
             SeasonPerfStats.get().renderCacheHits.incrementAndGet();
         }
 
-        // Render opaque virtual snow first (writes depth), then translucent virtual ice
-        // (uses WholeContainerRenderLayers.FADED with BlendFunction.TRANSLUCENT + depthWrite=true).
-        if (!visible.isEmpty()) {
+        // Render opaque virtual snow in AFTER_ENTITIES (writes depth + receives shader weather/fog),
+        // and translucent virtual ice in END_MAIN (BlendFunction.TRANSLUCENT + depthWrite=true).
+        if (drawOpaqueSnow && !visible.isEmpty()) {
             BlockAnimationRenderer.renderEntries(client.world, matrices, consumers, visible);
         }
-        if (!visibleIce.isEmpty()) {
+        if (drawTranslucentIce && !visibleIce.isEmpty()) {
             BlockAnimationRenderer.renderEntries(client.world, matrices, consumers, visibleIce);
         }
         SeasonPerfStats.get().renderPrepareNanos.addAndGet(System.nanoTime() - t0);
