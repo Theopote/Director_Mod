@@ -190,6 +190,8 @@ public final class VideoExportManager {
         exporting.set(true);
         // DIR-044-01: pin season backend for the entire export lifetime.
         com.director.season.SeasonBackend.holdForExport();
+        // DIR-069-01/02: allocate an isolated chunk-streaming session for this export only.
+        final long chunkStreamSessionId = ExportCameraChunkStreamer.getInstance().beginExportSession();
 
         workerThread = new Thread(() -> {
             var savedCameraState = new java.util.concurrent.atomic.AtomicReference<
@@ -302,7 +304,7 @@ public final class VideoExportManager {
                                 outcome.set(new Outcome(false, false, DirectorI18n.translate("gui.director.video_export.progress.restore_failed", restoreFailure.getMessage() == null ? restoreFailure.getClass().getSimpleName() : restoreFailure.getMessage())));
                             }
                         } finally {
-                            ExportCameraChunkStreamer.getInstance().release();
+                            ExportCameraChunkStreamer.getInstance().release(chunkStreamSessionId);
                             ExportVanillaHudLock.release();
                             com.director.season.SeasonBackend.releaseExportHold();
                         }
@@ -323,7 +325,7 @@ public final class VideoExportManager {
                         outcome.set(new Outcome(false, false, DirectorI18n.translate("gui.director.video_export.progress.restore_failed", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage())));
                         exporting.set(false);
                         activeEncoder = null;
-                        ExportCameraChunkStreamer.getInstance().release();
+                        ExportCameraChunkStreamer.getInstance().release(chunkStreamSessionId);
                         ExportVanillaHudLock.release();
                         com.director.season.SeasonBackend.releaseExportHold();
                         Outcome result = outcome.get();
@@ -336,7 +338,7 @@ public final class VideoExportManager {
                     if (frozen != null) frozen.releaseResources();
                     exporting.set(false);
                     activeEncoder = null;
-                    ExportCameraChunkStreamer.getInstance().release();
+                    ExportCameraChunkStreamer.getInstance().release(chunkStreamSessionId);
                     ExportVanillaHudLock.release();
                     com.director.season.SeasonBackend.releaseExportHold();
                     Outcome result = outcome.get();

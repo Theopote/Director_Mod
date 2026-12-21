@@ -11,6 +11,10 @@ final class ExportSceneReadiness {
         return stablePasses >= 2;
     }
 
+    void reset() {
+        stablePasses = 0;
+    }
+
     static int missingChunks(double x, double z, int radius, BiPredicate<Integer, Integer> loaded) {
         int cx = (int) Math.floor(x / 16), cz = (int) Math.floor(z / 16), missing = 0;
         for (int dx = -radius; dx <= radius; dx++)

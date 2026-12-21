@@ -60,6 +60,7 @@ public final class VideoRenderPipeline {
         volatile boolean lastPointLightPending;
         volatile boolean lastSeasonPending;
         volatile int lastPendingSections = -1;
+        ExportCameraChunkStreamer.ChunkCoord lastObservedCameraChunk;
         org.joml.Matrix4f projection;
         boolean sceneEvaluated, sceneWaiting;
         long waitStartNanos;
@@ -187,9 +188,10 @@ public final class VideoRenderPipeline {
             // DIR-067-05: Worker thread reads only thread-safe volatile snapshots and never masks TimeoutException.
             try {
                 LOGGER.warn("[VideoExport] Capture timeout after {}s @ t={}s: waitingKey={} missingChunks={} "
-                                + "pendingSections={} pointLightPending={} seasonPending={} season=[{}]",
+                                + "pendingSections={} pointLightPending={} seasonPending={} chunkStream=[{}] season=[{}]",
                         timeout, timeSeconds, req.waitingKey, req.missingChunks, req.lastPendingSections,
                         req.lastPointLightPending, req.lastSeasonPending,
+                        ExportCameraChunkStreamer.getInstance().safeTimeoutDiagnostics(),
                         com.director.season.SeasonWorldEffects.safeTimeoutDiagnostics());
             } catch (Throwable ignored) {
                 // Diagnostic failure must never hide the original capture timeout.
@@ -349,6 +351,24 @@ public final class VideoRenderPipeline {
         head.lastSeasonPending = seasonPending;
         head.lastPendingSections = pendingSections;
         boolean terrainPending = pointLightPending || seasonPending || pendingSections > 0;
+        ExportCameraChunkStreamer chunkStreamer = ExportCameraChunkStreamer.getInstance();
+        boolean chunkStreamQueued = chunkStreamer.isActive()
+                && chunkStreamer.getRequestState() == ExportCameraChunkStreamer.RequestState.QUEUED;
+        Vec3d position = client.gameRenderer.getCamera().getPos();
+        if (position != null && Double.isFinite(position.x) && Double.isFinite(position.z)) {
+            var currentCamChunk = new ExportCameraChunkStreamer.ChunkCoord(
+                    net.minecraft.util.math.MathHelper.floor(position.x) >> 4,
+                    net.minecraft.util.math.MathHelper.floor(position.z) >> 4);
+            if (!currentCamChunk.equals(head.lastObservedCameraChunk)) {
+                head.lastObservedCameraChunk = currentCamChunk;
+                head.readiness.reset();
+            }
+        }
+        // DIR-069-06: Bound readiness check radius by min(clientViewDistance, serverViewDistance)
+        // when streaming so export never waits for chunks outside the server's delivery cylinder.
+        int effectiveViewDistance = chunkStreamer.effectiveCheckViewDistance(client.options.getClampedViewDistance());
+        int radius = ExportSceneReadiness.radius(effectiveViewDistance);
+
         if (head.settings.waitForScene) {
             boolean resourcesPending;
             try { resourcesPending = com.director.actor.model.texture.DirectorRuntimeResourcePack.awaitingReload(); }
@@ -356,17 +376,13 @@ public final class VideoRenderPipeline {
                 throw new IllegalStateException(com.director.i18n.DirectorI18n.translate(
                         "gui.director.video_export.error.resource_reload"), failure);
             }
-            terrainPending |= resourcesPending;
-            Vec3d position = client.gameRenderer.getCamera().getPos();
-            // Only received chunks can be inspected; this cannot request chunks from a remote server.
-            // Leave the outer two streaming-border rings out of the readiness requirement.
-            int radius = ExportSceneReadiness.radius(client.options.getClampedViewDistance());
+            terrainPending |= resourcesPending || chunkStreamQueued;
             int missing = position != null
                     ? ExportSceneReadiness.missingChunks(position.x, position.z, radius,
                             (x, z) -> world.getChunkManager().isChunkLoaded(x, z))
                     : 0;
             head.missingChunks = missing;
-            head.waitingKey = missing > 0 ? "gui.director.video_export.progress.wait_chunks"
+            head.waitingKey = (missing > 0 || chunkStreamQueued) ? "gui.director.video_export.progress.wait_chunks"
                     : resourcesPending ? "gui.director.video_export.progress.wait_resources"
                     : terrainPending ? "gui.director.video_export.progress.wait_terrain"
                     : "gui.director.video_export.progress.wait_stable";
@@ -377,18 +393,24 @@ public final class VideoRenderPipeline {
             }
             return waiting;
         } else {
-            if (ExportCameraChunkStreamer.getInstance().isActive()) {
-                Vec3d position = client.gameRenderer.getCamera().getPos();
-                int radius = ExportSceneReadiness.radius(client.options.getClampedViewDistance());
+            if (chunkStreamer.isActive()) {
+                // DIR-069-05: ClientWorld.isChunkLoaded alone is not mesh-ready; require
+                // ExportSceneReadiness two-pass stability plus zero pending terrain/sections.
+                boolean streamingPending = terrainPending || chunkStreamQueued;
                 int missing = position != null
                         ? ExportSceneReadiness.missingChunks(position.x, position.z, radius,
                                 (x, z) -> world.getChunkManager().isChunkLoaded(x, z))
                         : 0;
                 head.missingChunks = missing;
-                if (missing > 0) {
-                    head.waitingKey = "gui.director.video_export.progress.wait_chunks";
-                    return true;
+                head.waitingKey = (missing > 0 || chunkStreamQueued) ? "gui.director.video_export.progress.wait_chunks"
+                        : streamingPending ? "gui.director.video_export.progress.wait_terrain"
+                        : "gui.director.video_export.progress.wait_stable";
+                boolean waiting = !head.readiness.ready(missing, streamingPending);
+                if (!waiting && head.waitStartNanos > 0L) {
+                    com.director.core.animation.WholeContainerRenderSections.getInstance()
+                            .recordExportSceneWaitMs((System.nanoTime() - head.waitStartNanos) / 1_000_000.0);
                 }
+                return waiting;
             }
             if (terrainPending) {
                 head.waitingKey = "gui.director.video_export.progress.wait_terrain";

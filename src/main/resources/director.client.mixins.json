@@ -75,6 +75,7 @@
     "accessor.BlockDisplayEntityAccessor",
     "accessor.ChunkRendererRegionAccessor",
     "accessor.ServerChunkLoadingManagerAccessor",
+    "ServerChunkLoadingManagerMixin",
     "client.DirectorRuntimeResourcePackMixin",
     "sodium.SodiumLevelSliceMixin",
     "sodium.SodiumRenderSectionMixin",
