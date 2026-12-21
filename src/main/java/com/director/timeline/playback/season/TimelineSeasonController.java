@@ -282,10 +282,33 @@ public final class TimelineSeasonController extends AbstractModelTimelinePlaybac
         if (!force && now - lastRerenderTimestamp < RERENDER_THROTTLE_MS) return;
         MinecraftClient client = MinecraftClient.getInstance();
         if (client == null || client.world == null || client.worldRenderer == null) return;
-        var storage = ((com.director.mixin.accessor.LightWorldRendererAccessor)client.worldRenderer).director$getLightChunkStorage();
-        if (storage != null) for (var chunk : storage.chunks) chunk.scheduleRebuild(false);
         lastRerenderTimestamp = now;
         rerenderPending = false;
+        Runnable rebuild = () -> {
+            if (client.world == null || client.worldRenderer == null) return;
+            client.world.reloadColor();
+            var storage = ((com.director.mixin.accessor.LightWorldRendererAccessor) client.worldRenderer)
+                    .director$getLightChunkStorage();
+            if (storage != null && !com.director.compat.SodiumRenderCompatState.isSodiumLoaded()) {
+                for (var chunk : storage.chunks) {
+                    chunk.scheduleRebuild(false);
+                }
+            } else {
+                var cam = com.director.season.SeasonWorldEffects.cameraPosition(client);
+                int rd = Math.max(2, Math.min(32, client.options.getClampedViewDistance()));
+                int blockRadius = (rd + 1) << 4;
+                int cx = net.minecraft.util.math.MathHelper.floor(cam.x);
+                int cz = net.minecraft.util.math.MathHelper.floor(cam.z);
+                client.worldRenderer.scheduleBlockRenders(
+                        cx - blockRadius, client.world.getBottomY(), cz - blockRadius,
+                        cx + blockRadius, client.world.getTopYInclusive(), cz + blockRadius);
+            }
+        };
+        if (!client.isOnThread()) {
+            client.execute(rebuild);
+        } else {
+            rebuild.run();
+        }
     }
 
     /** Independent snow/ice restore so one failure cannot skip the other (DIR-045-02). */
