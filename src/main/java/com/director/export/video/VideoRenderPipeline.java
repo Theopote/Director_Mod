@@ -15,6 +15,7 @@ import net.minecraft.client.render.RenderTickCounter;
 import net.minecraft.client.texture.NativeImage;
 import net.minecraft.client.util.ScreenshotRecorder;
 
+import net.minecraft.util.math.Vec3d;
 import org.jetbrains.annotations.NotNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -334,12 +335,21 @@ public final class VideoRenderPipeline {
                         "gui.director.video_export.error.resource_reload"), failure);
             }
             terrainPending |= resourcesPending;
-            var position = client.gameRenderer.getCamera().getPos();
+            Vec3d position = null;
+            if (client != null) {
+                position = client.gameRenderer.getCamera().getPos();
+            }
             // Only received chunks can be inspected; this cannot request chunks from a remote server.
             // Leave the outer two streaming-border rings out of the readiness requirement.
-            int radius = ExportSceneReadiness.radius(client.options.getClampedViewDistance());
-            int missing = ExportSceneReadiness.missingChunks(position.x, position.z, radius,
-                    (x, z) -> client.world.getChunkManager().isChunkLoaded(x, z));
+            int radius = 0;
+            if (client != null) {
+                radius = ExportSceneReadiness.radius(client.options.getClampedViewDistance());
+            }
+            int missing = 0;
+            if (position != null) {
+                missing = ExportSceneReadiness.missingChunks(position.x, position.z, radius,
+                        (x, z) -> client.world.getChunkManager().isChunkLoaded(x, z));
+            }
             head.missingChunks = missing;
             head.waitingKey = missing > 0 ? "gui.director.video_export.progress.wait_chunks"
                     : resourcesPending ? "gui.director.video_export.progress.wait_resources"
