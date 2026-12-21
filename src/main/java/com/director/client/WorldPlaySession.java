@@ -7,18 +7,18 @@ import java.util.concurrent.atomic.AtomicLong;
  * Distinct from {@link com.director.util.WorldIdentifier} (save identity) and dimension id.
  * Bumped on disconnect so delayed tasks from a prior join cannot run after re-entry.
  */
-final class WorldPlaySession {
+public final class WorldPlaySession {
     private static final AtomicLong GENERATOR = new AtomicLong(1L);
     private static volatile long current = 1L;
 
     private WorldPlaySession() {}
 
-    static long currentGeneration() {
+    public static long currentGeneration() {
         return current;
     }
 
     /** Call from DISCONNECT / CLIENT_STOPPING before world teardown completes. */
-    static void bump() {
+    public static void bump() {
         current = GENERATOR.incrementAndGet();
     }
 }

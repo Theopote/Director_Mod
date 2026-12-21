@@ -315,7 +315,8 @@ public final class DirectorRendererRegistry {
         if (entries == null || entries.isEmpty()) {
             return;
         }
-        boolean perfMode = isPlaybackOrExportPerfMode();
+        boolean exporting = isExportRenderPass();
+        boolean perfMode = exporting || isPlaybackOrExportPerfMode();
 
         final long stageStart = System.nanoTime();
         for (RendererEntry entry : List.copyOf(entries)) {
@@ -324,6 +325,9 @@ public final class DirectorRendererRegistry {
             }
             final long t0 = System.nanoTime();
             try {
+                if (exporting && shouldSkipInExport(entry.getName())) {
+                    continue;
+                }
                 if (perfMode && shouldSkipInPerfMode(entry.getName())) {
                     continue;
                 }
@@ -408,7 +412,30 @@ public final class DirectorRendererRegistry {
         }
     }
 
-    private static boolean shouldSkipInPerfMode(String rendererName) {
+    private static boolean isExportRenderPass() {
+        try {
+            return VideoExportManager.getInstance().isExporting()
+                    || com.director.export.video.VideoRenderPipeline.getInstance().isExportWorldPass();
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Editor/selection/helper overlays that must NEVER appear in exported videos.
+     * Actual scene content (BlockAnimations, SeasonVirtualSnow, LightEmitters, VoxelGraphics)
+     * remains enabled.
+     */
+    static boolean shouldSkipInExport(String rendererName) {
+        if (rendererName == null) return false;
+        return shouldSkipInPerfMode(rendererName)
+                || rendererName.equalsIgnoreCase("ActorPath")
+                || rendererName.equalsIgnoreCase("ActorLookAtVisualizer")
+                || rendererName.equalsIgnoreCase("ActorBoneOverlay")
+                || rendererName.equalsIgnoreCase("PointLights");
+    }
+
+    static boolean shouldSkipInPerfMode(String rendererName) {
         if (rendererName == null) return false;
         // 这些项对“播放/导出结果”不是必需，但很吃 GPU/CPU：
         // 播放时优先保证“时间线动画本体”的流畅度：选择/交互提示/工具预览全部属于编辑辅助，可跳过。
@@ -418,6 +445,7 @@ public final class DirectorRendererRegistry {
                 || rendererName.equalsIgnoreCase("ToolPreview")
                 // Selection（大量线段/填充会触发 GPU 顶点压力，导致 FPS 极低，但 CPU 计时未必能反映）
                 || rendererName.equalsIgnoreCase("SelectionOutline")
+                || rendererName.equalsIgnoreCase("SelectionPreviewOutline")
                 || rendererName.equalsIgnoreCase("SelectionFill")
                 || rendererName.equalsIgnoreCase("SelectionOverlay")
                 // Interaction hints / container overlays（同样属于编辑辅助）

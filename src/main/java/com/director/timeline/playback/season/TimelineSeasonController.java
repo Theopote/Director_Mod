@@ -24,7 +24,10 @@ public final class TimelineSeasonController extends AbstractModelTimelinePlaybac
 
     private final SeasonTrackSampler sampler = new SeasonTrackSampler();
     private long lastRerenderTimestamp = 0;
-    private boolean rerenderPending;
+    /** DIR-068-02: Separate requested / enqueued / dispatched generations for rerender lifecycle. */
+    private long rerenderRequestedGeneration = 0L;
+    private long rerenderEnqueuedGeneration = 0L;
+    private long rerenderDispatchedGeneration = 0L;
     private Float previewTime;
 
     private TimelineSeasonController() {
@@ -243,7 +246,7 @@ public final class TimelineSeasonController extends AbstractModelTimelinePlaybac
         currentSample = sample;
         commitState();
         if (before == null || !before.grassTint.equals(sample.grassTint) || !before.foliageTint.equals(sample.foliageTint)) {
-            rerenderPending = true;
+            markRerenderRequested();
             com.director.season.SeasonWorldEffects.terrainChanged();
         }
         flushRerender(false);
@@ -275,19 +278,70 @@ public final class TimelineSeasonController extends AbstractModelTimelinePlaybac
         }
     }
 
-    /** Keep the final tint request pending when updates arrive inside the throttle window. */
-    public synchronized void flushRerender(boolean force) {
-        if (!rerenderPending) return;
-        long now = System.currentTimeMillis();
-        if (!force && now - lastRerenderTimestamp < RERENDER_THROTTLE_MS) return;
-        MinecraftClient client = MinecraftClient.getInstance();
-        if (client == null || client.world == null || client.worldRenderer == null) return;
-        lastRerenderTimestamp = now;
-        rerenderPending = false;
-        Runnable rebuild = () -> {
-            if (client.world == null || client.worldRenderer == null) return;
-            client.world.reloadColor();
-            var storage = ((com.director.mixin.accessor.LightWorldRendererAccessor) client.worldRenderer)
+    /** DIR-068-02: True when a tint rerender is waiting for throttle or queued on the client thread. */
+    public synchronized boolean hasPendingRerender() {
+        return rerenderRequestedGeneration > rerenderDispatchedGeneration;
+    }
+
+    synchronized void markRerenderRequested() {
+        rerenderRequestedGeneration++;
+    }
+
+    /**
+     * DIR-068-01 / DIR-068-02: Minimal client dispatch seam so unit tests exercise the exact
+     * production rerender lifecycle (world/renderer/session binding, coalescing, failure retry,
+     * and non-clearing of newer requests) without requiring a live MinecraftClient.
+     */
+    interface RerenderDispatchHost {
+        Object currentWorld();
+        Object currentRenderer();
+        long currentSessionGeneration();
+        boolean isOnRenderThread();
+        void executeOnRenderThread(Runnable task);
+        void performRebuild(Object world, Object renderer);
+    }
+
+    private static final RerenderDispatchHost LIVE_HOST = new RerenderDispatchHost() {
+        @Override
+        public Object currentWorld() {
+            MinecraftClient client = MinecraftClient.getInstance();
+            return client != null ? client.world : null;
+        }
+
+        @Override
+        public Object currentRenderer() {
+            MinecraftClient client = MinecraftClient.getInstance();
+            return client != null ? client.worldRenderer : null;
+        }
+
+        @Override
+        public long currentSessionGeneration() {
+            return com.director.client.WorldPlaySession.currentGeneration();
+        }
+
+        @Override
+        public boolean isOnRenderThread() {
+            MinecraftClient client = MinecraftClient.getInstance();
+            return client != null && client.isOnThread();
+        }
+
+        @Override
+        public void executeOnRenderThread(Runnable task) {
+            MinecraftClient client = MinecraftClient.getInstance();
+            if (client != null) {
+                client.execute(task);
+            }
+        }
+
+        @Override
+        public void performRebuild(Object worldObj, Object rendererObj) {
+            MinecraftClient client = MinecraftClient.getInstance();
+            if (client == null || !(worldObj instanceof net.minecraft.client.world.ClientWorld world)
+                    || !(rendererObj instanceof net.minecraft.client.render.WorldRenderer renderer)) {
+                return;
+            }
+            world.reloadColor();
+            var storage = ((com.director.mixin.accessor.LightWorldRendererAccessor) renderer)
                     .director$getLightChunkStorage();
             if (storage != null && !com.director.compat.SodiumRenderCompatState.isSodiumLoaded()) {
                 for (var chunk : storage.chunks) {
@@ -299,16 +353,98 @@ public final class TimelineSeasonController extends AbstractModelTimelinePlaybac
                 int blockRadius = (rd + 1) << 4;
                 int cx = net.minecraft.util.math.MathHelper.floor(cam.x);
                 int cz = net.minecraft.util.math.MathHelper.floor(cam.z);
-                client.worldRenderer.scheduleBlockRenders(
-                        cx - blockRadius, client.world.getBottomY(), cz - blockRadius,
-                        cx + blockRadius, client.world.getTopYInclusive(), cz + blockRadius);
+                renderer.scheduleBlockRenders(
+                        cx - blockRadius, world.getBottomY(), cz - blockRadius,
+                        cx + blockRadius, world.getTopYInclusive(), cz + blockRadius);
+            }
+        }
+    };
+
+    /** Keep the final tint request pending when updates arrive inside the throttle window. */
+    public void flushRerender(boolean force) {
+        flushRerender(force, LIVE_HOST, System.currentTimeMillis());
+    }
+
+    /**
+     * DIR-068-01 / DIR-068-02: Enqueues at most one client-thread rebuild for the current
+     * requested generation, bound to the creating world, renderer, and {@code WorldPlaySession}.
+     * {@code rerenderDispatchedGeneration} advances only after the rebuild actually executes on
+     * the matching world/session, and never clears a newer request.
+     */
+    void flushRerender(boolean force, RerenderDispatchHost host, long nowMs) {
+        final Object expectedWorld;
+        final Object expectedRenderer;
+        final long expectedSession;
+        final long requestGen;
+        synchronized (this) {
+            if (rerenderRequestedGeneration <= rerenderDispatchedGeneration) return;
+            if (rerenderRequestedGeneration <= rerenderEnqueuedGeneration) return;
+            if (!force && nowMs - lastRerenderTimestamp < RERENDER_THROTTLE_MS) return;
+            expectedWorld = host.currentWorld();
+            expectedRenderer = host.currentRenderer();
+            if (expectedWorld == null || expectedRenderer == null) return;
+            expectedSession = host.currentSessionGeneration();
+            requestGen = rerenderRequestedGeneration;
+            rerenderEnqueuedGeneration = requestGen;
+        }
+        Runnable rebuild = () -> {
+            boolean stillValid = host.currentSessionGeneration() == expectedSession
+                    && host.currentWorld() == expectedWorld
+                    && host.currentRenderer() == expectedRenderer;
+            if (!stillValid) {
+                synchronized (this) {
+                    // Release stale enqueue without mutating any newer session's pending request.
+                    if (rerenderEnqueuedGeneration == requestGen) {
+                        rerenderEnqueuedGeneration = rerenderDispatchedGeneration;
+                    }
+                    if (rerenderRequestedGeneration == requestGen) {
+                        rerenderDispatchedGeneration = requestGen;
+                    }
+                }
+                return;
+            }
+            boolean succeeded = false;
+            try {
+                host.performRebuild(expectedWorld, expectedRenderer);
+                succeeded = true;
+            } catch (RuntimeException failure) {
+                logger.warn("[TimelineSeason] Season tint rerender failed", failure);
+            } finally {
+                synchronized (this) {
+                    if (succeeded) {
+                        if (requestGen > rerenderDispatchedGeneration) {
+                            rerenderDispatchedGeneration = requestGen;
+                        }
+                        lastRerenderTimestamp = System.currentTimeMillis();
+                    } else if (rerenderEnqueuedGeneration == requestGen) {
+                        // Allow retry on next flush when rebuild failed.
+                        rerenderEnqueuedGeneration = rerenderDispatchedGeneration;
+                    }
+                }
             }
         };
-        if (!client.isOnThread()) {
-            client.execute(rebuild);
+        if (!host.isOnRenderThread()) {
+            try {
+                host.executeOnRenderThread(rebuild);
+            } catch (RuntimeException enqueueFailure) {
+                synchronized (this) {
+                    if (rerenderEnqueuedGeneration == requestGen) {
+                        rerenderEnqueuedGeneration = rerenderDispatchedGeneration;
+                    }
+                }
+                throw enqueueFailure;
+            }
         } else {
             rebuild.run();
         }
+    }
+
+    /** Test-only reset for rerender lifecycle state. */
+    synchronized void resetRerenderStateForTest() {
+        lastRerenderTimestamp = 0L;
+        rerenderRequestedGeneration = 0L;
+        rerenderEnqueuedGeneration = 0L;
+        rerenderDispatchedGeneration = 0L;
     }
 
     /** Independent snow/ice restore so one failure cannot skip the other (DIR-045-02). */

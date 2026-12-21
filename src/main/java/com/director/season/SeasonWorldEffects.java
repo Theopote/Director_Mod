@@ -94,7 +94,9 @@ public final class SeasonWorldEffects {
 
     public static void terrainChanged() {
         settleFrames = 2;
-        lastSettleDecrementRenderFrame = -1L;
+        // DIR-068-04: Bind to the current renderFrameCounter so a mid-frame terrainChanged()
+        // never consumes the in-progress render frame; settling begins on the next render frame.
+        lastSettleDecrementRenderFrame = renderFrameCounter;
     }
 
     /**
@@ -168,7 +170,7 @@ public final class SeasonWorldEffects {
         snow.tick(client.world, pos);
         TimelineSeasonController.getInstance().flushRerender(false);
         if (!SeasonBackend.isVirtual() && (work || snow.hasPendingWork() || ice.hasPendingWork())) terrainChanged();
-        else decrementSettleFramesOncePerRenderFrame(client);
+        else decrementSettleFramesOncePerRenderFrame(settled(client));
         SeasonPerfStats.get().tickNanos.addAndGet(System.nanoTime() - t0);
         SeasonPerfStats.get().tickCount.incrementAndGet();
     }
@@ -199,11 +201,13 @@ public final class SeasonWorldEffects {
         SeasonSnowManager.get().tick(client.world, pos);
         SeasonSnowManager.get().flushPendingApplications(client.world);
         boolean dirtyPending = !dirtyColumns.isEmpty();
+        boolean rerenderPending = TimelineSeasonController.getInstance().hasPendingRerender();
         boolean seasonPending = SeasonSnowManager.get().hasPendingWork()
                 || WaterFreezeManager.get().hasPendingWork()
                 || dirtyPending
+                || rerenderPending
                 || actorsPending;
-        decrementSettleFramesOncePerRenderFrame(client);
+        decrementSettleFramesOncePerRenderFrame(settled(client));
         // In VIRTUAL mode, snow/ice overlays do not write world blocks; only gate on
         // settleFrames when an explicit tint rerender was requested (terrainChanged()),
         // avoiding false 10s timeouts and 3x slowdown from unrelated Sodium chunk rebuilds.
@@ -319,23 +323,20 @@ public final class SeasonWorldEffects {
         return true;
     }
 
-    private static void decrementSettleFramesOncePerRenderFrame(MinecraftClient client) {
-        if (settleFrames > 0 && lastSettleDecrementRenderFrame != renderFrameCounter && settled(client)) {
-            settleFrames--;
-            lastSettleDecrementRenderFrame = renderFrameCounter;
-        }
-    }
-
-    /** Test-only helper for DIR-067-03 single-frame settle decrement verification. */
-    static void advanceRenderFrameForTest() {
-        renderFrameCounter++;
-    }
-
-    static void decrementSettleFramesForTest(boolean isSettled) {
+    /**
+     * DIR-067-03 / DIR-068-04: Production settle-frame decrement shared directly by tick(),
+     * awaitTerrain(), and regression tests (no duplicated test condition).
+     */
+    static void decrementSettleFramesOncePerRenderFrame(boolean isSettled) {
         if (settleFrames > 0 && lastSettleDecrementRenderFrame != renderFrameCounter && isSettled) {
             settleFrames--;
             lastSettleDecrementRenderFrame = renderFrameCounter;
         }
+    }
+
+    /** Test-only helper to advance renderFrameCounter identically to tick(). */
+    static void advanceRenderFrameForTest() {
+        renderFrameCounter++;
     }
 
     static int settleFramesForTest() {

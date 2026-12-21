@@ -634,17 +634,45 @@ class SeasonExportReadinessTest {
 
         // Frame 1: tick() + awaitTerrain() both run in the same render frame -> only 1 decrement
         SeasonWorldEffects.advanceRenderFrameForTest();
-        SeasonWorldEffects.decrementSettleFramesForTest(true);
-        SeasonWorldEffects.decrementSettleFramesForTest(true);
+        SeasonWorldEffects.decrementSettleFramesOncePerRenderFrame(true);
+        SeasonWorldEffects.decrementSettleFramesOncePerRenderFrame(true);
         assertEquals(1, SeasonWorldEffects.settleFramesForTest(),
                 "tick() and awaitTerrain() in the same render frame must not double-consume settleFrames");
 
         // Frame 2: unsettled pass does not decrement; settled pass consumes final frame once
         SeasonWorldEffects.advanceRenderFrameForTest();
-        SeasonWorldEffects.decrementSettleFramesForTest(false);
+        SeasonWorldEffects.decrementSettleFramesOncePerRenderFrame(false);
         assertEquals(1, SeasonWorldEffects.settleFramesForTest());
-        SeasonWorldEffects.decrementSettleFramesForTest(true);
-        SeasonWorldEffects.decrementSettleFramesForTest(true);
+        SeasonWorldEffects.decrementSettleFramesOncePerRenderFrame(true);
+        SeasonWorldEffects.decrementSettleFramesOncePerRenderFrame(true);
+        assertEquals(0, SeasonWorldEffects.settleFramesForTest());
+    }
+
+    @Test
+    void dir068_04_midFrameTerrainChangedDoesNotConsumeInProgressRenderFrame() {
+        // Start frame F with an existing settle window
+        SeasonWorldEffects.terrainChanged();
+        SeasonWorldEffects.advanceRenderFrameForTest();
+        // tick() decrements 2 -> 1 on frame F
+        SeasonWorldEffects.decrementSettleFramesOncePerRenderFrame(true);
+        assertEquals(1, SeasonWorldEffects.settleFramesForTest());
+
+        // Mid-frame F: a new terrainChanged() arrives BEFORE awaitTerrain() on the same frame F
+        SeasonWorldEffects.terrainChanged();
+        assertEquals(2, SeasonWorldEffects.settleFramesForTest());
+
+        // awaitTerrain() on the SAME unfinished frame F must NOT consume the new settle window
+        SeasonWorldEffects.decrementSettleFramesOncePerRenderFrame(true);
+        assertEquals(2, SeasonWorldEffects.settleFramesForTest(),
+                "mid-frame terrainChanged() must not consume the unfinished current render frame");
+
+        // Next 2 distinct render frames cleanly consume 2 -> 1 -> 0
+        SeasonWorldEffects.advanceRenderFrameForTest();
+        SeasonWorldEffects.decrementSettleFramesOncePerRenderFrame(true);
+        assertEquals(1, SeasonWorldEffects.settleFramesForTest());
+
+        SeasonWorldEffects.advanceRenderFrameForTest();
+        SeasonWorldEffects.decrementSettleFramesOncePerRenderFrame(true);
         assertEquals(0, SeasonWorldEffects.settleFramesForTest());
     }
 
