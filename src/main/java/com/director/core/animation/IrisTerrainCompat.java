@@ -22,6 +22,8 @@ public final class IrisTerrainCompat {
 
     public enum CompatState {
         NOT_PRESENT,
+        /** Iris is present and bridge discovered, awaiting the first real shader-pack query (DIR-066-01). */
+        UNOBSERVED,
         SHADER_DISABLED,
         SHADER_ACTIVE,
         TRANSIENT_QUERY_FAILURE,
@@ -194,6 +196,7 @@ public final class IrisTerrainCompat {
     static CompatState computeCompatState(boolean bridgePresent) {
         if (!bridgePresent || permanentlyIncompatible) return CompatState.INCOMPATIBLE;
         if (queryFailed || recoveryPending) return CompatState.TRANSIENT_QUERY_FAILURE;
+        if (!hasObservedQuery) return CompatState.UNOBSERVED;
         return lastObservedShaderPackActive ? CompatState.SHADER_ACTIVE : CompatState.SHADER_DISABLED;
     }
 

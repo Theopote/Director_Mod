@@ -4,6 +4,9 @@ import net.fabricmc.loader.api.FabricLoader;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+
 /**
  * Runtime status and version contract for optional Sodium rendering compatibility mixins
  * (Phase 2.6.5.3-B.3-A, DIR-061-01 / DIR-061-08).
@@ -52,8 +55,10 @@ public final class SodiumRenderCompatState {
     private static volatile boolean uploadAckConfirmed;
 
     private static volatile boolean anyHookInjectionFailed;
-    private static volatile boolean confirmedSummaryLogged;
-    private static volatile boolean fluidConfirmedLogged;
+    private static final AtomicBoolean confirmedSummaryLogged = new AtomicBoolean(false);
+    private static final AtomicBoolean fluidConfirmedLogged = new AtomicBoolean(false);
+    private static final AtomicInteger summaryLogCount = new AtomicInteger(0);
+    private static final AtomicInteger fluidLogCount = new AtomicInteger(0);
 
     private SodiumRenderCompatState() {}
 
@@ -112,13 +117,10 @@ public final class SodiumRenderCompatState {
         if (!fluidRendererConfirmed) {
             fluidRendererConfirmed = true;
             maybeLogConfirmedSummary();
-            // DIR-065-03: if the initial terrain hook summary already ran before the first fluid
-            // chunk was meshed, emit one confirmation log so SODIUM_MIXIN_CONFIRMED is observable.
-            if (confirmedSummaryLogged && !fluidConfirmedLogged) {
-                fluidConfirmedLogged = true;
-                LOGGER.info("[SodiumRenderCompat] Fluid suppression hook confirmed at runtime: "
-                                + "status={} version={} applied={} confirmed={}",
-                        status(), sodiumVersion(), adapterSummary(), confirmedSummary());
+            // DIR-065-03 / DIR-066-02: if the initial terrain hook summary already ran before
+            // the first fluid chunk was meshed, emit exactly one confirmation log atomically.
+            if (confirmedSummaryLogged.get()) {
+                maybeLogFluidConfirmed();
             }
         }
     }
@@ -152,16 +154,36 @@ public final class SodiumRenderCompatState {
     }
 
     private static void maybeLogConfirmedSummary() {
-        if (!confirmedSummaryLogged && blockRendererConfirmed && occlusionCacheConfirmed
-                && lightDataAccessConfirmed && levelSliceConfirmed) {
-            confirmedSummaryLogged = true;
-            if (fluidRendererConfirmed) {
-                fluidConfirmedLogged = true;
+        if (blockRendererConfirmed && occlusionCacheConfirmed
+                && lightDataAccessConfirmed && levelSliceConfirmed
+                && confirmedSummaryLogged.compareAndSet(false, true)) {
+            boolean fluidIncluded = fluidRendererConfirmed;
+            if (fluidIncluded) {
+                fluidConfirmedLogged.set(true);
             }
+            summaryLogCount.incrementAndGet();
             LOGGER.info("[SodiumRenderCompat] Runtime hooks confirmed: status={} version={} applied={} confirmed={}",
+                    status(), sodiumVersion(), adapterSummary(), confirmedSummary());
+            // Linearization guard (DIR-066-02): if fluid confirmed concurrently right after
+            // we read fluidIncluded=false, ensure the late fluid confirmation still logs once.
+            if (!fluidIncluded && fluidRendererConfirmed) {
+                maybeLogFluidConfirmed();
+            }
+        }
+    }
+
+    private static void maybeLogFluidConfirmed() {
+        if (fluidConfirmedLogged.compareAndSet(false, true)) {
+            fluidLogCount.incrementAndGet();
+            LOGGER.info("[SodiumRenderCompat] Fluid suppression hook confirmed at runtime: "
+                            + "status={} version={} applied={} confirmed={}",
                     status(), sodiumVersion(), adapterSummary(), confirmedSummary());
         }
     }
+
+    /** Test-only observability counters for concurrent exact-once logging verification (DIR-066-02). */
+    public static int summaryLogCountForTest() { return summaryLogCount.get(); }
+    public static int fluidLogCountForTest() { return fluidLogCount.get(); }
 
     public static boolean isBlockRendererApplied() { return blockRendererApplied; }
     public static boolean isOcclusionCacheApplied() { return occlusionCacheApplied; }
@@ -275,7 +297,9 @@ public final class SodiumRenderCompatState {
         sectionManagerConfirmed = false;
         uploadAckConfirmed = false;
         anyHookInjectionFailed = false;
-        confirmedSummaryLogged = false;
-        fluidConfirmedLogged = false;
+        confirmedSummaryLogged.set(false);
+        fluidConfirmedLogged.set(false);
+        summaryLogCount.set(0);
+        fluidLogCount.set(0);
     }
 }

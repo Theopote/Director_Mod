@@ -6,7 +6,9 @@ import com.director.core.container.Container;
 import com.director.core.visual.BlockRenderMode;
 import com.director.timeline.model.TimelineClip;
 import net.minecraft.block.BlockState;
+import net.minecraft.block.Blocks;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.world.ClientWorld;
 import net.minecraft.registry.RegistryKey;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
@@ -208,6 +210,8 @@ public class BlockVisualStateManager {
 
     private final Map<RegistryKey<World>, Map<BlockPos, BlockVisualState>> visualByLevel = new HashMap<>();
     private final Map<RegistryKey<World>, Map<BlockPos, RenderEntry>> renderByLevel = new HashMap<>();
+    /** Upper-bound Y of active RenderEntries per XZ column, for virtual snow/ice surface scans. */
+    private final Map<RegistryKey<World>, Map<Long, Integer>> maxRenderYByColumn = new HashMap<>();
     private final Map<RegistryKey<World>, Map<BlockPos, BlockVisualState>> animationBaseByLevel = new HashMap<>();
     private final Map<RegistryKey<World>, Set<BlockPos>> overlayByLevel = new HashMap<>();
     private final Map<RegistryKey<World>, Set<BlockPos>> overlayViewByLevel = new HashMap<>();
@@ -594,6 +598,7 @@ public class BlockVisualStateManager {
             if (Objects.equals(level, activeWorld)) ClientSectionInvalidation.getInstance().invalidateAllVisual();
         }
         renderByLevel.remove(level);
+        maxRenderYByColumn.remove(level);
         if (level == null) suppressedNullLevel.clear();
         else suppressedByLevel.remove(level);
         refreshAnyWorldSuppressed();
@@ -640,6 +645,7 @@ public class BlockVisualStateManager {
         suppressedNullLevel.clear();
         anyWorldSuppressed = false;
         renderByLevel.clear();
+        maxRenderYByColumn.clear();
         animationBaseByLevel.clear();
         overlayByLevel.clear();
         overlayViewByLevel.clear();
@@ -663,6 +669,7 @@ public class BlockVisualStateManager {
         animationBaseByLevel.clear();
         basePositionsByOwner.clear();
         renderByLevel.clear();
+        maxRenderYByColumn.clear();
         renderOwners.clear();
         renderPositionsByOwner.clear();
     }
@@ -867,6 +874,8 @@ public class BlockVisualStateManager {
         RegistryKey<World> targetLevel = level != null ? level : activeWorld;
         var key = key(targetLevel, entry.pos());
         renders(targetLevel).put(entry.pos(), entry);
+        maxRenderYByColumn.computeIfAbsent(targetLevel, ignored -> new HashMap<>())
+                .merge(packColumn(entry.pos().getX(), entry.pos().getZ()), entry.pos().getY(), Math::max);
         trackRenderOwner(key, owner);
     }
 
@@ -898,6 +907,62 @@ public class BlockVisualStateManager {
     public boolean hasRenderEntry(RegistryKey<World> level, BlockPos pos) {
         syncWorld();
         return renderByLevel.getOrDefault(level, Collections.emptyMap()).containsKey(pos);
+    }
+
+    /**
+     * Returns the visible (non-hidden) {@link RenderEntry} at {@code (level, pos)}, or {@code null}.
+     * Used by client visual overlays (virtual snow/ice) to see virtual container blocks during
+     * non-destructive video export and in-flight animations.
+     */
+    public RenderEntry getVisibleRenderEntry(RegistryKey<World> level, BlockPos pos) {
+        if (pos == null) return null;
+        Map<BlockPos, RenderEntry> levelRenders = renderByLevel.get(level);
+        if (levelRenders == null || levelRenders.isEmpty()) return null;
+        RenderEntry entry = levelRenders.get(pos);
+        if (entry == null || entry.blockState() == null) return null;
+        if (entry.visualState() != null && entry.visualState().isHidden()) return null;
+        return entry;
+    }
+
+    /**
+     * True when {@code (level, pos)} is suppressed in world rendering AND has no visible virtual
+     * {@link RenderEntry} replacing it — i.e., visually AIR even if the real world still holds a
+     * pre-export solid block.
+     */
+    public boolean isEffectivelyAirForVisualOverlay(Object worldInstance, RegistryKey<World> level, BlockPos pos) {
+        if (pos == null) return false;
+        if (getVisibleRenderEntry(level, pos) != null) return false;
+        return isWorldRenderingSuppressedThreadSafe(worldInstance, level, pos);
+    }
+
+    /**
+     * Effective visual {@link BlockState} at {@code pos} for client visual overlays (virtual snow
+     * and virtual ice): visible virtual {@link RenderEntry} wins, suppressed real blocks resolve
+     * to {@code AIR}, and all other coordinates fall back to {@code world.getBlockState(pos)}.
+     */
+    public BlockState resolveEffectiveVisualBlockState(ClientWorld world, BlockPos pos) {
+        if (world == null || pos == null) return Blocks.AIR.getDefaultState();
+        RegistryKey<World> level = world.getRegistryKey();
+        RenderEntry entry = getVisibleRenderEntry(level, pos);
+        if (entry != null) {
+            return entry.blockState();
+        }
+        if (isWorldRenderingSuppressedThreadSafe(world, level, pos)) {
+            return Blocks.AIR.getDefaultState();
+        }
+        return world.getBlockState(pos);
+    }
+
+    /** Upper-bound Y of active {@link RenderEntry} blocks in column {@code (x, z)}, or {@link Integer#MIN_VALUE}. */
+    public int maxRenderEntryYInColumn(RegistryKey<World> level, int x, int z) {
+        Map<Long, Integer> cols = maxRenderYByColumn.get(level);
+        if (cols == null || cols.isEmpty()) return Integer.MIN_VALUE;
+        Integer y = cols.get(packColumn(x, z));
+        return y != null ? y : Integer.MIN_VALUE;
+    }
+
+    private static long packColumn(int x, int z) {
+        return ((long) x << 32) ^ (z & 0xffffffffL);
     }
 
     public Set<BlockPos> getOverlayBlocks() {
@@ -1006,6 +1071,7 @@ public class BlockVisualStateManager {
         suppressedNullLevel.clear();
         anyWorldSuppressed = false;
         renderByLevel.clear();
+        maxRenderYByColumn.clear();
         animationBaseByLevel.clear();
         overlayByLevel.clear();
         overlayViewByLevel.clear();

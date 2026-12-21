@@ -211,16 +211,24 @@ class IrisTerrainCompatTest {
 
     @Test void simulatedIrisPresentDiagnosticsVerifyPositiveActiveAndRecoveryTransitions() throws Exception {
         var bridge = new IrisTerrainCompat.Bridge(Api.class, Pipelines.class);
-        // DIR-064-01: Before any real query, hasObservedQuery is false and shaderPackActive is false
+        // DIR-064-01 / DIR-066-01: Before any real query, state is UNOBSERVED (never falsely SHADER_DISABLED)
         assertFalse(IrisTerrainCompat.hasObservedQuery());
         var preQuery = IrisTerrainCompat.diagnostics(true, true);
         assertTrue(preQuery.irisPresent());
         assertFalse(preQuery.shaderPackActive());
+        assertEquals(IrisTerrainCompat.CompatState.UNOBSERVED, preQuery.compatibilityState());
+
+        // Real query returning false -> SHADER_DISABLED
+        Api.INSTANCE.enabled = false;
+        assertFalse(IrisTerrainCompat.queryShaderPackInUse(bridge));
+        assertTrue(IrisTerrainCompat.hasObservedQuery());
+        var disabled = IrisTerrainCompat.diagnostics(true, true);
+        assertFalse(disabled.shaderPackActive());
+        assertEquals(IrisTerrainCompat.CompatState.SHADER_DISABLED, disabled.compatibilityState());
 
         // DIR-064-02: Real query returning true -> diagnostics(true, true).shaderPackActive() is positively true
         Api.INSTANCE.enabled = true;
         assertTrue(IrisTerrainCompat.queryShaderPackInUse(bridge));
-        assertTrue(IrisTerrainCompat.hasObservedQuery());
         var active = IrisTerrainCompat.diagnostics(true, true);
         assertTrue(active.shaderPackActive());
         assertEquals(IrisTerrainCompat.CompatState.SHADER_ACTIVE, active.compatibilityState());

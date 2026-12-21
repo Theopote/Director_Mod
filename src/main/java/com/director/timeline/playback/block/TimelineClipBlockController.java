@@ -1684,6 +1684,9 @@ public class TimelineClipBlockController {
         final long tAfterRerender = System.nanoTime();
 
         if (preview) {
+            if (contextModeSwitched) {
+                notifySeasonColumnsForExportDiff(lastExportVisibleBlocks, currentFrameVisibleBlocks);
+            }
             lastExportVisibleBlocks.clear();
             lastUpdateWasExport = false;
             // 更新 lastFrameVisibleBlocks（渲染可见集）与 lastFrameWorldBlocks（世界落地集），并清理已不存在的容器
@@ -1724,6 +1727,13 @@ public class TimelineClipBlockController {
         } else {
             // Non-destructive EXPORT tracks its own visual diff set so blocks hidden at t=0
             // un-hide cleanly as the build clip advances, without mutating preview state.
+            // Because ContainerVisibilityService does not write real blocks during EXPORT,
+            // notify SeasonWorldEffects for any columns whose effective visual state changed
+            // so virtual snow/ice follow the real-time animated container rather than the
+            // frozen pre-export playhead terrain.
+            notifySeasonColumnsForExportDiff(
+                    contextModeSwitched ? lastFrameWorldBlocks : lastExportVisibleBlocks,
+                    currentFrameVisibleBlocks);
             Set<UUID> retainedExportIds = new HashSet<>(currentFrameContainers.keySet());
             retainedExportIds.addAll(failedContainerIds);
             lastExportVisibleBlocks.keySet().retainAll(retainedExportIds);
@@ -3025,6 +3035,48 @@ public class TimelineClipBlockController {
             if (!isDemolition) {
                 if (container.getState() != com.director.core.container.ContainerState.HIDDEN) {
                     container.setState(com.director.core.container.ContainerState.HIDDEN, false);
+                }
+            }
+        }
+    }
+
+    /**
+     * During non-destructive EXPORT (and EXPORT -> PREVIEW handoff), {@code ContainerVisibilityService}
+     * does not mutate real server blocks, so {@code SeasonComposition.notifyBaseBlockCommitted} never
+     * fires. Enqueue any XZ columns whose container visual membership changed so virtual snow/ice
+     * follow the real-time animated container rather than the frozen pre-export playhead terrain.
+     */
+    private static void notifySeasonColumnsForExportDiff(
+            Map<UUID, Set<BlockPos>> previousByContainer,
+            Map<UUID, Set<BlockPos>> currentByContainer) {
+        if (!com.director.season.SeasonBackend.isVirtual()) {
+            return;
+        }
+        if ((previousByContainer == null || previousByContainer.isEmpty())
+                && (currentByContainer == null || currentByContainer.isEmpty())) {
+            return;
+        }
+        Set<UUID> allIds = new HashSet<>();
+        if (previousByContainer != null) allIds.addAll(previousByContainer.keySet());
+        if (currentByContainer != null) allIds.addAll(currentByContainer.keySet());
+        for (UUID id : allIds) {
+            Set<BlockPos> prev = previousByContainer != null ? previousByContainer.get(id) : null;
+            Set<BlockPos> now = currentByContainer != null ? currentByContainer.get(id) : null;
+            if (prev == now) {
+                continue;
+            }
+            if (prev != null) {
+                for (BlockPos pos : prev) {
+                    if (now == null || !now.contains(pos)) {
+                        com.director.season.SeasonWorldEffects.noteExternalBlockWrite(pos);
+                    }
+                }
+            }
+            if (now != null) {
+                for (BlockPos pos : now) {
+                    if (prev == null || !prev.contains(pos)) {
+                        com.director.season.SeasonWorldEffects.noteExternalBlockWrite(pos);
+                    }
                 }
             }
         }

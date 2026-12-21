@@ -142,6 +142,7 @@ public final class SeasonRenderCompat {
         }
         return switch (diag.compatibilityState()) {
             case NOT_PRESENT -> "n/a";
+            case UNOBSERVED -> "unobserved";
             case SHADER_ACTIVE -> "active";
             case SHADER_DISABLED -> "ready-disabled";
             case TRANSIENT_QUERY_FAILURE -> diag.recoveryPending() ? "recovering" : "degraded-transient";

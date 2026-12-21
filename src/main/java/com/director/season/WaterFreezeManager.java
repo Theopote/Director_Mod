@@ -99,28 +99,45 @@ public final class WaterFreezeManager {
             return SeasonWorldEffects.loadedChunkStamp(world, center, radiusChunks);
         }
 
+        private BlockState effectiveState(BlockPos pos) {
+            return com.director.core.container.visibility.BlockVisualStateManager.getInstance()
+                    .resolveEffectiveVisualBlockState(world, pos);
+        }
+
         @Override
         public BlockPos findExposedWaterSurface(int x, int z) {
-            BlockPos surface = world.getTopPosition(Heightmap.Type.WORLD_SURFACE, new BlockPos(x, 0, z)).down();
-            if (surface.getY() < world.getBottomY()) {
+            int realTopY = world.getTopPosition(Heightmap.Type.WORLD_SURFACE, new BlockPos(x, 0, z)).getY() - 1;
+            int virtualTopY = com.director.core.container.visibility.BlockVisualStateManager.getInstance()
+                    .maxRenderEntryYInColumn(world.getRegistryKey(), x, z);
+            int startY = Math.min(Math.max(realTopY, virtualTopY), world.getTopYInclusive());
+            int minY = world.getBottomY();
+            if (startY < minY) {
                 return null;
             }
-            BlockState state = world.getBlockState(surface);
-            if (!state.isOf(Blocks.WATER) || !state.getFluidState().isStill()) {
+            BlockPos.Mutable cursor = new BlockPos.Mutable(x, startY, z);
+            for (int y = startY; y >= minY; y--) {
+                cursor.setY(y);
+                BlockState state = effectiveState(cursor);
+                if (state.isAir() || state.isOf(Blocks.SNOW)) {
+                    continue;
+                }
+                if (state.isOf(Blocks.WATER) && state.getFluidState().isStill()) {
+                    return cursor.toImmutable();
+                }
                 return null;
             }
-            return surface.toImmutable();
+            return null;
         }
 
         @Override
         public boolean isStillWater(BlockPos pos) {
-            BlockState state = world.getBlockState(pos);
+            BlockState state = effectiveState(pos);
             return state.isOf(Blocks.WATER) && state.getFluidState().isStill();
         }
 
         @Override
         public BlockState blockStateOrNull(BlockPos pos) {
-            return world.getBlockState(pos);
+            return effectiveState(pos);
         }
 
         @Override
@@ -128,7 +145,7 @@ public final class WaterFreezeManager {
             if (!isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) {
                 return false;
             }
-            BlockState state = world.getBlockState(pos);
+            BlockState state = effectiveState(pos);
             return !state.isAir() && !state.isOf(Blocks.WATER) && !state.isOf(Blocks.ICE);
         }
 

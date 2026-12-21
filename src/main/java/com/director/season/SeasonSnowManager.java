@@ -1560,11 +1560,19 @@ public class SeasonSnowManager {
     /**
      * DIR-040-04: Classify the supporting surface below {@code snowPos} for natural thickness & edge behavior.
      */
+    private BlockState resolveSurfaceBlockState(ClientWorld world, BlockPos pos) {
+        if (SeasonBackend.isVirtual()) {
+            return com.director.core.container.visibility.BlockVisualStateManager.getInstance()
+                    .resolveEffectiveVisualBlockState(world, pos);
+        }
+        return world.getBlockState(pos);
+    }
+
     private SnowTargetSampler.SurfaceType classifySurface(ClientWorld world, BlockPos snowPos) {
         if (world == null || snowPos == null) {
             return SnowTargetSampler.SurfaceType.SOLID_FLAT;
         }
-        BlockState below = world.getBlockState(snowPos.down());
+        BlockState below = resolveSurfaceBlockState(world, snowPos.down());
         Block block = below.getBlock();
         if (block instanceof LeavesBlock) {
             return SnowTargetSampler.SurfaceType.LEAVES;
@@ -1594,9 +1602,14 @@ public class SeasonSnowManager {
      */
     private BlockPos findSnowPlacePosition(ClientWorld world, int x, int z) {
         try {
-            // 使用 Minecraft 1.21.4 的 API：getTopPosition() 作为起始点
+            // 使用 Minecraft 1.21.4 的 API：getTopPosition() 作为起始点，同时覆盖虚拟容器方块最高 Y（导出期真实世界冻结）
             BlockPos topPos = world.getTopPosition(Heightmap.Type.WORLD_SURFACE, new BlockPos(x, 0, z));
-            int startY = Math.min(topPos.getY() + 10, world.getTopYInclusive()); // 从顶部向下检查，允许检查上方10格
+            int virtualTopY = SeasonBackend.isVirtual()
+                    ? com.director.core.container.visibility.BlockVisualStateManager.getInstance()
+                            .maxRenderEntryYInColumn(world.getRegistryKey(), x, z)
+                    : Integer.MIN_VALUE;
+            int baseStartY = Math.max(topPos.getY() + 10, virtualTopY == Integer.MIN_VALUE ? Integer.MIN_VALUE : virtualTopY + 1);
+            int startY = Math.min(baseStartY, world.getTopYInclusive()); // 从顶部向下检查，允许检查上方10格与虚拟建筑顶面
             int endY = Math.max(world.getBottomY(), -64);
 
             BlockPos.Mutable mutable = new BlockPos.Mutable(x, startY, z);
@@ -1604,7 +1617,7 @@ public class SeasonSnowManager {
             // 从顶部向下查找暴露在天空下的最顶层可积雪表面（遇到屋顶/流体/非空气顶面立即停止，避免建筑内部积雪）
             for (int y = startY; y >= endY; y--) {
                 mutable.setY(y);
-                BlockState state = world.getBlockState(mutable);
+                BlockState state = resolveSurfaceBlockState(world, mutable);
 
                 // 跳过空气和雪本身
                 if (state.isAir() || state.isOf(Blocks.SNOW)) {
@@ -1616,7 +1629,7 @@ public class SeasonSnowManager {
                 if (state.getBlock() instanceof FluidBlock) {
                     if (SeasonBackend.isVirtual() && WaterFreezeManager.get().isVirtualIceAt(mutable)) {
                         BlockPos abovePos = mutable.up();
-                        BlockState aboveState = world.getBlockState(abovePos);
+                        BlockState aboveState = resolveSurfaceBlockState(world, abovePos);
                         if (aboveState.isAir() || aboveState.isOf(Blocks.SNOW)) {
                             return abovePos.toImmutable();
                         }
@@ -1639,7 +1652,7 @@ public class SeasonSnowManager {
 
                 // 检查上方是否可以放置积雪（必须是空气或雪）
                 BlockPos abovePos = mutable.up();
-                BlockState aboveState = world.getBlockState(abovePos);
+                BlockState aboveState = resolveSurfaceBlockState(world, abovePos);
                 if (!aboveState.isAir() && !aboveState.isOf(Blocks.SNOW)) {
                     // 上方已被非空气/非雪方块占据，下方属于被遮挡区域，直接停止
                     return null;

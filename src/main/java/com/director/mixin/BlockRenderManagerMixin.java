@@ -1,6 +1,7 @@
 package com.director.mixin;
 
 import com.director.core.container.visibility.BlockVisualStateManager;
+import com.director.mixin.accessor.ChunkRendererRegionAccessor;
 import net.minecraft.block.BlockState;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.render.VertexConsumer;
@@ -8,6 +9,7 @@ import net.minecraft.client.render.block.BlockRenderManager;
 import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.BlockRenderView;
+import net.minecraft.world.World;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -64,16 +66,17 @@ public class BlockRenderManagerMixin {
     ) {
         // The animation also uses world tessellation, but must render while its real blocks are suppressed.
         if (world instanceof com.director.core.animation.WholeContainerRenderView) return;
-        BlockVisualStateManager visualStateManager = BlockVisualStateManager.getInstance();
-        var clientWorld = MinecraftClient.getInstance().world;
-        if (clientWorld == null || !visualStateManager.hasActiveOverrides(clientWorld.getRegistryKey())) {
+        if (!BlockVisualStateManager.hasAnyWorldSuppressedFast()) {
             return;
         }
-
-        // A coordinate from another dimension must never suppress terrain in the active world.
-        BlockVisualStateManager.BlockVisualState visualState = visualStateManager.getBlockState(
-                clientWorld.getRegistryKey(), pos);
-        if (visualState != null && visualState.shouldSuppressWorldRendering()) {
+        World taskWorld = resolveTaskWorld(world);
+        if (taskWorld == null) {
+            return;
+        }
+        // DIR-066-03: Query with the task's immutable World instance (ChunkRendererRegion#world)
+        // so background ChunkBuilder threads cannot mismatch a newly loaded world during switch.
+        if (BlockVisualStateManager.isWorldRenderingSuppressedThreadSafe(
+                taskWorld, taskWorld.getRegistryKey(), pos)) {
             // 阻止该方块被烘焙进区块网格，由我们的覆盖层渲染接管
             ci.cancel();
         }
@@ -104,17 +107,37 @@ public class BlockRenderManagerMixin {
         if (world instanceof com.director.core.animation.WholeContainerRenderView) {
             return;
         }
-        var clientWorld = MinecraftClient.getInstance().world;
-        if (com.director.season.WaterFreezeManager.get().isVirtualIceAt(clientWorld, pos)) {
+        World taskWorld = resolveTaskWorld(world);
+        if (taskWorld == null) {
+            return;
+        }
+        if (com.director.season.WaterFreezeManager.get().isVirtualIceAt(taskWorld, pos)) {
             ci.cancel();
             return;
         }
-        if (clientWorld == null || !BlockVisualStateManager.hasAnyWorldSuppressedFast()) {
+        if (!BlockVisualStateManager.hasAnyWorldSuppressedFast()) {
             return;
         }
         if (BlockVisualStateManager.isWorldRenderingSuppressedThreadSafe(
-                clientWorld, clientWorld.getRegistryKey(), pos)) {
+                taskWorld, taskWorld.getRegistryKey(), pos)) {
             ci.cancel();
         }
+    }
+
+    /**
+     * DIR-066-03: Resolve the immutable {@link World} owned by this meshing view.
+     * Prefer {@link ChunkRendererRegionAccessor#director$getWorld()} on Vanilla ChunkBuilder
+     * worker threads; fall back to {@code MinecraftClient.getInstance().world} only for custom
+     * views that do not expose a {@link World}.
+     */
+    private static World resolveTaskWorld(BlockRenderView view) {
+        if (view instanceof ChunkRendererRegionAccessor accessor) {
+            return accessor.director$getWorld();
+        }
+        if (view instanceof World directWorld) {
+            return directWorld;
+        }
+        MinecraftClient client = MinecraftClient.getInstance();
+        return client != null ? client.world : null;
     }
 }

@@ -126,6 +126,13 @@ public class DirectorClient implements ClientModInitializer {
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             useKeyEdge.reset();
             WorldPlaySession.bump();
+            // DIR-066-06: Cancel any in-flight video export immediately on world unload so
+            // ExportCaptureWait / FFmpeg do not stall until timeout after leaving the world.
+            try {
+                com.director.export.video.VideoExportManager.getInstance().requestCancel();
+            } catch (Exception e) {
+                LOGGER.warn("[Director] Video export cancel on disconnect failed", e);
+            }
             try {
                 DirectorClientController.getInstance().onClientDisconnect();
             } catch (Exception e) {
@@ -174,6 +181,17 @@ public class DirectorClient implements ClientModInitializer {
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
             useKeyEdge.reset();
             WorldPlaySession.bump();
+            // DIR-066-06: Cancel in-flight export and release offscreen GPU framebuffers on shutdown.
+            try {
+                com.director.export.video.VideoExportManager.getInstance().requestCancel();
+            } catch (Exception e) {
+                LOGGER.warn("[Director] Video export cancel on stop failed", e);
+            }
+            try {
+                com.director.export.video.VideoRenderPipeline.getInstance().releaseRenderTargets();
+            } catch (Exception e) {
+                LOGGER.warn("[Director] VideoRenderPipeline release on stop failed", e);
+            }
             try {
                 com.director.client.camera.CameraDepthOfField.close();
             } catch (Exception e) {

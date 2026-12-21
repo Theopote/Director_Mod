@@ -421,6 +421,148 @@ class SeasonExportReadinessTest {
         assertTrue(lineIncompat.contains("irisTerrainBridge=incompatible"));
         assertTrue(lineIncompat.contains("irisState=INCOMPATIBLE"));
         assertTrue(lineIncompat.contains("irisPipelineMapping=ALL_FAILED"));
+
+        var unobserved = new IrisTerrainCompat.Diagnostics(
+                true, "1.9.7", false, false, false, false,
+                IrisTerrainCompat.PipelineMappingStatus.NOT_ATTEMPTED,
+                IrisTerrainCompat.CompatState.UNOBSERVED, 0, 0, 0, 0);
+        String lineUnobserved = SeasonRenderCompat.formatSummaryLine(unobserved);
+        assertTrue(lineUnobserved.contains("irisTerrainBridge=unobserved"));
+        assertTrue(lineUnobserved.contains("irisState=UNOBSERVED"));
+    }
+
+    @Test
+    void dir066_02_sodiumDiagnosticLoggingIsExactOnceAcrossConcurrentWorkersAndBothOrders() throws Exception {
+        // Order A: fluid confirms BEFORE terrain hooks -> single combined summary log, 0 extra fluid log
+        SodiumRenderCompatState.resetForTest();
+        SodiumRenderCompatState.setSodiumEnvironmentForTest(true, "0.7.3+mc1.21.10");
+        SodiumRenderCompatState.confirmFluidRendererExecuted();
+        SodiumRenderCompatState.confirmBlockRendererExecuted();
+        SodiumRenderCompatState.confirmOcclusionCacheExecuted();
+        SodiumRenderCompatState.confirmLightDataAccessExecuted();
+        SodiumRenderCompatState.confirmLevelSliceExecuted();
+        assertEquals(1, SodiumRenderCompatState.summaryLogCountForTest());
+        assertEquals(0, SodiumRenderCompatState.fluidLogCountForTest());
+
+        // Order B: terrain hooks confirm BEFORE fluid -> 1 summary log + 1 late fluid confirmation log
+        SodiumRenderCompatState.resetForTest();
+        SodiumRenderCompatState.setSodiumEnvironmentForTest(true, "0.7.3+mc1.21.10");
+        SodiumRenderCompatState.confirmBlockRendererExecuted();
+        SodiumRenderCompatState.confirmOcclusionCacheExecuted();
+        SodiumRenderCompatState.confirmLightDataAccessExecuted();
+        SodiumRenderCompatState.confirmLevelSliceExecuted();
+        assertEquals(1, SodiumRenderCompatState.summaryLogCountForTest());
+        assertEquals(0, SodiumRenderCompatState.fluidLogCountForTest());
+        SodiumRenderCompatState.confirmFluidRendererExecuted();
+        SodiumRenderCompatState.confirmFluidRendererExecuted(); // idempotent repeat
+        assertEquals(1, SodiumRenderCompatState.summaryLogCountForTest());
+        assertEquals(1, SodiumRenderCompatState.fluidLogCountForTest());
+
+        // Concurrent worker race: 8 threads firing all 5 hooks simultaneously across 40 rounds
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(8);
+        try {
+            for (int round = 0; round < 40; round++) {
+                SodiumRenderCompatState.resetForTest();
+                SodiumRenderCompatState.setSodiumEnvironmentForTest(true, "0.7.3+mc1.21.10");
+                var start = new java.util.concurrent.CountDownLatch(1);
+                var done = new java.util.concurrent.CountDownLatch(8);
+                Runnable[] tasks = {
+                        SodiumRenderCompatState::confirmBlockRendererExecuted,
+                        SodiumRenderCompatState::confirmOcclusionCacheExecuted,
+                        SodiumRenderCompatState::confirmFluidRendererExecuted,
+                        SodiumRenderCompatState::confirmLightDataAccessExecuted,
+                        SodiumRenderCompatState::confirmLevelSliceExecuted,
+                        SodiumRenderCompatState::confirmFluidRendererExecuted,
+                        SodiumRenderCompatState::confirmBlockRendererExecuted,
+                        SodiumRenderCompatState::confirmLevelSliceExecuted
+                };
+                for (Runnable r : tasks) {
+                    pool.submit(() -> {
+                        try {
+                            start.await();
+                            r.run();
+                        } catch (InterruptedException ignored) {
+                            Thread.currentThread().interrupt();
+                        } finally {
+                            done.countDown();
+                        }
+                    });
+                }
+                start.countDown();
+                assertTrue(done.await(5, java.util.concurrent.TimeUnit.SECONDS));
+                assertEquals(1, SodiumRenderCompatState.summaryLogCountForTest(),
+                        "summary log must fire exactly once under concurrency (round " + round + ")");
+                assertTrue(SodiumRenderCompatState.fluidLogCountForTest() <= 1,
+                        "fluid confirmation log must never duplicate under concurrency (round " + round + ")");
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void dir066_03_worldIdentityIsolationPreventsCrossWorldFluidSuppression() {
+        var mgr = com.director.core.container.visibility.BlockVisualStateManager.getInstance();
+        var levelKey = net.minecraft.registry.RegistryKey.of(
+                net.minecraft.registry.RegistryKeys.WORLD,
+                net.minecraft.util.Identifier.of("director", "test_dir066_03"));
+        Object worldA = new Object();
+        Object worldB = new Object();
+        BlockPos sharedPos = new BlockPos(12, 64, 12);
+        try {
+            mgr.onClientWorldChanged(worldA, levelKey);
+            mgr.setBlockState(new com.director.core.container.visibility.BlockVisualStateManager.PositionKey(levelKey, sharedPos),
+                    com.director.core.container.visibility.BlockVisualStateManager.BlockVisualState
+                            .normal().withSuppressWorldRendering(true));
+            assertTrue(com.director.core.container.visibility.BlockVisualStateManager
+                    .isWorldRenderingSuppressedThreadSafe(worldA, levelKey, sharedPos));
+            assertFalse(com.director.core.container.visibility.BlockVisualStateManager
+                    .isWorldRenderingSuppressedThreadSafe(worldB, levelKey, sharedPos),
+                    "stale task from another World instance must not match active world suppression");
+        } finally {
+            mgr.clearAll();
+            mgr.onClientWorldChanged(null, null);
+        }
+    }
+
+    @Test
+    void effectiveVisualBlockOverlayStateReconcilesSuppressedAndVirtualExportBlocks() {
+        var mgr = com.director.core.container.visibility.BlockVisualStateManager.getInstance();
+        var levelKey = net.minecraft.registry.RegistryKey.of(
+                net.minecraft.registry.RegistryKeys.WORLD,
+                net.minecraft.util.Identifier.of("director", "test_export_visual_snow"));
+        Object world = new Object();
+        BlockPos demolishedPos = new BlockPos(20, 70, 30);
+        BlockPos virtualBuiltPos = new BlockPos(20, 95, 30);
+        try {
+            mgr.onClientWorldChanged(world, levelKey);
+            // 1. Pre-export real block suppressed during non-destructive export -> visually AIR (no floating snow)
+            mgr.setBlockState(
+                    new com.director.core.container.visibility.BlockVisualStateManager.PositionKey(levelKey, demolishedPos),
+                    com.director.core.container.visibility.BlockVisualStateManager.BlockVisualState
+                            .normal().withSuppressWorldRendering(true));
+            assertTrue(mgr.isEffectivelyAirForVisualOverlay(world, levelKey, demolishedPos),
+                    "suppressed pre-export block with no RenderEntry must resolve as visually AIR");
+            assertEquals(Integer.MIN_VALUE, mgr.maxRenderEntryYInColumn(levelKey, 20, 30));
+
+            // 2. Virtual RenderEntry added above real terrain -> visible & updates column max Y
+            var entry = new com.director.core.container.visibility.BlockVisualStateManager.RenderEntry(
+                    virtualBuiltPos,
+                    null,
+                    com.director.core.container.visibility.BlockVisualStateManager.BlockVisualState.normal(),
+                    null,
+                    null,
+                    null);
+            mgr.addRenderEntry(entry, java.util.UUID.randomUUID(), levelKey);
+            assertEquals(95, mgr.maxRenderEntryYInColumn(levelKey, 20, 30));
+
+            // 3. beginTimelineFrame clears per-frame render entries and column max Y cleanly
+            mgr.beginTimelineFrame();
+            assertEquals(Integer.MIN_VALUE, mgr.maxRenderEntryYInColumn(levelKey, 20, 30));
+        } finally {
+            mgr.clearAll();
+            mgr.onClientWorldChanged(null, null);
+        }
     }
 
     @Test
