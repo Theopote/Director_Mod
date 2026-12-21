@@ -1045,7 +1045,7 @@ public class SeasonSnowManager {
             if (!world.getChunkManager().isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) {
                 untrackSnow(pos); continue;
             }
-            BlockState actual = world.getBlockState(pos);
+            BlockState actual = resolveSurfaceBlockState(world, pos);
             sessionTouched.add(pos.toImmutable());
 
             if (virtual) {

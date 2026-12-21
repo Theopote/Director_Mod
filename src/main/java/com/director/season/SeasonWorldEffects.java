@@ -301,13 +301,29 @@ public final class SeasonWorldEffects {
     }
 
     private static boolean settled(MinecraftClient client) {
-        if (com.director.lighting.PointLightRuntime.buildSnapshots().activeJobs() != 0
-                || !client.worldRenderer.isTerrainRenderComplete()) return false;
+        if (com.director.lighting.PointLightRuntime.buildSnapshots().activeJobs() != 0) return false;
+        // Under Sodium, Vanilla BuiltChunk#needsRebuild() / isTerrainRenderComplete() are not
+        // driven by Vanilla ChunkBuilder and can remain false indefinitely after tint rerenders.
+        // Container section upload readiness is gated separately by WholeContainerRenderSections.
+        if (com.director.compat.SodiumRenderCompatState.isSodiumLoaded()) {
+            return true;
+        }
+        if (!client.worldRenderer.isTerrainRenderComplete()) return false;
         for (var chunk : client.worldRenderer.getBuiltChunks())
             if (chunk.needsRebuild() && (chunk.getCurrentRenderData()
                     != net.minecraft.client.render.chunk.ChunkRenderData.HIDDEN || chunk.shouldBuild()))
                 return false;
         return true;
+    }
+
+    /** Compact diagnostic summary for export capture timeout logs. */
+    public static String awaitDiagnostics() {
+        return String.format("snowPending=%s icePending=%s dirtyCols=%d settleFrames=%d actorsSynced=%s",
+                SeasonSnowManager.get().hasPendingWork(),
+                WaterFreezeManager.get().hasPendingWork(),
+                dirtyColumns.size(),
+                settleFrames,
+                actorsSyncedIceVersion == WaterFreezeManager.get().iceDataVersion());
     }
 
     /**

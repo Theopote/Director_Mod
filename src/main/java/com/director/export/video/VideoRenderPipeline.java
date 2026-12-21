@@ -179,6 +179,14 @@ public final class VideoRenderPipeline {
                 return frame.takeFrame();
             }
         } catch (TimeoutException te) {
+            var mc = MinecraftClient.getInstance();
+            int pendingSections = (mc != null && mc.world != null)
+                    ? com.director.core.animation.WholeContainerRenderSections.getInstance().pendingCount(mc.world) : -1;
+            LOGGER.warn("[VideoExport] Capture timeout after {}s @ t={}s: waitingKey={} missingChunks={} "
+                            + "pendingSections={} pointLightJobs={} season=[{}]",
+                    timeout, timeSeconds, req.waitingKey, req.missingChunks, pendingSections,
+                    com.director.lighting.PointLightRuntime.buildSnapshots().activeJobs(),
+                    com.director.season.SeasonWorldEffects.awaitDiagnostics());
             throw new ExecutionException(new IllegalStateException(com.director.i18n.DirectorI18n.translate(
                     "gui.director.video_export.error.capture_timeout", timeout,
                     com.director.i18n.DirectorI18n.translate(req.waitingKey, req.missingChunks)), te));
