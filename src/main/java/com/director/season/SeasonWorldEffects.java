@@ -133,7 +133,9 @@ public final class SeasonWorldEffects {
             }
             com.director.timeline.playback.weather.WeatherParticleController.getInstance()
                     .invalidateGroundCache();
-            terrainChanged();
+            if (!SeasonBackend.isVirtual()) {
+                terrainChanged();
+            }
         } finally {
             flushing = false;
         }
@@ -160,7 +162,7 @@ public final class SeasonWorldEffects {
         ice.tick(client.world, pos);
         snow.tick(client.world, pos);
         TimelineSeasonController.getInstance().flushRerender(false);
-        if (work || snow.hasPendingWork() || ice.hasPendingWork()) terrainChanged();
+        if (!SeasonBackend.isVirtual() && (work || snow.hasPendingWork() || ice.hasPendingWork())) terrainChanged();
         else if (settleFrames > 0 && settled(client)) settleFrames--;
         SeasonPerfStats.get().tickNanos.addAndGet(System.nanoTime() - t0);
         SeasonPerfStats.get().tickCount.incrementAndGet();
@@ -196,7 +198,14 @@ public final class SeasonWorldEffects {
                 || WaterFreezeManager.get().hasPendingWork()
                 || dirtyPending
                 || actorsPending;
-        boolean pending = seasonPending || settleFrames > 0 || !settled(client);
+        if (settleFrames > 0 && settled(client)) {
+            settleFrames--;
+        }
+        // In VIRTUAL mode, snow/ice overlays do not write world blocks; only gate on
+        // settleFrames when an explicit tint rerender was requested (terrainChanged()),
+        // avoiding false 10s timeouts and 3x slowdown from unrelated Sodium chunk rebuilds.
+        boolean pending = seasonPending
+                || (SeasonBackend.isVirtual() ? settleFrames > 0 : (settleFrames > 0 || !settled(client)));
         if (pending) {
             SeasonPerfStats.get().exportAwaitCalls.incrementAndGet();
             SeasonPerfStats.get().exportAwaitNanos.addAndGet(System.nanoTime() - waitStarted);

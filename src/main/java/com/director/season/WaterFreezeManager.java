@@ -156,6 +156,14 @@ public final class WaterFreezeManager {
                 return;
             }
             int minX = sectionX << 4, minY = sectionY << 4, minZ = sectionZ << 4;
+            if (!client.isOnThread()) {
+                client.execute(() -> {
+                    if (client.worldRenderer != null && client.world == world) {
+                        client.worldRenderer.scheduleBlockRenders(minX, minY, minZ, minX + 15, minY + 15, minZ + 15);
+                    }
+                });
+                return;
+            }
             client.worldRenderer.scheduleBlockRenders(minX, minY, minZ, minX + 15, minY + 15, minZ + 15);
         }
     }
