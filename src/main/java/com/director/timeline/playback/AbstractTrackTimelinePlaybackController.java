@@ -13,9 +13,16 @@ public abstract class AbstractTrackTimelinePlaybackController<TSample>
         extends AbstractTimelinePlaybackController<TSample> {
 
     protected TimelineTrack activeTrack;
+    private boolean manuallyDisabled;
 
     protected AbstractTrackTimelinePlaybackController(Logger logger) {
         super(logger, false);
+    }
+
+    @Override
+    public synchronized void setEnabled(boolean enabled) {
+        this.manuallyDisabled = !enabled;
+        super.setEnabled(enabled);
     }
 
     protected abstract TrackType expectedTrackType();
@@ -101,8 +108,8 @@ public abstract class AbstractTrackTimelinePlaybackController<TSample>
                         logTag(), expectedTrackType(), firstTrack.getName());
                 rebuildFromActiveTrack();
             }
-            if (!enabled) {
-                setEnabled(true);
+            if (!enabled && !manuallyDisabled) {
+                super.setEnabled(true);
             }
             onSingleTrackAutoActivated();
         } else if (trackCount == 0) {
@@ -114,16 +121,20 @@ public abstract class AbstractTrackTimelinePlaybackController<TSample>
                 commitState();
             }
             if (enabled) {
-                setEnabled(false);
+                super.setEnabled(false);
             }
         } else {
-            if (activeTrack != null && !model.getTracks().contains(activeTrack)) {
+            if (activeTrack == null || !model.getTracks().contains(activeTrack)) {
+                boolean wasNull = activeTrack == null;
                 activeTrack = firstTrack;
-                logger.info("[{}] 当前激活轨道已被删除，切换到: {}", logTag(), firstTrack.getName());
+                logger.info("[{}] {}，切换到: {}",
+                        logTag(),
+                        wasNull ? "检测到多条" + expectedTrackType() + "轨道，自动激活首条轨道" : "当前激活轨道已被删除",
+                        firstTrack.getName());
                 rebuildFromActiveTrack();
             }
-            if (activeTrack != null && !enabled) {
-                setEnabled(true);
+            if (activeTrack != null && !enabled && !manuallyDisabled) {
+                super.setEnabled(true);
             }
         }
         commitState();
@@ -146,6 +157,7 @@ public abstract class AbstractTrackTimelinePlaybackController<TSample>
     @Override
     protected void activeTrackCleared() {
         activeTrack = null;
+        manuallyDisabled = false;
         disposeSampler();
     }
 

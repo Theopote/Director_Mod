@@ -30,9 +30,16 @@ public final class ActorAnimationSoundExport {
             if (track == null || track.isMuted() || track.getType() != TrackType.ACTOR) continue;
             var payload = track.getActorTrackPayload();
             if (payload == null) continue;
+            var actorRef = payload.getActorRef();
+            var actorId = actorRef != null ? actorRef.getActorId() : null;
             for (var event : com.director.timeline.playback.entity.ActorEventSources.collect(
                     payload, startTimeSec, endTimeSec,
                     type -> type == EntityActionClip.ActionType.PLAY_SOUND, true)) {
+                if (actorId != null
+                        && com.director.timeline.actor.ActorTrackOwnership.resolveOwnerTrack(
+                                model.getTracks(), actorId, event.time()) != track) {
+                    continue;
+                }
                 var params = event.action().params();
                 String soundId = params.get("soundId") instanceof String text ? text : "";
                 if (!soundId.isBlank()) result.add(new Cue(event.time(), soundId,

@@ -192,21 +192,19 @@ public final class ActorRuntimeController {
     /** Read only; never samples animations, creates previews or resolves targets. */
     public ActorPoseFeedback poseFeedback(ActorTimelineSource source,UUID actorId) {
         if(!enabled || source==null || source!=timelineSource || actorId==null) return null;
-        ActorPoseFeedback result=null;
-        for(var entry:runtimes.entrySet()) {
-            var runtime=entry.getValue();
-            if(runtime.actor==null || !actorId.equals(runtime.actor.getActorId())) continue;
-            var feedback=runtime.poseFeedback;
-            if(!runtime.spawned || entry.getKey().isMuted() || !source.getTracks().contains(entry.getKey())
-                    || entry.getKey().getActorTrackPayload()!=runtime.actorTrack || runtime.actorTrack.getActorRef()==null
-                    || !actorId.equals(runtime.actorTrack.getActorRef().getActorId())
-                    || actorRegistry==null || actorRegistry.getActor(actorId).orElse(null)!=runtime.actor
-                    || runtime.lastSample==null || !previewActive(runtime.lastSample) || runtime.lastSample.visibility<=.01f
-                    || feedback==null || !feedback.matches(source.getCurrentTime(),source.getActorEditContextRevision())) return null;
-            if(result!=null) return null;
-            result=feedback;
-        }
-        return result;
+        TimelineTrack owner = com.director.timeline.actor.ActorTrackOwnership.resolveOwnerTrack(
+                source.getTracks(), actorId, source.getCurrentTime());
+        if (owner == null) return null;
+        var runtime = runtimes.get(owner);
+        if (runtime == null || runtime.actor == null || !actorId.equals(runtime.actor.getActorId())) return null;
+        var feedback = runtime.poseFeedback;
+        if (!runtime.spawned || owner.isMuted() || !source.getTracks().contains(owner)
+                || owner.getActorTrackPayload() != runtime.actorTrack || runtime.actorTrack.getActorRef() == null
+                || !actorId.equals(runtime.actorTrack.getActorRef().getActorId())
+                || actorRegistry == null || actorRegistry.getActor(actorId).orElse(null) != runtime.actor
+                || runtime.lastSample == null || !previewActive(runtime.lastSample) || runtime.lastSample.visibility <= .01f
+                || feedback == null || !feedback.matches(source.getCurrentTime(), source.getActorEditContextRevision())) return null;
+        return feedback;
     }
 
     /** Read the final visible pose only when it belongs to the current timeline sample. */
@@ -227,10 +225,11 @@ public final class ActorRuntimeController {
                 || editor.isDraggingActor(actorId)) return false;
         var boneDraft=editor.isDraggingBone(actorId)?editor.boneDraft(actorId,timelineSource.getCurrentTime()):null;
         if(editor.isDraggingBone(actorId) && boneDraft==null) return false;
-        TrackRuntime target=null;
-        for (var runtime:runtimes.values()) if(runtime.actor!=null && actorId.equals(runtime.actor.getActorId())) {
-            if(target!=null) return false;
-            target=runtime;
+        TimelineTrack owner = com.director.timeline.actor.ActorTrackOwnership.resolveOwnerTrack(
+                timelineSource.getTracks(), actorId, timelineSource.getCurrentTime());
+        TrackRuntime target = owner == null ? null : runtimes.get(owner);
+        if (target != null && (target.actor == null || !actorId.equals(target.actor.getActorId()))) {
+            target = null;
         }
         if(target==null || target.lastSample==null || target.lastTime!=timelineSource.getCurrentTime()
                 || !target.lastSample.enabled || !target.lastSample.active || target.lastSample.visibility<=.01f) return false;
@@ -387,11 +386,19 @@ public final class ActorRuntimeController {
 
         pruneDeadTracks();
 
-        // ① Sample + root placement for every track.
+        // ① Sample + root placement for every track (single winning owner per actorId at this time).
+        var owners = com.director.timeline.actor.ActorTrackOwnership.resolveOwnersAt(timelineSource.getTracks(), time);
+        var activePassRuntimes = new java.util.ArrayList<TrackRuntime>(runtimes.size());
         for (TrackRuntime rt : runtimes.values()) {
+            UUID actorId = com.director.timeline.actor.ActorTrackOwnership.unmutedActorId(rt.ownerTrack);
+            if (actorId != null && owners.get(actorId) != rt.ownerTrack) {
+                rt.yieldOwnership();
+                continue;
+            }
             rt.update(time, windows);
+            activePassRuntimes.add(rt);
         }
-        ActorPosePass.run(runtimes.values());
+        ActorPosePass.run(activePassRuntimes);
     }
 
     void preparePlaybackEvents(List<PlaybackWindow> windows) {
@@ -443,30 +450,27 @@ public final class ActorRuntimeController {
 
     private Target sampleCameraTarget(UUID id, float time, boolean includeBones) {
         if(timelineSource==null || actorRegistry==null || id==null || !Float.isFinite(time) || time<0 || actorRegistry.getActor(id).isEmpty()) return null;
-        for(var track:timelineSource.getTracks()) {
-            var payload=track.getActorTrackPayload();
-            if(track.isMuted() || payload==null || payload.getActorRef()==null || !id.equals(payload.getActorRef().getActorId())) continue;
-            var runtime=runtimes.get(track);
-            if(runtime==null) runtime=new TrackRuntime(track);
-            var sampled=runtime.sampleCommittedPose(time);
-            if(sampled==null) return null;
-            boolean player=sampled.actor().getType()==com.director.actor.ActorType.PLAYER;
-            var value=sampled.sample();
-            var feet = new Vec3d(value.position.x, value.position.y, value.position.z);
-            var family=com.director.actor.rig.ActorRigCompatibility.family(sampled.actor().getType());
-            if(family==com.director.actor.rig.ActorRigCompatibility.Family.VILLAGER
-                    || family==com.director.actor.rig.ActorRigCompatibility.Family.QUADRUPED) {
-                float eye=com.director.actor.ActorEyeHeight.scaled(sampled.actor().getType(),value.scale.y);
-                var anchor=ActorRootTransform.basis(value.position,value.rotation.x,value.rotation.y,value.rotation.z)
-                        .transformPosition(new org.joml.Vector3f(0,eye,0));
-                return new Target(feet, new Vec3d(anchor.x,anchor.y,anchor.z), value.rotation.x,
-                        includeBones ? ActorWorldPoseEvaluator.resolve(sampled.pose(), value.position, value.rotation, value.scale, player) : null, null);
-            }
-            var world=ActorWorldPoseEvaluator.resolve(sampled.pose(),value.position,value.rotation,value.scale,player);
-            var eye=ActorWorldPoseEvaluator.eyePosition(sampled.pose(),world,player);
-            return eye==null?null:new Target(feet, new Vec3d(eye.x,eye.y,eye.z), value.rotation.x, includeBones ? world : null, null);
+        TimelineTrack track = com.director.timeline.actor.ActorTrackOwnership.resolveOwnerTrack(timelineSource.getTracks(), id, time);
+        if (track == null) return null;
+        var runtime=runtimes.get(track);
+        if(runtime==null) runtime=new TrackRuntime(track);
+        var sampled=runtime.sampleCommittedPose(time);
+        if(sampled==null) return null;
+        boolean player=sampled.actor().getType()==com.director.actor.ActorType.PLAYER;
+        var value=sampled.sample();
+        var feet = new Vec3d(value.position.x, value.position.y, value.position.z);
+        var family=com.director.actor.rig.ActorRigCompatibility.family(sampled.actor().getType());
+        if(family==com.director.actor.rig.ActorRigCompatibility.Family.VILLAGER
+                || family==com.director.actor.rig.ActorRigCompatibility.Family.QUADRUPED) {
+            float eye=com.director.actor.ActorEyeHeight.scaled(sampled.actor().getType(),value.scale.y);
+            var anchor=ActorRootTransform.basis(value.position,value.rotation.x,value.rotation.y,value.rotation.z)
+                    .transformPosition(new org.joml.Vector3f(0,eye,0));
+            return new Target(feet, new Vec3d(anchor.x,anchor.y,anchor.z), value.rotation.x,
+                    includeBones ? ActorWorldPoseEvaluator.resolve(sampled.pose(), value.position, value.rotation, value.scale, player) : null, null);
         }
-        return null;
+        var world=ActorWorldPoseEvaluator.resolve(sampled.pose(),value.position,value.rotation,value.scale,player);
+        var eye=ActorWorldPoseEvaluator.eyePosition(sampled.pose(),world,player);
+        return eye==null?null:new Target(feet, new Vec3d(eye.x,eye.y,eye.z), value.rotation.x, includeBones ? world : null, null);
     }
 
     private void rebuildRuntimes() {
@@ -603,6 +607,15 @@ public final class ActorRuntimeController {
             return sampleCache.sampleClips(time, pathGeometryRevision(), emitEvents);
         }
 
+        /** Non-winning duplicate track yields without disturbing the winning owner's PreviewEntity or props. */
+        void yieldOwnership() {
+            spawned = false;
+            lastSample = null;
+            poseFeedback = null;
+            resolvedGaze = null;
+            nativeGazeApplied = false;
+        }
+
         void update(float time, List<PlaybackWindow> windows) {
             if (ownerTrack.isMuted()) return;
             // 1️⃣ 解析 Actor
@@ -702,20 +715,18 @@ public final class ActorRuntimeController {
 
         private EntitySample sampleRelationTarget(UUID id, Float time) {
             if (actorRegistry.getActor(id).isEmpty()) return null;
-            // Timeline order chooses the binding; runtime-map iteration must not choose it.
-            for (var track : timelineSource.getTracks()) {
-                var payload=track.getActorTrackPayload();
-                if (track.isMuted() || payload==null || payload.getActorRef()==null || !id.equals(payload.getActorRef().getActorId())) continue;
-                var runtime=runtimes.get(track);
-                var target=runtime!=null?runtime.sampleClips(time,false):new EntityClipSampler(payload).sampleSnapshot(time);
-                if (target!=null) {
-                    var definition=actorRegistry.getActor(id).orElse(null);
-                    target.standingEyeHeight=com.director.actor.ActorEyeHeight.standing(definition==null?null:definition.getType());
-                    if (runtime!=null) runtime.applyGroundRoute(id,target,time);
-                }
-                return target;
+            TimelineTrack track = com.director.timeline.actor.ActorTrackOwnership.resolveOwnerTrack(
+                    timelineSource.getTracks(), id, time);
+            if (track == null) return null;
+            var payload = track.getActorTrackPayload();
+            var runtime = runtimes.get(track);
+            var target = runtime != null ? runtime.sampleClips(time, false) : new EntityClipSampler(payload).sampleSnapshot(time);
+            if (target != null) {
+                var definition = actorRegistry.getActor(id).orElse(null);
+                target.standingEyeHeight = com.director.actor.ActorEyeHeight.standing(definition == null ? null : definition.getType());
+                if (runtime != null) runtime.applyGroundRoute(id, target, time);
             }
-            return null;
+            return target;
         }
 
         private CommittedPose sampleCommittedPose(float time) {

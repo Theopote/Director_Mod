@@ -5,7 +5,7 @@ public final class ActorRouteMotion {
     private ActorRouteMotion() {}
     public record Motion(float distance, float speed) {}
     public static Motion once(ActorRouteClip route, float localTime) {
-        float duration = Math.max(.0001f, route.getLength());
+        float duration = Math.max(.0001f, route.getSourceLength());
         float t = Math.clamp(localTime / duration, 0f, 1f);
         float length = ActorRouteSampler.lengthOf(route);
         float progress = route.isSmoothTravel() ? t*t*(3-2*t) : t;

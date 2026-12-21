@@ -1207,47 +1207,7 @@ public class TimelineAudioService implements ContainerClipAudioSync, TimelineCli
     }
 
     private float computeVolumeForClipAtTime(TimelineClip clip, float time) {
-        List<com.director.timeline.model.clip.ClipKeyframe> keyframes = clip.getClipKeyframes();
-        if (keyframes == null || keyframes.isEmpty()) {
-            return 1.0f;
-        }
-
-        AudioClipKeyframe prev = null;
-        AudioClipKeyframe next = null;
-        for (com.director.timeline.model.clip.ClipKeyframe kf : keyframes) {
-            if (!(kf instanceof AudioClipKeyframe audioKf)) {
-                continue;
-            }
-            if (audioKf.getTime() <= time) {
-                prev = audioKf;
-            }
-            if (audioKf.getTime() >= time) {
-                next = audioKf;
-                break;
-            }
-        }
-
-        if (prev == null && next == null) {
-            return 1.0f;
-        }
-        if (prev == null) {
-            return next.getVolume();
-        }
-        if (next == null || next == prev) {
-            return prev.getVolume();
-        }
-
-        float t = (time - prev.getTime()) / (next.getTime() - prev.getTime());
-        t = Math.clamp(t, 0f, 1f);
-        TimelineInterpolation interp = prev.getInterpolation();
-        if (interp == TimelineInterpolation.STEP) {
-            return prev.getVolume();
-        }
-        if (interp == TimelineInterpolation.SMOOTH) {
-            t = t * t * (3f - 2f * t);
-        }
-        float v = prev.getVolume() + (next.getVolume() - prev.getVolume()) * t;
-        return Math.clamp(v, 0f, 1.0f);
+        return com.director.timeline.audio.AudioClipVolumeSampler.sampleClipVolume(clip, time);
     }
 
     private AudioTrack findAudioTrack() {

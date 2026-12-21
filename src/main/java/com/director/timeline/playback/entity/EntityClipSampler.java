@@ -234,8 +234,7 @@ public class EntityClipSampler {
         // 规则：覆盖（最后一个生效，按时间排序）
         applyTransform(result, transformClips, timeSeconds);
 
-        // Presets and spawn-owned manual keys retain independent clocks and blend settings.
-        applyAnimation(result, animationClips, timeSeconds,emitEvents);
+        // Presets form the base layer; explicit EntityAnimationClips override them during their active window (DIR-073-F10).
         if (presetOwner != null && presetOwner.getSecondaryPreset() != null) {
             var binding = presetOwner.getSecondaryPreset();
             float local = presetOwner.sourceTime(timeSeconds);
@@ -250,6 +249,7 @@ public class EntityClipSampler {
             result.animationLocalTime=presetOwner.sourceTime(timeSeconds);
             result.animationBlendEnvelope=binding.blend().envelopeAt(result.animationLocalTime,presetOwner.getSourceLength());
         }
+        applyAnimation(result, animationClips, timeSeconds,emitEvents);
         var preset = result.animationId == null ? null : ActorAnimationLayerSample.from(result);
         if (presetOwner != null && presetOwner.getBoneAnimation() != null && !presetOwner.getBoneAnimation().isMuted())
             embedded.add(presetOwner.getBoneAnimation());
@@ -358,7 +358,7 @@ public class EntityClipSampler {
         applyTransformClip(result, active, time);
         result.routeClip = null;
         result.speed = transformSpeed(active, time);
-        result.motionLocalTime = Math.max(0f, time - active.getStartTime());
+        result.motionLocalTime = active.sourceTime(time);
     }
 
     /**
@@ -390,12 +390,12 @@ public class EntityClipSampler {
 
         // 如果没有关键帧，使用原有的 fromPos/toPos 插值
         // 计算片段内的归一化时间 [0, 1]
-        float clipLength = clip.getLength();
+        float clipLength = clip.getSourceLength();
         if (clipLength <= 0) {
             return;
         }
 
-        float localTime = time - clip.getStartTime();
+        float localTime = clip.sourceTime(time);
         float t = Math.clamp(localTime / clipLength, 0f, 1f);
 
         // 应用插值
@@ -610,7 +610,7 @@ public class EntityClipSampler {
 
         if (active != null) {
             result.actionExplicit = true;
-            result.actionLocalTime = Math.max(0f, timeSeconds - active.getStartTime());
+            result.actionLocalTime = active.sourceTime(timeSeconds);
             result.action = active.getActionType();
             result.actionIntensity = active.getIntensity();
         }
@@ -699,13 +699,13 @@ public class EntityClipSampler {
             return;
         }
 
-        float clipLength = Math.max(0.0001f, active.getLength());
+        float sourceLength = Math.max(0.0001f, active.getSourceLength());
         float localTime = active.sourceTime(timeSeconds);
         float curveLength = ActorRouteSampler.lengthOf(active);
         boolean fit = active.getLoopMode() == ActorRouteClip.LoopMode.ONCE;
-        float effectiveSpeed = fit ? curveLength / clipLength : Math.max(0.05f, active.getSpeed());
-        float routeDuration = fit ? clipLength : computeRouteDuration(active);
-        float duration = routeDuration > 0.0f ? routeDuration : clipLength;
+        float effectiveSpeed = fit ? curveLength / sourceLength : Math.max(0.05f, active.getSpeed());
+        float routeDuration = fit ? sourceLength : computeRouteDuration(active);
+        float duration = routeDuration > 0.0f ? routeDuration : sourceLength;
         float travelTime = resolveRouteTime(active, localTime, duration);
         var onceMotion = ActorRouteMotion.once(active, localTime);
         var turnMotion=active.hasEndpointTurns()?ActorRouteMotion.stopTurn(active,localTime):null;
@@ -751,7 +751,7 @@ public class EntityClipSampler {
         result.relationDistance = active.getDistance();
         result.relationAngle = active.getAngle();
         result.relationAngularSpeed = active.getAngularSpeed();
-        result.relationLocalTime = Math.max(0f, timeSeconds - active.getStartTime());
+        result.relationLocalTime = active.sourceTime(timeSeconds);
         result.relationHeightOffset = active.getHeightOffset();
         result.relationMaintainLookAt = active.isMaintainLookAt();
     }

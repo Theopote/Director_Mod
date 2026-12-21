@@ -34,6 +34,14 @@ final class ExportTimelineSnapshot implements AutoCloseable {
         var model = new TimelineModel(new TimelineViewportState(), false);
         model.setSuppressPersistenceWrites(true);
         TimelineModelPersistence.fromDTO(detached, model, model.getViewportState());
+        List<TimelineTrack> srcTracks = source.getTracks();
+        List<TimelineTrack> dstTracks = model.getTracks();
+        for (int i = 0; i < Math.min(srcTracks.size(), dstTracks.size()); i++) {
+            if (srcTracks.get(i) instanceof com.director.timeline.model.audio.AudioTrack srcAudio
+                    && dstTracks.get(i) instanceof com.director.timeline.model.audio.AudioTrack dstAudio) {
+                dstAudio.setTrackVolume(srcAudio.getTrackVolume());
+            }
+        }
         model.setCurrentTime(source.getCurrentTime());
         model.setPlaying(false);
         model.setScrubbing(false);
