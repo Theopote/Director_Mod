@@ -49,6 +49,7 @@ public final class PointLightRuntime {
     public static boolean hasLights() {
         return builds.sampling(refresh.requested()).stream().anyMatch(light -> light.enabled() && light.brightness() > 0);
     }
+    static TimelineModel cachedModelForTest() { return cachedModel; }
     private static void bindModelListener(TimelineModel model) {
         if (cachedModel == model) return;
         if (cachedModel != null) cachedModel.removeModelChangeListener(LIGHT_MODEL_LISTENER);
@@ -74,7 +75,9 @@ public final class PointLightRuntime {
         long projectRev = model.getProjectRevision();
         long actorRev = model.getActorEditContextRevision();
         long worldGen = com.director.client.WorldPlaySession.currentGeneration();
-        boolean attachmentMayMove = cachedHasAttachments && (model.isPlaying() || model.isScrubbing());
+        // DIR-072-R02: Attached lights depend on live actor preview entity transforms/async spawns
+        // and camera snapshots even while paused, so never skip re-resolving when attachments exist.
+        boolean attachmentMayMove = cachedHasAttachments;
         if (cachedLogicValid && !lightModelDirty && !attachmentMayMove
                 && timeBits == cachedTimeBits
                 && projectRev == cachedProjectRevision
@@ -128,8 +131,11 @@ public final class PointLightRuntime {
         flush(client);
     }
     public static void clear() {
+        // DIR-072-R03: Detach model listener and release static reference to prevent retention/stale events.
+        bindModelListener(null);
         cachedLogicValid = false;
         lightModelDirty = true;
+        cachedHasAttachments = false;
         cachedResolvedLights = List.of();
         refresh.request(List.of());
         var client = MinecraftClient.getInstance();

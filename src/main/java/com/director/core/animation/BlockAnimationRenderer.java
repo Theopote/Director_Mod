@@ -116,40 +116,10 @@ public class BlockAnimationRenderer {
         }
 
         var handoffSections = WholeContainerRenderSections.getInstance();
-        // DIR-055-R1-02 / DIR-072-05: Drop settled handoff bridges & entries outside this pass.
-        // Lazy-allocate filtered list ONLY when at least one entry is kept after a skipped entry
-        // so empty complementary passes (e.g. TRANSLUCENT_ONLY on all-opaque builds) allocate 0 bytes.
-        Collection<BlockVisualStateManager.RenderEntry> activeEntries = entries;
-        List<BlockVisualStateManager.RenderEntry> filtered = null;
-        boolean anySkipped = false;
-        int idx = 0;
-        for (var entry : entries) {
-            boolean skipForFilter = filter != RenderPassFilter.ALL
-                    && ((filter == RenderPassFilter.OPAQUE_ONLY) == isTranslucentPassEntry(entry));
-            if (skipForFilter || isCompletedHandoffBridge(world, entry, handoffSections)) {
-                anySkipped = true;
-            } else if (anySkipped) {
-                if (filtered == null) {
-                    filtered = new ArrayList<>(Math.min(entries.size(), Math.max(16, idx + 16)));
-                    int copy = 0;
-                    for (var prev : entries) {
-                        if (copy++ >= idx) break;
-                        boolean prevSkip = filter != RenderPassFilter.ALL
-                                && ((filter == RenderPassFilter.OPAQUE_ONLY) == isTranslucentPassEntry(prev));
-                        if (!prevSkip && !isCompletedHandoffBridge(world, prev, handoffSections)) {
-                            filtered.add(prev);
-                        }
-                    }
-                }
-                filtered.add(entry);
-            }
-            idx++;
-        }
-        if (anySkipped) {
-            if (filtered == null || filtered.isEmpty()) {
-                return;
-            }
-            activeEntries = filtered;
+        Collection<BlockVisualStateManager.RenderEntry> activeEntries = filterActiveEntries(
+                entries, filter, entry -> isCompletedHandoffBridge(world, entry, handoffSections));
+        if (activeEntries.isEmpty()) {
+            return;
         }
 
         Vec3d cameraPos = MinecraftClient.getInstance().gameRenderer != null
@@ -239,6 +209,70 @@ public class BlockAnimationRenderer {
         } finally {
             matrices.pop();
         }
+    }
+
+    /**
+     * DIR-072-R01: Production entry filter shared by {@link #renderEntries} and regression tests.
+     *
+     * <p>Correctly distinguishes all-kept (returns {@code entries} with zero allocation),
+     * all-skipped (returns {@link List#of()} with zero allocation), and partial-keep
+     * (including prefix-kept + suffix-skipped {@code [KEEP, ..., SKIP, ...]}) while
+     * evaluating each entry's predicate at most once and preserving input order.</p>
+     */
+    static Collection<BlockVisualStateManager.RenderEntry> filterActiveEntries(
+            Collection<BlockVisualStateManager.RenderEntry> entries,
+            RenderPassFilter filter,
+            java.util.function.Predicate<BlockVisualStateManager.RenderEntry> completedBridgeCheck) {
+        if (entries == null || entries.isEmpty()) {
+            return List.of();
+        }
+        List<BlockVisualStateManager.RenderEntry> filtered = null;
+        int keptCount = 0;
+        int firstSkippedIdx = -1;
+        int idx = 0;
+        for (var entry : entries) {
+            boolean skipForFilter = filter != RenderPassFilter.ALL
+                    && ((filter == RenderPassFilter.OPAQUE_ONLY) == isTranslucentPassEntry(entry));
+            boolean skip = skipForFilter || (completedBridgeCheck != null && completedBridgeCheck.test(entry));
+            if (skip) {
+                if (firstSkippedIdx < 0) {
+                    firstSkippedIdx = idx;
+                }
+            } else {
+                keptCount++;
+                if (firstSkippedIdx >= 0) {
+                    if (filtered == null) {
+                        filtered = new ArrayList<>(entries.size());
+                        // Every element before firstSkippedIdx was kept; copy directly without re-testing.
+                        int copy = 0;
+                        for (var prev : entries) {
+                            if (copy++ >= firstSkippedIdx) break;
+                            filtered.add(prev);
+                        }
+                    }
+                    filtered.add(entry);
+                }
+            }
+            idx++;
+        }
+        if (firstSkippedIdx < 0) {
+            // All entries kept -> zero-allocation fast path
+            return entries;
+        }
+        if (keptCount == 0) {
+            // All entries skipped -> zero-allocation fast path
+            return List.of();
+        }
+        if (filtered == null) {
+            // Prefix kept + suffix skipped ([KEEP, ..., SKIP, ...]): copy the kept prefix [0, firstSkippedIdx)
+            filtered = new ArrayList<>(keptCount);
+            int copy = 0;
+            for (var prev : entries) {
+                if (copy++ >= firstSkippedIdx) break;
+                filtered.add(prev);
+            }
+        }
+        return filtered;
     }
 
     static boolean isCompletedHandoffBridge(

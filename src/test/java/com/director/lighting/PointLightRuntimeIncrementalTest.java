@@ -71,4 +71,55 @@ class PointLightRuntimeIncrementalTest {
         refresh.requireRender();
         assertTrue(refresh.hasTerrainWork(), "Runtime maintenance work stays active regardless of paused state");
     }
+
+    @Test
+    void dir072R02AndR03_clearDetachesModelListenerAndAttachedLightsReEvaluateWhilePaused() {
+        TimelineModel modelA = new TimelineModel(new TimelineViewportState(), false);
+        modelA.setSuppressPersistenceWrites(true);
+        modelA.setDuration(30f);
+        modelA.setCurrentTime(2.0f);
+
+        // Bind modelA via incremental evaluation
+        PointLightRuntime.evaluateLightsIncremental(modelA, true);
+        assertSame(modelA, PointLightRuntime.cachedModelForTest());
+
+        // Switching to modelB detaches modelA
+        TimelineModel modelB = new TimelineModel(new TimelineViewportState(), false);
+        modelB.setSuppressPersistenceWrites(true);
+        modelB.setDuration(30f);
+        modelB.setCurrentTime(2.0f);
+        PointLightRuntime.evaluateLightsIncremental(modelB, true);
+        assertSame(modelB, PointLightRuntime.cachedModelForTest());
+
+        // Mutating detached modelA must NOT dirty modelB's cache
+        long samplesBefore = PointLightRuntime.logicalSampleCount();
+        modelA.notifyModelChanged("model_changed");
+        PointLightRuntime.evaluateLightsIncremental(modelB, true);
+        assertEquals(samplesBefore, PointLightRuntime.logicalSampleCount(),
+                "Detached modelA events must not invalidate active modelB cache");
+
+        // DIR-072-R03: clear() must detach listener and release static cachedModel reference
+        PointLightRuntime.clear();
+        assertNull(PointLightRuntime.cachedModelForTest(),
+                "clear() must release cachedModel reference to prevent memory retention");
+
+        // DIR-072-R02: Attached light (rig.actorId != null) must re-evaluate even when paused
+        TimelineModel attachedModel = new TimelineModel(new TimelineViewportState(), false);
+        attachedModel.setSuppressPersistenceWrites(true);
+        attachedModel.setDuration(30f);
+        attachedModel.setCurrentTime(1.0f);
+
+        var actorId = java.util.UUID.fromString("00000000-0000-0000-0000-000000000042");
+        var attachedLight = PointLight.create(0, 0, 0).withRig(new LightRig(false, 45f, 0.3f, 0f, actorId));
+        attachedModel.replacePointLight(attachedLight.id(), attachedLight);
+        var lightTrack = new com.director.timeline.model.TimelineTrack("Lights", com.director.timeline.model.TrackType.LIGHT);
+        lightTrack.addClip(new LightTimelineClip("L1", 0f, 10f, attachedLight.id()));
+        attachedModel.addTrack(lightTrack);
+
+        long beforeAttached = PointLightRuntime.logicalSampleCount();
+        PointLightRuntime.evaluateLightsIncremental(attachedModel, true);
+        PointLightRuntime.evaluateLightsIncremental(attachedModel, true);
+        assertEquals(beforeAttached + 2, PointLightRuntime.logicalSampleCount(),
+                "Attached lights must re-resolve live actor/camera transforms even while paused");
+    }
 }
