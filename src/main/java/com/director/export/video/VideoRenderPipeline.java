@@ -376,9 +376,24 @@ public final class VideoRenderPipeline {
                         .recordExportSceneWaitMs((System.nanoTime() - head.waitStartNanos) / 1_000_000.0);
             }
             return waiting;
-        } else if (terrainPending) {
-            head.waitingKey = "gui.director.video_export.progress.wait_terrain";
-            return true;
+        } else {
+            if (ExportCameraChunkStreamer.getInstance().isActive()) {
+                Vec3d position = client.gameRenderer.getCamera().getPos();
+                int radius = ExportSceneReadiness.radius(client.options.getClampedViewDistance());
+                int missing = position != null
+                        ? ExportSceneReadiness.missingChunks(position.x, position.z, radius,
+                                (x, z) -> world.getChunkManager().isChunkLoaded(x, z))
+                        : 0;
+                head.missingChunks = missing;
+                if (missing > 0) {
+                    head.waitingKey = "gui.director.video_export.progress.wait_chunks";
+                    return true;
+                }
+            }
+            if (terrainPending) {
+                head.waitingKey = "gui.director.video_export.progress.wait_terrain";
+                return true;
+            }
         }
         if (head.waitStartNanos > 0L) {
             com.director.core.animation.WholeContainerRenderSections.getInstance()
@@ -429,6 +444,11 @@ public final class VideoRenderPipeline {
         // 这里让 CameraRuntime 进入 TIMELINE owner，由 CameraMixin 在 Camera.update(TAIL)
         // 直接覆盖相机位置/旋转/FOV。
         cameraController.applySampleForExport(timeSeconds);
+        // Singleplayer: stream distant chunks around the moving timeline camera without moving the player.
+        var runtime = com.director.timeline.playback.camera.CameraRuntime.getInstance();
+        if (runtime.isTimelineOwner() && runtime.getCurrentSample() != null) {
+            ExportCameraChunkStreamer.getInstance().updateForCamera(runtime.getCurrentSample().position());
+        }
     }
 
     private static List<TimelineTrack> getCameraTracks(TimelineModel model) {

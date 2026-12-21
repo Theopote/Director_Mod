@@ -130,6 +130,7 @@ public class DirectorClient implements ClientModInitializer {
             // ExportCaptureWait / FFmpeg do not stall until timeout after leaving the world.
             try {
                 com.director.export.video.VideoExportManager.getInstance().requestCancel();
+                com.director.export.video.ExportCameraChunkStreamer.getInstance().release();
             } catch (Exception e) {
                 LOGGER.warn("[Director] Video export cancel on disconnect failed", e);
             }
@@ -184,6 +185,7 @@ public class DirectorClient implements ClientModInitializer {
             // DIR-066-06: Cancel in-flight export and release offscreen GPU framebuffers on shutdown.
             try {
                 com.director.export.video.VideoExportManager.getInstance().requestCancel();
+                com.director.export.video.ExportCameraChunkStreamer.getInstance().release();
             } catch (Exception e) {
                 LOGGER.warn("[Director] Video export cancel on stop failed", e);
             }

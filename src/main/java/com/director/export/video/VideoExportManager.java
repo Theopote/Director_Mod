@@ -302,6 +302,7 @@ public final class VideoExportManager {
                                 outcome.set(new Outcome(false, false, DirectorI18n.translate("gui.director.video_export.progress.restore_failed", restoreFailure.getMessage() == null ? restoreFailure.getClass().getSimpleName() : restoreFailure.getMessage())));
                             }
                         } finally {
+                            ExportCameraChunkStreamer.getInstance().release();
                             ExportVanillaHudLock.release();
                             com.director.season.SeasonBackend.releaseExportHold();
                         }
@@ -322,6 +323,7 @@ public final class VideoExportManager {
                         outcome.set(new Outcome(false, false, DirectorI18n.translate("gui.director.video_export.progress.restore_failed", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage())));
                         exporting.set(false);
                         activeEncoder = null;
+                        ExportCameraChunkStreamer.getInstance().release();
                         ExportVanillaHudLock.release();
                         com.director.season.SeasonBackend.releaseExportHold();
                         Outcome result = outcome.get();
@@ -334,6 +336,7 @@ public final class VideoExportManager {
                     if (frozen != null) frozen.releaseResources();
                     exporting.set(false);
                     activeEncoder = null;
+                    ExportCameraChunkStreamer.getInstance().release();
                     ExportVanillaHudLock.release();
                     com.director.season.SeasonBackend.releaseExportHold();
                     Outcome result = outcome.get();
