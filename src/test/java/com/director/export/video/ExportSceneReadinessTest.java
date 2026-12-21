@@ -31,4 +31,10 @@ class ExportSceneReadinessTest {
         assertEquals(1, ExportSceneReadiness.missingChunks(0, 0, 8,
                 (x,z) -> x*x + z*z <= 100 && !(x == 3 && z == 4)));
     }
+
+    @Test void dir067_02_nullClientIsRejectedRatherThanTreatedAsSceneReady() {
+        assertThrows(IllegalStateException.class,
+                () -> VideoRenderPipeline.requireValidExportWorld(null),
+                "missing client/world must abort capture rather than report scene ready");
+    }
 }

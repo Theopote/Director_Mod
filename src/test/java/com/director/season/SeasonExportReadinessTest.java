@@ -626,4 +626,36 @@ class SeasonExportReadinessTest {
         SeasonBackend.releaseExportHold();
         assertFalse(SeasonBackend.isExportHold());
     }
+
+    @Test
+    void dir067_03_settleFramesDecrementAtMostOncePerRenderFrame() {
+        SeasonWorldEffects.terrainChanged();
+        assertEquals(2, SeasonWorldEffects.settleFramesForTest());
+
+        // Frame 1: tick() + awaitTerrain() both run in the same render frame -> only 1 decrement
+        SeasonWorldEffects.advanceRenderFrameForTest();
+        SeasonWorldEffects.decrementSettleFramesForTest(true);
+        SeasonWorldEffects.decrementSettleFramesForTest(true);
+        assertEquals(1, SeasonWorldEffects.settleFramesForTest(),
+                "tick() and awaitTerrain() in the same render frame must not double-consume settleFrames");
+
+        // Frame 2: unsettled pass does not decrement; settled pass consumes final frame once
+        SeasonWorldEffects.advanceRenderFrameForTest();
+        SeasonWorldEffects.decrementSettleFramesForTest(false);
+        assertEquals(1, SeasonWorldEffects.settleFramesForTest());
+        SeasonWorldEffects.decrementSettleFramesForTest(true);
+        SeasonWorldEffects.decrementSettleFramesForTest(true);
+        assertEquals(0, SeasonWorldEffects.settleFramesForTest());
+    }
+
+    @Test
+    void dir067_05_safeTimeoutDiagnosticsIsWorkerThreadSafe() throws Exception {
+        SeasonWorldEffects.terrainChanged();
+        SeasonWorldEffects.noteExternalBlockWrite(new BlockPos(4, 64, 4));
+        var future = java.util.concurrent.CompletableFuture.supplyAsync(SeasonWorldEffects::safeTimeoutDiagnostics);
+        String diag = future.get(5, java.util.concurrent.TimeUnit.SECONDS);
+        assertTrue(diag.contains("dirtyCols="));
+        assertTrue(diag.contains("settleFrames=2"));
+        assertTrue(diag.contains("actorsSynced="));
+    }
 }

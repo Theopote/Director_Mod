@@ -29,7 +29,10 @@ import java.util.function.Consumer;
 public final class SeasonWorldEffects {
     private static final Logger LOGGER = LoggerFactory.getLogger(SeasonWorldEffects.class);
 
-    private static int settleFrames;
+    private static volatile int settleFrames;
+    /** DIR-067-03: Monotonic render-frame counter so tick() + awaitTerrain() decrement settleFrames at most once per render frame. */
+    private static long renderFrameCounter;
+    private static long lastSettleDecrementRenderFrame = -1L;
     /** Suppress invalidate work during session clear / owned restores (DIR-036). */
     private static volatile boolean suppressExternalInvalidate;
     /** Prevents nested flush; notes may still enqueue for the next drain. */
@@ -40,7 +43,7 @@ public final class SeasonWorldEffects {
      * Ice data version last successfully applied to {@code ActorRuntimeController}.
      * Export must wait until this matches {@link WaterFreezeManager#iceDataVersion()} (DIR-043-01).
      */
-    private static long actorsSyncedIceVersion = Long.MIN_VALUE;
+    private static volatile long actorsSyncedIceVersion = Long.MIN_VALUE;
     /** Test seam for DIR-043-02; production leaves null and uses ActorRuntimeController. */
     private static volatile Consumer<Boolean> actorRefreshHook;
     /** Test seam for DIR-045-02 fault injection on named clear steps; production leaves null. */
@@ -91,6 +94,7 @@ public final class SeasonWorldEffects {
 
     public static void terrainChanged() {
         settleFrames = 2;
+        lastSettleDecrementRenderFrame = -1L;
     }
 
     /**
@@ -149,6 +153,7 @@ public final class SeasonWorldEffects {
             return;
         }
         SeasonBackend.beginSession();
+        renderFrameCounter++;
         long t0 = System.nanoTime();
         int dirtyBefore = dirtyColumns.size();
         flushDirtyColumns();
@@ -163,7 +168,7 @@ public final class SeasonWorldEffects {
         snow.tick(client.world, pos);
         TimelineSeasonController.getInstance().flushRerender(false);
         if (!SeasonBackend.isVirtual() && (work || snow.hasPendingWork() || ice.hasPendingWork())) terrainChanged();
-        else if (settleFrames > 0 && settled(client)) settleFrames--;
+        else decrementSettleFramesOncePerRenderFrame(client);
         SeasonPerfStats.get().tickNanos.addAndGet(System.nanoTime() - t0);
         SeasonPerfStats.get().tickCount.incrementAndGet();
     }
@@ -198,9 +203,7 @@ public final class SeasonWorldEffects {
                 || WaterFreezeManager.get().hasPendingWork()
                 || dirtyPending
                 || actorsPending;
-        if (settleFrames > 0 && settled(client)) {
-            settleFrames--;
-        }
+        decrementSettleFramesOncePerRenderFrame(client);
         // In VIRTUAL mode, snow/ice overlays do not write world blocks; only gate on
         // settleFrames when an explicit tint rerender was requested (terrainChanged()),
         // avoiding false 10s timeouts and 3x slowdown from unrelated Sodium chunk rebuilds.
@@ -316,7 +319,41 @@ public final class SeasonWorldEffects {
         return true;
     }
 
-    /** Compact diagnostic summary for export capture timeout logs. */
+    private static void decrementSettleFramesOncePerRenderFrame(MinecraftClient client) {
+        if (settleFrames > 0 && lastSettleDecrementRenderFrame != renderFrameCounter && settled(client)) {
+            settleFrames--;
+            lastSettleDecrementRenderFrame = renderFrameCounter;
+        }
+    }
+
+    /** Test-only helper for DIR-067-03 single-frame settle decrement verification. */
+    static void advanceRenderFrameForTest() {
+        renderFrameCounter++;
+    }
+
+    static void decrementSettleFramesForTest(boolean isSettled) {
+        if (settleFrames > 0 && lastSettleDecrementRenderFrame != renderFrameCounter && isSettled) {
+            settleFrames--;
+            lastSettleDecrementRenderFrame = renderFrameCounter;
+        }
+    }
+
+    static int settleFramesForTest() {
+        return settleFrames;
+    }
+
+    /**
+     * DIR-067-05: Worker-thread-safe diagnostic summary reading ONLY volatile / concurrent /
+     * atomic fields (never touches render-thread-only scanWindow or HashMap caches).
+     */
+    public static String safeTimeoutDiagnostics() {
+        return String.format("dirtyCols=%d settleFrames=%d actorsSynced=%s",
+                dirtyColumns.size(),
+                settleFrames,
+                actorsSyncedIceVersion == WaterFreezeManager.get().iceDataVersion());
+    }
+
+    /** Render-thread diagnostic summary (kept for render-thread callers). */
     public static String awaitDiagnostics() {
         return String.format("snowPending=%s icePending=%s dirtyCols=%d settleFrames=%d actorsSynced=%s",
                 SeasonSnowManager.get().hasPendingWork(),
@@ -370,6 +407,7 @@ public final class SeasonWorldEffects {
             firstFailure = runClearStep(firstFailure, "SeasonOverlayRenderer",
                     () -> SeasonOverlayRenderer.get().invalidateCache());
             settleFrames = 0;
+            lastSettleDecrementRenderFrame = -1L;
             actorsSyncedIceVersion = Long.MIN_VALUE;
             actorRefreshHook = null;
             firstFailure = runClearStep(firstFailure, "SeasonPerfStats",

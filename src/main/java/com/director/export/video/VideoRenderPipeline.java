@@ -56,6 +56,10 @@ public final class VideoRenderPipeline {
         final ExportSceneReadiness readiness = new ExportSceneReadiness();
         volatile String waitingKey = "gui.director.video_export.progress.wait_render";
         volatile int missingChunks;
+        /** DIR-067-05: Render-thread readiness snapshots safe to read on worker timeout. */
+        volatile boolean lastPointLightPending;
+        volatile boolean lastSeasonPending;
+        volatile int lastPendingSections = -1;
         org.joml.Matrix4f projection;
         boolean sceneEvaluated, sceneWaiting;
         long waitStartNanos;
@@ -180,14 +184,16 @@ public final class VideoRenderPipeline {
                 return frame.takeFrame();
             }
         } catch (TimeoutException te) {
-            var mc = MinecraftClient.getInstance();
-            int pendingSections = (mc != null && mc.world != null)
-                    ? com.director.core.animation.WholeContainerRenderSections.getInstance().pendingCount(mc.world) : -1;
-            LOGGER.warn("[VideoExport] Capture timeout after {}s @ t={}s: waitingKey={} missingChunks={} "
-                            + "pendingSections={} pointLightJobs={} season=[{}]",
-                    timeout, timeSeconds, req.waitingKey, req.missingChunks, pendingSections,
-                    com.director.lighting.PointLightRuntime.buildSnapshots().activeJobs(),
-                    com.director.season.SeasonWorldEffects.awaitDiagnostics());
+            // DIR-067-05: Worker thread reads only thread-safe volatile snapshots and never masks TimeoutException.
+            try {
+                LOGGER.warn("[VideoExport] Capture timeout after {}s @ t={}s: waitingKey={} missingChunks={} "
+                                + "pendingSections={} pointLightPending={} seasonPending={} season=[{}]",
+                        timeout, timeSeconds, req.waitingKey, req.missingChunks, req.lastPendingSections,
+                        req.lastPointLightPending, req.lastSeasonPending,
+                        com.director.season.SeasonWorldEffects.safeTimeoutDiagnostics());
+            } catch (Throwable ignored) {
+                // Diagnostic failure must never hide the original capture timeout.
+            }
             throw new ExecutionException(new IllegalStateException(com.director.i18n.DirectorI18n.translate(
                     "gui.director.video_export.error.capture_timeout", timeout,
                     com.director.i18n.DirectorI18n.translate(req.waitingKey, req.missingChunks)), te));
@@ -312,21 +318,37 @@ public final class VideoRenderPipeline {
      * blocked until ice/snow pending work, dirty columns, actor↔ice sync, lights, chunks and
      * terrain meshes are stable for two consecutive passes ({@link ExportSceneReadiness}).
      */
+    /**
+     * DIR-067-02: Never interpret a missing client, world, renderer or camera as "scene ready".
+     * Throws {@link IllegalStateException} so the capture request fails cleanly and triggers restore.
+     */
+    static void requireValidExportWorld(MinecraftClient client) {
+        if (client == null || client.world == null || client.gameRenderer == null
+                || client.gameRenderer.getCamera() == null || client.worldRenderer == null) {
+            throw new IllegalStateException(com.director.i18n.DirectorI18n.translate(
+                    "gui.director.video_export.world_unavailable"));
+        }
+    }
+
     private boolean awaitScene(CaptureRequest head, MinecraftClient client) {
+        requireValidExportWorld(client);
+        final net.minecraft.client.world.ClientWorld world = client.world;
         // Light changes (including switching off) are baked into terrain meshes.
         // Wait at the requested time until visible rebuilds/uploads settle.
         if (head.waitStartNanos == 0L) {
             head.waitStartNanos = System.nanoTime();
         }
-        boolean terrainPending = com.director.lighting.PointLightRuntime.awaitTerrain();
+        boolean pointLightPending = com.director.lighting.PointLightRuntime.awaitTerrain();
         // DIR-043-01/02: may throw when export actor refresh fails after ice membership changes.
-        terrainPending |= com.director.season.SeasonWorldEffects.awaitTerrain();
+        boolean seasonPending = com.director.season.SeasonWorldEffects.awaitTerrain();
         // DIR-062-08: Always gate export capture on active container section generation readiness
         // across normal, transparent, depth, and advanced export passes.
-        if (client != null && client.world != null) {
-            terrainPending |= com.director.core.animation.WholeContainerRenderSections.getInstance()
-                    .pendingCount(client.world) > 0;
-        }
+        int pendingSections = com.director.core.animation.WholeContainerRenderSections.getInstance()
+                .pendingCount(world);
+        head.lastPointLightPending = pointLightPending;
+        head.lastSeasonPending = seasonPending;
+        head.lastPendingSections = pendingSections;
+        boolean terrainPending = pointLightPending || seasonPending || pendingSections > 0;
         if (head.settings.waitForScene) {
             boolean resourcesPending;
             try { resourcesPending = com.director.actor.model.texture.DirectorRuntimeResourcePack.awaitingReload(); }
@@ -335,21 +357,14 @@ public final class VideoRenderPipeline {
                         "gui.director.video_export.error.resource_reload"), failure);
             }
             terrainPending |= resourcesPending;
-            Vec3d position = null;
-            if (client != null) {
-                position = client.gameRenderer.getCamera().getPos();
-            }
+            Vec3d position = client.gameRenderer.getCamera().getPos();
             // Only received chunks can be inspected; this cannot request chunks from a remote server.
             // Leave the outer two streaming-border rings out of the readiness requirement.
-            int radius = 0;
-            if (client != null) {
-                radius = ExportSceneReadiness.radius(client.options.getClampedViewDistance());
-            }
-            int missing = 0;
-            if (position != null) {
-                missing = ExportSceneReadiness.missingChunks(position.x, position.z, radius,
-                        (x, z) -> client.world.getChunkManager().isChunkLoaded(x, z));
-            }
+            int radius = ExportSceneReadiness.radius(client.options.getClampedViewDistance());
+            int missing = position != null
+                    ? ExportSceneReadiness.missingChunks(position.x, position.z, radius,
+                            (x, z) -> world.getChunkManager().isChunkLoaded(x, z))
+                    : 0;
             head.missingChunks = missing;
             head.waitingKey = missing > 0 ? "gui.director.video_export.progress.wait_chunks"
                     : resourcesPending ? "gui.director.video_export.progress.wait_resources"
