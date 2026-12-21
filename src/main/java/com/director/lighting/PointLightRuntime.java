@@ -15,11 +15,32 @@ public final class PointLightRuntime {
     private static final LightTerrainRefresh refresh = new LightTerrainRefresh(builds);
     private static long sampleNanos,pendingSince;
     private static int rebuiltSections;
+    /** DIR-072-03: Separate logic sampling cache from per-frame runtime flush/maintenance. */
+    private static TimelineModel cachedModel;
+    private static boolean lightModelDirty = true;
+    private static boolean cachedLogicValid = false;
+    private static int cachedTimeBits = 0;
+    private static long cachedProjectRevision = Long.MIN_VALUE;
+    private static long cachedActorEditRevision = Long.MIN_VALUE;
+    private static long cachedWorldSessionGen = Long.MIN_VALUE;
+    private static boolean cachedHasAttachments = false;
+    private static List<PointLight> cachedResolvedLights = List.of();
+    private static long logicalSampleCount = 0L;
+    private static long logicCacheHitCount = 0L;
+    private static final TimelineModel.ModelChangeListener LIGHT_MODEL_LISTENER = changeType -> {
+        if ("marker_added".equals(changeType) || "marker_removed".equals(changeType)) {
+            return;
+        }
+        lightModelDirty = true;
+    };
     public record Diagnostics(int lights,int sections,double sampleMillis,double pendingMillis) {}
     public static Diagnostics diagnostics() {
         return new Diagnostics(refresh.requested().size(),rebuiltSections,sampleNanos/1e6,
                 pendingSince==0?0:(System.nanoTime()-pendingSince)/1e6);
     }
+    public static long logicalSampleCount() { return logicalSampleCount; }
+    public static long logicCacheHitCount() { return logicCacheHitCount; }
+    public static void invalidateLogicCache() { cachedLogicValid = false; lightModelDirty = true; }
     private PointLightRuntime() {}
     public static LightBuildSnapshots buildSnapshots() { return builds; }
     public static int sample(int vanilla, double x, double y, double z) {
@@ -28,6 +49,65 @@ public final class PointLightRuntime {
     public static boolean hasLights() {
         return builds.sampling(refresh.requested()).stream().anyMatch(light -> light.enabled() && light.brightness() > 0);
     }
+    private static void bindModelListener(TimelineModel model) {
+        if (cachedModel == model) return;
+        if (cachedModel != null) cachedModel.removeModelChangeListener(LIGHT_MODEL_LISTENER);
+        cachedModel = model;
+        if (cachedModel != null) cachedModel.addModelChangeListener(LIGHT_MODEL_LISTENER);
+        cachedLogicValid = false;
+        lightModelDirty = true;
+    }
+    /**
+     * DIR-072-03 Part A: Incremental logic evaluation separated from runtime maintenance.
+     * Reuses resolved lights when time, model, revisions, world session, and attachments are unchanged.
+     */
+    static List<PointLight> evaluateLightsIncremental(TimelineModel model, boolean worldAvailable) {
+        bindModelListener(model);
+        if (!worldAvailable || model == null) {
+            cachedLogicValid = false;
+            cachedHasAttachments = false;
+            cachedResolvedLights = List.of();
+            return List.of();
+        }
+        float time = model.getCurrentTime();
+        int timeBits = Float.floatToIntBits(time);
+        long projectRev = model.getProjectRevision();
+        long actorRev = model.getActorEditContextRevision();
+        long worldGen = com.director.client.WorldPlaySession.currentGeneration();
+        boolean attachmentMayMove = cachedHasAttachments && (model.isPlaying() || model.isScrubbing());
+        if (cachedLogicValid && !lightModelDirty && !attachmentMayMove
+                && timeBits == cachedTimeBits
+                && projectRev == cachedProjectRevision
+                && actorRev == cachedActorEditRevision
+                && worldGen == cachedWorldSessionGen) {
+            logicCacheHitCount++;
+            return cachedResolvedLights;
+        }
+        logicalSampleCount++;
+        List<PointLight> sampled = LightTimelineSampler.sample(model, time);
+        List<PointLight> resolved;
+        boolean hasAttachments = false;
+        if (sampled.isEmpty()) {
+            resolved = List.of();
+        } else {
+            var out = new java.util.ArrayList<PointLight>(sampled.size());
+            for (var light : sampled) {
+                if (light.rig() != null && light.rig().actorId() != null) hasAttachments = true;
+                var attached = LightAttachments.resolve(model, light);
+                if (attached != null) out.add(attached);
+            }
+            resolved = out.isEmpty() ? List.of() : List.copyOf(out);
+        }
+        cachedTimeBits = timeBits;
+        cachedProjectRevision = projectRev;
+        cachedActorEditRevision = actorRev;
+        cachedWorldSessionGen = worldGen;
+        cachedHasAttachments = hasAttachments;
+        cachedResolvedLights = resolved;
+        cachedLogicValid = true;
+        lightModelDirty = false;
+        return resolved;
+    }
     public static void update(TimelineModel model) {
         long started=System.nanoTime();
         var client = MinecraftClient.getInstance();
@@ -35,16 +115,22 @@ public final class PointLightRuntime {
         if (world != client.world) {
             world = client.world;
             refresh.reset();
+            cachedLogicValid = false;
+            lightModelDirty = true;
             pendingSince=0;rebuiltSections=0;
         }
-        refresh.request(client.world == null || model == null ? List.of()
-                : LightTimelineSampler.sample(model, model.getCurrentTime()).stream()
-                    .map(light -> LightAttachments.resolve(model,light)).filter(java.util.Objects::nonNull).toList());
+        // Part A: Incremental logic evaluation
+        List<PointLight> resolved = evaluateLightsIncremental(model, client.world != null);
+        refresh.request(resolved);
         sampleNanos=System.nanoTime()-started;
+        // Part B: Runtime maintenance ALWAYS runs (async job convergence & chunk rebuild scheduling)
         if(refresh.hasTerrainWork() && pendingSince==0) pendingSince=System.nanoTime();
         flush(client);
     }
     public static void clear() {
+        cachedLogicValid = false;
+        lightModelDirty = true;
+        cachedResolvedLights = List.of();
         refresh.request(List.of());
         var client = MinecraftClient.getInstance();
         if (client == null || client.world != world || client.world == null) {

@@ -87,6 +87,17 @@ public final class TimelineWorldController extends AbstractModelTimelinePlayback
     /** 冻结前保存的 doDaylightCycle 游戏规则值 */
     private Boolean savedDoDaylightCycle = null;
 
+    /** DIR-072-02: Incremental evaluation cache for stationary/unchanged world-time queries. */
+    private long samplerContentRevision = 0L;
+    private boolean cachedEvalValid = false;
+    private int cachedEvalTimeBits = 0;
+    private long cachedEvalRevision = -1L;
+    private TimelineTrack cachedEvalTrack = null;
+    private long cachedEvalWorldSessionGen = Long.MIN_VALUE;
+    private TimeSample cachedEvalSample = null;
+    private long logicalSampleCount = 0L;
+    private long sampleCacheHitCount = 0L;
+
     private TimelineWorldController() {
         super(LOGGER, true);
     }
@@ -104,7 +115,26 @@ public final class TimelineWorldController extends AbstractModelTimelinePlayback
     @Override
     protected void onModelDetached() {
         sampler.setKeyframes(new ArrayList<>());
+        invalidateSampleCache(true);
         clear();
+    }
+
+    private void invalidateSampleCache(boolean bumpRevision) {
+        if (bumpRevision) {
+            samplerContentRevision++;
+        }
+        cachedEvalValid = false;
+        cachedEvalSample = null;
+    }
+
+    /** Observability/test counter for DIR-072-02/07. */
+    public synchronized long getLogicalSampleCount() {
+        return logicalSampleCount;
+    }
+
+    /** Observability/test counter for DIR-072-02/07. */
+    public synchronized long getSampleCacheHitCount() {
+        return sampleCacheHitCount;
     }
 
     @Override
@@ -129,6 +159,7 @@ public final class TimelineWorldController extends AbstractModelTimelinePlayback
      * 设置当前激活的时间轨道
      */
     public synchronized void setActiveTimeTrack(TimelineTrack track) {
+        invalidateSampleCache(true);
         activateTrack(track);
     }
 
@@ -226,17 +257,42 @@ public final class TimelineWorldController extends AbstractModelTimelinePlayback
 
         // 没启用/没关键帧：不要每帧 clear + warn（会导致 FPS 掉个位数），只在必要时清一次。
         if (sampler.getKeyframes().isEmpty()) {
+            invalidateSampleCache(false);
             releaseOverrideIfHeld();
             return;
         }
 
+        // DIR-072-02: Reuse previously evaluated TimeSample when time, track, content revision,
+        // and world session are unchanged — eliminates redundant O(N) scans & 3x TimeSample allocs.
+        int timeBits = Float.floatToIntBits(timeSeconds);
+        long worldGen = com.director.client.WorldPlaySession.currentGeneration();
+        if (cachedEvalValid
+                && cachedEvalTimeBits == timeBits
+                && cachedEvalRevision == samplerContentRevision
+                && cachedEvalTrack == activeTrack
+                && cachedEvalWorldSessionGen == worldGen
+                && cachedEvalSample != null
+                && hasCustomSample
+                && currentSample == cachedEvalSample) {
+            sampleCacheHitCount++;
+            return;
+        }
+
+        logicalSampleCount++;
         Optional<TimeSample> sampleOpt = sampler.sample(timeSeconds);
         if (sampleOpt.isEmpty()) {
+            invalidateSampleCache(false);
             releaseOverrideIfHeld();
             return;
         }
 
         TimeSample sample = sampleOpt.get();
+        cachedEvalValid = true;
+        cachedEvalTimeBits = timeBits;
+        cachedEvalRevision = samplerContentRevision;
+        cachedEvalTrack = activeTrack;
+        cachedEvalWorldSessionGen = worldGen;
+        cachedEvalSample = sample;
 
         if (LOGGER.isTraceEnabled()) {
             LOGGER.trace("[TimelineWorld] applyTimeSample ok: worldTime={} useWorldTime={} freezeWorldTime={}",
@@ -401,6 +457,7 @@ public final class TimelineWorldController extends AbstractModelTimelinePlayback
      * 清除状态缓存，恢复原版时间系统
      */
     public synchronized void clear() {
+        invalidateSampleCache(true);
         boolean hadOverride = hasCustomSample
                 || currentSample != null
                 || freezeTimeActive
@@ -453,6 +510,7 @@ public final class TimelineWorldController extends AbstractModelTimelinePlayback
      * <p>⭐ v3.0 改进：重建后立即更新冻结状态，确保关键帧变化时及时响应
      */
     public synchronized void rebuildFromActiveTrack() {
+        invalidateSampleCache(true);
         // ⭐ 性能优化：减少日志输出，避免频繁的 INFO 日志影响性能
         if (LOGGER.isDebugEnabled()) {
             LOGGER.debug("[TimelineWorld] 🔨 rebuildFromActiveTrack() 调用 - 当前冻结状态={}, frozenGameTime={}", 

@@ -85,67 +85,71 @@ public final class SeasonOverlayRenderer {
             return;
         }
         long t0 = System.nanoTime();
-        SeasonSnowManager snow = SeasonSnowManager.get();
-        WaterFreezeManager ice = WaterFreezeManager.get();
-        ensureEntryCache(snow);
-        ensureIceEntryCache(ice);
-
         int viewChunks = resolveViewDistanceChunks(client);
         int camCx = net.minecraft.util.math.MathHelper.floor(camera.x) >> 4;
         int camCz = net.minecraft.util.math.MathHelper.floor(camera.z) >> 4;
-
-        List<BlockVisualStateManager.RenderEntry> visible = new ArrayList<>();
-        int dirtyChunksVisited = 0;
-        for (Map.Entry<Long, List<BlockVisualStateManager.RenderEntry>> e : entriesByChunk.entrySet()) {
-            long key = e.getKey();
-            int cx = (int) (key >> 32);
-            int cz = (int) key;
-            if (Math.abs(cx - camCx) > viewChunks || Math.abs(cz - camCz) > viewChunks) {
-                continue;
-            }
-            dirtyChunksVisited++;
-            visible.addAll(e.getValue());
-        }
-
-        List<BlockVisualStateManager.RenderEntry> visibleIce = new ArrayList<>();
-        for (Map.Entry<Long, List<BlockVisualStateManager.RenderEntry>> e : iceEntriesByChunk.entrySet()) {
-            long key = e.getKey();
-            int cx = (int) (key >> 32);
-            int cz = (int) key;
-            if (Math.abs(cx - camCx) > viewChunks || Math.abs(cz - camCz) > viewChunks) {
-                continue;
-            }
-            visibleIce.addAll(e.getValue());
-        }
-
         boolean exporting = VideoExportManager.getInstance().isExporting();
-        // DIR-039-03: same frustum rule for preview and export. Safety cap is shared if hit.
-        if (visible.size() > SAFETY_ENTRY_CAP) {
-            visible = nearestCap(visible, camera, SAFETY_ENTRY_CAP);
-            SeasonPerfStats.get().renderSafetyCaps.incrementAndGet();
-        }
-        if (visibleIce.size() > SAFETY_ENTRY_CAP) {
-            visibleIce = nearestCap(visibleIce, camera, SAFETY_ENTRY_CAP);
-            SeasonPerfStats.get().renderSafetyCaps.incrementAndGet();
+
+        // DIR-072-05: Only prepare & collect snow during the opaque pass and ice during the
+        // translucent pass — eliminates duplicate visibility scans & nearestCap sorts per frame.
+        if (drawOpaqueSnow) {
+            SeasonSnowManager snow = SeasonSnowManager.get();
+            ensureEntryCache(snow);
+            List<BlockVisualStateManager.RenderEntry> visible = entriesByChunk.isEmpty()
+                    ? List.of()
+                    : new ArrayList<>(Math.min(cachedEntryCount, SAFETY_ENTRY_CAP));
+            int dirtyChunksVisited = 0;
+            for (Map.Entry<Long, List<BlockVisualStateManager.RenderEntry>> e : entriesByChunk.entrySet()) {
+                long key = e.getKey();
+                int cx = (int) (key >> 32);
+                int cz = (int) key;
+                if (Math.abs(cx - camCx) > viewChunks || Math.abs(cz - camCz) > viewChunks) {
+                    continue;
+                }
+                dirtyChunksVisited++;
+                visible.addAll(e.getValue());
+            }
+            if (visible.size() > SAFETY_ENTRY_CAP) {
+                visible = nearestCap(visible, camera, SAFETY_ENTRY_CAP);
+                SeasonPerfStats.get().renderSafetyCaps.incrementAndGet();
+            }
+            SeasonPerfStats.get().visibleSnowCells.set(visible.size());
+            SeasonPerfStats.get().totalSnowCells.set(cachedEntryCount);
+            SeasonPerfStats.get().dirtyPartitions.set(dirtyChunksVisited);
+            if (cachedVersion == snow.snowDataVersion()) {
+                SeasonPerfStats.get().renderCacheHits.incrementAndGet();
+            }
+            if (!visible.isEmpty()) {
+                BlockAnimationRenderer.renderEntries(client.world, matrices, consumers, visible);
+            }
         }
 
-        SeasonPerfStats.get().visibleSnowCells.set(visible.size());
-        SeasonPerfStats.get().totalSnowCells.set(cachedEntryCount);
-        SeasonPerfStats.get().visibleIceCells.set(visibleIce.size());
-        SeasonPerfStats.get().totalIceCells.set(cachedIceEntryCount);
-        SeasonPerfStats.get().dirtyPartitions.set(dirtyChunksVisited);
-        if (cachedVersion == snow.snowDataVersion()) {
-            SeasonPerfStats.get().renderCacheHits.incrementAndGet();
+        if (drawTranslucentIce) {
+            WaterFreezeManager ice = WaterFreezeManager.get();
+            ensureIceEntryCache(ice);
+            List<BlockVisualStateManager.RenderEntry> visibleIce = iceEntriesByChunk.isEmpty()
+                    ? List.of()
+                    : new ArrayList<>(Math.min(cachedIceEntryCount, SAFETY_ENTRY_CAP));
+            for (Map.Entry<Long, List<BlockVisualStateManager.RenderEntry>> e : iceEntriesByChunk.entrySet()) {
+                long key = e.getKey();
+                int cx = (int) (key >> 32);
+                int cz = (int) key;
+                if (Math.abs(cx - camCx) > viewChunks || Math.abs(cz - camCz) > viewChunks) {
+                    continue;
+                }
+                visibleIce.addAll(e.getValue());
+            }
+            if (visibleIce.size() > SAFETY_ENTRY_CAP) {
+                visibleIce = nearestCap(visibleIce, camera, SAFETY_ENTRY_CAP);
+                SeasonPerfStats.get().renderSafetyCaps.incrementAndGet();
+            }
+            SeasonPerfStats.get().visibleIceCells.set(visibleIce.size());
+            SeasonPerfStats.get().totalIceCells.set(cachedIceEntryCount);
+            if (!visibleIce.isEmpty()) {
+                BlockAnimationRenderer.renderEntries(client.world, matrices, consumers, visibleIce);
+            }
         }
 
-        // Render opaque virtual snow in AFTER_ENTITIES (writes depth + receives shader weather/fog),
-        // and translucent virtual ice in END_MAIN (BlendFunction.TRANSLUCENT + depthWrite=true).
-        if (drawOpaqueSnow && !visible.isEmpty()) {
-            BlockAnimationRenderer.renderEntries(client.world, matrices, consumers, visible);
-        }
-        if (drawTranslucentIce && !visibleIce.isEmpty()) {
-            BlockAnimationRenderer.renderEntries(client.world, matrices, consumers, visibleIce);
-        }
         SeasonPerfStats.get().renderPrepareNanos.addAndGet(System.nanoTime() - t0);
         SeasonPerfStats.get().noteExporting(exporting);
     }

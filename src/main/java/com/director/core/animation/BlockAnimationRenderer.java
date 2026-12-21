@@ -116,27 +116,37 @@ public class BlockAnimationRenderer {
         }
 
         var handoffSections = WholeContainerRenderSections.getInstance();
-        // DIR-055-R1-02: Drop settled handoff bridge entries whose section mesh has already been
-        // uploaded earlier in this render frame, preventing any 1-frame double draw with real terrain.
+        // DIR-055-R1-02 / DIR-072-05: Drop settled handoff bridges & entries outside this pass.
+        // Lazy-allocate filtered list ONLY when at least one entry is kept after a skipped entry
+        // so empty complementary passes (e.g. TRANSLUCENT_ONLY on all-opaque builds) allocate 0 bytes.
         Collection<BlockVisualStateManager.RenderEntry> activeEntries = entries;
         List<BlockVisualStateManager.RenderEntry> filtered = null;
+        boolean anySkipped = false;
+        int idx = 0;
         for (var entry : entries) {
             boolean skipForFilter = filter != RenderPassFilter.ALL
                     && ((filter == RenderPassFilter.OPAQUE_ONLY) == isTranslucentPassEntry(entry));
             if (skipForFilter || isCompletedHandoffBridge(world, entry, handoffSections)) {
+                anySkipped = true;
+            } else if (anySkipped) {
                 if (filtered == null) {
-                    filtered = new ArrayList<>(entries.size());
+                    filtered = new ArrayList<>(Math.min(entries.size(), Math.max(16, idx + 16)));
+                    int copy = 0;
                     for (var prev : entries) {
-                        if (prev == entry) break;
-                        filtered.add(prev);
+                        if (copy++ >= idx) break;
+                        boolean prevSkip = filter != RenderPassFilter.ALL
+                                && ((filter == RenderPassFilter.OPAQUE_ONLY) == isTranslucentPassEntry(prev));
+                        if (!prevSkip && !isCompletedHandoffBridge(world, prev, handoffSections)) {
+                            filtered.add(prev);
+                        }
                     }
                 }
-            } else if (filtered != null) {
                 filtered.add(entry);
             }
+            idx++;
         }
-        if (filtered != null) {
-            if (filtered.isEmpty()) {
+        if (anySkipped) {
+            if (filtered == null || filtered.isEmpty()) {
                 return;
             }
             activeEntries = filtered;

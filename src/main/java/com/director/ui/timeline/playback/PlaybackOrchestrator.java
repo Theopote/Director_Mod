@@ -55,7 +55,13 @@ public final class PlaybackOrchestrator {
     private long lastEnvClockEpoch = Long.MIN_VALUE;
     private long lastEnvProjectRevision = Long.MIN_VALUE;
     private long lastEnvWorldSessionGen = Long.MIN_VALUE;
-    private final TimelineModel.ModelChangeListener envModelChangeListener = changeType -> envDirty = true;
+    private final TimelineModel.ModelChangeListener envModelChangeListener = changeType -> {
+        // DIR-072-04: Unrelated marker edits do not affect Season or Weather sampling.
+        if ("marker_added".equals(changeType) || "marker_removed".equals(changeType)) {
+            return;
+        }
+        envDirty = true;
+    };
     private Runnable playbackDebtClear = () -> {};
 
     private static final float MAX_DELTA_SECONDS = 0.1f;

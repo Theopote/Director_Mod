@@ -48,8 +48,17 @@ public class TimelineAudioController implements TimelineTrackPlaybackListener {
     /** 是否正在播放 */
     private boolean playing = false;
     private long seekRevision;
+    /** DIR-072-01: Dirty flag + lightweight structural stamp to avoid per-frame rebuildSamplers(). */
+    private boolean samplersDirty = true;
+    private int lastTrackCount = -1;
+    private long lastProjectRevision = Long.MIN_VALUE;
+    private long samplerRebuildCount = 0L;
     private final TimelineModel.ModelChangeListener structureListener = change -> {
-        if (change.startsWith("track_") || change.equals("timeline_reset")) rebuildSamplers();
+        if (change != null && (change.startsWith("track_") || change.equals("timeline_reset")
+                || change.equals("project_restored"))) {
+            samplersDirty = true;
+            rebuildSamplers();
+        }
     };
     
     private TimelineAudioController() {
@@ -74,9 +83,36 @@ public class TimelineAudioController implements TimelineTrackPlaybackListener {
         if (model != null) model.addModelChangeListener(structureListener);
         this.playing = false;
         samplers.clear();
+        samplersDirty = true;
+        lastTrackCount = -1;
+        lastProjectRevision = Long.MIN_VALUE;
         seekRevision = model != null ? model.getAudioSeekRevision() : 0;
         
         // 重新构建采样器映射
+        rebuildSamplers();
+    }
+
+    /** Observability/test counter for DIR-072-01/07. */
+    public long getSamplerRebuildCount() {
+        return samplerRebuildCount;
+    }
+
+    /** Ensure samplers are synchronized only when track structure or project changed (DIR-072-01). */
+    private void ensureSamplersSynced() {
+        if (timelineModel == null) {
+            if (!samplers.isEmpty()) {
+                samplers.clear();
+            }
+            samplersDirty = false;
+            lastTrackCount = -1;
+            lastProjectRevision = Long.MIN_VALUE;
+            return;
+        }
+        int trackCount = timelineModel.getTrackCount();
+        long projectRev = timelineModel.getProjectRevision();
+        if (!samplersDirty && trackCount == lastTrackCount && projectRev == lastProjectRevision) {
+            return;
+        }
         rebuildSamplers();
     }
     
@@ -98,7 +134,7 @@ public class TimelineAudioController implements TimelineTrackPlaybackListener {
             setPlaying(isPlaying);
         }
         
-        rebuildSamplers();
+        ensureSamplersSynced();
         boolean seek = seekRevision != timelineModel.getAudioSeekRevision();
         seekRevision = timelineModel.getAudioSeekRevision();
         if (seek || !isPlaying) {
@@ -144,8 +180,12 @@ public class TimelineAudioController implements TimelineTrackPlaybackListener {
     private void rebuildSamplers() {
         if (timelineModel == null) {
             samplers.clear();
+            samplersDirty = false;
+            lastTrackCount = -1;
+            lastProjectRevision = Long.MIN_VALUE;
             return;
         }
+        samplerRebuildCount++;
         
         // 收集当前所有音频轨道
         Set<AudioTrack> currentTracks = new HashSet<>();
@@ -170,12 +210,15 @@ public class TimelineAudioController implements TimelineTrackPlaybackListener {
                 }
             }
         }
+        samplersDirty = false;
+        lastTrackCount = timelineModel.getTrackCount();
+        lastProjectRevision = timelineModel.getProjectRevision();
     }
     
     /** Samples a forward playback window, including loop boundaries when requested. */
     public void playWindow(float from, float to, boolean includeStart) {
         if (timelineModel == null) return;
-        rebuildSamplers();
+        ensureSamplersSynced();
         setPlaying(true);
         for (AudioTrackSampler sampler : samplers.values()) {
             if (com.director.timeline.audio.TimelineAudioPlaybackPolicy.isAudible(timelineModel.getTracks(), sampler.getTrack()))
@@ -199,6 +242,7 @@ public class TimelineAudioController implements TimelineTrackPlaybackListener {
      */
     public void onTrackAdded(TimelineTrack track) {
         if (track != null && track.getType() == TrackType.AUDIO && track instanceof AudioTrack) {
+            samplersDirty = true;
             rebuildSamplers();
         }
     }
@@ -208,6 +252,7 @@ public class TimelineAudioController implements TimelineTrackPlaybackListener {
      */
     public void onTrackRemoved(TimelineTrack track) {
         if (track != null && track.getType() == TrackType.AUDIO) {
+            samplersDirty = true;
             rebuildSamplers();
         }
     }
