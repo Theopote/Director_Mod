@@ -109,6 +109,32 @@ public final class ExportCameraChunkStreamer {
     }
 
     /**
+     * DIR-070-F01: Returns {@code true} while an active singleplayer export chunk-streaming session
+     * has not yet converged to {@link RequestState#APPLIED} for the current session and camera chunk.
+     *
+     * <p>Non-active sessions ({@code IDLE} without a request, {@code RELEASED}, multiplayer, or
+     * player-camera exports) always return {@code false} so normal exports are never blocked.
+     * Within an active streaming session, {@code REQUESTED}, {@code QUEUED}, {@code FAILED}, and
+     * stale-chunk/stale-session {@code APPLIED} states all return {@code true} until the server
+     * confirms the matching chunk or the existing capture timeout / cancel aborts cleanly.</p>
+     */
+    public synchronized boolean isAwaitingCameraChunk(ChunkCoord cameraChunk) {
+        if (activeSessionId == 0L || lastRequestedChunk == null) {
+            return false;
+        }
+        if (requestState != RequestState.APPLIED) {
+            return true;
+        }
+        if (ownedResourceSessionId != activeSessionId || activeTicketPos == null) {
+            return true;
+        }
+        if (!activeTicketPos.equals(lastRequestedChunk)) {
+            return true;
+        }
+        return cameraChunk != null && !activeTicketPos.equals(cameraChunk);
+    }
+
+    /**
      * DIR-069-06: Bound readiness checks by the minimum of client and server effective view distance
      * when camera chunk streaming is active so export never waits for chunks the server will never send.
      */

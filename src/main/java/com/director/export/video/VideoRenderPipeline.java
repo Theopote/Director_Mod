@@ -352,11 +352,10 @@ public final class VideoRenderPipeline {
         head.lastPendingSections = pendingSections;
         boolean terrainPending = pointLightPending || seasonPending || pendingSections > 0;
         ExportCameraChunkStreamer chunkStreamer = ExportCameraChunkStreamer.getInstance();
-        boolean chunkStreamQueued = chunkStreamer.isActive()
-                && chunkStreamer.getRequestState() == ExportCameraChunkStreamer.RequestState.QUEUED;
         Vec3d position = client.gameRenderer.getCamera().getPos();
+        ExportCameraChunkStreamer.ChunkCoord currentCamChunk = null;
         if (position != null && Double.isFinite(position.x) && Double.isFinite(position.z)) {
-            var currentCamChunk = new ExportCameraChunkStreamer.ChunkCoord(
+            currentCamChunk = new ExportCameraChunkStreamer.ChunkCoord(
                     net.minecraft.util.math.MathHelper.floor(position.x) >> 4,
                     net.minecraft.util.math.MathHelper.floor(position.z) >> 4);
             if (!currentCamChunk.equals(head.lastObservedCameraChunk)) {
@@ -364,6 +363,8 @@ public final class VideoRenderPipeline {
                 head.readiness.reset();
             }
         }
+        // DIR-070-F01: Gate on full streaming convergence (REQUESTED/QUEUED/FAILED/stale-chunk).
+        boolean chunkStreamPending = isCameraChunkStreamPending(chunkStreamer, currentCamChunk);
         // DIR-069-06: Bound readiness check radius by min(clientViewDistance, serverViewDistance)
         // when streaming so export never waits for chunks outside the server's delivery cylinder.
         int effectiveViewDistance = chunkStreamer.effectiveCheckViewDistance(client.options.getClampedViewDistance());
@@ -376,13 +377,13 @@ public final class VideoRenderPipeline {
                 throw new IllegalStateException(com.director.i18n.DirectorI18n.translate(
                         "gui.director.video_export.error.resource_reload"), failure);
             }
-            terrainPending |= resourcesPending || chunkStreamQueued;
+            terrainPending |= resourcesPending || chunkStreamPending;
             int missing = position != null
                     ? ExportSceneReadiness.missingChunks(position.x, position.z, radius,
                             (x, z) -> world.getChunkManager().isChunkLoaded(x, z))
                     : 0;
             head.missingChunks = missing;
-            head.waitingKey = (missing > 0 || chunkStreamQueued) ? "gui.director.video_export.progress.wait_chunks"
+            head.waitingKey = (missing > 0 || chunkStreamPending) ? "gui.director.video_export.progress.wait_chunks"
                     : resourcesPending ? "gui.director.video_export.progress.wait_resources"
                     : terrainPending ? "gui.director.video_export.progress.wait_terrain"
                     : "gui.director.video_export.progress.wait_stable";
@@ -394,18 +395,18 @@ public final class VideoRenderPipeline {
             return waiting;
         } else {
             if (chunkStreamer.isActive()) {
-                // DIR-069-05: ClientWorld.isChunkLoaded alone is not mesh-ready; require
-                // ExportSceneReadiness two-pass stability plus zero pending terrain/sections.
-                boolean streamingPending = terrainPending || chunkStreamQueued;
+                // DIR-069-05 / DIR-070-F01: Require both streamer convergence and ExportSceneReadiness
+                // two-pass stability plus zero pending terrain/sections when streaming is active.
                 int missing = position != null
                         ? ExportSceneReadiness.missingChunks(position.x, position.z, radius,
                                 (x, z) -> world.getChunkManager().isChunkLoaded(x, z))
                         : 0;
                 head.missingChunks = missing;
-                head.waitingKey = (missing > 0 || chunkStreamQueued) ? "gui.director.video_export.progress.wait_chunks"
-                        : streamingPending ? "gui.director.video_export.progress.wait_terrain"
+                head.waitingKey = (missing > 0 || chunkStreamPending) ? "gui.director.video_export.progress.wait_chunks"
+                        : terrainPending ? "gui.director.video_export.progress.wait_terrain"
                         : "gui.director.video_export.progress.wait_stable";
-                boolean waiting = !head.readiness.ready(missing, streamingPending);
+                boolean waiting = !evaluateStreamingReadiness(
+                        head.readiness, chunkStreamer, currentCamChunk, missing, terrainPending);
                 if (!waiting && head.waitStartNanos > 0L) {
                     com.director.core.animation.WholeContainerRenderSections.getInstance()
                             .recordExportSceneWaitMs((System.nanoTime() - head.waitStartNanos) / 1_000_000.0);
@@ -422,6 +423,24 @@ public final class VideoRenderPipeline {
                     .recordExportSceneWaitMs((System.nanoTime() - head.waitStartNanos) / 1_000_000.0);
         }
         return false;
+    }
+
+    /** Production readiness seam for DIR-070-F01: true when active chunk streaming is not yet converged. */
+    static boolean isCameraChunkStreamPending(
+            ExportCameraChunkStreamer streamer,
+            ExportCameraChunkStreamer.ChunkCoord cameraChunk) {
+        return streamer != null && streamer.isAwaitingCameraChunk(cameraChunk);
+    }
+
+    /** Production streaming readiness gate shared by awaitScene() and DIR-070-F01 regression tests. */
+    static boolean evaluateStreamingReadiness(
+            ExportSceneReadiness readiness,
+            ExportCameraChunkStreamer streamer,
+            ExportCameraChunkStreamer.ChunkCoord cameraChunk,
+            int missingChunks,
+            boolean terrainPending) {
+        boolean streamingPending = terrainPending || isCameraChunkStreamPending(streamer, cameraChunk);
+        return readiness.ready(missingChunks, streamingPending);
     }
 
     /**

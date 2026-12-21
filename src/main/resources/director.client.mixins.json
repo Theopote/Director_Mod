@@ -17,6 +17,7 @@
     "ClientPlayerInteractionManagerMixin",
     "GameRendererMixin",
     "HeldItemRendererMixin",
+    "MusicTrackerMixin",
     "VideoExportWindowMixin",
     "VideoExportWorldLayersMixin",
     "VideoExportTerrainMixin",

@@ -419,4 +419,62 @@ class ExportCameraChunkStreamerTest {
         assertNull(streamer.resolveActiveWatchOverride(host.world, host.playerId));
         host.drainServer();
     }
+
+    @Test
+    void dir070F01_readinessGatesRequestedQueuedFailedAndStaleChunkEvenWhenMissingIsZero() {
+        var host = new FakeHost();
+        var streamer = new ExportCameraChunkStreamer(host);
+        var readiness = new ExportSceneReadiness();
+        var chunkA = new ExportCameraChunkStreamer.ChunkCoord(2, 3);
+        var chunkB = new ExportCameraChunkStreamer.ChunkCoord(5, 6);
+
+        // IDLE (before any request) must NEVER block normal exports
+        assertFalse(VideoRenderPipeline.isCameraChunkStreamPending(streamer, chunkA));
+        assertFalse(VideoRenderPipeline.evaluateStreamingReadiness(readiness, streamer, chunkA, 0, false));
+        assertTrue(VideoRenderPipeline.evaluateStreamingReadiness(readiness, streamer, chunkA, 0, false));
+
+        // Active session with QUEUED request -> missingChunks==0 must NOT pass readiness
+        readiness.reset();
+        long session = streamer.beginExportSession();
+        streamer.updateForCamera(new Vec3d(36.0, 64.0, 52.0)); // chunk (2, 3)
+        assertEquals(ExportCameraChunkStreamer.RequestState.QUEUED, streamer.getRequestState());
+        assertTrue(VideoRenderPipeline.isCameraChunkStreamPending(streamer, chunkA));
+        assertFalse(VideoRenderPipeline.evaluateStreamingReadiness(readiness, streamer, chunkA, 0, false));
+        assertFalse(VideoRenderPipeline.evaluateStreamingReadiness(readiness, streamer, chunkA, 0, false));
+
+        // Server applies chunkA -> APPLIED for chunkA passes after 2 stable passes,
+        // but mismatched cameraChunk (chunkB) MUST remain gated!
+        host.drainServer();
+        assertEquals(ExportCameraChunkStreamer.RequestState.APPLIED, streamer.getRequestState());
+        assertTrue(VideoRenderPipeline.isCameraChunkStreamPending(streamer, chunkB));
+        assertFalse(VideoRenderPipeline.evaluateStreamingReadiness(readiness, streamer, chunkB, 0, false));
+
+        assertFalse(VideoRenderPipeline.isCameraChunkStreamPending(streamer, chunkA));
+        assertFalse(VideoRenderPipeline.evaluateStreamingReadiness(readiness, streamer, chunkA, 0, false));
+        assertTrue(VideoRenderPipeline.evaluateStreamingReadiness(readiness, streamer, chunkA, 0, false));
+
+        // FAILED request (e.g. server watch filter throws) -> missingChunks==0 MUST remain gated!
+        readiness.reset();
+        host.failStreamWatchOnce = true;
+        streamer.updateForCamera(new Vec3d(84.0, 64.0, 100.0)); // chunk (5, 6)
+        host.drainServer();
+        assertEquals(ExportCameraChunkStreamer.RequestState.FAILED, streamer.getRequestState());
+        assertTrue(VideoRenderPipeline.isCameraChunkStreamPending(streamer, chunkB));
+        assertFalse(VideoRenderPipeline.evaluateStreamingReadiness(readiness, streamer, chunkB, 0, false));
+        assertFalse(VideoRenderPipeline.evaluateStreamingReadiness(readiness, streamer, chunkB, 0, false));
+
+        // Retry on same chunkB succeeds -> APPLIED -> passes after 2 stable passes
+        streamer.updateForCamera(new Vec3d(84.0, 64.0, 100.0));
+        host.drainServer();
+        assertEquals(ExportCameraChunkStreamer.RequestState.APPLIED, streamer.getRequestState());
+        assertFalse(VideoRenderPipeline.isCameraChunkStreamPending(streamer, chunkB));
+        assertFalse(VideoRenderPipeline.evaluateStreamingReadiness(readiness, streamer, chunkB, 0, false));
+        assertTrue(VideoRenderPipeline.evaluateStreamingReadiness(readiness, streamer, chunkB, 0, false));
+
+        // RELEASED session must not block subsequent non-streaming exports
+        streamer.release(session);
+        host.drainServer();
+        assertEquals(ExportCameraChunkStreamer.RequestState.RELEASED, streamer.getRequestState());
+        assertFalse(VideoRenderPipeline.isCameraChunkStreamPending(streamer, chunkB));
+    }
 }

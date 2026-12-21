@@ -48,6 +48,14 @@ public final class PlaybackOrchestrator {
     private long lastPlaybackStateRevision = Long.MIN_VALUE;
     /** Tracks {@link TimelineModel#getPlaybackClockEpoch()} (seek / speed / range / scrub). */
     private long lastPlaybackClockEpoch = Long.MIN_VALUE;
+    /** DIR-070-F02: Tracks last successfully synchronized environment state (Season + Weather). */
+    private boolean envSynced = false;
+    private boolean envDirty = true;
+    private int lastEnvTimeBits = 0;
+    private long lastEnvClockEpoch = Long.MIN_VALUE;
+    private long lastEnvProjectRevision = Long.MIN_VALUE;
+    private long lastEnvWorldSessionGen = Long.MIN_VALUE;
+    private final TimelineModel.ModelChangeListener envModelChangeListener = changeType -> envDirty = true;
     private Runnable playbackDebtClear = () -> {};
 
     private static final float MAX_DELTA_SECONDS = 0.1f;
@@ -79,7 +87,13 @@ public final class PlaybackOrchestrator {
         if (this.model == model) {
             return;
         }
+        if (this.model != null) {
+            this.model.removeModelChangeListener(envModelChangeListener);
+        }
         this.model = model;
+        if (this.model != null) {
+            this.model.addModelChangeListener(envModelChangeListener);
+        }
         onModelBound(model);
     }
 
@@ -91,7 +105,14 @@ public final class PlaybackOrchestrator {
         lastPlaying = false;
         lastPlaybackStateRevision = model != null ? model.getPlaybackStateRevision() : Long.MIN_VALUE;
         lastPlaybackClockEpoch = model != null ? model.getPlaybackClockEpoch() : Long.MIN_VALUE;
+        invalidateEnvironmentSync();
         clearPlaybackDebt();
+    }
+
+    /** Marks environment sync dirty so the next preview tick re-evaluates Season and Weather. */
+    public void invalidateEnvironmentSync() {
+        envSynced = false;
+        envDirty = true;
     }
 
     public TimelineModel getBoundModel() {
@@ -293,15 +314,52 @@ public final class PlaybackOrchestrator {
     }
 
     private void sampleEnvironment(float sampledTime) {
-        runSubsystem("季节采样", () -> com.director.timeline.playback.season.TimelineSeasonController
+        // DIR-070-F02: Only mark synced when both Season and Weather succeed cleanly.
+        boolean seasonOk = runSubsystemChecked("季节采样", () -> com.director.timeline.playback.season.TimelineSeasonController
                 .getInstance().onTimelineTick(sampledTime));
-        runSubsystem("天气采样", () -> com.director.timeline.playback.weather.TimelineWeatherController
+        boolean weatherOk = runSubsystemChecked("天气采样", () -> com.director.timeline.playback.weather.TimelineWeatherController
                 .getInstance().updateForPlayback(sampledTime));
+        if (seasonOk && weatherOk && model != null) {
+            lastEnvTimeBits = Float.floatToIntBits(sampledTime);
+            lastEnvClockEpoch = model.getPlaybackClockEpoch();
+            lastEnvProjectRevision = model.getProjectRevision();
+            lastEnvWorldSessionGen = com.director.client.WorldPlaySession.currentGeneration();
+            envSynced = true;
+            envDirty = false;
+        } else {
+            envSynced = false;
+        }
+    }
+
+    /**
+     * DIR-070-F02: Synchronize Season and Weather to {@code model.getCurrentTime()} whenever
+     * playhead, clock epoch, project revision, world session, or track content changed — including
+     * paused Stop / GoToStart / GoToEnd / Seek / keyframe edit / export restore. Stationary paused
+     * frames return in O(1) without redundant sampling or world rerenders.
+     */
+    private void syncEnvironmentIfNeeded() {
+        if (model == null) {
+            return;
+        }
+        float effectiveTime = model.getCurrentTime();
+        int timeBits = Float.floatToIntBits(effectiveTime);
+        long clockEpoch = model.getPlaybackClockEpoch();
+        long projectRev = model.getProjectRevision();
+        long worldGen = com.director.client.WorldPlaySession.currentGeneration();
+        if (envSynced && !envDirty
+                && timeBits == lastEnvTimeBits
+                && clockEpoch == lastEnvClockEpoch
+                && projectRev == lastEnvProjectRevision
+                && worldGen == lastEnvWorldSessionGen) {
+            return;
+        }
+        sampleEnvironment(effectiveTime);
     }
 
     /** Stops preview advancement and clears lifecycle/audio cursors before an export owns the timeline. */
     public void onExportStarted() {
         lastPlaying = false;
+        invalidateEnvironmentSync();
         clearPlaybackDebt();
         TimelineAudioController.getInstance().reset();
     }
@@ -309,6 +367,7 @@ public final class PlaybackOrchestrator {
     /** Forces the next preview tick to rebuild playback lifecycle state from the restored model. */
     public void onExportFinished() {
         lastPlaying = false;
+        invalidateEnvironmentSync();
         clearPlaybackDebt();
         TimelineAudioController.getInstance().reset();
     }
@@ -350,6 +409,10 @@ public final class PlaybackOrchestrator {
         runSubsystem("WeatherRenderer", () ->
                 com.director.client.renderer.weather.WeatherRenderer.get().tick());
 
+        // DIR-070-F02 / DIR-070-F04: Ensure Season & Weather match authoritative model time
+        // before WeatherEventController.tickEvents runs (no-op on stationary paused frames).
+        syncEnvironmentIfNeeded();
+
         float currentTime = model.getCurrentTime();
         runSubsystem("TimelineWeatherController.tickEvents", () ->
                 com.director.timeline.playback.weather.TimelineWeatherController.getInstance()
@@ -357,11 +420,17 @@ public final class PlaybackOrchestrator {
     }
 
     private void runSubsystem(String name, Runnable action) {
+        runSubsystemChecked(name, action);
+    }
+
+    private boolean runSubsystemChecked(String name, Runnable action) {
         PlaybackSubsystemTrace.record(name);
         try {
             action.run();
+            return true;
         } catch (RuntimeException e) {
             LOGGER.warn("[PlaybackOrchestrator] {} 失败", name, e);
+            return false;
         }
     }
 }

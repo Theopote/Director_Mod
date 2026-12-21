@@ -178,13 +178,19 @@ public final class PlaybackCommandsImpl implements PlaybackCommands {
 
     @Override
     public void seek(float time) {
+        // DIR-070-F03: Reject NaN / ±Infinity before mutating TimelineModel or notifying subsystems.
+        if (!Float.isFinite(time)) {
+            LOGGER.debug("[PlaybackCommands] Ignoring non-finite seek time: {}", time);
+            return;
+        }
         TimelineModel model = resolvePlaybackModel();
         if (model != null) {
             float clampedTime = Math.max(0f, Math.min(model.getDuration(), time));
             model.setCurrentTime(clampedTime);
+            float effectiveTime = model.getCurrentTime();
 
             try {
-                TimelineSeasonController.getInstance().onTimelineTick(clampedTime);
+                TimelineSeasonController.getInstance().onTimelineTick(effectiveTime);
             } catch (Exception e) {
                 if (LOGGER.isTraceEnabled()) {
                     LOGGER.trace("[PlaybackCommands] 季节采样失败", e);
@@ -192,7 +198,7 @@ public final class PlaybackCommandsImpl implements PlaybackCommands {
             }
 
             try {
-                TimelineWeatherController.getInstance().previewAt(clampedTime);
+                TimelineWeatherController.getInstance().previewAt(effectiveTime);
             } catch (Exception e) {
                 if (LOGGER.isTraceEnabled()) {
                     LOGGER.trace("[PlaybackCommands] 天气采样失败", e);
@@ -200,7 +206,7 @@ public final class PlaybackCommandsImpl implements PlaybackCommands {
             }
 
             try {
-                TimelineCameraController.getInstance().jumpToTimeAsPlayer(clampedTime);
+                TimelineCameraController.getInstance().jumpToTimeAsPlayer(effectiveTime);
             } catch (Exception e) {
                 if (LOGGER.isTraceEnabled()) {
                     LOGGER.trace("[PlaybackCommands] 摄像机跳转失败", e);
@@ -215,7 +221,7 @@ public final class PlaybackCommandsImpl implements PlaybackCommands {
                 }
             }
 
-            LOGGER.debug("[PlaybackCommands] Seek to {}s", clampedTime);
+            LOGGER.debug("[PlaybackCommands] Seek to {}s", effectiveTime);
         } else {
             LOGGER.warn("[PlaybackCommands] seek skipped: TimelineModel unavailable");
         }

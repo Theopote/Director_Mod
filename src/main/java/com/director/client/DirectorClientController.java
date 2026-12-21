@@ -227,6 +227,18 @@ public class DirectorClientController {
         }
         return session.isActive();
     }
+
+    /**
+     * Suppresses Minecraft's vanilla background music while Director is open or exporting;
+     * vanilla MusicTracker resumes automatically once Director closes.
+     */
+    public boolean shouldSuppressVanillaMusic() {
+        if (client != null && client.currentScreen instanceof DirectorScreen) {
+            return true;
+        }
+        return session.isActive()
+                || com.director.export.video.VideoExportManager.getInstance().isExporting();
+    }
     
     public boolean isDirectorModeActive() {
         return session.isActive();

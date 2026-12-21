@@ -21,8 +21,8 @@ public final class TimelineWeatherController extends AbstractTrackTimelinePlayba
     private static final TimelineWeatherController INSTANCE = new TimelineWeatherController();
 
     private WeatherTrackSampler sampler;
-    private float sampledTime;
-    public synchronized float getSampledTime() { return sampledTime; }
+    private float sampledTime = Float.NaN;
+    public synchronized float getSampledTime() { return Float.isFinite(sampledTime) ? sampledTime : 0f; }
 
     private TimelineWeatherController() {
         super(LOGGER);
@@ -85,6 +85,7 @@ public final class TimelineWeatherController extends AbstractTrackTimelinePlayba
     @Override
     protected void disposeSampler() {
         sampler = null;
+        sampledTime = Float.NaN;
         clearWeatherSubsystems();
     }
 
@@ -120,14 +121,28 @@ public final class TimelineWeatherController extends AbstractTrackTimelinePlayba
     protected void onSingleTrackAutoActivated() {
         if (currentSample == null && sampler != null) {
             float currentTime = resolveCurrentTimelineTime();
-            WeatherSample sample = sampler.sample(currentTime);
+            // DIR-070-F04: Route through sampleAt() so sampledTime stays aligned with currentSample.
+            WeatherSample sample = sampleAt(currentTime);
             applySample(sample);
-            logger.debug("[{}] 自动激活后立即采样 @ t={}s, rain={}", logTag(), currentTime, sample.rainIntensity);
+            logger.debug("[{}] 自动激活后立即采样 @ t={}s, rain={}", logTag(), sampledTime, sample.rainIntensity);
         }
     }
 
     public synchronized void tickEvents(float timelineTimeSeconds) {
-        if (!enabled || !hasOverride() || currentSample == null) {
+        if (!enabled || activeTrack == null || activeTrack.isMuted() || sampler == null) {
+            WeatherEventController.getInstance().clear();
+            publishRenderSnapshot();
+            return;
+        }
+        // DIR-070-F04: Guarantee currentSample, sampledTime, thunder events, flash brightness,
+        // and WorldRenderOverride snapshot all correspond to the exact same effective time.
+        if (Float.isFinite(timelineTimeSeconds)) {
+            float effectiveTime = Math.max(0f, timelineTimeSeconds);
+            if (currentSample == null || !Float.isFinite(sampledTime) || Float.compare(effectiveTime, sampledTime) != 0) {
+                applySample(sampleAt(effectiveTime));
+            }
+        }
+        if (!hasOverride() || currentSample == null) {
             WeatherEventController.getInstance().clear();
             publishRenderSnapshot();
             return;
@@ -146,6 +161,7 @@ public final class TimelineWeatherController extends AbstractTrackTimelinePlayba
     @Override
     protected void onDisabled() {
         currentSample = null;
+        sampledTime = Float.NaN;
         clearWeatherSubsystems();
         logger.info("[WeatherController] 清除天气覆盖，原版天气继续由服务端状态驱动");
     }
