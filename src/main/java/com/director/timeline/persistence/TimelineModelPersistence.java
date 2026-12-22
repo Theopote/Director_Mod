@@ -73,7 +73,19 @@ public class TimelineModelPersistence {
     public static final int CURRENT_SCHEMA_VERSION = 2;
     private static final ActorLibrarySaveGuard SAVE_GUARD = new ActorLibrarySaveGuard();
     private static final Logger LOGGER = LoggerFactory.getLogger(TimelineModelPersistence.class);
-    private static final Gson GSON = new GsonBuilder().create();
+    private static final Gson GSON = new GsonBuilder()
+            .registerTypeAdapterFactory(new AutomationKeyframeDtoTypeAdapterFactory())
+            .create();
+
+    /** 使用类型感知序列化器将 TimelineDTO 序列化为紧凑 JSON（Schema 保持 v2）。 */
+    public static String toCompactJson(TimelineDTO dto) {
+        return GSON.toJson(dto);
+    }
+
+    /** 使用与保存端一致的 Gson 实例反序列化 TimelineDTO（完全兼容旧格式化/完整字段 JSON）。 */
+    public static TimelineDTO fromJson(String json) {
+        return GSON.fromJson(json, TimelineDTO.class);
+    }
     
     private static final Set<String> RESERVED_SEQUENCE_KEYS = Set.of(
         "layerStep", "floodSeedMode", "concurrencyMode", "batchSize", "batchInterval",
@@ -2882,5 +2894,161 @@ public class TimelineModelPersistence {
             result.put(String.valueOf(entry.getKey()), entry.getValue());
         }
         return result;
+    }
+
+    /**
+     * Phase 2.7.4.1-R2：针对 {@link AutomationKeyframeDTO} 的类型感知 Gson TypeAdapterFactory。
+     *
+     * <ul>
+     *   <li>序列化（write）：根据 {@code type} 仅输出公共字段与当前类型专属字段（保留零值与 false 语义），
+     *       不输出其他 4 种无关类型的默认 primitive 字段；未知 {@code type} 回退默认委托适配器，绝不静默丢弃。</li>
+     *   <li>反序列化（read）：直接委托 Gson 默认适配器，100% 兼容旧格式化 JSON、历史完整字段紧凑 JSON 与新版紧凑 JSON。</li>
+     *   <li>作用域严格限于 {@link TimelineModelPersistence#GSON}，不影响任何其他持久化域。</li>
+     * </ul>
+     */
+    private static final class AutomationKeyframeDtoTypeAdapterFactory implements com.google.gson.TypeAdapterFactory {
+        @Override
+        @SuppressWarnings("unchecked")
+        public <T> com.google.gson.TypeAdapter<T> create(Gson gson, com.google.gson.reflect.TypeToken<T> type) {
+            if (type.getRawType() != AutomationKeyframeDTO.class) {
+                return null;
+            }
+            com.google.gson.TypeAdapter<AutomationKeyframeDTO> delegate =
+                    gson.getDelegateAdapter(this, (com.google.gson.reflect.TypeToken<AutomationKeyframeDTO>) type);
+            com.google.gson.TypeAdapter<Vec3DTO> vec3Adapter = gson.getAdapter(Vec3DTO.class);
+            return (com.google.gson.TypeAdapter<T>) new com.google.gson.TypeAdapter<AutomationKeyframeDTO>() {
+                @Override
+                public void write(com.google.gson.stream.JsonWriter out, AutomationKeyframeDTO v) throws IOException {
+                    if (v == null) {
+                        out.nullValue();
+                        return;
+                    }
+                    if (v.type == null) {
+                        delegate.write(out, v);
+                        return;
+                    }
+                    switch (v.type) {
+                        case "AudioEvent" -> {
+                            out.beginObject();
+                            writeCommon(out, v);
+                            writeString(out, "audioLabel", v.audioLabel);
+                            writeString(out, "audioSoundId", v.audioSoundId);
+                            out.name("audioVolume").value(v.audioVolume);
+                            out.name("audioPitch").value(v.audioPitch);
+                            out.name("audioEnabled").value(v.audioEnabled);
+                            out.endObject();
+                        }
+                        case "CameraKeyframe" -> {
+                            out.beginObject();
+                            writeCommon(out, v);
+                            writeVec3(out, "position", v.position, vec3Adapter);
+                            writeVec3(out, "rotation", v.rotation, vec3Adapter);
+                            writeFloat(out, "fov", v.fov);
+                            writeFloat(out, "nearPlane", v.nearPlane);
+                            writeFloat(out, "farPlane", v.farPlane);
+                            writeString(out, "cameraKeyType", v.cameraKeyType);
+                            writeString(out, "cameraSegmentType", v.cameraSegmentType);
+                            writeString(out, "cameraRotationInterpolation", v.cameraRotationInterpolation);
+                            writeVec3(out, "bezierInHandle", v.bezierInHandle, vec3Adapter);
+                            writeVec3(out, "bezierOutHandle", v.bezierOutHandle, vec3Adapter);
+                            writeString(out, "cameraHandleMode", v.cameraHandleMode);
+                            out.name("dofEnabled").value(v.dofEnabled);
+                            writeFloat(out, "focusDistance", v.focusDistance);
+                            writeFloat(out, "aperture", v.aperture);
+                            out.endObject();
+                        }
+                        case "TimeKeyframe" -> {
+                            out.beginObject();
+                            writeCommon(out, v);
+                            out.name("worldTimeTicks").value(v.worldTimeTicks);
+                            out.name("useNaturalTime").value(v.useNaturalTime);
+                            out.name("sunElevation").value(v.sunElevation);
+                            out.name("sunAzimuth").value(v.sunAzimuth);
+                            writeString(out, "timePathInterpolation", v.timePathInterpolation);
+                            writeString(out, "timeAngleInterpolation", v.timeAngleInterpolation);
+                            out.endObject();
+                        }
+                        case "WeatherKeyframe" -> {
+                            out.beginObject();
+                            writeCommon(out, v);
+                            writeString(out, "weatherType", v.weatherType);
+                            writeString(out, "weatherInterpolation", v.weatherInterpolation);
+                            out.name("rainStrength").value(v.rainStrength);
+                            out.name("snowStrength").value(v.snowStrength);
+                            writeString(out, "rainType", v.rainType);
+                            out.name("rainParticleDensity").value(v.rainParticleDensity);
+                            out.name("puddleLevel").value(v.puddleLevel);
+                            out.name("thunderStrength").value(v.thunderStrength);
+                            out.name("lightningFrequency").value(v.lightningFrequency);
+                            out.name("visualOnlyThunder").value(v.visualOnlyThunder);
+                            out.name("windStrength").value(v.windStrength);
+                            out.name("windDirectionDegrees").value(v.windDirectionDegrees);
+                            out.name("stormDarkness").value(v.stormDarkness);
+                            out.name("cloudDensity").value(v.cloudDensity);
+                            out.name("cloudSpeed").value(v.cloudSpeed);
+                            out.name("cloudBrightness").value(v.cloudBrightness);
+                            out.name("fogDensity").value(v.fogDensity);
+                            writeVec3(out, "fogColor", v.fogColor, vec3Adapter);
+                            out.name("tempBias").value(v.tempBias);
+                            out.name("humidityBias").value(v.humidityBias);
+                            writeString(out, "specialWeatherType", v.specialWeatherType);
+                            out.name("specialWeatherIntensity").value(v.specialWeatherIntensity);
+                            out.endObject();
+                        }
+                        case "SeasonKeyframe" -> {
+                            out.beginObject();
+                            writeCommon(out, v);
+                            writeString(out, "seasonType", v.seasonType);
+                            out.name("seasonHumidity").value(v.seasonHumidity);
+                            out.name("seasonHumiditySet").value(v.seasonHumiditySet);
+                            out.name("snowlineHeight").value(v.snowlineHeight);
+                            out.name("snowAmount").value(v.snowAmount);
+                            out.name("snowThickness").value(v.snowThickness);
+                            out.name("freezeStrength").value(v.freezeStrength);
+                            writeVec3(out, "grassTint", v.grassTint, vec3Adapter);
+                            writeVec3(out, "foliageTint", v.foliageTint, vec3Adapter);
+                            writeVec3(out, "skyTint", v.skyTint, vec3Adapter);
+                            writeVec3(out, "fogTint", v.fogTint, vec3Adapter);
+                            writeVec3(out, "lightTint", v.lightTint, vec3Adapter);
+                            writeString(out, "seasonInterpolation", v.seasonInterpolation);
+                            out.endObject();
+                        }
+                        default -> delegate.write(out, v);
+                    }
+                }
+
+                @Override
+                public AutomationKeyframeDTO read(com.google.gson.stream.JsonReader in) throws IOException {
+                    return delegate.read(in);
+                }
+
+                private void writeCommon(com.google.gson.stream.JsonWriter out, AutomationKeyframeDTO v) throws IOException {
+                    out.name("type").value(v.type);
+                    writeString(out, "id", v.id);
+                    writeString(out, "name", v.name);
+                    out.name("time").value(v.time);
+                }
+
+                private void writeString(com.google.gson.stream.JsonWriter out, String key, String value) throws IOException {
+                    if (value != null) {
+                        out.name(key).value(value);
+                    }
+                }
+
+                private void writeFloat(com.google.gson.stream.JsonWriter out, String key, Float value) throws IOException {
+                    if (value != null) {
+                        out.name(key).value(value);
+                    }
+                }
+
+                private void writeVec3(com.google.gson.stream.JsonWriter out, String key, Vec3DTO value,
+                                       com.google.gson.TypeAdapter<Vec3DTO> adapter) throws IOException {
+                    if (value != null) {
+                        out.name(key);
+                        adapter.write(out, value);
+                    }
+                }
+            };
+        }
     }
 }

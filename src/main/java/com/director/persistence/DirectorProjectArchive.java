@@ -197,7 +197,7 @@ public final class DirectorProjectArchive {
         Path normalized = normalizeSavePath(targetFile);
         try {
             TimelineModelPersistence.TimelineDTO dto = TimelineModelPersistence.toDTO(model, viewportState);
-            String timelineJson = GSON.toJson(dto);
+            String timelineJson = TimelineModelPersistence.toCompactJson(dto);
             byte[] timelineBytes = timelineJson.getBytes(StandardCharsets.UTF_8);
             if (timelineBytes.length > activeLimits.maxTimelineBytes()) {
                 return SaveResult.fail("时间线数据超过容量上限（" + activeLimits.maxTimelineBytes() + " 字节），无法导出");
@@ -409,7 +409,7 @@ public final class DirectorProjectArchive {
         // 5) 校验时间线原始 Schema 与轨道统计（在 migrate 前比对原始值，避免合法迁移误拒）
         String timelineJson = new String(timelineBytes, StandardCharsets.UTF_8);
         TimelineModelPersistence.TimelineDTO timelineDto =
-                GSON.fromJson(timelineJson, TimelineModelPersistence.TimelineDTO.class);
+                TimelineModelPersistence.fromJson(timelineJson);
         if (timelineDto == null) {
             throw new IllegalArgumentException("工程包中的时间线数据为空或损坏");
         }
@@ -481,7 +481,7 @@ public final class DirectorProjectArchive {
             throw new IOException("独立时间线 JSON 超过容量上限（" + limits.maxTimelineBytes() + " 字节）");
         }
         String json = WorldJsonFile.read(jsonFile);
-        TimelineModelPersistence.TimelineDTO dto = GSON.fromJson(json, TimelineModelPersistence.TimelineDTO.class);
+        TimelineModelPersistence.TimelineDTO dto = TimelineModelPersistence.fromJson(json);
         if (dto == null) {
             throw new IllegalArgumentException("时间线 JSON 为空或格式非法");
         }

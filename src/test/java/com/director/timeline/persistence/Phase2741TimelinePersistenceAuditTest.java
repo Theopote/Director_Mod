@@ -226,7 +226,9 @@ class Phase2741TimelinePersistenceAuditTest {
                 (tLoad1 - tLoad0) / 1e6,
                 (tDto - t0) / 1e6);
 
-        assertEquals(fileBytes, compactBytes, "Timeline persistence now writes compact JSON");
+        int typeAwareBytes = TimelineModelPersistence.toCompactJson(dto).getBytes(StandardCharsets.UTF_8).length;
+        assertEquals(typeAwareBytes, fileBytes, "Timeline persistence writes type-aware compact JSON");
+        assertTrue(fileBytes < compactBytes, "Type-aware compact JSON must be smaller than legacy full-field compact JSON");
         assertEquals(large.getTrackCount(), restored.getTrackCount());
         assertEquals(50, restored.getMarkers().size());
         assertEquals(50, restored.getPointLights().size());
