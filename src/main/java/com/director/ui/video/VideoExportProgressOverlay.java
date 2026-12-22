@@ -16,6 +16,8 @@ import imgui.flag.ImGuiWindowFlags;
  */
 public final class VideoExportProgressOverlay {
 
+    private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger(VideoExportProgressOverlay.class);
+
     private volatile boolean visible = false;
     private volatile float progress = 0f; // 0~1
     private volatile String message = DirectorI18n.translate("gui.director.video_export.progress.preparing");
@@ -35,6 +37,7 @@ public final class VideoExportProgressOverlay {
         message = DirectorI18n.translate("gui.director.video_export.progress.preparing");
         startedAt = System.nanoTime();
         elapsedAtFinish = 0;
+        completedOutput = null;
         status = Status.RUNNING;
     }
 
@@ -150,13 +153,57 @@ public final class VideoExportProgressOverlay {
         }
         java.util.concurrent.CompletableFuture.runAsync(() -> {
             try {
-                java.nio.file.Path path = java.nio.file.Path.of(trimmed);
-                java.nio.file.Path folder = java.nio.file.Files.isDirectory(path) ? path : path.getParent();
-                if (folder != null && java.awt.Desktop.isDesktopSupported()) {
-                    java.awt.Desktop.getDesktop().open(folder.toFile());
+                java.nio.file.Path raw = java.nio.file.Path.of(trimmed).toAbsolutePath().normalize();
+                java.nio.file.Path targetFile = null;
+                java.nio.file.Path targetDir = null;
+
+                if (java.nio.file.Files.isDirectory(raw)) {
+                    targetDir = raw;
+                } else if (java.nio.file.Files.exists(raw)) {
+                    targetFile = raw;
+                    targetDir = raw.getParent();
+                } else {
+                    // PNG 序列导出时 outputPath 可能是带 .png 后缀的基名，实际输出为去后缀后的同名目录
+                    String fileName = raw.getFileName() != null ? raw.getFileName().toString() : "";
+                    if (fileName.toLowerCase(java.util.Locale.ROOT).endsWith(".png") && raw.getParent() != null) {
+                        java.nio.file.Path seqDir = raw.getParent().resolve(fileName.substring(0, fileName.length() - 4));
+                        if (java.nio.file.Files.isDirectory(seqDir)) {
+                            targetDir = seqDir;
+                        }
+                    }
+                    if (targetDir == null) {
+                        targetDir = raw.getParent();
+                    }
                 }
-            } catch (Exception ignored) {
-                // The progress window stays open when the folder cannot be shown.
+
+                if (targetDir == null && targetFile == null) {
+                    LOGGER.warn("[VideoExport] 无法解析输出目录: {}", trimmed);
+                    return;
+                }
+
+                String os = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
+                if (os.contains("win")) {
+                    if (targetFile != null) {
+                        new ProcessBuilder("explorer.exe", "/select," + targetFile.toString()).start();
+                    } else if (java.nio.file.Files.isDirectory(targetDir)) {
+                        new ProcessBuilder("explorer.exe", targetDir.toString()).start();
+                    } else {
+                        LOGGER.warn("[VideoExport] 输出目录不存在: {}", targetDir);
+                    }
+                } else if (os.contains("mac")) {
+                    if (targetFile != null) {
+                        new ProcessBuilder("open", "-R", targetFile.toString()).start();
+                    } else if (java.nio.file.Files.isDirectory(targetDir)) {
+                        new ProcessBuilder("open", targetDir.toString()).start();
+                    }
+                } else {
+                    java.nio.file.Path dir = targetDir != null ? targetDir : targetFile.getParent();
+                    if (dir != null && java.nio.file.Files.isDirectory(dir)) {
+                        new ProcessBuilder("xdg-open", dir.toString()).start();
+                    }
+                }
+            } catch (Exception e) {
+                LOGGER.warn("[VideoExport] 打开输出文件夹失败: {}", trimmed, e);
             }
         });
     }
