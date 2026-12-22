@@ -536,6 +536,7 @@ public final class DirectorRendererRegistry {
             return;
         }
         com.director.client.renderer.ContainerBoundsRenderer.render(matrices, consumers);
+        com.director.client.focus.WorldFocusHighlightOverlay.getInstance().render(matrices, consumers);
     }
 
     private static void renderSelectionPreviewOutline(WorldRenderContext context) {

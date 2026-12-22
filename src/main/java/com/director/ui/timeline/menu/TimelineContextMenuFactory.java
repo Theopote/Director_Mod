@@ -159,6 +159,17 @@ public class TimelineContextMenuFactory {
                 .disabledItem(tr(DirectorLang.Timeline.ContextMenu.TIME_RANGE, clip.getStartTime(), clip.getEndTime()))
                 .separator();
 
+        // Phase UX.1: 统一的世界对象快速定位入口（容器、演员、体素、灯光）
+        if (com.director.client.focus.WorldFocusTargetResolver.supportsClip(clip, track)) {
+            var focusService = com.director.client.focus.WorldFocusService.getInstance();
+            boolean focusEnabled = focusService.canShowEnabledInMenu(model, clip, track);
+            builder.item(tr("gui.director.timeline.context.focus_in_world"),
+                    () -> focusService.focusClip(model, clip, track),
+                    null,
+                    focusEnabled)
+                   .separator();
+        }
+
         if(clip instanceof com.director.lighting.LightTimelineClip lightClip) {
             builder.command(tr(DirectorLang.Timeline.ContextMenu.DUPLICATE_CLIP),new DuplicateClipCommand(model,track,clip),"Ctrl+D")
                 .item(tr(DirectorLang.Timeline.ContextMenu.DELETE_CLIP), () -> deleteClipAndClearSelection(deleteCmd, clip), "Del");

@@ -3571,6 +3571,7 @@
   "gui.director.properties.clip.sequence_plane_summary": "Current plane: Yaw %.0f° · Pitch %.0f°",
   "gui.director.properties.clip.badge_build": "Build",
   "gui.director.properties.clip.badge_demolition": "Demolition",
+  "gui.director.timeline.context.focus_in_world": "Focus in World",
   "gui.director.timeline.context.copy_clip_properties": "Copy Clip Properties",
   "gui.director.timeline.context.paste_clip_properties": "Paste Clip Properties",
   "gui.director.properties.clip.track_locked_readonly": "Read-only: unlock track to edit",

@@ -81,6 +81,7 @@ public class DirectorClientController {
     }
 
     public void forceDeactivateDirectorMode() {
+        com.director.client.focus.WorldFocusService.getInstance().onWorldChangedOrDeactivated();
         DirectorModeSession.CleanupAttempt attempt = session.beginForceDeactivate();
         if (!attempt.shouldRun()) {
             return;
@@ -101,6 +102,7 @@ public class DirectorClientController {
      * Disconnect: abandon world-scoped cleanup; schedule client input recovery if restore fails.
      */
     public void onClientDisconnect() {
+        com.director.client.focus.WorldFocusService.getInstance().onWorldChangedOrDeactivated();
         DirectorModeSession.DisconnectPlan plan = session.beginDisconnect();
 
         // World-scoped: selection tool + season (never cross-world retry).

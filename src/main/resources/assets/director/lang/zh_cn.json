@@ -3571,6 +3571,7 @@
   "gui.director.properties.clip.sequence_plane_summary": "当前平面：Yaw %.0f° · Pitch %.0f°",
   "gui.director.properties.clip.badge_build": "建造",
   "gui.director.properties.clip.badge_demolition": "拆除",
+  "gui.director.timeline.context.focus_in_world": "在世界中定位",
   "gui.director.timeline.context.copy_clip_properties": "复制片段属性",
   "gui.director.timeline.context.paste_clip_properties": "粘贴片段属性",
   "gui.director.properties.clip.track_locked_readonly": "只读：请先解锁轨道",
