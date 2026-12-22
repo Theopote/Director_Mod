@@ -42,6 +42,15 @@ public final class AutoSaveManager {
         dirty = true;
     }
 
+    public boolean isDirty() {
+        return dirty;
+    }
+
+    public void clearDirty() {
+        dirty = false;
+        lastSaveTime = System.currentTimeMillis();
+    }
+
     /**
      * 立即落盘（用于关闭界面等需要强制保存的场景）。
      *

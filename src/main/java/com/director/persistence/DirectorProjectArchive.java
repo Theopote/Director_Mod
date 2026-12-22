@@ -2,8 +2,12 @@ package com.director.persistence;
 
 import com.director.core.container.ContainerManager;
 import com.director.core.container.persistence.ContainerPersistence;
+import com.director.timeline.model.TimelineClip;
 import com.director.timeline.model.TimelineModel;
+import com.director.timeline.model.TimelineTrack;
 import com.director.timeline.model.TimelineViewportState;
+import com.director.timeline.model.TrackType;
+import com.director.timeline.model.audio.AudioTimelineClip;
 import com.director.timeline.persistence.TimelineModelPersistence;
 import com.director.util.WorldIdentifier;
 import com.google.gson.Gson;
@@ -18,23 +22,28 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
 /**
- * Director 完整工程包（{@code .director} ZIP 归档）的原子导出与安全加载（方案 A2）。
+ * Director 世界关联工程快照（{@code .director} ZIP 归档，Format v2）的原子导出与安全校验。
  *
- * <p>归档内容：
+ * <p>产品定位：<b>World Workspace + Project Snapshot</b>。
+ * 工程包保存时间线、关键帧、体素、灯光、相机、容器方块快照及世界/维度绑定信息，
+ * 但不包含 Minecraft 世界地形、完整演员资产库及模组/资源包环境，不保证跨世界直接移植。</p>
+ *
+ * <p>归档内容（固定条目集，严格拒绝未知条目与重复条目）：
  * <ul>
- *   <li>{@code manifest.json}：工程包版本、时间戳、来源世界标识及统计信息</li>
- *   <li>{@code timeline_model.json}：时间线完整紧凑 JSON（轨道、片段、关键帧、灯光、体素、音频、标记）</li>
- *   <li>{@code containers.dat}：可选容器与方块快照压缩 NBT（由 {@link ContainerPersistence} 编码）</li>
+ *   <li>{@code manifest.json}：格式版本、世界持久化身份、维度键、Schema 版本、统计与依赖声明</li>
+ *   <li>{@code timeline_model.json}：紧凑 JSON 时间线数据</li>
+ *   <li>{@code containers.dat}：可选容器与方块快照压缩 NBT（仅当 {@code hasContainers == true} 时存在）</li>
  * </ul>
- *
- * <p>同时兼容打开独立的 {@code .json} 时间线文件。加载前完整校验，失败时不破坏当前工程。
  */
 public final class DirectorProjectArchive {
 
@@ -43,26 +52,77 @@ public final class DirectorProjectArchive {
     private static final Gson PRETTY_MANIFEST_GSON = new GsonBuilder().setPrettyPrinting().create();
 
     public static final String EXTENSION = ".director";
-    public static final int FORMAT_VERSION = 1;
+    /** Format v2：要求包含持久化 worldIdentity 与 dimensionKey，防止跨世界/跨维度误加载。 */
+    public static final int FORMAT_VERSION = 2;
+    public static final int LEGACY_FORMAT_VERSION_V1 = 1;
+    public static final int CONTAINER_SCHEMA_VERSION = 1;
+
     public static final String ENTRY_MANIFEST = "manifest.json";
     public static final String ENTRY_TIMELINE = "timeline_model.json";
     public static final String ENTRY_CONTAINERS = "containers.dat";
 
-    private static final int MAX_MANIFEST_BYTES = 1024 * 1024;          // 1 MiB
-    private static final int MAX_TIMELINE_BYTES = 64 * 1024 * 1024;     // 64 MiB
-    private static final int MAX_CONTAINERS_BYTES = 256 * 1024 * 1024;  // 256 MiB
+    public static final String SNAPSHOT_DEPENDENCY_NOTICE =
+            "World-bound Director project snapshot. Excludes Minecraft world terrain, full actor asset libraries, mods, and resource packs.";
+
+    public static final int DEFAULT_MAX_MANIFEST_BYTES = 1024 * 1024;            // 1 MiB
+    public static final int DEFAULT_MAX_TIMELINE_BYTES = 64 * 1024 * 1024;       // 64 MiB
+    public static final int DEFAULT_MAX_CONTAINERS_BYTES = 256 * 1024 * 1024;    // 256 MiB
+    /** 累计上限与合法单条目上限组合（1 + 64 + 256 = 321 MiB）严格相容。 */
+    public static final long DEFAULT_MAX_TOTAL_UNCOMPRESSED_BYTES =
+            (long) DEFAULT_MAX_MANIFEST_BYTES + DEFAULT_MAX_TIMELINE_BYTES + DEFAULT_MAX_CONTAINERS_BYTES;
+    public static final int DEFAULT_MAX_ENTRY_COUNT = 16;
+    public static final long DEFAULT_MAX_TRACKED_NBT_BYTES = 512L * 1024 * 1024; // 512 MiB
 
     private DirectorProjectArchive() {}
+
+    /** 可注入的归档容量与条目预算（便于测试以小预算验证边界而无需分配数百 MiB 内存）。 */
+    public record ArchiveLimits(
+            int maxManifestBytes,
+            int maxTimelineBytes,
+            int maxContainersBytes,
+            long maxTotalUncompressedBytes,
+            int maxEntryCount,
+            long maxTrackedNbtBytes
+    ) {
+        public static final ArchiveLimits DEFAULT = new ArchiveLimits(
+                DEFAULT_MAX_MANIFEST_BYTES,
+                DEFAULT_MAX_TIMELINE_BYTES,
+                DEFAULT_MAX_CONTAINERS_BYTES,
+                DEFAULT_MAX_TOTAL_UNCOMPRESSED_BYTES,
+                DEFAULT_MAX_ENTRY_COUNT,
+                DEFAULT_MAX_TRACKED_NBT_BYTES
+        );
+    }
 
     public static final class Manifest {
         public int formatVersion = FORMAT_VERSION;
         public String createdAt;
         public String worldId;
+        /** 持久化世界身份（不随世界重命名失效，区别于存档目录名）。 */
+        public String worldIdentity;
+        /** 来源维度注册键（例如 minecraft:overworld）。 */
+        public String dimensionKey;
+        public String worldDisplayName;
         public int timelineSchemaVersion = TimelineModelPersistence.CURRENT_SCHEMA_VERSION;
+        public int containerSchemaVersion = CONTAINER_SCHEMA_VERSION;
         public boolean hasContainers;
         public int containerCount;
         public int trackCount;
+        public String snapshotNotice = SNAPSHOT_DEPENDENCY_NOTICE;
     }
+
+    /** 预校验通过后的不可变加载准备包（零实时状态副作用）。 */
+    public record PreparedArchive(
+            Path sourcePath,
+            boolean standaloneJson,
+            boolean replaceContainers,
+            TimelineModel stagingModel,
+            byte[] containerBytes,
+            int expectedContainerCount,
+            String sourceWorldId,
+            String sourceWorldIdentity,
+            String sourceDimensionKey
+    ) {}
 
     public record SaveResult(boolean success, Path savedPath, int trackCount, int containerCount, String errorMessage) {
         public static SaveResult ok(Path path, int tracks, int containers) {
@@ -79,12 +139,12 @@ public final class DirectorProjectArchive {
             Path loadedPath,
             int trackCount,
             int containerCount,
-            boolean crossWorldWarning,
+            boolean standaloneJson,
             String sourceWorldId,
             String errorMessage
     ) {
-        public static LoadResult ok(Path path, int tracks, int containers, boolean crossWorld, String sourceWorldId) {
-            return new LoadResult(true, path, tracks, containers, crossWorld, sourceWorldId, null);
+        public static LoadResult ok(Path path, int tracks, int containers, boolean standaloneJson, String sourceWorldId) {
+            return new LoadResult(true, path, tracks, containers, standaloneJson, sourceWorldId, null);
         }
 
         public static LoadResult fail(String error) {
@@ -92,9 +152,7 @@ public final class DirectorProjectArchive {
         }
     }
 
-    /**
-     * 确保另存为路径带有 {@code .director} 扩展名。
-     */
+    /** 确保另存为路径带有 {@code .director} 扩展名。 */
     public static Path normalizeSavePath(Path rawPath) {
         Objects.requireNonNull(rawPath, "rawPath");
         Path abs = rawPath.toAbsolutePath().normalize();
@@ -106,29 +164,52 @@ public final class DirectorProjectArchive {
     }
 
     /**
-     * 原子打包导出当前工程（时间线 + 容器）到指定 {@code .director} 文件。
-     * 不改变当前世界主存档。
+     * 原子打包导出当前工程（时间线 + 容器）到指定 {@code .director} 文件（不改变当前世界主存档）。
      */
     public static SaveResult saveArchive(Path targetFile,
                                          TimelineModel model,
                                          TimelineViewportState viewportState,
                                          ContainerManager containerManager) {
+        return saveArchive(targetFile, model, viewportState, containerManager,
+                ProjectWorldBinding.captureCurrent(), ArchiveLimits.DEFAULT);
+    }
+
+    /** 显式世界绑定与容量预算入口（供对称性测试与生产路径共用）。 */
+    public static SaveResult saveArchive(Path targetFile,
+                                         TimelineModel model,
+                                         TimelineViewportState viewportState,
+                                         ContainerManager containerManager,
+                                         ProjectWorldBinding.Binding worldBinding,
+                                         ArchiveLimits limits) {
         if (targetFile == null || model == null) {
             return SaveResult.fail("目标路径或时间线模型为空");
         }
+        ArchiveLimits activeLimits = limits != null ? limits : ArchiveLimits.DEFAULT;
+        if (worldBinding == null || !worldBinding.reliable()
+                || ProjectWorldBinding.isInvalidIdentity(worldBinding.worldIdentity())
+                || worldBinding.dimensionKey() == null || worldBinding.dimensionKey().isBlank()) {
+            String reason = worldBinding != null && worldBinding.unreliableReason() != null
+                    ? worldBinding.unreliableReason()
+                    : "当前环境缺少可信的世界/维度身份，无法导出世界关联工程包";
+            return SaveResult.fail(reason);
+        }
+
         Path normalized = normalizeSavePath(targetFile);
         try {
             TimelineModelPersistence.TimelineDTO dto = TimelineModelPersistence.toDTO(model, viewportState);
             String timelineJson = GSON.toJson(dto);
             byte[] timelineBytes = timelineJson.getBytes(StandardCharsets.UTF_8);
-            if (timelineBytes.length > MAX_TIMELINE_BYTES) {
-                return SaveResult.fail("时间线数据超过 64 MiB 限制，无法导出");
+            if (timelineBytes.length > activeLimits.maxTimelineBytes()) {
+                return SaveResult.fail("时间线数据超过容量上限（" + activeLimits.maxTimelineBytes() + " 字节），无法导出");
             }
 
             byte[] containerBytes = null;
             int containerCount = 0;
             if (containerManager != null && containerManager.getContainerCount() > 0) {
                 containerBytes = ContainerPersistence.exportToBytes(containerManager);
+                if (containerBytes.length > activeLimits.maxContainersBytes()) {
+                    return SaveResult.fail("容器数据超过容量上限（" + activeLimits.maxContainersBytes() + " 字节），无法导出");
+                }
                 containerCount = containerManager.getContainerCount();
             }
 
@@ -136,11 +217,25 @@ public final class DirectorProjectArchive {
             manifest.formatVersion = FORMAT_VERSION;
             manifest.createdAt = Instant.now().toString();
             manifest.worldId = safeCurrentWorldId();
-            manifest.timelineSchemaVersion = TimelineModelPersistence.CURRENT_SCHEMA_VERSION;
+            manifest.worldIdentity = worldBinding.worldIdentity();
+            manifest.dimensionKey = worldBinding.dimensionKey();
+            manifest.worldDisplayName = worldBinding.displayName();
+            manifest.timelineSchemaVersion = dto.schemaVersion;
+            manifest.containerSchemaVersion = CONTAINER_SCHEMA_VERSION;
             manifest.hasContainers = containerBytes != null && containerBytes.length > 0;
             manifest.containerCount = containerCount;
-            manifest.trackCount = model.getTrackCount();
+            manifest.trackCount = dto.tracks != null ? dto.tracks.size() : 0;
+            manifest.snapshotNotice = SNAPSHOT_DEPENDENCY_NOTICE;
+
             byte[] manifestBytes = PRETTY_MANIFEST_GSON.toJson(manifest).getBytes(StandardCharsets.UTF_8);
+            if (manifestBytes.length > activeLimits.maxManifestBytes()) {
+                return SaveResult.fail("Manifest 超过容量上限（" + activeLimits.maxManifestBytes() + " 字节），无法导出");
+            }
+            long totalUncompressed = (long) manifestBytes.length + timelineBytes.length
+                    + (containerBytes != null ? containerBytes.length : 0L);
+            if (totalUncompressed > activeLimits.maxTotalUncompressedBytes()) {
+                return SaveResult.fail("工程包累计解压体积超过上限（" + activeLimits.maxTotalUncompressedBytes() + " 字节），无法导出");
+            }
 
             final byte[] finalContainers = containerBytes;
             AtomicFileWriter.write(normalized, temp -> {
@@ -153,8 +248,8 @@ public final class DirectorProjectArchive {
                 }
             });
 
-            LOGGER.info("[ProjectArchive] 已另存为工程包: {} (tracks={}, containers={})",
-                    normalized, manifest.trackCount, containerCount);
+            LOGGER.info("[ProjectArchive] 已另存为工程快照: {} (tracks={}, containers={}, world={}, dim={})",
+                    normalized, manifest.trackCount, containerCount, manifest.worldIdentity, manifest.dimensionKey);
             return SaveResult.ok(normalized, manifest.trackCount, containerCount);
         } catch (Exception e) {
             LOGGER.error("[ProjectArchive] 导出工程包失败: {}", e.getMessage(), e);
@@ -163,115 +258,274 @@ public final class DirectorProjectArchive {
     }
 
     /**
-     * 安全加载指定 {@code .director} 工程包（或兼容独立 {@code .json} 时间线文件）到当前工作区。
-     * 先完整解析校验，再原子提交；加载失败时当前工程与容器保持 100% 不变。
+     * 安全加载工程包或独立 JSON 时间线（通过 {@link ProjectLoadTransaction} 协调提交）。
+     * 不落盘到世界目录的重载（用于离线单元测试）；生产路径请传入 {@code worldDirectorDir}。
      */
     public static LoadResult loadArchive(Path sourceFile,
                                          TimelineModel liveModel,
                                          TimelineViewportState viewportState,
                                          ContainerManager containerManager) {
+        return loadArchive(sourceFile, liveModel, viewportState, containerManager,
+                ProjectWorldBinding.captureCurrent(), null, null, ArchiveLimits.DEFAULT,
+                ProjectLoadTransaction.CommitHooks.NOOP);
+    }
+
+    /** 完整工程包加载事务入口（显式绑定、世界目录、工作区清理回调、容量预算与故障注入钩子）。 */
+    public static LoadResult loadArchive(Path sourceFile,
+                                         TimelineModel liveModel,
+                                         TimelineViewportState viewportState,
+                                         ContainerManager containerManager,
+                                         ProjectWorldBinding.Binding currentBinding,
+                                         Path worldDirectorDir,
+                                         Runnable onWorkspaceSwitched,
+                                         ArchiveLimits limits,
+                                         ProjectLoadTransaction.CommitHooks hooks) {
         if (sourceFile == null || liveModel == null) {
             return LoadResult.fail("源文件或时间线模型为空");
         }
-        Path normalized = sourceFile.toAbsolutePath().normalize();
-        if (!Files.isRegularFile(normalized)) {
-            return LoadResult.fail("工程文件不存在: " + normalized);
-        }
-
-        // 兼容直接打开单个 .json 时间线文件
-        String lowerName = normalized.getFileName().toString().toLowerCase(Locale.ROOT);
-        if (lowerName.endsWith(".json")) {
-            return loadStandaloneTimelineJson(normalized, liveModel, viewportState);
-        }
-
+        PreparedArchive prepared;
         try {
-            byte[] manifestBytes = null;
-            byte[] timelineBytes = null;
-            byte[] containerBytes = null;
-
-            try (ZipInputStream zis = new ZipInputStream(Files.newInputStream(normalized))) {
-                ZipEntry entry;
-                while ((entry = zis.getNextEntry()) != null) {
-                    if (entry.isDirectory()) {
-                        continue;
-                    }
-                    String name = entry.getName();
-                    if (ENTRY_MANIFEST.equals(name)) {
-                        manifestBytes = readBounded(zis, MAX_MANIFEST_BYTES, ENTRY_MANIFEST);
-                    } else if (ENTRY_TIMELINE.equals(name)) {
-                        timelineBytes = readBounded(zis, MAX_TIMELINE_BYTES, ENTRY_TIMELINE);
-                    } else if (ENTRY_CONTAINERS.equals(name)) {
-                        containerBytes = readBounded(zis, MAX_CONTAINERS_BYTES, ENTRY_CONTAINERS);
-                    }
-                }
-            }
-
-            if (timelineBytes == null) {
-                return LoadResult.fail("工程包格式无效：缺少 " + ENTRY_TIMELINE);
-            }
-
-            Manifest manifest = null;
-            if (manifestBytes != null) {
-                manifest = GSON.fromJson(new String(manifestBytes, StandardCharsets.UTF_8), Manifest.class);
-                if (manifest != null && manifest.formatVersion > FORMAT_VERSION) {
-                    return LoadResult.fail("不支持的工程包版本: " + manifest.formatVersion);
-                }
-            }
-
-            // 1. 预校验时间线 DTO 与容器字节（均在提交前执行，失败不改 liveModel / containerManager）
-            String timelineJson = new String(timelineBytes, StandardCharsets.UTF_8);
-            TimelineModelPersistence.TimelineDTO timelineDto =
-                    GSON.fromJson(timelineJson, TimelineModelPersistence.TimelineDTO.class);
-            if (timelineDto == null) {
-                return LoadResult.fail("工程包中的时间线数据为空或损坏");
-            }
-            if (containerBytes != null && containerManager != null) {
-                ContainerPersistence.validateArchiveBytes(containerBytes);
-            }
-
-            // 暂存试加载时间线，确保完全合法后再动容器和实时模型
-            TimelineModel staging = new TimelineModel(new TimelineViewportState(), false);
-            staging.setSuppressPersistenceWrites(true);
-            TimelineModelPersistence.fromDTO(timelineDto, staging, staging.getViewportState());
-
-            // 2. 提交：先提交容器（若归档含容器），再原子提交时间线
-            int loadedContainers = 0;
-            if (containerBytes != null && containerManager != null) {
-                loadedContainers = ContainerPersistence.importFromBytes(containerBytes, containerManager);
-            }
-            TimelineModelPersistence.fromDTO(timelineDto, liveModel, viewportState);
-
-            String sourceWorldId = manifest != null ? manifest.worldId : null;
-            String currentWorldId = safeCurrentWorldId();
-            boolean crossWorld = sourceWorldId != null && !sourceWorldId.isBlank()
-                    && currentWorldId != null && !currentWorldId.isBlank()
-                    && !"default".equals(sourceWorldId) && !"default".equals(currentWorldId)
-                    && !sourceWorldId.equals(currentWorldId);
-
-            LOGGER.info("[ProjectArchive] 已加载工程包: {} (tracks={}, containers={}, crossWorld={})",
-                    normalized, liveModel.getTrackCount(), loadedContainers, crossWorld);
-            return LoadResult.ok(normalized, liveModel.getTrackCount(), loadedContainers, crossWorld, sourceWorldId);
+            prepared = prepareAndValidate(sourceFile, containerManager, currentBinding, limits);
         } catch (Exception e) {
-            LOGGER.error("[ProjectArchive] 加载工程包失败: {}", e.getMessage(), e);
+            LOGGER.error("[ProjectArchive] 工程包预校验失败（未修改实时状态）: {}", e.getMessage(), e);
             return LoadResult.fail(e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
         }
+
+        return ProjectLoadTransaction.execute(
+                prepared, liveModel, viewportState, containerManager,
+                worldDirectorDir, onWorkspaceSwitched, hooks);
     }
 
-    private static LoadResult loadStandaloneTimelineJson(Path jsonFile,
-                                                         TimelineModel liveModel,
-                                                         TimelineViewportState viewportState) {
-        try {
-            String json = WorldJsonFile.read(jsonFile);
-            TimelineModelPersistence.TimelineDTO dto = GSON.fromJson(json, TimelineModelPersistence.TimelineDTO.class);
-            if (dto == null) {
-                return LoadResult.fail("时间线 JSON 为空或格式非法");
+    /**
+     * STAGE 1 & 2: PREPARE + VALIDATE（纯只读预校验，绝不修改任何实时模型、容器或全局服务）。
+     */
+    public static PreparedArchive prepareAndValidate(
+            Path sourceFile,
+            ContainerManager liveContainerManager,
+            ProjectWorldBinding.Binding currentBinding,
+            ArchiveLimits limits) throws IOException {
+
+        Objects.requireNonNull(sourceFile, "sourceFile");
+        ArchiveLimits activeLimits = limits != null ? limits : ArchiveLimits.DEFAULT;
+        Path normalized = sourceFile.toAbsolutePath().normalize();
+        if (!Files.isRegularFile(normalized)) {
+            throw new IOException("工程文件不存在: " + normalized);
+        }
+
+        String lowerName = normalized.getFileName().toString().toLowerCase(Locale.ROOT);
+        if (lowerName.endsWith(".json")) {
+            return prepareStandaloneTimelineJson(normalized, liveContainerManager, activeLimits);
+        }
+
+        // 1) 提交前先验证当前世界安全身份可靠性（ARC-01）
+        if (currentBinding == null || !currentBinding.reliable()
+                || ProjectWorldBinding.isInvalidIdentity(currentBinding.worldIdentity())
+                || currentBinding.dimensionKey() == null || currentBinding.dimensionKey().isBlank()) {
+            String reason = currentBinding != null && currentBinding.unreliableReason() != null
+                    ? currentBinding.unreliableReason()
+                    : "当前环境缺少可信的世界/维度身份，拒绝打开世界关联工程包";
+            throw new IllegalArgumentException(reason);
+        }
+
+        // 2) 严格有界读取 ZIP：拒绝未知条目、重复条目、超条目数、超单条目/累计容量（ARC-05 / ARC-07）
+        byte[] manifestBytes = null;
+        byte[] timelineBytes = null;
+        byte[] containerBytes = null;
+        Set<String> seenEntries = new HashSet<>();
+        int entryCount = 0;
+        long totalRead = 0L;
+
+        try (ZipInputStream zis = new ZipInputStream(Files.newInputStream(normalized))) {
+            ZipEntry entry;
+            while ((entry = zis.getNextEntry()) != null) {
+                entryCount++;
+                if (entryCount > activeLimits.maxEntryCount()) {
+                    throw new IOException("工程包条目数量超过上限（" + activeLimits.maxEntryCount() + "）");
+                }
+                if (entry.isDirectory()) {
+                    throw new IOException("工程包包含非法目录条目: " + entry.getName());
+                }
+                String name = entry.getName();
+                if (!seenEntries.add(name)) {
+                    throw new IOException("工程包包含重复 ZIP 条目: " + name);
+                }
+                if (ENTRY_MANIFEST.equals(name)) {
+                    manifestBytes = readBounded(zis, activeLimits.maxManifestBytes(),
+                            activeLimits.maxTotalUncompressedBytes() - totalRead, ENTRY_MANIFEST);
+                    totalRead += manifestBytes.length;
+                } else if (ENTRY_TIMELINE.equals(name)) {
+                    timelineBytes = readBounded(zis, activeLimits.maxTimelineBytes(),
+                            activeLimits.maxTotalUncompressedBytes() - totalRead, ENTRY_TIMELINE);
+                    totalRead += timelineBytes.length;
+                } else if (ENTRY_CONTAINERS.equals(name)) {
+                    containerBytes = readBounded(zis, activeLimits.maxContainersBytes(),
+                            activeLimits.maxTotalUncompressedBytes() - totalRead, ENTRY_CONTAINERS);
+                    totalRead += containerBytes.length;
+                } else {
+                    throw new IOException("工程包包含不支持的未知条目: " + name);
+                }
             }
-            TimelineModelPersistence.fromDTO(dto, liveModel, viewportState);
-            LOGGER.info("[ProjectArchive] 已加载独立时间线 JSON: {} (tracks={})", jsonFile, liveModel.getTrackCount());
-            return LoadResult.ok(jsonFile, liveModel.getTrackCount(), 0, false, null);
-        } catch (Exception e) {
-            LOGGER.error("[ProjectArchive] 加载时间线 JSON 失败: {}", e.getMessage(), e);
-            return LoadResult.fail(e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
+        }
+
+        // 3) Manifest 存在性与版本校验（ARC-05）
+        if (manifestBytes == null || manifestBytes.length == 0) {
+            throw new IllegalArgumentException("工程包格式无效：缺少 " + ENTRY_MANIFEST);
+        }
+        if (timelineBytes == null || timelineBytes.length == 0) {
+            throw new IllegalArgumentException("工程包格式无效：缺少 " + ENTRY_TIMELINE);
+        }
+
+        Manifest manifest = GSON.fromJson(new String(manifestBytes, StandardCharsets.UTF_8), Manifest.class);
+        if (manifest == null) {
+            throw new IllegalArgumentException("工程包 " + ENTRY_MANIFEST + " 内容为空或格式非法");
+        }
+        if (manifest.formatVersion < LEGACY_FORMAT_VERSION_V1 || manifest.formatVersion > FORMAT_VERSION) {
+            throw new IllegalArgumentException("不支持的工程包版本: " + manifest.formatVersion);
+        }
+        if (manifest.formatVersion == LEGACY_FORMAT_VERSION_V1
+                && (ProjectWorldBinding.isInvalidIdentity(manifest.worldIdentity)
+                || manifest.dimensionKey == null || manifest.dimensionKey.isBlank())) {
+            throw new IllegalArgumentException(
+                    "旧版 Format v1 工程包缺少可信的世界/维度绑定信息，禁止自动绑定到当前世界；请在原世界重新另存为 Format v2 工程包");
+        }
+        if (ProjectWorldBinding.isInvalidIdentity(manifest.worldIdentity)
+                || manifest.dimensionKey == null || manifest.dimensionKey.isBlank()) {
+            throw new IllegalArgumentException("工程包缺少有效的世界或维度绑定信息，已拒绝加载");
+        }
+
+        // 4) 世界与维度前置强校验（ARC-01，提交前拦截！）
+        if (!currentBinding.worldIdentity().equals(manifest.worldIdentity)) {
+            throw new IllegalArgumentException(
+                    "跨世界工程已被拒绝：该工程包属于世界「"
+                            + (manifest.worldDisplayName != null ? manifest.worldDisplayName : manifest.worldIdentity)
+                            + "」，与当前世界不匹配（为保护当前世界方块，v1/v2 禁止跨世界加载）");
+        }
+        if (!currentBinding.dimensionKey().equals(manifest.dimensionKey)) {
+            throw new IllegalArgumentException(
+                    "跨维度工程已被拒绝：该工程包属于维度「" + manifest.dimensionKey
+                            + "」，当前维度为「" + currentBinding.dimensionKey() + "」");
+        }
+
+        // 5) 校验时间线原始 Schema 与轨道统计（在 migrate 前比对原始值，避免合法迁移误拒）
+        String timelineJson = new String(timelineBytes, StandardCharsets.UTF_8);
+        TimelineModelPersistence.TimelineDTO timelineDto =
+                GSON.fromJson(timelineJson, TimelineModelPersistence.TimelineDTO.class);
+        if (timelineDto == null) {
+            throw new IllegalArgumentException("工程包中的时间线数据为空或损坏");
+        }
+        if (manifest.timelineSchemaVersion < 0
+                || manifest.timelineSchemaVersion > TimelineModelPersistence.CURRENT_SCHEMA_VERSION) {
+            throw new IllegalArgumentException("Manifest 声明了不支持的时间线 Schema 版本: " + manifest.timelineSchemaVersion);
+        }
+        if (manifest.timelineSchemaVersion != timelineDto.schemaVersion) {
+            throw new IllegalArgumentException("Manifest 时间线 Schema 版本（" + manifest.timelineSchemaVersion
+                    + "）与实际时间线数据（" + timelineDto.schemaVersion + "）不一致");
+        }
+        int rawTrackCount = timelineDto.tracks != null ? timelineDto.tracks.size() : 0;
+        if (manifest.trackCount != rawTrackCount) {
+            throw new IllegalArgumentException("Manifest 声明轨道数（" + manifest.trackCount
+                    + "）与实际轨道数（" + rawTrackCount + "）不一致");
+        }
+
+        // 6) 校验 hasContainers 与 containers.dat 存在性及内容一致性（ARC-02 / ARC-05）
+        boolean hasContainerEntry = containerBytes != null && containerBytes.length > 0;
+        if (manifest.hasContainers != hasContainerEntry) {
+            throw new IllegalArgumentException("Manifest 的 hasContainers（" + manifest.hasContainers
+                    + "）与归档内 containers.dat 实际状态不一致");
+        }
+        if (!manifest.hasContainers && manifest.containerCount != 0) {
+            throw new IllegalArgumentException("Manifest 声明无容器，但 containerCount=" + manifest.containerCount);
+        }
+
+        ContainerPersistence.ArchiveValidation containerValidation = hasContainerEntry
+                ? ContainerPersistence.validateArchiveBytesStrict(containerBytes, activeLimits.maxTrackedNbtBytes())
+                : new ContainerPersistence.ArchiveValidation(0, Set.of(), Set.of());
+
+        if (manifest.containerCount != containerValidation.containerCount()) {
+            throw new IllegalArgumentException("Manifest 声明容器数（" + manifest.containerCount
+                    + "）与实际解码容器数（" + containerValidation.containerCount() + "）不一致");
+        }
+
+        // 7) 校验空间对象（容器）所属维度（ARC-01 第 8 条：不得仅校验顶层字段）
+        for (String containerDim : containerValidation.dimensionKeys()) {
+            if (!currentBinding.dimensionKey().equals(containerDim)) {
+                throw new IllegalArgumentException(
+                        "容器空间维度与当前维度不匹配：容器绑定维度「" + containerDim
+                                + "」，当前维度「" + currentBinding.dimensionKey() + "」");
+            }
+        }
+
+        // 8) 纯暂存解码时间线（零全局副作用，ARC-03 / ARC-NEW-03）
+        TimelineModel staging = TimelineModelPersistence.decodeToStagingStrict(timelineDto);
+
+        // 9) 校验时间线容器片段引用有效性（拒绝悬空容器绑定，ARC-05）
+        validateContainerBindings(staging, containerValidation.containerIds(), "工程包");
+
+        return new PreparedArchive(
+                normalized,
+                false,
+                true, // 完整 .director 始终采用整体替换语义（ARC-02）
+                staging,
+                containerBytes,
+                containerValidation.containerCount(),
+                manifest.worldId,
+                manifest.worldIdentity,
+                manifest.dimensionKey);
+    }
+
+    private static PreparedArchive prepareStandaloneTimelineJson(
+            Path jsonFile,
+            ContainerManager liveContainerManager,
+            ArchiveLimits limits) throws IOException {
+        if (Files.size(jsonFile) > limits.maxTimelineBytes()) {
+            throw new IOException("独立时间线 JSON 超过容量上限（" + limits.maxTimelineBytes() + " 字节）");
+        }
+        String json = WorldJsonFile.read(jsonFile);
+        TimelineModelPersistence.TimelineDTO dto = GSON.fromJson(json, TimelineModelPersistence.TimelineDTO.class);
+        if (dto == null) {
+            throw new IllegalArgumentException("时间线 JSON 为空或格式非法");
+        }
+        TimelineModel staging = TimelineModelPersistence.decodeToStagingStrict(dto);
+
+        // 独立 JSON 保留当前容器域，但必须校验所有容器片段引用在当前容器管理器中有效（Task B / Task E）
+        Set<UUID> liveIds = new HashSet<>();
+        if (liveContainerManager != null) {
+            for (var c : liveContainerManager.getAllContainers()) {
+                if (c != null) {
+                    liveIds.add(c.getId());
+                }
+            }
+        }
+        validateContainerBindings(staging, liveIds, "当前世界容器域");
+
+        return new PreparedArchive(
+                jsonFile,
+                true,
+                false, // 独立 JSON 仅导入时间线，保留现有容器
+                staging,
+                null,
+                0,
+                null,
+                null,
+                null);
+    }
+
+    private static void validateContainerBindings(TimelineModel staging, Set<UUID> availableContainerIds, String scopeLabel) {
+        for (TimelineTrack track : staging.getTracks()) {
+            if (track == null || track.getType() != TrackType.CONTAINER) {
+                continue;
+            }
+            for (TimelineClip clip : track.getClips()) {
+                if (clip == null || clip instanceof AudioTimelineClip) {
+                    continue;
+                }
+                UUID boundId = clip.getBoundContainerId();
+                if (boundId != null && !availableContainerIds.contains(boundId)) {
+                    throw new IllegalArgumentException(
+                            "时间线片段「" + clip.getLabel() + "」引用了不存在的容器 ID " + boundId
+                                    + "（在" + scopeLabel + "中未找到）");
+                }
+            }
         }
     }
 
@@ -282,15 +536,23 @@ public final class DirectorProjectArchive {
         zos.closeEntry();
     }
 
-    private static byte[] readBounded(InputStream in, int maxBytes, String entryName) throws IOException {
+    private static byte[] readBounded(InputStream in, int maxEntryBytes, long remainingTotalBytes, String entryName)
+            throws IOException {
+        if (remainingTotalBytes < 0) {
+            throw new IOException("工程包累计解压体积超过上限");
+        }
+        long effectiveLimit = Math.min(maxEntryBytes, remainingTotalBytes);
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] buf = new byte[8192];
-        int total = 0;
+        long total = 0;
         int read;
         while ((read = in.read(buf)) != -1) {
             total += read;
-            if (total > maxBytes) {
-                throw new IOException("工程包条目 " + entryName + " 超过容量上限");
+            if (total > effectiveLimit) {
+                if (total > maxEntryBytes) {
+                    throw new IOException("工程包条目 " + entryName + " 超过单条目容量上限");
+                }
+                throw new IOException("工程包累计解压体积超过总容量上限");
             }
             out.write(buf, 0, read);
         }

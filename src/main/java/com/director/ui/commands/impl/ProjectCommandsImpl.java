@@ -1,14 +1,17 @@
 package com.director.ui.commands.impl;
 
 import com.director.core.DirectorServices;
+import com.director.core.container.ContainerManager;
 import com.director.core.container.ContainerStatusFeedback;
-import com.director.core.container.persistence.ContainerPersistence;
 import com.director.export.video.VideoExportManager;
 import com.director.persistence.DirectorProjectArchive;
+import com.director.persistence.ProjectLoadTransaction;
+import com.director.persistence.ProjectWorldBinding;
+import com.director.timeline.model.TimelineModel;
 import com.director.ui.DirectorScreen;
 import com.director.ui.commands.ProjectCommands;
 import com.director.ui.dialogs.DialogManager;
-import com.director.timeline.model.TimelineModel;
+import com.director.ui.panels.TimelinePanel;
 import com.director.util.WorldIdentifier;
 import net.minecraft.client.MinecraftClient;
 import org.lwjgl.PointerBuffer;
@@ -22,26 +25,97 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 public final class ProjectCommandsImpl implements ProjectCommands {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ProjectCommandsImpl.class);
     private static final AtomicBoolean FILE_DIALOG_OPEN = new AtomicBoolean(false);
+    private static final AtomicLong INSTANCE_SESSION_SEQ = new AtomicLong(0);
 
+    private final long commandSessionId = INSTANCE_SESSION_SEQ.incrementAndGet();
     private final TimelineModel timelineModel;
     private final DialogManager dialogManager;
     private final Runnable exportVideoAction;
+    private final TimelinePanel timelinePanel;
 
     /** Captured when the recovered-save dialog opens; stale if project identity changes. */
     private PendingRecoveredSave pendingRecoveredSave;
 
     public ProjectCommandsImpl(TimelineModel timelineModel, DialogManager dialogManager, Runnable exportVideoAction) {
+        this(timelineModel, dialogManager, exportVideoAction, null);
+    }
+
+    public ProjectCommandsImpl(TimelineModel timelineModel,
+                               DialogManager dialogManager,
+                               Runnable exportVideoAction,
+                               TimelinePanel timelinePanel) {
         this.timelineModel = timelineModel;
         this.dialogManager = dialogManager;
         this.exportVideoAction = exportVideoAction;
+        this.timelinePanel = timelinePanel;
         if (dialogManager != null) {
             dialogManager.setRecoveredSaveConfirmCallback(this::saveAfterRecoveredOverwriteConfirmed);
             dialogManager.setRecoveredSaveCancelCallback(this::cancelPendingRecoveredSave);
+        }
+    }
+
+    /** 文件对话框启动时捕获的完整会话快照（ARC-08：防止切档/新建/关界面/重连后旧回调污染新工作区）。 */
+    public record DialogSessionSnapshot(
+            String worldIdentity,
+            String dimensionKey,
+            String sessionToken,
+            long projectRevision,
+            long commandSessionId,
+            boolean screenWasDirector
+    ) {
+        public static DialogSessionSnapshot capture(TimelineModel model,
+                                                    ProjectWorldBinding.Binding binding,
+                                                    long commandSessionId) {
+            boolean isDirectorScreen = false;
+            try {
+                MinecraftClient client = MinecraftClient.getInstance();
+                isDirectorScreen = client != null && client.currentScreen instanceof DirectorScreen;
+            } catch (Throwable ignored) {
+            }
+            return new DialogSessionSnapshot(
+                    binding != null ? binding.worldIdentity() : null,
+                    binding != null ? binding.dimensionKey() : null,
+                    binding != null ? binding.sessionToken() : null,
+                    model != null ? model.getProjectRevision() : -1L,
+                    commandSessionId,
+                    isDirectorScreen
+            );
+        }
+
+        public boolean isStillValid(TimelineModel model,
+                                    ProjectWorldBinding.Binding currentBinding,
+                                    long activeCommandSessionId) {
+            if (model == null || currentBinding == null || !currentBinding.reliable()) {
+                return false;
+            }
+            if (activeCommandSessionId != commandSessionId) {
+                return false;
+            }
+            if (model.getProjectRevision() != projectRevision) {
+                return false;
+            }
+            if (!Objects.equals(worldIdentity, currentBinding.worldIdentity())
+                    || !Objects.equals(dimensionKey, currentBinding.dimensionKey())
+                    || !Objects.equals(sessionToken, currentBinding.sessionToken())) {
+                return false;
+            }
+            if (screenWasDirector) {
+                try {
+                    MinecraftClient client = MinecraftClient.getInstance();
+                    if (client == null || !(client.currentScreen instanceof DirectorScreen)) {
+                        return false;
+                    }
+                } catch (Throwable ignored) {
+                    return false;
+                }
+            }
+            return true;
         }
     }
 
@@ -57,6 +131,9 @@ public final class ProjectCommandsImpl implements ProjectCommands {
         if (timelineModel != null) {
             try {
                 timelineModel.reload();
+                if (timelinePanel != null) {
+                    timelinePanel.onProjectSwitchedCleanup();
+                }
                 ContainerStatusFeedback.show("已重新加载当前世界项目");
                 LOGGER.info("[Project] 项目已重新加载");
             } catch (Exception e) {
@@ -74,14 +151,27 @@ public final class ProjectCommandsImpl implements ProjectCommands {
             ContainerStatusFeedback.show("视频导出中，无法打开项目");
             return;
         }
+        if (ProjectLoadTransaction.isTransactionActive()) {
+            ContainerStatusFeedback.show("工程切换事务正在进行中，请稍候");
+            return;
+        }
         if (timelineModel == null) {
             LOGGER.warn("[Project] TimelineModel 不可用，无法打开项目");
+            return;
+        }
+        ProjectWorldBinding.Binding initialBinding = ProjectWorldBinding.captureCurrent();
+        if (!initialBinding.reliable()) {
+            ContainerStatusFeedback.show("无法打开工程包：" + initialBinding.unreliableReason());
             return;
         }
         if (!FILE_DIALOG_OPEN.compareAndSet(false, true)) {
             return;
         }
+
+        DialogSessionSnapshot capturedSession = DialogSessionSnapshot.capture(
+                timelineModel, initialBinding, commandSessionId);
         String defaultDir = resolveDefaultProjectDir(false);
+
         Thread picker = new Thread(() -> {
             String chosen = null;
             Throwable pickerError = null;
@@ -104,47 +194,124 @@ public final class ProjectCommandsImpl implements ProjectCommands {
 
             final String selectedPath = chosen;
             final Throwable error = pickerError;
-            runOnClientThread(() -> {
-                if (error != null) {
-                    LOGGER.warn("[Project] 打开文件选择框失败: {}", error.getMessage());
-                    ContainerStatusFeedback.show("无法打开文件选择框：" + error.getMessage());
-                    return;
-                }
-                if (selectedPath == null || selectedPath.isBlank()) {
-                    return;
-                }
-                if (VideoExportManager.getInstance().isExporting()) {
-                    ContainerStatusFeedback.show("视频导出中，已取消加载项目");
-                    return;
-                }
-                cancelPendingRecoveredSave();
-                Path source = Paths.get(selectedPath.trim());
-                var containerManager = DirectorServices.get().containers();
-                var result = DirectorProjectArchive.loadArchive(
-                        source, timelineModel, timelineModel.getViewportState(), containerManager);
-                if (!result.success()) {
-                    ContainerStatusFeedback.show("打开项目失败：" + result.errorMessage());
-                    return;
-                }
-                try {
-                    DirectorServices.get().containerTimeline().remapContainerReferences();
-                } catch (Exception ignored) {
-                }
-                timelineModel.save();
-                if (result.containerCount() > 0 && containerManager != null) {
-                    ContainerPersistence.saveForCurrentWorld(containerManager);
-                }
-                if (result.crossWorldWarning()) {
-                    ContainerStatusFeedback.show("已加载项目「" + source.getFileName()
-                            + "」（来自其他世界「" + result.sourceWorldId() + "」，请核对容器坐标）");
-                } else {
-                    ContainerStatusFeedback.show("已加载项目：" + source.getFileName()
-                            + "（" + result.trackCount() + " 轨道 / " + result.containerCount() + " 容器）");
-                }
-            });
+            runOnClientThread(() -> handleOpenProjectSelection(selectedPath, error, capturedSession));
         }, "director-open-project-dialog");
         picker.setDaemon(true);
         picker.start();
+    }
+
+    /**
+     * 生产路径回调处理（包级可见供异步回调过期、未保存确认等行为测试直接驱动）。
+     */
+    boolean handleOpenProjectSelection(String selectedPath, Throwable pickerError, DialogSessionSnapshot capturedSession) {
+        if (pickerError != null) {
+            LOGGER.warn("[Project] 打开文件选择框失败: {}", pickerError.getMessage());
+            ContainerStatusFeedback.show("无法打开文件选择框：" + pickerError.getMessage());
+            return false;
+        }
+        if (selectedPath == null || selectedPath.isBlank()) {
+            return false;
+        }
+        if (VideoExportManager.getInstance().isExporting()) {
+            ContainerStatusFeedback.show("视频导出中，已取消加载项目");
+            return false;
+        }
+        ProjectWorldBinding.Binding currentBinding = ProjectWorldBinding.captureCurrent();
+        if (capturedSession == null || !capturedSession.isStillValid(timelineModel, currentBinding, commandSessionId)) {
+            LOGGER.warn("[Project] 忽略过期的打开项目对话框回调（世界、会话、工程代次或界面状态已变化）");
+            ContainerStatusFeedback.show("已忽略过期的文件选择操作（工作区状态已变化）");
+            return false;
+        }
+
+        Path source = Paths.get(selectedPath.trim());
+        boolean dirty = timelinePanel != null && timelinePanel.isDirty();
+        boolean partialRecovery = timelineModel.isRecoveredPartialLoad();
+
+        if ((dirty || partialRecovery) && dialogManager != null) {
+            dialogManager.showOpenProjectConfirm(
+                    currentBinding.displayName(),
+                    source.getFileName() != null ? source.getFileName().toString() : source.toString(),
+                    partialRecovery,
+                    () -> {
+                        // 保存并继续：检查真实保存结果；失败必须中止切换（Task F.1）
+                        if (timelineModel.isRecoveredPartialLoad()) {
+                            timelineModel.authorizeRecoveredOverwrite();
+                        }
+                        if (!timelineModel.save()) {
+                            ContainerStatusFeedback.show("保存当前修改失败，已取消打开新工程");
+                            return;
+                        }
+                        if (timelinePanel != null) {
+                            timelinePanel.clearDirty();
+                        }
+                        executeProjectSwitch(source, capturedSession);
+                    },
+                    () -> {
+                        // 不保存 / 保留备份并继续：事务提交阶段会在 .tx 备份原主文件，不会破坏损坏备份
+                        executeProjectSwitch(source, capturedSession);
+                    },
+                    () -> {
+                        // 取消：不修改当前工作区、dirty 与 SAVE_GUARD
+                        ContainerStatusFeedback.show("已取消打开项目");
+                    }
+            );
+            return true;
+        }
+
+        return executeProjectSwitch(source, capturedSession);
+    }
+
+    private boolean executeProjectSwitch(Path source, DialogSessionSnapshot capturedSession) {
+        if (VideoExportManager.getInstance().isExporting()) {
+            ContainerStatusFeedback.show("视频导出中，已取消加载项目");
+            return false;
+        }
+        ProjectWorldBinding.Binding currentBinding = ProjectWorldBinding.captureCurrent();
+        if (capturedSession != null && !capturedSession.isStillValid(timelineModel, currentBinding, commandSessionId)) {
+            LOGGER.warn("[Project] 确认后会话已过期，取消工程切换");
+            ContainerStatusFeedback.show("工作区状态已变化，已取消工程切换");
+            return false;
+        }
+
+        cancelPendingRecoveredSave();
+        ContainerManager containerManager = DirectorServices.get().containers();
+        Path worldSavePath = WorldIdentifier.getWorldSavePath();
+        Path worldDirectorDir = worldSavePath != null ? worldSavePath.resolve("director") : null;
+
+        Runnable workspaceCleanup = () -> {
+            try {
+                DirectorServices.get().containerTimeline().remapContainerReferences();
+            } catch (Exception ignored) {
+            }
+            if (timelinePanel != null) {
+                timelinePanel.onProjectSwitchedCleanup();
+            }
+        };
+
+        var result = DirectorProjectArchive.loadArchive(
+                source,
+                timelineModel,
+                timelineModel.getViewportState(),
+                containerManager,
+                currentBinding,
+                worldDirectorDir,
+                workspaceCleanup,
+                DirectorProjectArchive.ArchiveLimits.DEFAULT,
+                ProjectLoadTransaction.CommitHooks.NOOP);
+
+        if (!result.success()) {
+            ContainerStatusFeedback.show("打开项目失败：" + result.errorMessage());
+            return false;
+        }
+
+        if (result.standaloneJson()) {
+            ContainerStatusFeedback.show("已导入独立时间线：" + source.getFileName()
+                    + "（" + result.trackCount() + " 轨道；仅导入时间线，当前世界容器保持不变）");
+        } else {
+            ContainerStatusFeedback.show("已加载世界关联工程快照：" + source.getFileName()
+                    + "（" + result.trackCount() + " 轨道 / " + result.containerCount() + " 容器）");
+        }
+        return true;
     }
 
     @Override
@@ -201,8 +368,15 @@ public final class ProjectCommandsImpl implements ProjectCommands {
         cancelPendingRecoveredSave();
     }
 
+    long commandSessionIdForTests() {
+        return commandSessionId;
+    }
+
     private void performSave() {
         if (timelineModel.save()) {
+            if (timelinePanel != null) {
+                timelinePanel.clearDirty();
+            }
             ContainerStatusFeedback.show("项目已保存");
             LOGGER.info("[Project] 项目已保存");
         } else {
@@ -217,14 +391,27 @@ public final class ProjectCommandsImpl implements ProjectCommands {
             ContainerStatusFeedback.show("视频导出中，无法另存为项目");
             return;
         }
+        if (ProjectLoadTransaction.isTransactionActive()) {
+            ContainerStatusFeedback.show("工程切换事务正在进行中，无法另存为");
+            return;
+        }
         if (timelineModel == null) {
             LOGGER.warn("[Project] TimelineModel 不可用，无法另存为项目");
+            return;
+        }
+        ProjectWorldBinding.Binding initialBinding = ProjectWorldBinding.captureCurrent();
+        if (!initialBinding.reliable()) {
+            ContainerStatusFeedback.show("无法导出工程快照：" + initialBinding.unreliableReason());
             return;
         }
         if (!FILE_DIALOG_OPEN.compareAndSet(false, true)) {
             return;
         }
+
+        DialogSessionSnapshot capturedSession = DialogSessionSnapshot.capture(
+                timelineModel, initialBinding, commandSessionId);
         String defaultPath = resolveDefaultProjectDir(true);
+
         Thread picker = new Thread(() -> {
             String chosen = null;
             Throwable pickerError = null;
@@ -245,32 +432,49 @@ public final class ProjectCommandsImpl implements ProjectCommands {
 
             final String selectedPath = chosen;
             final Throwable error = pickerError;
-            runOnClientThread(() -> {
-                if (error != null) {
-                    LOGGER.warn("[Project] 打开保存对话框失败: {}", error.getMessage());
-                    ContainerStatusFeedback.show("无法打开保存对话框：" + error.getMessage());
-                    return;
-                }
-                if (selectedPath == null || selectedPath.isBlank()) {
-                    return;
-                }
-                if (VideoExportManager.getInstance().isExporting()) {
-                    ContainerStatusFeedback.show("视频导出中，已取消另存为");
-                    return;
-                }
-                Path target = Paths.get(selectedPath.trim());
-                var result = DirectorProjectArchive.saveArchive(
-                        target, timelineModel, timelineModel.getViewportState(), DirectorServices.get().containers());
-                if (result.success()) {
-                    ContainerStatusFeedback.show("项目已另存为：" + result.savedPath().getFileName()
-                            + "（" + result.trackCount() + " 轨道 / " + result.containerCount() + " 容器）");
-                } else {
-                    ContainerStatusFeedback.show("另存为失败：" + result.errorMessage());
-                }
-            });
+            runOnClientThread(() -> handleSaveProjectAsSelection(selectedPath, error, capturedSession));
         }, "director-save-project-as-dialog");
         picker.setDaemon(true);
         picker.start();
+    }
+
+    boolean handleSaveProjectAsSelection(String selectedPath, Throwable pickerError, DialogSessionSnapshot capturedSession) {
+        if (pickerError != null) {
+            LOGGER.warn("[Project] 打开保存对话框失败: {}", pickerError.getMessage());
+            ContainerStatusFeedback.show("无法打开保存对话框：" + pickerError.getMessage());
+            return false;
+        }
+        if (selectedPath == null || selectedPath.isBlank()) {
+            return false;
+        }
+        if (VideoExportManager.getInstance().isExporting()) {
+            ContainerStatusFeedback.show("视频导出中，已取消另存为");
+            return false;
+        }
+        ProjectWorldBinding.Binding currentBinding = ProjectWorldBinding.captureCurrent();
+        if (capturedSession == null || !capturedSession.isStillValid(timelineModel, currentBinding, commandSessionId)) {
+            LOGGER.warn("[Project] 忽略过期的另存为对话框回调（世界、会话、工程代次或界面状态已变化）");
+            ContainerStatusFeedback.show("已忽略过期的另存为操作（工作区状态已变化）");
+            return false;
+        }
+
+        Path target = Paths.get(selectedPath.trim());
+        var result = DirectorProjectArchive.saveArchive(
+                target,
+                timelineModel,
+                timelineModel.getViewportState(),
+                DirectorServices.get().containers(),
+                currentBinding,
+                DirectorProjectArchive.ArchiveLimits.DEFAULT);
+        if (result.success()) {
+            ContainerStatusFeedback.show("已导出世界关联工程快照：" + result.savedPath().getFileName()
+                    + "（" + result.trackCount() + " 轨道 / " + result.containerCount()
+                    + " 容器；不含世界地形与完整演员资产库）");
+            return true;
+        } else {
+            ContainerStatusFeedback.show("另存为失败：" + result.errorMessage());
+            return false;
+        }
     }
 
     private static void runOnClientThread(Runnable action) {

@@ -65,7 +65,7 @@ public final class UICommandFacadeImpl implements UICommandFacade {
             }
         }
 
-        this.projectCommands = new ProjectCommandsImpl(timelineModel, dialogManager, exportVideoAction);
+        this.projectCommands = new ProjectCommandsImpl(timelineModel, dialogManager, exportVideoAction, timelinePanel);
         this.timelineCommands = new TimelineCommandsImpl(timelinePanel, timelineModel, dialogManager);
         this.playbackCommands = new PlaybackCommandsImpl(timelineModel);
         this.cameraCommands = new CameraCommandsImpl(timelineModel);

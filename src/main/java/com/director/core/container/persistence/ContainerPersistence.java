@@ -96,8 +96,17 @@ public final class ContainerPersistence {
     }
 
     /**
+     * 工程包容器字节流严格校验结果（纯只读）。
+     */
+    public record ArchiveValidation(
+            int containerCount,
+            Set<UUID> containerIds,
+            Set<String> dimensionKeys
+    ) {}
+
+    /**
      * 将当前内存中的全部容器编码为压缩 NBT 字节流，供 {@code .director} 工程包另存为使用。
-     * 不修改当前世界的磁盘容器存档。
+     * 不修改当前世界的磁盘容器存档；与加载端对称执行解码预算校验。
      */
     public static byte[] exportToBytes(ContainerManager manager) throws java.io.IOException {
         if (manager == null) {
@@ -112,6 +121,7 @@ public final class ContainerPersistence {
         for (Container c : ordered) {
             list.add(compoundForSave(c));
         }
+        validateDecodeBudget(list);
         root.put("containers", list);
         var baos = new java.io.ByteArrayOutputStream();
         NbtIo.writeCompressed(root, baos);
@@ -119,17 +129,136 @@ public final class ContainerPersistence {
     }
 
     /**
+     * 将容器管理器原子保存到显式目标路径（供协调事务提交与回滚使用）。
+     */
+    public static void saveToFile(ContainerManager manager, Path targetFile) throws java.io.IOException {
+        Objects.requireNonNull(targetFile, "targetFile");
+        Path absoluteTarget = targetFile.toAbsolutePath().normalize();
+        if (absoluteTarget.getParent() != null && !Files.exists(absoluteTarget.getParent())) {
+            Files.createDirectories(absoluteTarget.getParent());
+        }
+        List<Container> ordered = manager == null ? List.of() : collectContainersInHierarchyOrder(manager);
+        encodeDirtyWithinBudget(ordered, -1L);
+        NbtCompound root = new NbtCompound();
+        root.putInt("schemaVersion", SCHEMA_VERSION);
+        root.putLong("timestamp", System.currentTimeMillis());
+        NbtList list = new NbtList();
+        for (Container c : ordered) {
+            list.add(compoundForSave(c));
+        }
+        root.put("containers", list);
+        writeVerified(absoluteTarget, root);
+        pendingAutoSave = false;
+    }
+
+    /**
      * 校验压缩 NBT 字节流并返回解码结果（纯只读，不修改当前 ContainerManager）。
      */
     public static int validateArchiveBytes(byte[] bytes) throws java.io.IOException {
+        return validateArchiveBytesStrict(bytes, MAX_TRACKED_NBT_BYTES).containerCount();
+    }
+
+    /**
+     * 严格校验工程包容器压缩 NBT（ARC-05 / ARC-07 / ARC-09）：
+     * <ul>
+     *   <li>校验 NBT 解码追踪预算与容器/方块数量预算；</li>
+     *   <li>拒绝重复容器 ID（不允许静默重分配）；</li>
+     *   <li>拒绝非法父引用（悬空父节点、自引用或环）；</li>
+     *   <li>拒绝非法或无法解析的方块状态 ID（不静默回退为空气）；</li>
+     *   <li>收集全部容器 ID 与空间维度键供工程包一致性校验。</li>
+     * </ul>
+     */
+    public static ArchiveValidation validateArchiveBytesStrict(byte[] bytes, long maxTrackedNbtBytes)
+            throws java.io.IOException {
         if (bytes == null || bytes.length == 0) {
-            return 0;
+            return new ArchiveValidation(0, Set.of(), Set.of());
         }
+        long trackerBudget = maxTrackedNbtBytes > 0 ? maxTrackedNbtBytes : MAX_TRACKED_NBT_BYTES;
         NbtCompound root = NbtIo.readCompressed(
                 new java.io.ByteArrayInputStream(bytes),
-                NbtSizeTracker.of(MAX_TRACKED_NBT_BYTES));
-        DecodedContainers decoded = decodeContainers(containerList(root));
-        return decoded.orderedContainers().size();
+                NbtSizeTracker.of(trackerBudget));
+        NbtList list = containerList(root);
+        validateDecodeBudget(list);
+        validateArchiveRawEntries(list);
+        DecodedContainers decoded = decodeContainers(list);
+        if (decoded.repairedDuplicateIds() > 0) {
+            throw new IllegalArgumentException("工程包包含 " + decoded.repairedDuplicateIds() + " 个重复容器 ID，已拒绝加载");
+        }
+        if (decoded.isolatedParentReferences() > 0) {
+            throw new IllegalArgumentException("工程包包含非法容器父级引用，已拒绝加载");
+        }
+        Set<UUID> ids = new LinkedHashSet<>();
+        Set<String> dims = new LinkedHashSet<>();
+        for (Container c : decoded.orderedContainers()) {
+            ids.add(c.getId());
+            if (c.getLevelKey() != null && c.getLevelKey().getValue() != null) {
+                dims.add(c.getLevelKey().getValue().toString());
+            }
+        }
+        return new ArchiveValidation(
+                decoded.orderedContainers().size(),
+                Collections.unmodifiableSet(ids),
+                Collections.unmodifiableSet(dims));
+    }
+
+    private static void validateArchiveRawEntries(NbtList list) {
+        Map<UUID, UUID> parentMap = new LinkedHashMap<>();
+        Set<UUID> seenIds = new LinkedHashSet<>();
+        boolean registryReady = false;
+        try {
+            registryReady = Registries.BLOCK != null && Registries.BLOCK.size() > 0;
+        } catch (Throwable ignored) {
+            registryReady = false;
+        }
+
+        for (int i = 0; i < list.size(); i++) {
+            final int idx = i;
+            NbtCompound tag = list.getCompound(i).orElseThrow(
+                    () -> new IllegalArgumentException("容器条目 " + idx + " 格式无效"));
+            UUID id = tag.getIntArray("id").map(Uuids::toUuid).orElseThrow(
+                    () -> new IllegalArgumentException("容器条目 " + idx + " 缺少合法 UUID"));
+            if (!seenIds.add(id)) {
+                throw new IllegalArgumentException("工程包包含重复容器 ID: " + id);
+            }
+            tag.getIntArray("parent").map(Uuids::toUuid).ifPresent(parentId -> parentMap.put(id, parentId));
+
+            if (tag.contains("snapshots")) {
+                NbtList snaps = tag.getList("snapshots").orElseGet(NbtList::new);
+                for (int s = 0; s < snaps.size(); s++) {
+                    NbtCompound snap = snaps.getCompound(s).orElse(null);
+                    if (snap == null) continue;
+                    NbtCompound stateTag = snap.getCompound("state").orElse(null);
+                    String blockName = stateTag != null ? stateTag.getString("name", "") : "";
+                    Identifier blockId = Identifier.tryParse(blockName);
+                    if (blockId == null || blockName.isBlank()) {
+                        throw new IllegalArgumentException("容器快照包含非法方块状态名称: '" + blockName + "'");
+                    }
+                    if (registryReady && !"minecraft:air".equals(blockId.toString()) && !Registries.BLOCK.containsId(blockId)) {
+                        throw new IllegalArgumentException("工程包包含当前运行环境无法解析的方块状态（缺少对应模组/注册表项）: " + blockId);
+                    }
+                }
+            }
+        }
+
+        // 检查父级引用是否存在悬空、自引用或循环
+        for (Map.Entry<UUID, UUID> entry : parentMap.entrySet()) {
+            UUID childId = entry.getKey();
+            UUID parentId = entry.getValue();
+            if (!seenIds.contains(parentId)) {
+                throw new IllegalArgumentException("容器 " + childId + " 引用了不存在的父容器: " + parentId);
+            }
+            if (childId.equals(parentId)) {
+                throw new IllegalArgumentException("容器层级存在自引用: " + childId);
+            }
+            Set<UUID> visited = new HashSet<>();
+            UUID cursor = childId;
+            while (cursor != null) {
+                if (!visited.add(cursor)) {
+                    throw new IllegalArgumentException("容器层级存在循环引用: " + cursor);
+                }
+                cursor = parentMap.get(cursor);
+            }
+        }
     }
 
     /**
@@ -153,6 +282,28 @@ public final class ContainerPersistence {
             loading = false;
         }
         return decoded.orderedContainers().size();
+    }
+
+    /**
+     * 完整替换语义的容器导入（ARC-02）：
+     * 当 {@code bytes} 为空时清空当前 {@code ContainerManager}（在 {@code loading=true} 下不修改世界方块）；
+     * 非空时解码并整体替换。
+     */
+    public static int importFromBytesOrClear(byte[] bytes, ContainerManager manager) throws java.io.IOException {
+        if (manager == null) {
+            return 0;
+        }
+        if (bytes == null || bytes.length == 0) {
+            clearEncodedCache();
+            loading = true;
+            try {
+                manager.clear();
+            } finally {
+                loading = false;
+            }
+            return 0;
+        }
+        return importFromBytes(bytes, manager);
     }
 
     /**

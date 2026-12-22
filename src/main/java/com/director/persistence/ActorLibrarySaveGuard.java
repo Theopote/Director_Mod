@@ -11,6 +11,7 @@ public final class ActorLibrarySaveGuard {
 
     public void loaded(Path file) { failed.remove(file.toAbsolutePath().normalize()); }
     public void loadFailed(Path file) { failed.add(file.toAbsolutePath().normalize()); }
+    public boolean isBlocked(Path file) { return file != null && failed.contains(file.toAbsolutePath().normalize()); }
 
     public void requireWritable(Path file) throws IOException {
         if (failed.contains(file.toAbsolutePath().normalize()))

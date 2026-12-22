@@ -198,6 +198,7 @@ public class WorldIdentifier {
         cachedWorldId = null;
         cachedWorldKey = null;
         cachedWorldSavePath = null;
+        com.director.persistence.ProjectWorldBinding.rotateSessionToken();
         LOGGER.debug("[WorldIdentifier] 世界标识缓存已清除");
     }
 

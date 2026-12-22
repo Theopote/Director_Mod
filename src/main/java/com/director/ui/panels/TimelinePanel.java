@@ -576,6 +576,24 @@ public class TimelinePanel extends AbstractPanel
         autoSave.markDirty();
     }
 
+    /** 当前工作区是否存在未保存的时间线修改。 */
+    public boolean isDirty() {
+        return autoSave.isDirty();
+    }
+
+    /** 工程已成功落盘或完成安全切换后清除 dirty 状态。 */
+    public void clearDirty() {
+        autoSave.clearDirty();
+    }
+
+    /**
+     * 工程正式切换成功后复用既有清理逻辑，清理旧工程的拖拽、剪贴板、撤销栈、选中与演员临时态（Task H）。
+     */
+    public void onProjectSwitchedCleanup() {
+        clearWorkspaceEditingState();
+        autoSave.clearDirty();
+    }
+
     /**
      * 重置时间线与容器关联（供菜单项“新建动画”调用）
      */

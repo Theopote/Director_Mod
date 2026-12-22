@@ -1111,8 +1111,39 @@ public class TimelineModelPersistence {
         restoreDTO(dto, liveModel, viewportState, false, () -> {});
     }
 
+    /**
+     * 纯暂存解码与严格校验（ARC-03 / ARC-NEW-03 / ARC-04）：
+     * <ul>
+     *   <li>仅构建独立的暂存 {@link TimelineModel}，绝不触碰实时模型或全局运行时服务；</li>
+     *   <li>不触发 {@code WorldFocusService.onProjectSwitched()}、不绑定真实音频 hook、不修改 {@code SAVE_GUARD}；</li>
+     *   <li>严格拒绝未知轨道、未知/损坏演员片段、非法片段范围及重复容器动画片段。</li>
+     * </ul>
+     */
+    public static TimelineModel decodeToStagingStrict(TimelineDTO dto) {
+        if (dto == null) {
+            throw new IllegalArgumentException("时间线 DTO 不能为空");
+        }
+        if (hasUnknownActorClips(dto)) {
+            throw new IllegalArgumentException("工程包含未知或损坏的演员片段，已拒绝加载以防止静默丢失数据");
+        }
+        TimelineModel staging = new TimelineModel(new TimelineViewportState(), false);
+        staging.setSuppressPersistenceWrites(true);
+        restoreDTOInternal(dto, staging, staging.getViewportState(), false, () -> {}, false);
+        var dupConflicts = staging.findDuplicateContainerClipConflicts();
+        if (!dupConflicts.isEmpty()) {
+            throw new IllegalArgumentException("工程包含 " + dupConflicts.size() + " 个容器的重复动画片段冲突，已拒绝加载");
+        }
+        return staging;
+    }
+
     private static void restoreDTO(TimelineDTO dto, TimelineModel liveModel, TimelineViewportState viewportState,
                                    boolean recoverTracks, Runnable preserveOriginal) {
+        restoreDTOInternal(dto, liveModel, viewportState, recoverTracks, preserveOriginal, true);
+    }
+
+    private static void restoreDTOInternal(TimelineDTO dto, TimelineModel liveModel, TimelineViewportState viewportState,
+                                           boolean recoverTracks, Runnable preserveOriginal,
+                                           boolean notifyGlobalServices) {
         if (dto == null) {
             throw new IllegalArgumentException("时间线 DTO 不能为空");
         }
@@ -1812,9 +1843,11 @@ public class TimelineModelPersistence {
             preserveOriginal.run();
         }
         liveModel.commitRestoredState(model, viewportState);
-        com.director.client.focus.WorldFocusService.getInstance().onProjectSwitched();
+        if (notifyGlobalServices) {
+            com.director.client.focus.WorldFocusService.getInstance().onProjectSwitched();
+        }
         var duplicateContainerConflicts = liveModel.findDuplicateContainerClipConflicts();
-        if (!duplicateContainerConflicts.isEmpty()) {
+        if (notifyGlobalServices && !duplicateContainerConflicts.isEmpty()) {
             LOGGER.error("[TimelineModelPersistence] 检测到历史工程存在 {} 个容器的重复动画片段冲突，已保留全部数据并暂停冲突容器的动画控制，请手动删除多余片段: {}",
                     duplicateContainerConflicts.size(),
                     duplicateContainerConflicts.keySet());
@@ -1822,7 +1855,7 @@ public class TimelineModelPersistence {
                     "检测到历史工程中 " + duplicateContainerConflicts.size()
                             + " 个容器存在多个动画片段冲突，已暂停控制直至删除多余片段");
         }
-        if (skippedActorClips > 0) {
+        if (notifyGlobalServices && skippedActorClips > 0) {
             var client = net.minecraft.client.MinecraftClient.getInstance();
             final int count = skippedActorClips;
             if (client != null) client.execute(() -> {
@@ -1831,8 +1864,10 @@ public class TimelineModelPersistence {
             });
         }
         // 链接重建期间继续保持 suppressed，避免加载动作生成音频片段或事件。
-        audioHook.setTimelineModel(liveModel);
-        if (skippedTrackCount > 0) {
+        if (notifyGlobalServices) {
+            audioHook.setTimelineModel(liveModel);
+        }
+        if (notifyGlobalServices && skippedTrackCount > 0) {
             notifyTrackRecovery(skippedTrackCount);
         }
         } finally {
@@ -2634,6 +2669,23 @@ public class TimelineModelPersistence {
             SAVE_GUARD.loaded(timelineFile);
         }
     }
+
+    /** 查询指定时间线文件当前是否处于 SAVE_GUARD 写保护状态。 */
+    public static boolean isSaveGuardBlocked(Path timelineFile) {
+        return SAVE_GUARD.isBlocked(timelineFile);
+    }
+
+    /** 恢复指定时间线文件的 SAVE_GUARD 状态（供事务回滚或异常退出恢复使用）。 */
+    public static void setSaveGuardBlocked(Path timelineFile, boolean blocked) {
+        if (timelineFile == null) {
+            return;
+        }
+        if (blocked) {
+            SAVE_GUARD.loadFailed(timelineFile);
+        } else {
+            SAVE_GUARD.loaded(timelineFile);
+        }
+    }
     
     /**
      * 从文件加载 TimelineModel（按世界）。读取、解析或校验失败会向调用方抛出异常，
@@ -2650,6 +2702,9 @@ public class TimelineModelPersistence {
 
     /** 显式文件入口，供持久化回归测试在不依赖当前世界目录的情况下验证加载原子性。 */
     static Instant loadFromFile(TimelineModel model, TimelineViewportState viewportState, Path timelineFile) {
+        if (timelineFile != null && timelineFile.getParent() != null) {
+            com.director.persistence.ProjectLoadTransaction.recoverIncompleteTransaction(timelineFile.getParent());
+        }
         if (timelineFile == null || !Files.exists(timelineFile)) {
             LOGGER.info("[TimelineModelPersistence] 时间线数据文件不存在，使用默认数据: {}", timelineFile);
             return null;

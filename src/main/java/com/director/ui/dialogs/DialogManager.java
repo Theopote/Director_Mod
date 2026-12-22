@@ -37,6 +37,18 @@ public class DialogManager {
     /** Tracks whether the modal is currently open (title-bar / Esc may flip this). */
     private final ImBoolean recoveredSavePopupOpen = new ImBoolean(false);
 
+    // 打开工程前的未保存修改 / 部分恢复确认弹窗（Task F.1）
+    private boolean showOpenProjectConfirm = false;
+    private boolean openProjectAwaitingDecision = false;
+    private boolean openProjectOpenRequested = false;
+    private final ImBoolean openProjectPopupOpen = new ImBoolean(false);
+    private String openProjectTargetName = "";
+    private String openProjectWorldName = "";
+    private boolean openProjectInPartialRecovery = false;
+    private Runnable openProjectSaveAndContinueCallback;
+    private Runnable openProjectDiscardAndContinueCallback;
+    private Runnable openProjectCancelCallback;
+
     private final ImString saveLayoutNameBuffer = new ImString("", 256);
     private final List<String> loadLayoutPresets = new ArrayList<>();
     private TimelineSettingsDraft timelineSettingsDraft;
@@ -204,6 +216,7 @@ public class DialogManager {
         }
         renderNewAnimationDialog();
         renderRecoveredSaveConfirmDialog();
+        renderOpenProjectConfirmDialog();
 
         // ImGui 的 Esc/窗口关闭按钮会直接修改 p_open，此时同样丢弃未提交草稿。
         if (!showSettingsDialog.get()) {
@@ -693,6 +706,129 @@ public class DialogManager {
         } else if (recoveredSaveAwaitingDecision && !recoveredSaveOpenRequested && !recoveredSavePopupOpen.get()) {
             // Esc / title-bar close: popup gone without our buttons; cancel once.
             onRecoveredSaveCancel();
+        }
+    }
+
+    public void showOpenProjectConfirm(String currentWorldName,
+                                       String targetFileName,
+                                       boolean inPartialRecovery,
+                                       Runnable onSaveAndContinue,
+                                       Runnable onDiscardAndContinue,
+                                       Runnable onCancel) {
+        this.openProjectWorldName = currentWorldName != null ? currentWorldName : "Minecraft World";
+        this.openProjectTargetName = targetFileName != null ? targetFileName : "";
+        this.openProjectInPartialRecovery = inPartialRecovery;
+        this.openProjectSaveAndContinueCallback = onSaveAndContinue;
+        this.openProjectDiscardAndContinueCallback = onDiscardAndContinue;
+        this.openProjectCancelCallback = onCancel;
+        this.showOpenProjectConfirm = true;
+        this.openProjectAwaitingDecision = true;
+        this.openProjectOpenRequested = true;
+        this.openProjectPopupOpen.set(true);
+    }
+
+    public void closeOpenProjectConfirm() {
+        showOpenProjectConfirm = false;
+        openProjectOpenRequested = false;
+        openProjectPopupOpen.set(false);
+        openProjectSaveAndContinueCallback = null;
+        openProjectDiscardAndContinueCallback = null;
+        openProjectCancelCallback = null;
+    }
+
+    public boolean isOpenProjectConfirmPending() {
+        return openProjectAwaitingDecision;
+    }
+
+    /** 生产路径测试辅助：触发“保存并继续”。 */
+    public void confirmOpenProjectSaveForTests() {
+        onOpenProjectDecision(openProjectSaveAndContinueCallback);
+    }
+
+    /** 生产路径测试辅助：触发“不保存 / 备份并继续”。 */
+    public void confirmOpenProjectDiscardForTests() {
+        onOpenProjectDecision(openProjectDiscardAndContinueCallback);
+    }
+
+    /** 生产路径测试辅助：触发“取消”。 */
+    public void cancelOpenProjectForTests() {
+        onOpenProjectDecision(openProjectCancelCallback);
+    }
+
+    private void onOpenProjectDecision(Runnable callback) {
+        if (!openProjectAwaitingDecision) {
+            closeOpenProjectConfirm();
+            return;
+        }
+        openProjectAwaitingDecision = false;
+        Runnable action = callback;
+        closeOpenProjectConfirm();
+        if (action != null) {
+            action.run();
+        }
+    }
+
+    private void renderOpenProjectConfirmDialog() {
+        if (!showOpenProjectConfirm && !openProjectPopupOpen.get() && !openProjectAwaitingDecision) {
+            return;
+        }
+        String title = openProjectInPartialRecovery
+                ? "当前工程处于部分恢复保护状态###OpenProjectConfirm"
+                : "当前工程有未保存的修改###OpenProjectConfirm";
+        if (openProjectOpenRequested) {
+            ImGui.openPopup(title);
+            openProjectOpenRequested = false;
+        }
+        ImGui.setNextWindowSize(490, 230);
+        if (ImGui.beginPopupModal(title, openProjectPopupOpen, ImGuiWindowFlags.AlwaysAutoResize)) {
+            try {
+                if (openProjectInPartialRecovery) {
+                    UITheme.colored(UITheme.Semantic.DANGER,
+                            Icons.WARNING + " 当前工作区处于损坏数据恢复保护状态（SAVE_GUARD 已锁定）");
+                    ImGui.spacing();
+                    ImGui.textWrapped("打开其他工程将替换当前工作区。原始损坏文件的恢复备份将被保留；您可以先确认覆盖保存，或直接保留备份后切换，或取消操作。");
+                } else {
+                    UITheme.colored(UITheme.Semantic.WARNING,
+                            Icons.WARNING + " 当前工程有未保存的修改");
+                    ImGui.spacing();
+                    ImGui.textWrapped("打开其他工程将替换当前工作区。是否保存当前修改后继续？");
+                }
+                ImGui.spacing();
+                ImGui.textDisabled("当前工作区：" + openProjectWorldName);
+                ImGui.textDisabled("即将打开：" + openProjectTargetName);
+                ImGui.spacing();
+                ImGui.separator();
+                ImGui.spacing();
+
+                if (ImGui.button("取消", 110, UITheme.Spacing.BUTTON_HEIGHT)) {
+                    try {
+                        onOpenProjectDecision(openProjectCancelCallback);
+                    } finally {
+                        ImGui.closeCurrentPopup();
+                    }
+                }
+                ImGui.sameLine();
+                String discardLabel = openProjectInPartialRecovery ? "保留备份并切换" : "不保存";
+                if (ImGui.button(discardLabel, 130, UITheme.Spacing.BUTTON_HEIGHT)) {
+                    try {
+                        onOpenProjectDecision(openProjectDiscardAndContinueCallback);
+                    } finally {
+                        ImGui.closeCurrentPopup();
+                    }
+                }
+                ImGui.sameLine();
+                if (ImGui.button("保存并继续", 130, UITheme.Spacing.BUTTON_HEIGHT)) {
+                    try {
+                        onOpenProjectDecision(openProjectSaveAndContinueCallback);
+                    } finally {
+                        ImGui.closeCurrentPopup();
+                    }
+                }
+            } finally {
+                ImGui.endPopup();
+            }
+        } else if (openProjectAwaitingDecision && !openProjectOpenRequested && !openProjectPopupOpen.get()) {
+            onOpenProjectDecision(openProjectCancelCallback);
         }
     }
 

@@ -46,7 +46,17 @@ class DirectorProjectArchiveTest {
 
     @AfterEach
     void tearDown() {
+        ProjectWorldBinding.overrideForTesting(null);
         PersistenceSaveStatus.resetForTests();
+    }
+
+    @org.junit.jupiter.api.BeforeEach
+    void setUpBinding() {
+        ProjectWorldBinding.overrideForTesting(ProjectWorldBinding.Binding.reliable(
+                "world-uuid:11111111-1111-1111-1111-111111111111",
+                "minecraft:overworld",
+                "TestWorld",
+                "session-director-archive-test"));
     }
 
     private TimelineModel newOfflineModel() {
