@@ -166,6 +166,11 @@ public class DialogManager {
         onNewAnimationConfirm();
     }
 
+    /** 捕获当前已绑定的新建工作区重置回调（C-P03：链式操作在打开弹窗时即固定原始回调，避免后续被替换）。 */
+    public Runnable captureNewAnimationConfirmCallback() {
+        return newAnimationConfirmCallback;
+    }
+
     public void showRecoveredSaveConfirm() {
         showRecoveredSaveConfirm = true;
         recoveredSaveAwaitingDecision = true;

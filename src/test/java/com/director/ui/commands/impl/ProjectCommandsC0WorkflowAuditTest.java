@@ -62,10 +62,10 @@ class ProjectCommandsC0WorkflowAuditTest {
         PersistenceSaveStatus.resetForTests();
     }
 
-    // ==================== C-P01 [AUDIT REPRODUCTION]: 另存为成功后忽略工作区保存失败返回值并执行 continuation ====================
+    // ==================== C-P01 [REGRESSION C.0.1 FIXED]: 另存为后工作区保存失败必须中止 continuation ====================
 
     @Test
-    void cP01_saveAsIgnoresWorkspaceContainerSaveFailureAndStillRunsContinuation_reproducesCP01() throws Exception {
+    void cP01_saveAsAbortsContinuationWhenWorkspaceContainerSaveFails_fixedInC01() throws Exception {
         Path worldDir = tempDir.resolve("cp01_world");
         Path containersBlockedDir = worldDir.resolve("director").resolve("containers.dat");
         Files.createDirectories(containersBlockedDir); // Directory blocks workspace containers.dat save!
@@ -86,19 +86,21 @@ class ProjectCommandsC0WorkflowAuditTest {
         boolean saveAsOk = cmds.handleSaveProjectAsSelection(
                 exportedArchive.toString(), null, snap, () -> continuationRan[0] = true);
 
-        // [AUDIT REPRODUCTION C-P01]: .director succeeded, workspace containers.dat save FAILED,
-        // yet handleSaveProjectAsSelection returned true AND executed continuation without checking workspace save result!
-        assertTrue(saveAsOk);
+        // [C-P01 FIXED]: .director archive is preserved, workspace failure is retained, and continuation MUST NOT execute!
+        assertFalse(saveAsOk, "[C-P01] Partial workspace save failure must return false");
+        assertTrue(Files.isRegularFile(exportedArchive), "[C-P01] Validly exported .director must not be deleted");
         assertTrue(PersistenceSaveStatus.hasFailure(PersistenceSaveStatus.Domain.CONTAINER),
-                "Workspace container save actually failed");
-        assertTrue(continuationRan[0],
-                "[AUDIT REPRODUCTION C-P01] Continuation still executed despite workspace container save failure");
+                "[C-P01] Workspace container save failure must remain observable");
+        assertTrue(ContainerPersistence.isPendingAutoSave(),
+                "[C-P01] Failed container domain must retain pendingAutoSave dirty state");
+        assertFalse(continuationRan[0],
+                "[C-P01] Continuation MUST NOT execute when workspace container save fails");
     }
 
-    // ==================== C-P02 [AUDIT REPRODUCTION, P0]: 链式另存为允许覆盖即将打开的目标工程 B.director ====================
+    // ==================== C-P02 [REGRESSION C.0.1 FIXED, P0]: 完整生产链拦截覆盖即将打开的目标工程 B.director ====================
 
     @Test
-    void cP02_chainedSaveAsCanOverwriteTargetProjectBBeingOpened_reproducesCP02() throws Exception {
+    void cP02_chainedSaveAsBlocksOverwritingTargetProjectBBeingOpened_fixedInC01() throws Exception {
         Path worldDir = tempDir.resolve("cp02_world");
         Files.createDirectories(worldDir.resolve("director"));
         WorldIdentifier.overrideWorldSavePathForTesting(worldDir);
@@ -111,6 +113,7 @@ class ProjectCommandsC0WorkflowAuditTest {
         assertTrue(DirectorProjectArchive.saveArchive(
                 targetB, seedB, seedB.getViewportState(), new ContainerManager(),
                 WORLD_A_OW, DirectorProjectArchive.ArchiveLimits.DEFAULT).success());
+        byte[] originalBytesB = Files.readAllBytes(targetB);
 
         // Live unarchived project A (duration = 12s)
         TimelineModel liveA = new TimelineModel(new TimelineViewportState(), false);
@@ -120,19 +123,29 @@ class ProjectCommandsC0WorkflowAuditTest {
 
         DialogManager dialogs = new DialogManager();
         ProjectCommandsImpl cmds = new ProjectCommandsImpl(liveA, dialogs, () -> {});
+        cmds.setSuppressNativeSaveDialogForTests(true);
         var snap = ProjectCommandsImpl.DialogSessionSnapshot.capture(liveA, WORLD_A_OW, cmds.commandSessionIdForTests());
 
-        // User chooses targetB as the Save-As path during chained save -> currently NOT blocked!
-        assertTrue(cmds.handleSaveProjectAsSelection(targetB.toString(), null, snap, () -> {}),
-                "[AUDIT REPRODUCTION C-P02] Chained Save-As allowed overwriting target B.director with Project A");
+        // Full production chain: open B.director -> confirm Save As -> capture ChainedSaveOperation carrying protectedTargetPath=B
+        assertTrue(cmds.handleOpenProjectSelection(targetB.toString(), null, snap));
+        assertTrue(dialogs.isOpenProjectConfirmPending());
+        dialogs.confirmOpenProjectSaveForTests();
+        var chainedOp = cmds.pendingChainedSaveForTests();
+        assertNotNull(chainedOp, "Production confirm flow must arm ChainedSaveOperation with protectedTargetPath");
 
-        // Reload B.director -> Project B's 90s duration has been overwritten with Project A's 12s!
+        // User attempts to save A over B.director -> MUST be rejected!
+        assertFalse(cmds.handleSaveProjectAsSelection(targetB.toString(), null, snap, chainedOp),
+                "[C-P02] Chained Save-As must reject overwriting target B.director");
+        assertArrayEquals(originalBytesB, Files.readAllBytes(targetB),
+                "[C-P02] Target B.director raw bytes must remain 100% untouched");
+
+        // Reload B.director -> still 90s!
         TimelineModel verifyB = new TimelineModel(new TimelineViewportState(), false);
         verifyB.setSuppressPersistenceWrites(true);
         assertTrue(DirectorProjectArchive.loadArchive(
                 targetB, verifyB, verifyB.getViewportState(), new ContainerManager()).success());
-        assertEquals(12f, verifyB.getDuration(), 1e-4f,
-                "[AUDIT REPRODUCTION C-P02] Original target B.director (90s) was overwritten by Project A (12s)");
+        assertEquals(90f, verifyB.getDuration(), 1e-4f,
+                "[C-P02] Original target B.director (90s) must remain intact");
     }
 
     // ==================== C-P05 & 附加检查 [AUDIT REPRODUCTION]: 跨维度后返回静默恢复旧绑定 + 仅改时长判空 ====================

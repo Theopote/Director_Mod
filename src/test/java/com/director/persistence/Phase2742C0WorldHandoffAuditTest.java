@@ -28,11 +28,12 @@ import static org.junit.jupiter.api.Assertions.*;
  * Phase 2.7.4.2-C.0 (AUDIT ONLY — ZERO PRODUCTION CODE CHANGES):
  * 真实世界恢复任务所有权、工程交接冲突矩阵与 LC-F01 / LC-F02 审计复现测试。
  *
- * <p>测试分类标注：
+ * <p>测试分类标注（与 C.0 验收意见对齐）：
  * <ul>
- *   <li>{@code [PRODUCTION QUEUE]}：直接驱动生产类 {@link ContainerVisibilityService} 内部队列与状态。</li>
- *   <li>{@code [DATA / CONTRACT]}：验证事务边界、容器模型与恢复提交结果契约。</li>
- *   <li>真实 {@code ServerWorld.setBlockState} 与区块卸载行为在 C.0 报告中明确标注为 {@code MANUAL_REQUIRED}。</li>
+ *   <li>{@code [SUBMISSION STRUCTURE]}：{@code C0-T01/T03} 验证生产任务提交结构（不等于真实世界方块写入冲突复现）。</li>
+ *   <li>{@code [STATE CLEANUP]}：{@code C0-T11} 验证 {@code clearAll()} 状态清理（不等于半恢复真实方块永久残留复现）。</li>
+ *   <li>{@code [TRANSACTION MODEL ROLLBACK]}：{@code C0-T15} 验证事务模型回滚（不等于真实世界方块回滚验证）。</li>
+ *   <li>{@code [CONTRACT / LC-F02]}：{@code C0-T16} 复现恢复提交失败仍返回普通 {@code LoadResult.ok()}。</li>
  * </ul>
  */
 class Phase2742C0WorldHandoffAuditTest {

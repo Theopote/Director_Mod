@@ -32,8 +32,53 @@ public final class ProjectCommandsImpl implements ProjectCommands {
     private static final Logger LOGGER = LoggerFactory.getLogger(ProjectCommandsImpl.class);
     private static final AtomicBoolean FILE_DIALOG_OPEN = new AtomicBoolean(false);
     private static final AtomicLong INSTANCE_SESSION_SEQ = new AtomicLong(0);
+    private static final AtomicLong CHAINED_OP_SEQ = new AtomicLong(0);
     /** 当前会话中已打开或另存为的 .director 工程包绑定（按世界/维度/会话严格隔离，防止跨世界误写）。 */
     private static volatile ActiveProjectArchive activeProjectArchive = null;
+
+    /** 链式另存为后续操作类型（C-P03）。 */
+    public enum ChainedOperationKind {
+        NONE,
+        OPEN_PROJECT,
+        NEW_PROJECT
+    }
+
+    /**
+     * 绑定的链式保存操作上下文（C-P02 / C-P03）：
+     * 携带原始世界/维度/会话/工程代次/命令会话、受保护的目标路径以及一次性执行守卫。
+     */
+    static final class ChainedSaveOperation {
+        final long operationId;
+        final ChainedOperationKind kind;
+        final DialogSessionSnapshot session;
+        final Path protectedTargetPath;
+        final Runnable action;
+        final AtomicBoolean executed = new AtomicBoolean(false);
+
+        ChainedSaveOperation(long operationId,
+                             ChainedOperationKind kind,
+                             DialogSessionSnapshot session,
+                             Path protectedTargetPath,
+                             Runnable action) {
+            this.operationId = operationId;
+            this.kind = kind != null ? kind : ChainedOperationKind.NONE;
+            this.session = session;
+            this.protectedTargetPath = protectedTargetPath != null
+                    ? protectedTargetPath.toAbsolutePath().normalize()
+                    : null;
+            this.action = action;
+        }
+
+        boolean isStillActiveAndValid(TimelineModel model,
+                                      ProjectWorldBinding.Binding currentBinding,
+                                      long activeCommandSessionId,
+                                      long currentActiveOpId) {
+            return !executed.get()
+                    && operationId == currentActiveOpId
+                    && session != null
+                    && session.isStillValid(model, currentBinding, activeCommandSessionId);
+        }
+    }
 
     /** 当前激活的 .director 工程包绑定信息。 */
     public record ActiveProjectArchive(
@@ -87,6 +132,11 @@ public final class ProjectCommandsImpl implements ProjectCommands {
 
     /** Captured when the recovered-save dialog opens; stale if project identity changes. */
     private PendingRecoveredSave pendingRecoveredSave;
+    /** C-P03: 最新确认框/链式操作代次，任何新操作都会自动使旧链式回调失效。 */
+    private volatile long activeChainedOpId = 0L;
+    /** 供生产调用链测试捕获链式另存为待处理上下文（不弹出原生系统文件框即可完成端到端驱动）。 */
+    private volatile ChainedSaveOperation pendingChainedSaveForTests = null;
+    private volatile boolean suppressNativeSaveDialogForTests = false;
 
     public ProjectCommandsImpl(TimelineModel timelineModel, DialogManager dialogManager, Runnable exportVideoAction) {
         this(timelineModel, dialogManager, exportVideoAction, null);
@@ -173,10 +223,32 @@ public final class ProjectCommandsImpl implements ProjectCommands {
         }
         ProjectWorldBinding.Binding currentBinding = ProjectWorldBinding.captureCurrent();
         boolean unarchived = hasUnsavedArchiveWorkspace(currentBinding);
+        long opId = CHAINED_OP_SEQ.incrementAndGet();
+        activeChainedOpId = opId;
         if (unarchived) {
-            dialogManager.showNewAnimationConfirm(true, () -> saveProjectAsWithContinuation(() -> {
-                dialogManager.invokeNewAnimationConfirmCallback();
-            }));
+            DialogSessionSnapshot capturedSession = DialogSessionSnapshot.capture(
+                    timelineModel, currentBinding, commandSessionId);
+            // C-P03: 在打开弹窗时即固定原始重置回调，不依赖后续 DialogManager 持有的任意回调
+            final Runnable originalResetAction = dialogManager.captureNewAnimationConfirmCallback();
+            ChainedSaveOperation chainedOp = new ChainedSaveOperation(
+                    opId,
+                    ChainedOperationKind.NEW_PROJECT,
+                    capturedSession,
+                    null,
+                    () -> {
+                        if (originalResetAction != null) {
+                            originalResetAction.run();
+                        }
+                    });
+            dialogManager.showNewAnimationConfirm(true, () -> {
+                if (!chainedOp.isStillActiveAndValid(
+                        timelineModel, ProjectWorldBinding.captureCurrent(), commandSessionId, activeChainedOpId)) {
+                    LOGGER.warn("[Project] 忽略过期的新建工程链式另存为请求");
+                    ContainerStatusFeedback.show("工作区状态已变化，已忽略过期操作");
+                    return;
+                }
+                saveProjectAsWithContinuation(chainedOp);
+            });
         } else {
             dialogManager.showNewAnimationConfirm();
         }
@@ -525,15 +597,30 @@ public final class ProjectCommandsImpl implements ProjectCommands {
         boolean needsSaveAsArchive = !partialRecovery && hasUnsavedArchiveWorkspace(currentBinding);
 
         if ((dirty || partialRecovery || needsSaveAsArchive) && dialogManager != null) {
+            final long opId = CHAINED_OP_SEQ.incrementAndGet();
+            activeChainedOpId = opId;
+            final ChainedSaveOperation chainedOpenOp = new ChainedSaveOperation(
+                    opId,
+                    ChainedOperationKind.OPEN_PROJECT,
+                    capturedSession,
+                    source,
+                    () -> executeProjectSwitch(source, capturedSession));
+
             dialogManager.showOpenProjectConfirm(
                     currentBinding.displayName(),
                     source.getFileName() != null ? source.getFileName().toString() : source.toString(),
                     partialRecovery,
                     needsSaveAsArchive,
                     () -> {
+                        if (!chainedOpenOp.isStillActiveAndValid(
+                                timelineModel, ProjectWorldBinding.captureCurrent(), commandSessionId, activeChainedOpId)) {
+                            LOGGER.warn("[Project] 忽略过期的打开项目确认回调（已被新操作替换或工作区已变化）");
+                            ContainerStatusFeedback.show("工作区状态已变化，已忽略过期操作");
+                            return;
+                        }
                         if (needsSaveAsArchive) {
-                            // 方式 A：未另存为 .director 时，先弹出另存为对话框，保存成功后再自动切换目标项目
-                            saveProjectAsWithContinuation(() -> executeProjectSwitch(source, capturedSession));
+                            // C-P02 / C-P03：将目标工程路径 source 作为受保护路径传入链式另存为
+                            saveProjectAsWithContinuation(chainedOpenOp);
                             return;
                         }
                         // 保存并继续：同时保存时间线、容器与当前绑定的 .director；任一失败必须中止工程切换（ARC-R1-07）
@@ -547,14 +634,27 @@ public final class ProjectCommandsImpl implements ProjectCommands {
                         if (timelinePanel != null) {
                             timelinePanel.clearDirty();
                         }
-                        executeProjectSwitch(source, capturedSession);
+                        if (chainedOpenOp.isStillActiveAndValid(
+                                timelineModel, ProjectWorldBinding.captureCurrent(), commandSessionId, activeChainedOpId)
+                                && chainedOpenOp.executed.compareAndSet(false, true)) {
+                            chainedOpenOp.action.run();
+                        }
                     },
                     () -> {
-                        // 不保存 / 保留备份并继续：事务提交阶段会在 .tx 备份原主文件，不会破坏损坏备份
-                        executeProjectSwitch(source, capturedSession);
+                        if (!chainedOpenOp.isStillActiveAndValid(
+                                timelineModel, ProjectWorldBinding.captureCurrent(), commandSessionId, activeChainedOpId)) {
+                            LOGGER.warn("[Project] 忽略过期的不保存切换确认回调");
+                            return;
+                        }
+                        if (chainedOpenOp.executed.compareAndSet(false, true)) {
+                            chainedOpenOp.action.run();
+                        }
                     },
                     () -> {
-                        // 取消：不修改当前工作区、dirty 与 SAVE_GUARD
+                        // 取消：使该次确认操作失效，且零副作用
+                        if (activeChainedOpId == opId) {
+                            activeChainedOpId = CHAINED_OP_SEQ.incrementAndGet();
+                        }
                         ContainerStatusFeedback.show("已取消打开项目");
                     }
             );
@@ -781,10 +881,10 @@ public final class ProjectCommandsImpl implements ProjectCommands {
 
     @Override
     public void saveProjectAs() {
-        saveProjectAsWithContinuation(null);
+        saveProjectAsWithContinuation((ChainedSaveOperation) null);
     }
 
-    private void saveProjectAsWithContinuation(Runnable onSaveSuccessContinuation) {
+    private void saveProjectAsWithContinuation(ChainedSaveOperation chainedOp) {
         if (VideoExportManager.getInstance().isExporting()) {
             ContainerStatusFeedback.show("视频导出中，无法另存为项目");
             return;
@@ -802,12 +902,23 @@ public final class ProjectCommandsImpl implements ProjectCommands {
             ContainerStatusFeedback.show("无法导出工程快照：" + initialBinding.unreliableReason());
             return;
         }
+        if (chainedOp != null && !chainedOp.isStillActiveAndValid(
+                timelineModel, initialBinding, commandSessionId, activeChainedOpId)) {
+            LOGGER.warn("[Project] 链式另存为启动前会话已失效，已取消");
+            ContainerStatusFeedback.show("工作区状态已变化，已取消另存为");
+            return;
+        }
+        if (suppressNativeSaveDialogForTests) {
+            pendingChainedSaveForTests = chainedOp;
+            return;
+        }
         if (!FILE_DIALOG_OPEN.compareAndSet(false, true)) {
             return;
         }
 
-        DialogSessionSnapshot capturedSession = DialogSessionSnapshot.capture(
-                timelineModel, initialBinding, commandSessionId);
+        DialogSessionSnapshot capturedSession = chainedOp != null
+                ? chainedOp.session
+                : DialogSessionSnapshot.capture(timelineModel, initialBinding, commandSessionId);
         String defaultPath = resolveDefaultProjectDir(true);
 
         Thread picker = new Thread(() -> {
@@ -831,20 +942,34 @@ public final class ProjectCommandsImpl implements ProjectCommands {
             final String selectedPath = chosen;
             final Throwable error = pickerError;
             runOnClientThread(() -> handleSaveProjectAsSelection(
-                    selectedPath, error, capturedSession, onSaveSuccessContinuation));
+                    selectedPath, error, capturedSession, chainedOp));
         }, "director-save-project-as-dialog");
         picker.setDaemon(true);
         picker.start();
     }
 
     boolean handleSaveProjectAsSelection(String selectedPath, Throwable pickerError, DialogSessionSnapshot capturedSession) {
-        return handleSaveProjectAsSelection(selectedPath, pickerError, capturedSession, null);
+        return handleSaveProjectAsSelection(selectedPath, pickerError, capturedSession, (ChainedSaveOperation) null);
     }
 
     boolean handleSaveProjectAsSelection(String selectedPath,
                                          Throwable pickerError,
                                          DialogSessionSnapshot capturedSession,
                                          Runnable onSaveSuccessContinuation) {
+        if (onSaveSuccessContinuation == null) {
+            return handleSaveProjectAsSelection(selectedPath, pickerError, capturedSession, (ChainedSaveOperation) null);
+        }
+        long opId = CHAINED_OP_SEQ.incrementAndGet();
+        activeChainedOpId = opId;
+        ChainedSaveOperation op = new ChainedSaveOperation(
+                opId, ChainedOperationKind.NONE, capturedSession, null, onSaveSuccessContinuation);
+        return handleSaveProjectAsSelection(selectedPath, pickerError, capturedSession, op);
+    }
+
+    boolean handleSaveProjectAsSelection(String selectedPath,
+                                         Throwable pickerError,
+                                         DialogSessionSnapshot capturedSession,
+                                         ChainedSaveOperation chainedOp) {
         if (pickerError != null) {
             LOGGER.warn("[Project] 打开保存对话框失败: {}", pickerError.getMessage());
             ContainerStatusFeedback.show("无法打开保存对话框：" + pickerError.getMessage());
@@ -857,14 +982,42 @@ public final class ProjectCommandsImpl implements ProjectCommands {
             ContainerStatusFeedback.show("视频导出中，已取消另存为");
             return false;
         }
+        if (ProjectLoadTransaction.isTransactionActive()) {
+            ContainerStatusFeedback.show("工程切换事务正在进行中，已取消另存为");
+            return false;
+        }
         ProjectWorldBinding.Binding currentBinding = ProjectWorldBinding.captureCurrent();
-        if (capturedSession == null || !capturedSession.isStillValid(timelineModel, currentBinding, commandSessionId)) {
+        DialogSessionSnapshot effectiveSession = chainedOp != null ? chainedOp.session : capturedSession;
+        if (effectiveSession == null || !effectiveSession.isStillValid(timelineModel, currentBinding, commandSessionId)) {
             LOGGER.warn("[Project] 忽略过期的另存为对话框回调（世界、会话、工程代次或界面状态已变化）");
             ContainerStatusFeedback.show("已忽略过期的另存为操作（工作区状态已变化）");
             return false;
         }
+        if (chainedOp != null && !chainedOp.isStillActiveAndValid(
+                timelineModel, currentBinding, commandSessionId, activeChainedOpId)) {
+            LOGGER.warn("[Project] 忽略已过期或已执行的链式保存回调（opId={}）", chainedOp.operationId);
+            ContainerStatusFeedback.show("已忽略过期的链式保存操作（工作区状态已变化）");
+            return false;
+        }
 
-        Path target = Paths.get(selectedPath.trim());
+        Path target;
+        try {
+            target = Paths.get(selectedPath.trim());
+        } catch (Exception invalidPath) {
+            LOGGER.warn("[Project] 保存路径非法: {}", selectedPath);
+            ContainerStatusFeedback.show("保存路径无效：" + invalidPath.getMessage());
+            return false;
+        }
+
+        // C-P02 (P0): 实际写入前严格校验目标路径别名（完全相同/相对绝对/规范化/自动补扩展名/大小写/符号链接/硬链接）
+        if (chainedOp != null && chainedOp.protectedTargetPath != null
+                && conflictsWithProtectedTarget(target, chainedOp.protectedTargetPath)) {
+            LOGGER.warn("[Project] 拒绝链式另存为覆盖即将打开的目标工程: candidate={}, protectedTarget={}",
+                    target, chainedOp.protectedTargetPath);
+            ContainerStatusFeedback.show("不能将当前工程另存为即将打开的目标工程文件，请选择其他保存路径");
+            return false;
+        }
+
         var result = DirectorProjectArchive.saveArchive(
                 target,
                 timelineModel,
@@ -872,29 +1025,144 @@ public final class ProjectCommandsImpl implements ProjectCommands {
                 DirectorServices.get().containers(),
                 currentBinding,
                 DirectorProjectArchive.ArchiveLimits.DEFAULT);
-        if (result.success()) {
-            bindActiveProjectArchive(result.savedPath(), currentBinding);
-            // 同步保存世界工作区并清理 dirty，使工作区与刚导出的 .director 保持一致
-            timelineModel.save();
-            if (com.director.core.container.persistence.ContainerPersistence.isPendingAutoSave()
-                    && DirectorServices.isInitialized()) {
-                com.director.core.container.persistence.ContainerPersistence.saveForCurrentWorld(
-                        DirectorServices.get().containers());
-            }
-            if (timelinePanel != null) {
-                timelinePanel.clearDirty();
-            }
-            ContainerStatusFeedback.show("已保存工程文件：" + result.savedPath().getFileName()
-                    + "（" + result.trackCount() + " 轨道 / " + result.containerCount()
-                    + " 容器；后续 Ctrl+S 将自动同步更新）");
-            if (onSaveSuccessContinuation != null) {
-                onSaveSuccessContinuation.run();
-            }
-            return true;
-        } else {
+        if (!result.success()) {
+            // Case A: Archive 保存失败
             ContainerStatusFeedback.show("另存为失败：" + result.errorMessage());
             return false;
         }
+
+        // 工程包已合法落盘：保留生成的文件并更新绑定，绝不误删
+        bindActiveProjectArchive(result.savedPath(), currentBinding);
+
+        // C-P01 (P1): 严格检查时间线与容器双域世界工作区同步结果
+        boolean timelineOk = timelineModel.save();
+        boolean containerOk = true;
+        if (com.director.core.container.persistence.ContainerPersistence.isPendingAutoSave()
+                && DirectorServices.isInitialized()) {
+            containerOk = com.director.core.container.persistence.ContainerPersistence.saveForCurrentWorld(
+                    DirectorServices.get().containers());
+        }
+        if (!timelineOk || !containerOk) {
+            // Case B / C: 工程包成功，但世界工作区至少一域同步失败 -> 不清 dirty，不执行破坏性 continuation
+            String failedDomain = (!timelineOk && !containerOk) ? "时间线与容器"
+                    : (!timelineOk ? "时间线" : "容器");
+            LOGGER.warn("[Project] 工程包已导出（{}），但世界工作区{}同步失败（timelineOk={}, containerOk={}），已中止后续操作",
+                    result.savedPath(), failedDomain, timelineOk, containerOk);
+            ContainerStatusFeedback.show("工程包已导出（" + result.savedPath().getFileName()
+                    + "），但世界工作区" + failedDomain + "同步失败，已中止后续操作");
+            return false;
+        }
+
+        // Case D: Archive + Timeline + Container 全部成功
+        if (timelinePanel != null) {
+            timelinePanel.clearDirty();
+        }
+        ContainerStatusFeedback.show("已保存工程文件：" + result.savedPath().getFileName()
+                + "（" + result.trackCount() + " 轨道 / " + result.containerCount()
+                + " 容器；后续 Ctrl+S 将自动同步更新）");
+
+        if (chainedOp != null) {
+            // C-P03: 执行 continuation 前再次完整校验会话与一次性执行标记
+            ProjectWorldBinding.Binding postSaveBinding = ProjectWorldBinding.captureCurrent();
+            if (!chainedOp.isStillActiveAndValid(timelineModel, postSaveBinding, commandSessionId, activeChainedOpId)) {
+                LOGGER.warn("[Project] 工程包已保存，但会话在执行后续操作前已失效（opId={}），已安全中止后续操作",
+                        chainedOp.operationId);
+                ContainerStatusFeedback.show("工程文件已保存，但工作区状态已变化，已中止后续操作");
+                return false;
+            }
+            if (!chainedOp.executed.compareAndSet(false, true)) {
+                LOGGER.warn("[Project] 拦截重复触发的链式保存回调（opId={}）", chainedOp.operationId);
+                return false;
+            }
+            if (chainedOp.action != null) {
+                chainedOp.action.run();
+            }
+        }
+        return true;
+    }
+
+    /** C-P02: 规范化并自动补齐 .director 后缀（与 DirectorProjectArchive.ensureExtension 保持一致）。 */
+    static Path normalizeArchiveTargetPath(Path rawPath) {
+        Path abs = rawPath.toAbsolutePath().normalize();
+        String name = abs.getFileName() != null ? abs.getFileName().toString() : "";
+        if (!name.toLowerCase(java.util.Locale.ROOT).endsWith(DirectorProjectArchive.EXTENSION)) {
+            return abs.resolveSibling(name + DirectorProjectArchive.EXTENSION);
+        }
+        return abs;
+    }
+
+    /**
+     * C-P02: 判断候选另存为路径是否与即将打开的受保护目标工程冲突。
+     * 覆盖完全相同、相对/绝对、规范化、自动补扩展名、Windows 大小写不敏感、符号链接及硬链接别名；
+     * 无法可靠判定时 fail-closed 返回 {@code true}。
+     */
+    static boolean conflictsWithProtectedTarget(Path candidateRaw, Path protectedTargetRaw) {
+        if (protectedTargetRaw == null) {
+            return false;
+        }
+        if (candidateRaw == null) {
+            return true;
+        }
+        try {
+            Path candidate = normalizeArchiveTargetPath(candidateRaw);
+            Path protectedTarget = normalizeArchiveTargetPath(protectedTargetRaw);
+            if (candidate.equals(protectedTarget)) {
+                return true;
+            }
+            boolean isWindows = System.getProperty("os.name", "")
+                    .toLowerCase(java.util.Locale.ROOT).contains("win");
+            if (isWindows && candidate.toString().equalsIgnoreCase(protectedTarget.toString())) {
+                return true;
+            }
+
+            boolean candidateExists = Files.exists(candidate);
+            boolean protectedExists = Files.exists(protectedTarget);
+            if (candidateExists && protectedExists) {
+                if (Files.isSameFile(candidate, protectedTarget)) {
+                    return true;
+                }
+            }
+
+            Path resolvedCandidate = resolveCanonicalWithExistingParent(candidate);
+            Path resolvedProtected = resolveCanonicalWithExistingParent(protectedTarget);
+            if (resolvedCandidate.equals(resolvedProtected)) {
+                return true;
+            }
+            if (isWindows && resolvedCandidate.toString().equalsIgnoreCase(resolvedProtected.toString())) {
+                return true;
+            }
+            return false;
+        } catch (Exception unreadable) {
+            LOGGER.warn("[Project] 无法可靠判定另存为路径与目标工程是否冲突，按安全策略拒绝: {}", unreadable.getMessage());
+            return true;
+        }
+    }
+
+    private static Path resolveCanonicalWithExistingParent(Path normalizedPath) throws java.io.IOException {
+        if (Files.exists(normalizedPath)) {
+            return normalizedPath.toRealPath();
+        }
+        Path parent = normalizedPath.getParent();
+        Path fileName = normalizedPath.getFileName();
+        if (parent != null && Files.exists(parent) && fileName != null) {
+            return parent.toRealPath().resolve(fileName);
+        }
+        return normalizedPath;
+    }
+
+    void setSuppressNativeSaveDialogForTests(boolean suppress) {
+        this.suppressNativeSaveDialogForTests = suppress;
+        if (!suppress) {
+            this.pendingChainedSaveForTests = null;
+        }
+    }
+
+    ChainedSaveOperation pendingChainedSaveForTests() {
+        return pendingChainedSaveForTests;
+    }
+
+    void clearPendingChainedSaveForTests() {
+        pendingChainedSaveForTests = null;
     }
 
     private static void runOnClientThread(Runnable action) {
