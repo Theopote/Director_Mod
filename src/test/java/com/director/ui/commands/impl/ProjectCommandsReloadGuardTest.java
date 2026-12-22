@@ -195,4 +195,128 @@ class ProjectCommandsReloadGuardTest {
         assertEquals(37f, live.getDuration(), 1e-4f);
         assertEquals(revBefore, live.getProjectRevision());
     }
+
+    // ==================== BR1-T08: 容器加载失败保持双域一致（绝不激活新时间线） ====================
+
+    @Test
+    void br1T08_containerLoadFailureKeepsDualDomainsConsistentAndDoesNotActivateNewTimeline() throws Exception {
+        Path worldDir = tempDir.resolve("br1_t08_world");
+        Path directorDir = worldDir.resolve("director");
+        Files.createDirectories(directorDir);
+        WorldIdentifier.overrideWorldSavePathForTesting(worldDir);
+
+        // Disk has new timeline (44s) but CORRUPT containers.dat
+        TimelineModel diskTimeline = new TimelineModel(new TimelineViewportState(), false);
+        diskTimeline.setDuration(44f);
+        assertTrue(com.director.timeline.persistence.TimelineModelPersistence.saveToFile(
+                diskTimeline, diskTimeline.getViewportState()));
+        Files.writeString(directorDir.resolve("containers.dat"), "corrupt-containers-bytes", StandardCharsets.UTF_8);
+
+        // Live workspace has duration=15s and container "KeepOldContainer"
+        TimelineModel live = new TimelineModel(new TimelineViewportState(), false);
+        live.setSuppressPersistenceWrites(true);
+        live.setDuration(15f);
+        UUID keepId = UUID.randomUUID();
+        ContainerManager cm = DirectorServices.get().containers();
+        cm.clear();
+        cm.addContainer(new Container(keepId, "KeepOldContainer", ContainerType.GENERAL));
+        // Clear pending flag so clean reload runs directly
+        ContainerPersistence.saveToFile(cm, tempDir.resolve("dummy_clear.dat"));
+
+        DialogManager dialogs = new DialogManager();
+        ProjectCommandsImpl cmds = new ProjectCommandsImpl(live, dialogs, () -> {});
+        // Dismiss pending container dirty via explicit reload path:
+        boolean started = cmds.requestReloadCurrentWorld();
+        if (dialogs.isOpenProjectConfirmPending()) {
+            dialogs.confirmOpenProjectDiscardForTests();
+        } else {
+            assertFalse(started);
+        }
+
+        // Neither timeline nor container may have been partially switched!
+        assertEquals(15f, live.getDuration(), 1e-4f,
+                "[BR1-T08] Container load failure must NOT activate disk timeline (44s)");
+        assertNotNull(cm.getContainer(keepId),
+                "[BR1-T08] Container load failure must preserve original live container");
+    }
+
+    // ==================== BR1-T09: 时间线加载失败回滚容器与时间线保持双域一致 ====================
+
+    @Test
+    void br1T09_timelineLoadFailureRollsBackContainersAndTimelineToKeepDualDomainsConsistent() throws Exception {
+        Path worldDir = tempDir.resolve("br1_t09_world");
+        Path directorDir = worldDir.resolve("director");
+        Files.createDirectories(directorDir);
+        WorldIdentifier.overrideWorldSavePathForTesting(worldDir);
+
+        // Disk has valid containers ("DiskNewContainer") but CORRUPT timeline_model.json
+        UUID diskId = UUID.randomUUID();
+        ContainerManager diskSeed = new ContainerManager();
+        diskSeed.clear();
+        diskSeed.addContainer(new Container(diskId, "DiskNewContainer", ContainerType.GENERAL));
+        ContainerPersistence.saveToFile(diskSeed, directorDir.resolve("containers.dat"));
+        Files.writeString(directorDir.resolve("timeline_model.json"), "{not-valid-json", StandardCharsets.UTF_8);
+
+        // Live workspace has duration=22s and container "LiveOldContainer"
+        TimelineModel live = new TimelineModel(new TimelineViewportState(), false);
+        live.setSuppressPersistenceWrites(true);
+        live.setDuration(22f);
+        UUID liveId = UUID.randomUUID();
+        ContainerManager cm = DirectorServices.get().containers();
+        cm.clear();
+        cm.addContainer(new Container(liveId, "LiveOldContainer", ContainerType.GENERAL));
+
+        DialogManager dialogs = new DialogManager();
+        ProjectCommandsImpl cmds = new ProjectCommandsImpl(live, dialogs, () -> {});
+        cmds.requestReloadCurrentWorld();
+        if (dialogs.isOpenProjectConfirmPending()) {
+            dialogs.confirmOpenProjectDiscardForTests();
+        }
+
+        // Timeline failed -> BOTH containers and timeline must roll back to LiveOldContainer + 22s!
+        assertEquals(22f, live.getDuration(), 1e-4f,
+                "[BR1-T09] Timeline load failure must preserve original timeline duration");
+        assertNotNull(cm.getContainer(liveId),
+                "[BR1-T09] Timeline load failure must roll back replaced containers to original live state");
+        assertNull(cm.getContainer(diskId),
+                "[BR1-T09] Disk container must NOT remain active after timeline reload failure");
+    }
+
+    // ==================== BR1-T10: 旧重载确认回调在切换工程后不得操作新工程 ====================
+
+    @Test
+    void br1T10_staleReloadConfirmCallbackCannotMutateNewlySwitchedProject() throws Exception {
+        Path worldDir = tempDir.resolve("br1_t10_world");
+        Files.createDirectories(worldDir.resolve("director"));
+        WorldIdentifier.overrideWorldSavePathForTesting(worldDir);
+
+        // Disk has baseline 20s
+        TimelineModel diskSeed = new TimelineModel(new TimelineViewportState(), false);
+        diskSeed.setDuration(20f);
+        assertTrue(com.director.timeline.persistence.TimelineModelPersistence.saveToFile(
+                diskSeed, diskSeed.getViewportState()));
+
+        // Open reload confirm dialog while project has unsaved container edit
+        TimelineModel live = new TimelineModel(new TimelineViewportState(), false);
+        live.setSuppressPersistenceWrites(true);
+        live.setDuration(55f);
+        ContainerManager cm = DirectorServices.get().containers();
+        cm.clear();
+        cm.addContainer(new Container("OldProjUnsaved", ContainerType.GENERAL));
+        assertTrue(ContainerPersistence.isPendingAutoSave());
+
+        DialogManager dialogs = new DialogManager();
+        ProjectCommandsImpl cmds = new ProjectCommandsImpl(live, dialogs, () -> {});
+        assertTrue(cmds.requestReloadCurrentWorld());
+        assertTrue(dialogs.isOpenProjectConfirmPending());
+
+        // Before user clicks confirm, another project is loaded (bumps projectRevision + sets duration=77s)
+        live.resetToEmpty(null);
+        live.setDuration(77f);
+
+        // Stale user click on "Save & Continue" MUST be rejected without reloading 20s or touching new project!
+        dialogs.confirmOpenProjectSaveForTests();
+        assertEquals(77f, live.getDuration(), 1e-4f,
+                "[BR1-T10] Stale reload confirm callback must not overwrite or reload newly switched project");
+    }
 }

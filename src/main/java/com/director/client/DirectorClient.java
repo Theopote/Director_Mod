@@ -49,8 +49,13 @@ public class DirectorClient implements ClientModInitializer {
     private static final UseKeyEdgeTracker useKeyEdge = new UseKeyEdgeTracker();
     /** LC-F07: 记录最近观测到的客户端维度，仅在真实切换维度时主动失效定位请求与高亮。 */
     private static volatile net.minecraft.registry.RegistryKey<net.minecraft.world.World> lastObservedDimension = null;
-    /** LC-F06: 记录最近已同步的世界存档目录，避免同世界重复重载或跨维度误重载。 */
+    /** LC-F06 / B-R1-05: 仅在成功同步后记录世界存档目录，避免初始化失败后不再重试或持续卡顿。 */
     private static volatile java.nio.file.Path lastSyncedWorldSavePath = null;
+    /** B-R1-05: 不可恢复的损坏/事务锁定世界路径（进入明确锁定态，不再每 tick 重试）。 */
+    private static volatile java.nio.file.Path lockedSyncWorldSavePath = null;
+    /** B-R1-05: 可重试异常的退避时间戳，避免持续 tick 卡顿。 */
+    private static volatile long syncRetryAfterMs = 0L;
+    private static final long SYNC_RETRY_BACKOFF_MS = 2_000L;
 
     /**
      * Covers only {@link #registerEventHandlers()} (JOIN + END_CLIENT_TICK handlers).
@@ -500,6 +505,13 @@ public class DirectorClient implements ClientModInitializer {
         WorldIdentifier.clearCache();
         lastObservedDimension = null;
         lastSyncedWorldSavePath = null;
+        lockedSyncWorldSavePath = null;
+        syncRetryAfterMs = 0L;
+        try {
+            com.director.ui.timeline.playback.PlaybackOrchestrator.get().bindModel(null);
+        } catch (Exception e) {
+            LOGGER.warn("[Director] Playback orchestrator unbind on disconnect failed", e);
+        }
         try {
             com.director.ui.timeline.playback.TimelineAudioController.getInstance().onWorldDisconnected();
         } catch (Exception e) {
@@ -565,11 +577,12 @@ public class DirectorClient implements ClientModInitializer {
     }
 
     /**
-     * 在加入世界或存档路径首次就绪时同步世界上下文（LC-F06）：
+     * 在加入世界或存档路径首次就绪时同步世界上下文（LC-F06 / B-R1-05）：
      * <ul>
      *   <li>路径未就绪时直接返回 {@code false}，绝不覆盖任何存档数据；</li>
      *   <li>同世界维度切换或重复打开 Director 界面时存档路径不变，不会触发重复重载；</li>
-     *   <li>切换到新世界时同步容器存档，并在已有绑定时间线模型时立即按新世界重载（避免依赖 DirectorUIManager.render 懒轮询）。</li>
+     *   <li>容器加载失败或处于恢复锁定时，绝不标记 {@code lastSyncedWorldSavePath} 为已同步，
+     *       不可恢复故障进入明确锁定态，可重试异常采用有界退避重试避免持续 tick 卡顿。</li>
      * </ul>
      */
     public static boolean syncWorldContextIfReady() {
@@ -578,16 +591,27 @@ public class DirectorClient implements ClientModInitializer {
             return false;
         }
         java.nio.file.Path normalized = savePath.toAbsolutePath().normalize();
-        if (normalized.equals(lastSyncedWorldSavePath)) {
+        if (normalized.equals(lastSyncedWorldSavePath) || normalized.equals(lockedSyncWorldSavePath)) {
             return false;
         }
-        lastSyncedWorldSavePath = normalized;
+        long now = System.currentTimeMillis();
+        if (now < syncRetryAfterMs) {
+            return false;
+        }
         if (DirectorServices.isInitialized()) {
             try {
                 com.director.core.container.persistence.ContainerPersistence.loadForCurrentWorldIfChanged(
                         DirectorServices.get().containers());
             } catch (Exception e) {
-                LOGGER.warn("[Director] 同步新世界容器存档失败: {}", e.getMessage(), e);
+                syncRetryAfterMs = now + SYNC_RETRY_BACKOFF_MS;
+                LOGGER.warn("[Director] 同步新世界容器存档发生可重试异常（{}ms 后重试）: {}",
+                        SYNC_RETRY_BACKOFF_MS, e.getMessage());
+                return false;
+            }
+            if (com.director.core.container.persistence.ContainerPersistence.hasFailedLoadForCurrentWorld()) {
+                lockedSyncWorldSavePath = normalized;
+                LOGGER.error("[Director] 世界 {} 容器初始化失败并进入恢复保护锁定状态，未标记为同步完成", normalized);
+                return false;
             }
             try {
                 var timelineService = DirectorServices.get().containerTimeline();
@@ -597,10 +621,26 @@ public class DirectorClient implements ClientModInitializer {
                     timelineService.remapContainerReferences();
                 }
             } catch (Exception e) {
-                LOGGER.warn("[Director] 同步新世界时间线模型失败: {}", e.getMessage(), e);
+                syncRetryAfterMs = now + SYNC_RETRY_BACKOFF_MS;
+                LOGGER.warn("[Director] 同步新世界时间线模型发生可重试异常（{}ms 后重试）: {}",
+                        SYNC_RETRY_BACKOFF_MS, e.getMessage());
+                return false;
             }
         }
+        lastSyncedWorldSavePath = normalized;
+        lockedSyncWorldSavePath = null;
+        syncRetryAfterMs = 0L;
         return true;
+    }
+
+    /** 检查指定世界路径是否已成功完成同步（用于状态诊断与 B-R1-05 回归测试）。 */
+    public static boolean isWorldContextSyncedFor(java.nio.file.Path worldSavePath) {
+        return worldSavePath != null && worldSavePath.toAbsolutePath().normalize().equals(lastSyncedWorldSavePath);
+    }
+
+    /** 检查指定世界路径是否因加载失败进入恢复保护锁定态（B-R1-05）。 */
+    public static boolean isWorldContextLockedFor(java.nio.file.Path worldSavePath) {
+        return worldSavePath != null && worldSavePath.toAbsolutePath().normalize().equals(lockedSyncWorldSavePath);
     }
 
     private static void setScreenSafely(MinecraftClient client, EditorOpenRequest request) {

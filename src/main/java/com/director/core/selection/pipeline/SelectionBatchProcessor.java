@@ -48,4 +48,9 @@ public final class SelectionBatchProcessor {
     public synchronized boolean isActive() {
         return pool != null && !pool.isShutdown() && !pool.isTerminated();
     }
+
+    /** 提交异步批处理任务；若线程池已因 SERVER_STOPPING 关闭则自动重建（Phase 2.7.4.2-B-R1）。 */
+    public <T> Future<T> submit(Callable<T> task) {
+        return getOrCreatePool().submit(task);
+    }
 }

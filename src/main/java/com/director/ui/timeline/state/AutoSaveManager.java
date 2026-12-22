@@ -12,9 +12,19 @@ import com.director.timeline.model.TimelineModel;
 public final class AutoSaveManager {
     private static final Logger LOGGER = LoggerFactory.getLogger(AutoSaveManager.class);
 
+    private static volatile java.util.function.BooleanSupplier exportActiveChecker =
+            () -> com.director.export.video.VideoExportManager.getInstance().isExporting();
+
     private final TimelineModel model;
     private long lastSaveTime = System.currentTimeMillis();
     private boolean dirty = false;
+
+    /** 仅供自动化回归测试注入导出状态检测器（传 null 恢复默认 VideoExportManager 检测）。 */
+    public static void setExportActiveCheckerForTests(java.util.function.BooleanSupplier checker) {
+        exportActiveChecker = checker != null
+                ? checker
+                : () -> com.director.export.video.VideoExportManager.getInstance().isExporting();
+    }
 
     public AutoSaveManager(TimelineModel model) {
         this.model = model;
@@ -29,7 +39,7 @@ public final class AutoSaveManager {
         }
         // 工程切换事务或视频导出进行中：暂缓自动保存但不清除 dirty，结束后自动恢复（LC-F03）
         if (com.director.persistence.ProjectLoadTransaction.isTransactionActive()
-                || com.director.export.video.VideoExportManager.getInstance().isExporting()) {
+                || exportActiveChecker.getAsBoolean()) {
             return;
         }
 
@@ -66,7 +76,7 @@ public final class AutoSaveManager {
             return true;
         }
         if (com.director.persistence.ProjectLoadTransaction.isTransactionActive()
-                || com.director.export.video.VideoExportManager.getInstance().isExporting()) {
+                || exportActiveChecker.getAsBoolean()) {
             return false;
         }
         // Failed attempts keep dirty state, but must not retry on every render frame.

@@ -340,9 +340,13 @@ public class DirectorMod implements ModInitializer {
                 LOGGER.debug("[Director] 服务器停止时获取存档路径失败: {}", e.getMessage());
             }
             if (serverSaveRoot != null) {
-                com.director.core.container.persistence.ContainerPersistence.flushPendingAutoSaveForWorld(
-                        DirectorServices.get().containers(),
-                        serverSaveRoot.toAbsolutePath().normalize().resolve("director").resolve("containers.dat"));
+                java.nio.file.Path target = serverSaveRoot.toAbsolutePath().normalize()
+                        .resolve("director").resolve("containers.dat");
+                boolean flushed = com.director.core.container.persistence.ContainerPersistence
+                        .flushPendingAutoSaveForWorld(DirectorServices.get().containers(), target);
+                if (!flushed) {
+                    LOGGER.warn("[Director] 服务器停止时容器待保存数据未能立即落盘（已记录失败状态或暂存退出快照）: {}", target);
+                }
             } else {
                 com.director.core.container.persistence.ContainerPersistence.flushPendingAutoSave(
                         DirectorServices.get().containers());

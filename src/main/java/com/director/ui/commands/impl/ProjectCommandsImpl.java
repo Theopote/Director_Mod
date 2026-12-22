@@ -161,6 +161,10 @@ public final class ProjectCommandsImpl implements ProjectCommands {
             ContainerStatusFeedback.show("当前容器存档处于恢复保护锁定状态，无法直接重新加载");
             return false;
         }
+        if (hasUnsafeReloadRuntimeState()) {
+            ContainerStatusFeedback.show("当前存在播放中或未恢复的容器真实方块状态，请先停止并恢复后再重新加载");
+            return false;
+        }
 
         DialogSessionSnapshot capturedSession = DialogSessionSnapshot.capture(
                 timelineModel, currentBinding, commandSessionId);
@@ -175,6 +179,12 @@ public final class ProjectCommandsImpl implements ProjectCommands {
                     "当前世界存档 (Reload)",
                     partialRecovery,
                     () -> {
+                        // B-R1-04: 确认回调入口即校验会话/工程代次，防止旧弹窗修改或覆盖已切换的新工程
+                        if (!capturedSession.isStillValid(timelineModel, ProjectWorldBinding.captureCurrent(), commandSessionId)) {
+                            LOGGER.warn("[Project] 忽略过期的重新加载保存确认回调（世界或工程代次已变化）");
+                            ContainerStatusFeedback.show("工作区状态已变化，已忽略过期的重新加载操作");
+                            return;
+                        }
                         if (timelineModel.isRecoveredPartialLoad()) {
                             timelineModel.authorizeRecoveredOverwrite();
                         }
@@ -187,13 +197,39 @@ public final class ProjectCommandsImpl implements ProjectCommands {
                         }
                         executeReloadCurrentWorld(capturedSession);
                     },
-                    () -> executeReloadCurrentWorld(capturedSession),
+                    () -> {
+                        if (!capturedSession.isStillValid(timelineModel, ProjectWorldBinding.captureCurrent(), commandSessionId)) {
+                            LOGGER.warn("[Project] 忽略过期的重新加载放弃确认回调（世界或工程代次已变化）");
+                            ContainerStatusFeedback.show("工作区状态已变化，已忽略过期的重新加载操作");
+                            return;
+                        }
+                        executeReloadCurrentWorld(capturedSession);
+                    },
                     () -> ContainerStatusFeedback.show("已取消重新加载项目")
             );
             return true;
         }
 
         return executeReloadCurrentWorld(capturedSession);
+    }
+
+    /** B-R1-04: 在 Phase 2.7.4.2-C 真实方块交接屏障就绪前，拒绝播放中或存在活动真实方块快照时的危险重载。 */
+    private boolean hasUnsafeReloadRuntimeState() {
+        if (timelineModel != null && timelineModel.isPlaying()) {
+            return true;
+        }
+        if (DirectorServices.isInitialized()) {
+            var visibility = DirectorServices.get().visibilityOrNull();
+            var containers = DirectorServices.get().containers();
+            if (visibility != null && containers != null) {
+                for (var container : containers.getAllContainers()) {
+                    if (container != null && !container.isGroup() && visibility.hasSnapshot(container)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     private boolean executeReloadCurrentWorld(DialogSessionSnapshot capturedSession) {
@@ -221,18 +257,59 @@ public final class ProjectCommandsImpl implements ProjectCommands {
             ContainerStatusFeedback.show("当前容器存档处于恢复保护锁定状态，已取消重新加载");
             return false;
         }
+        if (hasUnsafeReloadRuntimeState()) {
+            ContainerStatusFeedback.show("当前存在播放中或未恢复的容器真实方块状态，已取消重新加载");
+            return false;
+        }
 
         cancelPendingRecoveredSave();
+        ContainerManager containerManager = DirectorServices.isInitialized() ? DirectorServices.get().containers() : null;
+        Path timelineFile = worldDirectorDir != null ? worldDirectorDir.resolve("timeline_model.json") : null;
+        boolean oldTimelineGuardBlocked = timelineFile != null
+                && com.director.timeline.persistence.TimelineModelPersistence.isSaveGuardBlocked(timelineFile);
+        com.director.timeline.persistence.TimelineModelPersistence.TimelineDTO oldTimelineDto =
+                com.director.timeline.persistence.TimelineModelPersistence.toDTO(timelineModel, timelineModel.getViewportState());
+        byte[] oldContainerBytes = null;
         try {
-            // 暂停播放并避免在 LC-F01 尚未建立交接屏障前触发异步真实方块拆建竞争
+            if (containerManager != null && containerManager.getContainerCount() > 0) {
+                oldContainerBytes = com.director.core.container.persistence.ContainerPersistence.exportToBytes(containerManager);
+            }
+        } catch (Exception backupErr) {
+            ContainerStatusFeedback.show("重新加载失败：无法备份当前容器状态：" + backupErr.getMessage());
+            LOGGER.error("[Project] 重新加载前备份容器状态失败: {}", backupErr.getMessage(), backupErr);
+            return false;
+        }
+
+        boolean containersReplaced = false;
+        try {
             timelineModel.setPlaying(false);
             timelineModel.setScrubbing(false);
 
-            if (DirectorServices.isInitialized()) {
-                com.director.core.container.persistence.ContainerPersistence.loadForCurrentWorld(
-                        DirectorServices.get().containers());
+            // Step 1: 先加载容器域；若容器加载失败，绝不继续激活新时间线（B-R1-04）
+            if (containerManager != null) {
+                com.director.core.container.persistence.ContainerPersistence.loadForCurrentWorld(containerManager);
+                if (com.director.core.container.persistence.ContainerPersistence.hasFailedLoadForCurrentWorld()) {
+                    restoreContainersRollbackBestEffort(oldContainerBytes, containerManager);
+                    ContainerStatusFeedback.show("重新加载失败：容器存档损坏或无法读取，已保持双域一致");
+                    LOGGER.error("[Project] 容器加载失败，已中止时间线重载以保持双域一致");
+                    return false;
+                }
+                containersReplaced = true;
             }
+
+            // Step 2: 再加载时间线域；若时间线加载失败（抛出异常或对损坏存档新触发 SAVE_GUARD），回滚双域（B-R1-04）
             timelineModel.reload();
+            boolean timelineLoadFailed = timelineFile != null
+                    && Files.isRegularFile(timelineFile)
+                    && !oldTimelineGuardBlocked
+                    && com.director.timeline.persistence.TimelineModelPersistence.isSaveGuardBlocked(timelineFile);
+            if (timelineLoadFailed) {
+                rollbackReloadDualDomains(containersReplaced, oldContainerBytes, containerManager, oldTimelineDto);
+                ContainerStatusFeedback.show("重新加载失败：时间线存档损坏或无法读取，已回滚双域状态");
+                LOGGER.error("[Project] 时间线加载失败（触发 SAVE_GUARD），已回滚容器与时间线保持双域一致");
+                return false;
+            }
+
             if (DirectorServices.isInitialized()) {
                 try {
                     DirectorServices.get().containerTimeline().remapContainerReferences();
@@ -254,9 +331,37 @@ public final class ProjectCommandsImpl implements ProjectCommands {
             LOGGER.info("[Project] 项目已重新加载（时间线 + 容器同步完成）");
             return true;
         } catch (Exception e) {
-            ContainerStatusFeedback.show("重新加载失败：" + e.getMessage());
-            LOGGER.error("[Project] 重新加载项目失败: {}", e.getMessage(), e);
+            rollbackReloadDualDomains(containersReplaced, oldContainerBytes, containerManager, oldTimelineDto);
+            ContainerStatusFeedback.show("重新加载失败（已回滚原工作区）：" + e.getMessage());
+            LOGGER.error("[Project] 重新加载项目失败，已回滚双域状态: {}", e.getMessage(), e);
             return false;
+        }
+    }
+
+    private void rollbackReloadDualDomains(boolean containersReplaced,
+                                           byte[] oldContainerBytes,
+                                           ContainerManager containerManager,
+                                           com.director.timeline.persistence.TimelineModelPersistence.TimelineDTO oldTimelineDto) {
+        if (containersReplaced && containerManager != null) {
+            restoreContainersRollbackBestEffort(oldContainerBytes, containerManager);
+        }
+        try {
+            TimelineModel oldStaging = com.director.timeline.persistence.TimelineModelPersistence.decodeToStagingStrict(oldTimelineDto);
+            timelineModel.commitRestoredState(oldStaging, timelineModel.getViewportState());
+        } catch (Exception rollbackErr) {
+            LOGGER.error("[Project] 回滚内存时间线失败: {}", rollbackErr.getMessage(), rollbackErr);
+        }
+    }
+
+    private static void restoreContainersRollbackBestEffort(byte[] oldContainerBytes, ContainerManager containerManager) {
+        if (containerManager == null) {
+            return;
+        }
+        try {
+            com.director.core.container.persistence.ContainerPersistence.importFromBytesOrClear(
+                    oldContainerBytes, containerManager);
+        } catch (Exception rollbackErr) {
+            LOGGER.error("[Project] 回滚内存容器失败: {}", rollbackErr.getMessage(), rollbackErr);
         }
     }
 
