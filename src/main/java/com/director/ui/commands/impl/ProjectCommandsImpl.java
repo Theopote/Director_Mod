@@ -224,7 +224,9 @@ public final class ProjectCommandsImpl implements ProjectCommands {
         }
 
         Path source = Paths.get(selectedPath.trim());
-        boolean dirty = timelinePanel != null && timelinePanel.isDirty();
+        boolean timelineDirty = timelinePanel != null && timelinePanel.isDirty();
+        boolean containerDirty = com.director.core.container.persistence.ContainerPersistence.isPendingAutoSave();
+        boolean dirty = timelineDirty || containerDirty;
         boolean partialRecovery = timelineModel.isRecoveredPartialLoad();
 
         if ((dirty || partialRecovery) && dialogManager != null) {
@@ -233,12 +235,12 @@ public final class ProjectCommandsImpl implements ProjectCommands {
                     source.getFileName() != null ? source.getFileName().toString() : source.toString(),
                     partialRecovery,
                     () -> {
-                        // 保存并继续：检查真实保存结果；失败必须中止切换（Task F.1）
+                        // 保存并继续：同时保存时间线与容器两个域；任一失败必须中止工程切换（ARC-R1-07）
                         if (timelineModel.isRecoveredPartialLoad()) {
                             timelineModel.authorizeRecoveredOverwrite();
                         }
-                        if (!timelineModel.save()) {
-                            ContainerStatusFeedback.show("保存当前修改失败，已取消打开新工程");
+                        if (!saveWorkspaceBeforeSwitch()) {
+                            ContainerStatusFeedback.show("保存当前修改失败（时间线或容器域未能落盘），已取消打开新工程");
                             return;
                         }
                         if (timelinePanel != null) {
@@ -259,6 +261,21 @@ public final class ProjectCommandsImpl implements ProjectCommands {
         }
 
         return executeProjectSwitch(source, capturedSession);
+    }
+
+    /** 保存当前工作区的必要持久化域（时间线 + 容器）；任一失败返回 false（ARC-R1-07）。 */
+    private boolean saveWorkspaceBeforeSwitch() {
+        boolean timelineOk = timelineModel.save();
+        if (!timelineOk) {
+            return false;
+        }
+        if (com.director.core.container.persistence.ContainerPersistence.isPendingAutoSave()) {
+            ContainerManager containers = DirectorServices.isInitialized() ? DirectorServices.get().containers() : null;
+            if (containers != null && !com.director.core.container.persistence.ContainerPersistence.saveForCurrentWorld(containers)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private boolean executeProjectSwitch(Path source, DialogSessionSnapshot capturedSession) {
@@ -373,7 +390,14 @@ public final class ProjectCommandsImpl implements ProjectCommands {
     }
 
     private void performSave() {
-        if (timelineModel.save()) {
+        boolean timelineOk = timelineModel.save();
+        boolean containerOk = true;
+        if (com.director.core.container.persistence.ContainerPersistence.isPendingAutoSave()
+                && DirectorServices.isInitialized()) {
+            containerOk = com.director.core.container.persistence.ContainerPersistence.saveForCurrentWorld(
+                    DirectorServices.get().containers());
+        }
+        if (timelineOk && containerOk) {
             if (timelinePanel != null) {
                 timelinePanel.clearDirty();
             }
@@ -381,7 +405,7 @@ public final class ProjectCommandsImpl implements ProjectCommands {
             LOGGER.info("[Project] 项目已保存");
         } else {
             ContainerStatusFeedback.show("项目保存失败，请查看状态栏提示");
-            LOGGER.warn("[Project] 项目保存失败");
+            LOGGER.warn("[Project] 项目保存失败 (timelineOk={}, containerOk={})", timelineOk, containerOk);
         }
     }
 

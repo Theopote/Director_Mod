@@ -150,4 +150,43 @@ class ProjectCommandsArchiveLifecycleTest {
                 "Stale save-as callback after project revision change must be rejected");
         assertEquals(19f, live.getDuration(), 1e-4f);
     }
+
+    @Test
+    void r2T16_r2T17_containerOnlyModificationTriggersSaveConfirmAndContainerSaveFailureAbortsSwitch() throws Exception {
+        Path worldDir = tempDir.resolve("world_container_dirty");
+        Path directorDir = worldDir.resolve("director");
+        Files.createDirectories(directorDir);
+        WorldIdentifier.overrideWorldSavePathForTesting(worldDir);
+
+        TimelineModel src = newOfflineModel();
+        src.setDuration(75f);
+        Path archive = tempDir.resolve("next_after_container_dirty.director");
+        assertTrue(DirectorProjectArchive.saveArchive(archive, src, src.getViewportState(), new ContainerManager()).success());
+
+        // Mark container domain dirty (timeline itself is NOT dirty!)
+        com.director.core.container.persistence.ContainerPersistence.requestAutoSave();
+        assertTrue(com.director.core.container.persistence.ContainerPersistence.isPendingAutoSave());
+
+        // Lock container file with transaction recovery block so saveForCurrentWorld fails during "Save & Continue"
+        Path containersFile = directorDir.resolve("containers.dat");
+        com.director.core.container.persistence.ContainerPersistence.setTransactionRecoveryBlocked(containersFile, true);
+
+        TimelineModel live = newOfflineModel();
+        live.setDuration(28f);
+        DialogManager dialogs = new DialogManager();
+        ProjectCommandsImpl commands = new ProjectCommandsImpl(live, dialogs, () -> {});
+        var session = ProjectCommandsImpl.DialogSessionSnapshot.capture(live, WORLD_A, commands.commandSessionIdForTests());
+
+        // Container-only dirty MUST trigger the unsaved confirmation modal (R2-T16)
+        assertTrue(commands.handleOpenProjectSelection(archive.toString(), null, session));
+        assertTrue(dialogs.isOpenProjectConfirmPending(),
+                "Container-only modification must trigger unsaved confirmation dialog");
+
+        // Click "Save & Continue" -> container save fails -> MUST abort project switch (R2-T17)!
+        dialogs.confirmOpenProjectSaveForTests();
+        assertEquals(28f, live.getDuration(), 1e-4f,
+                "Container save failure during Save & Continue must abort project switch");
+
+        com.director.core.container.persistence.ContainerPersistence.setTransactionRecoveryBlocked(containersFile, false);
+    }
 }

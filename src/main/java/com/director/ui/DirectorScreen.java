@@ -535,8 +535,9 @@ public class DirectorScreen extends Screen {
         // back to their original Minecraft world state so closing a project leaves no half-built residue.
         try {
             if (!recordingWorldChanged && DirectorServices.isInitialized()) {
+                // 关闭界面时仅恢复时间线临时隐藏/半拆建的容器，不破坏用户手动隐藏的容器状态（ARC-R1-01）
                 com.director.persistence.ProjectLoadTransaction.restoreContainersToOriginalWorldState(
-                        DirectorServices.get().containers());
+                        DirectorServices.get().containers().getAllContainers(), false);
             } else {
                 var visibility = DirectorServices.isInitialized() ? DirectorServices.get().visibilityOrNull() : null;
                 if (visibility != null) {

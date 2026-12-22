@@ -2703,7 +2703,12 @@ public class TimelineModelPersistence {
     /** 显式文件入口，供持久化回归测试在不依赖当前世界目录的情况下验证加载原子性。 */
     static Instant loadFromFile(TimelineModel model, TimelineViewportState viewportState, Path timelineFile) {
         if (timelineFile != null && timelineFile.getParent() != null) {
-            com.director.persistence.ProjectLoadTransaction.recoverIncompleteTransaction(timelineFile.getParent());
+            var txOutcome = com.director.persistence.ProjectLoadTransaction.recoverIncompleteTransaction(timelineFile.getParent());
+            if (txOutcome == com.director.persistence.ProjectLoadTransaction.RecoveryOutcome.RECOVERY_FAILED) {
+                SAVE_GUARD.loadFailed(timelineFile);
+                throw new IllegalStateException("未完成的工程切换事务恢复失败，已保留备份并锁定主存档写入: "
+                        + timelineFile.getParent().resolve(com.director.persistence.ProjectLoadTransaction.TX_DIR_NAME));
+            }
         }
         if (timelineFile == null || !Files.exists(timelineFile)) {
             LOGGER.info("[TimelineModelPersistence] 时间线数据文件不存在，使用默认数据: {}", timelineFile);
@@ -2832,6 +2837,11 @@ public class TimelineModelPersistence {
 
     static boolean resetProjectFile(Path absoluteTarget, Path preResetBackupPath) {
         try {
+            if (absoluteTarget.getParent() != null
+                    && com.director.persistence.ProjectLoadTransaction.hasUnresolvedTransaction(absoluteTarget.getParent())) {
+                throw new IOException("存在未解决的工程切换恢复点，禁止重置主存档以保护恢复备份: "
+                        + absoluteTarget.getParent().resolve(com.director.persistence.ProjectLoadTransaction.TX_DIR_NAME));
+            }
             if (Files.exists(absoluteTarget)) {
                 if (Files.isDirectory(absoluteTarget)) {
                     throw new IOException("Target timeline path is a directory: " + absoluteTarget);

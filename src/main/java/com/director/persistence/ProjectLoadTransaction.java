@@ -1,6 +1,8 @@
 package com.director.persistence;
 
+import com.director.core.container.Container;
 import com.director.core.container.ContainerManager;
+import com.director.core.container.ContainerStatusFeedback;
 import com.director.core.container.persistence.ContainerPersistence;
 import com.director.export.video.VideoExportManager;
 import com.director.timeline.audio.TimelineAudioLoadHook;
@@ -16,15 +18,21 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HexFormat;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * 工程加载协调事务（ARC-03 / ARC-06 / ARC-NEW-01 / ARC-NEW-03）。
+ * 工程加载协调事务（Phase 2.7.4.1-A-R1 & R2 加固版）。
  *
- * <p>严格执行五阶段状态机：{@code PREPARE -> VALIDATE -> BACKUP -> COMMIT -> FINALIZE}，
- * 任一阶段失败进入 {@code ROLLBACK}，并在磁盘写入期间记录轻量事务日志
- * {@code <world>/director/.tx/pending_switch.json} 以支持进程异常退出后的重启恢复。</p>
+ * <p>严格执行五阶段状态机：{@code PREPARE -> VALIDATE -> BACKUP -> COMMIT (不可逆边界) -> FINALIZE}，
+ * 任一提交前/提交中异常进入 {@code ROLLBACK}；一旦双文件磁盘写入完成并落盘 {@code COMMITTED} 标记，
+ * 后续清理或 UI 通知异常绝不再触发回滚。</p>
  */
 public final class ProjectLoadTransaction {
 
@@ -36,10 +44,30 @@ public final class ProjectLoadTransaction {
     public static final String TX_JOURNAL_NAME = "pending_switch.json";
     public static final String TX_TIMELINE_BAK = "timeline_model.json.tx-bak";
     public static final String TX_CONTAINERS_BAK = "containers.dat.tx-bak";
+    public static final int JOURNAL_SCHEMA_VERSION = 1;
+    public static final String STATUS_IN_PROGRESS = "IN_PROGRESS";
+    public static final String STATUS_COMMITTED = "COMMITTED";
+    private static final int MAX_JOURNAL_BYTES = 64 * 1024; // 64 KiB
 
     private ProjectLoadTransaction() {}
 
-    /** 事务是否正在执行中（用于拦截并发工程切换、播放或导出进入半提交态）。 */
+    /** 未完成事务恢复结果（ARC-R1-04）。 */
+    public enum RecoveryOutcome {
+        NO_PENDING,
+        RECOVERED,
+        RECOVERY_FAILED
+    }
+
+    /** 真实世界方块恢复任务提交状态（ARC-R1-02：明确区分异步提交与同步完成）。 */
+    public enum WorldRestoreStatus {
+        NONE,
+        SUBMITTED,
+        FAILED
+    }
+
+    public record WorldRestoreSubmission(WorldRestoreStatus status, int submittedContainers) {}
+
+    /** 事务是否正在执行中（拦截并发工程切换、播放或导出进入半提交态）。 */
     public static boolean isTransactionActive() {
         return TRANSACTION_ACTIVE.get();
     }
@@ -51,34 +79,68 @@ public final class ProjectLoadTransaction {
         default void beforeTimelineCommit() throws IOException {}
         default void beforeTimelineDiskWrite(Path target) throws IOException {}
         default void beforeContainerDiskWrite(Path target) throws IOException {}
+        default void beforeCommitMarkerWrite(Path journalFile) throws IOException {}
+        default void beforePostCommitCleanup(Path journalFile) throws IOException {}
         default void beforeRollbackDiskRestore() throws IOException {}
     }
 
-    /** 持久化事务日志（用于识别提交过程中游戏异常退出导致的未完成跨文件切换）。 */
+    /**
+     * 严格持久化事务日志（ARC-R1-03）：
+     * 全部布尔/数值字段使用包装类型，禁止依赖 Java primitive 默认值把缺失字段误解释为 false。
+     */
     public static final class TransactionJournal {
-        public String status; // "IN_PROGRESS"
+        public Integer schemaVersion;
+        public String status;
         public String startedAt;
         public String sourceArchive;
-        public boolean timelineExisted;
-        public boolean containersExisted;
-        public boolean replaceContainers;
+        public Boolean timelineExisted;
+        public Boolean containersExisted;
+        public Boolean replaceContainers;
+        public Long timelineBackupLength;
+        public String timelineBackupSha256;
+        public Long containersBackupLength;
+        public String containersBackupSha256;
     }
 
-    /**
-     * 启动/世界加载时检查是否存在未完成的工程切换事务；若存在则从事务备份恢复原磁盘文件。
-     * 若恢复失败，保留备份文件并锁定 {@code SAVE_GUARD} 防止覆盖。
-     *
-     * @return {@code true} 若检测到并处理了未完成事务；{@code false} 若无未完成事务
-     */
-    public static boolean recoverIncompleteTransaction(Path worldDirectorDir) {
+    /** 检查指定世界是否存在尚未解决（非 COMMITTED）的事务日志（ARC-R1-05）。 */
+    public static boolean hasUnresolvedTransaction(Path worldDirectorDir) {
         if (worldDirectorDir == null) {
             return false;
         }
         Path dir = worldDirectorDir.toAbsolutePath().normalize();
+        Path journalFile = dir.resolve(TX_DIR_NAME).resolve(TX_JOURNAL_NAME);
+        if (!Files.exists(journalFile)) {
+            return false;
+        }
+        try {
+            TransactionJournal journal = readAndValidateJournalFormat(journalFile);
+            if (STATUS_COMMITTED.equals(journal.status)) {
+                return false;
+            }
+        } catch (Exception ignored) {
+            // 损坏或不可读日志视为未解决，禁止覆盖！
+        }
+        return true;
+    }
+
+    /**
+     * 启动/世界加载时检查并处理未完成事务（ARC-R1-03 / ARC-R1-04 / R1-06）。
+     * <ul>
+     *   <li>无日志 → {@link RecoveryOutcome#NO_PENDING}</li>
+     *   <li>{@code COMMITTED} 遗留日志 → 仅清理残留事务文件，绝不回滚已提交工程 → {@link RecoveryOutcome#NO_PENDING}</li>
+     *   <li>{@code IN_PROGRESS} 日志 → 先严格校验所有必要字段与全部备份文件长度/SHA-256，全部通过后才恢复双域主文件 → {@link RecoveryOutcome#RECOVERED}</li>
+     *   <li>损坏/缺字段/未知版本/备份损坏 → 绝不删除或修改主文件，保留备份并锁定时间线+容器双域写入 → {@link RecoveryOutcome#RECOVERY_FAILED}</li>
+     * </ul>
+     */
+    public static RecoveryOutcome recoverIncompleteTransaction(Path worldDirectorDir) {
+        if (worldDirectorDir == null) {
+            return RecoveryOutcome.NO_PENDING;
+        }
+        Path dir = worldDirectorDir.toAbsolutePath().normalize();
         Path txDir = dir.resolve(TX_DIR_NAME);
         Path journalFile = txDir.resolve(TX_JOURNAL_NAME);
-        if (!Files.isRegularFile(journalFile)) {
-            return false;
+        if (!Files.exists(journalFile)) {
+            return RecoveryOutcome.NO_PENDING;
         }
 
         Path timelineFile = dir.resolve("timeline_model.json");
@@ -86,39 +148,58 @@ public final class ProjectLoadTransaction {
         Path timelineBak = txDir.resolve(TX_TIMELINE_BAK);
         Path containersBak = txDir.resolve(TX_CONTAINERS_BAK);
 
-        LOGGER.warn("[ProjectLoadTransaction] 检测到未完成的工程切换事务日志，开始恢复原工作区: {}", journalFile);
+        LOGGER.warn("[ProjectLoadTransaction] 检测到工程切换事务日志: {}", journalFile);
         try {
-            String raw = Files.readString(journalFile, StandardCharsets.UTF_8);
-            TransactionJournal journal = GSON.fromJson(raw, TransactionJournal.class);
-            if (journal == null) {
-                throw new IOException("事务日志为空或已损坏");
+            TransactionJournal journal = readAndValidateJournalFormat(journalFile);
+            if (STATUS_COMMITTED.equals(journal.status)) {
+                LOGGER.info("[ProjectLoadTransaction] 检测到已提交事务的遗留清理日志，仅清理临时文件（不回滚已提交工程）");
+                cleanupTxFilesBestEffort(journalFile, timelineBak, containersBak, txDir);
+                return RecoveryOutcome.NO_PENDING;
             }
-            restoreDiskFilesFromBackup(journal, timelineFile, containersFile, timelineBak, containersBak);
-            cleanupTxFiles(journalFile, timelineBak, containersBak, txDir);
-            LOGGER.info("[ProjectLoadTransaction] 已从未完成事务中恢复原工作区磁盘状态: {}", dir);
-            return true;
+
+            // IN_PROGRESS: 修改任何主文件前先完成全部备份文件的存在性、长度与 SHA-256 预校验
+            byte[] verifiedTimelineBackup = null;
+            if (Boolean.TRUE.equals(journal.timelineExisted)) {
+                verifiedTimelineBackup = readAndVerifyBackup(
+                        timelineBak, journal.timelineBackupLength, journal.timelineBackupSha256, "时间线");
+            }
+            byte[] verifiedContainersBackup = null;
+            if (Boolean.TRUE.equals(journal.replaceContainers) && Boolean.TRUE.equals(journal.containersExisted)) {
+                verifiedContainersBackup = readAndVerifyBackup(
+                        containersBak, journal.containersBackupLength, journal.containersBackupSha256, "容器");
+            }
+
+            // 全部预校验通过后才恢复双域主文件
+            if (Boolean.TRUE.equals(journal.timelineExisted)) {
+                final byte[] bytes = verifiedTimelineBackup;
+                AtomicFileWriter.write(timelineFile, tmp -> Files.write(tmp, bytes));
+            } else {
+                Files.deleteIfExists(timelineFile);
+            }
+            if (Boolean.TRUE.equals(journal.replaceContainers)) {
+                if (Boolean.TRUE.equals(journal.containersExisted)) {
+                    final byte[] bytes = verifiedContainersBackup;
+                    AtomicFileWriter.write(containersFile, tmp -> Files.write(tmp, bytes));
+                } else {
+                    Files.deleteIfExists(containersFile);
+                }
+            }
+
+            TimelineModelPersistence.setSaveGuardBlocked(timelineFile, false);
+            ContainerPersistence.setTransactionRecoveryBlocked(containersFile, false);
+            cleanupTxFilesBestEffort(journalFile, timelineBak, containersBak, txDir);
+            LOGGER.info("[ProjectLoadTransaction] 已从未完成事务中安全恢复双域主存档: {}", dir);
+            return RecoveryOutcome.RECOVERED;
         } catch (Exception e) {
-            LOGGER.error("[ProjectLoadTransaction] 未完成事务恢复失败，已保留备份并锁定主存档写入: {}", e.getMessage(), e);
-            TimelineModelPersistence.setSaveGuardBlocked(timelineFile, true);
-            PersistenceSaveStatus.reportFailure(
-                    PersistenceSaveStatus.Domain.TIMELINE,
-                    PersistenceSaveStatus.SOURCE_TIMELINE,
-                    "Incomplete project switch recovery failed; backups preserved and writes locked: " + e.getMessage(),
-                    timelineFile);
-            return true;
+            LOGGER.error("[ProjectLoadTransaction] 未完成事务恢复失败，已保留原主存档与恢复备份并锁定双域写入: {}", e.getMessage(), e);
+            lockBothDomainsForWorld(timelineFile, containersFile,
+                    "工程事务恢复失败，已保留备份(" + txDir + ")并锁定写入：" + safeMessage(e));
+            return RecoveryOutcome.RECOVERY_FAILED;
         }
     }
 
     /**
      * 执行已通过 PREPARE & VALIDATE 的工程加载事务。
-     *
-     * @param prepared             预校验通过的工程数据（零实时副作用）
-     * @param liveModel            当前实时时间线模型
-     * @param viewportState        当前视口状态
-     * @param containerManager     当前容器管理器（可为 null）
-     * @param worldDirectorDir     当前世界 {@code saves/<world>/director} 目录（可为 null，如离线测试）
-     * @param onWorkspaceSwitched  事务提交并落盘成功后的单一工作区清理回调（可为 null）
-     * @param hooks                可选故障注入钩子
      */
     public static DirectorProjectArchive.LoadResult execute(
             DirectorProjectArchive.PreparedArchive prepared,
@@ -148,15 +229,39 @@ public final class ProjectLoadTransaction {
         Path timelineBak = txDir != null ? txDir.resolve(TX_TIMELINE_BAK) : null;
         Path containersBak = txDir != null ? txDir.resolve(TX_CONTAINERS_BAK) : null;
 
+        // ==================== STAGE 2.5: 未解决恢复点保护（ARC-R1-05） ====================
+        if (dir != null && Files.exists(journalFile)) {
+            try {
+                TransactionJournal existing = readAndValidateJournalFormat(journalFile);
+                if (STATUS_COMMITTED.equals(existing.status)) {
+                    cleanupTxFilesBestEffort(journalFile, timelineBak, containersBak, txDir);
+                } else {
+                    TRANSACTION_ACTIVE.set(false);
+                    return DirectorProjectArchive.LoadResult.fail(
+                            "存在未完成的工程切换恢复点（" + txDir + "），禁止覆盖恢复备份；请先重启或修复后再切换工程");
+                }
+            } catch (Exception unreadable) {
+                TRANSACTION_ACTIVE.set(false);
+                return DirectorProjectArchive.LoadResult.fail(
+                        "存在损坏或未解决的事务恢复日志（" + journalFile + "），已禁止覆盖以保护恢复备份");
+            }
+        }
+
         // ==================== STAGE 3: BACKUP (恢复点) ====================
         TimelineModelPersistence.TimelineDTO oldTimelineDto;
         boolean oldRecoveredPartial = liveModel.isRecoveredPartialLoad();
         Path oldRecoveredFile = liveModel.getRecoveredTimelineFile();
         boolean oldRecoveredAuthorized = liveModel.isRecoveredOverwriteAuthorized();
         boolean oldSaveGuardBlocked = timelineFile != null && TimelineModelPersistence.isSaveGuardBlocked(timelineFile);
+        boolean oldContainerRecoveryBlocked = containersFile != null && ContainerPersistence.isTransactionRecoveryBlocked(containersFile);
         boolean oldSuppressWrites = liveModel.isSuppressPersistenceWrites();
         byte[] oldContainerBytes = null;
+        List<Container> oldContainersSnapshot = containerManager != null
+                ? new ArrayList<>(containerManager.getAllContainers())
+                : List.of();
         TransactionJournal journal = null;
+        byte[] backupTimelineRaw = null;
+        byte[] backupContainersRaw = null;
 
         try {
             oldTimelineDto = TimelineModelPersistence.toDTO(liveModel, viewportState);
@@ -166,20 +271,27 @@ public final class ProjectLoadTransaction {
             if (dir != null) {
                 Files.createDirectories(txDir);
                 journal = new TransactionJournal();
-                journal.status = "IN_PROGRESS";
+                journal.schemaVersion = JOURNAL_SCHEMA_VERSION;
+                journal.status = STATUS_IN_PROGRESS;
                 journal.startedAt = Instant.now().toString();
                 journal.sourceArchive = prepared.sourcePath().toString();
                 journal.timelineExisted = Files.isRegularFile(timelineFile);
                 journal.containersExisted = Files.isRegularFile(containersFile);
                 journal.replaceContainers = prepared.replaceContainers();
 
-                if (journal.timelineExisted) {
-                    byte[] rawTimeline = Files.readAllBytes(timelineFile);
+                if (Boolean.TRUE.equals(journal.timelineExisted)) {
+                    backupTimelineRaw = Files.readAllBytes(timelineFile);
+                    final byte[] rawTimeline = backupTimelineRaw;
                     AtomicFileWriter.write(timelineBak, tmp -> Files.write(tmp, rawTimeline));
+                    journal.timelineBackupLength = (long) rawTimeline.length;
+                    journal.timelineBackupSha256 = sha256Hex(rawTimeline);
                 }
-                if (journal.replaceContainers && journal.containersExisted) {
-                    byte[] rawContainers = Files.readAllBytes(containersFile);
+                if (Boolean.TRUE.equals(journal.replaceContainers) && Boolean.TRUE.equals(journal.containersExisted)) {
+                    backupContainersRaw = Files.readAllBytes(containersFile);
+                    final byte[] rawContainers = backupContainersRaw;
                     AtomicFileWriter.write(containersBak, tmp -> Files.write(tmp, rawContainers));
+                    journal.containersBackupLength = (long) rawContainers.length;
+                    journal.containersBackupSha256 = sha256Hex(rawContainers);
                 }
                 AtomicFileWriter.writeString(journalFile, GSON.toJson(journal));
             }
@@ -189,10 +301,11 @@ public final class ProjectLoadTransaction {
             return DirectorProjectArchive.LoadResult.fail("无法创建旧工程恢复点，已保留当前工程：" + backupError.getMessage());
         }
 
-        // ==================== STAGE 4: COMMIT (协调提交) ====================
+        // ==================== STAGE 4: COMMIT (协调提交，绝不提前改世界方块) ====================
         boolean containersMutated = false;
         boolean timelineMutated = false;
         boolean diskMutated = false;
+        boolean committed = false;
         int loadedContainers = 0;
 
         TimelineAudioLoadHook audioHook = liveModel.getAudioLoadHook();
@@ -202,19 +315,14 @@ public final class ProjectLoadTransaction {
             liveModel.setSuppressPersistenceWrites(true);
             audioHook.setSuppressAutoCreate(true);
 
-            // 4.1 先停止旧项目的时间线方块写入任务，并将旧项目被动画隐藏/拆建到一半的容器方块恢复为 Minecraft 原始状态
-            if (containerManager != null) {
-                restoreContainersToOriginalWorldState(containerManager);
-            }
-
-            // 4.2 内存容器提交（完整 .director 始终整体替换，空容器工程也清空旧容器）
+            // 4.1 内存容器提交（完整 .director 始终整体替换，空容器工程也清空旧容器）
             if (prepared.replaceContainers() && containerManager != null) {
                 activeHooks.beforeContainerCommit();
                 containersMutated = true;
                 loadedContainers = ContainerPersistence.importFromBytesOrClear(prepared.containerBytes(), containerManager);
             }
 
-            // 4.2 内存时间线提交（使用已验证的暂存模型一次性替换 + 刷新音频链接）
+            // 4.2 内存时间线提交（一次性替换 + 刷新音频链接）
             activeHooks.beforeTimelineCommit();
             timelineMutated = true;
             liveModel.commitRestoredState(prepared.stagingModel(), viewportState);
@@ -230,14 +338,58 @@ public final class ProjectLoadTransaction {
 
                 if (prepared.replaceContainers() && containerManager != null) {
                     activeHooks.beforeContainerDiskWrite(containersFile);
-                    // 即使容器数为 0，也持久化空容器文件，确保重启后旧容器不会复活（ARC-02）
                     ContainerPersistence.saveToFile(containerManager, containersFile);
                 }
+
+                // 不可逆提交边界：双文件均落盘成功后，写入 COMMITTED 状态标记（Task E & Task H）
+                journal.status = STATUS_COMMITTED;
+                activeHooks.beforeCommitMarkerWrite(journalFile);
+                AtomicFileWriter.writeString(journalFile, GSON.toJson(journal));
             }
 
-            // ==================== STAGE 5: FINALIZE ====================
+            // 已越过不可逆提交边界！此后绝不再进入回滚路径
+            committed = true;
+        } catch (Throwable commitError) {
+            LOGGER.error("[ProjectLoadTransaction] 工程提交失败，开始回滚至恢复点: {}", commitError.getMessage(), commitError);
+            boolean rollbackOk = performRollback(
+                    containersMutated, timelineMutated, diskMutated,
+                    prepared.replaceContainers(),
+                    oldContainerBytes, oldTimelineDto,
+                    oldRecoveredPartial, oldRecoveredFile, oldRecoveredAuthorized,
+                    oldSaveGuardBlocked, oldContainerRecoveryBlocked,
+                    liveModel, viewportState, containerManager,
+                    journal, backupTimelineRaw, backupContainersRaw,
+                    timelineFile, containersFile, timelineBak, containersBak, journalFile, txDir,
+                    activeHooks);
+            if (!rollbackOk) {
+                if (timelineFile != null || containersFile != null) {
+                    lockBothDomainsForWorld(timelineFile, containersFile,
+                            "Project load rollback failed; backups preserved and writes locked");
+                }
+                liveModel.setSuppressPersistenceWrites(oldSuppressWrites);
+                audioHook.setSuppressAutoCreate(prevAudioSuppress);
+                TRANSACTION_ACTIVE.set(false);
+                return DirectorProjectArchive.LoadResult.fail(
+                        "工程加载失败且回滚不完整，已保留恢复备份并锁定自动写入：" + safeMessage(commitError));
+            }
+            liveModel.setSuppressPersistenceWrites(oldSuppressWrites);
+            audioHook.setSuppressAutoCreate(prevAudioSuppress);
+            TRANSACTION_ACTIVE.set(false);
+            return DirectorProjectArchive.LoadResult.fail(
+                    "工程加载失败（已完整回滚至原工作区）：" + safeMessage(commitError));
+        } finally {
+            if (!committed) {
+                liveModel.setSuppressPersistenceWrites(oldSuppressWrites);
+                audioHook.setSuppressAutoCreate(prevAudioSuppress);
+                TRANSACTION_ACTIVE.set(false);
+            }
+        }
+
+        // ==================== STAGE 5: FINALIZE（已越过不可逆提交边界，绝不回滚） ====================
+        try {
             if (dir != null) {
                 TimelineModelPersistence.clearSaveGuard(timelineFile);
+                ContainerPersistence.setTransactionRecoveryBlocked(containersFile, false);
                 PersistenceSaveStatus.reportSuccess(
                         PersistenceSaveStatus.Domain.TIMELINE,
                         PersistenceSaveStatus.SOURCE_TIMELINE);
@@ -246,53 +398,47 @@ public final class ProjectLoadTransaction {
                             PersistenceSaveStatus.Domain.CONTAINER,
                             PersistenceSaveStatus.SOURCE_CONTAINER);
                 }
-                cleanupTxFiles(journalFile, timelineBak, containersBak, txDir);
+                try {
+                    activeHooks.beforePostCommitCleanup(journalFile);
+                    cleanupTxFilesBestEffort(journalFile, timelineBak, containersBak, txDir);
+                } catch (Exception cleanupErr) {
+                    // 清理失败不影响已提交的新工程；pending_switch.json 已标记为 COMMITTED，下次启动仅清理不回滚
+                    LOGGER.warn("[ProjectLoadTransaction] 提交后清理事务临时文件失败（已标记 COMMITTED，下次启动将安全清理）: {}",
+                            cleanupErr.getMessage());
+                }
             }
 
-            // 仅在全部事务提交成功后发布唯一一次全局切换通知与工作区清理
-            com.director.client.focus.WorldFocusService.getInstance().onProjectSwitched();
+            // 仅在提交成功后，异步提交旧项目容器的 Minecraft 世界原始方块恢复任务（ARC-R1-01 / ARC-R1-02）
+            WorldRestoreSubmission restoreSubmission = restoreContainersToOriginalWorldState(
+                    oldContainersSnapshot, prepared.replaceContainers());
+            invalidateBlockControllerForReconvergence();
+
+            try {
+                com.director.client.focus.WorldFocusService.getInstance().onProjectSwitched();
+            } catch (RuntimeException focusErr) {
+                LOGGER.warn("[ProjectLoadTransaction] 提交后定位会话通知异常（不影响已提交工程）: {}", focusErr.getMessage());
+            }
             if (onWorkspaceSwitched != null) {
                 try {
                     onWorkspaceSwitched.run();
                 } catch (RuntimeException cleanupError) {
-                    LOGGER.warn("[ProjectLoadTransaction] 工程切换后工作区状态清理异常: {}", cleanupError.getMessage());
+                    LOGGER.warn("[ProjectLoadTransaction] 提交后工作区清理回调异常（不影响已提交工程）: {}", cleanupError.getMessage());
                 }
             }
 
-            LOGGER.info("[ProjectLoadTransaction] 工程切换事务完成: {} (tracks={}, containers={}, standaloneJson={})",
-                    prepared.sourcePath(), liveModel.getTrackCount(), loadedContainers, prepared.standaloneJson());
+            if (restoreSubmission.status() == WorldRestoreStatus.SUBMITTED) {
+                LOGGER.info("[ProjectLoadTransaction] 工程切换事务完成: {} (tracks={}, containers={}, worldRestoreSubmitted={})",
+                        prepared.sourcePath(), liveModel.getTrackCount(), loadedContainers, restoreSubmission.submittedContainers());
+            } else {
+                LOGGER.info("[ProjectLoadTransaction] 工程切换事务完成: {} (tracks={}, containers={}, standaloneJson={})",
+                        prepared.sourcePath(), liveModel.getTrackCount(), loadedContainers, prepared.standaloneJson());
+            }
             return DirectorProjectArchive.LoadResult.ok(
                     prepared.sourcePath(),
                     liveModel.getTrackCount(),
                     loadedContainers,
                     prepared.standaloneJson(),
                     prepared.sourceWorldId());
-
-        } catch (Throwable commitError) {
-            LOGGER.error("[ProjectLoadTransaction] 工程提交失败，开始回滚至恢复点: {}", commitError.getMessage(), commitError);
-            boolean rollbackOk = performRollback(
-                    containersMutated, timelineMutated, diskMutated,
-                    prepared.replaceContainers(),
-                    oldContainerBytes, oldTimelineDto,
-                    oldRecoveredPartial, oldRecoveredFile, oldRecoveredAuthorized, oldSaveGuardBlocked,
-                    liveModel, viewportState, containerManager,
-                    journal, timelineFile, containersFile, timelineBak, containersBak, journalFile, txDir,
-                    activeHooks);
-            if (!rollbackOk) {
-                // 回滚自身失败：保留备份与事务日志，锁定危险写入
-                if (timelineFile != null) {
-                    TimelineModelPersistence.setSaveGuardBlocked(timelineFile, true);
-                    PersistenceSaveStatus.reportFailure(
-                            PersistenceSaveStatus.Domain.TIMELINE,
-                            PersistenceSaveStatus.SOURCE_TIMELINE,
-                            "Project load rollback failed; backups preserved and writes locked",
-                            timelineFile);
-                }
-                return DirectorProjectArchive.LoadResult.fail(
-                        "工程加载失败且回滚不完整，已保留恢复备份并锁定自动写入：" + safeMessage(commitError));
-            }
-            return DirectorProjectArchive.LoadResult.fail(
-                    "工程加载失败（已完整回滚至原工作区）：" + safeMessage(commitError));
         } finally {
             liveModel.setSuppressPersistenceWrites(oldSuppressWrites);
             audioHook.setSuppressAutoCreate(prevAudioSuppress);
@@ -311,10 +457,13 @@ public final class ProjectLoadTransaction {
             Path oldRecoveredFile,
             boolean oldRecoveredAuthorized,
             boolean oldSaveGuardBlocked,
+            boolean oldContainerRecoveryBlocked,
             TimelineModel liveModel,
             TimelineViewportState viewportState,
             ContainerManager containerManager,
             TransactionJournal journal,
+            byte[] backupTimelineRaw,
+            byte[] backupContainersRaw,
             Path timelineFile,
             Path containersFile,
             Path timelineBak,
@@ -345,25 +494,45 @@ public final class ProjectLoadTransaction {
                 } else {
                     liveModel.clearRecoveryContext();
                 }
-                try {
-                    liveModel.getAudioLoadHook().setTimelineModel(liveModel);
-                } catch (Throwable hookErr) {
-                    LOGGER.warn("[ProjectLoadTransaction] 回滚期间重绑音频 hook 异常: {}", hookErr.getMessage());
-                }
+                // 关键音频 hook 重绑失败不得吞掉并伪装为完整回滚成功（Task H / R2-T22）
+                liveModel.getAudioLoadHook().setTimelineModel(liveModel);
             } catch (Throwable t) {
                 ok = false;
-                LOGGER.error("[ProjectLoadTransaction] 回滚内存时间线失败: {}", t.getMessage(), t);
+                LOGGER.error("[ProjectLoadTransaction] 回滚内存时间线或音频运行时失败: {}", t.getMessage(), t);
             }
         }
 
+        // 触发时间线方块控制器状态失效，确保下一帧立即按原播放头位置收敛真实世界与渲染态（ARC-R1-01）
+        invalidateBlockControllerForReconvergence();
+
         if (timelineFile != null) {
             TimelineModelPersistence.setSaveGuardBlocked(timelineFile, oldSaveGuardBlocked);
+        }
+        if (containersFile != null) {
+            ContainerPersistence.setTransactionRecoveryBlocked(containersFile, oldContainerRecoveryBlocked);
         }
 
         if (diskMutated && journal != null) {
             try {
                 hooks.beforeRollbackDiskRestore();
-                restoreDiskFilesFromBackup(journal, timelineFile, containersFile, timelineBak, containersBak);
+                if (Boolean.TRUE.equals(journal.timelineExisted)) {
+                    byte[] bytes = backupTimelineRaw != null
+                            ? backupTimelineRaw
+                            : readAndVerifyBackup(timelineBak, journal.timelineBackupLength, journal.timelineBackupSha256, "时间线");
+                    AtomicFileWriter.write(timelineFile, tmp -> Files.write(tmp, bytes));
+                } else {
+                    Files.deleteIfExists(timelineFile);
+                }
+                if (Boolean.TRUE.equals(journal.replaceContainers)) {
+                    if (Boolean.TRUE.equals(journal.containersExisted)) {
+                        byte[] bytes = backupContainersRaw != null
+                                ? backupContainersRaw
+                                : readAndVerifyBackup(containersBak, journal.containersBackupLength, journal.containersBackupSha256, "容器");
+                        AtomicFileWriter.write(containersFile, tmp -> Files.write(tmp, bytes));
+                    } else {
+                        Files.deleteIfExists(containersFile);
+                    }
+                }
             } catch (Throwable t) {
                 ok = false;
                 LOGGER.error("[ProjectLoadTransaction] 回滚磁盘主存档失败: {}", t.getMessage(), t);
@@ -371,41 +540,76 @@ public final class ProjectLoadTransaction {
         }
 
         if (ok && journalFile != null) {
-            cleanupTxFiles(journalFile, timelineBak, containersBak, txDir);
+            cleanupTxFilesBestEffort(journalFile, timelineBak, containersBak, txDir);
         }
         return ok;
     }
 
-    private static void restoreDiskFilesFromBackup(
-            TransactionJournal journal,
-            Path timelineFile,
-            Path containersFile,
-            Path timelineBak,
-            Path containersBak) throws IOException {
-        if (journal.timelineExisted) {
-            if (!Files.isRegularFile(timelineBak)) {
-                throw new IOException("缺少时间线事务备份文件: " + timelineBak);
-            }
-            byte[] backupBytes = Files.readAllBytes(timelineBak);
-            AtomicFileWriter.write(timelineFile, tmp -> Files.write(tmp, backupBytes));
-        } else {
-            Files.deleteIfExists(timelineFile);
+    private static TransactionJournal readAndValidateJournalFormat(Path journalFile) throws IOException {
+        if (!Files.isRegularFile(journalFile)) {
+            throw new IOException("事务日志不是常规文件: " + journalFile);
         }
-
-        if (journal.replaceContainers) {
-            if (journal.containersExisted) {
-                if (!Files.isRegularFile(containersBak)) {
-                    throw new IOException("缺少容器事务备份文件: " + containersBak);
-                }
-                byte[] backupBytes = Files.readAllBytes(containersBak);
-                AtomicFileWriter.write(containersFile, tmp -> Files.write(tmp, backupBytes));
-            } else {
-                Files.deleteIfExists(containersFile);
-            }
+        long size = Files.size(journalFile);
+        if (size <= 0 || size > MAX_JOURNAL_BYTES) {
+            throw new IOException("事务日志文件大小非法（" + size + " 字节）");
         }
+        String raw = Files.readString(journalFile, StandardCharsets.UTF_8);
+        TransactionJournal journal = GSON.fromJson(raw, TransactionJournal.class);
+        if (journal == null) {
+            throw new IOException("事务日志解析为空");
+        }
+        if (journal.schemaVersion == null || journal.schemaVersion != JOURNAL_SCHEMA_VERSION) {
+            throw new IOException("不支持或缺失的事务日志 Schema 版本: " + journal.schemaVersion);
+        }
+        if (!STATUS_IN_PROGRESS.equals(journal.status) && !STATUS_COMMITTED.equals(journal.status)) {
+            throw new IOException("未知或缺失的事务日志状态: " + journal.status);
+        }
+        if (journal.timelineExisted == null || journal.containersExisted == null || journal.replaceContainers == null) {
+            throw new IOException("事务日志缺少必要布尔字段（timelineExisted/containersExisted/replaceContainers）");
+        }
+        return journal;
     }
 
-    private static void cleanupTxFiles(Path journalFile, Path timelineBak, Path containersBak, Path txDir) {
+    private static byte[] readAndVerifyBackup(Path backupFile, Long expectedLength, String expectedSha256, String label)
+            throws IOException {
+        if (expectedLength == null || expectedLength < 0 || expectedSha256 == null || expectedSha256.isBlank()) {
+            throw new IOException("事务日志缺少" + label + "备份的长度或校验摘要");
+        }
+        if (!Files.isRegularFile(backupFile)) {
+            throw new IOException("缺少" + label + "事务备份文件: " + backupFile);
+        }
+        byte[] bytes = Files.readAllBytes(backupFile);
+        if (bytes.length != expectedLength) {
+            throw new IOException(label + "事务备份长度不匹配（预期 " + expectedLength + "，实际 " + bytes.length + "）");
+        }
+        String actualSha = sha256Hex(bytes);
+        if (!expectedSha256.equalsIgnoreCase(actualSha)) {
+            throw new IOException(label + "事务备份 SHA-256 校验失败，文件可能已损坏");
+        }
+        return bytes;
+    }
+
+    private static void lockBothDomainsForWorld(Path timelineFile, Path containersFile, String message) {
+        if (timelineFile != null) {
+            TimelineModelPersistence.setSaveGuardBlocked(timelineFile, true);
+            PersistenceSaveStatus.reportFailure(
+                    PersistenceSaveStatus.Domain.TIMELINE,
+                    PersistenceSaveStatus.SOURCE_TIMELINE,
+                    message,
+                    timelineFile);
+        }
+        if (containersFile != null) {
+            ContainerPersistence.setTransactionRecoveryBlocked(containersFile, true);
+            PersistenceSaveStatus.reportFailure(
+                    PersistenceSaveStatus.Domain.CONTAINER,
+                    PersistenceSaveStatus.SOURCE_CONTAINER,
+                    message,
+                    containersFile);
+        }
+        ContainerStatusFeedback.show(message);
+    }
+
+    private static void cleanupTxFilesBestEffort(Path journalFile, Path timelineBak, Path containersBak, Path txDir) {
         try {
             if (journalFile != null) Files.deleteIfExists(journalFile);
             if (timelineBak != null) Files.deleteIfExists(timelineBak);
@@ -423,16 +627,30 @@ public final class ProjectLoadTransaction {
     }
 
     /**
-     * 将当前项目中所有受时间线/可见性控制的容器方块恢复为 Minecraft 世界中的原始状态。
-     *
-     * <p>用于：打开其他项目（提交阶段）、新建项目、关闭 Director 界面，
-     * 防止上一个项目建造一半或拆除一半的容器方块残留在 Minecraft 世界中影响下一个项目。</p>
-     *
-     * <p>仅调用既有的公开可见性与视觉覆盖生命周期接口，不修改冻结的渲染/交接内部逻辑；
-     * 无服务端/无头测试环境下安全幂等返回。</p>
+     * 兼容重载：默认按整体替换语义恢复全部容器（含隐藏容器）。
      */
     public static int restoreContainersToOriginalWorldState(ContainerManager containerManager) {
-        int restoredCount = 0;
+        if (containerManager == null) {
+            return 0;
+        }
+        return restoreContainersToOriginalWorldState(containerManager.getAllContainers(), true).submittedContainers();
+    }
+
+    /**
+     * 将受时间线/可见性控制的容器方块异步提交恢复为 Minecraft 世界原始状态（ARC-R1-01 / ARC-R1-02）。
+     *
+     * @param containers            需要检查恢复的容器快照列表
+     * @param includeManuallyHidden {@code true} 表示容器即将被移出工作区（切换工程/清空容器新建），
+     *                              手动隐藏与时间线隐藏的容器均恢复原始方块；
+     *                              {@code false} 表示保留用户手动隐藏状态，仅恢复时间线临时快照（关闭界面/独立 JSON 导入）。
+     * @return 显式提交状态（{@code NONE / SUBMITTED / FAILED}），明确不将异步入队等同于服务端已完成
+     */
+    public static WorldRestoreSubmission restoreContainersToOriginalWorldState(
+            Collection<Container> containers,
+            boolean includeManuallyHidden) {
+        int submittedCount = 0;
+        boolean anyFailed = false;
+
         var visibility = com.director.core.DirectorServices.isInitialized()
                 ? com.director.core.DirectorServices.get().visibilityOrNull()
                 : null;
@@ -440,6 +658,7 @@ public final class ProjectLoadTransaction {
             try {
                 visibility.cancelTimelineWorkOnClose();
             } catch (Exception e) {
+                anyFailed = true;
                 LOGGER.warn("[ProjectLoadTransaction] 取消旧项目时间线方块可见性任务失败: {}", e.getMessage());
             }
         }
@@ -450,8 +669,8 @@ public final class ProjectLoadTransaction {
         } catch (Throwable ignored) {
         }
 
-        if (containerManager != null) {
-            for (var container : containerManager.getAllContainers()) {
+        if (containers != null) {
+            for (Container container : containers) {
                 if (container == null || container.isGroup()) {
                     continue;
                 }
@@ -462,12 +681,20 @@ public final class ProjectLoadTransaction {
                         LOGGER.debug("[ProjectLoadTransaction] 清理容器视觉覆盖失败 {}: {}", container.getName(), e.getMessage());
                     }
                 }
-                if (visibility != null && (container.isHidden() || visibility.hasSnapshot(container))) {
-                    try {
-                        visibility.showContainer(container);
-                        restoredCount++;
-                    } catch (Exception e) {
-                        LOGGER.warn("[ProjectLoadTransaction] 恢复容器 '{}' 原始方块失败: {}", container.getName(), e.getMessage());
+                if (visibility != null) {
+                    boolean hasSnapshot = visibility.hasSnapshot(container);
+                    boolean shouldRestore = includeManuallyHidden
+                            ? (container.isHidden() || hasSnapshot)
+                            : (hasSnapshot && !container.isHidden());
+                    if (shouldRestore) {
+                        try {
+                            visibility.showContainer(container);
+                            submittedCount++;
+                        } catch (Exception e) {
+                            anyFailed = true;
+                            LOGGER.warn("[ProjectLoadTransaction] 提交容器 '{}' 原始方块恢复任务失败: {}",
+                                    container.getName(), e.getMessage());
+                        }
                     }
                 }
             }
@@ -479,10 +706,31 @@ public final class ProjectLoadTransaction {
             } catch (Exception ignored) {
             }
         }
-        if (restoredCount > 0) {
-            LOGGER.info("[ProjectLoadTransaction] 已提交 {} 个容器的 Minecraft 世界原始方块恢复任务", restoredCount);
+
+        if (anyFailed) {
+            return new WorldRestoreSubmission(WorldRestoreStatus.FAILED, submittedCount);
         }
-        return restoredCount;
+        if (submittedCount > 0) {
+            LOGGER.info("[ProjectLoadTransaction] 已提交 {} 个容器的 Minecraft 世界原始方块异步恢复任务", submittedCount);
+            return new WorldRestoreSubmission(WorldRestoreStatus.SUBMITTED, submittedCount);
+        }
+        return new WorldRestoreSubmission(WorldRestoreStatus.NONE, 0);
+    }
+
+    private static void invalidateBlockControllerForReconvergence() {
+        try {
+            com.director.timeline.playback.block.TimelineClipBlockController.getInstance().invalidateState();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static String sha256Hex(byte[] data) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(data);
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException("SHA-256 required", impossible);
+        }
     }
 
     private static String safeMessage(Throwable t) {

@@ -605,8 +605,9 @@ public class TimelinePanel extends AbstractPanel
             return false;
         }
         // 新建工程前先停止旧时间线方块任务并将旧容器在 Minecraft 世界中恢复为原始方块状态
+        // clearContainers=true 时恢复全部容器（含手动隐藏），false 时保留手动隐藏仅恢复时间线临时快照
         com.director.persistence.ProjectLoadTransaction.restoreContainersToOriginalWorldState(
-                DirectorServices.get().containers());
+                DirectorServices.get().containers().getAllContainers(), clearContainers);
         clearWorkspaceEditingState();
         if (clearContainers) {
             DirectorServices.get().containers().clear();

@@ -355,16 +355,27 @@ class Phase2741ArchiveSafetyFixTest {
         Files.write(containersBak, goodOldContainers);
 
         var journal = new ProjectLoadTransaction.TransactionJournal();
-        journal.status = "IN_PROGRESS";
+        journal.schemaVersion = ProjectLoadTransaction.JOURNAL_SCHEMA_VERSION;
+        journal.status = ProjectLoadTransaction.STATUS_IN_PROGRESS;
         journal.timelineExisted = true;
         journal.containersExisted = true;
         journal.replaceContainers = true;
+        journal.timelineBackupLength = (long) goodOldTimeline.length;
+        journal.timelineBackupSha256 = sha256(goodOldTimeline);
+        journal.containersBackupLength = (long) goodOldContainers.length;
+        journal.containersBackupSha256 = sha256(goodOldContainers);
         Files.writeString(journalFile, GSON.toJson(journal), StandardCharsets.UTF_8);
 
-        assertTrue(ProjectLoadTransaction.recoverIncompleteTransaction(directorDir));
+        assertEquals(ProjectLoadTransaction.RecoveryOutcome.RECOVERED,
+                ProjectLoadTransaction.recoverIncompleteTransaction(directorDir));
         assertArrayEquals(goodOldTimeline, Files.readAllBytes(timelineFile));
         assertArrayEquals(goodOldContainers, Files.readAllBytes(containersFile));
         assertFalse(Files.exists(journalFile), "Journal must be cleaned up after successful recovery");
+    }
+
+    private static String sha256(byte[] bytes) throws Exception {
+        byte[] d = java.security.MessageDigest.getInstance("SHA-256").digest(bytes);
+        return java.util.HexFormat.of().formatHex(d);
     }
 
     @Test

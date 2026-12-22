@@ -57,6 +57,8 @@ public final class ContainerPersistence {
     private static Path recoveryMappingWorldPath = null;
     private static Path lastLoadedWorldFile = null;
     private static Path failedLoadFile = null;
+    /** 按世界路径隔离的事务恢复写保护锁（ARC-R1-04：绝不扩大为全局锁影响其他正常世界）。 */
+    private static final Set<Path> TRANSACTION_RECOVERY_BLOCKED = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     private ContainerPersistence() {}
 
@@ -320,12 +322,13 @@ public final class ContainerPersistence {
                 LOGGER.debug("[ContainerPersistence] 当前无活动存档目录，跳过保存");
                 return false;
             }
-            if (file.toAbsolutePath().normalize().equals(failedLoadFile)) {
+            if (file.toAbsolutePath().normalize().equals(failedLoadFile)
+                    || isTransactionRecoveryBlocked(file)) {
                 pendingAutoSave = false;
                 PersistenceSaveStatus.reportFailure(PersistenceSaveStatus.Domain.CONTAINER,
                         PersistenceSaveStatus.SOURCE_CONTAINER,
                         "gui.director.status.save_container_locked", file);
-                LOGGER.warn("[ContainerPersistence] 当前容器存档未成功加载，保留原文件: {}", file);
+                LOGGER.warn("[ContainerPersistence] 当前容器存档处于恢复保护锁定状态，保留原文件: {}", file);
                 return false;
             }
             if (!Files.exists(file.getParent())) {
@@ -379,6 +382,16 @@ public final class ContainerPersistence {
 
         // 加载期间置位，避免 clear() 触发时间线片段删除并回写覆盖存档。
         Path worldFile = file.toAbsolutePath().normalize();
+        // R1-06: 在读取容器数据之前先完成未完成事务恢复，防止先读旧数据再恢复磁盘导致内存与磁盘分裂
+        if (worldFile.getParent() != null) {
+            var txRecovery = com.director.persistence.ProjectLoadTransaction.recoverIncompleteTransaction(worldFile.getParent());
+            if (txRecovery == com.director.persistence.ProjectLoadTransaction.RecoveryOutcome.RECOVERY_FAILED) {
+                failedLoadFile = worldFile;
+                setTransactionRecoveryBlocked(worldFile, true);
+                LOGGER.error("[ContainerPersistence] 检测到未完成工程事务恢复失败，拒绝加载半提交容器并锁定写入: {}", worldFile);
+                return;
+            }
+        }
         clearEncodedCache();
         loading = true;
         boolean saveAfterLoad = false;
@@ -495,7 +508,29 @@ public final class ContainerPersistence {
 
     public static boolean hasFailedLoadForCurrentWorld() {
         Path file = getContainerFile();
-        return file != null && file.toAbsolutePath().normalize().equals(failedLoadFile);
+        return file != null && (file.toAbsolutePath().normalize().equals(failedLoadFile)
+                || isTransactionRecoveryBlocked(file));
+    }
+
+    public static boolean isTransactionRecoveryBlocked(Path containersFile) {
+        return containersFile != null && TRANSACTION_RECOVERY_BLOCKED.contains(containersFile.toAbsolutePath().normalize());
+    }
+
+    public static void setTransactionRecoveryBlocked(Path containersFile, boolean blocked) {
+        if (containersFile == null) {
+            return;
+        }
+        Path normalized = containersFile.toAbsolutePath().normalize();
+        if (blocked) {
+            TRANSACTION_RECOVERY_BLOCKED.add(normalized);
+        } else {
+            TRANSACTION_RECOVERY_BLOCKED.remove(normalized);
+        }
+    }
+
+    /** 当前容器域是否存在尚未落盘的修改（用于打开工程前的完整未保存检查，ARC-R1-07）。 */
+    public static boolean isPendingAutoSave() {
+        return pendingAutoSave;
     }
 
     public static boolean isLoading() {
