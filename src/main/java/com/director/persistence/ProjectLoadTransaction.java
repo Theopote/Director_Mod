@@ -76,12 +76,14 @@ public final class ProjectLoadTransaction {
     /** 故障注入钩子（默认无操作，仅供持久化事务回归测试使用）。 */
     public interface CommitHooks {
         CommitHooks NOOP = new CommitHooks() {};
+        default void beforeHandoffDescriptorCapture() throws IOException {}
         default void beforeContainerCommit() throws IOException {}
         default void beforeTimelineCommit() throws IOException {}
         default void beforeTimelineDiskWrite(Path target) throws IOException {}
         default void beforeContainerDiskWrite(Path target) throws IOException {}
         default void beforeCommitMarkerWrite(Path journalFile) throws IOException {}
         default void beforePostCommitCleanup(Path journalFile) throws IOException {}
+        default void beforeWorldRestoreHandoffSubmit() throws IOException {}
         default void beforeRollbackDiskRestore() throws IOException {}
     }
 
@@ -308,23 +310,42 @@ public final class ProjectLoadTransaction {
             return DirectorProjectArchive.LoadResult.fail("无法创建旧工程恢复点，已保留当前工程：" + backupError.getMessage());
         }
 
-        // ==================== STAGE 3.5: HANDOFF_RESERVED（模型替换前预建立交接屏障） ====================
+        // ==================== STAGE 3.5: HANDOFF_RESERVED（模型替换前预建立交接屏障，完整异常保护 C1-R02） ====================
         String handoffSessionToken = ProjectWorldBinding.currentSessionToken();
         long handoffId = ProjectWorldHandoffCoordinator.reserveHandoff(
                 ProjectWorldBinding.captureCurrent(),
                 liveModel.getProjectRevision(),
                 "project_switch:" + prepared.sourcePath().getFileName());
         if (handoffId < 0) {
+            cleanupTxFilesBestEffort(journalFile, timelineBak, containersBak, txDir);
             TRANSACTION_ACTIVE.set(false);
             return DirectorProjectArchive.LoadResult.fail(
                     ProjectWorldHandoffCoordinator.blockedOperationMessage("切换工程"));
         }
-        if (liveModel.isPlaying()) {
-            liveModel.setPlaying(false);
+        boolean prevPlaying = liveModel.isPlaying();
+        List<ContainerVisibilityService.HandoffContainerDescriptor> handoffDescriptors;
+        try {
+            if (prevPlaying) {
+                liveModel.setPlaying(false);
+            }
+            activeHooks.beforeHandoffDescriptorCapture();
+            handoffDescriptors = ContainerVisibilityService.captureRestoreDescriptors(
+                    oldContainersSnapshot, prepared.replaceContainers());
+        } catch (Throwable initError) {
+            LOGGER.error("[ProjectLoadTransaction] 工程交接初始化失败，已释放屏障并保留原工程: {}",
+                    initError.getMessage(), initError);
+            if (prevPlaying) {
+                try {
+                    liveModel.setPlaying(true);
+                } catch (Throwable ignored) {
+                }
+            }
+            ProjectWorldHandoffCoordinator.abortBeforeCommit(handoffId, safeMessage(initError));
+            cleanupTxFilesBestEffort(journalFile, timelineBak, containersBak, txDir);
+            TRANSACTION_ACTIVE.set(false);
+            return DirectorProjectArchive.LoadResult.fail(
+                    "初始化工程交接屏障失败（已保留原工作区）：" + safeMessage(initError));
         }
-        List<ContainerVisibilityService.HandoffContainerDescriptor> handoffDescriptors =
-                ContainerVisibilityService.captureRestoreDescriptors(
-                        oldContainersSnapshot, prepared.replaceContainers());
 
         // ==================== STAGE 4: COMMIT (协调提交，绝不提前改世界方块) ====================
         boolean containersMutated = false;
@@ -437,13 +458,25 @@ public final class ProjectLoadTransaction {
                 }
             }
 
-            // 仅在提交成功后，通过隔离交接批次提交旧项目容器的 Minecraft 世界原始方块恢复（Phase 2.7.4.2-C.1）
-            WorldRestoreSubmission restoreSubmission = submitWorldRestoreHandoff(
-                    handoffId,
-                    handoffSessionToken,
-                    handoffDescriptors,
-                    oldContainersSnapshot,
-                    prepared.replaceContainers());
+            // 仅在提交成功后，通过隔离交接批次提交旧项目容器的 Minecraft 世界原始方块恢复（Phase 2.7.4.2-C.1 / C.1-R1）
+            WorldRestoreSubmission restoreSubmission;
+            try {
+                activeHooks.beforeWorldRestoreHandoffSubmit();
+                restoreSubmission = submitWorldRestoreHandoff(
+                        handoffId,
+                        handoffSessionToken,
+                        handoffDescriptors,
+                        oldContainersSnapshot,
+                        prepared.replaceContainers());
+            } catch (Throwable submitErr) {
+                LOGGER.error("[ProjectLoadTransaction] COMMITTED 后提交旧工程世界恢复批次异常，转入 WORLD_RESTORE_DEGRADED: {}",
+                        submitErr.getMessage(), submitErr);
+                ProjectWorldHandoffCoordinator.markDegraded(
+                        handoffId,
+                        "提交旧工程恢复批次异常：" + safeMessage(submitErr),
+                        handoffDescriptors);
+                restoreSubmission = new WorldRestoreSubmission(WorldRestoreStatus.FAILED, 0);
+            }
             if (!ProjectWorldHandoffCoordinator.isWorldMutationBlocked()) {
                 invalidateBlockControllerForReconvergence();
             }

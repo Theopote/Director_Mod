@@ -62,6 +62,8 @@ public class ContainerVisibilityService {
     /** 时间线播放/拖动播放头时期望落地的方块目标集（posLong），由服务端分帧追平。 */
     private final Map<UUID, LongSet> timelineVisibilityTargets = new HashMap<>();
     private final Map<UUID, TimelineVisibilityWork> timelineWork = new LinkedHashMap<>();
+    /** C1-R01: 绑定入队时的源 Container 实例，避免工程替换后按同 UUID 解析到新工程容器。 */
+    private final Map<UUID, Container> timelineWorkContainers = new HashMap<>();
     private record TimelineTarget(Container container, Set<BlockPos> blocks) {}
     // Latest target wins; client frames cannot flood the server executor with full-set conversions.
     private final Map<UUID, TimelineTarget> submittedTargets = new java.util.concurrent.ConcurrentHashMap<>();
@@ -287,9 +289,11 @@ public class ContainerVisibilityService {
         boolean hadWork = !preparations.isEmpty() || !submittedTargets.isEmpty()
                 || !pendingTasks.isEmpty() || !timelineWork.isEmpty();
         for (var entry : new ArrayList<>(preparations.entrySet())) {
-            if (budget <= 0 || System.nanoTime() >= deadline) break;
+            if (budget <= 0 || System.nanoTime() >= deadline
+                    || ProjectWorldHandoffCoordinator.isWorldMutationBlocked()) break;
             var preparation = entry.getValue();
             budget -= preparation.process(Math.min(budget, 512), deadline);
+            if (ProjectWorldHandoffCoordinator.isWorldMutationBlocked()) break;
             if (preparation.complete()) {
                 snapshots.put(entry.getKey(), preparation.store);
                 lastShownBlocks.put(entry.getKey(), preparation.shown);
@@ -304,7 +308,8 @@ public class ContainerVisibilityService {
             }
         }
         for (var entry : submittedTargets.entrySet()) {
-            if (System.nanoTime() >= deadline) break;
+            if (System.nanoTime() >= deadline
+                    || ProjectWorldHandoffCoordinator.isWorldMutationBlocked()) break;
             var target = entry.getValue();
             if (quarantineMatches(entry.getKey(), target.container(), target.blocks())) {
                 submittedTargets.remove(entry.getKey(), target);
@@ -328,23 +333,32 @@ public class ContainerVisibilityService {
                     perfReusedTargets++;
                     continue;
                 }
+                timelineWorkContainers.put(entry.getKey(), target.container());
                 enqueueTimelineVisibilityTarget(target.container(), new BlockPositionTarget(target.blocks()));
                 lastAcceptedBlocks.put(entry.getKey(), target.blocks());
                 perfAcceptedTargets++;
             }
         }
 
-        budget = processPendingTasks(budget, deadline);
+        if (!ProjectWorldHandoffCoordinator.isWorldMutationBlocked()) {
+            budget = processPendingTasks(budget, deadline);
+        }
 
         // Pausing playback never cancels the last requested world state.
-        if (budget > 0 && !timelineWork.isEmpty()) {
+        if (budget > 0 && !timelineWork.isEmpty() && !ProjectWorldHandoffCoordinator.isWorldMutationBlocked()) {
             var ids = new ArrayList<>(timelineWork.keySet());
             for (UUID containerId : ids) {
-                if (budget <= 0 || System.nanoTime() >= deadline) break;
+                if (budget <= 0 || System.nanoTime() >= deadline
+                        || ProjectWorldHandoffCoordinator.isWorldMutationBlocked()) break;
                 var work = timelineWork.remove(containerId);
-                Container container = com.director.core.DirectorServices.get().containers().getContainer(containerId);
+                // C1-R01: 优先使用入队时捕获的原工程 Container，绝不在交接窗口内按 UUID 误解析到新工程容器
+                Container container = timelineWorkContainers.get(containerId);
+                if (container == null) {
+                    container = com.director.core.DirectorServices.get().containers().getContainer(containerId);
+                }
                 if (container == null) {
                     timelineVisibilityTargets.remove(containerId);
+                    timelineWorkContainers.remove(containerId);
                     continue;
                 }
                 ServerWorld world = resolveWorld(container);
@@ -434,7 +448,8 @@ public class ContainerVisibilityService {
 
     int processPendingTasks(int budget, long deadline) {
         int idleTasks = 0;
-        while (budget > 0 && !pendingTasks.isEmpty() && System.nanoTime() < deadline) {
+        while (budget > 0 && !pendingTasks.isEmpty() && System.nanoTime() < deadline
+                && !ProjectWorldHandoffCoordinator.isWorldMutationBlocked()) {
             VisibilityTask task = pendingTasks.peekFirst();
             if (task != null && !task.isForCurrentServerWorld()) {
                 pendingTasks.removeFirst();
@@ -447,6 +462,9 @@ public class ContainerVisibilityService {
             int consumed = 0;
             if (task != null) {
                 consumed = task.process(budget, deadline);
+            }
+            if (ProjectWorldHandoffCoordinator.isWorldMutationBlocked()) {
+                break;
             }
             if (consumed <= 0) {
                 if (pendingTasks.size() > 1) {
@@ -858,7 +876,8 @@ public class ContainerVisibilityService {
             nextWorldAttemptTick = 0;
             int used = 0;
             RegistryKey<World> levelKey = container.getLevelKey();
-            while (used < budget && positions.hasNext() && System.nanoTime() < deadline) {
+            while (used < budget && positions.hasNext() && System.nanoTime() < deadline
+                    && !ProjectWorldHandoffCoordinator.isWorldMutationBlocked()) {
                 BlockPos pos = positions.next();
                 used++;
                 if (!store.contains(pos)) {
@@ -1186,6 +1205,7 @@ public class ContainerVisibilityService {
         lastShownBlocks.clear();
         timelineVisibilityTargets.clear();
         timelineWork.clear();
+        timelineWorkContainers.clear();
         submittedTargets.clear();
         lastAcceptedBlocks.clear();
         preparations.clear();
@@ -1724,19 +1744,23 @@ public class ContainerVisibilityService {
         int process(int budget, long deadline) {
             int processed = 0;
             int pendingRetries = retries.size();
-            while (processed < budget && pendingRetries-- > 0 && System.nanoTime() < deadline) {
+            while (processed < budget && pendingRetries-- > 0 && System.nanoTime() < deadline
+                    && !ProjectWorldHandoffCoordinator.isWorldMutationBlocked()) {
                 BlockPos pos = retries.removeFirst();
                 processed++;
                 applyOne(pos);
             }
-            while (processed < budget && index < positions.size() && System.nanoTime() < deadline) {
+            while (processed < budget && index < positions.size() && System.nanoTime() < deadline
+                    && !ProjectWorldHandoffCoordinator.isWorldMutationBlocked()) {
                 BlockPos pos = positions.get(index++);
                 processed++;
                 if (pos != null) applyOne(pos);
             }
-            if (processed < budget && tickSequence >= nextChunkPollTick) {
+            if (processed < budget && tickSequence >= nextChunkPollTick
+                    && !ProjectWorldHandoffCoordinator.isWorldMutationBlocked()) {
                 int pendingWaits = waitingForChunks.size();
-                while (processed < budget && pendingWaits-- > 0 && System.nanoTime() < deadline) {
+                while (processed < budget && pendingWaits-- > 0 && System.nanoTime() < deadline
+                        && !ProjectWorldHandoffCoordinator.isWorldMutationBlocked()) {
                     BlockPos pos = waitingForChunks.removeFirst();
                     processed++;
                     applyOne(pos);

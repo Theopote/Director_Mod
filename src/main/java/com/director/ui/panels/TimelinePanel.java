@@ -612,9 +612,6 @@ public class TimelinePanel extends AbstractPanel
                     com.director.persistence.ProjectWorldHandoffCoordinator.blockedOperationMessage("新建工程"));
             return false;
         }
-        var oldContainers = new java.util.ArrayList<>(DirectorServices.get().containers().getAllContainers());
-        var handoffDescriptors = com.director.core.container.visibility.ContainerVisibilityService
-                .captureRestoreDescriptors(oldContainers, clearContainers);
         String sessionToken = com.director.persistence.ProjectWorldBinding.currentSessionToken();
         long handoffId = com.director.persistence.ProjectWorldHandoffCoordinator.reserveHandoff(
                 com.director.persistence.ProjectWorldBinding.captureCurrent(),
@@ -625,29 +622,61 @@ public class TimelinePanel extends AbstractPanel
                     com.director.persistence.ProjectWorldHandoffCoordinator.blockedOperationMessage("新建工程"));
             return false;
         }
-        if (model.isPlaying()) {
-            model.setPlaying(false);
+        boolean prevPlaying = model.isPlaying();
+        boolean committedReset = false;
+        java.util.List<com.director.core.container.Container> oldContainers = java.util.List.of();
+        java.util.List<com.director.core.container.visibility.ContainerVisibilityService.HandoffContainerDescriptor> handoffDescriptors = java.util.List.of();
+        try {
+            if (prevPlaying) {
+                model.setPlaying(false);
+            }
+            oldContainers = new java.util.ArrayList<>(DirectorServices.get().containers().getAllContainers());
+            handoffDescriptors = com.director.core.container.visibility.ContainerVisibilityService
+                    .captureRestoreDescriptors(oldContainers, clearContainers);
+            // 先完成磁盘事务提交，失败时绝不清空实时模型、容器或工作区状态
+            if (!model.resetToEmpty()) {
+                if (prevPlaying) {
+                    model.setPlaying(true);
+                }
+                com.director.persistence.ProjectWorldHandoffCoordinator.abortBeforeCommit(
+                        handoffId, "无法重置时间线存档");
+                com.director.core.container.ContainerStatusFeedback.show(
+                        "新建工程失败：无法重置时间线存档，已保留当前工程");
+                return false;
+            }
+            committedReset = true;
+            com.director.persistence.ProjectWorldHandoffCoordinator.markFileTransactionCommitted(
+                    handoffId, model.getProjectRevision());
+            // 新建工程后解绑旧 .director 工程包，防止后续 Ctrl+S 覆盖之前的工程文件
+            com.director.ui.commands.impl.ProjectCommandsImpl.clearActiveProjectArchive();
+            clearWorkspaceEditingState();
+            if (clearContainers) {
+                DirectorServices.get().containers().clear();
+            }
+            // 通过工程交接隔离批次恢复旧容器在 Minecraft 世界中的原始方块状态
+            com.director.persistence.ProjectLoadTransaction.submitWorldRestoreHandoff(
+                    handoffId, sessionToken, handoffDescriptors, oldContainers, clearContainers);
+            return true;
+        } catch (Throwable err) {
+            if (!committedReset) {
+                if (prevPlaying) {
+                    try {
+                        model.setPlaying(true);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                com.director.persistence.ProjectWorldHandoffCoordinator.abortBeforeCommit(
+                        handoffId, err.getMessage() != null ? err.getMessage() : err.getClass().getSimpleName());
+                com.director.core.container.ContainerStatusFeedback.show(
+                        "新建工程初始化交接失败，已保留当前工程");
+                return false;
+            }
+            com.director.persistence.ProjectWorldHandoffCoordinator.markDegraded(
+                    handoffId,
+                    "新建工程提交后恢复旧世界方块异常：" + (err.getMessage() != null ? err.getMessage() : err.getClass().getSimpleName()),
+                    handoffDescriptors);
+            return true;
         }
-        // 先完成磁盘事务提交，失败时绝不清空实时模型、容器或工作区状态
-        if (!model.resetToEmpty()) {
-            com.director.persistence.ProjectWorldHandoffCoordinator.abortBeforeCommit(
-                    handoffId, "无法重置时间线存档");
-            com.director.core.container.ContainerStatusFeedback.show(
-                    "新建工程失败：无法重置时间线存档，已保留当前工程");
-            return false;
-        }
-        com.director.persistence.ProjectWorldHandoffCoordinator.markFileTransactionCommitted(
-                handoffId, model.getProjectRevision());
-        // 新建工程后解绑旧 .director 工程包，防止后续 Ctrl+S 覆盖之前的工程文件
-        com.director.ui.commands.impl.ProjectCommandsImpl.clearActiveProjectArchive();
-        clearWorkspaceEditingState();
-        if (clearContainers) {
-            DirectorServices.get().containers().clear();
-        }
-        // 通过工程交接隔离批次恢复旧容器在 Minecraft 世界中的原始方块状态
-        com.director.persistence.ProjectLoadTransaction.submitWorldRestoreHandoff(
-                handoffId, sessionToken, handoffDescriptors, oldContainers, clearContainers);
-        return true;
     }
 
     /**

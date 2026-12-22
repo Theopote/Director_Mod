@@ -69,7 +69,8 @@ final class TimelineVisibilityWork {
             boolean desired = latestTarget.contains(entry.getLongKey());
             return desired != entry.getValue() || shown.contains(entry.getLongKey()) == desired;
         });
-        if (budget <= 0 || System.nanoTime() >= deadlineNanos) {
+        if (budget <= 0 || System.nanoTime() >= deadlineNanos
+                || com.director.persistence.ProjectWorldHandoffCoordinator.isWorldMutationBlocked()) {
             return 0;
         }
 
@@ -78,6 +79,9 @@ final class TimelineVisibilityWork {
 
         // Phase 1a: Actual hides (in shown, NOT in latestTarget). In-memory skips do not burn write budget.
         while (shows == null && hides.hasNext() && inspected < budget) {
+            if (com.director.persistence.ProjectWorldHandoffCoordinator.isWorldMutationBlocked()) {
+                return inspected;
+            }
             if ((skips & SKIP_DEADLINE_CHECK_MASK) == 0 && System.nanoTime() >= deadlineNanos) {
                 return inspected;
             }
@@ -102,6 +106,9 @@ final class TimelineVisibilityWork {
         // Phase 1b: Actual new shows (in target & latestTarget, NOT yet in shown).
         // Pre-existing shown blocks are queued for Phase 2 background verification only if not superseded.
         while (shows != null && shows.hasNext() && inspected < budget) {
+            if (com.director.persistence.ProjectWorldHandoffCoordinator.isWorldMutationBlocked()) {
+                return inspected;
+            }
             if ((skips & SKIP_DEADLINE_CHECK_MASK) == 0 && System.nanoTime() >= deadlineNanos) {
                 return inspected;
             }
@@ -131,6 +138,9 @@ final class TimelineVisibilityWork {
             verifyQueue.clear();
         }
         while (shows != null && !shows.hasNext() && !verifyQueue.isEmpty() && inspected < budget) {
+            if (com.director.persistence.ProjectWorldHandoffCoordinator.isWorldMutationBlocked()) {
+                return inspected;
+            }
             if ((skips & SKIP_DEADLINE_CHECK_MASK) == 0 && System.nanoTime() >= deadlineNanos) {
                 return inspected;
             }
@@ -152,6 +162,9 @@ final class TimelineVisibilityWork {
         if (shows != null && !shows.hasNext() && verifyQueue.isEmpty()) {
             int remainingRetries = retry.size();
             while (remainingRetries-- > 0 && inspected < budget && System.nanoTime() < deadlineNanos) {
+                if (com.director.persistence.ProjectWorldHandoffCoordinator.isWorldMutationBlocked()) {
+                    return inspected;
+                }
                 long pos = retry.dequeueLong();
                 RetryState state = retryStates.get(pos);
                 if (state == null) continue;

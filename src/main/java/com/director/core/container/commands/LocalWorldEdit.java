@@ -24,12 +24,15 @@ final class LocalWorldEdit {
     }
 
     static void run(MinecraftServer server, RegistryKey<World> level, UUID playerId, Consumer<ServerWorld> operation) {
+        require(!com.director.persistence.ProjectWorldHandoffCoordinator.isWorldMutationBlocked(), "blocked");
         var client = MinecraftClient.getInstance();
         require(server == client.getServer() && client.world != null && level.equals(client.world.getRegistryKey())
                 && client.player != null && playerId.equals(client.player.getUuid()), "dimension");
         var gate = new AtomicBoolean();
         Runnable work = () -> {
             if (!gate.compareAndSet(false, true)) return;
+            // C1-R01: 服务端执行前二次门禁，阻止交接前排队的 PlaceVoxel / DeleteWorldBlocks 在交接期间写入真实世界
+            require(!com.director.persistence.ProjectWorldHandoffCoordinator.isWorldMutationBlocked(), "blocked");
             var world = server.getWorld(level);
             var player = server.getPlayerManager().getPlayer(playerId);
             require(world != null && player != null && player.getEntityWorld() == world && player.isCreative()
