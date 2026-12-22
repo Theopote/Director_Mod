@@ -189,8 +189,8 @@ public class TimelineAudioService implements ContainerClipAudioSync, TimelineCli
             return false;
         }
 
-        // 1. 查找或创建音频轨道
-        AudioTrack audioTrack = findOrCreateAudioTrackBelowContainer(containerClip);
+        // 1. 查找或创建无重叠音频轨道（A2：优先复用空闲轨道，全部冲突时自动新建并提示）
+        AudioTrack audioTrack = resolveAudioTrackForContainerClip(containerClip, true, true);
         if (audioTrack == null) {
             LOGGER.warn("[TimelineAudio] 无法生成音频：无法创建音频轨道");
             return false;
@@ -220,44 +220,101 @@ public class TimelineAudioService implements ContainerClipAudioSync, TimelineCli
     }
 
     /**
-     * 在容器片段所在轨道的下方查找或创建音频轨道
+     * 为容器片段解析目标音频轨道（方案 A2）：
+     * <ol>
+     *   <li>若该容器片段已关联音频片段，直接返回其所在音频轨道；</li>
+     *   <li>否则遍历现有音频轨道，优先复用第一条在目标时间段无重叠的轨道；</li>
+     *   <li>若所有现有音频轨道在该时间段均有重叠（或尚无音频轨道），在允许创建时自动新建音频轨道并提示。</li>
+     * </ol>
      */
-    private AudioTrack findOrCreateAudioTrackBelowContainer(TimelineClip containerClip) {
+    private AudioTrack resolveAudioTrackForContainerClip(TimelineClip containerClip, boolean allowCreate, boolean placeBelowContainer) {
         if (timelineModel == null) {
             return null;
         }
 
-        // 1. 查找现有音频轨道
-        AudioTrack existingAudioTrack = findAudioTrack();
-        if (existingAudioTrack != null) {
-            return existingAudioTrack;
+        // 1. 已有链接或已存在匹配音频片段时，沿用其所在音频轨道
+        TimelineClip existingLinked = linkedAudioClipsByClip.get(containerClip);
+        if (existingLinked != null && existingLinked.getParentTrack() instanceof AudioTrack linkedTrack
+                && timelineModel.getAllTracks().contains(linkedTrack)) {
+            return linkedTrack;
+        }
+        List<AudioTrack> allAudioTracks = getAllAudioTracks();
+        if (containerClip != null) {
+            for (AudioTrack track : allAudioTracks) {
+                if (findAudioClipForContainerClip(track, containerClip) != null) {
+                    return track;
+                }
+            }
         }
 
-        // 2. 创建新音频轨道，放在容器轨道下方
-        TimelineTrack containerTrack = timelineModel.findTrackForClip(containerClip);
-        AudioTrack newTrack = new AudioTrack("Audio");
+        // 2. 优先复用第一条在目标时间段无重叠的现有音频轨道
+        float targetStart = containerClip != null ? containerClip.getStartTime() : 0f;
+        float targetEnd = containerClip != null
+                ? com.director.core.animation.PerBlockAnimationTiming.completionLimit(
+                        containerClip.getAnimationConfigForEditing(), containerClip.getStartTime(), containerClip.getEndTime())
+                : 0f;
+        for (AudioTrack track : allAudioTracks) {
+            if (!track.hasClipOverlap(targetStart, targetEnd, null)) {
+                return track;
+            }
+        }
 
-        if (containerTrack == null) {
-            // 找不到容器轨道，就添加到末尾
-            timelineModel.addTrack(newTrack);
-            LOGGER.info("[TimelineAudio] 在时间线末尾创建音频轨道");
+        // 3. 全部现有音频轨道均存在重叠（或尚无音频轨道）
+        if (!allowCreate) {
+            return allAudioTracks.isEmpty() ? null : allAudioTracks.getFirst();
+        }
+
+        boolean createdDueToOverlap = !allAudioTracks.isEmpty();
+        String trackName = nextAudioTrackName(allAudioTracks);
+        AudioTrack newTrack = new AudioTrack(trackName);
+
+        if (createdDueToOverlap) {
+            AudioTrack lastAudio = allAudioTracks.getLast();
+            int lastAudioIndex = timelineModel.getTrackIndex(lastAudio);
+            if (lastAudioIndex >= 0) {
+                timelineModel.insertTrack(lastAudioIndex + 1, newTrack);
+            } else {
+                timelineModel.addTrack(newTrack);
+            }
+            com.director.core.container.ContainerStatusFeedback.show(
+                    "检测到音频片段重叠，已自动新建音频轨道：" + newTrack.getName());
+            LOGGER.info("[TimelineAudio] 音频区段 [{}, {}] 在现有轨道均存在重叠，已自动新建音频轨道 '{}'",
+                    targetStart, targetEnd, newTrack.getName());
             return newTrack;
         }
 
-        // 在容器轨道下方插入音频轨道
-        // 由于没有 insertTrack()，我们先添加到末尾，然后移动到正确位置
-        int containerTrackIndex = timelineModel.getTrackIndex(containerTrack);
-        timelineModel.addTrack(newTrack);
-
-        // 移动到容器轨道下方
-        int targetIndex = containerTrackIndex + 1;
-        int currentIndex = timelineModel.getTrackCount() - 1;
-        if (currentIndex != targetIndex) {
-            timelineModel.moveTrack(currentIndex, targetIndex);
+        if (placeBelowContainer && containerClip != null) {
+            TimelineTrack containerTrack = timelineModel.findTrackForClip(containerClip);
+            if (containerTrack != null) {
+                int containerTrackIndex = timelineModel.getTrackIndex(containerTrack);
+                if (containerTrackIndex >= 0) {
+                    timelineModel.insertTrack(containerTrackIndex + 1, newTrack);
+                    LOGGER.info("[TimelineAudio] 在容器轨道 '{}' 下方创建音频轨道", containerTrack.getName());
+                    return newTrack;
+                }
+            }
         }
 
-        LOGGER.info("[TimelineAudio] 在容器轨道 '{}' 下方创建音频轨道", containerTrack.getName());
+        timelineModel.addTrack(newTrack);
+        LOGGER.info("[TimelineAudio] 在时间线末尾创建音频轨道 '{}'", newTrack.getName());
         return newTrack;
+    }
+
+    private String nextAudioTrackName(List<AudioTrack> existingAudioTracks) {
+        if (existingAudioTracks == null || existingAudioTracks.isEmpty()) {
+            return "Audio";
+        }
+        Set<String> usedNames = new java.util.HashSet<>();
+        for (AudioTrack track : existingAudioTracks) {
+            if (track != null && track.getName() != null) {
+                usedNames.add(track.getName());
+            }
+        }
+        int index = existingAudioTracks.size() + 1;
+        while (usedNames.contains("Audio " + index)) {
+            index++;
+        }
+        return "Audio " + index;
     }
 
     private void rebuildAudioLinksFromTimeline() {
@@ -301,7 +358,8 @@ public class TimelineAudioService implements ContainerClipAudioSync, TimelineCli
                     if (!suppressAutoCreate) {
                         try {
                             boolean isDemolition = isDemolitionContainer(clip.getBoundContainerId());
-                            audioClip = ensureAudioClipForContainerClip(clip, audioTrack, !hasPersistedEvents, isDemolition);
+                            AudioTrack targetTrack = resolveAudioTrackForContainerClip(clip, !hasPersistedEvents, false);
+                            audioClip = ensureAudioClipForContainerClip(clip, targetTrack != null ? targetTrack : audioTrack, !hasPersistedEvents, isDemolition);
                         } catch (RuntimeException e) {
                             LOGGER.warn("[TimelineAudio] 无法为容器片段 '{}' 建立音频片段绑定: {}",
                                     clip.getLabel(), e.getMessage());
@@ -409,7 +467,7 @@ public class TimelineAudioService implements ContainerClipAudioSync, TimelineCli
 
         boolean allowCreate = allowAutoCreate && !suppressAutoCreate;
 
-        AudioTrack audioTrack = getOrCreateAudioTrack(allowCreate);
+        AudioTrack audioTrack = resolveAudioTrackForContainerClip(clip, allowCreate, false);
         if (audioTrack == null) {
             return;
         }
@@ -1009,17 +1067,15 @@ public class TimelineAudioService implements ContainerClipAudioSync, TimelineCli
         if (timelineModel == null) {
             return;
         }
-        AudioTrack audioTrack = findAudioTrack();
-        if (audioTrack == null) {
-            return;
-        }
-        for (TimelineClip clip : audioTrack.getClips()) {
-            if (clip == null) {
-                continue;
-            }
-            if (containerId.equals(clip.getBoundContainerId())) {
-                clip.setLabel(formatAudioClipLabel(containerName));
-                clip.setBoundContainerName(containerName);
+        for (AudioTrack audioTrack : getAllAudioTracks()) {
+            for (TimelineClip clip : audioTrack.getClips()) {
+                if (clip == null) {
+                    continue;
+                }
+                if (containerId.equals(clip.getBoundContainerId())) {
+                    clip.setLabel(formatAudioClipLabel(containerName));
+                    clip.setBoundContainerName(containerName);
+                }
             }
         }
     }
