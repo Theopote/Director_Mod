@@ -1161,7 +1161,8 @@ public final class ContainerPersistence {
         }
     }
 
-    private record EncodedContainer(long modifiedTime, long editGeneration, long geometryRevision,
+    private record EncodedContainer(java.lang.ref.WeakReference<Container> ownerRef,
+                                    long modifiedTime, long editGeneration, long geometryRevision,
                                     long storeRevision, UUID parentId, int blockCount, NbtCompound compound) {}
 
     static void clearEncodedCache() {
@@ -1213,12 +1214,16 @@ public final class ContainerPersistence {
         encodedCompoundBuilds++;
         UUID parentId = container.getParent() == null ? null : container.getParent().getId();
         encodedContainers.put(container.getId(), new EncodedContainer(
+                new java.lang.ref.WeakReference<>(container),
                 container.getModifiedTime(), container.getEditGeneration(), container.getGeometryRevision(),
                 container.getBlockStore().getRevision(), parentId, container.getBlockCount(), compound));
         return compound;
     }
 
     private static boolean stampMatches(Container container, EncodedContainer cached) {
+        if (cached.ownerRef == null || cached.ownerRef.get() != container) {
+            return false;
+        }
         UUID parentId = container.getParent() == null ? null : container.getParent().getId();
         return cached.modifiedTime == container.getModifiedTime()
                 && cached.editGeneration == container.getEditGeneration()
