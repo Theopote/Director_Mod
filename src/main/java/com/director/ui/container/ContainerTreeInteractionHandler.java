@@ -140,11 +140,14 @@ class ContainerTreeInteractionHandler {
         java.util.Collection<Container> selectedContainers = controller.getSelectedContainers();
         boolean isSelected = controller.isContainerSelected(container.getId());
         boolean hasMultipleSelection = selectedContainers.size() > 1 && isSelected;
+        boolean isOnTimeline = timelineContainerIds.contains(container.getId());
         boolean canDrag = !container.isGroup() && !container.isLocked()
+            && !isOnTimeline
             && !ImGui.getIO().getKeyAlt();
         if (hasMultipleSelection) {
             canDrag &= selectedContainers.stream()
-                    .allMatch(c -> c != null && !c.isGroup() && !c.isLocked());
+                    .allMatch(c -> c != null && !c.isGroup() && !c.isLocked()
+                            && !timelineContainerIds.contains(c.getId()));
         }
 
         // 不依赖 hovered：beginDragDropSource() 仅在从本节点发起拖拽时为 true
@@ -404,6 +407,14 @@ class ContainerTreeInteractionHandler {
     }
 
     private void renderContainerContextMenu(Container container) {
+        boolean isOnTimeline = timelineContainerIds.contains(container.getId());
+        if (isOnTimeline) {
+            if (ImGui.menuItem("定位时间线片段 (Locate Clip)")) {
+                com.director.core.DirectorServices.get().containerTimeline()
+                        .locateClipForContainer(container.getId());
+            }
+            ImGui.separator();
+        }
         renderContextMenu_CommonEditActions(container);
         renderContextMenu_CommonOrganizationActions();
         renderContextMenu_MoveToFromGroup();

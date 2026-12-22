@@ -111,16 +111,18 @@ public class MoveClipCommand extends BaseTimelineCommand {
             current.removeClip(item);
         }
         try {
-            if (!target.addClip(item)) {
+            if (!target.addMovedClip(item)) {
                 throw new IllegalStateException("Target track rejected clip");
             }
         } catch (RuntimeException | Error e) {
-            if (current != null && !current.addClip(item)) {
+            if (current != null && !current.addMovedClip(item)) {
                 e.addSuppressed(new IllegalStateException("Source track rejected move rollback"));
             }
             throw e;
         }
-        TimelineAudioService.getInstance().moveLinkedEventsToTrack(item, target);
+        if (item instanceof AudioTimelineClip || target.getType() == com.director.timeline.model.TrackType.AUDIO) {
+            TimelineAudioService.getInstance().moveLinkedEventsToTrack(item, target);
+        }
     }
 
     private void restore(TimelineClip item, TimelineClip state) {
@@ -167,6 +169,22 @@ public class MoveClipCommand extends BaseTimelineCommand {
             setResult(TimelineCommand.Result.NO_CHANGE);
             return;
         }
+        TimelineTrack effectiveTargetTrack = newTrack != null ? newTrack : currentTrack;
+        if (timelineClip != null && effectiveTargetTrack != null) {
+            if (effectiveTargetTrack != currentTrack && !effectiveTargetTrack.canAddClip(timelineClip)) {
+                LOGGER.warn("[Timeline] 目标轨道拒绝接收片段: {} -> {}",
+                        timelineClip.getLabel(), effectiveTargetTrack.getName());
+                setResult(TimelineCommand.Result.REJECTED);
+                return;
+            }
+            if (effectiveTargetTrack.getType() == com.director.timeline.model.TrackType.CONTAINER
+                    && !(timelineClip instanceof AudioTimelineClip)
+                    && effectiveTargetTrack.hasTimeOverlap(newStartTime, newEndTime, timelineClip)) {
+                LOGGER.info("[Timeline] 目标容器轨道存在时间重叠，拒绝移动片段: {}", timelineClip.getLabel());
+                setResult(TimelineCommand.Result.REJECTED);
+                return;
+            }
+        }
         applied = true;
         moveTo(newTrack);
         if (timelineClip != null) {
@@ -182,7 +200,9 @@ public class MoveClipCommand extends BaseTimelineCommand {
         } else {
             applyRange(null, newStartTime, newEndTime);
         }
-        if (timelineClip != null) {
+        boolean timeChanged = Float.compare(oldStartTime, newStartTime) != 0
+                || Float.compare(oldEndTime, newEndTime) != 0;
+        if (timelineClip != null && timeChanged) {
             TimelineAudioService.getInstance().onClipTimeRangeChanged(
                     timelineClip, oldStartTime, oldEndTime, newStartTime, newEndTime, false);
         }
@@ -202,7 +222,9 @@ public class MoveClipCommand extends BaseTimelineCommand {
         } else {
             applyRange(timelineClip, oldStartTime, oldEndTime);
         }
-        if (timelineClip != null) {
+        boolean timeChanged = Float.compare(oldStartTime, newStartTime) != 0
+                || Float.compare(oldEndTime, newEndTime) != 0;
+        if (timelineClip != null && timeChanged) {
             TimelineAudioService.getInstance().onClipTimeRangeChanged(
                     timelineClip, newStartTime, newEndTime, oldStartTime, oldEndTime, false);
         }

@@ -1550,6 +1550,14 @@ public class TimelineModelPersistence {
                 }
                 
                 if (!restoredTrack.addClip(clip)) {
+                    if (restoredTrack.getType() == TrackType.CONTAINER
+                            && !(clip instanceof AudioTimelineClip)
+                            && clip.getBoundContainerId() != null) {
+                        LOGGER.error("[TimelineModelPersistence] 历史工程存在重复容器动画片段冲突: containerId={}, track='{}', clip='{}'",
+                                clip.getBoundContainerId(), restoredTrack.getName(), clipDTO.label);
+                        com.director.core.container.ContainerStatusFeedback.show(
+                                "加载失败：历史工程中容器「" + clipDTO.label + "」存在重复动画片段冲突，原始工程文件未修改");
+                    }
                     throw new IllegalArgumentException("无法恢复轨道 '" + restoredTrack.getName()
                             + "' 的片段 '" + clipDTO.label + "'：轨道约束拒绝添加");
                 }
@@ -1799,6 +1807,15 @@ public class TimelineModelPersistence {
             preserveOriginal.run();
         }
         liveModel.commitRestoredState(model, viewportState);
+        var duplicateContainerConflicts = liveModel.findDuplicateContainerClipConflicts();
+        if (!duplicateContainerConflicts.isEmpty()) {
+            LOGGER.error("[TimelineModelPersistence] 检测到历史工程存在 {} 个容器的重复动画片段冲突，已保留全部数据并暂停冲突容器的动画控制，请手动删除多余片段: {}",
+                    duplicateContainerConflicts.size(),
+                    duplicateContainerConflicts.keySet());
+            com.director.core.container.ContainerStatusFeedback.show(
+                    "检测到历史工程中 " + duplicateContainerConflicts.size()
+                            + " 个容器存在多个动画片段冲突，已暂停控制直至删除多余片段");
+        }
         if (skippedActorClips > 0) {
             var client = net.minecraft.client.MinecraftClient.getInstance();
             final int count = skippedActorClips;

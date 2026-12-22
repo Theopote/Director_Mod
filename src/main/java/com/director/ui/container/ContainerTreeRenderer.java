@@ -609,11 +609,14 @@ class ContainerTreeRenderer {
             if (isOnTimeline) {
                 UITheme.colored(UITheme.Semantic.INFO,
                     DirectorI18n.translate(DirectorLang.ContainerPanel.Tree.TOOLTIP_ON_TIMELINE));
+                ImGui.textDisabled("已上时间线：不可重复拖入，右键可「定位时间线片段」");
                 ImGui.textDisabled(DirectorI18n.translate(DirectorLang.ContainerPanel.Tree.TOOLTIP_READONLY));
                 ImGui.separator();
             }
             ImGui.textDisabled(DirectorI18n.translate(DirectorLang.ContainerPanel.Tree.TOOLTIP_RIGHT_CLICK));
-            ImGui.textDisabled(DirectorI18n.translate(DirectorLang.ContainerPanel.Tree.TOOLTIP_DRAG_TO_TIMELINE));
+            if (!isOnTimeline) {
+                ImGui.textDisabled(DirectorI18n.translate(DirectorLang.ContainerPanel.Tree.TOOLTIP_DRAG_TO_TIMELINE));
+            }
         } finally {
             ImGui.endTooltip();
         }

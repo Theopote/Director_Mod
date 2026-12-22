@@ -40,6 +40,18 @@ public final class TimelineClipDragHandler {
         void syncClipSelection(TimelineClip clip);
     }
 
+    public record ContainerDragPreview(
+            TimelineClip clip,
+            TimelineTrack originTrack,
+            TimelineTrack candidateTrack,
+            float originStart,
+            float originEnd,
+            float candidateStart,
+            float candidateEnd,
+            boolean valid,
+            String conflictReason
+    ) {}
+
     private final TimelineModel model;
     private final TimelineInteractionManager interactionManager;
     private final TimelineCommandHistory commandHistory;
@@ -49,6 +61,8 @@ public final class TimelineClipDragHandler {
     private final SelectionSync selectionSync;
     private final Map<TimelineTrack, List<Interval>> gestureIntervals = new IdentityHashMap<>();
     private TimelineSnapping.Cache gestureSnapCache;
+    private ContainerDragPreview containerDragPreview;
+    private float containerDragGrabOffsetSeconds;
 
     public TimelineClipDragHandler(
             TimelineModel model,
@@ -114,8 +128,11 @@ public final class TimelineClipDragHandler {
         }
 
         clearGestureCaches();
-        var audioService = com.director.ui.timeline.audio.TimelineAudioService.getInstance();
-        audioService.beginClipTimeRangePreview(clip, clip.getStartTime(), clip.getEndTime());
+        boolean isContainerClipDrag = !nearLeft && !nearRight && isContainerTrackClip(track, clip);
+        if (!isContainerClipDrag) {
+            var audioService = com.director.ui.timeline.audio.TimelineAudioService.getInstance();
+            audioService.beginClipTimeRangePreview(clip, clip.getStartTime(), clip.getEndTime());
+        }
 
         if (nearLeft) {
             interactionManager.startInteraction(
@@ -135,6 +152,8 @@ public final class TimelineClipDragHandler {
             if (LOGGER.isDebugEnabled()) {
                 LOGGER.debug("[Timeline] 开始调整片段右边缘: {}", clip.getLabel());
             }
+        } else if (isContainerClipDrag) {
+            beginContainerClipDrag(track, clip, mouseX, contentX, ImGui.getMousePosY());
         } else {
             interactionManager.startInteraction(
                     InteractionMode.DRAG_CLIP,
@@ -145,6 +164,43 @@ public final class TimelineClipDragHandler {
                 LOGGER.debug("[Timeline] 开始拖动片段: {} (@{}s)", clip.getLabel(), clip.getStartTime());
             }
         }
+    }
+
+    public static boolean isContainerTrackClip(TimelineTrack track, TimelineClip clip) {
+        return track != null
+                && track.getType() == TrackType.CONTAINER
+                && clip != null
+                && !(clip instanceof com.director.timeline.model.audio.AudioTimelineClip);
+    }
+
+    /**
+     * 启动容器片段的轻量级自由二维拖拽预览（不修改正式工程模型，不触发音频或方块刷新）。
+     */
+    public void beginContainerClipDrag(TimelineTrack track, TimelineClip clip,
+                                       float mouseX, float contentX, float mouseY) {
+        if (!isContainerTrackClip(track, clip) || track.isLocked()) {
+            return;
+        }
+        clearGestureCaches();
+        float clickTime = renderer.xToTime(mouseX, contentX);
+        this.containerDragGrabOffsetSeconds = clickTime - clip.getStartTime();
+        this.containerDragPreview = new ContainerDragPreview(
+                clip, track, track,
+                clip.getStartTime(), clip.getEndTime(),
+                clip.getStartTime(), clip.getEndTime(),
+                true, null);
+        interactionManager.startInteraction(
+                InteractionMode.DRAG_CLIP,
+                new ClipHandle(track, clip),
+                mouseX, mouseY,
+                clip.getStartTime(), clip.getEndTime());
+        if (LOGGER.isDebugEnabled()) {
+            LOGGER.debug("[Timeline] 开始自由二维拖动容器片段: {} (@{}s)", clip.getLabel(), clip.getStartTime());
+        }
+    }
+
+    public ContainerDragPreview getContainerDragPreview() {
+        return containerDragPreview;
     }
 
     public void updateResizeCursor(TimelineHitResult hit, float contentX, float mouseX) {
@@ -172,6 +228,11 @@ public final class TimelineClipDragHandler {
     public void dragClip(float mouseX, float contentX, float mouseY, float trackAreaTop) {
         Object active = interactionManager.getActiveObject();
         if (!(active instanceof ClipHandle handle)) {
+            return;
+        }
+
+        if (containerDragPreview != null && containerDragPreview.clip() == handle.clip) {
+            updateContainerClipDragPreview(handle, mouseX, contentX, mouseY, trackAreaTop);
             return;
         }
 
@@ -273,6 +334,80 @@ public final class TimelineClipDragHandler {
         callbacks.onDataChanged();
     }
 
+    /**
+     * 轻量级自由二维拖拽预览更新：同时更新候选轨道与候选时间位置，
+     * 绝不在预览帧修改正式 TimelineModel、生成音频事件或重建动画计划。
+     */
+    private void updateContainerClipDragPreview(ClipHandle handle, float mouseX, float contentX,
+                                                float mouseY, float trackAreaTop) {
+        ContainerDragPreview prev = this.containerDragPreview;
+        if (prev == null || prev.originTrack() == null || prev.originTrack().isLocked()) {
+            snapGuideState.clear();
+            return;
+        }
+
+        float length = prev.originEnd() - prev.originStart();
+        float rawStart = Math.max(0f, renderer.xToTime(mouseX, contentX) - containerDragGrabOffsetSeconds);
+
+        TimelineTrack candidateTrack;
+        if (trackAreaTop >= 0f && mouseY >= trackAreaTop) {
+            float scrollY = model.getViewportState().getScrollY();
+            int trackIndex = renderer.yToTrackIndex(mouseY - trackAreaTop, scrollY);
+            if (trackIndex >= 0 && trackIndex < model.getTrackCount()) {
+                candidateTrack = model.getTrackAt(trackIndex);
+            } else {
+                candidateTrack = null;
+            }
+        } else {
+            candidateTrack = prev.originTrack();
+        }
+
+        boolean trackCompatible = candidateTrack != null
+                && candidateTrack.getType() == TrackType.CONTAINER
+                && !candidateTrack.isLocked();
+
+        float candidateStart;
+        if (trackCompatible) {
+            TimelineSnapping.Result snap = TimelineSnapping.snapTimeCached(
+                    model, rawStart, candidateTrack, snappingCache(handle.clip), 0f);
+            snapGuideState.update(snap);
+            candidateStart = Math.max(0f, snap.snappedTime);
+        } else {
+            snapGuideState.clear();
+            candidateStart = rawStart;
+        }
+        float candidateEnd = candidateStart + length;
+
+        boolean valid;
+        String conflictReason = null;
+        if (candidateTrack == null) {
+            valid = false;
+            conflictReason = "目标位置超出轨道范围";
+        } else if (candidateTrack.getType() != TrackType.CONTAINER) {
+            valid = false;
+            conflictReason = "目标轨道不是容器轨道";
+        } else if (candidateTrack.isLocked()) {
+            valid = false;
+            conflictReason = "目标轨道已锁定";
+        } else if (candidateTrack.hasTimeOverlap(candidateStart, candidateEnd, handle.clip)) {
+            valid = false;
+            conflictReason = "与目标轨道已有片段时间重叠";
+        } else {
+            valid = true;
+        }
+
+        this.containerDragPreview = new ContainerDragPreview(
+                handle.clip,
+                prev.originTrack(),
+                candidateTrack,
+                prev.originStart(),
+                prev.originEnd(),
+                candidateStart,
+                candidateEnd,
+                valid,
+                conflictReason);
+    }
+
     public void resizeClipLeft(float mouseX, float contentX) {
         resizeClipEdge(mouseX, contentX, true);
     }
@@ -352,6 +487,30 @@ public final class TimelineClipDragHandler {
         clearGestureCaches();
         return switch (mode) {
             case DRAG_CLIP -> {
+                if (containerDragPreview != null && containerDragPreview.clip() == handle.clip) {
+                    ContainerDragPreview preview = containerDragPreview;
+                    containerDragPreview = null;
+                    containerDragGrabOffsetSeconds = 0f;
+                    if (!preview.valid()) {
+                        if (preview.conflictReason() != null) {
+                            com.director.core.container.ContainerStatusFeedback.show(
+                                    "无法放置容器片段：" + preview.conflictReason());
+                        }
+                        yield true;
+                    }
+                    boolean trackChanged = preview.candidateTrack() != preview.originTrack();
+                    boolean timeChanged = Math.abs(preview.originStart() - preview.candidateStart()) > 0.001f
+                            || Math.abs(preview.originEnd() - preview.candidateEnd()) > 0.001f;
+                    if (trackChanged || timeChanged) {
+                        commandHistory.executeCommand(new com.director.ui.timeline.commands.MoveClipCommand(
+                                model, preview.clip(),
+                                preview.originTrack(), preview.candidateTrack(),
+                                preview.originStart(), preview.originEnd(),
+                                preview.candidateStart(), preview.candidateEnd()));
+                        callbacks.onDataChanged();
+                    }
+                    yield true;
+                }
                 float oldStart = interactionManager.getDragStartValue();
                 float oldEnd = interactionManager.getDragStartValue2();
                 var target = model.findTrackForClip(handle.clip);
@@ -380,6 +539,11 @@ public final class TimelineClipDragHandler {
 
     public void cancelSilently(ClipHandle handle) {
         clearGestureCaches();
+        if (containerDragPreview != null && (handle == null || containerDragPreview.clip() == handle.clip)) {
+            containerDragPreview = null;
+            containerDragGrabOffsetSeconds = 0f;
+            return;
+        }
         TimelineTrack currentTrack = model.findTrackForClip(handle.clip);
         if (currentTrack != handle.track) {
             if (handle.track != null && !handle.track.canAddClip(handle.clip)) {

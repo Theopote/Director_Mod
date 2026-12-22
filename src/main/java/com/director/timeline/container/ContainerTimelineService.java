@@ -276,6 +276,9 @@ public class ContainerTimelineService {
                 continue;
             }
             for (TimelineClip clip : track.getClips()) {
+                if (clip == null) {
+                    continue;
+                }
                 UUID containerId = clip.getBoundContainerId();
                 if (containerId != null) {
                     containerIds.add(containerId);
@@ -287,7 +290,7 @@ public class ContainerTimelineService {
         return cachedContainerIds;
     }
 
-    private void invalidateContainerIdCache() {
+    public void invalidateContainerIdCache() {
         containerIdCacheValid = false;
         cachedContainerIds = Set.of();
     }
@@ -321,6 +324,38 @@ public class ContainerTimelineService {
         }
 
         return clips;
+    }
+
+    /**
+     * 轻量级 Locate Clip：查找、选中并将时间轴视口定位到该容器已有的动画片段。
+     * 状态完全从当前 {@link TimelineModel} 派生，不维护独立缓存布尔值。
+     *
+     * @param containerId 容器 ID
+     * @return 定位并选中的动画片段；若该容器不在时间线上则返回 null
+     */
+    public TimelineClip locateClipForContainer(UUID containerId) {
+        TimelineModel model = timelineModel;
+        if (model == null || containerId == null) {
+            return null;
+        }
+        List<TimelineClip> clips = findClipsForContainer(containerId);
+        if (clips.isEmpty()) {
+            return null;
+        }
+        TimelineClip target = clips.getFirst();
+        model.setSelectedClip(target);
+        try {
+            com.director.core.DirectorServices.get().uiSelection().setCurrentSelection(target);
+        } catch (RuntimeException ignored) {
+            // Headless unit tests may run without UI selection listeners.
+        }
+        var viewport = model.getViewportState();
+        if (viewport != null) {
+            float pps = Math.max(1f, viewport.getPixelsPerSecond());
+            float clipStartPx = Math.max(0f, target.getStartTime() * pps);
+            viewport.setScrollX(Math.max(0f, clipStartPx - 60f));
+        }
+        return target;
     }
 
     public Set<TimelineTrack> findTracksForContainer(UUID containerId) {

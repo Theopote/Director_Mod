@@ -125,18 +125,83 @@ public class TimelineTrack {
         if (!canAddClip(clip)) {
             return false;
         }
+        attachClipInternal(clip);
+        if (clip.getBoundContainerId() != null && type == TrackType.CONTAINER) {
+            clipSoundCollector.collectAndAddSoundEvents(clip);
+        }
+        return true;
+    }
+
+    /**
+     * 跨轨道移动已有片段时调用：保持片段身份与音频关联，不重新触发自动音频收集。
+     */
+    public boolean addMovedClip(TimelineClip clip) {
+        if (!canAddClip(clip)) {
+            return false;
+        }
+        attachClipInternal(clip);
+        return true;
+    }
+
+    /**
+     * 仅限持久化恢复历史工程中已存在的重复容器片段：保留用户数据，不静默删除，
+     * 交由冲突诊断与播放层隔离处理。
+     */
+    public boolean addLegacyRestoredClip(TimelineClip clip) {
+        if (clip == null || this.clips.contains(clip)) {
+            return false;
+        }
+        if ((clip instanceof com.director.core.voxel.VoxelClip) != (type == TrackType.VOXEL)) return false;
+        if ((clip instanceof com.director.lighting.LightTimelineClip) != (type == TrackType.LIGHT)) {
+            return false;
+        }
+        boolean isAudioClip = clip instanceof com.director.timeline.model.audio.AudioTimelineClip;
+        if (!isAudioClip && clip.getBoundContainerId() != null && this.type != TrackType.CONTAINER) {
+            return false;
+        }
+        attachClipInternal(clip);
+        return true;
+    }
+
+    private void attachClipInternal(TimelineClip clip) {
         this.clips.add(clip);
         clip.setParentTrack(this);
         clips.sort(Comparator.comparing(TimelineClip::getStartTime));
         clipOrderDirty = false;
         clipRangeIndexDirty = true;
-        if (clip.getBoundContainerId() != null && type == TrackType.CONTAINER) {
-            clipSoundCollector.collectAndAddSoundEvents(clip);
+        if (type == TrackType.CONTAINER && clip.getBoundContainerId() != null) {
+            notifyContainerTimelineBindingChanged();
         }
         if (ownerModel != null) {
             ownerModel.markDurationDirtyAndReconcile();
         }
-        return true;
+    }
+
+    private static void notifyContainerTimelineBindingChanged() {
+        try {
+            var svc = DirectorServices.get().containerTimeline();
+            if (svc != null) {
+                svc.invalidateContainerIdCache();
+            }
+        } catch (IllegalStateException ignored) {
+            // Headless unit tests without initialized DirectorServices
+        }
+    }
+
+    /**
+     * 检查指定时间区间是否与本轨道其他片段重叠（排除 exclude 自身；首尾相接不算重叠）。
+     */
+    public boolean hasTimeOverlap(float startTime, float endTime, TimelineClip exclude) {
+        final float eps = 0.001f;
+        for (TimelineClip existing : clips) {
+            if (existing == null || existing == exclude) {
+                continue;
+            }
+            if (startTime < existing.getEndTime() - eps && endTime > existing.getStartTime() + eps) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public boolean canAddClip(TimelineClip clip) {
@@ -202,6 +267,9 @@ public class TimelineTrack {
         if (clip != null && this.clips.remove(clip)) {
             clip.setParentTrack(null); // 清除父引用
             clipRangeIndexDirty = true;
+            if (type == TrackType.CONTAINER && clip.getBoundContainerId() != null) {
+                notifyContainerTimelineBindingChanged();
+            }
             if (ownerModel != null) {
                 ownerModel.markDurationDirtyAndReconcile();
             }

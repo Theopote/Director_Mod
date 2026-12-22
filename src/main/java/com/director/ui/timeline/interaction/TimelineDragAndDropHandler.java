@@ -93,11 +93,20 @@ public class TimelineDragAndDropHandler {
                 return;
             }
 
+            var containerTimeline = DirectorServices.get().containerTimeline();
             List<Container> containers = new ArrayList<>(ids.size());
             for (UUID id : ids) {
                 Container container = DirectorServices.get().containers().getContainer(id);
                 if (container == null || container.getType() == ContainerType.GROUP || container.isLocked()) {
                     LOGGER.warn("[DragDrop] Reject drop: container is missing, grouped or locked: {}", id);
+                    notifyRejected();
+                    return;
+                }
+                if (containerTimeline.isContainerOnTimeline(id)) {
+                    LOGGER.warn("[DragDrop] Reject duplicate drop: container {} ({}) is already on the timeline",
+                            container.getName(), id);
+                    com.director.core.container.ContainerStatusFeedback.show(
+                            "容器「" + container.getName() + "」已在时间线上，请在时间线中直接移动或使用定位功能");
                     notifyRejected();
                     return;
                 }

@@ -145,3 +145,86 @@
 2. **修改动画延迟触发拆轨**：调大容器 A 的动画 `Delay` 使实际动画完成时间覆盖到容器 B 的音频区段，确认自动拆轨且播放声音时机准确。
 3. **清除音频后重载**：清空某条音频轨道事件，保存并重新进入世界，确认被清除的声音不会重新出现。
 4. **导出完成后打开目录**：分别导出含中文与空格路径的 MP4 与 PNG 序列，点击「打开文件夹」确认系统资源管理器正确定位到目标文件/目录；连续进行第二次导出确认按钮状态无残留。
+
+
+---
+
+## 11. Phase 2.7.3-R3 修订与补充指令验收（Container Unique Ownership & Free 2D Dragging）
+
+- **修订基线 Commit**：`82eec4b5`（基于 `d9d1f95c` 的初版 R3 提交）
+- **当前状态**：已实现并通过全量自动化构建与回归测试（工作区待提交）
+- **演员系统状态**：`DEFERRED`（未修改，继续延期至后续专项）
+
+### 11.1 修订核心变更与设计对齐
+
+1. **撤销同一容器多动画片段假设，确立工程级容器唯一所有权**：
+   - 一个 `Container ID` 在整个工程时间线的所有 `CONTAINER` 轨道上最多拥有 **1 个** 动画片段（与时间是否重叠、建造或拆除类型无关）。
+   - 一个容器最多拥有 **1 个** 自动生成的 `AudioTimelineClip`（重复生成音频保持幂等更新，不重复创建）；普通用户导入音频不受此约束。
+   - 已撤销 `Phase273R3AudioConsistencyTest` 中原先依赖 `forceBoundContainerId` 构造「同容器两片段」的测试用例（`R3-T01`、`R3-T02`、`R3-T04`），改为验证**不同容器**在同轨/跨轨下的音频独立性、A2 自动分轨与删除隔离。
+2. **全入口唯一性与禁止复制**：
+   - `TimelineTrack.canAddClip()` / `TimelineClip.setBoundContainerId()`：模型层强制唯一性（跨所有 `CONTAINER` 轨道），移动已有片段自身时自动排除自身。
+   - `DuplicateClipCommand` / `SplitClipCommand` / `ClipboardManager`：禁止对容器片段执行复制、粘贴、Duplicate 与拆分（`Ctrl+C/V` 仍仅复制/粘贴白名单动画属性）；普通非容器片段（如用户音频片段）复制能力不受影响；`ClipboardManager.canPasteToTrack` 加强为仅扫描 `CONTAINER` 轨道且无论是否 `isCut` 均不得绕过唯一性。
+   - `TimelineDragAndDropHandler` + `ContainerTreeInteractionHandler`：禁止将已在时间线上的容器重复拖入时间线，并提供明确状态栏反馈。
+3. **容器管理面板（On Timeline 与 Locate Clip）**：
+   - `ContainerTimelineService.getContainersOnTimeline()` 保留引用复用缓存（满足 `ContainerTimelineServiceTest`），同时在 `TimelineTrack.attachClipInternal` / `removeClip` 增删容器片段时即时失效缓存，保证「On Timeline」状态严格派生自真实 `TimelineModel`，绝不失同步。
+   - 新增 `ContainerTimelineService.locateClipForContainer(UUID)` 并在 `ContainerTreeInteractionHandler` 右键菜单中提供轻量级 **「定位时间线片段 (Locate Clip)」**，一键选中并滚动时间轴视口定位至已有片段。
+4. **历史工程重复容器片段诊断与兼容**：
+   - `TimelineModel.findDuplicateContainerClipConflicts()` / `hasDuplicateContainerClipConflicts()` 提供实时冲突诊断（纯派生，无易失状态）。
+   - `TimelineModelPersistence.fromDTO()` 遇到历史工程中同一容器存在多个动画片段时，记录详细错误日志与状态栏告警并原子拒绝提交，**不静默删除用户数据、不篡改原文件、不破坏实时模型**（与既有 `TimelineModelPersistenceAtomicLoadTest` 原子加载契约保持一致）。
+   - `TimelineClipBlockController` 采样循环顶部增加冲突防护：若内存中通过历史恢复路径出现同一容器多个绑定片段，自动暂停该冲突容器的动画控制并输出错误日志，防止多个片段同时控制同一容器，待用户删除多余片段后立即恢复。
+5. **保持身份的跨轨道移动与自由二维拖拽（Free 2D Dragging）**：
+   - `TimelineTrack.addMovedClip()`：跨轨道移动已有片段时保持原 `TimelineClip` 实例、`clipId`、`boundContainerId`、动画参数、关键帧及音频关联，**不触发 `clipSoundCollector.collectAndAddSoundEvents`**。
+   - `MoveClipCommand`：纯跨轨道移动（时间未变）不调用 `onClipTimeRangeChanged`、不重新生成音频；对 `CONTAINER` 轨道执行同轨时间重叠检查（排除自身，允许首尾相接）；仅对音频片段/音频轨道调用 `moveLinkedEventsToTrack`。
+   - `TimelineClipDragHandler` + `TimelineRenderer` + `TimelineInteractionHandler` + `TimelinePanel`：
+     - 容器片段拖拽改为纯轻量级 `ContainerDragPreview` 候选状态，同时支持横向时间与纵向目标容器轨道自由变化；保留按下偏移量，完整适配缩放与滚动；保留吸附且不锁定原始时间。
+     - 拖拽预览期间**零模型修改、零音频事件生成、零音频轨道创建、零方块刷新**；原位置显示淡化虚影，候选位置实时绘制预览，发生重叠/目标非容器轨/锁定轨时清晰标红提示 `[冲突]`。
+     - 非法位置松手、按 `Esc` 或取消拖拽时干净恢复原状且**不产生撤销记录**；合法位置松手后仅提交 **1 个原子 `MoveClipCommand`**（同时改变时间与轨道时同步移动音频并按需触发 A2 自动分轨），支持单步原子撤销与重做。
+
+### 11.2 修订阶段变更文件清单
+
+| 类型 | 文件路径 | 说明 |
+|---|---|---|
+| 生产 | `src/main/java/com/director/timeline/model/TimelineTrack.java` | 新增 `addMovedClip`、`addLegacyRestoredClip`、`hasTimeOverlap`；容器片段增删时失效 `ContainerTimelineService` 缓存 |
+| 生产 | `src/main/java/com/director/timeline/model/TimelineModel.java` | 新增 `findDuplicateContainerClipConflicts` 与 `hasDuplicateContainerClipConflicts` |
+| 生产 | `src/main/java/com/director/timeline/container/ContainerTimelineService.java` | 新增 `locateClipForContainer`；开放 `invalidateContainerIdCache` |
+| 生产 | `src/main/java/com/director/timeline/persistence/TimelineModelPersistence.java` | 历史工程重复容器片段加载失败时输出明确日志与状态栏诊断 |
+| 生产 | `src/main/java/com/director/timeline/playback/block/TimelineClipBlockController.java` | 仅在循环入口新增冲突容器防护，避免重复片段同时控制同一容器（未改动 B.3 渲染管线） |
+| 生产 | `src/main/java/com/director/ui/timeline/commands/MoveClipCommand.java` | 使用 `addMovedClip` 避免纯跨轨移动重生成音频；容器轨重叠拒绝；仅时间变化时同步音频 |
+| 生产 | `src/main/java/com/director/ui/timeline/state/ClipboardManager.java` | 收紧 `canPasteToTrack` 容器唯一性检查至 `CONTAINER` 轨道 |
+| 生产 | `src/main/java/com/director/ui/timeline/interaction/TimelineDragAndDropHandler.java` | 拒绝重复拖入已在时间线上的容器并提示状态栏反馈 |
+| 生产 | `src/main/java/com/director/ui/container/ContainerTreeInteractionHandler.java` | 禁止拖拽已上时间线容器；右键菜单新增「定位时间线片段 (Locate Clip)」 |
+| 生产 | `src/main/java/com/director/ui/container/ContainerTreeRenderer.java` | 优化已上时间线容器的提示文案 |
+| 生产 | `src/main/java/com/director/ui/timeline/interaction/TimelineClipDragHandler.java` | 实现容器片段自由二维拖拽轻量级 `ContainerDragPreview`、实时冲突检测与原子提交 |
+| 生产 | `src/main/java/com/director/ui/timeline/interaction/TimelineInteractionHandler.java` | 暴露 `getDraggedContainerClipPreview`；增加 `Esc` 取消拖拽处理 |
+| 生产 | `src/main/java/com/director/ui/timeline/render/TimelineRenderer.java` | 扩展 `DragStateQuery` 并绘制原位虚影与候选位置预览（冲突标红） |
+| 生产 | `src/main/java/com/director/ui/panels/TimelinePanel.java` | 接入 `getDraggedContainerClipPreview` 查询 |
+| 测试 | `src/test/java/com/director/ui/timeline/audio/Phase273R3AudioConsistencyTest.java` | 按容器唯一所有权修订 `R3-T01`/`R3-T02`/`R3-T04`/`R3-T10` |
+| 测试 | `src/test/java/com/director/ui/timeline/interaction/Phase273R3ContainerOwnershipAnd2DDragTest.java` | 新增容器唯一性、禁止复制、On Timeline/Locate Clip、历史冲突诊断、跨轨移动与自由二维拖拽全量专项测试（7 项） |
+
+### 11.3 全量构建与 JUnit XML 实际执行统计
+
+执行命令：`.\gradlew.bat test build --rerun-tasks`
+
+| 指标 | 实际结果 |
+|---|---|
+| 构建状态 | `BUILD SUCCESSFUL in 1m` |
+| Test Suites | `476` |
+| Total | `2,892` |
+| Passed | `2,889` |
+| Failures | `0` |
+| Errors | `0` |
+| Skipped | `3`（均为 `FFmpegVideoEncoderIntegrationTest`，未计入通过数） |
+
+### 11.4 冻结模块完整性证明
+
+- **未触碰**：Actor 演员系统（`DEFERRED`）、B.3 渲染管线、`WholeContainerRenderSections`、Sodium / Iris 兼容层、虚实方块渲染交接、`BlockAnimationRenderer.filterActiveEntries`、季节/天气/光照渲染、相机插值与硬切逻辑、鼠标工具交互、视频导出核心渲染与 FFmpeg 编码。
+- **唯一最小边界改动**：`TimelineClipBlockController.java` 仅增加 13 行重复容器冲突容器过滤（采样入口前置短路），未修改任何动画求值、区块提交或虚实交接逻辑。
+
+### 11.5 补充真机验收清单
+
+5. **容器面板 On Timeline 与 Locate Clip**：将容器拖入时间线后，确认容器树显示 On Timeline 标识且无法再次拖出；右键点击「定位时间线片段」确认时间线选中并滚动到该片段；删除片段后确认状态自动恢复且可重新拖入。
+6. **自由二维拖拽与冲突提示**：在两条容器轨道间同时横向+纵向拖动片段绕过目标轨道已有片段，确认：
+   - 拖动到重叠区域或音频轨/锁定轨时出现红色 `[冲突]` 预览，松手后恢复原位且无法撤销；
+   - 拖动过程中按 `Esc` 立即取消且不产生撤销记录；
+   - 拖到目标轨道合法位置（含首尾相接）松手后一次性提交，单次 `Ctrl+Z` / `Ctrl+Y` 同步恢复轨道、时间及音频状态；
+   - 仅纵向切换容器轨道不触发音频重生成与方块闪烁；同时移动时间导致音频重叠时自动分轨至新音频轨。

@@ -143,6 +143,7 @@ public class TimelineClipBlockController {
     private long frameSettledChecks, frameSettledSkipped;
     private long lastHandledSectionRevision = -1;
     private final WholeContainerEffectCursor wholeEffectCursor = new WholeContainerEffectCursor();
+    private Set<UUID> lastLoggedDuplicateContainers = Set.of();
     private TimelineModel observedModel;
     private final TimelineModel.ModelChangeListener modelChangeListener = changeType -> timelineRevision++;
 
@@ -1243,6 +1244,16 @@ public class TimelineClipBlockController {
 
         // Sample each container independently. A bad sequence/config/world read cannot abort
         // the rest of the frame; a previous stable sample is retained until the next success.
+        Set<UUID> conflictedContainerIds = activeModel.findDuplicateContainerClipConflicts().keySet();
+        if (!conflictedContainerIds.isEmpty()) {
+            if (!conflictedContainerIds.equals(lastLoggedDuplicateContainers)) {
+                lastLoggedDuplicateContainers = Set.copyOf(conflictedContainerIds);
+                LOGGER.error("[TimelineClipBlockController] 检测到历史工程存在重复容器动画片段冲突，已暂停这些容器的动画控制直至冲突解决: {}",
+                        conflictedContainerIds);
+            }
+        } else if (!lastLoggedDuplicateContainers.isEmpty()) {
+            lastLoggedDuplicateContainers = Set.of();
+        }
         for (TimelineTrack track : activeModel.getAllTracks()) {
             if (track == null) continue;
             boolean trackEnabled = track.isVisible() && !track.isMuted();
@@ -1250,6 +1261,7 @@ public class TimelineClipBlockController {
             for (TimelineClip clip : track.getClips()) {
                 if (clip == null || clip.getBoundContainerId() == null) continue;
                 UUID containerId = clip.getBoundContainerId();
+                if (conflictedContainerIds.contains(containerId)) continue;
                 Container container = DirectorServices.get().containers().getContainer(containerId);
                 if (container == null) continue;
 
@@ -1307,7 +1319,8 @@ public class TimelineClipBlockController {
                 continue;
             }
             for (TimelineClip clip : track.getClips()) {
-                if (clip != null && clip.getBoundContainerId() != null) {
+                if (clip != null && clip.getBoundContainerId() != null
+                        && !conflictedContainerIds.contains(clip.getBoundContainerId())) {
                     containerToClipMap.put(clip.getBoundContainerId(), clip);
                 }
             }

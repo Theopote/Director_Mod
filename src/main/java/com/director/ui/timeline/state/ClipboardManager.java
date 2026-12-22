@@ -272,9 +272,10 @@ public final class ClipboardManager {
         if (track.getType() != TrackType.CONTAINER) {
             return false;
         }
-        return isCut || model.getAllTracks().stream()
+        return model.getAllTracks().stream()
+                .filter(item -> item != null && item.getType() == TrackType.CONTAINER)
                 .flatMap(item -> item.getClips().stream())
-                .noneMatch(item -> clip.getBoundContainerId().equals(item.getBoundContainerId()));
+                .noneMatch(item -> item != null && clip.getBoundContainerId().equals(item.getBoundContainerId()));
     }
 }
 

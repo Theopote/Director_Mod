@@ -323,6 +323,10 @@ public class TimelineInteractionHandler {
         return pathClipDragHandler.getDraggedPathClipEndTime(clip);
     }
 
+    public TimelineClipDragHandler.ContainerDragPreview getDraggedContainerClipPreview() {
+        return clipDragHandler.getContainerDragPreview();
+    }
+
     /**
      * ⭐ 静默取消所有交互（不触发任何回调，用于 UI 关闭时清理状态）
      */
@@ -446,6 +450,13 @@ public class TimelineInteractionHandler {
 
         // 优化：更新鼠标光标（边缘时显示调整光标，中间显示箭头）
         updateMouseCursor(hit, contentX, mouseX);
+
+        // Esc 取消正在进行的片段/路径拖拽（不提交、不产生撤销记录）
+        if (interactionManager.isInteracting(InteractionMode.DRAG_CLIP)
+                && ImGui.isKeyPressed(imgui.flag.ImGuiKey.Escape)) {
+            cancelAllInteractionsSilently();
+            return;
+        }
 
         // 鼠标事件
         handleMouseButtons(hit, trackControlHit, contentX, trackAreaTop, contentW, viewportH, scrollY, rightClickedOnCanvas);

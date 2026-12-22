@@ -252,6 +252,11 @@ public class TimelinePanel extends AbstractPanel
             public boolean isSnapGuideToKeyframe() {
                 return interactionHandler.isSnapGuideToKeyframe();
             }
+
+            @Override
+            public com.director.ui.timeline.interaction.TimelineClipDragHandler.ContainerDragPreview getDraggedContainerClipPreview() {
+                return interactionHandler.getDraggedContainerClipPreview();
+            }
         });
 
         // 配置历史管理

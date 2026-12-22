@@ -795,6 +795,11 @@ public class TimelineRenderer {
         default boolean isSnapGuideToKeyframe() {
             return false;
         }
+
+        /** 容器片段自由二维拖拽时的轻量级候选预览（无拖拽时返回 null）。 */
+        default com.director.ui.timeline.interaction.TimelineClipDragHandler.ContainerDragPreview getDraggedContainerClipPreview() {
+            return null;
+        }
     }
 
     public TimelineRenderer(TimelineModel model, TimelineViewportState viewportState) {
@@ -973,9 +978,17 @@ public class TimelineRenderer {
                 // 渲染 Clip 内容（使用 TimelineClipRenderer）
                 // ★ 性能优化：在渲染所有 clip 前更新一次鼠标位置
                 clipRenderer.updateMousePosition();
+                var containerDragPreview = dragStateQuery != null
+                        ? dragStateQuery.getDraggedContainerClipPreview() : null;
                 drawList.pushClipRect(contentX, trackY, contentX + contentW, trackY + headerHeight, true);
                 for (TimelineClip clip : track.getClipsInRange(visibleStartTime, visibleEndTime)) {
                     float offset = clipBandOffset(clip, headerHeight);
+                    if (containerDragPreview != null && clip == containerDragPreview.clip()) {
+                        // 原位置仅绘制淡化虚影，实际候选位置由 renderContainerDragPreview 绘制
+                        renderContainerDragOriginGhost(drawList, clip, contentX, trackY + offset,
+                                clipBandHeight(headerHeight), contentW);
+                        continue;
+                    }
                     clipRenderer.renderClip(drawList, clip, track, idx, contentX, trackY + offset,
                             clipBandHeight(headerHeight), contentW);
                     if (clip instanceof EntityTimelineClip actor && SPATIAL_TYPES.contains(actor.getEntityClip().getClipType())) {
@@ -984,6 +997,10 @@ public class TimelineRenderer {
                         if (right > left) spatialHits.add(new SpatialHit(actor, left, right,
                                 trackY + offset, trackY + offset + clipBandHeight(headerHeight)));
                     }
+                }
+                if (containerDragPreview != null && containerDragPreview.candidateTrack() == track) {
+                    renderContainerDragPreview(drawList, containerDragPreview, contentX, trackY,
+                            clipBandHeight(headerHeight), contentW);
                 }
                 if (track.getType() == TrackType.ACTOR)
                     renderActorIntervalSummaries(drawList, track, contentX, contentW, trackY, headerHeight);
@@ -1765,6 +1782,66 @@ public class TimelineRenderer {
         float y2 = y1 + math.trackHeaderHeight(trackIndex);
 
         return new Rect(x1, y1, contentX, y2);
+    }
+
+    /**
+     * 容器片段自由二维拖拽期间，在原始轨道原位置绘制淡化虚影。
+     */
+    private void renderContainerDragOriginGhost(ImDrawList drawList, TimelineClip clip,
+                                                float contentX, float y, float trackH, float contentW) {
+        float x1 = math.timeToX(clip.getStartTime());
+        float x2 = math.timeToX(clip.getEndTime());
+        float maxX = contentX + contentW;
+        if (x2 < contentX || x1 > maxX) return;
+        float clampedX1 = Math.max(contentX, x1);
+        float clampedX2 = Math.min(maxX, x2);
+        float clipTop = y + 2.0f;
+        float clipBottom = y + trackH - 2.0f;
+        drawList.addRectFilled(clampedX1, clipTop, clampedX2, clipBottom, TimelineColors.rgba(160, 160, 160, 45), 0.0f, 0);
+        drawList.addRect(clampedX1, clipTop, clampedX2, clipBottom, TimelineColors.rgba(200, 200, 200, 110), 0.0f, 0, 1.0f);
+    }
+
+    /**
+     * 容器片段自由二维拖拽期间，在候选目标轨道与候选时间位置绘制实时预览（冲突时标红）。
+     */
+    private void renderContainerDragPreview(ImDrawList drawList,
+                                            com.director.ui.timeline.interaction.TimelineClipDragHandler.ContainerDragPreview preview,
+                                            float contentX, float y, float trackH, float contentW) {
+        float x1 = math.timeToX(preview.candidateStart());
+        float x2 = math.timeToX(preview.candidateEnd());
+        float maxX = contentX + contentW;
+        if (x2 < contentX || x1 > maxX) return;
+        float clampedX1 = Math.max(contentX, x1);
+        float clampedX2 = Math.min(maxX, x2);
+        float clipTop = y + 2.0f;
+        float clipBottom = y + trackH - 2.0f;
+
+        int fillColor;
+        int borderColor;
+        if (preview.valid()) {
+            int base = preview.clip().getColor();
+            fillColor = (base & 0x00FFFFFF) | (210 << 24);
+            borderColor = TimelineColors.COLOR_KEYFRAME_SELECTED;
+        } else {
+            fillColor = TimelineColors.rgba(220, 48, 48, 175);
+            borderColor = TimelineColors.rgba(255, 90, 90, 255);
+        }
+
+        drawList.addRectFilled(clampedX1, clipTop, clampedX2, clipBottom, fillColor, 0.0f, 0);
+        drawList.addRect(clampedX1, clipTop, clampedX2, clipBottom, borderColor, 0.0f, 0, 2.0f);
+
+        String label = preview.valid()
+                ? preview.clip().getLabel()
+                : preview.clip().getLabel() + " [冲突]";
+        float textWidth = ImGui.calcTextSize(label).x;
+        float clipWidth = clampedX2 - clampedX1;
+        if (clipWidth > textWidth + 10.0f) {
+            float textX = clampedX1 + Math.max(6.0f, (clipWidth - textWidth) * 0.5f);
+            if (textX + textWidth <= maxX && textX >= contentX) {
+                float textY = (clipTop + clipBottom) * 0.5f - 7.0f;
+                drawList.addText(textX, textY, TimelineColors.COLOR_TEXT_LIGHT, label);
+            }
+        }
     }
 
 }

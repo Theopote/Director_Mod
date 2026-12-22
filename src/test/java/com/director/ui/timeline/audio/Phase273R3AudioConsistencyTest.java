@@ -111,14 +111,15 @@ class Phase273R3AudioConsistencyTest {
     }
 
     @Test
-    void r3T01_sameContainerTwoNonOverlappingClipsGetIndependentAudioClips() {
+    void r3T01_differentContainersNonOverlappingShareAudioTrackWithDistinctSourceIds() {
         TimelineModel model = newModel();
         TimelineTrack cTrack = new TimelineTrack("Containers", TrackType.CONTAINER);
         model.addTrack(cTrack);
-        Container shared = createContainer("Tower");
+        Container towerA = createContainer("TowerA");
+        Container towerB = createContainer("TowerB");
 
-        TimelineClip clipA = addContainerClip(cTrack, shared, "BuildA", 0f, 4f, true);
-        TimelineClip clipB = addContainerClip(cTrack, shared, "BuildB", 8f, 12f, true);
+        TimelineClip clipA = addContainerClip(cTrack, towerA, "BuildA", 0f, 4f, false);
+        TimelineClip clipB = addContainerClip(cTrack, towerB, "BuildB", 8f, 12f, false);
 
         TimelineAudioService audio = TimelineAudioService.getInstance();
         assertTrue(audio.generateAudioForClip(clipA));
@@ -126,7 +127,7 @@ class Phase273R3AudioConsistencyTest {
 
         List<AudioTrack> tracks = audioTracks(model);
         assertEquals(1, tracks.size(), "Non-overlapping audio clips should share Audio 1");
-        assertEquals(2, tracks.getFirst().getClips().size(), "Two clips for same container must NOT share one AudioTimelineClip");
+        assertEquals(2, tracks.getFirst().getClips().size());
 
         AudioTimelineClip a1 = (AudioTimelineClip) tracks.getFirst().getClips().get(0);
         AudioTimelineClip a2 = (AudioTimelineClip) tracks.getFirst().getClips().get(1);
@@ -136,21 +137,24 @@ class Phase273R3AudioConsistencyTest {
     }
 
     @Test
-    void r3T02_sameContainerTwoOverlappingClipsSplitAcrossAudioTracksIndependently() {
+    void r3T02_differentContainersOverlappingAcrossContainerTracksSplitAudioTracks() {
         TimelineModel model = newModel();
-        TimelineTrack cTrack = new TimelineTrack("Containers", TrackType.CONTAINER);
-        model.addTrack(cTrack);
-        Container shared = createContainer("Tower");
+        TimelineTrack cTrack1 = new TimelineTrack("Containers 1", TrackType.CONTAINER);
+        TimelineTrack cTrack2 = new TimelineTrack("Containers 2", TrackType.CONTAINER);
+        model.addTrack(cTrack1);
+        model.addTrack(cTrack2);
+        Container towerA = createContainer("TowerA");
+        Container towerB = createContainer("TowerB");
 
-        TimelineClip clipA = addContainerClip(cTrack, shared, "BuildA", 0f, 5f, true);
-        TimelineClip clipB = addContainerClip(cTrack, shared, "BuildB", 2f, 7f, true);
+        TimelineClip clipA = addContainerClip(cTrack1, towerA, "BuildA", 0f, 5f, false);
+        TimelineClip clipB = addContainerClip(cTrack2, towerB, "BuildB", 2f, 7f, false);
 
         TimelineAudioService audio = TimelineAudioService.getInstance();
         assertTrue(audio.generateAudioForClip(clipA));
         assertTrue(audio.generateAudioForClip(clipB));
 
         List<AudioTrack> tracks = audioTracks(model);
-        assertEquals(2, tracks.size(), "Overlapping clips for same container must split onto 2 AudioTracks");
+        assertEquals(2, tracks.size(), "Overlapping clips for different containers must split onto 2 AudioTracks");
         assertEquals(1, tracks.get(0).getClips().size());
         assertEquals(1, tracks.get(1).getClips().size());
         assertEquals(clipA.getClipId(), ((AudioTimelineClip) tracks.get(0).getClips().getFirst()).getSourceClipId());
@@ -178,14 +182,15 @@ class Phase273R3AudioConsistencyTest {
     }
 
     @Test
-    void r3T04_deletingOneClipForSameContainerDoesNotAffectOtherClipAudio() {
+    void r3T04_deletingOneContainerClipDoesNotAffectOtherContainerAudio() {
         TimelineModel model = newModel();
         TimelineTrack cTrack = new TimelineTrack("Containers", TrackType.CONTAINER);
         model.addTrack(cTrack);
-        Container shared = createContainer("Tower");
+        Container towerA = createContainer("TowerA");
+        Container towerB = createContainer("TowerB");
 
-        TimelineClip clipA = addContainerClip(cTrack, shared, "BuildA", 0f, 4f, true);
-        TimelineClip clipB = addContainerClip(cTrack, shared, "BuildB", 8f, 12f, true);
+        TimelineClip clipA = addContainerClip(cTrack, towerA, "BuildA", 0f, 4f, false);
+        TimelineClip clipB = addContainerClip(cTrack, towerB, "BuildB", 8f, 12f, false);
 
         TimelineAudioService audio = TimelineAudioService.getInstance();
         assertTrue(audio.generateAudioForClip(clipA));
@@ -321,8 +326,10 @@ class Phase273R3AudioConsistencyTest {
     @Test
     void r3T10_moveUndoRedoAfterAutoSplitPreservesClipAndEvents() {
         TimelineModel model = newModel();
-        TimelineTrack cTrack = new TimelineTrack("Containers", TrackType.CONTAINER);
+        TimelineTrack cTrack = new TimelineTrack("Containers 1", TrackType.CONTAINER);
+        TimelineTrack cTrack2 = new TimelineTrack("Containers 2", TrackType.CONTAINER);
         model.addTrack(cTrack);
+        model.addTrack(cTrack2);
 
         Container c1 = createContainer("A");
         Container c2 = createContainer("B");
@@ -337,20 +344,24 @@ class Phase273R3AudioConsistencyTest {
         AudioTrack audio1 = audioTracks(model).getFirst();
         audio.insertClipEvents(clip2, audio1, List.of(new AudioEvent("Ev", "minecraft:block.stone.place", 9.0f)), 0f);
 
-        MoveClipCommand move = new MoveClipCommand(model, clip2, cTrack, cTrack, 8f, 12f, 2f, 6f);
+        // Move clip2 to cTrack2 [2, 6]: valid on container tracks (different tracks), overlaps clip1's audio -> A2 splits audio
+        MoveClipCommand move = new MoveClipCommand(model, clip2, cTrack, cTrack2, 8f, 12f, 2f, 6f);
         move.execute();
+        assertSame(cTrack2, clip2.getParentTrack());
         assertEquals(2, audioTracks(model).size());
         AudioTrack audio2 = audioTracks(model).get(1);
         assertEquals(1, audio2.getClips().size());
         assertEquals(2f, audio2.getClips().getFirst().getStartTime(), 1e-3f);
 
-        // Undo restores clip2 to [8, 12] without losing audio clip or events
+        // Undo restores clip2 to cTrack [8, 12] without losing audio clip or events
         move.undo();
+        assertSame(cTrack, clip2.getParentTrack());
         assertEquals(8f, audio2.getClips().getFirst().getStartTime(), 1e-3f);
         assertFalse(audio2.getEvents().isEmpty());
 
-        // Redo moves back cleanly to [2, 6] without creating Audio 3
+        // Redo moves back cleanly to cTrack2 [2, 6] without creating Audio 3
         move.execute();
+        assertSame(cTrack2, clip2.getParentTrack());
         assertEquals(2, audioTracks(model).size());
         assertEquals(2f, audio2.getClips().getFirst().getStartTime(), 1e-3f);
     }

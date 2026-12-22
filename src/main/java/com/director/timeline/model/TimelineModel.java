@@ -967,6 +967,39 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
         tracks.add(toIndex, track);
         notifyModelChanged("track_moved");
     }
+
+    /**
+     * 诊断历史工程中同一容器被多个 CONTAINER 片段绑定的冲突。
+     * 结果完全由当前轨道与片段派生，不维护易失同步的缓存状态。
+     */
+    public java.util.Map<java.util.UUID, List<TimelineClip>> findDuplicateContainerClipConflicts() {
+        java.util.Map<java.util.UUID, List<TimelineClip>> byContainer = new java.util.LinkedHashMap<>();
+        for (TimelineTrack track : tracks) {
+            if (track == null || track.getType() != TrackType.CONTAINER) {
+                continue;
+            }
+            for (TimelineClip clip : track.getClips()) {
+                if (clip == null || clip instanceof com.director.timeline.model.audio.AudioTimelineClip) {
+                    continue;
+                }
+                java.util.UUID containerId = clip.getBoundContainerId();
+                if (containerId != null) {
+                    byContainer.computeIfAbsent(containerId, ignored -> new ArrayList<>()).add(clip);
+                }
+            }
+        }
+        java.util.Map<java.util.UUID, List<TimelineClip>> conflicts = new java.util.LinkedHashMap<>();
+        for (var entry : byContainer.entrySet()) {
+            if (entry.getValue().size() > 1) {
+                conflicts.put(entry.getKey(), java.util.Collections.unmodifiableList(entry.getValue()));
+            }
+        }
+        return java.util.Collections.unmodifiableMap(conflicts);
+    }
+
+    public boolean hasDuplicateContainerClipConflicts() {
+        return !findDuplicateContainerClipConflicts().isEmpty();
+    }
     
     // ========== 标记管理 ==========
     
