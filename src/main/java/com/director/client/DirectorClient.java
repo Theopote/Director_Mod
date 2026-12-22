@@ -507,6 +507,7 @@ public class DirectorClient implements ClientModInitializer {
         lastSyncedWorldSavePath = null;
         lockedSyncWorldSavePath = null;
         syncRetryAfterMs = 0L;
+        com.director.ui.commands.impl.ProjectCommandsImpl.clearActiveProjectArchive();
         try {
             com.director.ui.timeline.playback.PlaybackOrchestrator.get().bindModel(null);
         } catch (Exception e) {

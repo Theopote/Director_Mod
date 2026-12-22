@@ -303,8 +303,17 @@ public class TimelinePanel extends AbstractPanel
         com.director.timeline.playback.season.TimelineSeasonController.getInstance().init(model);
         // ⭐ 演员轨道控制器 v2：绑定 TimelineModel 和 ActorRegistry
         // ⭐ 天气轨道控制器：v1.0 不再需要 init()，改为通过 bindActiveTrack() 绑定轨道
-        // 注册模型变更监听器，用于自动激活唯一的天气轨道
-        model.addModelChangeListener(changeType -> com.director.timeline.playback.weather.TimelineWeatherController.getInstance().checkAndAutoActivate());
+        // 注册模型变更监听器，用于自动激活唯一的天气轨道并同步脏状态（含自动生成的音频轨道/事件）
+        model.addModelChangeListener(changeType -> {
+            com.director.timeline.playback.weather.TimelineWeatherController.getInstance().checkAndAutoActivate();
+            if (!model.isSuppressPersistenceWrites()
+                    && ("track_added".equals(changeType)
+                    || "track_removed".equals(changeType)
+                    || "track_moved".equals(changeType)
+                    || "audio_generated".equals(changeType))) {
+                markDataChanged();
+            }
+        });
         // 初始化时检查并自动激活唯一的天气轨道
         com.director.timeline.playback.weather.TimelineWeatherController.getInstance().checkAndAutoActivate();
 
@@ -604,6 +613,8 @@ public class TimelinePanel extends AbstractPanel
                     "新建工程失败：无法重置时间线存档，已保留当前工程");
             return false;
         }
+        // 新建工程后解绑旧 .director 工程包，防止后续 Ctrl+S 覆盖之前的工程文件
+        com.director.ui.commands.impl.ProjectCommandsImpl.clearActiveProjectArchive();
         // 新建工程前先停止旧时间线方块任务并将旧容器在 Minecraft 世界中恢复为原始方块状态
         // clearContainers=true 时恢复全部容器（含手动隐藏），false 时保留手动隐藏仅恢复时间线临时快照
         com.director.persistence.ProjectLoadTransaction.restoreContainersToOriginalWorldState(

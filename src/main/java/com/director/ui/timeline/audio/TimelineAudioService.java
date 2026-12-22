@@ -211,6 +211,9 @@ public class TimelineAudioService implements ContainerClipAudioSync, TimelineCli
 
             // 4. 生成音频事件
             collectAndAddSoundEvents(containerClip, true);
+            if (timelineModel != null) {
+                timelineModel.notifyModelChanged("audio_generated");
+            }
 
             LOGGER.info("[TimelineAudio] 成功为容器片段 '{}' 生成音频", containerClip.getLabel());
             return true;

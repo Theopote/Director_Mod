@@ -51,6 +51,7 @@ class ProjectCommandsReloadGuardTest {
 
     @AfterEach
     void tearDown() {
+        ProjectCommandsImpl.clearActiveProjectArchive();
         ProjectWorldBinding.overrideForTesting(null);
         WorldIdentifier.overrideWorldSavePathForTesting(null);
         WorldIdentifier.clearCache();
@@ -318,5 +319,76 @@ class ProjectCommandsReloadGuardTest {
         dialogs.confirmOpenProjectSaveForTests();
         assertEquals(77f, live.getDuration(), 1e-4f,
                 "[BR1-T10] Stale reload confirm callback must not overwrite or reload newly switched project");
+    }
+
+    // ==================== Active .director Save Sync: Ctrl+S 写回当前打开的工程包（含音频轨道） ====================
+
+    @Test
+    void openDirectorArchiveAddAudioTrackAndSavePersistsAudioTrackAcrossProjectSwitches() throws Exception {
+        Path worldDir = tempDir.resolve("active_archive_world");
+        Files.createDirectories(worldDir.resolve("director"));
+        WorldIdentifier.overrideWorldSavePathForTesting(worldDir);
+        ProjectWorldBinding.overrideForTesting(WORLD_A);
+
+        // 1. Create projA.director (1 container track, NO audio track) and projB.director (1 camera track)
+        TimelineModel seedA = new TimelineModel(new TimelineViewportState(), false);
+        seedA.setSuppressPersistenceWrites(true);
+        seedA.addTrack(new com.director.timeline.model.TimelineTrack("Container 1", com.director.timeline.model.TrackType.CONTAINER));
+        Path projA = tempDir.resolve("projA.director");
+        assertTrue(com.director.persistence.DirectorProjectArchive.saveArchive(
+                projA, seedA, seedA.getViewportState(), new ContainerManager(),
+                WORLD_A, com.director.persistence.DirectorProjectArchive.ArchiveLimits.DEFAULT).success());
+
+        TimelineModel seedB = new TimelineModel(new TimelineViewportState(), false);
+        seedB.setSuppressPersistenceWrites(true);
+        seedB.addTrack(new com.director.timeline.model.TimelineTrack("Camera 1", com.director.timeline.model.TrackType.CAMERA));
+        Path projB = tempDir.resolve("projB.director");
+        assertTrue(com.director.persistence.DirectorProjectArchive.saveArchive(
+                projB, seedB, seedB.getViewportState(), new ContainerManager(),
+                WORLD_A, com.director.persistence.DirectorProjectArchive.ArchiveLimits.DEFAULT).success());
+
+        // 2. Open projA.director through ProjectCommandsImpl -> binds activeProjectArchive to projA
+        TimelineModel live = new TimelineModel(new TimelineViewportState(), false);
+        live.setSuppressPersistenceWrites(true);
+        DialogManager dialogs = new DialogManager();
+        ProjectCommandsImpl cmds = new ProjectCommandsImpl(live, dialogs, () -> {});
+        var snap1 = ProjectCommandsImpl.DialogSessionSnapshot.capture(live, WORLD_A, cmds.commandSessionIdForTests());
+        assertTrue(cmds.handleOpenProjectSelection(projA.toString(), null, snap1));
+        assertEquals(projA.toAbsolutePath().normalize(), ProjectCommandsImpl.getActiveProjectArchivePath());
+        assertEquals(1, live.getTrackCount());
+
+        // 3. Add an AudioTrack with AudioTimelineClip + AudioEvent and press Ctrl+S (saveProject)
+        com.director.timeline.model.audio.AudioTrack audioTrack = new com.director.timeline.model.audio.AudioTrack("Audio 1");
+        audioTrack.setTrackVolume(0.75f);
+        audioTrack.addClip(new com.director.timeline.model.audio.AudioTimelineClip("Block SFX", 1.0f, 5.0f, 0xFF44AAFF));
+        audioTrack.addEvent(new com.director.timeline.model.audio.AudioEvent("Place", "minecraft:block.stone.place", 1.5f));
+        live.addTrack(audioTrack);
+        assertEquals(2, live.getTrackCount());
+
+        cmds.saveProject();
+
+        // 4. Switch to projB.director (overwrites default world timeline_model.json)
+        var snap2 = ProjectCommandsImpl.DialogSessionSnapshot.capture(live, WORLD_A, cmds.commandSessionIdForTests());
+        assertTrue(cmds.handleOpenProjectSelection(projB.toString(), null, snap2));
+        assertEquals(projB.toAbsolutePath().normalize(), ProjectCommandsImpl.getActiveProjectArchivePath());
+        assertEquals(1, live.getTrackCount());
+
+        // 5. Reopen projA.director -> AudioTrack, clip, event, and volume MUST all be preserved!
+        var snap3 = ProjectCommandsImpl.DialogSessionSnapshot.capture(live, WORLD_A, cmds.commandSessionIdForTests());
+        assertTrue(cmds.handleOpenProjectSelection(projA.toString(), null, snap3));
+        assertEquals(2, live.getTrackCount(), "Reopening projA.director must preserve the newly saved AudioTrack");
+        var restoredAudio = live.getTracks().stream()
+                .filter(t -> t instanceof com.director.timeline.model.audio.AudioTrack)
+                .map(t -> (com.director.timeline.model.audio.AudioTrack) t)
+                .findFirst()
+                .orElse(null);
+        assertNotNull(restoredAudio, "AudioTrack must exist after reopening .director archive");
+        assertEquals(0.75f, restoredAudio.getTrackVolume(), 1e-4f);
+        assertEquals(1, restoredAudio.getClips().size());
+        assertEquals(1, restoredAudio.getEvents().size());
+
+        // 6. Disconnect clears active archive binding so World B Ctrl+S never overwrites World A's .director
+        com.director.client.DirectorClient.cleanupSessionOnDisconnect();
+        assertNull(ProjectCommandsImpl.getActiveProjectArchivePath());
     }
 }
