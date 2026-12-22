@@ -1,9 +1,12 @@
 package com.director.core.container.visibility;
 
+import com.director.client.WorldPlaySession;
 import com.director.core.DirectorServices;
 import com.director.core.container.BlockStore;
 import com.director.core.container.BlockEntityNbtIO;
 import com.director.core.container.Container;
+import com.director.persistence.ProjectLoadTransaction;
+import com.director.persistence.ProjectWorldHandoffCoordinator;
 import com.director.timeline.playback.TimelineSamplingContext;
 import com.director.timeline.playback.block.TimelinePlacementBudget;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -108,6 +111,145 @@ public class ContainerVisibilityService {
     private double perfMaxTickMs;
     private int tickWrites;
 
+    // ==================== Phase 2.7.4.2-C.1: 工程交接隔离与任务所有权 ====================
+
+    /**
+     * 最小可执行世界读写适配接口（生产默认 null 直连 {@link ServerWorld}，零额外开销；
+     * 仅供 C.1 可执行真实方块写入回归测试驱动真实生产队列与分批恢复）。
+     */
+    public interface WorldBlockAccess {
+        String TEST_STATE_NBT_KEY = "__director_test_block_state__";
+        String AIR_STATE_ID = "minecraft:air";
+
+        boolean hasWorld(RegistryKey<World> levelKey);
+        boolean isChunkLoaded(RegistryKey<World> levelKey, int chunkX, int chunkZ);
+        String getBlockStateId(RegistryKey<World> levelKey, BlockPos pos);
+        boolean setBlockStateId(RegistryKey<World> levelKey, BlockPos pos, String stateId, String ownerTag);
+
+        default boolean isAirStateId(String stateId) {
+            return stateId == null || AIR_STATE_ID.equals(stateId);
+        }
+    }
+
+    private static String extractTestStateId(BlockStore.Entry entry) {
+        if (entry == null) return null;
+        if (entry.beNbt != null && entry.beNbt.contains(WorldBlockAccess.TEST_STATE_NBT_KEY)) {
+            return entry.beNbt.getString(WorldBlockAccess.TEST_STATE_NBT_KEY).orElse(null);
+        }
+        return entry.state != null ? entry.state.toString() : null;
+    }
+
+    private static BlockStore.Entry entryWithTestStateId(String stateId) {
+        net.minecraft.nbt.NbtCompound nbt = new net.minecraft.nbt.NbtCompound();
+        nbt.putString(WorldBlockAccess.TEST_STATE_NBT_KEY, stateId);
+        return new BlockStore.Entry(null, nbt);
+    }
+
+    /** 工程切换前捕获的旧容器不可变恢复描述符（不持有任何活跃 Container 或 ContainerManager 引用）。 */
+    public record HandoffContainerDescriptor(
+            UUID containerId,
+            String containerName,
+            RegistryKey<World> levelKey,
+            boolean hidden,
+            BlockStore persistentBlockStoreCopy,
+            List<BlockPos> blockPositions
+    ) {}
+
+    /** 未完成恢复条目快照（供 WORLD_RESTORE_DEGRADED 保留给 C.2 承接）。 */
+    public record UncompletedHandoffItem(
+            UUID containerId,
+            String containerName,
+            RegistryKey<World> levelKey,
+            int remainingBlocks,
+            int permanentFailures,
+            String failureReason
+    ) {}
+
+    private volatile long activeProjectEpoch = 1L;
+    private volatile HandoffRestoreBatch activeHandoffBatch;
+    private volatile WorldBlockAccess worldBlockAccessForTesting;
+    private volatile java.util.function.Consumer<Runnable> serverExecutorForTesting;
+    private volatile Integer blockBudgetOverrideForTesting;
+    private volatile int handoffChunkPollIntervalTicks = 20;
+
+    public void setWorldBlockAccessForTesting(WorldBlockAccess access) {
+        this.worldBlockAccessForTesting = access;
+    }
+
+    public void setServerExecutorForTesting(java.util.function.Consumer<Runnable> executor) {
+        this.serverExecutorForTesting = executor;
+    }
+
+    public void setBlockBudgetOverrideForTesting(Integer budget) {
+        this.blockBudgetOverrideForTesting = budget;
+    }
+
+    public void setHandoffChunkPollIntervalForTesting(int intervalTicks) {
+        this.handoffChunkPollIntervalTicks = Math.max(1, intervalTicks);
+    }
+
+    public boolean hasActiveHandoffBatch() {
+        return activeHandoffBatch != null;
+    }
+
+    public boolean hasServerOrTestBackend() {
+        return server != null || worldBlockAccessForTesting != null;
+    }
+
+    public long activeProjectEpoch() {
+        return activeProjectEpoch;
+    }
+
+    /**
+     * 在模型替换/容器清空前，深拷贝旧容器的持久化方块快照与坐标，建立与新工程完全解耦的恢复描述符。
+     */
+    public static List<HandoffContainerDescriptor> captureRestoreDescriptors(
+            Collection<Container> containers,
+            boolean includeManuallyHidden) {
+        if (containers == null || containers.isEmpty()) {
+            return List.of();
+        }
+        List<HandoffContainerDescriptor> result = new ArrayList<>();
+        for (Container container : containers) {
+            if (container == null || container.isGroup()) {
+                continue;
+            }
+            if (!includeManuallyHidden && container.isHidden()) {
+                continue;
+            }
+            BlockStore storeCopy = deepCopyBlockStore(container.getBlockStore());
+            List<BlockPos> positions = new ArrayList<>(container.getBlocksView().size());
+            for (BlockPos pos : container.getBlocksView()) {
+                if (pos != null) {
+                    positions.add(pos.toImmutable());
+                }
+            }
+            result.add(new HandoffContainerDescriptor(
+                    container.getId(),
+                    container.getName(),
+                    container.getLevelKey(),
+                    container.isHidden(),
+                    storeCopy,
+                    List.copyOf(positions)));
+        }
+        return List.copyOf(result);
+    }
+
+    private static BlockStore deepCopyBlockStore(BlockStore source) {
+        BlockStore copy = new BlockStore();
+        if (source == null || source.isEmpty()) {
+            return copy;
+        }
+        for (BlockPos pos : source.positions()) {
+            if (pos == null) continue;
+            BlockStore.Entry entry = source.get(pos);
+            if (entry != null && (entry.state != null || extractTestStateId(entry) != null)) {
+                copy.add(pos.toImmutable(), entry.copy());
+            }
+        }
+        return copy;
+    }
+
     public record Diagnostics(int preparing, int working, int submitted, int quarantined,
                               long transientWaits, long permanentFailures, long retriesExhausted,
                               long missingSnapshots, long missingWorlds) {}
@@ -125,13 +267,25 @@ public class ContainerVisibilityService {
     public void tick() {
         long started = System.nanoTime();
         tickSequence++;
-        boolean hadWork = !preparations.isEmpty() || !submittedTargets.isEmpty()
-                || !pendingTasks.isEmpty() || !timelineWork.isEmpty();
         tickWrites = 0;
         // Configured blocks/tick × playback, scrub or catch-up multiplier, also bounded by 4 ms.
         int initialBudget = getBlocksPerTickBudget();
         int budget = initialBudget;
         long deadline = started + 4_000_000L;
+
+        // C.1: 交接屏障期间优先且独占推进独立旧工程恢复批次；严禁处理任何活跃工程的新/旧任务！
+        HandoffRestoreBatch handoff = activeHandoffBatch;
+        if (handoff != null) {
+            processHandoffBatch(handoff, budget, deadline);
+            flushLightingWorlds();
+            return;
+        }
+        if (ProjectWorldHandoffCoordinator.isWorldMutationBlocked()) {
+            return;
+        }
+
+        boolean hadWork = !preparations.isEmpty() || !submittedTargets.isEmpty()
+                || !pendingTasks.isEmpty() || !timelineWork.isEmpty();
         for (var entry : new ArrayList<>(preparations.entrySet())) {
             if (budget <= 0 || System.nanoTime() >= deadline) break;
             var preparation = entry.getValue();
@@ -195,7 +349,8 @@ public class ContainerVisibilityService {
                 }
                 ServerWorld world = resolveWorld(container);
                 BlockStore store = snapshots.get(containerId);
-                if (world == null) {
+                WorldBlockAccess testAccess = worldBlockAccessForTesting;
+                if (world == null && (testAccess == null || !testAccess.hasWorld(container.getLevelKey()))) {
                     perfMissingWorlds++;
                     quarantine(container, work.target(), "容器世界不可用", true);
                     continue;
@@ -207,10 +362,16 @@ public class ContainerVisibilityService {
                 }
                 var affectedChunks = new LongOpenHashSet();
                 int quantum = Math.max(512, budget / ids.size());
+                RegistryKey<World> levelKey = container.getLevelKey();
+                String ownerTag = "TIMELINE:" + container.getName();
                 int consumed = work.process(Math.min(budget, quantum), deadline, (pos, visible) -> {
                     var result = visible
-                            ? timelineShowAt(world, store, BlockPos.fromLong(pos), affectedChunks)
-                            : timelineHideAt(world, store, BlockPos.fromLong(pos), affectedChunks);
+                            ? (testAccess != null
+                                    ? timelineShowAtViaTestAccess(testAccess, levelKey, store, BlockPos.fromLong(pos), ownerTag)
+                                    : timelineShowAt(world, store, BlockPos.fromLong(pos), affectedChunks))
+                            : (testAccess != null
+                                    ? hideBlockAtViaTestAccess(testAccess, levelKey, store, BlockPos.fromLong(pos), ownerTag)
+                                    : timelineHideAt(world, store, BlockPos.fromLong(pos), affectedChunks));
                     if (result == TimelineVisibilityWork.ApplyResult.WAITING
                             || result == TimelineVisibilityWork.ApplyResult.RETRY) perfTransientWaits++;
                     if (result == TimelineVisibilityWork.ApplyResult.FAILED) perfPermanentFailures++;
@@ -316,6 +477,40 @@ public class ContainerVisibilityService {
         if (action == null) {
             return;
         }
+        final long capturedEpoch = activeProjectEpoch;
+        final long capturedWorldGen = WorldPlaySession.currentGeneration();
+        Runnable guarded = () -> {
+            if (capturedEpoch != activeProjectEpoch
+                    || capturedWorldGen != WorldPlaySession.currentGeneration()
+                    || ProjectWorldHandoffCoordinator.isWorldMutationBlocked()) {
+                return;
+            }
+            action.run();
+        };
+        var testExec = serverExecutorForTesting;
+        if (testExec != null) {
+            testExec.accept(guarded);
+            return;
+        }
+        if (server == null) {
+            return;
+        }
+        if (server.isOnThread()) {
+            guarded.run();
+        } else {
+            server.execute(guarded);
+        }
+    }
+
+    private void runHandoffOnServer(Runnable action) {
+        if (action == null) {
+            return;
+        }
+        var testExec = serverExecutorForTesting;
+        if (testExec != null) {
+            testExec.accept(action);
+            return;
+        }
         if (server.isOnThread()) {
             action.run();
         } else {
@@ -329,7 +524,7 @@ public class ContainerVisibilityService {
             LOGGER.warn("[Visibility] 容器 {} 未绑定世界", container.getName());
             return null;
         }
-        return server.getWorld(key);
+        return server == null ? null : server.getWorld(key);
     }
 
     public Diagnostics diagnostics() {
@@ -410,7 +605,8 @@ public class ContainerVisibilityService {
     // =========================================================================
 
     public void hideContainer(Container container) {
-        if (container == null || !TimelineSamplingContext.current().allowsWorldMutation()) {
+        if (container == null || !TimelineSamplingContext.current().allowsWorldMutation()
+                || ProjectWorldHandoffCoordinator.isWorldMutationBlocked()) {
             return;
         }
         runOnServer(() -> hideContainerOnServer(container));
@@ -418,7 +614,8 @@ public class ContainerVisibilityService {
 
     private void hideContainerOnServer(Container container) {
         ServerWorld world = resolveWorld(container);
-        if (world == null) {
+        WorldBlockAccess testAccess = worldBlockAccessForTesting;
+        if (world == null && (testAccess == null || !testAccess.hasWorld(container.getLevelKey()))) {
             LOGGER.warn("[Visibility] 容器 {} 未绑定世界，无法隐藏", container.getName());
             return;
         }
@@ -448,7 +645,8 @@ public class ContainerVisibilityService {
     }
 
     public void showContainer(Container container) {
-        if (container == null || !TimelineSamplingContext.current().allowsWorldMutation()) {
+        if (container == null || !TimelineSamplingContext.current().allowsWorldMutation()
+                || ProjectWorldHandoffCoordinator.isWorldMutationBlocked()) {
             return;
         }
         runOnServer(() -> showContainerOnServer(container));
@@ -456,7 +654,8 @@ public class ContainerVisibilityService {
 
     private void showContainerOnServer(Container container) {
         ServerWorld world = resolveWorld(container);
-        if (world == null) {
+        WorldBlockAccess testAccess = worldBlockAccessForTesting;
+        if (world == null && (testAccess == null || !testAccess.hasWorld(container.getLevelKey()))) {
             LOGGER.warn("[Visibility] 容器 {} 未绑定世界，无法恢复", container.getName());
             return;
         }
@@ -481,7 +680,8 @@ public class ContainerVisibilityService {
 
     public void restoreContainerBlocks(Container container, Collection<BlockPos> blocks) {
         if (container == null || blocks == null || blocks.isEmpty()
-                || !TimelineSamplingContext.current().allowsWorldMutation()) {
+                || !TimelineSamplingContext.current().allowsWorldMutation()
+                || ProjectWorldHandoffCoordinator.isWorldMutationBlocked()) {
             return;
         }
         runOnServer(() -> restoreContainerBlocksOnServer(container, blocks));
@@ -493,7 +693,8 @@ public class ContainerVisibilityService {
      * blocks in {@link ServerWorld} (never modifies non-snow blocks).
      */
     public void clearConfirmedHistoricalSnow(Container container, Collection<BlockPos> positions) {
-        if (container == null || positions == null || positions.isEmpty()) {
+        if (container == null || positions == null || positions.isEmpty()
+                || ProjectWorldHandoffCoordinator.isWorldMutationBlocked()) {
             return;
         }
         List<BlockPos> copy = new ArrayList<>(positions.size());
@@ -576,7 +777,8 @@ public class ContainerVisibilityService {
      * 提交后调用方不得修改该集合；连续提交会合并，只保留最新的待处理目标。
      */
     public void showContainerBlocksForTimeline(Container container, Set<BlockPos> blocksToShow) {
-        if (container == null || !TimelineSamplingContext.current().allowsWorldMutation()) {
+        if (container == null || !TimelineSamplingContext.current().allowsWorldMutation()
+                || ProjectWorldHandoffCoordinator.isWorldMutationBlocked()) {
             return;
         }
         final Set<BlockPos> target = blocksToShow != null ? blocksToShow : Collections.emptySet();
@@ -589,7 +791,8 @@ public class ContainerVisibilityService {
      * <p>接管时取消旧的面板整体任务，保留快照和已恢复状态；不打断其他容器。
      */
     public void prepareContainerForTimeline(Container container) {
-        if (container == null || !TimelineSamplingContext.current().allowsWorldMutation()) {
+        if (container == null || !TimelineSamplingContext.current().allowsWorldMutation()
+                || ProjectWorldHandoffCoordinator.isWorldMutationBlocked()) {
             return;
         }
         runOnServer(() -> prepareContainerForTimelineOnServer(container));
@@ -639,7 +842,8 @@ public class ContainerVisibilityService {
             if (!current()) restart();
             if (tickSequence < nextWorldAttemptTick) return 0;
             ServerWorld world = resolveWorld(container);
-            if (world == null) {
+            WorldBlockAccess testAccess = worldBlockAccessForTesting;
+            if (world == null && (testAccess == null || !testAccess.hasWorld(container.getLevelKey()))) {
                 worldWaitAttempts++;
                 perfMissingWorlds++;
                 if (worldWaitAttempts >= TimelineVisibilityWork.MAX_TRANSIENT_ATTEMPTS) {
@@ -653,20 +857,35 @@ public class ContainerVisibilityService {
             worldWaitAttempts = 0;
             nextWorldAttemptTick = 0;
             int used = 0;
+            RegistryKey<World> levelKey = container.getLevelKey();
             while (used < budget && positions.hasNext() && System.nanoTime() < deadline) {
                 BlockPos pos = positions.next();
                 used++;
                 if (!store.contains(pos)) {
                     BlockStore.Entry source = container.getBlockStore().get(pos);
                     if (source != null) store.add(pos, source.copy());
-                    else store.capture(world, pos);
+                    else if (world != null) store.capture(world, pos);
+                    else if (testAccess != null && testAccess.isChunkLoaded(levelKey, pos.getX() >> 4, pos.getZ() >> 4)) {
+                        String st = testAccess.getBlockStateId(levelKey, pos);
+                        if (st != null) store.add(pos, entryWithTestStateId(st));
+                    }
                 }
-                if (world.getChunkManager().isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) {
-                    net.minecraft.block.BlockState worldState = world.getBlockState(pos);
-                    // DIR-040-02: temporary seasonal snow sitting on air must not be mistaken for a shown container block.
-                    if (!worldState.isAir()
-                            && !com.director.season.SeasonComposition.isTemporarySeasonSnowOnAir(pos, worldState)) {
-                        shown.add(pos.asLong());
+                boolean loaded = world != null
+                        ? world.getChunkManager().isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)
+                        : testAccess.isChunkLoaded(levelKey, pos.getX() >> 4, pos.getZ() >> 4);
+                if (loaded) {
+                    if (world != null) {
+                        net.minecraft.block.BlockState worldState = world.getBlockState(pos);
+                        // DIR-040-02: temporary seasonal snow sitting on air must not be mistaken for a shown container block.
+                        if (!worldState.isAir()
+                                && !com.director.season.SeasonComposition.isTemporarySeasonSnowOnAir(pos, worldState)) {
+                            shown.add(pos.asLong());
+                        }
+                    } else {
+                        String stateId = testAccess.getBlockStateId(levelKey, pos);
+                        if (!testAccess.isAirStateId(stateId)) {
+                            shown.add(pos.asLong());
+                        }
                     }
                 }
             }
@@ -739,6 +958,9 @@ public class ContainerVisibilityService {
 
     /** Server thread only. A queued show must never resurrect a deleted block. */
     public boolean busyForWorldDelete(UUID id) {
+        if (ProjectWorldHandoffCoordinator.isWorldMutationBlocked() || activeHandoffBatch != null) {
+            return true;
+        }
         return snapshots.containsKey(id) || submittedTargets.containsKey(id)
                 || timelineWork.containsKey(id) || preparations.containsKey(id)
                 || timelineVisibilityTargets.containsKey(id) || quarantined.containsKey(id)
@@ -812,7 +1034,8 @@ public class ContainerVisibilityService {
      * Does not roll back BlockStore snapshots.
      */
     public void requestHideAfterIntake(Container container) {
-        if (container == null || !container.isHidden()) {
+        if (container == null || !container.isHidden()
+                || ProjectWorldHandoffCoordinator.isWorldMutationBlocked()) {
             return;
         }
         UUID id = container.getId();
@@ -942,6 +1165,22 @@ public class ContainerVisibilityService {
     }
 
     public void clearAll() {
+        activeProjectEpoch++;
+        activeHandoffBatch = null;
+        clearActiveProjectStateLocked();
+        lightingWorlds.clear();
+        perfAttempts = perfWrites = perfTicks = perfLightingSchedules = 0;
+        perfAcceptedTargets = perfReusedTargets = 0;
+        perfTransientWaits = perfPermanentFailures = perfRetriesExhausted = 0;
+        perfMissingSnapshots = perfMissingWorlds = 0;
+        tickSequence = 0;
+        perfMaxTickMs = 0;
+        lastPerfLogNanos = 0;
+        ContainerVisibilityFeedback.reset();
+        LOGGER.debug("[ContainerVisibilityService] 清除所有快照");
+    }
+
+    private void clearActiveProjectStateLocked() {
         pendingTasks.clear();
         snapshots.clear();
         lastShownBlocks.clear();
@@ -952,19 +1191,232 @@ public class ContainerVisibilityService {
         preparations.clear();
         preparedForTimeline.clear();
         quarantined.clear();
-        lightingWorlds.clear();
         firstTargetNanos.clear();
         latestTargetNanos.clear();
-        perfAttempts = perfWrites = perfTicks = perfLightingSchedules = 0;
-        perfAcceptedTargets = perfReusedTargets = 0;
-        perfTransientWaits = perfPermanentFailures = perfRetriesExhausted = 0;
-        perfMissingSnapshots = perfMissingWorlds = 0;
-        tickSequence = 0;
-        perfMaxTickMs = 0;
-        lastPerfLogNanos = 0;
         backfilledContainers.clear();
+    }
+
+    /**
+     * Phase 2.7.4.2-C.1: 提交与新工程完全隔离的旧工程恢复批次（替代旧的直接 showContainer 路径）。
+     *
+     * <p>立即递增 {@code activeProjectEpoch} 并清空 {@code submittedTargets}，使所有在交接前排队的
+     * 旧工程 {@code server.execute} 回调全部失效；随后在服务端静默停止旧工程任务，深拷贝运行时快照与
+     * 持久化快照合成独立不可变恢复批次，并按既有分帧预算逐批恢复。</p>
+     */
+    public ProjectLoadTransaction.WorldRestoreSubmission submitHandoffRestoreBatch(
+            long handoffId,
+            String sessionToken,
+            List<HandoffContainerDescriptor> descriptors,
+            boolean includeManuallyHidden) {
+        final long capturedWorldGen = WorldPlaySession.currentGeneration();
+        activeProjectEpoch++;
+        submittedTargets.clear();
+        ProjectWorldHandoffCoordinator.markQuiescing(handoffId);
+
+        List<HandoffContainerDescriptor> safeDescriptors = descriptors != null ? descriptors : List.of();
+        if (server == null && worldBlockAccessForTesting == null) {
+            boolean needsRestore = false;
+            for (HandoffContainerDescriptor desc : safeDescriptors) {
+                if (desc == null) continue;
+                boolean hasSnap = snapshots.containsKey(desc.containerId());
+                if (includeManuallyHidden ? (desc.hidden() || hasSnap) : (hasSnap && !desc.hidden())) {
+                    needsRestore = true;
+                    break;
+                }
+            }
+            if (!needsRestore && includeManuallyHidden && !snapshots.isEmpty()) {
+                needsRestore = true;
+            }
+            if (needsRestore) {
+                ProjectWorldHandoffCoordinator.markDegraded(
+                        handoffId,
+                        "服务端不可用，无法执行旧工程世界方块恢复",
+                        safeDescriptors);
+                return new ProjectLoadTransaction.WorldRestoreSubmission(
+                        ProjectLoadTransaction.WorldRestoreStatus.FAILED, 0);
+            }
+            clearActiveProjectStateLocked();
+            ProjectWorldHandoffCoordinator.completeHandoff(handoffId);
+            return new ProjectLoadTransaction.WorldRestoreSubmission(
+                    ProjectLoadTransaction.WorldRestoreStatus.NONE, 0);
+        }
+
+        final java.util.concurrent.atomic.AtomicInteger estimatedCount = new java.util.concurrent.atomic.AtomicInteger(0);
+        for (HandoffContainerDescriptor desc : safeDescriptors) {
+            if (desc == null) continue;
+            boolean hasSnap = snapshots.containsKey(desc.containerId());
+            if (includeManuallyHidden ? (desc.hidden() || hasSnap) : (hasSnap && !desc.hidden())) {
+                estimatedCount.incrementAndGet();
+            }
+        }
+        try {
+            runHandoffOnServer(() -> beginHandoffDrainOnServer(
+                    handoffId, capturedWorldGen, sessionToken, safeDescriptors, includeManuallyHidden));
+        } catch (RuntimeException e) {
+            LOGGER.error("[Visibility] 提交旧工程交接恢复批次失败: {}", e.getMessage(), e);
+            ProjectWorldHandoffCoordinator.markDegraded(
+                    handoffId,
+                    "提交旧工程恢复任务失败：" + e.getMessage(),
+                    safeDescriptors);
+            return new ProjectLoadTransaction.WorldRestoreSubmission(
+                    ProjectLoadTransaction.WorldRestoreStatus.FAILED, 0);
+        }
+
+        // 若测试或同步服务端线程已立即完成，返回实际状态
+        var currentSnap = ProjectWorldHandoffCoordinator.currentStatusSnapshot();
+        if (currentSnap.state() == ProjectWorldHandoffCoordinator.State.WORLD_RESTORE_DEGRADED) {
+            return new ProjectLoadTransaction.WorldRestoreSubmission(
+                    ProjectLoadTransaction.WorldRestoreStatus.FAILED, 0);
+        }
+        if (currentSnap.state() == ProjectWorldHandoffCoordinator.State.ACTIVE) {
+            return new ProjectLoadTransaction.WorldRestoreSubmission(
+                    ProjectLoadTransaction.WorldRestoreStatus.NONE, 0);
+        }
+        int count = Math.max(estimatedCount.get(), currentSnap.totalContainers());
+        return new ProjectLoadTransaction.WorldRestoreSubmission(
+                ProjectLoadTransaction.WorldRestoreStatus.SUBMITTED, count);
+    }
+
+    private void beginHandoffDrainOnServer(
+            long handoffId,
+            long capturedWorldGen,
+            String sessionToken,
+            List<HandoffContainerDescriptor> descriptors,
+            boolean includeManuallyHidden) {
+        if (!ProjectWorldHandoffCoordinator.isHandoffOwnerValid(handoffId, capturedWorldGen, sessionToken)) {
+            LOGGER.info("[Visibility] 丢弃已过期的工程交接恢复请求: handoffId={}", handoffId);
+            return;
+        }
+
+        List<HandoffRestoreItem> items = new ArrayList<>();
+        Set<UUID> handledIds = new HashSet<>();
+
+        for (HandoffContainerDescriptor desc : descriptors) {
+            if (desc == null || desc.containerId() == null) continue;
+            UUID id = desc.containerId();
+            handledIds.add(id);
+
+            BlockStore runtimeSnapshot = snapshots.get(id);
+            boolean hasRuntimeActivity = runtimeSnapshot != null
+                    || timelineWork.containsKey(id)
+                    || pendingTasks.stream().anyMatch(t -> id.equals(t.containerId));
+            boolean shouldRestore = includeManuallyHidden
+                    ? (desc.hidden() || hasRuntimeActivity)
+                    : (hasRuntimeActivity && !desc.hidden());
+            if (!shouldRestore) {
+                continue;
+            }
+
+            BlockStore merged = deepCopyBlockStore(runtimeSnapshot);
+            if (desc.persistentBlockStoreCopy() != null) {
+                for (BlockPos pos : desc.persistentBlockStoreCopy().positions()) {
+                    if (pos == null || merged.contains(pos)) continue;
+                    BlockStore.Entry entry = desc.persistentBlockStoreCopy().get(pos);
+                    if (entry != null && (entry.state != null || extractTestStateId(entry) != null)) {
+                        merged.add(pos.toImmutable(), entry.copy());
+                    }
+                }
+            }
+            List<BlockPos> restorePositions = new ArrayList<>();
+            Set<BlockPos> seenPos = new LinkedHashSet<>();
+            for (BlockPos pos : merged.positions()) {
+                if (pos != null && seenPos.add(pos.toImmutable())) {
+                    restorePositions.add(pos.toImmutable());
+                }
+            }
+            if (restorePositions.isEmpty() && !desc.blockPositions().isEmpty()) {
+                // 没有快照内容却要求恢复：记录为永久失败项，绝不静默成功
+                items.add(new HandoffRestoreItem(
+                        id, desc.containerName(), desc.levelKey(), merged, List.of(),
+                        "容器 '" + desc.containerName() + "' 缺少可恢复方块快照"));
+            } else if (!restorePositions.isEmpty()) {
+                items.add(new HandoffRestoreItem(
+                        id, desc.containerName(), desc.levelKey(), merged, List.copyOf(restorePositions), null));
+            }
+        }
+
+        // 兜底：若存在未出现在 descriptors 中、但运行时快照仍有残留的旧容器（例如已被移除但未恢复）
+        if (includeManuallyHidden) {
+            for (var entry : snapshots.entrySet()) {
+                UUID id = entry.getKey();
+                if (handledIds.contains(id) || entry.getValue() == null || entry.getValue().isEmpty()) {
+                    continue;
+                }
+                // 尝试从 pendingTasks 中找 levelKey（若找不到，则标记降级而非静默忽略）
+                RegistryKey<World> levelKey = null;
+                String name = id.toString();
+                for (VisibilityTask task : pendingTasks) {
+                    if (id.equals(task.containerId)) {
+                        levelKey = task.container.getLevelKey();
+                        name = task.containerName;
+                        break;
+                    }
+                }
+                BlockStore copy = deepCopyBlockStore(entry.getValue());
+                List<BlockPos> posList = new ArrayList<>(copy.positions());
+                items.add(new HandoffRestoreItem(id, name, levelKey, copy, List.copyOf(posList),
+                        levelKey == null ? "残留快照缺少世界绑定信息" : null));
+            }
+        }
+
+        // 彻底清空旧工程在 VisibilityService 中的所有 UUID 键控运行态，确保新工程零污染
+        clearActiveProjectStateLocked();
         ContainerVisibilityFeedback.reset();
-        LOGGER.debug("[ContainerVisibilityService] 清除所有快照");
+
+        if (items.isEmpty()) {
+            activeHandoffBatch = null;
+            ProjectWorldHandoffCoordinator.completeHandoff(handoffId);
+            invalidateBlockControllerAfterHandoff();
+            return;
+        }
+
+        HandoffRestoreBatch batch = new HandoffRestoreBatch(handoffId, capturedWorldGen, sessionToken, items);
+        activeHandoffBatch = batch;
+        ProjectWorldHandoffCoordinator.beginDraining(handoffId, items.size(), batch.totalBlocks);
+    }
+
+    private void processHandoffBatch(HandoffRestoreBatch batch, int budget, long deadline) {
+        if (!ProjectWorldHandoffCoordinator.isHandoffOwnerValid(
+                batch.handoffId, batch.worldSessionGen, batch.sessionToken)) {
+            LOGGER.info("[Visibility] 交接批次因世界会话变更而失效丢弃: handoffId={}", batch.handoffId);
+            activeHandoffBatch = null;
+            return;
+        }
+
+        batch.process(budget, deadline);
+        ProjectWorldHandoffCoordinator.updateDrainProgress(
+                batch.handoffId,
+                batch.completedBlocks(),
+                batch.remainingBlocks(),
+                batch.waitingForChunksBlocks(),
+                batch.permanentFailures());
+
+        if (batch.isComplete()) {
+            activeHandoffBatch = null;
+            if (batch.permanentFailures() > 0) {
+                ProjectWorldHandoffCoordinator.markDegraded(
+                        batch.handoffId,
+                        batch.failureSummary(),
+                        batch.captureUncompletedSnapshot());
+            } else {
+                ProjectWorldHandoffCoordinator.completeHandoff(batch.handoffId);
+                invalidateBlockControllerAfterHandoff();
+            }
+        }
+    }
+
+    private void flushLightingWorlds() {
+        for (var world : lightingWorlds) {
+            world.getChunkManager().getLightingProvider().tick();
+        }
+        lightingWorlds.clear();
+    }
+
+    private static void invalidateBlockControllerAfterHandoff() {
+        try {
+            com.director.timeline.playback.block.TimelineClipBlockController.getInstance().invalidateState();
+        } catch (Throwable ignored) {
+        }
     }
 
     // =========================================================================
@@ -1063,6 +1515,10 @@ public class ContainerVisibilityService {
     // =========================================================================
 
     private int getBlocksPerTickBudget() {
+        Integer override = blockBudgetOverrideForTesting;
+        if (override != null) {
+            return Math.max(1, override);
+        }
         int base;
         try {
             base = Math.max(1, com.director.config.DirectorConfig.getConfig().performance.containerWorldBlocksPerTick);
@@ -1326,16 +1782,28 @@ public class ContainerVisibilityService {
 
         boolean isForCurrentServerWorld() {
             RegistryKey<World> worldKey = container.getLevelKey();
-            return worldKey != null && server.getWorld(worldKey) == world;
+            WorldBlockAccess testAccess = worldBlockAccessForTesting;
+            if (testAccess != null) {
+                return worldKey != null && testAccess.hasWorld(worldKey);
+            }
+            return worldKey != null && server != null && server.getWorld(worldKey) == world;
         }
 
         private TimelineVisibilityWork.ApplyResult hideOne(BlockPos pos) {
+            WorldBlockAccess testAccess = worldBlockAccessForTesting;
+            if (testAccess != null) {
+                return hideBlockAtViaTestAccess(testAccess, container.getLevelKey(), store, pos, "HIDE:" + containerName);
+            }
             return hideBlockAt(world, store, pos, affectedChunks);
         }
 
         private TimelineVisibilityWork.ApplyResult showOne(BlockPos pos) {
             BlockStore.Entry entry = sanitizeSeasonOverlayEntry(store, pos);
             if (entry == null) return TimelineVisibilityWork.ApplyResult.FAILED;
+            WorldBlockAccess testAccess = worldBlockAccessForTesting;
+            if (testAccess != null) {
+                return restoreBlockViaTestAccess(testAccess, container.getLevelKey(), pos, entry, "SHOW:" + containerName);
+            }
             return restoreBlockEntry(world, store, pos, entry, affectedChunks);
         }
 
@@ -1343,7 +1811,10 @@ public class ContainerVisibilityService {
             BlockStore.Entry entry = sanitizeSeasonOverlayEntry(store, pos);
             if (entry == null && fallbackStore != null) entry = fallbackStore.get(pos);
             if (entry == null) return TimelineVisibilityWork.ApplyResult.FAILED;
-            TimelineVisibilityWork.ApplyResult result = restoreBlockEntry(world, store, pos, entry, affectedChunks);
+            WorldBlockAccess testAccess = worldBlockAccessForTesting;
+            TimelineVisibilityWork.ApplyResult result = testAccess != null
+                    ? restoreBlockViaTestAccess(testAccess, container.getLevelKey(), pos, entry, "RESTORE:" + containerName)
+                    : restoreBlockEntry(world, store, pos, entry, affectedChunks);
             if (result == TimelineVisibilityWork.ApplyResult.SUCCESS) {
                 store.remove(pos);
                 if (shown != null) shown.remove(pos.asLong());
@@ -1381,4 +1852,307 @@ public class ContainerVisibilityService {
     }
 
     enum TaskKind { HIDE, SHOW, RESTORE }
+
+    // =========================================================================
+    // Phase 2.7.4.2-C.1: 独立旧工程交接恢复批次 & 测试世界写入适配
+    // =========================================================================
+
+    private TimelineVisibilityWork.ApplyResult hideBlockAtViaTestAccess(
+            WorldBlockAccess access, RegistryKey<World> levelKey, BlockStore store, BlockPos pos, String ownerTag) {
+        if (access == null || levelKey == null || store == null || pos == null || !access.hasWorld(levelKey)) {
+            return TimelineVisibilityWork.ApplyResult.FAILED;
+        }
+        int cx = pos.getX() >> 4, cz = pos.getZ() >> 4;
+        if (!access.isChunkLoaded(levelKey, cx, cz)) {
+            return TimelineVisibilityWork.ApplyResult.WAITING;
+        }
+        String current = access.getBlockStateId(levelKey, pos);
+        BlockStore.Entry entry = store.get(pos);
+        if (entry == null || extractTestStateId(entry) == null) {
+            if (current != null) {
+                store.add(pos, entryWithTestStateId(current));
+                entry = store.get(pos);
+            }
+        }
+        if (entry == null || extractTestStateId(entry) == null) {
+            return TimelineVisibilityWork.ApplyResult.FAILED;
+        }
+        if (access.isAirStateId(current)) {
+            return TimelineVisibilityWork.ApplyResult.SUCCESS;
+        }
+        if (access.setBlockStateId(levelKey, pos, WorldBlockAccess.AIR_STATE_ID, ownerTag)) {
+            tickWrites++;
+        }
+        String after = access.getBlockStateId(levelKey, pos);
+        return access.isAirStateId(after)
+                ? TimelineVisibilityWork.ApplyResult.SUCCESS
+                : TimelineVisibilityWork.ApplyResult.RETRY;
+    }
+
+    private TimelineVisibilityWork.ApplyResult timelineShowAtViaTestAccess(
+            WorldBlockAccess access, RegistryKey<World> levelKey, BlockStore store, BlockPos pos, String ownerTag) {
+        if (access == null || levelKey == null || store == null || pos == null || !access.hasWorld(levelKey)) {
+            return TimelineVisibilityWork.ApplyResult.FAILED;
+        }
+        int cx = pos.getX() >> 4, cz = pos.getZ() >> 4;
+        if (!access.isChunkLoaded(levelKey, cx, cz)) {
+            return TimelineVisibilityWork.ApplyResult.WAITING;
+        }
+        BlockStore.Entry entry = store.get(pos);
+        if (entry == null || extractTestStateId(entry) == null) {
+            return TimelineVisibilityWork.ApplyResult.FAILED;
+        }
+        return restoreBlockViaTestAccess(access, levelKey, pos, entry, ownerTag);
+    }
+
+    private TimelineVisibilityWork.ApplyResult restoreBlockViaTestAccess(
+            WorldBlockAccess access, RegistryKey<World> levelKey, BlockPos pos, BlockStore.Entry entry, String ownerTag) {
+        String targetState = extractTestStateId(entry);
+        if (access == null || levelKey == null || pos == null || targetState == null
+                || !access.hasWorld(levelKey)) {
+            return TimelineVisibilityWork.ApplyResult.FAILED;
+        }
+        int cx = pos.getX() >> 4, cz = pos.getZ() >> 4;
+        if (!access.isChunkLoaded(levelKey, cx, cz)) {
+            return TimelineVisibilityWork.ApplyResult.WAITING;
+        }
+        String current = access.getBlockStateId(levelKey, pos);
+        if (!targetState.equals(current)) {
+            if (!access.setBlockStateId(levelKey, pos, targetState, ownerTag)) {
+                return TimelineVisibilityWork.ApplyResult.RETRY;
+            }
+            tickWrites++;
+        }
+        String after = access.getBlockStateId(levelKey, pos);
+        return targetState.equals(after)
+                ? TimelineVisibilityWork.ApplyResult.SUCCESS
+                : TimelineVisibilityWork.ApplyResult.RETRY;
+    }
+
+    private final class HandoffRestoreItem {
+        final UUID containerId;
+        final String containerName;
+        final RegistryKey<World> levelKey;
+        final BlockStore immutableSnapshot;
+        final List<BlockPos> positions;
+        final LongOpenHashSet affectedChunks = new LongOpenHashSet();
+        final Deque<BlockPos> retries = new ArrayDeque<>();
+        final Deque<BlockPos> waitingForChunks = new ArrayDeque<>();
+        final Map<Long, Integer> transientAttempts = new HashMap<>();
+        int index = 0;
+        long nextChunkPollTick = 0L;
+        int completed = 0;
+        int permanentFailures = 0;
+        String failureReason;
+
+        HandoffRestoreItem(UUID containerId, String containerName, RegistryKey<World> levelKey,
+                           BlockStore immutableSnapshot, List<BlockPos> positions, String preFailureReason) {
+            this.containerId = containerId;
+            this.containerName = containerName;
+            this.levelKey = levelKey;
+            this.immutableSnapshot = immutableSnapshot;
+            this.positions = positions;
+            if (preFailureReason != null) {
+                this.failureReason = preFailureReason;
+                this.permanentFailures = Math.max(1, positions.size());
+                this.index = positions.size();
+            }
+        }
+
+        int process(int budget, long deadline, long handoffId) {
+            if (isComplete()) {
+                return 0;
+            }
+            WorldBlockAccess testAccess = worldBlockAccessForTesting;
+            ServerWorld world = (testAccess == null && levelKey != null && server != null)
+                    ? server.getWorld(levelKey) : null;
+            if (testAccess != null) {
+                if (levelKey == null || !testAccess.hasWorld(levelKey)) {
+                    markItemWorldUnavailable();
+                    return 1;
+                }
+            } else if (world == null) {
+                markItemWorldUnavailable();
+                return 1;
+            }
+
+            int processed = 0;
+            String ownerTag = "HANDOFF:" + handoffId + ":" + containerName;
+
+            int pendingRetries = retries.size();
+            while (processed < budget && pendingRetries-- > 0 && System.nanoTime() < deadline) {
+                BlockPos pos = retries.removeFirst();
+                processed++;
+                applyOne(world, testAccess, pos, ownerTag);
+            }
+            while (processed < budget && index < positions.size() && System.nanoTime() < deadline) {
+                BlockPos pos = positions.get(index++);
+                processed++;
+                if (pos != null) {
+                    applyOne(world, testAccess, pos, ownerTag);
+                }
+            }
+            if (processed < budget && tickSequence >= nextChunkPollTick && !waitingForChunks.isEmpty()) {
+                int pendingWaits = waitingForChunks.size();
+                while (processed < budget && pendingWaits-- > 0 && System.nanoTime() < deadline) {
+                    BlockPos pos = waitingForChunks.removeFirst();
+                    processed++;
+                    applyOne(world, testAccess, pos, ownerTag);
+                }
+                nextChunkPollTick = tickSequence + handoffChunkPollIntervalTicks;
+            }
+            if (world != null && !affectedChunks.isEmpty()) {
+                flushLightingForChunks(world, affectedChunks);
+                affectedChunks.clear();
+            }
+            return processed;
+        }
+
+        private void markItemWorldUnavailable() {
+            int rem = remaining();
+            permanentFailures += Math.max(1, rem);
+            failureReason = "目标世界不可用 (" + (levelKey == null ? "null" : levelKey.getValue()) + ")";
+            index = positions.size();
+            retries.clear();
+            waitingForChunks.clear();
+        }
+
+        private void applyOne(ServerWorld world, WorldBlockAccess testAccess, BlockPos pos, String ownerTag) {
+            BlockStore.Entry entry = immutableSnapshot.get(pos);
+            if (entry == null || (testAccess == null ? entry.state == null : extractTestStateId(entry) == null)) {
+                permanentFailures++;
+                if (failureReason == null) failureReason = "缺少快照条目: " + pos;
+                return;
+            }
+            TimelineVisibilityWork.ApplyResult result = testAccess != null
+                    ? restoreBlockViaTestAccess(testAccess, levelKey, pos, entry, ownerTag)
+                    : restoreBlockEntry(world, null, pos, entry, affectedChunks);
+
+            if (result == TimelineVisibilityWork.ApplyResult.SUCCESS) {
+                transientAttempts.remove(pos.asLong());
+                completed++;
+                return;
+            }
+            if (result == TimelineVisibilityWork.ApplyResult.FAILED) {
+                transientAttempts.remove(pos.asLong());
+                permanentFailures++;
+                if (failureReason == null) failureReason = "方块恢复永久失败: " + pos;
+                return;
+            }
+            if (result == TimelineVisibilityWork.ApplyResult.WAITING) {
+                transientAttempts.remove(pos.asLong());
+                waitingForChunks.addLast(pos);
+                return;
+            }
+            int attempts = transientAttempts.merge(pos.asLong(), 1, Integer::sum);
+            if (attempts >= TimelineVisibilityWork.MAX_TRANSIENT_ATTEMPTS) {
+                transientAttempts.remove(pos.asLong());
+                permanentFailures++;
+                if (failureReason == null) failureReason = "方块恢复重试耗尽: " + pos;
+            } else {
+                retries.addLast(pos);
+            }
+        }
+
+        boolean isComplete() {
+            return index >= positions.size() && retries.isEmpty() && waitingForChunks.isEmpty();
+        }
+
+        int remaining() {
+            return Math.max(0, positions.size() - index) + retries.size() + waitingForChunks.size();
+        }
+    }
+
+    private final class HandoffRestoreBatch {
+        final long handoffId;
+        final long worldSessionGen;
+        final String sessionToken;
+        final List<HandoffRestoreItem> items;
+        final int totalBlocks;
+
+        HandoffRestoreBatch(long handoffId, long worldSessionGen, String sessionToken, List<HandoffRestoreItem> items) {
+            this.handoffId = handoffId;
+            this.worldSessionGen = worldSessionGen;
+            this.sessionToken = sessionToken;
+            this.items = items;
+            int total = 0;
+            for (HandoffRestoreItem item : items) {
+                total += item.positions.size();
+            }
+            this.totalBlocks = total;
+        }
+
+        void process(int budget, long deadline) {
+            int remainingBudget = budget;
+            for (HandoffRestoreItem item : items) {
+                if (remainingBudget <= 0 || System.nanoTime() >= deadline) {
+                    break;
+                }
+                if (item.isComplete()) {
+                    continue;
+                }
+                int used = item.process(remainingBudget, deadline, handoffId);
+                remainingBudget -= used;
+            }
+        }
+
+        boolean isComplete() {
+            for (HandoffRestoreItem item : items) {
+                if (!item.isComplete()) return false;
+            }
+            return true;
+        }
+
+        int completedBlocks() {
+            int sum = 0;
+            for (HandoffRestoreItem item : items) sum += item.completed;
+            return sum;
+        }
+
+        int remainingBlocks() {
+            int sum = 0;
+            for (HandoffRestoreItem item : items) sum += item.remaining();
+            return sum;
+        }
+
+        int waitingForChunksBlocks() {
+            int sum = 0;
+            for (HandoffRestoreItem item : items) sum += item.waitingForChunks.size();
+            return sum;
+        }
+
+        int permanentFailures() {
+            int sum = 0;
+            for (HandoffRestoreItem item : items) sum += item.permanentFailures;
+            return sum;
+        }
+
+        String failureSummary() {
+            StringBuilder sb = new StringBuilder();
+            for (HandoffRestoreItem item : items) {
+                if (item.permanentFailures > 0) {
+                    if (!sb.isEmpty()) sb.append("; ");
+                    sb.append(item.containerName).append(": ")
+                            .append(item.failureReason != null ? item.failureReason : ("失败=" + item.permanentFailures));
+                }
+            }
+            return sb.isEmpty() ? "旧工程方块恢复存在永久失败" : sb.toString();
+        }
+
+        List<UncompletedHandoffItem> captureUncompletedSnapshot() {
+            List<UncompletedHandoffItem> list = new ArrayList<>();
+            for (HandoffRestoreItem item : items) {
+                if (item.permanentFailures > 0 || !item.isComplete()) {
+                    list.add(new UncompletedHandoffItem(
+                            item.containerId,
+                            item.containerName,
+                            item.levelKey,
+                            item.remaining(),
+                            item.permanentFailures,
+                            item.failureReason));
+                }
+            }
+            return List.copyOf(list);
+        }
+    }
 }

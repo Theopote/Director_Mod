@@ -502,6 +502,7 @@ public class DirectorClient implements ClientModInitializer {
      */
     public static void cleanupSessionOnDisconnect() {
         WorldPlaySession.bump();
+        com.director.persistence.ProjectWorldHandoffCoordinator.resetOnWorldDisconnect();
         WorldIdentifier.clearCache();
         lastObservedDimension = null;
         lastSyncedWorldSavePath = null;

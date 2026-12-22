@@ -91,7 +91,9 @@ public final class DeleteWorldBlocksCommand implements ContainerCommand {
     public String dimension() { return level.getValue().toString(); }
 
     private void onServer(Consumer<ServerWorld> operation) {
+        require(!com.director.persistence.ProjectWorldHandoffCoordinator.isWorldMutationBlocked(), "blocked");
         LocalWorldEdit.run(server, level, playerId, world -> {
+            require(!com.director.persistence.ProjectWorldHandoffCoordinator.isWorldMutationBlocked(), "blocked");
             var visibility = DirectorServices.get().visibilityOrNull();
             if (visibility != null) for (var id : members.keySet())
                 require(!visibility.busyForWorldDelete(id), "blocked");

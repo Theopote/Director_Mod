@@ -7,6 +7,7 @@ import com.director.export.video.VideoExportManager;
 import com.director.persistence.DirectorProjectArchive;
 import com.director.persistence.ProjectLoadTransaction;
 import com.director.persistence.ProjectWorldBinding;
+import com.director.persistence.ProjectWorldHandoffCoordinator;
 import com.director.timeline.model.TimelineModel;
 import com.director.ui.DirectorScreen;
 import com.director.ui.commands.ProjectCommands;
@@ -217,6 +218,10 @@ public final class ProjectCommandsImpl implements ProjectCommands {
 
     @Override
     public void newProject() {
+        if (ProjectWorldHandoffCoordinator.isProjectSwitchBlocked()) {
+            ContainerStatusFeedback.show(ProjectWorldHandoffCoordinator.blockedOperationMessage("新建工程"));
+            return;
+        }
         cancelPendingRecoveredSave();
         if (dialogManager == null) {
             return;
@@ -286,6 +291,10 @@ public final class ProjectCommandsImpl implements ProjectCommands {
         }
         if (ProjectLoadTransaction.isTransactionActive()) {
             ContainerStatusFeedback.show("工程切换事务正在进行中，无法重新加载项目");
+            return false;
+        }
+        if (ProjectWorldHandoffCoordinator.isProjectSwitchBlocked()) {
+            ContainerStatusFeedback.show(ProjectWorldHandoffCoordinator.blockedOperationMessage("重新加载项目"));
             return false;
         }
         if (timelineModel == null) {
@@ -519,6 +528,10 @@ public final class ProjectCommandsImpl implements ProjectCommands {
         }
         if (ProjectLoadTransaction.isTransactionActive()) {
             ContainerStatusFeedback.show("工程切换事务正在进行中，请稍候");
+            return;
+        }
+        if (ProjectWorldHandoffCoordinator.isProjectSwitchBlocked()) {
+            ContainerStatusFeedback.show(ProjectWorldHandoffCoordinator.blockedOperationMessage("打开项目"));
             return;
         }
         if (timelineModel == null) {

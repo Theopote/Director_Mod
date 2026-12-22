@@ -25,15 +25,12 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Phase 2.7.4.2-C.0 (AUDIT ONLY — ZERO PRODUCTION CODE CHANGES):
- * 真实世界恢复任务所有权、工程交接冲突矩阵与 LC-F01 / LC-F02 审计复现测试。
- *
- * <p>测试分类标注（与 C.0 验收意见对齐）：
+ * Phase 2.7.4.2-C.0 审计测试升级为 C.1 安全回归测试（保留原缺陷说明，校验修复后安全行为）：
  * <ul>
- *   <li>{@code [SUBMISSION STRUCTURE]}：{@code C0-T01/T03} 验证生产任务提交结构（不等于真实世界方块写入冲突复现）。</li>
- *   <li>{@code [STATE CLEANUP]}：{@code C0-T11} 验证 {@code clearAll()} 状态清理（不等于半恢复真实方块永久残留复现）。</li>
- *   <li>{@code [TRANSACTION MODEL ROLLBACK]}：{@code C0-T15} 验证事务模型回滚（不等于真实世界方块回滚验证）。</li>
- *   <li>{@code [CONTRACT / LC-F02]}：{@code C0-T16} 复现恢复提交失败仍返回普通 {@code LoadResult.ok()}。</li>
+ *   <li>原 {@code LC-F01}（{@code C0-T01/T03}）：旧实现仅按 UUID 键控且无交接屏障；C.1 升级验证交接期间阻止新目标写入。</li>
+ *   <li>原 {@code C0-T11}：验证 {@code clearAll()} 同步递增 {@code activeProjectEpoch} 并清空交接批次。</li>
+ *   <li>原 {@code C0-T15}：验证提交前失败回滚不破坏原工程 A 且释放交接屏障。</li>
+ *   <li>原 {@code LC-F02}（{@code C0-T16}）：旧实现恢复失败仍返回普通 {@code LoadResult.ok()}；C.1 升级验证返回 {@code worldRestoreDegraded=true} 并进入 {@code WORLD_RESTORE_DEGRADED}。</li>
  * </ul>
  */
 class Phase2742C0WorldHandoffAuditTest {
@@ -51,12 +48,14 @@ class Phase2742C0WorldHandoffAuditTest {
 
     @BeforeEach
     void setUp() {
+        ProjectWorldHandoffCoordinator.resetForTests();
         ProjectWorldBinding.overrideForTesting(WORLD_A);
         DirectorServices.bindVisibilityService(null);
     }
 
     @AfterEach
     void tearDown() {
+        ProjectWorldHandoffCoordinator.resetForTests();
         DirectorServices.bindVisibilityService(null);
         ProjectWorldBinding.overrideForTesting(null);
         WorldIdentifier.overrideWorldSavePathForTesting(null);
@@ -100,9 +99,16 @@ class Phase2742C0WorldHandoffAuditTest {
         assertEquals(2, visibility.diagnostics().submitted(),
                 "[AUDIT REPRODUCTION LC-F01] Overlapping coordinates under different UUIDs are both accepted concurrently");
 
-        // cancelTimelineWorkOnClose clears submittedTargets synchronously (server == null path)
+        // [C.1 SAFETY REGRESSION LC-F01]: Once handoff barrier is reserved, new targets from Project B are blocked!
+        long handoffId = ProjectWorldHandoffCoordinator.reserveHandoff(WORLD_A, 1L, "c0_upgrade");
+        assertTrue(handoffId > 0);
         visibility.cancelTimelineWorkOnClose();
         assertEquals(0, visibility.diagnostics().submitted());
+
+        visibility.showContainerBlocksForTimeline(newProjB, Set.of(sharedPos, new BlockPos(11, 64, 10)));
+        assertEquals(0, visibility.diagnostics().submitted(),
+                "[C.1 FIX LC-F01] Handoff barrier must block new Project B timeline targets until handoff completes");
+        ProjectWorldHandoffCoordinator.abortBeforeCommit(handoffId, "test_cleanup");
     }
 
     // ==================== [PRODUCTION QUEUE] C0-T11: clearAll() 直接丢弃全部待处理恢复状态 ====================
@@ -157,12 +163,17 @@ class Phase2742C0WorldHandoffAuditTest {
                 DirectorProjectArchive.ArchiveLimits.DEFAULT,
                 ProjectLoadTransaction.CommitHooks.NOOP);
 
-        // [AUDIT REPRODUCTION LC-F02]: ProjectLoadTransaction committed disk files (good: COMMITTED is irreversible),
-        // but swallowed WorldRestoreStatus.FAILED and returned plain LoadResult.ok(...) with zero degraded-state flag!
+        // [C.1 SAFETY REGRESSION LC-F02]: ProjectLoadTransaction committed disk files (COMMITTED is irreversible),
+        // AND explicitly surfaces worldRestoreDegraded=true + warningMessage + WORLD_RESTORE_DEGRADED protection!
         assertTrue(loadResult.success(),
-                "[AUDIT REPRODUCTION LC-F02] ProjectLoadTransaction returns plain LoadResult.ok() even when WorldRestoreStatus == FAILED");
-        assertNull(loadResult.errorMessage(),
-                "[AUDIT REPRODUCTION LC-F02] LoadResult carries no warning or degraded recovery state for failed world restore");
+                "COMMITTED file transaction must not roll back when post-commit world restore fails");
+        assertTrue(loadResult.worldRestoreDegraded(),
+                "[C.1 FIX LC-F02] LoadResult must explicitly flag worldRestoreDegraded=true when restore fails");
+        assertNotNull(loadResult.warningMessage(),
+                "[C.1 FIX LC-F02] LoadResult must carry non-null warningMessage explaining degraded state");
+        assertEquals(ProjectWorldHandoffCoordinator.State.WORLD_RESTORE_DEGRADED,
+                ProjectWorldHandoffCoordinator.currentState(),
+                "[C.1 FIX LC-F02] Coordinator must remain in protected WORLD_RESTORE_DEGRADED state");
     }
 
     // ==================== [DATA / CONTRACT] C0-T15: 提交前失败回滚不破坏原工程 A ====================

@@ -607,22 +607,46 @@ public class TimelinePanel extends AbstractPanel
      * 重置时间线与容器关联（供菜单项“新建动画”调用）
      */
     public boolean resetWorkspace(boolean clearContainers) {
+        if (com.director.persistence.ProjectWorldHandoffCoordinator.isProjectSwitchBlocked()) {
+            com.director.core.container.ContainerStatusFeedback.show(
+                    com.director.persistence.ProjectWorldHandoffCoordinator.blockedOperationMessage("新建工程"));
+            return false;
+        }
+        var oldContainers = new java.util.ArrayList<>(DirectorServices.get().containers().getAllContainers());
+        var handoffDescriptors = com.director.core.container.visibility.ContainerVisibilityService
+                .captureRestoreDescriptors(oldContainers, clearContainers);
+        String sessionToken = com.director.persistence.ProjectWorldBinding.currentSessionToken();
+        long handoffId = com.director.persistence.ProjectWorldHandoffCoordinator.reserveHandoff(
+                com.director.persistence.ProjectWorldBinding.captureCurrent(),
+                model.getProjectRevision(),
+                "new_project_reset");
+        if (handoffId < 0) {
+            com.director.core.container.ContainerStatusFeedback.show(
+                    com.director.persistence.ProjectWorldHandoffCoordinator.blockedOperationMessage("新建工程"));
+            return false;
+        }
+        if (model.isPlaying()) {
+            model.setPlaying(false);
+        }
         // 先完成磁盘事务提交，失败时绝不清空实时模型、容器或工作区状态
         if (!model.resetToEmpty()) {
+            com.director.persistence.ProjectWorldHandoffCoordinator.abortBeforeCommit(
+                    handoffId, "无法重置时间线存档");
             com.director.core.container.ContainerStatusFeedback.show(
                     "新建工程失败：无法重置时间线存档，已保留当前工程");
             return false;
         }
+        com.director.persistence.ProjectWorldHandoffCoordinator.markFileTransactionCommitted(
+                handoffId, model.getProjectRevision());
         // 新建工程后解绑旧 .director 工程包，防止后续 Ctrl+S 覆盖之前的工程文件
         com.director.ui.commands.impl.ProjectCommandsImpl.clearActiveProjectArchive();
-        // 新建工程前先停止旧时间线方块任务并将旧容器在 Minecraft 世界中恢复为原始方块状态
-        // clearContainers=true 时恢复全部容器（含手动隐藏），false 时保留手动隐藏仅恢复时间线临时快照
-        com.director.persistence.ProjectLoadTransaction.restoreContainersToOriginalWorldState(
-                DirectorServices.get().containers().getAllContainers(), clearContainers);
         clearWorkspaceEditingState();
         if (clearContainers) {
             DirectorServices.get().containers().clear();
         }
+        // 通过工程交接隔离批次恢复旧容器在 Minecraft 世界中的原始方块状态
+        com.director.persistence.ProjectLoadTransaction.submitWorldRestoreHandoff(
+                handoffId, sessionToken, handoffDescriptors, oldContainers, clearContainers);
         return true;
     }
 

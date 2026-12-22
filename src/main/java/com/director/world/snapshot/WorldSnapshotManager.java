@@ -124,6 +124,10 @@ public class WorldSnapshotManager {
             LOGGER.warn("[WorldSnapshotManager] 世界未加载，无法恢复快照");
             return;
         }
+        if (com.director.persistence.ProjectWorldHandoffCoordinator.isWorldMutationBlocked()) {
+            LOGGER.warn("[WorldSnapshotManager] 工程交接/降级保护期间阻止恢复世界快照");
+            return;
+        }
 
         LOGGER.info("[WorldSnapshotManager] 正在恢复快照...");
 

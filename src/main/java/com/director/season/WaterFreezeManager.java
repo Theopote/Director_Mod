@@ -406,7 +406,8 @@ public final class WaterFreezeManager {
     // ========= Main client tick =========
 
     public void tick(ClientWorld world, Vec3d cameraPos) {
-        if (world == null || cameraPos == null) {
+        if (world == null || cameraPos == null
+                || com.director.persistence.ProjectWorldHandoffCoordinator.isWorldMutationBlocked()) {
             return;
         }
         if (SeasonBackend.isVirtual()) {

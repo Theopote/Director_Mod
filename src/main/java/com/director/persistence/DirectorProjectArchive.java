@@ -141,14 +141,33 @@ public final class DirectorProjectArchive {
             int containerCount,
             boolean standaloneJson,
             String sourceWorldId,
-            String errorMessage
+            String errorMessage,
+            boolean worldRestoreDegraded,
+            String warningMessage
     ) {
+        public LoadResult(
+                boolean success,
+                Path loadedPath,
+                int trackCount,
+                int containerCount,
+                boolean standaloneJson,
+                String sourceWorldId,
+                String errorMessage) {
+            this(success, loadedPath, trackCount, containerCount, standaloneJson, sourceWorldId, errorMessage, false, null);
+        }
+
         public static LoadResult ok(Path path, int tracks, int containers, boolean standaloneJson, String sourceWorldId) {
-            return new LoadResult(true, path, tracks, containers, standaloneJson, sourceWorldId, null);
+            return new LoadResult(true, path, tracks, containers, standaloneJson, sourceWorldId, null, false, null);
+        }
+
+        /** 文件事务已 COMMITTED，但旧工程真实世界方块恢复失败，进入受保护的 WORLD_RESTORE_DEGRADED 状态。 */
+        public static LoadResult okDegraded(Path path, int tracks, int containers, boolean standaloneJson,
+                                            String sourceWorldId, String warningMessage) {
+            return new LoadResult(true, path, tracks, containers, standaloneJson, sourceWorldId, null, true, warningMessage);
         }
 
         public static LoadResult fail(String error) {
-            return new LoadResult(false, null, 0, 0, false, null, error);
+            return new LoadResult(false, null, 0, 0, false, null, error, false, null);
         }
     }
 

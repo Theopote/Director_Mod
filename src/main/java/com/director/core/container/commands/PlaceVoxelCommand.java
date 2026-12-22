@@ -111,7 +111,8 @@ public final class PlaceVoxelCommand implements TimelineCommand {
         if (applied != undo || after.isEmpty()) return Result.NO_CHANGE;
         try {
             require(manager == DirectorServices.get().containers()
-                    && !com.director.export.video.VideoExportManager.getInstance().isExporting(),"dimension");
+                    && !com.director.export.video.VideoExportManager.getInstance().isExporting()
+                    && !com.director.persistence.ProjectWorldHandoffCoordinator.isWorldMutationBlocked(),"dimension");
             require(manager.filterUnownedBlocks(after.keySet(),level,undo && container != null ? container.getId() : null)
                     .size()==after.size(),"conflict");
             if (container != null) {

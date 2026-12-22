@@ -39,6 +39,11 @@ public final class PlaybackCommandsImpl implements PlaybackCommands {
 
     @Override
     public void play() {
+        if (com.director.persistence.ProjectWorldHandoffCoordinator.isPlaybackOrExportBlocked()) {
+            com.director.core.container.ContainerStatusFeedback.show(
+                    com.director.persistence.ProjectWorldHandoffCoordinator.blockedOperationMessage("播放时间线"));
+            return;
+        }
         withPlaybackModel(model -> {
             float start = model.getPlaybackRangeStart();
             float end = model.getPlaybackRangeEnd();
@@ -68,6 +73,11 @@ public final class PlaybackCommandsImpl implements PlaybackCommands {
         TimelineModel model = resolvePlaybackModel();
         if (model != null) {
             boolean wasPlaying = model.isPlaying();
+            if (!wasPlaying && com.director.persistence.ProjectWorldHandoffCoordinator.isPlaybackOrExportBlocked()) {
+                com.director.core.container.ContainerStatusFeedback.show(
+                        com.director.persistence.ProjectWorldHandoffCoordinator.blockedOperationMessage("播放时间线"));
+                return;
+            }
             model.togglePlay();
             boolean isPlaying = model.isPlaying();
             LOGGER.info("[PlaybackCommands] togglePlayPause: {} -> {}", wasPlaying, isPlaying);

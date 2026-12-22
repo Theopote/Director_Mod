@@ -173,6 +173,12 @@ public final class VideoExportManager {
             observed.onCompleted(false, DirectorI18n.translate("gui.director.video_export.progress.busy"));
             return;
         }
+        if (com.director.persistence.ProjectWorldHandoffCoordinator.isPlaybackOrExportBlocked()) {
+            String msg = com.director.persistence.ProjectWorldHandoffCoordinator.blockedOperationMessage("视频导出");
+            LOGGER.warn("[VideoExport] 工程交接/降级保护期间阻止启动视频导出: {}", msg);
+            observed.onCompleted(false, msg);
+            return;
+        }
         if (hasActiveEditorInteraction()) {
             observed.onCompleted(false, DirectorI18n.translate("gui.director.video_export.finish_drag"));
             return;

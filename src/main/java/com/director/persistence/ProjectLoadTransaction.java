@@ -4,6 +4,7 @@ import com.director.core.container.Container;
 import com.director.core.container.ContainerManager;
 import com.director.core.container.ContainerStatusFeedback;
 import com.director.core.container.persistence.ContainerPersistence;
+import com.director.core.container.visibility.ContainerVisibilityService;
 import com.director.export.video.VideoExportManager;
 import com.director.timeline.audio.TimelineAudioLoadHook;
 import com.director.timeline.model.TimelineModel;
@@ -216,6 +217,10 @@ public final class ProjectLoadTransaction {
         if (VideoExportManager.getInstance().isExporting()) {
             return DirectorProjectArchive.LoadResult.fail("视频导出进行中，拒绝切换工程");
         }
+        if (ProjectWorldHandoffCoordinator.isProjectSwitchBlocked()) {
+            return DirectorProjectArchive.LoadResult.fail(
+                    ProjectWorldHandoffCoordinator.blockedOperationMessage("切换工程"));
+        }
         if (!TRANSACTION_ACTIVE.compareAndSet(false, true)) {
             return DirectorProjectArchive.LoadResult.fail("已有工程切换事务正在进行，请稍后重试");
         }
@@ -303,6 +308,24 @@ public final class ProjectLoadTransaction {
             return DirectorProjectArchive.LoadResult.fail("无法创建旧工程恢复点，已保留当前工程：" + backupError.getMessage());
         }
 
+        // ==================== STAGE 3.5: HANDOFF_RESERVED（模型替换前预建立交接屏障） ====================
+        String handoffSessionToken = ProjectWorldBinding.currentSessionToken();
+        long handoffId = ProjectWorldHandoffCoordinator.reserveHandoff(
+                ProjectWorldBinding.captureCurrent(),
+                liveModel.getProjectRevision(),
+                "project_switch:" + prepared.sourcePath().getFileName());
+        if (handoffId < 0) {
+            TRANSACTION_ACTIVE.set(false);
+            return DirectorProjectArchive.LoadResult.fail(
+                    ProjectWorldHandoffCoordinator.blockedOperationMessage("切换工程"));
+        }
+        if (liveModel.isPlaying()) {
+            liveModel.setPlaying(false);
+        }
+        List<ContainerVisibilityService.HandoffContainerDescriptor> handoffDescriptors =
+                ContainerVisibilityService.captureRestoreDescriptors(
+                        oldContainersSnapshot, prepared.replaceContainers());
+
         // ==================== STAGE 4: COMMIT (协调提交，绝不提前改世界方块) ====================
         boolean containersMutated = false;
         boolean timelineMutated = false;
@@ -352,6 +375,7 @@ public final class ProjectLoadTransaction {
 
             // 已越过不可逆提交边界！此后绝不再进入回滚路径
             committed = true;
+            ProjectWorldHandoffCoordinator.markFileTransactionCommitted(handoffId, liveModel.getProjectRevision());
         } catch (Throwable commitError) {
             LOGGER.error("[ProjectLoadTransaction] 工程提交失败，开始回滚至恢复点: {}", commitError.getMessage(), commitError);
             boolean rollbackOk = performRollback(
@@ -364,6 +388,7 @@ public final class ProjectLoadTransaction {
                     journal, backupTimelineRaw, backupContainersRaw,
                     timelineFile, containersFile, timelineBak, containersBak, journalFile, txDir,
                     activeHooks);
+            ProjectWorldHandoffCoordinator.abortBeforeCommit(handoffId, safeMessage(commitError));
             if (!rollbackOk) {
                 if (timelineFile != null || containersFile != null) {
                     lockBothDomainsForWorld(timelineFile, containersFile,
@@ -382,6 +407,7 @@ public final class ProjectLoadTransaction {
                     "工程加载失败（已完整回滚至原工作区）：" + safeMessage(commitError));
         } finally {
             if (!committed) {
+                ProjectWorldHandoffCoordinator.abortBeforeCommit(handoffId, "工程加载事务未完成提交");
                 liveModel.setSuppressPersistenceWrites(oldSuppressWrites);
                 audioHook.setSuppressAutoCreate(prevAudioSuppress);
                 TRANSACTION_ACTIVE.set(false);
@@ -411,10 +437,16 @@ public final class ProjectLoadTransaction {
                 }
             }
 
-            // 仅在提交成功后，异步提交旧项目容器的 Minecraft 世界原始方块恢复任务（ARC-R1-01 / ARC-R1-02）
-            WorldRestoreSubmission restoreSubmission = restoreContainersToOriginalWorldState(
-                    oldContainersSnapshot, prepared.replaceContainers());
-            invalidateBlockControllerForReconvergence();
+            // 仅在提交成功后，通过隔离交接批次提交旧项目容器的 Minecraft 世界原始方块恢复（Phase 2.7.4.2-C.1）
+            WorldRestoreSubmission restoreSubmission = submitWorldRestoreHandoff(
+                    handoffId,
+                    handoffSessionToken,
+                    handoffDescriptors,
+                    oldContainersSnapshot,
+                    prepared.replaceContainers());
+            if (!ProjectWorldHandoffCoordinator.isWorldMutationBlocked()) {
+                invalidateBlockControllerForReconvergence();
+            }
 
             try {
                 com.director.client.focus.WorldFocusService.getInstance().onProjectSwitched();
@@ -429,6 +461,19 @@ public final class ProjectLoadTransaction {
                 }
             }
 
+            if (restoreSubmission.status() == WorldRestoreStatus.FAILED
+                    || ProjectWorldHandoffCoordinator.isDegraded()) {
+                String degradedReason = ProjectWorldHandoffCoordinator.currentStatusSnapshot().failureReason();
+                LOGGER.warn("[ProjectLoadTransaction] 工程已提交，但旧工程世界方块恢复失败进入 WORLD_RESTORE_DEGRADED: {} (reason={})",
+                        prepared.sourcePath(), degradedReason);
+                return DirectorProjectArchive.LoadResult.okDegraded(
+                        prepared.sourcePath(),
+                        liveModel.getTrackCount(),
+                        loadedContainers,
+                        prepared.standaloneJson(),
+                        prepared.sourceWorldId(),
+                        degradedReason);
+            }
             if (restoreSubmission.status() == WorldRestoreStatus.SUBMITTED) {
                 LOGGER.info("[ProjectLoadTransaction] 工程切换事务完成: {} (tracks={}, containers={}, worldRestoreSubmitted={})",
                         prepared.sourcePath(), liveModel.getTrackCount(), loadedContainers, restoreSubmission.submittedContainers());
@@ -630,6 +675,53 @@ public final class ProjectLoadTransaction {
     }
 
     /**
+     * Phase 2.7.4.2-C.1: 通过已建立的工程交接屏障提交隔离恢复批次（供工程切换与新建工程共用）。
+     */
+    public static WorldRestoreSubmission submitWorldRestoreHandoff(
+            long handoffId,
+            String sessionToken,
+            List<ContainerVisibilityService.HandoffContainerDescriptor> descriptors,
+            Collection<Container> oldContainersForVisualCleanup,
+            boolean includeManuallyHidden) {
+        clearVisualOverridesBestEffort(oldContainersForVisualCleanup);
+
+        var visibility = com.director.core.DirectorServices.isInitialized()
+                ? com.director.core.DirectorServices.get().visibilityOrNull()
+                : null;
+        if (visibility == null) {
+            ProjectWorldHandoffCoordinator.completeHandoff(handoffId);
+            return new WorldRestoreSubmission(WorldRestoreStatus.NONE, 0);
+        }
+        return visibility.submitHandoffRestoreBatch(
+                handoffId, sessionToken, descriptors, includeManuallyHidden);
+    }
+
+    private static void clearVisualOverridesBestEffort(Collection<Container> containers) {
+        com.director.core.container.visibility.BlockVisualStateManager visualManager = null;
+        try {
+            visualManager = com.director.core.container.visibility.BlockVisualStateManager.getInstance();
+        } catch (Throwable ignored) {
+        }
+        if (visualManager == null) {
+            return;
+        }
+        if (containers != null) {
+            for (Container container : containers) {
+                if (container == null || container.isGroup()) continue;
+                try {
+                    visualManager.clearOverridesFor(container);
+                } catch (Exception e) {
+                    LOGGER.debug("[ProjectLoadTransaction] 清理容器视觉覆盖失败 {}: {}", container.getName(), e.getMessage());
+                }
+            }
+        }
+        try {
+            visualManager.finishFrame();
+        } catch (Exception ignored) {
+        }
+    }
+
+    /**
      * 兼容重载：默认按整体替换语义恢复全部容器（含隐藏容器）。
      */
     public static int restoreContainersToOriginalWorldState(ContainerManager containerManager) {
@@ -690,13 +782,19 @@ public final class ProjectLoadTransaction {
                             ? (container.isHidden() || hasSnapshot)
                             : (hasSnapshot && !container.isHidden());
                     if (shouldRestore) {
-                        try {
-                            visibility.showContainer(container);
-                            submittedCount++;
-                        } catch (Exception e) {
+                        if (!visibility.hasServerOrTestBackend()) {
                             anyFailed = true;
-                            LOGGER.warn("[ProjectLoadTransaction] 提交容器 '{}' 原始方块恢复任务失败: {}",
-                                    container.getName(), e.getMessage());
+                            LOGGER.warn("[ProjectLoadTransaction] 服务端不可用，无法提交容器 '{}' 原始方块恢复任务",
+                                    container.getName());
+                        } else {
+                            try {
+                                visibility.showContainer(container);
+                                submittedCount++;
+                            } catch (Exception e) {
+                                anyFailed = true;
+                                LOGGER.warn("[ProjectLoadTransaction] 提交容器 '{}' 原始方块恢复任务失败: {}",
+                                        container.getName(), e.getMessage());
+                            }
                         }
                     }
                 }

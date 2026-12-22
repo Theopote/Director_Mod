@@ -139,7 +139,12 @@ public final class PlaybackOrchestrator {
 
     private void tick(float deltaSeconds, boolean allowLoop) {
         if (VideoExportManager.getInstance().isExporting()
-                || !TimelineSamplingContext.current().isPreview()) {
+                || !TimelineSamplingContext.current().isPreview()
+                || com.director.persistence.ProjectWorldHandoffCoordinator.isPlaybackOrExportBlocked()) {
+            if (model != null && model.isPlaying()
+                    && com.director.persistence.ProjectWorldHandoffCoordinator.isPlaybackOrExportBlocked()) {
+                model.setPlaying(false);
+            }
             return;
         }
         if (model == null) {

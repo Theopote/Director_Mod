@@ -706,7 +706,7 @@ public class SeasonSnowManager {
      * @param cameraPos 摄像机位置（用于确定扫描中心）
      */
     public void tick(ClientWorld world, Vec3d cameraPos) {
-        if (world == null) {
+        if (world == null || com.director.persistence.ProjectWorldHandoffCoordinator.isWorldMutationBlocked()) {
             return;
         }
 
