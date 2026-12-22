@@ -18,11 +18,34 @@ public final class SelectionBatchProcessor {
         return INSTANCE; 
     }
 
-    private final ExecutorService pool = Executors.newFixedThreadPool(Math.max(2, Runtime.getRuntime().availableProcessors()/2));
+    private ExecutorService pool;
 
     private SelectionBatchProcessor(){}
 
-    public void shutdown() {
-        pool.shutdownNow(); 
+    /**
+     * 按需创建守护线程池，确保在 {@code SERVER_STOPPING -> shutdown()} 之后再次进入世界仍可安全重建（Phase 2.7.4.2-B）。
+     */
+    synchronized ExecutorService getOrCreatePool() {
+        if (pool == null || pool.isShutdown() || pool.isTerminated()) {
+            pool = Executors.newFixedThreadPool(
+                    Math.max(2, Runtime.getRuntime().availableProcessors() / 2),
+                    runnable -> {
+                        Thread thread = new Thread(runnable, "SelectionBatchProcessor-Worker");
+                        thread.setDaemon(true);
+                        return thread;
+                    });
+        }
+        return pool;
+    }
+
+    public synchronized void shutdown() {
+        if (pool != null) {
+            pool.shutdownNow();
+            pool = null;
+        }
+    }
+
+    public synchronized boolean isActive() {
+        return pool != null && !pool.isShutdown() && !pool.isTerminated();
     }
 }

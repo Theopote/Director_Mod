@@ -137,10 +137,12 @@ class Phase2742WorldRecoveryAuditTest {
                 ProjectLoadTransaction.CommitHooks.NOOP);
         assertTrue(load.success());
 
-        // [DEFECT REPRODUCTION LC-F08]: ProjectLoadTransaction.java:336 uses plain GSON.toJson(...) instead of
-        // TimelineModelPersistence.toCompactJson(...), re-introducing rainStrength/dofEnabled bloat on disk commit!
+        // [REGRESSION LC-F08 FIXED]: ProjectLoadTransaction.java:336 now uses TimelineModelPersistence.toCompactJson(...),
+        // eliminating rainStrength/dofEnabled bloat on disk commit!
         String committedJson = Files.readString(directorDir.resolve("timeline_model.json"));
-        assertTrue(committedJson.contains("\"rainStrength\""),
-                "[DEFECT REPRODUCTION LC-F08] ProjectLoadTransaction disk commit still writes unoptimized AutomationKeyframeDTO");
+        assertFalse(committedJson.contains("\"rainStrength\""),
+                "[LC-F08] ProjectLoadTransaction disk commit must not write unrelated rainStrength fields for AudioEvent");
+        assertFalse(committedJson.contains("\"dofEnabled\""),
+                "[LC-F08] ProjectLoadTransaction disk commit must not write unrelated dofEnabled fields for AudioEvent");
     }
 }

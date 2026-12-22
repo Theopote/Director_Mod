@@ -20,5 +20,6 @@ public final class WorldPlaySession {
     /** Call from DISCONNECT / CLIENT_STOPPING before world teardown completes. */
     public static void bump() {
         current = GENERATOR.incrementAndGet();
+        com.director.persistence.ProjectWorldBinding.rotateSessionToken();
     }
 }

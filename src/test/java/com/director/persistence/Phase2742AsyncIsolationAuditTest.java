@@ -91,11 +91,13 @@ class Phase2742AsyncIsolationAuditTest {
 
         // Before autosave flushes, active world switches to World B!
         WorldIdentifier.overrideWorldSavePathForTesting(worldBDir);
+        assertFalse(ContainerPersistence.isPendingAutoSave(),
+                "[LC-F03] World A's pending autosave must not appear dirty in World B");
         ContainerPersistence.flushPendingAutoSave(cm);
 
-        // [DEFECT REPRODUCTION LC-F03]: pendingAutoSave had no world binding and flushed World A's container into World B!
-        assertTrue(Files.isRegularFile(worldBDir.resolve("director").resolve("containers.dat")),
-                "[DEFECT REPRODUCTION LC-F03] Unbound pendingAutoSave flushed into World B's containers.dat");
+        // [REGRESSION LC-F03 FIXED]: World A's pending autosave MUST NOT write into World B's containers.dat!
+        assertFalse(Files.exists(worldBDir.resolve("director").resolve("containers.dat")),
+                "[LC-F03] World A's pending autosave must be rejected and never write into World B's containers.dat");
     }
 
     // ==================== LC-T13: 旧文件对话框回调延迟返回（已受保护 PASS） ====================
@@ -106,26 +108,21 @@ class Phase2742AsyncIsolationAuditTest {
         var capturedBeforeSwitch = ProjectCommandsImpl.DialogSessionSnapshot.capture(live, WORLD_A, 1L);
 
         CountDownLatch switchedLatch = new CountDownLatch(1);
-        CountDownLatch callbackDone = new CountDownLatch(1);
-        AtomicBoolean callbackStillValid = new AtomicBoolean(true);
+        var executor = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            var future = executor.submit(() -> {
+                assertTrue(switchedLatch.await(2, TimeUnit.SECONDS), "Switch latch timed out");
+                return capturedBeforeSwitch.isStillValid(live, WORLD_A, 1L);
+            });
 
-        Thread delayedCallback = new Thread(() -> {
-            try {
-                assertTrue(switchedLatch.await(2, TimeUnit.SECONDS));
-                callbackStillValid.set(capturedBeforeSwitch.isStillValid(live, WORLD_A, 1L));
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            } finally {
-                callbackDone.countDown();
-            }
-        });
-        delayedCallback.start();
-
-        // Simulate project switch bumping projectRevision
-        live.resetToEmpty(null);
-        switchedLatch.countDown();
-        assertTrue(callbackDone.await(2, TimeUnit.SECONDS));
-        assertFalse(callbackStillValid.get(), "Delayed file dialog callback must be rejected after revision change");
+            // Simulate project switch bumping projectRevision
+            live.resetToEmpty(null);
+            switchedLatch.countDown();
+            boolean callbackStillValid = future.get(2, TimeUnit.SECONDS);
+            assertFalse(callbackStillValid, "Delayed file dialog callback must be rejected after revision change");
+        } finally {
+            executor.shutdownNow();
+        }
     }
 
     // ==================== LC-T22: 旧定位请求延迟返回（已受保护 PASS） ====================

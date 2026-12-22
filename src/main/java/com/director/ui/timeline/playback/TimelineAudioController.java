@@ -236,6 +236,29 @@ public class TimelineAudioController implements TimelineTrackPlaybackListener {
         
         playing = false;
     }
+
+    /**
+     * 断连或离开世界时的幂等清理（LC-F05）：
+     * 立即停止音频播放、重置并释放全部采样器、解除旧时间线模型监听器绑定；
+     * 绝不触发音频事件重新生成，也不影响用户已删除的音频。
+     */
+    public void onWorldDisconnected() {
+        setPlaying(false);
+        reset();
+        setTimelineModel(null);
+    }
+
+    public boolean isPlaying() {
+        return playing;
+    }
+
+    public int getSamplerCount() {
+        return samplers.size();
+    }
+
+    public boolean hasBoundTimelineModel() {
+        return timelineModel != null;
+    }
     
     /**
      * 通知轨道已添加（用于更新采样器映射）

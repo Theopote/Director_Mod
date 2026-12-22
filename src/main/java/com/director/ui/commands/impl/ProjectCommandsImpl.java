@@ -127,21 +127,136 @@ public final class ProjectCommandsImpl implements ProjectCommands {
 
     @Override
     public void reloadCurrentWorld() {
-        cancelPendingRecoveredSave();
-        if (timelineModel != null) {
-            try {
-                timelineModel.reload();
-                if (timelinePanel != null) {
-                    timelinePanel.onProjectSwitchedCleanup();
-                }
-                ContainerStatusFeedback.show("已重新加载当前世界项目");
-                LOGGER.info("[Project] 项目已重新加载");
-            } catch (Exception e) {
-                ContainerStatusFeedback.show("重新加载失败：" + e.getMessage());
-                LOGGER.error("[Project] 重新加载项目失败: {}", e.getMessage(), e);
-            }
-        } else {
+        requestReloadCurrentWorld();
+    }
+
+    /**
+     * 受保护的当前世界重新加载入口（LC-F04，包级可见供行为回归测试直接驱动）。
+     */
+    boolean requestReloadCurrentWorld() {
+        if (VideoExportManager.getInstance().isExporting()) {
+            ContainerStatusFeedback.show("视频导出中，无法重新加载项目");
+            return false;
+        }
+        if (ProjectLoadTransaction.isTransactionActive()) {
+            ContainerStatusFeedback.show("工程切换事务正在进行中，无法重新加载项目");
+            return false;
+        }
+        if (timelineModel == null) {
             LOGGER.warn("[Project] TimelineModel 不可用，无法重新加载项目");
+            return false;
+        }
+        ProjectWorldBinding.Binding currentBinding = ProjectWorldBinding.captureCurrent();
+        if (!currentBinding.reliable()) {
+            ContainerStatusFeedback.show("无法重新加载项目：" + currentBinding.unreliableReason());
+            return false;
+        }
+        Path worldSavePath = WorldIdentifier.getWorldSavePath();
+        Path worldDirectorDir = worldSavePath != null ? worldSavePath.resolve("director") : null;
+        if (worldDirectorDir != null && ProjectLoadTransaction.hasUnresolvedTransaction(worldDirectorDir)) {
+            ContainerStatusFeedback.show("存在未解决的工程事务恢复点，禁止直接重新加载");
+            return false;
+        }
+        if (com.director.core.container.persistence.ContainerPersistence.hasFailedLoadForCurrentWorld()) {
+            ContainerStatusFeedback.show("当前容器存档处于恢复保护锁定状态，无法直接重新加载");
+            return false;
+        }
+
+        DialogSessionSnapshot capturedSession = DialogSessionSnapshot.capture(
+                timelineModel, currentBinding, commandSessionId);
+
+        boolean timelineDirty = timelinePanel != null && timelinePanel.isDirty();
+        boolean containerDirty = com.director.core.container.persistence.ContainerPersistence.isPendingAutoSave();
+        boolean partialRecovery = timelineModel.isRecoveredPartialLoad();
+
+        if ((timelineDirty || containerDirty || partialRecovery) && dialogManager != null) {
+            dialogManager.showOpenProjectConfirm(
+                    currentBinding.displayName(),
+                    "当前世界存档 (Reload)",
+                    partialRecovery,
+                    () -> {
+                        if (timelineModel.isRecoveredPartialLoad()) {
+                            timelineModel.authorizeRecoveredOverwrite();
+                        }
+                        if (!saveWorkspaceBeforeSwitch()) {
+                            ContainerStatusFeedback.show("保存当前修改失败（时间线或容器域未能落盘），已取消重新加载");
+                            return;
+                        }
+                        if (timelinePanel != null) {
+                            timelinePanel.clearDirty();
+                        }
+                        executeReloadCurrentWorld(capturedSession);
+                    },
+                    () -> executeReloadCurrentWorld(capturedSession),
+                    () -> ContainerStatusFeedback.show("已取消重新加载项目")
+            );
+            return true;
+        }
+
+        return executeReloadCurrentWorld(capturedSession);
+    }
+
+    private boolean executeReloadCurrentWorld(DialogSessionSnapshot capturedSession) {
+        if (VideoExportManager.getInstance().isExporting()) {
+            ContainerStatusFeedback.show("视频导出中，已取消重新加载项目");
+            return false;
+        }
+        if (ProjectLoadTransaction.isTransactionActive()) {
+            ContainerStatusFeedback.show("工程切换事务正在进行中，已取消重新加载项目");
+            return false;
+        }
+        ProjectWorldBinding.Binding currentBinding = ProjectWorldBinding.captureCurrent();
+        if (capturedSession != null && !capturedSession.isStillValid(timelineModel, currentBinding, commandSessionId)) {
+            LOGGER.warn("[Project] 重新加载确认后会话已过期，取消重新加载");
+            ContainerStatusFeedback.show("工作区状态已变化，已取消重新加载");
+            return false;
+        }
+        Path worldSavePath = WorldIdentifier.getWorldSavePath();
+        Path worldDirectorDir = worldSavePath != null ? worldSavePath.resolve("director") : null;
+        if (worldDirectorDir != null && ProjectLoadTransaction.hasUnresolvedTransaction(worldDirectorDir)) {
+            ContainerStatusFeedback.show("存在未解决的工程事务恢复点，已取消重新加载");
+            return false;
+        }
+        if (com.director.core.container.persistence.ContainerPersistence.hasFailedLoadForCurrentWorld()) {
+            ContainerStatusFeedback.show("当前容器存档处于恢复保护锁定状态，已取消重新加载");
+            return false;
+        }
+
+        cancelPendingRecoveredSave();
+        try {
+            // 暂停播放并避免在 LC-F01 尚未建立交接屏障前触发异步真实方块拆建竞争
+            timelineModel.setPlaying(false);
+            timelineModel.setScrubbing(false);
+
+            if (DirectorServices.isInitialized()) {
+                com.director.core.container.persistence.ContainerPersistence.loadForCurrentWorld(
+                        DirectorServices.get().containers());
+            }
+            timelineModel.reload();
+            if (DirectorServices.isInitialized()) {
+                try {
+                    DirectorServices.get().containerTimeline().remapContainerReferences();
+                } catch (Exception ignored) {
+                }
+            }
+            try {
+                com.director.timeline.playback.block.TimelineClipBlockController.getInstance().invalidateState();
+            } catch (Throwable ignored) {
+            }
+            try {
+                com.director.client.focus.WorldFocusService.getInstance().onProjectSwitched();
+            } catch (Throwable ignored) {
+            }
+            if (timelinePanel != null) {
+                timelinePanel.onProjectSwitchedCleanup();
+            }
+            ContainerStatusFeedback.show("已重新加载当前世界项目");
+            LOGGER.info("[Project] 项目已重新加载（时间线 + 容器同步完成）");
+            return true;
+        } catch (Exception e) {
+            ContainerStatusFeedback.show("重新加载失败：" + e.getMessage());
+            LOGGER.error("[Project] 重新加载项目失败: {}", e.getMessage(), e);
+            return false;
         }
     }
 

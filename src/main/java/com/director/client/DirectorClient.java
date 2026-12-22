@@ -47,6 +47,10 @@ public class DirectorClient implements ClientModInitializer {
 
     private static final ClientEditorReadiness readiness = new ClientEditorReadiness();
     private static final UseKeyEdgeTracker useKeyEdge = new UseKeyEdgeTracker();
+    /** LC-F07: 记录最近观测到的客户端维度，仅在真实切换维度时主动失效定位请求与高亮。 */
+    private static volatile net.minecraft.registry.RegistryKey<net.minecraft.world.World> lastObservedDimension = null;
+    /** LC-F06: 记录最近已同步的世界存档目录，避免同世界重复重载或跨维度误重载。 */
+    private static volatile java.nio.file.Path lastSyncedWorldSavePath = null;
 
     /**
      * Covers only {@link #registerEventHandlers()} (JOIN + END_CLIENT_TICK handlers).
@@ -125,7 +129,7 @@ public class DirectorClient implements ClientModInitializer {
 
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             useKeyEdge.reset();
-            WorldPlaySession.bump();
+            cleanupSessionOnDisconnect();
             // DIR-066-06: Cancel any in-flight video export immediately on world unload so
             // ExportCaptureWait / FFmpeg do not stall until timeout after leaving the world.
             try {
@@ -181,7 +185,7 @@ public class DirectorClient implements ClientModInitializer {
 
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
             useKeyEdge.reset();
-            WorldPlaySession.bump();
+            cleanupSessionOnDisconnect();
             // DIR-066-06: Cancel in-flight export and release offscreen GPU framebuffers on shutdown.
             try {
                 com.director.export.video.VideoExportManager.getInstance().requestCancel();
@@ -250,6 +254,10 @@ public class DirectorClient implements ClientModInitializer {
             ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
                 DirectorMemoryRequirements.onPlayerJoin(client);
                 com.director.actor.model.texture.CustomModelResourceWarmup.scheduleForCurrentWorld();
+                if (client != null && client.world != null) {
+                    observeClientDimension(client.world.getRegistryKey());
+                }
+                syncWorldContextIfReady();
                 try {
                     DirectorClientController.getInstance().onClientJoin();
                 } catch (Exception e) {
@@ -257,8 +265,15 @@ public class DirectorClient implements ClientModInitializer {
                 }
             });
 
-            ClientTickEvents.END_CLIENT_TICK.register(client ->
-                    com.director.lighting.PointLightRuntime.update(com.director.timeline.playback.TimelinePlaybackSampler.resolveModel()));
+            ClientTickEvents.END_CLIENT_TICK.register(client -> {
+                if (client != null && client.world != null) {
+                    observeClientDimension(client.world.getRegistryKey());
+                    if (lastSyncedWorldSavePath == null) {
+                        syncWorldContextIfReady();
+                    }
+                }
+                com.director.lighting.PointLightRuntime.update(com.director.timeline.playback.TimelinePlaybackSampler.resolveModel());
+            });
 
             registerKeyBindingHandler();
             registerSeasonSnowManager();
@@ -469,6 +484,123 @@ public class DirectorClient implements ClientModInitializer {
 
     public static void markDirectorScreenClosed() {
         useKeyEdge.markScreenClosed();
+    }
+
+    /**
+     * 断连或客户端停止时的统一会话与世界运行时清理（LC-F05 / LC-F06 / LC-F07，幂等）。
+     * <ul>
+     *   <li>推进 {@link WorldPlaySession} 并清理 {@link WorldIdentifier} 缓存，统一轮换 {@code ProjectWorldBinding.sessionToken}；</li>
+     *   <li>停止并解绑 {@link com.director.ui.timeline.playback.TimelineAudioController}，释放旧采样器与监听器；</li>
+     *   <li>失效 {@link com.director.client.focus.WorldFocusService} 定位请求并清理旧世界高亮；</li>
+     *   <li>解除全局旧世界 {@code TimelineModel} 绑定与点光源缓存，防止未打开 Director 界面时旧世界时间线残留在新世界执行。</li>
+     * </ul>
+     */
+    public static void cleanupSessionOnDisconnect() {
+        WorldPlaySession.bump();
+        WorldIdentifier.clearCache();
+        lastObservedDimension = null;
+        lastSyncedWorldSavePath = null;
+        try {
+            com.director.ui.timeline.playback.TimelineAudioController.getInstance().onWorldDisconnected();
+        } catch (Exception e) {
+            LOGGER.warn("[Director] Audio controller disconnect cleanup failed", e);
+        }
+        try {
+            com.director.client.focus.WorldFocusService.getInstance().onWorldChangedOrDeactivated();
+        } catch (Exception e) {
+            LOGGER.warn("[Director] World focus disconnect cleanup failed", e);
+        }
+        try {
+            if (DirectorServices.isInitialized()) {
+                var timelineService = DirectorServices.get().containerTimeline();
+                var oldModel = timelineService.getTimelineModel();
+                if (oldModel != null) {
+                    oldModel.setPlaying(false);
+                    oldModel.setScrubbing(false);
+                    timelineService.setTimelineModel(null);
+                }
+            }
+        } catch (Exception e) {
+            LOGGER.warn("[Director] Timeline model detach on disconnect failed", e);
+        }
+        try {
+            com.director.timeline.playback.block.TimelineClipBlockController.getInstance().setTimelineModel(null);
+        } catch (Exception e) {
+            LOGGER.warn("[Director] Block controller detach on disconnect failed", e);
+        }
+        try {
+            com.director.lighting.PointLightRuntime.clear();
+        } catch (Exception e) {
+            LOGGER.warn("[Director] Point light runtime clear on disconnect failed", e);
+        }
+    }
+
+    /**
+     * 监听客户端维度变化（LC-F07）：
+     * 仅在同一世界内真实切换维度时主动失效定位请求并清理旧维度高亮，绝不触发工程重载或清空时间线/容器。
+     *
+     * @return 若检测到维度切换并触发定位失效则返回 {@code true}
+     */
+    public static boolean observeClientDimension(net.minecraft.registry.RegistryKey<net.minecraft.world.World> currentDimension) {
+        if (currentDimension == null) {
+            return false;
+        }
+        net.minecraft.registry.RegistryKey<net.minecraft.world.World> previous = lastObservedDimension;
+        if (previous == null) {
+            lastObservedDimension = currentDimension;
+            return false;
+        }
+        if (previous.equals(currentDimension)) {
+            return false;
+        }
+        lastObservedDimension = currentDimension;
+        try {
+            com.director.client.focus.WorldFocusService.getInstance().onWorldChangedOrDeactivated();
+        } catch (Exception e) {
+            LOGGER.warn("[Director] Failed to invalidate world focus on dimension switch", e);
+        }
+        LOGGER.debug("[Director] 检测到维度切换: {} -> {}，已失效定位请求并清理旧维度高亮",
+                previous.getValue(), currentDimension.getValue());
+        return true;
+    }
+
+    /**
+     * 在加入世界或存档路径首次就绪时同步世界上下文（LC-F06）：
+     * <ul>
+     *   <li>路径未就绪时直接返回 {@code false}，绝不覆盖任何存档数据；</li>
+     *   <li>同世界维度切换或重复打开 Director 界面时存档路径不变，不会触发重复重载；</li>
+     *   <li>切换到新世界时同步容器存档，并在已有绑定时间线模型时立即按新世界重载（避免依赖 DirectorUIManager.render 懒轮询）。</li>
+     * </ul>
+     */
+    public static boolean syncWorldContextIfReady() {
+        java.nio.file.Path savePath = WorldIdentifier.getWorldSavePath();
+        if (savePath == null) {
+            return false;
+        }
+        java.nio.file.Path normalized = savePath.toAbsolutePath().normalize();
+        if (normalized.equals(lastSyncedWorldSavePath)) {
+            return false;
+        }
+        lastSyncedWorldSavePath = normalized;
+        if (DirectorServices.isInitialized()) {
+            try {
+                com.director.core.container.persistence.ContainerPersistence.loadForCurrentWorldIfChanged(
+                        DirectorServices.get().containers());
+            } catch (Exception e) {
+                LOGGER.warn("[Director] 同步新世界容器存档失败: {}", e.getMessage(), e);
+            }
+            try {
+                var timelineService = DirectorServices.get().containerTimeline();
+                var boundModel = timelineService.getTimelineModel();
+                if (boundModel != null) {
+                    boundModel.reloadForCurrentWorld();
+                    timelineService.remapContainerReferences();
+                }
+            } catch (Exception e) {
+                LOGGER.warn("[Director] 同步新世界时间线模型失败: {}", e.getMessage(), e);
+            }
+        }
+        return true;
     }
 
     private static void setScreenSafely(MinecraftClient client, EditorOpenRequest request) {

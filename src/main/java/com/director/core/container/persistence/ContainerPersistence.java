@@ -48,11 +48,25 @@ public final class ContainerPersistence {
     /** 单次服务端 tick 用于补齐脏容器编码的时间。一个脏容器仍会在本次 tick 里编码完。 */
     private static final long ENCODE_BUDGET_NS = 2_000_000L;
     private static final Object ENCODE_LOCK = new Object();
+    /** 串行化容器磁盘写入与自动保存，消除与 ProjectLoadTransaction 的 TOCTOU 竞态（LC-F03）。 */
+    private static final Object PERSISTENCE_WRITE_LOCK = new Object();
+    private static final Object AUTO_SAVE_LOCK = new Object();
     private static final Map<UUID, EncodedContainer> encodedContainers = new HashMap<>();
     private static int encodedCompoundBuilds;
     private static volatile boolean loading = false;
-    private static volatile boolean pendingAutoSave = false;
-    private static volatile long lastAutoSaveRequestMs = 0L;
+    private static final java.util.concurrent.atomic.AtomicLong CONTAINER_REVISION = new java.util.concurrent.atomic.AtomicLong(1L);
+    private static final java.util.concurrent.atomic.AtomicLong AUTO_SAVE_SEQ = new java.util.concurrent.atomic.AtomicLong(0L);
+    private static volatile PendingAutoSaveRequest pendingAutoSaveRequest = null;
+
+    /** 带世界与工程归属信息的延迟自动保存请求（LC-F03）。 */
+    private record PendingAutoSaveRequest(
+            Path targetFile,
+            String worldIdentity,
+            long worldSessionGen,
+            long containerRevision,
+            long requestSeq,
+            long requestedAtMs
+    ) {}
     /** 恢复映射所属世界；同一世界重复加载时保留尚未被时间线消费的映射。 */
     private static Path recoveryMappingWorldPath = null;
     private static Path lastLoadedWorldFile = null;
@@ -131,26 +145,38 @@ public final class ContainerPersistence {
     }
 
     /**
+     * 事务进入后等待任何已在执行中的容器自动保存写盘完成（配合 {@code TRANSACTION_ACTIVE} 消除 TOCTOU 竞态，LC-F03）。
+     */
+    public static void awaitActiveWriteCompletion() {
+        synchronized (PERSISTENCE_WRITE_LOCK) {
+            // 仅作内存与写锁屏障：此时 TRANSACTION_ACTIVE 已置位，后续自动保存不会再进入写盘。
+        }
+    }
+
+    /**
      * 将容器管理器原子保存到显式目标路径（供协调事务提交与回滚使用）。
      */
     public static void saveToFile(ContainerManager manager, Path targetFile) throws java.io.IOException {
         Objects.requireNonNull(targetFile, "targetFile");
         Path absoluteTarget = targetFile.toAbsolutePath().normalize();
-        if (absoluteTarget.getParent() != null && !Files.exists(absoluteTarget.getParent())) {
-            Files.createDirectories(absoluteTarget.getParent());
+        synchronized (PERSISTENCE_WRITE_LOCK) {
+            PendingAutoSaveRequest before = pendingAutoSaveRequest;
+            if (absoluteTarget.getParent() != null && !Files.exists(absoluteTarget.getParent())) {
+                Files.createDirectories(absoluteTarget.getParent());
+            }
+            List<Container> ordered = manager == null ? List.of() : collectContainersInHierarchyOrder(manager);
+            encodeDirtyWithinBudget(ordered, -1L);
+            NbtCompound root = new NbtCompound();
+            root.putInt("schemaVersion", SCHEMA_VERSION);
+            root.putLong("timestamp", System.currentTimeMillis());
+            NbtList list = new NbtList();
+            for (Container c : ordered) {
+                list.add(compoundForSave(c));
+            }
+            root.put("containers", list);
+            writeVerified(absoluteTarget, root);
+            clearPendingRequestIfMatches(before, absoluteTarget);
         }
-        List<Container> ordered = manager == null ? List.of() : collectContainersInHierarchyOrder(manager);
-        encodeDirtyWithinBudget(ordered, -1L);
-        NbtCompound root = new NbtCompound();
-        root.putInt("schemaVersion", SCHEMA_VERSION);
-        root.putLong("timestamp", System.currentTimeMillis());
-        NbtList list = new NbtList();
-        for (Container c : ordered) {
-            list.add(compoundForSave(c));
-        }
-        root.put("containers", list);
-        writeVerified(absoluteTarget, root);
-        pendingAutoSave = false;
     }
 
     /**
@@ -276,6 +302,7 @@ public final class ContainerPersistence {
                 NbtSizeTracker.of(MAX_TRACKED_NBT_BYTES));
         DecodedContainers decoded = decodeContainers(containerList(root));
         clearEncodedCache();
+        invalidatePendingAutoSaveOnContainerReplacement();
         loading = true;
         try {
             manager.clear();
@@ -297,6 +324,7 @@ public final class ContainerPersistence {
         }
         if (bytes == null || bytes.length == 0) {
             clearEncodedCache();
+            invalidatePendingAutoSaveOnContainerReplacement();
             loading = true;
             try {
                 manager.clear();
@@ -315,54 +343,65 @@ public final class ContainerPersistence {
         if (manager == null || loading) {
             return true;
         }
-        Path file = null;
-        try {
-            file = getContainerFile();
-            if (file == null) {
-                LOGGER.debug("[ContainerPersistence] 当前无活动存档目录，跳过保存");
-                return false;
-            }
-            if (file.toAbsolutePath().normalize().equals(failedLoadFile)
-                    || isTransactionRecoveryBlocked(file)) {
-                pendingAutoSave = false;
-                PersistenceSaveStatus.reportFailure(PersistenceSaveStatus.Domain.CONTAINER,
-                        PersistenceSaveStatus.SOURCE_CONTAINER,
-                        "gui.director.status.save_container_locked", file);
-                LOGGER.warn("[ContainerPersistence] 当前容器存档处于恢复保护锁定状态，保留原文件: {}", file);
-                return false;
-            }
-            if (!Files.exists(file.getParent())) {
-                Files.createDirectories(file.getParent());
-            }
-            List<Container> ordered = collectContainersInHierarchyOrder(manager);
-            if (!encodeDirtyWithinBudget(ordered, encodeBudgetNanos)) {
-                return false;
-            }
-            NbtCompound root = new NbtCompound();
-            root.putInt("schemaVersion", SCHEMA_VERSION);
-            root.putLong("timestamp", System.currentTimeMillis());
-            NbtList list = new NbtList();
-            for (Container c : ordered) {
-                list.add(compoundForSave(c));
-            }
-            root.put("containers", list);
-            ContainerTimelineService.initialize();
-            Map<UUID, Map<UUID, String>> recoveryTargets =
-                ContainerTimelineService.requireInitialized().getContainerRecoveryMapping();
-            if (!recoveryTargets.isEmpty()) {
-                root.put("uuidRecovery", encodeRecoveryTargets(recoveryTargets));
-            }
-            writeVerified(file, root);
-            LOGGER.debug("[ContainerPersistence] 已保存容器数据: {}", file);
-            pendingAutoSave = false;
-            PersistenceSaveStatus.reportSuccess(PersistenceSaveStatus.Domain.CONTAINER,
-                    PersistenceSaveStatus.SOURCE_CONTAINER);
-            return true;
-        } catch (Exception e) {
-            LOGGER.warn("[ContainerPersistence] 保存容器数据失败: {}", e.getMessage(), e);
-            PersistenceSaveStatus.reportFailure(PersistenceSaveStatus.Domain.CONTAINER,
-                    PersistenceSaveStatus.SOURCE_CONTAINER, e.getMessage(), file);
+        Path file = getContainerFile();
+        if (file == null) {
+            LOGGER.debug("[ContainerPersistence] 当前无活动存档目录，跳过保存");
             return false;
+        }
+        return saveToTargetInternal(manager, file.toAbsolutePath().normalize(), encodeBudgetNanos, null);
+    }
+
+    private static boolean saveToTargetInternal(ContainerManager manager,
+                                                Path normalizedFile,
+                                                long encodeBudgetNanos,
+                                                PendingAutoSaveRequest expectedRequest) {
+        if (manager == null || loading || normalizedFile == null) {
+            return true;
+        }
+        synchronized (PERSISTENCE_WRITE_LOCK) {
+            PendingAutoSaveRequest capturedBefore = expectedRequest != null ? expectedRequest : pendingAutoSaveRequest;
+            try {
+                if (normalizedFile.equals(failedLoadFile)
+                        || isTransactionRecoveryBlocked(normalizedFile)) {
+                    PersistenceSaveStatus.reportFailure(PersistenceSaveStatus.Domain.CONTAINER,
+                            PersistenceSaveStatus.SOURCE_CONTAINER,
+                            "gui.director.status.save_container_locked", normalizedFile);
+                    LOGGER.warn("[ContainerPersistence] 当前容器存档处于恢复保护锁定状态，保留原文件: {}", normalizedFile);
+                    return false;
+                }
+                if (normalizedFile.getParent() != null && !Files.exists(normalizedFile.getParent())) {
+                    Files.createDirectories(normalizedFile.getParent());
+                }
+                List<Container> ordered = collectContainersInHierarchyOrder(manager);
+                if (!encodeDirtyWithinBudget(ordered, encodeBudgetNanos)) {
+                    return false;
+                }
+                NbtCompound root = new NbtCompound();
+                root.putInt("schemaVersion", SCHEMA_VERSION);
+                root.putLong("timestamp", System.currentTimeMillis());
+                NbtList list = new NbtList();
+                for (Container c : ordered) {
+                    list.add(compoundForSave(c));
+                }
+                root.put("containers", list);
+                ContainerTimelineService.initialize();
+                Map<UUID, Map<UUID, String>> recoveryTargets =
+                    ContainerTimelineService.requireInitialized().getContainerRecoveryMapping();
+                if (!recoveryTargets.isEmpty()) {
+                    root.put("uuidRecovery", encodeRecoveryTargets(recoveryTargets));
+                }
+                writeVerified(normalizedFile, root);
+                LOGGER.debug("[ContainerPersistence] 已保存容器数据: {}", normalizedFile);
+                clearPendingRequestIfMatches(capturedBefore, normalizedFile);
+                PersistenceSaveStatus.reportSuccess(PersistenceSaveStatus.Domain.CONTAINER,
+                        PersistenceSaveStatus.SOURCE_CONTAINER);
+                return true;
+            } catch (Exception e) {
+                LOGGER.warn("[ContainerPersistence] 保存容器数据失败: {}", e.getMessage(), e);
+                PersistenceSaveStatus.reportFailure(PersistenceSaveStatus.Domain.CONTAINER,
+                        PersistenceSaveStatus.SOURCE_CONTAINER, e.getMessage(), normalizedFile);
+                return false;
+            }
         }
     }
 
@@ -393,6 +432,7 @@ public final class ContainerPersistence {
             }
         }
         clearEncodedCache();
+        invalidatePendingAutoSaveOnContainerReplacement();
         loading = true;
         boolean saveAfterLoad = false;
         try {
@@ -528,9 +568,24 @@ public final class ContainerPersistence {
         }
     }
 
-    /** 当前容器域是否存在尚未落盘的修改（用于打开工程前的完整未保存检查，ARC-R1-07）。 */
+    /** 当前容器域是否存在属于当前世界且尚未落盘的修改（用于打开工程前的完整未保存检查，ARC-R1-07 / LC-F03）。 */
     public static boolean isPendingAutoSave() {
-        return pendingAutoSave;
+        PendingAutoSaveRequest req = pendingAutoSaveRequest;
+        if (req == null) {
+            return false;
+        }
+        if (req.containerRevision() != CONTAINER_REVISION.get()) {
+            return false;
+        }
+        Path currentFile = getContainerFile();
+        if (currentFile != null && !currentFile.toAbsolutePath().normalize().equals(req.targetFile())) {
+            return false;
+        }
+        String currentIdentity = currentReliableWorldIdentityOrNull();
+        if (req.worldIdentity() != null && currentIdentity != null && !req.worldIdentity().equals(currentIdentity)) {
+            return false;
+        }
+        return true;
     }
 
     public static boolean isLoading() {
@@ -545,26 +600,154 @@ public final class ContainerPersistence {
         if (ContainerManager.isInitializing()) {
             return;
         }
-        pendingAutoSave = true;
-        lastAutoSaveRequestMs = System.currentTimeMillis();
+        Path file = getContainerFile();
+        if (file == null) {
+            LOGGER.debug("[ContainerPersistence] 无有效世界存档路径，跳过注册自动保存请求");
+            return;
+        }
+        Path normalized = file.toAbsolutePath().normalize();
+        String worldIdentity = currentReliableWorldIdentityOrNull();
+        long sessionGen = com.director.client.WorldPlaySession.currentGeneration();
+        long rev = CONTAINER_REVISION.get();
+        long seq = AUTO_SAVE_SEQ.incrementAndGet();
+        synchronized (AUTO_SAVE_LOCK) {
+            pendingAutoSaveRequest = new PendingAutoSaveRequest(
+                    normalized, worldIdentity, sessionGen, rev, seq, System.currentTimeMillis());
+        }
     }
 
     public static void tickAutoSave(ContainerManager manager) {
-        if (!pendingAutoSave || loading || manager == null) {
+        PendingAutoSaveRequest req = pendingAutoSaveRequest;
+        if (req == null || loading || manager == null) {
             return;
         }
         long now = System.currentTimeMillis();
-        if (now - lastAutoSaveRequestMs < AUTO_SAVE_DELAY_MS) {
+        if (now - req.requestedAtMs() < AUTO_SAVE_DELAY_MS) {
             return;
         }
-        saveForCurrentWorld(manager, ENCODE_BUDGET_NS);
+        executePendingAutoSave(manager, ENCODE_BUDGET_NS, null);
     }
 
     public static void flushPendingAutoSave(ContainerManager manager) {
-        if (!pendingAutoSave || loading || manager == null) {
+        if (pendingAutoSaveRequest == null || loading || manager == null) {
             return;
         }
-        saveForCurrentWorld(manager);
+        executePendingAutoSave(manager, -1L, null);
+    }
+
+    /**
+     * 在服务端停止等显式世界退出边界落盘待保存的容器修改（LC-F03）：
+     * 即使客户端已先清理 {@link WorldIdentifier} 缓存或轮换会话，只要目标路径与容器代次仍匹配，
+     * 即可安全完成原世界落盘；若已切换至其他世界或代次已失效则严格拒绝写入。
+     */
+    public static boolean flushPendingAutoSaveForWorld(ContainerManager manager, Path expectedContainersFile) {
+        if (pendingAutoSaveRequest == null || loading || manager == null || expectedContainersFile == null) {
+            return true;
+        }
+        return executePendingAutoSave(manager, -1L, expectedContainersFile.toAbsolutePath().normalize());
+    }
+
+    private static boolean executePendingAutoSave(ContainerManager manager,
+                                                  long encodeBudgetNanos,
+                                                  Path explicitExpectedTarget) {
+        synchronized (PERSISTENCE_WRITE_LOCK) {
+            PendingAutoSaveRequest req = pendingAutoSaveRequest;
+            if (req == null || loading || manager == null) {
+                return true;
+            }
+            // 事务或视频导出进行中：暂停自动保存但不清除待保存请求，结束后若归属仍合法则自动恢复（LC-F03）
+            if (com.director.persistence.ProjectLoadTransaction.isTransactionActive()
+                    || com.director.export.video.VideoExportManager.getInstance().isExporting()) {
+                LOGGER.debug("[ContainerPersistence] 工程事务或视频导出进行中，暂缓容器自动保存并保留脏状态");
+                return false;
+            }
+            if (req.containerRevision() != CONTAINER_REVISION.get()) {
+                LOGGER.warn("[ContainerPersistence] 拒绝过期容器代次的自动保存请求（reqRev={}, currentRev={}）",
+                        req.containerRevision(), CONTAINER_REVISION.get());
+                clearPendingRequestExact(req);
+                return false;
+            }
+
+            if (explicitExpectedTarget != null) {
+                if (!explicitExpectedTarget.equals(req.targetFile())) {
+                    LOGGER.warn("[ContainerPersistence] 拒绝跨世界退出落盘（reqTarget={}, expectedTarget={}）",
+                            req.targetFile(), explicitExpectedTarget);
+                    clearPendingRequestExact(req);
+                    return false;
+                }
+                return saveToTargetInternal(manager, req.targetFile(), encodeBudgetNanos, req);
+            }
+
+            Path currentFile = getContainerFile();
+            if (currentFile == null) {
+                LOGGER.warn("[ContainerPersistence] 当前无活动世界目录，拒绝执行旧世界容器自动保存（reqTarget={}）",
+                        req.targetFile());
+                return false;
+            }
+            Path normalizedCurrent = currentFile.toAbsolutePath().normalize();
+            if (!normalizedCurrent.equals(req.targetFile())) {
+                LOGGER.warn("[ContainerPersistence] 拦截跨世界容器自动保存污染（reqTarget={}, currentTarget={}）",
+                        req.targetFile(), normalizedCurrent);
+                clearPendingRequestExact(req);
+                return false;
+            }
+            long currentSessionGen = com.director.client.WorldPlaySession.currentGeneration();
+            if (req.worldSessionGen() != currentSessionGen) {
+                LOGGER.warn("[ContainerPersistence] 拦截过期会话的容器自动保存（reqSession={}, currentSession={}）",
+                        req.worldSessionGen(), currentSessionGen);
+                clearPendingRequestExact(req);
+                return false;
+            }
+            String currentIdentity = currentReliableWorldIdentityOrNull();
+            if (req.worldIdentity() != null && currentIdentity != null && !req.worldIdentity().equals(currentIdentity)) {
+                LOGGER.warn("[ContainerPersistence] 拦截世界身份不匹配的容器自动保存（reqId={}, currentId={}）",
+                        req.worldIdentity(), currentIdentity);
+                clearPendingRequestExact(req);
+                return false;
+            }
+            return saveToTargetInternal(manager, req.targetFile(), encodeBudgetNanos, req);
+        }
+    }
+
+    private static void invalidatePendingAutoSaveOnContainerReplacement() {
+        synchronized (AUTO_SAVE_LOCK) {
+            CONTAINER_REVISION.incrementAndGet();
+            pendingAutoSaveRequest = null;
+        }
+    }
+
+    private static void clearPendingRequestIfMatches(PendingAutoSaveRequest expected, Path savedTarget) {
+        synchronized (AUTO_SAVE_LOCK) {
+            PendingAutoSaveRequest current = pendingAutoSaveRequest;
+            if (current == null) {
+                return;
+            }
+            if (expected != null && current.requestSeq() == expected.requestSeq()) {
+                pendingAutoSaveRequest = null;
+            } else if (expected == null && savedTarget != null && savedTarget.equals(current.targetFile())) {
+                pendingAutoSaveRequest = null;
+            }
+        }
+    }
+
+    private static void clearPendingRequestExact(PendingAutoSaveRequest expected) {
+        if (expected == null) {
+            return;
+        }
+        synchronized (AUTO_SAVE_LOCK) {
+            if (pendingAutoSaveRequest != null && pendingAutoSaveRequest.requestSeq() == expected.requestSeq()) {
+                pendingAutoSaveRequest = null;
+            }
+        }
+    }
+
+    private static String currentReliableWorldIdentityOrNull() {
+        try {
+            var binding = com.director.persistence.ProjectWorldBinding.captureCurrent();
+            return (binding != null && binding.reliable()) ? binding.worldIdentity() : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     record DecodedContainers(

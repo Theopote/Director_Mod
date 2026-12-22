@@ -27,6 +27,11 @@ public final class AutoSaveManager {
         if (!dirty || !DirectorConfig.isAutoSaveEnabled()) {
             return;
         }
+        // 工程切换事务或视频导出进行中：暂缓自动保存但不清除 dirty，结束后自动恢复（LC-F03）
+        if (com.director.persistence.ProjectLoadTransaction.isTransactionActive()
+                || com.director.export.video.VideoExportManager.getInstance().isExporting()) {
+            return;
+        }
 
         long currentTime = System.currentTimeMillis();
         long intervalMillis = DirectorConfig.getAutoSaveIntervalSeconds() * 1000L;
@@ -59,6 +64,10 @@ public final class AutoSaveManager {
     public boolean flushNow() {
         if (!dirty) {
             return true;
+        }
+        if (com.director.persistence.ProjectLoadTransaction.isTransactionActive()
+                || com.director.export.video.VideoExportManager.getInstance().isExporting()) {
+            return false;
         }
         // Failed attempts keep dirty state, but must not retry on every render frame.
         boolean saved = model.save();

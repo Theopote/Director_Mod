@@ -209,13 +209,13 @@ class Phase2742LifecycleAuditTest {
         assertFalse(DirectorProjectArchive.loadArchive(arcA, liveNether, liveNether.getViewportState(), new ContainerManager()).success());
         assertEquals(15f, liveNether.getDuration(), 1e-4f);
 
-        // LC-T10 [DEFECT REPRODUCTION LC-F05]: WorldPlaySession.bump() on disconnect does NOT rotate ProjectWorldBinding sessionToken!
+        // LC-T10 [REGRESSION LC-F05 FIXED]: WorldPlaySession.bump() on disconnect MUST rotate ProjectWorldBinding.sessionToken!
         ProjectWorldBinding.overrideForTesting(null);
         String tokenBefore = ProjectWorldBinding.currentSessionToken();
         com.director.client.WorldPlaySession.bump();
         String tokenAfter = ProjectWorldBinding.currentSessionToken();
-        assertEquals(tokenBefore, tokenAfter,
-                "[DEFECT REPRODUCTION LC-F05] WorldPlaySession.bump() on disconnect does NOT rotate ProjectWorldBinding.sessionToken");
+        assertNotEquals(tokenBefore, tokenAfter,
+                "[LC-F05] WorldPlaySession.bump() on disconnect must rotate ProjectWorldBinding.sessionToken");
     }
 
     @Test

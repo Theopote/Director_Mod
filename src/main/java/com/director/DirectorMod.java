@@ -331,8 +331,22 @@ public class DirectorMod implements ModInitializer {
         
         // 服务器停止时清理
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
-            com.director.core.container.persistence.ContainerPersistence.flushPendingAutoSave(
-                    DirectorServices.get().containers());
+            java.nio.file.Path serverSaveRoot = null;
+            try {
+                if (server != null) {
+                    serverSaveRoot = server.getSavePath(net.minecraft.util.WorldSavePath.ROOT);
+                }
+            } catch (Exception e) {
+                LOGGER.debug("[Director] 服务器停止时获取存档路径失败: {}", e.getMessage());
+            }
+            if (serverSaveRoot != null) {
+                com.director.core.container.persistence.ContainerPersistence.flushPendingAutoSaveForWorld(
+                        DirectorServices.get().containers(),
+                        serverSaveRoot.toAbsolutePath().normalize().resolve("director").resolve("containers.dat"));
+            } else {
+                com.director.core.container.persistence.ContainerPersistence.flushPendingAutoSave(
+                        DirectorServices.get().containers());
+            }
             com.director.core.container.visibility.ContainerServices.shutdown();
             // 清理所有线程池，避免在服务器关闭时提交任务导致异常
             cleanupThreadPools();

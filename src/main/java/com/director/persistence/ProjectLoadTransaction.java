@@ -219,6 +219,8 @@ public final class ProjectLoadTransaction {
         if (!TRANSACTION_ACTIVE.compareAndSet(false, true)) {
             return DirectorProjectArchive.LoadResult.fail("已有工程切换事务正在进行，请稍后重试");
         }
+        // LC-F03: 等待任何已在执行中的容器自动保存写盘完成，确保 Stage 3 备份与 Stage 4 写入无 TOCTOU 并发
+        ContainerPersistence.awaitActiveWriteCompletion();
 
         CommitHooks activeHooks = hooks != null ? hooks : CommitHooks.NOOP;
         Path dir = worldDirectorDir != null ? worldDirectorDir.toAbsolutePath().normalize() : null;
@@ -333,7 +335,8 @@ public final class ProjectLoadTransaction {
             if (dir != null) {
                 diskMutated = true;
                 activeHooks.beforeTimelineDiskWrite(timelineFile);
-                String compactJson = GSON.toJson(TimelineModelPersistence.toDTO(liveModel, viewportState));
+                String compactJson = TimelineModelPersistence.toCompactJson(
+                        TimelineModelPersistence.toDTO(liveModel, viewportState));
                 WorldJsonFile.write(timelineFile, compactJson);
 
                 if (prepared.replaceContainers() && containerManager != null) {

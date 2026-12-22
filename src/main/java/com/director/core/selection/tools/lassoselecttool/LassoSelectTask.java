@@ -42,7 +42,7 @@ public final class LassoSelectTask implements Runnable {
             RUNNING_TASKS.remove(task);
             return;
         }
-        if (executor == null) {
+        if (executor == null || executor.isShutdown() || executor.isTerminated()) {
             executor = Executors.newFixedThreadPool(
                 Math.max(2, Runtime.getRuntime().availableProcessors() / 2),
                 runnable -> {
