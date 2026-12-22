@@ -504,7 +504,8 @@
 
   "gui.director.menu.file": "File",
   "gui.director.menu.file.new_project": "New Project",
-  "gui.director.menu.file.reload_project": "Reload Project",
+  "gui.director.menu.file.open_project": "Open Project...",
+  "gui.director.menu.file.reload_project": "Reload Current World",
   "gui.director.menu.file.save": "Save",
   "gui.director.menu.file.save_as": "Save As...",
   "gui.director.menu.file.export_video": "Export Video",

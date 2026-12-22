@@ -220,8 +220,11 @@ public class MenuBarPanel extends AbstractPanel implements IPanelRegistryAware, 
             if (ImGui.menuItem(tr(DirectorLang.Menu.FILE_NEW_PROJECT), "Ctrl+N", false, !exporting)) {
                 commands.project().newProject();
             }
-            if (ImGui.menuItem(tr(DirectorLang.Menu.FILE_RELOAD_PROJECT), "Ctrl+O", false, !exporting)) {
+            if (ImGui.menuItem(tr("gui.director.menu.file.open_project"), "Ctrl+O", false, !exporting)) {
                 commands.project().openProject();
+            }
+            if (ImGui.menuItem(tr(DirectorLang.Menu.FILE_RELOAD_PROJECT), "", false, !exporting)) {
+                commands.project().reloadCurrentWorld();
             }
 
             if (ContainerPersistence.hasFailedLoadForCurrentWorld()
@@ -232,6 +235,9 @@ public class MenuBarPanel extends AbstractPanel implements IPanelRegistryAware, 
 
             if (ImGui.menuItem(tr(DirectorLang.Menu.FILE_SAVE), "Ctrl+S", false, !exporting)) {
                 commands.project().saveProject();
+            }
+            if (ImGui.menuItem(tr(DirectorLang.Menu.FILE_SAVE_AS), "Ctrl+Shift+S", false, !exporting)) {
+                commands.project().saveProjectAs();
             }
 
             ImGui.separator();

@@ -57,6 +57,7 @@ public final class ShortcutBindings {
         registerModifierBinding(GLFW.GLFW_KEY_N, 1, ShortcutAction.PROJECT_NEW);
         registerModifierBinding(GLFW.GLFW_KEY_O, 1, ShortcutAction.PROJECT_RELOAD);
         registerModifierBinding(GLFW.GLFW_KEY_S, 1, ShortcutAction.PROJECT_SAVE);
+        registerModifierBinding(GLFW.GLFW_KEY_S, 3, ShortcutAction.PROJECT_SAVE_AS);
         registerModifierBinding(GLFW.GLFW_KEY_Q, 1, ShortcutAction.ACTOR_KEY_POSE);
         registerModifierBinding(GLFW.GLFW_KEY_LEFT_BRACKET, 1, ShortcutAction.ACTOR_KEY_PREVIOUS);
         registerModifierBinding(GLFW.GLFW_KEY_RIGHT_BRACKET, 1, ShortcutAction.ACTOR_KEY_NEXT);

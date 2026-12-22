@@ -96,6 +96,66 @@ public final class ContainerPersistence {
     }
 
     /**
+     * 将当前内存中的全部容器编码为压缩 NBT 字节流，供 {@code .director} 工程包另存为使用。
+     * 不修改当前世界的磁盘容器存档。
+     */
+    public static byte[] exportToBytes(ContainerManager manager) throws java.io.IOException {
+        if (manager == null) {
+            return new byte[0];
+        }
+        List<Container> ordered = collectContainersInHierarchyOrder(manager);
+        encodeDirtyWithinBudget(ordered, -1L);
+        NbtCompound root = new NbtCompound();
+        root.putInt("schemaVersion", SCHEMA_VERSION);
+        root.putLong("timestamp", System.currentTimeMillis());
+        NbtList list = new NbtList();
+        for (Container c : ordered) {
+            list.add(compoundForSave(c));
+        }
+        root.put("containers", list);
+        var baos = new java.io.ByteArrayOutputStream();
+        NbtIo.writeCompressed(root, baos);
+        return baos.toByteArray();
+    }
+
+    /**
+     * 校验压缩 NBT 字节流并返回解码结果（纯只读，不修改当前 ContainerManager）。
+     */
+    public static int validateArchiveBytes(byte[] bytes) throws java.io.IOException {
+        if (bytes == null || bytes.length == 0) {
+            return 0;
+        }
+        NbtCompound root = NbtIo.readCompressed(
+                new java.io.ByteArrayInputStream(bytes),
+                NbtSizeTracker.of(MAX_TRACKED_NBT_BYTES));
+        DecodedContainers decoded = decodeContainers(containerList(root));
+        return decoded.orderedContainers().size();
+    }
+
+    /**
+     * 从压缩 NBT 字节流恢复容器层级到指定 ContainerManager（供加载 {@code .director} 工程包使用）。
+     * 先完整解码校验，通过后再替换内存容器。
+     */
+    public static int importFromBytes(byte[] bytes, ContainerManager manager) throws java.io.IOException {
+        if (manager == null || bytes == null || bytes.length == 0) {
+            return 0;
+        }
+        NbtCompound root = NbtIo.readCompressed(
+                new java.io.ByteArrayInputStream(bytes),
+                NbtSizeTracker.of(MAX_TRACKED_NBT_BYTES));
+        DecodedContainers decoded = decodeContainers(containerList(root));
+        clearEncodedCache();
+        loading = true;
+        try {
+            manager.clear();
+            manager.restoreHierarchyBulk(decoded.roots());
+        } finally {
+            loading = false;
+        }
+        return decoded.orderedContainers().size();
+    }
+
+    /**
      * @param encodeBudgetNanos 小于 0 时把所有脏容器编码完。非负时，编完一个容器后若已超过预算且后面还有脏容器，则留到下一 tick。
      */
     private static boolean saveForCurrentWorld(ContainerManager manager, long encodeBudgetNanos) {

@@ -33,6 +33,9 @@ public enum ShortcutAction {
     /** 保存项目 */
     PROJECT_SAVE,
 
+    /** 另存为项目文件 */
+    PROJECT_SAVE_AS,
+
     /** 显示快捷键帮助 */
     HELP_SHORTCUTS,
     

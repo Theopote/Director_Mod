@@ -504,7 +504,8 @@
 
   "gui.director.menu.file": "文件",
   "gui.director.menu.file.new_project": "新建项目",
-  "gui.director.menu.file.reload_project": "重新加载项目",
+  "gui.director.menu.file.open_project": "打开项目...",
+  "gui.director.menu.file.reload_project": "重新加载当前世界",
   "gui.director.menu.file.save": "保存",
   "gui.director.menu.file.save_as": "另存为...",
   "gui.director.menu.file.export_video": "导出视频",

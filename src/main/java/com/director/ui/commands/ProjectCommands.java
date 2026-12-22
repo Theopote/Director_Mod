@@ -16,9 +16,16 @@ public interface ProjectCommands {
     void newProject();
     
     /**
-     * 打开项目
+     * 打开项目（弹出文件选择框加载 .director 工程包或 .json 时间线）
      */
     void openProject();
+
+    /**
+     * 重新加载当前世界存档
+     */
+    default void reloadCurrentWorld() {
+        openProject();
+    }
     
     /**
      * 保存项目

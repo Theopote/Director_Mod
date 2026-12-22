@@ -64,6 +64,10 @@ public final class ShortcutActions {
                     commands.project().saveProject();
                     LOGGER.debug("[ShortcutActions] 执行: PROJECT_SAVE");
                 }
+                case PROJECT_SAVE_AS -> {
+                    commands.project().saveProjectAs();
+                    LOGGER.debug("[ShortcutActions] 执行: PROJECT_SAVE_AS");
+                }
                 case HELP_SHORTCUTS -> {
                     commands.help().showShortcutHelp();
                     LOGGER.debug("[ShortcutActions] 执行: HELP_SHORTCUTS");
