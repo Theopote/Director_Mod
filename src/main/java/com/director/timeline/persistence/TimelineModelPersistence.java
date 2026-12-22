@@ -1807,6 +1807,7 @@ public class TimelineModelPersistence {
             preserveOriginal.run();
         }
         liveModel.commitRestoredState(model, viewportState);
+        com.director.client.focus.WorldFocusService.getInstance().onProjectSwitched();
         var duplicateContainerConflicts = liveModel.findDuplicateContainerClipConflicts();
         if (!duplicateContainerConflicts.isEmpty()) {
             LOGGER.error("[TimelineModelPersistence] 检测到历史工程存在 {} 个容器的重复动画片段冲突，已保留全部数据并暂停冲突容器的动画控制，请手动删除多余片段: {}",

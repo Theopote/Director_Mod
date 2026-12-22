@@ -366,11 +366,15 @@ class PhaseUx1WorldObjectFocusTest {
         env.currentYaw = 0f;
         env.safePredicate = pose -> Math.abs(pose.yawDeg()) > 10f;
         var res = service.focusClip(model, clip, cTrack);
-        assertTrue(res.success());
+        assertEquals(WorldFocusService.FocusStatus.PENDING, res.status(), "Queued request must report PENDING before server runs");
+        assertNull(env.lastHighlight, "Highlight must NOT appear before server accepts teleport");
+        assertEquals(1, env.pendingTasks.size());
+        env.runNextServerTask(WorldFocusService.TeleportOutcome.submitted());
         assertNotNull(env.appliedPose);
         assertNotEquals(0f, env.appliedPose.yawDeg(), 1f);
+        assertNotNull(env.lastHighlight);
 
-        // Verify strict state isolation: playhead, shooting camera, dirty, undo, selection untouched!
+        // UX1-R-T12: Verify strict state isolation: playhead, shooting camera, dirty, undo, selection untouched!
         assertEquals(2.5f, model.getCurrentTime(), 1e-5f, "Playhead must remain unchanged");
         assertEquals(1f, camKf.getPosition().x, 1e-5f, "Shooting camera keyframe must remain unchanged");
         assertEquals(15f, camKf.getRotation().x, 1e-5f);
@@ -380,7 +384,7 @@ class PhaseUx1WorldObjectFocusTest {
 
         // 7) Consecutive focus updates highlight; world switch clears highlight; 3s expiry works
         var overlay = WorldFocusHighlightOverlay.getInstance();
-        overlay.show(res.target(), 1000L, WorldFocusHighlightOverlay.DEFAULT_DURATION_NANOS);
+        overlay.show(res.target(), service.currentSessionEpoch(), 1000L, WorldFocusHighlightOverlay.DEFAULT_DURATION_NANOS);
         assertTrue(overlay.isActiveAt(1000L + 1_000_000_000L));
         assertFalse(overlay.isActiveAt(1000L + 3_100_000_000L));
 
@@ -388,23 +392,243 @@ class PhaseUx1WorldObjectFocusTest {
         assertNull(overlay.getActiveHighlight(), "World switch / deactivate must clear highlight");
     }
 
+    // ==================== Phase UX.1-R1 Async & Stability Regression Suite ====================
+
+    @Test
+    void ux1RT01_and_T02_asyncServerRejectDoesNotReportSuccessAndAcceptUpdatesClient() {
+        TimelineModel model = newModel();
+        TimelineTrack cTrack = new TimelineTrack("Containers", TrackType.CONTAINER);
+        model.addTrack(cTrack);
+        Container house = createContainer("House", ContainerType.GENERAL, OVERWORLD_KEY,
+                new BlockPos(20, 64, 20), new BlockPos(24, 68, 24));
+        TimelineClip clip = new TimelineClip("House", 0f, 5f, 0);
+        clip.bindToContainer(house.getId(), house.getName());
+        cTrack.addClip(clip);
+
+        StubEnvironment env = new StubEnvironment();
+        WorldFocusService service = new WorldFocusService(env);
+
+        // UX1-R-T01: Server rejects teleport -> no highlight, status FAILED
+        List<WorldFocusService.FocusResult> outcomes = new ArrayList<>();
+        var pending = service.focusClip(model, clip, cTrack, outcomes::add);
+        assertEquals(WorldFocusService.FocusStatus.PENDING, pending.status());
+        assertNull(env.lastHighlight, "Must not show highlight while PENDING");
+        env.runNextServerTask(WorldFocusService.TeleportOutcome.failed("服务端检测到碰撞阻挡"));
+        assertEquals(1, outcomes.size());
+        assertEquals(WorldFocusService.FocusStatus.FAILED, outcomes.getFirst().status());
+        assertNull(env.lastHighlight, "Server rejection must not show highlight");
+        assertTrue(env.lastFeedback.contains("碰撞阻挡"));
+
+        // UX1-R-T02: Server accepts teleport -> status SUBMITTED, highlight & feedback shown
+        outcomes.clear();
+        var pending2 = service.focusClip(model, clip, cTrack, outcomes::add);
+        assertEquals(WorldFocusService.FocusStatus.PENDING, pending2.status());
+        env.runNextServerTask(WorldFocusService.TeleportOutcome.submitted());
+        assertEquals(1, outcomes.size());
+        assertEquals(WorldFocusService.FocusStatus.SUBMITTED, outcomes.getFirst().status());
+        assertNotNull(env.lastHighlight);
+        assertEquals("House", env.lastHighlight.displayName());
+    }
+
+    @Test
+    void ux1RT03_and_T04_consecutiveRequestsLatestWinsAndStaleCallbackCannotOverwriteHighlight() {
+        TimelineModel model = newModel();
+        TimelineTrack cTrack = new TimelineTrack("Containers", TrackType.CONTAINER);
+        model.addTrack(cTrack);
+        Container a = createContainer("A", ContainerType.GENERAL, OVERWORLD_KEY, new BlockPos(10, 64, 10));
+        Container b = createContainer("B", ContainerType.GENERAL, OVERWORLD_KEY, new BlockPos(30, 64, 10));
+        Container c = createContainer("C", ContainerType.GENERAL, OVERWORLD_KEY, new BlockPos(50, 64, 10));
+        TimelineClip clipA = new TimelineClip("A", 0f, 2f, 0); clipA.bindToContainer(a.getId(), "A"); cTrack.addClip(clipA);
+        TimelineClip clipB = new TimelineClip("B", 3f, 5f, 0); clipB.bindToContainer(b.getId(), "B"); cTrack.addClip(clipB);
+        TimelineClip clipC = new TimelineClip("C", 6f, 8f, 0); clipC.bindToContainer(c.getId(), "C"); cTrack.addClip(clipC);
+
+        StubEnvironment env = new StubEnvironment();
+        WorldFocusService service = new WorldFocusService(env);
+        List<WorldFocusService.FocusResult> results = new ArrayList<>();
+
+        service.focusClip(model, clipA, cTrack, results::add);
+        service.focusClip(model, clipB, cTrack, results::add);
+        service.focusClip(model, clipC, cTrack, results::add);
+        assertEquals(3, env.pendingTasks.size());
+
+        // Execute C first (latest) -> succeeds and highlights C
+        var taskA = env.pendingTasks.remove(0);
+        var taskB = env.pendingTasks.remove(0);
+        var taskC = env.pendingTasks.remove(0);
+
+        assertTrue(taskC.stillValid.getAsBoolean(), "Latest request C must be valid");
+        taskC.complete(WorldFocusService.TeleportOutcome.submitted());
+        assertEquals("C", env.lastHighlight.displayName());
+
+        // UX1-R-T03 & T04: Stale A and B fail stillValid check, and even a late SUBMITTED callback cannot overwrite C
+        assertFalse(taskA.stillValid.getAsBoolean(), "Superseded request A must be invalid");
+        assertFalse(taskB.stillValid.getAsBoolean(), "Superseded request B must be invalid");
+        taskA.complete(WorldFocusService.TeleportOutcome.submitted());
+        taskB.complete(WorldFocusService.TeleportOutcome.cancelled());
+        assertEquals("C", env.lastHighlight.displayName(), "Stale callback must NEVER overwrite C's highlight");
+        assertEquals(WorldFocusService.FocusStatus.CANCELLED, results.get(1).status());
+        assertEquals(WorldFocusService.FocusStatus.CANCELLED, results.get(2).status());
+    }
+
+    @Test
+    void ux1RT05_T06_T07_T08_lifecycleInvalidationsCancelPendingRequestsAndClearProjectHighlight() {
+        TimelineModel model = newModel();
+        TimelineTrack cTrack = new TimelineTrack("Containers", TrackType.CONTAINER);
+        model.addTrack(cTrack);
+        Container house = createContainer("House", ContainerType.GENERAL, OVERWORLD_KEY, new BlockPos(10, 64, 10));
+        TimelineClip clip = new TimelineClip("House", 0f, 5f, 0);
+        clip.bindToContainer(house.getId(), house.getName());
+        cTrack.addClip(clip);
+
+        StubEnvironment env = new StubEnvironment();
+        WorldFocusService service = new WorldFocusService(env);
+
+        // UX1-R-T05: Exit Director while pending -> request invalidated
+        service.focusClip(model, clip, cTrack);
+        var t5 = env.pendingTasks.removeFirst();
+        service.onWorldChangedOrDeactivated();
+        assertFalse(t5.stillValid.getAsBoolean());
+
+        // UX1-R-T06: Start playback while pending -> request invalidated
+        service.focusClip(model, clip, cTrack);
+        var t6 = env.pendingTasks.removeFirst();
+        service.onPlaybackStarted();
+        assertFalse(t6.stillValid.getAsBoolean());
+
+        // UX1-R-T07: Start export while pending -> request invalidated
+        service.focusClip(model, clip, cTrack);
+        var t7 = env.pendingTasks.removeFirst();
+        env.exporting = true;
+        service.onExportStarted();
+        assertFalse(t7.stillValid.getAsBoolean());
+        env.exporting = false;
+
+        // UX1-R-T08: Project switch in same dimension clears highlight immediately
+        service.focusClip(model, clip, cTrack);
+        env.runNextServerTask(WorldFocusService.TeleportOutcome.submitted());
+        assertNotNull(env.lastHighlight);
+        service.onProjectSwitched();
+        assertNull(env.lastHighlight, "Switching project in same dimension must immediately clear highlight");
+    }
+
+    @Test
+    void ux1RT09_and_T10_visibilityRankingPrefersUnobstructedAndLargeBuildingSurfaceCountsAsVisible() {
+        TimelineModel model = newModel();
+        TimelineTrack cTrack = new TimelineTrack("Containers", TrackType.CONTAINER);
+        model.addTrack(cTrack);
+        Container building = createContainer("Tower", ContainerType.GENERAL, OVERWORLD_KEY,
+                new BlockPos(0, 64, 0), new BlockPos(20, 84, 20));
+        TimelineClip clip = new TimelineClip("Tower", 0f, 5f, 0);
+        clip.bindToContainer(building.getId(), building.getName());
+        cTrack.addClip(clip);
+
+        // UX1-R-T10: Large building surface sampling includes exterior faces, and exterior hits count as visible
+        var target = WorldFocusTargetResolver.resolve(model, clip, cTrack, 2f).target();
+        var pts = WorldFocusCameraFraming.sampleVisibilityPoints(target);
+        assertEquals(6, pts.size(), "Large building should sample top, center, and 4 side faces");
+        assertTrue(WorldFocusCameraFraming.isHitOnTargetSurface(new Vec3d(0.0, 74.0, 10.0), target),
+                "Ray hitting building's own exterior wall must count as visible, not self-occluded");
+        assertFalse(WorldFocusCameraFraming.isHitOnTargetSurface(new Vec3d(-10.0, 74.0, 10.0), target),
+                "Ray hitting an intervening wall far outside building must count as occluded");
+
+        // UX1-R-T09: Primary yaw=0 is safe but occluded (visibility=0), yaw=45 is visible (visibility=1) -> picks yaw=45
+        StubEnvironment env = new StubEnvironment();
+        env.currentYaw = 0f;
+        env.visibilityFn = (pose, t) -> Math.abs(pose.yawDeg()) < 1f ? 0.0 : 1.0;
+        WorldFocusService service = new WorldFocusService(env);
+        var res = service.focusClip(model, clip, cTrack);
+        assertEquals(WorldFocusService.FocusStatus.PENDING, res.status());
+        assertFalse(res.possiblyOccluded());
+        assertEquals(45f, res.appliedPose().yawDeg(), 1e-3f, "Should pick first unobstructed safe candidate");
+        env.runNextServerTask(WorldFocusService.TeleportOutcome.submitted());
+
+        // UX1-R-T09b: When ALL safe candidates are occluded -> still picks first safe candidate with occlusion notice
+        env.visibilityFn = (pose, t) -> 0.0;
+        List<WorldFocusService.FocusResult> occludedOut = new ArrayList<>();
+        service.focusClip(model, clip, cTrack, occludedOut::add);
+        env.runNextServerTask(WorldFocusService.TeleportOutcome.submitted());
+        assertTrue(occludedOut.getFirst().possiblyOccluded());
+        assertTrue(occludedOut.getFirst().message().contains("遮挡"));
+    }
+
+    @Test
+    void ux1RT11_noFlightPermissionRejectsAirborneCandidatesAndVehicleIsRejected() {
+        TimelineModel model = newModel();
+        TimelineTrack cTrack = new TimelineTrack("Containers", TrackType.CONTAINER);
+        model.addTrack(cTrack);
+        Container house = createContainer("House", ContainerType.GENERAL, OVERWORLD_KEY,
+                new BlockPos(10, 64, 10), new BlockPos(14, 68, 14));
+        TimelineClip clip = new TimelineClip("House", 0f, 5f, 0);
+        clip.bindToContainer(house.getId(), house.getName());
+        cTrack.addClip(clip);
+
+        // Without flight permission & no grounded candidate -> rejected safely with clear hover message
+        StubEnvironment env = new StubEnvironment();
+        env.canHover = false;
+        env.safePredicate = ignored -> false; // all airborne 45° candidates lack ground support
+        WorldFocusService service = new WorldFocusService(env);
+        var noFlightRes = service.focusClip(model, clip, cTrack);
+        assertEquals(WorldFocusService.FocusStatus.FAILED, noFlightRes.status());
+        assertTrue(noFlightRes.message().contains("悬停"));
+        assertTrue(env.pendingTasks.isEmpty());
+
+        // Player in vehicle -> rejected upfront before queueing server task
+        env.canHover = true;
+        env.safePredicate = ignored -> true;
+        env.inVehicle = true;
+        var vehicleRes = service.focusClip(model, clip, cTrack);
+        assertEquals(WorldFocusService.FocusStatus.FAILED, vehicleRes.status());
+        assertTrue(vehicleRes.message().contains("载具"));
+        assertTrue(env.pendingTasks.isEmpty());
+    }
+
+    private record PendingTask(
+            WorldFocusCameraFraming.CameraPose pose,
+            java.util.function.BooleanSupplier stillValid,
+            java.util.function.Consumer<WorldFocusService.TeleportOutcome> callback
+    ) {
+        void complete(WorldFocusService.TeleportOutcome outcome) {
+            callback.accept(outcome);
+        }
+    }
+
     private static final class StubEnvironment implements WorldFocusService.FocusEnvironment {
         boolean exporting = false;
         boolean directorActive = true;
         boolean shootingPreview = false;
         boolean worldAvailable = true;
+        boolean inVehicle = false;
+        boolean canHover = true;
         RegistryKey<World> dimension = OVERWORLD_KEY;
         float currentYaw = 30f;
         boolean chunkLoaded = true;
         Predicate<WorldFocusCameraFraming.CameraPose> safePredicate = ignored -> true;
+        java.util.function.BiFunction<WorldFocusCameraFraming.CameraPose, WorldFocusTarget, Double> visibilityFn =
+                (p, t) -> 1.0;
+        final List<PendingTask> pendingTasks = new ArrayList<>();
         WorldFocusCameraFraming.CameraPose appliedPose;
         WorldFocusTarget lastHighlight;
         String lastFeedback;
+
+        void runNextServerTask(WorldFocusService.TeleportOutcome outcome) {
+            assertFalse(pendingTasks.isEmpty(), "Expected a queued server task");
+            PendingTask task = pendingTasks.removeFirst();
+            if (!task.stillValid.getAsBoolean()) {
+                task.complete(WorldFocusService.TeleportOutcome.cancelled());
+            } else {
+                if (outcome.status() == WorldFocusService.FocusStatus.SUBMITTED) {
+                    this.appliedPose = task.pose;
+                }
+                task.complete(outcome);
+            }
+        }
 
         @Override public boolean isExporting() { return exporting; }
         @Override public boolean isDirectorActive() { return directorActive; }
         @Override public boolean isShootingCameraPreviewActive() { return shootingPreview; }
         @Override public boolean isWorldAvailable() { return worldAvailable; }
+        @Override public boolean isPlayerInVehicle() { return inVehicle; }
+        @Override public boolean canPlayerSafelyHover() { return canHover; }
         @Override public RegistryKey<World> currentDimension() { return dimension; }
         @Override public float currentEditorYawDeg() { return currentYaw; }
         @Override public double verticalFovDeg() { return 70.0; }
@@ -412,11 +636,20 @@ class PhaseUx1WorldObjectFocusTest {
         @Override public double maxFocusDistanceBlocks() { return 96.0; }
         @Override public boolean isTargetChunkLoaded(Vec3d targetCenter) { return chunkLoaded; }
         @Override public boolean isCandidatePoseSafe(WorldFocusCameraFraming.CameraPose pose) { return safePredicate.test(pose); }
-        @Override public boolean applyEditorCameraPose(WorldFocusCameraFraming.CameraPose pose, RegistryKey<World> dim) {
-            this.appliedPose = pose;
-            return true;
+        @Override public double measureTargetVisibility(WorldFocusCameraFraming.CameraPose pose, WorldFocusTarget target) {
+            return visibilityFn.apply(pose, target);
         }
-        @Override public void showHighlight(WorldFocusTarget target) { this.lastHighlight = target; }
+        @Override public void submitEditorCameraPose(
+                long requestId, long expectedEpoch, WorldFocusCameraFraming.CameraPose pose,
+                RegistryKey<World> dim, java.util.function.BooleanSupplier stillValidCheck,
+                java.util.function.Consumer<WorldFocusService.TeleportOutcome> onCompleteOnClient) {
+            pendingTasks.add(new PendingTask(pose, stillValidCheck, onCompleteOnClient));
+        }
+        @Override public void showHighlight(WorldFocusTarget target, long sessionEpoch) { this.lastHighlight = target; }
+        @Override public void clearHighlight() {
+            this.lastHighlight = null;
+            WorldFocusHighlightOverlay.getInstance().clear();
+        }
         @Override public void notifyFeedback(String message) { this.lastFeedback = message; }
     }
 }

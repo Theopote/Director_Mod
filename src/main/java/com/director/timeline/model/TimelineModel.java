@@ -1170,6 +1170,7 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
             
             if (playing) {
                 // ⭐ UI 事件驱动：开始播放
+                com.director.client.focus.WorldFocusService.getInstance().onPlaybackStarted();
                 controller.startPlayback();
             } else {
                 // ⭐ UI 事件驱动：停止播放

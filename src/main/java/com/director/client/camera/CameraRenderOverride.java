@@ -49,6 +49,9 @@ public final class CameraRenderOverride {
         CameraRenderOverride state = INSTANCE;
         state.timelineOwner = timelineOwner;
         state.sample = sample != null ? sample : CameraSample.EMPTY;
+        if (timelineOwner) {
+            com.director.client.focus.WorldFocusService.getInstance().onShootingCameraActivated();
+        }
     }
 
     public static void publishTimelineActive(boolean active) {

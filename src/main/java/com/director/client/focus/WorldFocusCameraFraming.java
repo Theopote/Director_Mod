@@ -157,4 +157,51 @@ public final class WorldFocusCameraFraming {
         }
         return y;
     }
+
+    /**
+     * 为目标生成有限数量的代表性可见性采样点（最多 6 个）：
+     * 对大型建筑/容器包含包围盒顶面与四个侧面中心，避免因建筑中心在内部而误判为自遮挡。
+     */
+    public static List<Vec3d> sampleVisibilityPoints(WorldFocusTarget target) {
+        if (target == null || !WorldFocusTarget.isFiniteVec(target.center())) {
+            return List.of();
+        }
+        Vec3d c = target.center();
+        Box b = target.bounds();
+        if (b == null || !WorldFocusTarget.isFiniteBox(b)) {
+            return List.of(c);
+        }
+        double dx = b.maxX - b.minX;
+        double dy = b.maxY - b.minY;
+        double dz = b.maxZ - b.minZ;
+        double maxSpan = Math.max(dx, Math.max(dy, dz));
+
+        List<Vec3d> points = new ArrayList<>(6);
+        // 优先采样顶面中心与包围盒中心
+        points.add(new Vec3d(c.x, b.maxY, c.z));
+        points.add(c);
+        if (maxSpan >= 2.0) {
+            points.add(new Vec3d(b.minX, c.y, c.z));
+            points.add(new Vec3d(b.maxX, c.y, c.z));
+            points.add(new Vec3d(c.x, c.y, b.minZ));
+            points.add(new Vec3d(c.x, c.y, b.maxZ));
+        }
+        return points;
+    }
+
+    /**
+     * 判断射线命中点是否落在目标自身包围盒表面/内部（大型建筑自身外墙命中应视为可见，而非遮挡）。
+     */
+    public static boolean isHitOnTargetSurface(Vec3d hitPos, WorldFocusTarget target) {
+        if (!WorldFocusTarget.isFiniteVec(hitPos) || target == null) {
+            return false;
+        }
+        Box bounds = target.bounds();
+        if (bounds != null && WorldFocusTarget.isFiniteBox(bounds)) {
+            if (bounds.expand(0.55).contains(hitPos)) {
+                return true;
+            }
+        }
+        return hitPos.distanceTo(target.center()) <= 0.75;
+    }
 }

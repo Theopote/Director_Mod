@@ -78,6 +78,7 @@ public class ContainerTimelineService {
             timelineModel.addModelChangeListener(timelineChangeListener);
         }
         invalidateContainerIdCache();
+        com.director.client.focus.WorldFocusService.getInstance().onProjectSwitched();
         remapContainerReferences(true);
     }
 

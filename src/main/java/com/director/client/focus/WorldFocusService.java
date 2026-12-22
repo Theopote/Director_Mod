@@ -9,24 +9,31 @@ import com.director.timeline.model.TimelineModel;
 import com.director.timeline.model.TimelineTrack;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.registry.RegistryKey;
+import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.RaycastContext;
 import net.minecraft.world.World;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 /**
- * 统一的世界对象快速定位服务（Phase UX.1 — World Object Focus）。
+ * 统一的世界对象快速定位服务（Phase UX.1 / UX.1-R1）。
  *
  * <p>核心约束：
  * <ul>
  *   <li>仅移动用户编辑观察视角，严禁修改拍摄摄像机轨道、关键帧、路径、播放头或工程 dirty 状态。</li>
- *   <li>不产生撤销记录，不重建动画/音频/体素网格。</li>
- *   <li>播放中、视频导出中或正在预览拍摄镜头时拒绝执行并给出明确提示。</li>
+ *   <li>异步定位结果严格区分 {@link FocusStatus#PENDING}、{@link FocusStatus#SUBMITTED}、
+ *       {@link FocusStatus#FAILED}、{@link FocusStatus#CANCELLED}，绝不将任务入队提前报告为成功。</li>
+ *   <li>通过 {@code requestId} 与 {@code sessionEpoch} 保证连续请求与状态切换时旧请求自动失效，
+ *       且服务端线程不读取任何非线程安全的 UI 或 {@link TimelineModel}。</li>
  * </ul>
  */
 public final class WorldFocusService {
@@ -35,6 +42,9 @@ public final class WorldFocusService {
     private static final WorldFocusService INSTANCE = new WorldFocusService(new MinecraftFocusEnvironment());
 
     private final FocusEnvironment environment;
+    private final AtomicLong requestSequence = new AtomicLong(0L);
+    private final AtomicLong activeRequestId = new AtomicLong(0L);
+    private final AtomicLong sessionEpoch = new AtomicLong(1L);
 
     public WorldFocusService(FocusEnvironment environment) {
         this.environment = Objects.requireNonNull(environment, "environment");
@@ -44,29 +54,79 @@ public final class WorldFocusService {
         return INSTANCE;
     }
 
+    /**
+     * 定位请求状态：明确区分「已提交服务端移动」与「排队中/失败/已取消」。
+     */
+    public enum FocusStatus {
+        PENDING,
+        SUBMITTED,
+        FAILED,
+        CANCELLED
+    }
+
+    public record TeleportOutcome(FocusStatus status, String failureReason) {
+        public static TeleportOutcome submitted() {
+            return new TeleportOutcome(FocusStatus.SUBMITTED, null);
+        }
+
+        public static TeleportOutcome failed(String reason) {
+            return new TeleportOutcome(FocusStatus.FAILED, reason);
+        }
+
+        public static TeleportOutcome cancelled() {
+            return new TeleportOutcome(FocusStatus.CANCELLED, null);
+        }
+    }
+
     public record FocusResult(
-            boolean success,
+            long requestId,
+            FocusStatus status,
             String message,
             WorldFocusTarget target,
-            WorldFocusCameraFraming.CameraPose appliedPose
+            WorldFocusCameraFraming.CameraPose appliedPose,
+            boolean possiblyOccluded
     ) {
-        public static FocusResult ok(WorldFocusTarget target, WorldFocusCameraFraming.CameraPose pose) {
-            return new FocusResult(true, "已定位到「" + target.displayName() + "」", target, pose);
+        public boolean isAccepted() {
+            return status == FocusStatus.PENDING || status == FocusStatus.SUBMITTED;
+        }
+
+        public boolean success() {
+            return status == FocusStatus.SUBMITTED;
+        }
+
+        public static FocusResult pending(long requestId, WorldFocusTarget target,
+                                          WorldFocusCameraFraming.CameraPose pose, boolean possiblyOccluded) {
+            return new FocusResult(requestId, FocusStatus.PENDING, "正在定位到「" + target.displayName() + "」",
+                    target, pose, possiblyOccluded);
+        }
+
+        public static FocusResult submitted(long requestId, WorldFocusTarget target,
+                                            WorldFocusCameraFraming.CameraPose pose, boolean possiblyOccluded) {
+            String msg = possiblyOccluded
+                    ? "已定位到「" + target.displayName() + "」（视角可能存在遮挡）"
+                    : "已定位到「" + target.displayName() + "」";
+            return new FocusResult(requestId, FocusStatus.SUBMITTED, msg, target, pose, possiblyOccluded);
         }
 
         public static FocusResult fail(String reason) {
-            return new FocusResult(false, reason, null, null);
+            return new FocusResult(0L, FocusStatus.FAILED, reason, null, null, false);
+        }
+
+        public static FocusResult cancelled(long requestId) {
+            return new FocusResult(requestId, FocusStatus.CANCELLED, "定位请求已取消", null, null, false);
         }
     }
 
     /**
-     * 环境抽象，便于纯单元测试在不启动 Minecraft 客户端的情况下验证完整定位流程与安全守卫。
+     * 环境抽象，支持无 Minecraft 客户端的异步单元测试（含延迟提交、服务端拒绝、遮挡与飞行权限模拟）。
      */
     public interface FocusEnvironment {
         boolean isExporting();
         boolean isDirectorActive();
         boolean isShootingCameraPreviewActive();
         boolean isWorldAvailable();
+        boolean isPlayerInVehicle();
+        boolean canPlayerSafelyHover();
         RegistryKey<World> currentDimension();
         float currentEditorYawDeg();
         double verticalFovDeg();
@@ -74,8 +134,18 @@ public final class WorldFocusService {
         double maxFocusDistanceBlocks();
         boolean isTargetChunkLoaded(Vec3d targetCenter);
         boolean isCandidatePoseSafe(WorldFocusCameraFraming.CameraPose pose);
-        boolean applyEditorCameraPose(WorldFocusCameraFraming.CameraPose pose, RegistryKey<World> expectedDimension);
-        void showHighlight(WorldFocusTarget target);
+        /** 轻量级目标可见性评分 [0.0, 1.0]，仅用于对安全候选位置排序。 */
+        double measureTargetVisibility(WorldFocusCameraFraming.CameraPose pose, WorldFocusTarget target);
+        /** 异步提交编辑视角移动；绝不阻塞客户端线程，完成后在客户端线程调用 onCompleteOnClient。 */
+        void submitEditorCameraPose(
+                long requestId,
+                long expectedEpoch,
+                WorldFocusCameraFraming.CameraPose pose,
+                RegistryKey<World> expectedDimension,
+                BooleanSupplier stillValidCheck,
+                Consumer<TeleportOutcome> onCompleteOnClient);
+        void showHighlight(WorldFocusTarget target, long sessionEpoch);
+        void clearHighlight();
         void notifyFeedback(String message);
     }
 
@@ -103,38 +173,71 @@ public final class WorldFocusService {
     }
 
     /**
-     * 执行一次「在世界中定位」操作（保持播放头、拍摄摄像机、选中片段及工程状态完全不变）。
+     * 线程安全的请求有效性校验（可由集成服务端线程安全调用，不读取 UI 或 TimelineModel）。
+     */
+    public boolean isRequestStillValid(long requestId, long expectedEpoch) {
+        return requestId > 0L
+                && activeRequestId.get() == requestId
+                && sessionEpoch.get() == expectedEpoch
+                && !environment.isExporting()
+                && !environment.isShootingCameraPreviewActive()
+                && environment.isDirectorActive();
+    }
+
+    public long currentSessionEpoch() {
+        return sessionEpoch.get();
+    }
+
+    public long activeRequestId() {
+        return activeRequestId.get();
+    }
+
+    /**
+     * 发起一次异步「在世界中定位」请求：
+     * <ul>
+     *   <li>预检失败立即返回 {@link FocusStatus#FAILED}；</li>
+     *   <li>提交服务端后先返回 {@link FocusStatus#PENDING}（或同步测试环境下立即完成返回最终状态）；</li>
+     *   <li>仅在服务端实际接受并提交移动后，才在客户端回调中显示目标高亮与成功提示。</li>
+     * </ul>
      */
     public FocusResult focusClip(TimelineModel model, TimelineClip clip, TimelineTrack track) {
+        return focusClip(model, clip, track, null);
+    }
+
+    public FocusResult focusClip(TimelineModel model, TimelineClip clip, TimelineTrack track,
+                                 Consumer<FocusResult> completionListener) {
         if (environment.isExporting()) {
-            return failAndNotify("视频导出中，无法执行世界定位");
+            return failAndNotify("视频导出中，无法执行世界定位", completionListener);
         }
         if (model == null || clip == null || track == null) {
-            return failAndNotify("未选择有效的片段，无法定位");
+            return failAndNotify("未选择有效的片段，无法定位", completionListener);
         }
         if (model.isPlaying()) {
-            return failAndNotify("时间线正在播放，请暂停后再定位");
+            return failAndNotify("时间线正在播放，请暂停后再定位", completionListener);
         }
         if (environment.isShootingCameraPreviewActive()) {
-            return failAndNotify("当前正在预览拍摄镜头，请切换回编辑视角后再定位");
+            return failAndNotify("当前正在预览拍摄镜头，请切换回编辑视角后再定位", completionListener);
         }
         if (!environment.isDirectorActive() || !environment.isWorldAvailable()) {
-            return failAndNotify("当前世界不可用，无法执行定位");
+            return failAndNotify("当前世界不可用，无法执行定位", completionListener);
+        }
+        if (environment.isPlayerInVehicle()) {
+            return failAndNotify("正在乘坐载具，无法执行世界定位", completionListener);
         }
 
         WorldFocusTargetResolver.Resolution resolution =
                 WorldFocusTargetResolver.resolve(model, clip, track, model.getCurrentTime());
         if (!resolution.isSuccess()) {
-            return failAndNotify("无法定位：" + resolution.failureReason());
+            return failAndNotify("无法定位：" + resolution.failureReason(), completionListener);
         }
 
         WorldFocusTarget target = resolution.target();
         RegistryKey<World> currentDim = environment.currentDimension();
         if (target.dimension() != null && currentDim != null && !target.dimension().equals(currentDim)) {
-            return failAndNotify("目标「" + target.displayName() + "」位于其他维度，无法定位");
+            return failAndNotify("目标「" + target.displayName() + "」位于其他维度，无法定位", completionListener);
         }
         if (!environment.isTargetChunkLoaded(target.center())) {
-            return failAndNotify("目标「" + target.displayName() + "」所在区块尚未加载，无法定位");
+            return failAndNotify("目标「" + target.displayName() + "」所在区块尚未加载，无法定位", completionListener);
         }
 
         List<WorldFocusCameraFraming.CameraPose> candidates = WorldFocusCameraFraming.generateCandidates(
@@ -145,38 +248,133 @@ public final class WorldFocusService {
                 environment.maxFocusDistanceBlocks()
         );
         if (candidates.isEmpty()) {
-            return failAndNotify("无法为「" + target.displayName() + "」计算有效观察位置");
+            return failAndNotify("无法为「" + target.displayName() + "」计算有效观察位置", completionListener);
         }
 
-        WorldFocusCameraFraming.CameraPose chosen = null;
+        // 在安全候选位置中结合轻量级可见性评分排序（保持默认 yaw+45° 优先）
+        WorldFocusCameraFraming.CameraPose bestSafe = null;
+        double bestVisibility = -1.0;
         for (WorldFocusCameraFraming.CameraPose candidate : candidates) {
-            if (candidate.isFinite() && environment.isCandidatePoseSafe(candidate)) {
-                chosen = candidate;
-                break;
+            if (!candidate.isFinite() || !environment.isCandidatePoseSafe(candidate)) {
+                continue;
+            }
+            double visibility = environment.measureTargetVisibility(candidate, target);
+            if (bestSafe == null || visibility > bestVisibility + 1e-4) {
+                bestSafe = candidate;
+                bestVisibility = visibility;
+                if (bestVisibility >= 0.999) {
+                    break;
+                }
             }
         }
-        if (chosen == null) {
-            return failAndNotify("目标「" + target.displayName() + "」周围被地形或建筑遮挡，未找到安全观察位置");
+        if (bestSafe == null) {
+            String reason = environment.canPlayerSafelyHover()
+                    ? "目标「" + target.displayName() + "」周围被地形或建筑遮挡，未找到安全观察位置"
+                    : "当前模式不支持安全悬停，未找到可安全站立的观察位置";
+            return failAndNotify(reason, completionListener);
         }
 
-        if (!environment.applyEditorCameraPose(chosen, currentDim)) {
-            return failAndNotify("无法移动编辑视角（当前环境不支持本地视角定位）");
+        boolean possiblyOccluded = bestVisibility <= 0.0;
+        long requestId = requestSequence.incrementAndGet();
+        long expectedEpoch = sessionEpoch.get();
+        activeRequestId.set(requestId);
+
+        final WorldFocusCameraFraming.CameraPose chosenPose = bestSafe;
+        final FocusResult[] immediateResult = new FocusResult[1];
+
+        environment.submitEditorCameraPose(
+                requestId,
+                expectedEpoch,
+                chosenPose,
+                currentDim,
+                () -> isRequestStillValid(requestId, expectedEpoch),
+                outcome -> {
+                    FocusResult finalResult = handleAsyncCompletion(
+                            requestId, expectedEpoch, model, target, chosenPose, possiblyOccluded, outcome);
+                    immediateResult[0] = finalResult;
+                    if (completionListener != null) {
+                        completionListener.accept(finalResult);
+                    }
+                }
+        );
+
+        return immediateResult[0] != null
+                ? immediateResult[0]
+                : FocusResult.pending(requestId, target, chosenPose, possiblyOccluded);
+    }
+
+    private FocusResult handleAsyncCompletion(long requestId,
+                                              long expectedEpoch,
+                                              TimelineModel model,
+                                              WorldFocusTarget target,
+                                              WorldFocusCameraFraming.CameraPose chosenPose,
+                                              boolean possiblyOccluded,
+                                              TeleportOutcome outcome) {
+        if (outcome == null || outcome.status() == FocusStatus.CANCELLED
+                || !isRequestStillValid(requestId, expectedEpoch)
+                || model.isPlaying()) {
+            return FocusResult.cancelled(requestId);
         }
-
-        environment.showHighlight(target);
-        FocusResult ok = FocusResult.ok(target, chosen);
-        environment.notifyFeedback(ok.message());
-        return ok;
-    }
-
-    public void onWorldChangedOrDeactivated() {
-        WorldFocusHighlightOverlay.getInstance().clear();
-    }
-
-    private FocusResult failAndNotify(String reason) {
+        if (outcome.status() == FocusStatus.SUBMITTED) {
+            environment.showHighlight(target, expectedEpoch);
+            FocusResult ok = FocusResult.submitted(requestId, target, chosenPose, possiblyOccluded);
+            environment.notifyFeedback(ok.message());
+            return ok;
+        }
+        String reason = outcome.failureReason() != null && !outcome.failureReason().isBlank()
+                ? outcome.failureReason()
+                : "无法移动编辑视角（服务端拒绝本次定位请求）";
         LOGGER.info("[WorldFocus] {}", reason);
         environment.notifyFeedback(reason);
         return FocusResult.fail(reason);
+    }
+
+    // ==================== Lifecycle Invalidation Hooks ====================
+
+    /** 播放开始时使所有待执行定位请求失效（不清除正常高亮也可按需失效）。 */
+    public void onPlaybackStarted() {
+        invalidatePendingRequestsOnly();
+    }
+
+    /** 视频导出开始时立即失效待执行定位请求并清除高亮。 */
+    public void onExportStarted() {
+        invalidateSessionAndClearHighlight();
+    }
+
+    /** 切换至拍摄摄像机预览时使待执行定位请求失效。 */
+    public void onShootingCameraActivated() {
+        invalidatePendingRequestsOnly();
+    }
+
+    /** 同一维度切换或重载工程时失效待执行请求并立即清理旧工程高亮。 */
+    public void onProjectSwitched() {
+        invalidateSessionAndClearHighlight();
+    }
+
+    /** 退出 Director、切换世界或客户端断连时失效全部请求并清理高亮。 */
+    public void onWorldChangedOrDeactivated() {
+        invalidateSessionAndClearHighlight();
+    }
+
+    private void invalidatePendingRequestsOnly() {
+        sessionEpoch.incrementAndGet();
+        activeRequestId.set(0L);
+    }
+
+    private void invalidateSessionAndClearHighlight() {
+        sessionEpoch.incrementAndGet();
+        activeRequestId.set(0L);
+        environment.clearHighlight();
+    }
+
+    private FocusResult failAndNotify(String reason, Consumer<FocusResult> completionListener) {
+        LOGGER.info("[WorldFocus] {}", reason);
+        environment.notifyFeedback(reason);
+        FocusResult failed = FocusResult.fail(reason);
+        if (completionListener != null) {
+            completionListener.accept(failed);
+        }
+        return failed;
     }
 
     // ==================== Default Minecraft Client Environment ====================
@@ -202,6 +400,23 @@ public final class WorldFocusService {
         public boolean isWorldAvailable() {
             MinecraftClient client = MinecraftClient.getInstance();
             return client != null && client.world != null && client.player != null && client.player.isAlive();
+        }
+
+        @Override
+        public boolean isPlayerInVehicle() {
+            MinecraftClient client = MinecraftClient.getInstance();
+            return client != null && client.player != null && client.player.hasVehicle();
+        }
+
+        @Override
+        public boolean canPlayerSafelyHover() {
+            MinecraftClient client = MinecraftClient.getInstance();
+            if (client == null || client.player == null) {
+                return false;
+            }
+            return client.player.getAbilities().allowFlying
+                    || client.player.isCreative()
+                    || client.player.isSpectator();
         }
 
         @Override
@@ -281,18 +496,58 @@ public final class WorldFocusService {
                 return false;
             }
             Box movedBox = client.player.getBoundingBox().offset(feetPos.subtract(client.player.getEntityPos()));
-            return client.world.isSpaceEmpty(client.player, movedBox);
+            if (!client.world.isSpaceEmpty(client.player, movedBox)) {
+                return false;
+            }
+            // UX1-R05: 无飞行权限时不得传送至悬空位置，必须脚下有支撑方块
+            if (!canPlayerSafelyHover()) {
+                Box belowFeet = movedBox.offset(0.0, -1.25, 0.0);
+                if (client.world.isSpaceEmpty(client.player, belowFeet)) {
+                    return false;
+                }
+            }
+            return true;
         }
 
         @Override
-        public boolean applyEditorCameraPose(WorldFocusCameraFraming.CameraPose pose, RegistryKey<World> expectedDimension) {
+        public double measureTargetVisibility(WorldFocusCameraFraming.CameraPose pose, WorldFocusTarget target) {
+            MinecraftClient client = MinecraftClient.getInstance();
+            if (client == null || client.world == null || client.player == null || pose == null || target == null) {
+                return 0.0;
+            }
+            List<Vec3d> samplePoints = WorldFocusCameraFraming.sampleVisibilityPoints(target);
+            if (samplePoints.isEmpty()) {
+                return 0.0;
+            }
+            int visible = 0;
+            Vec3d eye = pose.eyePosition();
+            for (Vec3d pt : samplePoints) {
+                var hit = client.world.raycast(new RaycastContext(
+                        eye, pt, RaycastContext.ShapeType.VISUAL, RaycastContext.FluidHandling.NONE, client.player));
+                if (hit.getType() == HitResult.Type.MISS
+                        || WorldFocusCameraFraming.isHitOnTargetSurface(hit.getPos(), target)) {
+                    visible++;
+                }
+            }
+            return (double) visible / (double) samplePoints.size();
+        }
+
+        @Override
+        public void submitEditorCameraPose(long requestId,
+                                           long expectedEpoch,
+                                           WorldFocusCameraFraming.CameraPose pose,
+                                           RegistryKey<World> expectedDimension,
+                                           BooleanSupplier stillValidCheck,
+                                           Consumer<TeleportOutcome> onCompleteOnClient) {
             MinecraftClient client = MinecraftClient.getInstance();
             if (client == null || client.player == null || client.world == null || pose == null || !pose.isFinite()) {
-                return false;
+                onCompleteOnClient.accept(TeleportOutcome.failed("当前世界或玩家不可用，无法执行定位"));
+                return;
             }
             var server = client.getServer();
             if (server == null) {
-                return false;
+                onCompleteOnClient.accept(TeleportOutcome.failed("当前多人服务器环境不支持直接移动编辑视角"));
+                return;
             }
             var playerId = client.player.getUuid();
             var dimension = expectedDimension != null ? expectedDimension : client.world.getRegistryKey();
@@ -302,34 +557,57 @@ public final class WorldFocusService {
             float pitch = pose.pitchDeg();
 
             server.execute(() -> {
-                var serverPlayer = server.getPlayerManager().getPlayer(playerId);
-                var level = server.getWorld(dimension);
-                if (level == null || serverPlayer == null || serverPlayer.getEntityWorld() != level
-                        || !serverPlayer.isAlive() || !server.isHost(serverPlayer.getPlayerConfigEntry())
-                        || serverPlayer.hasVehicle()) {
-                    return;
+                TeleportOutcome outcome;
+                if (!stillValidCheck.getAsBoolean()) {
+                    outcome = TeleportOutcome.cancelled();
+                } else {
+                    var serverPlayer = server.getPlayerManager().getPlayer(playerId);
+                    var level = server.getWorld(dimension);
+                    if (level == null || serverPlayer == null || serverPlayer.getEntityWorld() != level
+                            || !serverPlayer.isAlive()) {
+                        outcome = TeleportOutcome.failed("玩家已离线、死亡或切换维度，定位已中止");
+                    } else if (!server.isHost(serverPlayer.getPlayerConfigEntry())) {
+                        outcome = TeleportOutcome.failed("仅宿主机玩家支持本地编辑视角定位");
+                    } else if (serverPlayer.hasVehicle()) {
+                        outcome = TeleportOutcome.failed("正在乘坐载具，无法执行世界定位");
+                    } else {
+                        BlockPos block = BlockPos.ofFloored(feetPos);
+                        Box movedBox = serverPlayer.getBoundingBox().offset(feetPos.subtract(serverPlayer.getEntityPos()));
+                        boolean canHover = serverPlayer.getAbilities().allowFlying
+                                || serverPlayer.isCreative() || serverPlayer.isSpectator();
+                        if (!level.getWorldBorder().contains(block)
+                                || !level.getChunkManager().isChunkLoaded(block.getX() >> 4, block.getZ() >> 4)) {
+                            outcome = TeleportOutcome.failed("目标观察位置所在区块未加载或超出世界边界");
+                        } else if (!level.isSpaceEmpty(serverPlayer, movedBox)) {
+                            outcome = TeleportOutcome.failed("服务端检测到目标观察位置被方块阻挡");
+                        } else if (!canHover && level.isSpaceEmpty(serverPlayer, movedBox.offset(0.0, -1.25, 0.0))) {
+                            outcome = TeleportOutcome.failed("当前模式不支持安全悬停，无法定位到空中观察位置");
+                        } else if (!stillValidCheck.getAsBoolean()) {
+                            outcome = TeleportOutcome.cancelled();
+                        } else {
+                            // 仅在玩家本身具备飞行权限时自动开启飞行，绝不修改游戏模式或授予飞行权限
+                            if (serverPlayer.getAbilities().allowFlying && !serverPlayer.getAbilities().flying) {
+                                serverPlayer.getAbilities().flying = true;
+                                serverPlayer.sendAbilitiesUpdate();
+                            }
+                            serverPlayer.networkHandler.requestTeleport(feetPos.x, feetPos.y, feetPos.z, yaw, pitch);
+                            outcome = TeleportOutcome.submitted();
+                        }
+                    }
                 }
-                BlockPos block = BlockPos.ofFloored(feetPos);
-                if (!level.getWorldBorder().contains(block)
-                        || !level.getChunkManager().isChunkLoaded(block.getX() >> 4, block.getZ() >> 4)) {
-                    return;
-                }
-                Box movedBox = serverPlayer.getBoundingBox().offset(feetPos.subtract(serverPlayer.getEntityPos()));
-                if (!level.isSpaceEmpty(serverPlayer, movedBox)) {
-                    return;
-                }
-                if (serverPlayer.getAbilities().allowFlying && !serverPlayer.getAbilities().flying) {
-                    serverPlayer.getAbilities().flying = true;
-                    serverPlayer.sendAbilitiesUpdate();
-                }
-                serverPlayer.networkHandler.requestTeleport(feetPos.x, feetPos.y, feetPos.z, yaw, pitch);
+                final TeleportOutcome finalOutcome = outcome;
+                client.execute(() -> onCompleteOnClient.accept(finalOutcome));
             });
-            return true;
         }
 
         @Override
-        public void showHighlight(WorldFocusTarget target) {
-            WorldFocusHighlightOverlay.getInstance().show(target);
+        public void showHighlight(WorldFocusTarget target, long sessionEpoch) {
+            WorldFocusHighlightOverlay.getInstance().show(target, sessionEpoch);
+        }
+
+        @Override
+        public void clearHighlight() {
+            WorldFocusHighlightOverlay.getInstance().clear();
         }
 
         @Override
