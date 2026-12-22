@@ -604,6 +604,9 @@ public class TimelinePanel extends AbstractPanel
                     "新建工程失败：无法重置时间线存档，已保留当前工程");
             return false;
         }
+        // 新建工程前先停止旧时间线方块任务并将旧容器在 Minecraft 世界中恢复为原始方块状态
+        com.director.persistence.ProjectLoadTransaction.restoreContainersToOriginalWorldState(
+                DirectorServices.get().containers());
         clearWorkspaceEditingState();
         if (clearContainers) {
             DirectorServices.get().containers().clear();

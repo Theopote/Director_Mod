@@ -531,14 +531,20 @@ public class DirectorScreen extends Screen {
 
         // DIR-036-03 / DIR-040-01: stop timeline & pending container visibility writes BEFORE
         // season+world restore so server-side playback tasks cannot write blocks while/after
-        // season restore runs.
+        // season restore runs. Also restore any animation-hidden/partially-built container blocks
+        // back to their original Minecraft world state so closing a project leaves no half-built residue.
         try {
-            var visibility = DirectorServices.isInitialized() ? DirectorServices.get().visibilityOrNull() : null;
-            if (visibility != null) {
-                visibility.cancelTimelineWorkOnClose();
+            if (!recordingWorldChanged && DirectorServices.isInitialized()) {
+                com.director.persistence.ProjectLoadTransaction.restoreContainersToOriginalWorldState(
+                        DirectorServices.get().containers());
+            } else {
+                var visibility = DirectorServices.isInitialized() ? DirectorServices.get().visibilityOrNull() : null;
+                if (visibility != null) {
+                    visibility.cancelTimelineWorkOnClose();
+                }
             }
         } catch (Exception e) {
-            LOGGER.warn("[Director] 取消容器时间线可见性任务时出错", e);
+            LOGGER.warn("[Director] 关闭界面恢复容器原始方块或取消可见性任务时出错", e);
         }
         try {
             com.director.timeline.playback.camera.TimelineCameraController.getInstance().onTimelineUiClosed();

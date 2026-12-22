@@ -561,4 +561,16 @@ class Phase2741ArchiveSafetyFixTest {
         assertTrue(okRes.success());
         assertEquals(1, cleanupCalls.get(), "Successful switch must run workspace cleanup exactly once");
     }
+
+    @Test
+    void restoreContainersToOriginalWorldStateIsIdempotentAndSafeHeadless() {
+        ContainerManager cm = new ContainerManager();
+        Container c = new Container("HalfBuilt", ContainerType.GENERAL);
+        c.addBlocks(List.of(new BlockPos(3, 64, 3)));
+        cm.addContainer(c);
+
+        // Headless test environment has no integrated server visibility service -> returns 0 cleanly without error
+        assertEquals(0, ProjectLoadTransaction.restoreContainersToOriginalWorldState(cm));
+        assertEquals(0, ProjectLoadTransaction.restoreContainersToOriginalWorldState(null));
+    }
 }

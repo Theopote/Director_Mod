@@ -202,7 +202,12 @@ public final class ProjectLoadTransaction {
             liveModel.setSuppressPersistenceWrites(true);
             audioHook.setSuppressAutoCreate(true);
 
-            // 4.1 内存容器提交（完整 .director 始终整体替换，空容器工程也清空旧容器）
+            // 4.1 先停止旧项目的时间线方块写入任务，并将旧项目被动画隐藏/拆建到一半的容器方块恢复为 Minecraft 原始状态
+            if (containerManager != null) {
+                restoreContainersToOriginalWorldState(containerManager);
+            }
+
+            // 4.2 内存容器提交（完整 .director 始终整体替换，空容器工程也清空旧容器）
             if (prepared.replaceContainers() && containerManager != null) {
                 activeHooks.beforeContainerCommit();
                 containersMutated = true;
@@ -415,6 +420,69 @@ public final class ProjectLoadTransaction {
         } catch (IOException e) {
             LOGGER.debug("[ProjectLoadTransaction] 清理事务临时文件时忽略异常: {}", e.getMessage());
         }
+    }
+
+    /**
+     * 将当前项目中所有受时间线/可见性控制的容器方块恢复为 Minecraft 世界中的原始状态。
+     *
+     * <p>用于：打开其他项目（提交阶段）、新建项目、关闭 Director 界面，
+     * 防止上一个项目建造一半或拆除一半的容器方块残留在 Minecraft 世界中影响下一个项目。</p>
+     *
+     * <p>仅调用既有的公开可见性与视觉覆盖生命周期接口，不修改冻结的渲染/交接内部逻辑；
+     * 无服务端/无头测试环境下安全幂等返回。</p>
+     */
+    public static int restoreContainersToOriginalWorldState(ContainerManager containerManager) {
+        int restoredCount = 0;
+        var visibility = com.director.core.DirectorServices.isInitialized()
+                ? com.director.core.DirectorServices.get().visibilityOrNull()
+                : null;
+        if (visibility != null) {
+            try {
+                visibility.cancelTimelineWorkOnClose();
+            } catch (Exception e) {
+                LOGGER.warn("[ProjectLoadTransaction] 取消旧项目时间线方块可见性任务失败: {}", e.getMessage());
+            }
+        }
+
+        com.director.core.container.visibility.BlockVisualStateManager visualManager = null;
+        try {
+            visualManager = com.director.core.container.visibility.BlockVisualStateManager.getInstance();
+        } catch (Throwable ignored) {
+        }
+
+        if (containerManager != null) {
+            for (var container : containerManager.getAllContainers()) {
+                if (container == null || container.isGroup()) {
+                    continue;
+                }
+                if (visualManager != null) {
+                    try {
+                        visualManager.clearOverridesFor(container);
+                    } catch (Exception e) {
+                        LOGGER.debug("[ProjectLoadTransaction] 清理容器视觉覆盖失败 {}: {}", container.getName(), e.getMessage());
+                    }
+                }
+                if (visibility != null && (container.isHidden() || visibility.hasSnapshot(container))) {
+                    try {
+                        visibility.showContainer(container);
+                        restoredCount++;
+                    } catch (Exception e) {
+                        LOGGER.warn("[ProjectLoadTransaction] 恢复容器 '{}' 原始方块失败: {}", container.getName(), e.getMessage());
+                    }
+                }
+            }
+        }
+
+        if (visualManager != null) {
+            try {
+                visualManager.finishFrame();
+            } catch (Exception ignored) {
+            }
+        }
+        if (restoredCount > 0) {
+            LOGGER.info("[ProjectLoadTransaction] 已提交 {} 个容器的 Minecraft 世界原始方块恢复任务", restoredCount);
+        }
+        return restoredCount;
     }
 
     private static String safeMessage(Throwable t) {
