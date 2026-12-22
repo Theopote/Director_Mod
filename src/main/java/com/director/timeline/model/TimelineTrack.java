@@ -99,6 +99,7 @@ public class TimelineTrack {
     
     /** 摄像机路径片段列表（仅对摄像机轨道有效，用于程序化路径生成） */
     private final List<CameraPathClip> cameraPathClips = new ArrayList<>();
+    private boolean cameraPathOrderDirty;
 
     /**
      * 构造函数（默认为容器轨道）。
@@ -549,6 +550,7 @@ public class TimelineTrack {
      * 获取摄像机路径片段列表
      */
     public List<CameraPathClip> getCameraPathClips() {
+        ensureCameraPathOrder();
         return Collections.unmodifiableList(cameraPathClips);
     }
     
@@ -558,8 +560,13 @@ public class TimelineTrack {
     public void addCameraPathClip(CameraPathClip clip) {
         if (clip != null && !cameraPathClips.contains(clip)) {
             cameraPathClips.add(clip);
+            clip.setTimeChangeListener(this::cameraPathTimeChanged);
             // 按开始时间排序
             cameraPathClips.sort(java.util.Comparator.comparingDouble(CameraPathClip::getStartTime));
+            cameraPathOrderDirty = false;
+            if (ownerModel != null) {
+                ownerModel.markDurationDirtyAndReconcile();
+            }
         }
     }
     
@@ -567,13 +574,33 @@ public class TimelineTrack {
      * 移除路径片段
      */
     public void removeCameraPathClip(CameraPathClip clip) {
-        cameraPathClips.remove(clip);
+        if (clip != null && cameraPathClips.remove(clip)) {
+            clip.setTimeChangeListener(null);
+            if (ownerModel != null) {
+                ownerModel.markDurationDirtyAndReconcile();
+            }
+        }
+    }
+
+    private void cameraPathTimeChanged() {
+        cameraPathOrderDirty = true;
+        if (ownerModel != null) {
+            ownerModel.markDurationDirtyAndReconcile();
+        }
+    }
+
+    private void ensureCameraPathOrder() {
+        if (cameraPathOrderDirty) {
+            cameraPathClips.sort(java.util.Comparator.comparingDouble(CameraPathClip::getStartTime));
+            cameraPathOrderDirty = false;
+        }
     }
     
     /**
      * 查找指定时间点激活的路径片段
      */
     public CameraPathClip findActivePathClip(float timeSeconds) {
+        ensureCameraPathOrder();
         for (CameraPathClip clip : cameraPathClips) {
             if (clip.isActiveAt(timeSeconds)) {
                 return clip;
@@ -586,6 +613,7 @@ public class TimelineTrack {
      * 查找指定时间点可写入关键帧的自定义路径片段。
      */
     public CustomPathClip findCustomPathClipAt(float timeSeconds) {
+        ensureCameraPathOrder();
         for (CameraPathClip clip : cameraPathClips) {
             if (clip instanceof CustomPathClip custom && custom.isActiveAt(timeSeconds)) {
                 return custom;
@@ -622,12 +650,16 @@ public class TimelineTrack {
      * @return 如果存在重叠则返回 true
      */
     public boolean hasCameraPathOverlap(float start, float end, CameraPathClip exclude) {
+        ensureCameraPathOrder();
         for (CameraPathClip clip : cameraPathClips) {
             if (clip == null || clip == exclude || !clip.isEnabled()) {
                 continue;
             }
             float clipStart = clip.getStartTime();
             float clipEnd = clip.getEndTime();
+            if (clipEnd <= clipStart) {
+                continue;
+            }
             // 检查是否有重叠：end > clipStart && start < clipEnd
             if (end > clipStart && start < clipEnd) {
                 return true;

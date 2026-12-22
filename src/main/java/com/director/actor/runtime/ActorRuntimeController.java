@@ -611,6 +611,7 @@ public final class ActorRuntimeController {
         void yieldOwnership() {
             spawned = false;
             lastSample = null;
+            lastTime = -1f;
             poseFeedback = null;
             resolvedGaze = null;
             nativeGazeApplied = false;

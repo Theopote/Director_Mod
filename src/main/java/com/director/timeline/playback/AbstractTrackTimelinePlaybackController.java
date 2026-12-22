@@ -21,7 +21,7 @@ public abstract class AbstractTrackTimelinePlaybackController<TSample>
 
     @Override
     public synchronized void setEnabled(boolean enabled) {
-        this.manuallyDisabled = !enabled;
+        this.manuallyDisabled = !enabled && this.activeTrack != null;
         super.setEnabled(enabled);
     }
 

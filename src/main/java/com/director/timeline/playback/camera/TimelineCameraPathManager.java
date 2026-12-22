@@ -168,8 +168,8 @@ public final class TimelineCameraPathManager {
         Vec3d pos = lerp(p0, p1, t);
 
         Vector3f rot = interpolateRotation(k0, k1, t, resolveRotationInterpolation(k0, k1),
-                keyframes.get(Math.max(0, prevIndex - 1)),
-                keyframes.get(Math.min(keyframes.size() - 1, nextIndex + 1)));
+                resolveTangentPrev(prevIndex),
+                resolveTangentNext(nextIndex));
 
         float fov0 = safeFov(k0.getFov());
         float fov1 = safeFov(k1.getFov());
@@ -195,14 +195,10 @@ public final class TimelineCameraPathManager {
      * 使用 prevIndex/nextIndex 作为当前段，自动查找 p0/p3 作为前后控制点。
      */
     private CameraSample sampleCatmullRom(int prevIndex, int nextIndex, float t) {
-
-        int i0 = Math.max(0, prevIndex - 1);
-        int i3 = Math.min(keyframes.size() - 1, nextIndex + 1);
-
-        CameraKeyframe p0 = keyframes.get(i0);
+        CameraKeyframe p0 = resolveTangentPrev(prevIndex);
         CameraKeyframe p1 = keyframes.get(prevIndex);
         CameraKeyframe p2 = keyframes.get(nextIndex);
-        CameraKeyframe p3 = keyframes.get(i3);
+        CameraKeyframe p3 = resolveTangentNext(nextIndex);
 
         // CORNER：在 p1/p2 处打断切线，形成锐角
         if (safeKeyType(p1) == CameraKeyframe.KeyType.CORNER) {
@@ -268,14 +264,17 @@ public final class TimelineCameraPathManager {
      * 仅对位置进行 cubic Bezier 插值；旋转/FOV/DOF 使用线性插值。
      */
     private CameraSample sampleBezier(int prevIndex, int nextIndex, float t) {
-
-        int i0 = Math.max(0, prevIndex - 1);
-        int i3 = Math.min(keyframes.size() - 1, nextIndex + 1);
-
-        CameraKeyframe p0 = keyframes.get(i0);
+        CameraKeyframe p0 = resolveTangentPrev(prevIndex);
         CameraKeyframe p1 = keyframes.get(prevIndex);
         CameraKeyframe p2 = keyframes.get(nextIndex);
-        CameraKeyframe p3 = keyframes.get(i3);
+        CameraKeyframe p3 = resolveTangentNext(nextIndex);
+
+        if (safeKeyType(p1) == CameraKeyframe.KeyType.CORNER) {
+            p0 = p1;
+        }
+        if (safeKeyType(p2) == CameraKeyframe.KeyType.CORNER) {
+            p3 = p2;
+        }
 
         Vec3d P0 = vec(p1.getPosition());
         Vec3d P3 = vec(p2.getPosition());
@@ -547,7 +546,44 @@ public final class TimelineCameraPathManager {
             Quaternionf endTangent = squadControl(q0, q1, after);
             q.slerp(startTangent.slerp(endTangent, t), 2f * t * (1f - t));
         }
-        return quatToEuler(q);
+        float refRoll = lerpAngleDeg(k0.getRotation().z, k1.getRotation().z, blend);
+        return quatToEuler(q, refRoll);
+    }
+
+    private static final float HARD_CUT_TIME_EPSILON = 1e-6f;
+
+    /** Break auto-tangent across same-timestamp hard cuts without altering normal curve overshoot (DIR-073-F05). */
+    private CameraKeyframe resolveTangentPrev(int prevIndex) {
+        CameraKeyframe p1 = keyframes.get(prevIndex);
+        if (prevIndex <= 0) {
+            return p1;
+        }
+        CameraKeyframe candidate = keyframes.get(prevIndex - 1);
+        return (p1.getTime() - candidate.getTime()) <= HARD_CUT_TIME_EPSILON ? p1 : candidate;
+    }
+
+    private CameraKeyframe resolveTangentNext(int nextIndex) {
+        CameraKeyframe p2 = keyframes.get(nextIndex);
+        if (nextIndex + 1 >= keyframes.size()) {
+            return p2;
+        }
+        CameraKeyframe candidate = keyframes.get(nextIndex + 1);
+        return (candidate.getTime() - p2.getTime()) <= HARD_CUT_TIME_EPSILON ? p2 : candidate;
+    }
+
+    private static float lerpAngleDeg(float a, float b, float t) {
+        float diff = wrapDegrees180(b - a);
+        return wrapDegrees180(a + diff * t);
+    }
+
+    private static float wrapDegrees180(float deg) {
+        if (!Float.isFinite(deg)) {
+            return 0f;
+        }
+        float wrapped = deg % 360.0f;
+        if (wrapped > 180.0f) wrapped -= 360.0f;
+        if (wrapped <= -180.0f) wrapped += 360.0f;
+        return wrapped;
     }
 
     private static Quaternionf squadControl(Quaternionf before, Quaternionf center, Quaternionf after) {
@@ -584,25 +620,41 @@ public final class TimelineCameraPathManager {
                 .rotateZ(rollRad);
     }
 
-    private Vector3f quatToEuler(Quaternionf q) {
+    private Vector3f quatToEuler(Quaternionf q, float referenceRollDeg) {
         // 将四元数转换为欧拉角（pitch, yaw, roll），按 YXZ 内旋顺序
         // R = Ry(yaw) * Rx(pitch) * Rz(roll)，对应旋转矩阵元素：
-        //   R[1][0] = 2(xy+wz),  R[1][1] = 1-2(x²+z²),  R[1][2] = 2(yz-wx)
-        //   R[0][2] = 2(xz+wy),  R[2][2] = 1-2(x²+y²)
-
-        // roll (Z) = atan2(R[1][0], R[1][1])
-        float t0 = +2.0f * (q.w * q.z + q.x * q.y);
-        float t1 = +1.0f - 2.0f * (q.x * q.x + q.z * q.z);
-        float roll = (float) Math.toDegrees(Math.atan2(t0, t1));
+        //   R[0][0] = 1-2(y²+z²), R[2][0] = 2(xz-wy)
+        //   R[1][0] = 2(xy+wz),   R[1][1] = 1-2(x²+z²),  R[1][2] = 2(yz-wx)
+        //   R[0][2] = 2(xz+wy),   R[2][2] = 1-2(x²+y²)
+        Quaternionf n = new Quaternionf(q).normalize();
 
         // pitch (X) = asin(-R[1][2]) = asin(2(wx - yz))
-        float t2 = +2.0f * (q.w * q.x - q.z * q.y);
+        float t2 = +2.0f * (n.w * n.x - n.z * n.y);
         t2 = Math.clamp(t2, -1.0f, 1.0f);
+
+        // Gimbal lock guard at pitch = ±90° (DIR-073-F02):
+        //   p = +90° -> R[0][0] = cos(y - r), R[2][0] = -sin(y - r) -> y - r = atan2(-R[2][0], R[0][0])
+        //   p = -90° -> R[0][0] = cos(y + r), R[2][0] = -sin(y + r) -> y + r = atan2(-R[2][0], R[0][0])
+        if (Math.abs(t2) >= 0.99999f) {
+            float r00 = 1.0f - 2.0f * (n.y * n.y + n.z * n.z);
+            float r20 = 2.0f * (n.x * n.z - n.w * n.y);
+            float combined = (float) Math.toDegrees(Math.atan2(-r20, r00));
+            float roll = Float.isFinite(referenceRollDeg) ? referenceRollDeg : 0.0f;
+            float pitch = t2 > 0.0f ? 90.0f : -90.0f;
+            float yaw = wrapDegrees180(t2 > 0.0f ? combined + roll : combined - roll);
+            return new Vector3f(pitch, yaw, roll);
+        }
+
         float pitch = (float) Math.toDegrees(Math.asin(t2));
 
+        // roll (Z) = atan2(R[1][0], R[1][1])
+        float t0 = +2.0f * (n.w * n.z + n.x * n.y);
+        float t1 = +1.0f - 2.0f * (n.x * n.x + n.z * n.z);
+        float roll = (float) Math.toDegrees(Math.atan2(t0, t1));
+
         // yaw (Y) = atan2(R[0][2], R[2][2])
-        float t3 = +2.0f * (q.w * q.y + q.z * q.x);
-        float t4 = +1.0f - 2.0f * (q.x * q.x + q.y * q.y);
+        float t3 = +2.0f * (n.w * n.y + n.z * n.x);
+        float t4 = +1.0f - 2.0f * (n.x * n.x + n.y * n.y);
         float yaw = (float) Math.toDegrees(Math.atan2(t3, t4));
 
         return new Vector3f(pitch, yaw, roll);

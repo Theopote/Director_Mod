@@ -42,6 +42,18 @@ public abstract class CameraPathClip implements TimelineSelectable {
     private boolean enabled = true;
     private UUID lookAtActorId;
     private boolean followActorMovement;
+    private transient Runnable timeChangeListener;
+
+    public void setTimeChangeListener(Runnable listener) {
+        this.timeChangeListener = listener;
+    }
+
+    private void notifyTimeChanged() {
+        Runnable listener = this.timeChangeListener;
+        if (listener != null) {
+            listener.run();
+        }
+    }
 
     public boolean isFollowActorMovement() {
         return followActorMovement;
@@ -107,10 +119,12 @@ public abstract class CameraPathClip implements TimelineSelectable {
         if (endTime < startTime) {
             endTime = startTime;
         }
+        notifyTimeChanged();
     }
     
     public void setEndTime(float endTime) {
         this.endTime = Math.max(startTime, endTime);
+        notifyTimeChanged();
     }
 
     public void offsetTime(float deltaSeconds) {
@@ -119,6 +133,7 @@ public abstract class CameraPathClip implements TimelineSelectable {
         }
         this.startTime += deltaSeconds;
         this.endTime += deltaSeconds;
+        notifyTimeChanged();
     }
     
     public float getDuration() {
