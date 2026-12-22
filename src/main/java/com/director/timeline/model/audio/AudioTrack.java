@@ -303,6 +303,9 @@ public class AudioTrack extends TimelineTrack {
      * @param v 轨道音量（0.0-1.0），会自动限制在有效范围内
      */
     public void setTrackVolume(float v) {
+        if (!Float.isFinite(v)) {
+            return;
+        }
         this.trackVolume = Math.max(0f, Math.min(1f, v));
     }
 

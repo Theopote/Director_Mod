@@ -611,12 +611,28 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
     /**
      * 重置为全新的空时间线（用于新存档或“新建动画”）。
      */
-    public void resetToEmpty() {
-        resetInMemoryToDefaults();
+    /**
+     * 事务式重置为空工程：先在磁盘安全提交空工程（含旧文件备份与受控写提交），
+     * 仅在磁盘提交成功后才清空实时内存模型与恢复上下文；失败时保留当前有效模型与 SAVE_GUARD。
+     *
+     * @return 是否成功重置
+     */
+    public boolean resetToEmpty() {
+        java.nio.file.Path target = recoveredTimelineFile != null
+                ? recoveredTimelineFile
+                : com.director.timeline.persistence.TimelineModelPersistence.getTimelineFileForGuard();
+        return resetToEmpty(target);
+    }
 
-        // 删除旧存档，随后保存全新状态
-        com.director.timeline.persistence.TimelineModelPersistence.resetForCurrentWorld();
-        save();
+    public boolean resetToEmpty(java.nio.file.Path targetFile) {
+        if (!suppressPersistenceWrites && targetFile != null) {
+            if (!com.director.timeline.persistence.TimelineModelPersistence.resetProjectFile(targetFile)) {
+                return false;
+            }
+        }
+        resetInMemoryToDefaults();
+        com.director.client.focus.WorldFocusService.getInstance().onProjectSwitched();
+        return true;
     }
     
     // ========== 播放控制（现在直接管理自己的状态）==========

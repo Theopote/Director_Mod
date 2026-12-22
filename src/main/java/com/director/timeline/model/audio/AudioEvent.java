@@ -65,7 +65,14 @@ public class AudioEvent implements TimelineSelectable {
      * @param time 事件发生的绝对时间（秒）
      */
     public AudioEvent(String label, String soundId, float time) {
-        this.id = UUID.randomUUID();
+        this(null, label, soundId, time);
+    }
+
+    /**
+     * 带稳定 UUID 的构造函数（供反序列化恢复持久化身份；id 为 null 时自动生成新 UUID）。
+     */
+    public AudioEvent(UUID id, String label, String soundId, float time) {
+        this.id = id != null ? id : UUID.randomUUID();
         this.label = label;
         this.soundId = soundId;
         this.time = time;

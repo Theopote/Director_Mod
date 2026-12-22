@@ -226,7 +226,7 @@ class Phase2741TimelinePersistenceAuditTest {
                 (tLoad1 - tLoad0) / 1e6,
                 (tDto - t0) / 1e6);
 
-        assertEquals(fileBytes, prettyBytes);
+        assertEquals(fileBytes, compactBytes, "Timeline persistence now writes compact JSON");
         assertEquals(large.getTrackCount(), restored.getTrackCount());
         assertEquals(50, restored.getMarkers().size());
         assertEquals(50, restored.getPointLights().size());
@@ -293,9 +293,8 @@ class Phase2741TimelinePersistenceAuditTest {
 
     @Test
     void p274T08_and_T09_auditUnknownTrackTypeCoercionAndLegacyMissingTypeFallback() throws Exception {
-        // P274-T08: Explicit unrecognized typeName -> CONFIRMED DEFECT P274-F01:
-        // Currently resolveTrackType() silently coerces "FUTURE_PARTICLE_TRACK" into TrackType.CONTAINER
-        // WITHOUT triggering partial recovery or backup!
+        // P274-T08 (FIXED in R1): Explicit unrecognized typeName must enter partial recovery,
+        // NOT silently coerce to CONTAINER, and must preserve original backup & arm SAVE_GUARD.
         Path unknownTypeFile = tempDir.resolve("p274_t08_unknown_type.json");
         String unknownJson = """
                 {
@@ -314,12 +313,12 @@ class Phase2741TimelinePersistenceAuditTest {
         TimelineModel mUnknown = newOfflineModel();
         TimelineModelPersistence.loadFromFile(mUnknown, mUnknown.getViewportState(), unknownTypeFile);
 
-        // Document actual observed production behavior (AUDIT ONLY — do not mask!)
-        assertEquals(1, mUnknown.getTrackCount());
-        assertEquals(TrackType.CONTAINER, mUnknown.getTracks().getFirst().getType(),
-                "[CONFIRMED P274-F01] Explicit unknown typeName is currently coerced to CONTAINER");
-        assertFalse(mUnknown.isRecoveredPartialLoad(),
-                "[CONFIRMED P274-F01] Unknown track type did NOT enter partial recovery protection");
+        assertEquals(0, mUnknown.getTrackCount(), "Unknown track type must be skipped via partial recovery, not coerced to CONTAINER");
+        assertTrue(mUnknown.isRecoveredPartialLoad(), "Unknown track type must trigger partial recovery protection");
+        assertFalse(TimelineModelPersistence.saveToFile(mUnknown, mUnknown.getViewportState(), unknownTypeFile),
+                "Unconfirmed save must be blocked after unknown track type partial recovery");
+        assertEquals(unknownJson, Files.readString(unknownTypeFile, StandardCharsets.UTF_8),
+                "Primary file must remain intact");
 
         // P274-T09: Legacy missing typeName with AudioEvent -> correctly inferred as AUDIO
         Path legacyAudioFile = tempDir.resolve("p274_t09_legacy_audio.json");
@@ -449,13 +448,13 @@ class Phase2741TimelinePersistenceAuditTest {
         assertEquals(light.id(), loaded.getPointLights().getFirst().id());
         assertEquals(marker.getId(), loaded.getMarkers().getFirst().getId());
 
-        // [CONFIRMED P274-F02] AudioEvent UUID is NOT restored in getAudioEvent()
-        assertNotEquals(originalAudioEventId, loadedEvent.getId(),
-                "[CONFIRMED P274-F02] AudioEvent.id is regenerated on load instead of restored from kdto.id");
+        // [FIXED P274-F02] AudioEvent UUID is preserved across Save -> Load
+        assertEquals(originalAudioEventId, loadedEvent.getId(),
+                "AudioEvent.id must be restored stably from persisted kdto.id");
 
-        // [CONFIRMED P274-F03] AudioTrack.trackVolume is NOT persisted in TrackDTO
-        assertEquals(1.0f, loadedATrack.getTrackVolume(), 1e-4f,
-                "[CONFIRMED P274-F03] AudioTrack.trackVolume resets to 1.0f after reload");
+        // [FIXED P274-F03] AudioTrack.trackVolume is persisted and restored accurately
+        assertEquals(0.45f, loadedATrack.getTrackVolume(), 1e-4f,
+                "AudioTrack.trackVolume must be preserved across reload");
     }
 
     // ==================== P274-T13 & P274-T14: Container/Audio Link & User-Deleted Audio ====================
@@ -522,10 +521,11 @@ class Phase2741TimelinePersistenceAuditTest {
         TimelineModel m = newOfflineModel();
         assertThrows(RuntimeException.class, () -> TimelineModelPersistence.loadFromFile(m, m.getViewportState(), file));
 
-        // Deleting file directly (as resetForCurrentWorld does) does NOT clear SAVE_GUARD
-        Files.delete(file);
-        assertFalse(TimelineModelPersistence.saveToFile(m, m.getViewportState(), file),
-                "[CONFIRMED P274-F05] Deleting file without clearing SAVE_GUARD leaves subsequent save() blocked");
+        // [FIXED P274-F05] Transactional resetProjectFile preserves backup, commits empty project, and unlocks SAVE_GUARD
+        assertTrue(TimelineModelPersistence.resetProjectFile(file));
+        assertTrue(Files.exists(file.resolveSibling(file.getFileName() + ".pre-reset.bak")));
+        assertTrue(TimelineModelPersistence.saveToFile(m, m.getViewportState(), file),
+                "After authorized transactional reset succeeds, subsequent save() must succeed");
     }
 
     // ==================== P274-T16, T17, T18: Atomic Write Fault Injection, Status, Cleanup ====================

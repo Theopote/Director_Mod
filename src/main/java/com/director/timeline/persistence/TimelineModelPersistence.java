@@ -73,7 +73,7 @@ public class TimelineModelPersistence {
     public static final int CURRENT_SCHEMA_VERSION = 2;
     private static final ActorLibrarySaveGuard SAVE_GUARD = new ActorLibrarySaveGuard();
     private static final Logger LOGGER = LoggerFactory.getLogger(TimelineModelPersistence.class);
-    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+    private static final Gson GSON = new GsonBuilder().create();
     
     private static final Set<String> RESERVED_SEQUENCE_KEYS = Set.of(
         "layerStep", "floodSeedMode", "concurrencyMode", "batchSize", "batchInterval",
@@ -176,6 +176,8 @@ public class TimelineModelPersistence {
         public int zOrder = 0;
         public boolean muted = false;
         public boolean solo = false;
+        /** 音频轨道混音音量（0.0~1.0）；旧存档缺失时为 null，加载默认 1.0f。 */
+        public Float audioTrackVolume;
         public String boundContainerName;
         public String clipId;
         public String sourceClipId;
@@ -758,6 +760,9 @@ public class TimelineModelPersistence {
             trackDTO.zOrder = track.getZOrder();
             trackDTO.muted = track.isMuted();
             trackDTO.solo = track.isSolo();
+            if (track instanceof AudioTrack audioTrack) {
+                trackDTO.audioTrackVolume = audioTrack.getTrackVolume();
+            }
             trackDTO.boundContainerName = track.getBoundContainerName();
             trackDTO.boundContainerId = track.getBoundContainerId();
 
@@ -1323,7 +1328,7 @@ public class TimelineModelPersistence {
                                 restoredTrack.addAutomationKeyframe(sk);
                             }
                             case "AudioEvent" -> {
-                                AudioEvent ae = getAudioEvent(kdto);
+                                AudioEvent ae = getAudioEvent(kdto, seenKeyframeIds);
                                 if (audioEvents != null) {
                                     audioEvents.add(ae);
                                 } else {
@@ -2461,19 +2466,17 @@ public class TimelineModelPersistence {
 
     private static TrackType resolveTrackType(TrackDTO trackDTO) {
         if (trackDTO == null) {
-            return TrackType.CONTAINER;
+            throw new IllegalArgumentException("轨道 DTO 不能为空");
         }
-        TrackType type = null;
-        if (trackDTO.typeName != null) {
+        if (trackDTO.typeName != null && !trackDTO.typeName.isBlank()) {
             try {
-                type = TrackType.valueOf(trackDTO.typeName);
+                return TrackType.valueOf(trackDTO.typeName);
             } catch (IllegalArgumentException e) {
-                LOGGER.warn("[TimelineModelPersistence] 未知的轨道类型: {}", trackDTO.typeName);
+                LOGGER.warn("[TimelineModelPersistence] 未知的轨道类型（转入部分恢复保护）: {}", trackDTO.typeName);
+                throw new IllegalArgumentException("未知的轨道类型: " + trackDTO.typeName, e);
             }
         }
-        if (type != null) {
-            return type;
-        }
+        // 仅当旧版本缺失 typeName（null 或 blank）时允许兼容推断
         if (looksLikeAudioTrack(trackDTO)) {
             return TrackType.AUDIO;
         }
@@ -2506,12 +2509,17 @@ public class TimelineModelPersistence {
         return false;
     }
 
-    private static @NotNull AudioEvent getAudioEvent(AutomationKeyframeDTO kdto) {
+    private static @NotNull AudioEvent getAudioEvent(AutomationKeyframeDTO kdto, Set<UUID> seenKeyframeIds) {
         String label = (kdto.audioLabel != null && !kdto.audioLabel.isBlank())
                 ? kdto.audioLabel
                 : (kdto.name != null ? kdto.name : "音频事件");
         String soundId = kdto.audioSoundId != null ? kdto.audioSoundId : "";
-        AudioEvent ae = new AudioEvent(label, soundId, kdto.time);
+        UUID eventId = allocateUniqueId(
+                ParseUtils.uuidOrNull(kdto.id, "AudioEvent.id"),
+                seenKeyframeIds,
+                label,
+                "AudioEvent");
+        AudioEvent ae = new AudioEvent(eventId, label, soundId, kdto.time);
         ae.setVolume(kdto.audioVolume);
         ae.setPitch(kdto.audioPitch);
         ae.setEnabled(kdto.audioEnabled);
@@ -2521,7 +2529,11 @@ public class TimelineModelPersistence {
     private static @NotNull TimelineTrack getTimelineTrack(TrackDTO trackDTO, TrackType type) {
         TimelineTrack track;
         if (type == TrackType.AUDIO) {
-            track = new AudioTrack(trackDTO.name);
+            AudioTrack audioTrack = new AudioTrack(trackDTO.name);
+            if (trackDTO.audioTrackVolume != null && Float.isFinite(trackDTO.audioTrackVolume)) {
+                audioTrack.setTrackVolume(trackDTO.audioTrackVolume);
+            }
+            track = audioTrack;
         } else {
             track = new TimelineTrack(trackDTO.name, type);
         }
@@ -2737,18 +2749,65 @@ public class TimelineModelPersistence {
     }
 
     /**
-     * 删除当前世界的时间线存档文件，用于“新建动画”或存档重置。
+     * 事务式重置当前世界的时间线存档文件，用于“新建动画”或存档重置。
+     * 先保留旧文件快照，再原子写入全新空工程，仅成功后才解除对应路径的 SAVE_GUARD。
+     *
+     * @return 是否成功完成磁盘重置（无活动世界目录时返回 true）
      */
-    public static void resetForCurrentWorld() {
+    public static boolean resetForCurrentWorld() {
+        return resetProjectFile(getTimelineFile());
+    }
+
+    /**
+     * 显式路径的事务式工程重置（用户明确授权的新建操作专用受控写入通道）。
+     * <ul>
+     *   <li>若旧文件存在，先保留 {@code .pre-reset.bak} 可恢复快照；备份失败直接中止，不改动原文件与 SAVE_GUARD。</li>
+     *   <li>在暂存状态构造空工程并原子覆盖目标文件；写入失败保留原文件与原 SAVE_GUARD。</li>
+     *   <li>仅在磁盘提交成功后，才清除目标路径的 SAVE_GUARD 并上报成功状态。</li>
+     * </ul>
+     */
+    public static boolean resetProjectFile(Path timelineFile) {
+        if (timelineFile == null) {
+            return true;
+        }
+        Path absoluteTarget = timelineFile.toAbsolutePath().normalize();
+        Path backupPath = absoluteTarget.resolveSibling(absoluteTarget.getFileName() + ".pre-reset.bak");
+        return resetProjectFile(absoluteTarget, backupPath);
+    }
+
+    static boolean resetProjectFile(Path absoluteTarget, Path preResetBackupPath) {
         try {
-            Path file = getTimelineFile();
-            if (file != null && Files.exists(file)) {
-                Files.delete(file);
-                LOGGER.info("[TimelineModelPersistence] 已删除世界 {} 的时间线存档: {}",
-                        WorldIdentifier.getCurrentWorldId(), file);
+            if (Files.exists(absoluteTarget)) {
+                if (Files.isDirectory(absoluteTarget)) {
+                    throw new IOException("Target timeline path is a directory: " + absoluteTarget);
+                }
+                byte[] existingBytes = Files.readAllBytes(absoluteTarget);
+                com.director.persistence.AtomicFileWriter.write(
+                        preResetBackupPath,
+                        temporary -> Files.write(temporary, existingBytes));
             }
+
+            TimelineModel emptyDraft = new TimelineModel(new TimelineViewportState(), false);
+            emptyDraft.setSuppressPersistenceWrites(true);
+            TimelineDTO dto = toDTO(emptyDraft, emptyDraft.getViewportState());
+            String json = GSON.toJson(dto);
+            WorldJsonFile.write(absoluteTarget, json);
+
+            // 仅在新空工程磁盘提交成功后，才解除该目标路径的 SAVE_GUARD
+            SAVE_GUARD.loaded(absoluteTarget);
+            com.director.persistence.PersistenceSaveStatus.reportSuccess(
+                    com.director.persistence.PersistenceSaveStatus.Domain.TIMELINE,
+                    com.director.persistence.PersistenceSaveStatus.SOURCE_TIMELINE);
+            LOGGER.info("[TimelineModelPersistence] 已事务式重置时间线存档: {}", absoluteTarget);
+            return true;
         } catch (IOException e) {
-            LOGGER.warn("[TimelineModelPersistence] 删除时间线存档失败: {}", e.getMessage(), e);
+            LOGGER.error("[TimelineModelPersistence] 事务式重置时间线存档失败（已保留旧工程与写保护）: {}",
+                    e.getMessage(), e);
+            com.director.persistence.PersistenceSaveStatus.reportFailure(
+                    com.director.persistence.PersistenceSaveStatus.Domain.TIMELINE,
+                    com.director.persistence.PersistenceSaveStatus.SOURCE_TIMELINE,
+                    "Reset failed: " + e.getMessage(), absoluteTarget);
+            return false;
         }
     }
 

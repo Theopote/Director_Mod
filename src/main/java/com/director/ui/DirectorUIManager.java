@@ -446,9 +446,8 @@ public class DirectorUIManager {
                 TimelinePanel timelinePanel = panelRegistry.getPanel(TimelinePanel.class);
                 if (timelinePanel != null) {
                     timelinePanel.resetWorkspace(true);
-                } else {
+                } else if (com.director.timeline.persistence.TimelineModelPersistence.resetForCurrentWorld()) {
                     DirectorServices.get().containers().clear();
-                    com.director.timeline.persistence.TimelineModelPersistence.resetForCurrentWorld();
                 }
             } catch (Exception e) {
                 LOGGER.error("[UIManager] 新建动画重置失败: {}", e.getMessage(), e);

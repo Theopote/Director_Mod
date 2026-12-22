@@ -579,13 +579,18 @@ public class TimelinePanel extends AbstractPanel
     /**
      * 重置时间线与容器关联（供菜单项“新建动画”调用）
      */
-    public void resetWorkspace(boolean clearContainers) {
+    public boolean resetWorkspace(boolean clearContainers) {
+        // 先完成磁盘事务提交，失败时绝不清空实时模型、容器或工作区状态
+        if (!model.resetToEmpty()) {
+            com.director.core.container.ContainerStatusFeedback.show(
+                    "新建工程失败：无法重置时间线存档，已保留当前工程");
+            return false;
+        }
         clearWorkspaceEditingState();
-        model.resetToEmpty();
         if (clearContainers) {
             DirectorServices.get().containers().clear();
         }
-        autoSave.markDirty();
+        return true;
     }
 
     /**
