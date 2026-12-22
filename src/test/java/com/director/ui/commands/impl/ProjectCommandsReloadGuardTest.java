@@ -45,6 +45,8 @@ class ProjectCommandsReloadGuardTest {
 
     @BeforeEach
     void setUp() {
+        ProjectCommandsImpl.clearActiveProjectArchive();
+        DirectorServices.get().containers().clear();
         ProjectWorldBinding.overrideForTesting(WORLD_A);
         PersistenceSaveStatus.resetForTests();
     }
@@ -390,5 +392,63 @@ class ProjectCommandsReloadGuardTest {
         // 6. Disconnect clears active archive binding so World B Ctrl+S never overwrites World A's .director
         com.director.client.DirectorClient.cleanupSessionOnDisconnect();
         assertNull(ProjectCommandsImpl.getActiveProjectArchivePath());
+    }
+
+    // ==================== 方式 A: 未另存为 .director 的工作区在切换/新建时强制提醒并支持链式另存为 ====================
+
+    @Test
+    void wayA_unarchivedWorkspacePromptsSaveAsOnOpenProjectAndNewProjectAndChainsContinuation() throws Exception {
+        Path worldDir = tempDir.resolve("way_a_world");
+        Files.createDirectories(worldDir.resolve("director"));
+        WorldIdentifier.overrideWorldSavePathForTesting(worldDir);
+        ProjectWorldBinding.overrideForTesting(WORLD_A);
+
+        // Prepare another archive projOther.director to switch to
+        TimelineModel otherSeed = new TimelineModel(new TimelineViewportState(), false);
+        otherSeed.setSuppressPersistenceWrites(true);
+        otherSeed.setDuration(44f);
+        Path projOther = tempDir.resolve("projOther.director");
+        assertTrue(com.director.persistence.DirectorProjectArchive.saveArchive(
+                projOther, otherSeed, otherSeed.getViewportState(), new ContainerManager(),
+                WORLD_A, com.director.persistence.DirectorProjectArchive.ArchiveLimits.DEFAULT).success());
+
+        // Live workspace has content (1 AudioTrack), NO active .director bound, and NOT dirty!
+        ProjectCommandsImpl.clearActiveProjectArchive();
+        TimelineModel live = new TimelineModel(new TimelineViewportState(), false);
+        live.setSuppressPersistenceWrites(true);
+        live.setDuration(33f);
+        live.addTrack(new com.director.timeline.model.audio.AudioTrack("UnsavedAudio"));
+        DialogManager dialogs = new DialogManager();
+        ProjectCommandsImpl cmds = new ProjectCommandsImpl(live, dialogs, () -> {});
+        assertTrue(cmds.hasUnsavedArchiveWorkspace(WORLD_A));
+
+        // 1. Opening another project MUST prompt Save-As confirmation even when dirty == false!
+        var snap = ProjectCommandsImpl.DialogSessionSnapshot.capture(live, WORLD_A, cmds.commandSessionIdForTests());
+        assertTrue(cmds.handleOpenProjectSelection(projOther.toString(), null, snap));
+        assertTrue(dialogs.isOpenProjectConfirmPending(), "Unarchived workspace must prompt before opening another project");
+        assertTrue(dialogs.isOpenProjectNeedsSaveAsArchive(), "Prompt must explicitly offer Save As .director");
+        assertEquals(33f, live.getDuration(), 1e-4f, "Workspace must not switch before user decides");
+        dialogs.cancelOpenProjectForTests();
+
+        // 2. New Project / Reset Workspace MUST warn about unarchived workspace
+        cmds.newProject();
+        assertTrue(dialogs.isNewAnimationConfirmPending());
+        assertTrue(dialogs.isNewAnimationUnarchivedWarning(),
+                "New Project dialog must warn when workspace has not been saved as a .director file");
+        dialogs.closeNewAnimationConfirm();
+
+        // 3. Chained Save-As continuation: cancel (null path) does NOT run continuation; valid path saves .director & runs continuation!
+        boolean[] continued = {false};
+        assertFalse(cmds.handleSaveProjectAsSelection(null, null, snap, () -> continued[0] = true));
+        assertFalse(continued[0], "Cancelled Save-As must not run continuation");
+
+        Path savedArchive = tempDir.resolve("custom_folder").resolve("MyWork.director");
+        Files.createDirectories(savedArchive.getParent());
+        assertTrue(cmds.handleSaveProjectAsSelection(savedArchive.toString(), null, snap, () -> continued[0] = true));
+        assertTrue(continued[0], "Successful Save-As must invoke continuation");
+        assertTrue(Files.isRegularFile(savedArchive));
+        assertEquals(savedArchive.toAbsolutePath().normalize(), ProjectCommandsImpl.getActiveProjectArchivePath());
+        assertFalse(cmds.hasUnsavedArchiveWorkspace(WORLD_A),
+                "Once bound to a .director file, workspace is no longer unarchived");
     }
 }

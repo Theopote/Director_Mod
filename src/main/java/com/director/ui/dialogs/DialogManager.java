@@ -30,6 +30,8 @@ public class DialogManager {
     private final ImBoolean showSaveLayoutDialog = new ImBoolean(false);
     private final ImBoolean showLoadLayoutDialog = new ImBoolean(false);
     private boolean showNewAnimationConfirm = false;
+    private boolean newAnimationUnarchivedWarning = false;
+    private Runnable newAnimationSaveAsAndResetCallback;
     private boolean showRecoveredSaveConfirm = false;
     private boolean recoveredSaveAwaitingDecision = false;
     /** One-shot: request ImGui.openPopup on the next render pass only. */
@@ -45,6 +47,7 @@ public class DialogManager {
     private String openProjectTargetName = "";
     private String openProjectWorldName = "";
     private boolean openProjectInPartialRecovery = false;
+    private boolean openProjectNeedsSaveAsArchive = false;
     private Runnable openProjectSaveAndContinueCallback;
     private Runnable openProjectDiscardAndContinueCallback;
     private Runnable openProjectCancelCallback;
@@ -126,11 +129,41 @@ public class DialogManager {
     }
 
     public void showNewAnimationConfirm() {
-        showNewAnimationConfirm = true;
+        showNewAnimationConfirm(false, null);
+    }
+
+    public void showNewAnimationConfirm(boolean unarchivedWorkspace, Runnable onSaveAsAndReset) {
+        this.newAnimationUnarchivedWarning = unarchivedWorkspace;
+        this.newAnimationSaveAsAndResetCallback = onSaveAsAndReset;
+        this.showNewAnimationConfirm = true;
     }
 
     public void closeNewAnimationConfirm() {
         showNewAnimationConfirm = false;
+        newAnimationUnarchivedWarning = false;
+        newAnimationSaveAsAndResetCallback = null;
+    }
+
+    public boolean isNewAnimationConfirmPending() {
+        return showNewAnimationConfirm;
+    }
+
+    public boolean isNewAnimationUnarchivedWarning() {
+        return newAnimationUnarchivedWarning;
+    }
+
+    /** 测试辅助：触发新建弹窗中的“另存为 .director 并新建”。 */
+    public void confirmNewAnimationSaveAsForTests() {
+        Runnable cb = newAnimationSaveAsAndResetCallback;
+        closeNewAnimationConfirm();
+        if (cb != null) {
+            cb.run();
+        }
+    }
+
+    /** 供保存完成后执行新建工作区重置回调。 */
+    public void invokeNewAnimationConfirmCallback() {
+        onNewAnimationConfirm();
     }
 
     public void showRecoveredSaveConfirm() {
@@ -574,16 +607,31 @@ public class DialogManager {
                 );
                 ImGui.spacing();
                 ImGui.textWrapped(tr(DirectorLang.SystemDialog.RESET_WORKSPACE_MESSAGE));
+                if (newAnimationUnarchivedWarning) {
+                    ImGui.spacing();
+                    UITheme.colored(UITheme.Semantic.WARNING,
+                            "当前工作区尚未另存为 .director 工程文件，重置后将无法再次打开当前项目。");
+                }
                 ImGui.spacing();
 
-                if (ImGui.button(tr(DirectorLang.SystemDialog.RESET_WORKSPACE_CONFIRM), 150, UITheme.Spacing.BUTTON_HEIGHT)) {
+                if (newAnimationSaveAsAndResetCallback != null) {
+                    if (ImGui.button("另存为 .director 并新建", 175, UITheme.Spacing.BUTTON_HEIGHT)) {
+                        Runnable saveAsAction = newAnimationSaveAsAndResetCallback;
+                        closeNewAnimationConfirm();
+                        popupOpen.set(false);
+                        ImGui.closeCurrentPopup();
+                        saveAsAction.run();
+                    }
+                    ImGui.sameLine();
+                }
+                if (ImGui.button(tr(DirectorLang.SystemDialog.RESET_WORKSPACE_CONFIRM), 120, UITheme.Spacing.BUTTON_HEIGHT)) {
                     onNewAnimationConfirm();
                     closeNewAnimationConfirm();
                     popupOpen.set(false);
                     ImGui.closeCurrentPopup();
                 }
                 ImGui.sameLine();
-                if (ImGui.button(tr(DirectorLang.Common.CANCEL), 120, UITheme.Spacing.BUTTON_HEIGHT)) {
+                if (ImGui.button(tr(DirectorLang.Common.CANCEL), 100, UITheme.Spacing.BUTTON_HEIGHT)) {
                     closeNewAnimationConfirm();
                     popupOpen.set(false);
                     ImGui.closeCurrentPopup();
@@ -715,9 +763,21 @@ public class DialogManager {
                                        Runnable onSaveAndContinue,
                                        Runnable onDiscardAndContinue,
                                        Runnable onCancel) {
+        showOpenProjectConfirm(currentWorldName, targetFileName, inPartialRecovery, false,
+                onSaveAndContinue, onDiscardAndContinue, onCancel);
+    }
+
+    public void showOpenProjectConfirm(String currentWorldName,
+                                       String targetFileName,
+                                       boolean inPartialRecovery,
+                                       boolean needsSaveAsArchive,
+                                       Runnable onSaveAndContinue,
+                                       Runnable onDiscardAndContinue,
+                                       Runnable onCancel) {
         this.openProjectWorldName = currentWorldName != null ? currentWorldName : "Minecraft World";
         this.openProjectTargetName = targetFileName != null ? targetFileName : "";
         this.openProjectInPartialRecovery = inPartialRecovery;
+        this.openProjectNeedsSaveAsArchive = needsSaveAsArchive;
         this.openProjectSaveAndContinueCallback = onSaveAndContinue;
         this.openProjectDiscardAndContinueCallback = onDiscardAndContinue;
         this.openProjectCancelCallback = onCancel;
@@ -727,9 +787,14 @@ public class DialogManager {
         this.openProjectPopupOpen.set(true);
     }
 
+    public boolean isOpenProjectNeedsSaveAsArchive() {
+        return openProjectNeedsSaveAsArchive;
+    }
+
     public void closeOpenProjectConfirm() {
         showOpenProjectConfirm = false;
         openProjectOpenRequested = false;
+        openProjectNeedsSaveAsArchive = false;
         openProjectPopupOpen.set(false);
         openProjectSaveAndContinueCallback = null;
         openProjectDiscardAndContinueCallback = null;
@@ -774,12 +839,14 @@ public class DialogManager {
         }
         String title = openProjectInPartialRecovery
                 ? "当前工程处于部分恢复保护状态###OpenProjectConfirm"
+                : openProjectNeedsSaveAsArchive
+                ? "当前工作区尚未保存为 .director 文件###OpenProjectConfirm"
                 : "当前工程有未保存的修改###OpenProjectConfirm";
         if (openProjectOpenRequested) {
             ImGui.openPopup(title);
             openProjectOpenRequested = false;
         }
-        ImGui.setNextWindowSize(490, 230);
+        ImGui.setNextWindowSize(520, 240);
         if (ImGui.beginPopupModal(title, openProjectPopupOpen, ImGuiWindowFlags.AlwaysAutoResize)) {
             try {
                 if (openProjectInPartialRecovery) {
@@ -787,6 +854,11 @@ public class DialogManager {
                             Icons.WARNING + " 当前工作区处于损坏数据恢复保护状态（SAVE_GUARD 已锁定）");
                     ImGui.spacing();
                     ImGui.textWrapped("打开其他工程将替换当前工作区。原始损坏文件的恢复备份将被保留；您可以先确认覆盖保存，或直接保留备份后切换，或取消操作。");
+                } else if (openProjectNeedsSaveAsArchive) {
+                    UITheme.colored(UITheme.Semantic.WARNING,
+                            Icons.WARNING + " 当前工作区尚未另存为 .director 工程文件");
+                    ImGui.spacing();
+                    ImGui.textWrapped("切换工程将覆盖当前世界工作区，未另存为 .director 文件的项目之后将无法再次打开。建议先另存为 .director 文件再继续。");
                 } else {
                     UITheme.colored(UITheme.Semantic.WARNING,
                             Icons.WARNING + " 当前工程有未保存的修改");
@@ -800,7 +872,7 @@ public class DialogManager {
                 ImGui.separator();
                 ImGui.spacing();
 
-                if (ImGui.button("取消", 110, UITheme.Spacing.BUTTON_HEIGHT)) {
+                if (ImGui.button("取消", 100, UITheme.Spacing.BUTTON_HEIGHT)) {
                     try {
                         onOpenProjectDecision(openProjectCancelCallback);
                     } finally {
@@ -808,8 +880,10 @@ public class DialogManager {
                     }
                 }
                 ImGui.sameLine();
-                String discardLabel = openProjectInPartialRecovery ? "保留备份并切换" : "不保存";
-                if (ImGui.button(discardLabel, 130, UITheme.Spacing.BUTTON_HEIGHT)) {
+                String discardLabel = openProjectInPartialRecovery
+                        ? "保留备份并切换"
+                        : openProjectNeedsSaveAsArchive ? "不保存直接切换" : "不保存";
+                if (ImGui.button(discardLabel, 135, UITheme.Spacing.BUTTON_HEIGHT)) {
                     try {
                         onOpenProjectDecision(openProjectDiscardAndContinueCallback);
                     } finally {
@@ -817,7 +891,8 @@ public class DialogManager {
                     }
                 }
                 ImGui.sameLine();
-                if (ImGui.button("保存并继续", 130, UITheme.Spacing.BUTTON_HEIGHT)) {
+                String saveLabel = openProjectNeedsSaveAsArchive ? "另存为并继续" : "保存并继续";
+                if (ImGui.button(saveLabel, 135, UITheme.Spacing.BUTTON_HEIGHT)) {
                     try {
                         onOpenProjectDecision(openProjectSaveAndContinueCallback);
                     } finally {

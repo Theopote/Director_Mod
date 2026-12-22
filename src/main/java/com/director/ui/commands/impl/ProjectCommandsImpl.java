@@ -168,7 +168,35 @@ public final class ProjectCommandsImpl implements ProjectCommands {
     @Override
     public void newProject() {
         cancelPendingRecoveredSave();
-        dialogManager.showNewAnimationConfirm();
+        if (dialogManager == null) {
+            return;
+        }
+        ProjectWorldBinding.Binding currentBinding = ProjectWorldBinding.captureCurrent();
+        boolean unarchived = hasUnsavedArchiveWorkspace(currentBinding);
+        if (unarchived) {
+            dialogManager.showNewAnimationConfirm(true, () -> saveProjectAsWithContinuation(() -> {
+                dialogManager.invokeNewAnimationConfirmCallback();
+            }));
+        } else {
+            dialogManager.showNewAnimationConfirm();
+        }
+    }
+
+    /** 判断当前工作区是否存在尚未另存为 .director 工程文件的创作内容。 */
+    boolean hasUnsavedArchiveWorkspace(ProjectWorldBinding.Binding currentBinding) {
+        if (timelineModel == null || resolveActiveArchivePath(currentBinding) != null) {
+            return false;
+        }
+        if (timelineModel.getTrackCount() > 0
+                || !timelineModel.getMarkers().isEmpty()
+                || !timelineModel.getPointLights().isEmpty()) {
+            return true;
+        }
+        if (DirectorServices.isInitialized()) {
+            ContainerManager containers = DirectorServices.get().containers();
+            return containers != null && containers.getContainerCount() > 0;
+        }
+        return false;
     }
 
     @Override
@@ -494,19 +522,26 @@ public final class ProjectCommandsImpl implements ProjectCommands {
         boolean containerDirty = com.director.core.container.persistence.ContainerPersistence.isPendingAutoSave();
         boolean dirty = timelineDirty || containerDirty;
         boolean partialRecovery = timelineModel.isRecoveredPartialLoad();
+        boolean needsSaveAsArchive = !partialRecovery && hasUnsavedArchiveWorkspace(currentBinding);
 
-        if ((dirty || partialRecovery) && dialogManager != null) {
+        if ((dirty || partialRecovery || needsSaveAsArchive) && dialogManager != null) {
             dialogManager.showOpenProjectConfirm(
                     currentBinding.displayName(),
                     source.getFileName() != null ? source.getFileName().toString() : source.toString(),
                     partialRecovery,
+                    needsSaveAsArchive,
                     () -> {
-                        // 保存并继续：同时保存时间线与容器两个域；任一失败必须中止工程切换（ARC-R1-07）
+                        if (needsSaveAsArchive) {
+                            // 方式 A：未另存为 .director 时，先弹出另存为对话框，保存成功后再自动切换目标项目
+                            saveProjectAsWithContinuation(() -> executeProjectSwitch(source, capturedSession));
+                            return;
+                        }
+                        // 保存并继续：同时保存时间线、容器与当前绑定的 .director；任一失败必须中止工程切换（ARC-R1-07）
                         if (timelineModel.isRecoveredPartialLoad()) {
                             timelineModel.authorizeRecoveredOverwrite();
                         }
                         if (!saveWorkspaceBeforeSwitch()) {
-                            ContainerStatusFeedback.show("保存当前修改失败（时间线或容器域未能落盘），已取消打开新工程");
+                            ContainerStatusFeedback.show("保存当前修改失败（时间线、容器或工程包未能落盘），已取消打开新工程");
                             return;
                         }
                         if (timelinePanel != null) {
@@ -612,7 +647,28 @@ public final class ProjectCommandsImpl implements ProjectCommands {
             dialogManager.showRecoveredSaveConfirm();
             return;
         }
+        // 方式 A：若尚未绑定 .director 工程文件，首次 Ctrl+S 直接弹出「另存为」选择文件夹与文件名
+        ProjectWorldBinding.Binding currentBinding = ProjectWorldBinding.captureCurrent();
+        if (shouldPromptSaveAsOnCtrlS(currentBinding)) {
+            saveProjectAsWithContinuation(null);
+            return;
+        }
         performSave();
+    }
+
+    /** 方式 A 判定：客户端运行中、世界可信且尚未绑定 .director 工程文件时，首次 Ctrl+S 引导另存为。 */
+    boolean shouldPromptSaveAsOnCtrlS(ProjectWorldBinding.Binding currentBinding) {
+        if (resolveActiveArchivePath(currentBinding) != null) {
+            return false;
+        }
+        if (currentBinding == null || !currentBinding.reliable()) {
+            return false;
+        }
+        try {
+            return MinecraftClient.getInstance() != null;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private void saveAfterRecoveredOverwriteConfirmed() {
@@ -725,6 +781,10 @@ public final class ProjectCommandsImpl implements ProjectCommands {
 
     @Override
     public void saveProjectAs() {
+        saveProjectAsWithContinuation(null);
+    }
+
+    private void saveProjectAsWithContinuation(Runnable onSaveSuccessContinuation) {
         if (VideoExportManager.getInstance().isExporting()) {
             ContainerStatusFeedback.show("视频导出中，无法另存为项目");
             return;
@@ -770,13 +830,21 @@ public final class ProjectCommandsImpl implements ProjectCommands {
 
             final String selectedPath = chosen;
             final Throwable error = pickerError;
-            runOnClientThread(() -> handleSaveProjectAsSelection(selectedPath, error, capturedSession));
+            runOnClientThread(() -> handleSaveProjectAsSelection(
+                    selectedPath, error, capturedSession, onSaveSuccessContinuation));
         }, "director-save-project-as-dialog");
         picker.setDaemon(true);
         picker.start();
     }
 
     boolean handleSaveProjectAsSelection(String selectedPath, Throwable pickerError, DialogSessionSnapshot capturedSession) {
+        return handleSaveProjectAsSelection(selectedPath, pickerError, capturedSession, null);
+    }
+
+    boolean handleSaveProjectAsSelection(String selectedPath,
+                                         Throwable pickerError,
+                                         DialogSessionSnapshot capturedSession,
+                                         Runnable onSaveSuccessContinuation) {
         if (pickerError != null) {
             LOGGER.warn("[Project] 打开保存对话框失败: {}", pickerError.getMessage());
             ContainerStatusFeedback.show("无法打开保存对话框：" + pickerError.getMessage());
@@ -806,9 +874,22 @@ public final class ProjectCommandsImpl implements ProjectCommands {
                 DirectorProjectArchive.ArchiveLimits.DEFAULT);
         if (result.success()) {
             bindActiveProjectArchive(result.savedPath(), currentBinding);
-            ContainerStatusFeedback.show("已导出世界关联工程快照：" + result.savedPath().getFileName()
+            // 同步保存世界工作区并清理 dirty，使工作区与刚导出的 .director 保持一致
+            timelineModel.save();
+            if (com.director.core.container.persistence.ContainerPersistence.isPendingAutoSave()
+                    && DirectorServices.isInitialized()) {
+                com.director.core.container.persistence.ContainerPersistence.saveForCurrentWorld(
+                        DirectorServices.get().containers());
+            }
+            if (timelinePanel != null) {
+                timelinePanel.clearDirty();
+            }
+            ContainerStatusFeedback.show("已保存工程文件：" + result.savedPath().getFileName()
                     + "（" + result.trackCount() + " 轨道 / " + result.containerCount()
-                    + " 容器；不含世界地形与完整演员资产库）");
+                    + " 容器；后续 Ctrl+S 将自动同步更新）");
+            if (onSaveSuccessContinuation != null) {
+                onSaveSuccessContinuation.run();
+            }
             return true;
         } else {
             ContainerStatusFeedback.show("另存为失败：" + result.errorMessage());
