@@ -177,6 +177,8 @@ public class TimelineModelPersistence {
         public boolean muted = false;
         public boolean solo = false;
         public String boundContainerName;
+        public String clipId;
+        public String sourceClipId;
         public String boundContainerId;
         /** 演员轨道 payload（type=ACTOR 时有效） */
         public ActorTrackDTO actorTrackPayload;
@@ -498,6 +500,8 @@ public class TimelineModelPersistence {
         public String sequenceMode; // SequenceMode.name() (只支持 EVALUATOR_BASED)
         // 新排序系统参数（通过 sequenceParams 存储）
         public Map<String, Object> sequenceParams = new HashMap<>();
+        public String clipId;
+        public String sourceClipId;
         public String boundContainerId;
         public String boundContainerName;
         public boolean autoFadePreviousClips = true;
@@ -930,6 +934,12 @@ public class TimelineModelPersistence {
                     if (!seqParams.getExtraParams().isEmpty()) {
                         clipDTO.sequenceParams.put("extraParams", new HashMap<>(seqParams.getExtraParams()));
                     }
+                }
+                if (clip.getClipId() != null) {
+                    clipDTO.clipId = clip.getClipId().toString();
+                }
+                if (clip instanceof AudioTimelineClip audioClip && audioClip.getSourceClipId() != null) {
+                    clipDTO.sourceClipId = audioClip.getSourceClipId().toString();
                 }
                 if (clip.getBoundContainerId() != null) {
                     clipDTO.boundContainerId = clip.getBoundContainerId().toString();
@@ -1465,6 +1475,19 @@ public class TimelineModelPersistence {
                     seqParams.getExtraParams().putAll(extras);
                 }
 
+                if (clipDTO.clipId != null && !clipDTO.clipId.isBlank()) {
+                    UUID restoredClipId = ParseUtils.uuidOrNull(clipDTO.clipId, "Clip.clipId");
+                    if (restoredClipId != null) {
+                        clip.setClipId(restoredClipId);
+                    }
+                }
+                if (clip instanceof AudioTimelineClip audioClip
+                        && clipDTO.sourceClipId != null && !clipDTO.sourceClipId.isBlank()) {
+                    UUID restoredSourceId = ParseUtils.uuidOrNull(clipDTO.sourceClipId, "Clip.sourceClipId");
+                    if (restoredSourceId != null) {
+                        audioClip.setSourceClipId(restoredSourceId);
+                    }
+                }
                 if (clipDTO.boundContainerId != null && !clipDTO.boundContainerId.isBlank()) {
                     UUID containerId = ParseUtils.uuidOrNull(clipDTO.boundContainerId, "Clip.boundContainerId");
                     if (containerId != null) {

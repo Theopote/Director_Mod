@@ -1,0 +1,147 @@
+# Director Mod — Phase 2.7.3-R3 非演员系统收尾与音频多轨一致性验收报告
+
+**实施阶段**: Phase 2.7.3-R3  
+**基准 Commit**: `d9d1f95c38f4f6213d5a4ce6bc56b652274c922d`  
+**当前状态**: 待提交工作区（仅修改 5 个授权生产文件 + 新增 2 个测试类 + 本交付文档）  
+**演员系统 (Actor) 状态**: **`DEFERRED`**（暂缓验收，不计入本阶段通过条件，留待后续独立专项推进）  
+**完成日期**: 2026-12-22  
+
+---
+
+## 1. 四项问题的实际代码验证结果
+
+| 编号 | 优先级 | 代码验证结论 | 简要说明 |
+|---|---|---|---|
+| **`DIR-073-R3-01`** | P1 | **CONFIRMED & FIXED** | 核实 `TimelineAudioService.findAudioClipForContainerClip()` 在 `matchCount == 1` 时直接按 `boundContainerId` 匹配，当同一容器存在多个动画片段时，第二个动画片段会错误抢占第一个动画片段的 `AudioTimelineClip`；同时 `onClipRemoved` 在片段已从父轨移除后再调用时因 `isContainerClip(clip)` 返回 `false` 会残留孤立音频片段。 |
+| **`DIR-073-R3-02`** | P1 | **CONFIRMED & FIXED** | 核实 `updateLinkedAudioClipTimeRange`、`syncAudioClipRange` 与 `onClipTimeRangeChanged(isAudio)` 仅更新 `setTimeRange`，未执行 A2 重叠检测与轨道迁移；且 `refreshAutoSoundEventsIfNeeded` 在 `suppressAutoCreate == true` 且事件为空时直接返回，未同步延迟/时长改变导致的实际音频区间扩展。 |
+| **`DIR-073-R3-03`** | P2 | **CONFIRMED & FIXED** | 核实 `rebuildAudioLinksFromTimeline()` 使用全局 `hasPersistedEvents = getAllAudioTracks().stream().anyMatch(AudioTrack::hasEvents)`：当全部音轨事件被用户清除为空时，重载会误触发 `collectAndAddSoundEvents` 擅自恢复用户已删除的声音。 |
+| **`DIR-073-R3-04`** | P3 | **CONFIRMED & FIXED** | 核实 `VideoExportProgressOverlay.openContainingFolder` 路径解析与进程启动耦合在匿名异步回调中，无法独立单测，且对不存在路径或非 Windows 平台进程非零退出缺乏用户可见反馈。 |
+
+---
+
+## 2. 根因分析
+
+1. **`DIR-073-R3-01`（音频关联身份冲突）**：
+   - `TimelineClip` 原无稳定持久化 `UUID`，`AudioTimelineClip` 仅保存 `boundContainerId`，无法区分引用同一容器的不同动画片段。
+   - `findAudioClipForContainerClip` 与 `getContainerClipForAudioClip` 均未检查候选片段是否已被另一对双向映射占用，导致 `matchCount == 1` 抢占既有所有权。
+2. **`DIR-073-R3-02`（后续时间编辑缺少 A2 冲突迁移）**：
+   - A2 仅接入首次生成路径 `resolveAudioTrackForContainerClip`，而移动/缩放容器、修改动画延迟/时长以及直接移动音频片段均直接调用 `setTimeRange`，跳过冲突检测与跨轨迁移。
+3. **`DIR-073-R3-03`（全局 `hasPersistedEvents` 语义偏差）**：
+   - 旧逻辑假设「事件为空 = 未落盘的旧工程」，导致无法区分「用户主动清除音频」与「部分音轨有事件、部分音轨无事件」，从而在重载时误再生已删除事件。
+4. **`DIR-073-R3-04`（导出目录打开缺少纯逻辑与失败反馈）**：
+   - 路径解析、平台命令构造与进程执行内联耦合，非零退出码未检测，也未通过状态栏向用户反馈失败原因。
+
+---
+
+## 3. 修改文件清单
+
+| 文件 | 变更内容 |
+|---|---|
+| `src/main/java/com/director/timeline/model/TimelineClip.java` | 新增稳定标识 `UUID clipId`（拷贝构造生成新 UUID，`snapshot()`/`restoreStateFrom()` 保留原 ID）。 |
+| `src/main/java/com/director/timeline/model/audio/AudioTimelineClip.java` | 新增 `UUID sourceClipId`（指向源容器 `TimelineClip.getClipId()`；独立浅拷贝不继承 `sourceClipId` 以保留剪贴板独立音频语义，`snapshot()`/`restoreStateFrom()` 保留）。 |
+| `src/main/java/com/director/timeline/persistence/TimelineModelPersistence.java` | 在 `ClipDTO` 中新增可选、向后兼容的 `clipId` 与 `sourceClipId` 序列化/反序列化字段（旧存档缺省为 `null` 时安全兼容）。 |
+| `src/main/java/com/director/ui/timeline/audio/TimelineAudioService.java` | (1) `linkAudioClip` 维护严格 1 对 1 双向映射并写入 `sourceClipId`；(2) `findAudioClipForContainerClip` 与 `getContainerClipForAudioClip` 优先按 `sourceClipId` 匹配且严禁抢占已归属其他片段的音频；(3) 新增 `reconcileAudioClipTrackAfterTimeChange`、`isMixCompatible`、`copyMixProperties`、`migrateAudioClipToTrack`，接入移动/缩放/延迟变更与音频片段移动；(4) 重构 `rebuildAudioLinksFromTimeline()` 为三阶段按轨独立恢复，彻底移除全局 `hasPersistedEvents` 误再生；(5) 加固 `onClipRemoved` 与 `refreshAutoSoundEventsIfNeeded`。 |
+| `src/main/java/com/director/ui/video/VideoExportProgressOverlay.java` | 提取纯可测的 `ResolvedOutputTarget resolveOutputTarget(String)` 与 `List<String> buildOpenCommand(String, ResolvedOutputTarget)`；增加无效路径与非 Windows 非零退出的状态栏失败提示。 |
+| `src/test/java/com/director/ui/timeline/audio/Phase273R3AudioConsistencyTest.java` *(新增)* | 覆盖 `R3-T01` ～ `R3-T15` 全部音频一致性与多轨恢复测试场景。 |
+| `src/test/java/com/director/ui/video/Phase273R3VideoExportOutputPathTest.java` *(新增)* | 覆盖 `R3-T16` 路径解析、中文/空格路径、OS 命令生成与连续导出状态重置。 |
+
+---
+
+## 4. 修改前后行为对比
+
+| 场景 | 修改前 | 修改后 |
+|---|---|---|
+| 同容器 2 个动画片段生成音频 | 第二个片段可能抢占第一个片段的 `AudioTimelineClip` | 按稳定 `sourceClipId` 与严格 1 对 1 所有权各自独立生成与绑定 |
+| 删除其中一个动画片段 | 可能误删或遗留孤立音频片段 | 精确移除被删片段的音频与事件，另一片段完全不受影响 |
+| 移动/缩放容器或修改动画延迟引发重叠 | 音频片段留在原轨相互重叠 | 正式提交时自动迁移至无冲突且混音属性一致的音频轨，或新建继承相同混音属性的新轨 |
+| 鼠标拖动预览阶段 | 不建轨 | 保持不建轨，仅在正式提交时执行迁移 |
+| 用户清空音频事件后保存重载 | 全局 `hasPersistedEvents == false` 触发误再生 | 保持为空，不再恢复用户主动删除的声音 |
+| 多音轨部分有事件、部分无事件 | 依赖全局标志，存在跨轨语义混淆 | 按轨独立恢复关联，重复重载 100% 幂等 |
+| 导出完成后打开目录失败 | 仅记录日志，界面无反馈，路径逻辑无法单测 | 纯逻辑完整覆盖测试，失败时通过状态栏提示用户 |
+
+---
+
+## 5. 音频关联身份与迁移策略
+
+### 5.1 三层身份区分
+1. **Container ID** (`boundContainerId`): 指向场景中的方块容器资源（可被多个动画片段引用）。
+2. **源动画片段 ID** (`TimelineClip.clipId`): 单个容器动画片段的稳定身份；拷贝产生新 ID，`snapshot()`/Undo/持久化保留原 ID。
+3. **音频片段 ID & 源关联** (`AudioTimelineClip.clipId` + `AudioTimelineClip.sourceClipId`): `sourceClipId` 精确指向所属容器动画片段；双向内存映射 `linkedAudioClipsByClip` ↔ `linkedContainerClipsByAudioClip` 始终保持严格 1 对 1。
+
+### 5.2 A2 迁移与混音无损保护
+- **冲突检测统一基准**：所有容器音频区间统一使用 `PerBlockAnimationTiming.completionLimit(config, start, end)`，且 `hasClipOverlap(start, end, audioClip)` 严格排除自身。
+- **混音属性守恒**：迁移目标轨道必须满足 `isMixCompatible(currentTrack, candidate)`（`muted`、`visible`、`solo`、`trackVolume` 完全一致）；若无混音兼容的空闲轨，则自动新建 `Audio N` 并通过 `copyMixProperties` 完整继承原轨混音设置，确保迁移前后混音结果无损一致。
+- **原子迁移**：保持同一 `AudioTimelineClip` 对象实例（`clipId`、`sourceClipId`、`AudioClipKeyframe`s 全部保留），同步迁移该片段全部关联 `AudioEvent` 并调用 `sortEvents()`，随后通知 `timelineModel.notifyModelChanged("audio_track_migrated")` 刷新播放采样器缓存；**不自动删除空轨道**。
+
+---
+
+## 6. 持久化兼容性分析
+
+- **向后兼容（旧存档加载）**：旧版本 JSON 中 `ClipDTO.clipId` 与 `ClipDTO.sourceClipId` 为 `null`。加载时：
+  - `TimelineClip` 自动生成内存 `clipId`；
+  - `rebuildAudioLinksFromTimeline()` 第一轮按 `sourceClipId` 精确匹配，第二轮对旧数据执行严格 1 对 1 回退（不抢占已归属其他动画片段的音频，仅在时间匹配 `<= 0.01f` 或全时间线该容器仅 1 个动画片段时恢复）；
+  - 下次保存时自动写入 `clipId` / `sourceClipId`，平滑升级无数据丢失。
+- **零破坏性变更**：未删除或重命名任何既有 JSON 字段，未改变工程文件主版本号。
+- **已知持久化限制记录**：现有 `TrackDTO` 尚未持久化 `AudioTrack.trackVolume`（此前 R1 已记录，导出快照已在内存中同步）；若用户在多轨下调整了单轨音量，建议在 Phase 2.9（工程持久化与恢复阶段）统一补齐 `AudioTrack.trackVolume` 落盘，本阶段不擅自扩展轨道持久化结构。
+
+---
+
+## 7. 自动化测试实际执行结果
+
+### 7.1 新增回归测试覆盖表（`R3-T01` ～ `R3-T16`）
+- [Phase273R3AudioConsistencyTest.java](file:///d:/development/DC/director/src/test/java/com/director/ui/timeline/audio/Phase273R3AudioConsistencyTest.java)（12 个测试方法，完整覆盖 `R3-T01` ～ `R3-T15`）
+- [Phase273R3VideoExportOutputPathTest.java](file:///d:/development/DC/director/src/test/java/com/director/ui/video/Phase273R3VideoExportOutputPathTest.java)（2 个测试方法，完整覆盖 `R3-T16` 与连续导出状态重置）
+
+### 7.2 全量构建与 JUnit XML 统计
+执行命令：
+```powershell
+.\gradlew.bat test build --rerun-tasks
+```
+- **构建结果**: `BUILD SUCCESSFUL in 1m 28s`（9 actionable tasks: 9 executed）
+- **JUnit XML 精确统计**（提取自 `build/test-results/test/TEST-*.xml`，共 475 份报告）：
+  - **Total**: `2,885`
+  - **Passed**: `2,882`
+  - **Failures**: `0`
+  - **Errors**: `0`
+  - **Skipped**: `3`（`FFmpegVideoEncoderIntegrationTest`，未计入 Passed）
+
+---
+
+## 8. 未解决风险
+
+1. **演员系统（Actor）**：按本阶段策略保持 **`DEFERRED`**，待后续独立专项审查与验收。
+2. **`AudioTrack.trackVolume` 持久化**：`TrackDTO` 尚未落盘单轨音量（导出快照已内存同步），留待 Phase 2.9 持久化专项统一处理。
+3. **Undo 不删除自动新建的空音频轨**：按要求「不得在用户未要求时自动删除空音频轨道」，执行移动触发自动拆轨后若再 Undo，片段与事件准确回到原时间，但新建的空音频轨会保留供用户手动管理。
+4. **Windows `explorer.exe` 退出码特性**：Windows 上 `explorer.exe /select,...` 成功时也可能返回退出码 `1`，因此仅在进程启动异常时向用户报错，在 macOS/Linux 上额外校验非零退出码。
+
+---
+
+## 9. 冻结模块未被修改的证明
+
+经 `git status --short` 与 `git diff --stat` 核查，本轮仅改动 5 个授权生产文件：
+- `TimelineClip.java`
+- `AudioTimelineClip.java`
+- `TimelineModelPersistence.java`
+- `TimelineAudioService.java`
+- `VideoExportProgressOverlay.java`
+
+以下全部冻结模块 **零修改**：
+- Actor 演员系统及其内部运行时（`DEFERRED`）；
+- B.3 渲染管线、Sodium / Iris 兼容逻辑；
+- 容器建造、拆除及虚实方块交接；
+- 季节、天气及光照渲染；
+- 相机插值算法与硬切逻辑；
+- 鼠标输入与工具交互逻辑；
+- 视频导出核心渲染与 FFmpeg 编码流程。
+
+---
+
+## 10. 真机验收清单
+
+1. **容器移动/缩放自动拆轨**：在时间轴放置两个不重叠容器 A/B 并生成音频（同在 `Audio 1`），拖动 B 的时间区间使其与 A 重叠，松手提交后确认：
+   - 拖动过程中不反复创建音轨；
+   - 松手后 B 的音频片段与事件自动迁移至 `Audio 2`，状态栏出现提示，音量关键帧完整保留；
+   - 按 `Ctrl+Z` 撤销与 `Ctrl+Y` 重做，音频位置与声音事件正常同步。
+2. **修改动画延迟触发拆轨**：调大容器 A 的动画 `Delay` 使实际动画完成时间覆盖到容器 B 的音频区段，确认自动拆轨且播放声音时机准确。
+3. **清除音频后重载**：清空某条音频轨道事件，保存并重新进入世界，确认被清除的声音不会重新出现。
+4. **导出完成后打开目录**：分别导出含中文与空格路径的 MP4 与 PNG 序列，点击「打开文件夹」确认系统资源管理器正确定位到目标文件/目录；连续进行第二次导出确认按钮状态无残留。

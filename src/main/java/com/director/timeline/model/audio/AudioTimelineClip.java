@@ -2,6 +2,9 @@ package com.director.timeline.model.audio;
 
 import com.director.timeline.model.TimelineClip;
 
+import java.util.Objects;
+import java.util.UUID;
+
 /**
  * AudioTimelineClip
  *
@@ -12,13 +15,46 @@ import com.director.timeline.model.TimelineClip;
  */
 public class AudioTimelineClip extends TimelineClip {
 
+    /** 关联的源容器动画片段稳定 ID（区分同一容器的多个动画片段，DIR-073-R3-01）。 */
+    private UUID sourceClipId;
+
     public AudioTimelineClip(String label, float startTime, float endTime, int color) {
         super(label, startTime, endTime, color);
     }
 
     public AudioTimelineClip(TimelineClip other) {
         super(other);
+        // Detached copy must not inherit sourceClipId (only snapshot/restoreStateFrom preserve ownership).
+    }
+
+    public UUID getSourceClipId() {
+        return sourceClipId;
+    }
+
+    public void setSourceClipId(UUID sourceClipId) {
+        this.sourceClipId = sourceClipId;
+    }
+
+    @Override
+    public AudioTimelineClip snapshot() {
+        AudioTimelineClip copy = new AudioTimelineClip(this);
+        copy.restoreStateFrom(this);
+        return copy;
+    }
+
+    @Override
+    public void restoreStateFrom(TimelineClip source) {
+        super.restoreStateFrom(source);
+        if (source instanceof AudioTimelineClip audioSource) {
+            this.sourceClipId = audioSource.sourceClipId;
+        }
+    }
+
+    @Override
+    public boolean hasSameStateAs(TimelineClip other) {
+        if (!(other instanceof AudioTimelineClip audioOther)) {
+            return false;
+        }
+        return Objects.equals(this.sourceClipId, audioOther.sourceClipId) && super.hasSameStateAs(other);
     }
 }
-
-

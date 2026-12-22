@@ -146,6 +146,79 @@ public final class VideoExportProgressOverlay {
         ImGui.end();
     }
 
+    /**
+     * Pure, testable resolution result for opening the exported file or directory (DIR-073-R3-04).
+     */
+    public record ResolvedOutputTarget(java.nio.file.Path targetFile, java.nio.file.Path targetDir) {
+        public boolean isValid() {
+            return targetFile != null || (targetDir != null && java.nio.file.Files.isDirectory(targetDir));
+        }
+    }
+
+    public static ResolvedOutputTarget resolveOutputTarget(String output) {
+        String trimmed = output != null ? output.trim() : "";
+        if (trimmed.isBlank()) {
+            return new ResolvedOutputTarget(null, null);
+        }
+        java.nio.file.Path raw;
+        try {
+            raw = java.nio.file.Path.of(trimmed).toAbsolutePath().normalize();
+        } catch (java.nio.file.InvalidPathException e) {
+            LOGGER.warn("[VideoExport] 输出路径格式非法: {}", trimmed, e);
+            return new ResolvedOutputTarget(null, null);
+        }
+
+        if (java.nio.file.Files.isDirectory(raw)) {
+            return new ResolvedOutputTarget(null, raw);
+        }
+        if (java.nio.file.Files.exists(raw)) {
+            return new ResolvedOutputTarget(raw, raw.getParent());
+        }
+
+        // PNG 序列导出时 outputPath 可能是带 .png 后缀的基名，实际输出为去后缀后的同名目录
+        String fileName = raw.getFileName() != null ? raw.getFileName().toString() : "";
+        if (fileName.toLowerCase(java.util.Locale.ROOT).endsWith(".png") && raw.getParent() != null) {
+            java.nio.file.Path seqDir = raw.getParent().resolve(fileName.substring(0, fileName.length() - 4));
+            if (java.nio.file.Files.isDirectory(seqDir)) {
+                return new ResolvedOutputTarget(null, seqDir);
+            }
+        }
+        java.nio.file.Path parent = raw.getParent();
+        if (parent != null && java.nio.file.Files.isDirectory(parent)) {
+            return new ResolvedOutputTarget(null, parent);
+        }
+        return new ResolvedOutputTarget(null, null);
+    }
+
+    public static java.util.List<String> buildOpenCommand(String osName, ResolvedOutputTarget target) {
+        if (target == null || !target.isValid()) {
+            return java.util.List.of();
+        }
+        String os = osName != null ? osName.toLowerCase(java.util.Locale.ROOT) : "";
+        if (os.contains("win")) {
+            if (target.targetFile() != null) {
+                return java.util.List.of("explorer.exe", "/select," + target.targetFile().toString());
+            }
+            if (target.targetDir() != null) {
+                return java.util.List.of("explorer.exe", target.targetDir().toString());
+            }
+        } else if (os.contains("mac")) {
+            if (target.targetFile() != null) {
+                return java.util.List.of("open", "-R", target.targetFile().toString());
+            }
+            if (target.targetDir() != null) {
+                return java.util.List.of("open", target.targetDir().toString());
+            }
+        } else {
+            java.nio.file.Path dir = target.targetDir() != null ? target.targetDir()
+                    : (target.targetFile() != null ? target.targetFile().getParent() : null);
+            if (dir != null) {
+                return java.util.List.of("xdg-open", dir.toString());
+            }
+        }
+        return java.util.List.of();
+    }
+
     private static void openContainingFolder(String output) {
         String trimmed = output != null ? output.trim() : "";
         if (trimmed.isBlank()) {
@@ -153,57 +226,29 @@ public final class VideoExportProgressOverlay {
         }
         java.util.concurrent.CompletableFuture.runAsync(() -> {
             try {
-                java.nio.file.Path raw = java.nio.file.Path.of(trimmed).toAbsolutePath().normalize();
-                java.nio.file.Path targetFile = null;
-                java.nio.file.Path targetDir = null;
-
-                if (java.nio.file.Files.isDirectory(raw)) {
-                    targetDir = raw;
-                } else if (java.nio.file.Files.exists(raw)) {
-                    targetFile = raw;
-                    targetDir = raw.getParent();
-                } else {
-                    // PNG 序列导出时 outputPath 可能是带 .png 后缀的基名，实际输出为去后缀后的同名目录
-                    String fileName = raw.getFileName() != null ? raw.getFileName().toString() : "";
-                    if (fileName.toLowerCase(java.util.Locale.ROOT).endsWith(".png") && raw.getParent() != null) {
-                        java.nio.file.Path seqDir = raw.getParent().resolve(fileName.substring(0, fileName.length() - 4));
-                        if (java.nio.file.Files.isDirectory(seqDir)) {
-                            targetDir = seqDir;
-                        }
-                    }
-                    if (targetDir == null) {
-                        targetDir = raw.getParent();
-                    }
-                }
-
-                if (targetDir == null && targetFile == null) {
-                    LOGGER.warn("[VideoExport] 无法解析输出目录: {}", trimmed);
+                ResolvedOutputTarget target = resolveOutputTarget(trimmed);
+                if (!target.isValid()) {
+                    LOGGER.warn("[VideoExport] 无法解析或找到输出目录: {}", trimmed);
+                    com.director.core.container.ContainerStatusFeedback.show("无法打开输出文件夹：路径不存在");
                     return;
                 }
-
-                String os = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
-                if (os.contains("win")) {
-                    if (targetFile != null) {
-                        new ProcessBuilder("explorer.exe", "/select," + targetFile.toString()).start();
-                    } else if (java.nio.file.Files.isDirectory(targetDir)) {
-                        new ProcessBuilder("explorer.exe", targetDir.toString()).start();
-                    } else {
-                        LOGGER.warn("[VideoExport] 输出目录不存在: {}", targetDir);
-                    }
-                } else if (os.contains("mac")) {
-                    if (targetFile != null) {
-                        new ProcessBuilder("open", "-R", targetFile.toString()).start();
-                    } else if (java.nio.file.Files.isDirectory(targetDir)) {
-                        new ProcessBuilder("open", targetDir.toString()).start();
-                    }
-                } else {
-                    java.nio.file.Path dir = targetDir != null ? targetDir : targetFile.getParent();
-                    if (dir != null && java.nio.file.Files.isDirectory(dir)) {
-                        new ProcessBuilder("xdg-open", dir.toString()).start();
-                    }
+                String os = System.getProperty("os.name", "");
+                java.util.List<String> command = buildOpenCommand(os, target);
+                if (command.isEmpty()) {
+                    LOGGER.warn("[VideoExport] 无法构建系统文件管理器命令: os={}, target={}", os, target);
+                    com.director.core.container.ContainerStatusFeedback.show("无法打开输出文件夹：当前系统不受支持");
+                    return;
+                }
+                Process process = new ProcessBuilder(command).start();
+                boolean isWindows = os.toLowerCase(java.util.Locale.ROOT).contains("win");
+                // Windows explorer.exe /select commonly exits with 1 even on success; check exit code on macOS/Linux.
+                if (!isWindows && process.waitFor(2, java.util.concurrent.TimeUnit.SECONDS) && process.exitValue() != 0) {
+                    LOGGER.warn("[VideoExport] 打开输出文件夹进程异常退出 (exit={}): {}", process.exitValue(), command);
+                    com.director.core.container.ContainerStatusFeedback.show("打开输出文件夹失败，请手动查看导出目录");
                 }
             } catch (Exception e) {
                 LOGGER.warn("[VideoExport] 打开输出文件夹失败: {}", trimmed, e);
+                com.director.core.container.ContainerStatusFeedback.show("打开输出文件夹失败：" + e.getMessage());
             }
         });
     }

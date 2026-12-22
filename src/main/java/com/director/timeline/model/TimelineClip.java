@@ -32,6 +32,7 @@ public class TimelineClip {
     private static final float MINIMUM_LENGTH = 0.05f; // 定义最小片段长度常量
     private static final float DEFAULT_POST_ANIMATION_FADE_END = 2.0f;
 
+    private UUID clipId = UUID.randomUUID();
     private String label;
     private float startTime;
     private float endTime;
@@ -87,6 +88,7 @@ public class TimelineClip {
      */
     public TimelineClip(TimelineClip other) {
         Objects.requireNonNull(other, "Source clip cannot be null");
+        this.clipId = UUID.randomUUID();
         this.label = other.label;
         this.startTime = other.startTime;
         this.endTime = other.endTime;
@@ -111,6 +113,7 @@ public class TimelineClip {
 
     public TimelineClip snapshot() {
         TimelineClip copy = new TimelineClip(this);
+        copy.clipId = this.clipId;
         copy.clipKeyframes.clear();
         for (var keyframe : clipKeyframes) copy.clipKeyframes.add(keyframe.snapshot());
         copy.animationConfig = animationConfig.snapshot();
@@ -119,6 +122,7 @@ public class TimelineClip {
 
     public void restoreStateFrom(TimelineClip source) {
         if (source == null || source == this) throw new IllegalArgumentException("A distinct clip snapshot is required");
+        clipId = source.clipId != null ? source.clipId : UUID.randomUUID();
         label = source.label;
         startTime = source.startTime;
         endTime = source.endTime;
@@ -269,6 +273,13 @@ public class TimelineClip {
     }
 
     // ========== Getters & Setters ==========
+
+    public UUID getClipId() { return clipId; }
+    public void setClipId(UUID clipId) {
+        if (clipId != null) {
+            this.clipId = clipId;
+        }
+    }
 
     public String getLabel() { return label; }
     public void setLabel(String label) { this.label = Objects.requireNonNull(label); }
