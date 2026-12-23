@@ -322,6 +322,7 @@ public final class ProjectWorldHandoffCoordinator {
             if (!journalDeleted) {
                 LOGGER.warn("[WorldHandoff] 恢复完成但清理磁盘恢复日志未成功 (dir={}, batchId={})",
                         journalDirToClean, batchIdToClean);
+                ContainerStatusFeedback.show("旧工程方块已恢复，但清理恢复日志文件失败（下次启动将幂等检查）");
             }
         }
         LOGGER.info("[WorldHandoff] 工程交接恢复完成，解除屏障激活新工程: handoffId={}, containers={}, blocks={}, conflicts={}, journalDeleted={}",

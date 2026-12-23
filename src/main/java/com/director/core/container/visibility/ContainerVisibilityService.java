@@ -1729,9 +1729,10 @@ public class ContainerVisibilityService {
                 store.capture(world, pos);
                 entry = store.get(pos);
             }
-            // R1-E3: 若权威 BlockEntity NBT 捕获失败（仍为 null），绝不删除真实方块！
+            // R1-E3 / F02: 若权威 BlockEntity NBT 捕获失败（仍为 null 或仍为不完整客户端快照），绝不删除真实方块！
             if (entry == null || entry.state == null
-                    || (current.hasBlockEntity() && entry.beNbt == null)) {
+                    || (current.hasBlockEntity() && (entry.beNbt == null
+                    || BlockEntityNbtIO.isPotentiallyIncompleteClientSnapshot(liveBe, entry.beNbt)))) {
                 LOGGER.warn("[Visibility] Refusing to hide block without a complete snapshot at {}", pos);
                 return TimelineVisibilityWork.ApplyResult.FAILED;
             }
@@ -2257,8 +2258,16 @@ public class ContainerVisibilityService {
                     if (targetId.equals(currentId) && entry.beNbt != null) {
                         net.minecraft.nbt.NbtCompound expectedBe = stripInternalTestKeys(entry.beNbt);
                         if (!expectedBe.isEmpty()) {
-                            net.minecraft.nbt.NbtCompound actualBe = testAccess.getBlockEntityNbt(levelKey, pos);
-                            if (actualBe != null && !actualBe.isEmpty() && !expectedBe.equals(actualBe)) {
+                            net.minecraft.nbt.NbtCompound actualBe = testAccess.captureAuthoritativeBlockEntityNbt(levelKey, pos);
+                            if (actualBe == null) {
+                                // F02: 无法读取当前方块实体 NBT -> 保守保护，绝不盲目覆盖已有方块实体！
+                                conflictSkipped++;
+                                completed++;
+                                conflictRecords.add(pos.toShortString() + ":无法读取当前方块实体NBT(保守保留)");
+                                LOGGER.warn("[Visibility] 交接恢复保守保护：{} 同方块类型但无法读取当前 BlockEntity NBT，跳过覆盖", pos);
+                                return;
+                            }
+                            if (!expectedBe.equals(actualBe)) {
                                 conflictSkipped++;
                                 completed++;
                                 conflictRecords.add(pos.toShortString() + ":方块实体NBT冲突");
@@ -2283,15 +2292,23 @@ public class ContainerVisibilityService {
                 }
                 if (currentState.equals(entry.state) && entry.beNbt != null) {
                     net.minecraft.block.entity.BlockEntity liveBe = world.getBlockEntity(pos);
-                    if (liveBe != null && !BlockEntityNbtIO.matches(world, liveBe, entry.beNbt)) {
+                    if (liveBe == null) {
+                        // F02: 同方块类型但无法取得 BlockEntity -> 保守保护，绝不盲目覆盖！
+                        conflictSkipped++;
+                        completed++;
+                        conflictRecords.add(pos.toShortString() + ":无法取得当前方块实体(保守保留)");
+                        LOGGER.warn("[Visibility] 交接恢复保守保护：{} 同方块类型但当前 BlockEntity 不可用，跳过覆盖", pos);
+                        return;
+                    }
+                    if (!BlockEntityNbtIO.matches(world, liveBe, entry.beNbt)) {
                         net.minecraft.nbt.NbtCompound liveNbt = BlockEntityNbtIO.capture(world, liveBe);
-                        if (liveNbt != null && !liveNbt.isEmpty()) {
-                            conflictSkipped++;
-                            completed++;
-                            conflictRecords.add(pos.toShortString() + ":方块实体NBT冲突");
-                            LOGGER.warn("[Visibility] 交接恢复冲突保护：{} 同方块类型但 BlockEntity NBT 已被用户修改，保留用户数据跳过覆盖", pos);
-                            return;
-                        }
+                        // F02: 无论是捕获返回 null（无法确认）还是已确认内容不同，均保守跳过覆盖！
+                        conflictSkipped++;
+                        completed++;
+                        String reasonTag = (liveNbt == null) ? "无法读取当前方块实体NBT(保守保留)" : "方块实体NBT冲突";
+                        conflictRecords.add(pos.toShortString() + ":" + reasonTag);
+                        LOGGER.warn("[Visibility] 交接恢复保护：{} {}，保留现有方块实体跳过覆盖", pos, reasonTag);
+                        return;
                     }
                 }
             }

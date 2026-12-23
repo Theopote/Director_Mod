@@ -40,6 +40,7 @@ public final class ProjectLoadTransaction {
     private static final Logger LOGGER = LoggerFactory.getLogger(ProjectLoadTransaction.class);
     private static final Gson GSON = new GsonBuilder().create();
     private static final AtomicBoolean TRANSACTION_ACTIVE = new AtomicBoolean(false);
+    private static final ThreadLocal<String> ACTIVE_RESET_BATCH_ID = new ThreadLocal<>();
 
     public static final String TX_DIR_NAME = ".tx";
     public static final String TX_JOURNAL_NAME = "pending_switch.json";
@@ -805,8 +806,71 @@ public final class ProjectLoadTransaction {
     }
 
     /**
-     * R1-C: 为新建工程（{@code TimelinePanel.resetWorkspace}）写入等价的持久化 COMMITTED 提交证明，
-     * 覆盖“新建工程已提交、但世界恢复日志从 PREPARED 晋升失败/崩溃”窗口。
+     * F01: 为新建工程（{@code TimelinePanel.resetWorkspace}）在清空磁盘前建立与工程切换等价的
+     * {@code IN_PROGRESS} 备份事务（含原 {@code timeline_model.json} SHA-256 备份与 {@code restoreBatchId}）。
+     * 若清空后、COMMITTED 写入前进程崩溃，重启时 {@link #recoverIncompleteTransaction(Path)} 可完整回滚原工程 A。
+     */
+    public static boolean beginResetTransaction(Path worldDirectorDir, String restoreBatchId) {
+        if (worldDirectorDir == null || restoreBatchId == null || restoreBatchId.isBlank()) {
+            return false;
+        }
+        Path dir = worldDirectorDir.toAbsolutePath().normalize();
+        if (hasUnresolvedTransaction(dir)) {
+            LOGGER.warn("[ProjectLoadTransaction] 存在未解决事务，拒绝新建工程覆盖 pending_switch.json: {}", dir);
+            return false;
+        }
+        try {
+            Path txDir = dir.resolve(TX_DIR_NAME);
+            Files.createDirectories(txDir);
+            Path timelineFile = dir.resolve("timeline_model.json");
+            Path timelineBak = txDir.resolve(TX_TIMELINE_BAK);
+            Path journalFile = txDir.resolve(TX_JOURNAL_NAME);
+
+            TransactionJournal j = new TransactionJournal();
+            j.schemaVersion = JOURNAL_SCHEMA_VERSION;
+            j.status = STATUS_IN_PROGRESS;
+            j.startedAt = Instant.now().toString();
+            j.sourceArchive = "new_project_reset";
+            j.timelineExisted = Files.isRegularFile(timelineFile);
+            j.containersExisted = false;
+            j.replaceContainers = false;
+            j.restoreBatchId = restoreBatchId;
+            if (Boolean.TRUE.equals(j.timelineExisted)) {
+                byte[] raw = Files.readAllBytes(timelineFile);
+                AtomicFileWriter.write(timelineBak, tmp -> Files.write(tmp, raw));
+                j.timelineBackupLength = (long) raw.length;
+                j.timelineBackupSha256 = sha256Hex(raw);
+            }
+            AtomicFileWriter.writeString(journalFile, GSON.toJson(j));
+            ACTIVE_RESET_BATCH_ID.set(restoreBatchId);
+            return true;
+        } catch (Exception e) {
+            LOGGER.warn("[ProjectLoadTransaction] 建立新建工程 IN_PROGRESS 恢复事务失败: {}", e.getMessage());
+            return false;
+        }
+    }
+
+    /** F01: 供 TimelineModelPersistence.resetProjectFile 区分“本线程新建工程自建的恢复事务”与外部未解决事务。 */
+    public static boolean hasUnresolvedTransactionExcludingOwnReset(Path worldDirectorDir) {
+        if (!hasUnresolvedTransaction(worldDirectorDir)) {
+            return false;
+        }
+        String ownBatchId = ACTIVE_RESET_BATCH_ID.get();
+        if (ownBatchId == null || ownBatchId.isBlank()) {
+            return true;
+        }
+        try {
+            Path journalFile = worldDirectorDir.toAbsolutePath().normalize().resolve(TX_DIR_NAME).resolve(TX_JOURNAL_NAME);
+            TransactionJournal existing = readAndValidateJournalFormat(journalFile);
+            return !ownBatchId.equals(existing.restoreBatchId);
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
+    /**
+     * R1-C / F01: 为新建工程（{@code TimelinePanel.resetWorkspace}）写入持久化 COMMITTED 提交证明，
+     * 仅在无其他未解决事务（或与当前 {@code restoreBatchId} 匹配）时覆盖，绝不破坏其他未解决事务。
      */
     public static boolean writeResetCommitProof(Path worldDirectorDir, String restoreBatchId) {
         if (worldDirectorDir == null || restoreBatchId == null || restoreBatchId.isBlank()) {
@@ -815,8 +879,21 @@ public final class ProjectLoadTransaction {
         try {
             Path dir = worldDirectorDir.toAbsolutePath().normalize();
             Path txDir = dir.resolve(TX_DIR_NAME);
-            Files.createDirectories(txDir);
             Path journalFile = txDir.resolve(TX_JOURNAL_NAME);
+            if (Files.exists(journalFile)) {
+                try {
+                    TransactionJournal existing = readAndValidateJournalFormat(journalFile);
+                    if (!STATUS_COMMITTED.equals(existing.status)
+                            && !restoreBatchId.equals(existing.restoreBatchId)) {
+                        LOGGER.warn("[ProjectLoadTransaction] 拒绝覆盖其他未解决事务的 pending_switch.json");
+                        return false;
+                    }
+                } catch (Exception unreadable) {
+                    LOGGER.warn("[ProjectLoadTransaction] 拒绝覆盖损坏的 pending_switch.json");
+                    return false;
+                }
+            }
+            Files.createDirectories(txDir);
             TransactionJournal j = new TransactionJournal();
             j.schemaVersion = JOURNAL_SCHEMA_VERSION;
             j.status = STATUS_COMMITTED;
@@ -827,19 +904,46 @@ public final class ProjectLoadTransaction {
             j.replaceContainers = true;
             j.restoreBatchId = restoreBatchId;
             AtomicFileWriter.writeString(journalFile, GSON.toJson(j));
+            ACTIVE_RESET_BATCH_ID.remove();
             return true;
         } catch (Exception e) {
+            ACTIVE_RESET_BATCH_ID.remove();
             LOGGER.warn("[ProjectLoadTransaction] 写入新建工程 COMMITTED 提交证明失败: {}", e.getMessage());
             return false;
         }
     }
 
-    /** R1-C: 新建工程恢复日志成功晋升后，安全清理仅用于提交证明的 pending_switch.json。 */
-    public static void clearResetCommitProof(Path worldDirectorDir) {
-        if (worldDirectorDir == null) return;
+    /** F01: 新建工程提交证明清理（校验 restoreBatchId 匹配，绝不误删其他批次的事务日志）。 */
+    public static boolean clearResetCommitProof(Path worldDirectorDir, String expectedRestoreBatchId) {
+        ACTIVE_RESET_BATCH_ID.remove();
+        if (worldDirectorDir == null) return false;
         Path dir = worldDirectorDir.toAbsolutePath().normalize();
         Path txDir = dir.resolve(TX_DIR_NAME);
-        cleanupTxFilesBestEffort(txDir.resolve(TX_JOURNAL_NAME), null, null, txDir);
+        Path journalFile = txDir.resolve(TX_JOURNAL_NAME);
+        if (!Files.exists(journalFile)) {
+            cleanupTxFilesBestEffort(null, txDir.resolve(TX_TIMELINE_BAK), null, txDir);
+            return true;
+        }
+        if (expectedRestoreBatchId != null && !expectedRestoreBatchId.isBlank()) {
+            try {
+                TransactionJournal existing = readAndValidateJournalFormat(journalFile);
+                if (!expectedRestoreBatchId.equals(existing.restoreBatchId)) {
+                    LOGGER.warn("[ProjectLoadTransaction] 跳过清理 pending_switch.json：batchId 不匹配 (actual={}, expected={})",
+                            existing.restoreBatchId, expectedRestoreBatchId);
+                    return false;
+                }
+            } catch (Exception e) {
+                LOGGER.warn("[ProjectLoadTransaction] 拒绝清理损坏的 pending_switch.json");
+                return false;
+            }
+        }
+        cleanupTxFilesBestEffort(journalFile, txDir.resolve(TX_TIMELINE_BAK), null, txDir);
+        return !Files.exists(journalFile);
+    }
+
+    /** 兼容旧重载。 */
+    public static void clearResetCommitProof(Path worldDirectorDir) {
+        clearResetCommitProof(worldDirectorDir, null);
     }
 
     /**

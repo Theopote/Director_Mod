@@ -2850,7 +2850,7 @@ public class TimelineModelPersistence {
     static boolean resetProjectFile(Path absoluteTarget, Path preResetBackupPath) {
         try {
             if (absoluteTarget.getParent() != null
-                    && com.director.persistence.ProjectLoadTransaction.hasUnresolvedTransaction(absoluteTarget.getParent())) {
+                    && com.director.persistence.ProjectLoadTransaction.hasUnresolvedTransactionExcludingOwnReset(absoluteTarget.getParent())) {
                 throw new IOException("存在未解决的工程切换恢复点，禁止重置主存档以保护恢复备份: "
                         + absoluteTarget.getParent().resolve(com.director.persistence.ProjectLoadTransaction.TX_DIR_NAME));
             }

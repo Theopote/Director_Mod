@@ -647,6 +647,14 @@ public class TimelinePanel extends AbstractPanel
                         com.director.persistence.WorldRestoreJournal.JournalState.PREPARED,
                         handoffDescriptors);
                 if (!preparedJournal.containers().isEmpty()) {
+                    if (!com.director.persistence.ProjectLoadTransaction.beginResetTransaction(worldDirectorDir, restoreBatchId)) {
+                        if (prevPlaying) model.setPlaying(true);
+                        com.director.persistence.ProjectWorldHandoffCoordinator.abortBeforeCommit(
+                                handoffId, "存在未解决工程事务或无法创建新建工程恢复备份");
+                        com.director.core.container.ContainerStatusFeedback.show(
+                                "新建工程失败：无法创建恢复点，已保留当前工程");
+                        return false;
+                    }
                     com.director.persistence.WorldRestoreJournal.save(worldDirectorDir, preparedJournal);
                     com.director.persistence.ProjectWorldHandoffCoordinator.attachJournal(
                             handoffId, worldDirectorDir, restoreBatchId);
@@ -659,6 +667,7 @@ public class TimelinePanel extends AbstractPanel
             if (!model.resetToEmpty()) {
                 if (worldDirectorDir != null && restoreBatchId != null) {
                     com.director.persistence.WorldRestoreJournal.deleteIfMatches(worldDirectorDir, restoreBatchId);
+                    com.director.persistence.ProjectLoadTransaction.clearResetCommitProof(worldDirectorDir, restoreBatchId);
                 }
                 if (prevPlaying) {
                     model.setPlaying(true);
@@ -673,15 +682,18 @@ public class TimelinePanel extends AbstractPanel
             com.director.persistence.ProjectWorldHandoffCoordinator.markFileTransactionCommitted(
                     handoffId, model.getProjectRevision());
             if (worldDirectorDir != null && preparedJournal != null) {
-                // R1-C: 先落盘 COMMITTED 提交证明，再晋升恢复日志；仅在晋升成功后才清理提交证明！
-                com.director.persistence.ProjectLoadTransaction.writeResetCommitProof(worldDirectorDir, restoreBatchId);
+                // R1-C / F01: 先落盘 COMMITTED 提交证明，再晋升恢复日志；仅在两者均成功后才清理提交证明！
+                boolean proofWritten = com.director.persistence.ProjectLoadTransaction.writeResetCommitProof(
+                        worldDirectorDir, restoreBatchId);
                 try {
                     com.director.persistence.WorldRestoreJournal.save(worldDirectorDir, preparedJournal.withState(
                             com.director.persistence.WorldRestoreJournal.JournalState.COMMITTED_PENDING_RESTORE, 0, 0, null));
-                    com.director.persistence.ProjectLoadTransaction.clearResetCommitProof(worldDirectorDir);
+                    if (proofWritten) {
+                        com.director.persistence.ProjectLoadTransaction.clearResetCommitProof(worldDirectorDir, restoreBatchId);
+                    }
                 } catch (Exception promoteErr) {
-                    LOGGER.warn("[TimelinePanel] 新建工程恢复日志晋升失败，保留 COMMITTED 提交证明待重启恢复: {}",
-                            promoteErr.getMessage());
+                    LOGGER.warn("[TimelinePanel] 新建工程恢复日志晋升失败，保留 COMMITTED 提交证明待重启恢复 (proofWritten={}): {}",
+                            proofWritten, promoteErr.getMessage());
                 }
             }
             // 新建工程后解绑旧 .director 工程包，防止后续 Ctrl+S 覆盖之前的工程文件
@@ -698,6 +710,7 @@ public class TimelinePanel extends AbstractPanel
             if (!committedReset) {
                 if (worldDirectorDir != null && restoreBatchId != null) {
                     com.director.persistence.WorldRestoreJournal.deleteIfMatches(worldDirectorDir, restoreBatchId);
+                    com.director.persistence.ProjectLoadTransaction.clearResetCommitProof(worldDirectorDir, restoreBatchId);
                 }
                 if (prevPlaying) {
                     try {
