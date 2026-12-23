@@ -160,11 +160,13 @@ public final class ActorTrackPropertyAdapter implements IPropertyAdapter<Timelin
 
         if (ImGui.button(label + "##actorTrackCreate" + kind, -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
             var service = ActorTrackClipAuthoringService.getInstance();
+            var model = DirectorServices.get().containerTimeline().getTimelineModel();
             var clip = service.createClip(track, kind, ActionBrushState.get());
             if (clip == null) {
                 createNotice.show(track, InlineNotice.Level.WARNING, refusalText(service.lastRefusal()));
             } else {
                 createNotice.clear();
+                service.focusCreatedInterval(model, clip);
             }
             return clip != null;
         }

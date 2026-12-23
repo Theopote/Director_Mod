@@ -28,9 +28,11 @@ public final class ActorRootKeyPropertyUI {
     private static void render(TimelineModel model,Selection s) {
         ImGui.text(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.key_inspector.root_title", s.keys().size()));ImGui.textWrapped(s.owner().getName()+" · "+s.clip().getName());
         if (com.director.ui.properties.actor.ActorPropertyBreadcrumb.render(s.owner(), s.clip(), null,
-                List.of("Root", s.keys().size() == 1
+                List.of(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.key_inspector.crumb_root"),
+                        s.keys().size() == 1
                         ? String.format(java.util.Locale.ROOT, "%.3fs", s.keys().getFirst().getTime())
-                        : s.keys().size() + " keys"))) return;
+                        : com.director.i18n.ActorPropertyAdapterI18n.tr(
+                                "gui.director.actor.key_inspector.crumb_keys", s.keys().size())))) return;
         ImGui.textWrapped(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.key_inspector.root_hint"));
         if(ImGui.button(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.key_inspector.back"))) {
             ActorRootTimelineRows.leaveInspection();model.selectItem(s.clip().getTimelineClip(),false);

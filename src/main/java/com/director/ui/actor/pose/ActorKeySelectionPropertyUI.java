@@ -27,7 +27,8 @@ public final class ActorKeySelectionPropertyUI {
         var keyDetail = state.keys().size() == 1
                 ? List.of(state.keys().getFirst().boneId(), state.keys().getFirst().channel().name(),
                     String.format(Locale.ROOT, "%.3fs", state.keys().getFirst().time()))
-                : List.of(state.keys().size() + " keys");
+                : List.of(com.director.i18n.ActorPropertyAdapterI18n.tr(
+                        "gui.director.actor.key_inspector.crumb_keys", state.keys().size()));
         if (com.director.ui.properties.actor.ActorPropertyBreadcrumb.render(
                 state.owner(), state.clip(), state.asset().id(), keyDetail)) return true;
         ImGui.textWrapped(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.key_inspector.bone_hint"));
@@ -63,15 +64,17 @@ public final class ActorKeySelectionPropertyUI {
             }
             ImGui.text(key.boneId()+" · "+key.channel());
             ImGui.beginDisabled(!writable);
-            ImGui.inputFloat3(key.channel()==ActorAnimationAuthoringService.Channel.ROTATION?"局部旋转 XYZ（度）":"局部 XYZ",value);
+            ImGui.inputFloat3(com.director.i18n.ActorPropertyAdapterI18n.tr(key.channel()==ActorAnimationAuthoringService.Channel.ROTATION
+                    ? "gui.director.actor.key_inspector.local_rotation" : "gui.director.actor.key_inspector.local_xyz"), value);
             if(ImGui.button(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.key_inspector.bone_apply"))) {
                 Object next=key.channel()==ActorAnimationAuthoringService.Channel.ROTATION
                     ?new Quaternionf().rotationXYZ((float)Math.toRadians(value[0]),(float)Math.toRadians(value[1]),(float)Math.toRadians(value[2]))
                     :new Vector3f(value);
-                message=ActorAnimationAuthoringService.setValue(context,key,next)?"已应用，可撤销。":"数值无效或目标已变化。";
+                message=com.director.i18n.ActorPropertyAdapterI18n.tr(ActorAnimationAuthoringService.setValue(context,key,next)
+                        ? "gui.director.actor.key_inspector.applied_undo" : "gui.director.actor.key_inspector.rejected_value");
             }
             ImGui.endDisabled();
-        } else ImGui.textWrapped("多选键可整组调整时间或插值；不同部位的局部值不作隐式合并。");
+        } else ImGui.textWrapped(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.key_inspector.multi_hint"));
         ImGui.beginDisabled(!writable);
         if(ImGui.button(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.key_inspector.bone_delete"))) {
             if(ActorAnimationAuthoringService.delete(context,state.keys()))

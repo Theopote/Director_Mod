@@ -106,6 +106,11 @@ public final class PropertyContextService {
         }
     }
 
+    /** Drops an explicit identity or group page without forcing {@link #clear()}. */
+    public void releaseActorInspection() {
+        actorInspection = null;
+    }
+
     /**
      * Drops identity inspection when it refers to {@code actorId}, without forcing {@link #clear()}.
      * Used when deleting an unselected actor that still owns the property target.

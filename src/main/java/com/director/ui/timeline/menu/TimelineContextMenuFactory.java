@@ -41,7 +41,6 @@ import com.director.timeline.model.entity.ActorRelationClip;
 import com.director.timeline.model.entity.EntityAnimationClip;
 import com.director.timeline.model.entity.EntityClip;
 import com.director.timeline.model.entity.EntityDespawnClip;
-import com.director.timeline.model.entity.EntityLookAtClip;
 import com.director.ui.actor.track.ActorTrackClipAuthoringService;
 import com.director.ui.actor.track.ActorTrackClipKind;
 import com.director.timeline.model.entity.EntitySpawnClip;
@@ -826,10 +825,14 @@ public class TimelineContextMenuFactory {
                             track,
                             new WeatherKeyframe(tr(DirectorLang.Timeline.DefaultNames.WEATHER_AT, formatTime(time)), time)))
                 .end();
-            case ACTOR -> builder
+            case ACTOR -> {
+                var authoring = ActorTrackClipAuthoringService.getInstance();
+                String blockKey = authoring.creationBlockReason(model, track);
+                String block = blockKey == null ? null : com.director.i18n.ActorPropertyAdapterI18n.tr(blockKey);
+                builder
                         .item(tr(DirectorLang.Timeline.ContextMenu.ENTITY_TRANSFORM),
-                                () -> ActorTrackClipAuthoringService.getInstance().openTransformInspector(model, track),
-                                null, ActorTrackClipAuthoringService.getInstance().canOpenTransformInspector(model, track))
+                                () -> authoring.openTransformInspector(model, track),
+                                null, authoring.canOpenTransformInspector(model, track))
                         .submenu(tr(DirectorLang.Timeline.ContextMenu.CREATE_ENTITY_CLIP_SUBMENU))
                             .item(tr("gui.director.actor.spawn_edit.create", (int) EntitySpawnClip.DEFAULT_DURATION_SECONDS), () -> {
                                 float currentTime = model.getCurrentTime();
@@ -838,14 +841,14 @@ public class TimelineContextMenuFactory {
                                         tr(DirectorLang.Timeline.DefaultNames.ENTITY_SPAWN), currentTime,
                                         currentTime + EntitySpawnClip.DEFAULT_DURATION_SECONDS);
                                 addEntityClip(track, clip);
-                            })
+                            }, null, block)
                             .item(tr(DirectorLang.Timeline.ContextMenu.ENTITY_ANIMATION), () -> {
                                 float currentTime = model.getCurrentTime();
                                 EntityAnimationClip clip =
                                     new EntityAnimationClip(
                                         tr(DirectorLang.Timeline.DefaultNames.ENTITY_ANIMATION), currentTime, currentTime + 2.0f);
                                 addEntityClip(track, clip);
-                            })
+                            }, null, block)
                             .separator()
                             .item(tr(DirectorLang.Timeline.ContextMenu.ENTITY_ACTION), () -> {
                                 float currentTime = model.getCurrentTime();
@@ -853,23 +856,18 @@ public class TimelineContextMenuFactory {
                                     new EntityActionClip(
                                         tr(DirectorLang.Timeline.DefaultNames.ENTITY_ACTION), currentTime, currentTime + 0.5f);
                                 addEntityClip(track, clip);
-                            })
+                            }, null, block)
                             .item(tr(DirectorLang.Timeline.ContextMenu.ENTITY_STATE), () ->
-                                    createAuthoredActorClip(track, ActorTrackClipKind.STATE))
-                            .item(tr(DirectorLang.Timeline.ContextMenu.ENTITY_LOOK_AT), () -> {
-                                float currentTime = model.getCurrentTime();
-                                EntityLookAtClip clip =
-                                    new EntityLookAtClip(
-                                        tr(DirectorLang.Timeline.DefaultNames.ENTITY_LOOK_AT), currentTime, currentTime + 2.0f);
-                                addEntityClip(track, clip);
-                            })
+                                    createAuthoredActorClip(track, ActorTrackClipKind.STATE), null, block)
+                            .item(tr("gui.director.properties.adapter.timeline.track.actor_clip_look_at"), () ->
+                                    createAuthoredActorClip(track, ActorTrackClipKind.LOOK_AT_CAMERA), null, block)
                             .item(tr(DirectorLang.Timeline.ContextMenu.ENTITY_DESPAWN), () -> {
                                 float currentTime = model.getCurrentTime();
                                 EntityDespawnClip clip =
                                     new EntityDespawnClip(
                                         tr(DirectorLang.Timeline.DefaultNames.ENTITY_DESPAWN), currentTime, currentTime + 1.0f);
                                 addEntityClip(track, clip);
-                            })
+                            }, null, block)
                             .separator()
                             .item(tr(DirectorLang.Timeline.ContextMenu.ACTOR_RELATION), () -> {
                                 float currentTime = model.getCurrentTime();
@@ -877,8 +875,9 @@ public class TimelineContextMenuFactory {
                                     new ActorRelationClip(
                                         tr(DirectorLang.Timeline.DefaultNames.ACTOR_RELATION), currentTime, currentTime + 2.0f);
                                 addEntityClip(track, clip);
-                            })
+                            }, null, block)
                         .end();
+            }
             default -> { /* no-op */ }
         }
     }
@@ -985,16 +984,38 @@ public class TimelineContextMenuFactory {
 
     private void createAuthoredActorClip(TimelineTrack track, ActorTrackClipKind kind) {
         var service = ActorTrackClipAuthoringService.getInstance();
-        if (service.createClip(model, track, kind, null) == null) {
-            LOGGER.warn("[TimelineContextMenuFactory] 未创建演员片段 {}: {}", kind, service.lastRefusal());
+        var clip = service.createClip(model, track, kind, null);
+        if (clip == null) {
+            notifyActorClipRefusal(service.lastRefusal());
+            return;
         }
+        service.focusCreatedInterval(model, clip);
     }
 
     private void addEntityClip(TimelineTrack track, EntityClip clip) {
         if (track == null || clip == null) {
             return;
         }
+        String blocked = ActorTrackClipAuthoringService.getInstance().creationBlockReason(model, track);
+        if (blocked != null) {
+            notifyActorClipRefusal(blocked);
+            return;
+        }
         commandHistory.executeCommand(new AddEntityClipCommand(model, track, clip));
+        var wrapper = clip.getTimelineClip();
+        if (DirectorServices.isInitialized() && wrapper != null && track.getClips().contains(wrapper)) {
+            model.selectItem(wrapper, false);
+            DirectorServices.get().uiSelection().selectClip(clip);
+        }
+    }
+
+    private void notifyActorClipRefusal(String key) {
+        LOGGER.warn("[TimelineContextMenuFactory] 未创建演员片段: {}", key);
+        if (!DirectorServices.isInitialized() || key == null || key.isBlank()) return;
+        var client = net.minecraft.client.MinecraftClient.getInstance();
+        if (client == null || client.player == null) return;
+        client.player.sendMessage(net.minecraft.text.Text.literal(
+                com.director.i18n.ActorPropertyAdapterI18n.tr(key)), false);
     }
 
     /**

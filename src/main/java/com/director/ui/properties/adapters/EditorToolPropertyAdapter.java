@@ -120,7 +120,7 @@ public final class EditorToolPropertyAdapter implements IPropertyAdapter<EditorT
         Actor actor = resolveSelectedActor();
         String unavailable = actorToolUnavailableReason(tool, actor);
         if (!unavailable.isEmpty()) {
-            InlineNotice.draw(InlineNotice.Level.WARNING, "只读：" + unavailable);
+            InlineNotice.draw(InlineNotice.Level.WARNING, unavailable);
             ImGui.separator();
         }
         if (Card.begin("editor_tool.current_actor", ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.ToolEditor.CURRENT_ACTOR))) {
@@ -138,6 +138,7 @@ public final class EditorToolPropertyAdapter implements IPropertyAdapter<EditorT
         }
         Card.end();
 
+        ImGui.beginDisabled(!unavailable.isEmpty());
         if (actor != null && actor.getRigProfile() != null) {
             if (ImGui.treeNode(net.minecraft.client.resource.language.I18n.translate("gui.director.actor.authoring.style"))) {
             if (RigProfileStylePropertyUI.render(actor)) {
@@ -166,32 +167,33 @@ public final class EditorToolPropertyAdapter implements IPropertyAdapter<EditorT
                 renderTransformHint();
             }
         }
+        ImGui.endDisabled();
     }
 
     private String actorToolUnavailableReason(EditorTool tool, Actor actor) {
         var model = DirectorServices.get().containerTimeline().getTimelineModel();
-        if (model == null) return "未打开时间线工程。";
-        if (model.isPlaying()) return "正在播放。请先暂停。";
-        if (model.isScrubbing()) return "正在拖动播放头。";
+        if (model == null) return tr("gui.director.actor.tool.no_timeline");
+        if (model.isPlaying()) return tr("gui.director.actor.tool.playing");
+        if (model.isScrubbing()) return tr("gui.director.actor.tool.scrubbing");
         if (actor == null) return "";
         com.director.timeline.model.TimelineTrack owner;
         try {
             owner = com.director.ui.actor.pose.ActorAnimationAssetEditing.resolveActorTrack(model, actor.getActorId());
         } catch (IllegalArgumentException unavailable) {
-            return "演员没有唯一绑定轨道。";
+            return tr("gui.director.actor.tool.ambiguous_track");
         }
-        if (owner.isLocked()) return "演员轨道已锁定。";
-        if (owner.isMuted()) return "演员轨道已静音。";
+        if (owner.isLocked()) return tr("gui.director.actor.tool.locked");
+        if (owner.isMuted()) return tr("gui.director.actor.tool.muted");
         if (ToolRegistry.ACTOR_POSE_TOOL_ID.equals(tool.id())
                 && !com.director.actor.ActorCapabilities.of(actor).editableBones())
-            return "当前演员没有可编辑骨架。";
+            return tr("gui.director.actor.tool.no_bones");
         if (ToolRegistry.isActorTransformGizmoToolId(tool.id())
                 && com.director.actor.preview.ActorPreviewManager.getInstance()
                     .getPreview(actor.getActorId()) == null)
-            return "演员预览当前不可用。";
+            return tr("gui.director.actor.tool.no_preview");
         if (ToolRegistry.ACTOR_PATH_TOOL_ID.equals(tool.id())
                 && com.director.ui.actor.path.ActorPathController.getInstance().isReadOnly())
-            return "路径当前不可编辑。";
+            return tr("gui.director.actor.tool.path_readonly");
         return "";
     }
 
@@ -513,7 +515,9 @@ public final class EditorToolPropertyAdapter implements IPropertyAdapter<EditorT
                 clip.setLeftArmPitch((float)Math.toRadians(poseLeftArmDeg.get()));clip.setRightArmPitch((float)Math.toRadians(poseRightArmDeg.get()));
                 clip.setLeftLegPitch((float)Math.toRadians(poseLeftLegDeg.get()));clip.setRightLegPitch((float)Math.toRadians(poseRightLegDeg.get()));
             });
-            actionCreationError=created==null?refusal(com.director.ui.actor.track.ActorTrackClipAuthoringService.getInstance().lastRefusal()):"";
+            var authoring = com.director.ui.actor.track.ActorTrackClipAuthoringService.getInstance();
+            actionCreationError=created==null?refusal(authoring.lastRefusal()):"";
+            if (created != null) authoring.focusCreatedInterval(model, created);
         } catch(RuntimeException failure){actionCreationError=failure.getMessage();}
     }
 
@@ -523,8 +527,10 @@ public final class EditorToolPropertyAdapter implements IPropertyAdapter<EditorT
         var model=DirectorServices.get().containerTimeline().getTimelineModel();
         try {
             var owner=com.director.ui.actor.pose.ActorAnimationAssetEditing.resolveActorTrack(model,actor.getActorId());
-            var created=com.director.ui.actor.track.ActorTrackClipAuthoringService.getInstance().createAction(model,owner,action,actionDuration.get(),actionIntensity.get(),actionLoop.get());
-            actionCreationError=created==null?refusal(com.director.ui.actor.track.ActorTrackClipAuthoringService.getInstance().lastRefusal()):"";
+            var authoring=com.director.ui.actor.track.ActorTrackClipAuthoringService.getInstance();
+            var created=authoring.createAction(model,owner,action,actionDuration.get(),actionIntensity.get(),actionLoop.get());
+            actionCreationError=created==null?refusal(authoring.lastRefusal()):"";
+            if (created != null) authoring.focusCreatedInterval(model, created);
         } catch(RuntimeException failure) {actionCreationError=failure.getMessage();}
     }
 

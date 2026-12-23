@@ -79,7 +79,6 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
     private java.util.UUID incompatibleTypeActor;
     
     private static final Logger LOGGER = LoggerFactory.getLogger(ActorProjectPropertyAdapter.class);
-    private static final float DEFAULT_CLIP_DURATION = 5.0f;
     
     // UI state
     private UUID selectedActorId;
@@ -99,6 +98,7 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
     private final ImString bbModelRigId = new ImString("", 256);
     private final ImString bbModelModelId = new ImString("", 256);
     private String bbModelImportMessage = "";
+    private String skinStatusMessage = "";
     private final ImFloat groupActionDuration = new ImFloat(2.0f);
     private final ImFloat groupPresetDuration = new ImFloat(2.0f);
     private final imgui.type.ImBoolean groupPresetLoop = new imgui.type.ImBoolean(false);
@@ -218,7 +218,7 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
                 return false;
             }
         
-            PropertyRow.label("搜索演员");
+            PropertyRow.label(ActorPropertyAdapterI18n.tr("gui.director.actor.browser.search"));
             boolean hasQuery = !actorSearch.get().isEmpty();
             float clearBtnSize = UITheme.Spacing.BUTTON_HEIGHT;
             float spx = ImGui.getStyle().getItemSpacing().x;
@@ -230,12 +230,14 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
                     actorSearch.set("");
                 }
                 if (ImGui.isItemHovered()) {
-                    ImGui.setTooltip("清空搜索");
+                    ImGui.setTooltip(ActorPropertyAdapterI18n.tr("gui.director.actor.browser.clear_search"));
                 }
             }
-            PropertyRow.field("类型筛选");
-            if (ImGui.beginCombo("##actorTypeFilter", actorTypeFilter == null ? "全部类型" : ActorPropertyAdapterI18n.actorTypeLabel(actorTypeFilter))) {
-                if (ImGui.selectable("全部类型", actorTypeFilter == null)) actorTypeFilter = null;
+            PropertyRow.field(ActorPropertyAdapterI18n.tr("gui.director.actor.browser.type_filter"));
+            if (ImGui.beginCombo("##actorTypeFilter", actorTypeFilter == null
+                    ? ActorPropertyAdapterI18n.tr("gui.director.actor.browser.all_types")
+                    : ActorPropertyAdapterI18n.actorTypeLabel(actorTypeFilter))) {
+                if (ImGui.selectable(ActorPropertyAdapterI18n.tr("gui.director.actor.browser.all_types"), actorTypeFilter == null)) actorTypeFilter = null;
                 for (var type : ActorType.values()) {
                     if (ImGui.selectable(ActorPropertyAdapterI18n.actorTypeLabel(type), type == actorTypeFilter)) actorTypeFilter = type;
                 }
@@ -245,7 +247,10 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
             var filtered = actors.stream().filter(actor -> actorTypeFilter == null || actor.getType() == actorTypeFilter)
                     .filter(actor -> (actor.getName() + " (" + ActorPropertyAdapterI18n.actorTypeLabel(actor.getType()) + ")")
                             .toLowerCase(java.util.Locale.ROOT).contains(query)).toList();
-            if (filtered.isEmpty()) { ImGui.textDisabled("没有匹配的演员"); return false; }
+            if (filtered.isEmpty()) {
+                ImGui.textDisabled(ActorPropertyAdapterI18n.tr("gui.director.actor.browser.no_match"));
+                return false;
+            }
             ImGui.beginChild("##actorBrowserRows", 0, Math.clamp(ImGui.getContentRegionAvailY() * .6f, UITheme.scaled(100f), UITheme.scaled(320f)), true);
             try {
                 imgui.ImGuiListClipper.forEach(filtered.size(), new imgui.callback.ImListClipperCallback() {
@@ -253,7 +258,7 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
                         Actor actor = filtered.get(index);
                         String label = actor.getName() + " (" + ActorPropertyAdapterI18n.actorTypeLabel(actor.getType()) + ")";
                 ImGui.pushID(actor.getActorId().toString());
-                String placeLabel = ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.ADD_APPEARANCE);
+                String placeLabel = ActorPropertyAdapterI18n.tr("gui.director.actor.identity.place_world");
                 float buttonWidth = ImGui.calcTextSize(placeLabel).x + ImGui.getStyle().getFramePaddingX() * 2;
                 float rowWidth = Math.max(30, ImGui.getContentRegionAvailX() - buttonWidth - ImGui.getStyle().getItemSpacingX());
                 if (ImGui.selectable(label + "###actorRow", actor.getActorId().equals(selectedActorId), 0, rowWidth, 0)) selectActor(actor);
@@ -268,8 +273,14 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
                     ImGui.endPopup();
                 }
                 ImGui.sameLine();
+                String placeBlocked = sceneEditBlockReason();
+                ImGui.beginDisabled(placeBlocked != null);
                 if (ImGui.smallButton(placeLabel)) ActorSelectionHub.beginPlace(actor);
-                if (ImGui.isItemHovered()) ImGui.setTooltip(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.PLACE_TOOLTIP));
+                ImGui.endDisabled();
+                if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                    ImGui.setTooltip(placeBlocked != null ? placeBlocked
+                            : ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.PLACE_TOOLTIP));
+                }
                 ImGui.popID();
                     }
                 });
@@ -295,8 +306,7 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
                 String label=ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.GROUP_LABEL_FMT,group.getName(),group.size());
                 boolean selected=com.director.ui.properties.PropertyContextService.get().getActorInspection()==group;
                 if(ImGui.selectable(label+"##groupRow",selected)) {
-                    ActorSelectionHub.clearSelection();
-                    DirectorServices.get().uiSelection().setCurrentSelection(group);
+                    ActorSelectionHub.cancelPlace();
                     com.director.ui.properties.PropertyContextService.get().inspectActorObject(group);
                 }
                 ImGui.popID();
@@ -622,6 +632,8 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
             nameDraftActorId = actor.getActorId();
             nameDraftSource = actor.getName();
             editingActorName.set(nameDraftSource);
+            bbModelImportMessage = "";
+            skinStatusMessage = "";
         }
         PropertyRow.field(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.NAME));
         ImGui.inputText("##actor_project_name", editingActorName);
@@ -704,26 +716,33 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
 
         // Scene operations — one primary entry each; placement mode as secondary option
         if (Card.begin("actor.scene", ActorPropertyAdapterI18n.tr("gui.director.actor.identity.section_scene"))) {
-            if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.ADD_APPEARANCE) + "##addAppearancePrimary")) {
+            String sceneBlocked = sceneEditBlockReason();
+            ImGui.beginDisabled(sceneBlocked != null);
+            if (ImGui.button(ActorPropertyAdapterI18n.tr("gui.director.actor.identity.add_at_camera") + "##addAppearancePrimary")) {
                 placeActorAtCamera(actor);
             }
-            if (ImGui.isItemHovered()) {
-                ImGui.setTooltip(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.PLACE_TOOLTIP));
+            if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                ImGui.setTooltip(sceneBlocked != null ? sceneBlocked
+                        : ActorPropertyAdapterI18n.tr("gui.director.actor.identity.add_at_camera_tip"));
             }
             ImGui.sameLine();
             if (ImGui.smallButton(ActorPropertyAdapterI18n.tr("gui.director.actor.identity.place_world") + "##beginPlaceWorld")) {
                 ActorSelectionHub.beginPlace(actor);
             }
-            if (ImGui.isItemHovered()) {
-                ImGui.setTooltip(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.ADD_APPEARANCE_TIP));
+            if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                ImGui.setTooltip(sceneBlocked != null ? sceneBlocked
+                        : ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.ADD_APPEARANCE_TIP));
             }
 
             if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.RELOCATE) + "##relocatePrimary")) {
                 relocateActorAtCamera(actor);
             }
-            if (ImGui.isItemHovered()) {
-                ImGui.setTooltip(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.RELOCATE_AT_CAMERA));
+            if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                ImGui.setTooltip(sceneBlocked != null ? sceneBlocked
+                        : ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.RELOCATE_AT_CAMERA));
             }
+            ImGui.endDisabled();
+            if (sceneBlocked != null) InlineNotice.drawReason(sceneBlocked);
 
             String placementSuccess = com.director.ui.actor.placement.ActorPlacementEditing.success(actor.getActorId());
             if (!placementSuccess.isBlank()) {
@@ -955,6 +974,7 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
                 ImGui.textWrapped(ActorPropertyAdapterI18n.tr("gui.director.actor.identity.limb_hint"));
             }
 
+            if (!skinStatusMessage.isEmpty()) ImGui.textWrapped(skinStatusMessage);
             if (!skinPreview && actor.getSkinFileName() == null) {
                 return modified;
             }
@@ -972,7 +992,9 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
                             com.director.ui.actor.ActorProjectEditing.appearance(timeline, registry, actor, com.director.ui.actor.ActorProjectEditing.Appearance.capture(actor).withSkin(relative), () -> ActorSkinTextureManager.invalidate(actor.getActorId()));
                             modified = true;
                         }
+                        skinStatusMessage = "";
                     } catch (Exception e) {
+                        skinStatusMessage = ActorPropertyAdapterI18n.tr("gui.director.actor.identity.skin_import_failed");
                         LOGGER.warn("[ActorProjectPropertyAdapter] 导入皮肤失败: {}", chosen, e);
                     }
                 }
@@ -1055,32 +1077,33 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
     // Selection handling
     // =========================================================
     
-    /**
-     * 名单点击只切换当前演员。已打开姿态工具时保留工具和同一演员的草稿。
-     */
+    /** Row click keeps the active tool, or shows the actor track when no tool is active. */
     private void selectActor(Actor actor) {
         if (actor == null) {
             selectedActorId = null;
             return;
         }
-        ActorSelectionHub.selectActor(actor.getActorId());
         this.selectedActorId = actor.getActorId();
-        // Identity properties: inspect Actor. Do not demote SM to TRACK (that clears identity context).
-        // Track association/highlight is owned by ActorSelectionHub.selectActor — do not call
-        // model.selectItem again (duplicate events / clip demotion risk; UX1-R03).
-        com.director.ui.properties.PropertyContextService.get().inspectActorObject(actor);
+        com.director.ui.actor.selection.ActorListInteraction.selectRow(actor);
         LOGGER.debug("[ActorProjectPropertyAdapter] Selected actor in panel: {}", actor.getActorId());
     }
 
-    /** 身份卡只从「编辑」、新建演员或轨道页「查看演员」进入。 */
+    /** Identity card: row menu Edit, after create/clone, and the track page View Actor button. */
     private void editActor(Actor actor) {
         if (actor == null) {
             selectedActorId = null;
             return;
         }
-        ActorSelectionHub.selectActor(actor.getActorId());
         this.selectedActorId = actor.getActorId();
-        com.director.ui.properties.PropertyContextService.get().inspectActorObject(actor);
+        com.director.ui.actor.selection.ActorListInteraction.edit(actor);
+    }
+
+    private static String sceneEditBlockReason() {
+        var timeline = DirectorServices.get().containerTimeline().getTimelineModel();
+        if (timeline == null) return ActorPropertyAdapterI18n.tr("gui.director.actor.track.create_no_project");
+        if (timeline.isPlaying() || timeline.isScrubbing())
+            return ActorPropertyAdapterI18n.tr("gui.director.actor.track.create_busy");
+        return null;
     }
     
     // =========================================================
@@ -1177,122 +1200,6 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
     // =========================================================
     // Create Actor and Track（原子性操作）
     // =========================================================
-    
-    /**
-     * 生成唯一的演员名称（检查演员和轨道名称）
-     *
-     * @param baseName 基础名称
-     * @param actorRegistry ActorRegistry
-     * @param timelineModel TimelineModel
-     * @return 唯一的名称
-     */
-    private String generateUniqueActorName(String baseName, ActorRegistry actorRegistry, TimelineModel timelineModel) {
-        if (baseName == null || baseName.isBlank()) {
-            baseName = "Actor";
-        }
-        String trimmed = baseName.trim();
-        String candidate = trimmed;
-        int index = 1;
-
-        // 检查名称是否已存在（检查演员和轨道）
-        while (isNameTaken(candidate, actorRegistry, timelineModel)) {
-            candidate = trimmed + index;
-            index++;
-        }
-
-        return candidate;
-    }
-
-    /**
-     * 检查名称是否已被使用（检查演员和轨道）
-     *
-     * @param name 名称
-     * @param actorRegistry ActorRegistry
-     * @param timelineModel TimelineModel
-     * @return 如果名称已被使用则返回 true
-     */
-    private boolean isNameTaken(String name, ActorRegistry actorRegistry, TimelineModel timelineModel) {
-        // 检查演员名称
-        if (actorRegistry.hasActorWithName(name)) {
-            return true;
-        }
-
-        // 检查轨道名称（特别是演员轨道）
-        if (timelineModel != null) {
-            for (TimelineTrack track : timelineModel.getTracks()) {
-                if (track != null && name.equals(track.getName())) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * 创建 Actor 和 Track（原子性操作）
-     * <p>与 ActorSelectorPanel.createActorAndTrack() 保持一致
-     *
-     * @param actorName Actor 名称
-     * @param actorType Actor 类型
-     */
-    private void createActorAndTrack(String actorName, ActorType actorType) {
-        ActorRegistry actorRegistry = ActorRegistryManager.getInstance();
-        TimelineModel timelineModel = DirectorServices.get().containerTimeline().getTimelineModel();
-
-        try {
-            // 0️⃣ 生成唯一的名称
-            String uniqueName = generateUniqueActorName(actorName, actorRegistry, timelineModel);
-
-            // 1️⃣ Create Actor
-            Actor actor = actorRegistry.createActor(uniqueName, actorType);
-            ActorRef ref = new ActorRef(actor.getActorId());
-
-            // 2️⃣ Create ActorTrack
-            ActorTrack actorTrack = new ActorTrack();
-            actorTrack.setActorRef(ref);
-            actorTrack.setDisplayName(actor.getName());
-
-            // 3️⃣ Create TimelineTrack with ActorTrack payload
-            if (timelineModel == null) {
-                LOGGER.warn("[ActorProjectPropertyAdapter] TimelineModel 未初始化，无法创建 Track");
-                // 即使没有 TimelineModel，也打开新建演员的身份卡
-                editActor(actor);
-                return;
-            }
-
-            // 使用唯一的名称创建轨道
-            TimelineTrack timelineTrack = new TimelineTrack(uniqueName, TrackType.ACTOR);
-            timelineTrack.setActorTrackPayload(actorTrack);
-
-            // 4️⃣ Add to TimelineModel
-            timelineModel.addTrack(timelineTrack);
-
-            // 5️⃣ Insert SpawnClip at current time
-            float currentTime = timelineModel.getCurrentTime();
-            EntitySpawnClip spawnClip = new EntitySpawnClip(
-                    "Spawn",
-                    currentTime,
-                    currentTime + DEFAULT_CLIP_DURATION
-            );
-            spawnClip.setVisibleOnSpawn(true);
-            actorTrack.addClip(spawnClip);
-            EntityTimelineClip timelineClip = new EntityTimelineClip(spawnClip, actorTrack.getColorRgba());
-            timelineTrack.addClip(timelineClip);
-
-            // 6️⃣ Mark model as dirty (trigger save)
-            timelineModel.markDirty();
-
-            // 新建演员后打开身份卡，而不是只高亮名单。
-            editActor(actor);
-
-            LOGGER.info("[ActorProjectPropertyAdapter] 成功创建 Actor: {} ({}), ActorTrack 已添加到时间线",
-                    actor.getName(), actorType);
-        } catch (Exception e) {
-            LOGGER.error("[ActorProjectPropertyAdapter] 创建 Actor 失败", e);
-            // TODO: 如果实现了撤销/重做系统，这里应该回滚所有操作
-        }
-    }
     
     // =========================================================
     // Actor Usage (只读查询)

@@ -3,7 +3,9 @@ package com.director.ui.actor.track;
 import com.director.actor.*;
 import com.director.actor.Actor;
 import com.director.actor.action.ActorActionType;
+import com.director.core.DirectorServices;
 import com.director.ui.actor.edit.ActorOwnedIntervalEditing;
+import com.director.ui.properties.PropertyContextService;
 import com.director.timeline.model.*;
 import com.director.timeline.model.entity.*;
 import com.director.ui.timeline.commands.*;
@@ -226,6 +228,30 @@ class ActorTrackClipAuthoringServiceTest {
         assertEquals(1, track.getClips().size());
         assertTrue(history.undo());
         assertTrue(spawn.getLookTargets().isEmpty());
+    }
+
+    @Test void focusCreatedIntervalOpensTheOwnedState() {
+        DirectorServices.initialize();
+        var services = DirectorServices.get();
+        var pcs = PropertyContextService.get();
+        services.containerTimeline().setTimelineModel(model);
+        pcs.clear();
+        services.uiSelection().clearSelection();
+        try {
+            var parent = addSpawn(0, 10);
+            var spawn = (EntitySpawnClip) parent.getEntityClip();
+            var wrapper = service.createClip(model, track, ActorTrackClipKind.STATE, null);
+            assertSame(parent, wrapper);
+            service.focusCreatedInterval(model, wrapper);
+            assertSame(spawn, services.uiSelection().getSelectedClip());
+            var interval = service.lastCreatedInterval();
+            assertTrue(spawn.getStateIntervals().contains(interval));
+            assertSame(interval, pcs.inspectedActorInterval(spawn));
+        } finally {
+            pcs.clear();
+            services.uiSelection().clearSelection();
+            services.containerTimeline().setTimelineModel(null);
+        }
     }
 
     private EntityTimelineClip addSpawn(float start, float end) {

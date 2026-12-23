@@ -32,85 +32,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.function.Consumer;
 
 
-/**
- * 🎨 智能动态属性面板 v5.0 (现代化增强版) - Director Properties System
- * <p>
- * 根据当前选择的对象类型，自动切换到对应的属性编辑器。
- * 支持 <b>17种专用适配器</b> + 通用反射适配器。
- * </p>
- * 
- * <h3>✨ 核心功能</h3>
- * <ul>
- *   <li>🎯 <strong>上下文驱动</strong> - 根据选中对象类型动态渲染</li>
- *   <li>🔄 <strong>事件驱动更新</strong> - 监听选择变化事件</li>
- *   <li>🧩 <strong>智能类型适配</strong> - 4级查找机制（精确→继承→supports→fallback）</li>
- *   <li>↔️ <strong>双向绑定</strong> - 属性修改即时反映到对象</li>
- *   <li>📊 <strong>实时统计</strong> - 显示适配器信息和性能指标</li>
- *   <li>🛠️ <strong>调试模式</strong> - 详细的日志和诊断信息</li>
- *   <li>🔍 <strong>搜索功能</strong> - 快速查找属性（v5.0新增）</li>
- *   <li>📈 <strong>统计面板</strong> - 详细的性能监控（v5.0新增）</li>
- *   <li>💾 <strong>保存状态</strong> - Dirty标记和保存指示（v5.0新增）</li>
- *   <li>🧰 <strong>工具栏</strong> - 刷新、展开/折叠控制（v5.0新增）</li>
- * </ul>
- * 
- * <h3>📋 支持的对象类型（16+1种）</h3>
- * <table border="1" cellpadding="5" cellspacing="0">
- *   <tr><th>类别</th><th>对象类型</th><th>适配器</th></tr>
- *   <tr><td rowspan="4"><b>时间线系统</b></td>
- *       <td>TimelineProject</td><td>TimelineProjectPropertyAdapter</td></tr>
- *   <tr><td>TimelineSequence</td><td>TimelineSequencePropertyAdapter</td></tr>
- *   <tr><td>TimelineTrack</td><td>TimelineTrackPropertyAdapter</td></tr>
- *   <tr><td>TimelineClip</td><td>TimelineClipPropertyAdapter</td></tr>
- *   <tr><td rowspan="2"><b>核心对象</b></td>
- *       <td>Keyframe</td><td>KeyframePropertyAdapter</td></tr>
- *   <tr><td>Container</td><td>ContainerPropertyAdapter</td></tr>
- *   <tr><td rowspan="6"><b>扩展系统</b></td>
- *       <td>Effect</td><td>EffectPropertyAdapter</td></tr>
- *   <tr><td>ProjectEnvironment</td><td>ProjectEnvironmentPropertyAdapter</td></tr>
- *   <tr><td>MaterialLibrary</td><td>MaterialLibraryPropertyAdapter</td></tr>
- *   <tr><td>Camera</td><td>CameraPropertyAdapter</td></tr>
- *   <tr><td>PostProcessing</td><td>PostProcessingPropertyAdapter</td></tr>
- *   <tr><td>PhysicsEnvironment</td><td>PhysicsEnvironmentPropertyAdapter</td></tr>
- *   <tr><td rowspan="3"><b>扩展类型</b></td>
- *       <td>Vector3f</td><td>Vector3fPropertyAdapter</td></tr>
- *   <tr><td>Vector4f (Color)</td><td>ColorPropertyAdapter</td></tr>
- *   <tr><td>List</td><td>ListPropertyAdapter</td></tr>
- *   <tr><td><b>通用回退</b></td>
- *       <td>Object (任意)</td><td>GenericPropertyAdapter</td></tr>
- * </table>
- * 
- * <h3>🧠 使用示例</h3>
- * <pre>{@code
- * // 示例 1: 选择关键帧
- * Keyframe kf = ...;
- * DirectorServices.get().uiSelection().setCurrentSelection(kf);
- * // → 自动显示关键帧属性编辑器
- * 
- * // 示例 2: 选择相机
- * Camera camera = ...;
- * DirectorServices.get().uiSelection().setCurrentSelection(camera);
- * // → 自动显示相机属性编辑器（FOV、景深、镜头特效等）
- * 
- * // 示例 3: 选择未知对象
- * MyCustomObject obj = ...;
- * DirectorServices.get().uiSelection().setCurrentSelection(obj);
- * // → 自动使用通用反射适配器显示所有字段
- * }</pre>
- * 
- * <h3>🆕 v5.0 新增特性（合并 ModernPropertiesPanel）</h3>
- * <ul>
- *   <li>搜索功能 - 快速查找属性</li>
- *   <li>工具栏 - 展开/折叠、刷新、统计开关</li>
- *   <li>状态栏 - 适配器信息显示</li>
- *   <li>统计面板 - 详细的性能指标</li>
- *   <li>保存状态指示 - Dirty标记和保存按钮</li>
- *   <li>多选提示 - 显示多选对象数量</li>
- * </ul>
- * 
- * @version 5.0
- * @since 2025-10-16
- * @author Director Team
- */
+/** Property panel. Picks an inspector from the current actor, tool, or timeline selection. */
 public class PropertiesPanel extends AbstractPanel implements ICommandsAware {
     private static final Logger LOGGER = LoggerFactory.getLogger(PropertiesPanel.class);
     private static final DateTimeFormatter SAVE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
@@ -205,7 +127,7 @@ public class PropertiesPanel extends AbstractPanel implements ICommandsAware {
         orbitInspector = null;
         boolean exporting = VideoExportManager.getInstance().isExporting();
         if (exporting) {
-            InlineNotice.drawReason("视频导出进行中，属性面板暂不可编辑");
+            InlineNotice.drawReason(tr("gui.director.properties.export_locked"));
             ImGui.beginDisabled();
         }
         try {
@@ -352,9 +274,11 @@ public class PropertiesPanel extends AbstractPanel implements ICommandsAware {
         ActorProjectPropertyAdapter actorProject = adapter instanceof ActorProjectPropertyAdapter ap ? ap : null;
         boolean openCreateActor = false;
 
-        if (com.director.ui.properties.Card.begin("properties.project.actions", "快捷创建")) {
+        if (com.director.ui.properties.Card.begin("properties.project.actions", tr("gui.director.properties.quick_create"))) {
             if (busy) {
-                InlineNotice.drawReason(model.isPlaying() ? "播放进行中，暂不可创建轨道或演员" : "正在拖动播放头，暂不可创建轨道或演员");
+                InlineNotice.drawReason(tr(model.isPlaying()
+                        ? "gui.director.properties.create_busy_playing"
+                        : "gui.director.properties.create_busy_scrubbing"));
             }
             float spx = ImGui.getStyle().getItemSpacing().x;
             float btnH = UITheme.Spacing.BUTTON_HEIGHT;
@@ -478,42 +402,8 @@ public class PropertiesPanel extends AbstractPanel implements ICommandsAware {
      */
     private void renderNoAdapterMessage() {
         UITheme.title(Icons.WARNING + " " + tr(DirectorLang.Properties.NO_ADAPTER_TITLE));
-        if (currentSelection == null) {
-            InlineNotice.draw(InlineNotice.Level.WARNING, tr(DirectorLang.Properties.NO_ADAPTER_MESSAGE, "null"));
-            return;
-        }
-
-        String typeName = currentSelection.getClass().getSimpleName();
-        String fullClassName = currentSelection.getClass().getName();
-
-        InlineNotice.draw(InlineNotice.Level.WARNING,
-                tr(DirectorLang.Properties.NO_ADAPTER_MESSAGE, typeName));
-
-        if (com.director.ui.properties.Card.begin("properties.no_adapter.info", tr(DirectorLang.Properties.OBJECT_INFO))) {
-            PropertyRow.value("类型", typeName);
-            PropertyRow.value("包名", currentSelection.getClass().getPackageName());
-            ImGui.textDisabled(fullClassName);
-        }
-        com.director.ui.properties.Card.end();
-
-        if (com.director.ui.properties.Card.begin("properties.no_adapter.solution", tr(DirectorLang.Properties.SOLUTION), false)) {
-            ImGui.textWrapped(Icons.PLUS + " " + tr(DirectorLang.Properties.CREATE_ADAPTER));
-            ImGui.bulletText(tr(DirectorLang.Properties.CREATE_ADAPTER_IMPL));
-            ImGui.bulletText(tr(DirectorLang.Properties.CREATE_ADAPTER_REGISTER));
-            UITheme.spacingSmall();
-            ImGui.textWrapped(Icons.SETTINGS + " " + tr(DirectorLang.Properties.USE_GENERIC_ADAPTER));
-            ImGui.bulletText(tr(DirectorLang.Properties.USE_GENERIC_ENSURE));
-            ImGui.bulletText(tr(DirectorLang.Properties.USE_GENERIC_INIT));
-        }
-        com.director.ui.properties.Card.end();
-
-        if (ImGui.button(Icons.SEARCH + " " + tr(DirectorLang.Properties.VIEW_REGISTRY), -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
-            LOGGER.info("[PropertiesPanel] 注册表状态:\n{}",
-                    PropertyAdapterRegistry.getDebugInfo());
-        }
-        if (ImGui.isItemHovered()) {
-            ImGui.setTooltip(tr(DirectorLang.Properties.VIEW_REGISTRY_TOOLTIP));
-        }
+        String typeName = currentSelection == null ? "null" : currentSelection.getClass().getSimpleName();
+        InlineNotice.draw(InlineNotice.Level.WARNING, tr(DirectorLang.Properties.NO_ADAPTER_MESSAGE, typeName));
     }
 
     /**
@@ -524,31 +414,9 @@ public class PropertiesPanel extends AbstractPanel implements ICommandsAware {
         InlineNotice.draw(InlineNotice.Level.ERROR, tr(DirectorLang.Properties.RENDER_ERROR_MESSAGE));
 
         if (com.director.ui.properties.Card.begin("properties.error.details", tr(DirectorLang.Properties.ERROR_DETAILS))) {
-            PropertyRow.value("异常类型", e.getClass().getSimpleName());
+            PropertyRow.value(tr("gui.director.properties.error_type"), e.getClass().getSimpleName());
             String msg = e.getMessage() != null ? e.getMessage() : tr(DirectorLang.Properties.NO_MESSAGE);
             ImGui.textWrapped(tr(DirectorLang.Properties.ERROR_MESSAGE, msg));
-        }
-        com.director.ui.properties.Card.end();
-
-        if (com.director.ui.properties.Card.begin("properties.error.stack", tr(DirectorLang.Properties.STACK_TRACE), false)) {
-            StackTraceElement[] stackTrace = e.getStackTrace();
-            if (ImGui.beginChild("##properties_error_stack", 0f, UITheme.scaled(160f), true)) {
-                for (int i = 0; i < Math.min(stackTrace.length, 15); i++) {
-                    ImGui.bulletText(stackTrace[i].toString());
-                }
-                if (stackTrace.length > 15) {
-                    ImGui.textDisabled(tr(DirectorLang.Properties.STACK_TRACE_MORE, stackTrace.length - 15));
-                }
-            }
-            ImGui.endChild();
-        }
-        com.director.ui.properties.Card.end();
-
-        if (com.director.ui.properties.Card.begin("properties.error.suggestions", tr(DirectorLang.Properties.SUGGESTIONS), false)) {
-            ImGui.bulletText(tr(DirectorLang.Properties.SUGGEST_CHECK_PROPERTIES));
-            ImGui.bulletText(tr(DirectorLang.Properties.SUGGEST_CHECK_LOG));
-            ImGui.bulletText(tr(DirectorLang.Properties.SUGGEST_CHECK_ADAPTER));
-            ImGui.bulletText(tr(DirectorLang.Properties.SUGGEST_RESELECT));
         }
         com.director.ui.properties.Card.end();
 

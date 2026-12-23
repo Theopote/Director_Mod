@@ -127,10 +127,11 @@ public final class ActorsPanel extends AbstractPanel {
             if (ImGui.button(com.director.ui.theme.Icons.CLOSE + "##clearDiagSearch", btnSize, btnSize)) {
                 diagnosticSearch.set("");
             }
-            if (ImGui.isItemHovered()) ImGui.setTooltip("清空搜索");
+            if (ImGui.isItemHovered()) ImGui.setTooltip(diagnosticText("clear_search"));
         }
         ImGui.separator();
 
+        String query = diagnosticSearch.get().strip().toLowerCase(java.util.Locale.ROOT);
         // 独立滚动结果区，避免问题较多时把顶部扫描与搜索栏顶出视野
         if (ImGui.beginChild("actorDiagResults", 0, 0, true)) {
             try {
@@ -140,17 +141,20 @@ public final class ActorsPanel extends AbstractPanel {
                         com.director.ui.theme.UITheme.colored(com.director.ui.theme.UITheme.Semantic.SUCCESS, diagnosticText("scan_clear"));
                     } else {
                         for (var issue : projectIssues) {
-                            ImGui.pushID("audit:" + System.identityHashCode(issue.track()) + ":" + issue.reason() + ":" + issue.reference() + ":" + (issue.clip() == null ? "track" : issue.clip().getId()));
                             boolean notice = issue.reason() == com.director.actor.query.ActorProjectDiagnostics.Reason.FORMAT_V2_WORLD_ASSET_SCOPE;
+                            String reasonText = diagnosticText(issue.reason().name().toLowerCase(java.util.Locale.ROOT));
                             String label = issue.track() == null
-                                    ? (notice ? "工程资产范围" : "工程")
+                                    ? (notice ? diagnosticText("asset_scope") : diagnosticText("project"))
                                     : issue.track().getName() + (issue.clip() == null ? "" : " · " + issue.clip().getName());
+                            if (!query.isEmpty() && !(label + " " + reasonText + " " + issue.reference())
+                                    .toLowerCase(java.util.Locale.ROOT).contains(query)) continue;
+                            ImGui.pushID("audit:" + System.identityHashCode(issue.track()) + ":" + issue.reason() + ":" + issue.reference() + ":" + (issue.clip() == null ? "track" : issue.clip().getId()));
                             com.director.ui.theme.UITheme.colored(
                                     notice ? com.director.ui.theme.UITheme.Semantic.WARNING
                                             : com.director.ui.theme.UITheme.Semantic.DANGER,
                                     label
                             );
-                            ImGui.textWrapped(diagnosticText(issue.reason().name().toLowerCase(java.util.Locale.ROOT)) + " · " + issue.reference());
+                            ImGui.textWrapped(reasonText + " · " + issue.reference());
                             if (issue.track() != null && model.getAllTracks().contains(issue.track())
                                     && ImGui.smallButton(diagnosticText("inspect_track"))) {
                                 model.selectItem(issue.track(), false);
@@ -172,7 +176,6 @@ public final class ActorsPanel extends AbstractPanel {
                     }
                 }
 
-                String query = diagnosticSearch.get().strip().toLowerCase(java.util.Locale.ROOT);
                 var tracks = model.getAllTracks().stream().filter(t -> t.getActorTrackPayload() != null
                         && t.getActorTrackPayload().getActorRef() != null && !t.isMuted()).toList();
                 int count = 0;

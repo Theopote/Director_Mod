@@ -1,7 +1,11 @@
 package com.director.ui.timeline.render;
 
 import com.director.actor.*;
+import com.director.core.DirectorServices;
 import com.director.timeline.model.*;
+import com.director.ui.actor.selection.ActorListInteraction;
+import com.director.ui.actor.selection.ActorSelectionHub;
+import com.director.ui.properties.PropertyContextService;
 import com.director.timeline.model.entity.EntitySpawnClip;
 import com.director.timeline.model.entity.EntityTransformClip;
 import com.director.timeline.model.entity.EntityTimelineClip;
@@ -20,6 +24,40 @@ class ActorRootTimelineRowsTest {
         var rows=new ActorRootTimelineRows();rows.focus(model,owner,spawn,key);
         var selection=ActorRootTimelineRows.inspection(model);assertNotNull(selection);assertEquals(java.util.List.of(key),selection.keys());
         owner.getActorTrackPayload().removeClip(spawn.getId());assertNull(ActorRootTimelineRows.inspection(model));ActorRootTimelineRows.leaveInspection();
+    }
+    @Test void explicitEditLeavesRootInspectionForIdentity() {
+        DirectorServices.initialize();
+        var registry = new ActorRegistry();
+        ActorRegistryManager.setRegistry(registry);
+        var actor = registry.createActor("A", ActorType.PLAYER);
+        var model = new TimelineModel(new TimelineViewportState());
+        model.setSuppressPersistenceWrites(true);
+        var owner = new TimelineTrack("A", TrackType.ACTOR);
+        owner.getOrCreateActorTrackPayload().setActorRef(ActorRef.of(actor));
+        model.addTrack(owner);
+        var spawn = new EntitySpawnClip("Spawn", 0, 5);
+        var key = new EntityClipKeyframe(2, TimelineInterpolation.LINEAR);
+        spawn.addKeyframe(key);
+        owner.getActorTrackPayload().addClip(spawn);
+        owner.addClip(new EntityTimelineClip(spawn, 0));
+        model.setSelectedClip(spawn.getTimelineClip());
+        var services = DirectorServices.get();
+        services.containerTimeline().setTimelineModel(model);
+        var pcs = PropertyContextService.get();
+        pcs.clear();
+        try {
+            new ActorRootTimelineRows().focus(model, owner, spawn, key);
+            assertNotNull(ActorRootTimelineRows.inspection(model));
+            ActorListInteraction.edit(actor);
+            assertNull(ActorRootTimelineRows.inspection(model));
+            assertSame(actor, pcs.getActorInspection());
+        } finally {
+            ActorRootTimelineRows.leaveInspection();
+            pcs.clear();
+            ActorSelectionHub.clearSelection();
+            services.uiSelection().clearSelection();
+            services.containerTimeline().setTimelineModel(null);
+        }
     }
     @AfterEach void cleanup() { ActorRegistryManager.setRegistry(null); com.director.ui.timeline.commands.TimelineCommandBridge.bind(null); }
     @Test void nonHumanoidsGetRootRowsWithoutInventedBonesOrTracks() {

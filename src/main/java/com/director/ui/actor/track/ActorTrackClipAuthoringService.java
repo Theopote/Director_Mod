@@ -37,6 +37,7 @@ public final class ActorTrackClipAuthoringService {
     private static final String NAME_STATE = "gui.director.properties.adapter.timeline.track.actor_clip_state";
 
     private String lastRefusal;
+    private EntityClip lastCreatedInterval;
 
     private ActorTrackClipAuthoringService() {
     }
@@ -44,6 +45,11 @@ public final class ActorTrackClipAuthoringService {
     /** Translation key for the latest refusal, or an empty string after a successful create. */
     public String lastRefusal() {
         return lastRefusal == null ? "" : lastRefusal;
+    }
+
+    /** The interval created by the latest successful call, or null after a refusal. */
+    public EntityClip lastCreatedInterval() {
+        return lastCreatedInterval;
     }
 
     public static ActorTrackClipAuthoringService getInstance() {
@@ -84,6 +90,7 @@ public final class ActorTrackClipAuthoringService {
 
     private EntityTimelineClip refuse(String key) {
         lastRefusal = key;
+        lastCreatedInterval = null;
         return null;
     }
     private EntityTimelineClip createConfiguredClip(TimelineModel model,TimelineTrack timelineTrack,
@@ -148,8 +155,26 @@ public final class ActorTrackClipAuthoringService {
         }
         TimelineCommandBridge.execute(new StateChangeCommand(model, "Create actor " + kind + " interval", remove, add));
         model.selectItem(spawn.getTimelineClip(), false);
+        lastCreatedInterval = clip;
         lastRefusal = null;
         return spawn.getTimelineClip();
+    }
+
+    /**
+     * Selects the spawn that owns the interval just created and opens that interval in the property panel.
+     * No-op when services are not initialized, so headless authoring tests stay unchanged.
+     */
+    public void focusCreatedInterval(TimelineModel model, EntityTimelineClip wrapper) {
+        if (!com.director.core.DirectorServices.isInitialized() || model == null || wrapper == null
+                || !(wrapper.getEntityClip() instanceof com.director.timeline.model.entity.EntitySpawnClip spawn)) return;
+        var interval = lastCreatedInterval;
+        model.selectItem(wrapper, false);
+        com.director.core.DirectorServices.get().uiSelection().selectClip(spawn);
+        var context = com.director.ui.properties.PropertyContextService.get();
+        context.onTimelineSelectionChanged(spawn);
+        if (interval != null && com.director.ui.actor.edit.ActorOwnedIntervalEditing.contains(spawn, interval))
+            context.inspectActorInterval(spawn, interval);
+        else context.clearActorInterval();
     }
 
     public EntityTimelineClip selectTransformTarget(TimelineModel model, TimelineTrack track) {
@@ -179,7 +204,9 @@ public final class ActorTrackClipAuthoringService {
         var wrapper = selectTransformTarget(model, track);
         if (wrapper == null) return false;
         DirectorServices.get().uiSelection().selectClip(wrapper.getEntityClip());
-        com.director.ui.properties.PropertyContextService.get().onTimelineSelectionChanged(wrapper);
+        var context = com.director.ui.properties.PropertyContextService.get();
+        context.onTimelineSelectionChanged(wrapper);
+        context.clearActorInterval();
         return true;
     }
 

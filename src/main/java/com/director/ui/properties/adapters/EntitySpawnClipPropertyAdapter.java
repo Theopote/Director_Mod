@@ -59,7 +59,16 @@ public class EntitySpawnClipPropertyAdapter implements IPropertyAdapter<EntitySp
         }
         com.director.ui.properties.Card.end();
         if (com.director.ui.properties.Card.begin("spawn.pose", tr("section_pose"))) {
-            ImGui.beginDisabled(!source.getKeyframes().isEmpty());
+            boolean keyed = !source.getKeyframes().isEmpty();
+            boolean routeLocked = false;
+            if (com.director.core.DirectorServices.isInitialized()) {
+                var timeline = com.director.core.DirectorServices.get().containerTimeline().getTimelineModel();
+                var wrapper = source.getTimelineClip();
+                var owner = wrapper == null ? null : wrapper.getParentTrack();
+                routeLocked = com.director.ui.actor.pose.ActorMovementSource.routeOwnsInterval(timeline, owner);
+            }
+            if (routeLocked) ImGui.textWrapped(ActorPropertyAdapterI18n.tr("gui.director.actor.movement.route_protected"));
+            ImGui.beginDisabled(routeLocked || keyed);
             float[] pos = {clip.getPosition().x, clip.getPosition().y, clip.getPosition().z};
             PropertyRow.field(tr("position"));
             boolean changed = ImGui.inputFloat3("##spawnPosition", pos);
@@ -90,6 +99,8 @@ public class EntitySpawnClipPropertyAdapter implements IPropertyAdapter<EntitySp
                 else gesture.report(tr("invalid_roll"));
             }
             gesture.observe("roll", changed);
+            ImGui.endDisabled();
+            ImGui.beginDisabled(keyed);
             float[] scale = {clip.getScale().x, clip.getScale().y, clip.getScale().z};
             PropertyRow.field(ActorPropertyAdapterI18n.tr("gui.director.actor.clip_inspector.scale"));
             changed = ImGui.inputFloat3("##spawnScale", scale);
@@ -100,7 +111,7 @@ public class EntitySpawnClipPropertyAdapter implements IPropertyAdapter<EntitySp
             }
             gesture.observe("scale", changed);
             ImGui.endDisabled();
-            if (!source.getKeyframes().isEmpty()) ImGui.textWrapped(tr("keyed_hint"));
+            if (keyed) ImGui.textWrapped(tr("keyed_hint"));
             PropertyRow.label(tr("visible"));
             changed = ImGui.checkbox("##spawnVisible", clip.isVisibleOnSpawn());
             if (changed) clip.setVisibleOnSpawn(!clip.isVisibleOnSpawn());
