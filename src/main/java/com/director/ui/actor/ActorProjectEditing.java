@@ -109,18 +109,33 @@ public final class ActorProjectEditing {
         editing(model, registry);
         if (actor == null) throw new IllegalArgumentException("演员无效");
         if (registry.contains(actor.getActorId())) throw new IllegalArgumentException("演员已存在");
-        TimelineCommandBridge.execute(new StateChangeCommand(model, "Create actor identity", () -> {
-            current(registry);
-            if (registry.getActor(actor.getActorId()).orElse(null) != actor) {
-                throw new IllegalArgumentException("演员身份已变化");
+        com.director.ui.timeline.commands.TimelineCommand.Result result;
+        try {
+            result = TimelineCommandBridge.execute(new StateChangeCommand(model, "Create actor identity", () -> {
+                current(registry);
+                if (registry.getActor(actor.getActorId()).orElse(null) != actor) {
+                    throw new IllegalArgumentException("演员身份已变化");
+                }
+                registry.removeActor(actor.getActorId());
+                ActorRegistryManager.saveImmediately();
+            }, () -> {
+                current(registry);
+                if (!registry.addActorIfAbsent(actor)) throw new IllegalArgumentException("演员身份冲突");
+                if (!ActorRegistryManager.saveImmediately()) ActorRegistryManager.scheduleSave();
+            }));
+        } catch (RuntimeException failure) {
+            if (registry.getActor(actor.getActorId()).orElse(null) == actor) {
+                registry.removeActor(actor.getActorId());
             }
-            registry.removeActor(actor.getActorId());
-            ActorRegistryManager.saveImmediately();
-        }, () -> {
-            current(registry);
-            if (!registry.addActorIfAbsent(actor)) throw new IllegalArgumentException("演员身份冲突");
-            if (!ActorRegistryManager.saveImmediately()) ActorRegistryManager.scheduleSave();
-        }));
+            throw failure;
+        }
+        if (result != com.director.ui.timeline.commands.TimelineCommand.Result.APPLIED
+                || registry.getActor(actor.getActorId()).orElse(null) != actor) {
+            if (registry.getActor(actor.getActorId()).orElse(null) == actor) {
+                registry.removeActor(actor.getActorId());
+            }
+            throw new IllegalStateException("创建演员身份失败");
+        }
         return actor;
     }
 

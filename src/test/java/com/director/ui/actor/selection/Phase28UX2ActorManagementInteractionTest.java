@@ -222,10 +222,17 @@ class Phase28UX2ActorManagementInteractionTest {
         ActorGroup group = ActorProjectEditing.createGroup(model, registry, "G");
         ActorProjectEditing.addMembers(model, registry, group, java.util.List.of(a.getActorId(), b.getActorId()));
         model.setCurrentTime(8f);
+        int before = history.getUndoSize();
         int placed = ActorGroupTimelineCommandService.getInstance()
                 .placeGroupAppearances(model, group, new Vec3d(10, 2, 3), 0f);
         assertEquals(2, placed);
+        assertEquals(before + 1, history.getUndoSize());
         assertEquals(2, ActorSelectionTarget.resolve(model, a.getActorId()).getActorTrackPayload().getClips().size());
+        var startA = ((EntitySpawnClip) ActorSelectionTarget.resolve(model, a.getActorId())
+                .getActorTrackPayload().getClips().get(1)).getStartTime();
+        var startB = ((EntitySpawnClip) ActorSelectionTarget.resolve(model, b.getActorId())
+                .getActorTrackPayload().getClips().get(1)).getStartTime();
+        assertEquals(startA, startB, 1e-4f);
     }
 
     @Test void t16_groupPartialFailureSkipsControlled() {

@@ -6,8 +6,8 @@ import com.director.ui.timeline.commands.TimelineCommandBridge;
 import java.util.List;
 
 /** One group operation; a failed member restores every member already attempted. */
-final class ActorGroupEditCommand extends BaseTimelineCommand {
-    record Change(Runnable before, Runnable after) {}
+public final class ActorGroupEditCommand extends BaseTimelineCommand {
+    public record Change(Runnable before, Runnable after) {}
     private static final com.google.gson.Gson SNAPSHOT_JSON = new com.google.gson.Gson();
     private final List<Change> changes;
     private final String description;
@@ -37,8 +37,11 @@ final class ActorGroupEditCommand extends BaseTimelineCommand {
         this.changes = List.copyOf(changes);
         this.expected = snapshot();
     }
-    static void execute(TimelineModel model, String description, List<Change> changes) {
-        if (!changes.isEmpty()) TimelineCommandBridge.execute(new ActorGroupEditCommand(model, description, changes));
+    /** @return {@link com.director.ui.timeline.commands.TimelineCommand.Result} from the bridge, or null if no changes. */
+    public static com.director.ui.timeline.commands.TimelineCommand.Result execute(
+            TimelineModel model, String description, List<Change> changes) {
+        if (changes.isEmpty()) return null;
+        return TimelineCommandBridge.execute(new ActorGroupEditCommand(model, description, changes));
     }
     @Override protected void doExecute() {
         validate();

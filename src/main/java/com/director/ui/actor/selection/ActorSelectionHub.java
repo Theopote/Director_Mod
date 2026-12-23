@@ -229,19 +229,26 @@ public final class ActorSelectionHub {
 
     /**
      * Drop Hub/SM identity for {@code actorId} only. Does not cancel PLACE for another pending actor,
-     * and does not deactivate bone/gizmo state owned by a different actor (UX1-R1-F01/F02).
+     * does not clear unrelated timeline/block selection, and does not deactivate bone/gizmo owned by others.
      */
     public static void dropSelectedActorIf(UUID actorId) {
         if (actorId == null || !actorId.equals(currentActorId)) return;
         TimelineModel model = DirectorServices.get().containerTimeline().getTimelineModel();
-        if (model != null) model.clearSelection();
+        if (model != null) {
+            var track = ActorSelectionTarget.resolve(model, actorId);
+            boolean related = false;
+            if (track != null) {
+                for (Object item : model.getSelectedItems()) {
+                    if (item == track) { related = true; break; }
+                    if (item instanceof com.director.timeline.model.TimelineClip clip
+                            && clip.getParentTrack() == track) { related = true; break; }
+                }
+            }
+            if (related) model.clearSelection();
+        }
         SelectionManager sm = DirectorServices.get().uiSelection();
         if (actorId.equals(sm.getSelectedActorId())) sm.clearSelection();
-        try {
-            DirectorServices.get().selection().clearSelection();
-        } catch (Exception e) {
-            LOGGER.debug("[ActorSelectionHub] 清除方块选区失败: {}", e.getMessage());
-        }
+        // Do not clear Minecraft block selection — unrelated to actor identity.
         ActorGizmoController gizmo = ActorGizmoController.getInstance();
         if (actorId.equals(gizmo.getTargetActorId())) gizmo.clearTarget();
         var lookAt = com.director.ui.actor.lookat.ActorLookAtGizmoController.getInstance();

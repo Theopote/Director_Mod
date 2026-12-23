@@ -21,11 +21,13 @@ public final class ActorDeletionService {
         // Preference for Undo restore only — execute/redo cleanup must re-read live Hub/PCS state.
         boolean restoreSelectionOnUndo = id.equals(ActorSelectionHub.getSelectedActorId());
         var actor = registry.getActor(id).orElseThrow();
-        cancelEditingSideEffectsOwnedBy(id);
+        // Do not cancel drafts before the command applies — reject must not wipe B's work;
+        // execute/redo re-check ownership live in the callback (UX2-F05).
         TimelineCommandBridge.execute(new DeleteActorCommand(model, registry, id, deleted -> {
             ActorPreviewManager.getInstance().removePreview(id);
             ActorSkinTextureManager.invalidate(id);
             if (deleted) {
+                cancelEditingSideEffectsOwnedBy(id);
                 clearUiStateForDeletedActor(id);
             } else {
                 restoreUiStateAfterUndo(registry, id, actor, restoreSelectionOnUndo);
@@ -38,8 +40,8 @@ public final class ActorDeletionService {
     }
 
     /**
-     * Only cancel drafts / gizmo drags owned by the deleted actor (UX1-R1-F01).
-     * Deleting A must not wipe B's pose draft or transform drag.
+     * Only cancel drafts / gizmo drags owned by the deleted actor.
+     * Avoids global {@code cancelTransientWork} when another actor owns the draft.
      */
     static void cancelEditingSideEffectsOwnedBy(UUID id) {
         if (id == null) return;
@@ -47,20 +49,26 @@ public final class ActorDeletionService {
         var boneSel = com.director.ui.actor.pose.ActorBoneSelectionController.getInstance();
         var lookAt = com.director.ui.actor.lookat.ActorLookAtGizmoController.getInstance();
         var transformGizmo = com.director.ui.actor.gizmo.ActorGizmoController.getInstance();
-        boolean ownsBone = id.equals(boneGizmo.getActorId()) || id.equals(boneSel.getActorId());
-        boolean ownsLookAt = id.equals(lookAt.getTargetActorId());
-        boolean ownsTransform = id.equals(transformGizmo.getTargetActorId());
-        if (ownsBone || ownsLookAt) {
-            com.director.ui.actor.pose.ActorAnimationEditingLifecycle.cancelTransientWork();
+        if (id.equals(lookAt.getTargetActorId())) {
+            lookAt.cancelCreation();
         }
-        if (ownsTransform && transformGizmo.isDragging()) {
+        if (id.equals(boneGizmo.getActorId())) {
+            if (boneGizmo.isDragging()) boneGizmo.cancelDraft();
+        }
+        if (id.equals(boneSel.getActorId())) {
+            com.director.ui.actor.pose.ActorBonePropertiesPanel.cancelNumericDraft();
+            com.director.ui.timeline.render.ActorBoneTimelineRows.closeAllTransientEditors();
+            com.director.ui.actor.pose.ActorAnimationDopeSheet.cancelKeyInteraction();
+            com.director.ui.actor.pose.ActorKeyframeTimePanel.cancelAll();
+            boneSel.deactivate();
+        }
+        if (id.equals(transformGizmo.getTargetActorId()) && transformGizmo.isDragging()) {
             transformGizmo.cancelGizmoDrag();
         }
     }
 
     /**
      * Cleanup uses Hub/PCS state at the moment of execute/redo — not flags captured at command creation.
-     * Deleting A must not clear B's selection, PLACE mode, or unrelated inspection.
      */
     static void clearUiStateForDeletedActor(UUID id) {
         boolean selected = id.equals(ActorSelectionHub.getSelectedActorId());
@@ -74,9 +82,8 @@ public final class ActorDeletionService {
             ActorSelectionHub.cancelPlace();
         }
         if (selected) {
-            // Preserve PLACE for a different pending actor (selected A + placing B).
             ActorSelectionHub.dropSelectedActorIf(id);
-            PropertyContextService.get().clear();
+            PropertyContextService.get().dropActorInspectionIfMatches(id);
             return;
         }
         if (inspecting) {
@@ -86,7 +93,6 @@ public final class ActorDeletionService {
 
     /**
      * Undo may restore the deleted actor's selection when nothing else is active.
-     * Must not steal a later active selection, PLACE, or non-actor property context (UX1-R1-F03).
      */
     static void restoreUiStateAfterUndo(ActorRegistry registry, UUID id, Actor fallback,
                                         boolean restoreSelectionOnUndo) {
@@ -97,7 +103,7 @@ public final class ActorDeletionService {
                 && !id.equals(ActorSelectionHub.getPendingActor().getActorId());
         if (placingOther) return;
         if (current != null && !id.equals(current)) return;
-        if (current == null && hasCompetingNonActorEditContext()) return;
+        if (hasCompetingNonActorEditContext()) return;
         Actor live = registry.getActor(id).orElse(fallback);
         if (current == null) {
             ActorSelectionHub.selectActor(id);
@@ -123,4 +129,5 @@ public final class ActorDeletionService {
         }
         return false;
     }
+
 }

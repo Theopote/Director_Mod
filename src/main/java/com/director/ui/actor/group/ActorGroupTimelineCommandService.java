@@ -3,6 +3,7 @@ package com.director.ui.actor.group;
 import com.director.actor.animation.AnimationData;
 import com.director.actor.animation.asset.AnimationAsset;
 import com.director.core.DirectorServices;
+import com.director.actor.Actor;
 import com.director.actor.ActorGroup;
 import com.director.actor.ActorRegistryManager;
 import com.director.actor.action.ActorActionType;
@@ -381,37 +382,141 @@ public final class ActorGroupTimelineCommandService {
                 new Vec3d(camera.position().x, camera.position().y, camera.position().z), camera.yaw());
     }
 
+    private static UUID lastGroupFeedbackActor;
+    private static String lastGroupFeedback = "";
+    private static float lastGroupStart = Float.NaN;
+
+    public static String lastGroupAppearanceFeedback() { return lastGroupFeedback; }
+    public static float lastGroupAppearanceStart() { return lastGroupStart; }
+
     /**
-     * Add appearances for eligible members via {@link com.director.ui.actor.placement.ActorPlacementEditing#place}.
-     * Partial failure: successful members keep their new spawns; failed members are skipped (count returned).
+     * Group add-appearance: PREPARE → VALIDATE → atomic COMMIT → single FEEDBACK.
+     * All participating members share one start time; no per-member seek/select during commit.
      */
     public int placeGroupAppearances(TimelineModel model, ActorGroup group, Vec3d base, float yaw) {
+        lastGroupFeedback = "";
+        lastGroupFeedbackActor = null;
+        lastGroupStart = Float.NaN;
         Preview preview = previewAddAppearance(model, group);
         if (!preview.canExecute() || base == null || !Double.isFinite(base.x) || !Double.isFinite(base.y)
                 || !Double.isFinite(base.z) || !Float.isFinite(yaw)) return 0;
-        var positions = placementPositions(model, group, preview.eligible(), base, yaw);
+        if (model.isPlaying() || model.isScrubbing()) return 0;
+
+        // PREPARE
+        float requestedPlayhead = model.getCurrentTime();
+        float duration = DEFAULT_SPAWN_CLIP_DURATION;
         var registry = ActorRegistryManager.getInstance();
-        int placed = 0;
+        var positions = placementPositions(model, group, preview.eligible(), base, yaw);
+        List<ActorTrack> payloads = new ArrayList<>();
+        record MemberPlan(UUID id, Actor actor, TimelineTrack track, boolean newTrack,
+                          ActorGroupController.FormationPosition formation,
+                          EntitySpawnClip spawn, EntityTimelineClip wrapper) {}
+        List<MemberPlan> plans = new ArrayList<>();
         for (UUID id : preview.eligible()) {
             var actor = registry.getActor(id).orElse(null);
-            if (actor == null) continue;
+            if (actor == null) return 0;
             var formation = positions.stream().filter(p -> p.actorId().equals(id)).findFirst().orElse(null);
-            if (formation == null) continue;
-            var position = formation.position();
-            try {
-                com.director.ui.actor.placement.ActorPlacementEditing.place(model, registry, actor,
-                        new Vector3f((float) position.x, (float) position.y, (float) position.z),
-                        new Vector3f(formation.yaw(), 0f, 0f));
-                placed++;
-            } catch (IllegalArgumentException ignored) {
-                // Partial failure: keep successful members; skip this one.
+            if (formation == null) return 0;
+            TimelineTrack track = resolveTrack(model, id);
+            boolean newTrack = track == null;
+            ActorTrack payload;
+            if (newTrack) {
+                track = new TimelineTrack(actor.getName(), com.director.timeline.model.TrackType.ACTOR);
+                payload = new ActorTrack();
+                payload.setActorRef(new com.director.actor.ActorRef(id));
+                payload.setDisplayName(actor.getName());
+                track.setActorTrackPayload(payload);
+            } else {
+                if (track.isLocked() || track.isMuted()) return 0;
+                payload = track.getActorTrackPayload();
+                if (payload == null) return 0;
+            }
+            payloads.add(payload);
+            plans.add(new MemberPlan(id, actor, track, newTrack, formation, null, null));
+        }
+
+        // VALIDATE — common free start for every payload (muted still occupies)
+        float commonStart;
+        try {
+            commonStart = com.director.ui.actor.placement.ActorPlacementEditing
+                    .commonFreeSpawnStart(payloads, requestedPlayhead, duration);
+        } catch (IllegalArgumentException unavailable) {
+            return 0;
+        }
+        for (ActorTrack payload : payloads) {
+            if (payload != null && com.director.ui.actor.placement.ActorPlacementEditing
+                    .spawnRangeOverlaps(payload, commonStart, commonStart + duration, null)) {
+                return 0;
             }
         }
-        return placed;
+
+        // Build spawn plans at commonStart
+        List<MemberPlan> staged = new ArrayList<>();
+        List<ActorGroupEditCommand.Change> changes = new ArrayList<>();
+        for (MemberPlan plan : plans) {
+            var pos = plan.formation().position();
+            var spawn = new EntitySpawnClip("Spawn", commonStart, commonStart + duration);
+            spawn.setPosition((float) pos.x, (float) pos.y, (float) pos.z);
+            spawn.setYawDeg(plan.formation().yaw());
+            spawn.setPitchDeg(0f);
+            spawn.setRollDeg(0f);
+            var payload = plan.track().getActorTrackPayload();
+            var previousWrapper = spawn.getTimelineClip();
+            var wrapper = new EntityTimelineClip(spawn, payload.getColorRgba());
+            spawn.setTimelineClip(previousWrapper);
+            TimelineTrack track = plan.track();
+            boolean newTrack = plan.newTrack();
+            changes.add(new ActorGroupEditCommand.Change(() -> {
+                payload.removeClip(spawn.getId());
+                track.removeClip(wrapper);
+                spawn.setTimelineClip(null);
+                if (newTrack && model.getAllTracks().contains(track)) model.removeTrack(track);
+            }, () -> {
+                if (newTrack && !model.getAllTracks().contains(track)) model.addTrack(track);
+                if (track.isLocked() || track.isMuted()) throw new IllegalArgumentException("演员轨道不可编辑");
+                if (com.director.ui.actor.placement.ActorPlacementEditing
+                        .spawnRangeOverlaps(payload, spawn.getStartTime(), spawn.getEndTime(), spawn))
+                    throw new IllegalArgumentException("无法在重叠时间创建出场片段");
+                spawn.setTimelineClip(wrapper);
+                if (!payload.getClips().contains(spawn)) payload.addClip(spawn);
+                if (!track.getClips().contains(wrapper)) track.addClip(wrapper);
+            }));
+            staged.add(new MemberPlan(plan.id(), plan.actor(), track, newTrack, plan.formation(), spawn, wrapper));
+        }
+
+        // COMMIT — one group command; mid-failure rolls back via ActorGroupEditCommand
+        var commit = ActorGroupEditCommand.execute(model, "Group add appearance", changes);
+        if (commit != com.director.ui.timeline.commands.TimelineCommand.Result.APPLIED) {
+            return 0;
+        }
+
+        // FEEDBACK once — only after whole-group commit succeeds
+        lastGroupStart = commonStart;
+        lastGroupFeedbackActor = staged.isEmpty() ? null : staged.getFirst().id();
+        int totalSec = Math.max(0, (int) Math.floor(commonStart));
+        String msg = String.format("已在 %02d:%02d 为 %d 名演员添加出场",
+                totalSec / 60, totalSec % 60, staged.size());
+        if (Math.abs(commonStart - requestedPlayhead) > 1e-3f) {
+            msg = String.format("已在 %02d:%02d 为 %d 名演员添加出场（时间冲突，已统一追加）",
+                    totalSec / 60, totalSec % 60, staged.size());
+        }
+        if (!preview.skipped().isEmpty()) {
+            msg = msg + String.format("（跳过 %d 名）", preview.skipped().size());
+        }
+        lastGroupFeedback = msg;
+        model.setCurrentTime(commonStart);
+        var first = staged.getFirst();
+        if (first.wrapper() != null && first.track().getClips().contains(first.wrapper())) {
+            model.selectItem(first.wrapper(), false);
+        }
+        if (lastGroupFeedbackActor != null) {
+            com.director.ui.actor.placement.ActorPlacementEditing.reportSuccess(lastGroupFeedbackActor, msg);
+        }
+        return staged.size();
     }
 
-    /** Legacy rewrite-at-playhead group placement (adjust position). */
-    int relocateGroup(TimelineModel model, ActorGroup group, Vec3d base, float yaw) {
+    /** Group adjust-position: rewrite current spawn under playhead only; never creates Spawn. */
+    public int relocateGroup(TimelineModel model, ActorGroup group, Vec3d base, float yaw) {
         Preview preview = previewPlacement(model, group);
         if (!preview.canExecute() || base == null || !Double.isFinite(base.x) || !Double.isFinite(base.y)
                 || !Double.isFinite(base.z) || !Float.isFinite(yaw)) return 0;
@@ -443,48 +548,10 @@ public final class ActorGroupTimelineCommandService {
         return changes.size();
     }
 
-    /**
-     * Package/test hybrid: rewrite spawn under playhead when present, otherwise create.
-     * Product UI uses {@link #placeGroupAtCamera} (add appearance) and {@link #relocateGroupAtCamera}.
-     */
+    /** Delegates to {@link #placeGroupAppearances} (production add-appearance entry). */
+    @Deprecated
     int placeGroup(TimelineModel model, ActorGroup group, Vec3d base, float yaw, float pitch) {
-        Preview preview = previewPlacement(model, group);
-        if (!preview.canExecute() || base == null || !Double.isFinite(base.x) || !Double.isFinite(base.y)
-                || !Double.isFinite(base.z) || !Float.isFinite(yaw) || !Float.isFinite(pitch)) return 0;
-        final float uprightPitch = 0f;
-        var positions = placementPositions(model, group, preview.eligible(), base, yaw);
-        float time = model.getCurrentTime();
-        List<ActorGroupEditCommand.Change> changes = new ArrayList<>();
-        for (UUID id : preview.eligible()) {
-            var track = resolveTrack(model, id);
-            if (track == null) continue;
-            var payload = track.getActorTrackPayload();
-            var formation = positions.stream().filter(p -> p.actorId().equals(id)).findFirst().orElseThrow();
-            var position = formation.position();
-            EntitySpawnClip existing = findSpawnClipAt(payload, time);
-            EntitySpawnClip clip = existing == null
-                    ? new EntitySpawnClip("Spawn", time, time + DEFAULT_SPAWN_CLIP_DURATION) : existing;
-            Vector3f beforePosition = new Vector3f(clip.getPosition());
-            float beforeYaw = clip.getYawDeg(), beforePitch = clip.getPitchDeg();
-            var previousWrapper = clip.getTimelineClip();
-            var wrapper = previousWrapper == null ? prepareWrapper(clip, payload.getColorRgba()) : previousWrapper;
-            boolean addedWrapper = !track.getClips().contains(wrapper);
-            changes.add(new ActorGroupEditCommand.Change(() -> {
-                clip.setPosition(beforePosition.x, beforePosition.y, beforePosition.z);
-                clip.setYawDeg(beforeYaw); clip.setPitchDeg(beforePitch);
-                if (existing == null) payload.removeClip(clip.getId());
-                if (addedWrapper) track.removeClip(wrapper);
-                if (previousWrapper == null) clip.setTimelineClip(null);
-            }, () -> {
-                clip.setPosition((float) position.x, (float) position.y, (float) position.z);
-                clip.setYawDeg(formation.yaw()); clip.setPitchDeg(uprightPitch);
-                if (existing == null && !payload.getClips().contains(clip)) payload.addClip(clip);
-                clip.setTimelineClip(wrapper);
-                if (addedWrapper && !track.getClips().contains(wrapper)) track.addClip(wrapper);
-            }));
-        }
-        ActorGroupEditCommand.execute(model, "Place actor group", changes);
-        return changes.size();
+        return placeGroupAppearances(model, group, base, yaw);
     }
 
     /** Members that can receive a new appearance (track optional — place attaches). */

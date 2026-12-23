@@ -102,64 +102,75 @@ class ActorGroupTransactionsTest {
         assertTrue(((ActorRouteClip)copy).isSmoothTravel());assertEquals(.7f,((ActorRouteClip)copy).getEndpointTurnDuration());
         assertFalse(service.previewRoutes(model, group, sourceId).canExecute());
     }
-    @Test void placementUndoRestoresExistingSpawnAndRemovesNewSpawnTogether() {
+    @Test void groupAddAppearanceKeepsExistingSpawnAndUndoesAtomically() {
         var a = member(ActorType.PLAYER); var b = member(ActorType.COW);
         var spawn = new EntitySpawnClip("Original", 0, 9); spawn.setPosition(1,2,3); spawn.setYawDeg(20); spawn.setPitchDeg(10);
         var originalWrapper = attach(a, spawn);
-        assertEquals(2, service.placeGroup(model, group, new Vec3d(10,20,30), 60, 5));
-        assertEquals(10, spawn.getPosition().x); assertEquals(60, spawn.getYawDeg());
-        // Placement keeps actors upright: pitch argument is ignored (forced to 0).
-        assertEquals(0, spawn.getPitchDeg());
-        var newSpawn = b.getActorTrackPayload().getClips().getFirst();
-        assertEquals(0, ((EntitySpawnClip) newSpawn).getPitchDeg());
-        assertTrue(history.undo()); assertEquals(new Vector3f(1,2,3), spawn.getPosition()); assertEquals(20, spawn.getYawDeg());
-        assertEquals(10, spawn.getPitchDeg()); assertSame(originalWrapper, spawn.getTimelineClip());
-        assertTrue(b.getClips().isEmpty()); assertTrue(b.getActorTrackPayload().getClips().isEmpty());
-        assertTrue(history.redo()); assertSame(newSpawn,b.getActorTrackPayload().getClips().getFirst());
-        assertEquals(1,b.getClips().size());
+        model.setCurrentTime(2f); // inside original → common free start after 9
+        int before = history.getUndoSize();
+        assertEquals(2, service.placeGroupAppearances(model, group, new Vec3d(10,20,30), 60));
+        assertEquals(before + 1, history.getUndoSize());
+        assertEquals(new Vector3f(1,2,3), spawn.getPosition());
+        assertSame(originalWrapper, spawn.getTimelineClip());
+        assertEquals(2, a.getActorTrackPayload().getClips().size());
+        var addedA = (EntitySpawnClip) a.getActorTrackPayload().getClips().get(1);
+        var addedB = (EntitySpawnClip) b.getActorTrackPayload().getClips().getFirst();
+        assertEquals(addedA.getStartTime(), addedB.getStartTime(), 1e-4f);
+        assertEquals(0f, addedA.getPitchDeg());
+        assertTrue(history.undo());
+        assertEquals(1, a.getActorTrackPayload().getClips().size());
+        assertTrue(b.getActorTrackPayload().getClips().isEmpty());
+        assertTrue(history.redo());
+        assertEquals(2, a.getActorTrackPayload().getClips().size());
+        assertEquals(1, b.getActorTrackPayload().getClips().size());
     }
-    @Test void placementSkipsAnimatedMemberWithoutChangingItsSpawn() {
+    @Test void relocateGroupSkipsAnimatedMemberWithoutChangingItsSpawn() {
         var animated = member(ActorType.PLAYER); var plain = member(ActorType.PLAYER);
         var spawn = new EntitySpawnClip("Spawn", 0, 10); spawn.setPosition(1, 2, 3); attach(animated, spawn);
+        var plainSpawn = new EntitySpawnClip("Plain", 0, 10); plainSpawn.setPosition(4, 2, 3); attach(plain, plainSpawn);
         var transform = new EntityTransformClip("Move", 0, 10);
         transform.setFromPos(10, 2, 3); transform.setToPos(10, 2, 3); attach(animated, transform);
         var preview = service.previewPlacement(model, group);
         assertEquals(1, preview.eligible().size());
         assertEquals(ActorGroupTimelineCommandService.SkipReason.PLACEMENT_CONTROLLED, preview.skipped().getFirst().reason());
-        assertEquals(1, service.placeGroup(model, group, new Vec3d(100, 2, 3), 0, 0));
+        assertEquals(1, service.relocateGroup(model, group, new Vec3d(100, 2, 3), 0));
         assertEquals(new Vector3f(1, 2, 3), spawn.getPosition());
-        assertEquals(10, new com.director.timeline.playback.entity.EntityClipSampler(animated.getActorTrackPayload()).sampleSnapshot(2).position.x);
-        assertTrue(history.undo()); assertTrue(plain.getClips().isEmpty());
-        assertTrue(history.redo()); assertEquals(new Vector3f(1, 2, 3), spawn.getPosition());
+        assertEquals(new Vector3f(100, 2, 3), plainSpawn.getPosition());
+        assertTrue(history.undo());
+        assertEquals(new Vector3f(4, 2, 3), plainSpawn.getPosition());
+        assertTrue(history.redo());
+        assertEquals(new Vector3f(1, 2, 3), spawn.getPosition());
     }
-    @Test void placementUsesFormationYawAndUndoRestoresIt() {
+    @Test void groupAddAppearanceUsesFormationYawAndUndoesAtomically() {
         var a = member(ActorType.PLAYER); var b = member(ActorType.PLAYER);
         group.setFormationType(ActorGroup.FormationType.CIRCLE);
-        assertEquals(2, service.placeGroup(model, group, new Vec3d(0, 2, 0), 30, 0));
+        model.setCurrentTime(0f);
+        assertEquals(2, service.placeGroupAppearances(model, group, new Vec3d(0, 2, 0), 30));
         assertEquals(30, ((EntitySpawnClip)a.getActorTrackPayload().getClips().getFirst()).getYawDeg());
         assertEquals(210, ((EntitySpawnClip)b.getActorTrackPayload().getClips().getFirst()).getYawDeg());
         assertTrue(history.undo()); assertTrue(a.getClips().isEmpty()); assertTrue(b.getClips().isEmpty());
         assertTrue(history.redo());
         assertEquals(210, ((EntitySpawnClip)b.getActorTrackPayload().getClips().getFirst()).getYawDeg());
     }
-    @Test void placementRejectsPlaybackAndMutedTracks() {
+    @Test void groupAddAppearanceRejectsPlaybackAndMutedTracks() {
         var track = member(ActorType.PLAYER); model.setPlaying(true);
-        assertFalse(service.previewPlacement(model, group).canExecute());
+        assertFalse(service.previewAddAppearance(model, group).canExecute());
         model.setPlaying(false); track.setMuted(true);
-        assertFalse(service.previewPlacement(model, group).canExecute());
-        assertEquals(0, service.placeGroup(model, group, Vec3d.ZERO, 0, 0));
+        assertFalse(service.previewAddAppearance(model, group).canExecute());
+        assertEquals(0, service.placeGroupAppearances(model, group, Vec3d.ZERO, 0));
         assertFalse(history.undo());
     }
-    @Test void freePlacementPreservesOffsetsAndSeparatesNewMembers() {
+    @Test void freeRelocatePreservesOffsetsAndSeparatesNewMembers() {
         var a = member(ActorType.PLAYER); var b = member(ActorType.PLAYER); var c = member(ActorType.PLAYER);
         var first = new EntitySpawnClip("First", 0, 10); first.setPosition(1, 2, 3); attach(a, first);
         var second = new EntitySpawnClip("Second", 0, 10); second.setPosition(5, 3, 8); attach(b, second);
-        assertEquals(3, service.placeGroup(model, group, new Vec3d(10, 20, 30), 0, 0));
+        // c has no spawn under playhead → relocate skips; only a+b rewritten
+        assertEquals(2, service.relocateGroup(model, group, new Vec3d(10, 20, 30), 0));
         assertEquals(new Vector3f(10, 20, 30), first.getPosition());
         assertEquals(new Vector3f(14, 21, 35), second.getPosition());
-        assertTrue(((EntitySpawnClip)c.getActorTrackPayload().getClips().getFirst()).getPosition().x > 14);
+        assertTrue(c.getActorTrackPayload().getClips().isEmpty());
         assertTrue(history.undo()); assertEquals(new Vector3f(5, 3, 8), second.getPosition());
-        assertTrue(c.getClips().isEmpty()); assertTrue(history.redo());
+        assertTrue(history.redo());
         assertEquals(new Vector3f(14, 21, 35), second.getPosition());
     }
     @Test void routeBeforeAllClipsUsesNearestFutureRoute() {
@@ -242,10 +253,10 @@ class ActorGroupTransactionsTest {
         assertEquals(.25f, action.getIntensity());
         action.setIntensity(1); assertTrue(history.undo()); assertTrue(spawn.getActionIntervals().isEmpty());
     }
-    @Test void placementUndoRejectsInPlacePositionModification() {
+    @Test void relocateUndoRejectsInPlacePositionModification() {
         var track = member(ActorType.PLAYER);
         var spawn = new EntitySpawnClip("Spawn", 0, 10); attach(track, spawn);
-        assertEquals(1, service.placeGroup(model, group, new Vec3d(10,20,30), 0, 0));
+        assertEquals(1, service.relocateGroup(model, group, new Vec3d(10,20,30), 0));
         var detachedPosition = spawn.getPosition();
         detachedPosition.x = 99;
         assertEquals(10, spawn.getPosition().x);
@@ -283,7 +294,7 @@ class ActorGroupTransactionsTest {
         assertEquals(0,service.createActionClips(model,group,ActorActionType.WALK,2,Float.NaN,true));
         track.setLocked(true);
         assertEquals(0,service.createActionClips(model,group,ActorActionType.WALK,2,1,true));
-        assertEquals(0,service.placeGroup(model,group,new Vec3d(1,2,3),0,0));
+        assertEquals(0,service.placeGroupAppearances(model,group,new Vec3d(1,2,3),0));
         assertTrue(track.getClips().isEmpty()); assertFalse(history.undo());
     }
 }

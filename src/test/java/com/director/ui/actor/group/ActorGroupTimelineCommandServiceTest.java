@@ -43,8 +43,8 @@ class ActorGroupTimelineCommandServiceTest {
 
         var sampler = new EntityClipSampler(payload);
         assertEquals(2f, sampler.sampleSnapshot(4).position.x);
-        assertEquals(1, ActorGroupTimelineCommandService.getInstance().placeGroup(model, group,
-                new net.minecraft.util.math.Vec3d(20, 0, 0), 0, 0));
+        assertEquals(1, ActorGroupTimelineCommandService.getInstance().relocateGroup(model, group,
+                new net.minecraft.util.math.Vec3d(20, 0, 0), 0));
         assertEquals(1f, earlier.getPosition().x);
         assertEquals(20f, sampler.sampleSnapshot(4).position.x);
         assertTrue(history.undo());
