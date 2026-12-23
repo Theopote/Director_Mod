@@ -88,42 +88,49 @@ public final class ActorTrackPropertyAdapter implements IPropertyAdapter<Timelin
         }
         }
         Card.end();
-        if (Card.begin("actorTrack.create", ActorPropertyAdapterI18n.tr("gui.director.actor.track.section_create"))) {
-        ImGui.textWrapped(ActorPropertyAdapterI18n.tr("gui.director.actor.track.create_at_playhead"));
-        ImGui.textDisabled(ActorPropertyAdapterI18n.tr("gui.director.actor.track.current_brush",
-                ActorPropertyAdapterI18n.actionSemanticLabel(ActionBrushState.get())));
-        ImGui.textWrapped(ActorPropertyAdapterI18n.tr("gui.director.actor.track.brush_gesture"));
-        String blocked = ActorTrackClipAuthoringService.getInstance().creationBlockReason(model, track);
-        ImGui.beginDisabled(blocked != null);
-        var service = ActorTrackClipAuthoringService.getInstance();
-        if (ImGui.beginTable("##actorTrackCreateGrid", 2, imgui.flag.ImGuiTableFlags.SizingStretchSame)) {
-            ImGui.tableNextRow();
-            ImGui.tableNextColumn();
+        // Creation entries grouped by creative category (Presence / Performance / Interaction)
+        if (Card.begin("actorTrack.create.presence", ActorPropertyAdapterI18n.tr("gui.director.actor.track.category_presence"))) {
+            ImGui.textWrapped(ActorPropertyAdapterI18n.tr("gui.director.actor.track.create_at_playhead"));
+            String blocked = ActorTrackClipAuthoringService.getInstance().creationBlockReason(model, track);
+            ImGui.beginDisabled(blocked != null);
+            var service = ActorTrackClipAuthoringService.getInstance();
             if (ImGui.button(TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineTrack.ACTOR_CLIP_TRANSFORM)
                     + "##actorTrackTransform", -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
                 if (service.openTransformInspector(model, track)) createNotice.clear();
                 else createNotice.show(track, InlineNotice.Level.WARNING, refusalText(service.lastRefusal()));
             }
-            if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) ImGui.setTooltip(TimelinePropertyAdapterI18n.tr(
-                    DirectorLang.Properties.AdapterTimelineTrack.ACTOR_CLIP_TRANSFORM_TOOLTIP));
-            int col = 1;
-            for (var kind : ActorTrackClipKind.values()) {
-                if (col % 2 == 0) ImGui.tableNextRow();
-                ImGui.tableNextColumn();
-                renderActorClipButton(track, kind);
-                col++;
+            if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                ImGui.setTooltip(TimelinePropertyAdapterI18n.tr(
+                        DirectorLang.Properties.AdapterTimelineTrack.ACTOR_CLIP_TRANSFORM_TOOLTIP));
             }
-            ImGui.endTable();
-        }
-        ImGui.endDisabled();
-        if (blocked != null) {
-            InlineNotice.drawReason(refusalText(blocked));
-        } else {
-            createNotice.render(track);
-        }
+            ImGui.endDisabled();
+            if (blocked != null) InlineNotice.drawReason(refusalText(blocked));
+            else createNotice.render(track);
         }
         Card.end();
-        ActorPathMovementPropertyUI.render(actor.getActorId());
+        if (Card.begin("actorTrack.create.performance", ActorPropertyAdapterI18n.tr("gui.director.actor.track.category_performance"))) {
+            ImGui.textDisabled(ActorPropertyAdapterI18n.tr("gui.director.actor.track.current_brush",
+                    ActorPropertyAdapterI18n.actionSemanticLabel(ActionBrushState.get())));
+            String blocked = ActorTrackClipAuthoringService.getInstance().creationBlockReason(model, track);
+            ImGui.beginDisabled(blocked != null);
+            if (ImGui.beginTable("##actorTrackPerfGrid", 2, imgui.flag.ImGuiTableFlags.SizingStretchSame)) {
+                for (var kind : new ActorTrackClipKind[]{ActorTrackClipKind.ACTION, ActorTrackClipKind.POSE, ActorTrackClipKind.STATE}) {
+                    ImGui.tableNextColumn();
+                    renderActorClipButton(track, kind);
+                }
+                ImGui.endTable();
+            }
+            ImGui.endDisabled();
+            ActorPathMovementPropertyUI.render(actor.getActorId());
+        }
+        Card.end();
+        if (Card.begin("actorTrack.create.interaction", ActorPropertyAdapterI18n.tr("gui.director.actor.track.category_interaction"))) {
+            String blocked = ActorTrackClipAuthoringService.getInstance().creationBlockReason(model, track);
+            ImGui.beginDisabled(blocked != null);
+            renderActorClipButton(track, ActorTrackClipKind.LOOK_AT_CAMERA);
+            ImGui.endDisabled();
+        }
+        Card.end();
         return false;
     }
 

@@ -241,9 +241,10 @@ public final class ActorPickController {
                                 new org.joml.Vector3f((float)blockHit.getPos().x,(float)blockHit.getPos().y,(float)blockHit.getPos().z),
                                 new org.joml.Vector3f(camera.yaw(), 0f, 0f));
                         ActorSelectionHub.cancelPlace();
-                    } catch(IllegalArgumentException unavailable) {
+                    } catch(IllegalArgumentException | IllegalStateException unavailable) {
                         com.director.ui.actor.placement.ActorPlacementEditing.reportFailure(pendingActor.getActorId(),unavailable.getMessage());
                         org.slf4j.LoggerFactory.getLogger(ActorPickController.class).warn("放置失败：{}",unavailable.getMessage());
+                        // Keep PLACE mode so the user can retry — do not select or seek on failure.
                     }
                 }
             }

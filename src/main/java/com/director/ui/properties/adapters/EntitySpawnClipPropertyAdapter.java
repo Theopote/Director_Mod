@@ -44,72 +44,84 @@ public class EntitySpawnClipPropertyAdapter implements IPropertyAdapter<EntitySp
         }
         var draft = gesture.begin(source);
         if (!(draft instanceof EntitySpawnClip clip)) { gesture.end(); return false; }
-        ImGui.text(tr("title"));
-        float[] range = {clip.getStartTime(), clip.getEndTime()};
-        PropertyRow.field(tr("time_range"));
-        boolean changed = ImGui.inputFloat2("##spawnRange", range);
-        if (changed) {
-            if (Float.isFinite(range[0]) && Float.isFinite(range[1])
-                    && range[0] >= 0 && range[1] - range[0] >= .1f - 1e-5f) clip.setTimeRange(range[0], range[1]);
-            else gesture.report(tr("invalid_time"));
+        ImGui.textDisabled(ActorPropertyAdapterI18n.tr("gui.director.actor.spawn_edit.subtitle"));
+        if (com.director.ui.properties.Card.begin("spawn.time", tr("section_time"))) {
+            float[] range = {clip.getStartTime(), clip.getEndTime()};
+            PropertyRow.field(tr("time_range"));
+            boolean changed = ImGui.inputFloat2("##spawnRange", range);
+            if (changed) {
+                if (Float.isFinite(range[0]) && Float.isFinite(range[1])
+                        && range[0] >= 0 && range[1] - range[0] >= .1f - 1e-5f) clip.setTimeRange(range[0], range[1]);
+                else gesture.report(tr("invalid_time"));
+            }
+            gesture.observe("range", changed);
+            ActorSourceClockControls.render(clip, gesture);
         }
-        gesture.observe("range", changed);
-        ImGui.beginDisabled(!source.getKeyframes().isEmpty());
-        float[] pos = {clip.getPosition().x,clip.getPosition().y,clip.getPosition().z};
-        PropertyRow.field(tr("position"));
-        changed = ImGui.inputFloat3("##spawnPosition",pos);
-        if (changed) {
-            if (Float.isFinite(pos[0]) && Float.isFinite(pos[1]) && Float.isFinite(pos[2]))
-                clip.setPosition(pos[0],pos[1],pos[2]);
-            else gesture.report("位置必须是有限数值。");
+        com.director.ui.properties.Card.end();
+        if (com.director.ui.properties.Card.begin("spawn.pose", tr("section_pose"))) {
+            ImGui.beginDisabled(!source.getKeyframes().isEmpty());
+            float[] pos = {clip.getPosition().x, clip.getPosition().y, clip.getPosition().z};
+            PropertyRow.field(tr("position"));
+            boolean changed = ImGui.inputFloat3("##spawnPosition", pos);
+            if (changed) {
+                if (Float.isFinite(pos[0]) && Float.isFinite(pos[1]) && Float.isFinite(pos[2]))
+                    clip.setPosition(pos[0], pos[1], pos[2]);
+                else gesture.report(tr("invalid_position"));
+            }
+            gesture.observe("position", changed);
+            var yaw = new ImFloat(clip.getYawDeg());
+            PropertyRow.field(tr("yaw"));
+            changed = ImGui.inputFloat("##spawnYaw", yaw);
+            if (changed) {
+                if (Float.isFinite(yaw.get())) clip.setYawDeg(yaw.get());
+                else gesture.report(tr("invalid_yaw"));
+            }
+            gesture.observe("yaw", changed);
+            float[] pitch = {clip.getPitchDeg()};
+            PropertyRow.field(tr("pitch"));
+            changed = ImGui.sliderFloat("##spawnPitch", pitch, -90, 90);
+            if (changed) clip.setPitchDeg(pitch[0]);
+            gesture.observe("pitch", changed);
+            var roll = new ImFloat(clip.getRollDeg());
+            PropertyRow.field(ActorPropertyAdapterI18n.tr("gui.director.actor.spawn_edit.roll"));
+            changed = ImGui.inputFloat("##spawnRoll", roll);
+            if (changed) {
+                if (Float.isFinite(roll.get())) clip.setRollDeg(roll.get());
+                else gesture.report(tr("invalid_roll"));
+            }
+            gesture.observe("roll", changed);
+            float[] scale = {clip.getScale().x, clip.getScale().y, clip.getScale().z};
+            PropertyRow.field(ActorPropertyAdapterI18n.tr("gui.director.actor.clip_inspector.scale"));
+            changed = ImGui.inputFloat3("##spawnScale", scale);
+            if (changed) {
+                if (java.util.stream.IntStream.range(0, 3).allMatch(axis -> Float.isFinite(scale[axis]) && scale[axis] >= .01f && scale[axis] <= 100))
+                    clip.setScale(scale[0], scale[1], scale[2]);
+                else gesture.report(ActorPropertyAdapterI18n.tr("gui.director.actor.spawn_edit.invalid_scale"));
+            }
+            gesture.observe("scale", changed);
+            ImGui.endDisabled();
+            if (!source.getKeyframes().isEmpty()) ImGui.textWrapped(tr("keyed_hint"));
+            PropertyRow.label(tr("visible"));
+            changed = ImGui.checkbox("##spawnVisible", clip.isVisibleOnSpawn());
+            if (changed) clip.setVisibleOnSpawn(!clip.isVisibleOnSpawn());
+            gesture.observe("visible", changed);
         }
-        gesture.observe("position",changed);
-        var yaw = new ImFloat(clip.getYawDeg());
-        PropertyRow.field(tr("yaw"));
-        changed = ImGui.inputFloat("##spawnYaw",yaw);
-        if (changed) {
-            if (Float.isFinite(yaw.get())) clip.setYawDeg(yaw.get());
-            else gesture.report("偏航角必须是有限数值。");
+        com.director.ui.properties.Card.end();
+        if (com.director.ui.properties.Card.begin("spawn.anim", tr("section_appearance_anim"), false)) {
+            com.director.ui.properties.actor.ActorSpawnPresetPropertyUI.render(source, clip, gesture);
+            com.director.ui.properties.actor.ActorAnimationBlendPropertyUI.render(source, clip.getBlendSettings(), clip::setBlendSettings, gesture);
         }
-        gesture.observe("yaw",changed);
-        float[] pitch = {clip.getPitchDeg()};
-        PropertyRow.field(tr("pitch"));
-        changed = ImGui.sliderFloat("##spawnPitch",pitch,-90,90);
-        if (changed) clip.setPitchDeg(pitch[0]); gesture.observe("pitch",changed);
-        var roll = new ImFloat(clip.getRollDeg());
-        PropertyRow.field(ActorPropertyAdapterI18n.tr("gui.director.actor.spawn_edit.roll"));
-        changed = ImGui.inputFloat("##spawnRoll", roll);
-        if (changed) {
-            if (Float.isFinite(roll.get())) clip.setRollDeg(roll.get());
-            else gesture.report("翻滚角必须是有限数值。");
-        }
-        gesture.observe("roll", changed);
-        float[] scale = {clip.getScale().x, clip.getScale().y, clip.getScale().z};
-        PropertyRow.field(ActorPropertyAdapterI18n.tr("gui.director.actor.clip_inspector.scale"));
-        changed = ImGui.inputFloat3("##spawnScale", scale);
-        if (changed) {
-            if (java.util.stream.IntStream.range(0, 3).allMatch(axis -> Float.isFinite(scale[axis]) && scale[axis] >= .01f && scale[axis] <= 100))
-                clip.setScale(scale[0], scale[1], scale[2]);
-            else gesture.report(ActorPropertyAdapterI18n.tr("gui.director.actor.spawn_edit.invalid_scale"));
-        }
-        gesture.observe("scale", changed);
-        ImGui.endDisabled();
-        if (!source.getKeyframes().isEmpty()) ImGui.textWrapped(tr("keyed_hint"));
-        PropertyRow.label(tr("visible"));
-        changed = ImGui.checkbox("##spawnVisible",clip.isVisibleOnSpawn());
-        if (changed) clip.setVisibleOnSpawn(!clip.isVisibleOnSpawn()); gesture.observe("visible",changed);
-        com.director.ui.properties.actor.ActorSpawnPresetPropertyUI.render(source,clip,gesture);
-        com.director.ui.properties.actor.ActorAnimationBlendPropertyUI.render(source,clip.getBlendSettings(),clip::setBlendSettings,gesture);
-        ActorSourceClockControls.render(clip,gesture);
+        com.director.ui.properties.Card.end();
         gesture.end();
         ownedIntervals.renderLookIntervals(source);
         renderStateIntervals(source);
         renderActionIntervals(source);
         renderPoseIntervals(source);
         var navigation = com.director.ui.properties.actor.ActorCoordinationPanel.render(source);
-        com.director.ui.properties.actor.ActorCoordinationPanel.navigate(source,navigation);
+        com.director.ui.properties.actor.ActorCoordinationPanel.navigate(source, navigation);
         com.director.ui.properties.actor.ActorSpawnPresetPropertyUI.renderIndependentAction(source);
-        com.director.ui.properties.actor.ActorRootKeyframePropertyUI.render(source); return false;
+        com.director.ui.properties.actor.ActorRootKeyframePropertyUI.render(source);
+        return false;
     }
 
     private void renderSelectedInterval(EntitySpawnClip source, EntityClip interval) {

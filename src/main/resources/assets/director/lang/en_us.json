@@ -3563,5 +3563,21 @@
   "gui.director.properties.adapter.actor.project.relocate_at_camera": "Adjust Position at Camera",
   "gui.director.properties.adapter.actor.project.add_appearance_tip": "Tip: Right-click in the world to add an appearance (existing clips stay put)",
   "gui.director.properties.adapter.actor.project.add_group_appearance": "Group: Add Appearance",
-  "gui.director.properties.adapter.actor.project.relocate_group_at_camera": "Group: Adjust Position"
+  "gui.director.properties.adapter.actor.project.relocate_group_at_camera": "Group: Adjust Position",
+  "gui.director.actor.identity.section_scene": "Scene",
+  "gui.director.actor.identity.section_identity": "Identity",
+  "gui.director.actor.identity.place_world": "World click",
+  "gui.director.actor.track.category_presence": "Presence",
+  "gui.director.actor.track.category_performance": "Performance",
+  "gui.director.actor.track.category_interaction": "Interaction",
+  "gui.director.actor.spawn_edit.subtitle": "Spawn clip properties",
+  "gui.director.actor.spawn_edit.section_time": "Time",
+  "gui.director.actor.spawn_edit.section_pose": "Position & Pose",
+  "gui.director.actor.spawn_edit.section_appearance_anim": "Appearance Animation",
+  "gui.director.actor.spawn_edit.invalid_position": "Position values must be finite.",
+  "gui.director.actor.spawn_edit.invalid_yaw": "Yaw must be a finite value.",
+  "gui.director.actor.spawn_edit.invalid_roll": "Roll must be a finite value.",
+  "gui.director.actor.placement.success": "Added actor appearance at %s",
+  "gui.director.actor.placement.success_appended": "Added actor appearance at %s (playhead busy; auto-appended)",
+  "gui.director.actor.placement.missing_appearance": "Add an appearance first"
 }

@@ -235,16 +235,9 @@ public final class ActorSelectionHub {
         if (actorId == null || !actorId.equals(currentActorId)) return;
         TimelineModel model = DirectorServices.get().containerTimeline().getTimelineModel();
         if (model != null) {
-            var track = ActorSelectionTarget.resolve(model, actorId);
-            boolean related = false;
-            if (track != null) {
-                for (Object item : model.getSelectedItems()) {
-                    if (item == track) { related = true; break; }
-                    if (item instanceof com.director.timeline.model.TimelineClip clip
-                            && clip.getParentTrack() == track) { related = true; break; }
-                }
-            }
-            if (related) model.clearSelection();
+            // Precise multi-select: drop only items owned by this actor; keep B/camera/light/etc.
+            // Use clip/track payload identity — deleted tracks may already be off the model.
+            dropTimelineSelectionOwnedBy(model, actorId);
         }
         SelectionManager sm = DirectorServices.get().uiSelection();
         if (actorId.equals(sm.getSelectedActorId())) sm.clearSelection();
@@ -256,6 +249,32 @@ public final class ActorSelectionHub {
         var boneSel = com.director.ui.actor.pose.ActorBoneSelectionController.getInstance();
         if (actorId.equals(boneSel.getActorId())) boneSel.deactivate();
         currentActorId = null;
+    }
+
+    /** Remove timeline selection items belonging to {@code actorId}; leave all others. */
+    public static void dropTimelineSelectionOwnedBy(TimelineModel model, UUID actorId) {
+        if (model == null || actorId == null) return;
+        var before = model.getSelectedItems();
+        if (before.isEmpty()) return;
+        java.util.List<Object> keep = new java.util.ArrayList<>();
+        boolean removed = false;
+        for (Object item : before) {
+            if (selectionItemOwnedByActor(item, actorId)) removed = true;
+            else keep.add(item);
+        }
+        if (!removed) return;
+        model.clearSelection();
+        for (Object item : keep) model.selectItem(item, true);
+    }
+
+    static boolean selectionItemOwnedByActor(Object item, UUID actorId) {
+        TimelineTrack track = null;
+        if (item instanceof TimelineTrack t) track = t;
+        else if (item instanceof com.director.timeline.model.TimelineClip clip) track = clip.getParentTrack();
+        if (track == null) return false;
+        var payload = track.getActorTrackPayload();
+        return payload != null && payload.getActorRef() != null
+                && actorId.equals(payload.getActorRef().getActorId());
     }
 
     // =========================================================

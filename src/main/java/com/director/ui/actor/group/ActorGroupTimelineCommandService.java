@@ -389,6 +389,13 @@ public final class ActorGroupTimelineCommandService {
     public static String lastGroupAppearanceFeedback() { return lastGroupFeedback; }
     public static float lastGroupAppearanceStart() { return lastGroupStart; }
 
+    /** Clear group appearance notices when project/world context changes. */
+    public static void clearLastFeedback() {
+        lastGroupFeedback = "";
+        lastGroupFeedbackActor = null;
+        lastGroupStart = Float.NaN;
+    }
+
     /**
      * Group add-appearance: PREPARE → VALIDATE → atomic COMMIT → single FEEDBACK.
      * All participating members share one start time; no per-member seek/select during commit.
@@ -544,7 +551,8 @@ public final class ActorGroupTimelineCommandService {
             }));
         }
         if (changes.isEmpty()) return 0;
-        ActorGroupEditCommand.execute(model, "Relocate actor group", changes);
+        var commit = ActorGroupEditCommand.execute(model, "Relocate actor group", changes);
+        if (commit != com.director.ui.timeline.commands.TimelineCommand.Result.APPLIED) return 0;
         return changes.size();
     }
 

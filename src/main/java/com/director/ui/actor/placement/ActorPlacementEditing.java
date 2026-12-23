@@ -60,10 +60,12 @@ public final class ActorPlacementEditing {
         if(registry.contains(actor.getActorId())) throw new IllegalArgumentException("演员已存在，请使用添加出场");
         float playhead = model.getCurrentTime();
         AttachResult attached = attach(model,registry,actor,position,upright(rotation),true);
-        if (attached.applied()) {
-            applyAppearanceFeedback(model, attached.owner(), actor.getActorId(),
-                    attached.spawn(), attached.wrapper(), playhead);
+        if (!attached.applied()) {
+            clearSuccess(actor.getActorId());
+            throw new IllegalStateException("放置演员失败");
         }
+        applyAppearanceFeedback(model, attached.owner(), actor.getActorId(),
+                attached.spawn(), attached.wrapper(), playhead);
         return attached.owner();
     }
 
@@ -82,12 +84,12 @@ public final class ActorPlacementEditing {
             float playhead = model.getCurrentTime();
             if (ActorUsageQuery.findTimelineTracksUsingActor(model, actor.getActorId()).isEmpty()) {
                 AttachResult attached = attach(model, registry, actor, position, facing, false);
-                if (attached.applied()) {
-                    applyAppearanceFeedback(model, attached.owner(), actor.getActorId(),
-                            attached.spawn(), attached.wrapper(), playhead);
-                } else {
+                if (!attached.applied()) {
                     clearSuccess(actor.getActorId());
+                    throw new IllegalStateException("添加出场失败");
                 }
+                applyAppearanceFeedback(model, attached.owner(), actor.getActorId(),
+                        attached.spawn(), attached.wrapper(), playhead);
                 return attached.owner();
             }
             return addSpawnAppearance(model, registry, actor, position, facing);
@@ -116,11 +118,21 @@ public final class ActorPlacementEditing {
         model.setCurrentTime(start);
         if (wrapper != null && owner.getClips().contains(wrapper)) model.selectItem(wrapper, false);
         int totalSec = Math.max(0, (int) Math.floor(start));
-        String msg = String.format("已在 %02d:%02d 添加演员出场", totalSec / 60, totalSec % 60);
-        if (Float.isFinite(requestedPlayhead) && Math.abs(start - requestedPlayhead) > 1e-3f) {
-            msg = String.format("已在 %02d:%02d 添加演员出场（播放头占用，已自动追加）", totalSec / 60, totalSec % 60);
-        }
+        String time = String.format("%02d:%02d", totalSec / 60, totalSec % 60);
+        boolean appended = Float.isFinite(requestedPlayhead) && Math.abs(start - requestedPlayhead) > 1e-3f;
+        String msg = placementNotice(appended
+                        ? "gui.director.actor.placement.success_appended"
+                        : "gui.director.actor.placement.success",
+                appended ? "已在 %s 添加演员出场（播放头占用，已自动追加）" : "已在 %s 添加演员出场",
+                time);
         reportSuccess(actorId, msg);
+    }
+
+    private static String placementNotice(String key, String fallbackFormat, Object... args) {
+        String translated = com.director.i18n.DirectorI18n.translate(key, args);
+        if (translated == null || translated.isBlank() || translated.equals(key) || translated.startsWith("gui.director."))
+            return String.format(java.util.Locale.ROOT, fallbackFormat, args);
+        return translated;
     }
 
     private record AttachResult(TimelineTrack owner, EntitySpawnClip spawn, EntityTimelineClip wrapper, boolean applied) {}
@@ -200,9 +212,11 @@ public final class ActorPlacementEditing {
             if (!payload.getClips().contains(spawn)) payload.addClip(spawn);
             if (!owner.getClips().contains(wrapper)) owner.addClip(wrapper);
         }));
-        if (result == TimelineCommand.Result.APPLIED) {
-            applyAppearanceFeedback(model, owner, actor.getActorId(), spawn, wrapper, playhead);
+        if (result != TimelineCommand.Result.APPLIED) {
+            clearSuccess(actor.getActorId());
+            throw new IllegalStateException("添加出场失败");
         }
+        applyAppearanceFeedback(model, owner, actor.getActorId(), spawn, wrapper, playhead);
         return owner;
     }
 
@@ -252,14 +266,15 @@ public final class ActorPlacementEditing {
         throw new IllegalArgumentException("无法找到可用的出场时间，请整理时间线上的出场片段");
     }
 
-    /** Rewrite TRS on the editable clip under the playhead. Does not create a new appearance. */
+    /**
+     * Rewrite TRS on the editable clip under the playhead.
+     * Never creates a track or Spawn — caller must add appearance first.
+     */
     public static void relocate(TimelineModel model,ActorRegistry registry,Actor actor,Vector3f position,Vector3f rotation) {
         editable(model,registry);
         if(registry.getActor(actor.getActorId()).orElse(null)!=actor) throw new IllegalArgumentException("演员已变化");
-        if(ActorUsageQuery.findTimelineTracksUsingActor(model,actor.getActorId()).isEmpty()) {
-            attach(model,registry,actor,position,upright(rotation),false);
-            return;
-        }
+        if(ActorUsageQuery.findTimelineTracksUsingActor(model,actor.getActorId()).isEmpty())
+            throw new IllegalArgumentException("请先添加出场");
         var owner=ActorAnimationAssetEditing.resolveActorTrack(model,actor.getActorId());
         if(owner.isLocked() || owner.isMuted() || !position.isFinite() || !rotation.isFinite()) throw new IllegalArgumentException("演员轨道不可编辑");
         var sample=new com.director.timeline.playback.entity.EntityClipSampler(owner.getActorTrackPayload()).sampleSnapshot(model.getCurrentTime());
@@ -271,5 +286,13 @@ public final class ActorPlacementEditing {
         if(ActorRootKeyframeEditing.writeChannels(model,owner,source,3,position,rotation,new Vector3f(1))==null)
             throw new IllegalArgumentException("当前整体位置不可编辑，请先完成片段转换");
         reportFailure(actor.getActorId(),"");
+    }
+
+    /** Clear stale success when project/world context changes (UX.3 notification lifecycle). */
+    public static void clearAllFeedback() {
+        successActor = null;
+        success = "";
+        failedActor = null;
+        failure = "";
     }
 }

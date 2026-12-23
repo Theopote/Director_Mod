@@ -3563,5 +3563,21 @@
   "gui.director.properties.adapter.actor.project.relocate_at_camera": "在摄像机处调整位置",
   "gui.director.properties.adapter.actor.project.add_appearance_tip": "提示：右键在世界中添加出场（不移动已有片段）",
   "gui.director.properties.adapter.actor.project.add_group_appearance": "组：添加出场",
-  "gui.director.properties.adapter.actor.project.relocate_group_at_camera": "组：调整位置"
+  "gui.director.properties.adapter.actor.project.relocate_group_at_camera": "组：调整位置",
+  "gui.director.actor.identity.section_scene": "场景操作",
+  "gui.director.actor.identity.section_identity": "身份管理",
+  "gui.director.actor.identity.place_world": "世界点击",
+  "gui.director.actor.track.category_presence": "出场",
+  "gui.director.actor.track.category_performance": "表演",
+  "gui.director.actor.track.category_interaction": "交互",
+  "gui.director.actor.spawn_edit.subtitle": "出场片段属性",
+  "gui.director.actor.spawn_edit.section_time": "时间",
+  "gui.director.actor.spawn_edit.section_pose": "位置与姿态",
+  "gui.director.actor.spawn_edit.section_appearance_anim": "出场动画",
+  "gui.director.actor.spawn_edit.invalid_position": "位置必须是有限数值。",
+  "gui.director.actor.spawn_edit.invalid_yaw": "偏航角必须是有限数值。",
+  "gui.director.actor.spawn_edit.invalid_roll": "翻滚角必须是有限数值。",
+  "gui.director.actor.placement.success": "已在 %s 添加演员出场",
+  "gui.director.actor.placement.success_appended": "已在 %s 添加演员出场（播放头占用，已自动追加）",
+  "gui.director.actor.placement.missing_appearance": "请先添加出场"
 }

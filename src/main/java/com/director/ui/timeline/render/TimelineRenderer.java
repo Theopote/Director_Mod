@@ -482,6 +482,8 @@ public class TimelineRenderer {
                 + com.director.i18n.ActorPropertyAdapterI18n.tr(prefix + mode);
     }
 
+    // Creative categories (UX.3): Presence = Spawn band; Performance = action/pose/state rows;
+    // Interaction = look-at row. Labels keep per-row specificity without schema change.
     private static final String[] ACTOR_BEHAVIOR_LABELS = {
             "gui.director.actor.behavior.intervals", "gui.director.actor.pose_edit.intervals",
             "gui.director.actor.look_interval.title", "gui.director.actor.state_edit.intervals"

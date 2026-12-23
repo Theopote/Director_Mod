@@ -63,11 +63,29 @@ public final class DeleteActorCommand extends BaseTimelineCommand {
                 throw new IllegalStateException("演员分组已变化");
         }
         clearedTargets = findTargetReferences();
-        if (ownsSelection) model.clearSelection();
+        // Precise multi-select: drop only this actor's track/clips; keep B / camera / light / etc.
+        if (ownsSelection) dropOwnedSelectionItems();
         for (TrackEntry entry : tracks) model.removeTrack(entry.track());
         for (TargetReference target : clearedTargets) target.set().accept(null);
         registry.removeActor(actor.getActorId());
         deleted = true;
+    }
+
+    private void dropOwnedSelectionItems() {
+        var keep = new ArrayList<Object>();
+        for (Object item : model.getSelectedItems()) {
+            if (!selectionOwnedByDeletedActor(item)) keep.add(item);
+        }
+        model.clearSelection();
+        for (Object item : keep) model.selectItem(item, true);
+    }
+
+    private boolean selectionOwnedByDeletedActor(Object item) {
+        for (TrackEntry entry : tracks) {
+            if (item == entry.track()) return true;
+            if (item instanceof TimelineClip clip && clip.getParentTrack() == entry.track()) return true;
+        }
+        return false;
     }
 
     @Override protected void doUndo() {
@@ -85,7 +103,7 @@ public final class DeleteActorCommand extends BaseTimelineCommand {
         boolean tracksIntact = tracks.stream().allMatch(entry -> model.getAllTracks().contains(entry.track()));
         boolean actorPresent = registry.getActor(actor.getActorId()).orElse(null) == actor;
         if (!deleted && tracksIntact && actorPresent) {
-            // Selection may have been cleared before track removal; restore it only.
+            // Selection may have been partially pruned before track removal; restore full prior set.
             if (ownsSelection) {
                 model.clearSelection();
                 for (Object item : selectionBefore) model.selectItem(item, true);

@@ -81,10 +81,12 @@ class ActorPlacementEditingTest {
         ActorPlacementEditing.place(model,registry,actor,new Vector3f(1),new Vector3f());
         assertEquals(1,registry.size());assertTrue(history.undo());assertEquals(1,registry.size());assertTrue(model.getAllTracks().isEmpty());
     }
-    @Test void existingUnboundActorGetsATrackWithoutBeingDuplicatedOrDeletedOnUndo() {
+    @Test void relocateWithoutAppearanceIsRejected() {
         var actor=new Actor("Existing",ActorType.PLAYER);registry.registerActor(actor);
-        ActorPlacementEditing.relocate(model,registry,actor,new Vector3f(1),new Vector3f());
-        assertEquals(1,registry.size());assertTrue(history.undo());assertEquals(1,registry.size());assertTrue(model.getAllTracks().isEmpty());
+        assertThrows(IllegalArgumentException.class,
+                () -> ActorPlacementEditing.relocate(model, registry, actor, new Vector3f(1), new Vector3f()));
+        assertEquals(1, registry.size());
+        assertTrue(model.getAllTracks().isEmpty());
     }
     @Test void playbackOrStaleRegistryCannotCreateData() {
         model.setPlaying(true);

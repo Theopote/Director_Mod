@@ -698,64 +698,63 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
         }
         
         ImGui.spacing();
-        
-        // ---- Actions: Add Appearance vs Adjust Position (distinct semantics) ----
-        if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.PLACE_AT_CAMERA))) {
-            placeActorAtCamera(actor);
-            LOGGER.debug("[ActorProjectPropertyAdapter] Add appearance at camera: {}", actor.getActorId());
-        }
-        if (ImGui.isItemHovered()) ImGui.setTooltip(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.PLACE_TOOLTIP));
-
-        ImGui.sameLine();
-        if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.RELOCATE_AT_CAMERA))) {
-            relocateActorAtCamera(actor);
-        }
-        if (ImGui.isItemHovered()) {
-            ImGui.setTooltip(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.RELOCATE));
-        }
-
-        ImGui.sameLine();
-        if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.ADD_APPEARANCE) + "##beginPlaceWorld")) {
-            ActorSelectionHub.beginPlace(actor);
-        }
-        if (ImGui.isItemHovered()) {
-            ImGui.setTooltip(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.ADD_APPEARANCE_TIP));
-        }
-
-        ImGui.sameLine();
-        if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.CLONE))) {
-            cloneActor(actor);
-        }
-
-        ImGui.sameLine();
-        if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.DELETE_ACTOR))) {
-            openDeleteConfirm(actor.getActorId());
-        }
-
-        String placementSuccess = com.director.ui.actor.placement.ActorPlacementEditing.success(actor.getActorId());
-        if (!placementSuccess.isBlank()) {
-            com.director.ui.feedback.InlineNotice.draw(com.director.ui.feedback.InlineNotice.Level.INFO, placementSuccess);
-        }
-        String placementFailure=com.director.ui.actor.placement.ActorPlacementEditing.failure(actor.getActorId());
-        if(!placementFailure.isBlank()) {
-            com.director.ui.feedback.InlineNotice.draw(com.director.ui.feedback.InlineNotice.Level.ERROR, placementFailure);
-        }
-        
-        ImGui.spacing();
-        
-        var rig = actor.resolveRigDefinition();
-        if (rig.isPresent() && ImGui.button(ActorPropertyAdapterI18n.tr("gui.director.actor.track.open_pose"))) {
-            com.director.ui.tools.ToolRegistry.get().activate(com.director.ui.tools.ToolRegistry.ACTOR_POSE_TOOL_ID);
-        }
-        if (ImGui.treeNode(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.ACTION_BRUSH))) {
-            renderActionBrushSelector(actor);
-            ImGui.treePop();
-        }
-        
-        ImGui.spacing();
         } finally {
             Card.end();
         }
+
+        // Scene operations — one primary entry each; placement mode as secondary option
+        if (Card.begin("actor.scene", ActorPropertyAdapterI18n.tr("gui.director.actor.identity.section_scene"))) {
+            if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.ADD_APPEARANCE) + "##addAppearancePrimary")) {
+                placeActorAtCamera(actor);
+            }
+            if (ImGui.isItemHovered()) {
+                ImGui.setTooltip(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.PLACE_TOOLTIP));
+            }
+            ImGui.sameLine();
+            if (ImGui.smallButton(ActorPropertyAdapterI18n.tr("gui.director.actor.identity.place_world") + "##beginPlaceWorld")) {
+                ActorSelectionHub.beginPlace(actor);
+            }
+            if (ImGui.isItemHovered()) {
+                ImGui.setTooltip(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.ADD_APPEARANCE_TIP));
+            }
+
+            if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.RELOCATE) + "##relocatePrimary")) {
+                relocateActorAtCamera(actor);
+            }
+            if (ImGui.isItemHovered()) {
+                ImGui.setTooltip(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.RELOCATE_AT_CAMERA));
+            }
+
+            String placementSuccess = com.director.ui.actor.placement.ActorPlacementEditing.success(actor.getActorId());
+            if (!placementSuccess.isBlank()) {
+                com.director.ui.feedback.InlineNotice.draw(com.director.ui.feedback.InlineNotice.Level.INFO, placementSuccess);
+            }
+            String placementFailure = com.director.ui.actor.placement.ActorPlacementEditing.failure(actor.getActorId());
+            if (!placementFailure.isBlank()) {
+                com.director.ui.feedback.InlineNotice.draw(com.director.ui.feedback.InlineNotice.Level.ERROR, placementFailure);
+            }
+        }
+        Card.end();
+
+        // Identity management
+        if (Card.begin("actor.identityOps", ActorPropertyAdapterI18n.tr("gui.director.actor.identity.section_identity"))) {
+            if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.CLONE))) {
+                cloneActor(actor);
+            }
+            ImGui.sameLine();
+            if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.DELETE_ACTOR))) {
+                openDeleteConfirm(actor.getActorId());
+            }
+            var rig = actor.resolveRigDefinition();
+            if (rig.isPresent() && ImGui.button(ActorPropertyAdapterI18n.tr("gui.director.actor.track.open_pose"))) {
+                com.director.ui.tools.ToolRegistry.get().activate(com.director.ui.tools.ToolRegistry.ACTOR_POSE_TOOL_ID);
+            }
+            if (ImGui.treeNode(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.ACTION_BRUSH))) {
+                renderActionBrushSelector(actor);
+                ImGui.treePop();
+            }
+        }
+        Card.end();
         } else {
             Card.end();
         }
@@ -1357,7 +1356,7 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
                     new org.joml.Vector3f((float) cameraSample.position().x, (float) cameraSample.position().y, (float) cameraSample.position().z),
                     new org.joml.Vector3f(cameraSample.yaw(), 0f, 0f));
             ActorSelectionHub.selectActor(actor.getActorId());
-        } catch (IllegalArgumentException unavailable) {
+        } catch (IllegalArgumentException | IllegalStateException unavailable) {
             com.director.ui.actor.placement.ActorPlacementEditing.reportFailure(actor.getActorId(), unavailable.getMessage());
             LOGGER.warn("无法添加出场：{}", unavailable.getMessage());
         }
@@ -1377,7 +1376,7 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
                     new org.joml.Vector3f((float) cameraSample.position().x, (float) cameraSample.position().y, (float) cameraSample.position().z),
                     new org.joml.Vector3f(cameraSample.yaw(), 0f, 0f));
             ActorSelectionHub.selectActor(actor.getActorId());
-        } catch (IllegalArgumentException unavailable) {
+        } catch (IllegalArgumentException | IllegalStateException unavailable) {
             com.director.ui.actor.placement.ActorPlacementEditing.reportFailure(actor.getActorId(), unavailable.getMessage());
             LOGGER.warn("无法调整位置：{}", unavailable.getMessage());
         }
