@@ -88,52 +88,31 @@ public final class ActorLiveTransformPropertyUI {
         ImGui.beginDisabled(readOnly || cancelledUntilRelease);
 
         if (Card.begin("liveTransform.TRANSFORM", Icons.TRANSFORM + " " + ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LiveTransform.SECTION_TRANSFORM))) {
-            ImGui.textWrapped(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.track.live_transform"));
-            ImGui.textDisabled(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LiveTransform.TIME_HINT_FMT, time));
             String transformBlock = target == null ? null : com.director.ui.actor.gizmo.ActorTransformEditSession.liveEditBlock(
                     model, target.timelineTrack());
-            if (transformBlock != null) {
-                ImGui.textWrapped(ActorPropertyAdapterI18n.tr(transformBlock));
-            } else if (target != null) {
-                var source = com.director.ui.actor.gizmo.ActorTransformEditSession.resolveSource(model, target.timelineTrack());
-                var spawn = source == null ? com.director.ui.actor.gizmo.ActorTransformEditSession.resolveLiveSpawn(
-                        model, target.timelineTrack()) : null;
-                ImGui.textWrapped(ActorPropertyAdapterI18n.tr(source == null && (spawn == null || spawn.getKeyframes().isEmpty())
-                        ? "gui.director.actor.transform_edit.initial_hint" : "gui.director.actor.transform_edit.animation_hint"));
-            }
             boolean routeProtected = target != null && com.director.ui.actor.pose.ActorMovementSource.routeOwnsInterval(model, target.timelineTrack());
-            if (routeProtected) ImGui.textWrapped(ActorPropertyAdapterI18n.tr("gui.director.actor.movement.route_protected"));
             ImGui.beginDisabled(routeProtected || transformBlock != null);
-            ImGui.spacing();
-
-            UITheme.beginGroup(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LiveTransform.POSITION));
-            inputFloat("X##actorLivePosX", posX);
-            inputFloat("Y##actorLivePosY", posY);
-            inputFloat("Z##actorLivePosZ", posZ);
-            UITheme.endGroup();
-
-            UITheme.beginGroup(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LiveTransform.ROTATION));
-            inputFloat(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LiveTransform.YAW) + "##actorLiveRotY", rotYaw);
-            inputFloat(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LiveTransform.PITCH) + "##actorLiveRotP", rotPitch);
-            inputFloat(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LiveTransform.ROLL) + "##actorLiveRotR", rotRoll);
-            UITheme.endGroup();
-
+            transformRow(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LiveTransform.POSITION), "X · Y · Z",
+                    "##actorLivePosX", posX, "##actorLivePosY", posY, "##actorLivePosZ", posZ);
+            transformRow(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LiveTransform.ROTATION),
+                    ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LiveTransform.YAW) + " · "
+                            + ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LiveTransform.PITCH) + " · "
+                            + ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LiveTransform.ROLL),
+                    "##actorLiveRotY", rotYaw, "##actorLiveRotP", rotPitch, "##actorLiveRotR", rotRoll);
             ImGui.endDisabled();
             var covering = target == null ? null : com.director.ui.actor.gizmo.ActorTransformEditSession.covering(target.actorTrack(), time);
             boolean scaleBlocked = transformBlock != null || routeProtected && covering != null;
             ImGui.beginDisabled(scaleBlocked);
-            UITheme.beginGroup(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LiveTransform.SCALE));
+            scaleRow(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LiveTransform.SCALE), "X · Y · Z");
             boolean scaleLocked = com.director.ui.actor.edit.ActorScaleEditing.isLocked(actorId);
             if (ImGui.checkbox(ActorPropertyAdapterI18n.tr("gui.director.actor.live.scale_lock") + "##actorScaleLock", scaleLocked))
                 com.director.ui.actor.edit.ActorScaleEditing.setLocked(actorId, !scaleLocked);
-            inputScale("X##actorLiveScaleX", scaleX, 0);
-            inputScale("Y##actorLiveScaleY", scaleY, 1);
-            inputScale("Z##actorLiveScaleZ", scaleZ, 2);
+            ImGui.sameLine();
             if (ImGui.button(ActorPropertyAdapterI18n.tr("gui.director.actor.live.scale_reset") + "##actorResetScale")) {
                 scaleX.set(1f); scaleY.set(1f); scaleZ.set(1f);
                 observe("resetScale", scaleKind(), true);
             }
-            UITheme.endGroup(); ImGui.endDisabled();
+            ImGui.endDisabled();
             if (target != null && transformBlock == null) {
                 if (routeProtected && covering == null) {
                     var spawn = com.director.ui.actor.gizmo.ActorTransformEditSession.resolveLiveSpawn(model, target.timelineTrack());
@@ -329,6 +308,34 @@ public final class ActorLiveTransformPropertyUI {
     private ActorNumericEditSession.Kind scaleKind() {
         return com.director.ui.actor.pose.ActorMovementSource.routeOwnsInterval(editingModel, editingTrack)
                 ? ActorNumericEditSession.Kind.SCALE : ActorNumericEditSession.Kind.TRANSFORM;
+    }
+
+    private void transformRow(String caption, String tip, String xId, ImFloat x, String yId, ImFloat y, String zId, ImFloat z) {
+        placeTriple(caption, tip, () -> inputFloat(xId, x), () -> inputFloat(yId, y), () -> inputFloat(zId, z));
+    }
+
+    private void scaleRow(String caption, String tip) {
+        placeTriple(caption, tip,
+                () -> inputScale("##actorLiveScaleX", scaleX, 0),
+                () -> inputScale("##actorLiveScaleY", scaleY, 1),
+                () -> inputScale("##actorLiveScaleZ", scaleZ, 2));
+    }
+
+    private void placeTriple(String caption, String tip, Runnable x, Runnable y, Runnable z) {
+        com.director.ui.properties.PropertyRow.label(caption);
+        float gap = ImGui.getStyle().getItemSpacing().x;
+        float col = Math.max(36f, (ImGui.getContentRegionAvailX() - gap * 2f) / 3f);
+        placeAxis(col, tip, x);
+        ImGui.sameLine();
+        placeAxis(col, tip, y);
+        ImGui.sameLine();
+        placeAxis(-1f, tip, z);
+    }
+
+    private void placeAxis(float width, String tip, Runnable draw) {
+        ImGui.setNextItemWidth(width);
+        draw.run();
+        if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) ImGui.setTooltip(tip);
     }
 
     private void inputScale(String label, ImFloat value, int axis) {

@@ -34,12 +34,14 @@ public final class ActorPathMovementPropertyUI {
             Card.end();
         }
     }
-    public static void render(UUID actorId) {
+    public static void render(UUID actorId) { render(actorId, null); }
+    public static void render(UUID actorId, String title) {
         var model = DirectorServices.get().containerTimeline().getTimelineModel();
         if (!java.util.Objects.equals(actor, actorId) || scope != model) {
             actor = actorId; scope = model; path = null; error = "";
         }
-        if (!Card.begin("actorPathMovement", tr("header"), true)) { Card.end(); return; }
+        String heading = title == null || title.isBlank() ? tr("header") : title;
+        if (!Card.begin("actorPathMovement", heading, true)) { Card.end(); return; }
         try {
             com.director.timeline.model.TimelineTrack owner;
             try {owner=model==null?null:com.director.ui.actor.pose.ActorAnimationAssetEditing.resolveActorTrack(model,actorId);}

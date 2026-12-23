@@ -88,50 +88,77 @@ public final class ActorTrackPropertyAdapter implements IPropertyAdapter<Timelin
         }
         }
         Card.end();
-        // Creation entries grouped by creative category (Presence / Performance / Interaction)
-        if (Card.begin("actorTrack.create.presence", ActorPropertyAdapterI18n.tr("gui.director.actor.track.category_presence"))) {
-            ImGui.textWrapped(ActorPropertyAdapterI18n.tr("gui.director.actor.track.create_at_playhead"));
-            String blocked = ActorTrackClipAuthoringService.getInstance().creationBlockReason(model, track);
-            ImGui.beginDisabled(blocked != null);
-            var service = ActorTrackClipAuthoringService.getInstance();
-            if (ImGui.button(TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineTrack.ACTOR_CLIP_TRANSFORM)
-                    + "##actorTrackTransform", -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
-                if (service.openTransformInspector(model, track)) createNotice.clear();
-                else createNotice.show(track, InlineNotice.Level.WARNING, refusalText(service.lastRefusal()));
-            }
-            if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
-                ImGui.setTooltip(TimelinePropertyAdapterI18n.tr(
-                        DirectorLang.Properties.AdapterTimelineTrack.ACTOR_CLIP_TRANSFORM_TOOLTIP));
-            }
-            ImGui.endDisabled();
-            if (blocked != null) InlineNotice.drawReason(refusalText(blocked));
-            else createNotice.render(track);
+        if (com.director.ui.properties.actor.ActorPropertyBreadcrumb.render(track, null, null, java.util.List.of())) return false;
+        boolean present = payload.isPresentAt(model.getCurrentTime()) && payload.findSpawnClipAt(model.getCurrentTime()) != null;
+        com.director.ui.properties.actor.ActorPanelChrome.status(model, track, null, false);
+        if (!present) {
+            ImGui.textDisabled(ActorPropertyAdapterI18n.tr("gui.director.actor.panel.need_spawn"));
+            return false;
         }
-        Card.end();
+        var service = ActorTrackClipAuthoringService.getInstance();
+        boolean canOpen = service.canOpenTransformInspector(model, track);
+        ImGui.beginDisabled(!canOpen);
+        if (ImGui.smallButton(TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineTrack.ACTOR_CLIP_TRANSFORM)
+                + "##actorTrackTransform")) {
+            if (service.openTransformInspector(model, track)) createNotice.clear();
+            else createNotice.show(track, InlineNotice.Level.WARNING, refusalText(service.lastRefusal()));
+        }
+        ImGui.endDisabled();
+        if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+            ImGui.setTooltip(canOpen
+                    ? TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineTrack.ACTOR_CLIP_TRANSFORM_TOOLTIP)
+                    : refusalText(service.lastRefusal()));
+        }
+        String blocked = service.creationBlockReason(model, track);
+        if (blocked != null) InlineNotice.drawReason(refusalText(blocked));
+        else createNotice.render(track);
         if (Card.begin("actorTrack.create.performance", ActorPropertyAdapterI18n.tr("gui.director.actor.track.category_performance"))) {
-            ImGui.textDisabled(ActorPropertyAdapterI18n.tr("gui.director.actor.track.current_brush",
-                    ActorPropertyAdapterI18n.actionSemanticLabel(ActionBrushState.get())));
-            String blocked = ActorTrackClipAuthoringService.getInstance().creationBlockReason(model, track);
             ImGui.beginDisabled(blocked != null);
+            renderActionBrush(actor);
+            ImGui.sameLine();
+            renderActorClipButton(track, ActorTrackClipKind.ACTION);
             if (ImGui.beginTable("##actorTrackPerfGrid", 2, imgui.flag.ImGuiTableFlags.SizingStretchSame)) {
-                for (var kind : new ActorTrackClipKind[]{ActorTrackClipKind.ACTION, ActorTrackClipKind.POSE, ActorTrackClipKind.STATE}) {
-                    ImGui.tableNextColumn();
-                    renderActorClipButton(track, kind);
-                }
+                ImGui.tableNextColumn();
+                renderActorClipButton(track, ActorTrackClipKind.POSE);
+                ImGui.tableNextColumn();
+                renderActorClipButton(track, ActorTrackClipKind.STATE);
                 ImGui.endTable();
             }
             ImGui.endDisabled();
-            ActorPathMovementPropertyUI.render(actor.getActorId());
         }
         Card.end();
         if (Card.begin("actorTrack.create.interaction", ActorPropertyAdapterI18n.tr("gui.director.actor.track.category_interaction"))) {
-            String blocked = ActorTrackClipAuthoringService.getInstance().creationBlockReason(model, track);
             ImGui.beginDisabled(blocked != null);
             renderActorClipButton(track, ActorTrackClipKind.LOOK_AT_CAMERA);
             ImGui.endDisabled();
         }
         Card.end();
+        var route = com.director.ui.actor.pose.ActorMovementSource.activeRoute(track, model.getCurrentTime());
+        String pathTitle = ActorPropertyAdapterI18n.tr("gui.director.actor.path_movement.header");
+        if (route != null) {
+            pathTitle = pathTitle + " · " + route.getName()
+                    + String.format(java.util.Locale.ROOT, " · %.2f–%.2f s", route.getStartTime(), route.getEndTime());
+        }
+        ActorPathMovementPropertyUI.render(actor.getActorId(), pathTitle);
         return false;
+    }
+
+    private void renderActionBrush(com.director.actor.Actor actor) {
+        var current = ActionBrushState.get();
+        String label = current == null
+                ? ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.NONE)
+                : ActorPropertyAdapterI18n.actionSemanticLabel(current);
+        float width = Math.max(80f, ImGui.getContentRegionAvailX() * 0.46f);
+        ImGui.setNextItemWidth(width);
+        if (ImGui.beginCombo("##actorTrackBrush", label)) {
+            for (var type : com.director.actor.action.ActorActionType.values()) {
+                if (!com.director.actor.ActorCapabilities.of(actor).supports(type)) continue;
+                if (ImGui.selectable(ActorPropertyAdapterI18n.actionSemanticLabel(type), type == current)) {
+                    ActionBrushState.set(type);
+                }
+            }
+            ImGui.endCombo();
+        }
     }
 
     private boolean renderActorClipButton(TimelineTrack track, ActorTrackClipKind kind) {

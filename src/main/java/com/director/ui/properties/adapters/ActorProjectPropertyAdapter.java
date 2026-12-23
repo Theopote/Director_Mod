@@ -625,7 +625,13 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
         
         Actor actor = actorOpt.get();
         boolean modified = false;
-        
+        var timeline = DirectorServices.get().containerTimeline().getTimelineModel();
+        var boundTrack = timeline == null ? null
+                : com.director.ui.actor.selection.ActorSelectionTarget.resolve(timeline, actor.getActorId());
+        UITheme.title(actor.getName());
+        com.director.ui.properties.actor.ActorPanelChrome.status(timeline, boundTrack, null, false);
+        renderSceneActions(actor);
+
         if (Card.begin("actorProperties", ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.ACTOR_PROPERTIES))) {
         try {
         if (!actor.getActorId().equals(nameDraftActorId)) {
@@ -641,7 +647,7 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
         if (ImGui.isItemDeactivatedAfterEdit()) {
             String newName = editingActorName.get() == null ? "" : editingActorName.get().strip();
             if (!newName.isBlank() && !newName.equals(actor.getName())) {
-                var timeline = DirectorServices.get().containerTimeline().getTimelineModel();
+                timeline = DirectorServices.get().containerTimeline().getTimelineModel();
                 com.director.ui.actor.ActorPropertyEditing.rename(timeline, actor, newName);
                 nameDraftSource = actor.getName();
                 editingActorName.set(nameDraftSource);
@@ -667,7 +673,7 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
                 ActorType type = types[i];
                 boolean isSelected = type == actor.getType();
                 if (ImGui.selectable(typeLabels[i], isSelected)) {
-                    var timeline = DirectorServices.get().containerTimeline().getTimelineModel();
+                    timeline = DirectorServices.get().containerTimeline().getTimelineModel();
                     if (timeline != null && com.director.actor.rig.ActorRigCompatibility.canChangeType(timeline, actor.getActorId(), type)) {
                         if (actor.getType() != type) {
                             com.director.ui.actor.pose.ActorBoneGizmoController.getInstance().deactivate();
@@ -713,28 +719,43 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
         } finally {
             Card.end();
         }
+        } else {
+            Card.end();
+        }
 
-        // Scene operations — one primary entry each; placement mode as secondary option
-        if (Card.begin("actor.scene", ActorPropertyAdapterI18n.tr("gui.director.actor.identity.section_scene"))) {
+        modified |= renderActorDossier(actorRegistry, actor, timeline);
+        return modified;
+    }
+
+    private void renderSceneActions(Actor actor) {
+        if (!Card.begin("actor.scene", ActorPropertyAdapterI18n.tr("gui.director.actor.identity.section_scene"))) {
+            Card.end();
+            return;
+        }
+        try {
             String sceneBlocked = sceneEditBlockReason();
             ImGui.beginDisabled(sceneBlocked != null);
-            if (ImGui.button(ActorPropertyAdapterI18n.tr("gui.director.actor.identity.add_at_camera") + "##addAppearancePrimary")) {
+            if (ImGui.button(ActorPropertyAdapterI18n.tr("gui.director.actor.identity.add_at_camera") + "##addAppearancePrimary",
+                    -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
                 placeActorAtCamera(actor);
             }
             if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
                 ImGui.setTooltip(sceneBlocked != null ? sceneBlocked
                         : ActorPropertyAdapterI18n.tr("gui.director.actor.identity.add_at_camera_tip"));
             }
-            ImGui.sameLine();
-            if (ImGui.smallButton(ActorPropertyAdapterI18n.tr("gui.director.actor.identity.place_world") + "##beginPlaceWorld")) {
+            float gap = ImGui.getStyle().getItemSpacing().x;
+            float half = Math.max(40f, (ImGui.getContentRegionAvailX() - gap) * 0.5f);
+            if (ImGui.button(ActorPropertyAdapterI18n.tr("gui.director.actor.identity.place_world") + "##beginPlaceWorld",
+                    half, UITheme.Spacing.BUTTON_HEIGHT)) {
                 ActorSelectionHub.beginPlace(actor);
             }
             if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
                 ImGui.setTooltip(sceneBlocked != null ? sceneBlocked
                         : ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.ADD_APPEARANCE_TIP));
             }
-
-            if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.RELOCATE) + "##relocatePrimary")) {
+            ImGui.sameLine();
+            if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.RELOCATE) + "##relocatePrimary",
+                    -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
                 relocateActorAtCamera(actor);
             }
             if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
@@ -752,11 +773,25 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
             if (!placementFailure.isBlank()) {
                 com.director.ui.feedback.InlineNotice.draw(com.director.ui.feedback.InlineNotice.Level.ERROR, placementFailure);
             }
+        } finally {
+            Card.end();
         }
-        Card.end();
+    }
 
-        // Identity management
-        if (Card.begin("actor.identityOps", ActorPropertyAdapterI18n.tr("gui.director.actor.identity.section_identity"))) {
+    private boolean renderActorDossier(ActorRegistry actorRegistry, Actor actor, TimelineModel timeline) {
+        String skin = actor.getSkinFileName() == null
+                ? ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Skin.DEFAULT)
+                : actor.getSkinFileName();
+        int tracks = timeline == null ? 0 : ActorUsageQuery.findTimelineTracksUsingActor(timeline, actor.getActorId()).size();
+        String title = ActorPropertyAdapterI18n.tr("gui.director.actor.panel.dossier")
+                + " · " + skin
+                + " · " + ActorPropertyAdapterI18n.tr("gui.director.actor.panel.dossier_tracks", tracks);
+        if (!Card.begin("actor.dossier", title, false)) {
+            Card.end();
+            return false;
+        }
+        boolean modified = false;
+        try {
             if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.CLONE))) {
                 cloneActor(actor);
             }
@@ -764,32 +799,16 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
             if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.DELETE_ACTOR))) {
                 openDeleteConfirm(actor.getActorId());
             }
-            var rig = actor.resolveRigDefinition();
-            if (rig.isPresent() && ImGui.button(ActorPropertyAdapterI18n.tr("gui.director.actor.track.open_pose"))) {
+            if (actor.resolveRigDefinition().isPresent()
+                    && ImGui.button(ActorPropertyAdapterI18n.tr("gui.director.actor.track.open_pose"))) {
                 com.director.ui.tools.ToolRegistry.get().activate(com.director.ui.tools.ToolRegistry.ACTOR_POSE_TOOL_ID);
             }
-            if (ImGui.treeNode(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.ACTION_BRUSH))) {
-                renderActionBrushSelector(actor);
-                ImGui.treePop();
-            }
-        }
-        Card.end();
-        } else {
+            modified |= renderSelectedActorGroups(actorRegistry, actor);
+            modified |= renderActorSkinSection(actor);
+            renderActorUsage(actor);
+        } finally {
             Card.end();
         }
-
-        modified |= renderSelectedActorGroups(actorRegistry, actor);
-
-        ImGui.spacing();
-        
-        // ---- Skin / Appearance ----
-        modified |= renderActorSkinSection(actor);
-
-        ImGui.spacing();
-
-        // ---- Usage Information (只读) ----
-        renderActorUsage(actor);
-        
         return modified;
     }
 
@@ -1398,43 +1417,4 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
         if (actorId != null && !actorRegistry.contains(actorId) && actorId.equals(selectedActorId)) selectedActorId = null;
     }
 
-    // =========================================================
-    // Action Brush Selector
-    // =========================================================
-    
-    /**
-     * 渲染 Action Brush 选择器（用于涂抹式编辑）
-     * <p>导演在这里选择当前绘制动作（RUN / DANCE / CARRY 等）
-     */
-    private void renderActionBrushSelector(Actor actor) {
-
-        ActorActionType currentBrush = ActionBrushState.get();
-        if (currentBrush != null && !com.director.actor.ActorCapabilities.of(actor).supports(currentBrush))
-            ImGui.textWrapped(ActorPropertyAdapterI18n.tr("gui.director.actor.track.brush_unsupported"));
-        String currentLabel = currentBrush != null
-                ? ActorPropertyAdapterI18n.actionSemanticLabel(currentBrush)
-                : ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.NONE);
-
-        PropertyRow.field(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.CURRENT_BRUSH));
-        if (ImGui.beginCombo("##actor_project_current_brush", currentLabel)) {
-            for (ActorActionType type : ActorActionType.values()) {
-                if (!com.director.actor.ActorCapabilities.of(actor).supports(type)) continue;
-                boolean selected = type == currentBrush;
-                if (ImGui.selectable(ActorPropertyAdapterI18n.actionSemanticLabel(type), selected)) {
-                    ActionBrushState.set(type);
-                    LOGGER.debug("[ActorProjectPropertyAdapter] Action Brush 设置为: {}", type);
-                }
-                if (selected) {
-                    ImGui.setItemDefaultFocus();
-                }
-            }
-            ImGui.endCombo();
-        }
-        
-        if (ImGui.isItemHovered()) {
-            ImGui.setTooltip(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.BRUSH_TOOLTIP));
-        }
-
-        ImGui.textDisabled(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.BRUSH_HINT_FMT, currentLabel));
-    }
 }

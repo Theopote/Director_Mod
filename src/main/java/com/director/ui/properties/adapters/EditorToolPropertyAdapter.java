@@ -1,19 +1,18 @@
 package com.director.ui.properties.adapters;
 
 import com.director.ui.feedback.InlineNotice;
-import com.director.client.gizmo.GizmoMode;
 import com.director.core.DirectorServices;
 import com.director.actor.Actor;
 import com.director.actor.ActorRegistryManager;
 import com.director.actor.action.ActorActionType;
 import com.director.actor.rig.ActorRigProfile;
-import com.director.ui.actor.gizmo.ActorGizmoController;
 import com.director.ui.actor.selection.ActorSelectionHub;
 import com.director.ui.properties.IPropertyAdapter;
 import com.director.ui.properties.PropertyRow;
 import com.director.ui.properties.Card;
 import com.director.ui.properties.PropertyContext;
 import com.director.ui.properties.actor.ActorLiveTransformPropertyUI;
+import com.director.ui.properties.actor.ActorPanelChrome;
 import com.director.ui.properties.actor.RigProfileStylePropertyUI;
 import com.director.ui.theme.Icons;
 import com.director.ui.theme.UITheme;
@@ -137,6 +136,7 @@ public final class EditorToolPropertyAdapter implements IPropertyAdapter<EditorT
             }
         }
         Card.end();
+        renderActorToolStatus(tool, actor);
 
         ImGui.beginDisabled(!unavailable.isEmpty());
         if (actor != null && actor.getRigProfile() != null) {
@@ -152,6 +152,7 @@ public final class EditorToolPropertyAdapter implements IPropertyAdapter<EditorT
         if (Objects.equals(tool.id(), ToolRegistry.ACTOR_POSE_TOOL_ID)) {
             renderAnimationAuthoring();
             if (ImGui.treeNode(net.minecraft.client.resource.language.I18n.translate("gui.director.actor.authoring.more"))) {
+                poseGallery.render(DirectorServices.get().containerTimeline().getTimelineModel(), ActorSelectionHub.getSelectedActorId());
                 renderPoseAuthoring(actor);
                 renderLocalPoseAuthoring(actor);
                 ImGui.treePop();
@@ -159,8 +160,7 @@ public final class EditorToolPropertyAdapter implements IPropertyAdapter<EditorT
         } else if (Objects.equals(tool.id(), ToolRegistry.ACTOR_PATH_TOOL_ID)) {
             renderActorPathToolProperties(actor);
         } else if (ToolRegistry.isActorTransformGizmoToolId(tool.id())) {
-            var mode = ActorGizmoController.getInstance().getPreferredMode();
-            if (mode == GizmoMode.LOOK_AT) renderLookAtAuthoring(actor);
+            renderLookAtCard(actor);
             if (actor != null) {
                 liveTransform.render(actor.getActorId());
             } else {
@@ -197,6 +197,76 @@ public final class EditorToolPropertyAdapter implements IPropertyAdapter<EditorT
         return "";
     }
 
+    private void renderActorToolStatus(EditorTool tool, Actor actor) {
+        var model = DirectorServices.get().containerTimeline().getTimelineModel();
+        com.director.timeline.model.TimelineTrack track = null;
+        if (model != null && actor != null) {
+            try {
+                track = com.director.ui.actor.pose.ActorAnimationAssetEditing.resolveActorTrack(model, actor.getActorId());
+            } catch (IllegalArgumentException unavailable) {
+                track = null;
+            }
+        }
+        String detail = null;
+        boolean showDetail = false;
+        if (model != null && track != null && ToolRegistry.isActorTransformGizmoToolId(tool.id())) {
+            String block = com.director.ui.actor.gizmo.ActorTransformEditSession.liveEditBlock(model, track);
+            if (block != null) {
+                detail = ActorPropertyAdapterI18n.tr(block);
+                showDetail = true;
+            } else {
+                detail = transformSourceHint(model, track);
+            }
+        }
+        ActorPanelChrome.status(model, track, detail, showDetail);
+    }
+
+    private static String transformSourceHint(TimelineModel model, com.director.timeline.model.TimelineTrack track) {
+        var source = com.director.ui.actor.gizmo.ActorTransformEditSession.resolveSource(model, track);
+        var spawn = source == null
+                ? com.director.ui.actor.gizmo.ActorTransformEditSession.resolveLiveSpawn(model, track) : null;
+        String hint = ActorPropertyAdapterI18n.tr(source == null && (spawn == null || spawn.getKeyframes().isEmpty())
+                ? "gui.director.actor.transform_edit.initial_hint"
+                : "gui.director.actor.transform_edit.animation_hint");
+        if (com.director.ui.actor.pose.ActorMovementSource.routeOwnsInterval(model, track)) {
+            return ActorPropertyAdapterI18n.tr("gui.director.actor.movement.route_protected") + "\n" + hint;
+        }
+        return hint;
+    }
+
+    private void renderLookAtCard(Actor actor) {
+        String title = ActorPropertyAdapterI18n.tr("gui.director.actor.tool.look_at_card");
+        String sourceName = lookAtSourceName(actor);
+        if (sourceName != null) title = title + " · " + sourceName;
+        if (!Card.begin("editor_tool.look_at", title)) {
+            Card.end();
+            return;
+        }
+        try {
+            if (actor == null) {
+                ImGui.textDisabled(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.ToolEditor.SELECT_ACTOR_FIRST));
+            } else {
+                renderLookAtAuthoring(actor);
+            }
+        } finally {
+            Card.end();
+        }
+    }
+
+    private static String lookAtSourceName(Actor actor) {
+        if (actor == null) return null;
+        var model = DirectorServices.get().containerTimeline().getTimelineModel();
+        if (model == null) return null;
+        try {
+            var owner = com.director.ui.actor.pose.ActorAnimationAssetEditing.resolveActorTrack(model, actor.getActorId());
+            var source = com.director.ui.actor.lookat.ActorLookAtEditSession.resolveSource(model, owner);
+            if (source == null || source.getName() == null || source.getName().isBlank()) return null;
+            return source.getName();
+        } catch (IllegalArgumentException unavailable) {
+            return null;
+        }
+    }
+
     private void renderLookAtAuthoring(Actor actor) {
         if(actor==null) return;
         var model=DirectorServices.get().containerTimeline().getTimelineModel();
@@ -228,7 +298,6 @@ public final class EditorToolPropertyAdapter implements IPropertyAdapter<EditorT
     private final com.director.ui.actor.pose.ActorPoseGallery poseGallery = new com.director.ui.actor.pose.ActorPoseGallery();
 
     private void renderAnimationAuthoring() {
-        poseGallery.render(DirectorServices.get().containerTimeline().getTimelineModel(), ActorSelectionHub.getSelectedActorId());
         var draft = com.director.ui.actor.pose.ActorBoneGizmoController.getInstance();
         com.director.ui.actor.pose.ActorBoneDraftPanel.render();
         if (!Card.begin("editor_tool.keyframes", com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.pose_tool.keyframes"))) { Card.end(); return; }
