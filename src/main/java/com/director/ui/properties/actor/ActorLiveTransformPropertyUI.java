@@ -104,7 +104,8 @@ public final class ActorLiveTransformPropertyUI {
             var covering = target == null ? null : com.director.ui.actor.gizmo.ActorTransformEditSession.covering(target.actorTrack(), time);
             boolean scaleBlocked = transformBlock != null || routeProtected && covering != null;
             ImGui.beginDisabled(scaleBlocked);
-            scaleRow(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LiveTransform.SCALE), "X · Y · Z");
+            scaleRow(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LiveTransform.SCALE),
+                    "X · Y · Z\n" + ActorPropertyAdapterI18n.tr("gui.director.actor.numeric.reset_tip", "1"));
             boolean scaleLocked = com.director.ui.actor.edit.ActorScaleEditing.isLocked(actorId);
             if (ImGui.checkbox(ActorPropertyAdapterI18n.tr("gui.director.actor.live.scale_lock") + "##actorScaleLock", scaleLocked))
                 com.director.ui.actor.edit.ActorScaleEditing.setLocked(actorId, !scaleLocked);
@@ -194,9 +195,11 @@ public final class ActorLiveTransformPropertyUI {
             com.director.ui.properties.PropertyRow.field(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LiveTransform.STRENGTH));
             boolean strengthChanged = ImGui.sliderFloat("##actorLiveLookAtStrength",
                     strength, 0f, 1f, "%.2f");
+            if (com.director.ui.properties.NumericFieldReset.apply(strength, 1f)) strengthChanged = true;
             if (strengthChanged) {
                 lookAtStrength.set(strength[0]);
             }
+            com.director.ui.properties.NumericFieldReset.tip("1");
             observe("strength", ActorNumericEditSession.Kind.LOOK_AT, strengthChanged);
 
             if (modes[lookAtModeIndex.get()] == EntityLookAtClip.TargetMode.WORLD_POINT) {
@@ -322,7 +325,9 @@ public final class ActorLiveTransformPropertyUI {
         float[] current = {value.get()};
         com.director.ui.properties.PropertyRow.field(caption);
         boolean changed = ImGui.sliderFloat(id, current, min, max, "%.1f°");
+        if (com.director.ui.properties.NumericFieldReset.apply(current, 0f)) changed = true;
         if (changed) value.set(current[0]);
+        com.director.ui.properties.NumericFieldReset.tip("0°");
         observe(id, ActorNumericEditSession.Kind.TRANSFORM, changed);
     }
 
@@ -352,16 +357,21 @@ public final class ActorLiveTransformPropertyUI {
     private void placeAxis(float width, String tip, Runnable draw) {
         ImGui.setNextItemWidth(width);
         draw.run();
-        if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) ImGui.setTooltip(tip);
+        if (ImGui.isItemHovered()) ImGui.setTooltip(tip);
     }
 
     private void inputScale(String label, ImFloat value, int axis) {
         var before = new Vector3f(scaleX.get(), scaleY.get(), scaleZ.get());
         boolean changed = ImGui.dragFloat(label, value.getData(), 0.01f, 0f, 0f, axis == 0 ? "X %.2f" : axis == 1 ? "Y %.2f" : "Z %.2f");
+        if (com.director.ui.properties.NumericFieldReset.requested()) {
+            value.set(1f);
+            changed = true;
+        }
         if (changed && com.director.ui.actor.edit.ActorScaleEditing.isLocked(editingActor)) {
             var scale = com.director.ui.actor.edit.ActorScaleEditing.proportional(before, axis, value.get());
             scaleX.set(scale.x); scaleY.set(scale.y); scaleZ.set(scale.z);
         }
+        if (changed && scaleX.get() == before.x && scaleY.get() == before.y && scaleZ.get() == before.z) changed = false;
         observe(label, scaleKind(), changed);
     }
 }

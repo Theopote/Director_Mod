@@ -58,7 +58,10 @@ public final class ActorAnimationBlendPropertyUI {
             gesture.observe("blendMode", changed);
             float[] weight = {initial.weight()};
             PropertyRow.field(tr(DirectorLang.Properties.AdapterActorBlend.WEIGHT));
-            changed = ImGui.sliderFloat("##blendWeight", weight, 0, 1); gesture.observe("blendWeight", changed);
+            changed = ImGui.sliderFloat("##blendWeight", weight, 0, 1);
+            if (com.director.ui.properties.NumericFieldReset.apply(weight, 1f)) changed = true;
+            com.director.ui.properties.NumericFieldReset.tip("1");
+            gesture.observe("blendWeight", changed);
             float fadeLimit = Math.max(0.05f, source.getLength());
             float fadeIn = durationInput(tr(DirectorLang.Properties.AdapterActorBlend.FADE_IN), "blendFadeIn", initial.fadeIn(), gesture, fadeLimit);
             float fadeOut = durationInput(tr(DirectorLang.Properties.AdapterActorBlend.FADE_OUT), "blendFadeOut", initial.fadeOut(), gesture, fadeLimit);
@@ -122,6 +125,8 @@ public final class ActorAnimationBlendPropertyUI {
         float[] input = {value};
         PropertyRow.field(label);
         boolean changed = ImGui.sliderFloat("##" + id, input, 0f, Math.max(0.05f, max), "%.2f s");
+        if (com.director.ui.properties.NumericFieldReset.apply(input, 0f)) changed = true;
+        com.director.ui.properties.NumericFieldReset.tip("0");
         if (changed && !Float.isFinite(input[0])) {
             gesture.report(tr(DirectorLang.Properties.AdapterActorBlend.FADE_INVALID));
             gesture.observe(id, false);

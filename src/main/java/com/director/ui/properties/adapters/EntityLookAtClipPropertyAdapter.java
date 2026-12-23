@@ -101,9 +101,11 @@ public class EntityLookAtClipPropertyAdapter implements IPropertyAdapter<EntityL
             float[] strength = {clip.getStrength()};
             PropertyRow.field(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.INTENSITY));
             boolean changed = ImGui.sliderFloat("##lookClipStrength", strength, 0, 1);
+            if (com.director.ui.properties.NumericFieldReset.apply(strength, 1f)) changed = true;
             if (changed) clip.setStrength(strength[0]);
             gesture.observe("strength", changed);
-            if (ImGui.isItemHovered()) ImGui.setTooltip(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LookAt.STRENGTH_TOOLTIP));
+            com.director.ui.properties.NumericFieldReset.hover(
+                    ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LookAt.STRENGTH_TOOLTIP), "1");
             var settings=clip.getGazeSettings();
             boolean limit=ImGui.checkbox(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.constraints.gaze.limit")+"##gazeLimits",settings.limited())?!settings.limited():settings.limited();
             boolean limitsChanged=limit!=settings.limited();

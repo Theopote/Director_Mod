@@ -1,0 +1,42 @@
+package com.director.ui.properties;
+
+import com.director.i18n.ActorPropertyAdapterI18n;
+import imgui.ImGui;
+import imgui.flag.ImGuiMouseButton;
+
+/** Right-click on a drag or slider restores one neutral value. Text fields keep their edit menu. */
+public final class NumericFieldReset {
+    private NumericFieldReset() {}
+
+    public static boolean requested() {
+        return ImGui.isItemClicked(ImGuiMouseButton.Right) && !ImGui.isItemActive();
+    }
+
+    public static boolean apply(float[] value, float fallback) {
+        if (value == null || value.length == 0 || !requested() || value[0] == fallback) return false;
+        value[0] = fallback;
+        return true;
+    }
+
+    public static boolean applyAll(float[] values, float fallback) {
+        if (values == null || !requested()) return false;
+        boolean changed = false;
+        for (int i = 0; i < values.length; i++) {
+            if (values[i] != fallback) {
+                values[i] = fallback;
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    public static void tip(String shown) {
+        hover(null, shown);
+    }
+
+    public static void hover(String detail, String shown) {
+        if (!ImGui.isItemHovered()) return;
+        String reset = ActorPropertyAdapterI18n.tr("gui.director.actor.numeric.reset_tip", shown);
+        ImGui.setTooltip(detail == null || detail.isBlank() ? reset : detail + "\n" + reset);
+    }
+}

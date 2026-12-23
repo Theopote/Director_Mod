@@ -134,6 +134,8 @@ public class EntitySpawnClipPropertyAdapter implements IPropertyAdapter<EntitySp
         float[] value = {current};
         PropertyRow.field(tr(labelKey));
         boolean changed = ImGui.sliderFloat(id, value, min, max, "%.1f°");
+        if (com.director.ui.properties.NumericFieldReset.apply(value, 0f)) changed = true;
+        com.director.ui.properties.NumericFieldReset.tip("0°");
         if (changed) {
             if (Float.isFinite(value[0])) apply.accept(value[0]);
             else if (invalidKey != null) gesture.report(tr(invalidKey));

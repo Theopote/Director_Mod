@@ -3631,5 +3631,6 @@
   "gui.director.actor.spawn_edit.row_coordination": "协调",
   "gui.director.actor.spawn_edit.row_independent": "独立动作",
   "gui.director.actor.spawn_edit.row_root": "整体关键帧",
-  "gui.director.actor.tool.look_at_card": "看向目标"
+  "gui.director.actor.tool.look_at_card": "看向目标",
+  "gui.director.actor.numeric.reset_tip": "右键恢复为 %s"
 }

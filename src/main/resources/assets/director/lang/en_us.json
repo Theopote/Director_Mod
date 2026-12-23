@@ -3631,5 +3631,6 @@
   "gui.director.actor.spawn_edit.row_coordination": "Coordination",
   "gui.director.actor.spawn_edit.row_independent": "Independent action",
   "gui.director.actor.spawn_edit.row_root": "Root keys",
-  "gui.director.actor.tool.look_at_card": "Look at target"
+  "gui.director.actor.tool.look_at_card": "Look at target",
+  "gui.director.actor.numeric.reset_tip": "Right-click to reset to %s"
 }

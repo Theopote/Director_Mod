@@ -227,8 +227,10 @@ public final class ActorSpawnPresetPropertyUI {
                 if(ImGui.isItemHovered()) ImGui.setTooltip("Playback speed multiplier (0.01x - 4.0x). Disabled when driven by path distance.");
                 ImGui.endDisabled();
                 var blend=binding.blend();float[] weight={blend.weight()};
-                changed=ImGui.sliderFloat(presetText("primary_weight"),weight,0,1);gesture.observe("presetWeight",changed);
-                if(ImGui.isItemHovered()) ImGui.setTooltip("Blend weight (0 = off, 1 = full).");
+                changed=ImGui.sliderFloat(presetText("primary_weight"),weight,0,1);
+                if(com.director.ui.properties.NumericFieldReset.apply(weight, 1f)) changed=true;
+                com.director.ui.properties.NumericFieldReset.hover("Blend weight (0 = off, 1 = full).", "1");
+                gesture.observe("presetWeight",changed);
                 var mode=new ImInt(blend.mode().ordinal());
                 float[] fades={blend.fadeIn(),blend.fadeOut()};
                 int channels=blend.channels();
@@ -239,12 +241,14 @@ public final class ActorSpawnPresetPropertyUI {
                     float fadeLimit=Math.max(0.05f, draft.getLength());
                     float[] fadeIn={fades[0]};
                     changed=ImGui.sliderFloat(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.blend.fade_in")+"##presetFadeIn", fadeIn, 0f, fadeLimit, "%.2f s");
-                    if(ImGui.isItemHovered()) ImGui.setTooltip("Fade-in / fade-out durations in seconds (clamped to clip duration).");
+                    if(com.director.ui.properties.NumericFieldReset.apply(fadeIn, 0f)) changed=true;
+                    com.director.ui.properties.NumericFieldReset.hover("Fade-in / fade-out durations in seconds (clamped to clip duration).", "0");
                     if(changed && Float.isFinite(fadeIn[0])) fades[0]=fadeIn[0];
                     gesture.observe("presetFadeIn",changed);
                     float[] fadeOut={fades[1]};
                     changed=ImGui.sliderFloat(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.blend.fade_out")+"##presetFadeOut", fadeOut, 0f, fadeLimit, "%.2f s");
-                    if(ImGui.isItemHovered()) ImGui.setTooltip("Fade-in / fade-out durations in seconds (clamped to clip duration).");
+                    if(com.director.ui.properties.NumericFieldReset.apply(fadeOut, 0f)) changed=true;
+                    com.director.ui.properties.NumericFieldReset.hover("Fade-in / fade-out durations in seconds (clamped to clip duration).", "0");
                     if(changed && Float.isFinite(fadeOut[0])) fades[1]=fadeOut[0];
                     gesture.observe("presetFadeOut",changed);
                     ImGui.textDisabled(presetText("fade_hint"));
@@ -382,6 +386,8 @@ public final class ActorSpawnPresetPropertyUI {
             var blend = binding.blend();
             float[] weight = {blend.weight()};
             changed = ImGui.sliderFloat(presetText("weight") + "##secondaryWeight", weight, 0f, 1f);
+            if (com.director.ui.properties.NumericFieldReset.apply(weight, 1f)) changed = true;
+            com.director.ui.properties.NumericFieldReset.tip("1");
             gesture.observe("secondaryWeight", changed);
             var updated = new ActorPresetBinding(binding.animationId(), loop, speed[0],
                     new PoseBlendSettings(blend.mode(), weight[0], blend.channels(), blend.allBones(), blend.boneIds(),

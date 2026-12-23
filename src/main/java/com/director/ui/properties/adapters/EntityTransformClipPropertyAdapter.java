@@ -39,13 +39,13 @@ public class EntityTransformClipPropertyAdapter implements IPropertyAdapter<Enti
         if (Card.begin("entity_transform_clip.from", ActorPropertyAdapterI18n.tr("gui.director.actor.clip_inspector.from"))) {
             vector(ActorPropertyAdapterI18n.tr("gui.director.actor.clip_inspector.position") + "##transformFromPosition", clip.getFromPos(), clip::setFromPos, 0.1f);
             rotation("##transformFrom", clip.getFromRot(), clip::setFromRot);
-            vector(ActorPropertyAdapterI18n.tr("gui.director.actor.clip_inspector.scale") + "##transformFromScale", clip.getFromScale(), clip::setFromScale, 0.01f);
+            vector(ActorPropertyAdapterI18n.tr("gui.director.actor.clip_inspector.scale") + "##transformFromScale", clip.getFromScale(), clip::setFromScale, 0.01f, 1f);
         }
         Card.end();
         if (Card.begin("entity_transform_clip.to", ActorPropertyAdapterI18n.tr("gui.director.actor.clip_inspector.to"))) {
             vector(ActorPropertyAdapterI18n.tr("gui.director.actor.clip_inspector.position") + "##transformToPosition", clip.getToPos(), clip::setToPos, 0.1f);
             rotation("##transformTo", clip.getToRot(), clip::setToRot);
-            vector(ActorPropertyAdapterI18n.tr("gui.director.actor.clip_inspector.scale") + "##transformToScale", clip.getToScale(), clip::setToScale, 0.01f);
+            vector(ActorPropertyAdapterI18n.tr("gui.director.actor.clip_inspector.scale") + "##transformToScale", clip.getToScale(), clip::setToScale, 0.01f, 1f);
         }
         Card.end();
         ImGui.endDisabled();
@@ -58,10 +58,16 @@ public class EntityTransformClipPropertyAdapter implements IPropertyAdapter<Enti
         return false; // The transaction marks the model dirty exactly once.
     }
     private void vector(String label, Vector3f target, VectorSetter setter, float speed) {
+        vector(label, target, setter, speed, null);
+    }
+
+    private void vector(String label, Vector3f target, VectorSetter setter, float speed, Float reset) {
         float[] values = {target.x, target.y, target.z};
         int id = label.indexOf("##");
         PropertyRow.field(label.substring(0, id));
         boolean changed = ImGui.dragFloat3(label.substring(id), values, speed, 0f, 0f, "%.2f");
+        if (reset != null && com.director.ui.properties.NumericFieldReset.applyAll(values, reset)) changed = true;
+        if (reset != null) com.director.ui.properties.NumericFieldReset.tip("1");
         if (changed) setter.set(values[0], values[1], values[2]);
         gesture.observe(label, changed);
     }
@@ -77,6 +83,8 @@ public class EntityTransformClipPropertyAdapter implements IPropertyAdapter<Enti
         float[] value = {current};
         PropertyRow.field(ActorPropertyAdapterI18n.tr(labelKey));
         boolean changed = ImGui.sliderFloat(id, value, min, max, "%.1f°");
+        if (com.director.ui.properties.NumericFieldReset.apply(value, 0f)) changed = true;
+        com.director.ui.properties.NumericFieldReset.tip("0°");
         gesture.observe(id, changed);
         return changed && Float.isFinite(value[0]) ? value[0] : current;
     }
