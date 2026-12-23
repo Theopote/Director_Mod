@@ -1435,6 +1435,7 @@ public final class DirectorLang {
                 public static final String SAVE = "gui.director.properties.adapter.actor.common.save";
                 public static final String EDIT = "gui.director.properties.adapter.actor.common.edit";
                 public static final String PLACE = "gui.director.properties.adapter.actor.common.place";
+                public static final String CLONE = "gui.director.properties.adapter.actor.common.clone";
                 public static final String NONE = "gui.director.properties.adapter.actor.common.none";
                 public static final String DURATION = "gui.director.properties.adapter.actor.common.duration";
                 public static final String DEGREE_FMT = "gui.director.properties.adapter.actor.common.degree_fmt";

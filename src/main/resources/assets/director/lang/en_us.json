@@ -1881,6 +1881,7 @@
   "gui.director.properties.adapter.actor.common.save": "Save",
   "gui.director.properties.adapter.actor.common.edit": "Edit",
   "gui.director.properties.adapter.actor.common.place": "Place",
+  "gui.director.properties.adapter.actor.common.clone": "Clone",
   "gui.director.properties.adapter.actor.common.none": "NONE",
   "gui.director.properties.adapter.actor.common.duration": "Duration",
   "gui.director.properties.adapter.actor.common.degree_fmt": "%.1f°",

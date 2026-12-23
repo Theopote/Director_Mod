@@ -180,6 +180,31 @@ public final class Actor {
     }
 
     /**
+     * Clone appearance identity into a new Actor with a fresh UUID.
+     * Shared asset ids (skin path, custom rig/model) are referenced, not deep-copied files.
+     * Timeline tracks / clips are not cloned — place the result separately.
+     */
+    public Actor cloneWithNewIdentity(String name) {
+        Actor copy = new Actor(name, this.type);
+        copy.setPlayerModel(getPlayerModel());
+        copy.setLimbBendMode(getLimbBendMode());
+        copy.setSkinFileName(getSkinFileName());
+        copy.setCustomRigId(getCustomRigId());
+        copy.setCustomModelId(getCustomModelId());
+        if (rigProfile != null && rigProfile.getStyle() != null
+                && copy.rigProfile != null && copy.rigProfile.getStyle() != null) {
+            var from = rigProfile.getStyle();
+            var to = copy.rigProfile.getStyle();
+            to.motionScale = from.motionScale;
+            to.tempo = from.tempo;
+            to.leanBias = from.leanBias;
+            to.armExpressiveness = from.armExpressiveness;
+            to.legExpressiveness = from.legExpressiveness;
+        }
+        return copy;
+    }
+
+    /**
      * 根据 ActorType 创建默认的 RigProfile。
      *
      * @param type 演员类型

@@ -260,6 +260,7 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
                 if (ImGui.beginPopupContextItem("ActorContextMenu")) {
                     if (ImGui.menuItem(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.EDIT))) editActor(actor);
                     if (ImGui.menuItem(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.PLACE))) ActorSelectionHub.beginPlace(actor);
+                    if (ImGui.menuItem(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.CLONE))) cloneActor(actor);
                     if (ImGui.menuItem(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.DELETE))) {
                         deletingActorId = actor.getActorId();
                         deleteConfirmOpen = true;
@@ -698,6 +699,12 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
             LOGGER.debug("[ActorProjectPropertyAdapter] Place actor at camera: {}", actor.getActorId());
         }
         
+        ImGui.sameLine();
+
+        if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.CLONE))) {
+            cloneActor(actor);
+        }
+
         ImGui.sameLine();
         
         if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.DELETE_ACTOR))) {
@@ -1428,6 +1435,25 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
         }
     }
     
+    /**
+     * Clone appearance into a new Actor UUID so two identical-looking people can be placed.
+     * Does not create a timeline track — place the clone afterwards.
+     */
+    private void cloneActor(Actor source) {
+        if (source == null) return;
+        TimelineModel model = DirectorServices.get().containerTimeline().getTimelineModel();
+        ActorRegistry registry = ActorRegistryManager.getInstance();
+        try {
+            Actor clone = com.director.ui.actor.ActorProjectEditing.cloneActor(model, registry, source);
+            selectActor(clone);
+            editActor(clone);
+            LOGGER.info("[ActorProjectPropertyAdapter] Cloned actor {} -> {} ({})",
+                    source.getActorId(), clone.getActorId(), clone.getName());
+        } catch (IllegalArgumentException | IllegalStateException failure) {
+            LOGGER.warn("[ActorProjectPropertyAdapter] Clone actor failed: {}", failure.getMessage());
+        }
+    }
+
     /**
      * Explicit instance deletion uses one history command, including unused actors.
      * Skin assets are retained so undo can restore the original appearance.

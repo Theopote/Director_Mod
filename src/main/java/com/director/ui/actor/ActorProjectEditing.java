@@ -100,6 +100,58 @@ public final class ActorProjectEditing {
         TimelineCommandBridge.execute(new StateChangeCommand(model,"Edit actor appearance",
                 ()->applyAppearance(model,registry,actor,after,before,refresh),()->applyAppearance(model,registry,actor,before,after,refresh)));
     }
+
+    /**
+     * Clone {@code source} into a new registry Actor (new UUID). Does not create a timeline track;
+     * the caller can place the clone separately so two identical-looking people can coexist.
+     */
+    public static Actor cloneActor(TimelineModel model, ActorRegistry registry, Actor source) {
+        editing(model, registry);
+        if (registry.getActor(source.getActorId()).orElse(null) != source) {
+            throw new IllegalArgumentException("演员已变化");
+        }
+        String uniqueName = uniqueActorName(source.getName(), registry, model);
+        Actor clone = source.cloneWithNewIdentity(uniqueName);
+        TimelineCommandBridge.execute(new StateChangeCommand(model, "Clone actor", () -> {
+            current(registry);
+            if (registry.getActor(clone.getActorId()).orElse(null) != clone) {
+                throw new IllegalArgumentException("克隆演员已变化");
+            }
+            registry.removeActor(clone.getActorId());
+            ActorRegistryManager.saveImmediately();
+        }, () -> {
+            current(registry);
+            if (registry.getActor(source.getActorId()).orElse(null) != source) {
+                throw new IllegalArgumentException("源演员已变化");
+            }
+            if (!registry.addActorIfAbsent(clone)) {
+                throw new IllegalArgumentException("克隆演员身份冲突");
+            }
+            ActorRegistryManager.saveImmediately();
+        }));
+        return clone;
+    }
+
+    /** Generate a registry-unique display name (also avoids colliding timeline track names). */
+    public static String uniqueActorName(String baseName, ActorRegistry registry, TimelineModel model) {
+        String trimmed = (baseName == null || baseName.isBlank()) ? "Actor" : baseName.trim();
+        String candidate = trimmed;
+        int index = 1;
+        while (isNameTaken(candidate, registry, model)) {
+            candidate = trimmed + index;
+            index++;
+        }
+        return candidate;
+    }
+
+    private static boolean isNameTaken(String name, ActorRegistry registry, TimelineModel model) {
+        if (registry != null && registry.hasActorWithName(name)) return true;
+        if (model == null) return false;
+        for (var track : model.getTracks()) {
+            if (track != null && name.equals(track.getName())) return true;
+        }
+        return false;
+    }
     private static void applyAppearance(TimelineModel model,ActorRegistry registry,Actor actor,Appearance expected,Appearance value,Runnable refresh) {
         current(registry);if(registry.getActor(actor.getActorId()).orElse(null)!=actor || !expected.equals(Appearance.capture(actor)))
             throw new IllegalArgumentException("演员外观已变化，请重新选择");
