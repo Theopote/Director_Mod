@@ -236,12 +236,17 @@ public final class ActorSpawnPresetPropertyUI {
                     changed=ImGui.combo(presetText("blend"),mode,new String[]{presetText("override"),presetText("additive")});
                     if(ImGui.isItemHovered()) ImGui.setTooltip("OVERRIDE replaces lower layers; ADDITIVE adds delta on top.");
                     gesture.observe("presetMode",changed);
-                    changed=ImGui.inputFloat2(presetText("fades"),fades);
+                    float fadeLimit=Math.max(0.05f, draft.getLength());
+                    float[] fadeIn={fades[0]};
+                    changed=ImGui.sliderFloat(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.blend.fade_in")+"##presetFadeIn", fadeIn, 0f, fadeLimit, "%.2f s");
                     if(ImGui.isItemHovered()) ImGui.setTooltip("Fade-in / fade-out durations in seconds (clamped to clip duration).");
-                    if(!Float.isFinite(fades[0]) || !Float.isFinite(fades[1]) || fades[0]<0 || fades[1]<0) {
-                        fades[0]=blend.fadeIn();fades[1]=blend.fadeOut();
-                    }
-                    gesture.observe("presetFades",changed);
+                    if(changed && Float.isFinite(fadeIn[0])) fades[0]=fadeIn[0];
+                    gesture.observe("presetFadeIn",changed);
+                    float[] fadeOut={fades[1]};
+                    changed=ImGui.sliderFloat(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.blend.fade_out")+"##presetFadeOut", fadeOut, 0f, fadeLimit, "%.2f s");
+                    if(ImGui.isItemHovered()) ImGui.setTooltip("Fade-in / fade-out durations in seconds (clamped to clip duration).");
+                    if(changed && Float.isFinite(fadeOut[0])) fades[1]=fadeOut[0];
+                    gesture.observe("presetFadeOut",changed);
                     ImGui.textDisabled(presetText("fade_hint"));
                     int[] bits={RigPose.TRANSLATION,RigPose.ROTATION,RigPose.SCALE};
                     String[] labels={presetText("translation"),presetText("rotation"),presetText("scale")};

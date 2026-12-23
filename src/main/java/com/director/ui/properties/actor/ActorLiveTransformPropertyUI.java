@@ -94,11 +94,12 @@ public final class ActorLiveTransformPropertyUI {
             ImGui.beginDisabled(routeProtected || transformBlock != null);
             transformRow(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LiveTransform.POSITION), "X · Y · Z",
                     "##actorLivePosX", posX, "##actorLivePosY", posY, "##actorLivePosZ", posZ);
-            transformRow(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LiveTransform.ROTATION),
-                    ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LiveTransform.YAW) + " · "
-                            + ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LiveTransform.PITCH) + " · "
-                            + ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LiveTransform.ROLL),
-                    "##actorLiveRotY", rotYaw, "##actorLiveRotP", rotPitch, "##actorLiveRotR", rotRoll);
+            degreeRow(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LiveTransform.YAW),
+                    "##actorLiveRotY", rotYaw, -180f, 180f);
+            degreeRow(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LiveTransform.PITCH),
+                    "##actorLiveRotP", rotPitch, -90f, 90f);
+            degreeRow(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LiveTransform.ROLL),
+                    "##actorLiveRotR", rotRoll, -180f, 180f);
             ImGui.endDisabled();
             var covering = target == null ? null : com.director.ui.actor.gizmo.ActorTransformEditSession.covering(target.actorTrack(), time);
             boolean scaleBlocked = transformBlock != null || routeProtected && covering != null;
@@ -200,9 +201,9 @@ public final class ActorLiveTransformPropertyUI {
 
             if (modes[lookAtModeIndex.get()] == EntityLookAtClip.TargetMode.WORLD_POINT) {
                 UITheme.beginGroup(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LookAt.WORLD_COORDS));
-                inputFloat("X##actorLiveLookX", lookAtX);
-                inputFloat("Y##actorLiveLookY", lookAtY);
-                inputFloat("Z##actorLiveLookZ", lookAtZ);
+                dragAxis("X##actorLiveLookX", lookAtX, 0.1f, "%.2f", ActorNumericEditSession.Kind.LOOK_AT);
+                dragAxis("Y##actorLiveLookY", lookAtY, 0.1f, "%.2f", ActorNumericEditSession.Kind.LOOK_AT);
+                dragAxis("Z##actorLiveLookZ", lookAtZ, 0.1f, "%.2f", ActorNumericEditSession.Kind.LOOK_AT);
                 UITheme.endGroup();
 
             } else if (modes[lookAtModeIndex.get()] == EntityLookAtClip.TargetMode.CAMERA && ImGui.button(Icons.TARGET + " "
@@ -311,7 +312,18 @@ public final class ActorLiveTransformPropertyUI {
     }
 
     private void transformRow(String caption, String tip, String xId, ImFloat x, String yId, ImFloat y, String zId, ImFloat z) {
-        placeTriple(caption, tip, () -> inputFloat(xId, x), () -> inputFloat(yId, y), () -> inputFloat(zId, z));
+        placeTriple(caption, tip,
+                () -> dragAxis(xId, x, 0.1f, "X %.2f", ActorNumericEditSession.Kind.TRANSFORM),
+                () -> dragAxis(yId, y, 0.1f, "Y %.2f", ActorNumericEditSession.Kind.TRANSFORM),
+                () -> dragAxis(zId, z, 0.1f, "Z %.2f", ActorNumericEditSession.Kind.TRANSFORM));
+    }
+
+    private void degreeRow(String caption, String id, ImFloat value, float min, float max) {
+        float[] current = {value.get()};
+        com.director.ui.properties.PropertyRow.field(caption);
+        boolean changed = ImGui.sliderFloat(id, current, min, max, "%.1f°");
+        if (changed) value.set(current[0]);
+        observe(id, ActorNumericEditSession.Kind.TRANSFORM, changed);
     }
 
     private void scaleRow(String caption, String tip) {
@@ -319,6 +331,11 @@ public final class ActorLiveTransformPropertyUI {
                 () -> inputScale("##actorLiveScaleX", scaleX, 0),
                 () -> inputScale("##actorLiveScaleY", scaleY, 1),
                 () -> inputScale("##actorLiveScaleZ", scaleZ, 2));
+    }
+
+    private void dragAxis(String label, ImFloat value, float speed, String format, ActorNumericEditSession.Kind kind) {
+        boolean changed = ImGui.dragFloat(label, value.getData(), speed, 0f, 0f, format);
+        observe(label, kind, changed);
     }
 
     private void placeTriple(String caption, String tip, Runnable x, Runnable y, Runnable z) {
@@ -340,17 +357,11 @@ public final class ActorLiveTransformPropertyUI {
 
     private void inputScale(String label, ImFloat value, int axis) {
         var before = new Vector3f(scaleX.get(), scaleY.get(), scaleZ.get());
-        boolean changed = ImGui.inputFloat(label, value);
+        boolean changed = ImGui.dragFloat(label, value.getData(), 0.01f, 0f, 0f, axis == 0 ? "X %.2f" : axis == 1 ? "Y %.2f" : "Z %.2f");
         if (changed && com.director.ui.actor.edit.ActorScaleEditing.isLocked(editingActor)) {
             var scale = com.director.ui.actor.edit.ActorScaleEditing.proportional(before, axis, value.get());
             scaleX.set(scale.x); scaleY.set(scale.y); scaleZ.set(scale.z);
         }
         observe(label, scaleKind(), changed);
-    }
-
-    private void inputFloat(String label, ImFloat value) {
-        boolean changed = ImGui.inputFloat(label, value);
-        observe(label, label.contains("actorLiveLook") ? ActorNumericEditSession.Kind.LOOK_AT
-                : ActorNumericEditSession.Kind.TRANSFORM, changed);
     }
 }

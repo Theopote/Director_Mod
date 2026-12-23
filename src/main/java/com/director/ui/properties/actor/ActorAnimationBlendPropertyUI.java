@@ -59,8 +59,9 @@ public final class ActorAnimationBlendPropertyUI {
             float[] weight = {initial.weight()};
             PropertyRow.field(tr(DirectorLang.Properties.AdapterActorBlend.WEIGHT));
             changed = ImGui.sliderFloat("##blendWeight", weight, 0, 1); gesture.observe("blendWeight", changed);
-            float fadeIn = durationInput(tr(DirectorLang.Properties.AdapterActorBlend.FADE_IN), "blendFadeIn", initial.fadeIn(), gesture);
-            float fadeOut = durationInput(tr(DirectorLang.Properties.AdapterActorBlend.FADE_OUT), "blendFadeOut", initial.fadeOut(), gesture);
+            float fadeLimit = Math.max(0.05f, source.getLength());
+            float fadeIn = durationInput(tr(DirectorLang.Properties.AdapterActorBlend.FADE_IN), "blendFadeIn", initial.fadeIn(), gesture, fadeLimit);
+            float fadeOut = durationInput(tr(DirectorLang.Properties.AdapterActorBlend.FADE_OUT), "blendFadeOut", initial.fadeOut(), gesture, fadeLimit);
             ImGui.textWrapped(tr(DirectorLang.Properties.AdapterActorBlend.FADE_HINT));
             int channels = initial.channels();
             int[] bits = {RigPose.TRANSLATION, RigPose.ROTATION, RigPose.SCALE};
@@ -117,16 +118,16 @@ public final class ActorAnimationBlendPropertyUI {
         return key.equals(label) ? bone.displayName() : label;
     }
 
-    private static float durationInput(String label, String id, float value, ActorClipInspectorGesture gesture) {
-        var input = new imgui.type.ImFloat(value);
+    private static float durationInput(String label, String id, float value, ActorClipInspectorGesture gesture, float max) {
+        float[] input = {value};
         PropertyRow.field(label);
-        boolean changed = ImGui.inputFloat("##" + id, input, .05f, .2f, "%.3f s");
-        if (changed && (!Float.isFinite(input.get()) || input.get() < 0)) {
+        boolean changed = ImGui.sliderFloat("##" + id, input, 0f, Math.max(0.05f, max), "%.2f s");
+        if (changed && !Float.isFinite(input[0])) {
             gesture.report(tr(DirectorLang.Properties.AdapterActorBlend.FADE_INVALID));
             gesture.observe(id, false);
             return value;
         }
         gesture.observe(id, changed);
-        return input.get();
+        return changed ? input[0] : value;
     }
 }

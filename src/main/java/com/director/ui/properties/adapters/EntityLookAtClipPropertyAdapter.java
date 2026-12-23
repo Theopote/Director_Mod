@@ -57,7 +57,7 @@ public class EntityLookAtClipPropertyAdapter implements IPropertyAdapter<EntityL
             if (clip.getMode() == EntityLookAtClip.TargetMode.WORLD_POINT) {
                 Vector3f point = clip.getWorldPoint(); float[] xyz = {point.x, point.y, point.z};
                 PropertyRow.field(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LookAt.WORLD_COORDS));
-                boolean changed = ImGui.inputFloat3("##lookClipWorldPoint", xyz);
+                boolean changed = ImGui.dragFloat3("##lookClipWorldPoint", xyz, 0.1f, 0f, 0f, "%.2f");
                 if (changed) clip.setWorldPoint(xyz[0], xyz[1], xyz[2]);
                 gesture.observe("point", changed);
             } else if (clip.getMode() == EntityLookAtClip.TargetMode.CAMERA) {

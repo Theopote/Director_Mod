@@ -12,7 +12,6 @@ import com.director.timeline.model.entity.EntityStateClip;
 import com.director.timeline.model.entity.ActorActionClip;
 import com.director.timeline.model.entity.ActorPoseClip;
 import imgui.ImGui;
-import imgui.type.ImFloat;
 
 public class EntitySpawnClipPropertyAdapter implements IPropertyAdapter<EntitySpawnClip> {
     private final com.director.ui.properties.actor.ActorOwnedIntervalsPropertyUI ownedIntervals =
@@ -68,7 +67,7 @@ public class EntitySpawnClipPropertyAdapter implements IPropertyAdapter<EntitySp
         if (com.director.ui.properties.Card.begin("spawn.time", tr("section_time"))) {
             float[] range = {clip.getStartTime(), clip.getEndTime()};
             PropertyRow.field(tr("time_range"));
-            boolean changed = ImGui.inputFloat2("##spawnRange", range);
+            boolean changed = ImGui.dragFloat2("##spawnRange", range, 0.05f, 0f, 0f, "%.2f s");
             if (changed) {
                 if (Float.isFinite(range[0]) && Float.isFinite(range[1])
                         && range[0] >= 0 && range[1] - range[0] >= .1f - 1e-5f) clip.setTimeRange(range[0], range[1]);
@@ -84,7 +83,7 @@ public class EntitySpawnClipPropertyAdapter implements IPropertyAdapter<EntitySp
             ImGui.beginDisabled(routeLocked || keyed);
             float[] pos = {clip.getPosition().x, clip.getPosition().y, clip.getPosition().z};
             PropertyRow.field(tr("position"));
-            boolean changed = ImGui.inputFloat3("##spawnPosition", pos);
+            boolean changed = ImGui.dragFloat3("##spawnPosition", pos, 0.1f, 0f, 0f, "%.2f");
             if (changed) {
                 if (Float.isFinite(pos[0]) && Float.isFinite(pos[1]) && Float.isFinite(pos[2]))
                     clip.setPosition(pos[0], pos[1], pos[2]);
@@ -94,35 +93,12 @@ public class EntitySpawnClipPropertyAdapter implements IPropertyAdapter<EntitySp
             ImGui.endDisabled();
             renderPoseLock(routeLocked, keyed);
             ImGui.beginDisabled(routeLocked || keyed);
-            PropertyRow.label(tr("facing"));
-            float gap = ImGui.getStyle().getItemSpacing().x;
-            float col = Math.max(36f, (ImGui.getContentRegionAvailX() - gap * 2f) / 3f);
-            var yaw = new ImFloat(clip.getYawDeg());
-            ImGui.setNextItemWidth(col);
-            changed = ImGui.inputFloat("##spawnYaw", yaw);
-            if (changed) {
-                if (Float.isFinite(yaw.get())) clip.setYawDeg(yaw.get());
-                else gesture.report(tr("invalid_yaw"));
-            }
+            changed = degreeSlider("yaw", "##spawnYaw", clip.getYawDeg(), -180f, 180f, "invalid_yaw", clip::setYawDeg);
             gesture.observe("yaw", changed);
-            ImGui.sameLine();
-            float[] pitch = {clip.getPitchDeg()};
-            ImGui.setNextItemWidth(col);
-            changed = ImGui.sliderFloat("##spawnPitch", pitch, -90, 90);
-            if (changed) clip.setPitchDeg(pitch[0]);
+            changed = degreeSlider("pitch", "##spawnPitch", clip.getPitchDeg(), -90f, 90f, null, clip::setPitchDeg);
             gesture.observe("pitch", changed);
-            ImGui.sameLine();
-            var roll = new ImFloat(clip.getRollDeg());
-            ImGui.setNextItemWidth(-1f);
-            changed = ImGui.inputFloat("##spawnRoll", roll);
-            if (changed) {
-                if (Float.isFinite(roll.get())) clip.setRollDeg(roll.get());
-                else gesture.report(tr("invalid_roll"));
-            }
+            changed = degreeSlider("roll", "##spawnRoll", clip.getRollDeg(), -180f, 180f, "invalid_roll", clip::setRollDeg);
             gesture.observe("roll", changed);
-            if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
-                ImGui.setTooltip(tr("yaw") + " · " + tr("pitch") + " · " + ActorPropertyAdapterI18n.tr("gui.director.actor.spawn_edit.roll"));
-            }
             ImGui.endDisabled();
             renderPoseLock(routeLocked, keyed);
             ImGui.beginDisabled(keyed);
@@ -151,6 +127,18 @@ public class EntitySpawnClipPropertyAdapter implements IPropertyAdapter<EntitySp
         gesture.end();
         renderIntervalList(source, timeline);
         return false;
+    }
+
+    private boolean degreeSlider(String labelKey, String id, float current, float min, float max,
+                                  String invalidKey, java.util.function.Consumer<Float> apply) {
+        float[] value = {current};
+        PropertyRow.field(tr(labelKey));
+        boolean changed = ImGui.sliderFloat(id, value, min, max, "%.1f°");
+        if (changed) {
+            if (Float.isFinite(value[0])) apply.accept(value[0]);
+            else if (invalidKey != null) gesture.report(tr(invalidKey));
+        }
+        return changed;
     }
 
     private void renderPoseLock(boolean routeLocked, boolean keyed) {

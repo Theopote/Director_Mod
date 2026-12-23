@@ -67,8 +67,12 @@ public final class ActorOwnedIntervalsPropertyUI {
             else ImGui.textWrapped(tr("fully_trimmed"));
         }
         ImGui.beginDisabled(!ActorOwnedIntervalEditing.editable(model, spawn, target));
-        if (ImGui.inputFloat(tr("start"), draft.start)) draft.invalid = false;
-        if (ImGui.inputFloat(tr("end"), draft.end)) draft.invalid = false;
+        float maxStart = Math.max(0.05f, draft.end.get() - 0.1f);
+        if (ImGui.dragFloat(tr("start"), draft.start.getData(), 0.05f, 0f, maxStart, "%.2f s",
+                imgui.flag.ImGuiSliderFlags.AlwaysClamp)) draft.invalid = false;
+        float minEnd = draft.start.get() + 0.1f;
+        if (ImGui.dragFloat(tr("end"), draft.end.getData(), 0.05f, minEnd, Math.max(minEnd + 1f, 10000f), "%.2f s",
+                imgui.flag.ImGuiSliderFlags.AlwaysClamp)) draft.invalid = false;
         if (ImGui.button(tr("apply"))) {
             draft.invalid = !ActorOwnedIntervalEditing.resize(model, spawn, target, draft.start.get(), draft.end.get());
         }

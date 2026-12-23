@@ -110,7 +110,8 @@ public final class ActorRouteClipPropertyAdapter implements IPropertyAdapter<Act
             ImGui.text(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.END_FMT, clip.getEndTime()));
             imgui.type.ImFloat duration = new imgui.type.ImFloat(clip.getLength());
             PropertyRow.field(ActorPropertyAdapterI18n.tr("gui.director.actor.route.duration"));
-            if (ImGui.inputFloat("##routeDuration", duration)) {
+            if (ImGui.dragFloat("##routeDuration", duration.getData(), 0.05f, 0.1f, 10000f, "%.2f s",
+                    imgui.flag.ImGuiSliderFlags.AlwaysClamp)) {
                 if (Float.isFinite(duration.get()) && duration.get() >= .1f
                         && Float.isFinite(clip.getStartTime() + duration.get())) {
                     clip.setTimeRange(clip.getStartTime(), clip.getStartTime() + duration.get());
@@ -209,7 +210,7 @@ public final class ActorRouteClipPropertyAdapter implements IPropertyAdapter<Act
                         float fieldWidth = available - buttonWidth - ImGui.getStyle().getItemSpacing().x;
                         boolean inline = fieldWidth >= UITheme.scaled(72f);
                         ImGui.setNextItemWidth(inline ? fieldWidth : -1f);
-                        if (ImGui.inputFloat3("##routePoint" + i, xyz)) {
+                        if (ImGui.dragFloat3("##routePoint" + i, xyz, 0.1f, 0f, 0f, "%.2f")) {
                             if (new Vector3f(xyz[0], xyz[1], xyz[2]).isFinite()) clip.setWaypoint(i, xyz[0], xyz[1], xyz[2]);
                         }
                         observe("point" + i);
