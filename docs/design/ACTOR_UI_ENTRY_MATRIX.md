@@ -1,6 +1,6 @@
 # Actor UI Entry Matrix — Phase 2.8-UX.0
 
-**HEAD：** `f91d0f9d` · **Audit only** · 目标架构见 `ACTOR_UI_INFORMATION_ARCHITECTURE_PROPOSAL.md`（本文件仅描述现状）
+**基线：** `d141a166` · **Audit only** · 目标架构见 `ACTOR_UI_INFORMATION_ARCHITECTURE_PROPOSAL.md`；放置三操作见 UX0-15
 
 ---
 
@@ -27,7 +27,7 @@
 | 时间线选片段 | EntityTimelineClip | 可能保留演员 | TIMELINE 片段适配器；清 actorInspection | 片段相关 | 对应 *ClipPropertyAdapter |
 | 选 Spawn 子区间 | interval | PCS `inspectActorInterval` | 区间适配器 | Coordination 导航 | Look/State/Action/Pose 区间 |
 | 取消选择 | — | `clearSelection` | 可 clear | 无 | 空/默认 |
-| PLACE 模式 | pending Actor | `beginPlace` | 放置中 | 预览实体 | 受限 |
+| PLACE 模式（添加出场） | pending Actor | `beginPlace` → 提交 `place` | 放置中 | 预览实体 | 成功无跳播放头（UX-P01） |
 | Undo/Redo 后选择 | — | **NOT_VERIFIED** 全路径 | 可能残留 | MANUAL_REQUIRED | 风险：旧引用 |
 | 删演员后 | — | Hub/registry 校验 | `getActorInspection` 校验 registry | 应清除 | C.1 有校验，真机 MANUAL_REQUIRED |
 
@@ -76,7 +76,7 @@ Bootstrap：`PropertyAdapterBootstrap.initialize`。
 | 控制器 | 触发 | 数据 | Undo |
 |---|---|---|---|
 | ActorPlacementController | 新建放置 | 新 Actor+Track+Spawn | Place actor |
-| ActorPickController | 点选 / PLACE 重放 | 选择 / relocate | Hub / relocate |
+| ActorPickController | 点选 / PLACE 添加出场 | 选择 / **`place` 新 Spawn** | Hub / place |
 | ActorGizmoController | Select 工具 TRS | 常写 Spawn | TransformEditSession |
 | ActorBoneGizmoController | Pose 工具 | 骨骼/关键帧 | Pose/Keyframe cmds |
 | ActorPathController | Path 工具 | Draft / Route | PathEditing |
