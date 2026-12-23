@@ -3611,5 +3611,6 @@
   "gui.director.actor.key_inspector.rejected_value": "The value is invalid or the target changed.",
   "gui.director.actor.key_inspector.multi_hint": "A multi-selection can move time or interpolation together. Local values on different bones are not merged.",
   "gui.director.actor.key_inspector.crumb_root": "Root",
-  "gui.director.actor.key_inspector.crumb_keys": "%d keys"
+  "gui.director.actor.key_inspector.crumb_keys": "%d keys",
+  "gui.director.actor.breadcrumb.track": "Track"
 }

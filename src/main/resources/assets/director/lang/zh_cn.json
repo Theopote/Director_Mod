@@ -3611,5 +3611,6 @@
   "gui.director.actor.key_inspector.rejected_value": "数值无效或目标已变化。",
   "gui.director.actor.key_inspector.multi_hint": "多选键可整组调整时间或插值；不同部位的局部值不作隐式合并。",
   "gui.director.actor.key_inspector.crumb_root": "整体",
-  "gui.director.actor.key_inspector.crumb_keys": "%d 个键"
+  "gui.director.actor.key_inspector.crumb_keys": "%d 个键",
+  "gui.director.actor.breadcrumb.track": "轨道"
 }

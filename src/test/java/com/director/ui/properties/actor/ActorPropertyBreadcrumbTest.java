@@ -30,9 +30,26 @@ class ActorPropertyBreadcrumbTest {
         track.getOrCreateActorTrackPayload().setActorRef(new ActorRef(actor.getActorId()));
         var clip = new EntityAnimationClip("Wave", 0, 2);
 
-        assertEquals(List.of("Hero", "Hero track", "Wave", "project:wave", "right_arm", "ROTATION", "0.250s"),
+        String trackRole = ActorPropertyBreadcrumb.trackRoleLabel();
+        assertEquals(List.of("Hero", trackRole, "Wave", "project:wave", "right_arm", "ROTATION", "0.250s"),
                 ActorPropertyBreadcrumb.parts(track, clip, "project:wave",
                         List.of("right_arm", "ROTATION", "0.250s")));
+        // Track crumb is a role word, not the track's display name (avoids Actor1 / Actor1).
+        assertEquals("轨道", trackRole);
+        assertFalse(trackRole.equals(track.getName()));
+    }
+
+    @Test
+    void trackSegmentUsesRoleLabelWhenTrackSharesActorName() {
+        ActorRegistryManager.setRegistry(new ActorRegistry());
+        var actor = new Actor("Actor1", ActorType.PLAYER);
+        ActorRegistryManager.getInstance().registerActor(actor);
+        var track = new TimelineTrack("Actor1", TrackType.ACTOR);
+        track.getOrCreateActorTrackPayload().setActorRef(new ActorRef(actor.getActorId()));
+        var clip = new EntityAnimationClip("Spawn", 0, 5);
+        var parts = ActorPropertyBreadcrumb.parts(track, clip, null, List.of());
+        assertEquals(List.of("Actor1", ActorPropertyBreadcrumb.trackRoleLabel(), "Spawn"), parts);
+        assertEquals(1, parts.stream().filter(p -> p.equals("Actor1")).count());
     }
 
     @Test

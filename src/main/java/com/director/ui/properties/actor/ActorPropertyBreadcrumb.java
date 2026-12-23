@@ -44,6 +44,11 @@ public final class ActorPropertyBreadcrumb {
             ImGui.pushID("crumb" + i);
             try {
                 if (ImGui.smallButton(item.label())) navigated = navigate(item.kind(), owner, clip) || navigated;
+                // Track crumb uses a role label ("轨道"); show the real track name on hover.
+                if (item.kind() == Kind.TRACK && owner != null && ImGui.isItemHovered()) {
+                    ImGui.setTooltip(owner.getName() == null || owner.getName().isBlank()
+                            ? item.label() : owner.getName());
+                }
             } finally {
                 ImGui.popID();
             }
@@ -63,7 +68,8 @@ public final class ActorPropertyBreadcrumb {
             ActorRegistryManager.getInstance().getActor(id)
                     .ifPresent(actor -> items.add(new Segment(Kind.ACTOR, actor.getName())));
         }
-        if (owner != null) items.add(new Segment(Kind.TRACK, owner.getName()));
+        // Role label — never reuse the actor display name (avoids Actor1 / Actor1 / Spawn).
+        if (owner != null) items.add(new Segment(Kind.TRACK, trackRoleLabel()));
         if (clip != null) items.add(new Segment(Kind.CLIP, clip.getName()));
         if (asset != null && !asset.isBlank()) items.add(new Segment(Kind.ASSET, asset));
         if (detail != null) {
@@ -118,6 +124,17 @@ public final class ActorPropertyBreadcrumb {
             }
             case DETAIL -> false;
         };
+    }
+
+    /** Fixed role word for the track segment (zh: 轨道 / en: Track). */
+    static String trackRoleLabel() {
+        String key = "gui.director.actor.breadcrumb.track";
+        String translated = com.director.i18n.DirectorI18n.translate(key);
+        if (translated == null || translated.isBlank() || translated.equals(key)
+                || translated.startsWith("gui.director.")) {
+            return "轨道";
+        }
+        return translated;
     }
 
     private static void leaveKeyInspectors() {
