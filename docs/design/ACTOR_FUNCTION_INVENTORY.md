@@ -37,9 +37,10 @@
 
 | ID | 名称 | UI 入口 | 生产类/方法 | 数据所有者 | Undo | 保存 | 导出 | 重复入口 | 成熟度 | 限制 |
 |---|---|---|---|---|---|---|---|---|---|---|
-| F-PRE-01 | 放置（新建） | 创建后右键世界 | `ActorPlacementController.placeActorAt` | Spawn | 是 | 是 | 是 | — | COMPLETE | yaw-only（f91d0f9d） |
-| F-PRE-02 | 重新放置 | 列表 Place / Hub PLACE | `ActorSelectionHub.beginPlace` + `ActorPickController` → `ActorPlacementEditing.relocate` | Spawn | 是 | 是 | 是 | 与「相机处放置」并列 | COMPLETE | yaw-only |
-| F-PRE-03 | 相机处放置 | 属性按钮 | `ActorProjectPropertyAdapter.placeActorAtCamera` | Spawn | 是 | 是 | 是 | F-PRE-02 | DUPLICATE_ENTRY | 合理快捷 |
+| F-PRE-01 | 创建并首次放置 | 创建后右键世界 | `ActorPlacementController` → `ActorPlacementEditing.create` | 新 Track+Spawn | 是 | 是 | 是 | — | COMPLETE | yaw-only；f91d0f9 真机过 |
+| F-PRE-02 | 添加出场（面板「放置」） | 列表放置 / Hub PLACE | `ActorPickController` → `ActorPlacementEditing.place` | **新** Spawn；不改旧段 | 是 | 是 | 是 | 文案仍叫放置 | PARTIAL | 自动追加缺反馈（UX-P01）；d141a16 |
+| F-PRE-03 | 相机处添加出场 | 属性「放置到相机」 | `placeActorAtCamera` → `place` | 新 Spawn | 是 | 是 | 是 | F-PRE-02 | DUPLICATE_ENTRY | 同 place 语义 |
+| F-PRE-03b | 调整位置 | 无主按钮；Gizmo/属性/`relocate` | `ActorPlacementEditing.relocate` | 改当前可编辑片段 | 是 | 是 | 是 | 与 F-PRE-02 易混 | PARTIAL | API 有、UI 弱（UX0-P3-07） |
 | F-PRE-04 | 出场窗口 | Spawn 时间范围 | `EntitySpawnClip` + Spawn 适配器 | Spawn | Gesture/session | 是 | 是 | — | COMPLETE | |
 | F-PRE-05 | 退场 | Despawn 片段 / 出场结束 | `EntityDespawnClip` 上下文菜单 | Track clip | `AddEntityClipCommand` | 是 | 是 | 依赖 Spawn 存在语义 | PARTIAL | 与 Spawn 时间窗关系易混淆 |
 | F-PRE-06 | 位置/旋转/缩放 | Gizmo / LiveTransform / Spawn 属性 | `ActorGizmoController` / `ActorTransformEditSession` / Spawn 适配器 | Spawn（常） | Transform session | 是 | 是 | **三入口** | DUPLICATE_ENTRY | Gizmo 注释写 TransformClip 但多写 Spawn |

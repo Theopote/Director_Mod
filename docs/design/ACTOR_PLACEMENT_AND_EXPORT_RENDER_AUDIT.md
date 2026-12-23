@@ -1,7 +1,9 @@
 # UX0-13 / UX0-14 — Placement Consistency & Export Render Boundary
 
-**审计对象提交：** `f91d0f9dd1caec3e4995af8c5cb2e78b5ab95719`  
+**审计对象提交（直立/导出）：** `f91d0f9d` · **工作流续审见 UX0-15 / 基线 `d141a166`**  
 **性质：** STRICT AUDIT ONLY · 不实施重构 · 不改渲染管线  
+
+> **更新（d141a16）：** 面板「放置」已改走 `place()`（新出场），不再 `relocate`。自动追加与反馈问题见 `ACTOR_PLACEMENT_WORKFLOW_UX0_15.md`。
 
 ---
 
@@ -9,13 +11,15 @@
 
 ### 1. 入口清单
 
-| 入口 | 类 / 方法 | 预览 | 提交路径 | 旋转约定（f91d0f9d） |
+| 入口 | 类 / 方法 | 预览 | 提交路径 | 旋转约定 |
 |---|---|---|---|---|
-| 新建放置 | `ActorPlacementController` `updatePreviewPosition` / `placeActorAt` | 实体 `yaw=camera.yaw`，`pitch=0` | `ActorPlacementEditing.create(..., Vector3f(yaw,0,0))` | 直立 + yaw |
-| 拾取重放 | `ActorPickController` PLACE 模式 | 无独立预览姿态规则（沿用场景实体） | `ActorPlacementEditing.relocate(..., Vector3f(yaw,0,0))` | 直立 + yaw |
-| 属性重放至相机 | `ActorProjectPropertyAdapter.placeActorAtCamera` | 无 | `ActorPlacementEditing.relocate(..., Vector3f(yaw,0,0))` | 直立 + yaw |
-| 组放置 | `ActorGroupTimelineCommandService.placeGroupAtCamera` / `placeGroup` | 无组预览姿态 | **直接** `clip.setYawDeg` / `setPitchDeg(uprightPitch=0)` | 直立 + formation yaw |
-| 统一写入门面 | `ActorPlacementEditing.create` / `relocate` / `attach` | 无 | 原样写入 `rotation.x→yaw, y→pitch, z→roll` | **不强制直立** |
+| 新建放置 | `ActorPlacementController` | yaw 预览 pitch=0 | `create` + `upright()` | 直立 + yaw |
+| 添加出场 | `ActorPickController` PLACE | — | **`place`**（可 `nextFreeSpawnStart`） | 直立 + yaw |
+| 相机添加出场 | `placeActorAtCamera` | 无 | **`place`** | 直立 + yaw |
+| 调整位置 | `relocate` API / Gizmo | — | 写当前可编辑片段 | relocate 不强制 upright 于通道写入* |
+| 组放置 | `placeGroup*` | 无 | **旁路** Editing；有 Spawn 则改写 | pitch=0 |
+
+\*`place`/`create` 经 `upright()`；组与 relocate 写通道仍可能带非零 pitch（若调用方传入）。
 
 ### 2. 规则一致性矩阵
 

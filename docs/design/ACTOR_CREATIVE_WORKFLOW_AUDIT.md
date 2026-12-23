@@ -82,7 +82,8 @@
 
 | 场景 | 步骤（代码期望） | 面板/模式 | 闭环? | Undo | 缺陷 | 证据 |
 |---|---|---|---|---|---|---|
-| S01 创建玩家并放置 | createActorAndTrack → startPlacement → placeActorAt | Actors + 世界 | 是（码） | 是 | 俯仰已修 | CODE+TEST 放置；MANUAL UI |
+| S01 创建玩家并放置 | create → PlacementController | Actors + 世界 | 是（码） | 是 | f91d0f9 真机过 | CODE+TEST+MANUAL |
+| S01b 已有演员再放置 | beginPlace → `place`（可能 nextFreeSpawnStart） | Actors + 世界 | 部分 | 是 | 无反馈/不跳播放头（UX-P01） | CODE；真机连点 |
 | S02 克隆并分设外观 | cloneActor → 再放置 → appearance | Actors | **半闭环** | 克隆是 | **克隆无轨道** | CODE |
 | S03 定时出现消失 | Spawn 范围 ± Despawn | Spawn 属性 / 菜单 | 部分 | 是 | 退场语义易混 | CODE |
 | S04 A→B 行走 | Path → attach Route | Path 工具 | 是（码） | 是 | — | CODE；MANUAL 手感 |

@@ -11,11 +11,12 @@
 | 项 | 值 |
 |---|---|
 | 仓库 | https://github.com/Theopote/Director_Mod |
-| **最新审计基线（放置/导出 diff）** | `f91d0f9dd1caec3e4995af8c5cb2e78b5ab95719` |
-| 初版 UX.0 对照起点 | `0ecc78dd7758a8cb56467cbc7d44a41191ec1a1c` |
-| f91d0f9d 内容 | 放置直立（yaw-only）+ 导出跳过 Outline/Seam；7 文件（6 生产 + 1 测试） |
-| 文档所在提交说明 | UX.0 报告与 `docs/design/*` 在 **文档提交** 中；若只看 `f91d0f9d` 树会找不到报告——属提交范围问题，非未审计 |
-| 前置阶段 | A / B / B-R1 / C.0 / C.1 阶段性冻结；放置修复待回归；C.2 暂缓 |
+| **当前 UX.0 审计基线** | `d141a166edd28415e7b567b0bf30787e56cf45b4` |
+| 相对 f91d0f9d 之后 | `97773a66` 导出 identity Gson 修复；`e18baa39` place≠relocate；`d141a166` 自动追加空闲时间 |
+| f91d0f9d 真机 | **9/10 阶段性通过**（直立/预览/重放姿态/Undo/平滑肢导出/Iris·BSL/轮廓）；**组放置未验** → 后续回归 |
+| f91d0f9d 冻结 | **是**（通过项禁止回归）；组放置纳入回归清单 |
+| d141a16 出场逻辑 | **待综合审查**（本 UX0-15）；**本轮不改代码、不定最终交互** |
+| 初版对照 | `0ecc78dd` |
 | 本轮性质 | STRICT AUDIT；**`src/main/**` = 0**；不进 UX.1 / C.2 |
 
 配套文档：
@@ -24,7 +25,8 @@
 - `docs/design/ACTOR_UI_ENTRY_MATRIX.md`
 - `docs/design/ACTOR_CREATIVE_WORKFLOW_AUDIT.md`
 - `docs/design/ACTOR_UI_INFORMATION_ARCHITECTURE_PROPOSAL.md`
-- `docs/design/ACTOR_PLACEMENT_AND_EXPORT_RENDER_AUDIT.md`（**UX0-13 / UX0-14**）
+- `docs/design/ACTOR_PLACEMENT_AND_EXPORT_RENDER_AUDIT.md`（UX0-13 / UX0-14）
+- `docs/design/ACTOR_PLACEMENT_WORKFLOW_UX0_15.md`（**UX0-15**）
 
 ---
 
@@ -42,6 +44,7 @@
 - 诊断：`ActorProjectDiagnostics`、`ActorRuntimeDiagnosticsUI`
 - **UX0-13：** 全部放置入口 + `ActorPlacementEditing`
 - **UX0-14：** `ActorSelectionOutline`、`PlayerJointSeam`、`PlayerJointModel`、`PlayerJointConnectorMixin`、`PlayerActorModelMixin`
+- **UX0-15：** `create`/`place`/`relocate`/`nextFreeSpawnStart`/`spawnRangeOverlaps`；Pick/Property/Group；`ActorTrack.findSpawnClipAt` 运行时边界
 
 **方法：** 静态调用链 + 既有 C.0/C.1 报告交叉；**无 Minecraft 真机点击** → 体验项标 `MANUAL_REQUIRED` / `NOT_VERIFIED`。
 
@@ -165,19 +168,20 @@ Actors 面板 Tab 承载：工程列表、动画工作台、路径库、诊断�
 - **同提交将 `PlayerJointSeam.render` 一并跳过导出 — 见 §12b / UX0-14；可能用正确性换稳定性。**  
 - 诊断 Tab 同步 `scan` 可能卡顿 → MANUAL。
 
-### 12b. UX0-13 / UX0-14 摘要（详件见设计文档）
+### 12b. UX0-13 / UX0-14 摘要
 
-**UX0-13 放置：** 四入口（Controller / Pick / PropertyAdapter / Group）在 f91d0f9d 均已 yaw-only 提交；规则却 **散落在各调用点**。`ActorPlacementEditing` **透传** rotation，**不**规范化直立。组放置旁路 Editing。属性面板仍可改 Pitch/Roll（正确）。建议后续在 Editing 增加 orientation helper，**不**新建大型管理器。测试仅覆盖组放置 pitch。
+**UX0-13：** f91d0f9d 后 Editing 含 `upright()`；单人 create/place 走 Editing。组放置仍旁路。真机直立项已通过。
 
-**UX0-14 渲染边界：**
+**UX0-14：** 真机未复现平滑肢/Iris/轮廓异常 → **f91d0f9d 导出保护阶段性接受**；Seam 仍非「纯辅助」认知。回归：组放置 + 弯曲肢抽检。
 
-| 层 | 导出跳过？ | 审计判定 |
-|---|---|---|
-| SelectionOutline | 是 | 纯辅助 → OK |
-| PlayerJointSeam | 是 | **正式关节补面**（`PlayerJointModel` + `PlayerJointConnectorMixin` + `PlayerActorModelMixin`）→ **高风险** |
-| 占位 connector cuboid | 会露出 | authored 肢导出可能退化 |
+### 12c. UX0-15 出场与放置工作流
 
-`isExporting()` 自 `start()` 至 finally 全程为 true（含准备帧）。真机：MAN-EXPORT-01..04。
+详件：`docs/design/ACTOR_PLACEMENT_WORKFLOW_UX0_15.md`。
+
+- API：`create` / `place` / `relocate` 三分 **合理**。
+- UI：仍标「放置」→ 实为添加出场；`relocate` 无主按钮；**组放置改写当前 Spawn**（UX-P05）。
+- 自动追加：无跳播放头、无选中、无成功提示 → UX-P01/P06；方案 A/B/C **待产品确认**。
+- 交界：运行时 last-wins **不双激活**（UX-P04 核实）；静音忽略（UX-P03）；64 次上限（UX-P02）。
 
 ---
 
@@ -187,20 +191,27 @@ Actors 面板 Tab 承载：工程列表、动画工作台、路径库、诊断�
 |---|---|---|---|---|---|---|
 | UX0-P1-01 | P1 | WORKFLOW | TransformClip 无法从 UI 创建 | `ActorTrackClipAuthoringService.openTransformInspector`；无生产 `new EntityTransformClip` | 菜单 Transform | CODE |
 | UX0-P1-02 | P1 | WORKFLOW | 克隆不形成可编排分身（无轨） | `ActorProjectEditing.cloneActor` | 克隆后期望分轨表演 | CODE |
-| **UX0-P1-03** | **P1** | **FUNCTION** | **导出跳过 JointSeam 可能导致 authored 平滑肢几何错误（预览≠导出）** | `PlayerJointSeam.render` + `PlayerJointConnectorMixin` + `PlayerJointModel.apply` | 弯曲前臂/腿后导出 | CODE；MANUAL_REQUIRED 画面 |
+| UX0-P1-03 | P1→**缓解** | FUNCTION | 导出跳过 JointSeam（曾标高风险） | 同左 | 弯曲肢导出 | **f91d0f9 真机未复现异常**；保留认知，组放置等回归 |
+| UX-P01 | P2 | WORKFLOW | 自动追加无反馈，易误判失败并重复放置 | `nextFreeSpawnStart` / `addSpawnAppearance` | 播放头在旧 Spawn 上点放置 | CODE；真机连点日志 |
+| UX-P02 | P3 | FUNCTION | 空闲搜索最多 64 次 | `nextFreeSpawnStart` | 密集阻塞段 | CODE |
+| UX-P03 | P2 | STATE | 静音 Spawn 不参与重叠；unmute 后冲突 | `spawnRangeOverlaps` / `findSpawnClipAt` | 静音后放置再 unmute | CODE |
+| UX-P04 | P2 | FUNCTION | 放置半开 vs 运行时闭区间 | `spawnRangeOverlaps` vs `findSpawnClipAt` | 交界时刻 | CODE：交界 **last-wins 单激活** |
+| UX-P05 | P2 | WORKFLOW | 组放置改写当前 Spawn，与单人 place 不一致 | `ActorGroupTimelineCommandService.placeGroup` | 组放置到相机 | CODE |
+| UX-P06 | P2 | WORKFLOW | 追加后播放头不跟随，当前帧看不到新出场 | `place` 不 `setCurrentTime` | 自动追加后 | CODE |
 | UX0-P2-01 | P2 | STATE/UI | LookAt 双存储 | Gizmo session vs track LookAt vs spawn intervals | 创建注视 | CODE |
 | UX0-P2-02 | P2 | FUNCTION | Relation MIRROR/PASS_OBJECT 未实现仍可选 | `ActorRelationClip`；`ActorClipPropertyEditSession`；`ActorRelationTimeResolver` | 选类型 | CODE + i18n hint |
 | UX0-P2-03 | P2 | WORKFLOW | 动画素材/片段/共享副作用难理解 | AssetPanel + attach + spawn bone | 复用动画 | CODE + C.1 |
 | UX0-P2-04 | P2 | UI | Actors 宿主职责过载 + Pose 再嵌库 | `ActorsPanel`；`EditorToolPropertyAdapter` | 日常创作 | CODE |
 | UX0-P2-05 | P2 | STATE | 选择多总线 | Hub/PCS/Timeline/SM | 交叉选择 | CODE |
 | UX0-P2-06 | P2 | FUNCTION | 「Hand IK」实为握持约束 | `ActorHandGripConstraint`；无 HandIk | 道具交互预期 | CODE |
-| **UX0-P2-07** | **P2** | **WORKFLOW** | **放置直立规则分散四入口；Editing 无统一规范化** | 四 Controller/Service + `ActorPlacementEditing` | 改放置策略需改多处 | CODE（f91d0f9d） |
+| UX0-P2-07 | P2→**部分缓解** | WORKFLOW | 直立规则曾分散；现 `upright()` 在 Editing | `ActorPlacementEditing.upright`；组仍旁路 | 放置 | CODE（d141a16） |
+| UX0-P3-07 | P3 | UI | 「放置」文案≠添加出场；relocate 无主入口 | ProjectAdapter PLACE 标签 | 日常 | CODE |
 | UX0-P3-01 | P3 | UI | Animation 双入口 | `ActorAnimationAssetPanel.renderInTab` + Pose 工具 | 打开动画 | CODE |
 | UX0-P3-02 | P3 | UI | 变换三入口 | Gizmo / LiveTransform / Spawn | 改位置 | CODE |
 | UX0-P3-03 | P3 | UI | ActorSelectorPanel 死入口 | `ActorsPanel` + Bootstrap | 正常启动 | CODE |
 | UX0-P3-04 | P3 | UI | 独立化可发现性弱 | `makeIndependent` | 改共享动画 | CODE |
 | UX0-P3-05 | P3 | DIAGNOSTIC | 双诊断面 | Diagnostics Tab vs RuntimeDiagnosticsUI | 查错 | CODE |
-| **UX0-P3-06** | **P3** | **UI** | **放置测试仅组入口；三单人入口与导出渲染无回归测** | 仅 `ActorGroupTransactionsTest` | CI | CODE |
+| UX0-P3-06 | P3 | UI | 单人 place 已有单测；组放置真机与导出抽检仍缺 | `ActorPlacementEditingTest`；组 MANUAL | CI/真机 | 部分缓解 |
 | UX0-P4-01 | P4 | UI | 技术片段名暴露 | EntityClipType 显示名 | 菜单 | CODE |
 | UX0-P4-02 | P4 | UI | 参数分组/色块未统一 | 多适配器 | 属性滚动 | 设计缺口 |
 
@@ -213,11 +224,13 @@ Actors 面板 Tab 承载：工程列表、动画工作台、路径库、诊断�
 
 | 候选 | 建议 | 影响 |
 |---|---|---|
-| 放置默认直立（yaw-only） | KEEP | 属性仍可改 pitch/roll |
-| 放置规则散落 | MERGE 进 PlacementEditing helper | UX.2；勿造大管理器 |
-| 导出跳过 Outline | KEEP | — |
-| 导出跳过 JointSeam | **REPAIR（渲染专项）** | 保留正式补面；另解溢出 |
-| 放置/重放/相机放置入口 | KEEP 多入口 | 统一规则 |
+| 放置默认直立（yaw-only） | KEEP | f91d0f9 真机通过；属性仍可改 pitch/roll |
+| create / place / relocate API | KEEP | UI 露出三操作（UX.1） |
+| 自动追加 nextFreeSpawnStart | 待产品确认（A/B/C） | 勿本轮删；须反馈若保留 |
+| 组放置 | KEEP；语义对齐或文案 | UX.2/5 |
+| 导出跳过 Outline | KEEP | 真机通过 |
+| 导出跳过 JointSeam | KEEP（真机接受）+ 回归 | 认知：非纯辅助 |
+| 新 PlacementManager | **禁止** | 复用 Editing |
 | 三工具 Select/Pose/Path | KEEP | — |
 | Animation 双嵌 | MERGE | UX.4 |
 | 变换多入口 | MERGE 叙事 + KEEP 场景快捷 | UX.2/3 |
@@ -262,7 +275,7 @@ Actors 面板 Tab 承载：工程列表、动画工作台、路径库、诊断�
 | 阶段 | 焦点 | 输入 | 产出约束 |
 |---|---|---|---|
 | **UX.1** | 信息架构与选择仲裁文档化/最小接线 | 本报告 + IA 提案 | 仍避免大改视觉；定面板职责与选择矩阵 |
-| **UX.2** | 演员管理与场景交互 | 克隆引导、放置、选择高亮 | 不改生命周期冻结模块 |
+| **UX.2** | 演员管理与场景交互 | 三操作 UI、放置反馈/组语义、克隆引导 | 不改 f91d0f9 通过项；不未经确认砍自动追加 |
 | **UX.3** | 时间线命名/属性分组/删重复入口 | MERGE 列表 | 不改 Schema |
 | **UX.4** | 动画编辑与素材库 | 单库入口、独立化可见、退出草稿 | 不改混合数学 |
 | **UX.5** | 闭环补全 | Transform、LookAt 叙事、Relation 隐藏/实现、道具文案 | 不改 Format v3 |
@@ -276,7 +289,8 @@ Actors 面板 Tab 承载：工程列表、动画工作台、路径库、诊断�
 
 用户 C.1：6/10 已勾选，4 未确认。  
 本轮新增：**全部 S01–S12 体验、选择联动、动画退出草稿、诊断卡顿、点击数** → `MANUAL_REQUIRED`。  
-**导出专项（UX0-14）：** MAN-EXPORT-01..04（站立 / 弯曲肢 / Iris 阴影 / 取消恢复）、MAN-OUTLINE-01。  
+**导出专项（UX0-14）：** f91d0f9 真机已覆盖大部分；保留组放置 + 弯曲肢抽检回归。  
+**放置专项（UX0-15）：** 自动追加反馈、组放置语义、unmute 冲突、交界采样 — MANUAL / UX.2。  
 禁止用测试代理冒充真机体验。
 
 ---
@@ -325,7 +339,8 @@ Actors 面板 Tab 承载：工程列表、动画工作台、路径库、诊断�
 2. **同一用户意图多条技术路径**（注视、动作、变换、动画绑定、**放置直立规则**）；  
 3. **关键闭环缺口**（克隆无轨、Transform 无创建、关系桩、资产包外）；  
 4. **选择与属性上下文过载**，创作者被迫先学内部名词；  
-5. **`f91d0f9d` 导出保护**：Outline 跳过合理；**JointSeam 不宜等同辅助线**，存在预览/导出不一致风险（UX0-P1-03），须真机回归后再定修复专项。
+5. **`f91d0f9d`：** 真机 9/10 阶段性冻结；导出/直立通过项禁回归。  
+6. **`e18baa39`/`d141a166`：** API 三分合理；自动追加缺反馈与组语义不一致是 UX.0 核心新债（UX-P01…P06）。
 
-UX.0（含基线更新与 UX0-13/14）目标达到。  
-**停止；等待产品架构审查。禁止提前 UX.1 / C.2。**
+UX.0（含 UX0-13/14/15，基线 `d141a166`）审计完成。  
+**停止；等待审查。禁止提前 UX.1 / C.2；禁止本轮再改放置生产代码。**
