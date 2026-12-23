@@ -67,9 +67,9 @@ public final class PropertyContextService {
                 } else if (t == SelectionType.LIGHT) {
                     svc.onWorldSelectionChanged(uiSelection.getSelectionPayload());
                 } else if (t == SelectionType.ACTOR) {
-                    // Identity selection must not wipe actorInspection (Hub selectActor used to
-                    // land here via the catch-all and clear inspectActorObject).
-                    svc.onActorIdentitySelectionChanged();
+                    // Reconcile inspection with the newly selected actor; do not wipe same-actor
+                    // identity context (Hub selectActor used to clear via the catch-all).
+                    svc.onActorIdentitySelectionChanged(uiSelection.getSelectedActorId());
                 } else {
                     svc.onTimelineSelectionChanged(null);
                 }
@@ -105,6 +105,18 @@ public final class PropertyContextService {
             actorInspection=target; cleared=false;
         }
     }
+
+    /**
+     * Drops identity inspection when it refers to {@code actorId}, without forcing {@link #clear()}.
+     * Used when deleting an unselected actor that still owns the property target.
+     */
+    public void dropActorInspectionIfMatches(java.util.UUID actorId) {
+        if (actorId != null && actorInspection instanceof com.director.actor.Actor a
+                && actorId.equals(a.getActorId())) {
+            actorInspection = null;
+        }
+    }
+
     public Object getActorInspection() {
         var registry=com.director.actor.ActorRegistryManager.getInstance();
         boolean valid=actorInspection instanceof com.director.actor.Actor actor
@@ -220,10 +232,26 @@ public final class PropertyContextService {
 
     /**
      * UI {@link SelectionType#ACTOR} identity selection.
-     * Does not clear {@link #actorInspection}; properties prefer explicit inspect or SM actor fallback.
+     * Same actor (UUID): keep / refresh live registry instance.
+     * Different actor: drop stale inspection so properties follow the new identity
+     * (via explicit {@link #inspectActorObject} or {@link #getActorInspection} SM fallback).
+     * ActorGroup inspection is independent and is cleared when an actor identity is selected.
+     * Does <b>not</b> unconditionally clear all inspection on every ACTOR event.
      */
-    public void onActorIdentitySelectionChanged() {
+    public void onActorIdentitySelectionChanged(java.util.UUID selectedActorId) {
         cleared = false;
+        if (actorInspection instanceof com.director.actor.Actor inspected) {
+            if (selectedActorId == null || !inspected.getActorId().equals(selectedActorId)) {
+                actorInspection = null;
+            } else {
+                var live = com.director.actor.ActorRegistryManager.getInstance()
+                        .getActor(selectedActorId).orElse(null);
+                actorInspection = live;
+            }
+        } else if (actorInspection instanceof com.director.actor.ActorGroup) {
+            // Actor identity selection supersedes group inspection.
+            actorInspection = null;
+        }
     }
 
     /** 清空上下文，强制 NONE 直至下次 onToolActivated / onTimelineSelectionChanged / onWorldSelectionChanged */

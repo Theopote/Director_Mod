@@ -64,6 +64,8 @@ public final class ToolCommandsImpl implements ToolCommands {
 
     @Override
     public void clearSelection() {
+        // ESC / clear: exit PLACE without creating Spawn; leave identity selection intact.
+        // Does not restore PLACE on later Undo of unrelated commands.
         if (com.director.ui.actor.selection.ActorSelectionHub.isPlacingActor()) {
             com.director.ui.actor.selection.ActorSelectionHub.cancelPlace();
         }

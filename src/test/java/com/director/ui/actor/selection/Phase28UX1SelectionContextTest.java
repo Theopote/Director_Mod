@@ -22,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Phase 2.8-UX.1 — selection context & property arbitration (T01–T24).
+ * Evidence classes (UX.1-R1 review): BEHAVIOR_VERIFIED | PARTIAL_CONTRACT | MANUAL_REQUIRED.
  * Visual ImGui / Minecraft outline / export session restore: MANUAL_REQUIRED in delivery report.
  */
 class Phase28UX1SelectionContextTest {
@@ -61,7 +62,7 @@ class Phase28UX1SelectionContextTest {
         DirectorServices.get().uiSelection().clearSelection();
     }
 
-    // --- T01 list / Hub actor identity ---
+    // --- T01 list / Hub actor identity — PARTIAL_CONTRACT (Hub+inspect; not ImGui ActorsPanel row) ---
     @Test void t01_actorListSelectionSetsHubAndIdentityInspection() {
         Actor actor = placeActor("A");
         ActorSelectionHub.selectActor(actor.getActorId());
@@ -71,7 +72,7 @@ class Phase28UX1SelectionContextTest {
         assertEquals(SelectionType.ACTOR, DirectorServices.get().uiSelection().getSelectionType());
     }
 
-    // --- T02 world-style whole actor (Hub path); selectWholeActor needs MC client — identity path covered ---
+    // --- T02 world-style identity — PARTIAL_CONTRACT; selectWholeActor MANUAL_REQUIRED (MinecraftClient) ---
     @Test void t02_worldStyleIdentitySelectionKeepsActorUiType() {
         Actor actor = placeActor("B");
         // Headless: selectWholeActor activates tools that touch MinecraftClient; use selectActor + inspect.
@@ -82,7 +83,7 @@ class Phase28UX1SelectionContextTest {
         assertSame(actor, pcs.getActorInspection());
     }
 
-    // --- T03 spawn / presence clip ---
+    // --- T03 spawn / presence clip — BEHAVIOR_VERIFIED ---
     @Test void t03_spawnClipSelectionClearsActorInspectionForClipContext() {
         Actor actor = placeActor("C");
         TimelineTrack track = ActorSelectionTarget.resolve(model, actor.getActorId());
@@ -94,7 +95,7 @@ class Phase28UX1SelectionContextTest {
         assertSame(wrapper.getEntityClip(), pcs.getContextTarget());
     }
 
-    // --- T04 animation clip ---
+    // --- T04 animation clip — BEHAVIOR_VERIFIED ---
     @Test void t04_animationClipSelectionUsesTimelineContext() {
         Actor actor = placeActor("D");
         TimelineTrack track = ActorSelectionTarget.resolve(model, actor.getActorId());
@@ -107,7 +108,7 @@ class Phase28UX1SelectionContextTest {
         assertSame(anim, pcs.getContextTarget());
     }
 
-    // --- T05 route / path clip ---
+    // --- T05 route / path clip — BEHAVIOR_VERIFIED ---
     @Test void t05_routeClipSelectionUsesTimelineContext() {
         Actor actor = placeActor("E");
         TimelineTrack track = ActorSelectionTarget.resolve(model, actor.getActorId());
@@ -119,7 +120,7 @@ class Phase28UX1SelectionContextTest {
         assertSame(route, pcs.getContextTarget());
     }
 
-    // --- T06 relation / interaction clip ---
+    // --- T06 relation / interaction clip — BEHAVIOR_VERIFIED ---
     @Test void t06_relationClipSelectionUsesTimelineContext() {
         Actor actor = placeActor("F");
         TimelineTrack track = ActorSelectionTarget.resolve(model, actor.getActorId());
@@ -131,25 +132,41 @@ class Phase28UX1SelectionContextTest {
         assertSame(relation, pcs.getContextTarget());
     }
 
-    // --- T07 bone context: headless cannot activate Pose tool (MC client); assert preconditions ---
+    // --- T07 bone — PARTIAL_CONTRACT (capability + identity); selectBone/Pose MANUAL_REQUIRED ---
     @Test void t07_boneSelectionRequiresSelectableActorWithEditableBones() {
         Actor actor = placeActor("G");
         assertTrue(ActorCapabilities.of(actor).selectable());
+        assertTrue(ActorCapabilities.of(actor).editableBones());
         ActorSelectionHub.selectActor(actor.getActorId());
+        pcs.inspectActorObject(actor);
         assertEquals(actor.getActorId(), ActorSelectionHub.getSelectedActorId());
-        // Full selectBone → Pose tool is MANUAL_REQUIRED (MinecraftClient.world).
+        assertSame(actor, pcs.getActorInspection());
+        // Full selectBone → Pose tool / bone property panel: MANUAL_REQUIRED (MinecraftClient).
     }
 
-    // --- T08 path edit context remains local (documented; no Hub pollution) ---
+    // --- T08 path library — PARTIAL_CONTRACT: library edit API must not clear Hub identity ---
     @Test void t08_pathLibrarySelectionDoesNotOverwriteHubActor() {
         Actor actor = placeActor("H");
         ActorSelectionHub.selectActor(actor.getActorId());
-        UUID before = ActorSelectionHub.getSelectedActorId();
-        // Path panel uses static local selection — Hub must stay independent.
-        assertEquals(before, ActorSelectionHub.getSelectedActorId());
+        pcs.inspectActorObject(actor);
+        UUID hubBefore = ActorSelectionHub.getSelectedActorId();
+        var path = new com.director.actor.path.ActorPathDefinition("LibPath");
+        path.setWaypoints(java.util.List.of(new Vector3f(0, 0, 0), new Vector3f(2, 0, 0)));
+        var library = com.director.actor.path.ActorPathLibraryManager.getInstance();
+        library.add(path);
+        try {
+            com.director.ui.actor.path.ActorPathEditing.setVisible(
+                    model, library, path, !path.isVisible(), () -> {});
+            assertEquals(hubBefore, ActorSelectionHub.getSelectedActorId());
+            assertSame(actor, pcs.getActorInspection());
+            assertEquals(SelectionType.ACTOR, DirectorServices.get().uiSelection().getSelectionType());
+        } finally {
+            library.remove(path.getId());
+        }
+        // ImGui path-row click itself: MANUAL_REQUIRED.
     }
 
-    // --- T09 active select vs association: Hub track association without SM TRACK ---
+    // --- T09 active select vs association — BEHAVIOR_VERIFIED ---
     @Test void t09_hubSelectAssociatesTimelineTrackWithoutUiTrackSelection() {
         Actor actor = placeActor("I");
         ActorSelectionHub.selectActor(actor.getActorId());
@@ -158,15 +175,16 @@ class Phase28UX1SelectionContextTest {
         assertSame(actor, pcs.getActorInspection());
     }
 
-    // --- T10 hover / SM ACTOR must not clear inspection via wire ---
+    // --- T10 same-actor SM reselect keeps inspection — BEHAVIOR_VERIFIED; Hover MANUAL_REQUIRED ---
     @Test void t10_actorUiSelectionDoesNotClearInspection() {
         Actor actor = placeActor("J");
         pcs.inspectActorObject(actor);
         DirectorServices.get().uiSelection().selectActor(actor.getActorId());
         assertSame(actor, pcs.getActorInspection());
+        // Hover must not change persistent edit target: no production Hover→PCS write path; MANUAL_REQUIRED.
     }
 
-    // --- T11 delete selected actor ---
+    // --- T11 delete selected actor — BEHAVIOR_VERIFIED ---
     @Test void t11_deleteSelectedActorClearsHubAndPropertyContext() {
         Actor actor = placeActor("K");
         ActorSelectionHub.selectActor(actor.getActorId());
@@ -177,21 +195,30 @@ class Phase28UX1SelectionContextTest {
         assertFalse(registry.contains(actor.getActorId()));
     }
 
-    // --- T12 delete selected clip ---
+    // --- T12 delete selected clip — PARTIAL_CONTRACT (mirrors TimelinePanel.deleteSelected cleanup) ---
     @Test void t12_deleteSelectedClipLeavesActorSelectable() {
         Actor actor = placeActor("L");
         TimelineTrack track = ActorSelectionTarget.resolve(model, actor.getActorId());
-        EntityTimelineClip wrapper = (EntityTimelineClip) track.getClips().getFirst();
-        DirectorServices.get().uiSelection().selectClip(wrapper.getEntityClip());
-        track.removeClip(wrapper);
-        track.getActorTrackPayload().removeClip(wrapper.getEntityClip().getId());
+        // Add a non-spawn clip so we can delete without removing the only presence clip via raw API.
+        EntityAnimationClip anim = new EntityAnimationClip("AnimDel", 0, 1);
+        track.getActorTrackPayload().addClip(anim);
+        EntityTimelineClip wrapper = new EntityTimelineClip(anim, track.getActorTrackPayload().getColorRgba());
+        track.addClip(wrapper);
+        model.selectItem(wrapper, false);
+        DirectorServices.get().uiSelection().selectClip(anim);
+        assertSame(anim, pcs.getContextTarget());
+        TimelineCommandBridge.execute(
+                new com.director.ui.timeline.commands.BatchDeleteSelectionCommand(model, java.util.List.of(wrapper)));
+        // Same post-delete selection cleanup as TimelinePanel.deleteSelected / context-menu path.
+        model.clearSelection();
         DirectorServices.get().uiSelection().clearSelection();
+        assertNull(DirectorServices.get().uiSelection().getSelectionPayload());
         ActorSelectionHub.selectActor(actor.getActorId());
         pcs.inspectActorObject(actor);
         assertSame(actor, pcs.getActorInspection());
     }
 
-    // --- T13 undo after delete restores legal selection path ---
+    // --- T13 undo after delete — BEHAVIOR_VERIFIED (mid-switch covered in UX1-R1) ---
     @Test void t13_undoDeleteRestoresActorAndAllowsInspection() {
         Actor actor = placeActor("M");
         ActorSelectionHub.selectActor(actor.getActorId());
@@ -204,7 +231,7 @@ class Phase28UX1SelectionContextTest {
         assertSame(actor, pcs.getActorInspection());
     }
 
-    // --- T14 redo delete clears again ---
+    // --- T14 redo delete — BEHAVIOR_VERIFIED (mid-switch covered in UX1-R1) ---
     @Test void t14_redoDeleteClearsSelectionAgain() {
         Actor actor = placeActor("N");
         ActorSelectionHub.selectActor(actor.getActorId());
@@ -216,7 +243,7 @@ class Phase28UX1SelectionContextTest {
         assertNull(ActorSelectionHub.getSelectedActorId());
     }
 
-    // --- T15 new project / clear model cleans selection ---
+    // --- T15 new project — PARTIAL_CONTRACT (explicit clear APIs; not full New Project command) ---
     @Test void t15_clearingModelAndSelectionLeavesNoStaleInspection() {
         Actor actor = placeActor("O");
         pcs.inspectActorObject(actor);
@@ -227,7 +254,7 @@ class Phase28UX1SelectionContextTest {
         assertNull(ActorSelectionHub.getSelectedActorId());
     }
 
-    // --- T16 open project style: clear then rebind ---
+    // --- T16 open project — PARTIAL_CONTRACT (clear + rebind; not full Open Project IO) ---
     @Test void t16_rebindTimelineClearsPriorHubSelectionExpectation() {
         Actor actor = placeActor("P");
         ActorSelectionHub.selectActor(actor.getActorId());
@@ -239,7 +266,7 @@ class Phase28UX1SelectionContextTest {
         assertNull(ActorSelectionHub.getSelectedActorId());
     }
 
-    // --- T17/T18 world/dimension: document as MANUAL; assert clear API ---
+    // --- T17/T18 world/dimension — PARTIAL_CONTRACT (pcs.clear API only); full switch MANUAL_REQUIRED ---
     @Test void t17_t18_propertyClearApiRemovesInspection() {
         Actor actor = placeActor("Q");
         pcs.inspectActorObject(actor);
@@ -248,7 +275,7 @@ class Phase28UX1SelectionContextTest {
         assertEquals(PropertyContext.NONE, pcs.getCurrentContext());
     }
 
-    // --- T19 tool activation clears actor inspection ---
+    // --- T19 tool activation — BEHAVIOR_VERIFIED ---
     @Test void t19_toolActivationClearsActorInspection() {
         Actor actor = placeActor("R");
         pcs.inspectActorObject(actor);
@@ -256,7 +283,7 @@ class Phase28UX1SelectionContextTest {
         assertNull(pcs.getActorInspection());
     }
 
-    // --- T20 ESC / clearSelection cancels PLACE ---
+    // --- T20 ESC / clearSelection cancels PLACE — BEHAVIOR_VERIFIED ---
     @Test void t20_toolClearSelectionCancelsPlaceMode() {
         Actor actor = placeActor("S");
         ActorSelectionHub.beginPlace(actor);
@@ -266,14 +293,14 @@ class Phase28UX1SelectionContextTest {
         assertNull(ActorSelectionHub.getPendingActor());
     }
 
-    // --- T21 export end: MANUAL_REQUIRED; assert PCS clear is safe ---
+    // --- T21 export end — PARTIAL_CONTRACT (clear idempotent only); full export MANUAL_REQUIRED ---
     @Test void t21_clearAfterExportStyleTeardownIsIdempotent() {
         pcs.clear();
         pcs.clear();
         assertEquals(PropertyContext.NONE, pcs.getCurrentContext());
     }
 
-    // --- T22 no listener loop: selecting actor then clip stays finite ---
+    // --- T22 no listener loop — BEHAVIOR_VERIFIED ---
     @Test void t22_selectionChangesDoNotLoopInfinitely() {
         Actor actor = placeActor("T");
         AtomicInteger fires = new AtomicInteger();
@@ -288,19 +315,21 @@ class Phase28UX1SelectionContextTest {
         assertTrue(fires.get() - baseline < 20, "unexpected selection listener storm: " + (fires.get() - baseline));
     }
 
-    // --- T23 selection does not mutate spawn data ---
+    // --- T23 selection does not mutate spawn — BEHAVIOR_VERIFIED (position + editRevision) ---
     @Test void t23_selectionDoesNotMutateSpawnTransform() {
         Actor actor = placeActor("U");
         TimelineTrack track = ActorSelectionTarget.resolve(model, actor.getActorId());
         EntitySpawnClip spawn = (EntitySpawnClip) ((EntityTimelineClip) track.getClips().getFirst()).getEntityClip();
         Vector3f before = new Vector3f(spawn.getPosition());
+        long rev = model.getEditRevision();
         ActorSelectionHub.selectActor(actor.getActorId());
         pcs.inspectActorObject(actor);
         DirectorServices.get().uiSelection().selectClip(spawn);
         assertEquals(before, spawn.getPosition());
+        assertEquals(rev, model.getEditRevision());
     }
 
-    // --- T24 placement + upright regression ---
+    // --- T24 placement — BEHAVIOR_VERIFIED (place/append); video export MANUAL_REQUIRED ---
     @Test void t24_placeAddsAppearanceWithoutMovingExistingSpawn() {
         Actor actor = placeActor("V");
         TimelineTrack track = ActorSelectionTarget.resolve(model, actor.getActorId());

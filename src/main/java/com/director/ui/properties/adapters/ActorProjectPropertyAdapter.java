@@ -1040,8 +1040,9 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
         ActorSelectionHub.selectActor(actor.getActorId());
         this.selectedActorId = actor.getActorId();
         // Identity properties: inspect Actor. Do not demote SM to TRACK (that clears identity context).
+        // Track association/highlight is owned by ActorSelectionHub.selectActor — do not call
+        // model.selectItem again (duplicate events / clip demotion risk; UX1-R03).
         com.director.ui.properties.PropertyContextService.get().inspectActorObject(actor);
-        focusTrackAssociation(actor);
         LOGGER.debug("[ActorProjectPropertyAdapter] Selected actor in panel: {}", actor.getActorId());
     }
 
@@ -1054,18 +1055,6 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
         ActorSelectionHub.selectActor(actor.getActorId());
         this.selectedActorId = actor.getActorId();
         com.director.ui.properties.PropertyContextService.get().inspectActorObject(actor);
-    }
-
-    /**
-     * Associate timeline track for navigation/highlight without changing UI selection type away from ACTOR.
-     * {@link ActorSelectionHub#selectActor} already selects the track on the timeline model when present.
-     */
-    private void focusTrackAssociation(Actor actor) {
-        if (com.director.ui.tools.ToolRegistry.get().hasNonSelectionActiveTool()) return;
-        var model = DirectorServices.get().containerTimeline().getTimelineModel();
-        var track = com.director.ui.actor.selection.ActorSelectionTarget.resolve(model, actor.getActorId());
-        if (track == null || model == null) return;
-        model.selectItem(track, false);
     }
     
     // =========================================================
