@@ -107,10 +107,9 @@ public final class ActorPlacementEditing {
         if (owner.isLocked() || owner.isMuted()) throw new IllegalArgumentException("演员轨道不可编辑");
         var payload = owner.getActorTrackPayload();
         if (payload == null) throw new IllegalArgumentException("演员轨道无效");
-        float start = model.getCurrentTime();
-        float end = start + EntitySpawnClip.DEFAULT_DURATION_SECONDS;
-        if (spawnRangeOverlaps(payload, start, end, null))
-            throw new IllegalArgumentException("播放头处已有出场片段，请将播放头移到空白时间后再放置");
+        float duration = EntitySpawnClip.DEFAULT_DURATION_SECONDS;
+        float start = nextFreeSpawnStart(payload, model.getCurrentTime(), duration);
+        float end = start + duration;
         var spawn = new EntitySpawnClip("Spawn", start, end);
         spawn.setPosition(position.x, position.y, position.z);
         spawn.setYawDeg(rotation.x); spawn.setPitchDeg(rotation.y); spawn.setRollDeg(rotation.z);
@@ -131,7 +130,7 @@ public final class ActorPlacementEditing {
                 throw new IllegalArgumentException("演员已变化");
             if (owner.isLocked() || owner.isMuted()) throw new IllegalArgumentException("演员轨道不可编辑");
             if (spawnRangeOverlaps(payload, spawn.getStartTime(), spawn.getEndTime(), spawn))
-                throw new IllegalArgumentException("播放头处已有出场片段，请将播放头移到空白时间后再放置");
+                throw new IllegalArgumentException("无法在重叠时间创建出场片段");
             spawn.setTimelineClip(wrapper);
             if (!payload.getClips().contains(spawn)) payload.addClip(spawn);
             if (!owner.getClips().contains(wrapper)) owner.addClip(wrapper);
@@ -140,12 +139,31 @@ public final class ActorPlacementEditing {
         return owner;
     }
 
+    /** Half-open style: adjacent [a,b] then [b,c] is allowed; interior overlap is not. */
     static boolean spawnRangeOverlaps(ActorTrack payload, float start, float end, EntitySpawnClip excluded) {
         for (var clip : payload.getClips()) {
             if (!(clip instanceof EntitySpawnClip spawn) || spawn == excluded || spawn.isMuted()) continue;
-            if (start <= spawn.getEndTime() && spawn.getStartTime() <= end) return true;
+            if (start < spawn.getEndTime() && spawn.getStartTime() < end) return true;
         }
         return false;
+    }
+
+    /** If playhead sits inside/over an existing spawn, append after the blocking range(s). */
+    static float nextFreeSpawnStart(ActorTrack payload, float playhead, float duration) {
+        float start = playhead;
+        for (int i = 0; i < 64; i++) {
+            float end = start + duration;
+            EntitySpawnClip blocker = null;
+            for (var clip : payload.getClips()) {
+                if (!(clip instanceof EntitySpawnClip spawn) || spawn.isMuted()) continue;
+                if (start < spawn.getEndTime() && spawn.getStartTime() < end) {
+                    if (blocker == null || spawn.getEndTime() > blocker.getEndTime()) blocker = spawn;
+                }
+            }
+            if (blocker == null) return start;
+            start = blocker.getEndTime();
+        }
+        throw new IllegalArgumentException("无法找到可用的出场时间，请整理时间线上的出场片段");
     }
 
     /** Rewrite TRS on the editable clip under the playhead. Does not create a new appearance. */

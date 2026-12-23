@@ -62,14 +62,19 @@ class ActorPlacementEditingTest {
         assertTrue(history.redo());
         assertEquals(2, payload.getClips().size());
     }
-    @Test void placeRejectsOverlappingSpawnRange() {
+    @Test void placeAppendsAfterOverlappingSpawnInsteadOfMovingIt() {
         var actor=new Actor("Player",ActorType.PLAYER);
-        ActorPlacementEditing.create(model,registry,actor,new Vector3f(),new Vector3f());
-        model.setCurrentTime(2f); // still inside first spawn [1, 6]
-        var error = assertThrows(IllegalArgumentException.class,
-                () -> ActorPlacementEditing.place(model, registry, actor, new Vector3f(9,9,9), new Vector3f()));
-        assertTrue(error.getMessage().contains("空白时间"));
-        assertEquals(1, model.getAllTracks().getFirst().getActorTrackPayload().getClips().size());
+        var track=ActorPlacementEditing.create(model,registry,actor,new Vector3f(1,2,3),new Vector3f());
+        var first=(EntitySpawnClip)((EntityTimelineClip)track.getClips().getFirst()).getEntityClip();
+        model.setCurrentTime(2f); // inside first spawn [1, 6] — append after it
+        ActorPlacementEditing.place(model, registry, actor, new Vector3f(9,9,9), new Vector3f(90, 0, 0));
+        var payload = track.getActorTrackPayload();
+        assertEquals(2, payload.getClips().size());
+        assertEquals(new Vector3f(1,2,3), first.getPosition());
+        var second = (EntitySpawnClip) payload.getClips().get(1);
+        assertEquals(first.getEndTime(), second.getStartTime());
+        assertEquals(new Vector3f(9,9,9), second.getPosition());
+        assertEquals(90f, second.getYawDeg());
     }
     @Test void placeAttachesTrackForRegisteredActorWithoutTrack() {
         var actor=new Actor("Existing",ActorType.PLAYER);registry.registerActor(actor);
