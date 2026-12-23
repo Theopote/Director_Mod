@@ -338,15 +338,12 @@
   "gui.director.actor.assets.copy_to_rig_joint_keys": "This asset has elbow or knee keyframes. Keep the articulated rig to preserve them.",
   "gui.director.container_panel.search": "Search containers",
   "gui.director.container_panel.search_empty": "No matching containers",
-
   "gui.director.camera.dof_unsupported": "Depth-of-field rendering is not implemented in this version. Existing values are preserved.",
   "gui.director.light.animation_hint": "This clip is animated by parameter keyframes. Select a timeline key or a row below to edit its values. Playback interpolates between keys.",
   "gui.director.light.transition_hint": "Interpolation controls the transition from this key to the next: linear, smooth ease-in/out, or a step switch.",
-
   "gui.director.light.properties": "Light properties",
   "gui.director.light.clip_properties": "Light clip properties",
   "gui.director.light.key_properties": "Light keyframe properties",
-
   "gui.director.light.place_line": "Draw line light",
   "gui.director.light.place_area": "Place area light",
   "gui.director.light.line": "Line light",
@@ -365,7 +362,6 @@
   "gui.director.light.key_hint": "These properties belong to the selected keyframe.",
   "gui.director.timeline.track.light.name": "Light track",
   "gui.director.timeline.track.light.desc": "Schedule lights and animate their properties",
-
   "gui.director.panel.lights": "Lights",
   "gui.director.light.place": "Place point light",
   "gui.director.light.point": "Point light",
@@ -396,14 +392,12 @@
   "gui.director.light.range": "Range",
   "gui.director.light.falloff": "Falloff",
   "gui.director.light.white": "Color: vanilla lighting (RGB unavailable)",
-
   "gui.director.properties.clip_ui.whole_animation.clip_span_hint": "The whole action runs inside the clip; its effective duration cannot exceed clip length minus start delay.",
   "gui.director.properties.clip_ui.whole_animation.per_block_delay_hint": "Shifts all block starts without changing cadence or action duration. Adds to the sequence global delay.",
   "gui.director.properties.clip_ui.whole_animation.per_block_delay": "Action start delay (seconds)",
   "gui.director.properties.clip_ui.whole_animation.per_block_duration": "Per-block action duration (seconds)",
   "gui.director.properties.clip_ui.whole_animation.mapping_inactive": "The start mode controls scheduling. Time mapping applies only to staggered starts.",
   "gui.director.properties.clip_ui.whole_animation.instant_no_action": "Instant mode uses sequence start times only; action duration and easing are inactive.",
-
   "gui.director.properties.clip_ui.whole_animation.fade_in": "Fade in",
   "gui.director.properties.clip_ui.whole_animation.fade_out": "Fade out",
   "gui.director.properties.clip_ui.whole_animation.instant_in": "Instant appearance",
@@ -501,7 +495,6 @@
   "gui.director.actor.root_rows.selection_hint": "Click to select; Ctrl-click to toggle. Drag a selected key to move the group; click an unselected key to replace selection. All three rows share whole keys; paste keeps spacing.",
   "key.director.open_ui": "Open Director",
   "key.category.director.general": "Director",
-
   "gui.director.menu.file": "File",
   "gui.director.menu.file.new_project": "New Project",
   "gui.director.menu.file.open_project": "Open Project...",
@@ -513,12 +506,10 @@
   "gui.director.menu.file.retry_containers": "Retry loading containers",
   "gui.director.menu.file.retry_containers_warning": "If loading succeeds, unsaved container edits will be replaced.",
   "gui.director.menu.file.retry_cancel": "Cancel",
-
   "gui.director.menu.edit": "Edit",
   "gui.director.menu.edit.undo": "Undo",
   "gui.director.menu.edit.redo": "Redo",
   "gui.director.menu.edit.delete_selected": "Delete Selected",
-
   "gui.director.menu.timeline": "Timeline",
   "gui.director.menu.timeline.settings": "Timeline Settings",
   "gui.director.menu.timeline.add_track": "Add Track",
@@ -528,7 +519,6 @@
   "gui.director.menu.timeline.track.audio": "Audio Track",
   "gui.director.menu.timeline.scroll_to_playhead": "Scroll to Playhead",
   "gui.director.menu.timeline.zoom_to_fit": "Zoom to Fit",
-
   "gui.director.menu.playback": "Playback",
   "gui.director.menu.playback.play": "Play",
   "gui.director.menu.playback.pause": "Pause",
@@ -542,7 +532,6 @@
   "gui.director.menu.playback.clear_in_out": "Clear In/Out",
   "gui.director.menu.playback.go_to_start": "Go to Start",
   "gui.director.menu.playback.go_to_end": "Go to End",
-
   "gui.director.menu.window": "Window",
   "gui.director.menu.window.show_all": "Show All Panels",
   "gui.director.menu.window.hide_all": "Hide All Panels",
@@ -554,14 +543,12 @@
   "gui.director.menu.window.theme": "Theme",
   "gui.director.menu.window.theme.dark": "Dark Theme",
   "gui.director.menu.window.theme.light": "Light Theme",
-
   "gui.director.menu.help": "Help",
   "gui.director.menu.help.shortcuts": "Shortcuts",
   "gui.director.menu.help.manual": "User Manual",
   "gui.director.menu.help.video": "Video Tutorial",
   "gui.director.menu.help.report_bug": "Report Bug",
   "gui.director.menu.help.about": "About Director",
-
   "gui.director.common.delete": "Delete",
   "gui.director.common.ok": "OK",
   "gui.director.common.cancel": "Cancel",
@@ -571,7 +558,6 @@
   "gui.director.common.save": "Save",
   "gui.director.common.confirm": "Confirm",
   "gui.director.common.refresh": "Refresh",
-
   "gui.director.dialog.settings.title": "User Preferences",
   "gui.director.dialog.settings.general": "General",
   "gui.director.dialog.settings.auto_save": "Enable Auto-save",
@@ -583,7 +569,6 @@
   "gui.director.dialog.settings.reset_defaults": "Reset Defaults",
   "gui.director.dialog.settings.invalid_values": "Enter valid settings: FPS must be 1–240 and the auto-save interval must be 1–3600 seconds.",
   "gui.director.dialog.settings.save_error": "Could not save settings. Check configuration file permissions and try again.",
-
   "gui.director.dialog.about.version_info": "Version Info",
   "gui.director.dialog.about.description": "Description",
   "gui.director.dialog.about.description_detail": "A professional timeline-based animation editor for Minecraft block structures. Create stunning animations with intuitive keyframe editing and powerful container management.",
@@ -593,9 +578,7 @@
   "gui.director.dialog.about.version": "Version: 4.5.0",
   "gui.director.dialog.about.minecraft": "Minecraft: Fabric 1.21.x",
   "gui.director.dialog.about.java": "Java: 21",
-
   "gui.director.dialog.shortcuts.title": "Keyboard Shortcuts",
-
   "gui.director.dialog.reset_workspace.title": "Reset Workspace",
   "gui.director.dialog.reset_workspace.warning": "Warning: This will clear the current animation and containers!",
   "gui.director.dialog.reset_workspace.message": "This deletes the timeline, keyframes, and container references in the current save and writes a fresh empty project. Make sure you have backed up important work.",
@@ -604,17 +587,14 @@
   "gui.director.dialog.recovered_save.warning": "Partial data could not be restored",
   "gui.director.dialog.recovered_save.message": "This project loaded with damaged or unrecoverable data. Saving will overwrite the original project file. A recovery copy of the original file is kept.",
   "gui.director.dialog.recovered_save.confirm": "Confirm Overwrite Save",
-
   "gui.director.dialog.save_layout.title": "Save Layout Preset",
   "gui.director.dialog.save_layout.prompt": "Enter a name for this layout preset:",
   "gui.director.dialog.save_layout.name_required": "Please enter a layout name",
-
   "gui.director.dialog.load_layout.title": "Load Layout Preset",
   "gui.director.dialog.load_layout.accessor_unavailable": "Layout accessor not available",
   "gui.director.dialog.load_layout.none_found": "No saved layouts found",
   "gui.director.dialog.load_layout.save_first": "Save a layout first to see it here.",
   "gui.director.dialog.load_layout.select_prompt": "Select a layout preset to load:",
-
   "gui.director.dialog.timeline_settings.access_error": "Error: Cannot access timeline settings",
   "gui.director.dialog.timeline_settings.unavailable": "Error: Timeline settings unavailable",
   "gui.director.dialog.timeline_settings.invalid_values": "Invalid settings: FPS must be 1–240, grid interval must be 0.001–10 seconds, and pixel threshold must be 1–50.",
@@ -643,7 +623,6 @@
   "gui.director.dialog.timeline_settings.threshold_group": "Snap Threshold",
   "gui.director.dialog.timeline_settings.pixel_threshold": "Pixel Threshold (px)",
   "gui.director.dialog.timeline_settings.pixel_threshold_tooltip": "Distance in pixels before snapping triggers",
-
   "gui.director.shortcuts.category.file": "File",
   "gui.director.shortcuts.category.playback": "Playback",
   "gui.director.shortcuts.category.tools": "Tools",
@@ -651,7 +630,6 @@
   "gui.director.shortcuts.category.timeline": "Timeline",
   "gui.director.shortcuts.category.gizmo": "Actor Gizmo",
   "gui.director.shortcuts.category.ui": "Interface",
-
   "gui.director.shortcuts.desc.project_new": "New project",
   "gui.director.shortcuts.desc.project_reload": "Reload current world project",
   "gui.director.shortcuts.desc.project_save": "Save",
@@ -697,7 +675,6 @@
   "gui.director.shortcuts.desc.timeline_delete_modified": "Delete timeline selection (requires timeline focus; same as Delete when timeline is focused)",
   "gui.director.shortcuts.desc.help_shortcuts": "Show keyboard shortcuts",
   "gui.director.shortcuts.desc.cancel_or_clear": "Cancel timeline interaction when active, otherwise clear selection (depends on focus)",
-
   "gui.director.shortcuts.key.ctrl_n": "Ctrl+N",
   "gui.director.shortcuts.key.ctrl_o": "Ctrl+O",
   "gui.director.shortcuts.key.ctrl_s": "Ctrl+S",
@@ -723,7 +700,6 @@
   "gui.director.shortcuts.key.ctrl_delete": "Ctrl+Delete",
   "gui.director.shortcuts.key.f1": "F1",
   "gui.director.shortcuts.key.esc": "Esc",
-
   "gui.director.status.fps": "FPS: %s",
   "gui.director.status.playing": "Playing",
   "gui.director.status.paused": "Paused",
@@ -743,7 +719,6 @@
   "gui.director.status.visibility_queued": "%s: waiting to %s… (%s blocks)",
   "gui.director.status.visibility_progress": "%s: %s… (%d of %d blocks remaining)",
   "gui.director.status.visibility_complete": "%s: %s complete",
-
   "gui.director.status.large_container_advisory": "Large container: %s (%s blocks) — hide/restore may take longer",
   "gui.director.status.container_blocks_truncated": "Container %s: block add capped (%d requested, %d applied, max %d)",
   "gui.director.status.save_failed_advisory": "[Director] Save failed: %s",
@@ -765,10 +740,8 @@
   "gui.director.status.save_open_panel": "Open panel",
   "gui.director.status.save_path": "File: %s",
   "gui.director.status.save_container_locked": "The container save did not load. The original file is kept and will not be overwritten until it loads again.",
-
   "gui.director.memory.low_heap_advisory": "[Director] JVM heap is %s MB (recommended ≥ %s MB). You can still use Director; large containers may feel slower.",
   "gui.director.memory.low_heap_advisory_hint": "[Director] For smoother editing, add -Xmx8G in your launcher JVM arguments when your PC has enough RAM.",
-
   "gui.director.panel.timeline": "Timeline",
   "gui.director.panel.toolbar": "Toolbar",
   "gui.director.panel.menu_bar": "Menu Bar",
@@ -781,7 +754,6 @@
   "gui.director.panel.selection_history": "Selection History",
   "gui.director.panel.render_settings": "Render Preview Settings",
   "gui.director.panel.hidden": "[%s hidden]",
-
   "gui.director.properties.overview.title": "Project Overview",
   "gui.director.properties.overview.duration": "Duration",
   "gui.director.properties.overview.cameras": "Camera tracks",
@@ -993,7 +965,6 @@
   "gui.director.properties.embedded.group.more_children": "%d more",
   "gui.director.properties.embedded.group.no_group_selected": "(No group selected)",
   "gui.director.properties.embedded.group.select_group_hint": "Select a group to view its properties.",
-
   "gui.director.properties.adapter.timeline.common.yes": "Yes",
   "gui.director.properties.adapter.timeline.common.no": "No",
   "gui.director.properties.adapter.timeline.common.unknown": "Unknown",
@@ -1001,7 +972,6 @@
   "gui.director.properties.adapter.timeline.common.quick_actions": "Quick Actions",
   "gui.director.properties.adapter.timeline.common.unbound": "(Unbound)",
   "gui.director.properties.adapter.timeline.common.not_saved": "Not saved",
-
   "gui.director.properties.adapter.timeline.project.name": "Timeline Project Property Editor",
   "gui.director.properties.adapter.timeline.project.null": "Timeline project is null",
   "gui.director.properties.adapter.timeline.project.title": "Director Project Property Editor",
@@ -1078,7 +1048,6 @@
   "gui.director.properties.adapter.timeline.project.time_unit_seconds": "Seconds",
   "gui.director.properties.adapter.timeline.project.time_unit_frames": "Frames",
   "gui.director.properties.adapter.timeline.project.time_unit_ticks": "Tick (MC Ticks)",
-
   "gui.director.properties.adapter.timeline.track.name": "Timeline Track Property Editor",
   "gui.director.properties.adapter.timeline.track.null": "Timeline track is null",
   "gui.director.properties.adapter.timeline.track.title": "Timeline Track Property Editor",
@@ -1154,7 +1123,6 @@
   "gui.director.properties.adapter.timeline.track.align_global": "Global Time",
   "gui.director.properties.adapter.timeline.track.align_container": "Container Time",
   "gui.director.properties.adapter.timeline.track.align_local": "Local Offset",
-
   "gui.director.properties.adapter.timeline.sequence.name": "Timeline Sequence Property Editor",
   "gui.director.properties.adapter.timeline.sequence.null": "Timeline sequence is null",
   "gui.director.properties.adapter.timeline.sequence.title": "Timeline Sequence Property Editor",
@@ -1212,7 +1180,6 @@
   "gui.director.properties.adapter.timeline.sequence.play_loop": "Loop",
   "gui.director.properties.adapter.timeline.sequence.play_pingpong": "Ping-Pong",
   "gui.director.properties.adapter.timeline.sequence.play_random": "Random",
-
   "gui.director.properties.adapter.timeline.clip.name": "Container Clip Properties",
   "gui.director.properties.adapter.timeline.clip.no_selection": "No clip selected",
   "gui.director.properties.adapter.timeline.clip.view_details": "View Details",
@@ -1221,7 +1188,6 @@
   "gui.director.properties.adapter.timeline.clip.section_animation": "Animation Settings",
   "gui.director.properties.adapter.timeline.clip.effects_header": "Effects",
   "gui.director.properties.adapter.timeline.clip.effects_header_count": "Effects (%d)",
-
   "gui.director.animation.mode.instant.name": "Instant",
   "gui.director.animation.mode.instant.desc": "Show all blocks immediately",
   "gui.director.animation.mode.grow_up.name": "Grow Up",
@@ -1254,7 +1220,6 @@
   "gui.director.animation.mode.gravity_fall.desc": "Blocks fall down under gravity and disappear",
   "gui.director.animation.mode.fly_out.name": "Fly Out",
   "gui.director.animation.mode.fly_out.desc": "Blocks fly away in a direction and disappear",
-
   "gui.director.animation.effect.type.flash_white.name": "Flash White",
   "gui.director.animation.effect.type.flash_white.desc": "Brief white flash when the block appears; good for sci-fi/teleport style",
   "gui.director.animation.effect.type.dust_burst.name": "Dust Burst",
@@ -1267,7 +1232,6 @@
   "gui.director.animation.effect.type.impact_ripple.desc": "Planar shockwave rippling outward when the block lands",
   "gui.director.animation.effect.type.motion_trail.name": "Motion Trail",
   "gui.director.animation.effect.type.motion_trail.desc": "Visual afterimage/particle trail left during fast block motion",
-
   "gui.director.animation.effect.ui.section.flash_white": "Flash White Parameters",
   "gui.director.animation.effect.ui.section.dust_burst": "Dust Burst Parameters",
   "gui.director.animation.effect.ui.section.magic_flare": "Magic Flare Parameters",
@@ -1287,7 +1251,6 @@
   "gui.director.animation.effect.ui.tooltip.flash_intensity": "Controls flash brightness (particle count)",
   "gui.director.animation.effect.ui.tooltip.dust_intensity": "Controls how many dust particles are spawned",
   "gui.director.animation.effect.ui.tooltip.dust_radius": "Controls horizontal spread of dust particles",
-
   "gui.director.animation.sequence.flow.none": "None (whole)",
   "gui.director.animation.sequence.flow.planar": "Planar slice",
   "gui.director.animation.sequence.flow.spherical": "Spherical spread",
@@ -1370,7 +1333,6 @@
   "gui.director.animation.easing.ease_in_out_quad.desc": "Slow at both ends, fast in the middle",
   "gui.director.animation.easing.ease_in_out_cubic.name": "Ease in-out (cubic)",
   "gui.director.animation.easing.ease_in_out_cubic.desc": "Very slow at both ends, fast in the middle",
-
   "gui.director.animation.transformer.section.generic": "Animation Parameters",
   "gui.director.animation.transformer.section.fade_in": "Fade In Parameters",
   "gui.director.animation.transformer.section.fade_out": "Fade Out Parameters",
@@ -1397,7 +1359,6 @@
   "gui.director.animation.transformer.use_distance_tooltip": "When enabled, blocks appear in order by distance from center",
   "gui.director.animation.transformer.pivot.bottom": "Bottom",
   "gui.director.animation.transformer.pivot.center": "Center",
-
   "gui.director.properties.clip_ui.basic.start_time": "Start Time",
   "gui.director.properties.clip_ui.basic.start_time_tooltip": "Clip start time",
   "gui.director.properties.clip_ui.basic.duration": "Duration",
@@ -1414,7 +1375,6 @@
   "gui.director.properties.clip_ui.basic.fade_duration_info": "Fade duration: %.1f s (from %.1f to %.1f s)",
   "gui.director.properties.clip_ui.basic.fade_instant_warning": "Fade start and end times are the same; the fade will complete instantly",
   "gui.director.properties.clip_ui.basic.fade_disabled": "Fade disabled (start and end times are both 0)",
-
   "gui.director.properties.clip_ui.animation.config_empty": "Animation config is empty",
   "gui.director.properties.clip_ui.animation.duration_seconds": "Animation Duration (seconds)",
   "gui.director.properties.clip_ui.animation.easing_header": "Easing Curve",
@@ -1437,11 +1397,9 @@
   "gui.director.properties.clip_ui.animation.policy_demolition_opacity_fade": "Opacity Fade-In",
   "gui.director.properties.clip_ui.animation.policy_demolition_opacity_fade_tooltip": "When enabled, blocks fade from fully transparent to opaque during animation.",
   "gui.director.properties.clip_ui.animation.policy_assemble_exit_desc": "Blocks scatter outward and fade (reverse of Assemble); good for erase-clip fragment effects",
-
   "gui.director.properties.clip_ui.easing.linear_fallback": "Linear",
   "gui.director.properties.clip_ui.easing.preview_empty": "Cannot preview: easing function is null",
   "gui.director.properties.clip_ui.easing.preview_tooltip": "Easing curve preview\nX-axis: time progress (0.0 - 1.0)\nY-axis: eased value (usually 0.0 - 1.0; Back/Elastic may overshoot)\nDashed line: linear reference",
-
   "gui.director.properties.clip_ui.sequence.config_empty": "Animation config is empty; cannot edit sequence behavior",
   "gui.director.properties.clip_ui.sequence.params_empty": "Sequence parameters empty; using defaults",
   "gui.director.properties.clip_ui.sequence.preset_header": "Sequence Presets",
@@ -1511,7 +1469,6 @@
   "gui.director.properties.clip_ui.sequence.reverse_tooltip": "Reverse overall playback order, e.g. build from top down.",
   "gui.director.properties.clip_ui.sequence.alternating": "Alternating / S-curve",
   "gui.director.properties.clip_ui.sequence.alternating_tooltip": "Alternate fill direction between adjacent layers:\n• Layer 1 left-to-right, layer 2 right-to-left, etc.\nLike a serpentine path.",
-
   "gui.director.properties.clip_ui.effects.config_empty": "Animation config is empty; cannot edit effects",
   "gui.director.properties.clip_ui.effects.quick_add_header": "Quick Add",
   "gui.director.properties.clip_ui.effects.flash": "Flash",
@@ -1551,7 +1508,6 @@
   "gui.director.properties.clip_ui.effects.window_summary": "Per-block window: %.2f s | effect window: [%.2f, %.2f] s",
   "gui.director.properties.clip_ui.effects.timeline_preview": "Start: %.2fs (%.0f%%%%)\nEnd: %.2fs (%.0f%%%%)",
   "gui.director.properties.clip_ui.effects.impl_not_found": "No effect implementation found: %s",
-
   "gui.director.properties.clip_ui.transformer.fly_direction": "Fly Direction",
   "gui.director.properties.clip_ui.transformer.fly_distance": "Fly Distance",
   "gui.director.properties.clip_ui.transformer.fall_height": "Fall Height",
@@ -1579,14 +1535,12 @@
   "gui.director.properties.clip_ui.transformer.elasticity": "Elasticity",
   "gui.director.properties.clip_ui.transformer.blocks": "%.0f blocks",
   "gui.director.properties.clip_ui.transformer.blocks_per_second": "%.1f blocks/s",
-
   "gui.director.properties.clip_ui.error.render_animation": "Error rendering animation settings: %s",
   "gui.director.properties.clip_ui.error.render_params": "Parameter render failed: %s",
   "gui.director.properties.clip_ui.error.generic": "Error: %s",
   "gui.director.properties.clip_ui.error.restore": "Restore failed: %s",
   "gui.director.properties.clip_ui.error.effect_params": "Effect parameter render error: %s",
   "gui.director.properties.clip_ui.error.effect_impl": "Implementation not found: %s",
-
   "gui.director.properties.adapter.timeline.marker.name": "Marker Properties",
   "gui.director.properties.adapter.timeline.marker.title": "Marker",
   "gui.director.properties.adapter.timeline.marker.no_selection": "(No marker selected)",
@@ -1615,7 +1569,6 @@
   "gui.director.properties.adapter.timeline.marker.color_dark_gray": "Dark Gray",
   "gui.director.properties.adapter.timeline.marker.color_light_red": "Light Red",
   "gui.director.properties.adapter.timeline.marker.color_teal": "Teal",
-
   "gui.director.properties.adapter.timeline.keyframe_multi.name": "Keyframes (Multi) Properties",
   "gui.director.properties.adapter.timeline.keyframe_multi.title": "Multi-Select Keyframes",
   "gui.director.properties.adapter.timeline.keyframe_multi.selected_count": "%d keyframes selected",
@@ -1623,7 +1576,6 @@
   "gui.director.properties.adapter.timeline.keyframe_multi.track_keyframes_count": "- Track keyframes: %d",
   "gui.director.properties.adapter.timeline.keyframe_multi.hint_multi_mode": "Tip: multi-select mode is active; individual keyframe properties are hidden to avoid confusion.",
   "gui.director.properties.adapter.timeline.keyframe_multi.hint_delete": "You can still delete selected items with the toolbar delete button or Del key.",
-
   "gui.director.properties.adapter.camera.common.path_header": "Camera Path",
   "gui.director.properties.adapter.camera.common.timing_section": "Timing",
   "gui.director.properties.adapter.camera.common.timing_start": "Start: %.2fs",
@@ -1641,7 +1593,6 @@
   "gui.director.properties.adapter.camera.common.dolly_direction_fmt": "Dolly Direction: (%.2f, %.2f, %.2f)",
   "gui.director.properties.adapter.camera.common.tip_ctrl_fine": "Tip: Hold Ctrl for fine adjustment",
   "gui.director.properties.adapter.camera.common.capture_from_view": "Capture from current view",
-
   "gui.director.properties.adapter.camera.keyframe.title": "Camera Keyframe",
   "gui.director.properties.adapter.camera.keyframe.no_selection": "(No keyframe selected)",
   "gui.director.properties.adapter.camera.keyframe.section_basic": "Basic Info",
@@ -1688,7 +1639,6 @@
   "gui.director.properties.adapter.camera.keyframe.focus_tooltip": "Focus distance",
   "gui.director.properties.adapter.camera.keyframe.aperture": "Aperture",
   "gui.director.properties.adapter.camera.keyframe.aperture_tooltip": "Aperture value; controls blur strength",
-
   "gui.director.properties.adapter.camera.orbit.title": "Orbit Camera Path",
   "gui.director.properties.adapter.camera.orbit.no_clip": "No orbit path clip selected",
   "gui.director.properties.adapter.camera.orbit.duration_fmt": "Duration: %.2f s",
@@ -1730,7 +1680,6 @@
   "gui.director.properties.adapter.camera.orbit.start_angle_slider": "Start Angle (deg)",
   "gui.director.properties.adapter.camera.orbit.end_angle_slider": "End Angle",
   "gui.director.properties.adapter.camera.orbit.angle_range_fmt": "Angle range: %.1f°",
-
   "gui.director.properties.adapter.camera.dolly.type_label": "DOLLY",
   "gui.director.properties.adapter.camera.dolly.subtitle": "Push / Pull",
   "gui.director.properties.adapter.camera.dolly.no_clip": "No dolly path clip selected",
@@ -1746,7 +1695,6 @@
   "gui.director.properties.adapter.camera.dolly.direction_custom_tooltip": "Use a fixed world-space direction",
   "gui.director.properties.adapter.camera.dolly.custom_direction_vector": "Custom Direction Vector",
   "gui.director.properties.adapter.camera.dolly.normalize_hint": "Will be normalized automatically",
-
   "gui.director.properties.adapter.camera.crane.type_label": "CRANE",
   "gui.director.properties.adapter.camera.crane.subtitle": "Vertical Move",
   "gui.director.properties.adapter.camera.crane.no_clip": "No crane path clip selected",
@@ -1754,7 +1702,6 @@
   "gui.director.properties.adapter.camera.crane.down": "Down",
   "gui.director.properties.adapter.camera.crane.up": "Up",
   "gui.director.properties.adapter.camera.crane.framing_stable_hint": "Keeps horizontal framing stable",
-
   "gui.director.properties.adapter.camera.custom.type_label": "CUSTOM",
   "gui.director.properties.adapter.camera.custom.subtitle": "Keyframed camera path",
   "gui.director.properties.adapter.camera.custom.no_clip": "No custom path clip selected",
@@ -1765,7 +1712,6 @@
   "gui.director.properties.adapter.camera.custom.keyframe_count": "Camera keyframes: %d",
   "gui.director.properties.adapter.camera.custom.keyframe_empty_hint": "Add keyframes from the custom path clip or timeline playhead.",
   "gui.director.properties.adapter.camera.custom.keyframe_select_hint": "Select individual keyframes to edit transform and interpolation.",
-
   "gui.director.properties.adapter.camera.object.name": "Camera Property Editor",
   "gui.director.properties.adapter.camera.object.null": "Camera object is null",
   "gui.director.properties.adapter.camera.object.title": "Camera Property Editor",
@@ -1806,7 +1752,6 @@
   "gui.director.properties.adapter.camera.object.copy_tooltip": "Copy current camera settings",
   "gui.director.properties.adapter.camera.object.align_player": "Align to Player",
   "gui.director.properties.adapter.camera.object.align_player_tooltip": "Move camera to the player's current position",
-
   "gui.director.properties.adapter.camera.track.name": "Camera Track Property Editor",
   "gui.director.properties.adapter.camera.track.null_track": "(No camera track selected)",
   "gui.director.properties.adapter.camera.track.not_camera_track": "(Selected track is not a camera track)",
@@ -1858,7 +1803,6 @@
   "gui.director.properties.adapter.camera.track.aspect_custom": "Custom (W:H)",
   "gui.director.properties.adapter.camera.track.scale_fit": "FIT (Letterbox)",
   "gui.director.properties.adapter.camera.track.scale_fill": "FILL (Crop to Fill)",
-
   "gui.director.properties.adapter.actor.common.no_clip": "(No clip)",
   "gui.director.properties.adapter.actor.common.start_fmt": "Start: %.2fs",
   "gui.director.properties.adapter.actor.common.end_fmt": "End: %.2fs",
@@ -1880,12 +1824,11 @@
   "gui.director.properties.adapter.actor.common.create": "Create",
   "gui.director.properties.adapter.actor.common.save": "Save",
   "gui.director.properties.adapter.actor.common.edit": "Edit",
-  "gui.director.properties.adapter.actor.common.place": "Place",
+  "gui.director.properties.adapter.actor.common.place": "Add Appearance",
   "gui.director.properties.adapter.actor.common.clone": "Clone",
   "gui.director.properties.adapter.actor.common.none": "NONE",
   "gui.director.properties.adapter.actor.common.duration": "Duration",
   "gui.director.properties.adapter.actor.common.degree_fmt": "%.1f°",
-
   "gui.director.properties.adapter.actor.type.player": "Player",
   "gui.director.properties.adapter.actor.type.villager": "Villager",
   "gui.director.properties.adapter.actor.type.cow": "Cow",
@@ -1893,18 +1836,15 @@
   "gui.director.properties.adapter.actor.type.zombie": "Zombie",
   "gui.director.properties.adapter.actor.type.skeleton": "Skeleton",
   "gui.director.properties.adapter.actor.type.custom": "Custom",
-
   "gui.director.properties.adapter.actor.formation.free": "Free",
   "gui.director.properties.adapter.actor.formation.line": "Line",
   "gui.director.properties.adapter.actor.formation.circle": "Circle",
   "gui.director.properties.adapter.actor.formation.grid": "Grid",
   "gui.director.properties.adapter.actor.formation.follow_leader": "Follow route",
-
   "gui.director.properties.adapter.actor.delay.none": "None",
   "gui.director.properties.adapter.actor.delay.sequential": "Sequential",
   "gui.director.properties.adapter.actor.delay.wave": "Wave",
   "gui.director.properties.adapter.actor.delay.random": "Random",
-
   "gui.director.properties.adapter.actor.action.name": "Action Clip Property Editor",
   "gui.director.properties.adapter.actor.action.title": "Action Semantic Clip",
   "gui.director.properties.adapter.actor.action.section_semantics": "Action Semantics",
@@ -1921,7 +1861,6 @@
   "gui.director.properties.adapter.actor.action.rig_warning_hint": "Suggestion: change the action type or switch the actor's RigProfile",
   "gui.director.properties.adapter.actor.action.intensity_tooltip": "Action intensity / style\n(e.g. RUN speed, DANCE amplitude)",
   "gui.director.properties.adapter.actor.action.loop_tooltip": "Whether to loop the action\n(e.g. DANCE / IDLE usually loop)",
-
   "gui.director.properties.adapter.actor.pose.name": "Local Pose Clip",
   "gui.director.properties.adapter.actor.pose.section_override": "Override Parts",
   "gui.director.properties.adapter.actor.pose.body": "Body",
@@ -1941,7 +1880,6 @@
   "gui.director.properties.adapter.actor.pose.right_arm": "Right Arm Pitch",
   "gui.director.properties.adapter.actor.pose.left_leg": "Left Leg Pitch",
   "gui.director.properties.adapter.actor.pose.right_leg": "Right Leg Pitch",
-
   "gui.director.properties.adapter.actor.route.name": "Actor Route Clip",
   "gui.director.properties.adapter.actor.route.section_settings": "Route Settings",
   "gui.director.properties.adapter.actor.route.speed": "Speed",
@@ -1992,7 +1930,6 @@
   "gui.director.properties.adapter.actor.relation.type_mirror": "Mirror",
   "gui.director.properties.adapter.actor.relation.type_pass_object": "Pass Object",
   "gui.director.properties.adapter.actor.relation.type_relative_position": "Relative Position",
-
   "gui.director.properties.adapter.actor.group.name": "Actor Troupe",
   "gui.director.properties.adapter.actor.group.no_group": "No ActorGroup",
   "gui.director.properties.adapter.actor.group.section_formation": "Formation",
@@ -2002,7 +1939,6 @@
   "gui.director.properties.adapter.actor.group.delay_policy": "Policy",
   "gui.director.properties.adapter.actor.group.delay_step": "Step Interval",
   "gui.director.properties.adapter.actor.group.section_members": "Members",
-
   "gui.director.properties.adapter.actor.look_at.title": "Look At Clip",
   "gui.director.properties.adapter.actor.look_at.section_target_mode": "Target Mode",
   "gui.director.properties.adapter.actor.look_at.section_target": "Target Settings",
@@ -2016,7 +1952,6 @@
   "gui.director.properties.adapter.actor.look_at.mode_world_point": "World Point",
   "gui.director.properties.adapter.actor.look_at.mode_entity": "Entity",
   "gui.director.properties.adapter.actor.look_at.mode_camera": "Camera",
-
   "gui.director.properties.adapter.actor.rig_style.no_style": "No Rig Profile Style.",
   "gui.director.properties.adapter.actor.rig_style.section": "Performance Style",
   "gui.director.properties.adapter.actor.rig_style.motion_scale": "Motion Scale",
@@ -2031,7 +1966,6 @@
   "gui.director.properties.adapter.actor.rig_style.leg_expressiveness_tooltip": "Leg expressiveness (0.3 restrained → 1.5 exaggerated)",
   "gui.director.properties.adapter.actor.rig_style.global_hint": "These settings affect all actions globally.",
   "gui.director.properties.adapter.actor.rig_style.global_tooltip": "These settings affect all actions for this actor, not per-clip timing.",
-
   "gui.director.properties.adapter.actor.selector.add_actor": "+ Add Actor",
   "gui.director.properties.adapter.actor.selector.no_actors": "No actors yet.",
   "gui.director.properties.adapter.actor.selector.edit_name": "Edit Name",
@@ -2053,7 +1987,6 @@
   "gui.director.properties.adapter.actor.selector.delete_name_fmt": "Name: %s",
   "gui.director.properties.adapter.actor.selector.delete_type_fmt": "Type: %s",
   "gui.director.properties.adapter.actor.selector.delete_warning": "Warning: this cannot be undone!",
-
   "gui.director.properties.adapter.actor.project.name": "Actor Project Adapter",
   "gui.director.properties.adapter.actor.project.actor_list": "Actor List",
   "gui.director.properties.adapter.actor.project.no_actors": "No actors in project.",
@@ -2062,24 +1995,24 @@
   "gui.director.properties.adapter.actor.project.group_label_fmt": "%s  (%d actors)",
   "gui.director.properties.adapter.actor.project.add_actor": "+ Add Actor",
   "gui.director.properties.adapter.actor.project.add_group": "+ Add Group",
-  "gui.director.properties.adapter.actor.project.place_tooltip": "Place this actor in the world\nRight-click a location in the world to place",
+  "gui.director.properties.adapter.actor.project.place_tooltip": "Add a new appearance for this actor\\nRight-click in the world to confirm",
   "gui.director.properties.adapter.actor.project.group_action": "Group Action",
   "gui.director.properties.adapter.actor.project.group_route": "Group Route",
   "gui.director.properties.adapter.actor.project.group_placement": "Group Placement",
   "gui.director.properties.adapter.actor.project.group_action_tooltip": "From the current playhead, create ActorActionClips for each group member with the delay policy applied.",
   "gui.director.properties.adapter.actor.project.group_route_tooltip": "Follow formation uses the same route with spacing converted to a time lag at nominal speed, plus member delays. Distance may vary during easing and turns.",
-  "gui.director.properties.adapter.actor.project.group_placement_tooltip": "At the current playhead, create or update SpawnClips for group members arranged by formation/spacing.",
+  "gui.director.properties.adapter.actor.project.group_placement_tooltip": "Add Appearance creates Spawns; Adjust Position rewrites the current one",
   "gui.director.properties.adapter.actor.project.source_fmt": "Source: %s",
   "gui.director.properties.adapter.actor.project.source_none": "no selected actor",
   "gui.director.properties.adapter.actor.project.create_action_clips": "Create Action Clips",
   "gui.director.properties.adapter.actor.project.copy_selected_route": "Copy Source Route to Group",
-  "gui.director.properties.adapter.actor.project.place_group_at_camera": "Place Group at Camera",
+  "gui.director.properties.adapter.actor.project.place_group_at_camera": "Group: Add Appearance",
   "gui.director.properties.adapter.actor.project.delete_group": "Delete Group",
   "gui.director.properties.adapter.actor.project.actor_properties": "Actor Properties",
   "gui.director.properties.adapter.actor.project.focus_in_world": "Select Actor",
-  "gui.director.properties.adapter.actor.project.place_at_camera": "Place at Camera",
+  "gui.director.properties.adapter.actor.project.place_at_camera": "Add Appearance at Camera",
   "gui.director.properties.adapter.actor.project.delete_actor": "Delete Actor",
-  "gui.director.properties.adapter.actor.project.place_tip": "💡 Tip: Right-click in world to place actor",
+  "gui.director.properties.adapter.actor.project.place_tip": "Tip: Right-click to add appearance; Adjust Position does not create a new clip",
   "gui.director.properties.adapter.actor.project.groups_section": "🎭 Groups",
   "gui.director.properties.adapter.actor.project.no_groups_hint": "No groups yet. Use + Add Group in the Actors project view.",
   "gui.director.properties.adapter.actor.project.popup_create": "Create Actor",
@@ -2109,7 +2042,6 @@
   "gui.director.properties.adapter.actor.project.action": "Action",
   "gui.director.properties.adapter.actor.project.panel_render_error": "Failed to render actor panel.",
   "gui.director.properties.adapter.actor.project.timeline_not_ready": "Timeline model not ready.",
-
   "gui.director.properties.adapter.actor.semantic.idle": "Idle",
   "gui.director.properties.adapter.actor.semantic.walk": "Walk",
   "gui.director.properties.adapter.actor.semantic.run": "Run",
@@ -2123,7 +2055,6 @@
   "gui.director.properties.adapter.actor.semantic.graze": "Graze",
   "gui.director.properties.adapter.actor.semantic.roar": "Roar",
   "gui.director.properties.adapter.actor.semantic.custom": "Custom",
-
   "gui.director.properties.adapter.actor.live_transform.section_transform": "Current Transform (Playhead)",
   "gui.director.properties.adapter.actor.live_transform.section_look_at": "Current Look At (Playhead)",
   "gui.director.properties.adapter.actor.live_transform.timeline_not_loaded": "Timeline not loaded",
@@ -2138,14 +2069,12 @@
   "gui.director.properties.adapter.actor.live_transform.strength": "Strength",
   "gui.director.properties.adapter.actor.live_transform.apply_look_at_camera": "Apply Look At Camera",
   "gui.director.properties.adapter.actor.live_transform.gizmo_hint": "Use the toolbar to switch the actor tool and Gizmo mode; edits here match timeline clip editing.",
-
   "gui.director.properties.adapter.actor.skin.section": "Skin",
   "gui.director.properties.adapter.actor.skin.default": "(Default skin)",
   "gui.director.properties.adapter.actor.skin.choose_png": "Choose PNG...",
   "gui.director.properties.adapter.actor.skin.clear": "Clear Skin",
   "gui.director.properties.adapter.actor.skin.dialog_title": "Choose actor skin PNG file",
   "gui.director.properties.adapter.actor.skin.dialog_filter": "PNG files (*.png)",
-
   "gui.director.properties.adapter.actor.state.name": "State Clip",
   "gui.director.properties.adapter.actor.state.section_behavior": "Behavior",
   "gui.director.properties.adapter.actor.state.section_visual": "Visual Effects",
@@ -2155,7 +2084,6 @@
   "gui.director.properties.adapter.actor.state.glowing": "Glowing",
   "gui.director.properties.adapter.actor.state.visibility": "Visibility",
   "gui.director.properties.adapter.actor.state.invulnerable": "Invulnerable",
-
   "gui.director.properties.adapter.actor.tool_editor.current_actor": "Current Actor",
   "gui.director.properties.adapter.actor.tool_editor.no_actor_selected": "No actor selected",
   "gui.director.properties.adapter.actor.tool_editor.select_actor_hint": "With an actor tool active, click an actor in the world, or select one on an actor track.",
@@ -2185,7 +2113,6 @@
   "gui.director.properties.adapter.actor.tool_editor.transform_hint_2": "G: translate (arrows)  R: rotate (rings)  S: scale  T: look-at (click a world target)",
   "gui.director.properties.adapter.actor.tool_editor.transform_hint_3": "In look-at mode, click the ground to create a LookAtClip; look-at-camera can be set in actor track properties.",
   "gui.director.properties.adapter.actor.tool_editor.transform_hint_4": "You can also select the clip on the timeline and edit values precisely in the properties panel.",
-
   "gui.director.properties.adapter.editor_tool.name": "Tool Properties",
   "gui.director.properties.adapter.editor_tool.no_tool_selected": "No tool selected",
   "gui.director.properties.adapter.editor_tool.section_status": "Tool Status",
@@ -2193,7 +2120,6 @@
   "gui.director.properties.adapter.editor_tool.group_fmt": "Group: %s",
   "gui.director.properties.adapter.editor_tool.status_available": "Status: available",
   "gui.director.properties.adapter.editor_tool.status_unavailable": "Status: unavailable",
-
   "gui.director.container.header.title": "Container Manager",
   "gui.director.container.header.count": "(%d containers)",
   "gui.director.container.header.properties_collapsed": "(properties collapsed · P)",
@@ -2298,7 +2224,6 @@
   "gui.director.container.dialog.release_title": "Release container \"%s\"?",
   "gui.director.container.dialog.release_message": "The container will be deleted and blocks will reappear in the world.",
   "gui.director.container.dialog.confirm_release": "Confirm Release",
-
   "gui.director.timeline.tracks_header": "Tracks",
   "gui.director.timeline.new_track": "New Track",
   "gui.director.timeline.camera_graph": "Curves",
@@ -2330,7 +2255,6 @@
   "gui.director.timeline.scrub_tooltip": "Drag to reposition the playhead",
   "gui.director.timeline.speed_label": "Speed:",
   "gui.director.timeline.speed_tooltip": "Playback speed multiplier",
-
   "gui.director.timeline.dialog.clip_length.title": "Set Duration",
   "gui.director.timeline.dialog.clip_length.prompt": "Enter new duration (seconds):",
   "gui.director.timeline.dialog.clip_rename.title": "Rename Clip",
@@ -2341,7 +2265,6 @@
   "gui.director.timeline.dialog.bind_container.no_containers": "No bindable containers available.",
   "gui.director.timeline.dialog.add_track.title": "New Track",
   "gui.director.timeline.dialog.add_track.choose_type": "Choose track type",
-
   "gui.director.timeline.context.no_clip": "No clip",
   "gui.director.timeline.context.no_keyframe": "No keyframe",
   "gui.director.timeline.context.no_track": "No track",
@@ -2418,7 +2341,6 @@
   "gui.director.timeline.context.add_camera_keyframe": "Add Camera Keyframe",
   "gui.director.timeline.context.delete_path_clip": "Delete Path Clip",
   "gui.director.timeline.context.unnamed": "(unnamed)",
-
   "gui.director.timeline.track_control.camera_active": "Active camera track (click to switch)",
   "gui.director.timeline.track_control.camera_set_active": "Set as active camera track",
   "gui.director.timeline.track_control.time_active": "Active time track (click to switch)",
@@ -2436,7 +2358,6 @@
   "gui.director.timeline.track_control.actor_bands_collapse": "Collapse to one row (Alt+Wheel)",
   "gui.director.timeline.track_control.hide_track": "Hide Track",
   "gui.director.timeline.track_control.show_track": "Show Track",
-
   "gui.director.timeline.camera_keyframe.keyframe_at": "Camera Keyframe @ %.3fs",
   "gui.director.timeline.camera_keyframe.multi_select": "Multi-select: %d keyframes",
   "gui.director.timeline.camera_keyframe.track_locked": "Track is locked",
@@ -2468,7 +2389,6 @@
   "gui.director.timeline.camera_keyframe.jump_to_keyframe": "Jump to Keyframe",
   "gui.director.timeline.camera_keyframe.delete_selected": "Delete Selected",
   "gui.director.timeline.camera_keyframe.delete_keyframe": "Delete Keyframe",
-
   "gui.director.timeline.default.marker_at": "Marker @ %s",
   "gui.director.timeline.default.weather_at": "Weather @ %s",
   "gui.director.timeline.default.custom_path_at": "Custom Path @ %s",
@@ -2484,7 +2404,6 @@
   "gui.director.timeline.default.entity_look_at": "Look At",
   "gui.director.timeline.default.entity_despawn": "Despawn",
   "gui.director.timeline.default.actor_relation": "Actor Relation",
-
   "gui.director.timeline.track.container.name": "Container Track",
   "gui.director.timeline.track.container.desc": "Control container visibility and animation (including demolition containers)",
   "gui.director.timeline.track.camera.name": "Camera Track",
@@ -2499,43 +2418,35 @@
   "gui.director.timeline.track.audio.desc": "Event-driven audio track that collects animation sounds and syncs to the timeline",
   "gui.director.timeline.track.actor.name": "Actor Track",
   "gui.director.timeline.track.actor.desc": "Direct actors and performing entities with keyframes, actions, routes, look-at, and poses",
-
   "gui.director.toolbar.tool_display_title": "Tool button display",
   "gui.director.toolbar.tool_display_icons_text": "Current: icon + text",
   "gui.director.toolbar.tool_display_icons_only": "Current: icon only",
   "gui.director.toolbar.tool_display_toggle_hint": "Click to toggle display mode",
   "gui.director.toolbar.shortcut": "Shortcut: %s",
-
   "gui.director.tool.group.selection": "Selection",
   "gui.director.tool.group.actor": "Actor",
   "gui.director.tool.group.world": "World",
   "gui.director.tool.group.timeline": "Timeline",
-
   "gui.director.tool.click.name": "Click Select",
   "gui.director.tool.click.desc": "Click a block to select; double-click can expand per settings.",
   "gui.director.tool.click.tip.1": "Click a block to select",
   "gui.director.tool.click.tip.2": "Shift+click: add/remove from selection",
-
   "gui.director.tool.box.name": "Box Select",
   "gui.director.tool.box.desc": "Two-click box select; supports add/subtract/intersect with live preview and Gizmo.",
   "gui.director.tool.box.tip.1": "Drag to box-select a region",
   "gui.director.tool.box.tip.2": "Shift: add to selection (depends on operation mode)",
-
   "gui.director.tool.wand.name": "Magic Wand",
   "gui.director.tool.wand.desc": "Flood-fill voxel selection with multiple match modes and live preview.",
   "gui.director.tool.wand.tip.1": "Select adjacent or similar block regions",
   "gui.director.tool.wand.tip.2": "Adjust compare rules and limits in tool properties",
-
   "gui.director.tool.brush.name": "Brush Select",
   "gui.director.tool.brush.desc": "Geometric brush selection with shapes and add/subtract/intersect operations.",
   "gui.director.tool.brush.tip.1": "Add geometric brush volumes to the selection",
   "gui.director.tool.brush.tip.2": "Adjust shape, radius, and height in tool properties",
-
   "gui.director.tool.face.name": "Face Select",
   "gui.director.tool.face.desc": "Select faces and expand to connected similar blocks.",
   "gui.director.tool.face.tip.1": "Select by face and expand",
   "gui.director.tool.face.tip.2": "Adjust match rules and steps in tool properties",
-
   "gui.director.tool.line.name": "Line Select",
   "gui.director.tool.line.desc": "Select blocks along a line or within a radius of the segment.",
   "gui.director.tool.line.tip.1": "Left-click to set each endpoint.",
@@ -2547,42 +2458,34 @@
   "gui.director.tool.lasso.desc": "Draw a closed path to select blocks inside the region.",
   "gui.director.tool.lasso.tip.1": "Draw a lasso path to select",
   "gui.director.tool.lasso.tip.2": "View sample points and status in tool properties",
-
   "gui.director.tool.container_cull.name": "Container Cull",
   "gui.director.tool.container_cull.desc": "Remove unwanted blocks from the active container.",
   "gui.director.tool.container_cull.tip.1": "Remove blocks from the active container",
   "gui.director.tool.container_cull.tip.2": "Right-click to confirm, ESC to cancel",
-
   "gui.director.tool.actor_select.name": "Actor object",
   "gui.director.tool.actor_select.desc": "Select an actor and choose Move, Rotate, Scale, or Look at to edit its transform or target.",
   "gui.director.tool.actor_select.tip.1": "Click an actor, choose a mode below, then drag its handles",
   "gui.director.tool.actor_select.tip.2": "Use the toolbar to switch Gizmo modes. Press Esc to cancel a drag or release to commit.",
-
   "gui.director.tool.actor_pose.name": "Actor Pose",
   "gui.director.tool.actor_pose.desc": "Select controllable actor parts to edit local poses and animation keyframes.",
   "gui.director.tool.actor_pose.tip.1": "Click a bone or select a part track to edit that part",
   "gui.director.tool.actor_pose.tip.2": "Choose the edit target and bone operation in Properties; unsupported channels are unavailable",
-
   "gui.director.tool.actor_path.name": "Actor Route",
   "gui.director.tool.actor_path.desc": "Draw path anchors in the world, save to the path library, and apply to actors.",
   "gui.director.tool.actor_path.tip.1": "Right click places anchors; left click empty space to finish",
   "gui.director.tool.actor_path.tip.2": "Paths are saved in Actors panel library; names must be unique",
-
   "gui.director.tool.camera_path_edit.name": "Camera Path",
   "gui.director.tool.camera_path_edit.desc": "Select and move camera path anchors with the Gizmo.",
   "gui.director.tool.camera_path_edit.tip.1": "Edit camera path anchors",
   "gui.director.tool.camera_path_edit.tip.2": "Click a camera keyframe anchor in the world, then drag the Gizmo arrows",
-
   "gui.director.tool.world_placeholder.name": "World Tools (In Development)",
   "gui.director.tool.world_placeholder.desc": "World tool system is not connected yet.",
   "gui.director.tool.world_placeholder.tip.1": "World tool system: in development",
   "gui.director.tool.world_placeholder.tip.2": "Will host container, scene, and rendering tools",
-
   "gui.director.tool.timeline_placeholder.name": "Timeline Tools (In Development)",
   "gui.director.tool.timeline_placeholder.desc": "Timeline tool system is not connected yet.",
   "gui.director.tool.timeline_placeholder.tip.1": "Timeline tool system: in development",
   "gui.director.tool.timeline_placeholder.tip.2": "Will host timeline editing, clips, and markers",
-
   "gui.director.selection_filter.waiting_commands": "(Waiting for command facade)",
   "gui.director.selection_filter.section.basic": "Selection Content",
   "gui.director.selection_filter.section.modes": "Selection Modes",
@@ -2637,7 +2540,6 @@
   "gui.director.selection_filter.filter.luminous": "Luminous blocks",
   "gui.director.selection_filter.filter.luminous_5": "Light level >= 5",
   "gui.director.selection_filter.filter.luminous_10": "Light level >= 10",
-
   "gui.director.tool_properties.embedded_title": "Tool properties are integrated into Properties",
   "gui.director.tool_properties.embedded_hint": "Use the Properties panel on the right to view and edit tool parameters. When a tool is selected, the Properties panel automatically shows its configuration.",
   "gui.director.properties.adapter.actor.group_preview.summary": "Modify %s members; skip %s. Undo restores the whole operation.",
@@ -3374,7 +3276,6 @@
   "gui.director.actor.assets.purpose_performance": "Performance",
   "gui.director.actor.assets.purpose_locomotion": "Locomotion loop",
   "gui.director.actor.assets.purpose_static_pose": "Static pose",
-
   "gui.director.actor.blend.bone.root": "Root",
   "gui.director.actor.blend.bone.body": "Body",
   "gui.director.actor.blend.bone.head": "Head",
@@ -3656,5 +3557,11 @@
   "gui.director.project.new_bound_dirty_warning": "The bound .director project file has unsaved changes. Save before creating a new project?",
   "gui.director.project.save_and_new": "Save & New",
   "gui.director.project.save_as_and_new": "Save As .director & New",
-  "gui.director.project.unarchived_workspace": "Unarchived Workspace"
+  "gui.director.project.unarchived_workspace": "Unarchived Workspace",
+  "gui.director.properties.adapter.actor.common.add_appearance": "Add Appearance",
+  "gui.director.properties.adapter.actor.common.relocate": "Adjust Position",
+  "gui.director.properties.adapter.actor.project.relocate_at_camera": "Adjust Position at Camera",
+  "gui.director.properties.adapter.actor.project.add_appearance_tip": "Tip: Right-click in the world to add an appearance (existing clips stay put)",
+  "gui.director.properties.adapter.actor.project.add_group_appearance": "Group: Add Appearance",
+  "gui.director.properties.adapter.actor.project.relocate_group_at_camera": "Group: Adjust Position"
 }

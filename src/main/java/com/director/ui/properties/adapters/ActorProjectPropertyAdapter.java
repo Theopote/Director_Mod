@@ -253,13 +253,13 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
                         Actor actor = filtered.get(index);
                         String label = actor.getName() + " (" + ActorPropertyAdapterI18n.actorTypeLabel(actor.getType()) + ")";
                 ImGui.pushID(actor.getActorId().toString());
-                String placeLabel = ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.PLACE);
+                String placeLabel = ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.ADD_APPEARANCE);
                 float buttonWidth = ImGui.calcTextSize(placeLabel).x + ImGui.getStyle().getFramePaddingX() * 2;
                 float rowWidth = Math.max(30, ImGui.getContentRegionAvailX() - buttonWidth - ImGui.getStyle().getItemSpacingX());
                 if (ImGui.selectable(label + "###actorRow", actor.getActorId().equals(selectedActorId), 0, rowWidth, 0)) selectActor(actor);
                 if (ImGui.beginPopupContextItem("ActorContextMenu")) {
                     if (ImGui.menuItem(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.EDIT))) editActor(actor);
-                    if (ImGui.menuItem(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.PLACE))) ActorSelectionHub.beginPlace(actor);
+                    if (ImGui.menuItem(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.ADD_APPEARANCE))) ActorSelectionHub.beginPlace(actor);
                     if (ImGui.menuItem(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.CLONE))) cloneActor(actor);
                     if (ImGui.menuItem(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.DELETE))) {
                         deletingActorId = actor.getActorId();
@@ -269,6 +269,7 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
                 }
                 ImGui.sameLine();
                 if (ImGui.smallButton(placeLabel)) ActorSelectionHub.beginPlace(actor);
+                if (ImGui.isItemHovered()) ImGui.setTooltip(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.PLACE_TOOLTIP));
                 ImGui.popID();
                     }
                 });
@@ -567,29 +568,34 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
         ImGui.spacing();
         if (!Card.begin("actorProject5", ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.GROUP_PLACEMENT))) { Card.end(); return; }
         try {
-
-            var preview = ActorGroupTimelineCommandService.getInstance().previewPlacement(
-                    DirectorServices.get().containerTimeline().getTimelineModel(), group);
+            var model = DirectorServices.get().containerTimeline().getTimelineModel();
+            var addPreview = ActorGroupTimelineCommandService.getInstance().previewAddAppearance(model, group);
             ImGui.pushID("placementPreview:" + group.getGroupId());
-            renderGroupPreview(preview);
+            renderGroupPreview(addPreview);
             ImGui.popID();
-            boolean canPlace = preview.canExecute();
-            if (!canPlace) {
-                ImGui.beginDisabled();
-            }
-            if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.PLACE_GROUP_AT_CAMERA) + "##groupPlaceCamera" + group.getGroupId())) {
-                var resultModel = DirectorServices.get().containerTimeline().getTimelineModel();
-                var beforeClips = clipSnapshot(resultModel);
+            boolean canAdd = addPreview.canExecute();
+            if (!canAdd) ImGui.beginDisabled();
+            if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.ADD_GROUP_APPEARANCE) + "##groupAddAppearance" + group.getGroupId())) {
+                var beforeClips = clipSnapshot(model);
                 int placed = ActorGroupTimelineCommandService.getInstance().placeGroupAtCamera(group);
-                rememberGroupResult("placement", group, placed, resultModel, beforeClips);
-                LOGGER.info("[ActorProjectPropertyAdapter] Placed {} group actors at camera", placed);
+                rememberGroupResult("placement", group, placed, model, beforeClips);
+                LOGGER.info("[ActorProjectPropertyAdapter] Group add appearance: {}", placed);
             }
-            if (!canPlace) {
-                ImGui.endDisabled();
-            }
+            if (!canAdd) ImGui.endDisabled();
             if (ImGui.isItemHovered()) {
                 ImGui.setTooltip(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.GROUP_PLACEMENT_TOOLTIP));
             }
+            ImGui.sameLine();
+            var relocatePreview = ActorGroupTimelineCommandService.getInstance().previewPlacement(model, group);
+            boolean canRelocate = relocatePreview.canExecute();
+            if (!canRelocate) ImGui.beginDisabled();
+            if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.RELOCATE_GROUP_AT_CAMERA) + "##groupRelocate" + group.getGroupId())) {
+                var beforeClips = clipSnapshot(model);
+                int relocated = ActorGroupTimelineCommandService.getInstance().relocateGroupAtCamera(group);
+                rememberGroupResult("placement", group, relocated, model, beforeClips);
+                LOGGER.info("[ActorProjectPropertyAdapter] Group relocate: {}", relocated);
+            }
+            if (!canRelocate) ImGui.endDisabled();
             renderGroupResult("placement", group);
         } finally {
             Card.end();
@@ -693,26 +699,47 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
         
         ImGui.spacing();
         
-        // ---- Actions ----
+        // ---- Actions: Add Appearance vs Adjust Position (distinct semantics) ----
         if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.PLACE_AT_CAMERA))) {
             placeActorAtCamera(actor);
-            LOGGER.debug("[ActorProjectPropertyAdapter] Place actor at camera: {}", actor.getActorId());
+            LOGGER.debug("[ActorProjectPropertyAdapter] Add appearance at camera: {}", actor.getActorId());
         }
-        
-        ImGui.sameLine();
+        if (ImGui.isItemHovered()) ImGui.setTooltip(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.PLACE_TOOLTIP));
 
+        ImGui.sameLine();
+        if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.RELOCATE_AT_CAMERA))) {
+            relocateActorAtCamera(actor);
+        }
+        if (ImGui.isItemHovered()) {
+            ImGui.setTooltip(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.RELOCATE));
+        }
+
+        ImGui.sameLine();
+        if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.ADD_APPEARANCE) + "##beginPlaceWorld")) {
+            ActorSelectionHub.beginPlace(actor);
+        }
+        if (ImGui.isItemHovered()) {
+            ImGui.setTooltip(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.ADD_APPEARANCE_TIP));
+        }
+
+        ImGui.sameLine();
         if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.CLONE))) {
             cloneActor(actor);
         }
 
         ImGui.sameLine();
-        
         if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.DELETE_ACTOR))) {
             openDeleteConfirm(actor.getActorId());
         }
-        
+
+        String placementSuccess = com.director.ui.actor.placement.ActorPlacementEditing.success(actor.getActorId());
+        if (!placementSuccess.isBlank()) {
+            com.director.ui.feedback.InlineNotice.draw(com.director.ui.feedback.InlineNotice.Level.INFO, placementSuccess);
+        }
         String placementFailure=com.director.ui.actor.placement.ActorPlacementEditing.failure(actor.getActorId());
-        if(!placementFailure.isBlank()) ImGui.textWrapped(placementFailure);
+        if(!placementFailure.isBlank()) {
+            com.director.ui.feedback.InlineNotice.draw(com.director.ui.feedback.InlineNotice.Level.ERROR, placementFailure);
+        }
         
         ImGui.spacing();
         
@@ -1316,44 +1343,50 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
     // Place Actor at Camera
     // =========================================================
     
-    /**
-     * 将 Actor 放置到当前摄像机位置
-     * <p>创建或更新 EntitySpawnClip，将位置设置为当前摄像机位置
-     *
-     * @param actor Actor 实例
-     */
+    /** Add appearance at camera — new Spawn only. */
     private void placeActorAtCamera(Actor actor) {
-        if (actor == null) {
-            return;
-        }
-        
-        net.minecraft.client.MinecraftClient client = net.minecraft.client.MinecraftClient.getInstance();
-        if (client == null || client.world == null) {
-            LOGGER.warn("[ActorProjectPropertyAdapter] MinecraftClient 未初始化");
-            return;
-        }
-        
-        // 获取当前摄像机位置
-        var cameraSample = com.director.timeline.playback.camera.CameraAccessor.sampleFromGameCamera(client);
-        if (cameraSample == null) {
-            LOGGER.warn("[ActorProjectPropertyAdapter] 无法获取摄像机位置");
-            return;
-        }
-        
+        if (actor == null) return;
+        var cameraSample = sampleCameraOrNull();
         var timelineModel = DirectorServices.get().containerTimeline().getTimelineModel();
-        if (timelineModel == null) {
-            LOGGER.warn("[ActorProjectPropertyAdapter] TimelineModel 未初始化");
+        if (cameraSample == null || timelineModel == null) {
+            LOGGER.warn("[ActorProjectPropertyAdapter] 无法添加出场：摄像机或时间线不可用");
             return;
         }
-        
         try {
-            // Same as panel Place: new spawn at camera, do not move existing clips.
-            com.director.ui.actor.placement.ActorPlacementEditing.place(timelineModel,ActorRegistryManager.getInstance(),actor,
-                    new org.joml.Vector3f((float)cameraSample.position().x,(float)cameraSample.position().y,(float)cameraSample.position().z),
+            com.director.ui.actor.placement.ActorPlacementEditing.place(timelineModel, ActorRegistryManager.getInstance(), actor,
+                    new org.joml.Vector3f((float) cameraSample.position().x, (float) cameraSample.position().y, (float) cameraSample.position().z),
                     new org.joml.Vector3f(cameraSample.yaw(), 0f, 0f));
             ActorSelectionHub.selectActor(actor.getActorId());
-        } catch(IllegalArgumentException unavailable) {com.director.ui.actor.placement.ActorPlacementEditing.reportFailure(actor.getActorId(),unavailable.getMessage());LOGGER.warn("无法放置演员：{}",unavailable.getMessage());}
+        } catch (IllegalArgumentException unavailable) {
+            com.director.ui.actor.placement.ActorPlacementEditing.reportFailure(actor.getActorId(), unavailable.getMessage());
+            LOGGER.warn("无法添加出场：{}", unavailable.getMessage());
+        }
+    }
 
+    /** Adjust position at camera — rewrite current editable clip; never creates a new Spawn. */
+    private void relocateActorAtCamera(Actor actor) {
+        if (actor == null) return;
+        var cameraSample = sampleCameraOrNull();
+        var timelineModel = DirectorServices.get().containerTimeline().getTimelineModel();
+        if (cameraSample == null || timelineModel == null) {
+            LOGGER.warn("[ActorProjectPropertyAdapter] 无法调整位置：摄像机或时间线不可用");
+            return;
+        }
+        try {
+            com.director.ui.actor.placement.ActorPlacementEditing.relocate(timelineModel, ActorRegistryManager.getInstance(), actor,
+                    new org.joml.Vector3f((float) cameraSample.position().x, (float) cameraSample.position().y, (float) cameraSample.position().z),
+                    new org.joml.Vector3f(cameraSample.yaw(), 0f, 0f));
+            ActorSelectionHub.selectActor(actor.getActorId());
+        } catch (IllegalArgumentException unavailable) {
+            com.director.ui.actor.placement.ActorPlacementEditing.reportFailure(actor.getActorId(), unavailable.getMessage());
+            LOGGER.warn("无法调整位置：{}", unavailable.getMessage());
+        }
+    }
+
+    private static com.director.timeline.playback.camera.CameraSample sampleCameraOrNull() {
+        net.minecraft.client.MinecraftClient client = net.minecraft.client.MinecraftClient.getInstance();
+        if (client == null || client.world == null) return null;
+        return com.director.timeline.playback.camera.CameraAccessor.sampleFromGameCamera(client);
     }
     
     // =========================================================

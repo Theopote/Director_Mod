@@ -15,16 +15,34 @@ import java.util.*;
  *
  * <ul>
  *   <li>{@link #create} — first-time actor + track + spawn (from "add actor" flow).</li>
- *   <li>{@link #place} — panel/world "放置": always a <em>new</em> spawn appearance; never moves existing clips.</li>
- *   <li>{@link #relocate} — rewrite TRS on the editable clip under the playhead (explicit re-place / gizmo-style).</li>
+ *   <li>{@link #place} — add appearance: always a <em>new</em> spawn; never moves existing clips.
+ *       When the playhead overlaps an existing spawn, appends after it ({@link #nextFreeSpawnStart})
+ *       and applies success feedback (seek + select + message).</li>
+ *   <li>{@link #relocate} — rewrite TRS on the editable clip under the playhead (adjust position).</li>
  * </ul>
  */
 public final class ActorPlacementEditing {
     private ActorPlacementEditing() {}
     private static UUID failedActor;
     private static String failure="";
-    public static void reportFailure(UUID actor,String message) {failedActor=actor;failure=message==null?"放置失败":message;}
+    private static UUID successActor;
+    private static String success="";
+    public static void reportFailure(UUID actor, String message) {
+        if (message == null || message.isBlank()) {
+            if (Objects.equals(actor, failedActor)) { failedActor = null; failure = ""; }
+            return;
+        }
+        failedActor = actor;
+        failure = message;
+        if (Objects.equals(actor, successActor)) { successActor = null; success = ""; }
+    }
     public static String failure(UUID actor) {return Objects.equals(actor,failedActor)?failure:"";}
+    public static void reportSuccess(UUID actor, String message) {
+        successActor = actor;
+        success = message == null ? "" : message;
+        if (Objects.equals(actor, failedActor)) { failedActor = null; failure = ""; }
+    }
+    public static String success(UUID actor) { return Objects.equals(actor, successActor) ? success : ""; }
     private static void editable(TimelineModel model,ActorRegistry registry) {
         if(model==null || model.isPlaying() || model.isScrubbing() || registry!=ActorRegistryManager.getInstance()
                 || !Float.isFinite(model.getCurrentTime()) || model.getCurrentTime()<0)
@@ -39,13 +57,15 @@ public final class ActorPlacementEditing {
 
     public static TimelineTrack create(TimelineModel model,ActorRegistry registry,Actor actor,Vector3f position,Vector3f rotation) {
         editable(model,registry);
-        if(registry.contains(actor.getActorId())) throw new IllegalArgumentException("演员已存在，请使用放置");
-        return attach(model,registry,actor,position,upright(rotation),true);
+        if(registry.contains(actor.getActorId())) throw new IllegalArgumentException("演员已存在，请使用添加出场");
+        TimelineTrack track = attach(model,registry,actor,position,upright(rotation),true);
+        applyAppearanceFeedback(model, track, actor.getActorId(), model.getCurrentTime());
+        return track;
     }
 
     /**
-     * Panel / world "放置": create a new spawn at the playhead.
-     * Does not modify existing spawn or transform clips. Overlapping spawn ranges are rejected.
+     * Add a new spawn appearance. Does not modify existing spawn or transform clips.
+     * Overlapping playhead times auto-append after the blocking range with explicit feedback.
      */
     public static TimelineTrack place(TimelineModel model, ActorRegistry registry, Actor actor,
                                       Vector3f position, Vector3f rotation) {
@@ -54,10 +74,38 @@ public final class ActorPlacementEditing {
             throw new IllegalArgumentException("演员已变化");
         if (!position.isFinite()) throw new IllegalArgumentException("演员位置无效");
         Vector3f facing = upright(rotation);
+        float playhead = model.getCurrentTime();
+        TimelineTrack track;
         if (ActorUsageQuery.findTimelineTracksUsingActor(model, actor.getActorId()).isEmpty()) {
-            return attach(model, registry, actor, position, facing, false);
+            track = attach(model, registry, actor, position, facing, false);
+            applyAppearanceFeedback(model, track, actor.getActorId(), playhead);
+            return track;
         }
         return addSpawnAppearance(model, registry, actor, position, facing);
+    }
+
+    /** Seek playhead, select new spawn wrapper, and record a success notice (Scheme A). */
+    static void applyAppearanceFeedback(TimelineModel model, TimelineTrack owner, UUID actorId, float requestedPlayhead) {
+        if (model == null || owner == null || actorId == null) return;
+        var payload = owner.getActorTrackPayload();
+        if (payload == null || payload.getClips().isEmpty()) return;
+        EntitySpawnClip newest = null;
+        for (var clip : payload.getClips()) {
+            if (clip instanceof EntitySpawnClip spawn) {
+                if (newest == null || spawn.getStartTime() >= newest.getStartTime()) newest = spawn;
+            }
+        }
+        if (newest == null) return;
+        float start = newest.getStartTime();
+        model.setCurrentTime(start);
+        var wrapper = newest.getTimelineClip();
+        if (wrapper != null && owner.getClips().contains(wrapper)) model.selectItem(wrapper, false);
+        int totalSec = Math.max(0, (int) Math.floor(start));
+        String msg = String.format("已在 %02d:%02d 添加演员出场", totalSec / 60, totalSec % 60);
+        if (Float.isFinite(requestedPlayhead) && Math.abs(start - requestedPlayhead) > 1e-3f) {
+            msg = String.format("已在 %02d:%02d 添加演员出场（播放头占用，已自动追加）", totalSec / 60, totalSec % 60);
+        }
+        reportSuccess(actorId, msg);
     }
 
     private static TimelineTrack attach(TimelineModel model,ActorRegistry registry,Actor actor,Vector3f position,Vector3f rotation,boolean createActor) {
@@ -108,7 +156,8 @@ public final class ActorPlacementEditing {
         var payload = owner.getActorTrackPayload();
         if (payload == null) throw new IllegalArgumentException("演员轨道无效");
         float duration = EntitySpawnClip.DEFAULT_DURATION_SECONDS;
-        float start = nextFreeSpawnStart(payload, model.getCurrentTime(), duration);
+        float playhead = model.getCurrentTime();
+        float start = nextFreeSpawnStart(payload, playhead, duration);
         float end = start + duration;
         var spawn = new EntitySpawnClip("Spawn", start, end);
         spawn.setPosition(position.x, position.y, position.z);
@@ -135,27 +184,28 @@ public final class ActorPlacementEditing {
             if (!payload.getClips().contains(spawn)) payload.addClip(spawn);
             if (!owner.getClips().contains(wrapper)) owner.addClip(wrapper);
         }));
-        reportFailure(actor.getActorId(), "");
+        applyAppearanceFeedback(model, owner, actor.getActorId(), playhead);
         return owner;
     }
 
-    /** Half-open style: adjacent [a,b] then [b,c] is allowed; interior overlap is not. */
+    /** Half-open style: adjacent [a,b] then [b,c] is allowed; interior overlap is not.
+     * Muted spawns still occupy time so mute cannot bypass conflict detection. */
     static boolean spawnRangeOverlaps(ActorTrack payload, float start, float end, EntitySpawnClip excluded) {
         for (var clip : payload.getClips()) {
-            if (!(clip instanceof EntitySpawnClip spawn) || spawn == excluded || spawn.isMuted()) continue;
+            if (!(clip instanceof EntitySpawnClip spawn) || spawn == excluded) continue;
             if (start < spawn.getEndTime() && spawn.getStartTime() < end) return true;
         }
         return false;
     }
 
-    /** If playhead sits inside/over an existing spawn, append after the blocking range(s). */
+    /** If playhead sits inside/over an existing spawn (including muted), append after the blocking range(s). */
     static float nextFreeSpawnStart(ActorTrack payload, float playhead, float duration) {
         float start = playhead;
         for (int i = 0; i < 64; i++) {
             float end = start + duration;
             EntitySpawnClip blocker = null;
             for (var clip : payload.getClips()) {
-                if (!(clip instanceof EntitySpawnClip spawn) || spawn.isMuted()) continue;
+                if (!(clip instanceof EntitySpawnClip spawn)) continue;
                 if (start < spawn.getEndTime() && spawn.getStartTime() < end) {
                     if (blocker == null || spawn.getEndTime() > blocker.getEndTime()) blocker = spawn;
                 }

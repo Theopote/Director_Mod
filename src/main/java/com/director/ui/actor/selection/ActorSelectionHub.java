@@ -195,40 +195,60 @@ public final class ActorSelectionHub {
     public static void clearSelection() {
         cancelPlace();
         com.director.ui.actor.pose.ActorAnimationEditingLifecycle.cancelTransientWork();
+        clearIdentitySelectionPreservingPlace();
+    }
+
+    /**
+     * Clears actor identity / gizmo / bone selection without cancelling PLACE mode.
+     * Used by {@link #clearSelection()} after {@link #cancelPlace()}.
+     */
+    public static void clearIdentitySelectionPreservingPlace() {
         com.director.ui.actor.pose.ActorKeyframeSelection.getInstance().clear();
         com.director.ui.actor.pose.ActorBonePropertiesPanel.cancelNumericDraft();
         TimelineModel model = DirectorServices.get().containerTimeline().getTimelineModel();
         if (model != null) {
-            // 清空 Timeline 选择
             model.clearSelection();
         }
 
         SelectionManager selectionManager = DirectorServices.get().uiSelection();
         selectionManager.clearSelection();
 
-        // 清除方块选区（Minecraft 世界中的选区）
         try {
             DirectorServices.get().selection().clearSelection();
         } catch (Exception e) {
             LOGGER.debug("[ActorSelectionHub] 清除方块选区失败（可能不在客户端）: {}", e.getMessage());
         }
 
-        ActorGizmoController gizmoController = ActorGizmoController.getInstance();
-        gizmoController.clearTarget();
-
-        com.director.ui.actor.lookat.ActorLookAtGizmoController lookAtController =
-                com.director.ui.actor.lookat.ActorLookAtGizmoController.getInstance();
-        lookAtController.clearTarget();
-
+        ActorGizmoController.getInstance().clearTarget();
+        com.director.ui.actor.lookat.ActorLookAtGizmoController.getInstance().clearTarget();
         com.director.ui.actor.pose.ActorBoneSelectionController.getInstance().deactivate();
-
-        // 清除 LookAt 选择上下文
         com.director.ui.actor.lookat.ActorLookAtSelectionContext.setActiveLookAtClip(null);
-
-        // 清除当前选中的 Actor ID
         currentActorId = null;
+        LOGGER.debug("[ActorSelectionHub] 已清除 Actor 身份选择（保留 PLACE）");
+    }
 
-        LOGGER.debug("[ActorSelectionHub] 已清除 Actor 选择和方块选区");
+    /**
+     * Drop Hub/SM identity for {@code actorId} only. Does not cancel PLACE for another pending actor,
+     * and does not deactivate bone/gizmo state owned by a different actor (UX1-R1-F01/F02).
+     */
+    public static void dropSelectedActorIf(UUID actorId) {
+        if (actorId == null || !actorId.equals(currentActorId)) return;
+        TimelineModel model = DirectorServices.get().containerTimeline().getTimelineModel();
+        if (model != null) model.clearSelection();
+        SelectionManager sm = DirectorServices.get().uiSelection();
+        if (actorId.equals(sm.getSelectedActorId())) sm.clearSelection();
+        try {
+            DirectorServices.get().selection().clearSelection();
+        } catch (Exception e) {
+            LOGGER.debug("[ActorSelectionHub] 清除方块选区失败: {}", e.getMessage());
+        }
+        ActorGizmoController gizmo = ActorGizmoController.getInstance();
+        if (actorId.equals(gizmo.getTargetActorId())) gizmo.clearTarget();
+        var lookAt = com.director.ui.actor.lookat.ActorLookAtGizmoController.getInstance();
+        if (actorId.equals(lookAt.getTargetActorId())) lookAt.clearTarget();
+        var boneSel = com.director.ui.actor.pose.ActorBoneSelectionController.getInstance();
+        if (actorId.equals(boneSel.getActorId())) boneSel.deactivate();
+        currentActorId = null;
     }
 
     // =========================================================

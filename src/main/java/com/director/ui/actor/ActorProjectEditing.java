@@ -102,6 +102,29 @@ public final class ActorProjectEditing {
     }
 
     /**
+     * Create actor identity in the registry only — no timeline track or spawn.
+     * Use {@link com.director.ui.actor.placement.ActorPlacementEditing#place} / create+place for staging.
+     */
+    public static Actor createIdentity(TimelineModel model, ActorRegistry registry, Actor actor) {
+        editing(model, registry);
+        if (actor == null) throw new IllegalArgumentException("演员无效");
+        if (registry.contains(actor.getActorId())) throw new IllegalArgumentException("演员已存在");
+        TimelineCommandBridge.execute(new StateChangeCommand(model, "Create actor identity", () -> {
+            current(registry);
+            if (registry.getActor(actor.getActorId()).orElse(null) != actor) {
+                throw new IllegalArgumentException("演员身份已变化");
+            }
+            registry.removeActor(actor.getActorId());
+            ActorRegistryManager.saveImmediately();
+        }, () -> {
+            current(registry);
+            if (!registry.addActorIfAbsent(actor)) throw new IllegalArgumentException("演员身份冲突");
+            if (!ActorRegistryManager.saveImmediately()) ActorRegistryManager.scheduleSave();
+        }));
+        return actor;
+    }
+
+    /**
      * Clone {@code source} into a new registry Actor (new UUID). Does not create a timeline track;
      * the caller can place the clone separately so two identical-looking people can coexist.
      */

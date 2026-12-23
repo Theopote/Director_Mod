@@ -231,15 +231,16 @@ class Phase28UX1R1SelectionConsistencyTest {
         assertTrue(fires.get() - baseline < 40, "listener storm: " + (fires.get() - baseline));
     }
 
-    /** R1-T14: clear selection drops old inspection. */
+    /** R1-T14: Hub clearSelection → SM PROJECT → wireUiSelection clears inspection (no manual pcs.clear). */
     @Test void r1t14_clearSelectionDropsInspection() {
         Actor a = placeActor("A");
         ActorSelectionHub.selectActor(a.getActorId());
         pcs.inspectActorObject(a);
+        assertSame(a, pcs.getActorInspection());
         ActorSelectionHub.clearSelection();
-        pcs.clear();
-        assertNull(pcs.getActorInspection());
         assertNull(ActorSelectionHub.getSelectedActorId());
+        assertNull(DirectorServices.get().uiSelection().getSelectedActorId());
+        assertNull(pcs.getActorInspection());
     }
 
     /** R1-T15: ESC / ToolCommandsImpl.clearSelection cancels PLACE. */

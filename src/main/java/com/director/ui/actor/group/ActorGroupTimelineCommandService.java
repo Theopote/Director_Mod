@@ -356,32 +356,114 @@ public final class ActorGroupTimelineCommandService {
         return changes.size();
     }
 
+    /**
+     * Group "add appearance" at camera — same semantics as solo {@code ActorPlacementEditing.place}
+     * (always new spawn / auto-append). Does not rewrite existing spawns.
+     */
     public int placeGroupAtCamera(ActorGroup group) {
         MinecraftClient client = MinecraftClient.getInstance();
         TimelineModel model = DirectorServices.get().containerTimeline().getTimelineModel();
         if (client == null || client.world == null || model == null) return 0;
         CameraSample camera = CameraAccessor.sampleFromGameCamera(client);
         if (camera == null) return 0;
-        // Formation facing uses camera yaw only; members stay upright (pitch = 0).
-        return placeGroup(model, group, new Vec3d(camera.position().x, camera.position().y, camera.position().z), camera.yaw(), 0f);
+        return placeGroupAppearances(model, group,
+                new Vec3d(camera.position().x, camera.position().y, camera.position().z), camera.yaw());
     }
 
-    int placeGroup(TimelineModel model, ActorGroup group, Vec3d base, float yaw, float pitch) {
+    /** Group "adjust position" at camera — rewrite current spawn under playhead only. */
+    public int relocateGroupAtCamera(ActorGroup group) {
+        MinecraftClient client = MinecraftClient.getInstance();
+        TimelineModel model = DirectorServices.get().containerTimeline().getTimelineModel();
+        if (client == null || client.world == null || model == null) return 0;
+        CameraSample camera = CameraAccessor.sampleFromGameCamera(client);
+        if (camera == null) return 0;
+        return relocateGroup(model, group,
+                new Vec3d(camera.position().x, camera.position().y, camera.position().z), camera.yaw());
+    }
+
+    /**
+     * Add appearances for eligible members via {@link com.director.ui.actor.placement.ActorPlacementEditing#place}.
+     * Partial failure: successful members keep their new spawns; failed members are skipped (count returned).
+     */
+    public int placeGroupAppearances(TimelineModel model, ActorGroup group, Vec3d base, float yaw) {
+        Preview preview = previewAddAppearance(model, group);
+        if (!preview.canExecute() || base == null || !Double.isFinite(base.x) || !Double.isFinite(base.y)
+                || !Double.isFinite(base.z) || !Float.isFinite(yaw)) return 0;
+        var positions = placementPositions(model, group, preview.eligible(), base, yaw);
+        var registry = ActorRegistryManager.getInstance();
+        int placed = 0;
+        for (UUID id : preview.eligible()) {
+            var actor = registry.getActor(id).orElse(null);
+            if (actor == null) continue;
+            var formation = positions.stream().filter(p -> p.actorId().equals(id)).findFirst().orElse(null);
+            if (formation == null) continue;
+            var position = formation.position();
+            try {
+                com.director.ui.actor.placement.ActorPlacementEditing.place(model, registry, actor,
+                        new Vector3f((float) position.x, (float) position.y, (float) position.z),
+                        new Vector3f(formation.yaw(), 0f, 0f));
+                placed++;
+            } catch (IllegalArgumentException ignored) {
+                // Partial failure: keep successful members; skip this one.
+            }
+        }
+        return placed;
+    }
+
+    /** Legacy rewrite-at-playhead group placement (adjust position). */
+    int relocateGroup(TimelineModel model, ActorGroup group, Vec3d base, float yaw) {
         Preview preview = previewPlacement(model, group);
         if (!preview.canExecute() || base == null || !Double.isFinite(base.x) || !Double.isFinite(base.y)
-                || !Double.isFinite(base.z) || !Float.isFinite(yaw) || !Float.isFinite(pitch)) return 0;
-        // Placement never tilts actors vertically — only yaw is meaningful for formation facing.
+                || !Double.isFinite(base.z) || !Float.isFinite(yaw)) return 0;
         final float uprightPitch = 0f;
         var positions = placementPositions(model, group, preview.eligible(), base, yaw);
         float time = model.getCurrentTime();
         List<ActorGroupEditCommand.Change> changes = new ArrayList<>();
         for (UUID id : preview.eligible()) {
             var track = resolveTrack(model, id);
+            if (track == null) continue;
             var payload = track.getActorTrackPayload();
             var formation = positions.stream().filter(p -> p.actorId().equals(id)).findFirst().orElseThrow();
             var position = formation.position();
             EntitySpawnClip existing = findSpawnClipAt(payload, time);
-            EntitySpawnClip clip = existing == null ? new EntitySpawnClip("Spawn", time, time + DEFAULT_SPAWN_CLIP_DURATION) : existing;
+            if (existing == null) continue; // relocate never creates
+            EntitySpawnClip clip = existing;
+            Vector3f beforePosition = new Vector3f(clip.getPosition());
+            float beforeYaw = clip.getYawDeg(), beforePitch = clip.getPitchDeg();
+            changes.add(new ActorGroupEditCommand.Change(() -> {
+                clip.setPosition(beforePosition.x, beforePosition.y, beforePosition.z);
+                clip.setYawDeg(beforeYaw); clip.setPitchDeg(beforePitch);
+            }, () -> {
+                clip.setPosition((float) position.x, (float) position.y, (float) position.z);
+                clip.setYawDeg(formation.yaw()); clip.setPitchDeg(uprightPitch);
+            }));
+        }
+        if (changes.isEmpty()) return 0;
+        ActorGroupEditCommand.execute(model, "Relocate actor group", changes);
+        return changes.size();
+    }
+
+    /**
+     * Package/test hybrid: rewrite spawn under playhead when present, otherwise create.
+     * Product UI uses {@link #placeGroupAtCamera} (add appearance) and {@link #relocateGroupAtCamera}.
+     */
+    int placeGroup(TimelineModel model, ActorGroup group, Vec3d base, float yaw, float pitch) {
+        Preview preview = previewPlacement(model, group);
+        if (!preview.canExecute() || base == null || !Double.isFinite(base.x) || !Double.isFinite(base.y)
+                || !Double.isFinite(base.z) || !Float.isFinite(yaw) || !Float.isFinite(pitch)) return 0;
+        final float uprightPitch = 0f;
+        var positions = placementPositions(model, group, preview.eligible(), base, yaw);
+        float time = model.getCurrentTime();
+        List<ActorGroupEditCommand.Change> changes = new ArrayList<>();
+        for (UUID id : preview.eligible()) {
+            var track = resolveTrack(model, id);
+            if (track == null) continue;
+            var payload = track.getActorTrackPayload();
+            var formation = positions.stream().filter(p -> p.actorId().equals(id)).findFirst().orElseThrow();
+            var position = formation.position();
+            EntitySpawnClip existing = findSpawnClipAt(payload, time);
+            EntitySpawnClip clip = existing == null
+                    ? new EntitySpawnClip("Spawn", time, time + DEFAULT_SPAWN_CLIP_DURATION) : existing;
             Vector3f beforePosition = new Vector3f(clip.getPosition());
             float beforeYaw = clip.getYawDeg(), beforePitch = clip.getPitchDeg();
             var previousWrapper = clip.getTimelineClip();
@@ -394,7 +476,7 @@ public final class ActorGroupTimelineCommandService {
                 if (addedWrapper) track.removeClip(wrapper);
                 if (previousWrapper == null) clip.setTimelineClip(null);
             }, () -> {
-                clip.setPosition((float)position.x, (float)position.y, (float)position.z);
+                clip.setPosition((float) position.x, (float) position.y, (float) position.z);
                 clip.setYawDeg(formation.yaw()); clip.setPitchDeg(uprightPitch);
                 if (existing == null && !payload.getClips().contains(clip)) payload.addClip(clip);
                 clip.setTimelineClip(wrapper);
@@ -405,6 +487,38 @@ public final class ActorGroupTimelineCommandService {
         return changes.size();
     }
 
+    /** Members that can receive a new appearance (track optional — place attaches). */
+    public Preview previewAddAppearance(TimelineModel model, ActorGroup group) {
+        if (model == null || group == null || group.size() == 0)
+            return new Preview(List.of(), List.of(), "no_members", 0);
+        if (model.isPlaying() || model.isScrubbing())
+            return new Preview(List.of(), List.of(), "pause_required", 0);
+        List<UUID> eligible = new ArrayList<>();
+        List<SkippedMember> skipped = new ArrayList<>();
+        var registry = ActorRegistryManager.getInstance();
+        for (UUID id : group.getActorIds()) {
+            var actor = registry.getActor(id).orElse(null);
+            if (actor == null) {
+                skipped.add(new SkippedMember(id, SkipReason.MISSING_ACTOR));
+                continue;
+            }
+            long trackCount = model.getAllTracks().stream().filter(t -> t.getActorTrackPayload() != null
+                    && t.getActorTrackPayload().getActorRef() != null
+                    && id.equals(t.getActorTrackPayload().getActorRef().getActorId())).count();
+            if (trackCount > 1) {
+                skipped.add(new SkippedMember(id, SkipReason.AMBIGUOUS_TRACK));
+                continue;
+            }
+            var track = resolveTrack(model, id);
+            if (track != null && (track.isLocked() || track.isMuted())) {
+                skipped.add(new SkippedMember(id, track.isLocked() ? SkipReason.LOCKED : SkipReason.MUTED));
+                continue;
+            }
+            eligible.add(id);
+        }
+        return new Preview(eligible, skipped, null, 0);
+    }
+
     private List<ActorGroupController.FormationPosition> placementPositions(TimelineModel model, ActorGroup group,
             List<UUID> members, Vec3d base, float yaw) {
         if (group.getFormationType() != ActorGroup.FormationType.FREE)
@@ -412,7 +526,9 @@ public final class ActorGroupTimelineCommandService {
         // Keep existing offsets relative to the first placed, eligible member.
         var spawns = new java.util.LinkedHashMap<UUID, EntitySpawnClip>();
         for (UUID id : members) {
-            var spawn = findSpawnClipAt(Objects.requireNonNull(resolveTrack(model, id)).getActorTrackPayload(), model.getCurrentTime());
+            var track = resolveTrack(model, id);
+            if (track == null || track.getActorTrackPayload() == null) continue;
+            var spawn = findSpawnClipAt(track.getActorTrackPayload(), model.getCurrentTime());
             if (spawn != null) spawns.put(id, spawn);
         }
         Vector3f anchor = spawns.isEmpty() ? new Vector3f() : new Vector3f(spawns.values().iterator().next().getPosition());

@@ -3,10 +3,13 @@ package com.director.ui.actor;
 import com.director.actor.*;
 import com.director.actor.preview.ActorPreviewManager;
 import com.director.actor.skin.ActorSkinTextureManager;
+import com.director.core.DirectorServices;
 import com.director.timeline.model.TimelineModel;
 import com.director.ui.actor.selection.ActorSelectionHub;
 import com.director.ui.properties.PropertyContextService;
+import com.director.ui.selection.SelectionType;
 import com.director.ui.timeline.commands.*;
+import com.director.ui.tools.ToolRegistry;
 import java.util.UUID;
 
 /** All actor browser deletion entries share the same history and preview cleanup. */
@@ -18,9 +21,7 @@ public final class ActorDeletionService {
         // Preference for Undo restore only — execute/redo cleanup must re-read live Hub/PCS state.
         boolean restoreSelectionOnUndo = id.equals(ActorSelectionHub.getSelectedActorId());
         var actor = registry.getActor(id).orElseThrow();
-        com.director.ui.actor.pose.ActorAnimationEditingLifecycle.cancelTransientWork();
-        var gizmo = com.director.ui.actor.gizmo.ActorGizmoController.getInstance();
-        if (gizmo.isDragging()) gizmo.cancelGizmoDrag();
+        cancelEditingSideEffectsOwnedBy(id);
         TimelineCommandBridge.execute(new DeleteActorCommand(model, registry, id, deleted -> {
             ActorPreviewManager.getInstance().removePreview(id);
             ActorSkinTextureManager.invalidate(id);
@@ -37,24 +38,46 @@ public final class ActorDeletionService {
     }
 
     /**
+     * Only cancel drafts / gizmo drags owned by the deleted actor (UX1-R1-F01).
+     * Deleting A must not wipe B's pose draft or transform drag.
+     */
+    static void cancelEditingSideEffectsOwnedBy(UUID id) {
+        if (id == null) return;
+        var boneGizmo = com.director.ui.actor.pose.ActorBoneGizmoController.getInstance();
+        var boneSel = com.director.ui.actor.pose.ActorBoneSelectionController.getInstance();
+        var lookAt = com.director.ui.actor.lookat.ActorLookAtGizmoController.getInstance();
+        var transformGizmo = com.director.ui.actor.gizmo.ActorGizmoController.getInstance();
+        boolean ownsBone = id.equals(boneGizmo.getActorId()) || id.equals(boneSel.getActorId());
+        boolean ownsLookAt = id.equals(lookAt.getTargetActorId());
+        boolean ownsTransform = id.equals(transformGizmo.getTargetActorId());
+        if (ownsBone || ownsLookAt) {
+            com.director.ui.actor.pose.ActorAnimationEditingLifecycle.cancelTransientWork();
+        }
+        if (ownsTransform && transformGizmo.isDragging()) {
+            transformGizmo.cancelGizmoDrag();
+        }
+    }
+
+    /**
      * Cleanup uses Hub/PCS state at the moment of execute/redo — not flags captured at command creation.
      * Deleting A must not clear B's selection, PLACE mode, or unrelated inspection.
      */
     static void clearUiStateForDeletedActor(UUID id) {
         boolean selected = id.equals(ActorSelectionHub.getSelectedActorId());
-        boolean placing = ActorSelectionHub.isPlacingActor()
+        boolean placingDeleted = ActorSelectionHub.isPlacingActor()
                 && ActorSelectionHub.getPendingActor() != null
                 && id.equals(ActorSelectionHub.getPendingActor().getActorId());
         Object inspection = PropertyContextService.get().getActorInspection();
         boolean inspecting = inspection instanceof Actor a && id.equals(a.getActorId());
 
+        if (placingDeleted) {
+            ActorSelectionHub.cancelPlace();
+        }
         if (selected) {
-            ActorSelectionHub.clearSelection();
+            // Preserve PLACE for a different pending actor (selected A + placing B).
+            ActorSelectionHub.dropSelectedActorIf(id);
             PropertyContextService.get().clear();
             return;
-        }
-        if (placing) {
-            ActorSelectionHub.cancelPlace();
         }
         if (inspecting) {
             PropertyContextService.get().dropActorInspectionIfMatches(id);
@@ -63,23 +86,41 @@ public final class ActorDeletionService {
 
     /**
      * Undo may restore the deleted actor's selection when nothing else is active.
-     * Must not steal a later active selection or another actor's PLACE mode.
+     * Must not steal a later active selection, PLACE, or non-actor property context (UX1-R1-F03).
      */
     static void restoreUiStateAfterUndo(ActorRegistry registry, UUID id, Actor fallback,
                                         boolean restoreSelectionOnUndo) {
+        if (!restoreSelectionOnUndo) return;
         UUID current = ActorSelectionHub.getSelectedActorId();
         boolean placingOther = ActorSelectionHub.isPlacingActor()
                 && ActorSelectionHub.getPendingActor() != null
                 && !id.equals(ActorSelectionHub.getPendingActor().getActorId());
         if (placingOther) return;
+        if (current != null && !id.equals(current)) return;
+        if (current == null && hasCompetingNonActorEditContext()) return;
         Actor live = registry.getActor(id).orElse(fallback);
         if (current == null) {
-            if (restoreSelectionOnUndo) {
-                ActorSelectionHub.selectActor(id);
-                PropertyContextService.get().inspectActorObject(live);
-            }
-        } else if (id.equals(current)) {
+            ActorSelectionHub.selectActor(id);
+            PropertyContextService.get().inspectActorObject(live);
+        } else {
             PropertyContextService.get().inspectActorObject(live);
         }
+    }
+
+    /** Camera / light / timeline / group contexts that must not be overwritten by Undo restore. */
+    static boolean hasCompetingNonActorEditContext() {
+        var sm = DirectorServices.get().uiSelection();
+        SelectionType t = sm.getSelectionType();
+        if (t == SelectionType.TRACK || t == SelectionType.CLIP || t == SelectionType.KEYFRAME
+                || t == SelectionType.LIGHT) {
+            return true;
+        }
+        Object inspection = PropertyContextService.get().getActorInspection();
+        if (inspection instanceof ActorGroup) return true;
+        if (ToolRegistry.get().hasNonSelectionActiveTool()) {
+            String toolId = ToolRegistry.get().getActiveNonSelectionToolId();
+            if (toolId != null && !ToolRegistry.isActorToolId(toolId)) return true;
+        }
+        return false;
     }
 }

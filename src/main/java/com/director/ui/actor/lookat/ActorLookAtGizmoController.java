@@ -89,6 +89,11 @@ public final class ActorLookAtGizmoController {
         this.targetActorId = null;
     }
 
+    /** Current LookAt / creation target actor, or null. */
+    public UUID getTargetActorId() {
+        return targetActorId;
+    }
+
     // =========================================================
     // Update Loop（每帧调用）
     // =========================================================

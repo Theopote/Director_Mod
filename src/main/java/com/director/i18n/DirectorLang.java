@@ -1435,6 +1435,8 @@ public final class DirectorLang {
                 public static final String SAVE = "gui.director.properties.adapter.actor.common.save";
                 public static final String EDIT = "gui.director.properties.adapter.actor.common.edit";
                 public static final String PLACE = "gui.director.properties.adapter.actor.common.place";
+                public static final String ADD_APPEARANCE = "gui.director.properties.adapter.actor.common.add_appearance";
+                public static final String RELOCATE = "gui.director.properties.adapter.actor.common.relocate";
                 public static final String CLONE = "gui.director.properties.adapter.actor.common.clone";
                 public static final String NONE = "gui.director.properties.adapter.actor.common.none";
                 public static final String DURATION = "gui.director.properties.adapter.actor.common.duration";
@@ -1696,12 +1698,16 @@ public final class DirectorLang {
                 public static final String CREATE_ACTION_CLIPS = "gui.director.properties.adapter.actor.project.create_action_clips";
                 public static final String COPY_SELECTED_ROUTE = "gui.director.properties.adapter.actor.project.copy_selected_route";
                 public static final String PLACE_GROUP_AT_CAMERA = "gui.director.properties.adapter.actor.project.place_group_at_camera";
+                public static final String ADD_GROUP_APPEARANCE = "gui.director.properties.adapter.actor.project.add_group_appearance";
+                public static final String RELOCATE_GROUP_AT_CAMERA = "gui.director.properties.adapter.actor.project.relocate_group_at_camera";
                 public static final String DELETE_GROUP = "gui.director.properties.adapter.actor.project.delete_group";
                 public static final String ACTOR_PROPERTIES = "gui.director.properties.adapter.actor.project.actor_properties";
                 public static final String FOCUS_IN_WORLD = "gui.director.properties.adapter.actor.project.focus_in_world";
                 public static final String PLACE_AT_CAMERA = "gui.director.properties.adapter.actor.project.place_at_camera";
+                public static final String RELOCATE_AT_CAMERA = "gui.director.properties.adapter.actor.project.relocate_at_camera";
                 public static final String DELETE_ACTOR = "gui.director.properties.adapter.actor.project.delete_actor";
                 public static final String PLACE_TIP = "gui.director.properties.adapter.actor.project.place_tip";
+                public static final String ADD_APPEARANCE_TIP = "gui.director.properties.adapter.actor.project.add_appearance_tip";
                 public static final String GROUPS_SECTION = "gui.director.properties.adapter.actor.project.groups_section";
                 public static final String NO_GROUPS_HINT = "gui.director.properties.adapter.actor.project.no_groups_hint";
                 public static final String POPUP_CREATE = "gui.director.properties.adapter.actor.project.popup_create";
