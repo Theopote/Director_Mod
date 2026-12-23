@@ -15,6 +15,11 @@ public final class ActorDeletionService {
     public static void delete(TimelineModel model, ActorRegistry registry, UUID id) {
         if (model == null || id == null || !registry.contains(id)) return;
         boolean selected = id.equals(ActorSelectionHub.getSelectedActorId());
+        boolean placing = ActorSelectionHub.isPlacingActor()
+                && ActorSelectionHub.getPendingActor() != null
+                && id.equals(ActorSelectionHub.getPendingActor().getActorId());
+        Object inspection = PropertyContextService.get().getActorInspection();
+        boolean inspecting = inspection instanceof Actor a && id.equals(a.getActorId());
         var actor = registry.getActor(id).orElseThrow();
         com.director.ui.actor.pose.ActorAnimationEditingLifecycle.cancelTransientWork();
         var gizmo = com.director.ui.actor.gizmo.ActorGizmoController.getInstance();
@@ -22,12 +27,12 @@ public final class ActorDeletionService {
         TimelineCommandBridge.execute(new DeleteActorCommand(model, registry, id, deleted -> {
             ActorPreviewManager.getInstance().removePreview(id);
             ActorSkinTextureManager.invalidate(id);
-            if (selected) {
-                if (deleted) ActorSelectionHub.clearSelection();
-                else {
-                    ActorSelectionHub.selectActor(id);
-                    PropertyContextService.get().inspectActorObject(actor);
-                }
+            if (deleted) {
+                if (selected || placing) ActorSelectionHub.clearSelection();
+                if (selected || placing || inspecting) PropertyContextService.get().clear();
+            } else if (selected) {
+                ActorSelectionHub.selectActor(id);
+                PropertyContextService.get().inspectActorObject(actor);
             }
             if (!ActorRegistryManager.saveImmediately()) {
                 org.slf4j.LoggerFactory.getLogger(ActorDeletionService.class)

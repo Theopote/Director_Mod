@@ -189,13 +189,13 @@ Actors 面板 Tab 承载：工程列表、动画工作台、路径库、诊断�
 
 | ID | 级 | 类型 | 摘要 | 路径/方法 | 触发 | 证据 |
 |---|---|---|---|---|---|---|
-| UX0-P1-01 | P1 | WORKFLOW | TransformClip 无法从 UI 创建 | `ActorTrackClipAuthoringService.openTransformInspector`；无生产 `new EntityTransformClip` | 菜单 Transform | CODE |
-| UX0-P1-02 | P1 | WORKFLOW | 克隆不形成可编排分身（无轨） | `ActorProjectEditing.cloneActor` | 克隆后期望分轨表演 | CODE |
+| UX0-P1-01 | P1→**复审降级** | WORKFLOW | TransformClip 无 UI 创建 | 先评估与 Spawn 根关键帧是否重复；勿盲目加 UI | 菜单 Transform | 产品复审：非必补功能 |
+| UX0-P1-02 | P1→**复审非缺陷** | WORKFLOW | 克隆不建轨道 | 允许先创建身份后编排；克隆≠强制出场 | cloneActor | 产品复审：角色资源模型 |
 | UX0-P1-03 | P1→**缓解** | FUNCTION | 导出跳过 JointSeam（曾标高风险） | 同左 | 弯曲肢导出 | **f91d0f9 真机未复现异常**；保留认知，组放置等回归 |
 | UX-P01 | P2 | WORKFLOW | 自动追加无反馈，易误判失败并重复放置 | `nextFreeSpawnStart` / `addSpawnAppearance` | 播放头在旧 Spawn 上点放置 | CODE；真机连点日志 |
 | UX-P02 | P3 | FUNCTION | 空闲搜索最多 64 次 | `nextFreeSpawnStart` | 密集阻塞段 | CODE |
 | UX-P03 | P2 | STATE | 静音 Spawn 不参与重叠；unmute 后冲突 | `spawnRangeOverlaps` / `findSpawnClipAt` | 静音后放置再 unmute | CODE |
-| UX-P04 | P2 | FUNCTION | 放置半开 vs 运行时闭区间 | `spawnRangeOverlaps` vs `findSpawnClipAt` | 交界时刻 | CODE：交界 **last-wins 单激活** |
+| UX-P04 | P2→**边界回归** | FUNCTION | Spawn 首尾相接 | last-wins 单激活已核实；降为边界测试 | 交界时刻 | 产品复审 |
 | UX-P05 | P2 | WORKFLOW | 组放置改写当前 Spawn，与单人 place 不一致 | `ActorGroupTimelineCommandService.placeGroup` | 组放置到相机 | CODE |
 | UX-P06 | P2 | WORKFLOW | 追加后播放头不跟随，当前帧看不到新出场 | `place` 不 `setCurrentTime` | 自动追加后 | CODE |
 | UX0-P2-01 | P2 | STATE/UI | LookAt 双存储 | Gizmo session vs track LookAt vs spawn intervals | 创建注视 | CODE |

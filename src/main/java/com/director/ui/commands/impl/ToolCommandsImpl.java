@@ -64,6 +64,9 @@ public final class ToolCommandsImpl implements ToolCommands {
 
     @Override
     public void clearSelection() {
+        if (com.director.ui.actor.selection.ActorSelectionHub.isPlacingActor()) {
+            com.director.ui.actor.selection.ActorSelectionHub.cancelPlace();
+        }
         var selection = DirectorServices.get().selection();
         var tool = selection.getCurrentTool();
         if (tool != null) tool.clearSelection();

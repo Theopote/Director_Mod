@@ -66,6 +66,10 @@ public final class PropertyContextService {
                         com.director.ui.lighting.PointLightController.get().inspectTimeline();
                 } else if (t == SelectionType.LIGHT) {
                     svc.onWorldSelectionChanged(uiSelection.getSelectionPayload());
+                } else if (t == SelectionType.ACTOR) {
+                    // Identity selection must not wipe actorInspection (Hub selectActor used to
+                    // land here via the catch-all and clear inspectActorObject).
+                    svc.onActorIdentitySelectionChanged();
                 } else {
                     svc.onTimelineSelectionChanged(null);
                 }
@@ -208,9 +212,17 @@ public final class PropertyContextService {
         cleared = false;
     }
 
-    /** 世界 / Actor / Container 选中变化时调用（预留） */
+    /** 世界 / 灯光等选中变化时调用（会清除演员身份检查上下文） */
     public void onWorldSelectionChanged(Object selection) {
         actorInspection=null;
+        cleared = false;
+    }
+
+    /**
+     * UI {@link SelectionType#ACTOR} identity selection.
+     * Does not clear {@link #actorInspection}; properties prefer explicit inspect or SM actor fallback.
+     */
+    public void onActorIdentitySelectionChanged() {
         cleared = false;
     }
 
