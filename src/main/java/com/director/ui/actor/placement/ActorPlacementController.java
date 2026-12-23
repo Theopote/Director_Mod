@@ -389,12 +389,12 @@ public final class ActorPlacementController {
         try {
             String uniqueName=generateUniqueActorName(pendingActor.getName(),actorRegistry,timelineModel);
             pendingActor.setName(uniqueName);
-            var cameraSample=CameraAccessor.sampleFromGameCamera(client);
-            if(cameraSample==null) {cancelPlacement();return;}
             Actor actor=pendingActor;
+            // Initial spawn orientation is identity (yaw/pitch/roll = 0). Preview may still
+            // follow the camera while aiming; committed rotation must not inherit camera look.
             var owner=ActorPlacementEditing.create(timelineModel,actorRegistry,actor,
                     new org.joml.Vector3f((float)position.x,(float)position.y,(float)position.z),
-                    new org.joml.Vector3f(cameraSample.yaw(),cameraSample.pitch(),0));
+                    new org.joml.Vector3f(0f, 0f, 0f));
             timelineModel.selectItem(owner,false);
             // 7. 清理临时预览实体（使用 ActorPreviewManager）
             ActorPreviewManager previewManager = ActorPreviewManager.getInstance();
