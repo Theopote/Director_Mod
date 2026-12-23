@@ -142,7 +142,15 @@
 | T12–T13、T20 | PARTIAL_CONTRACT |
 | 布局窄屏/色条 | MANUAL_REQUIRED |
 
-全量构建结果见第 12 节（完成后填写）。
+```
+.\gradlew.bat test build --rerun-tasks
+BUILD SUCCESSFUL
+tests = 3318
+failures = 0
+skipped = 3
+```
+
+专项 `Phase28UX3ActorTimelinePropertyTest`：20/20 通过。
 
 ---
 
