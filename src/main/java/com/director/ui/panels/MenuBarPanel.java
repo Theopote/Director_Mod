@@ -148,16 +148,33 @@ public class MenuBarPanel extends AbstractPanel implements IPanelRegistryAware, 
                 ? (Icons.VIDEO + " 导出中")
                 : (queued > 0 ? (Icons.VIDEO + " 队列 " + queued) : null);
 
+        // C3-10: 轻量级当前工程名与未保存指示（不新增复杂面板，仅空间充足时展示）
+        String projectBadge = buildCompactProjectTitleBadge();
+        boolean projectDirty = projectBadge != null && projectBadge.endsWith(" *");
+
         float itemSpacingX = ImGui.getStyle().getItemSpacing().x;
         float closeButtonWidth = ImGui.calcTextSize(Icons.CLOSE).x
                 + ImGui.getStyle().getFramePadding().x * 2.0f;
         float statusWidth = statusText != null ? ImGui.calcTextSize(statusText).x + itemSpacingX : 0f;
-        float rightX = ImGui.getWindowWidth()
+        float projectWidth = projectBadge != null ? ImGui.calcTextSize(projectBadge).x + itemSpacingX : 0f;
+        float minCursorX = ImGui.getCursorPosX() + itemSpacingX;
+        float rightWithoutProject = ImGui.getWindowWidth()
                 - closeButtonWidth
                 - statusWidth
                 - ImGui.getStyle().getWindowPadding().x;
+        boolean showProjectBadge = projectBadge != null && (rightWithoutProject - projectWidth >= minCursorX);
+        float rightX = showProjectBadge ? (rightWithoutProject - projectWidth) : rightWithoutProject;
 
         ImGui.sameLine(Math.max(ImGui.getCursorPosX(), rightX));
+
+        if (showProjectBadge) {
+            if (projectDirty) {
+                UITheme.colored(UITheme.Semantic.WARNING, projectBadge);
+            } else {
+                ImGui.textDisabled(projectBadge);
+            }
+            ImGui.sameLine();
+        }
 
         if (statusText != null) {
             if (exporting) {
@@ -179,6 +196,24 @@ public class MenuBarPanel extends AbstractPanel implements IPanelRegistryAware, 
                     ? "关闭 Director 界面（视频导出将在后台继续）"
                     : "关闭 Director 界面 (Esc)");
         }
+    }
+
+    /** C3-10: 返回紧凑的当前工程标题（已绑定工程包或含未归档内容的工作区），默认空白工作区返回 null。 */
+    private static String buildCompactProjectTitleBadge() {
+        var model = DirectorServices.isInitialized()
+                ? DirectorServices.get().containerTimeline().getTimelineModel()
+                : null;
+        java.nio.file.Path boundArchive = com.director.ui.commands.impl.ProjectCommandsImpl.getActiveProjectArchivePath();
+        if (boundArchive != null && boundArchive.getFileName() != null) {
+            boolean dirty = com.director.ui.commands.impl.ProjectCommandsImpl.isCurrentProjectArchiveDirty(model)
+                    || ContainerPersistence.isPendingAutoSave();
+            String name = boundArchive.getFileName().toString();
+            return dirty ? (name + " *") : name;
+        }
+        if (model != null && com.director.ui.commands.impl.ProjectCommandsImpl.hasMeaningfulProjectContent(model)) {
+            return tr("gui.director.project.unarchived_workspace") + " *";
+        }
+        return null;
     }
 
     // ==================== File ====================

@@ -42,6 +42,16 @@ public class ContainerManager {
     private final java.util.concurrent.locks.Lock readLock = lock.readLock();
     private final java.util.concurrent.locks.Lock writeLock = lock.writeLock();
     private final ContainerOwnershipIndex ownership = new ContainerOwnershipIndex(this);
+    /** C3-01: 单调递增的容器内容变更版本号（供归档 dirty 判定使用，与工作区自动保存独立）。 */
+    private final java.util.concurrent.atomic.AtomicLong mutationRevision = new java.util.concurrent.atomic.AtomicLong(0L);
+
+    public long getMutationRevision() { return mutationRevision.get(); }
+
+    public void recordPersistentMutation() {
+        if (!initializing && !ContainerPersistence.isLoading()) {
+            mutationRevision.incrementAndGet();
+        }
+    }
 
     public int countOwnershipConflicts() { return ownership.countConflicts(); }
 
@@ -1718,18 +1728,22 @@ public class ContainerManager {
     }
 
     private void fireContainerAdded(Container container) {
+        recordPersistentMutation();
         notifyListeners(listener -> listener.onContainerAdded(container));
     }
     
     private void fireContainerRemoved(Container container) {
+        recordPersistentMutation();
         notifyListeners(listener -> listener.onContainerRemoved(container));
     }
     
     private void fireContainerMoved(Container container, Container newParent) {
+        recordPersistentMutation();
         notifyListeners(listener -> listener.onContainerMoved(container, newParent));
     }
 
     private void fireContainerRenamed(Container container, String oldName, String newName) {
+        recordPersistentMutation();
         notifyListeners(listener -> listener.onContainerRenamed(container, oldName, newName));
     }
     

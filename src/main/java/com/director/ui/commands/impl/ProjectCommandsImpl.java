@@ -81,12 +81,23 @@ public final class ProjectCommandsImpl implements ProjectCommands {
         }
     }
 
-    /** 当前激活的 .director 工程包绑定信息。 */
+    /** C3-01: 工程持久化内容修订快照（与工作区自动保存独立；播放/拖动/缩放绝不递增）。 */
+    public record ProjectEditStamp(long timelineEditRevision, long containerManagerRevision, long containerAutoSaveSeq) {
+        public static ProjectEditStamp capture(TimelineModel model, ContainerManager containers) {
+            long tRev = model != null ? model.getEditRevision() : 0L;
+            long cRev = containers != null ? containers.getMutationRevision() : 0L;
+            long cSeq = com.director.core.container.persistence.ContainerPersistence.getAutoSaveRequestSeq();
+            return new ProjectEditStamp(tRev, cRev, cSeq);
+        }
+    }
+
+    /** 当前激活的 .director 工程包绑定信息（含独立的归档保存修订快照 C3-01）。 */
     public record ActiveProjectArchive(
             Path archivePath,
             String worldIdentity,
             String dimensionKey,
-            String sessionToken
+            String sessionToken,
+            ProjectEditStamp savedArchiveStamp
     ) {
         public boolean matches(ProjectWorldBinding.Binding currentBinding) {
             return archivePath != null
@@ -96,24 +107,55 @@ public final class ProjectCommandsImpl implements ProjectCommands {
                     && Objects.equals(dimensionKey, currentBinding.dimensionKey())
                     && Objects.equals(sessionToken, currentBinding.sessionToken());
         }
+
+        public ActiveProjectArchive withSavedStamp(ProjectEditStamp stamp) {
+            return new ActiveProjectArchive(archivePath, worldIdentity, dimensionKey, sessionToken, stamp);
+        }
     }
 
-    /** 清除当前绑定的 .director 工程包（在新建工程、断连、切档或加载独立 JSON 时调用）。 */
+    /** 清除当前绑定的 .director 工程包（在新建工程、断连、切档、切维度或加载独立 JSON 时调用）。 */
     public static void clearActiveProjectArchive() {
         activeProjectArchive = null;
     }
 
-    /** 查询当前在当前世界/维度/会话下仍然有效的 .director 工程包路径。 */
-    public static Path getActiveProjectArchivePath() {
-        ActiveProjectArchive current = activeProjectArchive;
-        if (current == null) {
-            return null;
-        }
-        ProjectWorldBinding.Binding binding = ProjectWorldBinding.captureCurrent();
-        return current.matches(binding) ? current.archivePath() : null;
+    /** C3-06: 跨维度切换时显式解绑旧维度 .director 工程包，防止跨维度误覆盖或返回原维度后静默恢复旧绑定。 */
+    public static void onDimensionChanged() {
+        clearActiveProjectArchive();
     }
 
-    private static void bindActiveProjectArchive(Path path, ProjectWorldBinding.Binding binding) {
+    /** 解析当前在当前世界/维度/会话下仍然有效的绑定；若检测到可靠上下文不匹配（如跨维度/切档），主动清理过期绑定（C3-06）。 */
+    private static ActiveProjectArchive resolveActiveArchive(ProjectWorldBinding.Binding currentBinding) {
+        ActiveProjectArchive current = activeProjectArchive;
+        if (current == null || currentBinding == null || !currentBinding.reliable()) {
+            return null;
+        }
+        if (!current.matches(currentBinding)) {
+            activeProjectArchive = null;
+            return null;
+        }
+        return current;
+    }
+
+    /** 查询当前在当前世界/维度/会话下仍然有效的 .director 工程包路径。 */
+    public static Path getActiveProjectArchivePath() {
+        ActiveProjectArchive current = resolveActiveArchive(ProjectWorldBinding.captureCurrent());
+        return current != null ? current.archivePath() : null;
+    }
+
+    /** C3-01 / C3-10: 供轻量级 UI（MenuBar）查询当前已绑定工程包是否存在未同步修改。 */
+    public static boolean isCurrentProjectArchiveDirty(TimelineModel model) {
+        ActiveProjectArchive current = resolveActiveArchive(ProjectWorldBinding.captureCurrent());
+        if (current == null) {
+            return false;
+        }
+        ContainerManager containers = DirectorServices.isInitialized() ? DirectorServices.get().containers() : null;
+        ProjectEditStamp now = ProjectEditStamp.capture(model, containers);
+        return !now.equals(current.savedArchiveStamp());
+    }
+
+    private static void bindActiveProjectArchive(Path path,
+                                                 ProjectWorldBinding.Binding binding,
+                                                 ProjectEditStamp savedStamp) {
         if (path == null || binding == null || !binding.reliable()) {
             activeProjectArchive = null;
             return;
@@ -122,7 +164,8 @@ public final class ProjectCommandsImpl implements ProjectCommands {
                 path.toAbsolutePath().normalize(),
                 binding.worldIdentity(),
                 binding.dimensionKey(),
-                binding.sessionToken());
+                binding.sessionToken(),
+                savedStamp);
     }
 
     private final long commandSessionId = INSTANCE_SESSION_SEQ.incrementAndGet();
@@ -227,14 +270,19 @@ public final class ProjectCommandsImpl implements ProjectCommands {
             return;
         }
         ProjectWorldBinding.Binding currentBinding = ProjectWorldBinding.captureCurrent();
+        ActiveProjectArchive boundArchive = resolveActiveArchive(currentBinding);
         boolean unarchived = hasUnsavedArchiveWorkspace(currentBinding);
+        boolean workspaceDirty = isWorkspaceDirty();
+        boolean archiveDirty = isArchiveDirty(currentBinding);
+        boolean partialRecovery = timelineModel != null && timelineModel.isRecoveredPartialLoad();
         long opId = CHAINED_OP_SEQ.incrementAndGet();
         activeChainedOpId = opId;
+        final Runnable originalResetAction = dialogManager.captureNewAnimationConfirmCallback();
+
         if (unarchived) {
             DialogSessionSnapshot capturedSession = DialogSessionSnapshot.capture(
                     timelineModel, currentBinding, commandSessionId);
             // C-P03: 在打开弹窗时即固定原始重置回调，不依赖后续 DialogManager 持有的任意回调
-            final Runnable originalResetAction = dialogManager.captureNewAnimationConfirmCallback();
             ChainedSaveOperation chainedOp = new ChainedSaveOperation(
                     opId,
                     ChainedOperationKind.NEW_PROJECT,
@@ -245,7 +293,7 @@ public final class ProjectCommandsImpl implements ProjectCommands {
                             originalResetAction.run();
                         }
                     });
-            dialogManager.showNewAnimationConfirm(true, () -> {
+            dialogManager.showNewAnimationConfirm(true, false, () -> {
                 if (!chainedOp.isStillActiveAndValid(
                         timelineModel, ProjectWorldBinding.captureCurrent(), commandSessionId, activeChainedOpId)) {
                     LOGGER.warn("[Project] 忽略过期的新建工程链式另存为请求");
@@ -254,19 +302,94 @@ public final class ProjectCommandsImpl implements ProjectCommands {
                 }
                 saveProjectAsWithContinuation(chainedOp);
             });
+        } else if (boundArchive != null && (archiveDirty || workspaceDirty || partialRecovery)) {
+            // C3-04: 已绑定 .director 工程包且存在未保存修改 -> 提供 保存并新建 / 不保存并新建 / 取消
+            DialogSessionSnapshot capturedSession = DialogSessionSnapshot.capture(
+                    timelineModel, currentBinding, commandSessionId);
+            ChainedSaveOperation chainedOp = new ChainedSaveOperation(
+                    opId,
+                    ChainedOperationKind.NEW_PROJECT,
+                    capturedSession,
+                    null,
+                    () -> {
+                        if (originalResetAction != null) {
+                            originalResetAction.run();
+                        }
+                    });
+            dialogManager.showNewAnimationConfirm(false, true, () -> {
+                if (!chainedOp.isStillActiveAndValid(
+                        timelineModel, ProjectWorldBinding.captureCurrent(), commandSessionId, activeChainedOpId)) {
+                    LOGGER.warn("[Project] 忽略过期的新建工程保存请求");
+                    ContainerStatusFeedback.show("工作区状态已变化，已忽略过期操作");
+                    return;
+                }
+                if (timelineModel != null && timelineModel.isRecoveredPartialLoad()) {
+                    timelineModel.authorizeRecoveredOverwrite();
+                }
+                if (!saveWorkspaceBeforeSwitch()) {
+                    ContainerStatusFeedback.show("保存当前修改失败（时间线、容器或工程包未能落盘），已取消新建工程");
+                    return;
+                }
+                if (chainedOp.isStillActiveAndValid(
+                        timelineModel, ProjectWorldBinding.captureCurrent(), commandSessionId, activeChainedOpId)
+                        && chainedOp.executed.compareAndSet(false, true)) {
+                    chainedOp.action.run();
+                }
+            });
+        } else if (boundArchive == null && !workspaceDirty && !partialRecovery) {
+            // C3-04: 默认空白工作区无需无意义保存提示，直接执行重置
+            if (originalResetAction != null) {
+                originalResetAction.run();
+            }
         } else {
             dialogManager.showNewAnimationConfirm();
         }
     }
 
-    /** 判断当前工作区是否存在尚未另存为 .director 工程文件的创作内容。 */
-    boolean hasUnsavedArchiveWorkspace(ProjectWorldBinding.Binding currentBinding) {
-        if (timelineModel == null || resolveActiveArchivePath(currentBinding) != null) {
+    /** C3-01: 捕获当前内存工程的持久化编辑修订快照。 */
+    ProjectEditStamp captureCurrentEditStamp() {
+        ContainerManager containers = DirectorServices.isInitialized() ? DirectorServices.get().containers() : null;
+        return ProjectEditStamp.capture(timelineModel, containers);
+    }
+
+    /** C3-01: 已绑定 .director 工程包是否存在尚未同步到该归档文件的持久化修改（与工作区自动保存独立）。 */
+    public boolean isArchiveDirty() {
+        return isArchiveDirty(ProjectWorldBinding.captureCurrent());
+    }
+
+    boolean isArchiveDirty(ProjectWorldBinding.Binding currentBinding) {
+        ActiveProjectArchive current = resolveActiveArchive(currentBinding);
+        if (current == null) {
             return false;
         }
-        if (timelineModel.getTrackCount() > 0
-                || !timelineModel.getMarkers().isEmpty()
-                || !timelineModel.getPointLights().isEmpty()) {
+        return !captureCurrentEditStamp().equals(current.savedArchiveStamp());
+    }
+
+    /** C3-01: 当前世界工作区（timeline_model.json / containers.dat）是否存在待落盘修改。 */
+    public boolean isWorkspaceDirty() {
+        boolean timelineDirty = timelinePanel != null && timelinePanel.isDirty();
+        boolean containerDirty = com.director.core.container.persistence.ContainerPersistence.isPendingAutoSave();
+        return timelineDirty || containerDirty;
+    }
+
+    /** C3-07: O(1) 判断当前工作区是否存在任何偏离默认空白状态的持久化创作内容（不做全量序列化）。 */
+    public static boolean hasMeaningfulProjectContent(TimelineModel model) {
+        if (model == null) {
+            return false;
+        }
+        if (model.getTrackCount() > 0
+                || !model.getMarkers().isEmpty()
+                || !model.getPointLights().isEmpty()
+                || !model.getLightGroups().isEmpty()) {
+            return true;
+        }
+        if (Math.abs(model.getDuration() - TimelineModel.DEFAULT_DURATION) > 1e-4f
+                || Math.abs(model.getFrameRate() - com.director.config.DirectorConfig.getDefaultFrameRate()) > 1e-4f
+                || model.getTimeUnit() != 0
+                || model.hasInPoint()
+                || model.hasOutPoint()
+                || model.isLoopEnabled()
+                || Math.abs(model.getPlaybackSpeed() - 1.0f) > 1e-4f) {
             return true;
         }
         if (DirectorServices.isInitialized()) {
@@ -274,6 +397,14 @@ public final class ProjectCommandsImpl implements ProjectCommands {
             return containers != null && containers.getContainerCount() > 0;
         }
         return false;
+    }
+
+    /** 判断当前工作区是否存在尚未另存为 .director 工程文件的创作内容（C3-07）。 */
+    boolean hasUnsavedArchiveWorkspace(ProjectWorldBinding.Binding currentBinding) {
+        if (timelineModel == null || resolveActiveArchive(currentBinding) != null) {
+            return false;
+        }
+        return hasMeaningfulProjectContent(timelineModel);
     }
 
     @Override
@@ -605,7 +736,8 @@ public final class ProjectCommandsImpl implements ProjectCommands {
         Path source = Paths.get(selectedPath.trim());
         boolean timelineDirty = timelinePanel != null && timelinePanel.isDirty();
         boolean containerDirty = com.director.core.container.persistence.ContainerPersistence.isPendingAutoSave();
-        boolean dirty = timelineDirty || containerDirty;
+        boolean archiveDirty = isArchiveDirty(currentBinding);
+        boolean dirty = timelineDirty || containerDirty || archiveDirty;
         boolean partialRecovery = timelineModel.isRecoveredPartialLoad();
         boolean needsSaveAsArchive = !partialRecovery && hasUnsavedArchiveWorkspace(currentBinding);
 
@@ -644,9 +776,6 @@ public final class ProjectCommandsImpl implements ProjectCommands {
                             ContainerStatusFeedback.show("保存当前修改失败（时间线、容器或工程包未能落盘），已取消打开新工程");
                             return;
                         }
-                        if (timelinePanel != null) {
-                            timelinePanel.clearDirty();
-                        }
                         if (chainedOpenOp.isStillActiveAndValid(
                                 timelineModel, ProjectWorldBinding.captureCurrent(), commandSessionId, activeChainedOpId)
                                 && chainedOpenOp.executed.compareAndSet(false, true)) {
@@ -677,19 +806,22 @@ public final class ProjectCommandsImpl implements ProjectCommands {
         return executeProjectSwitch(source, capturedSession);
     }
 
-    /** 保存当前工作区的必要持久化域（时间线 + 容器 + 当前绑定的 .director 工程包）；任一失败返回 false（ARC-R1-07）。 */
+    /** 保存当前工作区的必要持久化域（时间线 + 容器 + 当前绑定的 .director 工程包）；任一失败返回 false（ARC-R1-07 / C3-02）。 */
     private boolean saveWorkspaceBeforeSwitch() {
+        ProjectEditStamp beforeSave = captureCurrentEditStamp();
         boolean timelineOk = timelineModel.save();
-        if (!timelineOk) {
-            return false;
+        if (timelineOk && timelinePanel != null) {
+            timelinePanel.clearDirtyIfRevisionMatches(beforeSave.timelineEditRevision());
         }
+        boolean containerOk = true;
         if (com.director.core.container.persistence.ContainerPersistence.isPendingAutoSave()) {
             ContainerManager containers = DirectorServices.isInitialized() ? DirectorServices.get().containers() : null;
             if (containers != null && !com.director.core.container.persistence.ContainerPersistence.saveForCurrentWorld(containers)) {
-                return false;
+                containerOk = false;
             }
         }
-        return syncActiveProjectArchiveIfBound(ProjectWorldBinding.captureCurrent());
+        boolean archiveOk = syncActiveProjectArchiveIfBound(ProjectWorldBinding.captureCurrent(), beforeSave);
+        return timelineOk && containerOk && archiveOk;
     }
 
     private boolean executeProjectSwitch(Path source, DialogSessionSnapshot capturedSession) {
@@ -741,7 +873,7 @@ public final class ProjectCommandsImpl implements ProjectCommands {
             ContainerStatusFeedback.show("已导入独立时间线：" + source.getFileName()
                     + "（" + result.trackCount() + " 轨道；仅导入时间线，当前世界容器保持不变）");
         } else {
-            bindActiveProjectArchive(source, currentBinding);
+            bindActiveProjectArchive(source, currentBinding, captureCurrentEditStamp());
             ContainerStatusFeedback.show("已加载世界关联工程快照：" + source.getFileName()
                     + "（" + result.trackCount() + " 轨道 / " + result.containerCount() + " 容器）");
         }
@@ -827,8 +959,12 @@ public final class ProjectCommandsImpl implements ProjectCommands {
         return commandSessionId;
     }
 
-    private void performSave() {
+    boolean performSave() {
+        ProjectEditStamp beforeSave = captureCurrentEditStamp();
         boolean timelineOk = timelineModel.save();
+        if (timelineOk && timelinePanel != null) {
+            timelinePanel.clearDirtyIfRevisionMatches(beforeSave.timelineEditRevision());
+        }
         boolean containerOk = true;
         if (com.director.core.container.persistence.ContainerPersistence.isPendingAutoSave()
                 && DirectorServices.isInitialized()) {
@@ -838,13 +974,15 @@ public final class ProjectCommandsImpl implements ProjectCommands {
         ProjectWorldBinding.Binding currentBinding = ProjectWorldBinding.captureCurrent();
         Path activeArchivePath = resolveActiveArchivePath(currentBinding);
         boolean archiveOk = true;
-        if (timelineOk && containerOk && activeArchivePath != null) {
-            archiveOk = syncActiveProjectArchiveIfBound(currentBinding);
-        }
-        if (timelineOk && containerOk && archiveOk) {
-            if (timelinePanel != null) {
-                timelinePanel.clearDirty();
+        if (activeArchivePath != null) {
+            if (timelineModel.isRecoveredPartialLoad()) {
+                archiveOk = false;
+            } else {
+                archiveOk = syncActiveProjectArchiveIfBound(currentBinding, beforeSave);
             }
+        }
+        boolean workspaceOk = timelineOk && containerOk;
+        if (workspaceOk && archiveOk) {
             if (activeArchivePath != null) {
                 ContainerStatusFeedback.show("项目已保存（已同步更新 " + activeArchivePath.getFileName() + "）");
                 LOGGER.info("[Project] 项目已保存并同步更新工程包: {}", activeArchivePath);
@@ -852,26 +990,36 @@ public final class ProjectCommandsImpl implements ProjectCommands {
                 ContainerStatusFeedback.show("项目已保存");
                 LOGGER.info("[Project] 项目已保存");
             }
+            return true;
+        }
+        if (activeArchivePath != null && archiveOk && !workspaceOk) {
+            String failedDomain = (!timelineOk && !containerOk) ? "时间线与容器"
+                    : (!timelineOk ? "时间线" : "容器");
+            ContainerStatusFeedback.show("工程包已更新（" + activeArchivePath.getFileName()
+                    + "），但世界工作区" + failedDomain + "保存失败，请重试");
+        } else if (activeArchivePath != null && !archiveOk && workspaceOk) {
+            ContainerStatusFeedback.show("世界工作区已保存，但 .director 工程包（"
+                    + activeArchivePath.getFileName() + "）保存失败，请重试");
         } else {
             ContainerStatusFeedback.show("项目保存失败，请查看状态栏提示");
-            LOGGER.warn("[Project] 项目保存失败 (timelineOk={}, containerOk={}, archiveOk={})",
-                    timelineOk, containerOk, archiveOk);
         }
+        LOGGER.warn("[Project] 项目保存未全部成功 (timelineOk={}, containerOk={}, archiveOk={})",
+                timelineOk, containerOk, archiveOk);
+        return false;
     }
 
     private Path resolveActiveArchivePath(ProjectWorldBinding.Binding currentBinding) {
-        ActiveProjectArchive current = activeProjectArchive;
-        if (current == null || !current.matches(currentBinding)) {
-            return null;
-        }
-        return current.archivePath();
+        ActiveProjectArchive current = resolveActiveArchive(currentBinding);
+        return current != null ? current.archivePath() : null;
     }
 
-    private boolean syncActiveProjectArchiveIfBound(ProjectWorldBinding.Binding currentBinding) {
-        Path activePath = resolveActiveArchivePath(currentBinding);
-        if (activePath == null) {
+    private boolean syncActiveProjectArchiveIfBound(ProjectWorldBinding.Binding currentBinding,
+                                                    ProjectEditStamp stampBeforeSave) {
+        ActiveProjectArchive active = resolveActiveArchive(currentBinding);
+        if (active == null) {
             return true;
         }
+        Path activePath = active.archivePath();
         if (VideoExportManager.getInstance().isExporting() || ProjectLoadTransaction.isTransactionActive()) {
             LOGGER.warn("[Project] 导出或工程事务进行中，暂缓同步更新 .director 工程包: {}", activePath);
             return false;
@@ -889,6 +1037,8 @@ public final class ProjectCommandsImpl implements ProjectCommands {
             ContainerStatusFeedback.show("同步保存工程包失败：" + res.errorMessage());
             return false;
         }
+        // C3-01: 仅使用保存前捕获的修订快照更新已保存归档版本；若保存期间发生新编辑，归档自动保持 dirty
+        activeProjectArchive = active.withSavedStamp(stampBeforeSave);
         return true;
     }
 
@@ -1031,6 +1181,7 @@ public final class ProjectCommandsImpl implements ProjectCommands {
             return false;
         }
 
+        ProjectEditStamp beforeSave = captureCurrentEditStamp();
         var result = DirectorProjectArchive.saveArchive(
                 target,
                 timelineModel,
@@ -1039,16 +1190,19 @@ public final class ProjectCommandsImpl implements ProjectCommands {
                 currentBinding,
                 DirectorProjectArchive.ArchiveLimits.DEFAULT);
         if (!result.success()) {
-            // Case A: Archive 保存失败
+            // Case A: Archive 保存失败（保留原绑定与 dirty 状态）
             ContainerStatusFeedback.show("另存为失败：" + result.errorMessage());
             return false;
         }
 
-        // 工程包已合法落盘：保留生成的文件并更新绑定，绝不误删
-        bindActiveProjectArchive(result.savedPath(), currentBinding);
+        // 工程包已合法落盘：保留生成的文件并更新绑定与归档修订快照（保存期间若有新编辑则自动保持 dirty）
+        bindActiveProjectArchive(result.savedPath(), currentBinding, beforeSave);
 
         // C-P01 (P1): 严格检查时间线与容器双域世界工作区同步结果
         boolean timelineOk = timelineModel.save();
+        if (timelineOk && timelinePanel != null) {
+            timelinePanel.clearDirtyIfRevisionMatches(beforeSave.timelineEditRevision());
+        }
         boolean containerOk = true;
         if (com.director.core.container.persistence.ContainerPersistence.isPendingAutoSave()
                 && DirectorServices.isInitialized()) {
@@ -1056,7 +1210,7 @@ public final class ProjectCommandsImpl implements ProjectCommands {
                     DirectorServices.get().containers());
         }
         if (!timelineOk || !containerOk) {
-            // Case B / C: 工程包成功，但世界工作区至少一域同步失败 -> 不清 dirty，不执行破坏性 continuation
+            // Case B / C: 工程包成功，但世界工作区至少一域同步失败 -> 不清失败域 dirty，不执行破坏性 continuation
             String failedDomain = (!timelineOk && !containerOk) ? "时间线与容器"
                     : (!timelineOk ? "时间线" : "容器");
             LOGGER.warn("[Project] 工程包已导出（{}），但世界工作区{}同步失败（timelineOk={}, containerOk={}），已中止后续操作",
@@ -1067,9 +1221,6 @@ public final class ProjectCommandsImpl implements ProjectCommands {
         }
 
         // Case D: Archive + Timeline + Container 全部成功
-        if (timelinePanel != null) {
-            timelinePanel.clearDirty();
-        }
         ContainerStatusFeedback.show("已保存工程文件：" + result.savedPath().getFileName()
                 + "（" + result.trackCount() + " 轨道 / " + result.containerCount()
                 + " 容器；后续 Ctrl+S 将自动同步更新）");

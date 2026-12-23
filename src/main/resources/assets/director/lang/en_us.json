@@ -3646,5 +3646,10 @@
   "gui.director.actor.panel.tab_actors": "Actors & Groups",
   "gui.director.actor.panel.tab_animation": "Animations & Assets",
   "gui.director.actor.panel.tab_paths": "Path Library",
-  "gui.director.actor.assets.compatible_only": "Show only compatible with current actor"
+  "gui.director.actor.assets.compatible_only": "Show only compatible with current actor",
+  "gui.director.project.new_unarchived_warning": "This workspace has not been saved as a .director project file yet. Resetting will make it impossible to reopen later.",
+  "gui.director.project.new_bound_dirty_warning": "The bound .director project file has unsaved changes. Save before creating a new project?",
+  "gui.director.project.save_and_new": "Save & New",
+  "gui.director.project.save_as_and_new": "Save As .director & New",
+  "gui.director.project.unarchived_workspace": "Unarchived Workspace"
 }

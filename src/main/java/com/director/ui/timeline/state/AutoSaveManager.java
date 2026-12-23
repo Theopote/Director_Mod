@@ -67,6 +67,16 @@ public final class AutoSaveManager {
     }
 
     /**
+     * C3-01: 仅当保存期间未产生新的持久化编辑时清除工作区 dirty，防止保存期间的新修改被旧保存结果抹掉。
+     */
+    public void clearDirtyIfRevisionMatches(long expectedEditRevision) {
+        lastSaveTime = System.currentTimeMillis();
+        if (model == null || model.getEditRevision() == expectedEditRevision) {
+            dirty = false;
+        }
+    }
+
+    /**
      * 立即落盘（用于关闭界面等需要强制保存的场景）。
      *
      * @return 是否成功写入存档
@@ -79,11 +89,14 @@ public final class AutoSaveManager {
                 || exportActiveChecker.getAsBoolean()) {
             return false;
         }
+        long revisionBeforeSave = model != null ? model.getEditRevision() : 0L;
         // Failed attempts keep dirty state, but must not retry on every render frame.
         boolean saved = model.save();
         lastSaveTime = System.currentTimeMillis();
         if (saved) {
-            dirty = false;
+            if (model == null || model.getEditRevision() == revisionBeforeSave) {
+                dirty = false;
+            }
             return true;
         }
         return false;

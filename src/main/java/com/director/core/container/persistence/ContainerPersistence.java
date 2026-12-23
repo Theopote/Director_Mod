@@ -645,6 +645,11 @@ public final class ContainerPersistence {
         return loading;
     }
 
+    /** C3-01: 只读暴露单调递增的容器自动保存请求序号（供归档 dirty 判定，不改变现有自动保存语义）。 */
+    public static long getAutoSaveRequestSeq() {
+        return AUTO_SAVE_SEQ.get();
+    }
+
     public static void requestAutoSave() {
         if (loading) {
             return;

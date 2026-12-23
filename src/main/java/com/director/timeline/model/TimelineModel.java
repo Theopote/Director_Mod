@@ -40,9 +40,15 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
     // ========== 核心动画状态（现在直接拥有）==========
     private long actorEditContextRevision;
     private long projectRevision;
+    /** C3-01: 单调递增的持久化内容编辑版本号（仅内容/参数变更递增；播放、拖动、缩放、选区绝不递增）。 */
+    private final java.util.concurrent.atomic.AtomicLong editRevision = new java.util.concurrent.atomic.AtomicLong(0L);
 
     /** Changes when the active project's contents are replaced or reset. */
     public long getProjectRevision() { return projectRevision; }
+    /** Monotonic revision of persistent timeline content edits (excludes playback/scrub/zoom/selection). */
+    public long getEditRevision() { return editRevision.get(); }
+    /** Explicitly records a persistent timeline content edit (e.g. clip/keyframe drag from UI). */
+    public long bumpEditRevision() { return editRevision.incrementAndGet(); }
     /** Transient gesture invalidation; never serialized or used to guard committed undo commands. */
     public long getActorEditContextRevision() { return actorEditContextRevision; }
     @Override public void invalidateActorEditContext() { actorEditContextRevision++; }
@@ -79,7 +85,10 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
         playbackClockEpoch = clockEpoch;
     }
 
-    private float duration = 20.0f; // 默认持续时间
+    /** 默认工程时长（秒），同时作为 C3-07 非空工程判定基线。 */
+    public static final float DEFAULT_DURATION = 20.0f;
+
+    private float duration = DEFAULT_DURATION; // 默认持续时间
     private boolean loopEnabled = false; // 循环播放
     private float playbackSpeed = 1.0f; // 播放速度倍率（0.5x/1x/2x/3x...）
     private boolean scrubbing = false; // 是否正在拖动播放头
@@ -151,6 +160,11 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
      * @param changeType 变更类型
      */
     public void notifyModelChanged(String changeType) {
+        if (!"model_changed".equals(changeType)
+                && !"project_restored".equals(changeType)
+                && !"timeline_reset".equals(changeType)) {
+            editRevision.incrementAndGet();
+        }
         // ⭐ 性能优化：防止监听器回调中再次调用 markDirty() 导致的无限循环
         if (isNotifyingListeners) {
             // 如果正在通知监听器，跳过本次通知（防止循环）
@@ -221,6 +235,7 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
      * ⭐ 性能优化：添加防重复调用机制和节流保存
      */
     public void markDirty() {
+        editRevision.incrementAndGet();
         // Offline sampling suppresses disk writes, but still needs an up-to-date animation tail.
         markDurationDirty();
         if (suppressPersistenceWrites) {

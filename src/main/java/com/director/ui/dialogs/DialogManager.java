@@ -31,6 +31,7 @@ public class DialogManager {
     private final ImBoolean showLoadLayoutDialog = new ImBoolean(false);
     private boolean showNewAnimationConfirm = false;
     private boolean newAnimationUnarchivedWarning = false;
+    private boolean newAnimationBoundDirtyWarning = false;
     private Runnable newAnimationSaveAsAndResetCallback;
     private boolean showRecoveredSaveConfirm = false;
     private boolean recoveredSaveAwaitingDecision = false;
@@ -129,18 +130,26 @@ public class DialogManager {
     }
 
     public void showNewAnimationConfirm() {
-        showNewAnimationConfirm(false, null);
+        showNewAnimationConfirm(false, false, null);
     }
 
     public void showNewAnimationConfirm(boolean unarchivedWorkspace, Runnable onSaveAsAndReset) {
+        showNewAnimationConfirm(unarchivedWorkspace, false, onSaveAsAndReset);
+    }
+
+    public void showNewAnimationConfirm(boolean unarchivedWorkspace,
+                                        boolean boundDirtyWarning,
+                                        Runnable onSaveAndReset) {
         this.newAnimationUnarchivedWarning = unarchivedWorkspace;
-        this.newAnimationSaveAsAndResetCallback = onSaveAsAndReset;
+        this.newAnimationBoundDirtyWarning = boundDirtyWarning;
+        this.newAnimationSaveAsAndResetCallback = onSaveAndReset;
         this.showNewAnimationConfirm = true;
     }
 
     public void closeNewAnimationConfirm() {
         showNewAnimationConfirm = false;
         newAnimationUnarchivedWarning = false;
+        newAnimationBoundDirtyWarning = false;
         newAnimationSaveAsAndResetCallback = null;
     }
 
@@ -152,13 +161,28 @@ public class DialogManager {
         return newAnimationUnarchivedWarning;
     }
 
-    /** 测试辅助：触发新建弹窗中的“另存为 .director 并新建”。 */
+    public boolean isNewAnimationBoundDirtyWarning() {
+        return newAnimationBoundDirtyWarning;
+    }
+
+    /** 测试辅助：触发新建弹窗中的“另存为 .director 并新建”或“保存并新建”。 */
     public void confirmNewAnimationSaveAsForTests() {
         Runnable cb = newAnimationSaveAsAndResetCallback;
         closeNewAnimationConfirm();
         if (cb != null) {
             cb.run();
         }
+    }
+
+    /** 测试辅助：触发新建弹窗中的“不保存并新建”。 */
+    public void confirmNewAnimationDiscardForTests() {
+        closeNewAnimationConfirm();
+        onNewAnimationConfirm();
+    }
+
+    /** 测试辅助：触发新建弹窗中的“取消”。 */
+    public void cancelNewAnimationForTests() {
+        closeNewAnimationConfirm();
     }
 
     /** 供保存完成后执行新建工作区重置回调。 */
@@ -615,17 +639,24 @@ public class DialogManager {
                 if (newAnimationUnarchivedWarning) {
                     ImGui.spacing();
                     UITheme.colored(UITheme.Semantic.WARNING,
-                            "当前工作区尚未另存为 .director 工程文件，重置后将无法再次打开当前项目。");
+                            tr("gui.director.project.new_unarchived_warning"));
+                } else if (newAnimationBoundDirtyWarning) {
+                    ImGui.spacing();
+                    UITheme.colored(UITheme.Semantic.WARNING,
+                            tr("gui.director.project.new_bound_dirty_warning"));
                 }
                 ImGui.spacing();
 
                 if (newAnimationSaveAsAndResetCallback != null) {
-                    if (ImGui.button("另存为 .director 并新建", 175, UITheme.Spacing.BUTTON_HEIGHT)) {
-                        Runnable saveAsAction = newAnimationSaveAsAndResetCallback;
+                    String saveBtnLabel = newAnimationBoundDirtyWarning
+                            ? tr("gui.director.project.save_and_new")
+                            : tr("gui.director.project.save_as_and_new");
+                    if (ImGui.button(saveBtnLabel, 175, UITheme.Spacing.BUTTON_HEIGHT)) {
+                        Runnable saveAction = newAnimationSaveAsAndResetCallback;
                         closeNewAnimationConfirm();
                         popupOpen.set(false);
                         ImGui.closeCurrentPopup();
-                        saveAsAction.run();
+                        saveAction.run();
                     }
                     ImGui.sameLine();
                 }

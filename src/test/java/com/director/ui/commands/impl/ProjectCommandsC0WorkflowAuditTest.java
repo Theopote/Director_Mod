@@ -148,10 +148,10 @@ class ProjectCommandsC0WorkflowAuditTest {
                 "[C-P02] Original target B.director (90s) must remain intact");
     }
 
-    // ==================== C-P05 & 附加检查 [AUDIT REPRODUCTION]: 跨维度后返回静默恢复旧绑定 + 仅改时长判空 ====================
+    // ==================== C-P05 & 附加检查 [REGRESSION C.3 FIXED]: 跨维度解绑不静默恢复 + 仅改时长判非空 ====================
 
     @Test
-    void cP05_andAdditional_dimensionReturnSilentlyResumesBindingAndDurationOnlyWorkspaceTreatedAsEmpty() throws Exception {
+    void cP05_andAdditional_dimensionSwitchUnbindsArchiveAndDurationOnlyWorkspaceDetected_fixedInC3() throws Exception {
         Path worldDir = tempDir.resolve("cp05_world");
         Files.createDirectories(worldDir.resolve("director"));
         WorldIdentifier.overrideWorldSavePathForTesting(worldDir);
@@ -163,9 +163,9 @@ class ProjectCommandsC0WorkflowAuditTest {
         DialogManager dialogs = new DialogManager();
         ProjectCommandsImpl cmds = new ProjectCommandsImpl(live, dialogs, () -> {});
 
-        // Additional check 1: Duration-only project is treated as empty by hasUnsavedArchiveWorkspace
-        assertFalse(cmds.hasUnsavedArchiveWorkspace(WORLD_A_OW),
-                "[AUDIT REPRODUCTION] Project with only custom duration/global settings is treated as empty workspace");
+        // C3-07 FIXED: Duration-only project MUST be detected as meaningful unarchived workspace!
+        assertTrue(cmds.hasUnsavedArchiveWorkspace(WORLD_A_OW),
+                "[C3-07 FIXED] Project with custom duration must be detected as non-empty unarchived workspace");
 
         // Bind archive in Overworld
         Path owArchive = tempDir.resolve("overworld_proj.director");
@@ -173,13 +173,13 @@ class ProjectCommandsC0WorkflowAuditTest {
         assertTrue(cmds.handleSaveProjectAsSelection(owArchive.toString(), null, snap));
         assertEquals(owArchive.toAbsolutePath().normalize(), ProjectCommandsImpl.getActiveProjectArchivePath());
 
-        // Move to Nether -> binding no longer matches
+        // Move to Nether -> binding no longer matches and is explicitly cleared
         ProjectWorldBinding.overrideForTesting(WORLD_A_NETHER);
         assertNull(ProjectCommandsImpl.getActiveProjectArchivePath());
 
-        // Return to Overworld -> static activeProjectArchive was NOT cleared, so it silently re-activates!
+        // C3-06 FIXED: Returning to Overworld MUST NOT silently resurrect stale ActiveProjectArchive!
         ProjectWorldBinding.overrideForTesting(WORLD_A_OW);
-        assertEquals(owArchive.toAbsolutePath().normalize(), ProjectCommandsImpl.getActiveProjectArchivePath(),
-                "[AUDIT REPRODUCTION C-P05] Returning to Overworld silently re-activates previous ActiveProjectArchive");
+        assertNull(ProjectCommandsImpl.getActiveProjectArchivePath(),
+                "[C3-06 FIXED] Returning to Overworld must not silently re-activate cleared ActiveProjectArchive");
     }
 }

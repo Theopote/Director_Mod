@@ -579,9 +579,12 @@ public class TimelinePanel extends AbstractPanel
     }
 
     /**
-     * 标记数据已修改（委托给 AutoSaveManager）
+     * 标记数据已修改（委托给 AutoSaveManager，并递增持久化编辑版本号 C3-01）
      */
     public void markDataChanged() {
+        if (model != null) {
+            model.bumpEditRevision();
+        }
         autoSave.markDirty();
     }
 
@@ -593,6 +596,11 @@ public class TimelinePanel extends AbstractPanel
     /** 工程已成功落盘或完成安全切换后清除 dirty 状态。 */
     public void clearDirty() {
         autoSave.clearDirty();
+    }
+
+    /** C3-01: 仅当保存期间未发生新编辑时清除工作区 dirty。 */
+    public void clearDirtyIfRevisionMatches(long expectedEditRevision) {
+        autoSave.clearDirtyIfRevisionMatches(expectedEditRevision);
     }
 
     /**
@@ -682,18 +690,28 @@ public class TimelinePanel extends AbstractPanel
             com.director.persistence.ProjectWorldHandoffCoordinator.markFileTransactionCommitted(
                     handoffId, model.getProjectRevision());
             if (worldDirectorDir != null && preparedJournal != null) {
-                // R1-C / F01: 先落盘 COMMITTED 提交证明，再晋升恢复日志；仅在两者均成功后才清理提交证明！
+                // R1-C / F01 / C3-09: 先落盘 COMMITTED 提交证明，再晋升恢复日志；
+                // 只要恢复日志已成功晋升为 COMMITTED_PENDING_RESTORE，即清理本批次的 pending_switch.json，
+                // 防止 proofWritten=false 时残留 IN_PROGRESS 与 COMMITTED_PENDING_RESTORE 状态分裂。
                 boolean proofWritten = com.director.persistence.ProjectLoadTransaction.writeResetCommitProof(
                         worldDirectorDir, restoreBatchId);
                 try {
                     com.director.persistence.WorldRestoreJournal.save(worldDirectorDir, preparedJournal.withState(
                             com.director.persistence.WorldRestoreJournal.JournalState.COMMITTED_PENDING_RESTORE, 0, 0, null));
-                    if (proofWritten) {
-                        com.director.persistence.ProjectLoadTransaction.clearResetCommitProof(worldDirectorDir, restoreBatchId);
+                    com.director.persistence.ProjectLoadTransaction.clearResetCommitProof(worldDirectorDir, restoreBatchId);
+                    if (!proofWritten) {
+                        LOGGER.warn("[TimelinePanel] 新建工程 COMMITTED 提交证明写入失败，但恢复日志已成功晋升为 COMMITTED_PENDING_RESTORE 并清理残留事务日志 (batchId={})",
+                                restoreBatchId);
                     }
                 } catch (Exception promoteErr) {
-                    LOGGER.warn("[TimelinePanel] 新建工程恢复日志晋升失败，保留 COMMITTED 提交证明待重启恢复 (proofWritten={}): {}",
+                    LOGGER.warn("[TimelinePanel] 新建工程恢复日志晋升失败 (proofWritten={}): {}",
                             proofWritten, promoteErr.getMessage());
+                    if (!proofWritten) {
+                        com.director.persistence.ProjectWorldHandoffCoordinator.markDegraded(
+                                handoffId,
+                                "新建工程提交证明与恢复日志均写入失败，请手动重试恢复",
+                                handoffDescriptors);
+                    }
                 }
             }
             // 新建工程后解绑旧 .director 工程包，防止后续 Ctrl+S 覆盖之前的工程文件
@@ -729,6 +747,9 @@ public class TimelinePanel extends AbstractPanel
                     "新建工程提交后恢复旧世界方块异常：" + (err.getMessage() != null ? err.getMessage() : err.getClass().getSimpleName()),
                     handoffDescriptors);
             return true;
+        } finally {
+            // C3-09: 无论任何提前返回或异常路径，均确保释放新建工程 ThreadLocal 批次标记
+            com.director.persistence.ProjectLoadTransaction.clearActiveResetBatchThreadLocal();
         }
     }
 

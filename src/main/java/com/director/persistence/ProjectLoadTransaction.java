@@ -913,6 +913,16 @@ public final class ProjectLoadTransaction {
         }
     }
 
+    /** C3-09: 确保新建工程流程在所有返回/异常路径上释放 ThreadLocal 批次标识。 */
+    public static void clearActiveResetBatchThreadLocal() {
+        ACTIVE_RESET_BATCH_ID.remove();
+    }
+
+    /** 仅供回归测试检查 ThreadLocal 是否已释放。 */
+    static String activeResetBatchIdForTests() {
+        return ACTIVE_RESET_BATCH_ID.get();
+    }
+
     /** F01: 新建工程提交证明清理（校验 restoreBatchId 匹配，绝不误删其他批次的事务日志）。 */
     public static boolean clearResetCommitProof(Path worldDirectorDir, String expectedRestoreBatchId) {
         ACTIVE_RESET_BATCH_ID.remove();
@@ -924,26 +934,23 @@ public final class ProjectLoadTransaction {
             cleanupTxFilesBestEffort(null, txDir.resolve(TX_TIMELINE_BAK), null, txDir);
             return true;
         }
-        if (expectedRestoreBatchId != null && !expectedRestoreBatchId.isBlank()) {
-            try {
-                TransactionJournal existing = readAndValidateJournalFormat(journalFile);
-                if (!expectedRestoreBatchId.equals(existing.restoreBatchId)) {
-                    LOGGER.warn("[ProjectLoadTransaction] 跳过清理 pending_switch.json：batchId 不匹配 (actual={}, expected={})",
-                            existing.restoreBatchId, expectedRestoreBatchId);
-                    return false;
-                }
-            } catch (Exception e) {
-                LOGGER.warn("[ProjectLoadTransaction] 拒绝清理损坏的 pending_switch.json");
+        if (expectedRestoreBatchId == null || expectedRestoreBatchId.isBlank()) {
+            LOGGER.warn("[ProjectLoadTransaction] 拒绝无 expectedRestoreBatchId 的 pending_switch.json 清理请求");
+            return false;
+        }
+        try {
+            TransactionJournal existing = readAndValidateJournalFormat(journalFile);
+            if (!expectedRestoreBatchId.equals(existing.restoreBatchId)) {
+                LOGGER.warn("[ProjectLoadTransaction] 跳过清理 pending_switch.json：batchId 不匹配 (actual={}, expected={})",
+                        existing.restoreBatchId, expectedRestoreBatchId);
                 return false;
             }
+        } catch (Exception e) {
+            LOGGER.warn("[ProjectLoadTransaction] 拒绝清理损坏的 pending_switch.json");
+            return false;
         }
         cleanupTxFilesBestEffort(journalFile, txDir.resolve(TX_TIMELINE_BAK), null, txDir);
         return !Files.exists(journalFile);
-    }
-
-    /** 兼容旧重载。 */
-    public static void clearResetCommitProof(Path worldDirectorDir) {
-        clearResetCommitProof(worldDirectorDir, null);
     }
 
     /**

@@ -573,6 +573,8 @@ public class DirectorClient implements ClientModInitializer {
         } catch (Exception e) {
             LOGGER.warn("[Director] Failed to invalidate world focus on dimension switch", e);
         }
+        // C3-06: .director 工程包按维度绑定，切换维度时主动解绑旧维度归档，防止跨维度误覆盖或返回后静默恢复旧绑定
+        com.director.ui.commands.impl.ProjectCommandsImpl.onDimensionChanged();
         LOGGER.debug("[Director] 检测到维度切换: {} -> {}，已失效定位请求并清理旧维度高亮",
                 previous.getValue(), currentDimension.getValue());
         return true;
