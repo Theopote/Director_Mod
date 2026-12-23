@@ -21,6 +21,10 @@ class ActorPlacementEditingTest {
         var actor=new Actor("Player",ActorType.PLAYER);actor.setSkinFileName("custom.png");
         var track=ActorPlacementEditing.create(model,registry,actor,new Vector3f(1,2,3),new Vector3f(30,20,10));
         assertSame(actor,registry.getActor(actor.getActorId()).orElseThrow());assertEquals(1,model.getAllTracks().size());
+        var spawn=(EntitySpawnClip)((EntityTimelineClip)track.getClips().getFirst()).getEntityClip();
+        assertEquals(30f, spawn.getYawDeg());
+        assertEquals(0f, spawn.getPitchDeg());
+        assertEquals(0f, spawn.getRollDeg());
         assertTrue(history.undo());assertTrue(model.getAllTracks().isEmpty());assertFalse(registry.contains(actor.getActorId()));assertFalse(history.undo());
         assertTrue(history.redo());assertSame(actor,registry.getActor(actor.getActorId()).orElseThrow());
         assertEquals("custom.png",actor.getSkinFileName());assertSame(track,model.getAllTracks().getFirst());
@@ -33,6 +37,44 @@ class ActorPlacementEditingTest {
         assertEquals(1,registry.size());assertEquals(1,spawn.getKeyframes().size());
         assertEquals(3,spawn.getKeyframes().getFirst().getChannels());assertEquals(new Vector3f(2,3,4),spawn.getScale());
         assertTrue(history.undo());assertTrue(spawn.getKeyframes().isEmpty());assertTrue(registry.contains(actor.getActorId()));
+    }
+    @Test void placeAddsNewSpawnWithoutMovingExistingAppearance() {
+        var actor=new Actor("Player",ActorType.PLAYER);
+        var track=ActorPlacementEditing.create(model,registry,actor,new Vector3f(1,2,3),new Vector3f(0,0,0));
+        var first=(EntitySpawnClip)((EntityTimelineClip)track.getClips().getFirst()).getEntityClip();
+        assertEquals(new Vector3f(1,2,3), first.getPosition());
+        // First spawn covers [1, 6]; place after it.
+        model.setCurrentTime(7f);
+        ActorPlacementEditing.place(model, registry, actor, new Vector3f(10, 20, 30), new Vector3f(45, 90, 15));
+        var payload = track.getActorTrackPayload();
+        assertEquals(2, payload.getClips().size());
+        assertEquals(new Vector3f(1,2,3), first.getPosition());
+        assertEquals(0, first.getKeyframes().size());
+        var second = (EntitySpawnClip) payload.getClips().get(1);
+        assertEquals(new Vector3f(10, 20, 30), second.getPosition());
+        assertEquals(45f, second.getYawDeg());
+        assertEquals(0f, second.getPitchDeg());
+        assertEquals(0f, second.getRollDeg());
+        assertEquals(7f, second.getStartTime());
+        assertTrue(history.undo());
+        assertEquals(1, payload.getClips().size());
+        assertEquals(new Vector3f(1,2,3), first.getPosition());
+        assertTrue(history.redo());
+        assertEquals(2, payload.getClips().size());
+    }
+    @Test void placeRejectsOverlappingSpawnRange() {
+        var actor=new Actor("Player",ActorType.PLAYER);
+        ActorPlacementEditing.create(model,registry,actor,new Vector3f(),new Vector3f());
+        model.setCurrentTime(2f); // still inside first spawn [1, 6]
+        var error = assertThrows(IllegalArgumentException.class,
+                () -> ActorPlacementEditing.place(model, registry, actor, new Vector3f(9,9,9), new Vector3f()));
+        assertTrue(error.getMessage().contains("空白时间"));
+        assertEquals(1, model.getAllTracks().getFirst().getActorTrackPayload().getClips().size());
+    }
+    @Test void placeAttachesTrackForRegisteredActorWithoutTrack() {
+        var actor=new Actor("Existing",ActorType.PLAYER);registry.registerActor(actor);
+        ActorPlacementEditing.place(model,registry,actor,new Vector3f(1),new Vector3f());
+        assertEquals(1,registry.size());assertTrue(history.undo());assertEquals(1,registry.size());assertTrue(model.getAllTracks().isEmpty());
     }
     @Test void existingUnboundActorGetsATrackWithoutBeingDuplicatedOrDeletedOnUndo() {
         var actor=new Actor("Existing",ActorType.PLAYER);registry.registerActor(actor);

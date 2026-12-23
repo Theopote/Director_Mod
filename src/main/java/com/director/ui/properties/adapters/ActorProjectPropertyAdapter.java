@@ -1353,12 +1353,12 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
         }
         
         try {
-            // Yaw follows camera horizontally; pitch/roll stay 0 (no vertical tilt).
-            com.director.ui.actor.placement.ActorPlacementEditing.relocate(timelineModel,ActorRegistryManager.getInstance(),actor,
+            // Same as panel Place: new spawn at camera, do not move existing clips.
+            com.director.ui.actor.placement.ActorPlacementEditing.place(timelineModel,ActorRegistryManager.getInstance(),actor,
                     new org.joml.Vector3f((float)cameraSample.position().x,(float)cameraSample.position().y,(float)cameraSample.position().z),
                     new org.joml.Vector3f(cameraSample.yaw(), 0f, 0f));
             ActorSelectionHub.selectActor(actor.getActorId());
-        } catch(IllegalArgumentException unavailable) {com.director.ui.actor.placement.ActorPlacementEditing.reportFailure(actor.getActorId(),unavailable.getMessage());LOGGER.warn("无法重新放置演员：{}",unavailable.getMessage());}
+        } catch(IllegalArgumentException unavailable) {com.director.ui.actor.placement.ActorPlacementEditing.reportFailure(actor.getActorId(),unavailable.getMessage());LOGGER.warn("无法放置演员：{}",unavailable.getMessage());}
 
     }
     

@@ -234,16 +234,16 @@ public final class ActorPickController {
                     try {
                         var camera=com.director.timeline.playback.camera.CameraAccessor.sampleFromGameCamera(client);
                         if(camera==null) return;
-                        com.director.ui.actor.placement.ActorPlacementEditing.relocate(
+                        // Panel "放置": new spawn appearance — never rewrite existing clips.
+                        com.director.ui.actor.placement.ActorPlacementEditing.place(
                                 com.director.core.DirectorServices.get().containerTimeline().getTimelineModel(),
                                 com.director.actor.ActorRegistryManager.getInstance(),pendingActor,
                                 new org.joml.Vector3f((float)blockHit.getPos().x,(float)blockHit.getPos().y,(float)blockHit.getPos().z),
-                                // Yaw follows camera; pitch/roll stay 0 (actors remain upright).
                                 new org.joml.Vector3f(camera.yaw(), 0f, 0f));
                         ActorSelectionHub.cancelPlace();
                     } catch(IllegalArgumentException unavailable) {
                         com.director.ui.actor.placement.ActorPlacementEditing.reportFailure(pendingActor.getActorId(),unavailable.getMessage());
-                        org.slf4j.LoggerFactory.getLogger(ActorPickController.class).warn("重新放置失败：{}",unavailable.getMessage());
+                        org.slf4j.LoggerFactory.getLogger(ActorPickController.class).warn("放置失败：{}",unavailable.getMessage());
                     }
                 }
             }

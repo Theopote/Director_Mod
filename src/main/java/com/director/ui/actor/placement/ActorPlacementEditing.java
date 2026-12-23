@@ -10,7 +10,15 @@ import com.director.ui.timeline.commands.*;
 import org.joml.Vector3f;
 import java.util.*;
 
-/** Creation and relocation keep actor identity and commit one undoable change. */
+/**
+ * Actor placement commits.
+ *
+ * <ul>
+ *   <li>{@link #create} — first-time actor + track + spawn (from "add actor" flow).</li>
+ *   <li>{@link #place} — panel/world "放置": always a <em>new</em> spawn appearance; never moves existing clips.</li>
+ *   <li>{@link #relocate} — rewrite TRS on the editable clip under the playhead (explicit re-place / gizmo-style).</li>
+ * </ul>
+ */
 public final class ActorPlacementEditing {
     private ActorPlacementEditing() {}
     private static UUID failedActor;
@@ -22,11 +30,36 @@ public final class ActorPlacementEditing {
                 || !Float.isFinite(model.getCurrentTime()) || model.getCurrentTime()<0)
             throw new IllegalArgumentException("请先暂停播放并选择当前工程");
     }
+
+    /** Placement orientation: yaw only (actors stay upright). Pitch/roll forced to 0. */
+    static Vector3f upright(Vector3f rotation) {
+        if (rotation == null || !rotation.isFinite()) throw new IllegalArgumentException("演员朝向无效");
+        return new Vector3f(rotation.x, 0f, 0f);
+    }
+
     public static TimelineTrack create(TimelineModel model,ActorRegistry registry,Actor actor,Vector3f position,Vector3f rotation) {
         editable(model,registry);
-        if(registry.contains(actor.getActorId())) throw new IllegalArgumentException("演员已存在，请使用重新放置");
-        return attach(model,registry,actor,position,rotation,true);
+        if(registry.contains(actor.getActorId())) throw new IllegalArgumentException("演员已存在，请使用放置");
+        return attach(model,registry,actor,position,upright(rotation),true);
     }
+
+    /**
+     * Panel / world "放置": create a new spawn at the playhead.
+     * Does not modify existing spawn or transform clips. Overlapping spawn ranges are rejected.
+     */
+    public static TimelineTrack place(TimelineModel model, ActorRegistry registry, Actor actor,
+                                      Vector3f position, Vector3f rotation) {
+        editable(model, registry);
+        if (registry.getActor(actor.getActorId()).orElse(null) != actor)
+            throw new IllegalArgumentException("演员已变化");
+        if (!position.isFinite()) throw new IllegalArgumentException("演员位置无效");
+        Vector3f facing = upright(rotation);
+        if (ActorUsageQuery.findTimelineTracksUsingActor(model, actor.getActorId()).isEmpty()) {
+            return attach(model, registry, actor, position, facing, false);
+        }
+        return addSpawnAppearance(model, registry, actor, position, facing);
+    }
+
     private static TimelineTrack attach(TimelineModel model,ActorRegistry registry,Actor actor,Vector3f position,Vector3f rotation,boolean createActor) {
         if(!position.isFinite() || !rotation.isFinite()) throw new IllegalArgumentException("演员位置无效");
         var owner=new TimelineTrack(actor.getName(),TrackType.ACTOR);
@@ -63,12 +96,63 @@ public final class ActorPlacementEditing {
                 throw failure;
             }
             ActorRegistryManager.saveImmediately();
-        }));return owner;
+        }));
+        reportFailure(actor.getActorId(),"");
+        return owner;
     }
+
+    private static TimelineTrack addSpawnAppearance(TimelineModel model, ActorRegistry registry, Actor actor,
+                                                    Vector3f position, Vector3f rotation) {
+        var owner = ActorAnimationAssetEditing.resolveActorTrack(model, actor.getActorId());
+        if (owner.isLocked() || owner.isMuted()) throw new IllegalArgumentException("演员轨道不可编辑");
+        var payload = owner.getActorTrackPayload();
+        if (payload == null) throw new IllegalArgumentException("演员轨道无效");
+        float start = model.getCurrentTime();
+        float end = start + EntitySpawnClip.DEFAULT_DURATION_SECONDS;
+        if (spawnRangeOverlaps(payload, start, end, null))
+            throw new IllegalArgumentException("播放头处已有出场片段，请将播放头移到空白时间后再放置");
+        var spawn = new EntitySpawnClip("Spawn", start, end);
+        spawn.setPosition(position.x, position.y, position.z);
+        spawn.setYawDeg(rotation.x); spawn.setPitchDeg(rotation.y); spawn.setRollDeg(rotation.z);
+        // Staging must not bind wrapper onto the clip until redo applies.
+        var previousWrapper = spawn.getTimelineClip();
+        var wrapper = new EntityTimelineClip(spawn, payload.getColorRgba());
+        spawn.setTimelineClip(previousWrapper);
+        TimelineCommandBridge.execute(new StateChangeCommand(model, "Place actor appearance", () -> {
+            editable(model, registry);
+            if (registry.getActor(actor.getActorId()).orElse(null) != actor)
+                throw new IllegalArgumentException("演员引用已变化，无法撤销放置");
+            payload.removeClip(spawn.getId());
+            owner.removeClip(wrapper);
+            spawn.setTimelineClip(null);
+        }, () -> {
+            editable(model, registry);
+            if (registry.getActor(actor.getActorId()).orElse(null) != actor)
+                throw new IllegalArgumentException("演员已变化");
+            if (owner.isLocked() || owner.isMuted()) throw new IllegalArgumentException("演员轨道不可编辑");
+            if (spawnRangeOverlaps(payload, spawn.getStartTime(), spawn.getEndTime(), spawn))
+                throw new IllegalArgumentException("播放头处已有出场片段，请将播放头移到空白时间后再放置");
+            spawn.setTimelineClip(wrapper);
+            if (!payload.getClips().contains(spawn)) payload.addClip(spawn);
+            if (!owner.getClips().contains(wrapper)) owner.addClip(wrapper);
+        }));
+        reportFailure(actor.getActorId(), "");
+        return owner;
+    }
+
+    static boolean spawnRangeOverlaps(ActorTrack payload, float start, float end, EntitySpawnClip excluded) {
+        for (var clip : payload.getClips()) {
+            if (!(clip instanceof EntitySpawnClip spawn) || spawn == excluded || spawn.isMuted()) continue;
+            if (start <= spawn.getEndTime() && spawn.getStartTime() <= end) return true;
+        }
+        return false;
+    }
+
+    /** Rewrite TRS on the editable clip under the playhead. Does not create a new appearance. */
     public static void relocate(TimelineModel model,ActorRegistry registry,Actor actor,Vector3f position,Vector3f rotation) {
         editable(model,registry);
         if(registry.getActor(actor.getActorId()).orElse(null)!=actor) throw new IllegalArgumentException("演员已变化");
-        if(ActorUsageQuery.findTimelineTracksUsingActor(model,actor.getActorId()).isEmpty()) {attach(model,registry,actor,position,rotation,false);return;}
+        if(ActorUsageQuery.findTimelineTracksUsingActor(model,actor.getActorId()).isEmpty()) {attach(model,registry,actor,position,upright(rotation),false);return;}
         var owner=ActorAnimationAssetEditing.resolveActorTrack(model,actor.getActorId());
         if(owner.isLocked() || owner.isMuted() || !position.isFinite() || !rotation.isFinite()) throw new IllegalArgumentException("演员轨道不可编辑");
         var sample=new com.director.timeline.playback.entity.EntityClipSampler(owner.getActorTrackPayload()).sampleSnapshot(model.getCurrentTime());
@@ -82,4 +166,3 @@ public final class ActorPlacementEditing {
         reportFailure(actor.getActorId(),"");
     }
 }
-
