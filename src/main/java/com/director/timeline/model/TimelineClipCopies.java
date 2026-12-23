@@ -8,8 +8,16 @@ import java.util.UUID;
 public final class TimelineClipCopies {
     private TimelineClipCopies() {}
     private static void assignCopyIds(TimelineModelPersistence.EntityClipDTO clip) {
+        if (clip == null) return;
         clip.id = UUID.randomUUID().toString();
-        clip.keyframes.forEach(key -> key.id = UUID.randomUUID().toString());
+        if (clip.keyframes != null) {
+            clip.keyframes.forEach(key -> {
+                if (key != null) key.id = UUID.randomUUID().toString();
+            });
+        }
+        // Nested spawn-owned animation must receive a new identity so paste/duplicate
+        // does not share UUID (or appear to share) with the source clip.
+        if (clip.spawnBoneAnimation != null) assignCopyIds(clip.spawnBoneAnimation);
         if (clip.spawnIntervals != null) clip.spawnIntervals.forEach(TimelineClipCopies::assignCopyIds);
     }
 

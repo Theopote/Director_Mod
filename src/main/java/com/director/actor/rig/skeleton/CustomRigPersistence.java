@@ -58,6 +58,7 @@ public final class CustomRigPersistence {
         Path file = worldFile();
         if (file == null) return false;
         try {
+            if (!library.belongsTo(file)) throw new IOException("自定义骨架尚未加载到当前世界");
             save(file, library);
             com.director.persistence.PersistenceSaveStatus.reportSuccess(
                     com.director.persistence.PersistenceSaveStatus.Domain.ANIMATION,
@@ -75,7 +76,9 @@ public final class CustomRigPersistence {
 
     public static boolean loadFromWorld(CustomRigLibrary library) {
         Path file = worldFile();
-        if (file == null || Files.notExists(file)) return false;
+        if (file == null) return false;
+        library.bindWorld(file);
+        if (Files.notExists(file)) return false;
         try {
             load(file, library);
             return true;

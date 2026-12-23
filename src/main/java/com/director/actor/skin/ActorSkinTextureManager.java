@@ -161,7 +161,8 @@ public final class ActorSkinTextureManager {
         return actorId + "\0" + skinFileName;
     }
 
-    static Path resolveSkinPath(UUID actorId, String skinFileName) {
+    /** Resolves a skin path under the world {@code director/} root; returns null on traversal. */
+    public static Path resolveSkinPath(UUID actorId, String skinFileName) {
         if (skinFileName != null && !skinFileName.isBlank()) {
             Path root = com.director.util.WorldIdentifier.getWorldSavePath();
             if (root != null) {

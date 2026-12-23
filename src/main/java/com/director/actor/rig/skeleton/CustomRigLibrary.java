@@ -12,6 +12,7 @@ import java.util.Optional;
 public final class CustomRigLibrary {
     private static final CustomRigLibrary INSTANCE = new CustomRigLibrary();
     private final Map<String, RigDefinition> rigs = new LinkedHashMap<>();
+    private java.nio.file.Path worldFile;
 
     private long revision;
     public long revision() { return revision; }
@@ -22,6 +23,21 @@ public final class CustomRigLibrary {
     public static CustomRigLibrary getEditorInstance() { return INSTANCE; }
 
     public static CustomRigLibrary getInstance() { return com.director.export.video.ExportResourceViews.resolve(CustomRigLibrary.class, INSTANCE); }
+
+    boolean belongsTo(java.nio.file.Path file) {
+        return worldFile != null && file != null
+                && file.toAbsolutePath().normalize().equals(worldFile);
+    }
+
+    void bindWorld(java.nio.file.Path file) {
+        if (file == null) {
+            worldFile = null;
+            return;
+        }
+        java.nio.file.Path normalized = file.toAbsolutePath().normalize();
+        if (!belongsTo(normalized)) clear();
+        worldFile = normalized;
+    }
 
     public Optional<RigDefinition> register(RigDefinition rig) {
         Objects.requireNonNull(rig, "rig");

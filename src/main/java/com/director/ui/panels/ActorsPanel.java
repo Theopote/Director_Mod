@@ -141,12 +141,18 @@ public final class ActorsPanel extends AbstractPanel {
                     } else {
                         for (var issue : projectIssues) {
                             ImGui.pushID("audit:" + System.identityHashCode(issue.track()) + ":" + issue.reason() + ":" + issue.reference() + ":" + (issue.clip() == null ? "track" : issue.clip().getId()));
+                            boolean notice = issue.reason() == com.director.actor.query.ActorProjectDiagnostics.Reason.FORMAT_V2_WORLD_ASSET_SCOPE;
+                            String label = issue.track() == null
+                                    ? (notice ? "工程资产范围" : "工程")
+                                    : issue.track().getName() + (issue.clip() == null ? "" : " · " + issue.clip().getName());
                             com.director.ui.theme.UITheme.colored(
-                                    com.director.ui.theme.UITheme.Semantic.DANGER,
-                                    issue.track().getName() + (issue.clip() == null ? "" : " · " + issue.clip().getName())
+                                    notice ? com.director.ui.theme.UITheme.Semantic.WARNING
+                                            : com.director.ui.theme.UITheme.Semantic.DANGER,
+                                    label
                             );
                             ImGui.textWrapped(diagnosticText(issue.reason().name().toLowerCase(java.util.Locale.ROOT)) + " · " + issue.reference());
-                            if (model.getAllTracks().contains(issue.track()) && ImGui.smallButton(diagnosticText("inspect_track"))) {
+                            if (issue.track() != null && model.getAllTracks().contains(issue.track())
+                                    && ImGui.smallButton(diagnosticText("inspect_track"))) {
                                 model.selectItem(issue.track(), false);
                                 DirectorServices.get().uiSelection().setCurrentSelection(issue.track());
                                 com.director.ui.properties.PropertyContextService.get().onTimelineSelectionChanged(issue.track());

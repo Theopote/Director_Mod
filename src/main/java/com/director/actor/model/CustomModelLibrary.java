@@ -12,6 +12,7 @@ import java.util.Optional;
 public final class CustomModelLibrary {
     private static final CustomModelLibrary INSTANCE = new CustomModelLibrary();
     private final Map<String, CustomModelDefinition> models = new LinkedHashMap<>();
+    private java.nio.file.Path worldFile;
 
     private long revision;
     public long revision() { return revision; }
@@ -22,6 +23,21 @@ public final class CustomModelLibrary {
     public static CustomModelLibrary getEditorInstance() { return INSTANCE; }
 
     public static CustomModelLibrary getInstance() { return com.director.export.video.ExportResourceViews.resolve(CustomModelLibrary.class, INSTANCE); }
+
+    boolean belongsTo(java.nio.file.Path file) {
+        return worldFile != null && file != null
+                && file.toAbsolutePath().normalize().equals(worldFile);
+    }
+
+    void bindWorld(java.nio.file.Path file) {
+        if (file == null) {
+            worldFile = null;
+            return;
+        }
+        java.nio.file.Path normalized = file.toAbsolutePath().normalize();
+        if (!belongsTo(normalized)) clear();
+        worldFile = normalized;
+    }
 
     public Optional<CustomModelDefinition> register(CustomModelDefinition model) {
         Objects.requireNonNull(model, "model");

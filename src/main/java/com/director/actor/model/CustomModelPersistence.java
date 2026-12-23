@@ -61,6 +61,7 @@ public final class CustomModelPersistence {
         Path file = worldFile();
         if (file == null) return false;
         try {
+            if (!library.belongsTo(file)) throw new IOException("自定义模型尚未加载到当前世界");
             save(file, library);
             com.director.persistence.PersistenceSaveStatus.reportSuccess(
                     com.director.persistence.PersistenceSaveStatus.Domain.ANIMATION,
@@ -78,7 +79,9 @@ public final class CustomModelPersistence {
 
     public static boolean loadFromWorld(CustomModelLibrary library) {
         Path file = worldFile();
-        if (file == null || Files.notExists(file)) return false;
+        if (file == null) return false;
+        library.bindWorld(file);
+        if (Files.notExists(file)) return false;
         try {
             load(file, library);
             return true;

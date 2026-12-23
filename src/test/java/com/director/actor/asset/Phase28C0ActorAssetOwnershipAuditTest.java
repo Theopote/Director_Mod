@@ -138,7 +138,7 @@ class Phase28C0ActorAssetOwnershipAuditTest {
         assertEquals("skins/persist.png", reloaded.getSkinFileName());
     }
 
-    // C0-T02 [INTEGRATION]: Save A → mutate → Save B → reopen A does NOT restore mutated shared assets
+    // C0-T02 [INTEGRATION]: actual archive load of A after mutation still sees world-shared registry
     @Test
     void c0T02_archiveAbDoesNotIsolateWorldSharedActorAssets() throws Exception {
         ActorRegistry registry = ActorRegistryManager.getInstance();
@@ -159,16 +159,22 @@ class Phase28C0ActorAssetOwnershipAuditTest {
 
         TimelineModel modelB = newModel();
         modelB.addTrack(actorTrack(actor, "TrackB"));
-        Path archiveB = tempDir.resolve("B.director");
         assertTrue(DirectorProjectArchive.saveArchive(
-                archiveB, modelB, modelB.getViewportState(), new ContainerManager(),
+                tempDir.resolve("B.director"), modelB, modelB.getViewportState(), new ContainerManager(),
                 WORLD, DirectorProjectArchive.ArchiveLimits.DEFAULT).success());
 
-        ActorRegistryManager.createNewRegistry();
-        Actor after = ActorRegistryManager.getInstance().getActor(actor.getActorId()).orElseThrow();
+        // Truly reopen A.director into a live model (not only reload ActorRegistry).
+        TimelineModel reopenA = newModel();
+        ContainerManager containers = new ContainerManager();
+        assertTrue(DirectorProjectArchive.loadArchive(
+                archiveA, reopenA, reopenA.getViewportState(), containers).success(),
+                "[C0-T02] must execute archive load path for A.director");
+        assertEquals(1, reopenA.getTrackCount());
+        UUID refId = reopenA.getTracks().getFirst().getActorTrackPayload().getActorRef().getActorId();
+        Actor after = ActorRegistryManager.getInstance().getActor(refId).orElseThrow();
         assertEquals(Actor.PlayerModel.WIDE, after.getPlayerModel(),
-                "[C0-T02][AUDIT DEFECT ACT-A-01B] Reopening A.director cannot restore Slim — "
-                        + "Format v2 does not embed actor_registry; world library keeps post-A mutation");
+                "[C0-T02][AUDIT FACT ACT-A-01B] Format v2 load does not restore Slim — "
+                        + "world actor_registry keeps post-A mutation (deferred to C.2 snapshot)");
         assertEquals("SharedLookMutated", after.getName());
     }
 
@@ -237,24 +243,35 @@ class Phase28C0ActorAssetOwnershipAuditTest {
         assertEquals(Actor.PlayerModel.SLIM, actor.getPlayerModel());
     }
 
-    // C0-T06 [INTEGRATION]: animation asset library persistence API is world-scoped
+    // C0-T06 [INTEGRATION]: non-empty animation asset save → clear RAM → reload channels/keys
     @Test
     void c0T06_animationAssetPersistRoundTrip() {
         AnimationAssetLibrary lib = AnimationAssetLibrary.getEditorInstance();
-        long rev0 = lib.revision();
-        // Empty clear may no-op revision when already empty — record current contract.
+        String id = "project:c0_t06_" + UUID.randomUUID();
+        var asset = new com.director.actor.animation.asset.AnimationAsset(
+                id, "C0T06",
+                com.director.actor.rig.skeleton.ArticulatedPlayerRig.DEFINITION,
+                2f, com.director.actor.animation.asset.AnimationLoopMode.ONCE);
+        asset.getOrCreateBoneTrack(com.director.actor.rig.skeleton.HumanoidRig.HEAD)
+                .translation().put(0f, new org.joml.Vector3f(0, 1, 0),
+                com.director.actor.animation.asset.InterpolationMode.LINEAR);
+        asset.getOrCreateBoneTrack(com.director.actor.rig.skeleton.HumanoidRig.HEAD)
+                .translation().put(1f, new org.joml.Vector3f(0, 2, 0),
+                com.director.actor.animation.asset.InterpolationMode.LINEAR);
+        lib.register(asset);
+        assertTrue(AnimationAssetPersistence.saveToWorld(lib));
+
         lib.clear();
-        long revAfterClear = lib.revision();
-        boolean saved = AnimationAssetPersistence.saveToWorld(lib);
-        Path file = WorldIdentifier.getWorldSavePath().resolve("director").resolve("animation_assets.json");
-        System.out.printf("[C0-T06 OBSERVE] rev0=%d revAfterClear=%d saveToWorld=%s fileExists=%s%n",
-                rev0, revAfterClear, saved, Files.exists(file));
-        assertTrue(saved, "[C0-T06] empty library saveToWorld must succeed");
-        // Shared world library: editor instance revision is independent of Format v2 archive dirty.
-        assertTrue(revAfterClear >= rev0);
+        assertTrue(lib.find(id).isEmpty());
+        assertTrue(AnimationAssetPersistence.loadFromWorld(lib));
+        var reloaded = lib.find(id).orElseThrow();
+        assertEquals(2f, reloaded.duration(), 1e-4f);
+        var track = reloaded.findBoneTrack(com.director.actor.rig.skeleton.HumanoidRig.HEAD).orElseThrow();
+        assertEquals(2, track.translation().keyframes().size(),
+                "[C0-T06] reloaded bone channel must retain keyframes");
     }
 
-    // C0-T07 / C0-T08 [UNIT]: embedded animation copy UUID sharing [AUDIT DEFECT ACT-A-08]
+    // C0-T07 / C0-T08 [UNIT]: after C.1 fix — independent UUID + object identity; shared asset id
     @Test
     void c0T07_c0T08_embeddedBoneAnimationCopySharesNestedClipIdentity() {
         EntitySpawnClip spawn = new EntitySpawnClip("Spawn", 0f, 8f);
@@ -264,15 +281,20 @@ class Phase28C0ActorAssetOwnershipAuditTest {
         EntityAnimationClip bone = spawn.getBoneAnimation();
         assertNotNull(bone, "[C0-T07] setBoneAnimationId must create nested EntityAnimationClip");
         UUID originalBoneId = bone.getId();
+        bone.setSpeed(1.5f);
 
         EntitySpawnClip copied = (EntitySpawnClip) TimelineClipCopies.copyEntityClip(spawn);
+        assertNotEquals(spawn.getId(), copied.getId(), "[C0-T07] parent UUID independent");
         assertEquals(assetId, copied.getBoneAnimationId(),
-                "[C0-T08] asset id reference is shared by design today");
+                "[C0-T08] asset id reference retained by design (no unconditional asset fork)");
         EntityAnimationClip copiedBone = copied.getBoneAnimation();
         assertNotNull(copiedBone);
-        assertEquals(originalBoneId, copiedBone.getId(),
-                "[C0-T07][AUDIT DEFECT ACT-A-08] TimelineClipCopies.assignCopyIds does not "
-                        + "reassign nested spawnBoneAnimation UUID — copy shares identity");
+        assertNotEquals(originalBoneId, copiedBone.getId(),
+                "[C0-T07] nested spawnBoneAnimation UUID must be reassigned (C.1 fix)");
+        assertNotSame(bone, copiedBone, "[C0-T07] nested clip must be a distinct object");
+        copiedBone.setSpeed(0.5f);
+        assertEquals(1.5f, bone.getSpeed(), 1e-4f,
+                "[C0-T07] mutable data isolation — editing copy must not mutate source");
     }
 
     // C0-T09 [UNIT]: animation asset reference count includes spawn bone binding
@@ -291,17 +313,30 @@ class Phase28C0ActorAssetOwnershipAuditTest {
         assertEquals(0, ActorAnimationAssetEditing.referenceCount(model, assetId));
     }
 
-    // C0-T10 [UNIT]: CUSTOM type switch blocked by type-only accepts [AUDIT DEFECT ACT-A-12]
+    // C0-T10 [UNIT]: canChangeType(CUSTOM) with real customRigId + registered asset (C.1 contract)
     @Test
     void c0T10_canChangeTypeToCustomBlockedByTypeOnlyAccepts() {
         assertFalse(ActorRigCompatibility.accepts(ActorType.CUSTOM, "director:humanoid"),
-                "[C0-T10][AUDIT DEFECT ACT-A-12] accepts(CUSTOM, rigId) is always false");
-        Actor actor = new Actor("TypeFlip", ActorType.CUSTOM);
-        actor.setCustomRigId("director:humanoid");
-        // Instance-aware overload can succeed when a matching rig is resolved;
-        // canChangeType() still uses type-only accepts(type, asset.rigId()).
-        assertFalse(ActorRigCompatibility.accepts(ActorType.CUSTOM, "any"),
-                "[C0-T10] type-only CUSTOM gate blocks canChangeType path");
+                "[C0-T10] accepts(CUSTOM, rigId) remains false (type-only gate unchanged)");
+        ActorRegistry registry = ActorRegistryManager.getInstance();
+        Actor actor = registry.createActor("TypeFlip", ActorType.PLAYER);
+        actor.setCustomRigId(com.director.actor.rig.skeleton.ArticulatedPlayerRig.DEFINITION.id());
+        TimelineModel model = newModel();
+        TimelineTrack track = actorTrack(actor, "T");
+        String assetId = "project:c0_t10_" + UUID.randomUUID();
+        var asset = new com.director.actor.animation.asset.AnimationAsset(
+                assetId, "Wave",
+                com.director.actor.rig.skeleton.ArticulatedPlayerRig.DEFINITION,
+                2f, com.director.actor.animation.asset.AnimationLoopMode.ONCE);
+        AnimationAssetLibrary.getEditorInstance().register(asset);
+        EntitySpawnClip spawn = (EntitySpawnClip) track.getActorTrackPayload().getClips().get(0);
+        spawn.setBoneAnimationId(assetId);
+        model.addTrack(track);
+
+        assertTrue(ActorRigCompatibility.canChangeType(model, actor.getActorId(), ActorType.CUSTOM),
+                "[C0-T10] C.1: canChangeType(CUSTOM) must use target customRigId, not accepts(CUSTOM,*)");
+        assertFalse(ActorRigCompatibility.canChangeType(model, actor.getActorId(), ActorType.COW),
+                "[C0-T10] incompatible family still rejected");
     }
 
     // C0-T11 / C0-T12 / C0-T13 / C0-T14 [UNIT]: actor clone identity, undo/redo, failure, shared refs
@@ -342,14 +377,35 @@ class Phase28C0ActorAssetOwnershipAuditTest {
 
         assertThrows(IllegalArgumentException.class,
                 () -> ActorProjectEditing.cloneActor(model, new ActorRegistry(), source),
-                "[C0-T13] clone against wrong registry must fail");
+                "[C0-T13] clone against wrong registry must fail before command");
+
+        // Command rejection path: export-active / unbound history already covered by bridge;
+        // playing model rejects via editing() guard — must not leave a registry entry.
+        model.setPlaying(true);
+        int sizeBefore = registry.size();
+        assertThrows(IllegalArgumentException.class,
+                () -> ActorProjectEditing.cloneActor(model, registry, source),
+                "[C0-T13] clone while playing must be rejected");
+        assertEquals(sizeBefore, registry.size(), "[C0-T13] rejected clone must not leave half-registered actor");
+        model.setPlaying(false);
     }
 
-    // C0-T15 [UNIT]: resetToEmpty clears animation library RAM but not actor registry [AUDIT DEFECT ACT-A-13]
+    // C0-T15 [UNIT]: reset keeps non-empty shared animation library in RAM and on disk (C.1)
     @Test
-    void c0T15_resetToEmptyLeavesActorRegistryIntact() {
+    void c0T15_resetToEmptyLeavesActorRegistryIntact() throws Exception {
         ActorRegistry registry = ActorRegistryManager.getInstance();
         Actor actor = registry.createActor("KeepOnReset", ActorType.PLAYER);
+        AnimationAssetLibrary lib = AnimationAssetLibrary.getEditorInstance();
+        String assetId = "project:c0_t15_" + UUID.randomUUID();
+        lib.register(new com.director.actor.animation.asset.AnimationAsset(
+                assetId, "Keep",
+                com.director.actor.rig.skeleton.ArticulatedPlayerRig.DEFINITION,
+                1f, com.director.actor.animation.asset.AnimationLoopMode.ONCE));
+        assertTrue(AnimationAssetPersistence.saveToWorld(lib));
+        Path disk = WorldIdentifier.getWorldSavePath().resolve("director").resolve("animation_assets.json");
+        assertTrue(Files.exists(disk));
+        long diskSize = Files.size(disk);
+
         TimelineModel model = new TimelineModel(new TimelineViewportState(), false);
         model.setSuppressPersistenceWrites(true);
         model.addTrack(actorTrack(actor, "T"));
@@ -357,10 +413,10 @@ class Phase28C0ActorAssetOwnershipAuditTest {
         assertTrue(model.resetToEmpty());
         assertEquals(0, model.getTrackCount());
         assertTrue(registry.getActor(actor.getActorId()).isPresent(),
-                "[C0-T15][AUDIT DEFECT ACT-A-13] resetToEmpty does not clear ActorRegistry "
-                        + "(A=clear project instance ≠ C=clear world shared libraries)");
-        assertTrue(AnimationAssetLibrary.getEditorInstance().all().isEmpty(),
-                "[C0-T15][AUDIT FACT] resetInMemoryToDefaults calls AnimationAssetLibrary.getEditorInstance().clear()");
+                "[C0-T15] resetToEmpty does not clear ActorRegistry");
+        assertTrue(lib.find(assetId).isPresent(),
+                "[C0-T15] C.1: shared AnimationAssetLibrary must survive new-project reset");
+        assertEquals(diskSize, Files.size(disk), "[C0-T15] disk animation_assets.json must not be wiped");
     }
 
     // C0-T16 [UNIT]: actor-only workspace is not "meaningful" [AUDIT DEFECT ACT-A-17]
@@ -374,18 +430,28 @@ class Phase28C0ActorAssetOwnershipAuditTest {
         assertTrue(ProjectCommandsImpl.hasMeaningfulProjectContent(model));
     }
 
-    // C0-T18 [UNIT MODEL-LAYER]: tiny capacity observation (not client FPS)
+    // C0-T18 [UNIT MODEL-LAYER]: capacity observation — create only; full I/O in C1-T25 / C1 perf
     @Test
-    void c0T18_modelLayerCapacityObservation_actorsAndPaths() {
-        ActorRegistry registry = new ActorRegistry();
+    void c0T18_modelLayerCapacityObservation_actorsAndPaths() throws Exception {
+        ActorRegistry registry = ActorRegistryManager.getInstance();
         long t0 = System.nanoTime();
         for (int i = 0; i < 100; i++) {
             registry.createActor("Bench" + i, ActorType.PLAYER);
         }
         long createNs = System.nanoTime() - t0;
-        assertEquals(100, registry.size());
-        System.out.printf("[C0-T18 MODEL-LAYER] create 100 actors: %.3f ms (NOT client FPS)%n",
-                createNs / 1_000_000.0);
+        assertTrue(registry.size() >= 100);
+        long tSave = System.nanoTime();
+        assertTrue(ActorRegistryManager.saveImmediately());
+        long saveNs = System.nanoTime() - tSave;
+        Path file = WorldIdentifier.getWorldSavePath().resolve("director").resolve("actor_registry.json");
+        long bytes = Files.size(file);
+        long tLoad = System.nanoTime();
+        ActorRegistryManager.createNewRegistry();
+        long loadNs = System.nanoTime() - tLoad;
+        assertTrue(ActorRegistryManager.getInstance().size() >= 100);
+        System.out.printf(
+                "[C0-T18 MODEL-LAYER] 100 actors create=%.3fms save=%.3fms load=%.3fms file=%dB (NOT client FPS)%n",
+                createNs / 1e6, saveNs / 1e6, loadNs / 1e6, bytes);
 
         EntitySpawnClip spawn = new EntitySpawnClip("S", 0, 1);
         assertEquals(0f, spawn.getYawDeg(), 1e-5f, "[C0-T18][d186863b] default spawn yaw is 0");

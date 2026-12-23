@@ -16,7 +16,9 @@ class ActorProjectDiagnosticsTest {
         payload.addClip(spawn);
         var track = new TimelineTrack("A", TrackType.ACTOR); track.setActorTrackPayload(payload); model.addTrack(track);
         var wrapper = new com.director.timeline.model.entity.EntityTimelineClip(spawn, payload.getColorRgba()); track.addClip(wrapper);
-        var issues = ActorProjectDiagnostics.scan(model, registry);
+        var issues = ActorProjectDiagnostics.scan(model, registry).stream()
+                .filter(i -> i.reason() != ActorProjectDiagnostics.Reason.FORMAT_V2_WORLD_ASSET_SCOPE)
+                .toList();
         assertEquals(2, issues.size());
         for (var issue : issues) { assertSame(spawn, issue.clip()); assertSame(wrapper, issue.currentWrapper(model)); }
         assertEquals(2, ActorAnimationReferences.ids(payload).size());
@@ -69,10 +71,14 @@ class ActorProjectDiagnosticsTest {
         var payload = new ActorTrack(); payload.setActorRef(new ActorRef(actor.getActorId()));
         var clip = new EntityAnimationClip("Future", 100, 110); clip.setAnimationId("audit:missing_animation"); clip.setMuted(true); payload.addClip(clip);
         var track = new TimelineTrack("Muted", TrackType.ACTOR); track.setActorTrackPayload(payload); track.setMuted(true); model.addTrack(track);
-        var issues = ActorProjectDiagnostics.scan(model, registry);
+        var issues = ActorProjectDiagnostics.scan(model, registry).stream()
+                .filter(i -> i.reason() != ActorProjectDiagnostics.Reason.FORMAT_V2_WORLD_ASSET_SCOPE)
+                .toList();
         assertEquals(1, issues.size()); assertEquals(ActorProjectDiagnostics.Reason.MISSING_ANIMATION, issues.getFirst().reason());
         assertTrue(clip.isMuted()); assertEquals(100, clip.getStartTime());
         registry.removeActor(actor.getActorId());
         assertTrue(ActorProjectDiagnostics.scan(model, registry).stream().anyMatch(i -> i.reason() == ActorProjectDiagnostics.Reason.MISSING_ACTOR));
+        assertTrue(ActorProjectDiagnostics.scan(model, registry).stream()
+                .anyMatch(i -> i.reason() == ActorProjectDiagnostics.Reason.FORMAT_V2_WORLD_ASSET_SCOPE));
     }
 }

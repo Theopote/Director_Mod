@@ -605,7 +605,9 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
         notifyModelChanged("timeline_reset");
         markers.clear();
         selectedItems.clear();
-        com.director.actor.animation.asset.AnimationAssetLibrary.getEditorInstance().clear();
+        // World-shared AnimationAssetLibrary must survive "new project" / in-memory reset.
+        // Clearing it here left RAM empty while animation_assets.json remained on disk (ACT-A-13).
+        // True world switch rebinds via AnimationAssetPersistence.loadFromWorld / bindWorld.
         lastClickedItem = null;
         multiSelectMode = false;
 

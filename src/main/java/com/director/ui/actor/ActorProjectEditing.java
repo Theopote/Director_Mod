@@ -112,24 +112,45 @@ public final class ActorProjectEditing {
         }
         String uniqueName = uniqueActorName(source.getName(), registry, model);
         Actor clone = source.cloneWithNewIdentity(uniqueName);
-        TimelineCommandBridge.execute(new StateChangeCommand(model, "Clone actor", () -> {
-            current(registry);
-            if (registry.getActor(clone.getActorId()).orElse(null) != clone) {
-                throw new IllegalArgumentException("克隆演员已变化");
-            }
-            registry.removeActor(clone.getActorId());
-            ActorRegistryManager.saveImmediately();
-        }, () -> {
-            current(registry);
-            if (registry.getActor(source.getActorId()).orElse(null) != source) {
-                throw new IllegalArgumentException("源演员已变化");
-            }
-            if (!registry.addActorIfAbsent(clone)) {
-                throw new IllegalArgumentException("克隆演员身份冲突");
-            }
-            ActorRegistryManager.saveImmediately();
-        }));
+        com.director.ui.timeline.commands.TimelineCommand.Result result;
+        try {
+            result = TimelineCommandBridge.execute(new StateChangeCommand(model, "Clone actor", () -> {
+                current(registry);
+                if (registry.getActor(clone.getActorId()).orElse(null) != clone) {
+                    throw new IllegalArgumentException("克隆演员已变化");
+                }
+                registry.removeActor(clone.getActorId());
+                ActorRegistryManager.saveImmediately();
+            }, () -> {
+                current(registry);
+                if (registry.getActor(source.getActorId()).orElse(null) != source) {
+                    throw new IllegalArgumentException("源演员已变化");
+                }
+                if (!registry.addActorIfAbsent(clone)) {
+                    throw new IllegalArgumentException("克隆演员身份冲突");
+                }
+                // Save failure must not roll back the in-memory clone: keep Dirty/retry via scheduleSave.
+                if (!ActorRegistryManager.saveImmediately()) {
+                    ActorRegistryManager.scheduleSave();
+                }
+            }));
+        } catch (RuntimeException failure) {
+            discardFailedClone(registry, clone);
+            throw failure;
+        }
+        if (result != com.director.ui.timeline.commands.TimelineCommand.Result.APPLIED
+                || registry.getActor(clone.getActorId()).orElse(null) != clone) {
+            discardFailedClone(registry, clone);
+            throw new IllegalStateException("克隆演员失败");
+        }
         return clone;
+    }
+
+    private static void discardFailedClone(ActorRegistry registry, Actor clone) {
+        if (registry != null && clone != null
+                && registry.getActor(clone.getActorId()).orElse(null) == clone) {
+            registry.removeActor(clone.getActorId());
+        }
     }
 
     /** Generate a registry-unique display name (also avoids colliding timeline track names). */

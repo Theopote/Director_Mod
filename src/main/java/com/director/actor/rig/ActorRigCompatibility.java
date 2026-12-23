@@ -125,21 +125,63 @@ public final class ActorRigCompatibility {
         };
     }
 
-    public static boolean canChangeType(TimelineModel model, UUID actorId, ActorType type) {
+    /**
+     * Whether {@code actorId} may switch to {@code targetType} given animations already bound
+     * on its tracks. Validation uses the <em>target</em> type's effective rig — not a naive
+     * {@code accepts(CUSTOM, *)} gate (which is intentionally always false for type-only checks).
+     * For CUSTOM, the actor's existing {@code customRigId} must resolve and match asset rig ids.
+     */
+    public static boolean canChangeType(TimelineModel model, UUID actorId, ActorType targetType) {
+        if (model == null || actorId == null || targetType == null) return false;
+        Actor actor = ActorRegistryManager.getInstance().getActor(actorId).orElse(null);
+        Optional<RigDefinition> targetRig = resolveTargetRig(actor, targetType);
+        if (targetType == ActorType.CUSTOM && targetRig.isEmpty()) {
+            // Switching to CUSTOM requires a resolvable customRigId when animations exist;
+            // with no animation references the change is still allowed (author can bind later).
+            for (var track : model.getAllTracks()) {
+                var payload = track.getActorTrackPayload();
+                if (payload == null || payload.getActorRef() == null
+                        || !actorId.equals(payload.getActorRef().getActorId())) continue;
+                if (!com.director.actor.query.ActorAnimationReferences.ids(payload).isEmpty()) return false;
+            }
+            return actor != null;
+        }
         for (var track : model.getAllTracks()) {
             var payload = track.getActorTrackPayload();
-            if (payload == null || payload.getActorRef() == null || !actorId.equals(payload.getActorRef().getActorId())) continue;
-            for (String id:com.director.actor.query.ActorAnimationReferences.ids(payload)) {
-                var asset=AnimationAssetLibrary.getInstance().find(id).orElse(null);
-                if(asset!=null) {
-                    if(!accepts(type,asset.rigId())) return false;
+            if (payload == null || payload.getActorRef() == null
+                    || !actorId.equals(payload.getActorRef().getActorId())) continue;
+            for (String id : com.director.actor.query.ActorAnimationReferences.ids(payload)) {
+                var asset = AnimationAssetLibrary.getInstance().find(id).orElse(null);
+                if (asset != null) {
+                    if (!acceptsTarget(targetType, targetRig, asset.rigId())) return false;
                 } else {
                     var builtin = AnimationLibrary.getInstance().get(id);
-                    if (builtin.isPresent() && defaultRig(type).map(rig -> !acceptsBuiltin(rig, builtin.get())).orElse(true))
+                    if (builtin.isPresent()
+                            && targetRig.map(rig -> !acceptsBuiltin(rig, builtin.get())).orElse(true)) {
                         return false;
+                    }
                 }
             }
         }
         return true;
+    }
+
+    /** Effective skeleton the actor would animate against after switching to {@code targetType}. */
+    public static Optional<RigDefinition> resolveTargetRig(Actor actor, ActorType targetType) {
+        if (targetType == null) return Optional.empty();
+        if (targetType == ActorType.CUSTOM) {
+            if (actor == null) return Optional.empty();
+            String rigId = actor.getCustomRigId();
+            return rigId == null || rigId.isBlank() ? Optional.empty() : RigDefinitions.find(rigId);
+        }
+        return defaultRig(targetType);
+    }
+
+    private static boolean acceptsTarget(ActorType targetType, Optional<RigDefinition> targetRig, String assetRigId) {
+        if (assetRigId == null || assetRigId.isBlank()) return false;
+        if (targetType == ActorType.CUSTOM) {
+            return targetRig.map(rig -> rig.id().equals(assetRigId)).orElse(false);
+        }
+        return accepts(targetType, assetRigId);
     }
 }
