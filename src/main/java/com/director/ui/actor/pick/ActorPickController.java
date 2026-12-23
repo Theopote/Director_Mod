@@ -238,7 +238,8 @@ public final class ActorPickController {
                                 com.director.core.DirectorServices.get().containerTimeline().getTimelineModel(),
                                 com.director.actor.ActorRegistryManager.getInstance(),pendingActor,
                                 new org.joml.Vector3f((float)blockHit.getPos().x,(float)blockHit.getPos().y,(float)blockHit.getPos().z),
-                                new org.joml.Vector3f(camera.yaw(),camera.pitch(),0));
+                                // Yaw follows camera; pitch/roll stay 0 (actors remain upright).
+                                new org.joml.Vector3f(camera.yaw(), 0f, 0f));
                         ActorSelectionHub.cancelPlace();
                     } catch(IllegalArgumentException unavailable) {
                         com.director.ui.actor.placement.ActorPlacementEditing.reportFailure(pendingActor.getActorId(),unavailable.getMessage());

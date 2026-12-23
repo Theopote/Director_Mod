@@ -108,7 +108,10 @@ class ActorGroupTransactionsTest {
         var originalWrapper = attach(a, spawn);
         assertEquals(2, service.placeGroup(model, group, new Vec3d(10,20,30), 60, 5));
         assertEquals(10, spawn.getPosition().x); assertEquals(60, spawn.getYawDeg());
+        // Placement keeps actors upright: pitch argument is ignored (forced to 0).
+        assertEquals(0, spawn.getPitchDeg());
         var newSpawn = b.getActorTrackPayload().getClips().getFirst();
+        assertEquals(0, ((EntitySpawnClip) newSpawn).getPitchDeg());
         assertTrue(history.undo()); assertEquals(new Vector3f(1,2,3), spawn.getPosition()); assertEquals(20, spawn.getYawDeg());
         assertEquals(10, spawn.getPitchDeg()); assertSame(originalWrapper, spawn.getTimelineClip());
         assertTrue(b.getClips().isEmpty()); assertTrue(b.getActorTrackPayload().getClips().isEmpty());

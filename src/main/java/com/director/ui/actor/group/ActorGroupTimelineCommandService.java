@@ -362,13 +362,16 @@ public final class ActorGroupTimelineCommandService {
         if (client == null || client.world == null || model == null) return 0;
         CameraSample camera = CameraAccessor.sampleFromGameCamera(client);
         if (camera == null) return 0;
-        return placeGroup(model, group, new Vec3d(camera.position().x, camera.position().y, camera.position().z), camera.yaw(), camera.pitch());
+        // Formation facing uses camera yaw only; members stay upright (pitch = 0).
+        return placeGroup(model, group, new Vec3d(camera.position().x, camera.position().y, camera.position().z), camera.yaw(), 0f);
     }
 
     int placeGroup(TimelineModel model, ActorGroup group, Vec3d base, float yaw, float pitch) {
         Preview preview = previewPlacement(model, group);
         if (!preview.canExecute() || base == null || !Double.isFinite(base.x) || !Double.isFinite(base.y)
                 || !Double.isFinite(base.z) || !Float.isFinite(yaw) || !Float.isFinite(pitch)) return 0;
+        // Placement never tilts actors vertically — only yaw is meaningful for formation facing.
+        final float uprightPitch = 0f;
         var positions = placementPositions(model, group, preview.eligible(), base, yaw);
         float time = model.getCurrentTime();
         List<ActorGroupEditCommand.Change> changes = new ArrayList<>();
@@ -392,7 +395,7 @@ public final class ActorGroupTimelineCommandService {
                 if (previousWrapper == null) clip.setTimelineClip(null);
             }, () -> {
                 clip.setPosition((float)position.x, (float)position.y, (float)position.z);
-                clip.setYawDeg(formation.yaw()); clip.setPitchDeg(pitch);
+                clip.setYawDeg(formation.yaw()); clip.setPitchDeg(uprightPitch);
                 if (existing == null && !payload.getClips().contains(clip)) payload.addClip(clip);
                 clip.setTimelineClip(wrapper);
                 if (addedWrapper && !track.getClips().contains(wrapper)) track.addClip(wrapper);

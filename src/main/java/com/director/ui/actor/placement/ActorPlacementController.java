@@ -314,15 +314,17 @@ public final class ActorPlacementController {
                 }
             }
         }
+        // Horizontal facing may follow camera yaw; never apply camera pitch (keep upright).
+        float yaw = cameraSample.yaw();
         previewEntity.refreshPositionAndAngles(
                 previewPos.x,
                 previewPos.y,
                 previewPos.z,
-                cameraSample.yaw(),
-                cameraSample.pitch()
+                yaw,
+                0f
         );
-        previewEntity.setBodyYaw(cameraSample.yaw()); previewEntity.setHeadYaw(cameraSample.yaw());
-        previewEntity.lastYaw=previewEntity.getYaw(); previewEntity.lastPitch=previewEntity.getPitch();
+        previewEntity.setBodyYaw(yaw); previewEntity.setHeadYaw(yaw);
+        previewEntity.lastYaw=previewEntity.getYaw(); previewEntity.lastPitch=0f;
         if(previewEntity instanceof net.minecraft.entity.LivingEntity living) {
             living.lastBodyYaw=living.bodyYaw; living.lastHeadYaw=living.headYaw;
         }
@@ -390,11 +392,15 @@ public final class ActorPlacementController {
             String uniqueName=generateUniqueActorName(pendingActor.getName(),actorRegistry,timelineModel);
             pendingActor.setName(uniqueName);
             Actor actor=pendingActor;
-            // Initial spawn orientation is identity (yaw/pitch/roll = 0). Preview may still
-            // follow the camera while aiming; committed rotation must not inherit camera look.
+            // Commit yaw from camera (horizontal only); pitch/roll stay 0 so the actor remains upright.
+            float yaw = 0f;
+            var cameraSample = CameraAccessor.sampleFromGameCamera(client);
+            if (cameraSample != null && Float.isFinite(cameraSample.yaw())) {
+                yaw = cameraSample.yaw();
+            }
             var owner=ActorPlacementEditing.create(timelineModel,actorRegistry,actor,
                     new org.joml.Vector3f((float)position.x,(float)position.y,(float)position.z),
-                    new org.joml.Vector3f(0f, 0f, 0f));
+                    new org.joml.Vector3f(yaw, 0f, 0f));
             timelineModel.selectItem(owner,false);
             // 7. 清理临时预览实体（使用 ActorPreviewManager）
             ActorPreviewManager previewManager = ActorPreviewManager.getInstance();

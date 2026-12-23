@@ -52,6 +52,8 @@ public final class PlayerJointSeam {
         pose.rotation=new Quaternionf(rotation); pose.scale=new Vector3f(scale);
     }
     public static boolean render(ModelPart part,MatrixStack.Entry entry,VertexConsumer consumer,int light,int overlay,int color) {
+        // Joint seam is selection/preview geometry — never emit into export (or Iris shadow) buffers.
+        if(com.director.export.video.VideoExportManager.getInstance().isExporting()) return false;
         var state=STATES.get(part); if(state==null) return false;
         Object owner=OWNER.get();
         var pose=owner==null?null:state.poses.get(owner);
