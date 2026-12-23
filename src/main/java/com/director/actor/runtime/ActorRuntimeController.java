@@ -152,6 +152,15 @@ public final class ActorRuntimeController {
     private ActorRegistry actorRegistry;
     private ActorTimelineSource.TrackStructureListener trackStructureListener;
 
+    /**
+     * Phase 2.8-B-R1 ownership: editor session wants the runtime enabled independently of
+     * {@link net.minecraft.client.MinecraftClient#currentScreen} (dialogs / overlays must not
+     * be confused with session lifetime).
+     */
+    private boolean editorSessionActive;
+    /** Export session retain — keeps runtime enabled after the editor exits mid-export. */
+    private boolean exportSessionActive;
+
     /** 每条 ActorTrack 一个 Sampler Runtime（LinkedHashMap：与轨道列表一致的确定性顺序） */
     private final Map<TimelineTrack, TrackRuntime> runtimes = new LinkedHashMap<>();
 
@@ -349,6 +358,58 @@ public final class ActorRuntimeController {
      */
     public static boolean shouldDisableOnEditorExit(boolean exportInProgress) {
         return !exportInProgress;
+    }
+
+    /**
+     * Director editor session ownership (enter/exit Director mode).
+     * Does not inspect {@code currentScreen}.
+     */
+    public void setEditorSessionActive(boolean active) {
+        this.editorSessionActive = active;
+        reconcileEnableFromOwnership();
+    }
+
+    public boolean isEditorSessionActive() {
+        return editorSessionActive;
+    }
+
+    /**
+     * Video-export ownership retain. Idempotent begin/end; ending never disables a runtime
+     * still owned by the editor or by a later binding this export no longer controls.
+     *
+     * @param mayDisableWhenIdle when false, only clears the export flag (another session owns
+     *                           the binding — do not call {@link #setEnabled(false)}).
+     */
+    public void setExportSessionActive(boolean active, boolean mayDisableWhenIdle) {
+        this.exportSessionActive = active;
+        if (active) {
+            setEnabled(true);
+        } else if (mayDisableWhenIdle) {
+            reconcileEnableFromOwnership();
+        }
+    }
+
+    public boolean isExportSessionActive() {
+        return exportSessionActive;
+    }
+
+    private void reconcileEnableFromOwnership() {
+        if (editorSessionActive || exportSessionActive) {
+            if (!enabled) {
+                setEnabled(true);
+            }
+        } else if (enabled) {
+            setEnabled(false);
+        }
+    }
+
+    /**
+     * Currently bound registry, or {@code null} when unbound.
+     * Callers that need authoritative lookups must not fall back to the global singleton
+     * when this returns non-null (Phase 2.8-B-R1 / B-R02).
+     */
+    public ActorRegistry getBoundRegistry() {
+        return actorRegistry;
     }
 
     /** Package-visible for Phase 2.8-B lifecycle tests. */

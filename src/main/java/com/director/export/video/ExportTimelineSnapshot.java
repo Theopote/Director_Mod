@@ -113,9 +113,8 @@ final class ExportTimelineSnapshot implements AutoCloseable {
                 () -> TimelineSeasonController.getInstance().setActiveSeasonTrack(season),
                 () -> TimelineWeatherController.getInstance().bindActiveTrack(weather),
                 () -> ActorRuntimeController.getInstance().bind(model, ActorRegistryManager.getInstance()),
-                // Phase 2.8-B / B02: export sampling requires an enabled runtime even if the
-                // editor session later closes; close() restores disable when UI is gone.
-                () -> ActorRuntimeController.getInstance().setEnabled(true));
+                // Phase 2.8-B-R1: export ownership retain (not currentScreen).
+                () -> ActorRuntimeController.getInstance().setExportSessionActive(true, true));
         for (Runnable step : steps) {
             try { step.run(); }
             catch (RuntimeException error) {
@@ -127,7 +126,10 @@ final class ExportTimelineSnapshot implements AutoCloseable {
     }
 
     void releaseResources() {
-        if (resourceViews != null) resourceViews.close();
+        if (resourceViews != null) {
+            resourceViews.close();
+            resourceViews = null;
+        }
     }
 
     @Override public void close() {
@@ -137,23 +139,13 @@ final class ExportTimelineSnapshot implements AutoCloseable {
         releaseResources();
         var current = DirectorServices.get().containerTimeline().getTimelineModel();
         if (current != frozen && current != original) {
-            releaseRuntimeIfEditorClosed();
+            // Phase 2.8-B-R1 / B-R01: another session already owns the timeline binding —
+            // clear export retain only; never disable or rebind their runtime.
+            ActorRuntimeController.getInstance().setExportSessionActive(false, false);
             return;
         }
         bind(original, timeTrack, seasonTrack, weatherTrack);
-        releaseRuntimeIfEditorClosed();
-    }
-
-    /**
-     * Phase 2.8-B / B02: if the Director UI already exited while export held the runtime
-     * enabled, tear down actor previews now that export ownership has ended.
-     */
-    private static void releaseRuntimeIfEditorClosed() {
-        var client = net.minecraft.client.MinecraftClient.getInstance();
-        boolean editorOpen = client != null
-                && client.currentScreen instanceof com.director.ui.DirectorScreen;
-        if (!editorOpen) {
-            ActorRuntimeController.getInstance().setEnabled(false);
-        }
+        // End export ownership; disable only when the editor session is also inactive.
+        ActorRuntimeController.getInstance().setExportSessionActive(false, true);
     }
 }

@@ -122,13 +122,12 @@ final class ActorTrackSampleCache {
     }
 
     private int resolveClockStyle() {
-        // Phase 2.8-B / B07: prefer the runtime-bound registry over the global singleton.
-        if (actorRegistry != null && track.getActorRef() != null) {
-            Actor bound = actorRegistry.getActor(track.getActorRef().getActorId()).orElse(null);
-            if (bound != null) {
-                return ActorEventSources.clockStyle(bound);
-            }
+        // Phase 2.8-B-R1 / B-R02: when a registry is explicitly bound it is authoritative —
+        // never fall back to the global singleton for a missing same-UUID actor.
+        if (actorRegistry != null) {
+            return ActorEventSources.clockStyle(track, actorRegistry);
         }
+        // Legacy unbound callers (unit helpers without a runtime bind).
         return ActorEventSources.clockStyle(track);
     }
 

@@ -1,6 +1,5 @@
 package com.director.timeline.playback.entity;
 
-import com.director.actor.ActorRegistryManager;
 import com.director.actor.animation.*;
 import com.director.actor.animation.asset.*;
 import com.director.actor.runtime.*;
@@ -203,7 +202,8 @@ public final class AnimationEventClock {
             duration=asset!=null?asset.duration():builtin!=null?builtin.getDuration():sourceLength;
             if(!Float.isFinite(duration) || duration<=0)return;
             var mode=!loop?AnimationLoopMode.ONCE:asset!=null?asset.loopMode():AnimationLoopMode.LOOP;
-            var actor=track==null || track.getActorRef()==null?null:ActorRegistryManager.getInstance().getActor(track.getActorRef().getActorId()).orElse(null);
+            // Phase 2.8-B-R1 / B-R02: same Actor authority as cache keys / pose sampling.
+            var actor=ActorEventSources.resolveActorForSampling(track);
             var profile=actor==null?null:actor.getRigProfile();
             var sampler=profile!=null && ActorPresetClock.purpose(animationId)==AnimationData.Purpose.LOCOMOTION?samplerFactory.apply(track):null;
             var boundaries=new TreeSet<Float>();boundaries.add(Math.max(start,from));boundaries.add(end);

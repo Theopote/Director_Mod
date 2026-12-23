@@ -123,16 +123,38 @@ public final class ActorEventSources {
         return result;
     }
 
-    /** Inputs used by distance-clock projection that are not contained in the clip revision. */
+    /**
+     * Legacy / unbound mode: resolve via {@link ActorRegistryManager#getInstance()}.
+     * Prefer {@link #clockStyle(ActorTrack, com.director.actor.ActorRegistry)} when a runtime
+     * bind is in effect (Phase 2.8-B-R1 / B-R02).
+     */
     public static int clockStyle(ActorTrack track) {
         if (track == null || track.getActorRef() == null) return 0;
+        // When ActorRuntimeController is bound, honour that registry without global fallback.
+        var bound = com.director.actor.runtime.ActorRuntimeController.getInstance().getBoundRegistry();
+        if (bound != null) {
+            return clockStyle(track, bound);
+        }
         var actor = ActorRegistryManager.getInstance().getActor(track.getActorRef().getActorId()).orElse(null);
         return clockStyle(actor);
     }
 
     /**
-     * Phase 2.8-B / B07: prefer the Actor instance already resolved from the runtime-bound
-     * registry so export snapshots / world-switch windows do not read a mismatched singleton.
+     * Explicit bind mode: query {@code registry} only. Missing actor → default {@code 0};
+     * never supplements from the global singleton.
+     */
+    public static int clockStyle(ActorTrack track, com.director.actor.ActorRegistry registry) {
+        if (registry == null) {
+            return clockStyle(track);
+        }
+        if (track == null || track.getActorRef() == null) {
+            return 0;
+        }
+        return clockStyle(registry.getActor(track.getActorRef().getActorId()).orElse(null));
+    }
+
+    /**
+     * Phase 2.8-B / B07: style hash for an already-resolved Actor instance.
      */
     public static int clockStyle(com.director.actor.Actor actor) {
         if (actor == null || actor.getRigProfile() == null) return 0;
@@ -142,5 +164,21 @@ public final class ActorEventSources {
         }
         return Objects.hash(actor.getType(), actor.getRigProfile(), style.motionScale, style.tempo,
                 style.leanBias, style.armExpressiveness, style.legExpressiveness);
+    }
+
+    /**
+     * Resolve the Actor used for distance-clock / event projection under the same authority
+     * rules as {@link #clockStyle(ActorTrack)} (bound registry first, no global fallback).
+     */
+    public static com.director.actor.Actor resolveActorForSampling(ActorTrack track) {
+        if (track == null || track.getActorRef() == null) {
+            return null;
+        }
+        var id = track.getActorRef().getActorId();
+        var bound = com.director.actor.runtime.ActorRuntimeController.getInstance().getBoundRegistry();
+        if (bound != null) {
+            return bound.getActor(id).orElse(null);
+        }
+        return ActorRegistryManager.getInstance().getActor(id).orElse(null);
     }
 }

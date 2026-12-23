@@ -227,25 +227,31 @@ class Phase28BActorRuntimeIsolationTest {
         otherActor.getRigProfile().getStyle().tempo = 0.8f;
         other.registerActor(otherActor);
 
-        // Global singleton points at "other"; sample cache must prefer bound registry
+        // Global singleton points at "other"; sample cache must use bound registry authoritatively
         com.director.actor.ActorRegistryManager.setRegistry(other);
+        ActorRuntimeController.getInstance().bind(null, null);
         try {
             ActorTrack track = new ActorTrack("Clock");
             track.setActorRef(new ActorRef(id));
             ActorTrackSampleCache cache = new ActorTrackSampleCache(track, new EntityClipSampler(track), bound);
-            // Force epoch computation via sample
             assertDoesNotThrow(() -> cache.sampleClips(1.0f, 0L, false));
 
             int fromBound = ActorEventSources.clockStyle(boundActor);
             int fromOther = ActorEventSources.clockStyle(otherActor);
             assertNotEquals(fromBound, fromOther,
                     "[B-T19] different style tempos must yield different clockStyle");
-            assertEquals(fromBound, ActorEventSources.clockStyle(bound.getActor(id).orElseThrow()),
-                    "[B-T19] bound registry actor clockStyle is authoritative for runtime cache");
-            // Singleton still resolves "other" — proving the defect window without bound registry
+            assertEquals(fromBound, ActorEventSources.clockStyle(track, bound),
+                    "[B-T19] explicit bind mode uses bound registry only");
+            // Unbound controller: legacy track lookup uses singleton
             assertEquals(fromOther, ActorEventSources.clockStyle(track),
-                    "ActorEventSources.clockStyle(track) still uses singleton (export redirects via ExportResourceViews)");
+                    "[B-T19] unbound legacy mode still uses ActorRegistryManager.getInstance()");
+            // Bound controller: track lookup must not fall back to global when actor missing from bind
+            ActorRegistry emptyBound = new ActorRegistry();
+            ActorRuntimeController.getInstance().bind(newModel(), emptyBound);
+            assertEquals(0, ActorEventSources.clockStyle(track),
+                    "[B-T19][B-R02] bound registry missing actor must not fall back to global UUID");
         } finally {
+            ActorRuntimeController.getInstance().bind(null, null);
             com.director.actor.ActorRegistryManager.setRegistry(null);
         }
     }

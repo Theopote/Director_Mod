@@ -630,6 +630,14 @@ public class DirectorClient implements ClientModInitializer {
                             boundModel, com.director.actor.ActorRegistryManager.getInstance());
                 }
             } catch (Exception e) {
+                // Phase 2.8-B-R1 / B-R03: reload may have already replaced the global registry
+                // and reset the model; never leave the controller on a previous-world registry.
+                // Do not mark sync complete (lastSyncedWorldSavePath stays unset below).
+                try {
+                    isolateActorRuntimeAfterSyncFailure();
+                } catch (Exception isolateFailure) {
+                    LOGGER.warn("[Director] 世界同步失败后隔离演员运行时失败: {}", isolateFailure.getMessage());
+                }
                 syncRetryAfterMs = now + SYNC_RETRY_BACKOFF_MS;
                 LOGGER.warn("[Director] 同步新世界时间线模型发生可重试异常（{}ms 后重试）: {}",
                         SYNC_RETRY_BACKOFF_MS, e.getMessage());
@@ -640,6 +648,25 @@ public class DirectorClient implements ClientModInitializer {
         lockedSyncWorldSavePath = null;
         syncRetryAfterMs = 0L;
         return true;
+    }
+
+    /**
+     * Phase 2.8-B-R1 / B-R03: after a failed world timeline sync, stop sampling with a
+     * previous-world registry. Prefer rebinding to the current singleton + model when both
+     * exist; otherwise fully unbind. Never deletes world-shared actor asset files.
+     */
+    private static void isolateActorRuntimeAfterSyncFailure() {
+        var runtime = com.director.actor.runtime.ActorRuntimeController.getInstance();
+        if (!DirectorServices.isInitialized()) {
+            runtime.bind(null, null);
+            return;
+        }
+        var boundModel = DirectorServices.get().containerTimeline().getTimelineModel();
+        if (boundModel != null && com.director.actor.ActorRegistryManager.hasActiveRegistry()) {
+            runtime.bind(boundModel, com.director.actor.ActorRegistryManager.getInstance());
+        } else {
+            runtime.bind(null, null);
+        }
     }
 
     /** 检查指定世界路径是否已成功完成同步（用于状态诊断与 B-R1-05 回归测试）。 */
