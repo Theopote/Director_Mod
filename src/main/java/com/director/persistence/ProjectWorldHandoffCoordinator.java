@@ -93,8 +93,16 @@ public final class ProjectWorldHandoffCoordinator {
     private static boolean awaitingChunkPersistence;
     private static int retryCount;
     private static int conflictSkippedBlocks;
+    private static String lastConflictSummary;
 
     private ProjectWorldHandoffCoordinator() {}
+
+    /** 上次完成交接时记录的用户修改冲突摘要（若无冲突则为 null）。 */
+    public static String lastConflictSummary() {
+        synchronized (LOCK) {
+            return lastConflictSummary;
+        }
+    }
 
     /** 已完成工程交接的全局单调代次（供 C2-G3 校验旧延迟回调是否跨工程）。 */
     public static long completedHandoffGeneration() {
@@ -285,6 +293,10 @@ public final class ProjectWorldHandoffCoordinator {
      * {@code deleteJournal=false} 表示保守保留磁盘恢复记录。
      */
     public static boolean completeHandoff(long handoffId, boolean deleteJournal) {
+        return completeHandoff(handoffId, deleteJournal, 0, null);
+    }
+
+    public static boolean completeHandoff(long handoffId, boolean deleteJournal, int conflictCount, String conflictSummary) {
         int restoredBlocks;
         int restoredContainers;
         Path journalDirToClean;
@@ -300,15 +312,23 @@ public final class ProjectWorldHandoffCoordinator {
             restoredContainers = totalContainers;
             journalDirToClean = activeJournalDir;
             batchIdToClean = activeRestoreBatchId;
+            lastConflictSummary = conflictCount > 0 ? conflictSummary : null;
             COMPLETED_HANDOFF_GEN.incrementAndGet();
             clearToActiveLocked();
         }
+        boolean journalDeleted = false;
         if (deleteJournal && journalDirToClean != null) {
-            WorldRestoreJournal.deleteIfMatches(journalDirToClean, batchIdToClean);
+            journalDeleted = WorldRestoreJournal.deleteIfMatches(journalDirToClean, batchIdToClean);
+            if (!journalDeleted) {
+                LOGGER.warn("[WorldHandoff] 恢复完成但清理磁盘恢复日志未成功 (dir={}, batchId={})",
+                        journalDirToClean, batchIdToClean);
+            }
         }
-        LOGGER.info("[WorldHandoff] 工程交接恢复完成，解除屏障激活新工程: handoffId={}, containers={}, blocks={}, journalDeleted={}",
-                handoffId, restoredContainers, restoredBlocks, deleteJournal);
-        if (restoredContainers > 0) {
+        LOGGER.info("[WorldHandoff] 工程交接恢复完成，解除屏障激活新工程: handoffId={}, containers={}, blocks={}, conflicts={}, journalDeleted={}",
+                handoffId, restoredContainers, restoredBlocks, conflictCount, journalDeleted);
+        if (conflictCount > 0) {
+            ContainerStatusFeedback.show("旧工程恢复完成，但有 " + conflictCount + " 个方块存在用户修改已保留未覆盖");
+        } else if (restoredContainers > 0) {
             ContainerStatusFeedback.show("旧工程世界方块恢复完成，新工程已激活");
         }
         return true;
@@ -557,6 +577,7 @@ public final class ProjectWorldHandoffCoordinator {
     /** 供测试清理静态状态。 */
     public static void resetForTests() {
         synchronized (LOCK) {
+            lastConflictSummary = null;
             clearToActiveLocked();
         }
     }

@@ -673,10 +673,15 @@ public class TimelinePanel extends AbstractPanel
             com.director.persistence.ProjectWorldHandoffCoordinator.markFileTransactionCommitted(
                     handoffId, model.getProjectRevision());
             if (worldDirectorDir != null && preparedJournal != null) {
+                // R1-C: 先落盘 COMMITTED 提交证明，再晋升恢复日志；仅在晋升成功后才清理提交证明！
+                com.director.persistence.ProjectLoadTransaction.writeResetCommitProof(worldDirectorDir, restoreBatchId);
                 try {
                     com.director.persistence.WorldRestoreJournal.save(worldDirectorDir, preparedJournal.withState(
                             com.director.persistence.WorldRestoreJournal.JournalState.COMMITTED_PENDING_RESTORE, 0, 0, null));
-                } catch (Exception ignored) {
+                    com.director.persistence.ProjectLoadTransaction.clearResetCommitProof(worldDirectorDir);
+                } catch (Exception promoteErr) {
+                    LOGGER.warn("[TimelinePanel] 新建工程恢复日志晋升失败，保留 COMMITTED 提交证明待重启恢复: {}",
+                            promoteErr.getMessage());
                 }
             }
             // 新建工程后解绑旧 .director 工程包，防止后续 Ctrl+S 覆盖之前的工程文件

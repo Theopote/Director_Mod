@@ -50,6 +50,19 @@ public final class BlockEntityNbtIO {
         }
     }
 
+    public static boolean isPotentiallyIncompleteClientSnapshot(
+            net.minecraft.block.entity.BlockEntity liveBe,
+            NbtCompound snapshotNbt) {
+        if (snapshotNbt == null || snapshotNbt.isEmpty()) {
+            return true;
+        }
+        // R1-E1: 历史容器可能带有客户端捕获的非空 NBT（例如仅含 id/x/y/z 或 CustomName）但缺少服务端库存 Items
+        if (liveBe instanceof net.minecraft.inventory.Inventory && !snapshotNbt.contains("Items")) {
+            return true;
+        }
+        return false;
+    }
+
     public static boolean matches(World world, BlockEntity blockEntity, NbtCompound expected) {
         if (world == null || blockEntity == null || expected == null) {
             return false;

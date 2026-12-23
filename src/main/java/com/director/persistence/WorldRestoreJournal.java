@@ -257,7 +257,16 @@ public final class WorldRestoreJournal {
             testWriteHook.beforeWrite(file);
             if (Files.isRegularFile(file)) {
                 byte[] existing = Files.readAllBytes(file);
-                AtomicFileWriter.write(backup, tmp -> Files.write(tmp, existing));
+                // R1-F: 仅在当前主文件完整有效时才更新 .prev 备份，绝不用损坏的主文件覆盖唯一有效备份！
+                boolean existingValid = false;
+                try {
+                    decodeEnvelope(existing);
+                    existingValid = true;
+                } catch (Exception ignored) {
+                }
+                if (existingValid) {
+                    AtomicFileWriter.write(backup, tmp -> Files.write(tmp, existing));
+                }
             }
             AtomicFileWriter.write(file, tmp -> Files.write(tmp, encoded));
         }

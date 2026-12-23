@@ -167,6 +167,24 @@ public final class ProjectLoadTransaction {
         try {
             TransactionJournal journal = readAndValidateJournalFormat(journalFile);
             if (STATUS_COMMITTED.equals(journal.status)) {
+                // R1-B4: 清理已提交事务日志前，必须先检查并晋升关联的 PREPARED 世界恢复日志，绝不提前丢失提交证明！
+                if (journal.restoreBatchId != null && !journal.restoreBatchId.isBlank()) {
+                    WorldRestoreJournal.LoadOutcome restoreOutcome = WorldRestoreJournal.load(dir);
+                    if (restoreOutcome.status() == WorldRestoreJournal.LoadStatus.LOADED
+                            && restoreOutcome.record().state() == WorldRestoreJournal.JournalState.PREPARED
+                            && journal.restoreBatchId.equals(restoreOutcome.record().restoreBatchId())) {
+                        try {
+                            WorldRestoreJournal.save(dir, restoreOutcome.record().withState(
+                                    WorldRestoreJournal.JournalState.COMMITTED_PENDING_RESTORE, 0, 0, null));
+                            LOGGER.info("[ProjectLoadTransaction] 已在清理 COMMITTED 事务日志前晋升关联恢复日志: batchId={}",
+                                    journal.restoreBatchId);
+                        } catch (Exception promoteErr) {
+                            LOGGER.error("[ProjectLoadTransaction] 晋升关联恢复日志失败，保留 pending_switch.json 作为提交证明: {}",
+                                    promoteErr.getMessage());
+                            return RecoveryOutcome.NO_PENDING;
+                        }
+                    }
+                }
                 LOGGER.info("[ProjectLoadTransaction] 检测到已提交事务的遗留清理日志，仅清理临时文件（不回滚已提交工程）");
                 cleanupTxFilesBestEffort(journalFile, timelineBak, containersBak, txDir);
                 return RecoveryOutcome.NO_PENDING;
@@ -392,6 +410,7 @@ public final class ProjectLoadTransaction {
         boolean timelineMutated = false;
         boolean diskMutated = false;
         boolean committed = false;
+        boolean restoreJournalPromoted = (preparedRestoreJournal == null);
         int loadedContainers = 0;
 
         TimelineAudioLoadHook audioHook = liveModel.getAudioLoadHook();
@@ -437,13 +456,15 @@ public final class ProjectLoadTransaction {
             // 已越过不可逆提交边界！此后绝不再进入回滚路径
             committed = true;
             ProjectWorldHandoffCoordinator.markFileTransactionCommitted(handoffId, liveModel.getProjectRevision());
-            // C.2-B: 将已持久化的 PREPARED 恢复日志晋升为 COMMITTED_PENDING_RESTORE
+            // C.2-B / R1-B2: 将已持久化的 PREPARED 恢复日志晋升为 COMMITTED_PENDING_RESTORE；若晋升失败则绝不删除 pending_switch.json！
             if (dir != null && preparedRestoreJournal != null) {
                 try {
                     WorldRestoreJournal.save(dir, preparedRestoreJournal.withState(
                             WorldRestoreJournal.JournalState.COMMITTED_PENDING_RESTORE, 0, 0, null));
+                    restoreJournalPromoted = true;
                 } catch (Exception promoteErr) {
-                    LOGGER.warn("[ProjectLoadTransaction] 晋升恢复日志至 COMMITTED_PENDING_RESTORE 失败（启动恢复仍可通过 pending_switch.json 关联）: {}",
+                    restoreJournalPromoted = false;
+                    LOGGER.warn("[ProjectLoadTransaction] 晋升恢复日志至 COMMITTED_PENDING_RESTORE 失败，将保留 pending_switch.json 作为持久化提交证明: {}",
                             promoteErr.getMessage());
                 }
             }
@@ -501,13 +522,17 @@ public final class ProjectLoadTransaction {
                             PersistenceSaveStatus.Domain.CONTAINER,
                             PersistenceSaveStatus.SOURCE_CONTAINER);
                 }
-                try {
-                    activeHooks.beforePostCommitCleanup(journalFile);
-                    cleanupTxFilesBestEffort(journalFile, timelineBak, containersBak, txDir);
-                } catch (Exception cleanupErr) {
-                    // 清理失败不影响已提交的新工程；pending_switch.json 已标记为 COMMITTED，下次启动仅清理不回滚
-                    LOGGER.warn("[ProjectLoadTransaction] 提交后清理事务临时文件失败（已标记 COMMITTED，下次启动将安全清理）: {}",
-                            cleanupErr.getMessage());
+                if (restoreJournalPromoted) {
+                    try {
+                        activeHooks.beforePostCommitCleanup(journalFile);
+                        cleanupTxFilesBestEffort(journalFile, timelineBak, containersBak, txDir);
+                    } catch (Exception cleanupErr) {
+                        // 清理失败不影响已提交的新工程；pending_switch.json 已标记为 COMMITTED，下次启动仅清理不回滚
+                        LOGGER.warn("[ProjectLoadTransaction] 提交后清理事务临时文件失败（已标记 COMMITTED，下次启动将安全清理）: {}",
+                                cleanupErr.getMessage());
+                    }
+                } else {
+                    LOGGER.warn("[ProjectLoadTransaction] 恢复日志尚未完成晋升，保留 COMMITTED pending_switch.json 直到下次启动晋升成功");
                 }
             }
 
@@ -777,6 +802,44 @@ public final class ProjectLoadTransaction {
             }
         }
         return false;
+    }
+
+    /**
+     * R1-C: 为新建工程（{@code TimelinePanel.resetWorkspace}）写入等价的持久化 COMMITTED 提交证明，
+     * 覆盖“新建工程已提交、但世界恢复日志从 PREPARED 晋升失败/崩溃”窗口。
+     */
+    public static boolean writeResetCommitProof(Path worldDirectorDir, String restoreBatchId) {
+        if (worldDirectorDir == null || restoreBatchId == null || restoreBatchId.isBlank()) {
+            return false;
+        }
+        try {
+            Path dir = worldDirectorDir.toAbsolutePath().normalize();
+            Path txDir = dir.resolve(TX_DIR_NAME);
+            Files.createDirectories(txDir);
+            Path journalFile = txDir.resolve(TX_JOURNAL_NAME);
+            TransactionJournal j = new TransactionJournal();
+            j.schemaVersion = JOURNAL_SCHEMA_VERSION;
+            j.status = STATUS_COMMITTED;
+            j.startedAt = Instant.now().toString();
+            j.sourceArchive = "new_project_reset";
+            j.timelineExisted = false;
+            j.containersExisted = false;
+            j.replaceContainers = true;
+            j.restoreBatchId = restoreBatchId;
+            AtomicFileWriter.writeString(journalFile, GSON.toJson(j));
+            return true;
+        } catch (Exception e) {
+            LOGGER.warn("[ProjectLoadTransaction] 写入新建工程 COMMITTED 提交证明失败: {}", e.getMessage());
+            return false;
+        }
+    }
+
+    /** R1-C: 新建工程恢复日志成功晋升后，安全清理仅用于提交证明的 pending_switch.json。 */
+    public static void clearResetCommitProof(Path worldDirectorDir) {
+        if (worldDirectorDir == null) return;
+        Path dir = worldDirectorDir.toAbsolutePath().normalize();
+        Path txDir = dir.resolve(TX_DIR_NAME);
+        cleanupTxFilesBestEffort(txDir.resolve(TX_JOURNAL_NAME), null, null, txDir);
     }
 
     /**
