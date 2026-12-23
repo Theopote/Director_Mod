@@ -73,7 +73,13 @@ final class ExportTimelineSnapshot implements AutoCloseable {
                 (com.director.actor.ActorRegistry) resourceSnapshot.get(com.director.actor.ActorRegistry.class))));
         root.add("models", gson.toJsonTree(((com.director.actor.model.CustomModelLibrary)resourceSnapshot.get(com.director.actor.model.CustomModelLibrary.class)).all()));
         root.add("rigs", gson.toJsonTree(((com.director.actor.rig.skeleton.CustomRigLibrary)resourceSnapshot.get(com.director.actor.rig.skeleton.CustomRigLibrary.class)).all()));
-        root.add("animations", gson.toJsonTree(((com.director.actor.animation.asset.AnimationAssetLibrary)resourceSnapshot.get(com.director.actor.animation.asset.AnimationAssetLibrary.class)).all()));
+        // AnimationAsset has Runnable owner cycles — never reflective-Gson the live objects.
+        var animations = new com.google.gson.JsonArray();
+        for (var asset : ((com.director.actor.animation.asset.AnimationAssetLibrary) resourceSnapshot
+                .get(com.director.actor.animation.asset.AnimationAssetLibrary.class)).all()) {
+            animations.add(com.director.actor.animation.asset.AnimationAssetPersistence.toJsonObject(asset));
+        }
+        root.add("animations", animations);
         root.add("builtInAnimations", gson.toJsonTree(((com.director.actor.animation.AnimationLibrary)resourceSnapshot.get(com.director.actor.animation.AnimationLibrary.class)).getAllAnimations()));
         root.addProperty("world", com.director.util.WorldIdentifier.getCurrentWorldId());
         var client = net.minecraft.client.MinecraftClient.getInstance();

@@ -1,12 +1,35 @@
 package com.director.export.video;
 
+import com.director.actor.animation.asset.*;
+import com.director.actor.rig.skeleton.HumanoidRig;
 import com.director.timeline.model.*;
 import com.director.core.voxel.*;
 import com.director.timeline.model.camera.CameraKeyframe;
+import com.google.gson.Gson;
+import com.google.gson.JsonArray;
+import org.joml.Vector3f;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ExportTimelineSnapshotTest {
+    @Test void exportIdentitySerializesAnimationAssetsWithoutReflectiveOwnerCycles() {
+        var asset = new AnimationAsset("test:export-identity", "Identity", HumanoidRig.DEFINITION,
+                1, AnimationLoopMode.ONCE);
+        asset.getOrCreateBoneTrack("root").translation().put(0, new Vector3f(1, 0, 0), InterpolationMode.LINEAR);
+        // Live assets form Runnable owner cycles; reflective Gson overflows (export identity root cause).
+        assertThrows(StackOverflowError.class, () -> new Gson().toJson(asset));
+        var json = assertDoesNotThrow(() -> AnimationAssetPersistence.toJsonObject(asset));
+        assertEquals("test:export-identity", json.get("id").getAsString());
+        var library = new AnimationAssetLibrary();
+        library.register(asset);
+        var animations = new JsonArray();
+        for (var entry : library.all()) {
+            animations.add(AnimationAssetPersistence.toJsonObject(entry));
+        }
+        assertEquals(1, animations.size());
+        assertDoesNotThrow(() -> new Gson().toJson(animations));
+    }
+
     @Test void voxelMorphAndRevealStayIdenticalWhenSeekingFrozenTimeline() {
         var source = new TimelineModel(new TimelineViewportState(), false);
         source.setSuppressPersistenceWrites(true);

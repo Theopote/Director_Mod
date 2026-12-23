@@ -214,6 +214,15 @@ public final class AnimationAssetPersistence {
         return readAsset(writeAsset(source));
     }
 
+    /**
+     * Stable JSON for a live {@link AnimationAsset}.
+     * Do not use reflective {@code Gson.toJson(asset)} — assets hold {@code Runnable} owner cycles
+     * ({@code trackChanged} / {@link BoneTrack} listeners) that overflow the stack.
+     */
+    public static JsonObject toJsonObject(AnimationAsset asset) {
+        return writeAsset(asset);
+    }
+
     private static JsonObject writeAsset(AnimationAsset asset) {
         float latest = asset.latestAuthoredTime();
         if (asset.duration() < latest) {
