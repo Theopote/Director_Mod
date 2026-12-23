@@ -173,6 +173,7 @@ public class TimelineTrack {
             notifyContainerTimelineBindingChanged();
         }
         if (ownerModel != null) {
+            ownerModel.bumpEditRevision();
             ownerModel.markDurationDirtyAndReconcile();
         }
     }
@@ -271,6 +272,7 @@ public class TimelineTrack {
                 notifyContainerTimelineBindingChanged();
             }
             if (ownerModel != null) {
+                ownerModel.bumpEditRevision();
                 ownerModel.markDurationDirtyAndReconcile();
             }
         }
@@ -281,6 +283,7 @@ public class TimelineTrack {
             clipOrderDirty = true;
             clipRangeIndexDirty = true;
             if (ownerModel != null) {
+                ownerModel.bumpEditRevision();
                 ownerModel.markDurationDirtyAndReconcile();
             }
         }
@@ -369,6 +372,9 @@ public class TimelineTrack {
         automationKeyframes.removeIf(k -> k.getId().equals(keyframe.getId()));
         automationKeyframes.add(keyframe);
         automationKeyframes.sort(Comparator.comparing(TimelineSelectable::getStartTime));
+        if (ownerModel != null) {
+            ownerModel.bumpEditRevision();
+        }
     }
 
     /**
@@ -378,7 +384,11 @@ public class TimelineTrack {
         if (keyframeId == null) {
             return false;
         }
-        return automationKeyframes.removeIf(k -> keyframeId.equals(k.getId()));
+        boolean removed = automationKeyframes.removeIf(k -> keyframeId.equals(k.getId()));
+        if (removed && ownerModel != null) {
+            ownerModel.bumpEditRevision();
+        }
+        return removed;
     }
 
     /**
@@ -633,6 +643,7 @@ public class TimelineTrack {
             cameraPathClips.sort(java.util.Comparator.comparingDouble(CameraPathClip::getStartTime));
             cameraPathOrderDirty = false;
             if (ownerModel != null) {
+                ownerModel.bumpEditRevision();
                 ownerModel.markDurationDirtyAndReconcile();
             }
         }
@@ -645,6 +656,7 @@ public class TimelineTrack {
         if (clip != null && cameraPathClips.remove(clip)) {
             clip.setTimeChangeListener(null);
             if (ownerModel != null) {
+                ownerModel.bumpEditRevision();
                 ownerModel.markDurationDirtyAndReconcile();
             }
         }
@@ -653,6 +665,7 @@ public class TimelineTrack {
     private void cameraPathTimeChanged() {
         cameraPathOrderDirty = true;
         if (ownerModel != null) {
+            ownerModel.bumpEditRevision();
             ownerModel.markDurationDirtyAndReconcile();
         }
     }

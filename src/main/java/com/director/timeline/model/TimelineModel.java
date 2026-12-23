@@ -1429,6 +1429,7 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
     public void setLightGroup(String name,com.director.lighting.LightGroup value) {
         if (value == null || value.equals(com.director.lighting.LightGroup.DEFAULT)) lightGroups.remove(name);
         else lightGroups.put(name,value);
+        editRevision.incrementAndGet();
     }
     public List<com.director.lighting.PointLight> getPointLights() { return List.copyOf(pointLights); }
     public com.director.lighting.PointLight getPointLight(java.util.UUID id) {
@@ -1442,6 +1443,7 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
         if (light == null) { if (index>=0) pointLights.remove(index); }
         else if (index>=0) pointLights.set(index,light);
         else pointLights.add(light);
+        editRevision.incrementAndGet();
     }
     /** Unmodifiable view — mutate via add/insert/removeTrack only. */
     public List<TimelineTrack> getTracks() {

@@ -457,15 +457,16 @@ public final class ProjectCommandsImpl implements ProjectCommands {
 
         boolean timelineDirty = timelinePanel != null && timelinePanel.isDirty();
         boolean containerDirty = com.director.core.container.persistence.ContainerPersistence.isPendingAutoSave();
+        boolean archiveDirty = isArchiveDirty(currentBinding);
         boolean partialRecovery = timelineModel.isRecoveredPartialLoad();
 
-        if ((timelineDirty || containerDirty || partialRecovery) && dialogManager != null) {
+        if ((timelineDirty || containerDirty || archiveDirty || partialRecovery) && dialogManager != null) {
             dialogManager.showOpenProjectConfirm(
                     currentBinding.displayName(),
                     "当前世界存档 (Reload)",
                     partialRecovery,
                     () -> {
-                        // B-R1-04: 确认回调入口即校验会话/工程代次，防止旧弹窗修改或覆盖已切换的新工程
+                        // B-R1-04 / R-01: 确认回调入口即校验会话/工程代次，防止旧弹窗修改或覆盖已切换的新工程
                         if (!capturedSession.isStillValid(timelineModel, ProjectWorldBinding.captureCurrent(), commandSessionId)) {
                             LOGGER.warn("[Project] 忽略过期的重新加载保存确认回调（世界或工程代次已变化）");
                             ContainerStatusFeedback.show("工作区状态已变化，已忽略过期的重新加载操作");
@@ -474,12 +475,10 @@ public final class ProjectCommandsImpl implements ProjectCommands {
                         if (timelineModel.isRecoveredPartialLoad()) {
                             timelineModel.authorizeRecoveredOverwrite();
                         }
+                        // R-01: saveWorkspaceBeforeSwitch() 内部按保存前修订号分域清除 dirty，不再执行无条件 clearDirty()
                         if (!saveWorkspaceBeforeSwitch()) {
-                            ContainerStatusFeedback.show("保存当前修改失败（时间线或容器域未能落盘），已取消重新加载");
+                            ContainerStatusFeedback.show("保存当前修改失败（时间线、容器或工程包未能落盘），已取消重新加载");
                             return;
-                        }
-                        if (timelinePanel != null) {
-                            timelinePanel.clearDirty();
                         }
                         executeReloadCurrentWorld(capturedSession);
                     },
@@ -613,6 +612,8 @@ public final class ProjectCommandsImpl implements ProjectCommands {
             if (timelinePanel != null) {
                 timelinePanel.onProjectSwitchedCleanup();
             }
+            // R-01: 重新加载当前世界工作区后，内存数据来自世界存档而非独立 .director 归档，解绑旧归档避免后续 Ctrl+S 静默覆盖
+            clearActiveProjectArchive();
             ContainerStatusFeedback.show("已重新加载当前世界项目");
             LOGGER.info("[Project] 项目已重新加载（时间线 + 容器同步完成）");
             return true;
