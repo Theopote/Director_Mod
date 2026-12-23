@@ -206,6 +206,32 @@ public class StatusBarPanel extends AbstractPanel implements IPanelRegistryAware
             }
         }
 
+        // 6.6. C.2-H: 轻量级工程交接恢复进度与降级重试入口（不新增复杂面板）
+        var handoffSnap = com.director.persistence.ProjectWorldHandoffCoordinator.currentStatusSnapshot();
+        if (handoffSnap.state() != com.director.persistence.ProjectWorldHandoffCoordinator.State.ACTIVE) {
+            int color = UITheme.Semantic.WARNING;
+            String label = switch (handoffSnap.state()) {
+                case WORLD_RESTORE_DEGRADED -> Icons.WARNING + " 世界恢复失败: "
+                        + (handoffSnap.failureReason() != null ? handoffSnap.failureReason() : "未知原因");
+                case RECOVERY_PENDING -> Icons.WARNING + " 待恢复旧工程方块 (" + handoffSnap.remainingBlocks() + ")";
+                case HANDOFF_DRAINING -> handoffSnap.awaitingChunkPersistence()
+                        ? Icons.REFRESH + " 等待区块保存确认..."
+                        : (handoffSnap.isWaitingForChunks()
+                                ? Icons.REFRESH + " 等待区块加载 (" + handoffSnap.waitingForChunksBlocks() + ")"
+                                : Icons.REFRESH + " 恢复旧工程方块 " + handoffSnap.completedBlocks() + "/" + handoffSnap.totalBlocks());
+                default -> Icons.REFRESH + " 正在交接旧工程...";
+            };
+            segment(limit, label, color);
+            if ((handoffSnap.state() == com.director.persistence.ProjectWorldHandoffCoordinator.State.WORLD_RESTORE_DEGRADED
+                    || handoffSnap.state() == com.director.persistence.ProjectWorldHandoffCoordinator.State.RECOVERY_PENDING)
+                    && ImGui.getCursorPosX() + 72.0f < limit) {
+                ImGui.sameLine(0.0f, 6.0f);
+                if (ImGui.smallButton("重试恢复##worldRestoreRetry")) {
+                    com.director.persistence.ProjectWorldHandoffCoordinator.retryPendingOrDegradedRestore();
+                }
+            }
+        }
+
         // 7. Panels（仅统计视图菜单中可显隐的工作面板，排除 MenuBar / StatusBar 等常驻系统栏）
         if (panelRegistry != null) {
             int total = 0;

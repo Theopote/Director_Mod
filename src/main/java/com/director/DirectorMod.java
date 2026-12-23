@@ -326,6 +326,19 @@ public class DirectorMod implements ModInitializer {
             com.director.core.container.persistence.ContainerPersistence.loadForCurrentWorldIfChanged(
                     DirectorServices.get().containers());
             ContainerServices.init(server);
+            // C.2-E: 在允许新写入前检查并恢复当前世界的持久化世界恢复记录
+            try {
+                if (server != null) {
+                    java.nio.file.Path serverSaveRoot = server.getSavePath(net.minecraft.util.WorldSavePath.ROOT);
+                    if (serverSaveRoot != null) {
+                        java.nio.file.Path directorDir = serverSaveRoot.toAbsolutePath().normalize().resolve("director");
+                        com.director.persistence.ProjectLoadTransaction.recoverWorldRestoreJournalOnWorldStart(
+                                directorDir, com.director.persistence.ProjectWorldBinding.captureCurrent());
+                    }
+                }
+            } catch (Exception e) {
+                LOGGER.warn("[Director] 启动检查世界恢复记录异常: {}", e.getMessage());
+            }
             LOGGER.debug("[Director] ContainerVisibilityService初始化完成");
         });
         

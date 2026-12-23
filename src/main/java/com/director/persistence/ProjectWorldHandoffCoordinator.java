@@ -5,6 +5,7 @@ import com.director.core.container.ContainerStatusFeedback;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.nio.file.Path;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -26,13 +27,15 @@ public final class ProjectWorldHandoffCoordinator {
     private static final Logger LOGGER = LoggerFactory.getLogger(ProjectWorldHandoffCoordinator.class);
     private static final Object LOCK = new Object();
     private static final AtomicLong HANDOFF_ID_GEN = new AtomicLong(0L);
+    private static final AtomicLong COMPLETED_HANDOFF_GEN = new AtomicLong(0L);
 
-    /** 工程交接最小状态机（C.1）。 */
+    /** 工程交接与持久化恢复最小状态机（C.1 + C.2）。 */
     public enum State {
         ACTIVE,
         HANDOFF_RESERVED,
         QUIESCING,
         HANDOFF_DRAINING,
+        RECOVERY_PENDING,
         WORLD_RESTORE_DEGRADED
     }
 
@@ -55,7 +58,11 @@ public final class ProjectWorldHandoffCoordinator {
             int permanentFailures,
             long elapsedMs,
             String failureReason,
-            boolean hasRemainingRestoreData
+            boolean hasRemainingRestoreData,
+            String restoreBatchId,
+            boolean awaitingChunkPersistence,
+            int retryCount,
+            int conflictSkippedBlocks
     ) {
         public boolean isWaitingForChunks() {
             return waitingForChunksBlocks > 0;
@@ -81,8 +88,18 @@ public final class ProjectWorldHandoffCoordinator {
     private static int permanentFailures;
     private static String failureReason;
     private static Object remainingRestoreData;
+    private static Path activeJournalDir;
+    private static String activeRestoreBatchId;
+    private static boolean awaitingChunkPersistence;
+    private static int retryCount;
+    private static int conflictSkippedBlocks;
 
     private ProjectWorldHandoffCoordinator() {}
+
+    /** 已完成工程交接的全局单调代次（供 C2-G3 校验旧延迟回调是否跨工程）。 */
+    public static long completedHandoffGeneration() {
+        return COMPLETED_HANDOFF_GEN.get();
+    }
 
     public static State currentState() {
         return currentState;
@@ -187,7 +204,8 @@ public final class ProjectWorldHandoffCoordinator {
             }
             if (currentState != State.HANDOFF_RESERVED
                     && currentState != State.QUIESCING
-                    && currentState != State.HANDOFF_DRAINING) {
+                    && currentState != State.HANDOFF_DRAINING
+                    && currentState != State.RECOVERY_PENDING) {
                 return false;
             }
             currentState = State.HANDOFF_DRAINING;
@@ -197,9 +215,45 @@ public final class ProjectWorldHandoffCoordinator {
             remainingBlocks = Math.max(0, blocks);
             waitingForChunksBlocks = 0;
             permanentFailures = 0;
+            awaitingChunkPersistence = false;
+            conflictSkippedBlocks = 0;
             LOGGER.info("[WorldHandoff] 进入分批恢复阶段: handoffId={}, containers={}, blocks={}",
                     handoffId, totalContainers, totalBlocks);
             return true;
+        }
+    }
+
+    /** 绑定当前交接对应的持久化恢复日志目录与批次 ID（C.2-B）。 */
+    public static void attachJournal(long handoffId, Path worldDirectorDir, String restoreBatchId) {
+        synchronized (LOCK) {
+            if (handoffId <= 0 || currentHandoffId != handoffId) {
+                return;
+            }
+            activeJournalDir = worldDirectorDir != null ? worldDirectorDir.toAbsolutePath().normalize() : null;
+            activeRestoreBatchId = restoreBatchId;
+        }
+    }
+
+    public static Path activeJournalDir() {
+        synchronized (LOCK) {
+            return activeJournalDir;
+        }
+    }
+
+    public static String activeRestoreBatchId() {
+        synchronized (LOCK) {
+            return activeRestoreBatchId;
+        }
+    }
+
+    /** 标记方块已全部写入内存，正在等待 Minecraft 区块持久化确认（期间绝不删除唯一恢复日志，不解除门禁）。 */
+    public static void markAwaitingChunkPersistence(long handoffId, int conflictSkipped) {
+        synchronized (LOCK) {
+            if (handoffId <= 0 || currentHandoffId != handoffId) {
+                return;
+            }
+            awaitingChunkPersistence = true;
+            conflictSkippedBlocks = Math.max(0, conflictSkipped);
         }
     }
 
@@ -221,10 +275,20 @@ public final class ProjectWorldHandoffCoordinator {
         }
     }
 
-    /** 恢复全部完成：解除交接屏障，正式激活新工程。 */
+    /** 恢复全部完成且已确认区块持久化（或无持久化日志）：清理日志、解除交接屏障、正式激活新工程。 */
     public static boolean completeHandoff(long handoffId) {
+        return completeHandoff(handoffId, true);
+    }
+
+    /**
+     * 完成交接。{@code deleteJournal=true} 表示已确认区块持久化，安全删除对应 batchId 的磁盘恢复记录；
+     * {@code deleteJournal=false} 表示保守保留磁盘恢复记录。
+     */
+    public static boolean completeHandoff(long handoffId, boolean deleteJournal) {
         int restoredBlocks;
         int restoredContainers;
+        Path journalDirToClean;
+        String batchIdToClean;
         synchronized (LOCK) {
             if (handoffId <= 0 || currentHandoffId != handoffId) {
                 return false;
@@ -234,14 +298,171 @@ public final class ProjectWorldHandoffCoordinator {
             }
             restoredBlocks = totalBlocks;
             restoredContainers = totalContainers;
+            journalDirToClean = activeJournalDir;
+            batchIdToClean = activeRestoreBatchId;
+            COMPLETED_HANDOFF_GEN.incrementAndGet();
             clearToActiveLocked();
         }
-        LOGGER.info("[WorldHandoff] 工程交接恢复完成，解除屏障激活新工程: handoffId={}, containers={}, blocks={}",
-                handoffId, restoredContainers, restoredBlocks);
+        if (deleteJournal && journalDirToClean != null) {
+            WorldRestoreJournal.deleteIfMatches(journalDirToClean, batchIdToClean);
+        }
+        LOGGER.info("[WorldHandoff] 工程交接恢复完成，解除屏障激活新工程: handoffId={}, containers={}, blocks={}, journalDeleted={}",
+                handoffId, restoredContainers, restoredBlocks, deleteJournal);
         if (restoredContainers > 0) {
             ContainerStatusFeedback.show("旧工程世界方块恢复完成，新工程已激活");
         }
         return true;
+    }
+
+    /**
+     * 重新进入世界时检测到未完成的持久化恢复记录，立即锁定写入门禁进入 RECOVERY_PENDING（C.2-E）。
+     */
+    public static long enterRecoveryPendingFromJournal(
+            Path worldDirectorDir,
+            WorldRestoreJournal.JournalRecord record,
+            ProjectWorldBinding.Binding currentBinding) {
+        synchronized (LOCK) {
+            if (record == null) return -1L;
+            long id = HANDOFF_ID_GEN.incrementAndGet();
+            currentHandoffId = id;
+            currentState = State.RECOVERY_PENDING;
+            worldIdentity = currentBinding != null ? currentBinding.worldIdentity() : record.worldIdentity();
+            dimensionKey = currentBinding != null ? currentBinding.dimensionKey() : record.dimensionKey();
+            sessionToken = currentBinding != null ? currentBinding.sessionToken() : ProjectWorldBinding.currentSessionToken();
+            worldSessionGen = WorldPlaySession.currentGeneration();
+            sourceProjectRevision = 0L;
+            targetProjectRevision = -1L;
+            fileTransactionCommitted = true;
+            startedAtNanos = System.nanoTime();
+            totalContainers = record.containers().size();
+            totalBlocks = record.totalBlocks();
+            completedBlocks = record.completedBlocks();
+            remainingBlocks = Math.max(0, record.totalBlocks() - record.completedBlocks());
+            waitingForChunksBlocks = 0;
+            permanentFailures = 0;
+            failureReason = record.failureReason();
+            remainingRestoreData = record.toRestoreDescriptors();
+            activeJournalDir = worldDirectorDir != null ? worldDirectorDir.toAbsolutePath().normalize() : null;
+            activeRestoreBatchId = record.restoreBatchId();
+            awaitingChunkPersistence = (record.state() == WorldRestoreJournal.JournalState.AWAITING_CHUNK_PERSISTENCE);
+            retryCount = record.retryCount();
+            conflictSkippedBlocks = 0;
+            LOGGER.info("[WorldHandoff] 检测到世界未完成恢复记录，进入 RECOVERY_PENDING: handoffId={}, batchId={}, blocks={}",
+                    id, activeRestoreBatchId, totalBlocks);
+            return id;
+        }
+    }
+
+    /** 重新进入世界时检测到损坏的恢复记录：绝不删除，直接进入受保护 WORLD_RESTORE_DEGRADED。 */
+    public static long enterCorruptedJournalDegraded(Path worldDirectorDir, String reason) {
+        String msg;
+        long id;
+        synchronized (LOCK) {
+            id = HANDOFF_ID_GEN.incrementAndGet();
+            currentHandoffId = id;
+            fileTransactionCommitted = true;
+            startedAtNanos = System.nanoTime();
+            activeJournalDir = worldDirectorDir != null ? worldDirectorDir.toAbsolutePath().normalize() : null;
+            activeRestoreBatchId = null;
+            msg = safeReason(reason);
+            transitionToDegradedLocked(msg, null);
+        }
+        LOGGER.error("[WorldHandoff] 检测到损坏的世界恢复记录，锁定写入保护 (handoffId={}): {}", id, msg);
+        ContainerStatusFeedback.show("检测到损坏的世界恢复记录，已锁定 Director 写入保护：" + msg);
+        return id;
+    }
+
+    /**
+     * 安全重试处于 {@code WORLD_RESTORE_DEGRADED} 或 {@code RECOVERY_PENDING} 的恢复任务（C.2-C / C.2-H）。
+     */
+    @SuppressWarnings("unchecked")
+    public static boolean retryPendingOrDegradedRestore() {
+        Path journalDir;
+        String batchId;
+        Object rawRemaining;
+        int nextRetry;
+        long newHandoffId;
+        String token;
+        synchronized (LOCK) {
+            if (currentState != State.WORLD_RESTORE_DEGRADED && currentState != State.RECOVERY_PENDING) {
+                return false;
+            }
+            journalDir = activeJournalDir;
+            batchId = activeRestoreBatchId;
+            rawRemaining = remainingRestoreData;
+            nextRetry = retryCount + 1;
+        }
+
+        // 优先从磁盘恢复记录读取完整待恢复数据，其次使用内存保留的描述符
+        java.util.List<com.director.core.container.visibility.ContainerVisibilityService.HandoffContainerDescriptor> descriptors = null;
+        WorldRestoreJournal.JournalRecord loadedRecord = null;
+        if (journalDir != null) {
+            var outcome = WorldRestoreJournal.load(journalDir);
+            if (outcome.status() == WorldRestoreJournal.LoadStatus.CORRUPTED) {
+                ContainerStatusFeedback.show("恢复记录已损坏，无法自动重试：" + outcome.errorMessage());
+                return false;
+            }
+            if (outcome.status() == WorldRestoreJournal.LoadStatus.LOADED) {
+                loadedRecord = outcome.record();
+                descriptors = loadedRecord.toRestoreDescriptors();
+                batchId = loadedRecord.restoreBatchId();
+            }
+        }
+        if ((descriptors == null || descriptors.isEmpty()) && rawRemaining instanceof java.util.List<?> list) {
+            var casted = new java.util.ArrayList<com.director.core.container.visibility.ContainerVisibilityService.HandoffContainerDescriptor>();
+            for (Object item : list) {
+                if (item instanceof com.director.core.container.visibility.ContainerVisibilityService.HandoffContainerDescriptor d) {
+                    casted.add(d);
+                }
+            }
+            if (!casted.isEmpty()) {
+                descriptors = casted;
+            }
+        }
+        if (descriptors == null || descriptors.isEmpty()) {
+            ContainerStatusFeedback.show("缺少可重试的恢复数据，已保持写入保护");
+            return false;
+        }
+
+        var visibility = com.director.core.DirectorServices.isInitialized()
+                ? com.director.core.DirectorServices.get().visibilityOrNull()
+                : null;
+        if (visibility == null) {
+            ContainerStatusFeedback.show("服务端可见性服务未就绪，无法重试恢复");
+            return false;
+        }
+
+        ProjectWorldBinding.Binding binding = ProjectWorldBinding.captureCurrent();
+        token = binding != null ? binding.sessionToken() : ProjectWorldBinding.currentSessionToken();
+        synchronized (LOCK) {
+            newHandoffId = HANDOFF_ID_GEN.incrementAndGet();
+            currentHandoffId = newHandoffId;
+            currentState = State.HANDOFF_RESERVED;
+            worldIdentity = binding != null ? binding.worldIdentity() : worldIdentity;
+            dimensionKey = binding != null ? binding.dimensionKey() : dimensionKey;
+            sessionToken = token;
+            worldSessionGen = WorldPlaySession.currentGeneration();
+            fileTransactionCommitted = true;
+            startedAtNanos = System.nanoTime();
+            failureReason = null;
+            retryCount = nextRetry;
+            awaitingChunkPersistence = false;
+            remainingRestoreData = descriptors;
+            activeJournalDir = journalDir;
+            activeRestoreBatchId = batchId;
+        }
+
+        if (journalDir != null && loadedRecord != null) {
+            try {
+                WorldRestoreJournal.save(journalDir, loadedRecord.withState(
+                        WorldRestoreJournal.JournalState.DRAINING, loadedRecord.completedBlocks(), nextRetry, null));
+            } catch (Exception e) {
+                LOGGER.warn("[WorldHandoff] 更新重试计数到恢复日志失败（继续执行恢复）: {}", e.getMessage());
+            }
+        }
+
+        var sub = visibility.submitHandoffRestoreBatch(newHandoffId, token, descriptors, true);
+        return sub.status() != ProjectLoadTransaction.WorldRestoreStatus.FAILED;
     }
 
     /**
@@ -272,12 +493,31 @@ public final class ProjectWorldHandoffCoordinator {
      */
     public static boolean markDegraded(long handoffId, String reason, Object uncompletedRestoreData) {
         String msg;
+        Path journalDir;
+        String batchId;
+        int retries;
         synchronized (LOCK) {
             if (handoffId <= 0 || currentHandoffId != handoffId) {
                 return false;
             }
             msg = safeReason(reason);
             transitionToDegradedLocked(msg, uncompletedRestoreData);
+            journalDir = activeJournalDir;
+            batchId = activeRestoreBatchId;
+            retries = retryCount;
+        }
+        // C.2-B: 若存在磁盘恢复记录，将其状态同步标记为 DEGRADED 并保留完整数据，绝不删除
+        if (journalDir != null && batchId != null) {
+            try {
+                var loaded = WorldRestoreJournal.load(journalDir);
+                if (loaded.status() == WorldRestoreJournal.LoadStatus.LOADED
+                        && batchId.equals(loaded.record().restoreBatchId())) {
+                    WorldRestoreJournal.save(journalDir, loaded.record().withState(
+                            WorldRestoreJournal.JournalState.DEGRADED, completedBlocks, retries, msg));
+                }
+            } catch (Exception e) {
+                LOGGER.warn("[WorldHandoff] 持久化 DEGRADED 状态到恢复日志失败: {}", e.getMessage());
+            }
         }
         LOGGER.error("[WorldHandoff] 进入受保护降级态 WORLD_RESTORE_DEGRADED (handoffId={}): {}", handoffId, msg);
         ContainerStatusFeedback.show("旧工程世界方块恢复未完成，已锁定新工程世界写入保护：" + msg);
@@ -351,7 +591,11 @@ public final class ProjectWorldHandoffCoordinator {
                     permanentFailures,
                     elapsedMs,
                     failureReason,
-                    remainingRestoreData != null);
+                    remainingRestoreData != null,
+                    activeRestoreBatchId,
+                    awaitingChunkPersistence,
+                    retryCount,
+                    conflictSkippedBlocks);
         }
     }
 
@@ -362,10 +606,13 @@ public final class ProjectWorldHandoffCoordinator {
         return switch (snap.state()) {
             case ACTIVE -> "";
             case WORLD_RESTORE_DEGRADED -> op + "已阻止：旧工程世界方块恢复失败，当前处于降级保护状态（"
-                    + safeReason(snap.failureReason()) + "）";
-            case HANDOFF_DRAINING -> snap.isWaitingForChunks()
-                    ? op + "已暂停：正在等待区块加载以恢复旧工程方块（剩余 " + snap.remainingBlocks() + "，等待区块 " + snap.waitingForChunksBlocks() + "）"
-                    : op + "已暂停：正在恢复旧工程世界方块（剩余 " + snap.remainingBlocks() + "/" + snap.totalBlocks() + "）";
+                    + safeReason(snap.failureReason()) + "），请点击状态栏重试恢复";
+            case RECOVERY_PENDING -> op + "已阻止：当前世界存在未完成的旧工程方块恢复任务，正在等待恢复完成";
+            case HANDOFF_DRAINING -> snap.awaitingChunkPersistence()
+                    ? op + "已暂停：正在等待 Minecraft 区块持久化确认"
+                    : (snap.isWaitingForChunks()
+                            ? op + "已暂停：正在等待区块加载以恢复旧工程方块（剩余 " + snap.remainingBlocks() + "，等待区块 " + snap.waitingForChunksBlocks() + "）"
+                            : op + "已暂停：正在恢复旧工程世界方块（剩余 " + snap.remainingBlocks() + "/" + snap.totalBlocks() + "）");
             case HANDOFF_RESERVED, QUIESCING -> op + "已暂停：正在准备工程交接并停止旧工程世界任务";
         };
     }
@@ -373,6 +620,7 @@ public final class ProjectWorldHandoffCoordinator {
     private static void transitionToDegradedLocked(String msg, Object uncompletedRestoreData) {
         currentState = State.WORLD_RESTORE_DEGRADED;
         failureReason = msg;
+        awaitingChunkPersistence = false;
         if (uncompletedRestoreData != null) {
             remainingRestoreData = uncompletedRestoreData;
         }
@@ -397,6 +645,11 @@ public final class ProjectWorldHandoffCoordinator {
         permanentFailures = 0;
         failureReason = null;
         remainingRestoreData = null;
+        activeJournalDir = null;
+        activeRestoreBatchId = null;
+        awaitingChunkPersistence = false;
+        retryCount = 0;
+        conflictSkippedBlocks = 0;
     }
 
     private static String safeReason(String reason) {

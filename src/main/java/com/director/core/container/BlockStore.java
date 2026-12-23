@@ -281,7 +281,10 @@ public class BlockStore {
                 ? com.director.season.SeasonComposition.Side.CLIENT
                 : com.director.season.SeasonComposition.Side.SERVER;
         BlockState state = com.director.season.SeasonComposition.baseStateForCapture(world, pos, raw, null, side);
-        BlockEntity blockEntity = state == raw ? world.getBlockEntity(pos) : null;
+        // C.2-F: ClientWorld 的箱子/木桶/熔炉/潜影盒不含服务端真实物品栏 NBT；
+        // 若在客户端捕获了非空但空的 {} NBT，会导致服务端隐藏前误判已有快照而跳过捕获，从而永久丢失物品！
+        // 因此仅在服务端（!world.isClient()）捕获权威 BlockEntity NBT。
+        BlockEntity blockEntity = (!world.isClient() && state == raw) ? world.getBlockEntity(pos) : null;
         NbtCompound nbt = blockEntity != null ? BlockEntityNbtIO.capture(world, blockEntity) : null;
         BlockPos stored = pos.toImmutable();
         data.put(stored, new Entry(state, nbt));

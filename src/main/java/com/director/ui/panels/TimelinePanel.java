@@ -626,6 +626,9 @@ public class TimelinePanel extends AbstractPanel
         boolean committedReset = false;
         java.util.List<com.director.core.container.Container> oldContainers = java.util.List.of();
         java.util.List<com.director.core.container.visibility.ContainerVisibilityService.HandoffContainerDescriptor> handoffDescriptors = java.util.List.of();
+        java.nio.file.Path worldDirectorDir = null;
+        String restoreBatchId = null;
+        com.director.persistence.WorldRestoreJournal.JournalRecord preparedJournal = null;
         try {
             if (prevPlaying) {
                 model.setPlaying(false);
@@ -633,8 +636,30 @@ public class TimelinePanel extends AbstractPanel
             oldContainers = new java.util.ArrayList<>(DirectorServices.get().containers().getAllContainers());
             handoffDescriptors = com.director.core.container.visibility.ContainerVisibilityService
                     .captureRestoreDescriptors(oldContainers, clearContainers);
+            java.nio.file.Path worldSave = com.director.util.WorldIdentifier.getWorldSavePath();
+            if (worldSave != null) {
+                worldDirectorDir = worldSave.toAbsolutePath().normalize().resolve("director");
+                restoreBatchId = java.util.UUID.randomUUID().toString();
+                preparedJournal = com.director.persistence.WorldRestoreJournal.fromDescriptors(
+                        restoreBatchId, handoffId,
+                        com.director.persistence.ProjectWorldBinding.captureCurrent(),
+                        "active_workspace", "new_project",
+                        com.director.persistence.WorldRestoreJournal.JournalState.PREPARED,
+                        handoffDescriptors);
+                if (!preparedJournal.containers().isEmpty()) {
+                    com.director.persistence.WorldRestoreJournal.save(worldDirectorDir, preparedJournal);
+                    com.director.persistence.ProjectWorldHandoffCoordinator.attachJournal(
+                            handoffId, worldDirectorDir, restoreBatchId);
+                } else {
+                    restoreBatchId = null;
+                    preparedJournal = null;
+                }
+            }
             // 先完成磁盘事务提交，失败时绝不清空实时模型、容器或工作区状态
             if (!model.resetToEmpty()) {
+                if (worldDirectorDir != null && restoreBatchId != null) {
+                    com.director.persistence.WorldRestoreJournal.deleteIfMatches(worldDirectorDir, restoreBatchId);
+                }
                 if (prevPlaying) {
                     model.setPlaying(true);
                 }
@@ -647,6 +672,13 @@ public class TimelinePanel extends AbstractPanel
             committedReset = true;
             com.director.persistence.ProjectWorldHandoffCoordinator.markFileTransactionCommitted(
                     handoffId, model.getProjectRevision());
+            if (worldDirectorDir != null && preparedJournal != null) {
+                try {
+                    com.director.persistence.WorldRestoreJournal.save(worldDirectorDir, preparedJournal.withState(
+                            com.director.persistence.WorldRestoreJournal.JournalState.COMMITTED_PENDING_RESTORE, 0, 0, null));
+                } catch (Exception ignored) {
+                }
+            }
             // 新建工程后解绑旧 .director 工程包，防止后续 Ctrl+S 覆盖之前的工程文件
             com.director.ui.commands.impl.ProjectCommandsImpl.clearActiveProjectArchive();
             clearWorkspaceEditingState();
@@ -659,6 +691,9 @@ public class TimelinePanel extends AbstractPanel
             return true;
         } catch (Throwable err) {
             if (!committedReset) {
+                if (worldDirectorDir != null && restoreBatchId != null) {
+                    com.director.persistence.WorldRestoreJournal.deleteIfMatches(worldDirectorDir, restoreBatchId);
+                }
                 if (prevPlaying) {
                     try {
                         model.setPlaying(true);

@@ -128,6 +128,15 @@ public class ContainerVisibilityService {
         String getBlockStateId(RegistryKey<World> levelKey, BlockPos pos);
         boolean setBlockStateId(RegistryKey<World> levelKey, BlockPos pos, String stateId, String ownerTag);
 
+        default net.minecraft.nbt.NbtCompound getBlockEntityNbt(RegistryKey<World> levelKey, BlockPos pos) {
+            return null;
+        }
+
+        default boolean setBlockEntityNbt(RegistryKey<World> levelKey, BlockPos pos,
+                                          net.minecraft.nbt.NbtCompound nbt, String ownerTag) {
+            return true;
+        }
+
         default boolean isAirStateId(String stateId) {
             return stateId == null || AIR_STATE_ID.equals(stateId);
         }
@@ -173,6 +182,7 @@ public class ContainerVisibilityService {
     private volatile java.util.function.Consumer<Runnable> serverExecutorForTesting;
     private volatile Integer blockBudgetOverrideForTesting;
     private volatile int handoffChunkPollIntervalTicks = 20;
+    private volatile java.util.function.BooleanSupplier chunkPersistenceVerifierForTesting;
 
     public void setWorldBlockAccessForTesting(WorldBlockAccess access) {
         this.worldBlockAccessForTesting = access;
@@ -188,6 +198,10 @@ public class ContainerVisibilityService {
 
     public void setHandoffChunkPollIntervalForTesting(int intervalTicks) {
         this.handoffChunkPollIntervalTicks = Math.max(1, intervalTicks);
+    }
+
+    public void setChunkPersistenceVerifierForTesting(java.util.function.BooleanSupplier verifier) {
+        this.chunkPersistenceVerifierForTesting = verifier;
     }
 
     public boolean hasActiveHandoffBatch() {
@@ -351,11 +365,8 @@ public class ContainerVisibilityService {
                 if (budget <= 0 || System.nanoTime() >= deadline
                         || ProjectWorldHandoffCoordinator.isWorldMutationBlocked()) break;
                 var work = timelineWork.remove(containerId);
-                // C1-R01: 优先使用入队时捕获的原工程 Container，绝不在交接窗口内按 UUID 误解析到新工程容器
+                // C1-R01 & C2-G2: 严格使用入队时捕获的原工程 Container，缺失时直接放弃孤儿任务，绝不按 UUID 回退到新工程容器
                 Container container = timelineWorkContainers.get(containerId);
-                if (container == null) {
-                    container = com.director.core.DirectorServices.get().containers().getContainer(containerId);
-                }
                 if (container == null) {
                     timelineVisibilityTargets.remove(containerId);
                     timelineWorkContainers.remove(containerId);
@@ -889,6 +900,26 @@ public class ContainerVisibilityService {
                         if (st != null) store.add(pos, entryWithTestStateId(st));
                     }
                 }
+                // C.2-F: 若服务端真实世界存在 BlockEntity 且快照缺少（或仅有旧版客户端空 {}）NBT，立即捕获权威服务端 NBT 并回填
+                if (world != null && world.getChunkManager().isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) {
+                    net.minecraft.block.entity.BlockEntity liveBe = world.getBlockEntity(pos);
+                    if (liveBe != null) {
+                        BlockStore.Entry cur = store.get(pos);
+                        if (cur == null || cur.beNbt == null || cur.beNbt.isEmpty()) {
+                            net.minecraft.nbt.NbtCompound serverNbt = BlockEntityNbtIO.capture(world, liveBe);
+                            if (serverNbt != null) {
+                                net.minecraft.block.BlockState st = (cur != null && cur.state != null)
+                                        ? cur.state : world.getBlockState(pos);
+                                BlockStore.Entry authoritative = new BlockStore.Entry(st, serverNbt.copy());
+                                store.add(pos, authoritative);
+                                BlockStore.Entry persistentCur = container.getBlockStore().get(pos);
+                                if (persistentCur == null || persistentCur.beNbt == null || persistentCur.beNbt.isEmpty()) {
+                                    container.getBlockStore().add(pos, authoritative.copy());
+                                }
+                            }
+                        }
+                    }
+                }
                 boolean loaded = world != null
                         ? world.getChunkManager().isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)
                         : testAccess.isChunkLoaded(levelKey, pos.getX() >> 4, pos.getZ() >> 4);
@@ -1412,16 +1443,76 @@ public class ContainerVisibilityService {
                 batch.permanentFailures());
 
         if (batch.isComplete()) {
-            activeHandoffBatch = null;
             if (batch.permanentFailures() > 0) {
+                activeHandoffBatch = null;
                 ProjectWorldHandoffCoordinator.markDegraded(
                         batch.handoffId,
                         batch.failureSummary(),
                         batch.captureUncompletedSnapshot());
-            } else {
-                ProjectWorldHandoffCoordinator.completeHandoff(batch.handoffId);
+            } else if (confirmHandoffChunkPersistence(batch)) {
+                activeHandoffBatch = null;
+                ProjectWorldHandoffCoordinator.completeHandoff(batch.handoffId, true);
                 invalidateBlockControllerAfterHandoff();
+            } else {
+                // C.2-D: 区块尚未确认持久化前，绝不删除唯一恢复日志，保持保护门禁并在后续 tick 复查
+                ProjectWorldHandoffCoordinator.markAwaitingChunkPersistence(batch.handoffId, batch.conflictSkipped());
+                if (!batch.persistedAwaitingChunkState) {
+                    batch.persistedAwaitingChunkState = true;
+                    persistAwaitingChunkJournalState(batch);
+                }
             }
+        }
+    }
+
+    private boolean confirmHandoffChunkPersistence(HandoffRestoreBatch batch) {
+        var testVerifier = chunkPersistenceVerifierForTesting;
+        if (testVerifier != null) {
+            return testVerifier.getAsBoolean();
+        }
+        if (server == null) {
+            return true;
+        }
+        boolean allOk = true;
+        Set<RegistryKey<World>> touchedWorlds = new HashSet<>();
+        for (HandoffRestoreItem item : batch.items) {
+            if (item.levelKey != null) {
+                touchedWorlds.add(item.levelKey);
+            }
+        }
+        for (RegistryKey<World> key : touchedWorlds) {
+            ServerWorld w = server.getWorld(key);
+            if (w == null) {
+                continue;
+            }
+            try {
+                // 非阻塞触发脏区块保存（不强制全世界同步刷盘，不阻塞客户端）
+                w.getChunkManager().save(false);
+            } catch (Exception e) {
+                LOGGER.warn("[Visibility] 触发区块保存失败（保守保留恢复日志）{}: {}", key.getValue(), e.getMessage());
+                allOk = false;
+            }
+        }
+        return allOk;
+    }
+
+    private void persistAwaitingChunkJournalState(HandoffRestoreBatch batch) {
+        java.nio.file.Path journalDir = ProjectWorldHandoffCoordinator.activeJournalDir();
+        String batchId = ProjectWorldHandoffCoordinator.activeRestoreBatchId();
+        if (journalDir == null || batchId == null) {
+            return;
+        }
+        try {
+            var loaded = com.director.persistence.WorldRestoreJournal.load(journalDir);
+            if (loaded.status() == com.director.persistence.WorldRestoreJournal.LoadStatus.LOADED
+                    && batchId.equals(loaded.record().restoreBatchId())) {
+                com.director.persistence.WorldRestoreJournal.save(journalDir, loaded.record().withState(
+                        com.director.persistence.WorldRestoreJournal.JournalState.AWAITING_CHUNK_PERSISTENCE,
+                        batch.completedBlocks(),
+                        loaded.record().retryCount(),
+                        null));
+            }
+        } catch (Exception e) {
+            LOGGER.warn("[Visibility] 更新恢复日志 AWAITING_CHUNK_PERSISTENCE 状态失败: {}", e.getMessage());
         }
     }
 
@@ -1572,7 +1663,9 @@ public class ContainerVisibilityService {
         try {
             net.minecraft.block.BlockState current = world.getBlockState(pos);
             BlockStore.Entry entry = store.get(pos);
-            if (entry == null || entry.state == null || current.hasBlockEntity() && entry.beNbt == null) {
+            // C.2-F: 客户端捕获的空 {} NBT 不得阻断服务端权威 BlockEntity NBT 捕获（防止箱子物品丢失）
+            if (entry == null || entry.state == null
+                    || (current.hasBlockEntity() && (entry.beNbt == null || entry.beNbt.isEmpty()))) {
                 store.capture(world, pos);
                 entry = store.get(pos);
             }
@@ -1683,10 +1776,11 @@ public class ContainerVisibilityService {
                     return TimelineVisibilityWork.ApplyResult.RETRY;
                 }
                 if (!BlockEntityNbtIO.matches(world, be, entry.beNbt)) {
-                    if (!BlockEntityNbtIO.restore(be, entry.beNbt, world.getRegistryManager())) {
+                    if (!BlockEntityNbtIO.restore(be, entry.beNbt.copy(), world.getRegistryManager())) {
                         LOGGER.warn("[Visibility] Snapshot block entity NBT is invalid at {}", pos);
                         return TimelineVisibilityWork.ApplyResult.FAILED;
                     }
+                    world.updateListeners(pos, after, after, net.minecraft.block.Block.NOTIFY_LISTENERS);
                     restoredNbt = true;
                 }
                 if (!BlockEntityNbtIO.matches(world, be, entry.beNbt)) {
@@ -1948,9 +2042,29 @@ public class ContainerVisibilityService {
             tickWrites++;
         }
         String after = access.getBlockStateId(levelKey, pos);
-        return targetState.equals(after)
-                ? TimelineVisibilityWork.ApplyResult.SUCCESS
-                : TimelineVisibilityWork.ApplyResult.RETRY;
+        if (!targetState.equals(after)) {
+            return TimelineVisibilityWork.ApplyResult.RETRY;
+        }
+        // C.2-F: 在测试世界同步支持 BlockEntity NBT 幂等恢复与深拷贝隔离
+        if (entry.beNbt != null) {
+            net.minecraft.nbt.NbtCompound expectedNbt = stripInternalTestKeys(entry.beNbt);
+            if (!expectedNbt.isEmpty()) {
+                net.minecraft.nbt.NbtCompound actualNbt = access.getBlockEntityNbt(levelKey, pos);
+                if (!expectedNbt.equals(actualNbt)) {
+                    if (!access.setBlockEntityNbt(levelKey, pos, expectedNbt.copy(), ownerTag)) {
+                        return TimelineVisibilityWork.ApplyResult.RETRY;
+                    }
+                    tickWrites++;
+                }
+            }
+        }
+        return TimelineVisibilityWork.ApplyResult.SUCCESS;
+    }
+
+    private static net.minecraft.nbt.NbtCompound stripInternalTestKeys(net.minecraft.nbt.NbtCompound raw) {
+        net.minecraft.nbt.NbtCompound copy = raw.copy();
+        copy.remove(WorldBlockAccess.TEST_STATE_NBT_KEY);
+        return copy;
     }
 
     private final class HandoffRestoreItem {
@@ -1966,6 +2080,7 @@ public class ContainerVisibilityService {
         int index = 0;
         long nextChunkPollTick = 0L;
         int completed = 0;
+        int conflictSkipped = 0;
         int permanentFailures = 0;
         String failureReason;
 
@@ -2048,6 +2163,32 @@ public class ContainerVisibilityService {
                 if (failureReason == null) failureReason = "缺少快照条目: " + pos;
                 return;
             }
+            // C.2-C 冲突保护：若目标位置当前为非空气方块且既非原方块也非安全覆盖，说明用户退出后手动放置了新方块，绝不盲目覆盖！
+            if (testAccess != null) {
+                if (testAccess.isChunkLoaded(levelKey, pos.getX() >> 4, pos.getZ() >> 4)) {
+                    String currentId = testAccess.getBlockStateId(levelKey, pos);
+                    String targetId = extractTestStateId(entry);
+                    if (!testAccess.isAirStateId(currentId) && !targetId.equals(currentId)) {
+                        conflictSkipped++;
+                        completed++;
+                        LOGGER.warn("[Visibility] 交接恢复冲突保护：{} 当前为 {}（预期恢复 {}），保留用户修改跳过覆盖",
+                                pos, currentId, targetId);
+                        return;
+                    }
+                }
+            } else if (world != null && world.getChunkManager().isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) {
+                net.minecraft.block.BlockState currentState = world.getBlockState(pos);
+                if (!currentState.isAir()
+                        && !currentState.equals(entry.state)
+                        && !com.director.season.SeasonComposition.baseSatisfied(pos, entry.state, currentState)
+                        && !com.director.season.SeasonComposition.isTemporarySeasonSnowOnAir(pos, currentState)) {
+                    conflictSkipped++;
+                    completed++;
+                    LOGGER.warn("[Visibility] 交接恢复冲突保护：{} 当前为 {}（预期恢复 {}），保留用户修改跳过覆盖",
+                            pos, currentState, entry.state);
+                    return;
+                }
+            }
             TimelineVisibilityWork.ApplyResult result = testAccess != null
                     ? restoreBlockViaTestAccess(testAccess, levelKey, pos, entry, ownerTag)
                     : restoreBlockEntry(world, null, pos, entry, affectedChunks);
@@ -2093,6 +2234,7 @@ public class ContainerVisibilityService {
         final String sessionToken;
         final List<HandoffRestoreItem> items;
         final int totalBlocks;
+        boolean persistedAwaitingChunkState = false;
 
         HandoffRestoreBatch(long handoffId, long worldSessionGen, String sessionToken, List<HandoffRestoreItem> items) {
             this.handoffId = handoffId;
@@ -2148,6 +2290,12 @@ public class ContainerVisibilityService {
         int permanentFailures() {
             int sum = 0;
             for (HandoffRestoreItem item : items) sum += item.permanentFailures;
+            return sum;
+        }
+
+        int conflictSkipped() {
+            int sum = 0;
+            for (HandoffRestoreItem item : items) sum += item.conflictSkipped;
             return sum;
         }
 

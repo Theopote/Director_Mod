@@ -103,6 +103,18 @@ public final class ProjectLoadTransaction {
         public String timelineBackupSha256;
         public Long containersBackupLength;
         public String containersBackupSha256;
+        /** C.2-B: 与本次工程切换绑定的真实世界恢复批次 ID（用于覆盖 COMMITTED 与恢复日志晋升间的崩溃窗口）。 */
+        public String restoreBatchId;
+    }
+
+    /** C.2-E: 启动/重进世界时恢复日志检查结果。 */
+    public enum WorldJournalRecoveryOutcome {
+        NONE,
+        RESUMED,
+        DEGRADED,
+        CORRUPTED,
+        DISCARDED_UNCOMMITTED,
+        WORLD_MISMATCH
     }
 
     /** 检查指定世界是否存在尚未解决（非 COMMITTED）的事务日志（ARC-R1-05）。 */
@@ -310,10 +322,11 @@ public final class ProjectLoadTransaction {
             return DirectorProjectArchive.LoadResult.fail("无法创建旧工程恢复点，已保留当前工程：" + backupError.getMessage());
         }
 
-        // ==================== STAGE 3.5: HANDOFF_RESERVED（模型替换前预建立交接屏障，完整异常保护 C1-R02） ====================
+        // ==================== STAGE 3.5: HANDOFF_RESERVED（模型替换前预建立交接屏障 + 持久化 PREPARED 恢复日志 C.2-B） ====================
+        ProjectWorldBinding.Binding currentWorldBinding = ProjectWorldBinding.captureCurrent();
         String handoffSessionToken = ProjectWorldBinding.currentSessionToken();
         long handoffId = ProjectWorldHandoffCoordinator.reserveHandoff(
-                ProjectWorldBinding.captureCurrent(),
+                currentWorldBinding,
                 liveModel.getProjectRevision(),
                 "project_switch:" + prepared.sourcePath().getFileName());
         if (handoffId < 0) {
@@ -324,6 +337,8 @@ public final class ProjectLoadTransaction {
         }
         boolean prevPlaying = liveModel.isPlaying();
         List<ContainerVisibilityService.HandoffContainerDescriptor> handoffDescriptors;
+        String restoreBatchId = null;
+        WorldRestoreJournal.JournalRecord preparedRestoreJournal = null;
         try {
             if (prevPlaying) {
                 liveModel.setPlaying(false);
@@ -331,9 +346,34 @@ public final class ProjectLoadTransaction {
             activeHooks.beforeHandoffDescriptorCapture();
             handoffDescriptors = ContainerVisibilityService.captureRestoreDescriptors(
                     oldContainersSnapshot, prepared.replaceContainers());
+            // C.2-B: 在旧工程模型被替换前，将需要真实世界恢复的快照持久化为 PREPARED 恢复日志；写入失败则阻止不安全切换（C2-T26）
+            if (dir != null && hasAnyRestorableBlocks(handoffDescriptors, prepared.replaceContainers())) {
+                restoreBatchId = java.util.UUID.randomUUID().toString();
+                preparedRestoreJournal = WorldRestoreJournal.fromDescriptors(
+                        restoreBatchId,
+                        handoffId,
+                        currentWorldBinding,
+                        "active_workspace",
+                        prepared.sourcePath().toString(),
+                        WorldRestoreJournal.JournalState.PREPARED,
+                        handoffDescriptors);
+                if (!preparedRestoreJournal.containers().isEmpty()) {
+                    WorldRestoreJournal.save(dir, preparedRestoreJournal);
+                    ProjectWorldHandoffCoordinator.attachJournal(handoffId, dir, restoreBatchId);
+                    if (journal != null) {
+                        journal.restoreBatchId = restoreBatchId;
+                    }
+                } else {
+                    restoreBatchId = null;
+                    preparedRestoreJournal = null;
+                }
+            }
         } catch (Throwable initError) {
-            LOGGER.error("[ProjectLoadTransaction] 工程交接初始化失败，已释放屏障并保留原工程: {}",
+            LOGGER.error("[ProjectLoadTransaction] 工程交接初始化或持久化恢复日志失败，已释放屏障并保留原工程: {}",
                     initError.getMessage(), initError);
+            if (dir != null && restoreBatchId != null) {
+                WorldRestoreJournal.deleteIfMatches(dir, restoreBatchId);
+            }
             if (prevPlaying) {
                 try {
                     liveModel.setPlaying(true);
@@ -344,7 +384,7 @@ public final class ProjectLoadTransaction {
             cleanupTxFilesBestEffort(journalFile, timelineBak, containersBak, txDir);
             TRANSACTION_ACTIVE.set(false);
             return DirectorProjectArchive.LoadResult.fail(
-                    "初始化工程交接屏障失败（已保留原工作区）：" + safeMessage(initError));
+                    "无法建立或持久化世界恢复记录（已保留原工作区）：" + safeMessage(initError));
         }
 
         // ==================== STAGE 4: COMMIT (协调提交，绝不提前改世界方块) ====================
@@ -397,8 +437,21 @@ public final class ProjectLoadTransaction {
             // 已越过不可逆提交边界！此后绝不再进入回滚路径
             committed = true;
             ProjectWorldHandoffCoordinator.markFileTransactionCommitted(handoffId, liveModel.getProjectRevision());
+            // C.2-B: 将已持久化的 PREPARED 恢复日志晋升为 COMMITTED_PENDING_RESTORE
+            if (dir != null && preparedRestoreJournal != null) {
+                try {
+                    WorldRestoreJournal.save(dir, preparedRestoreJournal.withState(
+                            WorldRestoreJournal.JournalState.COMMITTED_PENDING_RESTORE, 0, 0, null));
+                } catch (Exception promoteErr) {
+                    LOGGER.warn("[ProjectLoadTransaction] 晋升恢复日志至 COMMITTED_PENDING_RESTORE 失败（启动恢复仍可通过 pending_switch.json 关联）: {}",
+                            promoteErr.getMessage());
+                }
+            }
         } catch (Throwable commitError) {
             LOGGER.error("[ProjectLoadTransaction] 工程提交失败，开始回滚至恢复点: {}", commitError.getMessage(), commitError);
+            if (dir != null && restoreBatchId != null) {
+                WorldRestoreJournal.deleteIfMatches(dir, restoreBatchId);
+            }
             boolean rollbackOk = performRollback(
                     containersMutated, timelineMutated, diskMutated,
                     prepared.replaceContainers(),
@@ -705,6 +758,107 @@ public final class ProjectLoadTransaction {
         } catch (IOException e) {
             LOGGER.debug("[ProjectLoadTransaction] 清理事务临时文件时忽略异常: {}", e.getMessage());
         }
+    }
+
+    private static boolean hasAnyRestorableBlocks(
+            List<ContainerVisibilityService.HandoffContainerDescriptor> descriptors,
+            boolean includeManuallyHidden) {
+        if (descriptors == null || descriptors.isEmpty()) return false;
+        var visibility = com.director.core.DirectorServices.isInitialized()
+                ? com.director.core.DirectorServices.get().visibilityOrNull()
+                : null;
+        for (var desc : descriptors) {
+            if (desc == null || desc.persistentBlockStoreCopy() == null || desc.persistentBlockStoreCopy().isEmpty()) {
+                continue;
+            }
+            boolean hasSnap = visibility != null && visibility.isHidden(desc.containerId());
+            if (includeManuallyHidden ? (desc.hidden() || hasSnap) : (hasSnap && !desc.hidden())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * C.2-E: 世界启动/重新进入时检查并协调当前世界的持久化真实世界恢复记录。
+     *
+     * <p>严格按世界目录隔离：不读取/不修改其他存档记录；若为未提交的 {@code PREPARED} 记录且事务未提交，
+     * 安全清理不破坏原工程 A；若已提交（含崩溃于 COMMITTED 与晋升之间），自动进入保护态并恢复。</p>
+     */
+    public static WorldJournalRecoveryOutcome recoverWorldRestoreJournalOnWorldStart(
+            Path worldDirectorDir,
+            ProjectWorldBinding.Binding currentBinding) {
+        if (worldDirectorDir == null) {
+            return WorldJournalRecoveryOutcome.NONE;
+        }
+        Path dir = worldDirectorDir.toAbsolutePath().normalize();
+        // 先检查是否存在已 COMMITTED 的 pending_switch.json，以覆盖 COMMITTED 与恢复日志晋升间的崩溃窗口
+        String committedBatchId = null;
+        Path journalFile = dir.resolve(TX_DIR_NAME).resolve(TX_JOURNAL_NAME);
+        if (Files.isRegularFile(journalFile)) {
+            try {
+                TransactionJournal txJournal = readAndValidateJournalFormat(journalFile);
+                if (STATUS_COMMITTED.equals(txJournal.status)) {
+                    committedBatchId = txJournal.restoreBatchId;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
+        WorldRestoreJournal.LoadOutcome outcome = WorldRestoreJournal.load(dir);
+        if (outcome.status() == WorldRestoreJournal.LoadStatus.NONE) {
+            return WorldJournalRecoveryOutcome.NONE;
+        }
+        if (outcome.status() == WorldRestoreJournal.LoadStatus.CORRUPTED) {
+            ProjectWorldHandoffCoordinator.enterCorruptedJournalDegraded(dir, outcome.errorMessage());
+            return WorldJournalRecoveryOutcome.CORRUPTED;
+        }
+
+        WorldRestoreJournal.JournalRecord record = outcome.record();
+        // 世界身份严格隔离：绝不把其他存档的恢复记录执行到当前世界
+        if (record.worldIdentity() != null && !record.worldIdentity().isBlank()
+                && currentBinding != null && currentBinding.reliable()
+                && !record.worldIdentity().equals(currentBinding.worldIdentity())) {
+            LOGGER.warn("[ProjectLoadTransaction] 跳过跨世界恢复记录: journalWorld={}, currentWorld={}",
+                    record.worldIdentity(), currentBinding.worldIdentity());
+            return WorldJournalRecoveryOutcome.WORLD_MISMATCH;
+        }
+
+        if (record.state() == WorldRestoreJournal.JournalState.PREPARED) {
+            if (committedBatchId != null && committedBatchId.equals(record.restoreBatchId())) {
+                // 崩溃于 COMMITTED 之后、晋升之前：安全晋升为 COMMITTED_PENDING_RESTORE
+                record = record.withState(WorldRestoreJournal.JournalState.COMMITTED_PENDING_RESTORE, 0, 0, null);
+                try {
+                    WorldRestoreJournal.save(dir, record);
+                } catch (Exception e) {
+                    LOGGER.warn("[ProjectLoadTransaction] 崩溃恢复晋升恢复日志失败（仍继续执行恢复）: {}", e.getMessage());
+                }
+            } else {
+                // 工程切换尚未 COMMITTED：安全清理未提交的 PREPARED 记录，绝不误覆盖仍有效的工程 A
+                WorldRestoreJournal.deleteIfMatches(dir, record.restoreBatchId());
+                LOGGER.info("[ProjectLoadTransaction] 清理未提交的 PREPARED 世界恢复记录: batchId={}", record.restoreBatchId());
+                return WorldJournalRecoveryOutcome.DISCARDED_UNCOMMITTED;
+            }
+        }
+
+        long handoffId = ProjectWorldHandoffCoordinator.enterRecoveryPendingFromJournal(dir, record, currentBinding);
+        if (record.state() == WorldRestoreJournal.JournalState.DEGRADED) {
+            ProjectWorldHandoffCoordinator.markDegraded(
+                    handoffId,
+                    record.failureReason() != null ? record.failureReason() : "上次世界方块恢复失败，等待重试",
+                    record.toRestoreDescriptors());
+            return WorldJournalRecoveryOutcome.DEGRADED;
+        }
+
+        // 若服务端可见性服务已就绪，自动按分帧预算继续恢复
+        var visibility = com.director.core.DirectorServices.isInitialized()
+                ? com.director.core.DirectorServices.get().visibilityOrNull()
+                : null;
+        if (visibility != null && visibility.hasServerOrTestBackend()) {
+            boolean submitted = ProjectWorldHandoffCoordinator.retryPendingOrDegradedRestore();
+            return submitted ? WorldJournalRecoveryOutcome.RESUMED : WorldJournalRecoveryOutcome.DEGRADED;
+        }
+        return WorldJournalRecoveryOutcome.RESUMED;
     }
 
     /**
