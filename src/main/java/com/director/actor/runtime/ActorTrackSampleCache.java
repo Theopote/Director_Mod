@@ -1,6 +1,7 @@
 package com.director.actor.runtime;
 
 import com.director.actor.Actor;
+import com.director.actor.ActorRegistry;
 import com.director.actor.animation.asset.AnimationAssetLibrary;
 import com.director.actor.prop.ActorPropTimelineSampler;
 import com.director.actor.rig.skeleton.RigPose;
@@ -25,6 +26,8 @@ final class ActorTrackSampleCache {
 
     private final ActorTrack track;
     private final EntityClipSampler sampler;
+    /** Runtime-bound registry used for clockStyle (B07); may be null for legacy callers. */
+    private final ActorRegistry actorRegistry;
     private final BoundedTimeCache<EntitySample> historicalClips = new BoundedTimeCache<>(HISTORY_CAPACITY);
     private final BoundedTimeCache<CommittedPose> historicalPoses = new BoundedTimeCache<>(HISTORY_CAPACITY);
     private final BoundedTimeCache<Boolean> absentPoses = new BoundedTimeCache<>(HISTORY_CAPACITY);
@@ -34,8 +37,13 @@ final class ActorTrackSampleCache {
     private PropEntry props;
 
     ActorTrackSampleCache(ActorTrack track, EntityClipSampler sampler) {
+        this(track, sampler, null);
+    }
+
+    ActorTrackSampleCache(ActorTrack track, EntityClipSampler sampler, ActorRegistry actorRegistry) {
         this.track = track;
         this.sampler = sampler;
+        this.actorRegistry = actorRegistry;
     }
 
     /** World changes discard derived samples while preserving the sampler's event history. */
@@ -110,7 +118,18 @@ final class ActorTrackSampleCache {
         return new ClipEpoch(track.samplingRevision(), paths, AnimationAssetLibrary.getInstance().revision(),
                 com.director.actor.animation.AnimationLibrary.getInstance().revision(),
                 com.director.actor.rig.skeleton.CustomRigLibrary.getInstance().revision(),
-                com.director.timeline.playback.entity.ActorEventSources.clockStyle(track));
+                resolveClockStyle());
+    }
+
+    private int resolveClockStyle() {
+        // Phase 2.8-B / B07: prefer the runtime-bound registry over the global singleton.
+        if (actorRegistry != null && track.getActorRef() != null) {
+            Actor bound = actorRegistry.getActor(track.getActorRef().getActorId()).orElse(null);
+            if (bound != null) {
+                return ActorEventSources.clockStyle(bound);
+            }
+        }
+        return ActorEventSources.clockStyle(track);
     }
 
     private PoseEpoch poseEpoch(long paths, int appearance) {

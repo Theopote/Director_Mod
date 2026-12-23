@@ -54,6 +54,18 @@ import static org.junit.jupiter.api.Assertions.*;
  * Phase 2.8-A (AUDIT ONLY — ZERO PRODUCTION CODE CHANGES)
  * 演员系统全面架构与能力审计测试套件（覆盖 A-T01 ~ A-T20）。
  * 所有测试均严格标注实际验证等级（UNIT / INTEGRATION），不冒充 Minecraft 真机客户端渲染测试。
+ *
+ * <p><b>Phase 2.8-B evidence corrections (proxy ≠ full runtime acceptance):</b>
+ * <ul>
+ *   <li>A-T02: registry remove ≠ real preview entity destroy</li>
+ *   <li>A-T07: track ownership judgment ≠ runtime resource release</li>
+ *   <li>A-T08: model replace ≠ full old-runtime cleanup</li>
+ *   <li>A-T09: independent sample caches ≠ same-UUID preview entity isolation</li>
+ *   <li>A-T16: anonymous BaseTimelineCommand ≠ real actor UI edit entry points</li>
+ *   <li>A-T18: archive entry check ≠ actor asset completeness; Format v2 boundary is not a permanent ban on future archive asset embedding</li>
+ *   <li>A-T19: position sample parity ≠ final rendered frame parity</li>
+ * </ul>
+ * Full runtime coverage for those gaps is in {@code Phase28B*} tests where automatable.
  */
 class Phase28AActorSystemAuditTest {
 

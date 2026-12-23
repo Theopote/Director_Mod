@@ -623,6 +623,11 @@ public class DirectorClient implements ClientModInitializer {
                 if (boundModel != null) {
                     boundModel.reloadForCurrentWorld();
                     timelineService.remapContainerReferences();
+                    // Phase 2.8-B / B04: reloadForCurrentWorld() replaces ActorRegistry via
+                    // createNewRegistry(); rebind immediately so update()/clockStyle cannot
+                    // observe a stale registry window before TimelinePanel.reloadForCurrentWorld.
+                    com.director.actor.runtime.ActorRuntimeController.getInstance().bind(
+                            boundModel, com.director.actor.ActorRegistryManager.getInstance());
                 }
             } catch (Exception e) {
                 syncRetryAfterMs = now + SYNC_RETRY_BACKOFF_MS;

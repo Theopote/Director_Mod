@@ -181,7 +181,10 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
                     LOGGER.debug("[TimelineModel] 监听器异常详情", e);
                 }
             }
-            if ("track_added".equals(changeType) || "track_removed".equals(changeType) || "track_moved".equals(changeType)) {
+            // Phase 2.8-B / B06: timeline_reset / project_restored also invalidate track structure
+            // so ActorRuntimeController rebuilds immediately instead of waiting for pruneDeadTracks.
+            if ("track_added".equals(changeType) || "track_removed".equals(changeType) || "track_moved".equals(changeType)
+                    || "timeline_reset".equals(changeType) || "project_restored".equals(changeType)) {
                 for (ActorTimelineSource.TrackStructureListener listener : trackStructureListeners) {
                     try {
                         listener.onTrackStructureChanged();

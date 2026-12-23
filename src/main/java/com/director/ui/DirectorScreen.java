@@ -774,8 +774,17 @@ public class DirectorScreen extends Screen {
         try {
             // ⭐ Actor 运行时：关闭导演模式时清空所有演员预览（回到原版）
             // 放在最前面：即使世界已卸载也要清理残留预览实体
+            // Phase 2.8-B / B02: background export still owns the shared preview runtime —
+            // do not destroy actors mid-export. ExportTimelineSnapshot.close() disables
+            // the runtime if the editor session is already gone.
             try {
-                com.director.actor.runtime.ActorRuntimeController.getInstance().setEnabled(false);
+                boolean exportInProgress =
+                        com.director.export.video.VideoExportManager.getInstance().isExporting();
+                if (com.director.actor.runtime.ActorRuntimeController.shouldDisableOnEditorExit(exportInProgress)) {
+                    com.director.actor.runtime.ActorRuntimeController.getInstance().setEnabled(false);
+                } else {
+                    LOGGER.info("[Director] 导出进行中，保留 ActorRuntimeController 启用态");
+                }
             } catch (Exception e) {
                 LOGGER.warn("[Director] 禁用 ActorRuntimeController 失败", e);
             }

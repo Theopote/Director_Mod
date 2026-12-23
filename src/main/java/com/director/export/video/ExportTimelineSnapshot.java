@@ -112,7 +112,10 @@ final class ExportTimelineSnapshot implements AutoCloseable {
                 () -> TimelineSeasonController.getInstance().init(model),
                 () -> TimelineSeasonController.getInstance().setActiveSeasonTrack(season),
                 () -> TimelineWeatherController.getInstance().bindActiveTrack(weather),
-                () -> ActorRuntimeController.getInstance().bind(model, ActorRegistryManager.getInstance()));
+                () -> ActorRuntimeController.getInstance().bind(model, ActorRegistryManager.getInstance()),
+                // Phase 2.8-B / B02: export sampling requires an enabled runtime even if the
+                // editor session later closes; close() restores disable when UI is gone.
+                () -> ActorRuntimeController.getInstance().setEnabled(true));
         for (Runnable step : steps) {
             try { step.run(); }
             catch (RuntimeException error) {
@@ -133,7 +136,24 @@ final class ExportTimelineSnapshot implements AutoCloseable {
         // A world/project replacement owns its own bindings and must not be overwritten.
         releaseResources();
         var current = DirectorServices.get().containerTimeline().getTimelineModel();
-        if (current != frozen && current != original) return;
+        if (current != frozen && current != original) {
+            releaseRuntimeIfEditorClosed();
+            return;
+        }
         bind(original, timeTrack, seasonTrack, weatherTrack);
+        releaseRuntimeIfEditorClosed();
+    }
+
+    /**
+     * Phase 2.8-B / B02: if the Director UI already exited while export held the runtime
+     * enabled, tear down actor previews now that export ownership has ended.
+     */
+    private static void releaseRuntimeIfEditorClosed() {
+        var client = net.minecraft.client.MinecraftClient.getInstance();
+        boolean editorOpen = client != null
+                && client.currentScreen instanceof com.director.ui.DirectorScreen;
+        if (!editorOpen) {
+            ActorRuntimeController.getInstance().setEnabled(false);
+        }
     }
 }

@@ -22,6 +22,11 @@ public final class PreviewPlayerActorEntity extends OtherClientPlayerEntity impl
     public PreviewPlayerActorEntity(ClientWorld world,Actor actor) {
         super(world,new GameProfile(actor.getActorId(),"DirectorActor")); this.actor=actor;
     }
+
+    /** Logical Actor identity bound to this preview (same UUID ≠ same Java instance). */
+    public Actor getActor() {
+        return actor;
+    }
     @Override public net.minecraft.entity.player.SkinTextures getSkin() {
         var texture=com.director.actor.skin.ActorSkinTextureManager.getOrLoad(actor.getActorId());
         var fallback=super.getSkin();

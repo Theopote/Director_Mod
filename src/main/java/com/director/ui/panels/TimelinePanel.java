@@ -306,11 +306,23 @@ public class TimelinePanel extends AbstractPanel
         // 注册模型变更监听器，用于自动激活唯一的天气轨道并同步脏状态（含自动生成的音频轨道/事件）
         model.addModelChangeListener(changeType -> {
             com.director.timeline.playback.weather.TimelineWeatherController.getInstance().checkAndAutoActivate();
-            if (!model.isSuppressPersistenceWrites()
-                    && ("track_added".equals(changeType)
+            if (model.isSuppressPersistenceWrites()) {
+                return;
+            }
+            // Phase 2.8-B / B01: actor & asset edits emit "model_changed" via markDirty().
+            // Mark workspace dirty so AutoSave / Reload / close-guard see unsaved edits even when
+            // TimelineModel's 1s save throttle skips the immediate disk write.
+            // Use autoSave.markDirty() only — markDataChanged() would double-bump editRevision.
+            if ("model_changed".equals(changeType)
+                    || "timeline_reset".equals(changeType)
+                    || "project_restored".equals(changeType)) {
+                autoSave.markDirty();
+                return;
+            }
+            if ("track_added".equals(changeType)
                     || "track_removed".equals(changeType)
                     || "track_moved".equals(changeType)
-                    || "audio_generated".equals(changeType))) {
+                    || "audio_generated".equals(changeType)) {
                 markDataChanged();
             }
         });

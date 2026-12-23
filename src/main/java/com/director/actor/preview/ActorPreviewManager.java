@@ -104,6 +104,13 @@ public final class ActorPreviewManager {
                 removePreview(actor.getActorId());
                 existing = null;
             }
+            // Phase 2.8-B / B03: UUID reuse across project/export snapshots must not keep a
+            // PreviewPlayerActorEntity that still holds a stale final Actor reference.
+            else if (existing instanceof PreviewPlayerActorEntity player
+                    && player.getActor() != actor) {
+                removePreview(actor.getActorId());
+                existing = null;
+            }
         }
         return existing!=null?existing:previews.computeIfAbsent(actor.getActorId(),id->createPreview(actor));
     }

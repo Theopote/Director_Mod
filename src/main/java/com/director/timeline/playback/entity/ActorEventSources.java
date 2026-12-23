@@ -127,8 +127,19 @@ public final class ActorEventSources {
     public static int clockStyle(ActorTrack track) {
         if (track == null || track.getActorRef() == null) return 0;
         var actor = ActorRegistryManager.getInstance().getActor(track.getActorRef().getActorId()).orElse(null);
+        return clockStyle(actor);
+    }
+
+    /**
+     * Phase 2.8-B / B07: prefer the Actor instance already resolved from the runtime-bound
+     * registry so export snapshots / world-switch windows do not read a mismatched singleton.
+     */
+    public static int clockStyle(com.director.actor.Actor actor) {
         if (actor == null || actor.getRigProfile() == null) return 0;
         var style = actor.getRigProfile().getStyle();
+        if (style == null) {
+            return Objects.hash(actor.getType(), actor.getRigProfile());
+        }
         return Objects.hash(actor.getType(), actor.getRigProfile(), style.motionScale, style.tempo,
                 style.leanBias, style.armExpressiveness, style.legExpressiveness);
     }

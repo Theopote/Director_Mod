@@ -125,7 +125,20 @@ public final class ActorRuntimeController {
     }
 
     static int appearanceStamp(Actor actor) {
-        return java.util.Objects.hash(actor.getType(), actor.getCustomRigId(), actor.getCustomModelId(), actor.getLimbBendMode(),
+        // Phase 2.8-B / B08: include playerModel, skin, instance identity, and rig style so paused
+        // appearance edits and same-UUID Actor replacements invalidate pose/preview caches.
+        var style = actor.getRigProfile() != null ? actor.getRigProfile().getStyle() : null;
+        return java.util.Objects.hash(
+                actor.getType(),
+                actor.getCustomRigId(),
+                actor.getCustomModelId(),
+                actor.getLimbBendMode(),
+                actor.getPlayerModel(),
+                actor.getSkinFileName(),
+                System.identityHashCode(actor),
+                style == null ? 0 : java.util.Objects.hash(
+                        style.motionScale, style.tempo, style.leanBias,
+                        style.armExpressiveness, style.legExpressiveness),
                 com.director.actor.model.CustomModelLibrary.getInstance().revision(),
                 com.director.actor.animation.AnimationLibrary.getInstance().revision(),
                 com.director.actor.rig.skeleton.CustomRigLibrary.getInstance().revision());
@@ -277,7 +290,10 @@ public final class ActorRuntimeController {
         if (this.timelineSource != source || this.actorRegistry != registry) {
             lastEventSeekRevision = Long.MIN_VALUE;
             runtimes.clear();
+            // Phase 2.8-B / B03: binding a different model/registry must drop UUID-keyed preview
+            // entities so same-UUID Actor replacements cannot reuse a stale PreviewPlayerActorEntity.
             previewResources.clearProps();
+            previewResources.clearEntitiesAndModels();
         }
         this.timelineSource = source;
         this.actorRegistry = registry;
@@ -325,6 +341,74 @@ public final class ActorRuntimeController {
 
     public boolean isEnabled() {
         return enabled;
+    }
+
+    /**
+     * Phase 2.8-B / B02 policy: closing the editor must not disable the shared actor runtime
+     * while a background export still samples preview entities.
+     */
+    public static boolean shouldDisableOnEditorExit(boolean exportInProgress) {
+        return !exportInProgress;
+    }
+
+    /** Package-visible for Phase 2.8-B lifecycle tests. */
+    ActorRegistry boundRegistry() {
+        return actorRegistry;
+    }
+
+    /** Package-visible for Phase 2.8-B lifecycle tests. */
+    ActorTimelineSource boundTimelineSource() {
+        return timelineSource;
+    }
+
+    /** Package-visible for Phase 2.8-B lifecycle tests. */
+    int trackRuntimeCount() {
+        return runtimes.size();
+    }
+
+    /** Package-visible for Phase 2.8-B mute hot-path tests. */
+    boolean gazeHotPathActive() {
+        return needsGazeHotPath();
+    }
+
+    /** Package-visible for Phase 2.8-B mute tests without a ClientWorld. */
+    boolean trackNeedsLiveGaze(TimelineTrack track) {
+        TrackRuntime runtime = runtimes.get(track);
+        return runtime != null && runtime.needsLiveGazeRefresh();
+    }
+
+    /** Package-visible for Phase 2.8-B mute cleanup tests without a ClientWorld. */
+    void releaseMutedTracksForTest(float time) {
+        for (TrackRuntime runtime : runtimes.values()) {
+            if (runtime.ownerTrack.isMuted()) {
+                runtime.releaseMutedOwnership(time);
+            }
+        }
+    }
+
+    /**
+     * Package-visible for Phase 2.8-B mute/gaze tests: seed spawned + CAMERA look-at state
+     * without requiring a ClientWorld preview entity.
+     */
+    void seedLiveCameraGazeForTest(TimelineTrack track, Actor actor) {
+        TrackRuntime runtime = runtimes.get(track);
+        if (runtime == null) {
+            return;
+        }
+        runtime.actor = actor;
+        runtime.spawned = true;
+        EntitySample sample = new EntitySample();
+        sample.enabled = true;
+        sample.active = true;
+        sample.lookAtEnabled = true;
+        sample.lookAtMode = "CAMERA";
+        runtime.lastSample = sample;
+    }
+
+    /** Package-visible: whether a track runtime still reports spawned after mute cleanup. */
+    boolean trackSpawnedForTest(TimelineTrack track) {
+        TrackRuntime runtime = runtimes.get(track);
+        return runtime != null && runtime.spawned;
     }
 
     // =========================================================
@@ -588,7 +672,7 @@ public final class ActorRuntimeController {
                 throw new IllegalArgumentException("Track does not have ActorTrack payload");
             }
             this.sampler = new EntityClipSampler(actorTrack);
-            this.sampleCache = new ActorTrackSampleCache(actorTrack, sampler);
+            this.sampleCache = new ActorTrackSampleCache(actorTrack, sampler, actorRegistry);
         }
 
         /**
@@ -618,7 +702,12 @@ public final class ActorRuntimeController {
         }
 
         void update(float time, List<PlaybackWindow> windows) {
-            if (ownerTrack.isMuted()) return;
+            // Phase 2.8-B / B05: muted tracks must release local spawn/gaze state and yield the
+            // preview when no other unmuted track still owns the same actor.
+            if (ownerTrack.isMuted()) {
+                releaseMutedOwnership(time);
+                return;
+            }
             // 1️⃣ 解析 Actor
             ActorRef ref = actorTrack.getActorRef();
             if (ref == null) {
@@ -941,9 +1030,39 @@ public final class ActorRuntimeController {
         Actor boundActor() { return actor; }
 
         boolean needsLiveGazeRefresh() {
-            if (!spawned || actor == null || lastSample == null || !lastSample.lookAtEnabled) return false;
+            // Phase 2.8-B / B05: muted tracks must not keep the gaze hot-path alive.
+            if (ownerTrack.isMuted() || !spawned || actor == null || lastSample == null || !lastSample.lookAtEnabled) {
+                return false;
+            }
             String mode = lastSample.lookAtMode;
             return "CAMERA".equals(mode) || "ENTITY_UUID".equals(mode);
+        }
+
+        /** Drop muted-track spawn/gaze state without destroying previews still owned elsewhere. */
+        private void releaseMutedOwnership(float time) {
+            if (!spawned && lastSample == null) {
+                return;
+            }
+            UUID actorId = actor != null
+                    ? actor.getActorId()
+                    : (actorTrack.getActorRef() != null ? actorTrack.getActorRef().getActorId() : null);
+            if (actorId != null) {
+                TimelineTrack liveOwner = com.director.timeline.actor.ActorTrackOwnership.resolveOwnerTrack(
+                        timelineSource.getTracks(), actorId, time);
+                if (liveOwner != null && liveOwner != ownerTrack) {
+                    yieldOwnership();
+                    return;
+                }
+                previewResources.removeEntityAndModel(actorId);
+                previewResources.removeProps(actorId);
+            }
+            spawned = false;
+            lastSample = null;
+            lastTime = -1f;
+            poseFeedback = null;
+            resolvedGaze = null;
+            nativeGazeApplied = false;
+            gazeFrame.capture(null);
         }
 
         /** Phase ③: custom model + props after gaze has updated FinalRigPose. */
