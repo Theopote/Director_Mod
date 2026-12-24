@@ -2,18 +2,26 @@ package com.director.ui.actor.path;
 
 import com.director.actor.Actor;
 import com.director.actor.ActorRef;
+import com.director.actor.ActorRegistry;
+import com.director.actor.ActorRegistryManager;
 import com.director.actor.ActorType;
 import com.director.actor.path.ActorPathDefinition;
+import com.director.actor.path.ActorPathLibraryManager;
 import com.director.client.focus.WorldFocusCameraFraming;
 import com.director.client.focus.WorldFocusService;
 import com.director.client.focus.WorldFocusTarget;
 import com.director.timeline.model.TimelineModel;
+import com.director.timeline.model.TimelineTrack;
 import com.director.timeline.model.TimelineViewportState;
+import com.director.timeline.model.TrackType;
 import com.director.timeline.model.entity.ActorRouteClip;
 import com.director.timeline.model.entity.ActorTrack;
 import com.director.timeline.model.entity.EntitySpawnClip;
+import com.director.timeline.model.entity.EntityTimelineClip;
 import com.director.timeline.playback.entity.EntityClipSampler;
 import com.director.timeline.playback.entity.EntitySample;
+import com.director.ui.timeline.commands.TimelineCommandHistory;
+import com.director.ui.timeline.commands.TimelineCommandBridge;
 import net.minecraft.registry.RegistryKey;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
@@ -342,5 +350,96 @@ class ActorPathUxAndFocusFixTest {
                 "Actor must retain final route facing after route ends");
         assertEquals(0f, afterRoute.speed, 1e-5f, "Actor speed must be 0 (IDLE) after route ends");
         assertNull(afterRoute.routeClip, "routeClip must be null after route ends");
+    }
+
+    @Test
+    void switchPathUpdatesClipNameAndSupportsUndoAndClosedFlag() {
+        var registry = new ActorRegistry();
+        ActorRegistryManager.setRegistry(registry);
+        var history = new TimelineCommandHistory();
+        TimelineCommandBridge.bind(history);
+        try {
+            var actor = registry.createActor("Switcher", ActorType.PLAYER);
+            var model = new TimelineModel(new TimelineViewportState());
+            model.setSuppressPersistenceWrites(true);
+
+            var track = new TimelineTrack("Switcher", TrackType.ACTOR);
+            var payload = track.getOrCreateActorTrackPayload();
+            payload.setActorRef(ActorRef.of(actor));
+            var spawn = new EntitySpawnClip("Spawn", 0f, 20f);
+            payload.addClip(spawn);
+            track.addClip(new EntityTimelineClip(spawn, payload.getColorRgba()));
+            model.addTrack(track);
+            model.setCurrentTime(1f);
+
+            var lib = ActorPathLibraryManager.getInstance();
+            lib.clear();
+            var pathA = new ActorPathDefinition("Path Alpha");
+            pathA.setWaypoints(List.of(new Vector3f(0, 64, 0), new Vector3f(4, 64, 0), new Vector3f(4, 64, 4)));
+            pathA.setClosed(false);
+            lib.add(pathA);
+
+            var pathB = new ActorPathDefinition("Path Beta Loop");
+            pathB.setWaypoints(List.of(new Vector3f(10, 64, 0), new Vector3f(14, 64, 0), new Vector3f(14, 64, 4)));
+            pathB.setClosed(true);
+            lib.add(pathB);
+
+            var wrapper = ActorPathEditing.attach(model, track, pathA.getWaypoints(),
+                    pathA.getInterpolationMode(), pathA.getName(), pathA.getId(), pathA.isClosed());
+            var route = (ActorRouteClip) wrapper.getEntityClip();
+            assertEquals("Path Alpha", route.getName());
+            assertFalse(route.isClosed());
+
+            ActorPathEditing.switchPath(model, track, route, pathB);
+            assertEquals("Path Beta Loop", route.getName());
+            assertEquals(pathB.getId(), route.getSourcePathId());
+            assertTrue(route.isClosed());
+
+            assertTrue(history.undo());
+            assertEquals("Path Alpha", route.getName());
+            assertEquals(pathA.getId(), route.getSourcePathId());
+            assertFalse(route.isClosed());
+        } finally {
+            ActorPathLibraryManager.getInstance().clear();
+            TimelineCommandBridge.bind(null);
+            ActorRegistryManager.setRegistry(null);
+        }
+    }
+
+    @Test
+    void attachRouteRequestsActorTrackAutoExpand() {
+        var registry = new ActorRegistry();
+        ActorRegistryManager.setRegistry(registry);
+        TimelineCommandBridge.bind(new TimelineCommandHistory());
+        try {
+            var actor = registry.createActor("AutoExpandActor", ActorType.PLAYER);
+            var viewport = new TimelineViewportState();
+            var model = new TimelineModel(viewport);
+            model.setSuppressPersistenceWrites(true);
+
+            var track = new TimelineTrack("AutoExpandActor", TrackType.ACTOR);
+            var payload = track.getOrCreateActorTrackPayload();
+            payload.setActorRef(ActorRef.of(actor));
+            var spawn = new EntitySpawnClip("Spawn", 0f, 15f);
+            payload.addClip(spawn);
+            track.addClip(new EntityTimelineClip(spawn, payload.getColorRgba()));
+            model.addTrack(track);
+            model.setCurrentTime(0f);
+
+            var renderer = new com.director.ui.timeline.render.TimelineRenderer(model, viewport);
+            assertFalse(renderer.isActorRowExpanded(track));
+
+            var wrapper = ActorPathEditing.attach(model, track,
+                    List.of(new Vector3f(0, 64, 0), new Vector3f(5, 64, 0), new Vector3f(5, 64, 5)),
+                    ActorRouteClip.InterpolationMode.LINEAR, "Closed Loop", null, true);
+            assertTrue(((ActorRouteClip) wrapper.getEntityClip()).isClosed());
+
+            renderer.prepareTrackRows();
+            assertTrue(renderer.isActorRowExpanded(track),
+                    "Binding a route must auto-expand the actor track so the new route sub-row is visible");
+        } finally {
+            TimelineCommandBridge.bind(null);
+            ActorRegistryManager.setRegistry(null);
+        }
     }
 }

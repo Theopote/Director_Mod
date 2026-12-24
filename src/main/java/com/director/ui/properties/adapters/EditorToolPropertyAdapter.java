@@ -58,6 +58,8 @@ public final class EditorToolPropertyAdapter implements IPropertyAdapter<EditorT
     private final ImInt animationInterpolation = new ImInt(2);
     private final ImFloat animationAssetDuration = new ImFloat(5f);
     private final ImInt animationBoneGizmoMode = new ImInt(0);
+    private UUID pathTargetActorId;
+    private UUID lastObservedHubActorId;
 
     @Override
     public Class<EditorTool> getTargetType() {
@@ -643,19 +645,65 @@ public final class EditorToolPropertyAdapter implements IPropertyAdapter<EditorT
                 controller.finalizePath();
             }
             ImGui.endDisabled();
-            ImGui.beginDisabled(controller.isReadOnly() || controller.getAnchorCount() < 2);
-            if (ImGui.button(Icons.ADD + " "
-                    + ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.ToolEditor.APPLY_TO_ACTOR)
-                    + "##actorPathApplyActor", ImGui.getContentRegionAvailX(), 0)) {
-                controller.applyPathToSelectedActor();
+            ImGui.separator();
+            var timelineActors = collectTimelineActors();
+            UUID hubActorId = ActorSelectionHub.getSelectedActorId();
+            if (!Objects.equals(hubActorId, lastObservedHubActorId)) {
+                lastObservedHubActorId = hubActorId;
+                if (hubActorId != null) {
+                    pathTargetActorId = hubActorId;
+                }
             }
-            if (ImGui.isItemHovered()) {
-                ImGui.setTooltip(actor == null
+            Actor targetActor = resolveActorById(pathTargetActorId, timelineActors);
+            if (targetActor == null && !timelineActors.isEmpty()) {
+                targetActor = timelineActors.get(0);
+                pathTargetActorId = targetActor.getActorId();
+            } else if (targetActor == null && actor != null) {
+                targetActor = actor;
+                pathTargetActorId = actor.getActorId();
+            }
+
+            String targetLabel = targetActor != null
+                    ? targetActor.getName()
+                    : ActorPropertyAdapterI18n.tr("gui.director.actor.path.no_actor_option");
+            ImGui.setNextItemWidth(ImGui.getContentRegionAvailX());
+            if (ImGui.beginCombo("##actorPathTargetActor",
+                    ActorPropertyAdapterI18n.tr("gui.director.actor.path.target_actor") + ": " + targetLabel)) {
+                try {
+                    if (timelineActors.isEmpty()) {
+                        ImGui.textDisabled(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.ToolEditor.SELECT_ACTOR_FIRST));
+                    } else {
+                        for (Actor candidate : timelineActors) {
+                            boolean selected = targetActor != null
+                                    && candidate.getActorId().equals(targetActor.getActorId());
+                            if (ImGui.selectable(candidate.getName() + "##pathTarget_" + candidate.getActorId(), selected)) {
+                                pathTargetActorId = candidate.getActorId();
+                                targetActor = candidate;
+                                ActorSelectionHub.selectActor(candidate.getActorId());
+                                lastObservedHubActorId = candidate.getActorId();
+                            }
+                        }
+                    }
+                } finally {
+                    ImGui.endCombo();
+                }
+            }
+
+            boolean canApplyToActor = !controller.isReadOnly() && controller.getAnchorCount() >= 2 && targetActor != null;
+            String applyLabel = targetActor != null
+                    ? ActorPropertyAdapterI18n.tr("gui.director.actor.path.apply_to_named_actor", targetActor.getName())
+                    : ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.ToolEditor.APPLY_TO_ACTOR);
+            ImGui.beginDisabled(!canApplyToActor);
+            if (ImGui.button(Icons.ADD + " " + applyLabel + "##actorPathApplyActor", ImGui.getContentRegionAvailX(), 0)) {
+                controller.applyPathToActor(targetActor.getActorId());
+            }
+            if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                ImGui.setTooltip(targetActor == null
                         ? ActorPropertyAdapterI18n.tr("gui.director.actor.path.need_actor")
                         : ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.ToolEditor.APPLY_PATH_TOOLTIP));
             }
             ImGui.endDisabled();
-            if (actor == null) {
+            if (targetActor == null) {
                 ImGui.textDisabled(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.ToolEditor.SELECT_ACTOR_FIRST));
             }
         }
@@ -678,6 +726,32 @@ public final class EditorToolPropertyAdapter implements IPropertyAdapter<EditorT
             return null;
         }
         return ActorRegistryManager.getInstance().getActor(actorId).orElse(null);
+    }
+
+    private java.util.List<Actor> collectTimelineActors() {
+        var result = new java.util.ArrayList<Actor>();
+        var seen = new java.util.HashSet<UUID>();
+        TimelineModel model = DirectorServices.isInitialized()
+                ? DirectorServices.get().containerTimeline().getTimelineModel() : null;
+        if (model != null) {
+            for (var track : model.getAllTracks()) {
+                if (track.getType() != com.director.timeline.model.TrackType.ACTOR) continue;
+                var payload = track.getActorTrackPayload();
+                if (payload == null || payload.getActorRef() == null) continue;
+                UUID id = payload.getActorRef().getActorId();
+                if (id == null || !seen.add(id)) continue;
+                ActorRegistryManager.getInstance().getActor(id).ifPresent(result::add);
+            }
+        }
+        return result;
+    }
+
+    private static Actor resolveActorById(UUID actorId, java.util.List<Actor> candidates) {
+        if (actorId == null) return null;
+        for (Actor candidate : candidates) {
+            if (actorId.equals(candidate.getActorId())) return candidate;
+        }
+        return null;
     }
 
     private void createActorPoseClip(Actor actor) {

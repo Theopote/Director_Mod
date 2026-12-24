@@ -127,6 +127,16 @@ public class TimelineRenderer {
         }
     }
 
+    private static final java.util.Set<TimelineTrack> PENDING_AUTO_EXPAND =
+            java.util.Collections.synchronizedSet(java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>()));
+
+    /** Requests that any active TimelineRenderer expand this actor track on its next layout pass. */
+    public static void requestActorRowExpand(TimelineTrack track) {
+        if (track != null && track.getType() == TrackType.ACTOR) {
+            PENDING_AUTO_EXPAND.add(track);
+        }
+    }
+
     private final java.util.WeakHashMap<TimelineTrack, Integer> actorHeightSteps = new java.util.WeakHashMap<>();
 
     public boolean isActorRowExpanded(TimelineTrack track) {
@@ -959,6 +969,18 @@ public class TimelineRenderer {
     }
 
     public float prepareTrackRows() {
+        if (model != null && !PENDING_AUTO_EXPAND.isEmpty()) {
+            synchronized (PENDING_AUTO_EXPAND) {
+                var it = PENDING_AUTO_EXPAND.iterator();
+                while (it.hasNext()) {
+                    var track = it.next();
+                    if (model.getAllTracks().contains(track)) {
+                        actorHeightSteps.put(track, 1);
+                        it.remove();
+                    }
+                }
+            }
+        }
         var layout = actorBoneRows.prepare(model, track -> {
             if (actorHeightSteps.getOrDefault(track, 0) == 0) return TRACK_HEIGHT;
             return expandedActorTrackHeight(track);

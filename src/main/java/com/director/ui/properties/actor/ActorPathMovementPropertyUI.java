@@ -108,12 +108,18 @@ public final class ActorPathMovementPropertyUI {
                     var current = ActorPathLibraryManager.getPath(path);
                     if (current == null) throw new IllegalArgumentException(tr("missing"));
                     com.director.timeline.model.entity.EntityTimelineClip wrapper;
-                    if (existing != null) { ActorPathEditing.switchPath(model, owner, existing, current); wrapper = existing.getTimelineClip(); }
-                    else wrapper = ActorPathEditing.attach(model, owner, current.getWaypoints(), current.getInterpolationMode(), current.getName(), current.getId());
-                    if (model != null) {
-                        model.selectItem(wrapper, false);
+                    if (existing != null) {
+                        ActorPathEditing.switchPath(model, owner, existing, current);
+                        wrapper = existing.getTimelineClip();
+                    } else {
+                        wrapper = ActorPathEditing.attach(model, owner, current.getWaypoints(),
+                                current.getInterpolationMode(), current.getName(), current.getId(), current.isClosed());
                     }
-                    DirectorServices.get().uiSelection().setCurrentSelection(wrapper);
+                    if (model != null && wrapper != null) {
+                        model.selectItem(wrapper, false);
+                        DirectorServices.get().uiSelection().selectClip(wrapper.getEntityClip());
+                        com.director.ui.properties.PropertyContextService.get().onTimelineSelectionChanged(wrapper);
+                    }
                     error = "";
                 } catch (IllegalArgumentException | IllegalStateException failure) { error = failure.getMessage(); }
             }

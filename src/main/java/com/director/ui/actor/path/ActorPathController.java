@@ -725,6 +725,10 @@ public final class ActorPathController {
     }
 
     public void applyPathToSelectedActor() {
+        applyPathToActor(ActorSelectionHub.getSelectedActorId());
+    }
+
+    public void applyPathToActor(UUID targetActorId) {
         cancelAnchorDrag();
         cancelGroundStroke();
         if (isEditingLocked() || pathPoints.size() < 2) {
@@ -734,7 +738,7 @@ public final class ActorPathController {
         }
         var model = DirectorServices.get().containerTimeline().getTimelineModel();
         if (model == null) return;
-        UUID actorId = ActorSelectionHub.getSelectedActorId();
+        UUID actorId = targetActorId != null ? targetActorId : ActorSelectionHub.getSelectedActorId();
         if (actorId == null) {
             lastError = ActorPathEditAvailability.text("gui.director.actor.path.need_actor",
                     "Select an actor before applying a path.");
@@ -749,6 +753,7 @@ public final class ActorPathController {
                 if (!syncDraftToStorage()) return;
                 lastError = "";
                 model.selectItem(editingClip.getTimelineClip(), false);
+                com.director.ui.timeline.render.TimelineRenderer.requestActorRowExpand(track);
                 return;
             }
             var sourcePath = editingLibraryPathId == null ? null : ActorPathLibraryManager.getPath(editingLibraryPathId);
@@ -756,11 +761,22 @@ public final class ActorPathController {
                 throw new IllegalStateException("The selected library path no longer exists.");
             }
             if (editingLibraryPathId != null && !syncDraftToStorage() && editingTarget != null) return;
+            // New unsaved draft: auto-save to the path library first so the bound route is linked & reusable.
+            if (editingLibraryPathId == null && editingClip == null) {
+                sourcePath = ActorPathEditing.saveNew(model, ActorPathLibraryManager.getInstance(),
+                        getWaypointVectors(), interpolationMode, isClosedPath(), librarySaver());
+                editingLibraryPathId = sourcePath.getId();
+                editingTarget = ActorPathEditing.library(model, ActorPathLibraryManager.getInstance(),
+                        sourcePath, librarySaver());
+            }
             String name = sourcePath != null ? sourcePath.getName()
                     : editingClip != null ? editingClip.getName() : "Actor route";
             var wrapper = ActorPathEditing.attach(model, track, getWaypointVectors(), interpolationMode, name, editingLibraryPathId, isClosedPath());
             lastError = "";
             model.selectItem(wrapper, false);
+            if (DirectorServices.isInitialized()) {
+                DirectorServices.get().uiSelection().selectClip(wrapper.getEntityClip());
+            }
             beginNewDraft();
             tryLoadSelectedRouteClip();
         } catch (IllegalArgumentException | IllegalStateException failure) {
