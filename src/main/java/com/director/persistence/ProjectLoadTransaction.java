@@ -43,6 +43,8 @@ public final class ProjectLoadTransaction {
     private static final ThreadLocal<String> ACTIVE_RESET_BATCH_ID = new ThreadLocal<>();
     /** Test-only: when TRUE, {@link #writeResetCommitProof} returns false without writing. */
     private static final ThreadLocal<Boolean> FORCE_RESET_PROOF_FAILURE = new ThreadLocal<>();
+    /** Test-only: when TRUE, {@link #clearResetCommitProof} throws after durable commit (cleanup fault). */
+    private static final ThreadLocal<Boolean> FORCE_CLEAR_PROOF_FAILURE = new ThreadLocal<>();
 
     public static final String TX_DIR_NAME = ".tx";
     public static final String TX_JOURNAL_NAME = "pending_switch.json";
@@ -1086,6 +1088,12 @@ public final class ProjectLoadTransaction {
         else FORCE_RESET_PROOF_FAILURE.set(fail);
     }
 
+    /** Test seam for C.2.1-Final: cleanup after durable commit must not revoke commit. */
+    public static void forceClearResetCommitProofFailureForTests(Boolean fail) {
+        if (fail == null) FORCE_CLEAR_PROOF_FAILURE.remove();
+        else FORCE_CLEAR_PROOF_FAILURE.set(fail);
+    }
+
     public static boolean writeResetCommitProof(Path worldDirectorDir, String restoreBatchId) {
         if (worldDirectorDir == null || restoreBatchId == null || restoreBatchId.isBlank()) {
             return false;
@@ -1145,6 +1153,10 @@ public final class ProjectLoadTransaction {
 
     /** F01: 新建工程提交证明清理（校验 restoreBatchId 匹配，绝不误删其他批次的事务日志）。 */
     public static boolean clearResetCommitProof(Path worldDirectorDir, String expectedRestoreBatchId) {
+        if (Boolean.TRUE.equals(FORCE_CLEAR_PROOF_FAILURE.get())) {
+            ACTIVE_RESET_BATCH_ID.remove();
+            throw new IllegalStateException("测试注入：新建工程提交后清理 pending_switch 失败");
+        }
         ACTIVE_RESET_BATCH_ID.remove();
         if (worldDirectorDir == null) return false;
         Path dir = worldDirectorDir.toAbsolutePath().normalize();

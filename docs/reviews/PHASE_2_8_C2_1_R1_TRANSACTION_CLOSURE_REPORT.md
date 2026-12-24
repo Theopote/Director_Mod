@@ -230,7 +230,7 @@ T13/T14 inject pending snapshots and assert discard on `replaceAllInMemory` / `c
 | T12 | Illegal v2 combo | **FULL** | |
 | T13–T14 | Deferred save discard | **FULL** | Queue inject |
 | T15 | Save As same UUID isolation | **FULL** | Regression |
-| T16 | C.2.0 five contracts | **FULL** | Structural + empty archive |
+| T16 | C.2.0 five contracts | **CONTRACT** | Zip entry + field/API presence — not full project-switch BEHAVIOR |
 | T17 | v1 safe restore w/o paths | **FULL** | |
 | T18 | Normal reset clears after commit | **FULL** | |
 | Real JVM kill mid-reset | — | **MANUAL_REQUIRED** | Not claimed |
@@ -250,12 +250,13 @@ Command:
 
 | Metric | Result |
 |---|---|
-| Failures | *(filled after run)* |
-| Errors | *(filled after run)* |
-| Skipped | *(filled after run)* |
-| Build | *(filled after run)* |
+| Tests | **3525** |
+| Failures | **0** |
+| Errors | **0** |
+| Skipped | **3** |
+| Build | **BUILD SUCCESSFUL** (4m 7s, `--rerun-tasks`) |
 
-R1 suite alone: `Phase28C21R1ResetTransactionTest` — **13 methods / 0 failures** (pre-full-suite smoke).
+Delta vs C.2.1 delivery (3512): **+13** from `Phase28C21R1ResetTransactionTest`.
 
 ---
 

@@ -2845,9 +2845,21 @@ public class TimelineModelPersistence {
      *   <li>仅在磁盘提交成功后，才清除目标路径的 SAVE_GUARD 并上报成功状态。</li>
      * </ul>
      */
+    /** Test-only: when TRUE, {@link #resetProjectFile(Path)} returns false without mutating the main file. */
+    private static final ThreadLocal<Boolean> FORCE_RESET_PROJECT_FILE_FAILURE = new ThreadLocal<>();
+
+    public static void forceResetProjectFileFailureForTests(Boolean fail) {
+        if (fail == null) FORCE_RESET_PROJECT_FILE_FAILURE.remove();
+        else FORCE_RESET_PROJECT_FILE_FAILURE.set(fail);
+    }
+
     public static boolean resetProjectFile(Path timelineFile) {
         if (timelineFile == null) {
             return true;
+        }
+        if (Boolean.TRUE.equals(FORCE_RESET_PROJECT_FILE_FAILURE.get())) {
+            LOGGER.warn("[TimelineModelPersistence] 测试注入：拒绝事务式重置时间线主存档（原文件未改动）");
+            return false;
         }
         Path absoluteTarget = timelineFile.toAbsolutePath().normalize();
         Path backupPath = absoluteTarget.resolveSibling(absoluteTarget.getFileName() + ".pre-reset.bak");

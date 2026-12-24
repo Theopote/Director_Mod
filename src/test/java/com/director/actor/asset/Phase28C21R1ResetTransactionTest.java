@@ -83,6 +83,8 @@ class Phase28C21R1ResetTransactionTest {
         ActorPathLibraryManager.replaceAllInMemory(List.of());
         ActorPathPersistence.clearTransactionRecoveryBlocksForTests();
         ProjectLoadTransaction.forceResetCommitProofFailureForTests(null);
+        ProjectLoadTransaction.forceClearResetCommitProofFailureForTests(null);
+        TimelineModelPersistence.forceResetProjectFileFailureForTests(null);
         WorldRestoreJournal.setWriteHookForTesting(WorldRestoreJournal.WriteHook.NOOP);
         ProjectCommandsImpl.clearActiveProjectArchive();
         PersistenceSaveStatus.resetForTests();
@@ -93,6 +95,8 @@ class Phase28C21R1ResetTransactionTest {
     @AfterEach
     void tearDown() {
         ProjectLoadTransaction.forceResetCommitProofFailureForTests(null);
+        ProjectLoadTransaction.forceClearResetCommitProofFailureForTests(null);
+        TimelineModelPersistence.forceResetProjectFileFailureForTests(null);
         ProjectLoadTransaction.clearActiveResetBatchThreadLocal();
         ActorPathPersistence.clearTransactionRecoveryBlocksForTests();
         WorldRestoreJournal.setWriteHookForTesting(WorldRestoreJournal.WriteHook.NOOP);

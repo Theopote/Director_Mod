@@ -646,6 +646,8 @@ public class TimelinePanel extends AbstractPanel
         }
         boolean prevPlaying = model.isPlaying();
         boolean committedReset = false;
+        /** C.2.1-Final: durable proof succeeded — cleanup/runtime faults must not pre-commit rollback. */
+        boolean durableProofEstablished = false;
         java.util.List<com.director.core.container.Container> oldContainers = java.util.List.of();
         java.util.List<com.director.core.container.visibility.ContainerVisibilityService.HandoffContainerDescriptor> handoffDescriptors = java.util.List.of();
         java.nio.file.Path worldDirectorDir = null;
@@ -691,8 +693,10 @@ public class TimelinePanel extends AbstractPanel
                     : com.director.timeline.persistence.TimelineModelPersistence.getTimelineFileForGuard();
             if (!model.isSuppressPersistenceWrites() && timelineTarget != null
                     && !com.director.timeline.persistence.TimelineModelPersistence.resetProjectFile(timelineTarget)) {
+                // C.2.1-Final: always use IN_PROGRESS bak rollback (AtomicFileWriter keeps mains intact on
+                // false, but clearing the journal without recover would discard recovery evidence).
                 abortResetBeforeCommit(worldDirectorDir, restoreBatchId, preparedJournal, handoffId, prevPlaying,
-                        "无法重置时间线存档", false);
+                        "无法重置时间线存档", true);
                 return false;
             }
 
@@ -705,6 +709,7 @@ public class TimelinePanel extends AbstractPanel
             }
 
             // B) Persistent COMMITTED proof (or WRJ promote as alternate proof when containers restore).
+            // Stages: (1) durable proof (2) best-effort txn cleanup (3) irreversible runtime — never conflate.
             if (worldDirectorDir != null && restoreBatchId != null) {
                 boolean proofWritten = com.director.persistence.ProjectLoadTransaction.writeResetCommitProof(
                         worldDirectorDir, restoreBatchId);
@@ -714,13 +719,11 @@ public class TimelinePanel extends AbstractPanel
                         com.director.persistence.WorldRestoreJournal.save(worldDirectorDir, preparedJournal.withState(
                                 com.director.persistence.WorldRestoreJournal.JournalState.COMMITTED_PENDING_RESTORE, 0, 0, null));
                         restorePromoted = true;
-                        com.director.persistence.ProjectLoadTransaction.clearResetCommitProof(worldDirectorDir, restoreBatchId);
                         if (!proofWritten) {
                             LOGGER.warn("[TimelinePanel] COMMITTED 证明写入失败，但恢复日志已晋升为 COMMITTED_PENDING_RESTORE (batchId={})",
                                     restoreBatchId);
                         }
                     } catch (Exception promoteErr) {
-                        restorePromoted = false;
                         LOGGER.warn("[TimelinePanel] 新建工程恢复日志晋升失败 (proofWritten={}): {}",
                                 proofWritten, promoteErr.getMessage());
                     }
@@ -731,9 +734,29 @@ public class TimelinePanel extends AbstractPanel
                             "无法写入新建工程提交证明");
                     return false;
                 }
-                if (preparedJournal == null && proofWritten) {
-                    com.director.persistence.ProjectLoadTransaction.clearResetCommitProof(worldDirectorDir, restoreBatchId);
+                durableProofEstablished = true;
+
+                // Post-durable cleanup only — failure must not revoke durableCommitOk / trigger pre-commit rollback.
+                try {
+                    if (restorePromoted) {
+                        // WRJ is authority; safe to drop txn journal (same contract as project-switch Stage 5).
+                        com.director.persistence.ProjectLoadTransaction.clearResetCommitProof(
+                                worldDirectorDir, restoreBatchId);
+                    } else if (preparedJournal == null && proofWritten) {
+                        com.director.persistence.ProjectLoadTransaction.clearResetCommitProof(
+                                worldDirectorDir, restoreBatchId);
+                    } else if (proofWritten && preparedJournal != null) {
+                        // Keep COMMITTED pending_switch until a later WRJ promote (C2-R1 crash window).
+                        LOGGER.warn("[TimelinePanel] 保留 COMMITTED pending_switch.json：WRJ 尚未晋升 (batchId={})",
+                                restoreBatchId);
+                    }
+                } catch (Exception cleanupErr) {
+                    LOGGER.warn("[TimelinePanel] 持久化提交后清理事务证明失败（提交事实仍有效，下次启动可安全清理）: {}",
+                            cleanupErr.getMessage());
                 }
+            } else {
+                // No world dir — nothing to prove on disk; runtime clear is the only step.
+                durableProofEstablished = true;
             }
 
             // C) Irreversible runtime commit — only after durable proof.
@@ -752,6 +775,37 @@ public class TimelinePanel extends AbstractPanel
                     handoffId, sessionToken, handoffDescriptors, oldContainers, clearContainers);
             return true;
         } catch (Throwable err) {
+            if (durableProofEstablished && !committedReset) {
+                // Durable proof already exists — finish runtime handoff; never pre-commit rollback.
+                try {
+                    committedReset = true;
+                    model.resetInMemoryToDefaults();
+                    com.director.client.focus.WorldFocusService.getInstance().onProjectSwitched();
+                    com.director.persistence.ProjectLoadTransaction.applyInMemoryPathClearAfterResetCommit();
+                    com.director.persistence.ProjectWorldHandoffCoordinator.markFileTransactionCommitted(
+                            handoffId, model.getProjectRevision());
+                    com.director.ui.commands.impl.ProjectCommandsImpl.clearActiveProjectArchive();
+                    clearWorkspaceEditingState();
+                    if (clearContainers) {
+                        DirectorServices.get().containers().clear();
+                    }
+                    com.director.persistence.ProjectLoadTransaction.submitWorldRestoreHandoff(
+                            handoffId, sessionToken, handoffDescriptors, oldContainers, clearContainers);
+                    com.director.persistence.ProjectWorldHandoffCoordinator.markDegraded(
+                            handoffId,
+                            "新建工程持久化已提交，但运行时交接补全时异常："
+                                    + (err.getMessage() != null ? err.getMessage() : err.getClass().getSimpleName()),
+                            handoffDescriptors);
+                    return true;
+                } catch (Throwable postErr) {
+                    com.director.persistence.ProjectWorldHandoffCoordinator.markDegraded(
+                            handoffId,
+                            "新建工程持久化已提交，运行时交接失败："
+                                    + (postErr.getMessage() != null ? postErr.getMessage() : postErr.getClass().getSimpleName()),
+                            handoffDescriptors);
+                    return true;
+                }
+            }
             if (!committedReset) {
                 if (worldDirectorDir != null && restoreBatchId != null) {
                     var outcome = com.director.persistence.ProjectLoadTransaction
