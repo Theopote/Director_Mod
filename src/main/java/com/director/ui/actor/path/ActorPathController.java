@@ -720,6 +720,15 @@ public final class ActorPathController {
         completeCurrentPath();
     }
 
+    /** 切换或新建工程时清理路径工具草稿、编辑目标及路径库面板选中态，防止跨项目残留。 */
+    public void resetForProjectSwitch() {
+        cancelAnchorDrag();
+        cancelGroundStroke();
+        beginNewDraft();
+        ActorPathLibraryPanel.clearSelectionState();
+        lastError = "";
+    }
+
     public void removeSelectedAnchor() {
         handleDeleteSelectedAnchor();
     }

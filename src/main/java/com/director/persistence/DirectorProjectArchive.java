@@ -60,6 +60,8 @@ public final class DirectorProjectArchive {
     public static final String ENTRY_MANIFEST = "manifest.json";
     public static final String ENTRY_TIMELINE = "timeline_model.json";
     public static final String ENTRY_CONTAINERS = "containers.dat";
+    /** 可选条目：当前工程的演员路径库快照（向后兼容不含该条目的旧 Format v2 工程包）。 */
+    public static final String ENTRY_ACTOR_PATHS = "actor_paths.json";
 
     public static final String SNAPSHOT_DEPENDENCY_NOTICE =
             "World-bound Director project snapshot. Excludes Minecraft world terrain, full actor asset libraries, mods, and resource packs.";
@@ -121,8 +123,24 @@ public final class DirectorProjectArchive {
             int expectedContainerCount,
             String sourceWorldId,
             String sourceWorldIdentity,
-            String sourceDimensionKey
-    ) {}
+            String sourceDimensionKey,
+            java.util.List<com.director.actor.path.ActorPathDefinition> actorPaths
+    ) {
+        public PreparedArchive(
+                Path sourcePath,
+                boolean standaloneJson,
+                boolean replaceContainers,
+                TimelineModel stagingModel,
+                byte[] containerBytes,
+                int expectedContainerCount,
+                String sourceWorldId,
+                String sourceWorldIdentity,
+                String sourceDimensionKey) {
+            this(sourcePath, standaloneJson, replaceContainers, stagingModel, containerBytes,
+                    expectedContainerCount, sourceWorldId, sourceWorldIdentity, sourceDimensionKey,
+                    java.util.List.of());
+        }
+    }
 
     public record SaveResult(boolean success, Path savedPath, int trackCount, int containerCount, String errorMessage) {
         public static SaveResult ok(Path path, int tracks, int containers) {
@@ -246,23 +264,38 @@ public final class DirectorProjectArchive {
             manifest.trackCount = dto.tracks != null ? dto.tracks.size() : 0;
             manifest.snapshotNotice = SNAPSHOT_DEPENDENCY_NOTICE;
 
+            byte[] actorPathsBytes = null;
+            var actorPathLib = com.director.actor.path.ActorPathLibraryManager.getInstance();
+            if (actorPathLib != null && !actorPathLib.isEmpty()) {
+                actorPathsBytes = com.director.actor.path.persistence.ActorPathPersistence
+                        .snapshot(actorPathLib).getBytes(StandardCharsets.UTF_8);
+                if (actorPathsBytes.length > activeLimits.maxTimelineBytes()) {
+                    return SaveResult.fail("演员路径库数据超过容量上限（" + activeLimits.maxTimelineBytes() + " 字节），无法导出");
+                }
+            }
+
             byte[] manifestBytes = PRETTY_MANIFEST_GSON.toJson(manifest).getBytes(StandardCharsets.UTF_8);
             if (manifestBytes.length > activeLimits.maxManifestBytes()) {
                 return SaveResult.fail("Manifest 超过容量上限（" + activeLimits.maxManifestBytes() + " 字节），无法导出");
             }
             long totalUncompressed = (long) manifestBytes.length + timelineBytes.length
-                    + (containerBytes != null ? containerBytes.length : 0L);
+                    + (containerBytes != null ? containerBytes.length : 0L)
+                    + (actorPathsBytes != null ? actorPathsBytes.length : 0L);
             if (totalUncompressed > activeLimits.maxTotalUncompressedBytes()) {
                 return SaveResult.fail("工程包累计解压体积超过上限（" + activeLimits.maxTotalUncompressedBytes() + " 字节），无法导出");
             }
 
             final byte[] finalContainers = containerBytes;
+            final byte[] finalActorPaths = actorPathsBytes;
             AtomicFileWriter.write(normalized, temp -> {
                 try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(temp))) {
                     writeZipEntry(zos, ENTRY_MANIFEST, manifestBytes);
                     writeZipEntry(zos, ENTRY_TIMELINE, timelineBytes);
                     if (finalContainers != null && finalContainers.length > 0) {
                         writeZipEntry(zos, ENTRY_CONTAINERS, finalContainers);
+                    }
+                    if (finalActorPaths != null && finalActorPaths.length > 0) {
+                        writeZipEntry(zos, ENTRY_ACTOR_PATHS, finalActorPaths);
                     }
                 }
             });
@@ -350,6 +383,7 @@ public final class DirectorProjectArchive {
         byte[] manifestBytes = null;
         byte[] timelineBytes = null;
         byte[] containerBytes = null;
+        byte[] actorPathsBytes = null;
         Set<String> seenEntries = new HashSet<>();
         int entryCount = 0;
         long totalRead = 0L;
@@ -380,6 +414,10 @@ public final class DirectorProjectArchive {
                     containerBytes = readBounded(zis, activeLimits.maxContainersBytes(),
                             activeLimits.maxTotalUncompressedBytes() - totalRead, ENTRY_CONTAINERS);
                     totalRead += containerBytes.length;
+                } else if (ENTRY_ACTOR_PATHS.equals(name)) {
+                    actorPathsBytes = readBounded(zis, activeLimits.maxTimelineBytes(),
+                            activeLimits.maxTotalUncompressedBytes() - totalRead, ENTRY_ACTOR_PATHS);
+                    totalRead += actorPathsBytes.length;
                 } else {
                     throw new IOException("工程包包含不支持的未知条目: " + name);
                 }
@@ -480,6 +518,14 @@ public final class DirectorProjectArchive {
         // 9) 校验时间线容器片段引用有效性（拒绝悬空容器绑定，ARC-05）
         validateContainerBindings(staging, containerValidation.containerIds(), "工程包");
 
+        // 10) 严格解析可选的工程级演员路径库快照（旧工程包不含该条目时为空列表，避免继承上一工程路径）
+        java.util.List<com.director.actor.path.ActorPathDefinition> stagedActorPaths = java.util.List.of();
+        if (actorPathsBytes != null && actorPathsBytes.length > 0) {
+            stagedActorPaths = java.util.List.copyOf(
+                    com.director.actor.path.persistence.ActorPathPersistence.parseSnapshotStrict(
+                            new String(actorPathsBytes, StandardCharsets.UTF_8)));
+        }
+
         return new PreparedArchive(
                 normalized,
                 false,
@@ -489,7 +535,8 @@ public final class DirectorProjectArchive {
                 containerValidation.containerCount(),
                 manifest.worldId,
                 manifest.worldIdentity,
-                manifest.dimensionKey);
+                manifest.dimensionKey,
+                stagedActorPaths);
     }
 
     private static PreparedArchive prepareStandaloneTimelineJson(

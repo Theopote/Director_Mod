@@ -54,6 +54,34 @@ public final class ActorPathLibraryManager {
         return flushCurrent();
     }
 
+    /** 深拷贝当前路径库快照，用于工程切换事务的备份与回滚。 */
+    public static synchronized List<ActorPathDefinition> snapshotDefinitions() {
+        var current = getInstance().getAll();
+        if (current.isEmpty()) return List.of();
+        var copies = new java.util.ArrayList<ActorPathDefinition>(current.size());
+        for (ActorPathDefinition src : current) {
+            ActorPathDefinition copy = new ActorPathDefinition(src.getId(), src.getName());
+            copy.setWaypoints(src.getWaypoints());
+            copy.setInterpolationMode(src.getInterpolationMode());
+            copy.setClosed(src.isClosed());
+            copy.setLocked(src.isLocked());
+            copy.setVisible(src.isVisible());
+            copies.add(copy);
+        }
+        return copies;
+    }
+
+    /** 用目标工程的路径集合整体替换当前内存路径库（不主动写盘，由调用方协调落盘）。 */
+    public static synchronized void replaceAllInMemory(List<ActorPathDefinition> paths) {
+        getInstance().replaceAll(paths == null ? List.of() : paths);
+    }
+
+    /** 新建/重置工程时清空当前工作区路径库并立即同步到世界目录。 */
+    public static synchronized void clearForProjectReset() {
+        getInstance().clear();
+        flushCurrent();
+    }
+
     public static List<ActorPathDefinition> getAllPaths() {
         return getInstance().getAll();
     }

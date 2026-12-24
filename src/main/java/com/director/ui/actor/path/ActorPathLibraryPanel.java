@@ -55,6 +55,17 @@ public final class ActorPathLibraryPanel {
         }
     }
 
+    /** 切换或新建工程时彻底清理路径库面板的选中、重命名与删除弹窗状态。 */
+    public static void clearSelectionState() {
+        if (selectionOwner != null) {
+            selectionOwner.selectedPathId = null;
+            selectionOwner.renamingPathId = null;
+            selectionOwner.pendingDeletePathId = null;
+            selectionOwner.deleteConfirmPopupOpen = false;
+            selectionOwner.lastError = "";
+        }
+    }
+
     public void render() {
         selectionOwner = this;
         var model = com.director.core.DirectorServices.get().containerTimeline().getTimelineModel();

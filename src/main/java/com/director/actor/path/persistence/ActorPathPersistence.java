@@ -106,18 +106,32 @@ public final class ActorPathPersistence {
         }
     }
 
+    /**
+     * 严格解析路径库 JSON 快照（纯内存操作，不修改任何全局状态或保存锁）。
+     */
+    public static List<ActorPathDefinition> parseSnapshotStrict(String json) {
+        JsonObject root = GSON.fromJson(json, JsonObject.class);
+        if (root == null || !root.has("paths") || !root.get("paths").isJsonArray()) {
+            throw new IllegalArgumentException("Missing actor paths");
+        }
+        List<ActorPathDefinition> loaded = new ArrayList<>();
+        var ids = new HashSet<UUID>();
+        for (JsonElement element : root.getAsJsonArray("paths")) {
+            if (!element.isJsonObject()) {
+                throw new IllegalArgumentException("Invalid actor path entry");
+            }
+            ActorPathDefinition path = deserializePath(element.getAsJsonObject());
+            if (path == null || path.getWaypoints().size() < 2 || !ids.add(path.getId())) {
+                throw new IllegalArgumentException("Invalid or duplicate actor path");
+            }
+            loaded.add(path);
+        }
+        return loaded;
+    }
+
     public static void load(Path file, ActorPathLibrary library) throws IOException {
         try {
-            JsonObject root = GSON.fromJson(WorldJsonFile.read(file), JsonObject.class);
-            if (root == null || !root.has("paths")) throw new IllegalArgumentException("Missing actor paths");
-            List<ActorPathDefinition> loaded = new ArrayList<>();
-            var ids = new HashSet<UUID>();
-            for (JsonElement element : root.getAsJsonArray("paths")) {
-                ActorPathDefinition path = deserializePath(element.getAsJsonObject());
-                if (path == null || path.getWaypoints().size() < 2 || !ids.add(path.getId()))
-                    throw new IllegalArgumentException("Invalid or duplicate actor path");
-                loaded.add(path);
-            }
+            List<ActorPathDefinition> loaded = parseSnapshotStrict(WorldJsonFile.read(file));
             library.replaceAll(loaded);
             SAVE_GUARD.loaded(file);
         } catch (IOException | RuntimeException failure) {

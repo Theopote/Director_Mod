@@ -729,6 +729,7 @@ public class TimelinePanel extends AbstractPanel
             // 新建工程后解绑旧 .director 工程包，防止后续 Ctrl+S 覆盖之前的工程文件
             com.director.ui.commands.impl.ProjectCommandsImpl.clearActiveProjectArchive();
             clearWorkspaceEditingState();
+            com.director.actor.path.ActorPathLibraryManager.clearForProjectReset();
             if (clearContainers) {
                 DirectorServices.get().containers().clear();
             }
@@ -774,6 +775,7 @@ public class TimelinePanel extends AbstractPanel
         clipboard.clear();
         com.director.ui.actor.selection.ActorSelectionHub.clearSelection();
         com.director.ui.actor.pose.ActorAnimationEditingLifecycle.cancelTransientWork();
+        com.director.ui.actor.path.ActorPathController.getInstance().resetForProjectSwitch();
     }
 
     public void reloadForCurrentWorld() {

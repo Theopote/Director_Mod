@@ -299,6 +299,10 @@ public final class ProjectLoadTransaction {
         List<Container> oldContainersSnapshot = containerManager != null
                 ? new ArrayList<>(containerManager.getAllContainers())
                 : List.of();
+        List<com.director.actor.path.ActorPathDefinition> oldActorPathsSnapshot =
+                com.director.actor.path.ActorPathLibraryManager.snapshotDefinitions();
+        boolean replaceActorPaths = !prepared.standaloneJson();
+        Path actorPathsFile = dir != null ? dir.resolve("actor_paths.json") : null;
         TransactionJournal journal = null;
         byte[] backupTimelineRaw = null;
         byte[] backupContainersRaw = null;
@@ -409,6 +413,7 @@ public final class ProjectLoadTransaction {
         // ==================== STAGE 4: COMMIT (协调提交，绝不提前改世界方块) ====================
         boolean containersMutated = false;
         boolean timelineMutated = false;
+        boolean actorPathsMutated = false;
         boolean diskMutated = false;
         boolean committed = false;
         boolean restoreJournalPromoted = (preparedRestoreJournal == null);
@@ -435,7 +440,13 @@ public final class ProjectLoadTransaction {
             liveModel.clearRecoveryContext();
             audioHook.setTimelineModel(liveModel);
 
-            // 4.3 磁盘协调提交（时间线 + 容器域）
+            // 4.2.5 内存演员路径库提交（完整 .director 工程按工程隔离替换，防止上一项目路径残留）
+            if (replaceActorPaths) {
+                actorPathsMutated = true;
+                com.director.actor.path.ActorPathLibraryManager.replaceAllInMemory(prepared.actorPaths());
+            }
+
+            // 4.3 磁盘协调提交（时间线 + 容器域 + 演员路径库）
             if (dir != null) {
                 diskMutated = true;
                 activeHooks.beforeTimelineDiskWrite(timelineFile);
@@ -446,6 +457,12 @@ public final class ProjectLoadTransaction {
                 if (prepared.replaceContainers() && containerManager != null) {
                     activeHooks.beforeContainerDiskWrite(containersFile);
                     ContainerPersistence.saveToFile(containerManager, containersFile);
+                }
+
+                if (replaceActorPaths && actorPathsFile != null) {
+                    WorldJsonFile.write(actorPathsFile,
+                            com.director.actor.path.persistence.ActorPathPersistence.snapshot(
+                                    com.director.actor.path.ActorPathLibraryManager.getInstance()));
                 }
 
                 // 不可逆提交边界：双文件均落盘成功后，写入 COMMITTED 状态标记（Task E & Task H）
@@ -475,14 +492,14 @@ public final class ProjectLoadTransaction {
                 WorldRestoreJournal.deleteIfMatches(dir, restoreBatchId);
             }
             boolean rollbackOk = performRollback(
-                    containersMutated, timelineMutated, diskMutated,
-                    prepared.replaceContainers(),
-                    oldContainerBytes, oldTimelineDto,
+                    containersMutated, timelineMutated, actorPathsMutated, diskMutated,
+                    prepared.replaceContainers(), replaceActorPaths,
+                    oldContainerBytes, oldTimelineDto, oldActorPathsSnapshot,
                     oldRecoveredPartial, oldRecoveredFile, oldRecoveredAuthorized,
                     oldSaveGuardBlocked, oldContainerRecoveryBlocked,
                     liveModel, viewportState, containerManager,
                     journal, backupTimelineRaw, backupContainersRaw,
-                    timelineFile, containersFile, timelineBak, containersBak, journalFile, txDir,
+                    timelineFile, containersFile, actorPathsFile, timelineBak, containersBak, journalFile, txDir,
                     activeHooks);
             ProjectWorldHandoffCoordinator.abortBeforeCommit(handoffId, safeMessage(commitError));
             if (!rollbackOk) {
@@ -565,6 +582,11 @@ public final class ProjectLoadTransaction {
             } catch (RuntimeException focusErr) {
                 LOGGER.warn("[ProjectLoadTransaction] 提交后定位会话通知异常（不影响已提交工程）: {}", focusErr.getMessage());
             }
+            try {
+                com.director.ui.actor.path.ActorPathController.getInstance().resetForProjectSwitch();
+            } catch (Throwable pathResetErr) {
+                LOGGER.warn("[ProjectLoadTransaction] 提交后清理演员路径编辑器状态异常（不影响已提交工程）: {}", pathResetErr.getMessage());
+            }
             if (onWorkspaceSwitched != null) {
                 try {
                     onWorkspaceSwitched.run();
@@ -609,10 +631,13 @@ public final class ProjectLoadTransaction {
     private static boolean performRollback(
             boolean containersMutated,
             boolean timelineMutated,
+            boolean actorPathsMutated,
             boolean diskMutated,
             boolean replaceContainers,
+            boolean replaceActorPaths,
             byte[] oldContainerBytes,
             TimelineModelPersistence.TimelineDTO oldTimelineDto,
+            List<com.director.actor.path.ActorPathDefinition> oldActorPathsSnapshot,
             boolean oldRecoveredPartial,
             Path oldRecoveredFile,
             boolean oldRecoveredAuthorized,
@@ -626,12 +651,22 @@ public final class ProjectLoadTransaction {
             byte[] backupContainersRaw,
             Path timelineFile,
             Path containersFile,
+            Path actorPathsFile,
             Path timelineBak,
             Path containersBak,
             Path journalFile,
             Path txDir,
             CommitHooks hooks) {
         boolean ok = true;
+
+        if (actorPathsMutated && replaceActorPaths) {
+            try {
+                com.director.actor.path.ActorPathLibraryManager.replaceAllInMemory(oldActorPathsSnapshot);
+            } catch (Throwable t) {
+                ok = false;
+                LOGGER.error("[ProjectLoadTransaction] 回滚内存演员路径库失败: {}", t.getMessage(), t);
+            }
+        }
 
         if (containersMutated && replaceContainers && containerManager != null) {
             try {
@@ -692,6 +727,11 @@ public final class ProjectLoadTransaction {
                     } else {
                         Files.deleteIfExists(containersFile);
                     }
+                }
+                if (replaceActorPaths && actorPathsFile != null) {
+                    WorldJsonFile.write(actorPathsFile,
+                            com.director.actor.path.persistence.ActorPathPersistence.snapshot(
+                                    com.director.actor.path.ActorPathLibraryManager.getInstance()));
                 }
             } catch (Throwable t) {
                 ok = false;

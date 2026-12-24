@@ -442,4 +442,99 @@ class ActorPathUxAndFocusFixTest {
             ActorRegistryManager.setRegistry(null);
         }
     }
+
+    @Test
+    void actorPathsAreIsolatedAcrossDirectorProjectSwitchesAndRollback(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path tempDir) throws Exception {
+        var worldBinding = com.director.persistence.ProjectWorldBinding.Binding.reliable(
+                "local:test_actor_path_isolation", "minecraft:overworld", "TestWorld", "test_world");
+        java.nio.file.Path worldDir = tempDir.resolve("world_director");
+        java.nio.file.Files.createDirectories(worldDir);
+        var containerManager = new com.director.core.container.ContainerManager();
+        var viewport = new TimelineViewportState();
+        var model = new TimelineModel(viewport);
+        model.setSuppressPersistenceWrites(true);
+
+        var lib = ActorPathLibraryManager.getInstance();
+        try {
+            // 1) Project A with Path A (closed)
+            lib.clear();
+            var pathA = new ActorPathDefinition("Project A Path");
+            pathA.setWaypoints(List.of(new Vector3f(0, 64, 0), new Vector3f(5, 64, 0), new Vector3f(5, 64, 5)));
+            pathA.setClosed(true);
+            lib.add(pathA);
+            java.nio.file.Path archiveA = tempDir.resolve("project_a.director");
+            var saveA = com.director.persistence.DirectorProjectArchive.saveArchive(
+                    archiveA, model, viewport, containerManager, worldBinding,
+                    com.director.persistence.DirectorProjectArchive.ArchiveLimits.DEFAULT);
+            assertTrue(saveA.success(), "Saving archive A must succeed: " + saveA.errorMessage());
+
+            // 2) Project B with Path B (open)
+            lib.clear();
+            var pathB = new ActorPathDefinition("Project B Path");
+            pathB.setWaypoints(List.of(new Vector3f(20, 70, 20), new Vector3f(30, 70, 20)));
+            pathB.setClosed(false);
+            lib.add(pathB);
+            java.nio.file.Path archiveB = tempDir.resolve("project_b.director");
+            var saveB = com.director.persistence.DirectorProjectArchive.saveArchive(
+                    archiveB, model, viewport, containerManager, worldBinding,
+                    com.director.persistence.DirectorProjectArchive.ArchiveLimits.DEFAULT);
+            assertTrue(saveB.success(), "Saving archive B must succeed: " + saveB.errorMessage());
+
+            // 3) Project Empty (no actor paths -> archive without actor_paths.json)
+            lib.clear();
+            java.nio.file.Path archiveEmpty = tempDir.resolve("project_empty.director");
+            var saveEmpty = com.director.persistence.DirectorProjectArchive.saveArchive(
+                    archiveEmpty, model, viewport, containerManager, worldBinding,
+                    com.director.persistence.DirectorProjectArchive.ArchiveLimits.DEFAULT);
+            assertTrue(saveEmpty.success());
+
+            // 4) Load Project A -> only Path A exists (with closed=true)
+            var loadA = com.director.persistence.DirectorProjectArchive.loadArchive(
+                    archiveA, model, viewport, containerManager, worldBinding, worldDir, null,
+                    com.director.persistence.DirectorProjectArchive.ArchiveLimits.DEFAULT,
+                    com.director.persistence.ProjectLoadTransaction.CommitHooks.NOOP);
+            assertTrue(loadA.success(), "Loading A must succeed: " + loadA.errorMessage());
+            assertEquals(1, lib.size());
+            assertNotNull(lib.get(pathA.getId()));
+            assertTrue(lib.get(pathA.getId()).isClosed());
+            assertNull(lib.get(pathB.getId()));
+
+            // 5) Switch to Project B -> Path A is gone, only Path B exists
+            var loadB = com.director.persistence.DirectorProjectArchive.loadArchive(
+                    archiveB, model, viewport, containerManager, worldBinding, worldDir, null,
+                    com.director.persistence.DirectorProjectArchive.ArchiveLimits.DEFAULT,
+                    com.director.persistence.ProjectLoadTransaction.CommitHooks.NOOP);
+            assertTrue(loadB.success(), "Loading B must succeed: " + loadB.errorMessage());
+            assertEquals(1, lib.size());
+            assertNull(lib.get(pathA.getId()), "Project A path must NOT leak into Project B");
+            assertNotNull(lib.get(pathB.getId()));
+
+            // 6) Failed switch back to A (disk write fails) -> rollback preserves Project B's path!
+            var failHook = new com.director.persistence.ProjectLoadTransaction.CommitHooks() {
+                @Override
+                public void beforeTimelineDiskWrite(java.nio.file.Path timelineFile) {
+                    throw new RuntimeException("Simulated disk write failure");
+                }
+            };
+            var failedSwitch = com.director.persistence.DirectorProjectArchive.loadArchive(
+                    archiveA, model, viewport, containerManager, worldBinding, worldDir, null,
+                    com.director.persistence.DirectorProjectArchive.ArchiveLimits.DEFAULT,
+                    failHook);
+            assertFalse(failedSwitch.success());
+            assertEquals(1, lib.size());
+            assertNotNull(lib.get(pathB.getId()), "Failed switch rollback must restore Project B paths");
+            assertNull(lib.get(pathA.getId()));
+
+            // 7) Switch to Empty Project (no actor_paths.json) -> Path B is cleared, not inherited
+            var loadEmpty = com.director.persistence.DirectorProjectArchive.loadArchive(
+                    archiveEmpty, model, viewport, containerManager, worldBinding, worldDir, null,
+                    com.director.persistence.DirectorProjectArchive.ArchiveLimits.DEFAULT,
+                    com.director.persistence.ProjectLoadTransaction.CommitHooks.NOOP);
+            assertTrue(loadEmpty.success());
+            assertTrue(lib.isEmpty(), "Opening a project without actor paths must not inherit previous project paths");
+        } finally {
+            lib.clear();
+        }
+    }
 }
