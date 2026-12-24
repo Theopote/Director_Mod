@@ -39,6 +39,8 @@ public final class ActorPathEditing {
         private final ActorPathDefinition path;
         private final Geometry before;
         private final float start, end, speed, jumpStart, jumpDuration, jumpHeight;
+        private final float sourceOffset;
+        private final Float sourceLength;
         private final ActorRouteClip.LoopMode loop;
         private final boolean align, smoothTravel;
         private final float turnDuration;
@@ -61,6 +63,8 @@ public final class ActorPathEditing {
             turnDuration=route==null?0:route.getEndpointTurnDuration();
             jumpStart = route == null ? 0 : route.getJumpStart(); jumpDuration = route == null ? 0 : route.getJumpDuration();
             jumpHeight = route == null ? 0 : route.getJumpHeight(); terrainRevision = route == null ? 0 : route.getTerrainRevision();
+            sourceOffset = route == null ? 0 : route.getSourceOffset();
+            sourceLength = route == null ? null : route.getStoredSourceLength();
             if (!isCurrent()) throw new IllegalArgumentException("路径当前不可编辑，请重新选择目标");
         }
         public TimelineModel model() { return model; }
@@ -76,7 +80,9 @@ public final class ActorPathEditing {
                     && start == route.getStartTime() && end == route.getEndTime() && speed == route.getSpeed()
                     && loop == route.getLoopMode() && align == route.isAlignRotationToRoute() && smoothTravel == route.isSmoothTravel() && turnDuration==route.getEndpointTurnDuration()
                     && jumpStart == route.getJumpStart() && jumpDuration == route.getJumpDuration()
-                    && jumpHeight == route.getJumpHeight() && terrainRevision == route.getTerrainRevision();
+                    && jumpHeight == route.getJumpHeight() && terrainRevision == route.getTerrainRevision()
+                    && Float.compare(sourceOffset, route.getSourceOffset()) == 0
+                    && Objects.equals(sourceLength, route.getStoredSourceLength());
         }
         public boolean commit(List<Vector3f> points, ActorRouteClip.InterpolationMode mode) {
             if (!isCurrent()) return false;

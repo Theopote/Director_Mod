@@ -26,6 +26,9 @@ public final class ActorRouteSampler {
     public record RouteSample(Vector3f position, Vector3f direction) {
     }
 
+    /** Authoring helper: each sample remembers which control interval produced it. */
+    public record SegmentSample(Vec3d position, int segmentIndex, float arcFromStart) {}
+
     public static List<Vec3d> sampleCurvePositions(List<Vector3f> waypoints, ActorRouteClip.InterpolationMode mode) {
         if (waypoints == null || waypoints.isEmpty()) {
             return List.of();
@@ -41,6 +44,76 @@ public final class ActorRouteSampler {
             case SMOOTH -> sampleSmoothPolyline(waypoints);
             case CATMULL_ROM -> sampleCatmullRomSpline(waypoints);
         };
+    }
+
+    /**
+     * Same geometry as {@link #sampleCurvePositions}, with per-sample control-interval tags.
+     * Editing/insert only — does not alter runtime motion sampling.
+     */
+    public static List<SegmentSample> sampleCurveWithSegments(List<Vector3f> waypoints,
+                                                              ActorRouteClip.InterpolationMode mode) {
+        if (waypoints == null || waypoints.isEmpty()) return List.of();
+        if (waypoints.size() == 1) {
+            Vector3f p = waypoints.getFirst();
+            return List.of(new SegmentSample(new Vec3d(p.x, p.y, p.z), 0, 0f));
+        }
+        ActorRouteClip.InterpolationMode resolved = mode != null ? mode : ActorRouteClip.InterpolationMode.LINEAR;
+        List<SegmentSample> out = new ArrayList<>();
+        float arc = 0f;
+        Vec3d previous = null;
+        if (resolved == ActorRouteClip.InterpolationMode.LINEAR) {
+            for (int i = 0; i < waypoints.size(); i++) {
+                Vector3f p = waypoints.get(i);
+                Vec3d v = new Vec3d(p.x, p.y, p.z);
+                if (previous != null) arc += (float) previous.distanceTo(v);
+                int seg = Math.min(Math.max(0, i - 1), waypoints.size() - 2);
+                if (i == 0) seg = 0;
+                out.add(new SegmentSample(v, seg, arc));
+                previous = v;
+            }
+            return List.copyOf(out);
+        }
+        for (int i = 0; i < waypoints.size() - 1; i++) {
+            List<Vec3d> segment = sampleControlSegment(waypoints, resolved, i);
+            for (int s = 0; s < segment.size(); s++) {
+                if (i > 0 && s == 0) continue; // skip duplicate join
+                Vec3d v = segment.get(s);
+                if (previous != null) arc += (float) previous.distanceTo(v);
+                out.add(new SegmentSample(v, i, arc));
+                previous = v;
+            }
+        }
+        return List.copyOf(out);
+    }
+
+    private static List<Vec3d> sampleControlSegment(List<Vector3f> waypoints,
+                                                    ActorRouteClip.InterpolationMode mode, int i) {
+        Vector3f from = waypoints.get(i);
+        Vector3f to = waypoints.get(i + 1);
+        List<Vec3d> result = new ArrayList<>();
+        if (mode == ActorRouteClip.InterpolationMode.SMOOTH) {
+            int density = samplesForSegment(from.distance(to), 0f);
+            for (int s = 0; s <= density; s++) {
+                float t = s / (float) density;
+                float eased = t * t * (3.0f - 2.0f * t);
+                result.add(new Vec3d(
+                        from.x + (to.x - from.x) * eased,
+                        from.y + (to.y - from.y) * eased,
+                        from.z + (to.z - from.z) * eased));
+            }
+            return result;
+        }
+        Vector3f p0 = waypoints.get(Math.max(0, i - 1));
+        Vector3f p1 = from;
+        Vector3f p2 = to;
+        Vector3f p3 = waypoints.get(Math.min(waypoints.size() - 1, i + 2));
+        float chord = p1.distance(p2);
+        float bend = maxChordDeviation(p0, p1, p2, p3);
+        int density = samplesForSegment(chord, bend);
+        for (int s = 0; s <= density; s++) {
+            result.add(catmullRom(p0, p1, p2, p3, s / (float) density));
+        }
+        return result;
     }
 
     public static float computeCurveLength(List<Vector3f> waypoints, ActorRouteClip.InterpolationMode mode) {

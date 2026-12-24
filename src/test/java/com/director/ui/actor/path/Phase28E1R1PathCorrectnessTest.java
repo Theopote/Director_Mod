@@ -62,6 +62,13 @@ class Phase28E1R1PathCorrectnessTest {
         assertFalse(stroke.move(points, new Vec3d(10, 0, 0), 0.04, 0.25, 4),
                 "at max points move must not report mutation");
         assertEquals(4, points.size());
+
+        // No-op press+release (select) must not look like a stroke mutation for history.
+        var select = new ActorPathGroundStroke();
+        var stable = new ArrayList<>(List.of(Vec3d.ZERO, new Vec3d(2, 0, 0)));
+        select.press(stable, new Vec3d(1, 0, 0));
+        assertEquals(ActorPathGroundStroke.Release.SELECT, select.release(stable));
+        assertEquals(2, stable.size());
     }
 
     @Test void t05CancelClampsSelectionIndex() throws Exception {
@@ -113,6 +120,31 @@ class Phase28E1R1PathCorrectnessTest {
             assertTrue(dy < 1.5f + 1e-3f,
                     "adjacent anchors must not skip multiple stair risers: " + ok.points());
         }
+
+        // Obstacle turn: plan corner that would chord through a blocked column if over-thinned.
+        GroundRoute.Terrain walled = new GroundRoute.Terrain() {
+            public OptionalDouble floor(double x, double z, double y, double up, double down) {
+                return OptionalDouble.of(0);
+            }
+            public boolean clear(Vec3d feet) {
+                // Wall around x=2 blocking straight chords from (0,0) to (4,0).
+                return !(feet.x > 1.5 && feet.x < 2.5 && Math.abs(feet.z) < 0.4);
+            }
+        };
+        var detour = List.of(
+                new Vector3f(0, 0, 0), new Vector3f(1, 0, 0),
+                new Vector3f(2, 0, 2), new Vector3f(3, 0, 0), new Vector3f(4, 0, 0));
+        assertTrue(ActorPathGroundProjection.linearAnchorsPassTerrain(detour, walled));
+        var illegalChord = List.of(new Vector3f(0, 0, 0), new Vector3f(4, 0, 0));
+        assertFalse(ActorPathGroundProjection.linearAnchorsPassTerrain(illegalChord, walled),
+                "end-to-end chord through a wall must fail terrain chord validation");
+        var blockedProject = ActorPathGroundProjection.project(illegalChord,
+                ActorRouteClip.InterpolationMode.LINEAR, walled, 0.75, 512);
+        // GroundRoute may truncate before the wall; never accept a full illegal end-to-end bake.
+        assertTrue(!blockedProject.valid()
+                        || blockedProject.truncated()
+                        || blockedProject.waypoints().getLast().x < 3.5f,
+                "projection must refuse or truncate before crossing the wall");
     }
 
     @Test void t11t12ProjectFailureCreatesNoAssetAndLeavesOriginal() {
@@ -123,20 +155,31 @@ class Phase28E1R1PathCorrectnessTest {
             var library = new ActorPathLibrary();
             TimelineCommandBridge.bind(new TimelineCommandHistory());
             var source = new ActorPathDefinition("Stairs");
-            List<Vector3f> waypoints = List.of(new Vector3f(0, 8, 0), new Vector3f(4, 9, 0));
+            // Dense stair polyline so projection sampling retains height keys that exceed budget.
+            List<Vector3f> waypoints = new ArrayList<>();
+            for (Vec3d s : stairSamples()) waypoints.add(new Vector3f((float) s.x, (float) s.y, (float) s.z));
             source.setWaypoints(waypoints);
             source.setInterpolationMode(ActorRouteClip.InterpolationMode.LINEAR);
             library.add(source);
             int before = library.getAll().size();
-            // Decimate refuse: necessary stair keys exceed tiny budget.
-            var refused = ActorPathGroundProjection.decimateDetailed(stairSamples(), 0.5, 4);
-            assertTrue(refused.refused());
-            assertTrue(refused.points().isEmpty());
-            // projectToGround failure must not create a library entry; original unchanged.
+            // Climbable terrain (ignore GroundRoute snap window) so stairs stay intact for budget refuse.
+            GroundRoute.Terrain climbable = new GroundRoute.Terrain() {
+                public OptionalDouble floor(double x, double z, double y, double up, double down) {
+                    return OptionalDouble.of(Math.floor(x / 2.0));
+                }
+                public boolean clear(Vec3d feet) { return true; }
+            };
+            var refused = ActorPathGroundProjection.project(waypoints,
+                    ActorRouteClip.InterpolationMode.LINEAR, climbable, 0.5, 4);
+            assertFalse(refused.valid(), "stair height keys must exceed budget of 4: " + refused.waypoints());
+            assertTrue(refused.waypoints().isEmpty());
+            assertFalse(refused.warning().isEmpty());
+            // projectToGround with no standable ground: no asset; original unchanged.
             assertThrows(IllegalArgumentException.class, () ->
                     ActorPathEditing.projectToGround(model, library, source, flat(x -> Double.NaN), () -> {}));
             assertEquals(before, library.getAll().size());
-            assertEquals(8f, source.getWaypoints().getFirst().y, 1e-4f);
+            assertEquals(0f, source.getWaypoints().getFirst().y, 1e-4f);
+            assertEquals(waypoints.size(), source.getWaypoints().size());
         } finally {
             TimelineCommandBridge.bind(null);
             ActorRegistryManager.setRegistry(null);
@@ -178,6 +221,20 @@ class Phase28E1R1PathCorrectnessTest {
         assertEquals(catMid.insertIndex(), catHint.insertIndex());
         assertEquals(catMid.position().x, catHint.position().x, 0.2f);
         assertEquals(catMid.position().y, catHint.position().y, 0.2f);
+
+        // Self-overlapping path: tagged segment index drives insert, not spatial remapping alone.
+        var loop = List.of(
+                new Vector3f(0, 0, 0), new Vector3f(4, 3, 0), new Vector3f(0, 0, 0),
+                new Vector3f(-4, 3, 0), new Vector3f(0, 0, 0));
+        var midSeg2 = ActorPathAnchorInsert.midpointAfter(loop, 2, ActorRouteClip.InterpolationMode.CATMULL_ROM);
+        assertNotNull(midSeg2);
+        assertEquals(3, midSeg2.insertIndex());
+        var remapped = ActorPathAnchorInsert.nearestPreferringCurve(loop,
+                ActorRouteClip.InterpolationMode.CATMULL_ROM,
+                new Vec3d(midSeg2.position().x, midSeg2.position().y, midSeg2.position().z));
+        assertNotNull(remapped);
+        assertEquals(3, remapped.insertIndex(),
+                "hint on later overlapping interval must not remap to an earlier twin");
     }
 
     @Test void t17RejectsAppendIndex() throws Exception {
@@ -190,14 +247,72 @@ class Phase28E1R1PathCorrectnessTest {
     }
 
     @Test void t18InsertCommitFailureRestoresPoints() throws Exception {
-        var controller = freshController();
-        var points = points(controller);
-        points.addAll(List.of(Vec3d.ZERO, new Vec3d(10, 0, 0)));
-        // Bound target that rejects commit via locked editingTarget simulation: use playback lock.
-        // Without services, sync succeeds for drafts — verify rollback path by forcing sync failure
-        // through a fake editingTarget is heavy; assert draft success path and index restore via reflection of logic:
-        assertTrue(controller.insertSelectedOrPreviewAnchor());
-        assertEquals(3, controller.getAnchorCount());
+        com.director.core.DirectorServices.initialize();
+        ActorRegistryManager.setRegistry(new ActorRegistry());
+        var history = new TimelineCommandHistory();
+        TimelineCommandBridge.bind(history);
+        ActorPathDefinition path = null;
+        try {
+            var model = new TimelineModel(new TimelineViewportState());
+            model.setSuppressPersistenceWrites(true);
+            com.director.core.DirectorServices.get().containerTimeline().setTimelineModel(model);
+            var library = ActorPathLibraryManager.getInstance();
+            path = new ActorPathDefinition("InsertFail");
+            path.setWaypoints(List.of(new Vector3f(0, 0, 0), new Vector3f(10, 0, 0)));
+            path.setInterpolationMode(ActorRouteClip.InterpolationMode.LINEAR);
+            library.add(path);
+            var controller = freshController();
+            points(controller).addAll(List.of(Vec3d.ZERO, new Vec3d(10, 0, 0)));
+            set(controller, "drawing", true);
+            set(controller, "selectedAnchorIndex", 0);
+            AtomicInteger saves = new AtomicInteger();
+            Runnable failingSave = () -> {
+                saves.incrementAndGet();
+                throw new IllegalStateException("forced path library save failure");
+            };
+            var target = ActorPathEditing.library(model, library, path, failingSave);
+            set(controller, "editingTarget", target);
+            set(controller, "editingLibrary", library);
+            set(controller, "editingLibraryPathId", path.getId());
+            assertEquals(2, controller.getAnchorCount());
+            assertFalse(controller.insertSelectedOrPreviewAnchor(),
+                    "insert must fail when bound sync/save fails");
+            assertEquals(2, controller.getAnchorCount(), "points must roll back after failed commit");
+            assertEquals(List.of(Vec3d.ZERO, new Vec3d(10, 0, 0)), points(controller));
+            assertEquals(2, path.getWaypoints().size(), "library path must remain unchanged");
+            assertTrue(saves.get() >= 1, "failure must go through the save/commit path");
+        } finally {
+            if (path != null) ActorPathLibraryManager.getInstance().remove(path.getId());
+            TimelineCommandBridge.bind(null);
+            ActorRegistryManager.setRegistry(null);
+            com.director.core.DirectorServices.get().containerTimeline().setTimelineModel(null);
+        }
+    }
+
+    @Test void t19InsertUndoRedoRestoresGeometry() {
+        ActorRegistryManager.setRegistry(new ActorRegistry());
+        var history = new TimelineCommandHistory();
+        TimelineCommandBridge.bind(history);
+        try {
+            var model = new TimelineModel(new TimelineViewportState());
+            var library = new ActorPathLibrary();
+            var path = new ActorPathDefinition("InsertUndo");
+            path.setWaypoints(List.of(new Vector3f(0, 0, 0), new Vector3f(10, 0, 0)));
+            path.setInterpolationMode(ActorRouteClip.InterpolationMode.LINEAR);
+            library.add(path);
+            var target = ActorPathEditing.library(model, library, path, () -> {});
+            assertTrue(target.commit(List.of(new Vector3f(0, 0, 0), new Vector3f(5, 0, 0), new Vector3f(10, 0, 0)),
+                    ActorRouteClip.InterpolationMode.LINEAR));
+            assertEquals(3, path.getWaypoints().size());
+            assertTrue(history.undo());
+            assertEquals(2, path.getWaypoints().size());
+            assertTrue(history.redo());
+            assertEquals(3, path.getWaypoints().size());
+            assertEquals(5f, path.getWaypoints().get(1).x, 1e-4f);
+        } finally {
+            TimelineCommandBridge.bind(null);
+            ActorRegistryManager.setRegistry(null);
+        }
     }
 
     @Test void t20t21ApplyFailureDoesNotClearMultiSelection() {

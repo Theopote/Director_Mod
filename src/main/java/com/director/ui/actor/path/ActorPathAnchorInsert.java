@@ -14,13 +14,8 @@ public final class ActorPathAnchorInsert {
 
     private ActorPathAnchorInsert() {}
 
-    /**
-     * @param insertIndex index at which the new control should be inserted (strictly inside 1..size-1 after insert prep)
-     * @param position world position of the new control (on displayed curve when non-linear)
-     */
     public record Site(int insertIndex, Vector3f position) {}
 
-    /** Closest point on the control polyline (chords). Used for LINEAR and as segment index helper. */
     public static Site nearestOnControlPolyline(List<Vector3f> controls, Vec3d worldHint) {
         if (controls == null || controls.size() < 2 || worldHint == null
                 || !Double.isFinite(worldHint.x) || !Double.isFinite(worldHint.y) || !Double.isFinite(worldHint.z))
@@ -66,25 +61,37 @@ public final class ActorPathAnchorInsert {
             if (a.distanceSquared(b) < MIN_EDGE * MIN_EDGE) return null;
             return new Site(i + 1, new Vector3f(a).add(b).mul(0.5f));
         }
-        // Curve midpoint of the selected control interval via arc-length on the full sampled curve.
-        List<Vec3d> curve = ActorRouteSampler.sampleCurvePositions(controls, mode);
-        if (curve.size() < 2) return null;
-        float[] arcs = controlArcPositions(controls, curve);
-        float start = arcs[i];
-        float end = arcs[i + 1];
-        if (!(end > start + MIN_EDGE)) return nearestOnControlPolyline(controls,
-                new Vec3d(controls.get(i).x, controls.get(i).y, controls.get(i).z));
-        float midArc = (start + end) * 0.5f;
-        Vec3d at = pointAtArc(curve, midArc);
-        if (at == null) return null;
-        Vector3f pos = new Vector3f((float) at.x, (float) at.y, (float) at.z);
-        if (!pos.isFinite()) return null;
-        return new Site(i + 1, pos);
+        List<ActorRouteSampler.SegmentSample> tagged =
+                ActorRouteSampler.sampleCurveWithSegments(controls, mode);
+        float segStart = Float.NaN, segEnd = Float.NaN;
+        for (var sample : tagged) {
+            if (sample.segmentIndex() != i) continue;
+            if (!Float.isFinite(segStart)) segStart = sample.arcFromStart();
+            segEnd = sample.arcFromStart();
+        }
+        if (!Float.isFinite(segStart) || !(segEnd > segStart + MIN_EDGE)) {
+            return nearestOnControlPolyline(controls,
+                    new Vec3d(controls.get(i).x, controls.get(i).y, controls.get(i).z));
+        }
+        float midArc = (segStart + segEnd) * 0.5f;
+        ActorRouteSampler.SegmentSample best = null;
+        float bestDelta = Float.POSITIVE_INFINITY;
+        for (var sample : tagged) {
+            if (sample.segmentIndex() != i) continue;
+            float d = Math.abs(sample.arcFromStart() - midArc);
+            if (d < bestDelta) {
+                bestDelta = d;
+                best = sample;
+            }
+        }
+        if (best == null) return null;
+        Vector3f pos = new Vector3f((float) best.position().x, (float) best.position().y, (float) best.position().z);
+        return pos.isFinite() ? new Site(i + 1, pos) : null;
     }
 
     /**
-     * LINEAR: control polyline. SMOOTH / CATMULL_ROM: position on the displayed curve;
-     * insert index is the owning control interval (never re-projected onto the chord).
+     * LINEAR: control polyline. SMOOTH / CATMULL_ROM: position on the tagged sampled curve;
+     * insert index comes from the sample's control interval (not spatial nearest-control remapping).
      */
     public static Site nearestPreferringCurve(List<Vector3f> controls, ActorRouteClip.InterpolationMode mode,
                                              Vec3d worldHint) {
@@ -97,85 +104,35 @@ public final class ActorPathAnchorInsert {
             return nearestOnControlPolyline(controls, worldHint);
         }
 
-        List<Vec3d> curve = ActorRouteSampler.sampleCurvePositions(controls, resolved);
-        if (curve.size() < 2) return nearestOnControlPolyline(controls, worldHint);
+        List<ActorRouteSampler.SegmentSample> tagged =
+                ActorRouteSampler.sampleCurveWithSegments(controls, resolved);
+        if (tagged.size() < 2) return nearestOnControlPolyline(controls, worldHint);
 
-        Vec3d closest = null;
+        ActorRouteSampler.SegmentSample closest = null;
         double best = Double.POSITIVE_INFINITY;
-        float closestArc = 0;
-        float traveled = 0;
-        for (int i = 0; i < curve.size(); i++) {
-            Vec3d p = curve.get(i);
-            if (i > 0) traveled += (float) curve.get(i - 1).distanceTo(p);
-            double d = worldHint.squaredDistanceTo(p);
+        for (var sample : tagged) {
+            double d = worldHint.squaredDistanceTo(sample.position());
             if (d < best) {
                 best = d;
-                closest = p;
-                closestArc = traveled;
+                closest = sample;
             }
         }
         if (closest == null) return null;
 
-        float[] arcs = controlArcPositions(controls, curve);
-        int segment = 0;
-        for (int i = 0; i < arcs.length - 1; i++) {
-            if (closestArc >= arcs[i] - 1e-4f && closestArc <= arcs[i + 1] + 1e-4f) {
-                segment = i;
-                break;
-            }
-            if (i == arcs.length - 2) segment = i;
+        int segment = Math.clamp(closest.segmentIndex(), 0, controls.size() - 2);
+        float segStart = Float.POSITIVE_INFINITY, segEnd = Float.NEGATIVE_INFINITY;
+        for (var sample : tagged) {
+            if (sample.segmentIndex() != segment) continue;
+            segStart = Math.min(segStart, sample.arcFromStart());
+            segEnd = Math.max(segEnd, sample.arcFromStart());
         }
-        // Reject near existing controls (duplicate endpoints).
-        float localStart = arcs[segment];
-        float localEnd = arcs[segment + 1];
-        float span = localEnd - localStart;
+        float span = segEnd - segStart;
         if (span > MIN_EDGE) {
-            float t = (closestArc - localStart) / span;
+            float t = (closest.arcFromStart() - segStart) / span;
             if (t <= END_REJECT || t >= 1f - END_REJECT) return null;
         }
-        Vector3f pos = new Vector3f((float) closest.x, (float) closest.y, (float) closest.z);
-        if (!pos.isFinite()) return null;
-        return new Site(segment + 1, pos);
-    }
-
-    /** Arc-length along {@code curve} of the sample nearest each control. */
-    private static float[] controlArcPositions(List<Vector3f> controls, List<Vec3d> curve) {
-        float[] arcs = new float[controls.size()];
-        for (int c = 0; c < controls.size(); c++) {
-            Vector3f ctrl = controls.get(c);
-            double best = Double.POSITIVE_INFINITY;
-            float bestArc = 0;
-            float traveled = 0;
-            for (int i = 0; i < curve.size(); i++) {
-                Vec3d p = curve.get(i);
-                if (i > 0) traveled += (float) curve.get(i - 1).distanceTo(p);
-                double d = p.squaredDistanceTo(ctrl.x, ctrl.y, ctrl.z);
-                if (d < best) {
-                    best = d;
-                    bestArc = traveled;
-                }
-            }
-            arcs[c] = bestArc;
-        }
-        // Ensure monotonic non-decreasing arcs for segment mapping.
-        for (int i = 1; i < arcs.length; i++) {
-            if (arcs[i] < arcs[i - 1]) arcs[i] = arcs[i - 1];
-        }
-        return arcs;
-    }
-
-    private static Vec3d pointAtArc(List<Vec3d> curve, float target) {
-        float traveled = 0;
-        for (int i = 0; i < curve.size() - 1; i++) {
-            Vec3d a = curve.get(i);
-            Vec3d b = curve.get(i + 1);
-            float seg = (float) a.distanceTo(b);
-            if (traveled + seg >= target) {
-                float t = seg <= MIN_EDGE ? 0 : (target - traveled) / seg;
-                return a.lerp(b, Math.clamp(t, 0f, 1f));
-            }
-            traveled += seg;
-        }
-        return curve.getLast();
+        Vector3f pos = new Vector3f((float) closest.position().x, (float) closest.position().y,
+                (float) closest.position().z);
+        return pos.isFinite() ? new Site(segment + 1, pos) : null;
     }
 }

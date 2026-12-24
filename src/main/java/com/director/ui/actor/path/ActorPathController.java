@@ -358,6 +358,7 @@ public final class ActorPathController {
     void cancelAnchorDrag() {
         if (anchorDragActive && dragBeforePoints != null) {
             pathPoints.clear(); pathPoints.addAll(dragBeforePoints);
+            bumpGeometry();
         }
         anchorDragActive = false; anchorDragDirty = false; dragBeforePoints = null;
         lastGizmoPosition = null;
@@ -374,6 +375,7 @@ public final class ActorPathController {
         }
         cancelAnchorDrag();
         interpolationMode = mode;
+        bumpGeometry();
         syncDraftToStorage();
     }
 
@@ -440,6 +442,7 @@ public final class ActorPathController {
         for (Vector3f point : path.getWaypoints()) {
             pathPoints.add(new Vec3d(point.x, point.y, point.z));
         }
+        bumpGeometry();
         drawing = pathPoints.size() >= 2;
         selectedAnchorIndex = pathPoints.isEmpty() ? -1 : 0;
         if (selectedAnchorIndex >= 0) {
@@ -927,6 +930,7 @@ public final class ActorPathController {
         pathPoints.clear(); drawing = false; selectedAnchorIndex = -1; hoveredAnchorIndex = -1;
         insertArmed = false; insertPreview = null;
         editingLibraryPathId = null; editingClip = null; editingTarget = null; editingLibrary = null;
+        bumpGeometry();
         clearGizmo();
     }
 
@@ -1030,6 +1034,7 @@ public final class ActorPathController {
             interpolationMode = editingClip != null ? editingClip.getInterpolationMode() : Objects.requireNonNull(ActorPathLibraryManager.getPath(editingLibraryPathId)).getInterpolationMode();
             pathPoints.clear();
             for (var point : points) pathPoints.add(new Vec3d(point.x, point.y, point.z));
+            bumpGeometry();
             selectedAnchorIndex = Math.min(selectedAnchorIndex, pathPoints.size() - 1);
             drawing = pathPoints.size() >= 2; lastGizmoPosition = null;
         } catch (IllegalArgumentException | NullPointerException unavailable) { beginNewDraft(); }
@@ -1205,6 +1210,7 @@ public final class ActorPathController {
         editingTarget = null; editingLibrary = null;
         interpolationMode = ActorRouteClip.InterpolationMode.CATMULL_ROM;
         drawMode = DrawMode.ANCHOR;
+        bumpGeometry();
         resetTransientInputState();
         clearGizmo();
     }

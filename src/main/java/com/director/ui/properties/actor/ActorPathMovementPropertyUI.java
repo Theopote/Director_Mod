@@ -62,7 +62,8 @@ public final class ActorPathMovementPropertyUI {
                 boolean once = existing.getLoopMode() == com.director.timeline.model.entity.ActorRouteClip.LoopMode.ONCE;
                 ImGui.textWrapped(tr("summary") + String.format("%s · %.2f–%.2f s · %s", existing.getName(), existing.getStartTime(), existing.getEndTime(),
                         ActorPropertyAdapterI18n.routeLoopLabel(existing.getLoopMode())));
-                ImGui.textWrapped(tr(once ? "duration_driven" : "speed_driven") + String.format("%.2f blocks/s", once ? length / Math.max(.0001f, existing.getLength()) : existing.getSpeed()));
+                ImGui.textWrapped(tr(once ? "duration_driven" : "speed_driven") + String.format("%.2f blocks/s",
+                        once ? length / Math.max(.0001f, existing.getSourceLength()) : existing.getSpeed()));
 
                 if (com.director.ui.actor.pose.ActorMovementSource.transformOverridesRoute(owner, model.getCurrentTime()))
                     ImGui.textWrapped(ActorPropertyAdapterI18n.tr("gui.director.actor.movement.route_conflict"));

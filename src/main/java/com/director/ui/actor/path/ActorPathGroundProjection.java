@@ -47,31 +47,52 @@ public final class ActorPathGroundProjection {
                                  GroundRoute.Terrain terrain, double anchorSpacing, int maxAnchors) {
         if (terrain == null) throw new IllegalArgumentException("地形查询不可用");
         if (source == null || source.size() < 2)
-            return new Result(List.of(), budgetMessage("path_too_short", "路径至少需要两个锚点"), true);
+            return new Result(List.of(), projectMessage("project_too_few_anchors", "路径至少需要两个锚点"), true);
         List<Vec3d> curve = ActorRouteSampler.sampleCurvePositions(source, mode);
         if (curve.size() < 2)
-            return new Result(List.of(), budgetMessage("sample_invalid", "路径采样无效"), true);
+            return new Result(List.of(), projectMessage("project_sample_invalid", "路径采样无效"), true);
         GroundRoute ground = GroundRoute.compile(curve, terrain);
         if (!ground.valid()) return new Result(List.of(),
                 ground.warning().isEmpty()
-                        ? budgetMessage("no_ground", "无法投影到可站立地面")
+                        ? projectMessage("project_no_ground", "无法投影到可站立地面")
                         : ground.warning(), true);
         DecimateResult anchors = decimateDetailed(ground.points(), anchorSpacing, maxAnchors);
         if (anchors.refused()) {
             return new Result(List.of(), anchors.refusalReason().isEmpty()
-                    ? budgetMessage("budget", "控制点预算不足，无法在不穿越地形的前提下完成投影；请缩短路径或拆成多段")
+                    ? projectMessage("project_budget_refused",
+                    "控制点预算不足，无法在不穿越地形的前提下完成投影；请缩短路径或拆成多段")
                     : anchors.refusalReason(), true);
         }
         if (anchors.points().size() < 2)
-            return new Result(List.of(), budgetMessage("too_short", "投影结果过短"), true);
-        // Baked result is LINEAR polyline — re-validate chords against terrain when GroundRoute truncated.
+            return new Result(List.of(), projectMessage("project_result_too_short", "投影结果过短"), true);
+        if (!linearAnchorsPassTerrain(anchors.points(), terrain)) {
+            return new Result(List.of(), projectMessage("project_chord_blocked",
+                    "简化后的路径线段无法通过地形；请缩短路径或拆成多段"), true);
+        }
         String warning = ground.warning();
         boolean truncated = !ground.warning().isEmpty();
         return new Result(anchors.points(), warning, truncated);
     }
 
-    private static String budgetMessage(String ignoredKey, String fallback) {
-        return ActorPathEditAvailability.text("gui.director.actor.path.project_budget_refused", fallback);
+    private static String projectMessage(String key, String fallback) {
+        return ActorPathEditAvailability.text("gui.director.actor.path." + key, fallback);
+    }
+
+    /** Walk each LINEAR chord with the same standability rules GroundRoute uses. */
+    static boolean linearAnchorsPassTerrain(List<Vector3f> anchors, GroundRoute.Terrain terrain) {
+        if (anchors == null || anchors.size() < 2 || terrain == null) return false;
+        List<Vec3d> poly = new ArrayList<>(anchors.size());
+        for (Vector3f p : anchors) {
+            if (p == null || !p.isFinite()) return false;
+            poly.add(new Vec3d(p.x, p.y, p.z));
+        }
+        GroundRoute check = GroundRoute.compile(poly, terrain);
+        if (!check.valid() || check.points().size() < 2) return false;
+        // Truncation mid-chord means a simplified segment skipped impassable ground.
+        Vec3d expectedEnd = poly.getLast();
+        Vec3d actualEnd = check.points().getLast();
+        return expectedEnd.squaredDistanceTo(actualEnd) <= 0.25
+                && (check.warning() == null || check.warning().isEmpty());
     }
 
     /** Snap feet Y at (x,z) near referenceY for authoring place/draw. */
