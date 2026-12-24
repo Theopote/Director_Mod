@@ -5,6 +5,7 @@ import com.director.actor.path.ActorPathLibraryManager;
 import com.director.client.DirectorClientController;
 import com.director.timeline.model.entity.ActorRouteClip;
 import com.director.timeline.playback.entity.ActorRouteSampler;
+import com.director.ui.actor.path.ActorPathAnchorInsert;
 import com.director.ui.actor.path.ActorPathController;
 import com.mojang.blaze3d.opengl.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -30,20 +31,17 @@ public final class ActorPathRenderer {
     private static final ActorPathRenderer INSTANCE = new ActorPathRenderer();
     private static final float LINE_WIDTH = 2.5f;
     private static final double ANCHOR_HALF_SIZE = 0.1;
-    private static final float LIB_PATH_R = 0.35f;
-    private static final float LIB_PATH_G = 0.65f;
-    private static final float LIB_PATH_B = 0.95f;
-    private static final float LIB_PATH_A = 0.55f;
-    private static final float DRAFT_PATH_R = 0.2f;
-    private static final float DRAFT_PATH_G = 0.85f;
-    private static final float DRAFT_PATH_B = 0.35f;
-    private static final float DRAFT_PATH_A = 0.9f;
-    private static final float ANCHOR_R = 0.95f;
-    private static final float ANCHOR_G = 0.55f;
-    private static final float ANCHOR_B = 0.1f;
-    private static final float SELECTED_R = 1.0f;
-    private static final float SELECTED_G = 0.95f;
-    private static final float SELECTED_B = 0.2f;
+    private static final double ENDPOINT_HALF_SIZE = 0.14;
+    private static final float ARROW_SPACING = 2.25f;
+    private static final float ARROW_SIZE = 0.28f;
+
+    private static final float LIB_PATH_R = 0.25f, LIB_PATH_G = 0.78f, LIB_PATH_B = 0.88f, LIB_PATH_A = 0.45f;
+    private static final float DRAFT_PATH_R = 0.2f, DRAFT_PATH_G = 0.85f, DRAFT_PATH_B = 0.88f, DRAFT_PATH_A = 0.95f;
+    private static final float CONTROL_R = 0.55f, CONTROL_G = 0.55f, CONTROL_B = 0.58f, CONTROL_A = 0.55f;
+    private static final float ANCHOR_R = 0.95f, ANCHOR_G = 0.95f, ANCHOR_B = 0.95f;
+    private static final float SELECTED_R = 1.0f, SELECTED_G = 0.72f, SELECTED_B = 0.15f;
+    private static final float HOVER_R = 1.0f, HOVER_G = 0.85f, HOVER_B = 0.35f;
+    private static final float INSERT_R = 1.0f, INSERT_G = 0.55f, INSERT_B = 0.12f;
 
     private ActorPathRenderer() {
     }
@@ -55,6 +53,9 @@ public final class ActorPathRenderer {
     public void render(WorldRenderContext context) {
         if (!DirectorClientController.getInstance().isDirectorModeActive()) {
             return;
+        }
+        if (com.director.export.video.VideoExportManager.getInstance().isExporting()) {
+            return; // Never bake edit overlays into exported video frames.
         }
 
         MinecraftClient client = MinecraftClient.getInstance();
@@ -101,7 +102,6 @@ public final class ActorPathRenderer {
             renderStoredPath(consumers, matrix, cameraPos, path, path.getId().equals(selectedPath));
         }
 
-        // Instance-owned (unlinked) routes: draw when selected/active and not covered by path-tool draft.
         var instanceRoute = com.director.ui.actor.path.ActorPathVisibility.boundRoute(model);
         if (instanceRoute != null && instanceRoute.getSourcePathId() == null
                 && instanceRoute.getWaypoints().size() >= 2) {
@@ -124,13 +124,19 @@ public final class ActorPathRenderer {
 
     private void renderStoredPath(VertexConsumerProvider consumers, Matrix4f matrix, Vec3d cameraPos,
                                   ActorPathDefinition path, boolean selected) {
+        float a = selected ? LIB_PATH_A + 0.25f : LIB_PATH_A;
         List<Vec3d> curve = ActorRouteSampler.sampleCurvePositions(path.getWaypoints(), path.getInterpolationMode());
         if (curve.size() >= 2) {
-            renderPathLine(consumers, matrix, cameraPos, curve, LIB_PATH_R, LIB_PATH_G, LIB_PATH_B, LIB_PATH_A);
+            renderPathLine(consumers, matrix, cameraPos, curve, LIB_PATH_R, LIB_PATH_G, LIB_PATH_B, a);
+            if (selected) renderDirectionArrows(consumers, matrix, cameraPos, curve, LIB_PATH_R, LIB_PATH_G, LIB_PATH_B, a);
         }
-        for (Vector3f waypoint : path.getWaypoints()) {
-            Vec3d anchor = new Vec3d(waypoint.x, waypoint.y, waypoint.z);
-            renderAnchorBox(consumers, matrix, cameraPos, anchor, selected, ANCHOR_R, ANCHOR_G, ANCHOR_B, 0.75f);
+        if (selected) {
+            for (int i = 0; i < path.getWaypoints().size(); i++) {
+                Vector3f waypoint = path.getWaypoints().get(i);
+                Vec3d anchor = new Vec3d(waypoint.x, waypoint.y, waypoint.z);
+                boolean end = i == 0 || i == path.getWaypoints().size() - 1;
+                renderAnchorBox(consumers, matrix, cameraPos, anchor, end, ANCHOR_R, ANCHOR_G, ANCHOR_B, 0.75f, end);
+            }
         }
     }
 
@@ -138,11 +144,7 @@ public final class ActorPathRenderer {
                                      ActorRouteClip route) {
         List<Vec3d> curve = ActorRouteSampler.sampleCurvePositions(route.getWaypoints(), route.getInterpolationMode());
         if (curve.size() >= 2) {
-            renderPathLine(consumers, matrix, cameraPos, curve, DRAFT_PATH_R, DRAFT_PATH_G, DRAFT_PATH_B, 0.65f);
-        }
-        for (Vector3f waypoint : route.getWaypoints()) {
-            Vec3d anchor = new Vec3d(waypoint.x, waypoint.y, waypoint.z);
-            renderAnchorBox(consumers, matrix, cameraPos, anchor, true, ANCHOR_R, ANCHOR_G, ANCHOR_B, 0.7f);
+            renderPathLine(consumers, matrix, cameraPos, curve, DRAFT_PATH_R, DRAFT_PATH_G, DRAFT_PATH_B, 0.55f);
         }
     }
 
@@ -152,38 +154,108 @@ public final class ActorPathRenderer {
         List<Vector3f> waypointVectors = controller.getWaypointVectors();
         List<Vec3d> curve = ActorRouteSampler.sampleCurvePositions(
                 waypointVectors, controller.getInterpolationMode());
+
+        // Control polyline (chords) vs motion curve.
+        if (anchors.size() >= 2) {
+            renderPathLine(consumers, matrix, cameraPos, anchors, CONTROL_R, CONTROL_G, CONTROL_B, CONTROL_A);
+        }
         if (curve.size() >= 2) {
             renderPathLine(consumers, matrix, cameraPos, curve, DRAFT_PATH_R, DRAFT_PATH_G, DRAFT_PATH_B, DRAFT_PATH_A);
+            renderDirectionArrows(consumers, matrix, cameraPos, curve, DRAFT_PATH_R, DRAFT_PATH_G, DRAFT_PATH_B, DRAFT_PATH_A);
         }
+
         int selected = controller.getSelectedAnchorIndex();
+        int hovered = controller.getHoveredAnchorIndex();
         for (int i = 0; i < anchors.size(); i++) {
             boolean isSelected = i == selected;
-            float r = isSelected ? SELECTED_R : ANCHOR_R;
-            float g = isSelected ? SELECTED_G : ANCHOR_G;
-            float b = isSelected ? SELECTED_B : ANCHOR_B;
-            float a = isSelected ? 1.0f : 0.85f;
-            renderAnchorBox(consumers, matrix, cameraPos, anchors.get(i), isSelected, r, g, b, a);
+            boolean isHover = i == hovered && !isSelected;
+            boolean end = i == 0 || i == anchors.size() - 1;
+            float r = isSelected ? SELECTED_R : isHover ? HOVER_R : ANCHOR_R;
+            float g = isSelected ? SELECTED_G : isHover ? HOVER_G : ANCHOR_G;
+            float b = isSelected ? SELECTED_B : isHover ? HOVER_B : ANCHOR_B;
+            float a = isSelected ? 1.0f : 0.9f;
+            renderAnchorBox(consumers, matrix, cameraPos, anchors.get(i), isSelected || end, r, g, b, a, end);
         }
+
+        ActorPathAnchorInsert.Site preview = controller.getInsertPreview();
+        if (preview != null && preview.position() != null) {
+            Vector3f p = preview.position();
+            renderInsertPreview(consumers, matrix, cameraPos, new Vec3d(p.x, p.y, p.z));
+        }
+    }
+
+    private void renderDirectionArrows(VertexConsumerProvider consumers, Matrix4f matrix, Vec3d cameraPos,
+                                       List<Vec3d> curve, float r, float g, float b, float a) {
+        if (curve.size() < 2) return;
+        double traveled = 0;
+        double nextArrow = ARROW_SPACING;
+        for (int i = 0; i < curve.size() - 1; i++) {
+            Vec3d from = curve.get(i);
+            Vec3d to = curve.get(i + 1);
+            double seg = from.distanceTo(to);
+            if (seg < 1e-4) continue;
+            while (traveled + seg >= nextArrow) {
+                double t = (nextArrow - traveled) / seg;
+                Vec3d at = from.lerp(to, t);
+                Vec3d dir = to.subtract(from).normalize();
+                drawArrow(consumers, matrix, cameraPos, at, dir, r, g, b, a);
+                nextArrow += ARROW_SPACING;
+            }
+            traveled += seg;
+        }
+    }
+
+    private void drawArrow(VertexConsumerProvider consumers, Matrix4f matrix, Vec3d cameraPos,
+                           Vec3d at, Vec3d dir, float r, float g, float b, float a) {
+        Vec3d forward = dir.multiply(ARROW_SIZE);
+        Vec3d side = new Vec3d(-dir.z, 0, dir.x);
+        if (side.lengthSquared() < 1e-8) side = new Vec3d(0, 0, 1);
+        else side = side.normalize().multiply(ARROW_SIZE * 0.45);
+        Vec3d tip = at.add(forward);
+        Vec3d left = at.subtract(forward.multiply(0.2)).add(side);
+        Vec3d right = at.subtract(forward.multiply(0.2)).subtract(side);
+        VertexConsumer consumer = consumers.getBuffer(RenderLayer.getLines());
+        lineWorld(consumer, matrix, cameraPos, tip, left, r, g, b, a);
+        lineWorld(consumer, matrix, cameraPos, tip, right, r, g, b, a);
+    }
+
+    private void renderInsertPreview(VertexConsumerProvider consumers, Matrix4f matrix, Vec3d cameraPos, Vec3d at) {
+        double h = ANCHOR_HALF_SIZE * 1.35;
+        Box box = new Box(at.x - h, at.y - h, at.z - h, at.x + h, at.y + h, at.z + h)
+                .offset(-cameraPos.x, -cameraPos.y, -cameraPos.z);
+        VertexConsumer consumer = consumers.getBuffer(RenderLayer.getLines());
+        emitBoxEdges(consumer, matrix, box, INSERT_R, INSERT_G, INSERT_B, 0.95f);
+        // Plus mark
+        line(consumer, matrix, (float) (box.minX + h * 0.3), (float) ((box.minY + box.maxY) * 0.5), (float) ((box.minZ + box.maxZ) * 0.5),
+                (float) (box.maxX - h * 0.3), (float) ((box.minY + box.maxY) * 0.5), (float) ((box.minZ + box.maxZ) * 0.5),
+                INSERT_R, INSERT_G, INSERT_B, 0.95f);
+        line(consumer, matrix, (float) ((box.minX + box.maxX) * 0.5), (float) (box.minY + h * 0.3), (float) ((box.minZ + box.maxZ) * 0.5),
+                (float) ((box.minX + box.maxX) * 0.5), (float) (box.maxY - h * 0.3), (float) ((box.minZ + box.maxZ) * 0.5),
+                INSERT_R, INSERT_G, INSERT_B, 0.95f);
     }
 
     private void renderPathLine(VertexConsumerProvider consumers, Matrix4f matrix, Vec3d cameraPos,
                                 List<Vec3d> points, float r, float g, float b, float a) {
         VertexConsumer consumer = consumers.getBuffer(RenderLayer.getLines());
         for (int i = 0; i < points.size() - 1; i++) {
-            Vec3d from = points.get(i);
-            Vec3d to = points.get(i + 1);
-            consumer.vertex(matrix, (float) (from.x - cameraPos.x), (float) (from.y - cameraPos.y), (float) (from.z - cameraPos.z))
-                    .color(r, g, b, a).normal(0.0f, 1.0f, 0.0f);
-            consumer.vertex(matrix, (float) (to.x - cameraPos.x), (float) (to.y - cameraPos.y), (float) (to.z - cameraPos.z))
-                    .color(r, g, b, a).normal(0.0f, 1.0f, 0.0f);
+            lineWorld(consumer, matrix, cameraPos, points.get(i), points.get(i + 1), r, g, b, a);
         }
     }
 
+    private static void lineWorld(VertexConsumer consumer, Matrix4f matrix, Vec3d cameraPos,
+                                  Vec3d from, Vec3d to, float r, float g, float b, float a) {
+        consumer.vertex(matrix, (float) (from.x - cameraPos.x), (float) (from.y - cameraPos.y), (float) (from.z - cameraPos.z))
+                .color(r, g, b, a).normal(0.0f, 1.0f, 0.0f);
+        consumer.vertex(matrix, (float) (to.x - cameraPos.x), (float) (to.y - cameraPos.y), (float) (to.z - cameraPos.z))
+                .color(r, g, b, a).normal(0.0f, 1.0f, 0.0f);
+    }
+
     private void renderAnchorBox(VertexConsumerProvider consumers, Matrix4f matrix, Vec3d cameraPos,
-                                 Vec3d anchor, boolean selected, float r, float g, float b, float a) {
+                                 Vec3d anchor, boolean emphasize, float r, float g, float b, float a, boolean endpoint) {
+        double half = endpoint ? ENDPOINT_HALF_SIZE : (emphasize ? ANCHOR_HALF_SIZE * 1.25 : ANCHOR_HALF_SIZE);
         Box box = new Box(
-                anchor.x - ANCHOR_HALF_SIZE, anchor.y - ANCHOR_HALF_SIZE, anchor.z - ANCHOR_HALF_SIZE,
-                anchor.x + ANCHOR_HALF_SIZE, anchor.y + ANCHOR_HALF_SIZE, anchor.z + ANCHOR_HALF_SIZE
+                anchor.x - half, anchor.y - half, anchor.z - half,
+                anchor.x + half, anchor.y + half, anchor.z + half
         ).offset(-cameraPos.x, -cameraPos.y, -cameraPos.z);
         VertexConsumer consumer = consumers.getBuffer(RenderLayer.getLines());
         emitBoxEdges(consumer, matrix, box, r, g, b, a);

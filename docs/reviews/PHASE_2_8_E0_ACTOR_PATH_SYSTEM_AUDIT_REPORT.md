@@ -254,9 +254,17 @@ Command:
 .\gradlew.bat test build --rerun-tasks
 ```
 
-*(Results filled after run below.)*
+| Metric | Value |
+|---|---|
+| Status | **BUILD SUCCESSFUL** (2m 27s) |
+| Tests | **3370** |
+| Failures | **0** |
+| Errors | **0** |
+| Skipped | **3** |
+| New tests | `Phase28E0ActorPathSystemAuditTest` (**+2** contracts) |
+| Production code diff | **0** |
 
-New test class: `Phase28E0ActorPathSystemAuditTest` (2 contracts).
+Compared to UX.5 report (3361 / 0 fail / 3 skip): +9 tests on tree include prior path commits (`28659b2f`, `cab34920`) plus these 2 audit contracts.
 
 ---
 

@@ -11,6 +11,7 @@ import com.director.timeline.model.TimelineModel;
 import com.director.timeline.model.TimelineTrack;
 import com.director.timeline.model.entity.ActorRouteClip;
 import com.director.timeline.model.entity.EntityTimelineClip;
+import com.director.timeline.playback.entity.ActorRouteSampler;
 import com.director.ui.actor.selection.ActorSelectionHub;
 import imgui.ImGui;
 import net.minecraft.client.MinecraftClient;
@@ -36,6 +37,7 @@ public final class ActorPathController {
     private static final double ANCHOR_BOX_HALF_SIZE = 0.12;
     private static final double GIZMO_SYNC_EPSILON_SQ = 1.0e-8;
     private static final double GROUND_STROKE_MOVE_SQ = 0.04; // ~0.2 blocks → treat as drag not click
+    private static final double INSERT_PREVIEW_PICK_RADIUS = 1.25;
     private static final com.director.actor.path.ActorCollisionDimensions GROUND_AUTHORING_DIMS =
             new com.director.actor.path.ActorCollisionDimensions(0.6, 1.8);
 
@@ -43,6 +45,7 @@ public final class ActorPathController {
     public enum DrawMode { ANCHOR, GROUND_DRAW }
 
     private final List<Vec3d> pathPoints = new ArrayList<>();
+    private final ActorPathGroundStroke groundStroke = new ActorPathGroundStroke();
 
     private boolean active = false;
     private boolean drawing = false;
@@ -51,11 +54,11 @@ public final class ActorPathController {
     private boolean lastDeleteDown = false;
     private DrawMode drawMode = DrawMode.ANCHOR;
     private boolean snapAnchorsToGround = true;
-    private boolean groundStrokeActive;
-    private boolean groundStrokeMoved;
-    private Vec3d groundStrokeOrigin;
 
     private int selectedAnchorIndex = -1;
+    private int hoveredAnchorIndex = -1;
+    private ActorPathAnchorInsert.Site insertPreview;
+    private boolean insertArmed;
     private Vec3d lastGizmoPosition = null;
     private ActorRouteClip.InterpolationMode interpolationMode = ActorRouteClip.InterpolationMode.CATMULL_ROM;
 
@@ -81,6 +84,32 @@ public final class ActorPathController {
     public boolean canRemoveSelectedAnchor() {
         return selectedAnchorIndex >= 0 && selectedAnchorIndex < pathPoints.size()
                 && (editingTarget == null || pathPoints.size() > 2) && !isEditingLocked();
+    }
+
+    public boolean canInsertAnchor() {
+        return pathPoints.size() >= 2 && pathPoints.size() < MAX_PATH_POINTS && !isEditingLocked();
+    }
+
+    public int getHoveredAnchorIndex() {
+        return hoveredAnchorIndex;
+    }
+
+    public ActorPathAnchorInsert.Site getInsertPreview() {
+        return insertPreview;
+    }
+
+    public float getCurveLengthBlocks() {
+        if (pathPoints.size() < 2) return 0f;
+        return ActorRouteSampler.computeCurveLength(getWaypointVectors(), interpolationMode);
+    }
+
+    public String editingPathDisplayName() {
+        if (editingLibraryPathId != null) {
+            var path = ActorPathLibraryManager.getPath(editingLibraryPathId);
+            if (path != null) return path.getName();
+        }
+        if (editingClip != null) return editingClip.getName();
+        return ActorPathEditAvailability.text("gui.director.actor.path.draft_name", "Path draft");
     }
 
     private SuspendedDraft suspendedDraft;
@@ -351,11 +380,14 @@ public final class ActorPathController {
     public void setDrawMode(DrawMode mode) {
         if (mode == null || mode == drawMode) return;
         cancelAnchorDrag();
-        endGroundStroke(false);
+        cancelGroundStroke();
+        insertArmed = false;
+        insertPreview = null;
         drawMode = mode;
         if (drawMode == DrawMode.GROUND_DRAW) {
             clearGizmo();
             selectedAnchorIndex = -1;
+            hoveredAnchorIndex = -1;
             // Ground strokes read cleaner as polyline feet tracks.
             if (editingTarget == null && pathPoints.isEmpty())
                 interpolationMode = ActorRouteClip.InterpolationMode.LINEAR;
@@ -434,7 +466,12 @@ public final class ActorPathController {
                 && !DirectorServices.get().imgui().isPrimaryWindowTextInputActive();
         boolean escapePressed = escapeDown && !lastEscapeDown; lastEscapeDown = escapeDown;
         if (escapePressed) {
-            if (anchorDragActive) {
+            if (groundStroke.isActive()) {
+                cancelGroundStroke();
+            } else if (insertArmed) {
+                insertArmed = false;
+                insertPreview = null;
+            } else if (anchorDragActive) {
                 cancelAnchorDrag();
             } else if (editingTarget != null || pathPoints.isEmpty()) {
                 beginNewDraft();
@@ -451,7 +488,9 @@ public final class ActorPathController {
         processDeleteShortcut();
 
         if (DirectorServices.get().imgui().isPointerOverDirectorUi() && !draggingNow) {
-            if (groundStrokeActive) endGroundStroke(true);
+            if (groundStroke.isActive()) cancelGroundStroke();
+            hoveredAnchorIndex = -1;
+            if (!insertArmed) insertPreview = null;
             lastLeftMouseDown = isLeftMouseDown(client);
             lastRightMouseDown = isRightMouseDown(client);
             return;
@@ -475,6 +514,7 @@ public final class ActorPathController {
         if (drawMode == DrawMode.GROUND_DRAW) {
             updateGroundDraw(client, leftDown, rightDown);
         } else {
+            updateAnchorHoverAndInsertPreview();
             if (rightDown && !lastRightMouseDown) {
                 handleRightClick();
             }
@@ -491,7 +531,7 @@ public final class ActorPathController {
     /** Bake the currently edited library path onto ground as a new library entry. */
     public UUID projectEditingPathToGround() {
         cancelAnchorDrag();
-        endGroundStroke(false);
+        cancelGroundStroke();
         if (isEditingLocked()) {
             lastError = ActorPathEditAvailability.text("gui.director.actor.path.pause",
                     "Pause playback before editing paths.");
@@ -533,6 +573,7 @@ public final class ActorPathController {
 
     public void applyPathToSelectedActor() {
         cancelAnchorDrag();
+        cancelGroundStroke();
         if (isEditingLocked() || pathPoints.size() < 2) {
             lastError = ActorPathEditAvailability.text("gui.director.actor.path.need_anchors",
                     "Prepare at least two anchors and an editable target.");
@@ -540,12 +581,28 @@ public final class ActorPathController {
         }
         var model = DirectorServices.get().containerTimeline().getTimelineModel();
         if (model == null) return;
+        UUID actorId = ActorSelectionHub.getSelectedActorId();
+        if (actorId == null) {
+            lastError = ActorPathEditAvailability.text("gui.director.actor.path.need_actor",
+                    "Select an actor before applying a path.");
+            return;
+        }
+        Object previousSelection = model.getSelectedItems().isEmpty() ? null : model.getSelectedItems().getFirst();
         try {
-            var track = com.director.ui.actor.pose.ActorAnimationAssetEditing.resolveActorTrack(model, ActorSelectionHub.getSelectedActorId());
+            var track = com.director.ui.actor.pose.ActorAnimationAssetEditing.resolveActorTrack(model, actorId);
+            // Editing an existing instance route on this actor: commit geometry only.
+            if (editingClip != null && editingClip.getTimelineClip() != null
+                    && editingClip.getTimelineClip().getParentTrack() == track) {
+                if (!syncDraftToStorage()) return;
+                lastError = "";
+                model.selectItem(editingClip.getTimelineClip(), false);
+                return;
+            }
             var sourcePath = editingLibraryPathId == null ? null : ActorPathLibraryManager.getPath(editingLibraryPathId);
             if (editingLibraryPathId != null && sourcePath == null) {
                 throw new IllegalStateException("The selected library path no longer exists.");
             }
+            if (editingLibraryPathId != null && !syncDraftToStorage() && editingTarget != null) return;
             String name = sourcePath != null ? sourcePath.getName()
                     : editingClip != null ? editingClip.getName() : "Actor route";
             var wrapper = ActorPathEditing.attach(model, track, getWaypointVectors(), interpolationMode, name, editingLibraryPathId);
@@ -556,7 +613,55 @@ public final class ActorPathController {
         } catch (IllegalArgumentException | IllegalStateException failure) {
             lastError = failure.getMessage();
             LOGGER.warn("[ActorPath] {}", failure.getMessage());
+            // Keep prior selection on failure — do not invent a success focus.
+            if (previousSelection != null) {
+                try { model.selectItem(previousSelection, false); } catch (RuntimeException ignored) {}
+            }
         }
+    }
+
+    /** Arm insert-from-hover; next left-click on the path inserts instead of selecting. */
+    public void armInsertAnchor() {
+        if (!canInsertAnchor()) return;
+        insertArmed = true;
+        updateAnchorHoverAndInsertPreview();
+        if (insertPreview == null) {
+            insertPreview = ActorPathAnchorInsert.midpointAfter(getWaypointVectors(), selectedAnchorIndex);
+        }
+    }
+
+    /** Insert at the current preview, or the midpoint after the selected anchor. */
+    public boolean insertSelectedOrPreviewAnchor() {
+        if (!canInsertAnchor()) return false;
+        ActorPathAnchorInsert.Site site = insertPreview;
+        if (site == null) site = ActorPathAnchorInsert.midpointAfter(getWaypointVectors(), selectedAnchorIndex);
+        return insertAnchor(site);
+    }
+
+    public boolean insertAnchor(ActorPathAnchorInsert.Site site) {
+        cancelAnchorDrag();
+        if (!canInsertAnchor() || site == null || site.position() == null || !site.position().isFinite()) return false;
+        int index = site.insertIndex();
+        if (index < 1 || index > pathPoints.size()) return false;
+        if (pathPoints.size() >= MAX_PATH_POINTS) return false;
+        Vec3d pos = new Vec3d(site.position().x, site.position().y, site.position().z);
+        pathPoints.add(index, pos);
+        drawing = true;
+        selectedAnchorIndex = index;
+        insertArmed = false;
+        insertPreview = null;
+        if (active && MinecraftClient.getInstance() != null && MinecraftClient.getInstance().world != null) {
+            showGizmoForAnchor(selectedAnchorIndex);
+        }
+        syncDraftToStorage();
+        return true;
+    }
+
+    public void cancelPathEdit() {
+        cancelAnchorDrag();
+        cancelGroundStroke();
+        beginNewDraft();
+        lastError = "";
     }
 
     private void handleRightClick() {
@@ -569,6 +674,11 @@ public final class ActorPathController {
     private void handleLeftClick() {
         DirectorInputSystem.ImGuiRay ray = DirectorInputSystem.computeImGuiRay();
         if (ray == null) {
+            return;
+        }
+
+        if (insertArmed && insertPreview != null) {
+            insertAnchor(insertPreview);
             return;
         }
 
@@ -632,70 +742,84 @@ public final class ActorPathController {
 
     private void updateGroundDraw(MinecraftClient client, boolean leftDown, boolean rightDown) {
         if (rightDown && !lastRightMouseDown) {
-            endGroundStroke(false);
+            cancelGroundStroke();
             beginNewDraft();
             lastError = "";
             return;
         }
         if (isEditingLocked()) {
-            if (groundStrokeActive) endGroundStroke(false);
+            if (groundStroke.isActive()) cancelGroundStroke();
             return;
         }
         if (leftDown && !lastLeftMouseDown && !GizmoManager.get().isHot()) {
-            groundStrokeActive = true;
-            groundStrokeMoved = false;
-            groundStrokeOrigin = null;
-            Vec3d first = sampleGroundUnderCursor();
-            if (first != null) {
-                groundStrokeOrigin = first;
-                appendGroundPoint(first);
+            groundStroke.press(pathPoints, sampleGroundUnderCursor());
+        } else if (leftDown && groundStroke.isActive()) {
+            if (groundStroke.move(pathPoints, sampleGroundUnderCursor(),
+                    GROUND_STROKE_MOVE_SQ, MIN_SAMPLE_DISTANCE_SQ, MAX_PATH_POINTS)) {
+                drawing = !pathPoints.isEmpty();
+                selectedAnchorIndex = pathPoints.isEmpty() ? -1 : pathPoints.size() - 1;
+                clearGizmo();
             }
-        } else if (leftDown && groundStrokeActive) {
-            Vec3d sample = sampleGroundUnderCursor();
-            if (sample != null) {
-                if (groundStrokeOrigin != null
-                        && sample.squaredDistanceTo(groundStrokeOrigin) >= GROUND_STROKE_MOVE_SQ) {
-                    groundStrokeMoved = true;
-                }
-                appendGroundPoint(sample);
-            }
-        } else if (!leftDown && groundStrokeActive) {
-            boolean moved = groundStrokeMoved;
-            endGroundStroke(true);
-            if (!moved) {
-                // Click without drag: select nearest anchor for later ANCHOR edits.
+        } else if (!leftDown && groundStroke.isActive()) {
+            var release = groundStroke.release(pathPoints);
+            if (release == ActorPathGroundStroke.Release.SELECT) {
                 DirectorInputSystem.ImGuiRay ray = DirectorInputSystem.computeImGuiRay();
                 if (ray != null) {
                     int picked = pickNearestAnchor(ray.origin(), ray.direction());
-                    if (picked >= 0) {
-                        selectedAnchorIndex = picked;
-                        // Stay in ground mode — gizmo only in ANCHOR mode.
-                    } else {
-                        clearAnchorSelection();
-                    }
+                    if (picked >= 0) selectedAnchorIndex = picked;
+                    else clearAnchorSelection();
                 }
+            } else if (release == ActorPathGroundStroke.Release.COMMIT) {
+                drawing = pathPoints.size() >= 2;
+                selectedAnchorIndex = pathPoints.isEmpty() ? -1 : pathPoints.size() - 1;
+                if (pathPoints.size() >= 2) syncDraftToStorage();
             }
         }
     }
 
-    private void endGroundStroke(boolean commit) {
-        boolean wasActive = groundStrokeActive;
-        groundStrokeActive = false;
-        groundStrokeMoved = false;
-        groundStrokeOrigin = null;
-        if (commit && wasActive && pathPoints.size() >= 2) syncDraftToStorage();
+    private void cancelGroundStroke() {
+        groundStroke.cancel(pathPoints);
+        drawing = pathPoints.size() >= 2;
     }
 
-    private void appendGroundPoint(Vec3d pos) {
-        if (pos == null || pathPoints.size() >= MAX_PATH_POINTS) return;
-        if (!pathPoints.isEmpty()) {
-            Vec3d last = pathPoints.getLast();
-            if (last.squaredDistanceTo(pos) < MIN_SAMPLE_DISTANCE_SQ) return;
+    private void updateAnchorHoverAndInsertPreview() {
+        DirectorInputSystem.ImGuiRay ray = DirectorInputSystem.computeImGuiRay();
+        if (ray == null) {
+            hoveredAnchorIndex = -1;
+            if (!insertArmed) insertPreview = null;
+            return;
         }
-        pathPoints.add(pos);
-        drawing = true;
-        selectedAnchorIndex = pathPoints.size() - 1;
-        clearGizmo();
+        hoveredAnchorIndex = pickNearestAnchor(ray.origin(), ray.direction());
+        Vec3d hint = closestPointOnRayToPath(ray);
+        if (insertArmed || hint != null) {
+            ActorPathAnchorInsert.Site site = hint == null ? null
+                    : ActorPathAnchorInsert.nearestPreferringCurve(getWaypointVectors(), interpolationMode, hint);
+            if (site != null && hint != null
+                    && hint.squaredDistanceTo(site.position().x, site.position().y, site.position().z)
+                    <= INSERT_PREVIEW_PICK_RADIUS * INSERT_PREVIEW_PICK_RADIUS) {
+                insertPreview = site;
+            } else if (!insertArmed) {
+                insertPreview = null;
+            }
+        }
+    }
+
+    private Vec3d closestPointOnRayToPath(DirectorInputSystem.ImGuiRay ray) {
+        if (pathPoints.size() < 2) return null;
+        List<Vec3d> curve = ActorRouteSampler.sampleCurvePositions(getWaypointVectors(), interpolationMode);
+        Vec3d best = null;
+        double bestDist = INSERT_PREVIEW_PICK_RADIUS;
+        for (Vec3d point : curve) {
+            double t = point.subtract(ray.origin()).dotProduct(ray.direction());
+            if (t < 0) continue;
+            Vec3d onRay = ray.origin().add(ray.direction().multiply(t));
+            double d = onRay.distanceTo(point);
+            if (d < bestDist) {
+                bestDist = d;
+                best = point;
+            }
+        }
+        return best;
     }
 
     private Vec3d sampleGroundUnderCursor() {
@@ -760,8 +884,9 @@ public final class ActorPathController {
 
     private void beginNewDraft() {
         cancelAnchorDrag();
-        endGroundStroke(false);
-        pathPoints.clear(); drawing = false; selectedAnchorIndex = -1;
+        cancelGroundStroke();
+        pathPoints.clear(); drawing = false; selectedAnchorIndex = -1; hoveredAnchorIndex = -1;
+        insertArmed = false; insertPreview = null;
         editingLibraryPathId = null; editingClip = null; editingTarget = null; editingLibrary = null;
         clearGizmo();
     }
@@ -1025,9 +1150,13 @@ public final class ActorPathController {
     }
 
     private void resetState() {
+        groundStroke.cancel(null); // discard stroke without restoring into a cleared list
         pathPoints.clear();
         drawing = false;
         selectedAnchorIndex = -1;
+        hoveredAnchorIndex = -1;
+        insertArmed = false;
+        insertPreview = null;
         editingLibraryPathId = null;
         editingClip = null;
         editingTarget = null; editingLibrary = null;
@@ -1042,9 +1171,10 @@ public final class ActorPathController {
         lastRightMouseDown = false;
         lastDeleteDown = false;
         lastEscapeDown = false;
-        groundStrokeActive = false;
-        groundStrokeMoved = false;
-        groundStrokeOrigin = null;
+        if (groundStroke.isActive()) groundStroke.cancel(pathPoints);
+        hoveredAnchorIndex = -1;
+        insertArmed = false;
+        insertPreview = null;
     }
 
     private static Box anchorBox(Vec3d pos) {
@@ -1076,8 +1206,11 @@ public final class ActorPathController {
     }
 
     private boolean isEditingLocked() {
+        if (!DirectorServices.isInitialized()) return false;
         var model = DirectorServices.get().containerTimeline().getTimelineModel();
-        return model == null || model.isPlaying() || model.isScrubbing()
+        // Unbound drafts may be edited without a timeline; bound targets require a current model.
+        if (model == null) return editingTarget != null;
+        return model.isPlaying() || model.isScrubbing()
                 || editingTarget != null && !isTargetCurrent();
     }
 
