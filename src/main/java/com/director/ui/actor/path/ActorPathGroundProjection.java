@@ -78,7 +78,11 @@ public final class ActorPathGroundProjection {
         return ActorPathEditAvailability.text("gui.director.actor.path." + key, fallback);
     }
 
-    /** Walk each LINEAR chord with the same standability rules GroundRoute uses. */
+    /**
+     * Walk each LINEAR chord with GroundRoute.Terrain rules.
+     * Reaching the endpoint is not enough: reprojected samples must stay close to the authored chords
+     * (GroundRoute may snap intermediate feet Y).
+     */
     static boolean linearAnchorsPassTerrain(List<Vector3f> anchors, GroundRoute.Terrain terrain) {
         if (anchors == null || anchors.size() < 2 || terrain == null) return false;
         List<Vec3d> poly = new ArrayList<>(anchors.size());
@@ -88,11 +92,44 @@ public final class ActorPathGroundProjection {
         }
         GroundRoute check = GroundRoute.compile(poly, terrain);
         if (!check.valid() || check.points().size() < 2) return false;
-        // Truncation mid-chord means a simplified segment skipped impassable ground.
+        if (check.warning() != null && !check.warning().isEmpty()) return false;
         Vec3d expectedEnd = poly.getLast();
         Vec3d actualEnd = check.points().getLast();
-        return expectedEnd.squaredDistanceTo(actualEnd) <= 0.25
-                && (check.warning() == null || check.warning().isEmpty());
+        if (expectedEnd.squaredDistanceTo(actualEnd) > 0.25) return false;
+        return reprojectedStaysOnChords(poly, check.points());
+    }
+
+    /** Max vertical snap / lateral drift allowed vs authored LINEAR chords. */
+    private static final double CHORD_Y_SLACK = 0.55;
+    private static final double CHORD_XZ_SLACK_SQ = 0.36;
+
+    static boolean reprojectedStaysOnChords(List<Vec3d> authored, List<Vec3d> reprojected) {
+        if (authored == null || reprojected == null || authored.size() < 2 || reprojected.isEmpty()) return false;
+        for (Vec3d sample : reprojected) {
+            if (!pointNearAuthoredPolyline(authored, sample)) return false;
+        }
+        return true;
+    }
+
+    private static boolean pointNearAuthoredPolyline(List<Vec3d> authored, Vec3d sample) {
+        double bestY = Double.POSITIVE_INFINITY;
+        double bestXz = Double.POSITIVE_INFINITY;
+        for (int i = 0; i < authored.size() - 1; i++) {
+            Vec3d a = authored.get(i);
+            Vec3d b = authored.get(i + 1);
+            Vec3d ab = b.subtract(a);
+            double lenSq = ab.x * ab.x + ab.z * ab.z;
+            double t = lenSq < 1e-12 ? 0d : Math.clamp(((sample.x - a.x) * ab.x + (sample.z - a.z) * ab.z) / lenSq, 0d, 1d);
+            double x = a.x + ab.x * t;
+            double y = a.y + (b.y - a.y) * t;
+            double z = a.z + ab.z * t;
+            double xz = (sample.x - x) * (sample.x - x) + (sample.z - z) * (sample.z - z);
+            double dy = Math.abs(sample.y - y);
+            if (xz < bestXz) bestXz = xz;
+            if (dy < bestY) bestY = dy;
+            if (xz <= CHORD_XZ_SLACK_SQ && dy <= CHORD_Y_SLACK) return true;
+        }
+        return bestXz <= CHORD_XZ_SLACK_SQ && bestY <= CHORD_Y_SLACK;
     }
 
     /** Snap feet Y at (x,z) near referenceY for authoring place/draw. */

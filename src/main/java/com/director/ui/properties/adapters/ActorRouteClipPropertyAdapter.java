@@ -2,6 +2,7 @@ package com.director.ui.properties.adapters;
 
 import com.director.i18n.ActorPropertyAdapterI18n;
 import com.director.i18n.DirectorLang;
+import com.director.ui.feedback.InlineNotice;
 import com.director.ui.properties.IPropertyAdapter;
 import com.director.ui.properties.PropertyRow;
 import com.director.ui.properties.Card;
@@ -61,7 +62,7 @@ public final class ActorRouteClipPropertyAdapter implements IPropertyAdapter<Act
         var owner = source.getTimelineClip() == null ? null : source.getTimelineClip().getParentTrack();
         ImGui.textWrapped(ActorPropertyAdapterI18n.tr("gui.director.actor.movement.route_source"));
         if (model != null && com.director.ui.actor.pose.ActorMovementSource.transformOverridesRoute(owner, model.getCurrentTime()))
-            com.director.ui.feedback.InlineNotice.draw(com.director.ui.feedback.InlineNotice.Level.WARNING, ActorPropertyAdapterI18n.tr("gui.director.actor.movement.route_conflict"));
+            InlineNotice.draw(InlineNotice.Level.WARNING, ActorPropertyAdapterI18n.tr("gui.director.actor.movement.route_conflict"));
         int frame = ImGui.getFrameCount();
         if (session != null && (frame != lastFrame + 1 || !session.isCurrent(model, source))) {
             session.cancel(); session = null;
@@ -109,17 +110,45 @@ public final class ActorRouteClipPropertyAdapter implements IPropertyAdapter<Act
         UITheme.title(getAdapterName());
         float curveLen = com.director.ui.actor.path.ActorRouteMotionParams.curveLength(clip);
         boolean once = clip.getLoopMode() == ActorRouteClip.LoopMode.ONCE;
+        float avgSpeed = com.director.ui.actor.path.ActorRouteMotionParams.averageSpeed(clip, curveLen);
 
         if (Card.begin("actor_route_clip.section_asset", ActorPropertyAdapterI18n.tr("gui.director.actor.route.section_asset"))) {
-            var bound = source.getSourcePathId() == null ? null
-                    : com.director.actor.path.ActorPathLibraryManager.getPath(source.getSourcePathId());
-            ImGui.textWrapped(ActorPropertyAdapterI18n.tr(bound == null
-                    ? "gui.director.actor.route.ownership_independent"
-                    : "gui.director.actor.route.ownership_shared"));
-            if (bound != null) ImGui.textWrapped(bound.getName());
+            java.util.UUID sourcePathId = source.getSourcePathId();
+            var bound = sourcePathId == null ? null
+                    : com.director.actor.path.ActorPathLibraryManager.getPath(sourcePathId);
+            if (sourcePathId != null && bound == null) {
+                ImGui.textWrapped(ActorPropertyAdapterI18n.tr("gui.director.actor.route.ownership_missing"));
+            } else {
+                ImGui.textWrapped(ActorPropertyAdapterI18n.tr(bound == null
+                        ? "gui.director.actor.route.ownership_independent"
+                        : "gui.director.actor.route.ownership_shared"));
+                if (bound != null) ImGui.textWrapped(bound.getName());
+            }
             ImGui.text(ActorPropertyAdapterI18n.tr("gui.director.actor.route.curve_length_fmt", curveLen));
             ImGui.text(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.WAYPOINT_COUNT_FMT,
                     clip.getWaypoints().size()));
+            boolean canEditAsset = model != null && !model.isPlaying() && !model.isScrubbing()
+                    && owner != null && !owner.isLocked() && !owner.isMuted() && !source.isMuted();
+            if (ImGui.button(ActorPropertyAdapterI18n.tr("gui.director.actor.route.edit_path") + "##routeEditPath")) {
+                String openError = openPathEditor(source);
+                if (!openError.isEmpty()) durationError = openError;
+            }
+            if (bound != null) {
+                ImGui.sameLine();
+                ImGui.beginDisabled(!canEditAsset);
+                if (ImGui.button(ActorPropertyAdapterI18n.tr("gui.director.actor.route.make_independent")
+                        + "##routeMakeIndependent")) {
+                    try {
+                        if (session != null) { session.cancel(); session = null; }
+                        com.director.ui.actor.path.ActorPathEditing.makeIndependent(model, owner, source);
+                        durationError = "";
+                        error = "";
+                    } catch (RuntimeException failure) {
+                        durationError = failure.getMessage() == null ? "" : failure.getMessage();
+                    }
+                }
+                ImGui.endDisabled();
+            }
         }
         Card.end();
 
@@ -132,6 +161,7 @@ public final class ActorRouteClipPropertyAdapter implements IPropertyAdapter<Act
             }
             observe("loop");
             once = clip.getLoopMode() == ActorRouteClip.LoopMode.ONCE;
+            avgSpeed = com.director.ui.actor.path.ActorRouteMotionParams.averageSpeed(clip, curveLen);
 
             if (once) {
                 PropertyRow.field(ActorPropertyAdapterI18n.tr("gui.director.actor.route.control_mode"));
@@ -146,32 +176,37 @@ public final class ActorRouteClipPropertyAdapter implements IPropertyAdapter<Act
                 }
                 // Switching control mode is UI-only — do not observe/commit.
 
-                float avg = com.director.ui.actor.path.ActorRouteMotionParams.averageSpeed(clip);
                 float sourceDur = com.director.ui.actor.path.ActorRouteMotionParams.sourceLength(clip);
                 if (controlMode == com.director.ui.actor.path.ActorRouteMotionParams.ControlMode.BY_DURATION) {
                     imgui.type.ImFloat duration = new imgui.type.ImFloat(sourceDur);
                     PropertyRow.field(ActorPropertyAdapterI18n.tr("gui.director.actor.route.source_duration"));
                     if (ImGui.dragFloat("##routeSourceDuration", duration.getData(), 0.05f, 0.1f, 10000f, "%.2f s",
                             imgui.flag.ImGuiSliderFlags.AlwaysClamp)) {
-                        if (Float.isFinite(duration.get()) && duration.get() >= .1f) {
-                            com.director.ui.actor.path.ActorRouteMotionParams.setOnceSourceDuration(clip, duration.get());
-                            durationError = "";
-                        } else {
+                        if (!com.director.ui.actor.path.ActorRouteMotionParams.setOnceSourceDuration(clip, duration.get())) {
                             durationError = ActorPropertyAdapterI18n.tr("gui.director.actor.route.invalid_duration");
+                        } else {
+                            durationError = "";
                         }
                     }
                     observe("sourceDuration");
                     ImGui.text(ActorPropertyAdapterI18n.tr("gui.director.actor.route.average_speed_fmt",
-                            com.director.ui.actor.path.ActorRouteMotionParams.averageSpeed(clip)));
+                            com.director.ui.actor.path.ActorRouteMotionParams.averageSpeed(clip, curveLen)));
                 } else {
-                    float[] speed = {avg};
+                    float[] speed = {Math.clamp(avgSpeed, 0.05f, 20f)};
                     PropertyRow.field(ActorPropertyAdapterI18n.tr("gui.director.actor.route.average_speed"));
                     if (ImGui.sliderFloat("##routeAvgSpeed", speed, 0.05f, 20.0f, "%.2f /s")) {
-                        com.director.ui.actor.path.ActorRouteMotionParams.setOnceAverageSpeed(clip, speed[0]);
+                        if (!com.director.ui.actor.path.ActorRouteMotionParams.setOnceAverageSpeed(clip, speed[0])) {
+                            durationError = ActorPropertyAdapterI18n.tr("gui.director.actor.route.invalid_speed");
+                        } else {
+                            durationError = "";
+                        }
                     }
                     observe("avgSpeed");
                     ImGui.text(ActorPropertyAdapterI18n.tr("gui.director.actor.route.source_duration_fmt",
                             com.director.ui.actor.path.ActorRouteMotionParams.sourceLength(clip)));
+                }
+                if (avgSpeed > 20f + 1e-3f) {
+                    ImGui.textWrapped(ActorPropertyAdapterI18n.tr("gui.director.actor.route.once_speed_uncapped_hint", avgSpeed));
                 }
                 ImGui.textWrapped(ActorPropertyAdapterI18n.tr("gui.director.actor.route.source_speed_hint"));
                 PropertyRow.label(ActorPropertyAdapterI18n.tr("gui.director.actor.route.smooth_travel"));
@@ -185,9 +220,10 @@ public final class ActorRouteClipPropertyAdapter implements IPropertyAdapter<Act
                     clip.setSpeed(speed[0]);
                 }
                 observe("speed");
+                ImGui.textWrapped(ActorPropertyAdapterI18n.tr("gui.director.actor.route.loop_speed_hint"));
             }
             if (!durationError.isEmpty()) {
-                com.director.ui.feedback.InlineNotice.draw(com.director.ui.feedback.InlineNotice.Level.ERROR, durationError);
+                InlineNotice.draw(InlineNotice.Level.ERROR, durationError);
             }
         }
         Card.end();
@@ -198,24 +234,24 @@ public final class ActorRouteClipPropertyAdapter implements IPropertyAdapter<Act
             PropertyRow.field(ActorPropertyAdapterI18n.tr("gui.director.actor.route.visible_duration"));
             if (ImGui.dragFloat("##routeVisibleDuration", visible.getData(), 0.05f, 0.1f, 10000f, "%.2f s",
                     imgui.flag.ImGuiSliderFlags.AlwaysClamp)) {
-                if (Float.isFinite(visible.get()) && visible.get() >= .1f
-                        && Float.isFinite(clip.getStartTime() + visible.get())) {
-                    float start = clip.getStartTime();
-                    clip.setTimeRange(start, start + visible.get());
-                    // Untrimmed ONCE: keep source clock following visible length via null stored length.
-                    if (once && clip.getStoredSourceLength() == null) {
-                        clip.setSourceClock(0f, null);
-                    }
-                    durationError = "";
-                } else {
+                if (!com.director.ui.actor.path.ActorRouteMotionParams.trimVisibleDuration(clip, visible.get())) {
                     durationError = ActorPropertyAdapterI18n.tr("gui.director.actor.route.invalid_duration");
+                } else {
+                    durationError = "";
                 }
             }
             observe("visibleDuration");
             ImGui.text(ActorPropertyAdapterI18n.tr("gui.director.actor.route.source_offset_fmt", clip.getSourceOffset()));
             if (once) {
                 ImGui.text(ActorPropertyAdapterI18n.tr("gui.director.actor.route.trim_avg_speed_fmt",
-                        com.director.ui.actor.path.ActorRouteMotionParams.averageSpeed(clip)));
+                        com.director.ui.actor.path.ActorRouteMotionParams.averageSpeed(clip, curveLen)));
+                if (com.director.ui.actor.path.ActorRouteMotionParams.isFullyPastSource(clip)) {
+                    InlineNotice.draw(InlineNotice.Level.WARNING,
+                            ActorPropertyAdapterI18n.tr("gui.director.actor.route.source_fully_past"));
+                } else if (com.director.ui.actor.path.ActorRouteMotionParams.isPartiallyPastSource(clip)) {
+                    InlineNotice.draw(InlineNotice.Level.WARNING,
+                            ActorPropertyAdapterI18n.tr("gui.director.actor.route.source_partially_past"));
+                }
             }
             ImGui.textWrapped(ActorPropertyAdapterI18n.tr("gui.director.actor.route.visible_duration_hint"));
         }
@@ -310,8 +346,35 @@ public final class ActorRouteClipPropertyAdapter implements IPropertyAdapter<Act
             } catch (RuntimeException failure) { error = failure.getMessage(); session.cancel(); }
             session = null;
         }
-        if (!error.isEmpty()) com.director.ui.feedback.InlineNotice.draw(com.director.ui.feedback.InlineNotice.Level.ERROR, error);
+        if (!error.isEmpty()) InlineNotice.draw(InlineNotice.Level.ERROR, error);
         // Commands mark the model dirty; do not trigger per-frame inspector persistence.
         return false;
+    }
+
+    private static String openPathEditor(ActorRouteClip source) {
+        var client = net.minecraft.client.MinecraftClient.getInstance();
+        if (client == null || client.world == null)
+            return ActorPropertyAdapterI18n.tr("gui.director.actor.path.tool_inactive");
+        var tools = com.director.ui.tools.ToolRegistry.get();
+        tools.initializeIfNeeded();
+        var controller = com.director.ui.actor.path.ActorPathController.getInstance();
+        if (!tools.activate(com.director.ui.tools.ToolRegistry.ACTOR_PATH_TOOL_ID) || !controller.isActive())
+            return ActorPropertyAdapterI18n.tr("gui.director.actor.path.tool_inactive");
+        if (source.getSourcePathId() != null) {
+            controller.loadPathForEditing(source.getSourcePathId());
+            if (!source.getSourcePathId().equals(controller.getEditingLibraryPathId())) {
+                String reason = controller.getLastError();
+                return reason == null || reason.isEmpty()
+                        ? ActorPropertyAdapterI18n.tr("gui.director.actor.path_movement.missing") : reason;
+            }
+            return "";
+        }
+        var wrapper = source.getTimelineClip();
+        if (wrapper != null) {
+            var model = com.director.core.DirectorServices.get().containerTimeline().getTimelineModel();
+            if (model != null) model.selectItem(wrapper, false);
+        }
+        controller.activate();
+        return "";
     }
 }

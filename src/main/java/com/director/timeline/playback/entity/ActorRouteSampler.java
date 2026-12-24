@@ -76,8 +76,13 @@ public final class ActorRouteSampler {
         for (int i = 0; i < waypoints.size() - 1; i++) {
             List<Vec3d> segment = sampleControlSegment(waypoints, resolved, i);
             for (int s = 0; s < segment.size(); s++) {
-                if (i > 0 && s == 0) continue; // skip duplicate join
                 Vec3d v = segment.get(s);
+                if (i > 0 && s == 0) {
+                    // Shared join belongs to both intervals at the same arc (no double-count travel).
+                    out.add(new SegmentSample(v, i, arc));
+                    previous = v;
+                    continue;
+                }
                 if (previous != null) arc += (float) previous.distanceTo(v);
                 out.add(new SegmentSample(v, i, arc));
                 previous = v;

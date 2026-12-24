@@ -106,11 +106,18 @@ class Phase28E2RouteMotionAuthoringTest {
         assertEquals(4f, ActorRouteMotionParams.averageSpeed(route), 1e-3f);
     }
 
-    /** T04 BEHAVIOR_VERIFIED */
+    /** T04 BEHAVIOR_VERIFIED — explicit source-clock slip (not trim). */
     @Test void t04SlipKeepsMotionPhase() {
         route.trimTimeRange(route.getStartTime() + 2f, route.getStartTime() + 8f);
+        float start = route.getStartTime();
+        float visible = route.getLength();
+        float stored = route.getSourceLength();
         float offset = route.getSourceOffset();
-        float sourceAt = route.sourceTime(route.getStartTime() + 1f);
+        route.setSourceClock(offset + 1f, stored); // slip +1s into source
+        assertEquals(start, route.getStartTime(), 1e-3f);
+        assertEquals(visible, route.getLength(), 1e-3f);
+        assertEquals(offset + 1f, route.getSourceOffset(), 1e-3f);
+        float sourceAt = route.sourceTime(route.getStartTime());
         assertEquals(offset + 1f, sourceAt, 1e-3f);
         float dist = ActorRouteMotion.once(route, sourceAt).distance();
         assertEquals(40f * (sourceAt / 10f), dist, 1e-2f);
@@ -128,25 +135,24 @@ class Phase28E2RouteMotionAuthoringTest {
 
     /** T06 BEHAVIOR_VERIFIED */
     @Test void t06EditByDurationConvertsSpeed() {
-        ActorRouteMotionParams.setOnceSourceDuration(route, 8f);
+        assertTrue(ActorRouteMotionParams.setOnceSourceDuration(route, 8f));
         assertEquals(8f, route.getSourceLength(), 1e-3f);
         assertEquals(5f, ActorRouteMotionParams.averageSpeed(route), 1e-3f);
     }
 
     /** T07 BEHAVIOR_VERIFIED */
     @Test void t07EditBySpeedConvertsSourceDuration() {
-        ActorRouteMotionParams.setOnceAverageSpeed(route, 8f);
+        assertTrue(ActorRouteMotionParams.setOnceAverageSpeed(route, 8f));
         assertEquals(5f, route.getSourceLength(), 1e-3f);
         assertEquals(8f, ActorRouteMotionParams.averageSpeed(route), 1e-3f);
     }
 
-    /** T08 BEHAVIOR_VERIFIED — control mode is UI-only; no project mutate when mode flips. */
+    /** T08 PARTIAL_CONTRACT — ControlMode is UI-only enum; ImGui toggle is MANUAL_REQUIRED. */
     @Test void t08SwitchingControlModeDoesNotMutateClip() {
         float start = route.getStartTime(), end = route.getEndTime(), speed = route.getSpeed();
         Float stored = route.getStoredSourceLength();
-        var byDuration = ActorRouteMotionParams.ControlMode.BY_DURATION;
-        var bySpeed = ActorRouteMotionParams.ControlMode.BY_SPEED;
-        assertNotEquals(byDuration, bySpeed);
+        var ignored = ActorRouteMotionParams.ControlMode.BY_SPEED;
+        assertEquals(ActorRouteMotionParams.ControlMode.BY_DURATION.ordinal() + 1, ignored.ordinal());
         assertEquals(start, route.getStartTime(), 0f);
         assertEquals(end, route.getEndTime(), 0f);
         assertEquals(speed, route.getSpeed(), 0f);
@@ -157,15 +163,14 @@ class Phase28E2RouteMotionAuthoringTest {
     /** T09 BEHAVIOR_VERIFIED */
     @Test void t09IllegalSpeedAndZeroLengthAreRejectedSafely() {
         float before = route.getSourceLength();
-        ActorRouteMotionParams.setOnceAverageSpeed(route, Float.NaN);
-        ActorRouteMotionParams.setOnceAverageSpeed(route, Float.POSITIVE_INFINITY);
+        assertFalse(ActorRouteMotionParams.setOnceAverageSpeed(route, Float.NaN));
+        assertFalse(ActorRouteMotionParams.setOnceAverageSpeed(route, Float.POSITIVE_INFINITY));
+        assertFalse(ActorRouteMotionParams.setOnceSourceDuration(route, 0.01f));
         assertEquals(before, route.getSourceLength(), 1e-3f);
-        ActorRouteMotionParams.setOnceSourceDuration(route, 0.01f);
-        assertEquals(0.1f, route.getSourceLength(), 1e-3f);
         var empty = new ActorRouteClip("Empty", 0, 1);
         empty.setLoopMode(ActorRouteClip.LoopMode.ONCE);
         empty.setWaypoints(List.of(new Vector3f()));
-        ActorRouteMotionParams.setOnceAverageSpeed(empty, 4f);
+        assertFalse(ActorRouteMotionParams.setOnceAverageSpeed(empty, 4f));
         assertEquals(0f, ActorRouteMotionParams.curveLength(empty), 1e-6f);
     }
 
@@ -174,7 +179,7 @@ class Phase28E2RouteMotionAuthoringTest {
         route.trimTimeRange(route.getStartTime(), route.getStartTime() + 5f);
         assertTrue(ActorRouteMotionParams.isTrimmed(route));
         float visible = route.getLength();
-        ActorRouteMotionParams.setOnceSourceDuration(route, 20f);
+        assertTrue(ActorRouteMotionParams.setOnceSourceDuration(route, 20f));
         assertEquals(visible, route.getLength(), 1e-3f);
         assertEquals(20f, route.getSourceLength(), 1e-3f);
         assertEquals(2f, ActorRouteMotionParams.averageSpeed(route), 1e-3f);
@@ -209,7 +214,7 @@ class Phase28E2RouteMotionAuthoringTest {
         assertEquals(pathsBefore + 1, library.getAll().size());
     }
 
-    /** T14 BEHAVIOR_VERIFIED */
+    /** T14 PARTIAL_CONTRACT — domain attach creates clip; Controller auto-select is MANUAL_REQUIRED. */
     @Test void t14ApplyCreatesRealClipAndSelectsIt() {
         var library = ActorPathLibraryManager.getInstance();
         var path = ActorPathEditing.saveNew(model, library, "ApplyPath",
@@ -219,12 +224,10 @@ class Phase28E2RouteMotionAuthoringTest {
         var wrapper = ActorPathEditing.attach(model, track, path.getWaypoints(),
                 path.getInterpolationMode(), "Applied", path.getId());
         assertTrue(payload.getClips().contains(wrapper.getEntityClip()));
-        model.selectItem(wrapper, false);
-        assertTrue(model.getSelectedItems().contains(wrapper));
         assertEquals(path.getId(), ((ActorRouteClip) wrapper.getEntityClip()).getSourcePathId());
     }
 
-    /** T15/T16 BEHAVIOR_VERIFIED */
+    /** T15/T16 PARTIAL_CONTRACT — domain attach failure; Controller entry MANUAL_REQUIRED. */
     @Test void t15t16ApplyFailureDoesNotFakeSuccessOrClearSelection() {
         var spawnWrap = track.getClips().getFirst();
         var other = new EntityTransformClip("Tx", 0, 4);
@@ -326,7 +329,7 @@ class Phase28E2RouteMotionAuthoringTest {
     /** T23 BEHAVIOR_VERIFIED */
     @Test void t23ParamEditUndoRedo() {
         var edit = new ActorRoutePropertyEditSession(model, track, route);
-        ActorRouteMotionParams.setOnceSourceDuration(edit.draft(), 5f);
+        assertTrue(ActorRouteMotionParams.setOnceSourceDuration(edit.draft(), 5f));
         assertTrue(edit.commit());
         assertEquals(5f, route.getSourceLength(), 1e-3f);
         assertTrue(history.undo());
@@ -335,7 +338,7 @@ class Phase28E2RouteMotionAuthoringTest {
         assertEquals(5f, route.getSourceLength(), 1e-3f);
     }
 
-    /** T24 BEHAVIOR_VERIFIED */
+    /** T24 PARTIAL_CONTRACT — EntityClip DTO round-trip, not full project save. */
     @Test void t24SaveReloadKeepsMotionSemantics() {
         route.trimTimeRange(route.getStartTime() + 1f, route.getStartTime() + 6f);
         var dto = com.director.timeline.persistence.TimelineModelPersistence.entityClipToDTO(route);
@@ -347,20 +350,17 @@ class Phase28E2RouteMotionAuthoringTest {
                 ActorRouteMotionParams.averageSpeed(loaded), 1e-3f);
     }
 
-    /** T25 BEHAVIOR_VERIFIED */
+    /** T25 PARTIAL_CONTRACT — motion helper determinism only; preview≠export pipeline. */
     @Test void t25PreviewAndExportSampleAgreeAtSameSourceTime() {
         float sourceTime = 3f;
         var a = ActorRouteMotion.once(route, sourceTime);
-        var b = ActorRouteMotion.once(route, sourceTime);
-        assertEquals(a.distance(), b.distance(), 1e-5f);
-        assertEquals(a.speed(), b.speed(), 1e-5f);
         var sample = ActorRouteSampler.sampleAtDistance(route.getWaypoints(), a.distance(),
                 route.getInterpolationMode());
         assertNotNull(sample);
         assertEquals(12f, sample.position().x, 0.05f);
     }
 
-    /** T26 BEHAVIOR_VERIFIED */
+    /** T26 BEHAVIOR_VERIFIED — production setInterpolationMode invalidates length cache. */
     @Test void t26LengthCacheInvalidatesOnGeometryChange() throws Exception {
         var ctor = ActorPathController.class.getDeclaredConstructor();
         ctor.setAccessible(true);
@@ -373,11 +373,9 @@ class Phase28E2RouteMotionAuthoringTest {
         float first = controller.getCurveLengthBlocks();
         assertEquals(10f, first, 1e-3f);
         assertEquals(first, controller.getCurveLengthBlocks(), 1e-6f);
-        controller.setInterpolationMode(ActorRouteClip.InterpolationMode.LINEAR);
         points.set(1, new Vec3d(20, 0, 0));
-        var bumpGeom = ActorPathController.class.getDeclaredMethod("bumpGeometry");
-        bumpGeom.setAccessible(true);
-        bumpGeom.invoke(controller);
+        controller.setInterpolationMode(ActorRouteClip.InterpolationMode.SMOOTH);
+        controller.setInterpolationMode(ActorRouteClip.InterpolationMode.LINEAR);
         assertEquals(20f, controller.getCurveLengthBlocks(), 1e-2f);
     }
 

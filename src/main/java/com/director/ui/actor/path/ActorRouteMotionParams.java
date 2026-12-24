@@ -1,29 +1,52 @@
 package com.director.ui.actor.path;
 
+import com.director.actor.path.ActorPathLibraryManager;
 import com.director.timeline.model.entity.ActorRouteClip;
 import com.director.timeline.playback.entity.ActorRouteSampler;
+import org.joml.Vector3f;
+
+import java.util.List;
+import java.util.UUID;
 
 /**
  * Single authority helpers for route motion authoring UI.
  * ONCE average speed uses curve length / {@link ActorRouteClip#getSourceLength()}, never visible length.
+ * LOOP / PING_PONG use authored {@link ActorRouteClip#getSpeed()}.
  */
 public final class ActorRouteMotionParams {
     public enum ControlMode { BY_DURATION, BY_SPEED }
+
+    private static final float MIN_DURATION = 0.1f;
+    private static final float MIN_SPEED = 0.05f;
+    private static final float MAX_AUTHORED_SPEED = 20f;
+
+    /** Soft per-clip length memo — invalidated when geometry signature changes. Not a global cache. */
+    private static ActorRouteClip lengthClip;
+    private static int lengthSignature;
+    private static float lengthValue;
 
     private ActorRouteMotionParams() {}
 
     public static float curveLength(ActorRouteClip clip) {
         if (clip == null || clip.getWaypoints().size() < 2) return 0f;
-        return ActorRouteSampler.computeCurveLength(clip.getWaypoints(), clip.getInterpolationMode());
+        int signature = geometrySignature(clip);
+        if (clip == lengthClip && signature == lengthSignature) return lengthValue;
+        lengthClip = clip;
+        lengthSignature = signature;
+        lengthValue = ActorRouteSampler.computeCurveLength(clip.getWaypoints(), clip.getInterpolationMode());
+        return lengthValue;
     }
 
     /** Average travel rate for ONCE (source clock). LOOP/PING_PONG use authored speed. */
     public static float averageSpeed(ActorRouteClip clip) {
+        return averageSpeed(clip, curveLength(clip));
+    }
+
+    public static float averageSpeed(ActorRouteClip clip, float curveLengthBlocks) {
         if (clip == null) return 0f;
-        if (clip.getLoopMode() != ActorRouteClip.LoopMode.ONCE) return Math.max(0.05f, clip.getSpeed());
-        float length = curveLength(clip);
+        if (clip.getLoopMode() != ActorRouteClip.LoopMode.ONCE) return Math.max(MIN_SPEED, clip.getSpeed());
         float source = Math.max(0.0001f, clip.getSourceLength());
-        return length / source;
+        return Math.max(0f, curveLengthBlocks) / source;
     }
 
     public static float visibleLength(ActorRouteClip clip) {
@@ -46,31 +69,98 @@ public final class ActorRouteMotionParams {
     }
 
     /**
-     * Set complete ONCE source duration. Untrimmed clips also resize the visible range from start.
-     * Trimmed clips keep the visible window and only update the source clock length.
+     * True when the visible window's source phase lies entirely after the ONCE travel ends.
+     * Runtime clamps to the endpoint — legal but worth surfacing in the inspector.
      */
-    public static void setOnceSourceDuration(ActorRouteClip clip, float durationSeconds) {
-        if (clip == null || clip.getLoopMode() != ActorRouteClip.LoopMode.ONCE) return;
-        float duration = Math.max(0.1f, durationSeconds);
-        if (!Float.isFinite(duration)) return;
+    public static boolean isFullyPastSource(ActorRouteClip clip) {
+        if (clip == null || clip.getLoopMode() != ActorRouteClip.LoopMode.ONCE) return false;
+        return clip.getSourceOffset() >= clip.getSourceLength() - 1e-4f;
+    }
+
+    /** Visible window only partially overlaps the ONCE source travel. */
+    public static boolean isPartiallyPastSource(ActorRouteClip clip) {
+        if (clip == null || clip.getLoopMode() != ActorRouteClip.LoopMode.ONCE) return false;
+        float end = clip.getSourceOffset() + clip.getLength();
+        return end > clip.getSourceLength() + 1e-4f && !isFullyPastSource(clip);
+    }
+
+    /**
+     * Set complete ONCE source duration (explicit retime).
+     * Trimmed clips keep timeline placement and {@code sourceOffset}; untrimmed clips resize the visible range.
+     * @return false when input is rejected (no mutation)
+     */
+    public static boolean setOnceSourceDuration(ActorRouteClip clip, float durationSeconds) {
+        if (clip == null || clip.getLoopMode() != ActorRouteClip.LoopMode.ONCE) return false;
+        if (!Float.isFinite(durationSeconds) || durationSeconds < MIN_DURATION) return false;
         float length = curveLength(clip);
-        float speed = Math.clamp(length / duration, 0.05f, 20f);
-        clip.setSpeed(speed);
+        // Seed authored speed for LOOP/PING_PONG switches; ONCE runtime uses sourceLength.
+        float derived = length / durationSeconds;
+        if (Float.isFinite(derived) && derived > 0f) {
+            clip.setSpeed(Math.clamp(derived, MIN_SPEED, MAX_AUTHORED_SPEED));
+        }
         if (!isTrimmed(clip) || clip.getStoredSourceLength() == null) {
             clip.setSourceClock(0f, null);
-            clip.setTimeRange(clip.getStartTime(), clip.getStartTime() + duration);
+            clip.setTimeRange(clip.getStartTime(), clip.getStartTime() + durationSeconds);
         } else {
-            clip.setSourceClock(clip.getSourceOffset(), duration);
+            clip.setSourceClock(clip.getSourceOffset(), durationSeconds);
+        }
+        return true;
+    }
+
+    /**
+     * Set ONCE average speed by deriving source duration from curve length.
+     * Rejects non-finite, out-of-authored-range, and zero-length paths.
+     */
+    public static boolean setOnceAverageSpeed(ActorRouteClip clip, float blocksPerSecond) {
+        if (clip == null || clip.getLoopMode() != ActorRouteClip.LoopMode.ONCE) return false;
+        if (!Float.isFinite(blocksPerSecond) || blocksPerSecond < MIN_SPEED || blocksPerSecond > MAX_AUTHORED_SPEED)
+            return false;
+        float length = curveLength(clip);
+        if (!(length > 1e-6f)) return false;
+        return setOnceSourceDuration(clip, length / blocksPerSecond);
+    }
+
+    /**
+     * Visible-duration edit using existing Trim semantics (preserves source clock length).
+     * Right-edge style: keep start, change end.
+     */
+    public static boolean trimVisibleDuration(ActorRouteClip clip, float visibleSeconds) {
+        if (clip == null || !Float.isFinite(visibleSeconds) || visibleSeconds < MIN_DURATION) return false;
+        float start = clip.getStartTime();
+        float end = start + visibleSeconds;
+        if (!Float.isFinite(end) || end <= start) return false;
+        try {
+            clip.trimTimeRange(start, end);
+            return true;
+        } catch (IllegalArgumentException rejected) {
+            return false;
         }
     }
 
-    /** Set ONCE average speed by deriving source duration from curve length. */
-    public static void setOnceAverageSpeed(ActorRouteClip clip, float blocksPerSecond) {
-        if (clip == null || clip.getLoopMode() != ActorRouteClip.LoopMode.ONCE) return;
-        if (!Float.isFinite(blocksPerSecond)) return;
-        float speed = Math.clamp(blocksPerSecond, 0.05f, 20f);
-        float length = curveLength(clip);
-        if (!(length > 1e-6f)) return;
-        setOnceSourceDuration(clip, length / speed);
+    static void invalidateLengthCache() {
+        lengthClip = null;
+        lengthSignature = 0;
+        lengthValue = 0f;
+    }
+
+    private static int geometrySignature(ActorRouteClip clip) {
+        List<Vector3f> waypoints = clip.getWaypoints();
+        int hash = waypoints.size() * 31 + clip.getInterpolationMode().ordinal();
+        UUID sourceId = clip.getSourcePathId();
+        if (sourceId != null) {
+            hash = hash * 31 + sourceId.hashCode();
+            hash = hash * 31 + Long.hashCode(ActorPathLibraryManager.getInstance().geometryRevision());
+        }
+        if (!waypoints.isEmpty()) {
+            Vector3f first = waypoints.getFirst();
+            Vector3f last = waypoints.getLast();
+            hash = hash * 31 + Float.hashCode(first.x) + Float.hashCode(first.y) + Float.hashCode(first.z);
+            hash = hash * 31 + Float.hashCode(last.x) + Float.hashCode(last.y) + Float.hashCode(last.z);
+            if (waypoints.size() > 2) {
+                Vector3f mid = waypoints.get(waypoints.size() / 2);
+                hash = hash * 31 + Float.hashCode(mid.x) + Float.hashCode(mid.y) + Float.hashCode(mid.z);
+            }
+        }
+        return hash;
     }
 }

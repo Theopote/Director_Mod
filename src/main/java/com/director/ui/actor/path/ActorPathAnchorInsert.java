@@ -5,6 +5,7 @@ import com.director.timeline.playback.entity.ActorRouteSampler;
 import net.minecraft.util.math.Vec3d;
 import org.joml.Vector3f;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /** Pure geometry for inserting a control point onto an authored path. */
@@ -63,35 +64,21 @@ public final class ActorPathAnchorInsert {
         }
         List<ActorRouteSampler.SegmentSample> tagged =
                 ActorRouteSampler.sampleCurveWithSegments(controls, mode);
-        float segStart = Float.NaN, segEnd = Float.NaN;
-        for (var sample : tagged) {
-            if (sample.segmentIndex() != i) continue;
-            if (!Float.isFinite(segStart)) segStart = sample.arcFromStart();
-            segEnd = sample.arcFromStart();
-        }
-        if (!Float.isFinite(segStart) || !(segEnd > segStart + MIN_EDGE)) {
+        List<ActorRouteSampler.SegmentSample> interval = samplesForSegment(tagged, i);
+        if (interval.size() < 2) {
             return nearestOnControlPolyline(controls,
                     new Vec3d(controls.get(i).x, controls.get(i).y, controls.get(i).z));
         }
-        float midArc = (segStart + segEnd) * 0.5f;
-        ActorRouteSampler.SegmentSample best = null;
-        float bestDelta = Float.POSITIVE_INFINITY;
-        for (var sample : tagged) {
-            if (sample.segmentIndex() != i) continue;
-            float d = Math.abs(sample.arcFromStart() - midArc);
-            if (d < bestDelta) {
-                bestDelta = d;
-                best = sample;
-            }
-        }
-        if (best == null) return null;
-        Vector3f pos = new Vector3f((float) best.position().x, (float) best.position().y, (float) best.position().z);
-        return pos.isFinite() ? new Site(i + 1, pos) : null;
+        float segStart = interval.getFirst().arcFromStart();
+        float segEnd = interval.getLast().arcFromStart();
+        if (!(segEnd > segStart + MIN_EDGE)) return null;
+        Vector3f pos = interpolateAtArc(interval, (segStart + segEnd) * 0.5f);
+        return pos != null && pos.isFinite() ? new Site(i + 1, pos) : null;
     }
 
     /**
-     * LINEAR: control polyline. SMOOTH / CATMULL_ROM: position on the tagged sampled curve;
-     * insert index comes from the sample's control interval (not spatial nearest-control remapping).
+     * LINEAR: control polyline. SMOOTH / CATMULL_ROM: project onto tagged sample chords within
+     * the owning control interval (not discrete nearest-sample snap).
      */
     public static Site nearestPreferringCurve(List<Vector3f> controls, ActorRouteClip.InterpolationMode mode,
                                              Vec3d worldHint) {
@@ -108,31 +95,96 @@ public final class ActorPathAnchorInsert {
                 ActorRouteSampler.sampleCurveWithSegments(controls, resolved);
         if (tagged.size() < 2) return nearestOnControlPolyline(controls, worldHint);
 
-        ActorRouteSampler.SegmentSample closest = null;
-        double best = Double.POSITIVE_INFINITY;
-        for (var sample : tagged) {
-            double d = worldHint.squaredDistanceTo(sample.position());
-            if (d < best) {
-                best = d;
-                closest = sample;
+        int bestSeg = -1;
+        double bestDist = Double.POSITIVE_INFINITY;
+        Vector3f bestPos = null;
+        for (int s = 0; s < tagged.size() - 1; s++) {
+            ActorRouteSampler.SegmentSample a = tagged.get(s);
+            ActorRouteSampler.SegmentSample b = tagged.get(s + 1);
+            if (a.segmentIndex() != b.segmentIndex()) continue;
+            Vec3d pa = a.position();
+            Vec3d pb = b.position();
+            Vec3d ab = pb.subtract(pa);
+            double lenSq = ab.lengthSquared();
+            if (lenSq < (double) MIN_EDGE * MIN_EDGE) continue;
+            Vec3d ap = worldHint.subtract(pa);
+            double t = Math.clamp(ap.dotProduct(ab) / lenSq, 0d, 1d);
+            Vec3d hit = pa.add(ab.multiply(t));
+            double dist = worldHint.squaredDistanceTo(hit);
+            if (dist < bestDist) {
+                bestDist = dist;
+                bestSeg = a.segmentIndex();
+                bestPos = new Vector3f((float) hit.x, (float) hit.y, (float) hit.z);
             }
         }
-        if (closest == null) return null;
-
-        int segment = Math.clamp(closest.segmentIndex(), 0, controls.size() - 2);
-        float segStart = Float.POSITIVE_INFINITY, segEnd = Float.NEGATIVE_INFINITY;
-        for (var sample : tagged) {
-            if (sample.segmentIndex() != segment) continue;
-            segStart = Math.min(segStart, sample.arcFromStart());
-            segEnd = Math.max(segEnd, sample.arcFromStart());
-        }
+        if (bestSeg < 0 || bestPos == null || !bestPos.isFinite()) return null;
+        bestSeg = Math.clamp(bestSeg, 0, controls.size() - 2);
+        List<ActorRouteSampler.SegmentSample> interval = samplesForSegment(tagged, bestSeg);
+        if (interval.size() < 2) return null;
+        float segStart = interval.getFirst().arcFromStart();
+        float segEnd = interval.getLast().arcFromStart();
         float span = segEnd - segStart;
         if (span > MIN_EDGE) {
-            float t = (closest.arcFromStart() - segStart) / span;
+            float arc = closestArcOnInterval(interval, worldHint);
+            float t = (arc - segStart) / span;
             if (t <= END_REJECT || t >= 1f - END_REJECT) return null;
         }
-        Vector3f pos = new Vector3f((float) closest.position().x, (float) closest.position().y,
-                (float) closest.position().z);
-        return pos.isFinite() ? new Site(segment + 1, pos) : null;
+        return new Site(bestSeg + 1, bestPos);
+    }
+
+    private static List<ActorRouteSampler.SegmentSample> samplesForSegment(
+            List<ActorRouteSampler.SegmentSample> tagged, int segment) {
+        List<ActorRouteSampler.SegmentSample> out = new ArrayList<>();
+        for (var sample : tagged) {
+            if (sample.segmentIndex() == segment) out.add(sample);
+        }
+        return out;
+    }
+
+    private static Vector3f interpolateAtArc(List<ActorRouteSampler.SegmentSample> interval, float arc) {
+        if (interval.isEmpty()) return null;
+        if (arc <= interval.getFirst().arcFromStart()) {
+            Vec3d p = interval.getFirst().position();
+            return new Vector3f((float) p.x, (float) p.y, (float) p.z);
+        }
+        if (arc >= interval.getLast().arcFromStart()) {
+            Vec3d p = interval.getLast().position();
+            return new Vector3f((float) p.x, (float) p.y, (float) p.z);
+        }
+        for (int i = 0; i < interval.size() - 1; i++) {
+            ActorRouteSampler.SegmentSample a = interval.get(i);
+            ActorRouteSampler.SegmentSample b = interval.get(i + 1);
+            if (arc < a.arcFromStart() || arc > b.arcFromStart()) continue;
+            float span = b.arcFromStart() - a.arcFromStart();
+            float t = span <= MIN_EDGE ? 0f : (arc - a.arcFromStart()) / span;
+            Vec3d pa = a.position();
+            Vec3d pb = b.position();
+            return new Vector3f(
+                    (float) (pa.x + (pb.x - pa.x) * t),
+                    (float) (pa.y + (pb.y - pa.y) * t),
+                    (float) (pa.z + (pb.z - pa.z) * t));
+        }
+        return null;
+    }
+
+    private static float closestArcOnInterval(List<ActorRouteSampler.SegmentSample> interval, Vec3d hint) {
+        float bestArc = interval.getFirst().arcFromStart();
+        double bestDist = Double.POSITIVE_INFINITY;
+        for (int i = 0; i < interval.size() - 1; i++) {
+            Vec3d pa = interval.get(i).position();
+            Vec3d pb = interval.get(i + 1).position();
+            Vec3d ab = pb.subtract(pa);
+            double lenSq = ab.lengthSquared();
+            double t = lenSq < 1e-12 ? 0d : Math.clamp(hint.subtract(pa).dotProduct(ab) / lenSq, 0d, 1d);
+            Vec3d hit = pa.add(ab.multiply(t));
+            double dist = hint.squaredDistanceTo(hit);
+            if (dist < bestDist) {
+                bestDist = dist;
+                float a0 = interval.get(i).arcFromStart();
+                float a1 = interval.get(i + 1).arcFromStart();
+                bestArc = a0 + (a1 - a0) * (float) t;
+            }
+        }
+        return bestArc;
     }
 }
