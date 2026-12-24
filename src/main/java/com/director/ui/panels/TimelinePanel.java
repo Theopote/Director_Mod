@@ -708,6 +708,14 @@ public class TimelinePanel extends AbstractPanel
                 return false;
             }
 
+            // A) Disk-only empty actor registry — memory actors stay until irreversible commit (C.2.2).
+            if (worldDirectorDir != null
+                    && !com.director.persistence.ProjectLoadTransaction.commitEmptyActorRegistryForReset(worldDirectorDir)) {
+                handleResetDiskRollback(worldDirectorDir, restoreBatchId, preparedJournal, handoffId, prevPlaying,
+                        "无法提交空演员注册表快照");
+                return false;
+            }
+
             // B) Persistent COMMITTED proof (or WRJ promote as alternate proof when containers restore).
             // Stages: (1) durable proof (2) best-effort txn cleanup (3) irreversible runtime — never conflate.
             if (worldDirectorDir != null && restoreBatchId != null) {
@@ -764,6 +772,7 @@ public class TimelinePanel extends AbstractPanel
             model.resetInMemoryToDefaults();
             com.director.client.focus.WorldFocusService.getInstance().onProjectSwitched();
             com.director.persistence.ProjectLoadTransaction.applyInMemoryPathClearAfterResetCommit();
+            com.director.persistence.ProjectLoadTransaction.applyInMemoryActorClearAfterResetCommit();
             com.director.persistence.ProjectWorldHandoffCoordinator.markFileTransactionCommitted(
                     handoffId, model.getProjectRevision());
             com.director.ui.commands.impl.ProjectCommandsImpl.clearActiveProjectArchive();
@@ -782,6 +791,7 @@ public class TimelinePanel extends AbstractPanel
                     model.resetInMemoryToDefaults();
                     com.director.client.focus.WorldFocusService.getInstance().onProjectSwitched();
                     com.director.persistence.ProjectLoadTransaction.applyInMemoryPathClearAfterResetCommit();
+                    com.director.persistence.ProjectLoadTransaction.applyInMemoryActorClearAfterResetCommit();
                     com.director.persistence.ProjectWorldHandoffCoordinator.markFileTransactionCommitted(
                             handoffId, model.getProjectRevision());
                     com.director.ui.commands.impl.ProjectCommandsImpl.clearActiveProjectArchive();
@@ -919,6 +929,11 @@ public class TimelinePanel extends AbstractPanel
         com.director.ui.actor.selection.ActorSelectionHub.clearSelection();
         com.director.ui.actor.pose.ActorAnimationEditingLifecycle.cancelTransientWork();
         com.director.ui.actor.path.ActorPathController.getInstance().resetForProjectSwitch();
+        try {
+            com.director.actor.preview.ActorPreviewManager.getInstance().clear();
+        } catch (Throwable ignored) {
+            // Preview may be unavailable in headless tests.
+        }
     }
 
     public void reloadForCurrentWorld() {

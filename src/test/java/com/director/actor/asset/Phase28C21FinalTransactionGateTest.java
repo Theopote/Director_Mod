@@ -74,6 +74,8 @@ class Phase28C21FinalTransactionGateTest {
         WorldIdentifier.overrideWorldSavePathForTesting(worldDir);
         ActorPathLibraryManager.replaceAllInMemory(List.of());
         ActorPathPersistence.clearTransactionRecoveryBlocksForTests();
+        com.director.actor.ActorRegistryManager.replaceAllInMemory(new com.director.actor.ActorRegistry());
+        com.director.actor.persistence.ActorRegistryPersistence.clearTransactionRecoveryBlocksForTests();
         ProjectLoadTransaction.forceResetCommitProofFailureForTests(null);
         ProjectLoadTransaction.forceClearResetCommitProofFailureForTests(null);
         TimelineModelPersistence.forceResetProjectFileFailureForTests(null);
@@ -91,8 +93,10 @@ class Phase28C21FinalTransactionGateTest {
         TimelineModelPersistence.forceResetProjectFileFailureForTests(null);
         ProjectLoadTransaction.clearActiveResetBatchThreadLocal();
         ActorPathPersistence.clearTransactionRecoveryBlocksForTests();
+        com.director.actor.persistence.ActorRegistryPersistence.clearTransactionRecoveryBlocksForTests();
         WorldRestoreJournal.setWriteHookForTesting(WorldRestoreJournal.WriteHook.NOOP);
         ActorPathLibraryManager.replaceAllInMemory(List.of());
+        com.director.actor.ActorRegistryManager.replaceAllInMemory(new com.director.actor.ActorRegistry());
         ProjectCommandsImpl.clearActiveProjectArchive();
         ProjectWorldHandoffCoordinator.resetForTests();
         ProjectWorldBinding.overrideForTesting(null);
@@ -162,17 +166,21 @@ class Phase28C21FinalTransactionGateTest {
                 "main timeline unchanged (force fail) or restored from bak");
     }
 
-    /** T04 BEHAVIOR: RECOVERY_FAILED locks three domains against ordinary autosave writes. */
+    /** T04 BEHAVIOR: RECOVERY_FAILED locks all protected domains against ordinary autosave writes. */
     @Test
     void t04_recoveryFailedBlocksAutosaveOnThreeDomains() throws Exception {
         Path txDir = Files.createDirectories(directorDir.resolve(ProjectLoadTransaction.TX_DIR_NAME));
         Path timeline = directorDir.resolve("timeline_model.json");
         Path paths = directorDir.resolve("actor_paths.json");
+        Path registry = directorDir.resolve("actor_registry.json");
         Path containers = directorDir.resolve("containers.dat");
         byte[] oldT = "{\"schemaVersion\":2,\"duration\":1.0,\"tracks\":[]}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
         byte[] oldP = pathsJson(List.of(pathDef("A", 0, 64, 0, 1, 64, 0))).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] oldR = com.director.actor.persistence.ActorRegistryPersistence.emptySnapshot()
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8);
         Files.write(timeline, oldT);
         Files.write(paths, oldP);
+        Files.write(registry, oldR);
         Files.write(containers, new byte[]{1, 2, 3});
         Files.write(txDir.resolve(ProjectLoadTransaction.TX_TIMELINE_BAK), oldT);
         // Claim path bak exists but omit file → RECOVERY_FAILED + locks
@@ -184,12 +192,16 @@ class Phase28C21FinalTransactionGateTest {
         journal.replaceContainers = true;
         journal.replaceActorPaths = true;
         journal.actorPathsExisted = true;
+        journal.replaceActorRegistry = true;
+        journal.actorRegistryExisted = true;
         journal.timelineBackupLength = (long) oldT.length;
         journal.timelineBackupSha256 = sha256(oldT);
         journal.containersBackupLength = 3L;
         journal.containersBackupSha256 = sha256(new byte[]{1, 2, 3});
         journal.actorPathsBackupLength = (long) oldP.length;
         journal.actorPathsBackupSha256 = sha256(oldP);
+        journal.actorRegistryBackupLength = (long) oldR.length;
+        journal.actorRegistryBackupSha256 = sha256(oldR);
         Files.writeString(txDir.resolve(ProjectLoadTransaction.TX_JOURNAL_NAME),
                 new com.google.gson.Gson().toJson(journal));
 
@@ -199,13 +211,33 @@ class Phase28C21FinalTransactionGateTest {
         assertTrue(ActorPathPersistence.isTransactionRecoveryBlocked(paths));
         assertTrue(com.director.core.container.persistence.ContainerPersistence
                 .isTransactionRecoveryBlocked(containers));
+        assertTrue(com.director.actor.persistence.ActorRegistryPersistence
+                .isTransactionRecoveryBlocked(registry));
 
         assertFalse(ActorPathPersistence.writeSnapshot(paths, pathsJson(List.of(pathDef("Overwrite", 9, 9, 9, 8, 8, 8)))),
                 "ordinary path save must refuse");
         assertArrayEquals(oldP, Files.readAllBytes(paths));
+        try {
+            TimelineModelPersistence.saveToFile(
+                    new TimelineModel(new TimelineViewportState()), new TimelineViewportState(), timeline);
+            fail("ordinary timeline save must refuse while locked");
+        } catch (IllegalStateException expected) {
+            assertTrue(expected.getMessage() != null && !expected.getMessage().isBlank());
+        }
+        assertArrayEquals(oldT, Files.readAllBytes(timeline));
+        // Ordinary autosave path refuses while recovery-locked (saveToFile is txn-only and bypasses guard).
+        com.director.core.container.persistence.ContainerPersistence.requestAutoSave();
+        assertFalse(com.director.core.container.persistence.ContainerPersistence
+                        .flushPendingAutoSaveForWorld(DirectorServices.get().containers(), containers),
+                "ordinary container autosave must refuse while locked");
+        assertArrayEquals(new byte[]{1, 2, 3}, Files.readAllBytes(containers));
+        assertFalse(com.director.actor.persistence.ActorRegistryPersistence.writeSnapshot(
+                        registry, com.director.actor.persistence.ActorRegistryPersistence.emptySnapshot()),
+                "ordinary actor-registry save must refuse while locked");
+        assertArrayEquals(oldR, Files.readAllBytes(registry));
     }
 
-    /** T05 BEHAVIOR: pre-commit path failure → after recover, unsaved path can save again. */
+    /** T05 BEHAVIOR: pre-commit fail → real recover entry unlocks; unsaved path can save again. */
     @Test
     void t05_preCommitFailThenPathEditStillSavable() throws Exception {
         seedDiskBaseline();
@@ -213,13 +245,12 @@ class Phase28C21FinalTransactionGateTest {
         panel.getModel().setSuppressPersistenceWrites(false);
         ActorPathDefinition live = pathDef("KeepEdit", 7, 64, 7, 8, 64, 8);
         ActorPathLibraryManager.getInstance().add(live);
-        ActorPathPersistence.setTransactionRecoveryBlocked(directorDir.resolve("actor_paths.json"), true);
+        ProjectLoadTransaction.forceResetCommitProofFailureForTests(true);
 
         assertFalse(panel.resetWorkspace(false));
         assertNotNull(ActorPathLibraryManager.getPath(live.getId()));
-
-        // After RECOVERED unlock, deferred discard already ran — explicit save must work again.
-        ActorPathPersistence.setTransactionRecoveryBlocked(directorDir.resolve("actor_paths.json"), false);
+        // handleResetDiskRollback → recoverIncompleteTransaction (RECOVERED) unlocks domains.
+        assertFalse(ActorPathPersistence.isTransactionRecoveryBlocked(directorDir.resolve("actor_paths.json")));
         assertTrue(ActorPathLibraryManager.saveImmediately());
         assertTrue(Files.readString(directorDir.resolve("actor_paths.json")).contains("KeepEdit"));
     }
@@ -259,7 +290,10 @@ class Phase28C21FinalTransactionGateTest {
                 "{\"schemaVersion\":2,\"duration\":10.0,\"tracks\":[]}");
         Files.writeString(directorDir.resolve("actor_paths.json"),
                 pathsJson(List.of(pathDef("DiskPath", 0, 64, 0, 1, 64, 0))));
+        Files.writeString(directorDir.resolve("actor_registry.json"),
+                com.director.actor.persistence.ActorRegistryPersistence.emptySnapshot());
         ActorPathLibraryManager.reloadForCurrentWorld();
+        com.director.actor.ActorRegistryManager.createNewRegistry();
     }
 
     private void addHiddenContainerForRestore() {

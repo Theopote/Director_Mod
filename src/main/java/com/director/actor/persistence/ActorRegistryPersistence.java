@@ -36,6 +36,24 @@ public class ActorRegistryPersistence {
     private static final Gson GSON = new GsonBuilder()
             .setPrettyPrinting()
             .create();
+    /** World-scoped lock after failed project-switch recovery (C.2.2). */
+    private static final java.util.Set<Path> TRANSACTION_RECOVERY_BLOCKED =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    public static boolean isTransactionRecoveryBlocked(Path registryFile) {
+        return registryFile != null && TRANSACTION_RECOVERY_BLOCKED.contains(registryFile.toAbsolutePath().normalize());
+    }
+
+    public static void setTransactionRecoveryBlocked(Path registryFile, boolean blocked) {
+        if (registryFile == null) return;
+        Path normalized = registryFile.toAbsolutePath().normalize();
+        if (blocked) TRANSACTION_RECOVERY_BLOCKED.add(normalized);
+        else TRANSACTION_RECOVERY_BLOCKED.remove(normalized);
+    }
+
+    public static void clearTransactionRecoveryBlocksForTests() {
+        TRANSACTION_RECOVERY_BLOCKED.clear();
+    }
 
     /**
      * 获取当前世界的 ActorRegistry 文件路径
@@ -97,7 +115,7 @@ public class ActorRegistryPersistence {
 
     public static boolean canQueueSave(Path file) {
         try {
-            SAVE_GUARD.requireWritable(file);
+            requireWritableForSave(file);
             return true;
         } catch (IOException blocked) {
             com.director.persistence.PersistenceSaveStatus.reportFailure(
@@ -110,7 +128,7 @@ public class ActorRegistryPersistence {
 
     public static boolean writeSnapshot(Path file, String snapshot) {
         try {
-            SAVE_GUARD.requireWritable(file);
+            requireWritableForSave(file);
             WorldJsonFile.write(file, snapshot);
             return true;
         } catch (IOException | RuntimeException e) {
@@ -121,6 +139,63 @@ public class ActorRegistryPersistence {
                     e.getMessage(), file);
             return false;
         }
+    }
+
+    /**
+     * Coordinated project-switch / reset disk write: honors recovery locks unless
+     * {@code allowDuringRecoveryCommit} (txn rollback restore).
+     */
+    public static void writeSnapshotForTransaction(Path file, String snapshotJson, boolean allowDuringRecoveryCommit)
+            throws IOException {
+        if (file == null) throw new IOException("actor_registry.json path is null");
+        if (!allowDuringRecoveryCommit && isTransactionRecoveryBlocked(file)) {
+            throw new IOException("演员注册表处于工程事务恢复保护锁定，禁止覆盖: " + file);
+        }
+        SAVE_GUARD.requireWritable(file);
+        WorldJsonFile.write(file, snapshotJson);
+    }
+
+    private static void requireWritableForSave(Path file) throws IOException {
+        if (file == null) throw new IOException("actor_registry.json path is null");
+        if (isTransactionRecoveryBlocked(file)) {
+            throw new IOException("演员注册表处于工程事务恢复保护锁定，禁止覆盖: " + file);
+        }
+        SAVE_GUARD.requireWritable(file);
+    }
+
+    /**
+     * Strict archive/txn parse: rejects duplicate UUIDs, invalid types, and non-finite style values.
+     * Does not mutate global registry or save guards.
+     */
+    public static ActorRegistry parseSnapshotStrict(String json) {
+        if (json == null || json.isBlank()) {
+            throw new IllegalArgumentException("演员注册表快照为空");
+        }
+        JsonObject root = GSON.fromJson(json, JsonObject.class);
+        if (root == null || !root.isJsonObject()) {
+            throw new IllegalArgumentException("演员注册表根节点必须是 JSON 对象");
+        }
+        if (!root.has("actors") || !root.get("actors").isJsonArray()) {
+            throw new IllegalArgumentException("演员注册表缺少 actors 数组");
+        }
+        if (root.has("groups") && !root.get("groups").isJsonArray()) {
+            throw new IllegalArgumentException("演员注册表 groups 必须是数组");
+        }
+        ActorRegistry loaded = new ActorRegistry();
+        loadFromJsonStrict(loaded, root);
+        int declaredActors = root.getAsJsonArray("actors").size();
+        int declaredGroups = root.has("groups") ? root.getAsJsonArray("groups").size() : 0;
+        if (loaded.size() != declaredActors || loaded.groupSize() != declaredGroups) {
+            throw new IllegalArgumentException("演员注册表包含损坏或重复记录（有效演员 "
+                    + loaded.size() + "/" + declaredActors + "，分组 "
+                    + loaded.groupSize() + "/" + declaredGroups + "）");
+        }
+        return loaded;
+    }
+
+    /** Empty but valid project snapshot (PRESENT empty ≠ ABSENT). */
+    public static String emptySnapshot() {
+        return snapshot(new ActorRegistry());
     }
 
     public static Path currentRegistryFile() {
@@ -260,6 +335,97 @@ public class ActorRegistryPersistence {
             throw new IllegalArgumentException("Unable to snapshot the complete actor registry");
         }
         return copy;
+    }
+
+    /** Strict load for archive/txn: any invalid actor/group entry fails the whole snapshot. */
+    static void loadFromJsonStrict(ActorRegistry registry, JsonObject root) {
+        if (root.has("actors")) {
+            JsonArray actorsArray = root.getAsJsonArray("actors");
+            var seenActors = new java.util.HashSet<UUID>();
+            for (JsonElement element : actorsArray) {
+                if (!element.isJsonObject()) {
+                    throw new IllegalArgumentException("非法演员条目");
+                }
+                JsonObject actorObj = element.getAsJsonObject();
+                UUID actorId = UUID.fromString(actorObj.get("actorId").getAsString());
+                if (!seenActors.add(actorId)) {
+                    throw new IllegalArgumentException("重复演员 UUID: " + actorId);
+                }
+                String name = actorObj.get("name").getAsString();
+                if (name == null || name.isBlank()) {
+                    throw new IllegalArgumentException("演员名称为空: " + actorId);
+                }
+                ActorType type = ActorType.valueOf(actorObj.get("type").getAsString());
+                Actor actor = new Actor(actorId, name, type);
+                if (actorObj.has("limbBendMode")) {
+                    actor.setLimbBendMode(com.director.actor.rig.skeleton.LimbBendMode.valueOf(
+                            actorObj.get("limbBendMode").getAsString()));
+                }
+                if (actorObj.has("playerModel") && !actorObj.get("playerModel").isJsonNull()) {
+                    actor.setPlayerModel(Actor.PlayerModel.valueOf(actorObj.get("playerModel").getAsString()));
+                }
+                if (actorObj.has("skinFileName") && !actorObj.get("skinFileName").isJsonNull()) {
+                    String skin = actorObj.get("skinFileName").getAsString();
+                    if (skin.contains("..") || skin.contains("/") || skin.contains("\\")) {
+                        throw new IllegalArgumentException("非法皮肤路径: " + skin);
+                    }
+                    actor.setSkinFileName(skin);
+                }
+                if (actorObj.has("customRigId") && !actorObj.get("customRigId").isJsonNull()) {
+                    actor.setCustomRigId(actorObj.get("customRigId").getAsString());
+                }
+                if (actorObj.has("customModelId") && !actorObj.get("customModelId").isJsonNull()) {
+                    actor.setCustomModelId(actorObj.get("customModelId").getAsString());
+                }
+                if (actorObj.has("style") && actorObj.get("style").isJsonObject()) {
+                    readStyle(actor.getRigProfile().getStyle(), actorObj.getAsJsonObject("style"));
+                }
+                registry.registerActor(actor);
+            }
+        }
+        if (root.has("groups")) {
+            JsonArray groupsArray = root.getAsJsonArray("groups");
+            var seenGroups = new java.util.HashSet<UUID>();
+            for (JsonElement element : groupsArray) {
+                if (!element.isJsonObject()) {
+                    throw new IllegalArgumentException("非法演员组条目");
+                }
+                JsonObject groupObj = element.getAsJsonObject();
+                UUID groupId = UUID.fromString(groupObj.get("groupId").getAsString());
+                if (!seenGroups.add(groupId)) {
+                    throw new IllegalArgumentException("重复演员组 UUID: " + groupId);
+                }
+                String name = groupObj.has("name") ? groupObj.get("name").getAsString() : "Actor Group";
+                ActorGroup group = new ActorGroup(groupId, name);
+                if (groupObj.has("randomSeed")) group.setRandomSeed(groupObj.get("randomSeed").getAsLong());
+                if (groupObj.has("formationType")) {
+                    group.setFormationType(ActorGroup.FormationType.valueOf(groupObj.get("formationType").getAsString()));
+                }
+                if (groupObj.has("formationSpacing")) {
+                    float spacing = groupObj.get("formationSpacing").getAsFloat();
+                    if (!Float.isFinite(spacing)) throw new IllegalArgumentException("非法阵型间距");
+                    group.setFormationSpacing(spacing);
+                }
+                if (groupObj.has("delayPolicy")) {
+                    group.setDelayPolicy(ActorGroup.DelayPolicy.valueOf(groupObj.get("delayPolicy").getAsString()));
+                }
+                if (groupObj.has("delayStepSeconds")) {
+                    float step = groupObj.get("delayStepSeconds").getAsFloat();
+                    if (!Float.isFinite(step)) throw new IllegalArgumentException("非法延迟步进");
+                    group.setDelayStepSeconds(step);
+                }
+                if (groupObj.has("actorIds")) {
+                    for (JsonElement actorIdElement : groupObj.getAsJsonArray("actorIds")) {
+                        UUID actorId = UUID.fromString(actorIdElement.getAsString());
+                        if (!registry.contains(actorId)) {
+                            throw new IllegalArgumentException("演员组引用不存在的演员: " + actorId);
+                        }
+                        group.addActor(actorId);
+                    }
+                }
+                registry.registerGroup(group);
+            }
+        }
     }
 
     static void loadFromJson(ActorRegistry registry, JsonObject root) {

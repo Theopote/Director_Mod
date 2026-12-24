@@ -72,6 +72,67 @@ public final class ActorRegistryManager {
         return flushCurrent();
     }
 
+    /** Deep-copy current registry for project-switch backup / rollback (C.2.2). */
+    public static synchronized ActorRegistry snapshotRegistry() {
+        return ActorRegistryPersistence.copy(getInstance());
+    }
+
+    /**
+     * JSON snapshot for .director archive: prefers any pending deferred write so unsaved
+     * edits are included without flushing or discarding the queue.
+     */
+    public static synchronized String snapshotJsonForArchive() {
+        if (registry == null) {
+            return ActorRegistryPersistence.emptySnapshot();
+        }
+        if (boundRegistryFile != null) {
+            String pending = SAVES.pendingSnapshot(boundRegistryFile);
+            if (pending == null) {
+                pending = SAVES.pendingSnapshot(boundRegistryFile.toAbsolutePath().normalize());
+            }
+            if (pending != null) return pending;
+        }
+        return ActorRegistryPersistence.snapshot(registry);
+    }
+
+    /**
+     * Quiet project-switch / rollback replace. Disk write is coordinated by
+     * {@link com.director.persistence.ProjectLoadTransaction}.
+     */
+    public static synchronized void replaceAllInMemory(ActorRegistry next) {
+        if (boundRegistryFile != null) {
+            SAVES.discard(boundRegistryFile);
+        }
+        ActorRegistry target = next != null ? next : new ActorRegistry();
+        // Keep bound file; do not reload from disk (would undo the project snapshot).
+        if (registry == null) {
+            boundRegistryFile = ActorRegistryPersistence.currentRegistryFile();
+            registry = target;
+        } else {
+            registry.clear();
+            target.getAllActors().forEach(registry::registerActor);
+            target.getAllGroups().forEach(registry::registerGroup);
+        }
+    }
+
+    /** Drop deferred registry writes for the bound world file (project switch / reset). */
+    public static synchronized void discardDeferredSaves() {
+        if (boundRegistryFile != null) {
+            SAVES.discard(boundRegistryFile);
+        }
+    }
+
+    /** In-memory quiet clear used after durable new-project COMMITTED proof. */
+    public static synchronized void clearInMemoryForProjectReset() {
+        discardDeferredSaves();
+        getInstance().clear();
+    }
+
+    /** Visible for persistence txn tests. */
+    public static ActorLibrarySaveQueue saveQueueForTests() {
+        return SAVES;
+    }
+
     private static void load(ActorRegistry next) {
         boundRegistryFile = ActorRegistryPersistence.currentRegistryFile();
         ActorRegistryPersistence.loadLatest(next, boundRegistryFile, SAVES.pendingSnapshot(boundRegistryFile));

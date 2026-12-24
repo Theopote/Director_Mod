@@ -51,10 +51,13 @@ public final class ProjectLoadTransaction {
     public static final String TX_TIMELINE_BAK = "timeline_model.json.tx-bak";
     public static final String TX_CONTAINERS_BAK = "containers.dat.tx-bak";
     public static final String TX_ACTOR_PATHS_BAK = "actor_paths.json.tx-bak";
-    /** Current journal schema (includes actor-path domain). */
-    public static final int JOURNAL_SCHEMA_VERSION = 2;
+    public static final String TX_ACTOR_REGISTRY_BAK = "actor_registry.json.tx-bak";
+    /** Current journal schema (includes actor-path + actor-registry domains). */
+    public static final int JOURNAL_SCHEMA_VERSION = 3;
     /** Legacy journals written before actor-path domain backup (C.2.1 compat). */
     public static final int JOURNAL_SCHEMA_VERSION_V1 = 1;
+    /** Journals with path domain but without actor-registry domain (C.2.1). */
+    public static final int JOURNAL_SCHEMA_VERSION_V2 = 2;
     public static final String STATUS_IN_PROGRESS = "IN_PROGRESS";
     public static final String STATUS_COMMITTED = "COMMITTED";
     private static final int MAX_JOURNAL_BYTES = 64 * 1024; // 64 KiB
@@ -91,6 +94,7 @@ public final class ProjectLoadTransaction {
         default void beforeTimelineDiskWrite(Path target) throws IOException {}
         default void beforeContainerDiskWrite(Path target) throws IOException {}
         default void beforeActorPathsDiskWrite(Path target) throws IOException {}
+        default void beforeActorRegistryDiskWrite(Path target) throws IOException {}
         default void beforeCommitMarkerWrite(Path journalFile) throws IOException {}
         default void beforePostCommitCleanup(Path journalFile) throws IOException {}
         default void beforeWorldRestoreHandoffSubmit() throws IOException {}
@@ -118,6 +122,11 @@ public final class ProjectLoadTransaction {
         public Boolean replaceActorPaths;
         public Long actorPathsBackupLength;
         public String actorPathsBackupSha256;
+        /** C.2.2: whether world actor_registry.json existed before switch/reset. */
+        public Boolean actorRegistryExisted;
+        public Boolean replaceActorRegistry;
+        public Long actorRegistryBackupLength;
+        public String actorRegistryBackupSha256;
         /** C.2-B: 与本次工程切换绑定的真实世界恢复批次 ID（用于覆盖 COMMITTED 与恢复日志晋升间的崩溃窗口）。 */
         public String restoreBatchId;
     }
@@ -176,9 +185,11 @@ public final class ProjectLoadTransaction {
         Path timelineFile = dir.resolve("timeline_model.json");
         Path containersFile = dir.resolve("containers.dat");
         Path actorPathsFile = dir.resolve("actor_paths.json");
+        Path actorRegistryFile = dir.resolve("actor_registry.json");
         Path timelineBak = txDir.resolve(TX_TIMELINE_BAK);
         Path containersBak = txDir.resolve(TX_CONTAINERS_BAK);
         Path actorPathsBak = txDir.resolve(TX_ACTOR_PATHS_BAK);
+        Path actorRegistryBak = txDir.resolve(TX_ACTOR_REGISTRY_BAK);
 
         LOGGER.warn("[ProjectLoadTransaction] 检测到工程切换事务日志: {}", journalFile);
         try {
@@ -203,26 +214,28 @@ public final class ProjectLoadTransaction {
                     }
                 }
                 LOGGER.info("[ProjectLoadTransaction] 检测到已提交事务的遗留清理日志，仅清理临时文件（不回滚已提交工程）");
-                cleanupTxFilesBestEffort(journalFile, timelineBak, containersBak, actorPathsBak, txDir);
+                cleanupTxFilesBestEffort(journalFile, timelineBak, containersBak, actorPathsBak, actorRegistryBak, txDir);
                 return RecoveryOutcome.NO_PENDING;
             }
 
-            // C.2.1-R1 / F04: v1 IN_PROGRESS — only auto-restore when path domain provably untouched.
+            // C.2.1-R1 / F04 / C.2.2: v1 IN_PROGRESS — only auto-restore when path+registry domains provably untouched.
             if (journal.schemaVersion != null && journal.schemaVersion == JOURNAL_SCHEMA_VERSION_V1) {
                 boolean pathBakExists = Files.isRegularFile(actorPathsBak);
                 boolean pathFileExists = Files.isRegularFile(actorPathsFile);
-                if (pathBakExists || pathFileExists) {
-                    String msg = "检测到 Schema v1 未完成工程事务且无法证明演员路径域安全（存在 actor_paths 主文件或备份），"
+                boolean registryBakExists = Files.isRegularFile(actorRegistryBak);
+                boolean registryFileExists = Files.isRegularFile(actorRegistryFile);
+                if (pathBakExists || pathFileExists || registryBakExists || registryFileExists) {
+                    String msg = "检测到 Schema v1 未完成工程事务且无法证明演员路径/注册表域安全（存在 actor_paths/actor_registry 主文件或备份），"
                             + "已保留全部主文件与备份并锁定写入（" + txDir + "）。请勿覆盖 pending_switch.json。";
                     LOGGER.error("[ProjectLoadTransaction] {}", msg);
-                    lockAllDomainsForWorld(timelineFile, containersFile, actorPathsFile, msg);
+                    lockAllDomainsForWorld(timelineFile, containersFile, actorPathsFile, actorRegistryFile, msg);
                     return RecoveryOutcome.RECOVERY_FAILED;
                 }
-                LOGGER.warn("[ProjectLoadTransaction] Schema v1 未完成事务且无路径主文件/备份，按原双域契约恢复时间线与容器: {}", dir);
-                // Fall through to timeline/containers restore with replaceActorPaths treated as absent.
+                LOGGER.warn("[ProjectLoadTransaction] Schema v1 未完成事务且无路径/注册表主文件/备份，按原双域契约恢复时间线与容器: {}", dir);
+                // Fall through to timeline/containers restore with path/registry replace treated as absent.
             }
 
-            // IN_PROGRESS v2: 修改任何主文件前先完成全部备份预校验（三域全过才写主文件）
+            // IN_PROGRESS: 修改任何主文件前先完成全部备份预校验（各域全过才写主文件）
             byte[] verifiedTimelineBackup = null;
             if (Boolean.TRUE.equals(journal.timelineExisted)) {
                 verifiedTimelineBackup = readAndVerifyBackup(
@@ -237,6 +250,11 @@ public final class ProjectLoadTransaction {
             if (Boolean.TRUE.equals(journal.replaceActorPaths) && Boolean.TRUE.equals(journal.actorPathsExisted)) {
                 verifiedActorPathsBackup = readAndVerifyBackup(
                         actorPathsBak, journal.actorPathsBackupLength, journal.actorPathsBackupSha256, "演员路径");
+            }
+            byte[] verifiedActorRegistryBackup = null;
+            if (Boolean.TRUE.equals(journal.replaceActorRegistry) && Boolean.TRUE.equals(journal.actorRegistryExisted)) {
+                verifiedActorRegistryBackup = readAndVerifyBackup(
+                        actorRegistryBak, journal.actorRegistryBackupLength, journal.actorRegistryBackupSha256, "演员注册表");
             }
 
             if (Boolean.TRUE.equals(journal.timelineExisted)) {
@@ -261,16 +279,25 @@ public final class ProjectLoadTransaction {
                     Files.deleteIfExists(actorPathsFile);
                 }
             }
+            if (Boolean.TRUE.equals(journal.replaceActorRegistry)) {
+                if (Boolean.TRUE.equals(journal.actorRegistryExisted)) {
+                    final byte[] bytes = verifiedActorRegistryBackup;
+                    AtomicFileWriter.write(actorRegistryFile, tmp -> Files.write(tmp, bytes));
+                } else {
+                    Files.deleteIfExists(actorRegistryFile);
+                }
+            }
 
             TimelineModelPersistence.setSaveGuardBlocked(timelineFile, false);
             ContainerPersistence.setTransactionRecoveryBlocked(containersFile, false);
             com.director.actor.path.persistence.ActorPathPersistence.setTransactionRecoveryBlocked(actorPathsFile, false);
-            cleanupTxFilesBestEffort(journalFile, timelineBak, containersBak, actorPathsBak, txDir);
-            LOGGER.info("[ProjectLoadTransaction] 已从未完成事务中安全恢复三域主存档: {}", dir);
+            com.director.actor.persistence.ActorRegistryPersistence.setTransactionRecoveryBlocked(actorRegistryFile, false);
+            cleanupTxFilesBestEffort(journalFile, timelineBak, containersBak, actorPathsBak, actorRegistryBak, txDir);
+            LOGGER.info("[ProjectLoadTransaction] 已从未完成事务中安全恢复多域主存档: {}", dir);
             return RecoveryOutcome.RECOVERED;
         } catch (Exception e) {
-            LOGGER.error("[ProjectLoadTransaction] 未完成事务恢复失败，已保留原主存档与恢复备份并锁定三域写入: {}", e.getMessage(), e);
-            lockAllDomainsForWorld(timelineFile, containersFile, actorPathsFile,
+            LOGGER.error("[ProjectLoadTransaction] 未完成事务恢复失败，已保留原主存档与恢复备份并锁定多域写入: {}", e.getMessage(), e);
+            lockAllDomainsForWorld(timelineFile, containersFile, actorPathsFile, actorRegistryFile,
                     "工程事务恢复失败，已保留备份(" + txDir + ")并锁定写入：" + safeMessage(e));
             return RecoveryOutcome.RECOVERY_FAILED;
         }
@@ -319,7 +346,9 @@ public final class ProjectLoadTransaction {
             try {
                 TransactionJournal existing = readAndValidateJournalFormat(journalFile);
                 if (STATUS_COMMITTED.equals(existing.status)) {
-                    cleanupTxFilesBestEffort(journalFile, timelineBak, containersBak, actorPathsBak, txDir);
+                    Path actorRegistryBakCleanup = txDir.resolve(TX_ACTOR_REGISTRY_BAK);
+                    cleanupTxFilesBestEffort(journalFile, timelineBak, containersBak, actorPathsBak,
+                            actorRegistryBakCleanup, txDir);
                 } else {
                     TRANSACTION_ACTIVE.set(false);
                     return DirectorProjectArchive.LoadResult.fail(
@@ -340,8 +369,12 @@ public final class ProjectLoadTransaction {
         boolean oldSaveGuardBlocked = timelineFile != null && TimelineModelPersistence.isSaveGuardBlocked(timelineFile);
         boolean oldContainerRecoveryBlocked = containersFile != null && ContainerPersistence.isTransactionRecoveryBlocked(containersFile);
         Path actorPathsFile = dir != null ? dir.resolve("actor_paths.json") : null;
+        Path actorRegistryFile = dir != null ? dir.resolve("actor_registry.json") : null;
+        Path actorRegistryBak = txDir != null ? txDir.resolve(TX_ACTOR_REGISTRY_BAK) : null;
         boolean oldActorPathsRecoveryBlocked = actorPathsFile != null
                 && com.director.actor.path.persistence.ActorPathPersistence.isTransactionRecoveryBlocked(actorPathsFile);
+        boolean oldActorRegistryRecoveryBlocked = actorRegistryFile != null
+                && com.director.actor.persistence.ActorRegistryPersistence.isTransactionRecoveryBlocked(actorRegistryFile);
         boolean oldSuppressWrites = liveModel.isSuppressPersistenceWrites();
         byte[] oldContainerBytes = null;
         List<Container> oldContainersSnapshot = containerManager != null
@@ -349,12 +382,17 @@ public final class ProjectLoadTransaction {
                 : List.of();
         List<com.director.actor.path.ActorPathDefinition> oldActorPathsSnapshot =
                 com.director.actor.path.ActorPathLibraryManager.snapshotDefinitions();
+        com.director.actor.ActorRegistry oldActorRegistrySnapshot =
+                com.director.actor.ActorRegistryManager.snapshotRegistry();
         boolean replaceActorPaths = !prepared.standaloneJson()
                 && prepared.actorPathSnapshotKind() != DirectorProjectArchive.ActorPathSnapshotKind.NOT_APPLICABLE;
+        boolean replaceActorRegistry = !prepared.standaloneJson()
+                && prepared.actorRegistrySnapshotKind() != DirectorProjectArchive.ActorRegistrySnapshotKind.NOT_APPLICABLE;
         TransactionJournal journal = null;
         byte[] backupTimelineRaw = null;
         byte[] backupContainersRaw = null;
         byte[] backupActorPathsRaw = null;
+        byte[] backupActorRegistryRaw = null;
 
         try {
             oldTimelineDto = TimelineModelPersistence.toDTO(liveModel, viewportState);
@@ -373,6 +411,8 @@ public final class ProjectLoadTransaction {
                 journal.replaceContainers = prepared.replaceContainers();
                 journal.replaceActorPaths = replaceActorPaths;
                 journal.actorPathsExisted = replaceActorPaths && Files.isRegularFile(actorPathsFile);
+                journal.replaceActorRegistry = replaceActorRegistry;
+                journal.actorRegistryExisted = replaceActorRegistry && Files.isRegularFile(actorRegistryFile);
 
                 if (Boolean.TRUE.equals(journal.timelineExisted)) {
                     backupTimelineRaw = Files.readAllBytes(timelineFile);
@@ -394,6 +434,13 @@ public final class ProjectLoadTransaction {
                     AtomicFileWriter.write(actorPathsBak, tmp -> Files.write(tmp, rawPaths));
                     journal.actorPathsBackupLength = (long) rawPaths.length;
                     journal.actorPathsBackupSha256 = sha256Hex(rawPaths);
+                }
+                if (Boolean.TRUE.equals(journal.replaceActorRegistry) && Boolean.TRUE.equals(journal.actorRegistryExisted)) {
+                    backupActorRegistryRaw = Files.readAllBytes(actorRegistryFile);
+                    final byte[] rawRegistry = backupActorRegistryRaw;
+                    AtomicFileWriter.write(actorRegistryBak, tmp -> Files.write(tmp, rawRegistry));
+                    journal.actorRegistryBackupLength = (long) rawRegistry.length;
+                    journal.actorRegistryBackupSha256 = sha256Hex(rawRegistry);
                 }
                 AtomicFileWriter.writeString(journalFile, GSON.toJson(journal));
             }
@@ -472,6 +519,7 @@ public final class ProjectLoadTransaction {
         boolean containersMutated = false;
         boolean timelineMutated = false;
         boolean actorPathsMutated = false;
+        boolean actorRegistryMutated = false;
         boolean diskMutated = false;
         boolean committed = false;
         boolean restoreJournalPromoted = (preparedRestoreJournal == null);
@@ -504,7 +552,14 @@ public final class ProjectLoadTransaction {
                 com.director.actor.path.ActorPathLibraryManager.replaceAllInMemory(prepared.actorPaths());
             }
 
-            // 4.3 磁盘协调提交（时间线 + 容器域 + 演员路径库）
+            // 4.2.6 内存演员注册表提交（C.2.2 工程级演员实例）
+            if (replaceActorRegistry) {
+                actorRegistryMutated = true;
+                com.director.actor.ActorRegistryManager.replaceAllInMemory(
+                        prepared.actorRegistry() != null ? prepared.actorRegistry() : new com.director.actor.ActorRegistry());
+            }
+
+            // 4.3 磁盘协调提交（时间线 + 容器域 + 演员路径库 + 演员注册表）
             if (dir != null) {
                 diskMutated = true;
                 activeHooks.beforeTimelineDiskWrite(timelineFile);
@@ -527,7 +582,17 @@ public final class ProjectLoadTransaction {
                             false);
                 }
 
-                // 不可逆提交边界：三域均落盘成功后，写入 COMMITTED 状态标记（Task E & Task H / C.2.1）
+                if (replaceActorRegistry && actorRegistryFile != null) {
+                    activeHooks.beforeActorRegistryDiskWrite(actorRegistryFile);
+                    com.director.actor.ActorRegistryManager.discardDeferredSaves();
+                    com.director.actor.persistence.ActorRegistryPersistence.writeSnapshotForTransaction(
+                            actorRegistryFile,
+                            com.director.actor.persistence.ActorRegistryPersistence.snapshot(
+                                    com.director.actor.ActorRegistryManager.getInstance()),
+                            false);
+                }
+
+                // 不可逆提交边界：各域均落盘成功后，写入 COMMITTED 状态标记
                 journal.status = STATUS_COMMITTED;
                 activeHooks.beforeCommitMarkerWrite(journalFile);
                 AtomicFileWriter.writeString(journalFile, GSON.toJson(journal));
@@ -553,6 +618,13 @@ public final class ProjectLoadTransaction {
             if (dir != null && restoreBatchId != null) {
                 WorldRestoreJournal.deleteIfMatches(dir, restoreBatchId);
             }
+            if (actorRegistryMutated && replaceActorRegistry) {
+                try {
+                    com.director.actor.ActorRegistryManager.replaceAllInMemory(oldActorRegistrySnapshot);
+                } catch (Throwable t) {
+                    LOGGER.error("[ProjectLoadTransaction] 回滚内存演员注册表失败: {}", t.getMessage(), t);
+                }
+            }
             boolean rollbackOk = performRollback(
                     containersMutated, timelineMutated, actorPathsMutated, diskMutated,
                     prepared.replaceContainers(), replaceActorPaths,
@@ -564,10 +636,32 @@ public final class ProjectLoadTransaction {
                     timelineFile, containersFile, actorPathsFile,
                     timelineBak, containersBak, actorPathsBak, journalFile, txDir,
                     activeHooks);
+            if (diskMutated && journal != null && Boolean.TRUE.equals(journal.replaceActorRegistry)
+                    && actorRegistryFile != null) {
+                try {
+                    if (Boolean.TRUE.equals(journal.actorRegistryExisted)) {
+                        byte[] bytes = backupActorRegistryRaw != null
+                                ? backupActorRegistryRaw
+                                : readAndVerifyBackup(actorRegistryBak, journal.actorRegistryBackupLength,
+                                journal.actorRegistryBackupSha256, "演员注册表");
+                        AtomicFileWriter.write(actorRegistryFile, tmp -> Files.write(tmp, bytes));
+                    } else {
+                        Files.deleteIfExists(actorRegistryFile);
+                    }
+                } catch (Exception registryRollbackErr) {
+                    rollbackOk = false;
+                    LOGGER.error("[ProjectLoadTransaction] 回滚演员注册表磁盘失败: {}",
+                            registryRollbackErr.getMessage(), registryRollbackErr);
+                }
+            }
+            if (actorRegistryFile != null) {
+                com.director.actor.persistence.ActorRegistryPersistence.setTransactionRecoveryBlocked(
+                        actorRegistryFile, oldActorRegistryRecoveryBlocked);
+            }
             ProjectWorldHandoffCoordinator.abortBeforeCommit(handoffId, safeMessage(commitError));
             if (!rollbackOk) {
-                if (timelineFile != null || containersFile != null || actorPathsFile != null) {
-                    lockAllDomainsForWorld(timelineFile, containersFile, actorPathsFile,
+                if (timelineFile != null || containersFile != null || actorPathsFile != null || actorRegistryFile != null) {
+                    lockAllDomainsForWorld(timelineFile, containersFile, actorPathsFile, actorRegistryFile,
                             "Project load rollback failed; backups preserved and writes locked");
                 }
                 liveModel.setSuppressPersistenceWrites(oldSuppressWrites);
@@ -596,6 +690,7 @@ public final class ProjectLoadTransaction {
                 TimelineModelPersistence.clearSaveGuard(timelineFile);
                 ContainerPersistence.setTransactionRecoveryBlocked(containersFile, false);
                 com.director.actor.path.persistence.ActorPathPersistence.setTransactionRecoveryBlocked(actorPathsFile, false);
+                com.director.actor.persistence.ActorRegistryPersistence.setTransactionRecoveryBlocked(actorRegistryFile, false);
                 PersistenceSaveStatus.reportSuccess(
                         PersistenceSaveStatus.Domain.TIMELINE,
                         PersistenceSaveStatus.SOURCE_TIMELINE);
@@ -609,10 +704,15 @@ public final class ProjectLoadTransaction {
                             PersistenceSaveStatus.Domain.ACTOR,
                             PersistenceSaveStatus.SOURCE_ACTOR_PATHS);
                 }
+                if (replaceActorRegistry) {
+                    PersistenceSaveStatus.reportSuccess(
+                            PersistenceSaveStatus.Domain.ACTOR,
+                            PersistenceSaveStatus.SOURCE_ACTOR_REGISTRY);
+                }
                 if (restoreJournalPromoted) {
                     try {
                         activeHooks.beforePostCommitCleanup(journalFile);
-                        cleanupTxFilesBestEffort(journalFile, timelineBak, containersBak, actorPathsBak, txDir);
+                        cleanupTxFilesBestEffort(journalFile, timelineBak, containersBak, actorPathsBak, actorRegistryBak, txDir);
                     } catch (Exception cleanupErr) {
                         // 清理失败不影响已提交的新工程；pending_switch.json 已标记为 COMMITTED，下次启动仅清理不回滚
                         LOGGER.warn("[ProjectLoadTransaction] 提交后清理事务临时文件失败（已标记 COMMITTED，下次启动将安全清理）: {}",
@@ -655,6 +755,11 @@ public final class ProjectLoadTransaction {
                 com.director.ui.actor.path.ActorPathController.getInstance().resetForProjectSwitch();
             } catch (Throwable pathResetErr) {
                 LOGGER.warn("[ProjectLoadTransaction] 提交后清理演员路径编辑器状态异常（不影响已提交工程）: {}", pathResetErr.getMessage());
+            }
+            try {
+                com.director.actor.preview.ActorPreviewManager.getInstance().clear();
+            } catch (Throwable previewErr) {
+                LOGGER.warn("[ProjectLoadTransaction] 提交后清理演员预览实体异常（不影响已提交工程）: {}", previewErr.getMessage());
             }
             if (onWorkspaceSwitched != null) {
                 try {
@@ -839,6 +944,7 @@ public final class ProjectLoadTransaction {
         }
         if (journal.schemaVersion == null
                 || (journal.schemaVersion != JOURNAL_SCHEMA_VERSION
+                && journal.schemaVersion != JOURNAL_SCHEMA_VERSION_V2
                 && journal.schemaVersion != JOURNAL_SCHEMA_VERSION_V1)) {
             throw new IOException("不支持或缺失的事务日志 Schema 版本: " + journal.schemaVersion);
         }
@@ -848,35 +954,61 @@ public final class ProjectLoadTransaction {
         if (journal.timelineExisted == null || journal.containersExisted == null || journal.replaceContainers == null) {
             throw new IOException("事务日志缺少必要布尔字段（timelineExisted/containersExisted/replaceContainers）");
         }
-        if (journal.schemaVersion == JOURNAL_SCHEMA_VERSION) {
+        if (journal.schemaVersion == JOURNAL_SCHEMA_VERSION_V2 || journal.schemaVersion == JOURNAL_SCHEMA_VERSION) {
             if (journal.actorPathsExisted == null || journal.replaceActorPaths == null) {
-                throw new IOException("事务日志 Schema v2 缺少 actorPathsExisted/replaceActorPaths");
+                throw new IOException("事务日志 Schema v" + journal.schemaVersion
+                        + " 缺少 actorPathsExisted/replaceActorPaths");
             }
-            if (Boolean.FALSE.equals(journal.replaceActorPaths) && Boolean.TRUE.equals(journal.actorPathsExisted)) {
-                throw new IOException("事务日志 Schema v2 非法：replaceActorPaths=false 但 actorPathsExisted=true");
+            validateActorDomainFields(
+                    "路径",
+                    journal.replaceActorPaths,
+                    journal.actorPathsExisted,
+                    journal.actorPathsBackupLength,
+                    journal.actorPathsBackupSha256,
+                    journal.status);
+        }
+        if (journal.schemaVersion == JOURNAL_SCHEMA_VERSION) {
+            if (journal.actorRegistryExisted == null || journal.replaceActorRegistry == null) {
+                throw new IOException("事务日志 Schema v3 缺少 actorRegistryExisted/replaceActorRegistry");
             }
-            if (Boolean.FALSE.equals(journal.replaceActorPaths)
-                    && (journal.actorPathsBackupLength != null || journal.actorPathsBackupSha256 != null)) {
-                throw new IOException("事务日志 Schema v2 非法：未参与路径替换却含路径备份元数据");
-            }
-            // Backup integrity is required only while IN_PROGRESS (COMMITTED leftovers may omit bak fields).
-            if (STATUS_IN_PROGRESS.equals(journal.status)) {
-                if (Boolean.TRUE.equals(journal.replaceActorPaths) && Boolean.TRUE.equals(journal.actorPathsExisted)) {
-                    if (journal.actorPathsBackupLength == null || journal.actorPathsBackupLength < 0
-                            || journal.actorPathsBackupSha256 == null || journal.actorPathsBackupSha256.isBlank()) {
-                        throw new IOException("事务日志 Schema v2 声明路径备份存在但缺少合法长度或 SHA-256");
-                    }
-                    if (!journal.actorPathsBackupSha256.matches("(?i)[0-9a-f]{64}")) {
-                        throw new IOException("事务日志 Schema v2 路径备份 SHA-256 格式非法");
-                    }
-                }
-                if (Boolean.FALSE.equals(journal.actorPathsExisted)
-                        && (journal.actorPathsBackupLength != null || journal.actorPathsBackupSha256 != null)) {
-                    throw new IOException("事务日志 Schema v2 路径存在性与备份元数据组合非法");
-                }
-            }
+            validateActorDomainFields(
+                    "注册表",
+                    journal.replaceActorRegistry,
+                    journal.actorRegistryExisted,
+                    journal.actorRegistryBackupLength,
+                    journal.actorRegistryBackupSha256,
+                    journal.status);
         }
         return journal;
+    }
+
+    private static void validateActorDomainFields(
+            String label,
+            Boolean replace,
+            Boolean existed,
+            Long bakLength,
+            String bakSha,
+            String status) throws IOException {
+        if (Boolean.FALSE.equals(replace) && Boolean.TRUE.equals(existed)) {
+            throw new IOException("事务日志非法：replace" + label + "=false 但 existed=true");
+        }
+        if (Boolean.FALSE.equals(replace) && (bakLength != null || bakSha != null)) {
+            throw new IOException("事务日志非法：未参与" + label + "替换却含备份元数据");
+        }
+        if (!STATUS_IN_PROGRESS.equals(status)) {
+            return;
+        }
+        if (Boolean.TRUE.equals(replace) && Boolean.TRUE.equals(existed)) {
+            if (bakLength == null || bakLength < 0 || bakSha == null || bakSha.isBlank()) {
+                throw new IOException("事务日志声明" + label + "备份存在但缺少合法长度或 SHA-256");
+            }
+            if (!bakSha.matches("(?i)[0-9a-f]{64}")) {
+                throw new IOException("事务日志" + label + "备份 SHA-256 格式非法");
+            }
+        }
+        if (Boolean.FALSE.equals(existed) && (bakLength != null || bakSha != null)) {
+            throw new IOException("事务日志" + label + "存在性与备份元数据组合非法");
+        }
     }
 
     private static byte[] readAndVerifyBackup(Path backupFile, Long expectedLength, String expectedSha256, String label)
@@ -899,11 +1031,16 @@ public final class ProjectLoadTransaction {
     }
 
     private static void lockBothDomainsForWorld(Path timelineFile, Path containersFile, String message) {
-        lockAllDomainsForWorld(timelineFile, containersFile, null, message);
+        lockAllDomainsForWorld(timelineFile, containersFile, null, null, message);
     }
 
     private static void lockAllDomainsForWorld(
             Path timelineFile, Path containersFile, Path actorPathsFile, String message) {
+        lockAllDomainsForWorld(timelineFile, containersFile, actorPathsFile, null, message);
+    }
+
+    private static void lockAllDomainsForWorld(
+            Path timelineFile, Path containersFile, Path actorPathsFile, Path actorRegistryFile, String message) {
         if (timelineFile != null) {
             TimelineModelPersistence.setSaveGuardBlocked(timelineFile, true);
             PersistenceSaveStatus.reportFailure(
@@ -928,16 +1065,31 @@ public final class ProjectLoadTransaction {
                     message,
                     actorPathsFile);
         }
+        if (actorRegistryFile != null) {
+            com.director.actor.persistence.ActorRegistryPersistence.setTransactionRecoveryBlocked(actorRegistryFile, true);
+            PersistenceSaveStatus.reportFailure(
+                    PersistenceSaveStatus.Domain.ACTOR,
+                    PersistenceSaveStatus.SOURCE_ACTOR_REGISTRY,
+                    message,
+                    actorRegistryFile);
+        }
         ContainerStatusFeedback.show(message);
     }
 
     private static void cleanupTxFilesBestEffort(
             Path journalFile, Path timelineBak, Path containersBak, Path actorPathsBak, Path txDir) {
+        cleanupTxFilesBestEffort(journalFile, timelineBak, containersBak, actorPathsBak, null, txDir);
+    }
+
+    private static void cleanupTxFilesBestEffort(
+            Path journalFile, Path timelineBak, Path containersBak, Path actorPathsBak,
+            Path actorRegistryBak, Path txDir) {
         try {
             if (journalFile != null) Files.deleteIfExists(journalFile);
             if (timelineBak != null) Files.deleteIfExists(timelineBak);
             if (containersBak != null) Files.deleteIfExists(containersBak);
             if (actorPathsBak != null) Files.deleteIfExists(actorPathsBak);
+            if (actorRegistryBak != null) Files.deleteIfExists(actorRegistryBak);
             if (txDir != null && Files.isDirectory(txDir)) {
                 try (var stream = Files.list(txDir)) {
                     if (stream.findAny().isEmpty()) {
@@ -988,8 +1140,10 @@ public final class ProjectLoadTransaction {
             Files.createDirectories(txDir);
             Path timelineFile = dir.resolve("timeline_model.json");
             Path actorPathsFile = dir.resolve("actor_paths.json");
+            Path actorRegistryFile = dir.resolve("actor_registry.json");
             Path timelineBak = txDir.resolve(TX_TIMELINE_BAK);
             Path actorPathsBak = txDir.resolve(TX_ACTOR_PATHS_BAK);
+            Path actorRegistryBak = txDir.resolve(TX_ACTOR_REGISTRY_BAK);
             Path journalFile = txDir.resolve(TX_JOURNAL_NAME);
 
             TransactionJournal j = new TransactionJournal();
@@ -1002,6 +1156,8 @@ public final class ProjectLoadTransaction {
             j.replaceContainers = false;
             j.replaceActorPaths = true;
             j.actorPathsExisted = Files.isRegularFile(actorPathsFile);
+            j.replaceActorRegistry = true;
+            j.actorRegistryExisted = Files.isRegularFile(actorRegistryFile);
             j.restoreBatchId = restoreBatchId;
             if (Boolean.TRUE.equals(j.timelineExisted)) {
                 byte[] raw = Files.readAllBytes(timelineFile);
@@ -1014,6 +1170,12 @@ public final class ProjectLoadTransaction {
                 AtomicFileWriter.write(actorPathsBak, tmp -> Files.write(tmp, raw));
                 j.actorPathsBackupLength = (long) raw.length;
                 j.actorPathsBackupSha256 = sha256Hex(raw);
+            }
+            if (Boolean.TRUE.equals(j.actorRegistryExisted)) {
+                byte[] raw = Files.readAllBytes(actorRegistryFile);
+                AtomicFileWriter.write(actorRegistryBak, tmp -> Files.write(tmp, raw));
+                j.actorRegistryBackupLength = (long) raw.length;
+                j.actorRegistryBackupSha256 = sha256Hex(raw);
             }
             AtomicFileWriter.writeString(journalFile, GSON.toJson(j));
             ACTIVE_RESET_BATCH_ID.set(restoreBatchId);
@@ -1045,11 +1207,40 @@ public final class ProjectLoadTransaction {
     }
 
     /**
+     * C.2.2: Disk-only empty actor registry before COMMITTED proof. Memory stays until irreversible commit.
+     */
+    public static boolean commitEmptyActorRegistryForReset(Path worldDirectorDir) {
+        if (worldDirectorDir == null) return false;
+        Path actorRegistryFile = worldDirectorDir.toAbsolutePath().normalize().resolve("actor_registry.json");
+        try {
+            com.director.actor.ActorRegistryManager.discardDeferredSaves();
+            com.director.actor.persistence.ActorRegistryPersistence.writeSnapshotForTransaction(
+                    actorRegistryFile,
+                    com.director.actor.persistence.ActorRegistryPersistence.emptySnapshot(),
+                    false);
+            return true;
+        } catch (Exception e) {
+            LOGGER.warn("[ProjectLoadTransaction] 新建工程演员注册表域提交失败: {}", e.getMessage());
+            return false;
+        }
+    }
+
+    /**
      * Apply irreversible in-memory path clear after COMMITTED proof is durable.
      */
     public static void applyInMemoryPathClearAfterResetCommit() {
         com.director.actor.path.ActorPathLibraryManager.discardDeferredSaves();
         com.director.actor.path.ActorPathLibraryManager.clearInMemoryForProjectReset();
+    }
+
+    /** Apply irreversible in-memory actor registry clear after durable new-project proof. */
+    public static void applyInMemoryActorClearAfterResetCommit() {
+        com.director.actor.ActorRegistryManager.clearInMemoryForProjectReset();
+        try {
+            com.director.actor.preview.ActorPreviewManager.getInstance().clear();
+        } catch (Throwable ignored) {
+            // Preview may be unavailable in headless tests.
+        }
     }
 
     /**
@@ -1130,6 +1321,8 @@ public final class ProjectLoadTransaction {
             j.replaceContainers = true;
             j.replaceActorPaths = true;
             j.actorPathsExisted = false;
+            j.replaceActorRegistry = true;
+            j.actorRegistryExisted = false;
             j.restoreBatchId = restoreBatchId;
             AtomicFileWriter.writeString(journalFile, GSON.toJson(j));
             ACTIVE_RESET_BATCH_ID.remove();
@@ -1164,7 +1357,7 @@ public final class ProjectLoadTransaction {
         Path journalFile = txDir.resolve(TX_JOURNAL_NAME);
         if (!Files.exists(journalFile)) {
             cleanupTxFilesBestEffort(null, txDir.resolve(TX_TIMELINE_BAK), null,
-                    txDir.resolve(TX_ACTOR_PATHS_BAK), txDir);
+                    txDir.resolve(TX_ACTOR_PATHS_BAK), txDir.resolve(TX_ACTOR_REGISTRY_BAK), txDir);
             return true;
         }
         if (expectedRestoreBatchId == null || expectedRestoreBatchId.isBlank()) {
@@ -1183,7 +1376,7 @@ public final class ProjectLoadTransaction {
             return false;
         }
         cleanupTxFilesBestEffort(journalFile, txDir.resolve(TX_TIMELINE_BAK), null,
-                txDir.resolve(TX_ACTOR_PATHS_BAK), txDir);
+                txDir.resolve(TX_ACTOR_PATHS_BAK), txDir.resolve(TX_ACTOR_REGISTRY_BAK), txDir);
         return !Files.exists(journalFile);
     }
 

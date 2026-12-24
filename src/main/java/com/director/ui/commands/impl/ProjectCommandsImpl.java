@@ -404,7 +404,27 @@ public final class ProjectCommandsImpl implements ProjectCommands {
         }
         if (DirectorServices.isInitialized()) {
             ContainerManager containers = DirectorServices.get().containers();
-            return containers != null && containers.getContainerCount() > 0;
+            if (containers != null && containers.getContainerCount() > 0) {
+                return true;
+            }
+        }
+        // C.2.2: actors / groups alone are meaningful project content (even without timeline clips).
+        try {
+            if (com.director.actor.ActorRegistryManager.hasActiveRegistry()) {
+                var actors = com.director.actor.ActorRegistryManager.getInstance();
+                if (actors.size() > 0 || actors.groupSize() > 0) {
+                    return true;
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // Registry may be unavailable in early bootstrap.
+        }
+        try {
+            if (!com.director.actor.path.ActorPathLibraryManager.getInstance().isEmpty()) {
+                return true;
+            }
+        } catch (RuntimeException ignored) {
+            // Path library may be unavailable in early bootstrap.
         }
         return false;
     }

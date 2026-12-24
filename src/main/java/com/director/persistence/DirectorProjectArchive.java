@@ -62,6 +62,8 @@ public final class DirectorProjectArchive {
     public static final String ENTRY_CONTAINERS = "containers.dat";
     /** 可选条目：当前工程的演员路径库快照（向后兼容不含该条目的旧 Format v2 工程包）。 */
     public static final String ENTRY_ACTOR_PATHS = "actor_paths.json";
+    /** C.2.2：工程级演员实例/演员组快照（向后兼容不含该条目的旧 Format v2 工程包）。 */
+    public static final String ENTRY_ACTOR_REGISTRY = "actor_registry.json";
 
     public static final String SNAPSHOT_DEPENDENCY_NOTICE =
             "World-bound Director project snapshot. Excludes Minecraft world terrain, full actor asset libraries, mods, and resource packs.";
@@ -72,7 +74,7 @@ public final class DirectorProjectArchive {
     /** 累计上限与合法单条目上限组合（1 + 64 + 256 = 321 MiB）严格相容。 */
     public static final long DEFAULT_MAX_TOTAL_UNCOMPRESSED_BYTES =
             (long) DEFAULT_MAX_MANIFEST_BYTES + DEFAULT_MAX_TIMELINE_BYTES + DEFAULT_MAX_CONTAINERS_BYTES;
-    public static final int DEFAULT_MAX_ENTRY_COUNT = 16;
+    public static final int DEFAULT_MAX_ENTRY_COUNT = 20;
     public static final long DEFAULT_MAX_TRACKED_NBT_BYTES = 512L * 1024 * 1024; // 512 MiB
 
     private DirectorProjectArchive() {}
@@ -123,6 +125,13 @@ public final class DirectorProjectArchive {
         NOT_APPLICABLE
     }
 
+    /** How {@code actor_registry.json} appears in a Format v2 archive (C.2.2). */
+    public enum ActorRegistrySnapshotKind {
+        ABSENT,
+        PRESENT,
+        NOT_APPLICABLE
+    }
+
     /** 预校验通过后的不可变加载准备包（零实时状态副作用）。 */
     public record PreparedArchive(
             Path sourcePath,
@@ -135,7 +144,9 @@ public final class DirectorProjectArchive {
             String sourceWorldIdentity,
             String sourceDimensionKey,
             java.util.List<com.director.actor.path.ActorPathDefinition> actorPaths,
-            ActorPathSnapshotKind actorPathSnapshotKind
+            ActorPathSnapshotKind actorPathSnapshotKind,
+            com.director.actor.ActorRegistry actorRegistry,
+            ActorRegistrySnapshotKind actorRegistrySnapshotKind
     ) {
         public PreparedArchive(
                 Path sourcePath,
@@ -150,7 +161,29 @@ public final class DirectorProjectArchive {
             this(sourcePath, standaloneJson, replaceContainers, stagingModel, containerBytes,
                     expectedContainerCount, sourceWorldId, sourceWorldIdentity, sourceDimensionKey,
                     java.util.List.of(),
-                    standaloneJson ? ActorPathSnapshotKind.NOT_APPLICABLE : ActorPathSnapshotKind.ABSENT);
+                    standaloneJson ? ActorPathSnapshotKind.NOT_APPLICABLE : ActorPathSnapshotKind.ABSENT,
+                    new com.director.actor.ActorRegistry(),
+                    standaloneJson ? ActorRegistrySnapshotKind.NOT_APPLICABLE : ActorRegistrySnapshotKind.ABSENT);
+        }
+
+        public PreparedArchive(
+                Path sourcePath,
+                boolean standaloneJson,
+                boolean replaceContainers,
+                TimelineModel stagingModel,
+                byte[] containerBytes,
+                int expectedContainerCount,
+                String sourceWorldId,
+                String sourceWorldIdentity,
+                String sourceDimensionKey,
+                java.util.List<com.director.actor.path.ActorPathDefinition> actorPaths,
+                ActorPathSnapshotKind actorPathSnapshotKind) {
+            this(sourcePath, standaloneJson, replaceContainers, stagingModel, containerBytes,
+                    expectedContainerCount, sourceWorldId, sourceWorldIdentity, sourceDimensionKey,
+                    actorPaths == null ? java.util.List.of() : actorPaths,
+                    actorPathSnapshotKind,
+                    new com.director.actor.ActorRegistry(),
+                    standaloneJson ? ActorRegistrySnapshotKind.NOT_APPLICABLE : ActorRegistrySnapshotKind.ABSENT);
         }
 
         public PreparedArchive(
@@ -302,19 +335,28 @@ public final class DirectorProjectArchive {
                 return SaveResult.fail("演员路径库数据超过容量上限（" + activeLimits.maxTimelineBytes() + " 字节），无法导出");
             }
 
+            // C.2.2: always embed actor_registry.json from live memory (incl. empty / pending edits).
+            byte[] actorRegistryBytes = com.director.actor.ActorRegistryManager.snapshotJsonForArchive()
+                    .getBytes(StandardCharsets.UTF_8);
+            if (actorRegistryBytes.length > activeLimits.maxTimelineBytes()) {
+                return SaveResult.fail("演员注册表数据超过容量上限（" + activeLimits.maxTimelineBytes() + " 字节），无法导出");
+            }
+
             byte[] manifestBytes = PRETTY_MANIFEST_GSON.toJson(manifest).getBytes(StandardCharsets.UTF_8);
             if (manifestBytes.length > activeLimits.maxManifestBytes()) {
                 return SaveResult.fail("Manifest 超过容量上限（" + activeLimits.maxManifestBytes() + " 字节），无法导出");
             }
             long totalUncompressed = (long) manifestBytes.length + timelineBytes.length
                     + (containerBytes != null ? containerBytes.length : 0L)
-                    + (long) actorPathsBytes.length;
+                    + (long) actorPathsBytes.length
+                    + (long) actorRegistryBytes.length;
             if (totalUncompressed > activeLimits.maxTotalUncompressedBytes()) {
                 return SaveResult.fail("工程包累计解压体积超过上限（" + activeLimits.maxTotalUncompressedBytes() + " 字节），无法导出");
             }
 
             final byte[] finalContainers = containerBytes;
             final byte[] finalActorPaths = actorPathsBytes;
+            final byte[] finalActorRegistry = actorRegistryBytes;
             AtomicFileWriter.write(normalized, temp -> {
                 try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(temp))) {
                     writeZipEntry(zos, ENTRY_MANIFEST, manifestBytes);
@@ -323,6 +365,7 @@ public final class DirectorProjectArchive {
                         writeZipEntry(zos, ENTRY_CONTAINERS, finalContainers);
                     }
                     writeZipEntry(zos, ENTRY_ACTOR_PATHS, finalActorPaths);
+                    writeZipEntry(zos, ENTRY_ACTOR_REGISTRY, finalActorRegistry);
                 }
             });
 
@@ -410,6 +453,7 @@ public final class DirectorProjectArchive {
         byte[] timelineBytes = null;
         byte[] containerBytes = null;
         byte[] actorPathsBytes = null;
+        byte[] actorRegistryBytes = null;
         Set<String> seenEntries = new HashSet<>();
         int entryCount = 0;
         long totalRead = 0L;
@@ -444,6 +488,10 @@ public final class DirectorProjectArchive {
                     actorPathsBytes = readBounded(zis, activeLimits.maxTimelineBytes(),
                             activeLimits.maxTotalUncompressedBytes() - totalRead, ENTRY_ACTOR_PATHS);
                     totalRead += actorPathsBytes.length;
+                } else if (ENTRY_ACTOR_REGISTRY.equals(name)) {
+                    actorRegistryBytes = readBounded(zis, activeLimits.maxTimelineBytes(),
+                            activeLimits.maxTotalUncompressedBytes() - totalRead, ENTRY_ACTOR_REGISTRY);
+                    totalRead += actorRegistryBytes.length;
                 } else {
                     throw new IOException("工程包包含不支持的未知条目: " + name);
                 }
@@ -560,6 +608,22 @@ public final class DirectorProjectArchive {
             pathKind = ActorPathSnapshotKind.PRESENT;
         }
 
+        // 11) 工程级演员实例快照：区分 ABSENT / PRESENT（含空）/ 损坏 / 零字节（C.2.2）
+        ActorRegistrySnapshotKind registryKind;
+        com.director.actor.ActorRegistry stagedActors = new com.director.actor.ActorRegistry();
+        if (actorRegistryBytes == null) {
+            registryKind = ActorRegistrySnapshotKind.ABSENT;
+            // Legacy: resolve only timeline-referenced actors from current world registry.
+            stagedActors = com.director.actor.ActorRegistryLegacyProjectCompat.resolveReferencedFromWorld(
+                    staging, com.director.actor.ActorRegistryManager.getInstance());
+        } else if (actorRegistryBytes.length == 0) {
+            throw new IllegalArgumentException("工程包 actor_registry.json 为零字节，不是合法空快照");
+        } else {
+            stagedActors = com.director.actor.persistence.ActorRegistryPersistence.parseSnapshotStrict(
+                    new String(actorRegistryBytes, StandardCharsets.UTF_8));
+            registryKind = ActorRegistrySnapshotKind.PRESENT;
+        }
+
         return new PreparedArchive(
                 normalized,
                 false,
@@ -571,7 +635,9 @@ public final class DirectorProjectArchive {
                 manifest.worldIdentity,
                 manifest.dimensionKey,
                 stagedActorPaths,
-                pathKind);
+                pathKind,
+                stagedActors,
+                registryKind);
     }
 
     private static PreparedArchive prepareStandaloneTimelineJson(
@@ -610,7 +676,9 @@ public final class DirectorProjectArchive {
                 null,
                 null,
                 java.util.List.of(),
-                ActorPathSnapshotKind.NOT_APPLICABLE);
+                ActorPathSnapshotKind.NOT_APPLICABLE,
+                new com.director.actor.ActorRegistry(),
+                ActorRegistrySnapshotKind.NOT_APPLICABLE);
     }
 
     private static void validateContainerBindings(TimelineModel staging, Set<UUID> availableContainerIds, String scopeLabel) {
