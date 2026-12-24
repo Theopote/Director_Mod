@@ -48,6 +48,13 @@ public final class ActorPathLibraryPanel {
                 ? selectionOwner.selectedPathId : null;
     }
 
+    /** 当路径工具退出某条库路径的编辑态（保存完成 / 新建路径 / Esc）时同步取消面板选中高亮。 */
+    static void clearSelectedPathIfMatches(UUID pathId) {
+        if (selectionOwner != null && pathId != null && pathId.equals(selectionOwner.selectedPathId)) {
+            selectionOwner.selectedPathId = null;
+        }
+    }
+
     public void render() {
         selectionOwner = this;
         var model = com.director.core.DirectorServices.get().containerTimeline().getTimelineModel();
@@ -171,9 +178,19 @@ public final class ActorPathLibraryPanel {
         boolean wrapped = available < controlsWidth + UITheme.scaled(100f);
         float nameWidth = wrapped ? Math.max(1, available) : Math.max(1, available - controlsWidth - spacing);
         if (ImGui.selectable(label, selected, 0, nameWidth, 0)) {
-            selectedPathId = path.getId();
-            String reason = editReason(path);
-            lastError = reason.isEmpty() ? openLibraryPath(path.getId()) : reason;
+            if (selected) {
+                // 再次点击已选中的路径 -> 取消选中并回到空白草稿态，方便直接绘制新路径
+                selectedPathId = null;
+                lastError = "";
+                var controller = ActorPathController.getInstance();
+                if (controller.isActive() && path.getId().equals(controller.getEditingLibraryPathId())) {
+                    controller.startNewPath();
+                }
+            } else {
+                selectedPathId = path.getId();
+                String reason = editReason(path);
+                lastError = reason.isEmpty() ? openLibraryPath(path.getId()) : reason;
+            }
         }
         if (ImGui.isItemHovered()) {
             String reason = editReason(path);

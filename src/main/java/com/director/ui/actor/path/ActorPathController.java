@@ -528,9 +528,10 @@ public final class ActorPathController {
         }
         bumpGeometry();
         drawing = pathPoints.size() >= 2;
-        selectedAnchorIndex = pathPoints.isEmpty() ? -1 : 0;
-        if (selectedAnchorIndex >= 0) {
-            showGizmoForAnchor(selectedAnchorIndex);
+        if (!pathPoints.isEmpty()) {
+            selectedAnchorIndex = -1;
+            wholePathSelected = true;
+            showGizmoForWholePath();
         } else {
             clearGizmo();
         }
@@ -571,9 +572,13 @@ public final class ActorPathController {
         }
         bumpGeometry();
         drawing = pathPoints.size() >= 2;
-        selectedAnchorIndex = pathPoints.isEmpty() ? -1 : 0;
-        if (selectedAnchorIndex >= 0) showGizmoForAnchor(selectedAnchorIndex);
-        else clearGizmo();
+        if (!pathPoints.isEmpty()) {
+            selectedAnchorIndex = -1;
+            wholePathSelected = true;
+            showGizmoForWholePath();
+        } else {
+            clearGizmo();
+        }
         return editingClip == routeClip && editingLibraryPathId == null;
     }
 
@@ -839,7 +844,11 @@ public final class ActorPathController {
     }
 
     private void handleRightClick() {
-        if (!drawing || pathPoints.isEmpty()) {
+        // 规则：
+        // - 空白草稿 / 正在绘制新草稿 -> 右键向新草稿加点；
+        // - 已有路径处于「整体选中」态（刚在面板或线段点选，仅用于查看/整体移动）-> 右键直接开启新路径草稿，绝不误接在旧路径末尾；
+        // - 已有路径处于「单锚点选中」态（用户主动点中了某个锚点）-> 右键接着该路径继续追加锚点。
+        if (!drawing || pathPoints.isEmpty() || (editingTarget != null && isWholePathSelected())) {
             beginNewDraft();
         }
         handleAddPoint();
@@ -1092,8 +1101,8 @@ public final class ActorPathController {
                         getWaypointVectors(), interpolationMode, isClosedPath(), librarySaver());
                 id = created.getId();
             }
+            // 完成保存后直接回到空白新草稿态，方便用户无缝接着绘制下一条路径（不再强行锁死在旧路径编辑态）
             beginNewDraft();
-            loadPathForEditing(id);
             return id;
         } catch (IllegalArgumentException | IllegalStateException failure) {
             lastError = failure.getMessage();
@@ -1102,6 +1111,7 @@ public final class ActorPathController {
     }
 
     private void beginNewDraft() {
+        UUID previousLibId = editingLibraryPathId;
         cancelAnchorDrag();
         cancelGroundStroke();
         pathPoints.clear(); drawing = false; selectedAnchorIndex = -1; wholePathSelected = false; hoveredAnchorIndex = -1;
@@ -1110,6 +1120,9 @@ public final class ActorPathController {
         editingLibraryPathId = null; editingClip = null; editingTarget = null; editingLibrary = null;
         bumpGeometry();
         clearGizmo();
+        if (previousLibId != null) {
+            ActorPathLibraryPanel.clearSelectedPathIfMatches(previousLibId);
+        }
     }
 
     private void processDeleteShortcut() {
