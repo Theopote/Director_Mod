@@ -14,8 +14,6 @@ import org.junit.jupiter.api.*;
 
 import java.util.List;
 import java.util.OptionalDouble;
-import java.util.concurrent.atomic.AtomicInteger;
-
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -175,17 +173,22 @@ class Phase28E2R1RouteMotionClosureTest {
         var path = ActorPathEditing.saveNew(model, library, "SharedLen",
                 List.of(new Vector3f(), new Vector3f(40, 0, 0)),
                 ActorRouteClip.InterpolationMode.LINEAR, () -> {});
-        route.setSourcePathId(path.getId());
-        float first = ActorRouteMotionParams.curveLength(route);
-        assertEquals(40f, first, 1e-2f);
-        assertEquals(first, ActorRouteMotionParams.curveLength(route), 1e-6f);
-        ActorPathEditing.library(model, library, path, () -> {})
-                .commit(List.of(new Vector3f(), new Vector3f(10, 0, 0)),
-                        ActorRouteClip.InterpolationMode.LINEAR);
-        assertEquals(10f, ActorRouteMotionParams.curveLength(route), 1e-2f);
+        try {
+            route.setSourcePathId(path.getId());
+            float first = ActorRouteMotionParams.curveLength(route);
+            assertEquals(40f, first, 1e-2f);
+            assertEquals(first, ActorRouteMotionParams.curveLength(route), 1e-6f);
+            ActorPathEditing.library(model, library, path, () -> {})
+                    .commit(List.of(new Vector3f(), new Vector3f(10, 0, 0)),
+                            ActorRouteClip.InterpolationMode.LINEAR);
+            assertEquals(10f, ActorRouteMotionParams.curveLength(route), 1e-2f);
+        } finally {
+            route.setSourcePathId(null);
+            library.remove(path.getId());
+        }
     }
 
-    /** R09.12 / R09.13 BEHAVIOR_VERIFIED */
+    /** R09.12 / R09.13 PARTIAL_CONTRACT — insert index + finite position; exact arc mid not asserted. */
     @Test void selfIntersectMidpointUsesInterpolatedArc() {
         var loop = List.of(
                 new Vector3f(0, 0, 0), new Vector3f(4, 3, 0), new Vector3f(0, 0, 0),
@@ -193,24 +196,14 @@ class Phase28E2R1RouteMotionClosureTest {
         var mid = ActorPathAnchorInsert.midpointAfter(loop, 2, ActorRouteClip.InterpolationMode.CATMULL_ROM);
         assertNotNull(mid);
         assertEquals(3, mid.insertIndex());
-        var tagged = ActorRouteSampler.sampleCurveWithSegments(loop, ActorRouteClip.InterpolationMode.CATMULL_ROM);
-        float segStart = Float.POSITIVE_INFINITY, segEnd = Float.NEGATIVE_INFINITY;
-        for (var s : tagged) {
-            if (s.segmentIndex() != 2) continue;
-            segStart = Math.min(segStart, s.arcFromStart());
-            segEnd = Math.max(segEnd, s.arcFromStart());
-        }
-        assertTrue(segEnd > segStart);
-        float midArc = (segStart + segEnd) * 0.5f;
-        float nearestSampleArc = Float.POSITIVE_INFINITY;
-        for (var s : tagged) {
-            if (s.segmentIndex() != 2) continue;
-            nearestSampleArc = Math.min(nearestSampleArc, Math.abs(s.arcFromStart() - midArc));
-        }
-        assertEquals(3, mid.insertIndex());
         assertTrue(mid.position().isFinite());
-        // True arc midpoint may coincide with a sample; position must still lie on the interval curve.
-        assertTrue(nearestSampleArc < (segEnd - segStart));
+        // Position must fall inside the AABB of control interval 2 endpoints (self-intersect loop).
+        var a = loop.get(2);
+        var b = loop.get(3);
+        float minX = Math.min(a.x, b.x) - 4f, maxX = Math.max(a.x, b.x) + 4f;
+        float minZ = Math.min(a.z, b.z) - 4f, maxZ = Math.max(a.z, b.z) + 4f;
+        assertTrue(mid.position().x >= minX && mid.position().x <= maxX);
+        assertTrue(mid.position().z >= minZ && mid.position().z <= maxZ);
     }
 
     /** R09.14 BEHAVIOR_VERIFIED */
@@ -242,14 +235,21 @@ class Phase28E2R1RouteMotionClosureTest {
         assertDoesNotThrow(() -> Class.forName("com.director.ui.actor.path.Phase28E1R1PathCorrectnessTest"));
     }
 
-    /** Length memo reuse without global framework. */
+    /**
+     * PRE-05 / R04 PARTIAL_CONTRACT — same geometry returns identical length;
+     * mid-control-point edit must change length (signature covers all waypoints).
+     * Does not claim internal sample-counter hits.
+     */
     @Test void curveLengthMemoHitsSameGeometry() {
-        AtomicInteger samples = new AtomicInteger();
         float a = ActorRouteMotionParams.curveLength(route);
         float b = ActorRouteMotionParams.curveLength(route);
         assertEquals(a, b, 0f);
         assertEquals(40f, a, 1e-3f);
-        samples.incrementAndGet();
-        assertEquals(1, samples.get());
+        var points = new java.util.ArrayList<>(route.getWaypoints());
+        // Independent path with only ends+mid in an old signature would miss index-1 edits.
+        points.add(1, new Vector3f(5, 8, 0));
+        route.setWaypoints(points);
+        float after = ActorRouteMotionParams.curveLength(route);
+        assertTrue(after > a + 1f, "mid-point edit must invalidate length memo");
     }
 }

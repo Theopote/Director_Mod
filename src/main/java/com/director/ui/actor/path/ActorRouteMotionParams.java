@@ -93,14 +93,16 @@ public final class ActorRouteMotionParams {
         if (clip == null || clip.getLoopMode() != ActorRouteClip.LoopMode.ONCE) return false;
         if (!Float.isFinite(durationSeconds) || durationSeconds < MIN_DURATION) return false;
         float length = curveLength(clip);
+        if (!(length > 1e-6f) || !Float.isFinite(length)) return false;
+        float end = clip.getStartTime() + durationSeconds;
+        if (!Float.isFinite(end) || end > 1.0e6f) return false;
         // Seed authored speed for LOOP/PING_PONG switches; ONCE runtime uses sourceLength.
         float derived = length / durationSeconds;
-        if (Float.isFinite(derived) && derived > 0f) {
-            clip.setSpeed(Math.clamp(derived, MIN_SPEED, MAX_AUTHORED_SPEED));
-        }
+        if (!Float.isFinite(derived) || derived <= 0f) return false;
+        clip.setSpeed(Math.clamp(derived, MIN_SPEED, MAX_AUTHORED_SPEED));
         if (!isTrimmed(clip) || clip.getStoredSourceLength() == null) {
             clip.setSourceClock(0f, null);
-            clip.setTimeRange(clip.getStartTime(), clip.getStartTime() + durationSeconds);
+            clip.setTimeRange(clip.getStartTime(), end);
         } else {
             clip.setSourceClock(clip.getSourceOffset(), durationSeconds);
         }
@@ -137,12 +139,17 @@ public final class ActorRouteMotionParams {
         }
     }
 
-    static void invalidateLengthCache() {
+    /** Drop soft length memo (project switch / independent bake / tests). */
+    public static void invalidateLengthCache() {
         lengthClip = null;
         lengthSignature = 0;
         lengthValue = 0f;
     }
 
+    /**
+     * Geometry identity for length memo. Shared paths use library revision; independent paths
+     * hash every control point so mid-path edits invalidate the cache.
+     */
     private static int geometrySignature(ActorRouteClip clip) {
         List<Vector3f> waypoints = clip.getWaypoints();
         int hash = waypoints.size() * 31 + clip.getInterpolationMode().ordinal();
@@ -151,15 +158,15 @@ public final class ActorRouteMotionParams {
             hash = hash * 31 + sourceId.hashCode();
             hash = hash * 31 + Long.hashCode(ActorPathLibraryManager.getInstance().geometryRevision());
         }
-        if (!waypoints.isEmpty()) {
-            Vector3f first = waypoints.getFirst();
-            Vector3f last = waypoints.getLast();
-            hash = hash * 31 + Float.hashCode(first.x) + Float.hashCode(first.y) + Float.hashCode(first.z);
-            hash = hash * 31 + Float.hashCode(last.x) + Float.hashCode(last.y) + Float.hashCode(last.z);
-            if (waypoints.size() > 2) {
-                Vector3f mid = waypoints.get(waypoints.size() / 2);
-                hash = hash * 31 + Float.hashCode(mid.x) + Float.hashCode(mid.y) + Float.hashCode(mid.z);
+        for (int i = 0; i < waypoints.size(); i++) {
+            Vector3f p = waypoints.get(i);
+            if (p == null) {
+                hash = hash * 31;
+                continue;
             }
+            hash = hash * 31 + Float.hashCode(p.x);
+            hash = hash * 31 + Float.hashCode(p.y);
+            hash = hash * 31 + Float.hashCode(p.z);
         }
         return hash;
     }

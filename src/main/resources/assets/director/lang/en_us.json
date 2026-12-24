@@ -493,6 +493,7 @@
   "gui.director.actor.route.source_duration_fmt": "Source duration: %.2f s",
   "gui.director.actor.route.average_speed": "Average speed",
   "gui.director.actor.route.average_speed_fmt": "Average speed: %.2f blocks/s",
+  "gui.director.actor.route.instant_speed_fmt": "Speed at playhead: %.2f blocks/s",
   "gui.director.actor.route.source_speed_hint": "ONCE average speed uses curve length ÷ source duration. Trimming the visible range does not change this average.",
   "gui.director.actor.route.visible_duration": "Visible duration",
   "gui.director.actor.route.visible_duration_hint": "Visible duration is the timeline window (trim). It is not the full source travel time when the clip is trimmed.",

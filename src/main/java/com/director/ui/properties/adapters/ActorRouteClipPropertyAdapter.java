@@ -129,26 +129,32 @@ public final class ActorRouteClipPropertyAdapter implements IPropertyAdapter<Act
                     clip.getWaypoints().size()));
             boolean canEditAsset = model != null && !model.isPlaying() && !model.isScrubbing()
                     && owner != null && !owner.isLocked() && !owner.isMuted() && !source.isMuted();
+            ImGui.beginDisabled(!canEditAsset);
             if (ImGui.button(ActorPropertyAdapterI18n.tr("gui.director.actor.route.edit_path") + "##routeEditPath")) {
                 String openError = openPathEditor(source);
                 if (!openError.isEmpty()) durationError = openError;
             }
             if (bound != null) {
                 ImGui.sameLine();
-                ImGui.beginDisabled(!canEditAsset);
                 if (ImGui.button(ActorPropertyAdapterI18n.tr("gui.director.actor.route.make_independent")
                         + "##routeMakeIndependent")) {
                     try {
-                        if (session != null) { session.cancel(); session = null; }
+                        // Commit pending gesture first so independent bake does not discard legal edits.
+                        if (session != null) {
+                            try { session.commit(); }
+                            catch (RuntimeException pending) { session.cancel(); throw pending; }
+                            session = null;
+                        }
                         com.director.ui.actor.path.ActorPathEditing.makeIndependent(model, owner, source);
                         durationError = "";
                         error = "";
+                        com.director.ui.actor.path.ActorRouteMotionParams.invalidateLengthCache();
                     } catch (RuntimeException failure) {
                         durationError = failure.getMessage() == null ? "" : failure.getMessage();
                     }
                 }
-                ImGui.endDisabled();
             }
+            ImGui.endDisabled();
         }
         Card.end();
 
@@ -222,6 +228,22 @@ public final class ActorRouteClipPropertyAdapter implements IPropertyAdapter<Act
                 observe("speed");
                 ImGui.textWrapped(ActorPropertyAdapterI18n.tr("gui.director.actor.route.loop_speed_hint"));
             }
+            boolean align = clip.isAlignRotationToRoute();
+            PropertyRow.label(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Route.ALIGN_ROTATION));
+            if (ImGui.checkbox("##routeAlign", align)) {
+                clip.setAlignRotationToRoute(!align);
+            }
+            observe("align");
+            if (model != null) {
+                float local = clip.sourceTime(model.getCurrentTime());
+                float instant = once
+                        ? com.director.timeline.playback.entity.ActorRouteMotion.once(clip, local).speed()
+                        : (clip.hasEndpointTurns()
+                        ? com.director.timeline.playback.entity.ActorRouteMotion.stopTurn(clip, local).speed()
+                        : Math.max(0.05f, clip.getSpeed()));
+                if (once && local >= clip.getSourceLength() - 1e-4f) instant = 0f;
+                ImGui.text(ActorPropertyAdapterI18n.tr("gui.director.actor.route.instant_speed_fmt", instant));
+            }
             if (!durationError.isEmpty()) {
                 InlineNotice.draw(InlineNotice.Level.ERROR, durationError);
             }
@@ -280,12 +302,6 @@ public final class ActorRouteClipPropertyAdapter implements IPropertyAdapter<Act
                     observe("turnDuration");
                 }
             }
-            boolean align = clip.isAlignRotationToRoute();
-            PropertyRow.label(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Route.ALIGN_ROTATION));
-            if (ImGui.checkbox("##routeAlign", align)) {
-                clip.setAlignRotationToRoute(!align);
-            }
-            observe("align");
         }
 
         try {
@@ -355,14 +371,34 @@ public final class ActorRouteClipPropertyAdapter implements IPropertyAdapter<Act
         var client = net.minecraft.client.MinecraftClient.getInstance();
         if (client == null || client.world == null)
             return ActorPropertyAdapterI18n.tr("gui.director.actor.path.tool_inactive");
+        var model = com.director.core.DirectorServices.get().containerTimeline().getTimelineModel();
+        if (model == null)
+            return ActorPropertyAdapterI18n.tr("gui.director.actor.route.unavailable");
+        if (model.isPlaying() || model.isScrubbing())
+            return ActorPropertyAdapterI18n.tr("gui.director.actor.path.pause");
+        var owner = source.getTimelineClip() == null ? null : source.getTimelineClip().getParentTrack();
+        if (owner != null && (owner.isLocked() || owner.isMuted()) || source.isMuted())
+            return ActorPropertyAdapterI18n.tr("gui.director.actor.route.unavailable");
+        java.util.UUID pathId = source.getSourcePathId();
+        if (pathId != null) {
+            var bound = com.director.actor.path.ActorPathLibraryManager.getPath(pathId);
+            if (bound == null)
+                return ActorPropertyAdapterI18n.tr("gui.director.actor.path_movement.missing");
+            if (bound.isLocked())
+                return ActorPropertyAdapterI18n.tr("gui.director.actor.path.locked_edit");
+        }
         var tools = com.director.ui.tools.ToolRegistry.get();
         tools.initializeIfNeeded();
+        String previous = tools.getActiveNonSelectionToolId();
         var controller = com.director.ui.actor.path.ActorPathController.getInstance();
-        if (!tools.activate(com.director.ui.tools.ToolRegistry.ACTOR_PATH_TOOL_ID) || !controller.isActive())
+        if (!tools.activate(com.director.ui.tools.ToolRegistry.ACTOR_PATH_TOOL_ID) || !controller.isActive()) {
+            restorePreviousTool(tools, previous);
             return ActorPropertyAdapterI18n.tr("gui.director.actor.path.tool_inactive");
-        if (source.getSourcePathId() != null) {
-            controller.loadPathForEditing(source.getSourcePathId());
-            if (!source.getSourcePathId().equals(controller.getEditingLibraryPathId())) {
+        }
+        if (pathId != null) {
+            controller.loadPathForEditing(pathId);
+            if (!pathId.equals(controller.getEditingLibraryPathId())) {
+                restorePreviousTool(tools, previous);
                 String reason = controller.getLastError();
                 return reason == null || reason.isEmpty()
                         ? ActorPropertyAdapterI18n.tr("gui.director.actor.path_movement.missing") : reason;
@@ -370,11 +406,24 @@ public final class ActorRouteClipPropertyAdapter implements IPropertyAdapter<Act
             return "";
         }
         var wrapper = source.getTimelineClip();
-        if (wrapper != null) {
-            var model = com.director.core.DirectorServices.get().containerTimeline().getTimelineModel();
-            if (model != null) model.selectItem(wrapper, false);
+        if (wrapper != null) model.selectItem(wrapper, false);
+        // Route instance: selection + path tool activate already loads via tryLoadSelectedRouteClip.
+        if (controller.getEditingClip() != source) {
+            controller.activate();
         }
-        controller.activate();
+        if (controller.getEditingClip() != source && controller.getEditingLibraryPathId() == null) {
+            restorePreviousTool(tools, previous);
+            return ActorPropertyAdapterI18n.tr("gui.director.actor.route.unavailable");
+        }
         return "";
+    }
+
+    private static void restorePreviousTool(com.director.ui.tools.ToolRegistry tools, String previous) {
+        if (previous == null || previous.isBlank()
+                || com.director.ui.tools.ToolRegistry.ACTOR_PATH_TOOL_ID.equals(previous)) {
+            tools.clearNonSelectionActiveTool();
+            return;
+        }
+        tools.activate(previous);
     }
 }

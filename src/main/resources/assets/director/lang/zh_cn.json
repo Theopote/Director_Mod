@@ -492,6 +492,7 @@
   "gui.director.actor.route.source_duration_fmt": "源运动时长：%.2f 秒",
   "gui.director.actor.route.average_speed": "平均速度",
   "gui.director.actor.route.average_speed_fmt": "平均速度：%.2f 格/秒",
+  "gui.director.actor.route.instant_speed_fmt": "播放头瞬时速度：%.2f 格/秒",
   "gui.director.actor.route.source_speed_hint": "单次运动的平均速度 = 曲线长度 ÷ 源运动时长。裁剪可见范围不会改变该平均速度。",
   "gui.director.actor.route.visible_duration": "可见时长",
   "gui.director.actor.route.visible_duration_hint": "可见时长是时间线窗口（裁剪）。片段被裁剪时，它不等于完整源运动时长。",

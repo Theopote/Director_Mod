@@ -17,13 +17,15 @@ public final class ActorRouteGait {
             float t=Math.clamp(ratio,0f,1f);return t*t*(3-2*t);
         }
         if(sample.routeClip==null || sample.routeClip.getLoopMode()!=com.director.timeline.model.entity.ActorRouteClip.LoopMode.ONCE) return 1;
-        float duration=sample.routeClip.getLength(),local=sample.routeLocalTime;
+        // Source clock — not visible trim length — gates ONCE start/stop release (E.3 / ACT-A-06).
+        float duration=sample.routeClip.getSourceLength(),local=sample.routeLocalTime;
         if(!Float.isFinite(duration) || duration<=0 || !Float.isFinite(local) || local<=0 || local>=duration) return 0;
         float length=ActorRouteSampler.lengthOf(sample.routeClip);
         if(!Float.isFinite(length) || length<=1e-6f) return 0;
         float ramp=Math.min(.2f,duration*.25f);
         float boundary=Math.clamp(Math.min(local/ramp,(duration-local)/ramp),0f,1f);
-        float speedRatio=ActorRouteMotion.once(sample.routeClip,local).speed()/(length/duration);
+        float avg=length/duration;
+        float speedRatio=avg<=1e-6f?0f:ActorRouteMotion.once(sample.routeClip,local).speed()/avg;
         float t=Math.min(boundary,Math.clamp(speedRatio,0f,1f));
         return t*t*(3-2*t);
     }

@@ -103,7 +103,7 @@ public final class ActorPathGroundProjection {
     private static final double CHORD_Y_SLACK = 0.55;
     private static final double CHORD_XZ_SLACK_SQ = 0.36;
 
-    static boolean reprojectedStaysOnChords(List<Vec3d> authored, List<Vec3d> reprojected) {
+    public static boolean reprojectedStaysOnChords(List<Vec3d> authored, List<Vec3d> reprojected) {
         if (authored == null || reprojected == null || authored.size() < 2 || reprojected.isEmpty()) return false;
         for (Vec3d sample : reprojected) {
             if (!pointNearAuthoredPolyline(authored, sample)) return false;
@@ -112,8 +112,7 @@ public final class ActorPathGroundProjection {
     }
 
     private static boolean pointNearAuthoredPolyline(List<Vec3d> authored, Vec3d sample) {
-        double bestY = Double.POSITIVE_INFINITY;
-        double bestXz = Double.POSITIVE_INFINITY;
+        // Pass only when one chord satisfies both XZ and Y slack together — never mix bests across segments.
         for (int i = 0; i < authored.size() - 1; i++) {
             Vec3d a = authored.get(i);
             Vec3d b = authored.get(i + 1);
@@ -125,11 +124,9 @@ public final class ActorPathGroundProjection {
             double z = a.z + ab.z * t;
             double xz = (sample.x - x) * (sample.x - x) + (sample.z - z) * (sample.z - z);
             double dy = Math.abs(sample.y - y);
-            if (xz < bestXz) bestXz = xz;
-            if (dy < bestY) bestY = dy;
             if (xz <= CHORD_XZ_SLACK_SQ && dy <= CHORD_Y_SLACK) return true;
         }
-        return bestXz <= CHORD_XZ_SLACK_SQ && bestY <= CHORD_Y_SLACK;
+        return false;
     }
 
     /** Snap feet Y at (x,z) near referenceY for authoring place/draw. */

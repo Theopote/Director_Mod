@@ -57,7 +57,7 @@ class Phase28E0ActorPathSystemAuditTest {
     }
 
     @Test
-    void gaitMotionWeightUsesVisibleLengthCreatingTrimBoundaryMismatch() {
+    void gaitMotionWeightUsesSourceLengthAfterTrim() {
         ActorRouteClip route = linearOnce(0f, 10f);
         route.trimTimeRange(2f, 8f); // visible 6s window into 10s source
 
@@ -67,7 +67,11 @@ class Phase28E0ActorPathSystemAuditTest {
         sample.routeLocalTime = 7f; // inside source travel; outside visible length 6
 
         assertTrue(ActorRouteGait.followsDistance(sample));
+        // E.3: ONCE gait release uses sourceLength — mid-source time after trim stays active.
+        assertTrue(ActorRouteGait.motionWeight(sample) > 0.5f,
+                "motionWeight must use sourceLength so trimmed clips keep mid-travel gait");
+        sample.routeLocalTime = 10f;
         assertEquals(0f, ActorRouteGait.motionWeight(sample), 1e-4f,
-                "E0 audit: motionWeight gates on getLength() so late sourceLocalTime after trim is treated as stopped");
+                "at/after source end gait weight is zero");
     }
 }

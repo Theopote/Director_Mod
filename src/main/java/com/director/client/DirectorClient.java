@@ -533,6 +533,7 @@ public class DirectorClient implements ClientModInitializer {
                     oldModel.setScrubbing(false);
                     timelineService.setTimelineModel(null);
                 }
+                com.director.ui.actor.path.ActorRouteMotionParams.invalidateLengthCache();
             }
         } catch (Exception e) {
             LOGGER.warn("[Director] Timeline model detach on disconnect failed", e);
