@@ -127,8 +127,12 @@ public final class TimelineTrackRenderer {
         float labelX = winX + TRACK_LABEL_TEXT_OFFSET + (expandable ? 20f : 0f);
         if (type == TrackType.ACTOR) {
             float bandX = winX + (expandable ? 28f : 8f);
-            drawList.addText(bandX, y + TRACK_ICON_OFFSET_Y, TimelineColors.COLOR_TEXT_LIGHT,
-                    actorBandsExpanded ? Icons.CHEVRON_DOWN : Icons.CHEVRON_RIGHT);
+            boolean hasSubRows = TimelineRenderer.hasActorSubRows(track);
+            int chevronColor = hasSubRows
+                    ? TimelineColors.COLOR_TEXT_LIGHT
+                    : TimelineColors.rgba(140, 140, 150, 140);
+            drawList.addText(bandX, y + TRACK_ICON_OFFSET_Y, chevronColor,
+                    actorBandsExpanded && hasSubRows ? Icons.CHEVRON_DOWN : Icons.CHEVRON_RIGHT);
             labelX += 16f;
         }
         if (type != null) {
@@ -141,16 +145,17 @@ public final class TimelineTrackRenderer {
             }
         }
         
-        // 计算名称的最大显示宽度（从 labelX 到分割线）
-        float maxNameWidth = separatorX - labelX - 4f; // 留4像素间距
+        // 计算名称的最大显示宽度（从 labelX 到分割线；演员轨道预留 "+" 快速添加按钮）
+        float nameRightEdge = type == TrackType.ACTOR ? separatorX - 22f : separatorX;
+        float maxNameWidth = nameRightEdge - labelX - 4f; // 留4像素间距
         if (maxNameWidth > 0) {
             // 使用 ImDrawList 的裁剪功能来限制文本显示
             String trackName = track.getName();
             
-            // 设置裁剪区域：从 labelX 到 separatorX
+            // 设置裁剪区域：从 labelX 到 nameRightEdge
             drawList.pushClipRect(
                 labelX, y,
-                separatorX, y + height,
+                nameRightEdge, y + height,
                 true  // 相交模式
             );
             
@@ -159,8 +164,14 @@ public final class TimelineTrackRenderer {
             
             // 恢复裁剪区域
             drawList.popClipRect();
-        } else {
-            // 如果空间不足，不绘制名称
+        }
+        if (type == TrackType.ACTOR) {
+            float quickAddX = separatorX - 20f;
+            boolean enabled = !track.isLocked() && !track.isMuted();
+            int plusColor = enabled
+                    ? TimelineColors.rgba(235, 195, 220, 235)
+                    : TimelineColors.rgba(120, 120, 125, 120);
+            drawList.addText(quickAddX, y + TRACK_ICON_OFFSET_Y, plusColor, Icons.PLUS);
         }
         
         // 8. 绘制分割线（名称和按钮之间）

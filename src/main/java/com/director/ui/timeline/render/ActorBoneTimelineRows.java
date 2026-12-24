@@ -41,6 +41,11 @@ public final class ActorBoneTimelineRows {
         return ActorRootTimelineRows.COUNT
                 + (TimelineRenderer.hasActorHeaderBehaviorRows(headerHeight) ? 0 : BEHAVIOR_ROW_COUNT);
     }
+    static int boneRowStart(TimelineTrack track, float headerHeight) {
+        return ActorRootTimelineRows.COUNT
+                + (TimelineRenderer.isActorHeaderExpanded(headerHeight) ? 0
+                : TimelineRenderer.activeBehaviorBands(track).size());
+    }
     private final ActorRootTimelineRows rootRows = new ActorRootTimelineRows();
     private final ActorKeyframeInterpolationPanel interpolationPanel = new ActorKeyframeInterpolationPanel();
     private TimelineModel renderModel;
@@ -381,7 +386,7 @@ public final class ActorBoneTimelineRows {
             supported.add(track);
             if (rig.isPresent()) trackRigs.put(track, rig.get());
             else trackRigs.remove(track);
-            if (expanded.contains(track)) counts[i] = boneRowStart(heights[i]) + rig.map(r -> boneRows(track,r).size()).orElse(0);
+            if (expanded.contains(track)) counts[i] = boneRowStart(track, heights[i]) + rig.map(r -> boneRows(track,r).size()).orElse(0);
         }
         return new TimelineRowLayout(heights, gap, CHILD_HEIGHT, counts);
     }
@@ -418,7 +423,7 @@ public final class ActorBoneTimelineRows {
         if (rig == null) return;
         var projections=new IdentityHashMap<EntityAnimationClip,com.director.ui.actor.pose.ActorAnimationKeyClock.Projection>();
         var rows=boneRows(track,rig);
-        int boneStart = boneRowStart(height);
+        int boneStart = boneRowStart(track, height);
         for (int i = 0; i < rows.size(); i++) {
             var row=rows.get(i);
             var bone = rig.bone(row.boneIndex());
@@ -567,7 +572,7 @@ public final class ActorBoneTimelineRows {
             return consumed;
         }
         rootRows.clearFocus();
-        int boneStart = boneRowStart(height);
+        int boneStart = boneRowStart(track, height);
         if (bone < boneStart) return false;
         bone -= boneStart;
         var rig = trackRigs.get(track);

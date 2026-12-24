@@ -35,7 +35,8 @@ public final class TimelineTrackControlHit {
         ACTIVE_TIME,    // ⭐ v3.5：激活时间轨道按钮（仅 TIME 轨道）
         ACTIVE_SEASON,  // ⭐ v1.1：激活季节轨道按钮（仅 SEASON 轨道）
         ACTIVE_WEATHER, // ⭐ v1.0：激活天气轨道按钮（仅 WEATHER 轨道）
-        ACTOR_BANDS     // 演员轨道在一行和展开行为带之间切换
+        ACTOR_BANDS,    // 演员轨道在一行和展开行为带之间切换
+        ACTOR_QUICK_ADD // 演员轨道头部 "+" 快速添加子片段菜单
     }
 
     /**
@@ -200,6 +201,8 @@ public final class TimelineTrackControlHit {
         if (type == TrackType.ACTOR) {
             float bandX = winX + (boneChevron ? 28f : 8f);
             addHitToPool(track, TrackControlType.ACTOR_BANDS, bandX, y + 2f, bandX + CONTROL_ICON_SIZE, y2);
+            float quickAddX = winX + leftLabelWidth + TimelineTrackRenderer.getNameButtonsSeparatorOffset() - 20f;
+            addHitToPool(track, TrackControlType.ACTOR_QUICK_ADD, quickAddX, y + 2f, quickAddX + CONTROL_ICON_SIZE, y2);
         }
         
         // ⭐ v5.0：摄像机轨道不注册隐藏/显示按钮

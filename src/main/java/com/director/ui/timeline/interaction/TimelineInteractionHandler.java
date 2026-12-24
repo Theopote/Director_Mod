@@ -82,6 +82,8 @@ public class TimelineInteractionHandler {
         void onToggleTrackLock(TimelineTrack track);
         void onToggleTrackVisible(TimelineTrack track);
         void onToggleActorRowHeight(TimelineTrack track);
+
+        default void onOpenActorQuickAdd(TimelineTrack track) {}
     }
     
     public TimelineInteractionHandler(TimelineModel model,
@@ -640,6 +642,7 @@ public class TimelineInteractionHandler {
             case ACTOR_BANDS -> tooltip = renderer.isActorRowExpanded(track)
                     ? DirectorI18n.translate(DirectorLang.Timeline.TrackControl.ACTOR_BANDS_COLLAPSE)
                     : DirectorI18n.translate(DirectorLang.Timeline.TrackControl.ACTOR_BANDS_EXPAND);
+            case ACTOR_QUICK_ADD -> tooltip = DirectorI18n.translate(DirectorLang.Timeline.TrackControl.ACTOR_QUICK_ADD);
         }
         
         if (tooltip != null) {
@@ -676,6 +679,11 @@ public class TimelineInteractionHandler {
                     case ACTOR_BANDS -> {
                         if (!com.director.export.video.VideoExportManager.getInstance().isExporting()) {
                             callbacks.onToggleActorRowHeight(track);
+                        }
+                    }
+                    case ACTOR_QUICK_ADD -> {
+                        if (!com.director.export.video.VideoExportManager.getInstance().isExporting()) {
+                            callbacks.onOpenActorQuickAdd(track);
                         }
                     }
                     case ACTIVE_CAMERA -> // ⭐ v5.0：设置激活摄像机轨道
@@ -720,7 +728,16 @@ public class TimelineInteractionHandler {
                         if (isDoubleClick) seekMarker(marker);
                     }
                 }
-                case TRACK_HEADER -> trackDragHandler.startCandidate(hit, mouseX, mouseY, contentX);
+                case TRACK_HEADER -> {
+                    if (isDoubleClick && hit.track() != null
+                            && hit.track().getType() == com.director.timeline.model.TrackType.ACTOR
+                            && callbacks != null
+                            && !com.director.export.video.VideoExportManager.getInstance().isExporting()) {
+                        callbacks.onToggleActorRowHeight(hit.track());
+                    } else {
+                        trackDragHandler.startCandidate(hit, mouseX, mouseY, contentX);
+                    }
+                }
                 case EMPTY -> marqueeSelector.startCandidate(mouseX, mouseY);
                 default -> { /* NONE 在这里忽略 */ }
             }

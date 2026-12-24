@@ -122,4 +122,52 @@ class TimelineRenderMathRowsTest {
         var occupied = com.director.timeline.layout.TimelineClipLayoutResolver.clipIntervalsOnTrack(track, route);
         assertEquals(java.util.List.of(new com.director.timeline.layout.TimelineClipLayoutResolver.Interval(4, 6)), occupied);
     }
+
+    @Test void actorBehaviorSubRowsAreShownOnDemandInCanonicalOrder() {
+        float h = TimelineRenderer.getTrackHeight();
+        var track = new TimelineTrack("Actor", TrackType.ACTOR);
+        var spawnClip = new com.director.timeline.model.entity.EntitySpawnClip("Spawn", 0, 10);
+        track.addClip(new EntityTimelineClip(spawnClip, 0));
+
+        // Empty actor track (only Spawn): 0 sub-rows, expanded height stays 1 row
+        assertTrue(TimelineRenderer.activeBehaviorBands(track).isEmpty());
+        assertFalse(TimelineRenderer.hasActorSubRows(track));
+        assertEquals(h, TimelineRenderer.expandedActorTrackHeight(track), 1e-4f);
+        assertEquals(ActorRootTimelineRows.COUNT, ActorBoneTimelineRows.boneRowStart(track, h));
+
+        // Add LookAt + Action (out of canonical order) -> only ACTION and LOOK appear, in canonical order
+        spawnClip.addLookTarget(new EntityLookAtClip("Look", 1, 3));
+        spawnClip.addActionInterval(new ActorActionClip("Walk", 2, 4));
+        assertEquals(java.util.List.of(TimelineRenderer.BehaviorBand.ACTION, TimelineRenderer.BehaviorBand.LOOK),
+                TimelineRenderer.activeBehaviorBands(track));
+        assertTrue(TimelineRenderer.hasActorSubRows(track));
+        assertEquals(3 * h, TimelineRenderer.expandedActorTrackHeight(track), 1e-4f);
+        assertEquals(1, TimelineRenderer.behaviorBandIndex(track, TimelineRenderer.BehaviorBand.ACTION, 3 * h));
+        assertEquals(2, TimelineRenderer.behaviorBandIndex(track, TimelineRenderer.BehaviorBand.LOOK, 3 * h));
+        assertEquals(ActorRootTimelineRows.COUNT + 2, ActorBoneTimelineRows.boneRowStart(track, h));
+        assertEquals(ActorRootTimelineRows.COUNT, ActorBoneTimelineRows.boneRowStart(track, 3 * h));
+
+        // Add a Route spatial clip -> spatial comes before behaviors: Spawn(0), Route(1), Action(2), Look(3)
+        var routeWrapper = new EntityTimelineClip(new com.director.timeline.model.entity.ActorRouteClip("Route", 1, 5), 0);
+        track.addClip(routeWrapper);
+        float expandedWithRoute = TimelineRenderer.expandedActorTrackHeight(track);
+        assertEquals(4 * h, expandedWithRoute, 1e-4f);
+        assertEquals(1 * h, TimelineRenderer.clipBandOffset(routeWrapper, expandedWithRoute), 1e-4f);
+        assertEquals(2, TimelineRenderer.behaviorBandIndex(track, TimelineRenderer.BehaviorBand.ACTION, expandedWithRoute));
+        assertEquals(3, TimelineRenderer.behaviorBandIndex(track, TimelineRenderer.BehaviorBand.LOOK, expandedWithRoute));
+    }
+
+    @Test void actorTrackHeaderRegistersQuickAddControlHit() {
+        var hitRegistry = new TimelineTrackControlHit();
+        var track = new TimelineTrack("Actor", TrackType.ACTOR);
+        hitRegistry.registerTrackControlAreas(track, 10f, 40f, 180f, false);
+        float quickAddX = 10f + 180f + TimelineTrackRenderer.getNameButtonsSeparatorOffset() - 20f;
+        var hit = hitRegistry.getTrackControlHitAreas().stream()
+                .filter(h -> h.type == TimelineTrackControlHit.TrackControlType.ACTOR_QUICK_ADD)
+                .findFirst().orElse(null);
+        assertNotNull(hit);
+        assertSame(track, hit.track);
+        assertEquals(quickAddX, hit.x1, 1e-4f);
+        assertEquals(quickAddX + TimelineTrackControlHit.getControlIconSize(), hit.x2, 1e-4f);
+    }
 }

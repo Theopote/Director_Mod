@@ -219,6 +219,7 @@ public final class DirectorLang {
             public static final String SHOW_TRACK = "gui.director.timeline.track_control.show_track";
             public static final String ACTOR_BANDS_EXPAND = "gui.director.timeline.track_control.actor_bands_expand";
             public static final String ACTOR_BANDS_COLLAPSE = "gui.director.timeline.track_control.actor_bands_collapse";
+            public static final String ACTOR_QUICK_ADD = "gui.director.timeline.track_control.actor_quick_add";
 
             private TrackControl() {
             }

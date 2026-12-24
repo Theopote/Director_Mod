@@ -1949,6 +1949,11 @@ public class TimelinePanel extends AbstractPanel
         renderer.toggleActorRowHeight(track);
     }
 
+    @Override
+    public void onOpenActorQuickAdd(TimelineTrack track) {
+        renderer.openActorQuickAddMenu(track);
+    }
+
     public void onToggleTrackVisible(TimelineTrack track) {
         if (track == null) return;
         if (track.getType() == TrackType.ACTOR) {

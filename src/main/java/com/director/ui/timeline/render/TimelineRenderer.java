@@ -112,10 +112,30 @@ public class TimelineRenderer {
     private static final int LOOK_BAND = 4;
     private static final int STATE_BAND = 5;
 
+    enum BehaviorBand {
+        ACTION("gui.director.actor.behavior.intervals", TimelineColors.rgba(232, 152, 72, 255)),
+        POSE("gui.director.actor.pose_edit.intervals", TimelineColors.rgba(185, 109, 158, 255)),
+        LOOK("gui.director.actor.look_interval.title", TimelineColors.rgba(161, 124, 224, 255)),
+        STATE("gui.director.actor.state_edit.intervals", TimelineColors.rgba(75, 170, 151, 255));
+
+        final String labelKey;
+        final int accentColor;
+
+        BehaviorBand(String labelKey, int accentColor) {
+            this.labelKey = labelKey;
+            this.accentColor = accentColor;
+        }
+    }
+
     private final java.util.WeakHashMap<TimelineTrack, Integer> actorHeightSteps = new java.util.WeakHashMap<>();
 
     public boolean isActorRowExpanded(TimelineTrack track) {
         return track != null && actorHeightSteps.getOrDefault(track, 0) > 0;
+    }
+
+    public void setActorRowExpanded(TimelineTrack track, boolean expanded) {
+        if (track == null || track.getType() != com.director.timeline.model.TrackType.ACTOR) return;
+        actorHeightSteps.put(track, expanded ? 1 : 0);
     }
 
     public void toggleActorRowHeight(TimelineTrack track) {
@@ -159,7 +179,22 @@ public class TimelineRenderer {
         var layout = math.getRowLayout();
         if (track == null || track.getType() != TrackType.ACTOR || layout == null || index >= layout.trackCount())
             return null;
-        return actionPaintRow(layout, index, expanded, actorBoneRows.isExpanded(track));
+        float top = layout.trackTop(index);
+        float headerHeight = layout.headerHeight(index);
+        var activeBands = activeBehaviorBands(track);
+        int actionIdx = activeBands.indexOf(BehaviorBand.ACTION);
+        if (expanded) {
+            if (!actorBoneRows.isExpanded(track) || isActorHeaderExpanded(headerHeight) || actionIdx < 0)
+                return null;
+            return new ActionPaintRow(index, true,
+                    top + ActorBoneTimelineRows.behaviorRowsOffset(headerHeight, TRACK_GAP)
+                            + actionIdx * ActorBoneTimelineRows.CHILD_HEIGHT,
+                    ActorBoneTimelineRows.CHILD_HEIGHT);
+        }
+        if (!isActorHeaderExpanded(headerHeight) || actionIdx < 0)
+            return new ActionPaintRow(index, false, top, Math.min(headerHeight, TRACK_HEIGHT));
+        int band = behaviorBandIndex(track, BehaviorBand.ACTION, headerHeight);
+        return new ActionPaintRow(index, false, top + band * TRACK_HEIGHT, TRACK_HEIGHT);
     }
 
     static ActionPaintRow actionPaintRow(TimelineRowLayout layout, int index, boolean expanded, boolean trackExpanded) {
@@ -178,12 +213,75 @@ public class TimelineRenderer {
         return Math.min(headerHeight, TRACK_HEIGHT);
     }
 
+    static boolean isActorHeaderExpanded(float headerHeight) {
+        return headerHeight > TRACK_HEIGHT + 0.5f;
+    }
+
     static boolean hasActorHeaderBehaviorRows(float headerHeight) {
         return headerHeight >= STATE_BAND * TRACK_HEIGHT;
     }
 
     private static int behaviorBand(float headerHeight, int band) {
         return Math.round(headerHeight / TRACK_HEIGHT) - STATE_BAND - 1 + band;
+    }
+
+    private static int legacyBandConstant(BehaviorBand band) {
+        return switch (band) {
+            case ACTION -> ACTION_BAND;
+            case POSE -> POSE_BAND;
+            case LOOK -> LOOK_BAND;
+            case STATE -> STATE_BAND;
+        };
+    }
+
+    static int behaviorBandIndex(TimelineTrack track, BehaviorBand band, float headerHeight) {
+        if (track == null) {
+            return behaviorBand(headerHeight, legacyBandConstant(band));
+        }
+        var spatials = spatialTypes(track);
+        var behaviors = activeBehaviorBands(track);
+        int dynamicTotalBands = 1 + spatials.size() + behaviors.size();
+        int actualBands = Math.max(1, Math.round(headerHeight / TRACK_HEIGHT));
+        if (actualBands == dynamicTotalBands) {
+            int idx = behaviors.indexOf(band);
+            return idx >= 0 ? 1 + spatials.size() + idx : 0;
+        }
+        return behaviorBand(headerHeight, legacyBandConstant(band));
+    }
+
+    static List<BehaviorBand> activeBehaviorBands(TimelineTrack track) {
+        if (track == null || track.getType() != TrackType.ACTOR) return List.of();
+        var present = java.util.EnumSet.noneOf(BehaviorBand.class);
+        for (var clip : track.getClips()) {
+            if (!(clip instanceof EntityTimelineClip actor)) continue;
+            var entityClip = actor.getEntityClip();
+            if (entityClip instanceof EntitySpawnClip spawn) {
+                if (!spawn.getActionIntervals().isEmpty()) present.add(BehaviorBand.ACTION);
+                if (!spawn.getPoseIntervals().isEmpty()) present.add(BehaviorBand.POSE);
+                if (!spawn.getLookTargets().isEmpty()) present.add(BehaviorBand.LOOK);
+                if (!spawn.getStateIntervals().isEmpty()) present.add(BehaviorBand.STATE);
+            }
+            switch (entityClip.getClipType()) {
+                case ANIMATION, ACTOR_ACTION -> present.add(BehaviorBand.ACTION);
+                case ACTOR_POSE -> present.add(BehaviorBand.POSE);
+                case LOOK_AT -> present.add(BehaviorBand.LOOK);
+                case STATE, ACTION -> present.add(BehaviorBand.STATE);
+                default -> {}
+            }
+        }
+        if (present.isEmpty()) return List.of();
+        return java.util.Arrays.stream(BehaviorBand.values()).filter(present::contains).toList();
+    }
+
+    static boolean hasActorSubRows(TimelineTrack track) {
+        if (track == null || track.getType() != TrackType.ACTOR) return false;
+        return !spatialTypes(track).isEmpty() || !activeBehaviorBands(track).isEmpty();
+    }
+
+    static float expandedActorTrackHeight(TimelineTrack track) {
+        if (track == null || track.getType() != TrackType.ACTOR) return TRACK_HEIGHT;
+        int subRows = spatialTypes(track).size() + activeBehaviorBands(track).size();
+        return TRACK_HEIGHT * (1 + subRows);
     }
 
     private static final List<com.director.timeline.model.entity.EntityClipType> SPATIAL_TYPES = List.of(
@@ -222,6 +320,16 @@ public class TimelineRenderer {
 
     private static final String ACTOR_INTERVAL_MENU = "##ActorIntervalMenu";
     private static final String ACTOR_SPATIAL_MENU = "##ActorSpatialMenu";
+    private static final String ACTOR_QUICK_ADD_MENU = "##ActorQuickAddMenu";
+    private TimelineTrack quickAddTrack;
+    private String quickAddFeedback;
+
+    public void openActorQuickAddMenu(TimelineTrack track) {
+        if (track == null || track.getType() != TrackType.ACTOR) return;
+        this.quickAddTrack = track;
+        this.quickAddFeedback = null;
+        ImGui.openPopup(ACTOR_QUICK_ADD_MENU);
+    }
     private record SpatialHit(EntityTimelineClip clip, float left, float right, float top, float bottom) {}
     private final List<SpatialHit> spatialHits = new java.util.ArrayList<>();
     private List<EntityTimelineClip> spatialChoices = List.of();
@@ -312,6 +420,7 @@ public class TimelineRenderer {
     }
 
     public void renderActorIntervalMenu() {
+        renderActorQuickAddMenu();
         if (ImGui.beginPopup(ACTOR_SPATIAL_MENU)) {
             try {
                 for (var clip : spatialChoices) {
@@ -482,55 +591,211 @@ public class TimelineRenderer {
                 + com.director.i18n.ActorPropertyAdapterI18n.tr(prefix + mode);
     }
 
-    // Creative categories (UX.3): Presence = Spawn band; Performance = action/pose/state rows;
-    // Interaction = look-at row. Labels keep per-row specificity without schema change.
-    private static final String[] ACTOR_BEHAVIOR_LABELS = {
-            "gui.director.actor.behavior.intervals", "gui.director.actor.pose_edit.intervals",
-            "gui.director.actor.look_interval.title", "gui.director.actor.state_edit.intervals"
-    };
+    private void renderActorQuickAddMenu() {
+        if (!ImGui.beginPopup(ACTOR_QUICK_ADD_MENU)) return;
+        try {
+            var track = quickAddTrack;
+            if (track == null || model == null || !model.getAllTracks().contains(track)) {
+                ImGui.closeCurrentPopup();
+                return;
+            }
+            var service = com.director.ui.actor.track.ActorTrackClipAuthoringService.getInstance();
+            String blockReason = service.creationBlockReason(model, track);
+            var payload = track.getActorTrackPayload();
+            float now = model.getCurrentTime();
+            boolean hasSpawnAtPlayhead = payload != null && payload.isPresentAt(now)
+                    && payload.findSpawnClipAt(now) != null;
+            boolean canAddBehavior = blockReason == null && hasSpawnAtPlayhead;
 
-    private void renderActorHeaderBands(ImDrawList draw, float left, float contentX, float right, float top, float headerHeight) {
-        for (int i = 0; i < ACTOR_BEHAVIOR_LABELS.length; i++) {
-            float y = top + (behaviorBand(headerHeight, ACTION_BAND) + i) * TRACK_HEIGHT;
-            draw.addLine(left, y, right, y, TimelineColors.COLOR_ACTOR_CHILD_SEPARATOR);
-            draw.pushClipRect(left, y, contentX, y + TRACK_HEIGHT, true);
-            float textY = y + Math.max(0, (TRACK_HEIGHT - ImGui.getTextLineHeight()) / 2);
-            draw.addText(left + 27, textY, TimelineColors.COLOR_TEXT_LIGHT, DirectorI18n.translate(ACTOR_BEHAVIOR_LABELS[i]));
-            draw.popClipRect();
+            ImGui.textDisabled(track.getName());
+            ImGui.separator();
+
+            if (ImGui.menuItem(DirectorI18n.translate("gui.director.actor.behavior.intervals"), "", false, canAddBehavior)) {
+                var created = service.createClip(model, track,
+                        com.director.ui.actor.track.ActorTrackClipKind.ACTION,
+                        com.director.actor.action.ActorActionType.IDLE);
+                if (created != null) {
+                    setActorRowExpanded(track, true);
+                    service.focusCreatedInterval(model, created);
+                } else {
+                    quickAddFeedback = service.lastRefusal();
+                }
+            }
+            if (ImGui.menuItem(DirectorI18n.translate("gui.director.actor.pose_edit.intervals"), "", false, canAddBehavior)) {
+                var created = service.createClip(model, track,
+                        com.director.ui.actor.track.ActorTrackClipKind.POSE, null);
+                if (created != null) {
+                    setActorRowExpanded(track, true);
+                    service.focusCreatedInterval(model, created);
+                } else {
+                    quickAddFeedback = service.lastRefusal();
+                }
+            }
+            if (ImGui.menuItem(DirectorI18n.translate("gui.director.actor.look_interval.title"), "", false, canAddBehavior)) {
+                var created = service.createClip(model, track,
+                        com.director.ui.actor.track.ActorTrackClipKind.LOOK_AT_CAMERA, null);
+                if (created != null) {
+                    setActorRowExpanded(track, true);
+                    service.focusCreatedInterval(model, created);
+                } else {
+                    quickAddFeedback = service.lastRefusal();
+                }
+            }
+            if (ImGui.menuItem(DirectorI18n.translate("gui.director.actor.state_edit.intervals"), "", false, canAddBehavior)) {
+                var created = service.createClip(model, track,
+                        com.director.ui.actor.track.ActorTrackClipKind.STATE, null);
+                if (created != null) {
+                    setActorRowExpanded(track, true);
+                    service.focusCreatedInterval(model, created);
+                } else {
+                    quickAddFeedback = service.lastRefusal();
+                }
+            }
+
+            if (!canAddBehavior) {
+                ImGui.separator();
+                String hintKey = blockReason != null ? blockReason : "gui.director.timeline.actor_quick_add.require_spawn";
+                ImGui.textDisabled(DirectorI18n.translate(hintKey));
+            }
+
+            ImGui.separator();
+            boolean canDrawPath = !track.isLocked() && !model.isPlaying();
+            if (ImGui.menuItem(DirectorI18n.translate("gui.director.timeline.actor_quick_add.draw_path"), "", false, canDrawPath)) {
+                setActorRowExpanded(track, true);
+                model.selectItem(track, false);
+                var tools = com.director.ui.tools.ToolRegistry.get();
+                tools.initializeIfNeeded();
+                tools.activate(com.director.ui.tools.ToolRegistry.ACTOR_PATH_TOOL_ID);
+                com.director.ui.actor.path.ActorPathController.getInstance().startNewPath();
+            }
+
+            if (quickAddFeedback != null && !quickAddFeedback.isEmpty()) {
+                ImGui.separator();
+                ImGui.textColored(1.0f, 0.55f, 0.45f, 1.0f, DirectorI18n.translate(quickAddFeedback));
+            }
+        } finally {
+            ImGui.endPopup();
         }
+    }
+
+    private static String spatialRowLabelKey(com.director.timeline.model.entity.EntityClipType type) {
+        return switch (type) {
+            case ACTOR_ROUTE -> "gui.director.timeline.actor_subrow.route";
+            case TRANSFORM -> "gui.director.timeline.actor_subrow.transform";
+            case ACTOR_RELATION -> "gui.director.timeline.actor_subrow.relation";
+            default -> "gui.director.timeline.actor_subrow.transform";
+        };
+    }
+
+    private static int spatialRowAccentColor(com.director.timeline.model.entity.EntityClipType type) {
+        return switch (type) {
+            case ACTOR_ROUTE -> TimelineColors.rgba(56, 189, 248, 255);
+            case TRANSFORM -> TimelineColors.rgba(245, 158, 11, 255);
+            default -> TimelineColors.rgba(167, 139, 250, 255);
+        };
+    }
+
+    private void renderActorSubRowLabel(ImDrawList draw, float left, float contentX, float y, float rowHeight,
+                                        int guideColor, int accentColor, String label) {
+        float guideX = left + 12f;
+        float midY = y + rowHeight * 0.5f;
+        draw.addLine(guideX, midY, guideX + 6f, midY, guideColor, 1.2f);
+        draw.addCircleFilled(guideX + 11f, midY, 2.5f, accentColor);
+        draw.pushClipRect(left + 28f, y, contentX - 4f, y + rowHeight, true);
+        float textY = y + Math.max(0, (rowHeight - ImGui.getTextLineHeight()) / 2f);
+        draw.addText(left + 31f, textY, TimelineColors.COLOR_TEXT_LIGHT, label);
+        draw.popClipRect();
+    }
+
+    private void renderActorHeaderBands(ImDrawList draw, TimelineTrack track, float left, float contentX,
+                                        float right, float top, float headerHeight) {
+        var spatials = spatialTypes(track);
+        var behaviors = activeBehaviorBands(track);
+        int totalSubRows = spatials.size() + behaviors.size();
+        if (totalSubRows == 0) return;
+
+        int actorColor = track.getType() != null ? track.getType().getClipColor() : TimelineColors.rgba(220, 120, 180, 255);
+        int guideColor = (actorColor & 0x00FFFFFF) | (185 << 24);
+
+        for (int i = 0; i < totalSubRows; i++) {
+            float y = top + (1 + i) * TRACK_HEIGHT;
+            int labelBg = i % 2 == 0 ? TimelineColors.COLOR_ACTOR_CHILD_BG : TimelineColors.COLOR_ACTOR_CHILD_BG_ALT;
+            draw.addRectFilled(left + 3f, y, contentX, y + TRACK_HEIGHT, labelBg);
+            draw.addLine(left, y, right, y, TimelineColors.COLOR_ACTOR_CHILD_SEPARATOR);
+            draw.addLine(contentX, y, contentX, y + TRACK_HEIGHT, TimelineColors.COLOR_SEPARATOR_LINE);
+
+            String label;
+            int accent;
+            if (i < spatials.size()) {
+                var spatial = spatials.get(i);
+                label = DirectorI18n.translate(spatialRowLabelKey(spatial));
+                accent = spatialRowAccentColor(spatial);
+            } else {
+                var band = behaviors.get(i - spatials.size());
+                label = DirectorI18n.translate(band.labelKey);
+                accent = band.accentColor;
+            }
+            renderActorSubRowLabel(draw, left, contentX, y, TRACK_HEIGHT, guideColor, accent, label);
+        }
+
+        // Left vertical ownership guide line connecting main actor row to its sub-rows
+        float guideX = left + 12f;
+        float guideTop = top + TRACK_HEIGHT;
+        float guideBottom = top + (1 + totalSubRows - 0.5f) * TRACK_HEIGHT;
+        draw.addLine(guideX, guideTop, guideX, guideBottom, guideColor, 1.8f);
     }
 
     private void renderActorBehaviorRows(ImDrawList draw, TimelineTrack track, float left, float contentX,
                                          float contentW, float trackY, float headerHeight) {
-        if (!actorBoneRows.isExpanded(track) || hasActorHeaderBehaviorRows(headerHeight)) return;
+        if (!actorBoneRows.isExpanded(track) || isActorHeaderExpanded(headerHeight)) return;
+        var behaviors = activeBehaviorBands(track);
+        if (behaviors.isEmpty()) return;
         float rowHeight = ActorBoneTimelineRows.CHILD_HEIGHT;
         float top = trackY + ActorBoneTimelineRows.behaviorRowsOffset(headerHeight, TRACK_GAP);
         float right = contentX + contentW;
-        for (int i = 0; i < ACTOR_BEHAVIOR_LABELS.length; i++) {
+        int actorColor = track.getType() != null ? track.getType().getClipColor() : TimelineColors.rgba(220, 120, 180, 255);
+        int guideColor = (actorColor & 0x00FFFFFF) | (185 << 24);
+
+        for (int i = 0; i < behaviors.size(); i++) {
+            var band = behaviors.get(i);
             float y = top + i * rowHeight;
             int background = i % 2 == 0 ? TimelineColors.COLOR_ACTOR_CHILD_BG : TimelineColors.COLOR_ACTOR_CHILD_BG_ALT;
             draw.addRectFilled(left, y, right, y + rowHeight, background);
             draw.addLine(left, y + rowHeight - 1, right, y + rowHeight - 1, TimelineColors.COLOR_ACTOR_CHILD_SEPARATOR);
             draw.addLine(contentX, y, contentX, y + rowHeight, TimelineColors.COLOR_SEPARATOR_LINE);
-            draw.pushClipRect(left, y, contentX, y + rowHeight, true);
-            draw.addText(left + 27, y + 4, TimelineColors.COLOR_TEXT_LIGHT, DirectorI18n.translate(ACTOR_BEHAVIOR_LABELS[i]));
-            draw.popClipRect();
+            renderActorSubRowLabel(draw, left, contentX, y, rowHeight, guideColor, band.accentColor,
+                    DirectorI18n.translate(band.labelKey));
         }
+
+        float guideX = left + 12f;
+        draw.addLine(guideX, top, guideX, top + (behaviors.size() - 0.5f) * rowHeight, guideColor, 1.8f);
 
         float visibleStart = math.xToTime(contentX);
         float visibleEnd = math.xToTime(contentX + contentW);
         for (var clip : track.getClipsInRange(visibleStart, visibleEnd)) {
             if (!(clip instanceof EntityTimelineClip owner) || !(owner.getEntityClip() instanceof EntitySpawnClip spawn)) continue;
-            float y = top + 2;
-            for (var action : spawn.getActionIntervals())
-                renderActorInterval(draw, track, owner, spawn, action, contentX, contentW, y, rowHeight,
-                        ActionTypeColors.getColorForActionType(action.getActionType()));
-            for (var pose : spawn.getPoseIntervals())
-                renderActorInterval(draw, track, owner, spawn, pose, contentX, contentW, y + rowHeight, rowHeight, POSE_INTERVAL_COLOR);
-            for (var target : spawn.getLookTargets())
-                renderActorInterval(draw, track, owner, spawn, target, contentX, contentW, y + 2 * rowHeight, rowHeight, LOOK_INTERVAL_COLOR);
-            for (var state : spawn.getStateIntervals())
-                renderActorInterval(draw, track, owner, spawn, state, contentX, contentW, y + 3 * rowHeight, rowHeight, STATE_INTERVAL_COLOR);
+            for (int i = 0; i < behaviors.size(); i++) {
+                float rowY = top + 2 + i * rowHeight;
+                switch (behaviors.get(i)) {
+                    case ACTION -> {
+                        for (var action : spawn.getActionIntervals())
+                            renderActorInterval(draw, track, owner, spawn, action, contentX, contentW, rowY, rowHeight,
+                                    ActionTypeColors.getColorForActionType(action.getActionType()));
+                    }
+                    case POSE -> {
+                        for (var pose : spawn.getPoseIntervals())
+                            renderActorInterval(draw, track, owner, spawn, pose, contentX, contentW, rowY, rowHeight, POSE_INTERVAL_COLOR);
+                    }
+                    case LOOK -> {
+                        for (var target : spawn.getLookTargets())
+                            renderActorInterval(draw, track, owner, spawn, target, contentX, contentW, rowY, rowHeight, LOOK_INTERVAL_COLOR);
+                    }
+                    case STATE -> {
+                        for (var state : spawn.getStateIntervals())
+                            renderActorInterval(draw, track, owner, spawn, state, contentX, contentW, rowY, rowHeight, STATE_INTERVAL_COLOR);
+                    }
+                }
+            }
         }
     }
 
@@ -539,6 +804,7 @@ public class TimelineRenderer {
         float bandHeight = clipBandHeight(headerHeight);
         float visibleStart = math.xToTime(contentX);
         float visibleEnd = math.xToTime(contentX + contentW);
+        boolean headerExpanded = isActorHeaderExpanded(headerHeight);
         for (var clip : track.getClipsInRange(visibleStart, visibleEnd)) {
             if (!(clip instanceof EntityTimelineClip owner) || !(owner.getEntityClip() instanceof EntitySpawnClip spawn)) continue;
             var poses = spawn.getPoseIntervals();
@@ -554,7 +820,7 @@ public class TimelineRenderer {
                             TimelineColors.COLOR_TEXT_LIGHT);
                 }
             }
-            if (!hasActorHeaderBehaviorRows(headerHeight)) {
+            if (!headerExpanded) {
                 if (actorBoneRows.isExpanded(track)) continue;
                 for (var action : actions)
                     renderCompactActorInterval(draw, track, owner, action, contentX, contentW, trackY, bandHeight, 0,
@@ -568,18 +834,30 @@ public class TimelineRenderer {
                 continue;
             }
             float y = trackY + 2;
-            for (var action : actions)
-                renderActorInterval(draw, track, owner, spawn, action, contentX, contentW,
-                        y + behaviorBand(headerHeight, ACTION_BAND) * bandHeight, bandHeight, ActionTypeColors.getColorForActionType(action.getActionType()));
-            for (var pose : poses)
-                renderActorInterval(draw, track, owner, spawn, pose, contentX, contentW,
-                        y + behaviorBand(headerHeight, POSE_BAND) * bandHeight, bandHeight, POSE_INTERVAL_COLOR);
-            for (var target : spawn.getLookTargets())
-                renderActorInterval(draw, track, owner, spawn, target, contentX, contentW,
-                        y + behaviorBand(headerHeight, LOOK_BAND) * bandHeight, bandHeight, LOOK_INTERVAL_COLOR);
-            for (var state : spawn.getStateIntervals())
-                renderActorInterval(draw, track, owner, spawn, state, contentX, contentW,
-                        y + behaviorBand(headerHeight, STATE_BAND) * bandHeight, bandHeight, STATE_INTERVAL_COLOR);
+            if (!actions.isEmpty()) {
+                int bandIdx = behaviorBandIndex(track, BehaviorBand.ACTION, headerHeight);
+                for (var action : actions)
+                    renderActorInterval(draw, track, owner, spawn, action, contentX, contentW,
+                            y + bandIdx * bandHeight, bandHeight, ActionTypeColors.getColorForActionType(action.getActionType()));
+            }
+            if (!poses.isEmpty()) {
+                int bandIdx = behaviorBandIndex(track, BehaviorBand.POSE, headerHeight);
+                for (var pose : poses)
+                    renderActorInterval(draw, track, owner, spawn, pose, contentX, contentW,
+                            y + bandIdx * bandHeight, bandHeight, POSE_INTERVAL_COLOR);
+            }
+            if (!spawn.getLookTargets().isEmpty()) {
+                int bandIdx = behaviorBandIndex(track, BehaviorBand.LOOK, headerHeight);
+                for (var target : spawn.getLookTargets())
+                    renderActorInterval(draw, track, owner, spawn, target, contentX, contentW,
+                            y + bandIdx * bandHeight, bandHeight, LOOK_INTERVAL_COLOR);
+            }
+            if (!spawn.getStateIntervals().isEmpty()) {
+                int bandIdx = behaviorBandIndex(track, BehaviorBand.STATE, headerHeight);
+                for (var state : spawn.getStateIntervals())
+                    renderActorInterval(draw, track, owner, spawn, state, contentX, contentW,
+                            y + bandIdx * bandHeight, bandHeight, STATE_INTERVAL_COLOR);
+            }
         }
     }
 
@@ -665,26 +943,25 @@ public class TimelineRenderer {
 
     public static float clipBandOffset(TimelineClip clip, float headerHeight) {
         if (!(clip instanceof com.director.timeline.model.entity.EntityTimelineClip actor)) return 0f;
+        if (!isActorHeaderExpanded(headerHeight)) return 0f;
         float bandHeight = clipBandHeight(headerHeight);
+        var track = clip.getParentTrack();
         int band = switch (actor.getEntityClip().getClipType()) {
             case SPAWN, DESPAWN -> 0;
-            case TRANSFORM, ACTOR_ROUTE, ACTOR_RELATION -> {
-                var track = clip.getParentTrack();
-                yield 1 + (track == null ? 0 : Math.max(0, spatialTypes(track).indexOf(actor.getEntityClip().getClipType())));
-            }
-            case ANIMATION, ACTOR_ACTION -> ACTION_BAND;
-            case ACTOR_POSE -> POSE_BAND;
-            case LOOK_AT -> LOOK_BAND;
-            case STATE, ACTION -> STATE_BAND;
+            case TRANSFORM, ACTOR_ROUTE, ACTOR_RELATION ->
+                    1 + (track == null ? 0 : Math.max(0, spatialTypes(track).indexOf(actor.getEntityClip().getClipType())));
+            case ANIMATION, ACTOR_ACTION -> behaviorBandIndex(track, BehaviorBand.ACTION, headerHeight);
+            case ACTOR_POSE -> behaviorBandIndex(track, BehaviorBand.POSE, headerHeight);
+            case LOOK_AT -> behaviorBandIndex(track, BehaviorBand.LOOK, headerHeight);
+            case STATE, ACTION -> behaviorBandIndex(track, BehaviorBand.STATE, headerHeight);
         };
-        if (!hasActorHeaderBehaviorRows(headerHeight)) return 0f;
-        return (band == 0 || SPATIAL_TYPES.contains(actor.getEntityClip().getClipType()) ? band : behaviorBand(headerHeight, band)) * bandHeight;
+        return band * bandHeight;
     }
 
     public float prepareTrackRows() {
         var layout = actorBoneRows.prepare(model, track -> {
             if (actorHeightSteps.getOrDefault(track, 0) == 0) return TRACK_HEIGHT;
-            return TRACK_HEIGHT * (STATE_BAND + spatialTypes(track).size());
+            return expandedActorTrackHeight(track);
         }, TRACK_GAP);
         math.setRowLayout(layout);
         return layout.totalHeight();
@@ -989,8 +1266,8 @@ public class TimelineRenderer {
                 // 使用 TimelineTrackRenderer 渲染轨道
                 trackRenderer.renderTrack(drawList, track, idx, winX, contentX, trackY, contentW,
                         actorBoneRows.supports(track), headerHeight, isActorRowExpanded(track));
-                if (track.getType() == TrackType.ACTOR && hasActorHeaderBehaviorRows(headerHeight))
-                    renderActorHeaderBands(drawList, winX, contentX, contentX + contentW, trackY, headerHeight);
+                if (track.getType() == TrackType.ACTOR && isActorHeaderExpanded(headerHeight))
+                    renderActorHeaderBands(drawList, track, winX, contentX, contentX + contentW, trackY, headerHeight);
                 actorBoneRows.render(drawList, track, winX, contentX, contentX + contentW, trackY, headerHeight, TRACK_GAP, math);
                 renderActorBehaviorRows(drawList, track, winX, contentX, contentW, trackY, headerHeight);
                 
@@ -1012,7 +1289,7 @@ public class TimelineRenderer {
                         continue;
                     }
                     boolean collapsedSpatial = track.getType() == TrackType.ACTOR
-                            && !hasActorHeaderBehaviorRows(headerHeight)
+                            && !isActorHeaderExpanded(headerHeight)
                             && clip instanceof EntityTimelineClip actorClip
                             && SPATIAL_TYPES.contains(actorClip.getEntityClip().getClipType());
                     if (collapsedSpatial) {
