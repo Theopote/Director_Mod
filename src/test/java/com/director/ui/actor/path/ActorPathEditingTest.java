@@ -154,6 +154,62 @@ class ActorPathEditingTest {
         }
     }
 
+    @Test void makeIndependentRebindsPathToolFromLibraryToRouteClip() throws Exception {
+        var path = new ActorPathDefinition("Rebind shared"); path.setWaypoints(points); path.setInterpolationMode(mode);
+        var global = ActorPathLibraryManager.getInstance(); global.add(path);
+        try {
+            var route = (ActorRouteClip) ActorPathEditing.attach(model, track, points, mode, "R", path.getId()).getEntityClip();
+            var live = ActorPathController.getInstance();
+            var liveActive = ActorPathController.class.getDeclaredField("active");
+            liveActive.setAccessible(true);
+            liveActive.set(live, true);
+            live.loadPathForEditing(path.getId());
+            assertEquals(path.getId(), live.getEditingLibraryPathId());
+            assertNull(live.getEditingClip());
+            ActorPathEditing.makeIndependent(model, track, route);
+            assertNull(route.getSourcePathId());
+            assertNull(live.getEditingLibraryPathId());
+            assertEquals(route, live.getEditingClip());
+        } finally {
+            try {
+                var live = ActorPathController.getInstance();
+                var liveActive = ActorPathController.class.getDeclaredField("active");
+                liveActive.setAccessible(true);
+                liveActive.set(live, false);
+            } catch (ReflectiveOperationException ignored) {}
+            global.remove(path.getId());
+        }
+    }
+
+    @Test void makeIndependentUndoKeepsBakeWhenLibraryMissing() {
+        var path = new ActorPathDefinition("Temp shared"); path.setWaypoints(points); path.setInterpolationMode(mode);
+        var global = ActorPathLibraryManager.getInstance(); global.add(path);
+        var route = (ActorRouteClip) ActorPathEditing.attach(model, track, points, mode, "T", path.getId()).getEntityClip();
+        ActorPathEditing.makeIndependent(model, track, route);
+        assertNull(route.getSourcePathId());
+        path.setWaypoints(List.of(new Vector3f(), new Vector3f(0, 0, 11)));
+        // Independent clip must not follow further library edits.
+        assertEquals(4, route.getWaypoints().getLast().x, 1e-4f);
+        global.remove(path.getId());
+        assertTrue(history.undo());
+        // Library gone → undo must not resurrect missing sourcePathId.
+        assertNull(route.getSourcePathId());
+        assertEquals(4, route.getWaypoints().getLast().x, 1e-4f);
+    }
+
+    @Test void propertySessionPreservesClosedFlag() {
+        var closedPoints = List.of(new Vector3f(), new Vector3f(4, 0, 0), new Vector3f(4, 0, 4), new Vector3f(0, 0, 4));
+        var route = (ActorRouteClip) ActorPathEditing.attach(model, track, closedPoints, mode, "Closed").getEntityClip();
+        route.setClosed(true);
+        assertTrue(route.isClosed());
+        var session = new ActorRoutePropertyEditSession(model, track, route);
+        assertTrue(session.draft().isClosed());
+        session.draft().setSpeed(3f);
+        assertTrue(session.commit());
+        assertTrue(route.isClosed());
+        assertEquals(3f, route.getSpeed(), 1e-4f);
+    }
+
     @Test void duplicateLibraryPathIsUndoable() {
         var path = path();
         var copy = ActorPathEditing.duplicate(model, library, path, "Path Copy", saves::incrementAndGet);

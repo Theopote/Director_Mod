@@ -343,6 +343,7 @@ public final class ActorPathEditing {
     /**
      * Bake the currently effective path geometry into the route clip and clear {@code sourcePathId}.
      * Other clips that still reference the library path are unchanged.
+     * After success, if the path tool was editing that library path, rebind it to this independent clip.
      */
     public static void makeIndependent(TimelineModel model, TimelineTrack owner, ActorRouteClip route) {
         requireEditing(model);
@@ -358,6 +359,8 @@ public final class ActorPathEditing {
         TimelineCommandBridge.execute(new StateChangeCommand(model, "Make actor route independent", () -> {
             if (owner.getActorTrackPayload() != payload || !payload.getClips().contains(route)
                     || route.getSourcePathId() != null) throw new IllegalArgumentException("路径绑定已变化");
+            // Library gone → keep independent bake; do not resurrect a missing reference.
+            if (ActorPathLibraryManager.getPath(linkedId) == null) return;
             route.setSourcePathId(linkedId);
         }, () -> {
             if (owner.getActorTrackPayload() != payload || !payload.getClips().contains(route)
@@ -366,6 +369,26 @@ public final class ActorPathEditing {
             baked.apply(route);
             route.setSourcePathId(null);
         }));
+        ActorRouteMotionParams.invalidateLengthCache();
+        rebindPathToolAfterMakeIndependent(route, linkedId);
+    }
+
+    /**
+     * If the path tool is still bound to the former shared library path (or this clip),
+     * switch it to independent route-clip editing so anchor edits no longer mutate the library.
+     */
+    public static void rebindPathToolAfterMakeIndependent(ActorRouteClip route, UUID previousLibraryId) {
+        if (route == null) return;
+        try {
+            var controller = ActorPathController.getInstance();
+            if (!controller.isActive()) return;
+            boolean wasLibrary = previousLibraryId != null
+                    && previousLibraryId.equals(controller.getEditingLibraryPathId());
+            boolean wasThisClip = controller.getEditingClip() == route;
+            if (wasLibrary || wasThisClip) controller.loadRouteClipForEditing(route);
+        } catch (Throwable ignored) {
+            // Tool rebind is best-effort; independence itself already committed.
+        }
     }
 
     /**

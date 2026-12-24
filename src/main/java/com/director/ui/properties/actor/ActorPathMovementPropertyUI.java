@@ -80,8 +80,8 @@ public final class ActorPathMovementPropertyUI {
                         try {
                             ActorPathEditing.makeIndependent(model, owner, existing);
                             error = "";
-                        } catch (IllegalArgumentException | IllegalStateException failure) {
-                            error = failure.getMessage();
+                        } catch (RuntimeException failure) {
+                            error = failure.getMessage() == null ? "" : failure.getMessage();
                         }
                     }
                     ImGui.endDisabled();

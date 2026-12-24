@@ -13,7 +13,8 @@ public final class ActorRoutePropertyEditSession {
                          ActorRouteClip.LoopMode loop, boolean align, float jumpStart,
                          float jumpDuration, float jumpHeight, boolean smoothTravel, float turnDuration) {
         static State capture(ActorRouteClip clip) {
-            return new State(new ActorPathEditing.Geometry(clip.getWaypoints(), clip.getInterpolationMode()),
+            return new State(new ActorPathEditing.Geometry(
+                            clip.getWaypoints(), clip.getInterpolationMode(), clip.isClosed()),
                     clip.getStartTime(), clip.getEndTime(), clip.getSpeed(),
                     clip.getSourceOffset(), clip.getStoredSourceLength(),
                     clip.getLoopMode(),
@@ -32,7 +33,8 @@ public final class ActorRoutePropertyEditSession {
                 throw new IllegalArgumentException("路线属性无效，请检查时长、速度和跳跃范围");
         }
         void apply(ActorRouteClip clip) {
-            if (!geometry.matches(clip.getWaypoints(), clip.getInterpolationMode())) geometry.apply(clip);
+            if (!geometry.matches(clip.getWaypoints(), clip.getInterpolationMode(), clip.isClosed()))
+                geometry.apply(clip);
             clip.setTimeRange(start, end);
             clip.setSourceClock(sourceOffset, sourceLength);
             clip.setSpeed(speed); clip.setLoopMode(loop);

@@ -148,8 +148,8 @@ public final class ActorRouteClipPropertyAdapter implements IPropertyAdapter<Act
                         com.director.ui.actor.path.ActorPathEditing.makeIndependent(model, owner, source);
                         durationError = "";
                         error = "";
-                        com.director.ui.actor.path.ActorRouteMotionParams.invalidateLengthCache();
                         // Drop stale draft; next frame re-resolves an independent edit session.
+                        // Path-tool rebind + length cache clear happen inside makeIndependent.
                         ImGui.endDisabled();
                         Card.end();
                         return false;
