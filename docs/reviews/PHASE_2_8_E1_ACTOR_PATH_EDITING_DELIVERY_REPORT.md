@@ -94,12 +94,22 @@ ESC cancels stroke → insert arm → drag → draft/clear. Mode switch cancels 
 
 ## 13. Tests & build
 
-*(Filled after `.\gradlew.bat test build --rerun-tasks`.)*
+Command: `.\gradlew.bat test build --rerun-tasks`
 
-New:
+| Metric | Value |
+|---|---|
+| Status | **BUILD SUCCESSFUL** (2m 34s) |
+| Tests | **3388** |
+| Failures | **0** |
+| Errors | **0** |
+| Skipped | **3** |
+
+New suites:
 
 - `Phase28E1ActorPathEditingTest`
 - `Phase28E1GroundProjectionConsistencyTest`
+
+E.0 report build evidence (3370 / 0 / 3) remains valid for that commit; this phase adds path-editing coverage on top.
 
 ## 14. Modified files
 
