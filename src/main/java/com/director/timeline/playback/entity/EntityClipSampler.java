@@ -227,8 +227,17 @@ public class EntityClipSampler {
         if (presetOwner != null) applySpawnClip(result, presetOwner, timeSeconds);
 
         // ========== 处理 ActorRoute Clip（路线移动）==========
-        // 规则：last-wins（取 startTime 最大的那个），Transform 仍可覆盖它
-        applyActorRoute(result, track.findRouteClipAt(timeSeconds), timeSeconds);
+        // 规则：last-wins（取 startTime 最大的那个），Transform 仍可覆盖它；
+        // 若路径已结束但出场片段仍在播放，演员停留在上一条路径的终点与最终朝向（IDLE），不再闪回出生点。
+        ActorRouteClip activeRoute = track.findRouteClipAt(timeSeconds);
+        if (activeRoute != null) {
+            applyActorRoute(result, activeRoute, timeSeconds);
+        } else if (presetOwner != null) {
+            ActorRouteClip completedRoute = track.findLastCompletedRouteClipInSpawn(timeSeconds, presetOwner);
+            if (completedRoute != null) {
+                applyCompletedActorRoute(result, completedRoute);
+            }
+        }
 
         // ========== 处理 Transform Clip（位置/旋转/缩放）==========
         // 规则：覆盖（最后一个生效，按时间排序）
@@ -686,6 +695,13 @@ public class EntityClipSampler {
 
     private static float clamp01(float value) {
         return Math.clamp(value, 0f, 1f);
+    }
+
+    private void applyCompletedActorRoute(EntitySample result, ActorRouteClip completed) {
+        if (completed == null) return;
+        applyActorRoute(result, completed, completed.getEndTime());
+        result.routeClip = null;
+        result.speed = 0f;
     }
 
     private void applyActorRoute(EntitySample result, ActorRouteClip active, float timeSeconds) {

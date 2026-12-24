@@ -263,9 +263,30 @@ public final class ActorPathEditing {
         UUID actorId = payload == null || payload.getActorRef() == null ? null : payload.getActorRef().getActorId();
         if (!validOwner(model, owner, payload, actorId)) throw new IllegalArgumentException("请先选择可编辑的演员轨道");
         Geometry geometry = new Geometry(points, mode, closed);
-        float start = model.getCurrentTime(), end = start + duration(geometry, 2);
-        rejectOverlap(payload, null, start, end);
-        var route = new ActorRouteClip(name, start, end); geometry.apply(route); route.setSourcePathId(sourcePathId);
+        float desiredDuration = duration(geometry, 2);
+        float start = model.getCurrentTime();
+        float end = start + desiredDuration;
+        // 约束在所属演员出场片段（EntitySpawnClip）范围内，防止路径片段左右冒出导致超出部分不可见
+        EntitySpawnClip anchorSpawn = findSpawnForRouteAttach(payload, start);
+        if (anchorSpawn != null) {
+            float spawnStart = anchorSpawn.getStartTime();
+            float spawnEnd = anchorSpawn.getEndTime();
+            if (spawnEnd - spawnStart > 1.0e-4f) {
+                start = Math.clamp(start, spawnStart, spawnEnd);
+                if (spawnEnd - start < 0.1f) {
+                    start = Math.max(spawnStart, spawnEnd - Math.min(desiredDuration, spawnEnd - spawnStart));
+                }
+                end = Math.min(spawnEnd, start + desiredDuration);
+                if (end <= start) {
+                    start = spawnStart;
+                    end = spawnEnd;
+                }
+            }
+        }
+        final float finalStart = start;
+        final float finalEnd = end;
+        rejectOverlap(payload, null, finalStart, finalEnd);
+        var route = new ActorRouteClip(name, finalStart, finalEnd); geometry.apply(route); route.setSourcePathId(sourcePathId);
         route.setSpeed(2); route.setLoopMode(ActorRouteClip.LoopMode.ONCE); route.setAlignRotationToRoute(true);
         var wrapper = new EntityTimelineClip(route, payload.getColorRgba());
         TimelineCommandBridge.execute(new StateChangeCommand(model, "Apply actor path", () -> {
@@ -276,7 +297,7 @@ public final class ActorPathEditing {
             requireEditing(model);
             if (!validOwner(model, owner, payload, actorId) || payload.getClips().contains(route) || owner.getClips().contains(wrapper))
                 throw new IllegalArgumentException("路线目标已变化");
-            rejectOverlap(payload, null, start, end);
+            rejectOverlap(payload, null, finalStart, finalEnd);
             payload.addClip(route);
             try { if (!owner.addClip(wrapper)) throw new IllegalStateException("无法添加路线片段"); }
             catch (RuntimeException failure) { owner.removeClip(wrapper); payload.removeClip(route.getId()); throw failure; }
@@ -396,6 +417,24 @@ public final class ActorPathEditing {
         if (model == null || model.isPlaying() || model.isScrubbing() || !Float.isFinite(model.getCurrentTime()) || model.getCurrentTime() < 0)
             throw new IllegalArgumentException("请先暂停时间线再编辑路径");
     }
+    private static EntitySpawnClip findSpawnForRouteAttach(ActorTrack payload, float currentTime) {
+        EntitySpawnClip covering = payload.findSpawnClipAt(currentTime);
+        if (covering != null) return covering;
+        EntitySpawnClip nearest = null;
+        float bestDist = Float.POSITIVE_INFINITY;
+        for (EntityClip clip : payload.getClips()) {
+            if (!(clip instanceof EntitySpawnClip spawn) || spawn.isMuted()) continue;
+            float dist = currentTime < spawn.getStartTime()
+                    ? spawn.getStartTime() - currentTime
+                    : currentTime > spawn.getEndTime() ? currentTime - spawn.getEndTime() : 0f;
+            if (dist < bestDist) {
+                bestDist = dist;
+                nearest = spawn;
+            }
+        }
+        return nearest;
+    }
+
     private static float duration(Geometry geometry, float speed) {
         float duration = Math.max(.1f, ActorRouteSampler.computeCurveLength(geometry.points, geometry.mode, geometry.closed) / Math.max(.05f, speed));
         if (!Float.isFinite(duration)) throw new IllegalArgumentException("路径长度超出有效范围");

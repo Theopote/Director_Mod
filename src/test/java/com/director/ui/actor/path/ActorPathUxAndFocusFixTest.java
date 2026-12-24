@@ -261,4 +261,86 @@ class ActorPathUxAndFocusFixTest {
             controller.deactivate();
         }
     }
+
+    @Test
+    void attachRouteClampsStrictlyWithinActorSpawnClipBounds() {
+        TimelineModel model = new TimelineModel(new TimelineViewportState(), false);
+        model.setSuppressPersistenceWrites(true);
+        com.director.ui.timeline.commands.TimelineCommandHistory history =
+                new com.director.ui.timeline.commands.TimelineCommandHistory();
+        history.setModel(model);
+        com.director.ui.timeline.commands.TimelineCommandBridge.bind(history);
+        try {
+            Actor actor = com.director.actor.ActorRegistryManager.getInstance()
+                    .createActor("ClampHero_" + java.util.UUID.randomUUID(), ActorType.PLAYER);
+            try {
+                com.director.timeline.model.TimelineTrack track =
+                        new com.director.timeline.model.TimelineTrack("ClampT", com.director.timeline.model.TrackType.ACTOR);
+                ActorTrack payload = new ActorTrack("ClampT");
+                payload.setActorRef(new ActorRef(actor.getActorId()));
+                EntitySpawnClip spawn = new EntitySpawnClip("Spawn", 2.0f, 6.0f);
+                payload.addClip(spawn);
+                track.setActorTrackPayload(payload);
+                track.addClip(new com.director.timeline.model.entity.EntityTimelineClip(spawn, payload.getColorRgba()));
+                model.addTrack(track);
+
+                // Long 30-block path (default duration 15s) attached at playhead t=3.0s -> must clamp to [3.0, 6.0]
+                model.setCurrentTime(3.0f);
+                var wrapper = ActorPathEditing.attach(model, track,
+                        List.of(new Vector3f(0f, 64f, 0f), new Vector3f(30f, 64f, 0f)),
+                        ActorRouteClip.InterpolationMode.LINEAR, "LongRoute");
+                assertEquals(3.0f, wrapper.getStartTime(), 1e-4f);
+                assertEquals(6.0f, wrapper.getEndTime(), 1e-4f,
+                        "Attached route must not spill past spawn clip endTime");
+
+                // Undo and test attaching when playhead is before spawn (t=0.0s) -> must clamp inside [2.0, 6.0]
+                assertTrue(history.undo());
+                model.setCurrentTime(0.0f);
+                var wrapperBefore = ActorPathEditing.attach(model, track,
+                        List.of(new Vector3f(0f, 64f, 0f), new Vector3f(4f, 64f, 0f)),
+                        ActorRouteClip.InterpolationMode.LINEAR, "ShortRoute");
+                assertTrue(wrapperBefore.getStartTime() >= 2.0f - 1e-4f,
+                        "Attached route must not spill before spawn clip startTime");
+                assertTrue(wrapperBefore.getEndTime() <= 6.0f + 1e-4f,
+                        "Attached route must not spill past spawn clip endTime");
+            } finally {
+                com.director.actor.ActorRegistryManager.getInstance().removeActor(actor.getActorId());
+            }
+        } finally {
+            com.director.ui.timeline.commands.TimelineCommandBridge.bind(null);
+        }
+    }
+
+    @Test
+    void actorStaysAtRouteEndpointAfterShorterRouteEndsWithinSpawnClip() {
+        Actor actor = new Actor("StayAtEnd", ActorType.PLAYER);
+        ActorTrack actorTrack = new ActorTrack("StayAtEnd");
+        actorTrack.setActorRef(new ActorRef(actor.getActorId()));
+
+        // Spawn lasts [0, 10] at origin (0, 64, 0)
+        EntitySpawnClip spawn = new EntitySpawnClip("Spawn", 0f, 10f);
+        spawn.setPosition(0f, 64f, 0f);
+        actorTrack.addClip(spawn);
+
+        // Route lasts [1, 4] moving from (0, 64, 0) to (25, 64, 15)
+        ActorRouteClip route = new ActorRouteClip("WalkToPlaza", 1f, 4f);
+        route.setWaypoints(List.of(new Vector3f(0f, 64f, 0f), new Vector3f(25f, 64f, 15f)));
+        route.setLoopMode(ActorRouteClip.LoopMode.ONCE);
+        route.setAlignRotationToRoute(true);
+        actorTrack.addClip(route);
+
+        EntityClipSampler sampler = new EntityClipSampler(actorTrack);
+        EntitySample atEnd = sampler.sampleSnapshot(4.0f);
+        EntitySample afterRoute = sampler.sampleSnapshot(7.5f);
+
+        assertTrue(afterRoute.active, "Actor must remain active during spawn clip after route ends");
+        assertEquals(25f, afterRoute.position.x, 1e-3f,
+                "Actor must remain at route endpoint X=25 instead of teleporting back to spawn X=0");
+        assertEquals(15f, afterRoute.position.z, 1e-3f,
+                "Actor must remain at route endpoint Z=15 instead of teleporting back to spawn Z=0");
+        assertEquals(atEnd.rotation.x, afterRoute.rotation.x, 1e-3f,
+                "Actor must retain final route facing after route ends");
+        assertEquals(0f, afterRoute.speed, 1e-5f, "Actor speed must be 0 (IDLE) after route ends");
+        assertNull(afterRoute.routeClip, "routeClip must be null after route ends");
+    }
 }

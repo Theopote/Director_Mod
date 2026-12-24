@@ -643,6 +643,26 @@ public class TimelineRenderer {
         actorIntervalSummaries.add(new ActorIntervalSummary(owner, target, start, end, left, y, right, bottom));
     }
 
+    private void renderCollapsedSpatialBar(ImDrawList draw, EntityTimelineClip actorClip, TimelineTrack track,
+                                           float contentX, float contentW, float trackY) {
+        float left = Math.max(contentX, math.timeToX(actorClip.getStartTime()));
+        float right = Math.min(contentX + contentW, math.timeToX(actorClip.getEndTime()));
+        if (right <= left) return;
+        float top = trackY + 2f;
+        float bottom = trackY + 7f;
+        boolean muted = track.isMuted() || actorClip.getEntityClip().isMuted();
+        int color = muted ? MUTED_INTERVAL_COLOR : switch (actorClip.getEntityClip().getClipType()) {
+            case ACTOR_ROUTE -> TimelineColors.rgba(56, 189, 248, 235);
+            case TRANSFORM -> TimelineColors.rgba(245, 158, 11, 235);
+            default -> TimelineColors.rgba(167, 139, 250, 235);
+        };
+        draw.addRectFilled(left, top, right, bottom, color, 2f);
+        if (model.isSelected(actorClip)) {
+            draw.addRect(left, top, right, bottom, TimelineColors.COLOR_SELECTED_BORDER, 2f);
+        }
+        spatialHits.add(new SpatialHit(actorClip, left, right, top, bottom));
+    }
+
     public static float clipBandOffset(TimelineClip clip, float headerHeight) {
         if (!(clip instanceof com.director.timeline.model.entity.EntityTimelineClip actor)) return 0f;
         float bandHeight = clipBandHeight(headerHeight);
@@ -989,6 +1009,15 @@ public class TimelineRenderer {
                         // 原位置仅绘制淡化虚影，实际候选位置由 renderContainerDragPreview 绘制
                         renderContainerDragOriginGhost(drawList, clip, contentX, trackY + offset,
                                 clipBandHeight(headerHeight), contentW);
+                        continue;
+                    }
+                    boolean collapsedSpatial = track.getType() == TrackType.ACTOR
+                            && !hasActorHeaderBehaviorRows(headerHeight)
+                            && clip instanceof EntityTimelineClip actorClip
+                            && SPATIAL_TYPES.contains(actorClip.getEntityClip().getClipType());
+                    if (collapsedSpatial) {
+                        // 演员轨道折叠态：空间片段（路径/变换/关系）渲染为顶部紧凑色条，避免全高盖住演员出场片段造成重叠
+                        renderCollapsedSpatialBar(drawList, (EntityTimelineClip) clip, track, contentX, contentW, trackY);
                         continue;
                     }
                     clipRenderer.renderClip(drawList, clip, track, idx, contentX, trackY + offset,

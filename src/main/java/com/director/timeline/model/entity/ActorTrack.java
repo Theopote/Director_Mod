@@ -390,6 +390,29 @@ public class ActorTrack {
         return active;
     }
 
+    /**
+     * 查找同一出场片段内最近刚结束的路径片段：路径比演员出场片段短时，
+     * 路径结束后演员应停留在终点站立，而不是闪回初始出生坐标导致从画面中消失。
+     */
+    @org.jetbrains.annotations.Nullable
+    public ActorRouteClip findLastCompletedRouteClipInSpawn(float time, EntitySpawnClip spawn) {
+        if (!Float.isFinite(time) || spawn == null) return null;
+        ActorRouteClip latest = null;
+        for (var clip : getClips()) {
+            if (clip.getStartTime() > time) break;
+            if (clip instanceof ActorRouteClip route && !route.isMuted()
+                    && !route.getWaypoints().isEmpty()
+                    && route.getEndTime() < time
+                    && route.getEndTime() >= spawn.getStartTime()
+                    && route.getStartTime() <= spawn.getEndTime()) {
+                if (latest == null || route.getEndTime() >= latest.getEndTime()) {
+                    latest = route;
+                }
+            }
+        }
+        return latest;
+    }
+
     /** A completed departure applies to the active spawn until another spawn takes over. */
     public boolean hasCompletedDespawn(float time, EntitySpawnClip spawn, EntityDespawnClip.DespawnMode mode) {
         for(var clip:getClips()) {
