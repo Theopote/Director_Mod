@@ -372,6 +372,9 @@ public final class ActorLiveTransformPropertyUI {
             scaleX.set(scale.x); scaleY.set(scale.y); scaleZ.set(scale.z);
         }
         if (changed && scaleX.get() == before.x && scaleY.get() == before.y && scaleZ.get() == before.z) changed = false;
+        // Single-axis right-click → this axis to 1; with lock, other axes keep proportion.
+        com.director.ui.properties.NumericFieldReset.hover(
+                ActorPropertyAdapterI18n.tr("gui.director.actor.numeric.scale_axis_tip"), "1");
         observe(label, scaleKind(), changed);
     }
 }

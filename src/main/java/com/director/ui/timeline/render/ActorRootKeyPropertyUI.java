@@ -11,6 +11,10 @@ import org.joml.Vector3f;
 /** Selected root keys are distinct from the playhead and from bone-local keys. */
 public final class ActorRootKeyPropertyUI {
     public static void leave(){ActorRootTimelineRows.leaveInspection();}
+    /** True when the properties panel would draw the root-key inspector first. */
+    public static boolean isInspecting(TimelineModel model) {
+        return model != null && ActorRootTimelineRows.inspection(model) != null;
+    }
     record Selection(TimelineTrack owner,EntityClip clip,List<EntityClipKeyframe> keys,int mask) {}
     private static EntityClipKeyframe editing,snapshot;
     private static final float[][] values=new float[3][3];

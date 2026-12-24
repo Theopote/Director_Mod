@@ -3632,5 +3632,15 @@
   "gui.director.actor.spawn_edit.row_independent": "独立动作",
   "gui.director.actor.spawn_edit.row_root": "整体关键帧",
   "gui.director.actor.tool.look_at_card": "看向目标",
-  "gui.director.actor.numeric.reset_tip": "右键恢复为 %s"
+  "gui.director.actor.numeric.reset_tip": "右键恢复为 %s",
+  "gui.director.actor.pose_tool.open_library": "打开动画素材库",
+  "gui.director.actor.pose_tool.open_library_tip": "打开演员面板的「动画」标签（唯一完整素材库）。",
+  "gui.director.actor.numeric.scale_axis_tip": "右键：将此轴恢复为 1；锁定比例时其他轴按比例调整。",
+  "gui.director.actor.numeric.scale_vector_tip": "右键：XYZ 整体恢复为 1。",
+  "gui.director.actor.blend.fade_clip_length_hint": "淡入淡出上限为可见片段时长 %s 秒（源长度 %s 秒，二者可能不同）。",
+  "gui.director.actor.assets.shared_refs": "共享资产：当前有 %s 个引用。编辑会影响全部引用。",
+  "gui.director.actor.assets.make_unique": "制作独立副本",
+  "gui.director.actor.assets.make_unique_tip": "复制资产并只绑定当前片段；其他引用不受影响。",
+  "gui.director.actor.assets.made_unique": "已制作独立副本。",
+  "gui.director.actor.bone_draft.edit_hint": "已有通道显示资产局部值；新通道从下层动画取初值。编辑后点击应用并打帧。切换骨骼、演员或播放头会取消未应用的数值。"
 }

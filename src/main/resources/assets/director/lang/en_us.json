@@ -3632,5 +3632,15 @@
   "gui.director.actor.spawn_edit.row_independent": "Independent action",
   "gui.director.actor.spawn_edit.row_root": "Root keys",
   "gui.director.actor.tool.look_at_card": "Look at target",
-  "gui.director.actor.numeric.reset_tip": "Right-click to reset to %s"
+  "gui.director.actor.numeric.reset_tip": "Right-click to reset to %s",
+  "gui.director.actor.pose_tool.open_library": "Open animation library",
+  "gui.director.actor.pose_tool.open_library_tip": "Opens the Actors panel Animation tab (the single full library).",
+  "gui.director.actor.numeric.scale_axis_tip": "Right-click: reset this axis to 1; with lock, other axes keep proportion.",
+  "gui.director.actor.numeric.scale_vector_tip": "Right-click: reset XYZ all to 1.",
+  "gui.director.actor.blend.fade_clip_length_hint": "Fade sliders max at visible clip length %s s (source length %s s may differ).",
+  "gui.director.actor.assets.shared_refs": "Shared asset: %s references. Edits affect all of them.",
+  "gui.director.actor.assets.make_unique": "Make unique",
+  "gui.director.actor.assets.make_unique_tip": "Copy the asset and rebind only this clip; other references stay.",
+  "gui.director.actor.assets.made_unique": "Made a unique copy.",
+  "gui.director.actor.bone_draft.edit_hint": "Existing channels show asset-local values; new channels seed from the lower layer. Apply to keyframe. Switching bone, actor, or playhead cancels unapplied edits."
 }

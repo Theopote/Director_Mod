@@ -67,7 +67,9 @@ public class EntityTransformClipPropertyAdapter implements IPropertyAdapter<Enti
         PropertyRow.field(label.substring(0, id));
         boolean changed = ImGui.dragFloat3(label.substring(id), values, speed, 0f, 0f, "%.2f");
         if (reset != null && com.director.ui.properties.NumericFieldReset.applyAll(values, reset)) changed = true;
-        if (reset != null) com.director.ui.properties.NumericFieldReset.tip("1");
+        // dragFloat3 right-click restores the whole XYZ vector (not a single axis).
+        if (reset != null) com.director.ui.properties.NumericFieldReset.hover(
+                ActorPropertyAdapterI18n.tr("gui.director.actor.numeric.scale_vector_tip"), "1");
         if (changed) setter.set(values[0], values[1], values[2]);
         gesture.observe(label, changed);
     }

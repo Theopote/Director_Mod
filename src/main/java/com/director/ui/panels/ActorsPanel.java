@@ -21,6 +21,8 @@ public final class ActorsPanel extends AbstractPanel {
     public static final String PANEL_NAME = PanelId.ACTORS;
     private static final Logger LOGGER = LoggerFactory.getLogger(ActorsPanel.class);
     private static final String ACTOR_PROJECT_MARKER = "ACTOR_PROJECT";
+    /** Pose tool / property shortcuts request the Animation tab without embedding a second library. */
+    private static boolean preferAnimationTab;
 
     private final imgui.type.ImString diagnosticSearch = new imgui.type.ImString(128);
     private final imgui.type.ImBoolean hiddenOnly = new imgui.type.ImBoolean(false);
@@ -45,14 +47,24 @@ public final class ActorsPanel extends AbstractPanel {
         return 145;
     }
 
+    /** Open the Actors panel Animation tab (shared library entry for pose tool shortcuts). */
+    public static void requestAnimationTab() {
+        preferAnimationTab = true;
+    }
+
     @Override
     protected void doRender() {
         if (ImGui.beginTabBar("##actorPanelTabs")) {
+            int animFlags = 0;
+            if (preferAnimationTab) {
+                animFlags = imgui.flag.ImGuiTabItemFlags.SetSelected;
+                preferAnimationTab = false;
+            }
             if (ImGui.beginTabItem(ActorPropertyAdapterI18n.tr("gui.director.actor.panel.tab_actors"))) {
                 renderActorProjectSection();
                 ImGui.endTabItem();
             }
-            if (ImGui.beginTabItem(ActorPropertyAdapterI18n.tr("gui.director.actor.panel.tab_animation"))) {
+            if (ImGui.beginTabItem(ActorPropertyAdapterI18n.tr("gui.director.actor.panel.tab_animation"), animFlags)) {
                 renderAnimationWorkbenchSection();
                 ImGui.endTabItem();
             }

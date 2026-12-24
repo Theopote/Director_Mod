@@ -150,9 +150,10 @@ public final class EditorToolPropertyAdapter implements IPropertyAdapter<EditorT
         }
 
         if (Objects.equals(tool.id(), ToolRegistry.ACTOR_POSE_TOOL_ID)) {
+            // High-frequency: presets + keyframe authoring first; advanced local pose stays folded.
+            poseGallery.render(DirectorServices.get().containerTimeline().getTimelineModel(), ActorSelectionHub.getSelectedActorId());
             renderAnimationAuthoring();
             if (ImGui.treeNode(net.minecraft.client.resource.language.I18n.translate("gui.director.actor.authoring.more"))) {
-                poseGallery.render(DirectorServices.get().containerTimeline().getTimelineModel(), ActorSelectionHub.getSelectedActorId());
                 renderPoseAuthoring(actor);
                 renderLocalPoseAuthoring(actor);
                 ImGui.treePop();
@@ -352,7 +353,13 @@ public final class EditorToolPropertyAdapter implements IPropertyAdapter<EditorT
             ImGui.separator();
             UUID actorId = ActorSelectionHub.getSelectedActorId();
             TimelineModel model = DirectorServices.get().containerTimeline().getTimelineModel();
-            com.director.ui.actor.pose.ActorAnimationAssetPanel.render(model, actorId);
+            // UX.4: pose tool keeps a shortcut, not a second full library. Primary library = Actors → Animation tab.
+            if (ImGui.button(ActorPropertyAdapterI18n.tr("gui.director.actor.pose_tool.open_library") + "##openAnimLib")) {
+                com.director.ui.panels.ActorsPanel.requestAnimationTab();
+            }
+            if (ImGui.isItemHovered()) {
+                ImGui.setTooltip(ActorPropertyAdapterI18n.tr("gui.director.actor.pose_tool.open_library_tip"));
+            }
             com.director.ui.actor.pose.ActorBonePropertiesPanel.render(model, actorId);
             com.director.ui.actor.pose.ActorAnimationDopeSheet.render(model, actorId);
         } finally {

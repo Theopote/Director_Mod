@@ -62,10 +62,14 @@ public final class ActorAnimationBlendPropertyUI {
             if (com.director.ui.properties.NumericFieldReset.apply(weight, 1f)) changed = true;
             com.director.ui.properties.NumericFieldReset.tip("1");
             gesture.observe("blendWeight", changed);
+            // Fade max = visible clip length (end−start), not source-asset duration / SourceOffset.
             float fadeLimit = Math.max(0.05f, source.getLength());
             float fadeIn = durationInput(tr(DirectorLang.Properties.AdapterActorBlend.FADE_IN), "blendFadeIn", initial.fadeIn(), gesture, fadeLimit);
             float fadeOut = durationInput(tr(DirectorLang.Properties.AdapterActorBlend.FADE_OUT), "blendFadeOut", initial.fadeOut(), gesture, fadeLimit);
             ImGui.textWrapped(tr(DirectorLang.Properties.AdapterActorBlend.FADE_HINT));
+            ImGui.textDisabled(tr("gui.director.actor.blend.fade_clip_length_hint",
+                    String.format(Locale.ROOT, "%.2f", source.getLength()),
+                    String.format(Locale.ROOT, "%.2f", source.getSourceLength())));
             int channels = initial.channels();
             int[] bits = {RigPose.TRANSLATION, RigPose.ROTATION, RigPose.SCALE};
             String[] labels = {

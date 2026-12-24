@@ -9,7 +9,12 @@ public final class NumericFieldReset {
     private NumericFieldReset() {}
 
     public static boolean requested() {
-        return ImGui.isItemClicked(ImGuiMouseButton.Right) && !ImGui.isItemActive();
+        try {
+            return ImGui.isItemClicked(ImGuiMouseButton.Right) && !ImGui.isItemActive();
+        } catch (Throwable unavailable) {
+            // Headless / no ImGui context — treat as no gesture.
+            return false;
+        }
     }
 
     public static boolean apply(float[] value, float fallback) {
@@ -35,8 +40,12 @@ public final class NumericFieldReset {
     }
 
     public static void hover(String detail, String shown) {
-        if (!ImGui.isItemHovered()) return;
-        String reset = ActorPropertyAdapterI18n.tr("gui.director.actor.numeric.reset_tip", shown);
-        ImGui.setTooltip(detail == null || detail.isBlank() ? reset : detail + "\n" + reset);
+        try {
+            if (!ImGui.isItemHovered()) return;
+            String reset = ActorPropertyAdapterI18n.tr("gui.director.actor.numeric.reset_tip", shown);
+            ImGui.setTooltip(detail == null || detail.isBlank() ? reset : detail + "\n" + reset);
+        } catch (Throwable ignored) {
+            // Headless / no ImGui context.
+        }
     }
 }
