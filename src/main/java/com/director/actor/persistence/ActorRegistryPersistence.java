@@ -366,9 +366,7 @@ public class ActorRegistryPersistence {
                 }
                 if (actorObj.has("skinFileName") && !actorObj.get("skinFileName").isJsonNull()) {
                     String skin = actorObj.get("skinFileName").getAsString();
-                    if (skin.contains("..") || skin.contains("/") || skin.contains("\\")) {
-                        throw new IllegalArgumentException("非法皮肤路径: " + skin);
-                    }
+                    requireSafeSkinReference(skin);
                     actor.setSkinFileName(skin);
                 }
                 if (actorObj.has("customRigId") && !actorObj.get("customRigId").isJsonNull()) {
@@ -378,7 +376,7 @@ public class ActorRegistryPersistence {
                     actor.setCustomModelId(actorObj.get("customModelId").getAsString());
                 }
                 if (actorObj.has("style") && actorObj.get("style").isJsonObject()) {
-                    readStyle(actor.getRigProfile().getStyle(), actorObj.getAsJsonObject("style"));
+                    readStyleStrict(actor.getRigProfile().getStyle(), actorObj.getAsJsonObject("style"));
                 }
                 registry.registerActor(actor);
             }
@@ -415,15 +413,40 @@ public class ActorRegistryPersistence {
                     group.setDelayStepSeconds(step);
                 }
                 if (groupObj.has("actorIds")) {
+                    var seenMembers = new java.util.HashSet<UUID>();
                     for (JsonElement actorIdElement : groupObj.getAsJsonArray("actorIds")) {
                         UUID actorId = UUID.fromString(actorIdElement.getAsString());
                         if (!registry.contains(actorId)) {
                             throw new IllegalArgumentException("演员组引用不存在的演员: " + actorId);
                         }
+                        if (!seenMembers.add(actorId)) {
+                            throw new IllegalArgumentException("演员组包含重复成员: " + actorId);
+                        }
                         group.addActor(actorId);
                     }
                 }
                 registry.registerGroup(group);
+            }
+        }
+    }
+
+    /**
+     * Reject path traversal and absolute paths; allow relative skin refs such as {@code skins/id.png}.
+     */
+    public static void requireSafeSkinReference(String skin) {
+        if (skin == null || skin.isBlank()) {
+            throw new IllegalArgumentException("皮肤路径为空");
+        }
+        String normalized = skin.replace('\\', '/').trim();
+        if (normalized.isEmpty()) {
+            throw new IllegalArgumentException("皮肤路径为空");
+        }
+        if (normalized.startsWith("/") || normalized.matches("^[A-Za-z]:.*")) {
+            throw new IllegalArgumentException("非法绝对皮肤路径: " + skin);
+        }
+        for (String segment : normalized.split("/")) {
+            if (segment.isEmpty() || ".".equals(segment) || "..".equals(segment)) {
+                throw new IllegalArgumentException("非法皮肤路径穿越: " + skin);
             }
         }
     }
@@ -580,6 +603,15 @@ public class ActorRegistryPersistence {
         style.legExpressiveness = readStyleFloat(in, "legExpressiveness", style.legExpressiveness, 0.3f, 1.5f);
     }
 
+    /** Archive/txn strict style: non-finite values reject the whole snapshot. */
+    private static void readStyleStrict(RigProfileStyle style, JsonObject in) {
+        style.motionScale = readStyleFloatStrict(in, "motionScale", style.motionScale, 0.5f, 1.5f);
+        style.tempo = readStyleFloatStrict(in, "tempo", style.tempo, 0.7f, 1.3f);
+        style.leanBias = readStyleFloatStrict(in, "leanBias", style.leanBias, 0.5f, 1.5f);
+        style.armExpressiveness = readStyleFloatStrict(in, "armExpressiveness", style.armExpressiveness, 0.3f, 1.5f);
+        style.legExpressiveness = readStyleFloatStrict(in, "legExpressiveness", style.legExpressiveness, 0.3f, 1.5f);
+    }
+
     private static float readStyleFloat(JsonObject in, String key, float fallback, float min, float max) {
         if (!in.has(key) || !in.get(key).isJsonPrimitive()) return fallback;
         try {
@@ -589,6 +621,23 @@ public class ActorRegistryPersistence {
         } catch (RuntimeException ignored) {
             return fallback;
         }
+    }
+
+    private static float readStyleFloatStrict(JsonObject in, String key, float fallback, float min, float max) {
+        if (!in.has(key) || in.get(key).isJsonNull()) return fallback;
+        if (!in.get(key).isJsonPrimitive()) {
+            throw new IllegalArgumentException("演员 style." + key + " 必须是数值");
+        }
+        float value;
+        try {
+            value = in.get(key).getAsFloat();
+        } catch (RuntimeException e) {
+            throw new IllegalArgumentException("演员 style." + key + " 无法解析为数值");
+        }
+        if (!Float.isFinite(value)) {
+            throw new IllegalArgumentException("演员 style." + key + " 必须为有限数值");
+        }
+        return Math.clamp(value, min, max);
     }
 }
 

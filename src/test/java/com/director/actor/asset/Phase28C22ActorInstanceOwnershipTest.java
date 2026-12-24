@@ -269,23 +269,16 @@ class Phase28C22ActorInstanceOwnershipTest {
         UUID id = UUID.randomUUID();
         Actor actor = new Actor(id, "Pending", ActorType.PLAYER);
         ActorRegistryManager.getInstance().registerActor(actor);
-        // Queue deferred write with outdated name, then mutate memory without flush.
-        assertTrue(ActorRegistryManager.scheduleSave());
-        actor.setName("FlushedPending");
-        Path archive = tempDir.resolve("pending.director");
-        // snapshotJsonForArchive prefers pending queue — mutate pending by resubmitting.
-        ActorRegistryManager.discardDeferredSaves();
-        ActorRegistryManager.getInstance().getActor(id).orElseThrow().setName("LivePending");
-        assertTrue(ActorRegistryManager.scheduleSave());
+        assertTrue(ActorRegistryManager.scheduleSave()); // stale pending "Pending"
         ActorRegistryManager.getInstance().getActor(id).orElseThrow().setName("NewerThanQueue");
-        // Archive must prefer pending snapshot when present (may be LivePending) OR live memory.
+        Path archive = tempDir.resolve("pending.director");
+        // C.2.2-R1: live memory is archive authority — must not prefer stale pending.
         assertTrue(DirectorProjectArchive.saveArchive(
                 archive, newModel(), new TimelineViewportState(), new ContainerManager(),
                 WORLD, DirectorProjectArchive.ArchiveLimits.DEFAULT).success());
         String json = new String(readZipEntry(archive, DirectorProjectArchive.ENTRY_ACTOR_REGISTRY), StandardCharsets.UTF_8);
-        assertTrue(json.contains("LivePending") || json.contains("NewerThanQueue"),
-                "archive must include unsaved pending or live actor edit, not empty registry");
-        assertFalse(json.contains("\"actors\":[]") && !json.contains("Pending"));
+        assertTrue(json.contains("NewerThanQueue"), "archive must use live memory, not stale pending");
+        assertFalse(json.contains("\"name\":\"Pending\""));
     }
 
     // ---- T08 / T09 new project ----
@@ -428,7 +421,7 @@ class Phase28C22ActorInstanceOwnershipTest {
         Files.write(txDir.resolve(ProjectLoadTransaction.TX_TIMELINE_BAK), oldT);
         // Claim registry bak exists but omit file → RECOVERY_FAILED
         var journal = new ProjectLoadTransaction.TransactionJournal();
-        journal.schemaVersion = ProjectLoadTransaction.JOURNAL_SCHEMA_VERSION;
+        journal.schemaVersion = ProjectLoadTransaction.JOURNAL_SCHEMA_VERSION; // v3 explicit registry fields
         journal.status = ProjectLoadTransaction.STATUS_IN_PROGRESS;
         journal.timelineExisted = true;
         journal.containersExisted = true;

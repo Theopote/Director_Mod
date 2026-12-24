@@ -155,7 +155,7 @@ class Phase2741ArchiveTransactionHardeningTest {
         Files.write(txDir.resolve(ProjectLoadTransaction.TX_CONTAINERS_BAK), "TAMPERED-BYTES".getBytes(StandardCharsets.UTF_8));
 
         var journal = new ProjectLoadTransaction.TransactionJournal();
-        journal.schemaVersion = ProjectLoadTransaction.JOURNAL_SCHEMA_VERSION;
+        journal.schemaVersion = ProjectLoadTransaction.JOURNAL_SCHEMA_VERSION_V2;
         journal.status = ProjectLoadTransaction.STATUS_IN_PROGRESS;
         journal.timelineExisted = true;
         journal.containersExisted = true;

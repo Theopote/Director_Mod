@@ -45,6 +45,10 @@ public final class ProjectLoadTransaction {
     private static final ThreadLocal<Boolean> FORCE_RESET_PROOF_FAILURE = new ThreadLocal<>();
     /** Test-only: when TRUE, {@link #clearResetCommitProof} throws after durable commit (cleanup fault). */
     private static final ThreadLocal<Boolean> FORCE_CLEAR_PROOF_FAILURE = new ThreadLocal<>();
+    /** Test-only: force actor-registry memory restore failure inside unified rollback. */
+    private static final ThreadLocal<Boolean> FORCE_ACTOR_REGISTRY_MEMORY_ROLLBACK_FAILURE = new ThreadLocal<>();
+    /** Test-only: force actor-registry disk restore failure inside unified rollback. */
+    private static final ThreadLocal<Boolean> FORCE_ACTOR_REGISTRY_DISK_ROLLBACK_FAILURE = new ThreadLocal<>();
 
     public static final String TX_DIR_NAME = ".tx";
     public static final String TX_JOURNAL_NAME = "pending_switch.json";
@@ -382,8 +386,9 @@ public final class ProjectLoadTransaction {
                 : List.of();
         List<com.director.actor.path.ActorPathDefinition> oldActorPathsSnapshot =
                 com.director.actor.path.ActorPathLibraryManager.snapshotDefinitions();
-        com.director.actor.ActorRegistry oldActorRegistrySnapshot =
-                com.director.actor.ActorRegistryManager.snapshotRegistry();
+        // Live instance for identity-preserving pre-commit rollback (C.2.2-R1).
+        com.director.actor.ActorRegistry oldActorRegistryLive =
+                com.director.actor.ActorRegistryManager.captureLiveRegistryForTransaction();
         boolean replaceActorPaths = !prepared.standaloneJson()
                 && prepared.actorPathSnapshotKind() != DirectorProjectArchive.ActorPathSnapshotKind.NOT_APPLICABLE;
         boolean replaceActorRegistry = !prepared.standaloneJson()
@@ -618,46 +623,18 @@ public final class ProjectLoadTransaction {
             if (dir != null && restoreBatchId != null) {
                 WorldRestoreJournal.deleteIfMatches(dir, restoreBatchId);
             }
-            if (actorRegistryMutated && replaceActorRegistry) {
-                try {
-                    com.director.actor.ActorRegistryManager.replaceAllInMemory(oldActorRegistrySnapshot);
-                } catch (Throwable t) {
-                    LOGGER.error("[ProjectLoadTransaction] 回滚内存演员注册表失败: {}", t.getMessage(), t);
-                }
-            }
             boolean rollbackOk = performRollback(
-                    containersMutated, timelineMutated, actorPathsMutated, diskMutated,
-                    prepared.replaceContainers(), replaceActorPaths,
-                    oldContainerBytes, oldTimelineDto, oldActorPathsSnapshot,
+                    containersMutated, timelineMutated, actorPathsMutated, actorRegistryMutated, diskMutated,
+                    prepared.replaceContainers(), replaceActorPaths, replaceActorRegistry,
+                    oldContainerBytes, oldTimelineDto, oldActorPathsSnapshot, oldActorRegistryLive,
                     oldRecoveredPartial, oldRecoveredFile, oldRecoveredAuthorized,
                     oldSaveGuardBlocked, oldContainerRecoveryBlocked, oldActorPathsRecoveryBlocked,
+                    oldActorRegistryRecoveryBlocked,
                     liveModel, viewportState, containerManager,
-                    journal, backupTimelineRaw, backupContainersRaw, backupActorPathsRaw,
-                    timelineFile, containersFile, actorPathsFile,
-                    timelineBak, containersBak, actorPathsBak, journalFile, txDir,
+                    journal, backupTimelineRaw, backupContainersRaw, backupActorPathsRaw, backupActorRegistryRaw,
+                    timelineFile, containersFile, actorPathsFile, actorRegistryFile,
+                    timelineBak, containersBak, actorPathsBak, actorRegistryBak, journalFile, txDir,
                     activeHooks);
-            if (diskMutated && journal != null && Boolean.TRUE.equals(journal.replaceActorRegistry)
-                    && actorRegistryFile != null) {
-                try {
-                    if (Boolean.TRUE.equals(journal.actorRegistryExisted)) {
-                        byte[] bytes = backupActorRegistryRaw != null
-                                ? backupActorRegistryRaw
-                                : readAndVerifyBackup(actorRegistryBak, journal.actorRegistryBackupLength,
-                                journal.actorRegistryBackupSha256, "演员注册表");
-                        AtomicFileWriter.write(actorRegistryFile, tmp -> Files.write(tmp, bytes));
-                    } else {
-                        Files.deleteIfExists(actorRegistryFile);
-                    }
-                } catch (Exception registryRollbackErr) {
-                    rollbackOk = false;
-                    LOGGER.error("[ProjectLoadTransaction] 回滚演员注册表磁盘失败: {}",
-                            registryRollbackErr.getMessage(), registryRollbackErr);
-                }
-            }
-            if (actorRegistryFile != null) {
-                com.director.actor.persistence.ActorRegistryPersistence.setTransactionRecoveryBlocked(
-                        actorRegistryFile, oldActorRegistryRecoveryBlocked);
-            }
             ProjectWorldHandoffCoordinator.abortBeforeCommit(handoffId, safeMessage(commitError));
             if (!rollbackOk) {
                 if (timelineFile != null || containersFile != null || actorPathsFile != null || actorRegistryFile != null) {
@@ -806,18 +783,22 @@ public final class ProjectLoadTransaction {
             boolean containersMutated,
             boolean timelineMutated,
             boolean actorPathsMutated,
+            boolean actorRegistryMutated,
             boolean diskMutated,
             boolean replaceContainers,
             boolean replaceActorPaths,
+            boolean replaceActorRegistry,
             byte[] oldContainerBytes,
             TimelineModelPersistence.TimelineDTO oldTimelineDto,
             List<com.director.actor.path.ActorPathDefinition> oldActorPathsSnapshot,
+            com.director.actor.ActorRegistry oldActorRegistryLive,
             boolean oldRecoveredPartial,
             Path oldRecoveredFile,
             boolean oldRecoveredAuthorized,
             boolean oldSaveGuardBlocked,
             boolean oldContainerRecoveryBlocked,
             boolean oldActorPathsRecoveryBlocked,
+            boolean oldActorRegistryRecoveryBlocked,
             TimelineModel liveModel,
             TimelineViewportState viewportState,
             ContainerManager containerManager,
@@ -825,16 +806,31 @@ public final class ProjectLoadTransaction {
             byte[] backupTimelineRaw,
             byte[] backupContainersRaw,
             byte[] backupActorPathsRaw,
+            byte[] backupActorRegistryRaw,
             Path timelineFile,
             Path containersFile,
             Path actorPathsFile,
+            Path actorRegistryFile,
             Path timelineBak,
             Path containersBak,
             Path actorPathsBak,
+            Path actorRegistryBak,
             Path journalFile,
             Path txDir,
             CommitHooks hooks) {
         boolean ok = true;
+
+        if (actorRegistryMutated && replaceActorRegistry) {
+            try {
+                if (Boolean.TRUE.equals(FORCE_ACTOR_REGISTRY_MEMORY_ROLLBACK_FAILURE.get())) {
+                    throw new IllegalStateException("测试注入：演员注册表内存回滚失败");
+                }
+                com.director.actor.ActorRegistryManager.restoreLiveRegistrySession(oldActorRegistryLive);
+            } catch (Throwable t) {
+                ok = false;
+                LOGGER.error("[ProjectLoadTransaction] 回滚内存演员注册表失败: {}", t.getMessage(), t);
+            }
+        }
 
         if (actorPathsMutated && replaceActorPaths) {
             try {
@@ -885,6 +881,10 @@ public final class ProjectLoadTransaction {
             com.director.actor.path.persistence.ActorPathPersistence.setTransactionRecoveryBlocked(
                     actorPathsFile, oldActorPathsRecoveryBlocked);
         }
+        if (actorRegistryFile != null) {
+            com.director.actor.persistence.ActorRegistryPersistence.setTransactionRecoveryBlocked(
+                    actorRegistryFile, oldActorRegistryRecoveryBlocked);
+        }
 
         if (diskMutated && journal != null) {
             try {
@@ -917,14 +917,29 @@ public final class ProjectLoadTransaction {
                         Files.deleteIfExists(actorPathsFile);
                     }
                 }
+                if (Boolean.TRUE.equals(journal.replaceActorRegistry) && actorRegistryFile != null) {
+                    if (Boolean.TRUE.equals(FORCE_ACTOR_REGISTRY_DISK_ROLLBACK_FAILURE.get())) {
+                        throw new IOException("测试注入：演员注册表磁盘回滚失败");
+                    }
+                    if (Boolean.TRUE.equals(journal.actorRegistryExisted)) {
+                        byte[] bytes = backupActorRegistryRaw != null
+                                ? backupActorRegistryRaw
+                                : readAndVerifyBackup(actorRegistryBak, journal.actorRegistryBackupLength,
+                                journal.actorRegistryBackupSha256, "演员注册表");
+                        AtomicFileWriter.write(actorRegistryFile, tmp -> Files.write(tmp, bytes));
+                    } else {
+                        Files.deleteIfExists(actorRegistryFile);
+                    }
+                }
             } catch (Throwable t) {
                 ok = false;
                 LOGGER.error("[ProjectLoadTransaction] 回滚磁盘主存档失败: {}", t.getMessage(), t);
             }
         }
 
+        // Only clear journal/baks after all four domains restored successfully.
         if (ok && journalFile != null) {
-            cleanupTxFilesBestEffort(journalFile, timelineBak, containersBak, actorPathsBak, txDir);
+            cleanupTxFilesBestEffort(journalFile, timelineBak, containersBak, actorPathsBak, actorRegistryBak, txDir);
         }
         return ok;
     }
@@ -968,12 +983,9 @@ public final class ProjectLoadTransaction {
                     journal.status);
         }
         if (journal.schemaVersion == JOURNAL_SCHEMA_VERSION) {
-            // Lenient default: schema constant bumped before fields were filled (v2-shaped leftovers).
-            if (journal.replaceActorRegistry == null) {
-                journal.replaceActorRegistry = false;
-            }
-            if (journal.actorRegistryExisted == null) {
-                journal.actorRegistryExisted = false;
+            // C.2.2-R1: v3 must explicitly declare actor-registry domain; missing fields = corrupt log.
+            if (journal.actorRegistryExisted == null || journal.replaceActorRegistry == null) {
+                throw new IOException("事务日志 Schema v3 缺少 actorRegistryExisted/replaceActorRegistry");
             }
             validateActorDomainFields(
                     "注册表",
@@ -1217,7 +1229,8 @@ public final class ProjectLoadTransaction {
         if (worldDirectorDir == null) return false;
         Path actorRegistryFile = worldDirectorDir.toAbsolutePath().normalize().resolve("actor_registry.json");
         try {
-            com.director.actor.ActorRegistryManager.discardDeferredSaves();
+            // Disk-only before durable proof: do NOT discard deferred saves — pre-commit failure
+            // must keep a persistence opportunity for the still-live memory session (C.2.2-R1).
             com.director.actor.persistence.ActorRegistryPersistence.writeSnapshotForTransaction(
                     actorRegistryFile,
                     com.director.actor.persistence.ActorRegistryPersistence.emptySnapshot(),
@@ -1287,6 +1300,18 @@ public final class ProjectLoadTransaction {
     public static void forceClearResetCommitProofFailureForTests(Boolean fail) {
         if (fail == null) FORCE_CLEAR_PROOF_FAILURE.remove();
         else FORCE_CLEAR_PROOF_FAILURE.set(fail);
+    }
+
+    /** Test seam for C.2.2-R1: actor-registry memory restore failure in unified rollback. */
+    public static void forceActorRegistryMemoryRollbackFailureForTests(Boolean fail) {
+        if (fail == null) FORCE_ACTOR_REGISTRY_MEMORY_ROLLBACK_FAILURE.remove();
+        else FORCE_ACTOR_REGISTRY_MEMORY_ROLLBACK_FAILURE.set(fail);
+    }
+
+    /** Test seam for C.2.2-R1: actor-registry disk restore failure in unified rollback. */
+    public static void forceActorRegistryDiskRollbackFailureForTests(Boolean fail) {
+        if (fail == null) FORCE_ACTOR_REGISTRY_DISK_ROLLBACK_FAILURE.remove();
+        else FORCE_ACTOR_REGISTRY_DISK_ROLLBACK_FAILURE.set(fail);
     }
 
     public static boolean writeResetCommitProof(Path worldDirectorDir, String restoreBatchId) {

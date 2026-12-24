@@ -185,7 +185,7 @@ class Phase28C21FinalTransactionGateTest {
         Files.write(txDir.resolve(ProjectLoadTransaction.TX_TIMELINE_BAK), oldT);
         // Claim path bak exists but omit file → RECOVERY_FAILED + locks
         var journal = new ProjectLoadTransaction.TransactionJournal();
-        journal.schemaVersion = ProjectLoadTransaction.JOURNAL_SCHEMA_VERSION;
+        journal.schemaVersion = ProjectLoadTransaction.JOURNAL_SCHEMA_VERSION; // v3 with explicit registry fields
         journal.status = ProjectLoadTransaction.STATUS_IN_PROGRESS;
         journal.timelineExisted = true;
         journal.containersExisted = true;

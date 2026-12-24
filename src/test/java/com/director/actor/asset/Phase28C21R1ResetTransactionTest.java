@@ -292,7 +292,7 @@ class Phase28C21R1ResetTransactionTest {
         Files.write(paths, oldP);
         Files.write(txDir.resolve(ProjectLoadTransaction.TX_TIMELINE_BAK), oldT);
         var journal = new ProjectLoadTransaction.TransactionJournal();
-        journal.schemaVersion = ProjectLoadTransaction.JOURNAL_SCHEMA_VERSION;
+        journal.schemaVersion = ProjectLoadTransaction.JOURNAL_SCHEMA_VERSION_V2;
         journal.status = ProjectLoadTransaction.STATUS_IN_PROGRESS;
         journal.timelineExisted = true;
         journal.containersExisted = false;
@@ -317,7 +317,7 @@ class Phase28C21R1ResetTransactionTest {
     void t12_illegalV2FieldCombinationsRejected() throws Exception {
         Path txDir = Files.createDirectories(directorDir.resolve(ProjectLoadTransaction.TX_DIR_NAME));
         var journal = new ProjectLoadTransaction.TransactionJournal();
-        journal.schemaVersion = ProjectLoadTransaction.JOURNAL_SCHEMA_VERSION;
+        journal.schemaVersion = ProjectLoadTransaction.JOURNAL_SCHEMA_VERSION_V2;
         journal.status = ProjectLoadTransaction.STATUS_IN_PROGRESS;
         journal.timelineExisted = false;
         journal.containersExisted = false;

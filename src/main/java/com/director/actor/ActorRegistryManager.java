@@ -72,31 +72,34 @@ public final class ActorRegistryManager {
         return flushCurrent();
     }
 
-    /** Deep-copy current registry for project-switch backup / rollback (C.2.2). */
+    /** Deep-copy current registry for diagnostics / independent snapshots (not live-session restore). */
     public static synchronized ActorRegistry snapshotRegistry() {
         return ActorRegistryPersistence.copy(getInstance());
     }
 
     /**
-     * JSON snapshot for .director archive: prefers any pending deferred write so unsaved
-     * edits are included without flushing or discarding the queue.
+     * Capture the live registry instance for pre-commit rollback identity restore (C.2.2-R1).
+     * Callers must not mutate the returned object after a successful project replace.
+     */
+    public static synchronized ActorRegistry captureLiveRegistryForTransaction() {
+        return getInstance();
+    }
+
+    /**
+     * JSON snapshot for .director archive.
+     * <p>C.2.2-R1: live in-memory registry is the sole authority. Deferred save queue is a disk
+     * persistence mechanism only and must not override newer memory edits.
      */
     public static synchronized String snapshotJsonForArchive() {
         if (registry == null) {
             return ActorRegistryPersistence.emptySnapshot();
         }
-        if (boundRegistryFile != null) {
-            String pending = SAVES.pendingSnapshot(boundRegistryFile);
-            if (pending == null) {
-                pending = SAVES.pendingSnapshot(boundRegistryFile.toAbsolutePath().normalize());
-            }
-            if (pending != null) return pending;
-        }
         return ActorRegistryPersistence.snapshot(registry);
     }
 
     /**
-     * Quiet project-switch / rollback replace. Disk write is coordinated by
+     * Quiet project-switch replace via registry reference swap (preserves the previous instance
+     * for identity-preserving rollback). Disk write is coordinated by
      * {@link com.director.persistence.ProjectLoadTransaction}.
      */
     public static synchronized void replaceAllInMemory(ActorRegistry next) {
@@ -104,18 +107,37 @@ public final class ActorRegistryManager {
             SAVES.discard(boundRegistryFile);
         }
         ActorRegistry target = next != null ? next : new ActorRegistry();
-        // Keep bound file; do not reload from disk (would undo the project snapshot).
-        if (registry == null) {
+        if (boundRegistryFile == null) {
             boundRegistryFile = ActorRegistryPersistence.currentRegistryFile();
-            registry = target;
-        } else {
-            registry.clear();
-            target.getAllActors().forEach(registry::registerActor);
-            target.getAllGroups().forEach(registry::registerGroup);
+        }
+        registry = target;
+    }
+
+    /**
+     * Pre-commit rollback: restore the exact pre-mutation registry instance and re-arm deferred
+     * persistence from live memory (never rehydrate a stale pending JSON).
+     */
+    public static synchronized void restoreLiveRegistrySession(ActorRegistry previousLive) {
+        if (boundRegistryFile != null) {
+            SAVES.discard(boundRegistryFile);
+        }
+        registry = previousLive != null ? previousLive : new ActorRegistry();
+        if (boundRegistryFile == null) {
+            boundRegistryFile = ActorRegistryPersistence.currentRegistryFile();
+        }
+        // Fresh capture from live authority so unsaved edits keep a persistence opportunity.
+        if (boundRegistryFile != null && ActorRegistryPersistence.canQueueSave(boundRegistryFile)) {
+            try {
+                SAVES.submit(boundRegistryFile, ActorRegistryPersistence.snapshot(registry));
+            } catch (RuntimeException failure) {
+                LOGGER.error("Unable to re-arm actor registry save after rollback", failure);
+                PersistenceSaveStatus.reportFailure(PersistenceSaveStatus.Domain.ACTOR,
+                        PersistenceSaveStatus.SOURCE_ACTOR_REGISTRY, failure.getMessage(), boundRegistryFile);
+            }
         }
     }
 
-    /** Drop deferred registry writes for the bound world file (project switch / reset). */
+    /** Drop deferred registry writes for the bound world file (successful project switch / reset). */
     public static synchronized void discardDeferredSaves() {
         if (boundRegistryFile != null) {
             SAVES.discard(boundRegistryFile);
