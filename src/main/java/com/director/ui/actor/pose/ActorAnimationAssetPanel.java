@@ -312,6 +312,10 @@ public final class ActorAnimationAssetPanel {
                 if (ImGui.button("作为当前演员片段的动作预设##assetAttach")) run(() -> {
                     var track = ActorAnimationAssetEditing.resolveActorTrack(model, actorId);
                     ActorAnimationAssetEditing.applyPreset(model, library, selected.id(), track);
+                    var spawn = ActorEmbeddedAnimation.target(model, track);
+                    if (spawn != null && spawn.getTimelineClip() != null
+                            && track.getClips().contains(spawn.getTimelineClip()))
+                        model.selectItem(spawn.getTimelineClip(), false);
                 });
                 ImGui.endDisabled();
             }

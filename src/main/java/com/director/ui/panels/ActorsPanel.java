@@ -11,18 +11,22 @@ import com.director.ui.properties.IPropertyAdapter;
 import com.director.ui.properties.PropertyAdapterRegistry;
 import com.director.ui.PanelId;
 import com.director.ui.PanelWindows;
+import com.director.ui.aware.ICommandsAware;
+import com.director.ui.commands.UICommandFacade;
 import com.director.timeline.model.TimelineModel;
 import imgui.ImGui;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-public final class ActorsPanel extends AbstractPanel {
+public final class ActorsPanel extends AbstractPanel implements ICommandsAware {
 
     public static final String PANEL_NAME = PanelId.ACTORS;
     private static final Logger LOGGER = LoggerFactory.getLogger(ActorsPanel.class);
     private static final String ACTOR_PROJECT_MARKER = "ACTOR_PROJECT";
     /** Pose tool / property shortcuts request the Animation tab without embedding a second library. */
     private static boolean preferAnimationTab;
+    /** Set by UIPanelManager so library jumps can open a closed Actors panel. */
+    private static UICommandFacade commands;
 
     private final imgui.type.ImString diagnosticSearch = new imgui.type.ImString(128);
     private final imgui.type.ImBoolean hiddenOnly = new imgui.type.ImBoolean(false);
@@ -47,9 +51,34 @@ public final class ActorsPanel extends AbstractPanel {
         return 145;
     }
 
-    /** Open the Actors panel Animation tab (shared library entry for pose tool shortcuts). */
+    @Override
+    public void setCommands(UICommandFacade facade) {
+        commands = facade;
+    }
+
+    /**
+     * Open the Actors panel Animation tab (shared library entry for pose tool shortcuts).
+     * Ensures the panel is visible when the UI command facade is available.
+     */
     public static void requestAnimationTab() {
         preferAnimationTab = true;
+        if (commands != null) {
+            try {
+                commands.view().showPanel(PanelId.ACTORS);
+            } catch (RuntimeException ignored) {
+                // Headless / early init: tab flag still consumed on next Actors render.
+            }
+        }
+    }
+
+    /** Test / diagnostics: whether the next Animation tab render will force-select. */
+    public static boolean isAnimationTabRequested() {
+        return preferAnimationTab;
+    }
+
+    /** Test helper: drop a pending tab request without rendering. */
+    public static void clearAnimationTabRequest() {
+        preferAnimationTab = false;
     }
 
     @Override

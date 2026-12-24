@@ -7,6 +7,7 @@ import com.director.timeline.model.*;
 import com.director.timeline.model.entity.*;
 import com.director.ui.actor.placement.ActorPlacementEditing;
 import com.director.ui.actor.pose.ActorAnimationAssetEditing;
+import com.director.ui.actor.pose.ActorAnimationEditContext;
 import com.director.ui.actor.pose.ActorClipCreationSemantics;
 import com.director.ui.actor.pose.ActorKeyframeSelection;
 import com.director.ui.properties.NumericFieldReset;
@@ -55,15 +56,17 @@ class Phase28UX4ActorAnimationAssetTest {
     }
 
     @Test void t01_resetWiredThroughGestureObserve() {
-        // BEHAVIOR: right-click sets changed=true → ActorClipInspectorGesture.observe commits once.
-        // Native ImGui cannot run headless — contract is source-verified + MANUAL_REQUIRED in-game.
-        assertTrue(NumericFieldReset.class.getDeclaredMethods().length >= 4);
+        // PARTIAL_CONTRACT: already-at-default is a pure no-op (no ImGui).
+        // Full right-click → ActorClipInspectorGesture.observe: MANUAL_REQUIRED.
+        float[] v = {1f};
+        assertFalse(NumericFieldReset.apply(v, 1f));
+        assertEquals(1f, v[0]);
     }
 
     @Test void t02_defaultValueContractDocumented() {
-        // apply() returns false when value already equals fallback (see NumericFieldReset).
-        assertDoesNotThrow(() -> NumericFieldReset.class.getMethod("apply", float[].class, float.class));
-        assertDoesNotThrow(() -> NumericFieldReset.class.getMethod("applyAll", float[].class, float.class));
+        float[] all = {1f, 1f, 1f};
+        assertFalse(NumericFieldReset.applyAll(all, 1f));
+        assertArrayEquals(new float[]{1f, 1f, 1f}, all);
     }
 
     @Test void t03_readonlyPlayheadBlocksPlacementLikeTool() {
@@ -71,6 +74,10 @@ class Phase28UX4ActorAnimationAssetTest {
         model.setPlaying(true);
         assertThrows(RuntimeException.class,
                 () -> ActorPlacementEditing.place(model, registry, actor, new Vector3f(1), new Vector3f()));
+        // Asset editing also blocked while playing (numeric reset / Make Unique share requireEditing).
+        TimelineTrack track = ActorSelectionTarget.resolve(model, actor.getActorId());
+        assertThrows(RuntimeException.class, () ->
+                ActorAnimationAssetEditing.attach(model, AnimationAssetLibrary.getInstance(), "x", track));
         model.setPlaying(false);
     }
 
@@ -89,38 +96,55 @@ class Phase28UX4ActorAnimationAssetTest {
     }
 
     @Test void t05_panelArbitrationMatchesProductOrder() {
-        // Identity inspection wins over timeline when set (PropertiesPanel order).
+        // Identity inspection wins — PropertiesPanel now switches on this same resolvePage().
         Actor actor = place("A");
         ActorSelectionHub.selectActor(actor.getActorId());
         PropertyContextService.get().inspectActorObject(actor);
         assertEquals(ActorPropertyPanelPage.ACTOR_OR_GROUP_IDENTITY,
                 ActorPropertyPanelArbitration.resolvePage());
         PropertyContextService.get().releaseActorInspection();
-        // Semantic resolver may still say identity via Hub; panel page follows PCS/tool/timeline.
         assertNotEquals(ActorPropertyPanelPage.ROOT_KEYFRAME, ActorPropertyPanelArbitration.resolvePage());
     }
 
     @Test void t06_assetLibraryPrimaryEntryIsActorsTab() {
-        // PARTIAL_CONTRACT: pose tool calls ActorsPanel.requestAnimationTab — flag is consumable.
-        assertDoesNotThrow(com.director.ui.panels.ActorsPanel::requestAnimationTab);
+        com.director.ui.panels.ActorsPanel.clearAnimationTabRequest();
+        com.director.ui.panels.ActorsPanel.requestAnimationTab();
+        assertTrue(com.director.ui.panels.ActorsPanel.isAnimationTabRequested());
+        com.director.ui.panels.ActorsPanel.clearAnimationTabRequest();
     }
 
     @Test void t07_incompatibleAssetAttachRejected() {
-        Actor actor = place("A");
-        TimelineTrack track = ActorSelectionTarget.resolve(model, actor.getActorId());
+        Actor cow = place("Cow", ActorType.COW);
+        TimelineTrack track = ActorSelectionTarget.resolve(model, cow.getActorId());
         var library = AnimationAssetLibrary.getInstance();
-        assertThrows(RuntimeException.class,
-                () -> ActorAnimationAssetEditing.attach(model, library, "missing:asset", track));
+        String id = ActorAnimationAssetEditing.uniqueId(library, "project:ux4_humanoid");
+        var asset = new com.director.actor.animation.asset.AnimationAsset(id, "H",
+                com.director.actor.rig.skeleton.ArticulatedPlayerRig.DEFINITION, 2f,
+                com.director.actor.animation.asset.AnimationLoopMode.ONCE);
+        assertTrue(library.addIfAbsent(asset));
+        assertThrows(RuntimeException.class, () -> ActorAnimationAssetEditing.attach(model, library, id, track));
     }
 
-    @Test void t08_t10_makeIndependentIsolatesAsset() throws Exception {
-        // PARTIAL_CONTRACT: API surface for shared→unique; full multi-ref BEHAVIOR covered in asset editing tests.
-        assertNotNull(ActorAnimationAssetEditing.class.getMethod("makeIndependent",
-                TimelineModel.class, AnimationAssetLibrary.class, TimelineTrack.class,
-                EntityAnimationClip.class, String.class, String.class));
-        assertNotNull(ActorAnimationAssetEditing.class.getMethod("makePresetIndependent",
-                TimelineModel.class, AnimationAssetLibrary.class, TimelineTrack.class,
-                EntitySpawnClip.class, String.class, String.class));
+    @Test void t08_t10_makeIndependentIsolatesAsset() {
+        Actor a = place("A");
+        Actor b = place("B");
+        var library = AnimationAssetLibrary.getInstance();
+        String sharedId = ActorAnimationAssetEditing.uniqueId(library, "project:ux4_shared");
+        var walk = ActorAnimationAssetEditing.createForActor(model, library, sharedId, "Walk", 2f, a.getActorId());
+        EntitySpawnClip spawnA = firstSpawn(a);
+        EntitySpawnClip spawnB = firstSpawn(b);
+        spawnA.setBoneAnimationId(walk.id());
+        spawnB.setBoneAnimationId(walk.id());
+        model.invalidateActorEditContext();
+        model.setCurrentTime(1f);
+        TimelineTrack trackB = ActorSelectionTarget.resolve(model, b.getActorId());
+        ActorAnimationEditContext ctx = ActorAnimationEditContext.resolve(model, b.getActorId());
+        assertNotNull(ctx);
+        var copy = ActorAnimationAssetEditing.makeIndependent(model, library, trackB, ctx.clip(),
+                ActorAnimationAssetEditing.uniqueId(library, "project:ux4_copy"), "Walk B");
+        assertEquals(copy.id(), spawnB.getBoneAnimationId());
+        assertEquals(walk.id(), spawnA.getBoneAnimationId());
+        assertFalse(ctx.isCurrent());
     }
 
     @Test void t11_t12_keySelectionClearContract() {
@@ -166,8 +190,10 @@ class Phase28UX4ActorAnimationAssetTest {
                 ActorClipCreationSemantics.kindOfTypeName("ActorActionClip"));
         assertEquals(ActorClipCreationSemantics.Kind.INDEPENDENT_TIMELINE_CLIP,
                 ActorClipCreationSemantics.kindOfTypeName("EntityAnimationClip"));
-        assertTrue(ActorClipCreationSemantics.matrix().stream()
-                .anyMatch(e -> e.requiresSpawnUnderPlayhead() && e.kind() == ActorClipCreationSemantics.Kind.SPAWN_OWNED_INTERVAL));
+        assertTrue(ActorClipCreationSemantics.requiresSpawnUnderPlayhead(
+                ActorClipCreationSemantics.Kind.SPAWN_OWNED_INTERVAL));
+        assertThrows(IllegalArgumentException.class,
+                () -> ActorClipCreationSemantics.kindOfTypeName("UnknownType"));
     }
 
     @Test void t19_applyMissingAssetNoSideEffect() {
@@ -209,7 +235,11 @@ class Phase28UX4ActorAnimationAssetTest {
     }
 
     private Actor place(String name) {
-        Actor actor = new Actor(name, ActorType.PLAYER);
+        return place(name, ActorType.PLAYER);
+    }
+
+    private Actor place(String name, ActorType type) {
+        Actor actor = new Actor(name, type);
         model.setCurrentTime(1f);
         ActorPlacementEditing.create(model, registry, actor, new Vector3f(1, 2, 3), new Vector3f());
         return actor;

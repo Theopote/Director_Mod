@@ -71,8 +71,11 @@ public final class ActorRelationClipPropertyAdapter implements IPropertyAdapter<
             if (ImGui.beginCombo("##relationType", ActorPropertyAdapterI18n.relationTypeLabels()[clip.getRelationType().ordinal()])) {
                 for (var type : ActorRelationClip.RelationType.values()) {
                     boolean supported = ActorBehaviorCapabilities.supportsRelation(type);
+                    // UX5-06: unimplemented types stay visible but disabled — never look like normal choices.
+                    String label = ActorPropertyAdapterI18n.relationTypeLabels()[type.ordinal()];
+                    if (!supported) label = label + " (" + ActorPropertyAdapterI18n.tr("gui.director.actor.behavior.unimplemented") + ")";
                     ImGui.beginDisabled(!supported);
-                    if (ImGui.selectable(ActorPropertyAdapterI18n.relationTypeLabels()[type.ordinal()], type == clip.getRelationType())) {
+                    if (ImGui.selectable(label, type == clip.getRelationType())) {
                         clip.setRelationType(type); gesture.requestCommit();
                     }
                     ImGui.endDisabled();

@@ -149,7 +149,11 @@ public final class ActorBonePropertiesPanel {
                     ActorAnimationAssetEditing.makeIndependent(model, library, context.track(), context.clip(),
                             ActorAnimationAssetEditing.uniqueId(library, "project:unique"),
                             asset.name() + " (copy)");
+                    // Drop stale shared asset / draft; next frame re-resolves edit context.
+                    cancelNumericDraft();
                     message = net.minecraft.client.resource.language.I18n.translate("gui.director.actor.assets.made_unique");
+                    ImGui.treePop();
+                    return;
                 } catch (RuntimeException failure) {
                     message = failure.getMessage() == null ? "" : failure.getMessage();
                 }

@@ -5,11 +5,9 @@ import com.director.ui.actor.pose.ActorKeyframeSelection;
 import com.director.ui.properties.PropertyContext;
 import com.director.ui.properties.PropertyContextService;
 import com.director.ui.timeline.render.ActorRootKeyPropertyUI;
-import com.director.ui.tools.ToolRegistry;
-
 /**
- * Mirrors {@code PropertiesPanel.renderInspector} precedence so tests and docs
- * assert the real UI path — not a separate semantic resolver.
+ * Single source of truth for which property page {@link com.director.ui.panels.PropertiesPanel}
+ * draws. Tests must assert this path — not a parallel priority list.
  */
 public final class ActorPropertyPanelArbitration {
     private ActorPropertyPanelArbitration() {}
@@ -24,7 +22,8 @@ public final class ActorPropertyPanelArbitration {
         if (PropertyContextService.get().getActorInspection() != null)
             return ActorPropertyPanelPage.ACTOR_OR_GROUP_IDENTITY;
         PropertyContext ctx = PropertyContextService.get().getCurrentContext();
-        if (ctx == PropertyContext.TOOL && ToolRegistry.get().hasNonSelectionActiveTool())
+        // Match PropertiesPanel: any TOOL context (selection or non-selection tool).
+        if (ctx == PropertyContext.TOOL)
             return ActorPropertyPanelPage.ACTIVE_TOOL;
         if (ctx == PropertyContext.NONE) return ActorPropertyPanelPage.PROJECT_OVERVIEW;
         if (ctx == PropertyContext.TIMELINE || ctx == PropertyContext.WORLD)

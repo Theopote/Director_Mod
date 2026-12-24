@@ -1,8 +1,11 @@
 package com.director.ui.actor.pose;
 
+import com.director.ui.actor.track.ActorTrackClipKind;
+
 /**
- * Product semantics for independent timeline clips vs spawn-owned intervals (UX4-07).
- * Documentation + tests only — does not change sampling.
+ * Distinguishes independent timeline clips from Spawn-owned intervals.
+ * Consumed by menu labeling and authoring checks — not a second creation API.
+ * Full product matrix lives in {@code docs/design/ACTOR_CLIP_CREATION_SEMANTICS_MATRIX.md}.
  */
 public final class ActorClipCreationSemantics {
     public enum Kind {
@@ -12,40 +15,32 @@ public final class ActorClipCreationSemantics {
         SPAWN_OWNED_INTERVAL
     }
 
-    public record Entry(String typeName, Kind kind, boolean requiresSpawnUnderPlayhead,
-                        String primaryCreateEntry, String notes) {}
-
     private ActorClipCreationSemantics() {}
 
-    public static java.util.List<Entry> matrix() {
-        return java.util.List.of(
-                new Entry("EntitySpawnClip", Kind.INDEPENDENT_TIMELINE_CLIP, false,
-                        "place / create / context menu Spawn", "Presence band"),
-                new Entry("EntityAnimationClip", Kind.INDEPENDENT_TIMELINE_CLIP, false,
-                        "asset attach / context menu Animation", "Standalone performance clip"),
-                new Entry("EntityTransformClip", Kind.INDEPENDENT_TIMELINE_CLIP, false,
-                        "legacy / transform authoring", "Root motion keyframe host"),
-                new Entry("ActorRouteClip", Kind.INDEPENDENT_TIMELINE_CLIP, false,
-                        "path movement UI", "Path-driven locomotion"),
-                new Entry("ActorRelationClip", Kind.INDEPENDENT_TIMELINE_CLIP, false,
-                        "relation tools", "Actor-to-actor constraint"),
-                new Entry("EntityLookAtClip (track)", Kind.INDEPENDENT_TIMELINE_CLIP, false,
-                        "timeline context menu LookAt", "Track-level look; not spawn interval"),
-                new Entry("ActorActionClip", Kind.SPAWN_OWNED_INTERVAL, true,
-                        "track Performance → Action / brush", "Must sit under current Spawn"),
-                new Entry("ActorPoseClip", Kind.SPAWN_OWNED_INTERVAL, true,
-                        "track Performance → Pose", "Local pose interval under Spawn"),
-                new Entry("EntityStateClip", Kind.SPAWN_OWNED_INTERVAL, true,
-                        "track Performance → State", "State interval under Spawn"),
-                new Entry("EntityLookAtClip (spawn)", Kind.SPAWN_OWNED_INTERVAL, true,
-                        "track Interaction → Look at camera", "Spawn-owned look interval"),
-                new Entry("Spawn bone animation / preset", Kind.SPAWN_OWNED_INTERVAL, true,
-                        "Spawn appearance animation / Make Unique", "Lower layer on Spawn")
-        );
+    /** Kind for authored track-menu intervals (Performance / Interaction under Spawn). */
+    public static Kind kindOfTrackMenu(ActorTrackClipKind kind) {
+        if (kind == null) throw new IllegalArgumentException("clip kind required");
+        return Kind.SPAWN_OWNED_INTERVAL;
     }
 
+    /**
+     * Kind for a known product type name. Unknown names are rejected — never silently
+     * classified as independent clips.
+     */
     public static Kind kindOfTypeName(String typeName) {
-        return matrix().stream().filter(e -> e.typeName().equals(typeName)).findFirst()
-                .map(Entry::kind).orElse(Kind.INDEPENDENT_TIMELINE_CLIP);
+        if (typeName == null || typeName.isBlank())
+            throw new IllegalArgumentException("type name required");
+        return switch (typeName) {
+            case "EntitySpawnClip", "EntityAnimationClip", "EntityTransformClip",
+                 "ActorRouteClip", "ActorRelationClip", "EntityLookAtClip (track)",
+                 "EntityDespawnClip" -> Kind.INDEPENDENT_TIMELINE_CLIP;
+            case "ActorActionClip", "ActorPoseClip", "EntityStateClip",
+                 "EntityLookAtClip (spawn)", "Spawn bone animation / preset" -> Kind.SPAWN_OWNED_INTERVAL;
+            default -> throw new IllegalArgumentException("unknown actor clip type: " + typeName);
+        };
+    }
+
+    public static boolean requiresSpawnUnderPlayhead(Kind kind) {
+        return kind == Kind.SPAWN_OWNED_INTERVAL;
     }
 }

@@ -859,7 +859,8 @@ public class TimelineContextMenuFactory {
                             }, null, block)
                             .item(tr(DirectorLang.Timeline.ContextMenu.ENTITY_STATE), () ->
                                     createAuthoredActorClip(track, ActorTrackClipKind.STATE), null, block)
-                            .item(tr("gui.director.properties.adapter.timeline.track.actor_clip_look_at"), () ->
+                            // Spawn-owned LookAt interval (not a track-level LookAt clip).
+                            .item(tr("gui.director.actor.clip.create.look_at_spawn_interval"), () ->
                                     createAuthoredActorClip(track, ActorTrackClipKind.LOOK_AT_CAMERA), null, block)
                             .item(tr(DirectorLang.Timeline.ContextMenu.ENTITY_DESPAWN), () -> {
                                 float currentTime = model.getCurrentTime();

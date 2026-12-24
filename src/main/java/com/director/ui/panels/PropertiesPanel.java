@@ -148,100 +148,97 @@ public class PropertiesPanel extends AbstractPanel implements ICommandsAware {
             lastUpdateTime = currentTime;
         }
 
-        // =========================
-        // PropertyContext 仲裁：只消费 getCurrentContext / getContextTarget
-        // =========================
+        // Single arbitration path — same result as ActorPropertyPanelArbitration / tests.
         PropertyContextService svc = PropertyContextService.get();
-        if(com.director.ui.timeline.render.ActorRootKeyPropertyUI.render(DirectorServices.get().containerTimeline().getTimelineModel())) return;
-        if(com.director.ui.actor.pose.ActorKeySelectionPropertyUI.render(DirectorServices.get().containerTimeline().getTimelineModel())) return;
-        Object actorInspection=svc.getActorInspection();
-        if(actorInspection!=null) {
-            var adapter=PropertyAdapterRegistry.getAdapterFor(null,actorInspection);
-            if(adapter!=null) {
-                try {
-                    UITheme.title(adapter.getAdapterName());
-                    if (adapter.renderProperties(actorInspection, PropertyAdapterContext.of(1f, false))) {
-                        var model = DirectorServices.get().containerTimeline().getTimelineModel();
-                        if (model != null) model.markDirty();
-                    }
-                } catch (Exception e) {
-                    LOGGER.error("[PropertiesPanel] 渲染演员属性时出错", e);
-                    renderErrorMessage(e);
-                }
-                return;
+        var model = DirectorServices.get().containerTimeline().getTimelineModel();
+        switch (com.director.ui.actor.selection.ActorPropertyPanelArbitration.resolvePage()) {
+            case ROOT_KEYFRAME -> {
+                if (com.director.ui.timeline.render.ActorRootKeyPropertyUI.render(model)) return;
+                renderProjectPanel();
             }
-        }
-        PropertyContext ctx = svc.getCurrentContext();
-        Object target = svc.getContextTarget();
-
-        if (ctx == PropertyContext.TOOL) {
-            if (target != null) {
-                var ad = PropertyAdapterRegistry.getAdapterFor(ctx, target);
-                if (ad != null) {
-                    currentSelection = target;
-                    currentAdapter = ad;
-                    try {
-                        UITheme.title(ad.getAdapterName());
-                        if (ad.renderProperties(target, PropertyAdapterContext.of(1f, false))) {
-                            var timelineModel = DirectorServices.get().containerTimeline().getTimelineModel();
-                            if (timelineModel != null) timelineModel.markDirty();
+            case BONE_KEYFRAME -> {
+                if (com.director.ui.actor.pose.ActorKeySelectionPropertyUI.render(model)) return;
+                renderProjectPanel();
+            }
+            case ACTOR_OR_GROUP_IDENTITY -> {
+                Object actorInspection = svc.getActorInspection();
+                if (actorInspection != null) {
+                    var adapter = PropertyAdapterRegistry.getAdapterFor(null, actorInspection);
+                    if (adapter != null) {
+                        try {
+                            UITheme.title(adapter.getAdapterName());
+                            if (adapter.renderProperties(actorInspection, PropertyAdapterContext.of(1f, false))) {
+                                if (model != null) model.markDirty();
+                            }
+                        } catch (Exception e) {
+                            LOGGER.error("[PropertiesPanel] 渲染演员属性时出错", e);
+                            renderErrorMessage(e);
                         }
-                    } catch (Exception e) {
-                        LOGGER.error("[PropertiesPanel] 渲染 TOOL 属性时出错", e);
-                        renderErrorMessage(e);
+                        return;
                     }
+                }
+                renderProjectPanel();
+            }
+            case ACTIVE_TOOL -> {
+                Object target = svc.getContextTarget();
+                if (target != null) {
+                    var ad = PropertyAdapterRegistry.getAdapterFor(PropertyContext.TOOL, target);
+                    if (ad != null) {
+                        currentSelection = target;
+                        currentAdapter = ad;
+                        try {
+                            UITheme.title(ad.getAdapterName());
+                            if (ad.renderProperties(target, PropertyAdapterContext.of(1f, false))) {
+                                if (model != null) model.markDirty();
+                            }
+                        } catch (Exception e) {
+                            LOGGER.error("[PropertiesPanel] 渲染 TOOL 属性时出错", e);
+                            renderErrorMessage(e);
+                        }
+                        return;
+                    }
+                }
+                renderNoToolMessage();
+            }
+            case TIMELINE_OR_WORLD -> {
+                PropertyContext ctx = svc.getCurrentContext();
+                Object target = svc.getContextTarget();
+                if (target == null) {
+                    renderProjectPanel();
                     return;
                 }
-            }
-            renderNoToolMessage();
-            return;
-        }
-        if (ctx == PropertyContext.NONE) {
-            renderProjectPanel();
-            return;
-        }
-        if (ctx == PropertyContext.TIMELINE || ctx == PropertyContext.WORLD) {
-            if (target == null) {
-                renderProjectPanel();
-                return;
-            }
-            if (ctx == PropertyContext.TIMELINE && TimelineSelectionProperties.render(
-                    DirectorServices.get().containerTimeline().getTimelineModel(), target)) {
-                return;
-            }
-            var ad = PropertyAdapterRegistry.getAdapterFor(ctx, target);
-            if (ad == null) {
+                if (ctx == PropertyContext.TIMELINE && TimelineSelectionProperties.render(model, target)) {
+                    return;
+                }
+                var ad = PropertyAdapterRegistry.getAdapterFor(ctx, target);
+                if (ad == null) {
+                    currentSelection = target;
+                    currentAdapter = null;
+                    renderNoAdapterMessage();
+                    return;
+                }
                 currentSelection = target;
-                currentAdapter = null;
-                renderNoAdapterMessage();
-                return;
+                currentAdapter = ad;
+                var adapterCtx = PropertyAdapterContext.of(1f, false);
+                try {
+                    if (target instanceof com.director.timeline.model.entity.EntityClip actorClip) {
+                        if (renderActorClipContext(actorClip)) return;
+                    } else if (!(target instanceof com.director.timeline.model.TimelineTrack track
+                            && track.getType() == com.director.timeline.model.TrackType.ACTOR)) {
+                        renderObjectTypeHeader();
+                    }
+                    if ((IPropertyAdapter<?>) ad instanceof OrbitPathClipPropertyAdapter orbit) {
+                        orbitInspector = orbit;
+                    }
+                    boolean modified = ad.renderProperties(target, adapterCtx);
+                    if (modified && model != null) model.markDirty();
+                } catch (Exception e) {
+                    LOGGER.error("[PropertiesPanel] 渲染 TIMELINE 属性时出错", e);
+                    renderErrorMessage(e);
+                }
             }
-            currentSelection = target;
-            currentAdapter = ad;
-            var adapterCtx = PropertyAdapterContext.of(1f, false);
-            try {
-                if (target instanceof com.director.timeline.model.entity.EntityClip actorClip) {
-                    if (renderActorClipContext(actorClip)) return;
-                } else if (!(target instanceof com.director.timeline.model.TimelineTrack track
-                        && track.getType() == com.director.timeline.model.TrackType.ACTOR)) {
-                    renderObjectTypeHeader();
-                }
-                if ((IPropertyAdapter<?>) ad instanceof OrbitPathClipPropertyAdapter orbit) {
-                    orbitInspector = orbit;
-                }
-                boolean modified = ad.renderProperties(target, adapterCtx);
-                if (modified) {
-                    var timelineModel = DirectorServices.get().containerTimeline().getTimelineModel();
-                    if (timelineModel != null) timelineModel.markDirty();
-                }
-            } catch (Exception e) {
-                LOGGER.error("[PropertiesPanel] 渲染 TIMELINE 属性时出错", e);
-                renderErrorMessage(e);
-            }
-            return;
+            case PROJECT_OVERVIEW -> renderProjectPanel();
         }
-
-        renderProjectPanel();
     }
 
     private void renderProjectPanel() {

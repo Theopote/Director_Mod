@@ -109,6 +109,10 @@ public final class ActorTrackClipAuthoringService {
         if (kind == ActorTrackClipKind.POSE
                 && !com.director.actor.ActorCapabilities.of(actor).humanoidPose()) return refuse(REFUSE_POSE);
         if (!Float.isFinite(model.getCurrentTime())) return refuse(REFUSE_BAD_TIME);
+        // Track-menu kinds are always Spawn-owned intervals (UX5 PRE-05 / UX5-05).
+        if (com.director.ui.actor.pose.ActorClipCreationSemantics.kindOfTrackMenu(kind)
+                != com.director.ui.actor.pose.ActorClipCreationSemantics.Kind.SPAWN_OWNED_INTERVAL)
+            return refuse(REFUSE_REJECTED);
         float start = Math.max(0.0f, model.getCurrentTime());
         EntityClip clip = switch (kind) {
             case LOOK_AT_CAMERA -> createLookAtCameraClip(start);

@@ -283,6 +283,8 @@ public final class ActorAnimationAssetEditing {
                         }, () -> {
                             if (!track.addClip(wrapper)) throw new IllegalArgumentException("演员轨道无法接收动画片段");
                         }))));
+        // Focus the created animation object so creators can continue editing immediately.
+        model.selectItem(wrapper, false);
         return wrapper;
     }
 

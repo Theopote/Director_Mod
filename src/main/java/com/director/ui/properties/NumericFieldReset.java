@@ -18,13 +18,20 @@ public final class NumericFieldReset {
     }
 
     public static boolean apply(float[] value, float fallback) {
-        if (value == null || value.length == 0 || !requested() || value[0] == fallback) return false;
+        // Equality first — headless tests can assert no-op without touching ImGui.
+        if (value == null || value.length == 0 || value[0] == fallback) return false;
+        if (!requested()) return false;
         value[0] = fallback;
         return true;
     }
 
     public static boolean applyAll(float[] values, float fallback) {
-        if (values == null || !requested()) return false;
+        if (values == null) return false;
+        boolean needsReset = false;
+        for (float v : values) {
+            if (v != fallback) { needsReset = true; break; }
+        }
+        if (!needsReset || !requested()) return false;
         boolean changed = false;
         for (int i = 0; i < values.length; i++) {
             if (values[i] != fallback) {
