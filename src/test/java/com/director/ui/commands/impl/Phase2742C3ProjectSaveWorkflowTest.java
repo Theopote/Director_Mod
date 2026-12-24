@@ -104,11 +104,14 @@ class Phase2742C3ProjectSaveWorkflowTest {
     }
 
     private TimelineModel loadArchiveModel(Path archive) {
+        // Verify-only load must not leak ProjectAssetViews into the command session under test.
+        var previousViews = com.director.actor.asset.project.ProjectAssetViews.captureActive();
         TimelineModel verify = new TimelineModel(new TimelineViewportState(), false);
         verify.setSuppressPersistenceWrites(true);
         var res = DirectorProjectArchive.loadArchive(
                 archive, verify, verify.getViewportState(), new ContainerManager());
         assertTrue(res.success(), "Archive must load: " + res.errorMessage());
+        com.director.actor.asset.project.ProjectAssetViews.restore(previousViews);
         return verify;
     }
 

@@ -95,11 +95,13 @@ class Phase2742RFinalLifecycleAcceptanceTest {
     }
 
     private TimelineModel loadArchiveModel(Path archive) {
+        var previousViews = com.director.actor.asset.project.ProjectAssetViews.captureActive();
         TimelineModel verify = new TimelineModel(new TimelineViewportState(), false);
         verify.setSuppressPersistenceWrites(true);
         var res = DirectorProjectArchive.loadArchive(
                 archive, verify, verify.getViewportState(), new ContainerManager());
         assertTrue(res.success(), "Archive must load: " + res.errorMessage());
+        com.director.actor.asset.project.ProjectAssetViews.restore(previousViews);
         return verify;
     }
 
