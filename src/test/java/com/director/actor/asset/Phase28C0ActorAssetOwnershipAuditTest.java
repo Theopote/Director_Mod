@@ -172,10 +172,9 @@ class Phase28C0ActorAssetOwnershipAuditTest {
         assertEquals(1, reopenA.getTrackCount());
         UUID refId = reopenA.getTracks().getFirst().getActorTrackPayload().getActorRef().getActorId();
         Actor after = ActorRegistryManager.getInstance().getActor(refId).orElseThrow();
-        assertEquals(Actor.PlayerModel.WIDE, after.getPlayerModel(),
-                "[C0-T02][AUDIT FACT ACT-A-01B] Format v2 load does not restore Slim — "
-                        + "world actor_registry keeps post-A mutation (deferred to C.2 snapshot)");
-        assertEquals("SharedLookMutated", after.getName());
+        assertEquals(Actor.PlayerModel.SLIM, after.getPlayerModel(),
+                "[C0-T02][C.2.2] Archive actor_registry.json restores Project A appearance (Slim)");
+        assertEquals("SharedLook", after.getName());
     }
 
     // C0-T03 / C0-T17 [INTEGRATION]: archive ZIP contents + missing library entries
@@ -197,16 +196,16 @@ class Phase28C0ActorAssetOwnershipAuditTest {
             }
             assertTrue(entries.contains("manifest.json"), "[C0-T17] manifest required");
             assertTrue(entries.contains("timeline_model.json"), "[C0-T17] timeline required");
-            assertFalse(entries.contains("actor_registry.json"),
-                    "[C0-T03][AUDIT FACT] Format v2 excludes actor_registry.json");
+            assertTrue(entries.contains("actor_registry.json"),
+                    "[C0-T03][C.2.2] Format v2 always embeds actor_registry.json (incl. empty snapshot)");
             assertFalse(entries.contains("animation_assets.json"),
-                    "[C0-T03][AUDIT FACT] Format v2 excludes animation_assets.json");
+                    "[C0-T03][AUDIT FACT] Format v2 excludes animation_assets.json (shared library → C.2.3)");
             assertTrue(entries.contains("actor_paths.json"),
                     "[C0-T03][C.2.1] Format v2 always embeds actor_paths.json (incl. empty snapshot)");
             assertFalse(entries.contains("custom_rigs.json"),
-                    "[C0-T03][AUDIT FACT] Format v2 excludes custom_rigs.json");
+                    "[C0-T03][AUDIT FACT] Format v2 excludes custom_rigs.json (shared library → C.2.3)");
             assertFalse(entries.contains("custom_models.json"),
-                    "[C0-T03][AUDIT FACT] Format v2 excludes custom_models.json");
+                    "[C0-T03][AUDIT FACT] Format v2 excludes custom_models.json (shared library → C.2.3)");
         }
         assertTrue(DirectorProjectArchive.SNAPSHOT_DEPENDENCY_NOTICE.toLowerCase().contains("actor"),
                 "[C0-T03] product notice must document actor library exclusion");
@@ -419,13 +418,15 @@ class Phase28C0ActorAssetOwnershipAuditTest {
         assertEquals(diskSize, Files.size(disk), "[C0-T15] disk animation_assets.json must not be wiped");
     }
 
-    // C0-T16 [UNIT]: actor-only workspace is not "meaningful" [AUDIT DEFECT ACT-A-17]
+    // C0-T16 [UNIT]: actor-only workspace is meaningful (C.2.2 closed ACT-A-17)
     @Test
     void c0T16_actorOnlyWorkspaceNotMeaningfulByCurrentGuard() {
         TimelineModel model = newModel();
+        ActorRegistryManager.replaceAllInMemory(new ActorRegistry());
+        assertFalse(ProjectCommandsImpl.hasMeaningfulProjectContent(model));
         ActorRegistryManager.getInstance().createActor("OnlyActor", ActorType.PLAYER);
-        assertFalse(ProjectCommandsImpl.hasMeaningfulProjectContent(model),
-                "[C0-T16][AUDIT DEFECT ACT-A-17] actors/paths/assets alone do not count as meaningful content");
+        assertTrue(ProjectCommandsImpl.hasMeaningfulProjectContent(model),
+                "[C0-T16][C.2.2] actors alone count as meaningful project content");
         model.addTrack(new TimelineTrack("Cam", TrackType.CAMERA));
         assertTrue(ProjectCommandsImpl.hasMeaningfulProjectContent(model));
     }

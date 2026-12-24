@@ -284,7 +284,7 @@ class Phase2741ArchiveTransactionHardeningTest {
         Files.write(txDir.resolve(ProjectLoadTransaction.TX_CONTAINERS_BAK), goodContainersBytes);
 
         var journal = new ProjectLoadTransaction.TransactionJournal();
-        journal.schemaVersion = ProjectLoadTransaction.JOURNAL_SCHEMA_VERSION;
+        journal.schemaVersion = ProjectLoadTransaction.JOURNAL_SCHEMA_VERSION_V2;
         journal.status = ProjectLoadTransaction.STATUS_IN_PROGRESS;
         journal.timelineExisted = false;
         journal.containersExisted = true;

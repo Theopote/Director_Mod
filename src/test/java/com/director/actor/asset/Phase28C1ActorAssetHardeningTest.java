@@ -352,7 +352,8 @@ class Phase28C1ActorAssetHardeningTest {
         try (var zip = new java.util.zip.ZipFile(archive.toFile())) {
             assertNotNull(zip.getEntry("manifest.json"));
             assertNotNull(zip.getEntry("timeline_model.json"));
-            assertNull(zip.getEntry("actor_registry.json"));
+            assertNotNull(zip.getEntry("actor_registry.json"),
+                    "[C1-T25][C.2.2] Format v2 always embeds actor_registry.json");
         }
 
         // 100 keyed animation assets — median of 3 warmed rounds

@@ -225,7 +225,7 @@ class Phase28C21PathPersistenceTest {
         Files.write(directorDir.resolve("timeline_model.json"),
                 "{\"schemaVersion\":2,\"duration\":1.0,\"tracks\":[]}".getBytes(StandardCharsets.UTF_8));
         var journal = new ProjectLoadTransaction.TransactionJournal();
-        journal.schemaVersion = ProjectLoadTransaction.JOURNAL_SCHEMA_VERSION;
+        journal.schemaVersion = ProjectLoadTransaction.JOURNAL_SCHEMA_VERSION_V2;
         journal.status = ProjectLoadTransaction.STATUS_COMMITTED;
         journal.timelineExisted = true;
         journal.containersExisted = false;
@@ -404,7 +404,7 @@ class Phase28C21PathPersistenceTest {
         Path directorDir = Files.createDirectories(tempDir.resolve("t18").resolve("director"));
         Path txDir = Files.createDirectories(directorDir.resolve(ProjectLoadTransaction.TX_DIR_NAME));
         var journal = new ProjectLoadTransaction.TransactionJournal();
-        journal.schemaVersion = ProjectLoadTransaction.JOURNAL_SCHEMA_VERSION;
+        journal.schemaVersion = ProjectLoadTransaction.JOURNAL_SCHEMA_VERSION_V2;
         journal.status = ProjectLoadTransaction.STATUS_IN_PROGRESS;
         journal.timelineExisted = false;
         journal.containersExisted = false;
@@ -698,7 +698,7 @@ class Phase28C21PathPersistenceTest {
             boolean replaceActorPaths, boolean actorPathsExisted,
             byte[] timeline, byte[] containers, byte[] paths) throws Exception {
         var journal = new ProjectLoadTransaction.TransactionJournal();
-        journal.schemaVersion = ProjectLoadTransaction.JOURNAL_SCHEMA_VERSION;
+        journal.schemaVersion = ProjectLoadTransaction.JOURNAL_SCHEMA_VERSION_V2;
         journal.status = ProjectLoadTransaction.STATUS_IN_PROGRESS;
         journal.timelineExisted = timelineExisted;
         journal.containersExisted = containersExisted;

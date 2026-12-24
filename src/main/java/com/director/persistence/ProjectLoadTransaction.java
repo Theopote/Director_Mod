@@ -968,8 +968,12 @@ public final class ProjectLoadTransaction {
                     journal.status);
         }
         if (journal.schemaVersion == JOURNAL_SCHEMA_VERSION) {
-            if (journal.actorRegistryExisted == null || journal.replaceActorRegistry == null) {
-                throw new IOException("事务日志 Schema v3 缺少 actorRegistryExisted/replaceActorRegistry");
+            // Lenient default: schema constant bumped before fields were filled (v2-shaped leftovers).
+            if (journal.replaceActorRegistry == null) {
+                journal.replaceActorRegistry = false;
+            }
+            if (journal.actorRegistryExisted == null) {
+                journal.actorRegistryExisted = false;
             }
             validateActorDomainFields(
                     "注册表",

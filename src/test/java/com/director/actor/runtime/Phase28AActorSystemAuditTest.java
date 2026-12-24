@@ -379,11 +379,11 @@ class Phase28AActorSystemAuditTest {
         try (ZipFile zip = new ZipFile(archivePath.toFile())) {
             assertNotNull(zip.getEntry("manifest.json"));
             assertNotNull(zip.getEntry("timeline_model.json"));
-            // Confirm audit fact A04-D1: actor_registry.json / animation_assets.json are NOT bundled in Format v2 ZIP
-            assertNull(zip.getEntry("actor_registry.json"),
-                    "[A-T18 AUDIT FACT] Archive Format v2 does not bundle actor_registry.json (stored per-world)");
+            // C.2.2: actor instances are project-scoped; shared animation assets remain world/library (C.2.3).
+            assertNotNull(zip.getEntry("actor_registry.json"),
+                    "[A-T18][C.2.2] Archive Format v2 always embeds actor_registry.json");
             assertNull(zip.getEntry("animation_assets.json"),
-                    "[A-T18 AUDIT FACT] Archive Format v2 does not bundle animation_assets.json (stored per-world)");
+                    "[A-T18 AUDIT FACT] Archive Format v2 does not bundle animation_assets.json (shared library → C.2.3)");
         }
     }
 
