@@ -2611,6 +2611,7 @@
   "gui.director.actor.path.project_ground": "Project to ground (new path)",
   "gui.director.actor.path.project_ground_tip": "Bake the horizontal shape onto standable ground as a new library path. The original is unchanged. Cliffs truncate the result.",
   "gui.director.actor.path.ground_truncated": "Projected until blocked terrain; original path unchanged.",
+  "gui.director.actor.path.project_budget_refused": "Anchor budget is too small to project without crossing terrain. Shorten the path or split it into segments.",
   "gui.director.actor.path.need_project_path": "Select a library path before projecting",
   "gui.director.actor.path.need_project": "Open a timeline project before editing paths.",
   "gui.director.actor.path.need_actor": "Select an actor before applying a path.",

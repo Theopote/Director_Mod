@@ -2,7 +2,6 @@ package com.director.ui.actor.path;
 
 import net.minecraft.util.math.Vec3d;
 
-import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -29,29 +28,41 @@ public final class ActorPathGroundStroke {
         return origin;
     }
 
-    /** Left-button down: arm only — do not mutate {@code points}. */
+    /** Left-button down: arm only — do not mutate {@code points}. {@code candidate} may be null. */
     public void press(List<Vec3d> points, Vec3d candidate) {
         cancel(points);
         phase = Phase.ARMED;
         origin = candidate;
-        snapshot = List.copyOf(points);
+        snapshot = points == null ? List.of() : List.copyOf(points);
     }
 
     /**
-     * While held: once motion exceeds {@code moveThresholdSq}, enter DRAWING and append samples.
-     * @return true if points were mutated
+     * While held: first valid sample becomes origin when press missed ground; once motion exceeds
+     * threshold, enter DRAWING and append samples.
+     * @return true only if {@code points} was actually mutated
      */
     public boolean move(List<Vec3d> points, Vec3d sample, double moveThresholdSq, double minSampleDistSq, int maxPoints) {
-        if (phase == Phase.IDLE || sample == null || points == null) return false;
+        if (phase == Phase.IDLE || points == null) return false;
+        if (sample == null) return false;
+
         if (phase == Phase.ARMED) {
-            Vec3d reference = origin != null ? origin : sample;
-            if (sample.squaredDistanceTo(reference) < moveThresholdSq) return false;
+            if (origin == null) {
+                // Press missed ground; first valid sample becomes the candidate origin.
+                origin = sample;
+                return false;
+            }
+            if (sample.squaredDistanceTo(origin) < moveThresholdSq) return false;
             phase = Phase.DRAWING;
-            if (origin != null) append(points, origin, minSampleDistSq, maxPoints);
-        }
-        if (phase == Phase.DRAWING) {
+            int before = points.size();
+            append(points, origin, minSampleDistSq, maxPoints);
             append(points, sample, minSampleDistSq, maxPoints);
-            return true;
+            return points.size() != before;
+        }
+
+        if (phase == Phase.DRAWING) {
+            int before = points.size();
+            append(points, sample, minSampleDistSq, maxPoints);
+            return points.size() != before;
         }
         return false;
     }
@@ -63,7 +74,6 @@ public final class ActorPathGroundStroke {
             clear();
             return Release.SELECT;
         }
-        // DRAWING
         clear();
         return Release.COMMIT;
     }

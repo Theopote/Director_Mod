@@ -47,21 +47,31 @@ public final class ActorPathGroundProjection {
                                  GroundRoute.Terrain terrain, double anchorSpacing, int maxAnchors) {
         if (terrain == null) throw new IllegalArgumentException("地形查询不可用");
         if (source == null || source.size() < 2)
-            return new Result(List.of(), "路径至少需要两个锚点", true);
+            return new Result(List.of(), budgetMessage("path_too_short", "路径至少需要两个锚点"), true);
         List<Vec3d> curve = ActorRouteSampler.sampleCurvePositions(source, mode);
-        if (curve.size() < 2) return new Result(List.of(), "路径采样无效", true);
+        if (curve.size() < 2)
+            return new Result(List.of(), budgetMessage("sample_invalid", "路径采样无效"), true);
         GroundRoute ground = GroundRoute.compile(curve, terrain);
         if (!ground.valid()) return new Result(List.of(),
-                ground.warning().isEmpty() ? "无法投影到可站立地面" : ground.warning(), true);
+                ground.warning().isEmpty()
+                        ? budgetMessage("no_ground", "无法投影到可站立地面")
+                        : ground.warning(), true);
         DecimateResult anchors = decimateDetailed(ground.points(), anchorSpacing, maxAnchors);
-        if (anchors.points().size() < 2) return new Result(List.of(), "投影结果过短", true);
-        String warning = ground.warning();
-        boolean truncated = !ground.warning().isEmpty() || anchors.budgetLimited();
-        if (anchors.budgetLimited()) {
-            String budget = "控制点已达上限，投影已按关键高度与转折保留并截断";
-            warning = warning.isEmpty() ? budget : warning + "；" + budget;
+        if (anchors.refused()) {
+            return new Result(List.of(), anchors.refusalReason().isEmpty()
+                    ? budgetMessage("budget", "控制点预算不足，无法在不穿越地形的前提下完成投影；请缩短路径或拆成多段")
+                    : anchors.refusalReason(), true);
         }
+        if (anchors.points().size() < 2)
+            return new Result(List.of(), budgetMessage("too_short", "投影结果过短"), true);
+        // Baked result is LINEAR polyline — re-validate chords against terrain when GroundRoute truncated.
+        String warning = ground.warning();
+        boolean truncated = !ground.warning().isEmpty();
         return new Result(anchors.points(), warning, truncated);
+    }
+
+    private static String budgetMessage(String ignoredKey, String fallback) {
+        return ActorPathEditAvailability.text("gui.director.actor.path.project_budget_refused", fallback);
     }
 
     /** Snap feet Y at (x,z) near referenceY for authoring place/draw. */
@@ -79,7 +89,6 @@ public final class ActorPathGroundProjection {
         return new Vec3d(point.x, feet, point.z);
     }
 
-    /** Whether snap would change Y within the safe band. */
     public static boolean canSnapSafely(GroundRoute.Terrain terrain, Vec3d point) {
         if (point == null || terrain == null) return false;
         OptionalDouble y = snapFeetY(terrain, point.x, point.y, point.z);
@@ -90,43 +99,57 @@ public final class ActorPathGroundProjection {
         return decimateDetailed(dense, minSpacing, maxPoints).points();
     }
 
-    record DecimateResult(List<Vector3f> points, boolean budgetLimited) {
+    record DecimateResult(List<Vector3f> points, boolean budgetLimited, boolean refused, String refusalReason) {
         DecimateResult {
             points = points == null ? List.of() : List.copyOf(points);
+            refusalReason = refusalReason == null ? "" : refusalReason;
+        }
+        static DecimateResult ok(List<Vector3f> points) {
+            return new DecimateResult(points, false, false, "");
+        }
+        static DecimateResult refuse(String reason) {
+            return new DecimateResult(List.of(), true, true, reason);
         }
     }
 
     /**
-     * Keep start/end, height discontinuities, and plan turns; fill remaining budget by spacing.
-     * When over budget, never invent a long chord that skips retained terrain — drop low-priority
-     * middles first, then truncate before the farthest unkept span if still over limit.
+     * Keep all necessary height/turn keypoints. Spacing fills are optional and may be dropped.
+     * If necessary keypoints exceed {@code maxPoints}, refuse — never keep a distant end while
+     * deleting middle terrain (that invents illegal chords).
      */
     static DecimateResult decimateDetailed(List<Vec3d> dense, double minSpacing, int maxPoints) {
-        if (dense == null || dense.isEmpty()) return new DecimateResult(List.of(), false);
-        if (dense.size() == 1) {
-            Vec3d p = dense.getFirst();
-            return new DecimateResult(List.of(vec(p)), false);
-        }
+        if (dense == null || dense.isEmpty()) return DecimateResult.ok(List.of());
+        if (dense.size() == 1) return DecimateResult.ok(List.of(vec(dense.getFirst())));
         double spacing = Math.max(0.25, minSpacing);
         int limit = Math.max(2, maxPoints);
         int n = dense.size();
-        BitSet keep = new BitSet(n);
-        keep.set(0);
-        keep.set(n - 1);
+
+        BitSet necessary = new BitSet(n);
+        necessary.set(0);
+        necessary.set(n - 1);
         for (int i = 1; i < n - 1; i++) {
             Vec3d prev = dense.get(i - 1);
             Vec3d cur = dense.get(i);
             Vec3d next = dense.get(i + 1);
             if (Math.abs(cur.y - prev.y) >= HEIGHT_KEEP || Math.abs(next.y - cur.y) >= HEIGHT_KEEP) {
-                keep.set(i);
+                necessary.set(i);
                 continue;
             }
-            if (turnDegrees(prev, cur, next) >= TURN_KEEP_DEG) keep.set(i);
+            if (turnDegrees(prev, cur, next) >= TURN_KEEP_DEG) necessary.set(i);
         }
-        // Spacing fill between already-marked keypoints.
+
+        int necessaryCount = necessary.cardinality();
+        if (necessaryCount > limit) {
+            return DecimateResult.refuse(ActorPathEditAvailability.text(
+                    "gui.director.actor.path.project_budget_refused",
+                    "控制点预算不足，无法在不穿越地形的前提下完成投影；请缩短路径或拆成多段"));
+        }
+
+        BitSet keep = (BitSet) necessary.clone();
+        // Optional spacing fill between necessary keypoints.
         int lastKept = 0;
         for (int i = 1; i < n; i++) {
-            if (!keep.get(i) && i != n - 1) continue;
+            if (!necessary.get(i)) continue;
             Vec3d from = dense.get(lastKept);
             for (int j = lastKept + 1; j < i; j++) {
                 Vec3d p = dense.get(j);
@@ -138,65 +161,52 @@ public final class ActorPathGroundProjection {
             lastKept = i;
         }
 
-        int marked = keep.cardinality();
-        boolean budgetLimited = marked > limit;
-        if (budgetLimited) {
-            keep = thinToBudget(dense, keep, limit);
+        // Drop optional (non-necessary) points first when over budget — never drop necessary.
+        if (keep.cardinality() > limit) {
+            List<Integer> optional = new ArrayList<>();
+            for (int i = 1; i < n - 1; i++) {
+                if (keep.get(i) && !necessary.get(i)) optional.add(i);
+            }
+            // Drop farthest-spaced optional first (least critical).
+            optional.sort((a, b) -> Double.compare(importance(dense, a), importance(dense, b)));
+            for (int idx : optional) {
+                if (keep.cardinality() <= limit) break;
+                keep.clear(idx);
+            }
+        }
+        if (keep.cardinality() > limit || !chordsRespectTerrainKeys(dense, keep)) {
+            return DecimateResult.refuse(ActorPathEditAvailability.text(
+                    "gui.director.actor.path.project_budget_refused",
+                    "控制点预算不足，无法在不穿越地形的前提下完成投影；请缩短路径或拆成多段"));
         }
 
-        List<Vector3f> out = new ArrayList<>(Math.min(limit, keep.cardinality()));
+        List<Vector3f> out = new ArrayList<>(keep.cardinality());
         for (int i = 0; i < n; i++) {
             if (keep.get(i)) out.add(vec(dense.get(i)));
         }
-        // Safety: never leave a single long skip that jumps more than ~4× spacing without a keypoint
-        // when we still have budget — already handled by fill. If end is far after thinning, flag.
-        if (out.size() >= 2) {
-            Vector3f a = out.get(out.size() - 2);
-            Vector3f b = out.getLast();
-            double span = Math.hypot(b.x - a.x, b.z - a.z) + Math.abs(b.y - a.y);
-            if (span > spacing * 6.0 && hasInteriorHeightOrTurn(dense, keep)) {
-                budgetLimited = true;
-            }
-        }
-        return new DecimateResult(out, budgetLimited);
+        return DecimateResult.ok(out);
     }
 
-    private static boolean hasInteriorHeightOrTurn(List<Vec3d> dense, BitSet keep) {
-        // Detect whether thinning removed a height key between last two kept indices.
+    /** True when every adjacent height/turn key between kept indices is itself kept. */
+    static boolean chordsRespectTerrainKeys(List<Vec3d> dense, BitSet keep) {
         int last = -1;
         for (int i = 0; i < dense.size(); i++) {
             if (!keep.get(i)) continue;
             if (last >= 0) {
-                for (int j = last + 1; j < i; j++) {
-                    if (Math.abs(dense.get(j).y - dense.get(last).y) >= HEIGHT_KEEP) return true;
+                for (int k = last + 1; k <= i; k++) {
+                    if (Math.abs(dense.get(k).y - dense.get(k - 1).y) >= HEIGHT_KEEP && !keep.get(k)) {
+                        return false;
+                    }
+                    if (k > last && k < i && k + 1 < dense.size()
+                            && turnDegrees(dense.get(k - 1), dense.get(k), dense.get(k + 1)) >= TURN_KEEP_DEG
+                            && !keep.get(k)) {
+                        return false;
+                    }
                 }
             }
             last = i;
         }
-        return false;
-    }
-
-    /** Prefer start, end, then largest |Δy|, then largest turn, then earliest. */
-    private static BitSet thinToBudget(List<Vec3d> dense, BitSet keep, int limit) {
-        int n = dense.size();
-        List<Integer> candidates = new ArrayList<>();
-        for (int i = 1; i < n - 1; i++) if (keep.get(i)) candidates.add(i);
-        candidates.sort((ia, ib) -> {
-            double sa = importance(dense, ia);
-            double sb = importance(dense, ib);
-            int cmp = Double.compare(sb, sa);
-            return cmp != 0 ? cmp : Integer.compare(ia, ib);
-        });
-        BitSet next = new BitSet(n);
-        next.set(0);
-        next.set(n - 1);
-        int room = limit - 2;
-        for (int idx : candidates) {
-            if (room <= 0) break;
-            next.set(idx);
-            room--;
-        }
-        return next;
+        return true;
     }
 
     private static double importance(List<Vec3d> dense, int i) {

@@ -98,9 +98,20 @@ public final class ActorPathController {
         return insertPreview;
     }
 
+    private int geometryRevision;
+    private int lengthCacheRevision = -1;
+    private float lengthCacheBlocks;
+
+    private void bumpGeometry() {
+        geometryRevision++;
+    }
+
     public float getCurveLengthBlocks() {
         if (pathPoints.size() < 2) return 0f;
-        return ActorRouteSampler.computeCurveLength(getWaypointVectors(), interpolationMode);
+        if (lengthCacheRevision == geometryRevision) return lengthCacheBlocks;
+        lengthCacheBlocks = ActorRouteSampler.computeCurveLength(getWaypointVectors(), interpolationMode);
+        lengthCacheRevision = geometryRevision;
+        return lengthCacheBlocks;
     }
 
     public String editingPathDisplayName() {
@@ -303,6 +314,7 @@ public final class ActorPathController {
         if (GizmoManager.get().isDraggingHandle() && !isAnchorDragCurrent()) return false;
         if (position.equals(pathPoints.get(index))) return true;
         pathPoints.set(index, position);
+        bumpGeometry();
         drawing = !pathPoints.isEmpty();
         if (anchorDragActive) { anchorDragDirty = true; return true; }
         return syncDraftToStorage();
@@ -587,7 +599,7 @@ public final class ActorPathController {
                     "Select an actor before applying a path.");
             return;
         }
-        Object previousSelection = model.getSelectedItems().isEmpty() ? null : model.getSelectedItems().getFirst();
+        // Snapshot only for diagnostics; failure paths must not mutate timeline selection.
         try {
             var track = com.director.ui.actor.pose.ActorAnimationAssetEditing.resolveActorTrack(model, actorId);
             // Editing an existing instance route on this actor: commit geometry only.
@@ -613,10 +625,7 @@ public final class ActorPathController {
         } catch (IllegalArgumentException | IllegalStateException failure) {
             lastError = failure.getMessage();
             LOGGER.warn("[ActorPath] {}", failure.getMessage());
-            // Keep prior selection on failure — do not invent a success focus.
-            if (previousSelection != null) {
-                try { model.selectItem(previousSelection, false); } catch (RuntimeException ignored) {}
-            }
+            // Do not clear or rebuild selection on failure (preserves multi-select).
         }
     }
 
@@ -626,7 +635,8 @@ public final class ActorPathController {
         insertArmed = true;
         updateAnchorHoverAndInsertPreview();
         if (insertPreview == null) {
-            insertPreview = ActorPathAnchorInsert.midpointAfter(getWaypointVectors(), selectedAnchorIndex);
+            insertPreview = ActorPathAnchorInsert.midpointAfter(
+                    getWaypointVectors(), selectedAnchorIndex, interpolationMode);
         }
     }
 
@@ -634,7 +644,10 @@ public final class ActorPathController {
     public boolean insertSelectedOrPreviewAnchor() {
         if (!canInsertAnchor()) return false;
         ActorPathAnchorInsert.Site site = insertPreview;
-        if (site == null) site = ActorPathAnchorInsert.midpointAfter(getWaypointVectors(), selectedAnchorIndex);
+        if (site == null) {
+            site = ActorPathAnchorInsert.midpointAfter(
+                    getWaypointVectors(), selectedAnchorIndex, interpolationMode);
+        }
         return insertAnchor(site);
     }
 
@@ -642,18 +655,35 @@ public final class ActorPathController {
         cancelAnchorDrag();
         if (!canInsertAnchor() || site == null || site.position() == null || !site.position().isFinite()) return false;
         int index = site.insertIndex();
-        if (index < 1 || index > pathPoints.size()) return false;
+        // Strict interior insert — never append via this API (index == size).
+        if (index < 1 || index >= pathPoints.size()) return false;
         if (pathPoints.size() >= MAX_PATH_POINTS) return false;
         Vec3d pos = new Vec3d(site.position().x, site.position().y, site.position().z);
+        List<Vec3d> beforePoints = List.copyOf(pathPoints);
+        int beforeSelected = selectedAnchorIndex;
         pathPoints.add(index, pos);
+        bumpGeometry();
         drawing = true;
         selectedAnchorIndex = index;
         insertArmed = false;
         insertPreview = null;
+        if (!syncDraftToStorage()) {
+            pathPoints.clear();
+            pathPoints.addAll(beforePoints);
+            bumpGeometry();
+            selectedAnchorIndex = beforeSelected;
+            drawing = pathPoints.size() >= 2;
+            if (active && selectedAnchorIndex >= 0
+                    && MinecraftClient.getInstance() != null && MinecraftClient.getInstance().world != null) {
+                showGizmoForAnchor(selectedAnchorIndex);
+            } else if (selectedAnchorIndex < 0) {
+                clearGizmo();
+            }
+            return false;
+        }
         if (active && MinecraftClient.getInstance() != null && MinecraftClient.getInstance().world != null) {
             showGizmoForAnchor(selectedAnchorIndex);
         }
-        syncDraftToStorage();
         return true;
     }
 
@@ -734,6 +764,7 @@ public final class ActorPathController {
         }
 
         pathPoints.add(pos);
+        bumpGeometry();
         drawing = true;
         selectedAnchorIndex = pathPoints.size() - 1;
         showGizmoForAnchor(selectedAnchorIndex);
@@ -756,7 +787,8 @@ public final class ActorPathController {
         } else if (leftDown && groundStroke.isActive()) {
             if (groundStroke.move(pathPoints, sampleGroundUnderCursor(),
                     GROUND_STROKE_MOVE_SQ, MIN_SAMPLE_DISTANCE_SQ, MAX_PATH_POINTS)) {
-                drawing = !pathPoints.isEmpty();
+                bumpGeometry();
+                drawing = pathPoints.size() >= 2 || !pathPoints.isEmpty();
                 selectedAnchorIndex = pathPoints.isEmpty() ? -1 : pathPoints.size() - 1;
                 clearGizmo();
             }
@@ -778,8 +810,15 @@ public final class ActorPathController {
     }
 
     private void cancelGroundStroke() {
+        boolean wasActive = groundStroke.isActive();
         groundStroke.cancel(pathPoints);
+        if (!wasActive) return;
+        bumpGeometry();
         drawing = pathPoints.size() >= 2;
+        if (selectedAnchorIndex >= pathPoints.size()) {
+            selectedAnchorIndex = pathPoints.isEmpty() ? -1 : pathPoints.size() - 1;
+        }
+        if (selectedAnchorIndex < 0) clearGizmo();
     }
 
     private void updateAnchorHoverAndInsertPreview() {
@@ -922,6 +961,7 @@ public final class ActorPathController {
             return;
         }
         pathPoints.remove(selectedAnchorIndex);
+        bumpGeometry();
         if (pathPoints.isEmpty()) {
             drawing = false;
             clearAnchorSelection();
@@ -930,7 +970,10 @@ public final class ActorPathController {
             selectedAnchorIndex = Math.min(selectedAnchorIndex, pathPoints.size() - 1);
             showGizmoForAnchor(selectedAnchorIndex);
         }
-        syncDraftToStorage();
+        if (!syncDraftToStorage()) {
+            // Bound edits: reload source rather than leave a divergent draft.
+            reloadEditingSource();
+        }
     }
 
     private boolean syncDraftToStorage() {

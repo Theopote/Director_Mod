@@ -68,16 +68,18 @@ class Phase28E1GroundProjectionConsistencyTest {
 
     @Test void t16BudgetLimitDoesNotInventLongTerrainSkipWithoutFlag() {
         var dense = stairSamples();
+        // Too few slots for all stair height keys → refuse rather than chord through terrain.
         var detailed = ActorPathGroundProjection.decimateDetailed(dense, 0.5, 4);
-        assertTrue(detailed.points().size() <= 4);
-        assertEquals(dense.getFirst().y, detailed.points().getFirst().y, 1e-3);
-        assertEquals(dense.getLast().y, detailed.points().getLast().y, 1e-3);
-        // With only 4 slots on many stairs, thinning is budget-limited.
-        assertTrue(detailed.budgetLimited() || detailed.points().size() == 4);
-        // No single chord may jump more than ~3 stair risers silently without budget flag.
-        for (int i = 1; i < detailed.points().size(); i++) {
-            float dy = Math.abs(detailed.points().get(i).y - detailed.points().get(i - 1).y);
-            if (dy > 2.5f) assertTrue(detailed.budgetLimited());
+        assertTrue(detailed.refused(), "must refuse when necessary height keys exceed budget");
+        assertTrue(detailed.points().isEmpty());
+        assertFalse(detailed.refusalReason().isEmpty());
+        // Adequate budget keeps geometry without multi-riser chords.
+        var ok = ActorPathGroundProjection.decimateDetailed(dense, 0.5, 64);
+        assertFalse(ok.refused());
+        assertTrue(ok.points().size() >= 2);
+        for (int i = 1; i < ok.points().size(); i++) {
+            float dy = Math.abs(ok.points().get(i).y - ok.points().get(i - 1).y);
+            assertTrue(dy < 1.5f + 1e-3f, "illegal stair skip in " + ok.points());
         }
     }
 

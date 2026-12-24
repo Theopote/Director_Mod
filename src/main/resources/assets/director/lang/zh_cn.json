@@ -2611,6 +2611,7 @@
   "gui.director.actor.path.project_ground": "投影到地面（新路径）",
   "gui.director.actor.path.project_ground_tip": "沿当前路径水平形状投影到可站立地面，生成新的路径库条目；原路径不变。遇到陡坎会截断。",
   "gui.director.actor.path.ground_truncated": "已投影至受阻处；原路径未改动。",
+  "gui.director.actor.path.project_budget_refused": "控制点预算不足，无法在不穿越地形的前提下完成投影；请缩短路径或拆成多段。",
   "gui.director.actor.path.need_project_path": "请先选择一条路径库中的路径再投影",
   "gui.director.actor.path.need_project": "请先打开时间线工程",
   "gui.director.actor.path.need_actor": "请先选择演员再应用路径。",
