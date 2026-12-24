@@ -25,6 +25,11 @@ public final class ActorPathLibraryManager {
     private static ActorPathLibrary library;
     private static Path boundPathsFile;
 
+    /** Visible for persistence txn tests / coordinated discard of stale deferred writes. */
+    public static ActorLibrarySaveQueue saveQueueForTests() {
+        return SAVES;
+    }
+
     private ActorPathLibraryManager() {}
 
     public static synchronized ActorPathLibrary getInstance() {
@@ -76,7 +81,18 @@ public final class ActorPathLibraryManager {
      * Disk write is coordinated by {@link com.director.persistence.ProjectLoadTransaction}.
      */
     public static synchronized void replaceAllInMemory(List<ActorPathDefinition> paths) {
+        // Invalidate deferred writes for the bound world file before swapping project content.
+        if (boundPathsFile != null) {
+            SAVES.discard(boundPathsFile);
+        }
         getInstance().replaceAllForProjectSwitch(paths == null ? List.of() : paths);
+    }
+
+    /** Drop any deferred path save for the current bound world file (project switch / reset). */
+    public static synchronized void discardDeferredSaves() {
+        if (boundPathsFile != null) {
+            SAVES.discard(boundPathsFile);
+        }
     }
 
     /**

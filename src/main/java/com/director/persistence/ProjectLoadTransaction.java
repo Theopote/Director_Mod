@@ -41,6 +41,8 @@ public final class ProjectLoadTransaction {
     private static final Gson GSON = new GsonBuilder().create();
     private static final AtomicBoolean TRANSACTION_ACTIVE = new AtomicBoolean(false);
     private static final ThreadLocal<String> ACTIVE_RESET_BATCH_ID = new ThreadLocal<>();
+    /** Test-only: when TRUE, {@link #writeResetCommitProof} returns false without writing. */
+    private static final ThreadLocal<Boolean> FORCE_RESET_PROOF_FAILURE = new ThreadLocal<>();
 
     public static final String TX_DIR_NAME = ".tx";
     public static final String TX_JOURNAL_NAME = "pending_switch.json";
@@ -203,13 +205,19 @@ public final class ProjectLoadTransaction {
                 return RecoveryOutcome.NO_PENDING;
             }
 
-            // C.2.1 PRE-02: v1 IN_PROGRESS cannot prove path-domain safety (paths may already be B).
+            // C.2.1-R1 / F04: v1 IN_PROGRESS — only auto-restore when path domain provably untouched.
             if (journal.schemaVersion != null && journal.schemaVersion == JOURNAL_SCHEMA_VERSION_V1) {
-                String msg = "检测到 Schema v1 未完成工程事务：无法证明演员路径域安全，已保留全部主文件与备份并锁定写入（"
-                        + txDir + "）。请勿覆盖 pending_switch.json。";
-                LOGGER.error("[ProjectLoadTransaction] {}", msg);
-                lockAllDomainsForWorld(timelineFile, containersFile, actorPathsFile, msg);
-                return RecoveryOutcome.RECOVERY_FAILED;
+                boolean pathBakExists = Files.isRegularFile(actorPathsBak);
+                boolean pathFileExists = Files.isRegularFile(actorPathsFile);
+                if (pathBakExists || pathFileExists) {
+                    String msg = "检测到 Schema v1 未完成工程事务且无法证明演员路径域安全（存在 actor_paths 主文件或备份），"
+                            + "已保留全部主文件与备份并锁定写入（" + txDir + "）。请勿覆盖 pending_switch.json。";
+                    LOGGER.error("[ProjectLoadTransaction] {}", msg);
+                    lockAllDomainsForWorld(timelineFile, containersFile, actorPathsFile, msg);
+                    return RecoveryOutcome.RECOVERY_FAILED;
+                }
+                LOGGER.warn("[ProjectLoadTransaction] Schema v1 未完成事务且无路径主文件/备份，按原双域契约恢复时间线与容器: {}", dir);
+                // Fall through to timeline/containers restore with replaceActorPaths treated as absent.
             }
 
             // IN_PROGRESS v2: 修改任何主文件前先完成全部备份预校验（三域全过才写主文件）
@@ -509,6 +517,7 @@ public final class ProjectLoadTransaction {
 
                 if (replaceActorPaths && actorPathsFile != null) {
                     activeHooks.beforeActorPathsDiskWrite(actorPathsFile);
+                    com.director.actor.path.ActorPathLibraryManager.discardDeferredSaves();
                     com.director.actor.path.persistence.ActorPathPersistence.writeSnapshotForTransaction(
                             actorPathsFile,
                             com.director.actor.path.persistence.ActorPathPersistence.snapshot(
@@ -841,12 +850,23 @@ public final class ProjectLoadTransaction {
             if (journal.actorPathsExisted == null || journal.replaceActorPaths == null) {
                 throw new IOException("事务日志 Schema v2 缺少 actorPathsExisted/replaceActorPaths");
             }
+            if (Boolean.FALSE.equals(journal.replaceActorPaths) && Boolean.TRUE.equals(journal.actorPathsExisted)) {
+                throw new IOException("事务日志 Schema v2 非法：replaceActorPaths=false 但 actorPathsExisted=true");
+            }
+            if (Boolean.FALSE.equals(journal.replaceActorPaths)
+                    && (journal.actorPathsBackupLength != null || journal.actorPathsBackupSha256 != null)) {
+                throw new IOException("事务日志 Schema v2 非法：未参与路径替换却含路径备份元数据");
+            }
             // Backup integrity is required only while IN_PROGRESS (COMMITTED leftovers may omit bak fields).
             if (STATUS_IN_PROGRESS.equals(journal.status)) {
-                if (Boolean.TRUE.equals(journal.replaceActorPaths) && Boolean.TRUE.equals(journal.actorPathsExisted)
-                        && (journal.actorPathsBackupLength == null || journal.actorPathsBackupSha256 == null
-                        || journal.actorPathsBackupSha256.isBlank())) {
-                    throw new IOException("事务日志 Schema v2 声明路径备份存在但缺少长度或 SHA-256");
+                if (Boolean.TRUE.equals(journal.replaceActorPaths) && Boolean.TRUE.equals(journal.actorPathsExisted)) {
+                    if (journal.actorPathsBackupLength == null || journal.actorPathsBackupLength < 0
+                            || journal.actorPathsBackupSha256 == null || journal.actorPathsBackupSha256.isBlank()) {
+                        throw new IOException("事务日志 Schema v2 声明路径备份存在但缺少合法长度或 SHA-256");
+                    }
+                    if (!journal.actorPathsBackupSha256.matches("(?i)[0-9a-f]{64}")) {
+                        throw new IOException("事务日志 Schema v2 路径备份 SHA-256 格式非法");
+                    }
                 }
                 if (Boolean.FALSE.equals(journal.actorPathsExisted)
                         && (journal.actorPathsBackupLength != null || journal.actorPathsBackupSha256 != null)) {
@@ -1003,16 +1023,16 @@ public final class ProjectLoadTransaction {
     }
 
     /**
-     * C.2.1: After timeline reset disk commit and before COMMITTED proof — clear path domain
-     * (memory + durable empty snapshot). On failure caller must abort before COMMITTED.
+     * C.2.1-R1: After timeline reset disk commit and before COMMITTED proof — write durable empty
+     * path snapshot only. Memory path library stays intact until irreversible commit succeeds.
      */
     public static boolean commitEmptyActorPathsForReset(Path worldDirectorDir) {
         if (worldDirectorDir == null) return false;
         Path actorPathsFile = worldDirectorDir.toAbsolutePath().normalize().resolve("actor_paths.json");
         try {
-            com.director.actor.path.ActorPathLibraryManager.clearInMemoryForProjectReset();
+            com.director.actor.path.ActorPathLibraryManager.discardDeferredSaves();
             String empty = com.director.actor.path.persistence.ActorPathPersistence.snapshot(
-                    com.director.actor.path.ActorPathLibraryManager.getInstance());
+                    new com.director.actor.path.ActorPathLibrary());
             com.director.actor.path.persistence.ActorPathPersistence.writeSnapshotForTransaction(
                     actorPathsFile, empty, false);
             return true;
@@ -1020,6 +1040,14 @@ public final class ProjectLoadTransaction {
             LOGGER.warn("[ProjectLoadTransaction] 新建工程路径域提交失败: {}", e.getMessage());
             return false;
         }
+    }
+
+    /**
+     * Apply irreversible in-memory path clear after COMMITTED proof is durable.
+     */
+    public static void applyInMemoryPathClearAfterResetCommit() {
+        com.director.actor.path.ActorPathLibraryManager.discardDeferredSaves();
+        com.director.actor.path.ActorPathLibraryManager.clearInMemoryForProjectReset();
     }
 
     /**
@@ -1052,8 +1080,18 @@ public final class ProjectLoadTransaction {
      * R1-C / F01: 为新建工程（{@code TimelinePanel.resetWorkspace}）写入持久化 COMMITTED 提交证明，
      * 仅在无其他未解决事务（或与当前 {@code restoreBatchId} 匹配）时覆盖，绝不破坏其他未解决事务。
      */
+    /** Test seam for C.2.1-R1 COMMITTED proof failure injection. */
+    public static void forceResetCommitProofFailureForTests(Boolean fail) {
+        if (fail == null) FORCE_RESET_PROOF_FAILURE.remove();
+        else FORCE_RESET_PROOF_FAILURE.set(fail);
+    }
+
     public static boolean writeResetCommitProof(Path worldDirectorDir, String restoreBatchId) {
         if (worldDirectorDir == null || restoreBatchId == null || restoreBatchId.isBlank()) {
+            return false;
+        }
+        if (Boolean.TRUE.equals(FORCE_RESET_PROOF_FAILURE.get())) {
+            LOGGER.warn("[ProjectLoadTransaction] 测试注入：拒绝写入新建工程 COMMITTED 提交证明");
             return false;
         }
         try {
@@ -1101,7 +1139,7 @@ public final class ProjectLoadTransaction {
     }
 
     /** 仅供回归测试检查 ThreadLocal 是否已释放。 */
-    static String activeResetBatchIdForTests() {
+    public static String activeResetBatchIdForTests() {
         return ACTIVE_RESET_BATCH_ID.get();
     }
 

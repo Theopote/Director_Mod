@@ -624,7 +624,9 @@ public class TimelinePanel extends AbstractPanel
     }
 
     /**
-     * 重置时间线与容器关联（供菜单项“新建动画”调用）
+     * 重置时间线与容器关联（供菜单项“新建动画”调用）。
+     * <p>C.2.1-R1：磁盘域全部写入并落盘 COMMITTED（或等价 WRJ 晋升）之前，不破坏内存编辑会话；
+     * 失败时回滚磁盘并保留 Dirty / Undo / 工程绑定 / 路径几何。</p>
      */
     public boolean resetWorkspace(boolean clearContainers) {
         if (com.director.persistence.ProjectWorldHandoffCoordinator.isProjectSwitchBlocked()) {
@@ -660,7 +662,6 @@ public class TimelinePanel extends AbstractPanel
             if (worldSave != null) {
                 worldDirectorDir = worldSave.toAbsolutePath().normalize().resolve("director");
                 restoreBatchId = java.util.UUID.randomUUID().toString();
-                // C.2.1: always open reset txn (timeline + actor_paths) even when no world-restore containers.
                 if (!com.director.persistence.ProjectLoadTransaction.beginResetTransaction(worldDirectorDir, restoreBatchId)) {
                     if (prevPlaying) model.setPlaying(true);
                     com.director.persistence.ProjectWorldHandoffCoordinator.abortBeforeCommit(
@@ -683,88 +684,82 @@ public class TimelinePanel extends AbstractPanel
                     preparedJournal = null;
                 }
             }
-            // 先完成磁盘事务提交，失败时绝不清空实时模型、容器或工作区状态
-            if (!model.resetToEmpty()) {
-                if (worldDirectorDir != null && restoreBatchId != null) {
-                    com.director.persistence.WorldRestoreJournal.deleteIfMatches(worldDirectorDir, restoreBatchId);
-                    com.director.persistence.ProjectLoadTransaction.clearResetCommitProof(worldDirectorDir, restoreBatchId);
-                }
-                if (prevPlaying) {
-                    model.setPlaying(true);
-                }
-                com.director.persistence.ProjectWorldHandoffCoordinator.abortBeforeCommit(
-                        handoffId, "无法重置时间线存档");
-                com.director.core.container.ContainerStatusFeedback.show(
-                        "新建工程失败：无法重置时间线存档，已保留当前工程");
+
+            // A) Disk-only timeline reset — keep live model / Dirty / Undo until COMMITTED proof.
+            java.nio.file.Path timelineTarget = model.getRecoveredTimelineFile() != null
+                    ? model.getRecoveredTimelineFile()
+                    : com.director.timeline.persistence.TimelineModelPersistence.getTimelineFileForGuard();
+            if (!model.isSuppressPersistenceWrites() && timelineTarget != null
+                    && !com.director.timeline.persistence.TimelineModelPersistence.resetProjectFile(timelineTarget)) {
+                abortResetBeforeCommit(worldDirectorDir, restoreBatchId, preparedJournal, handoffId, prevPlaying,
+                        "无法重置时间线存档", false);
                 return false;
             }
-            // C.2.1: path domain clears inside the same IN_PROGRESS window, before COMMITTED.
+
+            // A) Disk-only empty path snapshot — memory path library stays until irreversible commit.
             if (worldDirectorDir != null
                     && !com.director.persistence.ProjectLoadTransaction.commitEmptyActorPathsForReset(worldDirectorDir)) {
-                var recovered = com.director.persistence.ProjectLoadTransaction.rollbackIncompleteResetInProcess(worldDirectorDir);
-                try {
-                    com.director.actor.path.ActorPathLibraryManager.reloadForCurrentWorld();
-                    com.director.timeline.persistence.TimelineModelPersistence.loadFromFile(model, model.getViewportState());
-                } catch (Throwable reloadErr) {
-                    LOGGER.warn("[TimelinePanel] 新建工程路径提交失败后重载工作区异常: {}", reloadErr.getMessage());
-                }
-                if (restoreBatchId != null) {
-                    com.director.persistence.WorldRestoreJournal.deleteIfMatches(worldDirectorDir, restoreBatchId);
-                }
-                if (prevPlaying) {
-                    model.setPlaying(true);
-                }
-                com.director.persistence.ProjectWorldHandoffCoordinator.abortBeforeCommit(
-                        handoffId, "无法清空演员路径库 (recovery=" + recovered + ")");
-                com.director.core.container.ContainerStatusFeedback.show(
-                        "新建工程失败：无法提交空路径快照，已保留当前工程");
+                handleResetDiskRollback(worldDirectorDir, restoreBatchId, preparedJournal, handoffId, prevPlaying,
+                        "无法提交空路径快照");
                 return false;
             }
-            committedReset = true;
-            com.director.persistence.ProjectWorldHandoffCoordinator.markFileTransactionCommitted(
-                    handoffId, model.getProjectRevision());
+
+            // B) Persistent COMMITTED proof (or WRJ promote as alternate proof when containers restore).
             if (worldDirectorDir != null && restoreBatchId != null) {
-                // R1-C / F01 / C3-09: 先落盘 COMMITTED 提交证明，再晋升恢复日志；
                 boolean proofWritten = com.director.persistence.ProjectLoadTransaction.writeResetCommitProof(
                         worldDirectorDir, restoreBatchId);
+                boolean restorePromoted = false;
                 if (preparedJournal != null) {
                     try {
                         com.director.persistence.WorldRestoreJournal.save(worldDirectorDir, preparedJournal.withState(
                                 com.director.persistence.WorldRestoreJournal.JournalState.COMMITTED_PENDING_RESTORE, 0, 0, null));
+                        restorePromoted = true;
                         com.director.persistence.ProjectLoadTransaction.clearResetCommitProof(worldDirectorDir, restoreBatchId);
                         if (!proofWritten) {
-                            LOGGER.warn("[TimelinePanel] 新建工程 COMMITTED 提交证明写入失败，但恢复日志已成功晋升为 COMMITTED_PENDING_RESTORE 并清理残留事务日志 (batchId={})",
+                            LOGGER.warn("[TimelinePanel] COMMITTED 证明写入失败，但恢复日志已晋升为 COMMITTED_PENDING_RESTORE (batchId={})",
                                     restoreBatchId);
                         }
                     } catch (Exception promoteErr) {
+                        restorePromoted = false;
                         LOGGER.warn("[TimelinePanel] 新建工程恢复日志晋升失败 (proofWritten={}): {}",
                                 proofWritten, promoteErr.getMessage());
-                        if (!proofWritten) {
-                            com.director.persistence.ProjectWorldHandoffCoordinator.markDegraded(
-                                    handoffId,
-                                    "新建工程提交证明与恢复日志均写入失败，请手动重试恢复",
-                                    handoffDescriptors);
-                        }
                     }
-                } else {
+                }
+                boolean durableCommitOk = proofWritten || restorePromoted;
+                if (!durableCommitOk) {
+                    handleResetDiskRollback(worldDirectorDir, restoreBatchId, preparedJournal, handoffId, prevPlaying,
+                            "无法写入新建工程提交证明");
+                    return false;
+                }
+                if (preparedJournal == null && proofWritten) {
                     com.director.persistence.ProjectLoadTransaction.clearResetCommitProof(worldDirectorDir, restoreBatchId);
                 }
             }
-            // 新建工程后解绑旧 .director 工程包，防止后续 Ctrl+S 覆盖之前的工程文件
+
+            // C) Irreversible runtime commit — only after durable proof.
+            committedReset = true;
+            model.resetInMemoryToDefaults();
+            com.director.client.focus.WorldFocusService.getInstance().onProjectSwitched();
+            com.director.persistence.ProjectLoadTransaction.applyInMemoryPathClearAfterResetCommit();
+            com.director.persistence.ProjectWorldHandoffCoordinator.markFileTransactionCommitted(
+                    handoffId, model.getProjectRevision());
             com.director.ui.commands.impl.ProjectCommandsImpl.clearActiveProjectArchive();
             clearWorkspaceEditingState();
             if (clearContainers) {
                 DirectorServices.get().containers().clear();
             }
-            // 通过工程交接隔离批次恢复旧容器在 Minecraft 世界中的原始方块状态
             com.director.persistence.ProjectLoadTransaction.submitWorldRestoreHandoff(
                     handoffId, sessionToken, handoffDescriptors, oldContainers, clearContainers);
             return true;
         } catch (Throwable err) {
             if (!committedReset) {
                 if (worldDirectorDir != null && restoreBatchId != null) {
-                    com.director.persistence.WorldRestoreJournal.deleteIfMatches(worldDirectorDir, restoreBatchId);
-                    com.director.persistence.ProjectLoadTransaction.clearResetCommitProof(worldDirectorDir, restoreBatchId);
+                    var outcome = com.director.persistence.ProjectLoadTransaction
+                            .rollbackIncompleteResetInProcess(worldDirectorDir);
+                    if (outcome == com.director.persistence.ProjectLoadTransaction.RecoveryOutcome.RECOVERED
+                            && preparedJournal != null) {
+                        com.director.persistence.WorldRestoreJournal.deleteIfMatches(worldDirectorDir, restoreBatchId);
+                    }
                 }
                 if (prevPlaying) {
                     try {
@@ -784,9 +779,80 @@ public class TimelinePanel extends AbstractPanel
                     handoffDescriptors);
             return true;
         } finally {
-            // C3-09: 无论任何提前返回或异常路径，均确保释放新建工程 ThreadLocal 批次标记
             com.director.persistence.ProjectLoadTransaction.clearActiveResetBatchThreadLocal();
         }
+    }
+
+    private void abortResetBeforeCommit(
+            java.nio.file.Path worldDirectorDir,
+            String restoreBatchId,
+            com.director.persistence.WorldRestoreJournal.JournalRecord preparedJournal,
+            long handoffId,
+            boolean prevPlaying,
+            String userMessage,
+            boolean attemptDiskRollback) {
+        if (attemptDiskRollback && worldDirectorDir != null) {
+            handleResetDiskRollback(worldDirectorDir, restoreBatchId, preparedJournal, handoffId, prevPlaying, userMessage);
+            return;
+        }
+        if (worldDirectorDir != null && restoreBatchId != null) {
+            if (preparedJournal != null) {
+                com.director.persistence.WorldRestoreJournal.deleteIfMatches(worldDirectorDir, restoreBatchId);
+            }
+            com.director.persistence.ProjectLoadTransaction.clearResetCommitProof(worldDirectorDir, restoreBatchId);
+        }
+        if (prevPlaying) {
+            model.setPlaying(true);
+        }
+        com.director.persistence.ProjectWorldHandoffCoordinator.abortBeforeCommit(handoffId, userMessage);
+        com.director.core.container.ContainerStatusFeedback.show("新建工程失败：" + userMessage + "，已保留当前工程");
+    }
+
+    /**
+     * C.2.1-R1: Roll back disk domains after pre-COMMITTED failure. Memory session is intentionally
+     * left untouched (no loadFromFile). Branch on RecoveryOutcome.
+     */
+    private void handleResetDiskRollback(
+            java.nio.file.Path worldDirectorDir,
+            String restoreBatchId,
+            com.director.persistence.WorldRestoreJournal.JournalRecord preparedJournal,
+            long handoffId,
+            boolean prevPlaying,
+            String userMessage) {
+        var outcome = com.director.persistence.ProjectLoadTransaction.RecoveryOutcome.NO_PENDING;
+        if (worldDirectorDir != null) {
+            outcome = com.director.persistence.ProjectLoadTransaction.rollbackIncompleteResetInProcess(worldDirectorDir);
+        }
+        if (outcome == com.director.persistence.ProjectLoadTransaction.RecoveryOutcome.RECOVERED) {
+            if (worldDirectorDir != null && restoreBatchId != null && preparedJournal != null) {
+                com.director.persistence.WorldRestoreJournal.deleteIfMatches(worldDirectorDir, restoreBatchId);
+            }
+            if (prevPlaying) {
+                model.setPlaying(true);
+            }
+            com.director.persistence.ProjectWorldHandoffCoordinator.abortBeforeCommit(
+                    handoffId, userMessage + " (recovered)");
+            com.director.core.container.ContainerStatusFeedback.show(
+                    "新建工程失败：" + userMessage + "，已回滚磁盘并保留当前编辑会话");
+            return;
+        }
+        if (outcome == com.director.persistence.ProjectLoadTransaction.RecoveryOutcome.RECOVERY_FAILED) {
+            if (prevPlaying) {
+                model.setPlaying(true);
+            }
+            com.director.persistence.ProjectWorldHandoffCoordinator.abortBeforeCommit(
+                    handoffId, userMessage + " (recovery_failed)");
+            com.director.core.container.ContainerStatusFeedback.show(
+                    "新建工程失败：" + userMessage + "，磁盘恢复失败已锁定写入，请勿覆盖恢复现场");
+            return;
+        }
+        if (prevPlaying) {
+            model.setPlaying(true);
+        }
+        com.director.persistence.ProjectWorldHandoffCoordinator.abortBeforeCommit(
+                handoffId, userMessage + " (no_pending)");
+        com.director.core.container.ContainerStatusFeedback.show(
+                "新建工程失败：" + userMessage + "，已保留当前编辑会话");
     }
 
     /**

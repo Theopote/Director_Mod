@@ -44,6 +44,24 @@ public final class ActorLibrarySaveQueue {
         return saved;
     }
 
+    /** Drop a deferred write so a later project/world cannot be overwritten by a stale snapshot. */
+    public synchronized void discard(Path target) {
+        if (target == null) return;
+        pending.remove(target.toAbsolutePath().normalize());
+        // Also try exact key in case callers stored a non-normalized path.
+        pending.remove(target);
+    }
+
+    public synchronized void discardAll() {
+        pending.clear();
+    }
+
+    /** Test/diagnostics: whether a deferred snapshot is still queued for {@code target}. */
+    public synchronized boolean hasPending(Path target) {
+        if (target == null) return false;
+        return pending.containsKey(target) || pending.containsKey(target.toAbsolutePath().normalize());
+    }
+
     private void schedule(long delayMs) {
         if (scheduled != null) scheduled.cancel(false);
         scheduled = executor.schedule(this::flushPending, delayMs, TimeUnit.MILLISECONDS);

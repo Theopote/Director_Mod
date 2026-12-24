@@ -118,6 +118,16 @@ public final class ProjectCommandsImpl implements ProjectCommands {
         activeProjectArchive = null;
     }
 
+    /** Test-only: bind an archive path under the current world identity (C.2.1-R1). */
+    public static void bindActiveProjectArchiveForTests(Path path) {
+        ProjectWorldBinding.Binding binding = ProjectWorldBinding.captureCurrent();
+        if (path == null || binding == null || !binding.reliable()) {
+            activeProjectArchive = null;
+            return;
+        }
+        bindActiveProjectArchive(path, binding, new ProjectEditStamp(0L, 0L, 0L));
+    }
+
     /** C3-06: 跨维度切换时显式解绑旧维度 .director 工程包，防止跨维度误覆盖或返回原维度后静默恢复旧绑定。 */
     public static void onDimensionChanged() {
         clearActiveProjectArchive();

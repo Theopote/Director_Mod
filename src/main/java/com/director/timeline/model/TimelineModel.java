@@ -573,7 +573,8 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
      * 仅重置内存状态（不删除/写入任何持久化文件）。
      * 用于“切换世界”这类场景：让 UI 从干净状态开始，然后再选择性加载该世界的存档。
      */
-    private void resetInMemoryToDefaults() {
+    /** Apply empty in-memory workspace after durable new-project COMMITTED proof (C.2.1-R1). */
+    public void resetInMemoryToDefaults() {
         projectRevision++;
         com.director.ui.actor.pose.ActorAnimationEditingLifecycle.cancelTransientWork();
         actorEditContextRevision++;
