@@ -3714,5 +3714,8 @@
   "gui.director.actor.path.new_path": "New Path",
   "gui.director.actor.path.new_path_tip": "Activate the path tool and start drawing a fresh path draft",
   "gui.director.actor.path.locate_tip": "Focus this path in the Minecraft world (45° framing)",
-  "gui.director.actor.path.refs_fmt": "Referenced %d time(s) on timeline"
+  "gui.director.actor.path.refs_fmt": "Referenced %d time(s) on timeline",
+  "gui.director.actor.path.closed_loop": "Closed Loop",
+  "gui.director.actor.path.closed_loop_tip": "Connect the last waypoint smoothly back to the first to form a closed loop (requires at least 3 anchors; right-clicking near anchor 1 while drawing also snaps closed)",
+  "gui.director.actor.path.whole_path_selected_hint": "Whole path selected: drag the Gizmo arrows to translate all waypoints together"
 }

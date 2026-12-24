@@ -125,7 +125,8 @@ public final class ActorPathRenderer {
     private void renderStoredPath(VertexConsumerProvider consumers, Matrix4f matrix, Vec3d cameraPos,
                                   ActorPathDefinition path, boolean selected) {
         float a = selected ? LIB_PATH_A + 0.25f : LIB_PATH_A;
-        List<Vec3d> curve = ActorRouteSampler.sampleCurvePositions(path.getWaypoints(), path.getInterpolationMode());
+        List<Vec3d> curve = ActorRouteSampler.sampleCurvePositions(
+                path.getWaypoints(), path.getInterpolationMode(), path.isClosed());
         if (curve.size() >= 2) {
             renderPathLine(consumers, matrix, cameraPos, curve, LIB_PATH_R, LIB_PATH_G, LIB_PATH_B, a);
             if (selected) renderDirectionArrows(consumers, matrix, cameraPos, curve, LIB_PATH_R, LIB_PATH_G, LIB_PATH_B, a);
@@ -142,7 +143,8 @@ public final class ActorPathRenderer {
 
     private void renderInstanceRoute(VertexConsumerProvider consumers, Matrix4f matrix, Vec3d cameraPos,
                                      ActorRouteClip route) {
-        List<Vec3d> curve = ActorRouteSampler.sampleCurvePositions(route.getWaypoints(), route.getInterpolationMode());
+        List<Vec3d> curve = ActorRouteSampler.sampleCurvePositions(
+                route.getWaypoints(), route.getInterpolationMode(), route.isClosed());
         if (curve.size() >= 2) {
             renderPathLine(consumers, matrix, cameraPos, curve, DRAFT_PATH_R, DRAFT_PATH_G, DRAFT_PATH_B, 0.55f);
         }
@@ -152,22 +154,27 @@ public final class ActorPathRenderer {
                                  ActorPathController controller) {
         List<Vec3d> anchors = controller.getAnchorPositions();
         List<Vector3f> waypointVectors = controller.getWaypointVectors();
+        boolean closed = controller.isClosedPath();
+        boolean wholeSelected = controller.isWholePathSelected();
         List<Vec3d> curve = ActorRouteSampler.sampleCurvePositions(
-                waypointVectors, controller.getInterpolationMode());
+                waypointVectors, controller.getInterpolationMode(), closed);
 
         // Control polyline (chords) vs motion curve.
         if (anchors.size() >= 2) {
             renderPathLine(consumers, matrix, cameraPos, anchors, CONTROL_R, CONTROL_G, CONTROL_B, CONTROL_A);
         }
         if (curve.size() >= 2) {
-            renderPathLine(consumers, matrix, cameraPos, curve, DRAFT_PATH_R, DRAFT_PATH_G, DRAFT_PATH_B, DRAFT_PATH_A);
-            renderDirectionArrows(consumers, matrix, cameraPos, curve, DRAFT_PATH_R, DRAFT_PATH_G, DRAFT_PATH_B, DRAFT_PATH_A);
+            float pr = wholeSelected ? SELECTED_R : DRAFT_PATH_R;
+            float pg = wholeSelected ? SELECTED_G : DRAFT_PATH_G;
+            float pb = wholeSelected ? SELECTED_B : DRAFT_PATH_B;
+            renderPathLine(consumers, matrix, cameraPos, curve, pr, pg, pb, DRAFT_PATH_A);
+            renderDirectionArrows(consumers, matrix, cameraPos, curve, pr, pg, pb, DRAFT_PATH_A);
         }
 
         int selected = controller.getSelectedAnchorIndex();
         int hovered = controller.getHoveredAnchorIndex();
         for (int i = 0; i < anchors.size(); i++) {
-            boolean isSelected = i == selected;
+            boolean isSelected = wholeSelected || i == selected;
             boolean isHover = i == hovered && !isSelected;
             boolean end = i == 0 || i == anchors.size() - 1;
             float r = isSelected ? SELECTED_R : isHover ? HOVER_R : ANCHOR_R;

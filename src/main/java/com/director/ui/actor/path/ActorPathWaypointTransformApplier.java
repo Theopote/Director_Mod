@@ -36,6 +36,18 @@ final class ActorPathWaypointTransformApplier extends TransformApplier {
         if (!accepted || !controller.isAnchorDragCurrent() || delta == null || delta.lengthSquared() < 1.0e-12) {
             return;
         }
+        if (controller.isWholePathSelected()) {
+            if (!controller.translateAllAnchors(delta)) return;
+            Box currentBox = GizmoManager.get().getTargetBox();
+            Vec3d currentPivot = GizmoManager.get().getPivot();
+            if (currentBox != null) {
+                GizmoManager.get().setTargetBox(currentBox.offset(delta));
+            }
+            if (currentPivot != null) {
+                GizmoManager.get().setPivot(currentPivot.add(delta));
+            }
+            return;
+        }
         int index = controller.getSelectedAnchorIndex();
         if (index < 0) {
             return;

@@ -38,6 +38,8 @@ public final class ActorPathController {
     private static final double GIZMO_SYNC_EPSILON_SQ = 1.0e-8;
     private static final double GROUND_STROKE_MOVE_SQ = 0.04; // ~0.2 blocks → treat as drag not click
     private static final double INSERT_PREVIEW_PICK_RADIUS = 1.25;
+    private static final double CLOSE_LOOP_SNAP_RADIUS_SQ = 0.64; // ~0.8 blocks from anchor 0 -> snap-close loop
+    private static final long DOUBLE_CLICK_FINISH_MS = 350L;
     private static final com.director.actor.path.ActorCollisionDimensions GROUND_AUTHORING_DIMS =
             new com.director.actor.path.ActorCollisionDimensions(0.6, 1.8);
 
@@ -56,11 +58,15 @@ public final class ActorPathController {
     private boolean snapAnchorsToGround = true;
 
     private int selectedAnchorIndex = -1;
+    private boolean wholePathSelected = false;
     private int hoveredAnchorIndex = -1;
     private ActorPathAnchorInsert.Site insertPreview;
     private boolean insertArmed;
     private Vec3d lastGizmoPosition = null;
     private ActorRouteClip.InterpolationMode interpolationMode = ActorRouteClip.InterpolationMode.CATMULL_ROM;
+    private boolean closedPath = false;
+    private boolean lastEnterDown = false;
+    private long lastEmptyLeftClickMs = 0L;
 
     /** 正在编辑的库路径；null 表示正在绘制新路径 */
     private UUID editingLibraryPathId = null;
@@ -73,6 +79,7 @@ public final class ActorPathController {
     private com.director.ui.actor.edit.ActorGestureContext dragContext;
     private float dragTime;
     private int dragAnchorIndex;
+    private boolean dragWholePath;
     private ActorPathEditing.Target editingTarget;
     private com.director.actor.path.ActorPathLibrary editingLibrary;
     private boolean lastEscapeDown;
@@ -109,9 +116,64 @@ public final class ActorPathController {
     public float getCurveLengthBlocks() {
         if (pathPoints.size() < 2) return 0f;
         if (lengthCacheRevision == geometryRevision) return lengthCacheBlocks;
-        lengthCacheBlocks = ActorRouteSampler.computeCurveLength(getWaypointVectors(), interpolationMode);
+        lengthCacheBlocks = ActorRouteSampler.computeCurveLength(getWaypointVectors(), interpolationMode, isClosedPath());
         lengthCacheRevision = geometryRevision;
         return lengthCacheBlocks;
+    }
+
+    public boolean isClosedPath() {
+        return closedPath && pathPoints.size() >= 3;
+    }
+
+    public boolean canToggleClosedPath() {
+        return pathPoints.size() >= 3 && !isEditingLocked();
+    }
+
+    public void setClosedPath(boolean closed) {
+        boolean next = closed && pathPoints.size() >= 3;
+        if (next == this.closedPath || isEditingLocked()) return;
+        cancelAnchorDrag();
+        this.closedPath = next;
+        bumpGeometry();
+        if (!syncDraftToStorage()) {
+            reloadEditingSource();
+        }
+    }
+
+    public boolean isWholePathSelected() {
+        return wholePathSelected && !pathPoints.isEmpty();
+    }
+
+    /** 整体选中当前路径，在包围盒中心显示平移 Gizmo 以整体移动所有航点。 */
+    public void selectWholePath() {
+        if (pathPoints.isEmpty()) {
+            clearAnchorSelection();
+            return;
+        }
+        cancelAnchorDrag();
+        selectedAnchorIndex = -1;
+        wholePathSelected = true;
+        showGizmoForWholePath();
+    }
+
+    /** 整体平移所有航点（由 Gizmo 拖拽驱动，松手时合并为单条 Undo/Redo 命令）。 */
+    public boolean translateAllAnchors(Vec3d delta) {
+        if (delta == null || !Double.isFinite(delta.x) || !Double.isFinite(delta.y) || !Double.isFinite(delta.z)
+                || pathPoints.isEmpty() || isEditingLocked()) {
+            return false;
+        }
+        if (GizmoManager.get().isDraggingHandle() && !isAnchorDragCurrent()) return false;
+        if (delta.lengthSquared() < 1.0e-12) return true;
+        for (int i = 0; i < pathPoints.size(); i++) {
+            pathPoints.set(i, pathPoints.get(i).add(delta));
+        }
+        bumpGeometry();
+        drawing = !pathPoints.isEmpty();
+        if (anchorDragActive) {
+            anchorDragDirty = true;
+            return true;
+        }
+        return syncDraftToStorage();
     }
 
     public String editingPathDisplayName() {
@@ -144,7 +206,19 @@ public final class ActorPathController {
             client.player.sendMessage(net.minecraft.text.Text.literal(lastError), false);
         }
     }
-    private record StoredDraft(List<Vector3f> points, ActorRouteClip.InterpolationMode interpolation) {}
+    private static final class StoredDraft {
+        final List<Vector3f> points;
+        final ActorRouteClip.InterpolationMode interpolation;
+        boolean closed;
+        StoredDraft(List<Vector3f> points, ActorRouteClip.InterpolationMode interpolation) {
+            this.points = points;
+            this.interpolation = interpolation;
+        }
+        List<Vector3f> points() { return points; }
+        ActorRouteClip.InterpolationMode interpolation() { return interpolation; }
+        boolean closed() { return closed; }
+        StoredDraft withClosed(boolean value) { this.closed = value; return this; }
+    }
 
     private void saveLocalDraft() {
         if (draftFile == null) {
@@ -159,7 +233,7 @@ public final class ActorPathController {
                 memoryDrafts.remove(draftFile);
                 return;
             }
-            StoredDraft draft = new StoredDraft(getWaypointVectors(), interpolationMode);
+            StoredDraft draft = new StoredDraft(getWaypointVectors(), interpolationMode).withClosed(isClosedPath());
             validateDraftPoints(draft.points(), draft.interpolation());
             String json = new com.google.gson.Gson().toJson(draft);
             memoryDrafts.put(draftFile, draft);
@@ -194,6 +268,7 @@ public final class ActorPathController {
             validateDraftPoints(draft.points(), draft.interpolation());
             for (Vector3f point : draft.points()) pathPoints.add(new Vec3d(point.x, point.y, point.z));
             interpolationMode = draft.interpolation();
+            closedPath = draft.closed() && pathPoints.size() >= 3;
             drawing = !pathPoints.isEmpty();
             savedDraftJson = json;
             return drawing;
@@ -230,7 +305,7 @@ public final class ActorPathController {
     private net.minecraft.client.world.ClientWorld activeDraftWorld;
 
     private record SuspendedDraft(java.lang.ref.WeakReference<net.minecraft.client.world.ClientWorld> world,
-                                  List<Vec3d> points, ActorRouteClip.InterpolationMode interpolation) {}
+                                  List<Vec3d> points, ActorRouteClip.InterpolationMode interpolation, boolean closed) {}
 
     private ActorPathController() {
     }
@@ -249,6 +324,7 @@ public final class ActorPathController {
                 && suspendedDraft.world().get() == client.world) {
             pathPoints.addAll(suspendedDraft.points());
             interpolationMode = suspendedDraft.interpolation();
+            closedPath = suspendedDraft.closed() && pathPoints.size() >= 3;
             drawing = true;
         } else if (!loadLocalDraft()) {
             tryLoadSelectedRouteClip();
@@ -267,7 +343,7 @@ public final class ActorPathController {
         saveLocalDraft();
         if (active && editingTarget == null && !pathPoints.isEmpty() && activeDraftWorld != null) {
             suspendedDraft = new SuspendedDraft(new java.lang.ref.WeakReference<>(activeDraftWorld),
-                    List.copyOf(pathPoints), interpolationMode);
+                    List.copyOf(pathPoints), interpolationMode, isClosedPath());
         }
         active = false;
         activeDraftWorld = null;
@@ -322,13 +398,17 @@ public final class ActorPathController {
 
     boolean beginAnchorDrag() {
         if (com.director.export.video.VideoExportManager.getInstance().rejectDragDuringExport()) return false;
-        if (!active || isEditingLocked() || selectedAnchorIndex < 0 || selectedAnchorIndex >= pathPoints.size()) return false;
+        boolean whole = isWholePathSelected();
+        boolean single = selectedAnchorIndex >= 0 && selectedAnchorIndex < pathPoints.size();
+        if (!active || isEditingLocked() || (!whole && !single)) return false;
         dragModel = DirectorServices.get().containerTimeline().getTimelineModel();
         if (dragModel == null) return false;
         dragBeforePoints = List.copyOf(pathPoints);
         dragActorId = ActorSelectionHub.getSelectedActorId();
         dragContext=new com.director.ui.actor.edit.ActorGestureContext(dragModel);
-        dragTime = dragModel.getCurrentTime(); dragAnchorIndex = selectedAnchorIndex;
+        dragTime = dragModel.getCurrentTime();
+        dragAnchorIndex = selectedAnchorIndex;
+        dragWholePath = whole;
         editingLibrary = ActorPathLibraryManager.getInstance();
         anchorDragActive = true; anchorDragDirty = false;
         return true;
@@ -340,7 +420,9 @@ public final class ActorPathController {
                 && dragModel == DirectorServices.get().containerTimeline().getTimelineModel()
                 && dragTime == dragModel.getCurrentTime()
                 && java.util.Objects.equals(dragActorId, ActorSelectionHub.getSelectedActorId())
-                && dragAnchorIndex == selectedAnchorIndex && editingLibrary == ActorPathLibraryManager.getInstance()
+                && dragAnchorIndex == selectedAnchorIndex
+                && dragWholePath == wholePathSelected
+                && editingLibrary == ActorPathLibraryManager.getInstance()
                 && gm.isActive() && gm.getController() != null
                 && gm.getContext() != null && gm.getContext().getMode() == com.director.client.gizmo.GizmoMode.TRANSLATE
                 && gm.getController().getTransformApplier() instanceof ActorPathWaypointTransformApplier;
@@ -438,6 +520,8 @@ public final class ActorPathController {
         editingClip = null;
         lastError = "";
         interpolationMode = path.getInterpolationMode();
+        closedPath = path.isClosed();
+        wholePathSelected = false;
         pathPoints.clear();
         for (Vector3f point : path.getWaypoints()) {
             pathPoints.add(new Vec3d(point.x, point.y, point.z));
@@ -479,6 +563,8 @@ public final class ActorPathController {
         editingClip = routeClip;
         lastError = "";
         interpolationMode = routeClip.getInterpolationMode();
+        closedPath = routeClip.isClosed();
+        wholePathSelected = false;
         pathPoints.clear();
         for (Vector3f point : routeClip.getWaypoints()) {
             pathPoints.add(new Vec3d(point.x, point.y, point.z));
@@ -533,6 +619,15 @@ public final class ActorPathController {
             }
             return;
         }
+        boolean enterDown = (isKeyPressed(client, GLFW.GLFW_KEY_ENTER) || isKeyPressed(client, GLFW.GLFW_KEY_KP_ENTER))
+                && !DirectorServices.get().imgui().isPrimaryWindowTextInputActive();
+        boolean enterPressed = enterDown && !lastEnterDown;
+        lastEnterDown = enterDown;
+        if (enterPressed && drawing && editingTarget == null && pathPoints.size() >= 2 && !isEditingLocked()) {
+            finalizePath();
+            return;
+        }
+
         boolean draggingNow = GizmoManager.get().isDraggingHandle();
         if (anchorDragActive && (!draggingNow || !isAnchorDragCurrent())) cancelAnchorDrag();
         // Play/scrub invalidates Target.isCurrent — suspend instead of wiping the draft.
@@ -549,7 +644,7 @@ public final class ActorPathController {
             return;
         }
 
-        if (drawMode == DrawMode.ANCHOR && selectedAnchorIndex >= 0 && !draggingNow) {
+        if (drawMode == DrawMode.ANCHOR && (selectedAnchorIndex >= 0 || wholePathSelected) && !draggingNow) {
             syncGizmoToSelectedAnchor();
         }
 
@@ -658,7 +753,7 @@ public final class ActorPathController {
             if (editingLibraryPathId != null && !syncDraftToStorage() && editingTarget != null) return;
             String name = sourcePath != null ? sourcePath.getName()
                     : editingClip != null ? editingClip.getName() : "Actor route";
-            var wrapper = ActorPathEditing.attach(model, track, getWaypointVectors(), interpolationMode, name, editingLibraryPathId);
+            var wrapper = ActorPathEditing.attach(model, track, getWaypointVectors(), interpolationMode, name, editingLibraryPathId, isClosedPath());
             lastError = "";
             model.selectItem(wrapper, false);
             beginNewDraft();
@@ -761,29 +856,53 @@ public final class ActorPathController {
             return;
         }
 
-        // New drafts: left-click only selects anchors. Save via tool panel「保存到路径库」.
+        // New drafts: anchor > path segment (whole-path move) > empty space (single click deselects; double-click finishes).
         if (drawing && editingTarget == null) {
             int draftPick = pickNearestAnchor(ray.origin(), ray.direction());
             if (draftPick >= 0) {
+                lastEmptyLeftClickMs = 0L;
+                wholePathSelected = false;
                 selectedAnchorIndex = draftPick;
                 showGizmoForAnchor(draftPick);
+            } else if (pathPoints.size() >= 2 && isRayHittingCurrentPath(ray.origin(), ray.direction())) {
+                lastEmptyLeftClickMs = 0L;
+                selectWholePath();
             } else {
+                long now = System.currentTimeMillis();
+                if (pathPoints.size() >= 2 && lastEmptyLeftClickMs > 0L && (now - lastEmptyLeftClickMs) <= DOUBLE_CLICK_FINISH_MS) {
+                    lastEmptyLeftClickMs = 0L;
+                    finalizePath();
+                    return;
+                }
+                lastEmptyLeftClickMs = now;
                 clearAnchorSelection();
             }
             return;
         }
 
-        UUID pickedPath = pickLibraryPath(ray.origin(), ray.direction());
-        if (pickedPath != null && !pickedPath.equals(editingLibraryPathId)) { loadPathForEditing(pickedPath); return; }
+        // Editing existing path: anchor > current path segment (whole-path move) > other library path (whole-path select) > empty space deselect.
         int picked = pickNearestAnchor(ray.origin(), ray.direction());
         if (picked >= 0) {
+            wholePathSelected = false;
             selectedAnchorIndex = picked;
             showGizmoForAnchor(picked);
             return;
         }
+        if (pathPoints.size() >= 2 && isRayHittingCurrentPath(ray.origin(), ray.direction())) {
+            selectWholePath();
+            return;
+        }
+        UUID pickedPath = pickLibraryPath(ray.origin(), ray.direction());
+        if (pickedPath != null && !pickedPath.equals(editingLibraryPathId)) {
+            loadPathForEditing(pickedPath);
+            if (pickedPath.equals(editingLibraryPathId)) {
+                selectWholePath();
+            }
+            return;
+        }
 
         // Existing library/route target: changes are already committed via syncDraftToStorage;
-        // clicking empty space simply clears anchor Gizmo selection instead of re-loading anchor 0.
+        // clicking empty space simply clears anchor/whole-path Gizmo selection instead of re-loading anchor 0.
         clearAnchorSelection();
     }
 
@@ -801,6 +920,18 @@ public final class ActorPathController {
         }
 
         Vec3d pos = maybeSnapToGround(hit.getPos());
+        // 磁吸闭合：画满 3 个点后右键点击起点锚点附近自动闭合路径并保存
+        if (pathPoints.size() >= 3 && !isClosedPath()
+                && pos.squaredDistanceTo(pathPoints.getFirst()) <= CLOSE_LOOP_SNAP_RADIUS_SQ) {
+            closedPath = true;
+            bumpGeometry();
+            if (editingTarget == null) {
+                finalizePath();
+            } else {
+                syncDraftToStorage();
+            }
+            return;
+        }
         if (!pathPoints.isEmpty()) {
             Vec3d last = pathPoints.getLast();
             if (last.squaredDistanceTo(pos) < MIN_SAMPLE_DISTANCE_SQ) {
@@ -811,6 +942,7 @@ public final class ActorPathController {
         pathPoints.add(pos);
         bumpGeometry();
         drawing = true;
+        wholePathSelected = false;
         selectedAnchorIndex = pathPoints.size() - 1;
         showGizmoForAnchor(selectedAnchorIndex);
         syncDraftToStorage();
@@ -818,9 +950,11 @@ public final class ActorPathController {
 
     private void updateGroundDraw(MinecraftClient client, boolean leftDown, boolean rightDown) {
         if (rightDown && !lastRightMouseDown) {
-            // 右键仅取消当前正在拖拽的这一笔，绝不静默清空已画好的整条路径；需要新路径请点「新建路径」或按 Esc。
+            // 贴地绘制：拖拽中按右键取消当前这一笔；空闲态按右键直接完成并保存当前草稿！
             if (groundStroke.isActive()) {
                 cancelGroundStroke();
+            } else if (editingTarget == null && pathPoints.size() >= 2 && !isEditingLocked()) {
+                finalizePath();
             }
             return;
         }
@@ -955,7 +1089,7 @@ public final class ActorPathController {
                 id = editingLibraryPathId;
             } else {
                 var created = ActorPathEditing.saveNew(model, ActorPathLibraryManager.getInstance(),
-                        getWaypointVectors(), interpolationMode, librarySaver());
+                        getWaypointVectors(), interpolationMode, isClosedPath(), librarySaver());
                 id = created.getId();
             }
             beginNewDraft();
@@ -970,7 +1104,8 @@ public final class ActorPathController {
     private void beginNewDraft() {
         cancelAnchorDrag();
         cancelGroundStroke();
-        pathPoints.clear(); drawing = false; selectedAnchorIndex = -1; hoveredAnchorIndex = -1;
+        pathPoints.clear(); drawing = false; selectedAnchorIndex = -1; wholePathSelected = false; hoveredAnchorIndex = -1;
+        closedPath = false; lastEmptyLeftClickMs = 0L;
         insertArmed = false; insertPreview = null;
         editingLibraryPathId = null; editingClip = null; editingTarget = null; editingLibrary = null;
         bumpGeometry();
@@ -1008,6 +1143,9 @@ public final class ActorPathController {
             return;
         }
         pathPoints.remove(selectedAnchorIndex);
+        if (pathPoints.size() < 3) {
+            closedPath = false;
+        }
         bumpGeometry();
         if (pathPoints.isEmpty()) {
             drawing = false;
@@ -1027,7 +1165,7 @@ public final class ActorPathController {
         if (isEditingLocked()) { reloadEditingSource(); return false; }
         if (editingTarget == null) return true; // Unsaved paths remain local drafts.
         try {
-            if (!isTargetCurrent() || !editingTarget.commit(getWaypointVectors(), interpolationMode)) {
+            if (!isTargetCurrent() || !editingTarget.commit(getWaypointVectors(), interpolationMode, isClosedPath())) {
                 reloadEditingSource(); return false;
             }
             captureEditingTarget();
@@ -1075,6 +1213,7 @@ public final class ActorPathController {
             captureEditingTarget();
             var points = editingClip != null ? editingClip.getWaypoints() : Objects.requireNonNull(ActorPathLibraryManager.getPath(editingLibraryPathId)).getWaypoints();
             interpolationMode = editingClip != null ? editingClip.getInterpolationMode() : Objects.requireNonNull(ActorPathLibraryManager.getPath(editingLibraryPathId)).getInterpolationMode();
+            closedPath = editingClip != null ? editingClip.isClosed() : Objects.requireNonNull(ActorPathLibraryManager.getPath(editingLibraryPathId)).isClosed();
             pathPoints.clear();
             for (var point : points) pathPoints.add(new Vec3d(point.x, point.y, point.z));
             bumpGeometry();
@@ -1119,6 +1258,8 @@ public final class ActorPathController {
             editingClip = routeClip;
             editingLibraryPathId = null;
             interpolationMode = routeClip.getInterpolationMode();
+            closedPath = routeClip.isClosed();
+            wholePathSelected = false;
             pathPoints.clear();
             for (Vector3f point : routeClip.getWaypoints()) {
                 pathPoints.add(new Vec3d(point.x, point.y, point.z));
@@ -1133,11 +1274,32 @@ public final class ActorPathController {
         }
     }
 
+    private boolean isRayHittingCurrentPath(Vec3d origin, Vec3d direction) {
+        if (pathPoints.size() < 2) return false;
+        var curve = ActorRouteSampler.sampleCurvePositions(getWaypointVectors(), interpolationMode, isClosedPath());
+        for (int i = 1; i < curve.size(); i++) {
+            var a = curve.get(i - 1);
+            var b = curve.get(i);
+            double length = a.distanceTo(b);
+            int steps = Math.max(1, Math.min(2048, (int) Math.ceil(length / .15)));
+            for (int n = 0; n <= steps; n++) {
+                var point = a.lerp(b, (double) n / steps);
+                double t = point.subtract(origin).dotProduct(direction);
+                if (t < 0) continue;
+                double distance = origin.add(direction.multiply(t)).distanceTo(point);
+                double radius = .25 + Math.min(.6, t * .006);
+                if (distance <= radius) return true;
+            }
+        }
+        return false;
+    }
+
     private UUID pickLibraryPath(Vec3d origin, Vec3d direction) {
         UUID best = null; double nearest = Double.POSITIVE_INFINITY;
         for (var path : ActorPathLibraryManager.getAllPaths()) {
             if (!path.isVisible() || path.isLocked()) continue;
-            var curve = com.director.timeline.playback.entity.ActorRouteSampler.sampleCurvePositions(path.getWaypoints(), path.getInterpolationMode());
+            var curve = com.director.timeline.playback.entity.ActorRouteSampler.sampleCurvePositions(
+                    path.getWaypoints(), path.getInterpolationMode(), path.isClosed());
             for (int i = 1; i < curve.size(); i++) {
                 var a = curve.get(i - 1); var b = curve.get(i); double length = a.distanceTo(b);
                 int steps = Math.max(1, Math.min(2048, (int)Math.ceil(length / .15)));
@@ -1178,6 +1340,36 @@ public final class ActorPathController {
         return bestIndex;
     }
 
+    private Vec3d pathBoundingCenter() {
+        if (pathPoints.isEmpty()) return null;
+        double minX = Double.POSITIVE_INFINITY, minY = Double.POSITIVE_INFINITY, minZ = Double.POSITIVE_INFINITY;
+        double maxX = Double.NEGATIVE_INFINITY, maxY = Double.NEGATIVE_INFINITY, maxZ = Double.NEGATIVE_INFINITY;
+        for (Vec3d p : pathPoints) {
+            if (p.x < minX) minX = p.x;
+            if (p.y < minY) minY = p.y;
+            if (p.z < minZ) minZ = p.z;
+            if (p.x > maxX) maxX = p.x;
+            if (p.y > maxY) maxY = p.y;
+            if (p.z > maxZ) maxZ = p.z;
+        }
+        return new Vec3d((minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5);
+    }
+
+    private void showGizmoForWholePath() {
+        Vec3d pos = pathBoundingCenter();
+        if (pos == null) return;
+        Box box = anchorBox(pos);
+        GizmoManager.get().activate(GizmoType.TRANSFORM, box, pos);
+        if (GizmoManager.get().getContext() != null)
+            GizmoManager.get().getContext().setMode(com.director.client.gizmo.GizmoMode.TRANSLATE);
+        lastGizmoPosition = pos;
+        GizmoInteractionController controller = GizmoManager.get().getController();
+        if (controller != null) {
+            controller.setRotationHandles(Collections.emptyList());
+            controller.setTransformApplier(new ActorPathWaypointTransformApplier(this));
+        }
+    }
+
     private void showGizmoForAnchor(int index) {
         Vec3d pos = getAnchorPosition(index);
         if (pos == null) {
@@ -1196,15 +1388,14 @@ public final class ActorPathController {
     }
 
     private void syncGizmoToSelectedAnchor() {
-        if (selectedAnchorIndex < 0) {
-            return;
-        }
-        Vec3d pos = getAnchorPosition(selectedAnchorIndex);
+        Vec3d pos = wholePathSelected ? pathBoundingCenter()
+                : (selectedAnchorIndex >= 0 ? getAnchorPosition(selectedAnchorIndex) : null);
         if (pos == null) {
             return;
         }
         if (!GizmoManager.get().isActive()) {
-            showGizmoForAnchor(selectedAnchorIndex);
+            if (wholePathSelected) showGizmoForWholePath();
+            else showGizmoForAnchor(selectedAnchorIndex);
             return;
         }
         if (GizmoManager.get().getContext() != null)
@@ -1223,6 +1414,7 @@ public final class ActorPathController {
 
     private void clearAnchorSelection() {
         selectedAnchorIndex = -1;
+        wholePathSelected = false;
         lastGizmoPosition = null;
         if (GizmoManager.get().isActive()
                 && GizmoManager.get().getController() != null
@@ -1233,6 +1425,7 @@ public final class ActorPathController {
 
     private void clearGizmo() {
         selectedAnchorIndex = -1;
+        wholePathSelected = false;
         lastGizmoPosition = null;
         if (GizmoManager.get().isActive() && GizmoManager.get().getController() != null
                 && GizmoManager.get().getController().getTransformApplier() instanceof ActorPathWaypointTransformApplier) {
@@ -1245,6 +1438,7 @@ public final class ActorPathController {
         pathPoints.clear();
         drawing = false;
         selectedAnchorIndex = -1;
+        wholePathSelected = false;
         hoveredAnchorIndex = -1;
         insertArmed = false;
         insertPreview = null;
@@ -1252,6 +1446,7 @@ public final class ActorPathController {
         editingClip = null;
         editingTarget = null; editingLibrary = null;
         interpolationMode = ActorRouteClip.InterpolationMode.CATMULL_ROM;
+        closedPath = false;
         drawMode = DrawMode.ANCHOR;
         bumpGeometry();
         resetTransientInputState();
@@ -1263,6 +1458,8 @@ public final class ActorPathController {
         lastRightMouseDown = false;
         lastDeleteDown = false;
         lastEscapeDown = false;
+        lastEnterDown = false;
+        lastEmptyLeftClickMs = 0L;
         if (groundStroke.isActive()) groundStroke.cancel(pathPoints);
         hoveredAnchorIndex = -1;
         insertArmed = false;

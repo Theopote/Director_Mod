@@ -3714,5 +3714,8 @@
   "gui.director.actor.path.new_path": "新建路径",
   "gui.director.actor.path.new_path_tip": "激活路径工具并开始绘制一条全新的路径草稿",
   "gui.director.actor.path.locate_tip": "在世界中定位此路径（45° 俯瞰取景）",
-  "gui.director.actor.path.refs_fmt": "已被时间线引用 %d 次"
+  "gui.director.actor.path.refs_fmt": "已被时间线引用 %d 次",
+  "gui.director.actor.path.closed_loop": "闭合路径",
+  "gui.director.actor.path.closed_loop_tip": "将末点平滑连接回起点形成封闭环路（至少需要 3 个锚点；锚点绘制时右键起点也可自动闭合）",
+  "gui.director.actor.path.whole_path_selected_hint": "已整体选中路径：拖动 Gizmo 箭头可整体平移所有航点"
 }

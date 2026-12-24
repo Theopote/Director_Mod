@@ -30,6 +30,12 @@ public final class ActorRouteSampler {
     public record SegmentSample(Vec3d position, int segmentIndex, float arcFromStart) {}
 
     public static List<Vec3d> sampleCurvePositions(List<Vector3f> waypoints, ActorRouteClip.InterpolationMode mode) {
+        return sampleCurvePositions(waypoints, mode, false);
+    }
+
+    public static List<Vec3d> sampleCurvePositions(List<Vector3f> waypoints,
+                                                   ActorRouteClip.InterpolationMode mode,
+                                                   boolean closed) {
         if (waypoints == null || waypoints.isEmpty()) {
             return List.of();
         }
@@ -38,11 +44,12 @@ public final class ActorRouteSampler {
             return List.of(new Vec3d(p.x, p.y, p.z));
         }
 
+        boolean isClosed = closed && waypoints.size() >= 3;
         ActorRouteClip.InterpolationMode resolved = mode != null ? mode : ActorRouteClip.InterpolationMode.LINEAR;
         return switch (resolved) {
-            case LINEAR -> sampleLinearPolyline(waypoints);
-            case SMOOTH -> sampleSmoothPolyline(waypoints);
-            case CATMULL_ROM -> sampleCatmullRomSpline(waypoints);
+            case LINEAR -> sampleLinearPolyline(waypoints, isClosed);
+            case SMOOTH -> sampleSmoothPolyline(waypoints, isClosed);
+            case CATMULL_ROM -> sampleCatmullRomSpline(waypoints, isClosed);
         };
     }
 
@@ -122,7 +129,13 @@ public final class ActorRouteSampler {
     }
 
     public static float computeCurveLength(List<Vector3f> waypoints, ActorRouteClip.InterpolationMode mode) {
-        List<Vec3d> curve = sampleCurvePositions(waypoints, mode);
+        return computeCurveLength(waypoints, mode, false);
+    }
+
+    public static float computeCurveLength(List<Vector3f> waypoints,
+                                           ActorRouteClip.InterpolationMode mode,
+                                           boolean closed) {
+        List<Vec3d> curve = sampleCurvePositions(waypoints, mode, closed);
         float total = 0.0f;
         for (int i = 0; i < curve.size() - 1; i++) {
             total += (float) curve.get(i).distanceTo(curve.get(i + 1));
@@ -187,20 +200,20 @@ public final class ActorRouteSampler {
         return new RouteSample(toVector3f(last), dir);
     }
 
-    private record Curve(List<Vec3d> controls,ActorRouteClip.InterpolationMode mode,List<Vec3d> points,float length) {}
+    private record Curve(List<Vec3d> controls,ActorRouteClip.InterpolationMode mode,boolean closed,List<Vec3d> points,float length) {}
     private static final java.util.Map<ActorRouteClip,Curve> CURVES=new java.util.WeakHashMap<>();
     private static synchronized Curve curve(ActorRouteClip clip) {
-        var controls=clip.getWaypoints();var mode=clip.getInterpolationMode();var cached=CURVES.get(clip);
-        boolean same=cached!=null && cached.mode()==mode && cached.controls().size()==controls.size();
+        var controls=clip.getWaypoints();var mode=clip.getInterpolationMode();boolean closed=clip.isClosed();var cached=CURVES.get(clip);
+        boolean same=cached!=null && cached.mode()==mode && cached.closed()==closed && cached.controls().size()==controls.size();
         if(same) for(int i=0;i<controls.size();i++) {
             var a=controls.get(i);var b=cached.controls().get(i);
             if(a.x!=b.x || a.y!=b.y || a.z!=b.z) { same=false;break; }
         }
         if(same) return cached;
         var snapshot=controls.stream().map(p->new Vec3d(p.x,p.y,p.z)).toList();
-        var points=List.copyOf(sampleCurvePositions(controls,mode));float length=0;
+        var points=List.copyOf(sampleCurvePositions(controls,mode,closed));float length=0;
         for(int i=1;i<points.size();i++) length+=(float)points.get(i-1).distanceTo(points.get(i));
-        var result=new Curve(snapshot,mode,points,length);CURVES.put(clip,result);return result;
+        var result=new Curve(snapshot,mode,closed,points,length);CURVES.put(clip,result);return result;
     }
     public static float lengthOf(ActorRouteClip clip) { return curve(clip).length(); }
     public static List<Vec3d> curveOf(ActorRouteClip clip) { return curve(clip).points(); }
@@ -214,25 +227,33 @@ public final class ActorRouteSampler {
         var fallback=sampleOnCurve(cached.points(),distance).direction();
         if(!Float.isFinite(distance) || length<=1e-6f) return fallback;
         float at=Math.clamp(distance,0f,length),window=Math.min(.15f,length*.05f);
-        var before=sampleOnCurve(cached.points(),Math.max(0,at-window)).position();
-        var after=sampleOnCurve(cached.points(),Math.min(length,at+window)).position();
+        float dBefore=cached.closed() ? ((at - window) % length + length) % length : Math.max(0,at-window);
+        float dAfter=cached.closed() ? ((at + window) % length + length) % length : Math.min(length,at+window);
+        var before=sampleOnCurve(cached.points(),dBefore).position();
+        var after=sampleOnCurve(cached.points(),dAfter).position();
         var tangent=after.sub(before);
         return tangent.lengthSquared()>1e-10f?tangent.normalize():fallback;
     }
 
-    private static List<Vec3d> sampleLinearPolyline(List<Vector3f> waypoints) {
-        List<Vec3d> result = new ArrayList<>(waypoints.size());
+    private static List<Vec3d> sampleLinearPolyline(List<Vector3f> waypoints, boolean closed) {
+        List<Vec3d> result = new ArrayList<>(waypoints.size() + (closed ? 1 : 0));
         for (Vector3f point : waypoints) {
             result.add(new Vec3d(point.x, point.y, point.z));
+        }
+        if (closed && !waypoints.isEmpty()) {
+            Vector3f first = waypoints.getFirst();
+            result.add(new Vec3d(first.x, first.y, first.z));
         }
         return result;
     }
 
-    private static List<Vec3d> sampleSmoothPolyline(List<Vector3f> waypoints) {
+    private static List<Vec3d> sampleSmoothPolyline(List<Vector3f> waypoints, boolean closed) {
         List<Vec3d> result = new ArrayList<>();
-        for (int i = 0; i < waypoints.size() - 1; i++) {
+        int n = waypoints.size();
+        int segCount = closed ? n : (n - 1);
+        for (int i = 0; i < segCount; i++) {
             Vector3f from = waypoints.get(i);
-            Vector3f to = waypoints.get(i + 1);
+            Vector3f to = waypoints.get((i + 1) % n);
             int density = samplesForSegment(from.distance(to), 0f);
             // Include both t=0 and t=1; skip only the duplicate start on later segments.
             for (int s = 0; s <= density; s++) {
@@ -251,13 +272,15 @@ public final class ActorRouteSampler {
         return result;
     }
 
-    private static List<Vec3d> sampleCatmullRomSpline(List<Vector3f> waypoints) {
+    private static List<Vec3d> sampleCatmullRomSpline(List<Vector3f> waypoints, boolean closed) {
         List<Vec3d> result = new ArrayList<>();
-        for (int i = 0; i < waypoints.size() - 1; i++) {
-            Vector3f p0 = waypoints.get(Math.max(0, i - 1));
+        int n = waypoints.size();
+        int segCount = closed ? n : (n - 1);
+        for (int i = 0; i < segCount; i++) {
+            Vector3f p0 = closed ? waypoints.get((i - 1 + n) % n) : waypoints.get(Math.max(0, i - 1));
             Vector3f p1 = waypoints.get(i);
-            Vector3f p2 = waypoints.get(i + 1);
-            Vector3f p3 = waypoints.get(Math.min(waypoints.size() - 1, i + 2));
+            Vector3f p2 = closed ? waypoints.get((i + 1) % n) : waypoints.get(i + 1);
+            Vector3f p3 = closed ? waypoints.get((i + 2) % n) : waypoints.get(Math.min(n - 1, i + 2));
             float chord = p1.distance(p2);
             float bend = maxChordDeviation(p0, p1, p2, p3);
             int density = samplesForSegment(chord, bend);

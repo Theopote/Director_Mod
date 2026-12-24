@@ -30,6 +30,7 @@ public final class ActorRouteClip extends EntityClip {
     }
     private final List<Vector3f> waypoints = new ArrayList<>();
     private InterpolationMode interpolationMode = InterpolationMode.LINEAR;
+    private boolean closed = false;
     private LoopMode loopMode = LoopMode.ONCE;
     private boolean smoothTravel;
     public boolean isSmoothTravel() { return smoothTravel; }
@@ -129,6 +130,20 @@ public final class ActorRouteClip extends EntityClip {
         refreshTerrain();
         this.interpolationMode = interpolationMode != null ? interpolationMode : InterpolationMode.LINEAR;
         samplingChanged();
+    }
+
+    public boolean isClosed() {
+        var source = sourcePath();
+        boolean raw = source == null ? closed : source.isClosed();
+        return raw && getWaypoints().size() >= 3;
+    }
+
+    public void setClosed(boolean closed) {
+        if (this.closed != closed) {
+            refreshTerrain();
+            this.closed = closed;
+            samplingChanged();
+        }
     }
 
     public LoopMode getLoopMode() {

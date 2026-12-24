@@ -40,15 +40,25 @@ public final class ActorPathGroundProjection {
 
     public static Result project(List<Vector3f> source, ActorRouteClip.InterpolationMode mode,
                                  GroundRoute.Terrain terrain) {
-        return project(source, mode, terrain, DEFAULT_ANCHOR_SPACING, DEFAULT_MAX_ANCHORS);
+        return project(source, mode, false, terrain, DEFAULT_ANCHOR_SPACING, DEFAULT_MAX_ANCHORS);
+    }
+
+    public static Result project(List<Vector3f> source, ActorRouteClip.InterpolationMode mode,
+                                 boolean closed, GroundRoute.Terrain terrain) {
+        return project(source, mode, closed, terrain, DEFAULT_ANCHOR_SPACING, DEFAULT_MAX_ANCHORS);
     }
 
     public static Result project(List<Vector3f> source, ActorRouteClip.InterpolationMode mode,
                                  GroundRoute.Terrain terrain, double anchorSpacing, int maxAnchors) {
+        return project(source, mode, false, terrain, anchorSpacing, maxAnchors);
+    }
+
+    public static Result project(List<Vector3f> source, ActorRouteClip.InterpolationMode mode,
+                                 boolean closed, GroundRoute.Terrain terrain, double anchorSpacing, int maxAnchors) {
         if (terrain == null) throw new IllegalArgumentException("地形查询不可用");
         if (source == null || source.size() < 2)
             return new Result(List.of(), projectMessage("project_too_few_anchors", "路径至少需要两个锚点"), true);
-        List<Vec3d> curve = ActorRouteSampler.sampleCurvePositions(source, mode);
+        List<Vec3d> curve = ActorRouteSampler.sampleCurvePositions(source, mode, closed);
         if (curve.size() < 2)
             return new Result(List.of(), projectMessage("project_sample_invalid", "路径采样无效"), true);
         GroundRoute ground = GroundRoute.compile(curve, terrain);

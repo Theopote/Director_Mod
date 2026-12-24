@@ -431,11 +431,20 @@ public final class ActorPathLibraryPanel {
             candidate = baseName + " " + suffix++;
         }
         String name = candidate;
+        UUID[] createdId = {null};
         if (edit(model -> {
             var copy = ActorPathEditing.duplicate(model, viewLibrary, source, name, ActorPathController.librarySaver());
             selectedPathId = copy.getId();
+            createdId[0] = copy.getId();
         })) {
             lastError = "";
+            // 复制后自动加载并整体选中新副本，弹出整条路径平移 Gizmo 方便立即移开重叠路径
+            if (createdId[0] != null) {
+                String openErr = openLibraryPath(createdId[0]);
+                if (openErr.isEmpty()) {
+                    ActorPathController.getInstance().selectWholePath();
+                }
+            }
         }
     }
 
@@ -444,6 +453,9 @@ public final class ActorPathLibraryPanel {
         var root = new com.google.gson.JsonObject();
         root.addProperty("name", path.getName());
         root.addProperty("interpolation", path.getInterpolationMode().name());
+        if (path.isClosed()) {
+            root.addProperty("closed", true);
+        }
         var pts = new com.google.gson.JsonArray();
         for (var p : path.getWaypoints()) {
             var arr = new com.google.gson.JsonArray();
@@ -481,9 +493,10 @@ public final class ActorPathLibraryPanel {
                 } catch (IllegalArgumentException ignored) {}
             }
             var importMode = mode;
+            boolean importClosed = root.has("closed") && root.get("closed").getAsBoolean();
             String importName = candidate;
             if (edit(model -> {
-                var created = ActorPathEditing.saveNew(model, viewLibrary, importName, pts, importMode,
+                var created = ActorPathEditing.saveNew(model, viewLibrary, importName, pts, importMode, importClosed,
                         ActorPathController.librarySaver());
                 selectedPathId = created.getId();
             })) {

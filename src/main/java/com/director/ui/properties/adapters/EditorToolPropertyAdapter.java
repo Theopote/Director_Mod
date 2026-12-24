@@ -572,6 +572,19 @@ public final class EditorToolPropertyAdapter implements IPropertyAdapter<EditorT
                     interpolation, ActorPropertyAdapterI18n.routeInterpolationLabels())) {
                 controller.setInterpolationMode(modes[Math.max(0, Math.min(interpolation.get(), modes.length - 1))]);
             }
+            ImGui.beginDisabled(!controller.canToggleClosedPath());
+            imgui.type.ImBoolean closed = new imgui.type.ImBoolean(controller.isClosedPath());
+            if (ImGui.checkbox(ActorPropertyAdapterI18n.tr("gui.director.actor.path.closed_loop")
+                    + "##actorPathClosed", closed)) {
+                controller.setClosedPath(closed.get());
+            }
+            if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                ImGui.setTooltip(ActorPropertyAdapterI18n.tr("gui.director.actor.path.closed_loop_tip"));
+            }
+            ImGui.endDisabled();
+            if (controller.isWholePathSelected()) {
+                ImGui.textDisabled(ActorPropertyAdapterI18n.tr("gui.director.actor.path.whole_path_selected_hint"));
+            }
             float half = Math.max(1f, (ImGui.getContentRegionAvailX() - ImGui.getStyle().getItemSpacingX()) * 0.5f);
             ImGui.beginDisabled(!controller.canInsertAnchor());
             if (ImGui.button(ActorPropertyAdapterI18n.tr("gui.director.actor.path.insert_anchor")

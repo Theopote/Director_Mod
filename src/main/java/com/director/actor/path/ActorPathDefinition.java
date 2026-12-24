@@ -17,6 +17,7 @@ public final class ActorPathDefinition {
     private String name;
     private final List<Vector3f> waypoints = new ArrayList<>();
     private ActorRouteClip.InterpolationMode interpolationMode = ActorRouteClip.InterpolationMode.CATMULL_ROM;
+    private boolean closed = false;
     private boolean locked = false;
     private boolean visible = true;
     private transient ActorPathLibrary library;
@@ -62,7 +63,22 @@ public final class ActorPathDefinition {
                 }
             }
         }
+        if (waypoints.size() < 3) {
+            closed = false;
+        }
         geometryChanged();
+    }
+
+    public boolean isClosed() {
+        return closed && waypoints.size() >= 3;
+    }
+
+    public void setClosed(boolean closed) {
+        boolean next = closed && waypoints.size() >= 3;
+        if (this.closed != next) {
+            this.closed = next;
+            geometryChanged();
+        }
     }
 
     public ActorRouteClip.InterpolationMode getInterpolationMode() {
@@ -96,6 +112,7 @@ public final class ActorPathDefinition {
         ActorPathDefinition copy = new ActorPathDefinition(id, name);
         copy.setWaypoints(waypoints);
         copy.setInterpolationMode(interpolationMode);
+        copy.setClosed(closed);
         copy.setLocked(locked);
         copy.setVisible(visible);
         return copy;

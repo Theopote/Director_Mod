@@ -131,6 +131,9 @@ public final class ActorPathPersistence {
         obj.addProperty("id", path.getId().toString());
         obj.addProperty("name", path.getName());
         obj.addProperty("interpolation", path.getInterpolationMode().name());
+        if (path.isClosed()) {
+            obj.addProperty("closed", true);
+        }
         obj.addProperty("locked", path.isLocked());
         obj.addProperty("visible", path.isVisible());
         JsonArray waypoints = new JsonArray();
@@ -176,6 +179,9 @@ public final class ActorPathPersistence {
             }
         }
         path.setWaypoints(waypoints);
+        if (obj.has("closed")) {
+            path.setClosed(obj.get("closed").getAsBoolean());
+        }
         return path;
     }
 

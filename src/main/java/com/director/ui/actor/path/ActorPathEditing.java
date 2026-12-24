@@ -13,17 +13,32 @@ import java.util.*;
 /** Path geometry transactions. Library definitions and route instances are separate targets. */
 public final class ActorPathEditing {
     private ActorPathEditing() {}
-    public record Geometry(List<Vector3f> points, ActorRouteClip.InterpolationMode mode) {
+    public record Geometry(List<Vector3f> points, ActorRouteClip.InterpolationMode mode, boolean closed) {
+        public Geometry(List<Vector3f> points, ActorRouteClip.InterpolationMode mode) {
+            this(points, mode, false);
+        }
         public Geometry {
             if (points == null || mode == null || points.size() < 2 || points.size() > 2048
                     || points.stream().anyMatch(point -> point == null || !point.isFinite()))
                 throw new IllegalArgumentException("路径需要 2–2048 个有效锚点");
             points = points.stream().map(Vector3f::new).toList();
+            closed = closed && points.size() >= 3;
         }
-        public void apply(ActorPathDefinition path) { path.setWaypoints(points); path.setInterpolationMode(mode); }
-        public void apply(ActorRouteClip route) { route.setWaypoints(points); route.setInterpolationMode(mode); }
+        public void apply(ActorPathDefinition path) {
+            path.setWaypoints(points);
+            path.setInterpolationMode(mode);
+            path.setClosed(closed);
+        }
+        public void apply(ActorRouteClip route) {
+            route.setWaypoints(points);
+            route.setInterpolationMode(mode);
+            route.setClosed(closed);
+        }
         public boolean matches(List<Vector3f> current, ActorRouteClip.InterpolationMode currentMode) {
             return mode == currentMode && points.equals(current);
+        }
+        public boolean matches(List<Vector3f> current, ActorRouteClip.InterpolationMode currentMode, boolean currentClosed) {
+            return mode == currentMode && closed == (currentClosed && current.size() >= 3) && points.equals(current);
         }
     }
 
@@ -54,8 +69,8 @@ public final class ActorPathEditing {
             this.owner = owner; this.route = route; this.library = library; this.path = path; this.save = save;
             payload = owner == null ? null : owner.getActorTrackPayload();
             actorId = payload == null || payload.getActorRef() == null ? null : payload.getActorRef().getActorId();
-            before = route == null ? new Geometry(path.getWaypoints(), path.getInterpolationMode())
-                    : new Geometry(route.getWaypoints(), route.getInterpolationMode());
+            before = route == null ? new Geometry(path.getWaypoints(), path.getInterpolationMode(), path.isClosed())
+                    : new Geometry(route.getWaypoints(), route.getInterpolationMode(), route.isClosed());
             start = route == null ? 0 : route.getStartTime(); end = route == null ? 0 : route.getEndTime();
             speed = route == null ? 0 : route.getSpeed(); loop = route == null ? null : route.getLoopMode();
             align = route != null && route.isAlignRotationToRoute();
@@ -73,10 +88,10 @@ public final class ActorPathEditing {
         public boolean isCurrent() {
             if (!context.isCurrent(model) || model.isPlaying() || model.isScrubbing() || !Float.isFinite(time) || time < 0 || Float.compare(time, model.getCurrentTime()) != 0) return false;
             if (route == null) return library.get(path.getId()) == path && !path.isLocked()
-                    && before.matches(path.getWaypoints(), path.getInterpolationMode());
+                    && before.matches(path.getWaypoints(), path.getInterpolationMode(), path.isClosed());
             return validOwner(model, owner, payload, actorId) && payload.getClips().contains(route) && !route.isMuted()
                     && route.getTimelineClip() != null && owner.getClips().contains(route.getTimelineClip())
-                    && before.matches(route.getWaypoints(), route.getInterpolationMode())
+                    && before.matches(route.getWaypoints(), route.getInterpolationMode(), route.isClosed())
                     && start == route.getStartTime() && end == route.getEndTime() && speed == route.getSpeed()
                     && loop == route.getLoopMode() && align == route.isAlignRotationToRoute() && smoothTravel == route.isSmoothTravel() && turnDuration==route.getEndpointTurnDuration()
                     && jumpStart == route.getJumpStart() && jumpDuration == route.getJumpDuration()
@@ -85,8 +100,11 @@ public final class ActorPathEditing {
                     && Objects.equals(sourceLength, route.getStoredSourceLength());
         }
         public boolean commit(List<Vector3f> points, ActorRouteClip.InterpolationMode mode) {
+            return commit(points, mode, before.closed());
+        }
+        public boolean commit(List<Vector3f> points, ActorRouteClip.InterpolationMode mode, boolean closed) {
             if (!isCurrent()) return false;
-            Geometry after = new Geometry(points, mode);
+            Geometry after = new Geometry(points, mode, closed);
             if (before.equals(after)) return true;
             if (route == null) {
                 TimelineCommandBridge.execute(new StateChangeCommand(model, "Edit library path",
@@ -104,7 +122,7 @@ public final class ActorPathEditing {
             requireEditing(model);
             if (!validOwner(model, owner, payload, actorId) || !payload.getClips().contains(route)
                     || route.getTimelineClip() == null || !owner.getClips().contains(route.getTimelineClip())
-                    || !expected.matches(route.getWaypoints(), route.getInterpolationMode())
+                    || !expected.matches(route.getWaypoints(), route.getInterpolationMode(), route.isClosed())
                     || route.getStartTime() != start || route.getEndTime() != expectedEnd
                     || route.getSpeed() != speed || route.getLoopMode() != loop
                     || route.isAlignRotationToRoute() != align || route.getJumpStart() != jumpStart
@@ -132,16 +150,26 @@ public final class ActorPathEditing {
     }
     public static ActorPathDefinition saveNew(TimelineModel model, ActorPathLibrary library,
             List<Vector3f> points, ActorRouteClip.InterpolationMode mode, Runnable save) {
-        return saveNew(model, library, library.generateUniqueName("Path"), points, mode, save);
+        return saveNew(model, library, library.generateUniqueName("Path"), points, mode, false, save);
+    }
+
+    public static ActorPathDefinition saveNew(TimelineModel model, ActorPathLibrary library,
+            List<Vector3f> points, ActorRouteClip.InterpolationMode mode, boolean closed, Runnable save) {
+        return saveNew(model, library, library.generateUniqueName("Path"), points, mode, closed, save);
     }
 
     public static ActorPathDefinition saveNew(TimelineModel model, ActorPathLibrary library, String name,
             List<Vector3f> points, ActorRouteClip.InterpolationMode mode, Runnable save) {
+        return saveNew(model, library, name, points, mode, false, save);
+    }
+
+    public static ActorPathDefinition saveNew(TimelineModel model, ActorPathLibrary library, String name,
+            List<Vector3f> points, ActorRouteClip.InterpolationMode mode, boolean closed, Runnable save) {
         requireEditing(model);
         var next = name == null ? "" : name.trim();
         if (next.isEmpty() || !library.isNameAvailable(next, null))
             throw new IllegalArgumentException("路径名称为空或已存在");
-        Geometry geometry = new Geometry(points, mode);
+        Geometry geometry = new Geometry(points, mode, closed);
         var path = new ActorPathDefinition(next);
         geometry.apply(path);
         TimelineCommandBridge.execute(new StateChangeCommand(model, "Save actor path", () -> {
@@ -218,19 +246,23 @@ public final class ActorPathEditing {
         if (path == null || library.get(path.getId()) != path) throw new IllegalArgumentException("路径资源已删除或替换");
     }
     private static void requireGeometry(ActorPathDefinition path, Geometry expected) {
-        if (!expected.matches(path.getWaypoints(), path.getInterpolationMode())) throw new IllegalArgumentException("路径几何已变化");
+        if (!expected.matches(path.getWaypoints(), path.getInterpolationMode(), path.isClosed())) throw new IllegalArgumentException("路径几何已变化");
     }
     public static EntityTimelineClip attach(TimelineModel model, TimelineTrack owner, List<Vector3f> points,
             ActorRouteClip.InterpolationMode mode, String name) {
-        return attach(model, owner, points, mode, name, null);
+        return attach(model, owner, points, mode, name, null, false);
     }
     public static EntityTimelineClip attach(TimelineModel model, TimelineTrack owner, List<Vector3f> points,
             ActorRouteClip.InterpolationMode mode, String name, UUID sourcePathId) {
+        return attach(model, owner, points, mode, name, sourcePathId, false);
+    }
+    public static EntityTimelineClip attach(TimelineModel model, TimelineTrack owner, List<Vector3f> points,
+            ActorRouteClip.InterpolationMode mode, String name, UUID sourcePathId, boolean closed) {
         requireEditing(model);
         var payload = owner == null ? null : owner.getActorTrackPayload();
         UUID actorId = payload == null || payload.getActorRef() == null ? null : payload.getActorRef().getActorId();
         if (!validOwner(model, owner, payload, actorId)) throw new IllegalArgumentException("请先选择可编辑的演员轨道");
-        Geometry geometry = new Geometry(points, mode);
+        Geometry geometry = new Geometry(points, mode, closed);
         float start = model.getCurrentTime(), end = start + duration(geometry, 2);
         rejectOverlap(payload, null, start, end);
         var route = new ActorRouteClip(name, start, end); geometry.apply(route); route.setSourcePathId(sourcePathId);
@@ -259,10 +291,10 @@ public final class ActorPathEditing {
                 || !payload.getClips().contains(route) || route.getTimelineClip() == null
                 || !owner.getClips().contains(route.getTimelineClip()) || path == null
                 || ActorPathLibraryManager.getPath(path.getId()) != path) throw new IllegalArgumentException("路径切换目标不可编辑");
-        var after = new Geometry(path.getWaypoints(), path.getInterpolationMode());
+        var after = new Geometry(path.getWaypoints(), path.getInterpolationMode(), path.isClosed());
         UUID beforeId = route.getSourcePathId();
         if (path.getId().equals(beforeId)) return;
-        var before = new Geometry(route.getWaypoints(), route.getInterpolationMode());
+        var before = new Geometry(route.getWaypoints(), route.getInterpolationMode(), route.isClosed());
         TimelineCommandBridge.execute(new StateChangeCommand(model, "Switch actor path", () -> {
             if (owner.getActorTrackPayload() != payload || !payload.getClips().contains(route)
                     || !Objects.equals(route.getSourcePathId(), path.getId())) throw new IllegalArgumentException("路径绑定已变化");
@@ -289,7 +321,7 @@ public final class ActorPathEditing {
             throw new IllegalArgumentException("路线目标不可编辑");
         UUID linkedId = route.getSourcePathId();
         if (linkedId == null) return;
-        var baked = new Geometry(route.getWaypoints(), route.getInterpolationMode());
+        var baked = new Geometry(route.getWaypoints(), route.getInterpolationMode(), route.isClosed());
         TimelineCommandBridge.execute(new StateChangeCommand(model, "Make actor route independent", () -> {
             if (owner.getActorTrackPayload() != payload || !payload.getClips().contains(route)
                     || route.getSourcePathId() != null) throw new IllegalArgumentException("路径绑定已变化");
@@ -312,7 +344,8 @@ public final class ActorPathEditing {
         requireEditing(model);
         requirePath(library, source);
         if (source.getWaypoints().size() < 2) throw new IllegalArgumentException("路径至少需要两个锚点");
-        var projected = ActorPathGroundProjection.project(source.getWaypoints(), source.getInterpolationMode(), terrain);
+        var projected = ActorPathGroundProjection.project(
+                source.getWaypoints(), source.getInterpolationMode(), source.isClosed(), terrain);
         if (!projected.valid())
             throw new IllegalArgumentException(projected.warning().isEmpty()
                     ? "无法投影到可站立地面" : projected.warning());
@@ -321,7 +354,7 @@ public final class ActorPathEditing {
         for (int suffix = 2; !library.isNameAvailable(candidate, null); suffix++)
             candidate = base + " " + suffix;
         ActorPathDefinition created = saveNew(model, library, candidate, projected.waypoints(),
-                ActorRouteClip.InterpolationMode.LINEAR, save);
+                ActorRouteClip.InterpolationMode.LINEAR, source.isClosed(), save);
         return new GroundProjectResult(created, projected.warning(), projected.truncated());
     }
 
@@ -335,7 +368,7 @@ public final class ActorPathEditing {
         var next = name == null ? "" : name.trim();
         if (next.isEmpty() || !library.isNameAvailable(next, null))
             throw new IllegalArgumentException("路径名称为空或已存在");
-        Geometry geometry = new Geometry(source.getWaypoints(), source.getInterpolationMode());
+        Geometry geometry = new Geometry(source.getWaypoints(), source.getInterpolationMode(), source.isClosed());
         var path = new ActorPathDefinition(next);
         geometry.apply(path);
         path.setVisible(source.isVisible());
@@ -364,7 +397,7 @@ public final class ActorPathEditing {
             throw new IllegalArgumentException("请先暂停时间线再编辑路径");
     }
     private static float duration(Geometry geometry, float speed) {
-        float duration = Math.max(.1f, ActorRouteSampler.computeCurveLength(geometry.points, geometry.mode) / Math.max(.05f, speed));
+        float duration = Math.max(.1f, ActorRouteSampler.computeCurveLength(geometry.points, geometry.mode, geometry.closed) / Math.max(.05f, speed));
         if (!Float.isFinite(duration)) throw new IllegalArgumentException("路径长度超出有效范围");
         return duration;
     }

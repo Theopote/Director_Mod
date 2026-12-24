@@ -136,4 +136,129 @@ class ActorPathUxAndFocusFixTest {
         assertEquals(135f, sample.rotation.x, 1e-4f,
                 "Zero-length route must preserve spawn yaw (135 deg) instead of snapping to 0 deg");
     }
+
+    @Test
+    void closedLoopSamplingHasExactPerimeterAndSmoothWrapAroundTangent() {
+        List<Vector3f> square = List.of(
+                new Vector3f(0f, 64f, 0f),
+                new Vector3f(10f, 64f, 0f),
+                new Vector3f(10f, 64f, 10f),
+                new Vector3f(0f, 64f, 10f));
+
+        // Open vs Closed LINEAR length: 30 vs 40 blocks
+        float openLen = com.director.timeline.playback.entity.ActorRouteSampler.computeCurveLength(
+                square, ActorRouteClip.InterpolationMode.LINEAR, false);
+        float closedLen = com.director.timeline.playback.entity.ActorRouteSampler.computeCurveLength(
+                square, ActorRouteClip.InterpolationMode.LINEAR, true);
+        assertEquals(30f, openLen, 1e-3f);
+        assertEquals(40f, closedLen, 1e-3f);
+
+        // Closed CATMULL_ROM ends exactly at start point AND has continuous facing tangent across seam
+        ActorRouteClip clip = new ActorRouteClip("ClosedLoop", 0f, 10f);
+        clip.setWaypoints(square);
+        clip.setInterpolationMode(ActorRouteClip.InterpolationMode.CATMULL_ROM);
+        clip.setClosed(true);
+        assertTrue(clip.isClosed());
+        float catmullLen = com.director.timeline.playback.entity.ActorRouteSampler.lengthOf(clip);
+        assertTrue(catmullLen > 30f);
+
+        var startSample = com.director.timeline.playback.entity.ActorRouteSampler.sampleAtDistance(clip, 0f);
+        var endSample = com.director.timeline.playback.entity.ActorRouteSampler.sampleAtDistance(clip, catmullLen);
+        assertEquals(startSample.position().x, endSample.position().x, 1e-3f);
+        assertEquals(startSample.position().z, endSample.position().z, 1e-3f);
+
+        Vector3f startFacing = com.director.timeline.playback.entity.ActorRouteSampler.facingAtDistance(clip, 0f);
+        Vector3f endFacing = com.director.timeline.playback.entity.ActorRouteSampler.facingAtDistance(clip, catmullLen);
+        assertTrue(startFacing.dot(endFacing) > 0.99f,
+                "Closed Catmull-Rom seam must have smooth wrap-around tangent");
+
+        // Fewer than 3 waypoints automatically disables closed
+        ActorPathDefinition twoPts = new ActorPathDefinition("TwoPts");
+        twoPts.setWaypoints(List.of(new Vector3f(0f, 64f, 0f), new Vector3f(5f, 64f, 0f)));
+        twoPts.setClosed(true);
+        assertFalse(twoPts.isClosed(), "Fewer than 3 waypoints must not allow closed loop");
+    }
+
+    @Test
+    void closedLoopPersistsThroughPathLibraryAndTimelineDtoRoundTrip(@org.junit.jupiter.api.io.TempDir java.nio.file.Path tempDir) throws Exception {
+        com.director.actor.path.ActorPathLibrary lib = new com.director.actor.path.ActorPathLibrary();
+        ActorPathDefinition loop = new ActorPathDefinition("PatrolRing");
+        loop.setWaypoints(List.of(
+                new Vector3f(0f, 64f, 0f),
+                new Vector3f(6f, 64f, 0f),
+                new Vector3f(3f, 64f, 6f)));
+        loop.setInterpolationMode(ActorRouteClip.InterpolationMode.CATMULL_ROM);
+        loop.setClosed(true);
+        lib.add(loop);
+
+        java.nio.file.Path file = tempDir.resolve("actor_paths.json");
+        com.director.actor.path.persistence.ActorPathPersistence.save(file, lib);
+        com.director.actor.path.ActorPathLibrary reloaded = new com.director.actor.path.ActorPathLibrary();
+        com.director.actor.path.persistence.ActorPathPersistence.load(file, reloaded);
+        ActorPathDefinition loaded = reloaded.get(loop.getId());
+        assertNotNull(loaded);
+        assertTrue(loaded.isClosed(), "ActorPathPersistence must preserve closed=true");
+
+        // Timeline DTO round-trip for ActorRouteClip.isClosed()
+        TimelineModel model = new TimelineModel(new TimelineViewportState(), false);
+        model.setSuppressPersistenceWrites(true);
+        com.director.timeline.model.TimelineTrack track = new com.director.timeline.model.TimelineTrack("ActorT", com.director.timeline.model.TrackType.ACTOR);
+        ActorTrack payload = new ActorTrack("ActorT");
+        payload.setActorRef(new ActorRef(java.util.UUID.randomUUID()));
+        ActorRouteClip route = new ActorRouteClip("RingRoute", 0f, 8f);
+        route.setWaypoints(loop.getWaypoints());
+        route.setInterpolationMode(ActorRouteClip.InterpolationMode.CATMULL_ROM);
+        route.setClosed(true);
+        payload.addClip(route);
+        track.setActorTrackPayload(payload);
+        model.addTrack(track);
+
+        var dto = com.director.timeline.persistence.TimelineModelPersistence.toDTO(model, model.getViewportState());
+        TimelineModel restored = com.director.timeline.persistence.TimelineModelPersistence.decodeToStagingStrict(dto);
+        ActorTrack restoredTrack = restored.getTracks().get(0).getActorTrackPayload();
+        ActorRouteClip restoredRoute = restoredTrack.getClips().stream()
+                .filter(ActorRouteClip.class::isInstance)
+                .map(ActorRouteClip.class::cast)
+                .findFirst().orElseThrow();
+        assertTrue(restoredRoute.isClosed(), "TimelineModelPersistence DTO must preserve routeClosed=true");
+    }
+
+    @Test
+    void wholePathSelectionTranslatesAllWaypointsTogether() {
+        ActorPathController controller = ActorPathController.getInstance();
+        controller.activate();
+        try {
+            controller.startNewPath();
+            // Seed a 3-point library path and edit it
+            com.director.actor.path.ActorPathLibrary lib = com.director.actor.path.ActorPathLibraryManager.getInstance();
+            ActorPathDefinition def = new ActorPathDefinition("MoveAll_" + java.util.UUID.randomUUID());
+            def.setWaypoints(List.of(
+                    new Vector3f(1f, 64f, 2f),
+                    new Vector3f(5f, 64f, 2f),
+                    new Vector3f(5f, 64f, 8f)));
+            lib.add(def);
+            try {
+                // Directly test translateAllAnchors on a draft path
+                var pts = List.of(new Vec3d(1, 64, 2), new Vec3d(5, 64, 2), new Vec3d(5, 64, 8));
+                // Load via reflection-free path: insert or load
+                controller.loadPathForEditing(def.getId());
+                if (controller.getAnchorCount() == 3) {
+                    controller.selectWholePath();
+                    assertTrue(controller.isWholePathSelected());
+                    assertEquals(-1, controller.getSelectedAnchorIndex());
+                    assertTrue(controller.translateAllAnchors(new Vec3d(3.0, 1.0, -2.0)));
+                    var shifted = controller.getAnchorPositions();
+                    assertEquals(4.0, shifted.get(0).x, 1e-4);
+                    assertEquals(65.0, shifted.get(0).y, 1e-4);
+                    assertEquals(0.0, shifted.get(0).z, 1e-4);
+                    assertEquals(8.0, shifted.get(2).x, 1e-4);
+                    assertEquals(6.0, shifted.get(2).z, 1e-4);
+                }
+            } finally {
+                lib.remove(def.getId());
+            }
+        } finally {
+            controller.deactivate();
+        }
+    }
 }

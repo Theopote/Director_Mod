@@ -394,6 +394,7 @@ public class TimelineModelPersistence {
         // ===== ActorRouteClip =====
         public List<Vec3DTO> routeWaypoints = new ArrayList<>();
         public String routeInterpolationMode;
+        public Boolean routeClosed;
         public String routeLoopMode;
         public Boolean routeSmoothTravel;
         public Float routeEndpointTurnDuration;
@@ -2043,6 +2044,9 @@ public class TimelineModelPersistence {
                     cdto.routeWaypoints.add(Vec3DTO.from(waypoint));
                 }
                 cdto.routeInterpolationMode = rc.getInterpolationMode() != null ? rc.getInterpolationMode().name() : null;
+                if (rc.isClosed()) {
+                    cdto.routeClosed = true;
+                }
                 cdto.routeLoopMode = rc.getLoopMode() != null ? rc.getLoopMode().name() : null;
                 cdto.routeSourcePathId = rc.getSourcePathId() == null ? null : rc.getSourcePathId().toString();
                 cdto.routeSmoothTravel = rc.isSmoothTravel();
@@ -2328,6 +2332,9 @@ public class TimelineModelPersistence {
                 }
                 if (cdto.routeInterpolationMode != null) {
                     ParseUtils.setEnumIfValid(cdto.routeInterpolationMode, com.director.timeline.model.entity.ActorRouteClip.InterpolationMode.class, "InterpolationMode", rc::setInterpolationMode);
+                }
+                if (Boolean.TRUE.equals(cdto.routeClosed)) {
+                    rc.setClosed(true);
                 }
                 if (cdto.routeLoopMode != null) {
                     ParseUtils.setEnumIfValid(cdto.routeLoopMode, com.director.timeline.model.entity.ActorRouteClip.LoopMode.class, "LoopMode", rc::setLoopMode);
