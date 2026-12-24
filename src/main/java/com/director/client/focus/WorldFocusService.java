@@ -231,7 +231,90 @@ public final class WorldFocusService {
             return failAndNotify("无法定位：" + resolution.failureReason(), completionListener);
         }
 
-        WorldFocusTarget target = resolution.target();
+        return focusResolvedTarget(model, resolution.target(), completionListener);
+    }
+
+    /**
+     * 在世界中定位路径库条目（按全部有效航点包围盒 45° 自动取景并临时高亮，不修改拍摄摄像机与工程状态）。
+     */
+    public FocusResult focusPath(TimelineModel model, com.director.actor.path.ActorPathDefinition path) {
+        return focusPath(model, path, null);
+    }
+
+    public FocusResult focusPath(TimelineModel model,
+                                 com.director.actor.path.ActorPathDefinition path,
+                                 Consumer<FocusResult> completionListener) {
+        if (environment.isExporting()) {
+            return failAndNotify("视频导出中，无法执行世界定位", completionListener);
+        }
+        if (path == null) {
+            return failAndNotify("未选择有效的路径，无法定位", completionListener);
+        }
+        if (model != null && model.isPlaying()) {
+            return failAndNotify("时间线正在播放，请暂停后再定位", completionListener);
+        }
+        if (environment.isShootingCameraPreviewActive()) {
+            return failAndNotify("当前正在预览拍摄镜头，请切换回编辑视角后再定位", completionListener);
+        }
+        if (!environment.isDirectorActive() || !environment.isWorldAvailable()) {
+            return failAndNotify("当前世界不可用，无法执行定位", completionListener);
+        }
+        if (environment.isPlayerInVehicle()) {
+            return failAndNotify("正在乘坐载具，无法执行世界定位", completionListener);
+        }
+
+        WorldFocusTarget target = resolvePathTarget(path, environment.currentDimension());
+        if (target == null) {
+            return failAndNotify("路径「" + path.getName() + "」缺少有效航点，无法定位", completionListener);
+        }
+        return focusResolvedTarget(model, target, completionListener);
+    }
+
+    /** 从路径定义解析只读世界定位目标（计算全航点 AABB 并给予最小 0.5 格高度余量）。 */
+    public static WorldFocusTarget resolvePathTarget(com.director.actor.path.ActorPathDefinition path,
+                                                     RegistryKey<World> dimension) {
+        if (path == null) {
+            return null;
+        }
+        List<org.joml.Vector3f> waypoints = path.getWaypoints();
+        if (waypoints == null || waypoints.isEmpty()) {
+            return null;
+        }
+        double minX = Double.POSITIVE_INFINITY, minY = Double.POSITIVE_INFINITY, minZ = Double.POSITIVE_INFINITY;
+        double maxX = Double.NEGATIVE_INFINITY, maxY = Double.NEGATIVE_INFINITY, maxZ = Double.NEGATIVE_INFINITY;
+        int validCount = 0;
+        for (org.joml.Vector3f p : waypoints) {
+            if (p == null || !p.isFinite()) continue;
+            validCount++;
+            if (p.x < minX) minX = p.x;
+            if (p.y < minY) minY = p.y;
+            if (p.z < minZ) minZ = p.z;
+            if (p.x > maxX) maxX = p.x;
+            if (p.y > maxY) maxY = p.y;
+            if (p.z > maxZ) maxZ = p.z;
+        }
+        if (validCount == 0) {
+            return null;
+        }
+        double padX = (maxX - minX) < 1.0 ? 0.5 : 0.25;
+        double padY = (maxY - minY) < 1.0 ? 0.5 : 0.25;
+        double padZ = (maxZ - minZ) < 1.0 ? 0.5 : 0.25;
+        Box bounds = new Box(minX - padX, minY - padY, minZ - padZ, maxX + padX, maxY + padY, maxZ + padZ);
+        return new WorldFocusTarget(
+                WorldFocusTarget.ObjectType.ACTOR,
+                path.getId(),
+                path.getName(),
+                dimension,
+                bounds.getCenter(),
+                bounds,
+                null,
+                0f
+        );
+    }
+
+    private FocusResult focusResolvedTarget(TimelineModel model,
+                                            WorldFocusTarget target,
+                                            Consumer<FocusResult> completionListener) {
         RegistryKey<World> currentDim = environment.currentDimension();
         if (target.dimension() != null && currentDim != null && !target.dimension().equals(currentDim)) {
             return failAndNotify("目标「" + target.displayName() + "」位于其他维度，无法定位", completionListener);
@@ -312,7 +395,7 @@ public final class WorldFocusService {
                                               TeleportOutcome outcome) {
         if (outcome == null || outcome.status() == FocusStatus.CANCELLED
                 || !isRequestStillValid(requestId, expectedEpoch)
-                || model.isPlaying()) {
+                || (model != null && model.isPlaying())) {
             return FocusResult.cancelled(requestId);
         }
         if (outcome.status() == FocusStatus.SUBMITTED) {

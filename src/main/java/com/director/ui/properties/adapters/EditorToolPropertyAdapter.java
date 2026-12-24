@@ -610,6 +610,15 @@ public final class EditorToolPropertyAdapter implements IPropertyAdapter<EditorT
 
         if (Card.begin("editor_tool.path_actions", ActorPropertyAdapterI18n.tr("gui.director.actor.path.section_actions"))) {
             float half = Math.max(1f, (ImGui.getContentRegionAvailX() - ImGui.getStyle().getItemSpacingX()) * 0.5f);
+            ImGui.beginDisabled(controller.isReadOnly());
+            if (ImGui.button(Icons.ADD + " " + ActorPropertyAdapterI18n.tr("gui.director.actor.path.new_path")
+                    + "##actorPathNewTool", ImGui.getContentRegionAvailX(), 0)) {
+                controller.startNewPath();
+            }
+            if (ImGui.isItemHovered()) {
+                ImGui.setTooltip(ActorPropertyAdapterI18n.tr("gui.director.actor.path.new_path_tip"));
+            }
+            ImGui.endDisabled();
             if (ImGui.button(ActorPropertyAdapterI18n.tr("gui.director.actor.path.cancel_edit")
                     + "##actorPathCancel", half, 0)) {
                 controller.cancelPathEdit();

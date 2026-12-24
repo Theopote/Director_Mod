@@ -453,6 +453,44 @@ public final class ActorPathController {
         LOGGER.info("[ActorPath] Loaded library path '{}' for editing", path.getName());
     }
 
+    /**
+     * Bind an independent route clip (or its shared library path) for editing without {@link #activate()}
+     * wiping the current path-tool session.
+     * @return true when the controller's edit target matches the requested clip/path
+     */
+    public boolean loadRouteClipForEditing(ActorRouteClip routeClip) {
+        if (!active || routeClip == null) return false;
+        if (routeClip.getSourcePathId() != null) {
+            loadPathForEditing(routeClip.getSourcePathId());
+            return routeClip.getSourcePathId().equals(editingLibraryPathId);
+        }
+        var model = DirectorServices.get().containerTimeline().getTimelineModel();
+        if (model == null || routeClip.getTimelineClip() == null) return false;
+        var owner = routeClip.getTimelineClip().getParentTrack();
+        cancelAnchorDrag();
+        try {
+            editingTarget = ActorPathEditing.route(model, owner, routeClip);
+        } catch (IllegalArgumentException unavailable) {
+            lastError = unavailable.getMessage() == null ? "" : unavailable.getMessage();
+            return false;
+        }
+        editingLibrary = null;
+        editingLibraryPathId = null;
+        editingClip = routeClip;
+        lastError = "";
+        interpolationMode = routeClip.getInterpolationMode();
+        pathPoints.clear();
+        for (Vector3f point : routeClip.getWaypoints()) {
+            pathPoints.add(new Vec3d(point.x, point.y, point.z));
+        }
+        bumpGeometry();
+        drawing = pathPoints.size() >= 2;
+        selectedAnchorIndex = pathPoints.isEmpty() ? -1 : 0;
+        if (selectedAnchorIndex >= 0) showGizmoForAnchor(selectedAnchorIndex);
+        else clearGizmo();
+        return editingClip == routeClip && editingLibraryPathId == null;
+    }
+
     public void onPathRemovedFromLibrary(UUID pathId) {
         if (pathId != null && pathId.equals(editingLibraryPathId)) {
             beginNewDraft();
@@ -690,6 +728,14 @@ public final class ActorPathController {
         return true;
     }
 
+    /** 显式开始绘制一条全新的路径草稿（与「取消编辑」区分，供路径面板及工具栏的「新建路径」按钮调用）。 */
+    public void startNewPath() {
+        cancelAnchorDrag();
+        cancelGroundStroke();
+        beginNewDraft();
+        lastError = "";
+    }
+
     public void cancelPathEdit() {
         cancelAnchorDrag();
         cancelGroundStroke();
@@ -736,12 +782,8 @@ public final class ActorPathController {
             return;
         }
 
-        // Existing library/route target: empty-space click still commits via finalizePath semantics.
-        if (drawing && pathPoints.size() >= 2) {
-            completeCurrentPath();
-            return;
-        }
-
+        // Existing library/route target: changes are already committed via syncDraftToStorage;
+        // clicking empty space simply clears anchor Gizmo selection instead of re-loading anchor 0.
         clearAnchorSelection();
     }
 
@@ -776,9 +818,10 @@ public final class ActorPathController {
 
     private void updateGroundDraw(MinecraftClient client, boolean leftDown, boolean rightDown) {
         if (rightDown && !lastRightMouseDown) {
-            cancelGroundStroke();
-            beginNewDraft();
-            lastError = "";
+            // 右键仅取消当前正在拖拽的这一笔，绝不静默清空已画好的整条路径；需要新路径请点「新建路径」或按 Esc。
+            if (groundStroke.isActive()) {
+                cancelGroundStroke();
+            }
             return;
         }
         if (isEditingLocked()) {

@@ -80,6 +80,7 @@ public class ContainerTimelineService {
         // Drop actor placement notices from a previous project/world context.
         com.director.ui.actor.placement.ActorPlacementEditing.clearAllFeedback();
         com.director.ui.actor.group.ActorGroupTimelineCommandService.clearLastFeedback();
+        com.director.ui.actor.path.ActorRouteMotionParams.invalidateLengthCache();
         invalidateContainerIdCache();
         com.director.client.focus.WorldFocusService.getInstance().onProjectSwitched();
         remapContainerReferences(true);

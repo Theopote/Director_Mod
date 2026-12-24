@@ -67,6 +67,18 @@ public final class ActorPathLibraryPanel {
             renamingPathId = null;
 
         ImGui.beginDisabled(!readOnlyReason.isEmpty());
+        if (ImGui.smallButton(Icons.ADD + " " + ActorPropertyAdapterI18n.tr("gui.director.actor.path.new_path")
+                + "##actorPathNew")) {
+            startNewPathFromPanel();
+        }
+        ImGui.endDisabled();
+        if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+            ImGui.setTooltip(readOnlyReason.isEmpty()
+                    ? ActorPropertyAdapterI18n.tr("gui.director.actor.path.new_path_tip")
+                    : readOnlyReason);
+        }
+        ImGui.sameLine();
+        ImGui.beginDisabled(!readOnlyReason.isEmpty());
         if (ImGui.smallButton("导入 JSON##actorPathImport")) {
             importPathFromClipboard();
         }
@@ -154,7 +166,7 @@ public final class ActorPathLibraryPanel {
 
         float spacing = ImGui.getStyle().getItemSpacingX();
         float btnSize = controlButtonSize();
-        float controlsWidth = btnSize * 4 + spacing * 3;
+        float controlsWidth = btnSize * 5 + spacing * 4;
         float available = ImGui.getContentRegionAvailX();
         boolean wrapped = available < controlsWidth + UITheme.scaled(100f);
         float nameWidth = wrapped ? Math.max(1, available) : Math.max(1, available - controlsWidth - spacing);
@@ -165,9 +177,23 @@ public final class ActorPathLibraryPanel {
         }
         if (ImGui.isItemHovered()) {
             String reason = editReason(path);
-            ImGui.setTooltip(label + (reason.isEmpty() ? "" : "\n" + reason));
+            int refs = viewModel != null ? com.director.actor.query.ActorPathReferences.referenceCount(viewModel, path.getId()) : 0;
+            String refSuffix = refs > 0
+                    ? "\n" + ActorPropertyAdapterI18n.tr("gui.director.actor.path.refs_fmt", refs)
+                    : "";
+            ImGui.setTooltip(label + refSuffix + (reason.isEmpty() ? "" : "\n" + reason));
         }
         if (!wrapped) ImGui.sameLine();
+        boolean canFocus = path.getWaypoints() != null && !path.getWaypoints().isEmpty()
+                && (viewModel == null || !viewModel.isPlaying());
+        ImGui.beginDisabled(!canFocus);
+        if (iconButton(Icons.TARGET, "##locate")) {
+            focusPathInWorld(path);
+        }
+        disabledTooltip(ActorPropertyAdapterI18n.tr("gui.director.actor.path.locate_tip"),
+                canFocus ? "" : ActorPropertyAdapterI18n.tr("gui.director.actor.path.pause"));
+        ImGui.endDisabled();
+        ImGui.sameLine();
         ImGui.beginDisabled(!editReason(null).isEmpty());
         if (iconButton(path.isLocked() ? Icons.LOCK : Icons.UNLOCK, "##lock")) {
             boolean becomingLocked = !path.isLocked();
@@ -219,6 +245,34 @@ public final class ActorPathLibraryPanel {
 
     private String deleteReason(ActorPathDefinition path) {
         return ActorPathEditAvailability.deleteReason(viewModel, path);
+    }
+
+    private void startNewPathFromPanel() {
+        var client = net.minecraft.client.MinecraftClient.getInstance();
+        if (client == null || client.world == null) {
+            lastError = ActorPropertyAdapterI18n.tr("gui.director.actor.path.tool_inactive");
+            return;
+        }
+        var tools = com.director.ui.tools.ToolRegistry.get();
+        tools.initializeIfNeeded();
+        var controller = ActorPathController.getInstance();
+        if (!tools.activate(com.director.ui.tools.ToolRegistry.ACTOR_PATH_TOOL_ID) || !controller.isActive()) {
+            lastError = ActorPropertyAdapterI18n.tr("gui.director.actor.path.tool_inactive");
+            return;
+        }
+        controller.startNewPath();
+        selectedPathId = null;
+        lastError = "";
+    }
+
+    private void focusPathInWorld(ActorPathDefinition path) {
+        if (path == null) return;
+        var res = com.director.client.focus.WorldFocusService.getInstance().focusPath(viewModel, path);
+        if (!res.isAccepted() && res.message() != null && !res.message().isBlank()) {
+            lastError = res.message();
+        } else {
+            lastError = "";
+        }
     }
 
     private String openLibraryPath(UUID pathId) {

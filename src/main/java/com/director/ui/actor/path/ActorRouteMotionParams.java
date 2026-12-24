@@ -2,6 +2,7 @@ package com.director.ui.actor.path;
 
 import com.director.actor.path.ActorPathLibraryManager;
 import com.director.timeline.model.entity.ActorRouteClip;
+import com.director.timeline.playback.entity.ActorRouteMotion;
 import com.director.timeline.playback.entity.ActorRouteSampler;
 import org.joml.Vector3f;
 
@@ -137,6 +138,28 @@ public final class ActorRouteMotionParams {
         } catch (IllegalArgumentException rejected) {
             return false;
         }
+    }
+
+    /**
+     * Path-sampled travel speed at timeline time (not full actor world velocity).
+     * Returns 0 outside the visible window, when muted, or when the curve has no length.
+     */
+    public static float playheadSampleSpeed(ActorRouteClip clip, float timelineSeconds) {
+        if (clip == null || clip.isMuted()) return 0f;
+        if (!Float.isFinite(timelineSeconds)) return 0f;
+        if (timelineSeconds < clip.getStartTime() - 1e-4f || timelineSeconds > clip.getEndTime() + 1e-4f)
+            return 0f;
+        float length = curveLength(clip);
+        if (!(length > 1e-6f)) return 0f;
+        float local = clip.sourceTime(timelineSeconds);
+        if (!Float.isFinite(local)) return 0f;
+        if (clip.getLoopMode() == ActorRouteClip.LoopMode.ONCE) {
+            if (local <= 0f || local >= clip.getSourceLength() - 1e-4f) return 0f;
+            return ActorRouteMotion.once(clip, local).speed();
+        }
+        if (clip.hasEndpointTurns())
+            return ActorRouteMotion.stopTurn(clip, local).speed();
+        return Math.max(MIN_SPEED, clip.getSpeed());
     }
 
     /** Drop soft length memo (project switch / independent bake / tests). */

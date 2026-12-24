@@ -493,6 +493,9 @@
   "gui.director.actor.route.average_speed": "平均速度",
   "gui.director.actor.route.average_speed_fmt": "平均速度：%.2f 格/秒",
   "gui.director.actor.route.instant_speed_fmt": "播放头瞬时速度：%.2f 格/秒",
+  "gui.director.actor.route.path_sample_speed_fmt": "播放头路径采样速度：%.2f 格/秒",
+  "gui.director.actor.route.path_sample_speed_overridden": "当前时间由 Transform 片段占用 — 路径采样速度不是演员的实际运动速度。",
+  "gui.director.actor.route.legacy_jump_hidden": "遗留跳跃字段仅保留工程兼容，运行时无消费者；行走请使用地面投影烘焙。",
   "gui.director.actor.route.source_speed_hint": "单次运动的平均速度 = 曲线长度 ÷ 源运动时长。裁剪可见范围不会改变该平均速度。",
   "gui.director.actor.route.visible_duration": "可见时长",
   "gui.director.actor.route.visible_duration_hint": "可见时长是时间线窗口（裁剪）。片段被裁剪时，它不等于完整源运动时长。",
@@ -3707,5 +3710,9 @@
   "gui.director.actor.assets.make_unique": "制作独立副本",
   "gui.director.actor.assets.make_unique_tip": "复制资产并只绑定当前片段；其他引用不受影响。",
   "gui.director.actor.assets.made_unique": "已制作独立副本。",
-  "gui.director.actor.bone_draft.edit_hint": "已有通道显示资产局部值；新通道从下层动画取初值。编辑后点击应用并打帧。切换骨骼、演员或播放头会取消未应用的数值。"
+  "gui.director.actor.bone_draft.edit_hint": "已有通道显示资产局部值；新通道从下层动画取初值。编辑后点击应用并打帧。切换骨骼、演员或播放头会取消未应用的数值。",
+  "gui.director.actor.path.new_path": "新建路径",
+  "gui.director.actor.path.new_path_tip": "激活路径工具并开始绘制一条全新的路径草稿",
+  "gui.director.actor.path.locate_tip": "在世界中定位此路径（45° 俯瞰取景）",
+  "gui.director.actor.path.refs_fmt": "已被时间线引用 %d 次"
 }

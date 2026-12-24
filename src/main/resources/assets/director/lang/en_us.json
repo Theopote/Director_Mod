@@ -494,6 +494,9 @@
   "gui.director.actor.route.average_speed": "Average speed",
   "gui.director.actor.route.average_speed_fmt": "Average speed: %.2f blocks/s",
   "gui.director.actor.route.instant_speed_fmt": "Speed at playhead: %.2f blocks/s",
+  "gui.director.actor.route.path_sample_speed_fmt": "Path sample speed at playhead: %.2f blocks/s",
+  "gui.director.actor.route.path_sample_speed_overridden": "A Transform clip owns this time — path sample speed is not the actor's current motion.",
+  "gui.director.actor.route.legacy_jump_hidden": "Legacy jump fields are kept for project compatibility but have no runtime consumer; use baked ground projection for walking.",
   "gui.director.actor.route.source_speed_hint": "ONCE average speed uses curve length ÷ source duration. Trimming the visible range does not change this average.",
   "gui.director.actor.route.visible_duration": "Visible duration",
   "gui.director.actor.route.visible_duration_hint": "Visible duration is the timeline window (trim). It is not the full source travel time when the clip is trimmed.",
@@ -3707,5 +3710,9 @@
   "gui.director.actor.assets.make_unique": "Make unique",
   "gui.director.actor.assets.make_unique_tip": "Copy the asset and rebind only this clip; other references stay.",
   "gui.director.actor.assets.made_unique": "Made a unique copy.",
-  "gui.director.actor.bone_draft.edit_hint": "Existing channels show asset-local values; new channels seed from the lower layer. Apply to keyframe. Switching bone, actor, or playhead cancels unapplied edits."
+  "gui.director.actor.bone_draft.edit_hint": "Existing channels show asset-local values; new channels seed from the lower layer. Apply to keyframe. Switching bone, actor, or playhead cancels unapplied edits.",
+  "gui.director.actor.path.new_path": "New Path",
+  "gui.director.actor.path.new_path_tip": "Activate the path tool and start drawing a fresh path draft",
+  "gui.director.actor.path.locate_tip": "Focus this path in the Minecraft world (45° framing)",
+  "gui.director.actor.path.refs_fmt": "Referenced %d time(s) on timeline"
 }

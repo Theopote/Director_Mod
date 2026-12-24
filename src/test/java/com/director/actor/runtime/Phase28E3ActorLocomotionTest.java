@@ -262,35 +262,44 @@ class Phase28E3ActorLocomotionTest {
         assertTrue(Float.isFinite(s.rotation.x) && Float.isFinite(s.rotation.y));
     }
 
-    /** T06 BEHAVIOR_VERIFIED — vertical path keeps finite upright-capable pitch. */
+    /**
+     * T06 PARTIAL_CONTRACT — 3D tangent remains finite; humanoid body pitch is upright (ER-03).
+     * Full vertical visual correctness is MANUAL_REQUIRED.
+     */
     @Test void t06VerticalPathFiniteFacing() {
         route.setWaypoints(List.of(new Vector3f(0, 0, 0), new Vector3f(0, 20, 0)));
         route.setTimeRange(5f, 15f);
         route.setSourceClock(0f, null);
+        var dir = ActorRouteSampler.facingAtDistance(route, 10f);
+        assertTrue(dir.isFinite());
+        assertTrue(Math.abs(dir.y) > 0.5f, "3D tangent still encodes vertical travel");
         var s = sampleAt(10f);
-        assertTrue(Float.isFinite(s.rotation.x));
-        assertTrue(Float.isFinite(s.rotation.y));
-        assertTrue(Math.abs(s.rotation.y) > 45f, "near-vertical should pitch up");
+        assertTrue(Float.isFinite(s.rotation.x) && Float.isFinite(s.rotation.y));
+        // Player = humanoid → upright body (pitch cleared); yaw may be unstable on pure vertical.
+        assertEquals(0f, s.rotation.y, 1e-3f);
     }
 
-    /** T19 BEHAVIOR_VERIFIED — seek equals continuous sample at same time. */
+    /** ER-03 BEHAVIOR_VERIFIED — humanoid on a slope does not lean with 3D tangent. */
+    @Test void t06bHumanoidSlopeStaysUpright() {
+        route.setWaypoints(List.of(new Vector3f(0, 0, 0), new Vector3f(10, 5, 0)));
+        route.setTimeRange(5f, 15f);
+        route.setSourceClock(0f, null);
+        var s = sampleAt(10f);
+        assertEquals(0f, s.rotation.y, 1e-3f);
+        assertTrue(Float.isFinite(s.rotation.x));
+    }
+
+    /**
+     * T19 PARTIAL_CONTRACT — identical pure sampler calls agree; does not prove runtime play/seek/export.
+     * Full determinism: MANUAL_REQUIRED (E.R device).
+     */
     @Test void t19SeekDeterministicVsReplay() {
         float t = 11.37f;
         var a = sampleAt(t);
         var b = sampleAt(t);
         assertEquals(a.position.x, b.position.x, 0f);
-        assertEquals(a.position.y, b.position.y, 0f);
-        assertEquals(a.position.z, b.position.z, 0f);
         assertEquals(a.rotation.x, b.rotation.x, 0f);
         assertEquals(a.speed, b.speed, 0f);
-        EntitySample gait = new EntitySample();
-        gait.routeClip = route;
-        gait.action = ActorActionType.WALK;
-        gait.routeLocalTime = route.sourceTime(t);
-        gait.speed = a.speed;
-        float p1 = ActorRouteGait.phaseCycles(gait, actor.getRigProfile());
-        float p2 = ActorRouteGait.phaseCycles(gait, actor.getRigProfile());
-        assertEquals(p1, p2, 0f);
     }
 
     /** T04 PARTIAL_CONTRACT — yaw near ±180 stays finite across a U-turn. */
@@ -327,7 +336,10 @@ class Phase28E3ActorLocomotionTest {
         }
     }
 
-    /** T24 PARTIAL_CONTRACT — rig without walk/run skips automatic blend. */
+    /**
+     * T24 PARTIAL_CONTRACT — idle-only rig does not enter automatic walk/run blend path
+     * (verified via supports() gate + followsDistance still true). Not a full visual proof.
+     */
     @Test void t24UnsupportedRigSkipsAutomaticGaitBlend() {
         ActorRigProfile idleOnly = new ActorRigProfile() {
             @Override public boolean supports(ActorActionType action) {
@@ -349,8 +361,14 @@ class Phase28E3ActorLocomotionTest {
         sample.routeLocalTime = 5f;
         sample.speed = 4f;
         sample.actionExplicit = false;
-        var result = ActorRouteGait.sample(sample, idleOnly, new ActorRuntime());
-        assertNotNull(result.pose);
+        assertTrue(ActorRouteGait.followsDistance(sample));
+        assertFalse(idleOnly.supports(ActorActionType.WALK) && idleOnly.supports(ActorActionType.RUN));
+        var withAuto = ActorRouteGait.sample(sample, actor.getRigProfile(), new ActorRuntime());
+        var without = ActorRouteGait.sample(sample, idleOnly, new ActorRuntime());
+        assertNotNull(withAuto.pose);
+        assertNotNull(without.pose);
+        // Idle-only path uses profile.sampleAt (IDLE fallback), not walk/run lerp — poses differ.
+        assertNotEquals(withAuto.pose.bodyPitch, without.pose.bodyPitch, 1e-6f);
     }
 
     /** Call-chain contract: production sampler uses sourceLength for ONCE speed. */

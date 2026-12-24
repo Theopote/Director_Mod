@@ -722,11 +722,34 @@ public class EntityClipSampler {
                 active.isAlignRotationToRoute()?ActorRouteSampler.facingAtDistance(active,distance):sample.direction();
         if (turnMotion==null && active.getLoopMode() == ActorRouteClip.LoopMode.PING_PONG && duration > 0f
                 && localTime % (2f * duration) >= duration) direction.negate();
-        if (active.isAlignRotationToRoute() && direction.lengthSquared() > 1.0e-6f) {
-            result.rotation.x = (float) Math.toDegrees(Math.atan2(-direction.x, direction.z));
-            double horizontal = Math.sqrt(direction.x * direction.x + direction.z * direction.z);
-            result.rotation.y = (float) Math.toDegrees(Math.atan2(-direction.y, horizontal));
+        if (active.isAlignRotationToRoute() && curveLength > 1.0e-6f && direction.lengthSquared() > 1.0e-6f) {
+            applyRouteFacing(result, direction);
         }
+    }
+
+    /**
+     * Humanoid / villager ground locomotion stays upright (yaw from XZ only).
+     * Quadruped / custom / unknown keep full 3D tangent pitch for flight-style paths.
+     * Pitch capability is preserved — not deleted — for non-upright families.
+     */
+    private void applyRouteFacing(EntitySample result, Vector3f direction) {
+        result.rotation.x = (float) Math.toDegrees(Math.atan2(-direction.x, direction.z));
+        if (preferUprightRouteFacing()) {
+            result.rotation.y = 0f;
+            return;
+        }
+        double horizontal = Math.sqrt(direction.x * direction.x + direction.z * direction.z);
+        result.rotation.y = (float) Math.toDegrees(Math.atan2(-direction.y, horizontal));
+    }
+
+    private boolean preferUprightRouteFacing() {
+        if (track == null || track.getActorRef() == null) return true;
+        var actor = com.director.actor.ActorRegistryManager.getInstance()
+                .getActor(track.getActorRef().getActorId()).orElse(null);
+        if (actor == null) return true;
+        var family = com.director.actor.rig.ActorRigCompatibility.family(actor.getType());
+        return family == com.director.actor.rig.ActorRigCompatibility.Family.HUMANOID
+                || family == com.director.actor.rig.ActorRigCompatibility.Family.VILLAGER;
     }
 
     private void applyActorRelation(EntitySample result, List<ActorRelationClip> clips, float timeSeconds) {
