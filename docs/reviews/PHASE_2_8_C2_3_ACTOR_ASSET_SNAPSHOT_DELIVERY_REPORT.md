@@ -94,10 +94,19 @@
 | `Phase28C23PreRegistrySessionTest` | 通过 |
 | `Phase28C23ActorAssetSnapshotTest`（T01–T32 抽样/合同） | 通过 |
 | `Phase28C22*` 回归 | 通过 |
+| 全量 `.\gradlew.bat test build --rerun-tasks` | **BUILD SUCCESSFUL** |
+
+| 指标 | 实测 |
+|---|---|
+| 测试总数 | 3583 |
+| 通过 | 3580 |
+| 失败 / 错误 | 0 / 0 |
+| 跳过 | 3 |
+| 构建耗时 | 2m 10s（本机；测试段约 1m24s） |
+
+**全量套件回归修复（本轮收尾）**：`applyInMemoryActorClearAfterResetCommit` 曾 `bind(null, getInstance())`，随后 `replaceAllInMemory` 换实例后 `ActorRuntimeController` 仍持有脱离工程的注册表，导致距离时钟退化为时间时钟（`ActorAnimationClockRegressionTest` / `ActorAuthoringExperienceTest` 在 C23 后失败）。已改为新建工程完全解绑，并在 Manager 换实例时 `replaceBoundRegistry` 同步。
 
 性能：依赖收集 / 快照构建耗时写入 `BuildResult.collectNanos` / `buildNanos`（测试环境记录，无虚构提升数字）。
-
-完整构建见同轮 `gradlew test build --rerun-tasks` 输出。
 
 ---
 
@@ -106,7 +115,7 @@
 | ID | 问题 | 阶段 |
 |---|---|---|
 | R01 | 回滚 re-arm 与锁顺序（本轮已修并测） | 已关闭 |
-| R02 | 长期 ActorRegistry 持有方（Selector/Runtime/Placement 已修） | 已关闭核心 |
+| R02 | 长期 ActorRegistry 持有方（Selector/Runtime/Placement + Manager 换实例时 `replaceBoundRegistry` 同步；新建工程 `bind(null,null)`） | 已关闭核心 |
 | R03 | 路径域新建工程提前丢弃延迟保存 | C.2.4 |
 | R04 | 皮肤符号链接/内容边界（本轮有基础校验） | C.2.3 真机加深 |
 | R05 | 真进程中断四域恢复 | C.2.4 |

@@ -208,6 +208,8 @@ public class WorldIdentifier {
      */
     public static void overrideWorldSavePathForTesting(Path path) {
         cachedWorldSavePath = path == null ? null : path.toAbsolutePath().normalize();
+        // C.2.3: world-context changes must drop the previous project's asset overlay.
+        com.director.actor.asset.project.ProjectAssetViews.clear();
     }
     
     /**

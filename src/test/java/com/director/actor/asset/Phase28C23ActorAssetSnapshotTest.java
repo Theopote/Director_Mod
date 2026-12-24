@@ -106,6 +106,10 @@ class Phase28C23ActorAssetSnapshotTest {
         AnimationAssetLibrary.getEditorInstance().clear();
         CustomRigLibrary.getEditorInstance().clear();
         CustomModelLibrary.getEditorInstance().clear();
+        // Restore built-in kit entries wiped by clear() so later suites keep stable locomotion.
+        com.director.actor.rig.skeleton.BuiltInCustomRigs.registerDefaults();
+        com.director.actor.model.BuiltInCustomModels.registerDefaults();
+        com.director.actor.runtime.ActorRuntimeController.getInstance().bind(null, null);
         ActorRegistryManager.replaceAllInMemory(new ActorRegistry());
         ActorPathLibraryManager.replaceAllInMemory(List.of());
         ActorRegistryPersistence.clearTransactionRecoveryBlocksForTests();
@@ -388,6 +392,16 @@ class Phase28C23ActorAssetSnapshotTest {
         ActorRegistryManager.restoreLiveRegistrySession(live);
         assertSame(live, ActorRegistryManager.getInstance());
         assertNotNull(ProjectAssetViews.captureActive());
+
+        // T32: runtime must follow manager registry identity after replace (no detached bind).
+        var runtime = com.director.actor.runtime.ActorRuntimeController.getInstance();
+        runtime.bind(null, live);
+        ActorRegistry next = new ActorRegistry();
+        ActorRegistryManager.replaceAllInMemory(next);
+        assertSame(next, runtime.getBoundRegistry());
+        runtime.bind(null, next);
+        ProjectLoadTransaction.applyInMemoryActorClearAfterResetCommit();
+        assertNull(runtime.getBoundRegistry(), "new-project reset fully unbinds runtime registry");
     }
 
     // ---- helpers ----

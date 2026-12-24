@@ -1327,8 +1327,9 @@ public final class ProjectLoadTransaction {
             // Preview may be unavailable in headless tests.
         }
         try {
-            com.director.actor.runtime.ActorRuntimeController.getInstance()
-                    .bind(null, com.director.actor.ActorRegistryManager.getInstance());
+            // New project: no live timeline yet — fully unbind so a later registry instance
+            // swap cannot leave resolveActorForSampling on a detached empty registry (PRE-02).
+            com.director.actor.runtime.ActorRuntimeController.getInstance().bind(null, null);
         } catch (Throwable ignored) {
             // Runtime may be unavailable in headless tests.
         }

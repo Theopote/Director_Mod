@@ -318,6 +318,23 @@ public final class ActorRuntimeController {
     }
 
     /**
+     * PRE-02 / C.2.3: when {@link com.director.actor.ActorRegistryManager} swaps the live registry
+     * instance, keep this controller on the new identity if it still held the previous one.
+     * Avoids {@link com.director.timeline.playback.entity.ActorEventSources#resolveActorForSampling}
+     * resolving against a detached registry (distance clock / preview ownership).
+     */
+    public void replaceBoundRegistry(ActorRegistry previous, ActorRegistry next) {
+        if (actorRegistry != previous) {
+            return;
+        }
+        if (next == null) {
+            bind(null, null);
+        } else {
+            bind(timelineSource, next);
+        }
+    }
+
+    /**
      * 设置是否启用
      *
      * @param enabled 是否启用

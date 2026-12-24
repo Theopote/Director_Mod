@@ -30,10 +30,12 @@ public final class ActorRegistryManager {
 
     public static synchronized void setRegistry(ActorRegistry next) {
         if (registry == next) return;
+        ActorRegistry previous = registry;
         flushCurrent();
         if (next == null) {
             registry = null;
             boundRegistryFile = null;
+            syncRuntimeRegistry(previous, null);
         } else {
             load(next);
         }
@@ -106,11 +108,13 @@ public final class ActorRegistryManager {
         if (boundRegistryFile != null) {
             SAVES.discard(boundRegistryFile);
         }
+        ActorRegistry previous = registry;
         ActorRegistry target = next != null ? next : new ActorRegistry();
         if (boundRegistryFile == null) {
             boundRegistryFile = ActorRegistryPersistence.currentRegistryFile();
         }
         registry = target;
+        syncRuntimeRegistry(previous, target);
     }
 
     /**
@@ -122,10 +126,12 @@ public final class ActorRegistryManager {
         if (boundRegistryFile != null) {
             SAVES.discard(boundRegistryFile);
         }
+        ActorRegistry previous = registry;
         registry = previousLive != null ? previousLive : new ActorRegistry();
         if (boundRegistryFile == null) {
             boundRegistryFile = ActorRegistryPersistence.currentRegistryFile();
         }
+        syncRuntimeRegistry(previous, registry);
     }
 
     /**
@@ -169,9 +175,21 @@ public final class ActorRegistryManager {
     }
 
     private static void load(ActorRegistry next) {
+        ActorRegistry previous = registry;
         boundRegistryFile = ActorRegistryPersistence.currentRegistryFile();
         ActorRegistryPersistence.loadLatest(next, boundRegistryFile, SAVES.pendingSnapshot(boundRegistryFile));
         registry = next;
+        syncRuntimeRegistry(previous, next);
+    }
+
+    /** PRE-02: ActorRuntimeController must not keep a detached registry after manager swap. */
+    private static void syncRuntimeRegistry(ActorRegistry previous, ActorRegistry next) {
+        try {
+            com.director.actor.runtime.ActorRuntimeController.getInstance()
+                    .replaceBoundRegistry(previous, next);
+        } catch (Throwable ignored) {
+            // Runtime may be unavailable during early bootstrap / headless teardown.
+        }
     }
 
     private static boolean flushCurrent() {

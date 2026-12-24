@@ -46,6 +46,9 @@ class ActorAuthoringExperienceTest {
 
     @BeforeEach void setup() {
         com.director.actor.asset.project.ProjectAssetViews.clear();
+        com.director.actor.path.ActorPathLibraryManager.replaceAllInMemory(java.util.List.of());
+        com.director.actor.rig.skeleton.BuiltInCustomRigs.registerDefaults();
+        com.director.actor.runtime.ActorRuntimeController.getInstance().bind(null, null);
         ActorRegistryManager.setRegistry(new ActorRegistry());
         Actor actor=ActorRegistryManager.getInstance().createActor("Actor",ActorType.PLAYER);
         model=new TimelineModel(new TimelineViewportState(), false);model.setSuppressPersistenceWrites(true);

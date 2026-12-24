@@ -82,6 +82,7 @@ class Phase28C1ActorAssetHardeningTest {
         ActorRegistryManager.setRegistry(null);
         library.clear();
         CustomRigLibrary.getEditorInstance().clear();
+        com.director.actor.rig.skeleton.BuiltInCustomRigs.registerDefaults();
         CustomModelLibrary.getEditorInstance().clear();
         ProjectCommandsImpl.clearActiveProjectArchive();
         ProjectWorldBinding.overrideForTesting(null);

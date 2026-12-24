@@ -21,10 +21,16 @@ class ActorAnimationClockRegressionTest {
         var a=new AnimationAsset("audit:"+suffix,"Audit",ArticulatedPlayerRig.DEFINITION,duration,AnimationLoopMode.LOOP);
         AnimationAssetLibrary.getEditorInstance().register(a);ids.add(a.id());return a;
     }
-    @BeforeEach void resetViews() { com.director.actor.asset.project.ProjectAssetViews.clear(); }
+    @BeforeEach void resetViews() {
+        com.director.actor.asset.project.ProjectAssetViews.clear();
+        com.director.actor.path.ActorPathLibraryManager.replaceAllInMemory(java.util.List.of());
+        com.director.actor.rig.skeleton.BuiltInCustomRigs.registerDefaults();
+        com.director.actor.runtime.ActorRuntimeController.getInstance().bind(null, null);
+    }
     @AfterEach void cleanup() {
         ids.forEach(AnimationAssetLibrary.getEditorInstance()::remove);
         com.director.actor.asset.project.ProjectAssetViews.clear();
+        com.director.actor.path.ActorPathLibraryManager.replaceAllInMemory(java.util.List.of());
         ActorRegistryManager.setRegistry(null);
     }
     @Test void simultaneousDistinctAnimationEventsShouldBothBeCollected() {
