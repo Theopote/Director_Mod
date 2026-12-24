@@ -517,6 +517,17 @@ public final class EditorToolPropertyAdapter implements IPropertyAdapter<EditorT
             String targetKey = controller.isLibraryEditing() ? "gui.director.actor.path.target_library"
                     : controller.isRouteEditing() ? "gui.director.actor.path.target_route" : "gui.director.actor.path.target_draft";
             ImGui.textWrapped(ActorPropertyAdapterI18n.tr(targetKey));
+            if (controller.isLibraryEditing()) {
+                var model = DirectorServices.get().containerTimeline().getTimelineModel();
+                UUID editingId = controller.getEditingLibraryPathId();
+                if (model != null && editingId != null) {
+                    int refs = com.director.actor.query.ActorPathReferences.referenceCount(model, editingId);
+                    if (refs > 1) {
+                        ImGui.textWrapped(ActorPropertyAdapterI18n.tr(
+                                "gui.director.actor.path.shared_edit_warning", refs));
+                    }
+                }
+            }
             if (!controller.getLastError().isEmpty()) ImGui.textWrapped(controller.getLastError());
             ImGui.beginDisabled(controller.isReadOnly());
 

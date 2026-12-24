@@ -69,6 +69,23 @@ public final class ActorPathMovementPropertyUI {
                 var bound = existing.getSourcePathId() == null ? null : ActorPathLibraryManager.getPath(existing.getSourcePathId());
                 if (existing.getSourcePathId() != null && bound == null) ImGui.textWrapped(tr("missing_source"));
                 ImGui.textWrapped(tr(bound == null ? "unlinked" : "linked") + (bound == null ? "" : bound.getName()));
+                if (bound != null) {
+                    int refs = com.director.actor.query.ActorPathReferences.referenceCount(model, bound.getId());
+                    if (refs > 1) ImGui.textWrapped(tr("shared_refs") + refs);
+                    boolean canUnlink = !model.isPlaying() && !model.isScrubbing() && owner != null
+                            && !owner.isLocked() && !owner.isMuted() && !existing.isMuted();
+                    ImGui.beginDisabled(!canUnlink);
+                    if (ImGui.button(tr("make_unique") + "##routeMakeUnique")) {
+                        try {
+                            ActorPathEditing.makeIndependent(model, owner, existing);
+                            error = "";
+                        } catch (IllegalArgumentException | IllegalStateException failure) {
+                            error = failure.getMessage();
+                        }
+                    }
+                    ImGui.endDisabled();
+                    if (ImGui.isItemHovered()) ImGui.setTooltip(tr("make_unique_tip"));
+                }
             }
             var selected = path == null ? null : ActorPathLibraryManager.getPath(path);
             if (selected == null) path = null;

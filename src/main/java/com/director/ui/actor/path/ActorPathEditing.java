@@ -125,8 +125,18 @@ public final class ActorPathEditing {
     }
     public static ActorPathDefinition saveNew(TimelineModel model, ActorPathLibrary library,
             List<Vector3f> points, ActorRouteClip.InterpolationMode mode, Runnable save) {
-        requireEditing(model); Geometry geometry = new Geometry(points, mode);
-        var path = new ActorPathDefinition(library.generateUniqueName("Path")); geometry.apply(path);
+        return saveNew(model, library, library.generateUniqueName("Path"), points, mode, save);
+    }
+
+    public static ActorPathDefinition saveNew(TimelineModel model, ActorPathLibrary library, String name,
+            List<Vector3f> points, ActorRouteClip.InterpolationMode mode, Runnable save) {
+        requireEditing(model);
+        var next = name == null ? "" : name.trim();
+        if (next.isEmpty() || !library.isNameAvailable(next, null))
+            throw new IllegalArgumentException("路径名称为空或已存在");
+        Geometry geometry = new Geometry(points, mode);
+        var path = new ActorPathDefinition(next);
+        geometry.apply(path);
         TimelineCommandBridge.execute(new StateChangeCommand(model, "Save actor path", () -> {
             if (library.get(path.getId()) != path) throw new IllegalArgumentException("路径资源已被替换");
             requireGeometry(path, geometry);
@@ -256,6 +266,60 @@ public final class ActorPathEditing {
                     || ActorPathLibraryManager.getPath(path.getId()) != path) throw new IllegalArgumentException("路径绑定已变化");
             after.apply(route); route.setSourcePathId(path.getId());
         }));
+    }
+
+    /**
+     * Bake the currently effective path geometry into the route clip and clear {@code sourcePathId}.
+     * Other clips that still reference the library path are unchanged.
+     */
+    public static void makeIndependent(TimelineModel model, TimelineTrack owner, ActorRouteClip route) {
+        requireEditing(model);
+        var payload = owner == null ? null : owner.getActorTrackPayload();
+        var actorId = payload == null || payload.getActorRef() == null ? null : payload.getActorRef().getActorId();
+        if (!validOwner(model, owner, payload, actorId) || route == null || route.isMuted()
+                || !payload.getClips().contains(route) || route.getTimelineClip() == null
+                || !owner.getClips().contains(route.getTimelineClip()))
+            throw new IllegalArgumentException("路线目标不可编辑");
+        UUID linkedId = route.getSourcePathId();
+        if (linkedId == null) return;
+        var baked = new Geometry(route.getWaypoints(), route.getInterpolationMode());
+        TimelineCommandBridge.execute(new StateChangeCommand(model, "Make actor route independent", () -> {
+            if (owner.getActorTrackPayload() != payload || !payload.getClips().contains(route)
+                    || route.getSourcePathId() != null) throw new IllegalArgumentException("路径绑定已变化");
+            route.setSourcePathId(linkedId);
+        }, () -> {
+            if (owner.getActorTrackPayload() != payload || !payload.getClips().contains(route)
+                    || !Objects.equals(route.getSourcePathId(), linkedId))
+                throw new IllegalArgumentException("路径绑定已变化");
+            baked.apply(route);
+            route.setSourcePathId(null);
+        }));
+    }
+
+    /** Undoable library duplicate (geometry + visibility; not locked). */
+    public static ActorPathDefinition duplicate(TimelineModel model, ActorPathLibrary library,
+            ActorPathDefinition source, String name, Runnable save) {
+        requireEditing(model);
+        requirePath(library, source);
+        var next = name == null ? "" : name.trim();
+        if (next.isEmpty() || !library.isNameAvailable(next, null))
+            throw new IllegalArgumentException("路径名称为空或已存在");
+        Geometry geometry = new Geometry(source.getWaypoints(), source.getInterpolationMode());
+        var path = new ActorPathDefinition(next);
+        geometry.apply(path);
+        path.setVisible(source.isVisible());
+        TimelineCommandBridge.execute(new StateChangeCommand(model, "Duplicate actor path", () -> {
+            if (library.get(path.getId()) != path) throw new IllegalArgumentException("路径资源已被替换");
+            requireGeometry(path, geometry);
+            library.remove(path.getId());
+            try { save.run(); } catch (RuntimeException failure) { library.add(path); throw failure; }
+        }, () -> {
+            if (library.get(path.getId()) != null) throw new IllegalArgumentException("路径 ID 已存在");
+            if (!library.isNameAvailable(path.getName(), null)) throw new IllegalArgumentException("路径名称已存在");
+            library.add(path);
+            try { save.run(); } catch (RuntimeException failure) { library.remove(path.getId()); throw failure; }
+        }));
+        return path;
     }
     static boolean validOwner(TimelineModel model, TimelineTrack owner, ActorTrack payload, UUID actorId) {
         return owner != null && payload != null && actorId != null && model.getAllTracks().contains(owner)

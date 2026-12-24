@@ -101,6 +101,18 @@ public final class ActorPathRenderer {
             renderStoredPath(consumers, matrix, cameraPos, path, path.getId().equals(selectedPath));
         }
 
+        // Instance-owned (unlinked) routes: draw when selected/active and not covered by path-tool draft.
+        var instanceRoute = com.director.ui.actor.path.ActorPathVisibility.boundRoute(model);
+        if (instanceRoute != null && instanceRoute.getSourcePathId() == null
+                && instanceRoute.getWaypoints().size() >= 2) {
+            boolean editingInstance = controller.isActive()
+                    && controller.getEditingClip() == instanceRoute
+                    && !controller.getAnchorPositions().isEmpty();
+            if (!editingInstance) {
+                renderInstanceRoute(consumers, matrix, cameraPos, instanceRoute);
+            }
+        }
+
         if (controller.isActive() && !controller.getAnchorPositions().isEmpty()) {
             renderDraftPath(consumers, matrix, cameraPos, controller);
         }
@@ -119,6 +131,18 @@ public final class ActorPathRenderer {
         for (Vector3f waypoint : path.getWaypoints()) {
             Vec3d anchor = new Vec3d(waypoint.x, waypoint.y, waypoint.z);
             renderAnchorBox(consumers, matrix, cameraPos, anchor, selected, ANCHOR_R, ANCHOR_G, ANCHOR_B, 0.75f);
+        }
+    }
+
+    private void renderInstanceRoute(VertexConsumerProvider consumers, Matrix4f matrix, Vec3d cameraPos,
+                                     ActorRouteClip route) {
+        List<Vec3d> curve = ActorRouteSampler.sampleCurvePositions(route.getWaypoints(), route.getInterpolationMode());
+        if (curve.size() >= 2) {
+            renderPathLine(consumers, matrix, cameraPos, curve, DRAFT_PATH_R, DRAFT_PATH_G, DRAFT_PATH_B, 0.65f);
+        }
+        for (Vector3f waypoint : route.getWaypoints()) {
+            Vec3d anchor = new Vec3d(waypoint.x, waypoint.y, waypoint.z);
+            renderAnchorBox(consumers, matrix, cameraPos, anchor, true, ANCHOR_R, ANCHOR_G, ANCHOR_B, 0.7f);
         }
     }
 

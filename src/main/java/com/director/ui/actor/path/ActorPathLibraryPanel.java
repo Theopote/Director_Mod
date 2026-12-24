@@ -343,14 +343,13 @@ public final class ActorPathLibraryPanel {
         while (!viewLibrary.isNameAvailable(candidate, null)) {
             candidate = baseName + " " + suffix++;
         }
-        ActorPathDefinition copy = new ActorPathDefinition(candidate);
-        copy.setWaypoints(source.getWaypoints());
-        copy.setInterpolationMode(source.getInterpolationMode());
-        copy.setVisible(source.isVisible());
-        viewLibrary.add(copy);
-        ActorPathController.librarySaver().run();
-        selectedPathId = copy.getId();
-        lastError = "";
+        String name = candidate;
+        if (edit(model -> {
+            var copy = ActorPathEditing.duplicate(model, viewLibrary, source, name, ActorPathController.librarySaver());
+            selectedPathId = copy.getId();
+        })) {
+            lastError = "";
+        }
     }
 
     private void exportPathToClipboard(ActorPathDefinition path) {
@@ -387,17 +386,22 @@ public final class ActorPathLibraryPanel {
                 pts.add(new org.joml.Vector3f(arr.get(0).getAsFloat(), arr.get(1).getAsFloat(), arr.get(2).getAsFloat()));
             }
             if (pts.size() < 2) { lastError = "Imported path needs at least 2 waypoints"; return; }
-            ActorPathDefinition imported = new ActorPathDefinition(candidate);
-            imported.setWaypoints(pts);
+            var mode = com.director.timeline.model.entity.ActorRouteClip.InterpolationMode.LINEAR;
             if (root.has("interpolation")) {
                 try {
-                    imported.setInterpolationMode(com.director.timeline.model.entity.ActorRouteClip.InterpolationMode.valueOf(root.get("interpolation").getAsString()));
+                    mode = com.director.timeline.model.entity.ActorRouteClip.InterpolationMode.valueOf(
+                            root.get("interpolation").getAsString());
                 } catch (IllegalArgumentException ignored) {}
             }
-            viewLibrary.add(imported);
-            ActorPathController.librarySaver().run();
-            selectedPathId = imported.getId();
-            lastError = "";
+            var importMode = mode;
+            String importName = candidate;
+            if (edit(model -> {
+                var created = ActorPathEditing.saveNew(model, viewLibrary, importName, pts, importMode,
+                        ActorPathController.librarySaver());
+                selectedPathId = created.getId();
+            })) {
+                lastError = "";
+            }
         } catch (Exception ex) {
             lastError = "Invalid path JSON: " + ex.getMessage();
         }

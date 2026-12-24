@@ -87,6 +87,51 @@ class ActorPathEditingTest {
             global.remove(path.getId()); assertEquals(4, route.getWaypoints().getLast().x);
         } finally { global.remove(path.getId()); }
     }
+
+    @Test void makeIndependentBakesGeometryAndLeavesOtherSharedRefsAlone() {
+        var path = new ActorPathDefinition("Shared path"); path.setWaypoints(points); path.setInterpolationMode(mode);
+        var global = ActorPathLibraryManager.getInstance(); global.add(path);
+        try {
+            var routeA = (ActorRouteClip) ActorPathEditing.attach(model, track, points, mode, "A", path.getId()).getEntityClip();
+            var trackB = new TimelineTrack("ActorB", TrackType.ACTOR);
+            var payloadB = new ActorTrack();
+            payloadB.setActorRef(new ActorRef(ActorRegistryManager.getInstance().getAllActors().iterator().next().getActorId()));
+            trackB.setActorTrackPayload(payloadB); model.addTrack(trackB);
+            // Second route on same track would overlap — use different time window via switch after attach at later time.
+            model.setCurrentTime(20);
+            var routeB = (ActorRouteClip) ActorPathEditing.attach(model, trackB, points, mode, "B", path.getId()).getEntityClip();
+            model.setCurrentTime(2);
+            assertEquals(2, com.director.actor.query.ActorPathReferences.referenceCount(model, path.getId()));
+            ActorPathEditing.makeIndependent(model, track, routeA);
+            assertNull(routeA.getSourcePathId());
+            assertEquals(path.getId(), routeB.getSourcePathId());
+            assertEquals(points, routeA.getWaypoints());
+            path.setWaypoints(List.of(new Vector3f(), new Vector3f(9, 0, 0)));
+            assertEquals(4, routeA.getWaypoints().getLast().x, 1e-4f);
+            assertEquals(9, routeB.getWaypoints().getLast().x, 1e-4f);
+            assertTrue(history.undo());
+            assertEquals(path.getId(), routeA.getSourcePathId());
+            assertEquals(9, routeA.getWaypoints().getLast().x, 1e-4f);
+            assertTrue(history.redo());
+            assertNull(routeA.getSourcePathId());
+            assertEquals(4, routeA.getWaypoints().getLast().x, 1e-4f);
+        } finally {
+            global.remove(path.getId());
+        }
+    }
+
+    @Test void duplicateLibraryPathIsUndoable() {
+        var path = path();
+        var copy = ActorPathEditing.duplicate(model, library, path, "Path Copy", saves::incrementAndGet);
+        assertNotSame(path, copy);
+        assertSame(copy, library.get(copy.getId()));
+        assertEquals(points, copy.getWaypoints());
+        assertEquals(1, saves.get());
+        assertTrue(history.undo());
+        assertNull(library.get(copy.getId()));
+        assertTrue(history.redo());
+        assertSame(copy, library.get(copy.getId()));
+    }
     @Test void onceDurationControlsSpeedAndGeometryEditingKeepsDuration() {
         var route = route(); route.setTimeRange(2, 6);
         var sampler = new com.director.timeline.playback.entity.EntityClipSampler(track.getActorTrackPayload());

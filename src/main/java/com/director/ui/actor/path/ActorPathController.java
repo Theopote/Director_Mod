@@ -408,7 +408,8 @@ public final class ActorPathController {
         }
         boolean draggingNow = GizmoManager.get().isDraggingHandle();
         if (anchorDragActive && (!draggingNow || !isAnchorDragCurrent())) cancelAnchorDrag();
-        if (editingTarget != null && !isTargetCurrent()) reloadEditingSource();
+        // Play/scrub invalidates Target.isCurrent — suspend instead of wiping the draft.
+        if (editingTarget != null && !isTargetCurrent() && !isPlaybackSuspended()) reloadEditingSource();
 
         processDeleteShortcut();
 
@@ -490,12 +491,20 @@ public final class ActorPathController {
     }
 
     private void handleLeftClick() {
-        if (drawing && editingTarget == null) {
-            if (pathPoints.size() >= 2) completeCurrentPath(); else beginNewDraft();
-            return;
-        }
         DirectorInputSystem.ImGuiRay ray = DirectorInputSystem.computeImGuiRay();
         if (ray == null) {
+            return;
+        }
+
+        // New drafts: left-click only selects anchors. Save via tool panel「保存到路径库」.
+        if (drawing && editingTarget == null) {
+            int draftPick = pickNearestAnchor(ray.origin(), ray.direction());
+            if (draftPick >= 0) {
+                selectedAnchorIndex = draftPick;
+                showGizmoForAnchor(draftPick);
+            } else {
+                clearAnchorSelection();
+            }
             return;
         }
 
@@ -508,6 +517,7 @@ public final class ActorPathController {
             return;
         }
 
+        // Existing library/route target: empty-space click still commits via finalizePath semantics.
         if (drawing && pathPoints.size() >= 2) {
             completeCurrentPath();
             return;
@@ -883,6 +893,17 @@ public final class ActorPathController {
 
     private boolean isEditingLocked() {
         var model = DirectorServices.get().containerTimeline().getTimelineModel();
-        return model == null || model.isPlaying() || editingTarget != null && !isTargetCurrent();
+        return model == null || model.isPlaying() || model.isScrubbing()
+                || editingTarget != null && !isTargetCurrent();
+    }
+
+    private boolean isPlaybackSuspended() {
+        var model = DirectorServices.get().containerTimeline().getTimelineModel();
+        return model != null && (model.isPlaying() || model.isScrubbing());
+    }
+
+    /** Route clip currently loaded into the path tool, if any. */
+    public ActorRouteClip getEditingClip() {
+        return editingClip;
     }
 }

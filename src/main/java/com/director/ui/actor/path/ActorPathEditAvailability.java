@@ -30,7 +30,7 @@ final class ActorPathEditAvailability {
             return text("gui.director.actor.path.locked_edit", "This path is locked. Unlock it before renaming or deleting.");
         if (path != null && model != null && ActorPathReferences.referenceCount(model, path.getId()) > 0) {
             return text("gui.director.actor.path.in_use",
-                    "This path is still used by timeline route clips. Unbind them before deleting.");
+                    "This path is still used by timeline route clips. Make those routes independent (or switch them) before deleting.");
         }
         return "";
     }

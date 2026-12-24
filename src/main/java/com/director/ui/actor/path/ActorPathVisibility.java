@@ -12,7 +12,11 @@ public final class ActorPathVisibility {
         return path != null && (pathTool || path.equals(selectedPath) || path.equals(actorPath));
     }
 
-    public static UUID boundPath(TimelineModel model) {
+    /**
+     * Active or selected route for the inspected actor track.
+     * Used for both library-bound and instance-owned (unlinked) geometry.
+     */
+    public static ActorRouteClip boundRoute(TimelineModel model) {
         if (model == null || !(model.getSelectedClip() instanceof EntityTimelineClip selected)) return null;
         var owner = selected.getParentTrack();
         if (owner == null || owner.isMuted() || !model.getAllTracks().contains(owner)
@@ -21,13 +25,19 @@ public final class ActorPathVisibility {
         if (payload == null || !payload.isEnabled()) return null;
         float time = model.getCurrentTime();
         // Selecting a route directly shows that binding even when the playhead is elsewhere.
-        if (selected.getEntityClip() instanceof ActorRouteClip route && !route.isMuted()) return route.getSourcePathId();
+        if (selected.getEntityClip() instanceof ActorRouteClip route && !route.isMuted()) return route;
         ActorRouteClip active = null;
         for (var clip : payload.getClips()) {
             if (clip instanceof ActorRouteClip route && !route.isMuted()
                     && time >= route.getStartTime() && time <= route.getEndTime()
                     && (active == null || route.getStartTime() > active.getStartTime())) active = route;
         }
-        return active == null ? null : active.getSourcePathId();
+        return active;
+    }
+
+    /** Library path id for the bound route, or null when unbound / missing. */
+    public static UUID boundPath(TimelineModel model) {
+        var route = boundRoute(model);
+        return route == null ? null : route.getSourcePathId();
     }
 }
