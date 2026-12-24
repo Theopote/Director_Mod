@@ -39,6 +39,7 @@ public final class ActorPathLibrary {
 
     public void clear() {
         if (byId.isEmpty()) return;
+        ActorPathBoundGeometry.mirrorAllInLibrary(this);
         for (ActorPathDefinition path : byId.values()) path.attachLibrary(null);
         byId.clear();
         noteGeometry();
@@ -121,8 +122,11 @@ public final class ActorPathLibrary {
 
     public boolean remove(UUID id) {
         if (id == null) return false;
-        ActorPathDefinition removed = byId.remove(id);
+        ActorPathDefinition removed = byId.get(id);
         if (removed == null) return false;
+        // Bake last shared geometry into every bound clip before the library entry disappears.
+        ActorPathBoundGeometry.mirrorLocalFromLibrary(removed);
+        byId.remove(id);
         removed.attachLibrary(null);
         noteGeometry();
         return true;

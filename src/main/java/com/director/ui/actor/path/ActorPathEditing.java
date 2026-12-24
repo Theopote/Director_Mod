@@ -108,8 +108,16 @@ public final class ActorPathEditing {
             if (before.equals(after)) return true;
             if (route == null) {
                 TimelineCommandBridge.execute(new StateChangeCommand(model, "Edit library path",
-                        () -> { requirePath(library, path); requireGeometry(path, after); persistGeometry(path, before, after, save); },
-                        () -> { requirePath(library, path); requireGeometry(path, before); persistGeometry(path, after, before, save); }));
+                        () -> {
+                            requirePath(library, path); requireGeometry(path, after);
+                            persistGeometry(path, before, after, save);
+                            com.director.actor.path.ActorPathBoundGeometry.mirrorLocalFromLibrary(model, path);
+                        },
+                        () -> {
+                            requirePath(library, path); requireGeometry(path, before);
+                            persistGeometry(path, after, before, save);
+                            com.director.actor.path.ActorPathBoundGeometry.mirrorLocalFromLibrary(model, path);
+                        }));
             } else {
                 float newEnd = end; // Geometry never changes the authored playback interval.
                 rejectOverlap(payload, route, start, newEnd);

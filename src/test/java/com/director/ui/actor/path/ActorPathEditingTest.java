@@ -3,6 +3,7 @@ package com.director.ui.actor.path;
 import com.director.actor.*;
 import com.director.actor.Actor;
 import com.director.actor.path.*;
+import com.director.core.DirectorServices;
 import com.director.timeline.model.*;
 import com.director.timeline.model.entity.*;
 import com.director.ui.timeline.commands.*;
@@ -17,16 +18,22 @@ class ActorPathEditingTest {
     AtomicInteger saves;
     List<Vector3f> points = List.of(new Vector3f(0,0,0), new Vector3f(4,0,0));
     ActorRouteClip.InterpolationMode mode = ActorRouteClip.InterpolationMode.LINEAR;
+    @BeforeAll static void initServices() { DirectorServices.initialize(); }
     @BeforeEach void setup() {
         ActorRegistryManager.setRegistry(null); ActorRegistryManager.setRegistry(new ActorRegistry());
         var actor = new Actor("Player", ActorType.PLAYER); ActorRegistryManager.getInstance().registerActor(actor);
-        model = new TimelineModel(new TimelineViewportState()); model.setCurrentTime(2);
+        model = new TimelineModel(new TimelineViewportState()); model.setSuppressPersistenceWrites(true); model.setCurrentTime(2);
         track = new TimelineTrack("Actor", TrackType.ACTOR); var payload = new ActorTrack();
         payload.setActorRef(new ActorRef(actor.getActorId())); track.setActorTrackPayload(payload); model.addTrack(track);
         library = new ActorPathLibrary(); saves = new AtomicInteger();
-        history = new TimelineCommandHistory(); TimelineCommandBridge.bind(history);
+        history = new TimelineCommandHistory(); history.setModel(model); TimelineCommandBridge.bind(history);
+        DirectorServices.get().containerTimeline().setTimelineModel(model);
     }
-    @AfterEach void cleanup() { TimelineCommandBridge.bind(null); ActorRegistryManager.setRegistry(null); }
+    @AfterEach void cleanup() {
+        TimelineCommandBridge.bind(null);
+        ActorRegistryManager.setRegistry(null);
+        DirectorServices.get().containerTimeline().setTimelineModel(null);
+    }
     ActorPathDefinition path() {
         var path = new ActorPathDefinition("Path"); path.setWaypoints(points); path.setInterpolationMode(mode); library.add(path); return path;
     }
@@ -84,8 +91,35 @@ class ActorPathEditingTest {
             assertEquals(8, route.getWaypoints().getLast().x); assertEquals(end, route.getEndTime());
             assertEquals(4, new com.director.timeline.playback.entity.EntityClipSampler(track.getActorTrackPayload()).sampleAt(3).position.x, 1e-4f);
             assertTrue(history.undo()); assertTrue(history.redo()); assertEquals(path.getId(), route.getSourcePathId());
-            global.remove(path.getId()); assertEquals(4, route.getWaypoints().getLast().x);
+            // Local fallback must keep last shared geometry (8), not attach-time (4).
+            global.remove(path.getId()); assertEquals(8, route.getWaypoints().getLast().x);
         } finally { global.remove(path.getId()); }
+    }
+
+    @Test void multiActorSharedPathKeepsLastGeometryWhenLibraryRemoved() {
+        var path = new ActorPathDefinition("Multi shared"); path.setWaypoints(points); path.setInterpolationMode(mode);
+        var global = ActorPathLibraryManager.getInstance(); global.add(path);
+        try {
+            var routeA = (ActorRouteClip) ActorPathEditing.attach(model, track, points, mode, "A", path.getId()).getEntityClip();
+            var trackB = new TimelineTrack("ActorB", TrackType.ACTOR);
+            var payloadB = new ActorTrack();
+            payloadB.setActorRef(new ActorRef(ActorRegistryManager.getInstance().getAllActors().iterator().next().getActorId()));
+            trackB.setActorTrackPayload(payloadB); model.addTrack(trackB);
+            model.setCurrentTime(20);
+            var routeB = (ActorRouteClip) ActorPathEditing.attach(model, trackB, points, mode, "B", path.getId()).getEntityClip();
+            path.setWaypoints(List.of(new Vector3f(), new Vector3f(0, 0, 15)));
+            assertEquals(15, routeA.getWaypoints().getLast().z, 1e-4f);
+            assertEquals(15, routeB.getWaypoints().getLast().z, 1e-4f);
+            global.remove(path.getId());
+            assertEquals(path.getId(), routeA.getSourcePathId());
+            assertEquals(path.getId(), routeB.getSourcePathId());
+            assertEquals(15, routeA.getWaypoints().getLast().z, 1e-4f);
+            assertEquals(15, routeB.getWaypoints().getLast().z, 1e-4f);
+            assertEquals(7.5, new com.director.timeline.playback.entity.EntityClipSampler(track.getActorTrackPayload())
+                    .sampleAt(routeA.getStartTime() + routeA.getLength() * 0.5f).position.z, 0.2f);
+        } finally {
+            global.remove(path.getId());
+        }
     }
 
     @Test void makeIndependentBakesGeometryAndLeavesOtherSharedRefsAlone() {

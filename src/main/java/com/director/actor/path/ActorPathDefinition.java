@@ -26,6 +26,9 @@ public final class ActorPathDefinition {
 
     private void geometryChanged() {
         if (library != null) library.noteGeometry();
+        // Keep bound route local stores current so missing/deleted library refs
+        // fall back to the last shared geometry, not attach-time copies.
+        ActorPathBoundGeometry.mirrorLocalFromLibrary(this);
     }
 
     public ActorPathDefinition(String name) {
