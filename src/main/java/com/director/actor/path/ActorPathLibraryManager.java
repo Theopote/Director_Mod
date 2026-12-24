@@ -71,15 +71,27 @@ public final class ActorPathLibraryManager {
         return copies;
     }
 
-    /** 用目标工程的路径集合整体替换当前内存路径库（不主动写盘，由调用方协调落盘）。 */
+    /**
+     * Quiet project-switch / rollback replace (no BoundGeometry bake into the outgoing timeline).
+     * Disk write is coordinated by {@link com.director.persistence.ProjectLoadTransaction}.
+     */
     public static synchronized void replaceAllInMemory(List<ActorPathDefinition> paths) {
-        getInstance().replaceAll(paths == null ? List.of() : paths);
+        getInstance().replaceAllForProjectSwitch(paths == null ? List.of() : paths);
     }
 
-    /** 新建/重置工程时清空当前工作区路径库并立即同步到世界目录。 */
-    public static synchronized void clearForProjectReset() {
-        getInstance().clear();
-        flushCurrent();
+    /**
+     * @deprecated C.2.1 — path clear must run inside the reset transaction before COMMITTED.
+     * Prefer {@link com.director.persistence.ProjectLoadTransaction} coordinated empty write.
+     */
+    @Deprecated
+    public static synchronized boolean clearForProjectReset() {
+        getInstance().clearForProjectReplace();
+        return flushCurrent();
+    }
+
+    /** In-memory quiet clear used by reset commit before coordinated empty disk write. */
+    public static synchronized void clearInMemoryForProjectReset() {
+        getInstance().clearForProjectReplace();
     }
 
     public static List<ActorPathDefinition> getAllPaths() {

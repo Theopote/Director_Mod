@@ -85,6 +85,19 @@ public final class ActorRouteClip extends EntityClip {
         return source == null ? Collections.unmodifiableList(waypoints) : source.getWaypoints();
     }
 
+    /** Local store only (ignores shared library binding). Used by legacy project path compat. */
+    public List<Vector3f> getLocalWaypoints() {
+        return Collections.unmodifiableList(waypoints);
+    }
+
+    public InterpolationMode getLocalInterpolationMode() {
+        return interpolationMode;
+    }
+
+    public boolean isLocalClosed() {
+        return closed;
+    }
+
     public void setWaypoints(List<Vector3f> points) {
         List<Vector3f> copy = new ArrayList<>();
         if (points != null) for (Vector3f point : points) {

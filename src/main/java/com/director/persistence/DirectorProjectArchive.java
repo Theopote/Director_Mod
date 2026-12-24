@@ -113,6 +113,16 @@ public final class DirectorProjectArchive {
         public String snapshotNotice = SNAPSHOT_DEPENDENCY_NOTICE;
     }
 
+    /**
+     * How {@code actor_paths.json} appears in a Format v2 archive (C.2.1).
+     * {@link #ABSENT} is legacy (pre-path-snapshot); {@link #PRESENT} includes valid empty snapshots.
+     */
+    public enum ActorPathSnapshotKind {
+        ABSENT,
+        PRESENT,
+        NOT_APPLICABLE
+    }
+
     /** 预校验通过后的不可变加载准备包（零实时状态副作用）。 */
     public record PreparedArchive(
             Path sourcePath,
@@ -124,7 +134,8 @@ public final class DirectorProjectArchive {
             String sourceWorldId,
             String sourceWorldIdentity,
             String sourceDimensionKey,
-            java.util.List<com.director.actor.path.ActorPathDefinition> actorPaths
+            java.util.List<com.director.actor.path.ActorPathDefinition> actorPaths,
+            ActorPathSnapshotKind actorPathSnapshotKind
     ) {
         public PreparedArchive(
                 Path sourcePath,
@@ -138,7 +149,25 @@ public final class DirectorProjectArchive {
                 String sourceDimensionKey) {
             this(sourcePath, standaloneJson, replaceContainers, stagingModel, containerBytes,
                     expectedContainerCount, sourceWorldId, sourceWorldIdentity, sourceDimensionKey,
-                    java.util.List.of());
+                    java.util.List.of(),
+                    standaloneJson ? ActorPathSnapshotKind.NOT_APPLICABLE : ActorPathSnapshotKind.ABSENT);
+        }
+
+        public PreparedArchive(
+                Path sourcePath,
+                boolean standaloneJson,
+                boolean replaceContainers,
+                TimelineModel stagingModel,
+                byte[] containerBytes,
+                int expectedContainerCount,
+                String sourceWorldId,
+                String sourceWorldIdentity,
+                String sourceDimensionKey,
+                java.util.List<com.director.actor.path.ActorPathDefinition> actorPaths) {
+            this(sourcePath, standaloneJson, replaceContainers, stagingModel, containerBytes,
+                    expectedContainerCount, sourceWorldId, sourceWorldIdentity, sourceDimensionKey,
+                    actorPaths == null ? java.util.List.of() : actorPaths,
+                    standaloneJson ? ActorPathSnapshotKind.NOT_APPLICABLE : ActorPathSnapshotKind.PRESENT);
         }
     }
 
@@ -264,14 +293,13 @@ public final class DirectorProjectArchive {
             manifest.trackCount = dto.tracks != null ? dto.tracks.size() : 0;
             manifest.snapshotNotice = SNAPSHOT_DEPENDENCY_NOTICE;
 
-            byte[] actorPathsBytes = null;
+            // C.2.1: always embed actor_paths.json (including valid empty snapshot) so missing ≠ empty.
             var actorPathLib = com.director.actor.path.ActorPathLibraryManager.getInstance();
-            if (actorPathLib != null && !actorPathLib.isEmpty()) {
-                actorPathsBytes = com.director.actor.path.persistence.ActorPathPersistence
-                        .snapshot(actorPathLib).getBytes(StandardCharsets.UTF_8);
-                if (actorPathsBytes.length > activeLimits.maxTimelineBytes()) {
-                    return SaveResult.fail("演员路径库数据超过容量上限（" + activeLimits.maxTimelineBytes() + " 字节），无法导出");
-                }
+            byte[] actorPathsBytes = com.director.actor.path.persistence.ActorPathPersistence
+                    .snapshot(actorPathLib != null ? actorPathLib : new com.director.actor.path.ActorPathLibrary())
+                    .getBytes(StandardCharsets.UTF_8);
+            if (actorPathsBytes.length > activeLimits.maxTimelineBytes()) {
+                return SaveResult.fail("演员路径库数据超过容量上限（" + activeLimits.maxTimelineBytes() + " 字节），无法导出");
             }
 
             byte[] manifestBytes = PRETTY_MANIFEST_GSON.toJson(manifest).getBytes(StandardCharsets.UTF_8);
@@ -280,7 +308,7 @@ public final class DirectorProjectArchive {
             }
             long totalUncompressed = (long) manifestBytes.length + timelineBytes.length
                     + (containerBytes != null ? containerBytes.length : 0L)
-                    + (actorPathsBytes != null ? actorPathsBytes.length : 0L);
+                    + (long) actorPathsBytes.length;
             if (totalUncompressed > activeLimits.maxTotalUncompressedBytes()) {
                 return SaveResult.fail("工程包累计解压体积超过上限（" + activeLimits.maxTotalUncompressedBytes() + " 字节），无法导出");
             }
@@ -294,9 +322,7 @@ public final class DirectorProjectArchive {
                     if (finalContainers != null && finalContainers.length > 0) {
                         writeZipEntry(zos, ENTRY_CONTAINERS, finalContainers);
                     }
-                    if (finalActorPaths != null && finalActorPaths.length > 0) {
-                        writeZipEntry(zos, ENTRY_ACTOR_PATHS, finalActorPaths);
-                    }
+                    writeZipEntry(zos, ENTRY_ACTOR_PATHS, finalActorPaths);
                 }
             });
 
@@ -518,12 +544,20 @@ public final class DirectorProjectArchive {
         // 9) 校验时间线容器片段引用有效性（拒绝悬空容器绑定，ARC-05）
         validateContainerBindings(staging, containerValidation.containerIds(), "工程包");
 
-        // 10) 严格解析可选的工程级演员路径库快照（旧工程包不含该条目时为空列表，避免继承上一工程路径）
+        // 10) 工程级演员路径快照：区分缺失 / 空 / 非空 / 损坏 / 零字节（C.2.1）
+        ActorPathSnapshotKind pathKind;
         java.util.List<com.director.actor.path.ActorPathDefinition> stagedActorPaths = java.util.List.of();
-        if (actorPathsBytes != null && actorPathsBytes.length > 0) {
+        if (actorPathsBytes == null) {
+            pathKind = ActorPathSnapshotKind.ABSENT;
+            // Legacy: keep baked local geometry; do not inherit current workspace library by UUID.
+            com.director.actor.path.ActorPathLegacyProjectCompat.detachUntrustedSharedRefs(staging);
+        } else if (actorPathsBytes.length == 0) {
+            throw new IllegalArgumentException("工程包 actor_paths.json 为零字节，不是合法空快照");
+        } else {
             stagedActorPaths = java.util.List.copyOf(
                     com.director.actor.path.persistence.ActorPathPersistence.parseSnapshotStrict(
                             new String(actorPathsBytes, StandardCharsets.UTF_8)));
+            pathKind = ActorPathSnapshotKind.PRESENT;
         }
 
         return new PreparedArchive(
@@ -536,7 +570,8 @@ public final class DirectorProjectArchive {
                 manifest.worldId,
                 manifest.worldIdentity,
                 manifest.dimensionKey,
-                stagedActorPaths);
+                stagedActorPaths,
+                pathKind);
     }
 
     private static PreparedArchive prepareStandaloneTimelineJson(
@@ -573,7 +608,9 @@ public final class DirectorProjectArchive {
                 0,
                 null,
                 null,
-                null);
+                null,
+                java.util.List.of(),
+                ActorPathSnapshotKind.NOT_APPLICABLE);
     }
 
     private static void validateContainerBindings(TimelineModel staging, Set<UUID> availableContainerIds, String scopeLabel) {

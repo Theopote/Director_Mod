@@ -360,6 +360,8 @@ class Phase2741ArchiveSafetyFixTest {
         journal.timelineExisted = true;
         journal.containersExisted = true;
         journal.replaceContainers = true;
+        journal.replaceActorPaths = false;
+        journal.actorPathsExisted = false;
         journal.timelineBackupLength = (long) goodOldTimeline.length;
         journal.timelineBackupSha256 = sha256(goodOldTimeline);
         journal.containersBackupLength = (long) goodOldContainers.length;

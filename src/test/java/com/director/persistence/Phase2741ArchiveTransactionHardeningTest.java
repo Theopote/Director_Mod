@@ -160,6 +160,8 @@ class Phase2741ArchiveTransactionHardeningTest {
         journal.timelineExisted = true;
         journal.containersExisted = true;
         journal.replaceContainers = true;
+        journal.replaceActorPaths = false;
+        journal.actorPathsExisted = false;
         journal.timelineBackupLength = (long) goodBakT.length;
         journal.timelineBackupSha256 = sha256(goodBakT);
         journal.containersBackupLength = (long) goodBakC.length;
@@ -287,6 +289,8 @@ class Phase2741ArchiveTransactionHardeningTest {
         journal.timelineExisted = false;
         journal.containersExisted = true;
         journal.replaceContainers = true;
+        journal.replaceActorPaths = false;
+        journal.actorPathsExisted = false;
         journal.containersBackupLength = (long) goodContainersBytes.length;
         journal.containersBackupSha256 = sha256(goodContainersBytes);
         Files.writeString(txDir.resolve(ProjectLoadTransaction.TX_JOURNAL_NAME), GSON.toJson(journal), StandardCharsets.UTF_8);

@@ -29,8 +29,26 @@ public final class ActorPathPersistence {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final String VERSION = "1.0";
     private static final ActorLibrarySaveGuard SAVE_GUARD = new ActorLibrarySaveGuard();
+    /** World-scoped lock after failed project-switch recovery (C.2.1). */
+    private static final java.util.Set<Path> TRANSACTION_RECOVERY_BLOCKED =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     private ActorPathPersistence() {
+    }
+
+    public static boolean isTransactionRecoveryBlocked(Path pathsFile) {
+        return pathsFile != null && TRANSACTION_RECOVERY_BLOCKED.contains(pathsFile.toAbsolutePath().normalize());
+    }
+
+    public static void setTransactionRecoveryBlocked(Path pathsFile, boolean blocked) {
+        if (pathsFile == null) return;
+        Path normalized = pathsFile.toAbsolutePath().normalize();
+        if (blocked) TRANSACTION_RECOVERY_BLOCKED.add(normalized);
+        else TRANSACTION_RECOVERY_BLOCKED.remove(normalized);
+    }
+
+    public static void clearTransactionRecoveryBlocksForTests() {
+        TRANSACTION_RECOVERY_BLOCKED.clear();
     }
 
     public static boolean hasSavedData() {
@@ -59,13 +77,13 @@ public final class ActorPathPersistence {
     }
 
     public static void save(Path file, ActorPathLibrary library) throws IOException {
-        SAVE_GUARD.requireWritable(file);
+        requireWritableForSave(file);
         WorldJsonFile.write(file, snapshot(library));
     }
 
     public static boolean writeSnapshot(Path file, String snapshot) {
         try {
-            SAVE_GUARD.requireWritable(file);
+            requireWritableForSave(file);
             WorldJsonFile.write(file, snapshot);
             return true;
         } catch (IOException | RuntimeException failure) {
@@ -76,6 +94,28 @@ public final class ActorPathPersistence {
                     failure.getMessage(), file);
             return false;
         }
+    }
+
+    /**
+     * Coordinated project-switch / reset disk write: bypasses ordinary save-queue debounce but still
+     * honors recovery locks (unless {@code allowDuringRecoveryCommit} for txn rollback restore).
+     */
+    public static void writeSnapshotForTransaction(Path file, String snapshotJson, boolean allowDuringRecoveryCommit)
+            throws IOException {
+        if (file == null) throw new IOException("actor_paths.json path is null");
+        if (!allowDuringRecoveryCommit && isTransactionRecoveryBlocked(file)) {
+            throw new IOException("演员路径库处于工程事务恢复保护锁定，禁止覆盖: " + file);
+        }
+        SAVE_GUARD.requireWritable(file);
+        WorldJsonFile.write(file, snapshotJson);
+    }
+
+    private static void requireWritableForSave(Path file) throws IOException {
+        if (file == null) throw new IOException("actor_paths.json path is null");
+        if (isTransactionRecoveryBlocked(file)) {
+            throw new IOException("演员路径库处于工程事务恢复保护锁定，禁止覆盖: " + file);
+        }
+        SAVE_GUARD.requireWritable(file);
     }
 
     public static String snapshot(ActorPathLibrary library) {

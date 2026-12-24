@@ -40,6 +40,19 @@ public final class ActorPathLibrary {
     public void clear() {
         if (byId.isEmpty()) return;
         ActorPathBoundGeometry.mirrorAllInLibrary(this);
+        clearEntriesOnly();
+    }
+
+    /**
+     * Project-switch / reset: drop library entries without baking into the live timeline.
+     * Ordinary user delete/edit must keep using {@link #clear()} / {@link #remove(UUID)}.
+     */
+    public void clearForProjectReplace() {
+        if (byId.isEmpty()) return;
+        clearEntriesOnly();
+    }
+
+    private void clearEntriesOnly() {
         for (ActorPathDefinition path : byId.values()) path.attachLibrary(null);
         byId.clear();
         noteGeometry();
@@ -134,6 +147,18 @@ public final class ActorPathLibrary {
 
     public void replaceAll(List<ActorPathDefinition> paths) {
         clear();
+        addAll(paths);
+    }
+
+    /**
+     * Quiet whole-library replace for project load / rollback (no BoundGeometry side effects).
+     */
+    public void replaceAllForProjectSwitch(List<ActorPathDefinition> paths) {
+        clearForProjectReplace();
+        addAll(paths);
+    }
+
+    private void addAll(List<ActorPathDefinition> paths) {
         if (paths == null) {
             return;
         }

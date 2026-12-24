@@ -201,8 +201,8 @@ class Phase28C0ActorAssetOwnershipAuditTest {
                     "[C0-T03][AUDIT FACT] Format v2 excludes actor_registry.json");
             assertFalse(entries.contains("animation_assets.json"),
                     "[C0-T03][AUDIT FACT] Format v2 excludes animation_assets.json");
-            assertFalse(entries.contains("actor_paths.json"),
-                    "[C0-T03][AUDIT FACT] Format v2 excludes actor_paths.json");
+            assertTrue(entries.contains("actor_paths.json"),
+                    "[C0-T03][C.2.1] Format v2 always embeds actor_paths.json (incl. empty snapshot)");
             assertFalse(entries.contains("custom_rigs.json"),
                     "[C0-T03][AUDIT FACT] Format v2 excludes custom_rigs.json");
             assertFalse(entries.contains("custom_models.json"),
