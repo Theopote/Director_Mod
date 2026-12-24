@@ -45,15 +45,17 @@ class ActorAuthoringExperienceTest {
     private final Set<String> assets=new HashSet<>();
 
     @BeforeEach void setup() {
+        com.director.actor.asset.project.ProjectAssetViews.clear();
         ActorRegistryManager.setRegistry(new ActorRegistry());
         Actor actor=ActorRegistryManager.getInstance().createActor("Actor",ActorType.PLAYER);
-        model=new TimelineModel(new TimelineViewportState());model.setSuppressPersistenceWrites(true);
+        model=new TimelineModel(new TimelineViewportState(), false);model.setSuppressPersistenceWrites(true);
         owner=new TimelineTrack("Actor",TrackType.ACTOR);
         owner.getOrCreateActorTrackPayload().setActorRef(ActorRef.of(actor));model.addTrack(owner);
         history=new TimelineCommandHistory();TimelineCommandBridge.bind(history);
     }
     @AfterEach void cleanup() {
-        assets.forEach(id->AnimationAssetLibrary.getInstance().remove(id));
+        assets.forEach(id->AnimationAssetLibrary.getEditorInstance().remove(id));
+        com.director.actor.asset.project.ProjectAssetViews.clear();
         TimelineCommandBridge.bind(null);ActorRegistryManager.setRegistry(null);
     }
     private <T extends EntityClip> T add(T clip) {
@@ -62,7 +64,7 @@ class ActorAuthoringExperienceTest {
     private AnimationAsset asset() {
         String id="test:experience:"+UUID.randomUUID();assets.add(id);
         var asset=new AnimationAsset(id,"Animation",ArticulatedPlayerRig.DEFINITION,1,AnimationLoopMode.LOOP);
-        AnimationAssetLibrary.getInstance().register(asset);return asset;
+        AnimationAssetLibrary.getEditorInstance().register(asset);return asset;
     }
 
     @Test void browsingEmptyChannelsDoesNotCreateTracksOrUndoEntries() {
@@ -173,7 +175,7 @@ class ActorAuthoringExperienceTest {
         assertEquals(List.of(.25f,1.25f),ActorAnimationKeyClock.projection(owner,clip,0,2).times(.25f));
         AnimationAssetLibrary.getInstance().remove(asset.id());
         var replacement=new AnimationAsset(asset.id(),"Replaced",asset.rig(),2,AnimationLoopMode.LOOP);
-        AnimationAssetLibrary.getInstance().register(replacement);
+        AnimationAssetLibrary.getEditorInstance().register(replacement);
         assertEquals(List.of(.25f),ActorAnimationKeyClock.projection(owner,clip,0,2).times(.25f));
     }
 

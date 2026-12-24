@@ -269,14 +269,15 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
         this.viewportState = viewportState != null ? viewportState : new TimelineViewportState();
 
         if (loadSavedData) {
+            // C.2.3: always load into shared editor libraries — never the project overlay merge view.
             com.director.actor.rig.skeleton.CustomRigPersistence.loadFromWorld(
-                    com.director.actor.rig.skeleton.CustomRigLibrary.getInstance());
+                    com.director.actor.rig.skeleton.CustomRigLibrary.getEditorInstance());
             com.director.actor.rig.skeleton.BuiltInCustomRigs.registerDefaults();
             // Animation decoding resolves rig IDs, so skeleton definitions must already exist.
             com.director.actor.animation.asset.AnimationAssetPersistence.loadFromWorld(
                     com.director.actor.animation.asset.AnimationAssetLibrary.getEditorInstance());
             com.director.actor.model.CustomModelPersistence.loadFromWorld(
-                    com.director.actor.model.CustomModelLibrary.getInstance());
+                    com.director.actor.model.CustomModelLibrary.getEditorInstance());
             com.director.actor.model.BuiltInCustomModels.registerDefaults();
             // Clip preset validation needs the project's animation purposes.
             if (TimelineModelPersistence.hasSavedData()) {
@@ -517,13 +518,13 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
             com.director.actor.ActorRegistryManager.getInstance();
         com.director.actor.persistence.ActorRegistryPersistence.loadFromFile(registry);
         com.director.actor.rig.skeleton.CustomRigPersistence.loadFromWorld(
-                com.director.actor.rig.skeleton.CustomRigLibrary.getInstance());
+                com.director.actor.rig.skeleton.CustomRigLibrary.getEditorInstance());
         com.director.actor.rig.skeleton.BuiltInCustomRigs.registerDefaults();
         // Animation decoding resolves rig IDs, so skeleton definitions must already exist.
         com.director.actor.animation.asset.AnimationAssetPersistence.loadFromWorld(
                 com.director.actor.animation.asset.AnimationAssetLibrary.getEditorInstance());
         com.director.actor.model.CustomModelPersistence.loadFromWorld(
-                com.director.actor.model.CustomModelLibrary.getInstance());
+                com.director.actor.model.CustomModelLibrary.getEditorInstance());
         com.director.actor.model.BuiltInCustomModels.registerDefaults();
         lastTimelineSave = TimelineModelPersistence.loadFromFile(this, viewportState);
     }
@@ -553,14 +554,14 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
                 com.director.actor.animation.asset.AnimationAssetLibrary.getEditorInstance();
         assets.clear();
         com.director.actor.rig.skeleton.CustomRigLibrary customRigs =
-                com.director.actor.rig.skeleton.CustomRigLibrary.getInstance();
+                com.director.actor.rig.skeleton.CustomRigLibrary.getEditorInstance();
         customRigs.clear();
         com.director.actor.rig.skeleton.CustomRigPersistence.loadFromWorld(customRigs);
         com.director.actor.rig.skeleton.BuiltInCustomRigs.registerDefaults();
         com.director.actor.animation.asset.AnimationAssetPersistence.loadFromWorld(assets);
 
         com.director.actor.model.CustomModelLibrary customModels =
-                com.director.actor.model.CustomModelLibrary.getInstance();
+                com.director.actor.model.CustomModelLibrary.getEditorInstance();
         customModels.clear();
         com.director.actor.model.CustomModelPersistence.loadFromWorld(customModels);
         com.director.actor.model.BuiltInCustomModels.registerDefaults();

@@ -389,10 +389,16 @@ public final class ProjectLoadTransaction {
         // Live instance for identity-preserving pre-commit rollback (C.2.2-R1).
         com.director.actor.ActorRegistry oldActorRegistryLive =
                 com.director.actor.ActorRegistryManager.captureLiveRegistryForTransaction();
+        // C.2.3: project asset overlay is memory-only (no new disk transaction domain).
+        com.director.actor.asset.project.ProjectAssetViews oldActorAssetViews =
+                com.director.actor.asset.project.ProjectAssetViews.captureActive();
         boolean replaceActorPaths = !prepared.standaloneJson()
                 && prepared.actorPathSnapshotKind() != DirectorProjectArchive.ActorPathSnapshotKind.NOT_APPLICABLE;
         boolean replaceActorRegistry = !prepared.standaloneJson()
                 && prepared.actorRegistrySnapshotKind() != DirectorProjectArchive.ActorRegistrySnapshotKind.NOT_APPLICABLE;
+        boolean replaceActorAssets = !prepared.standaloneJson()
+                && prepared.actorAssetSnapshotKind() != DirectorProjectArchive.ActorAssetSnapshotKind.NOT_APPLICABLE;
+        boolean actorAssetsMutated = false;
         TransactionJournal journal = null;
         byte[] backupTimelineRaw = null;
         byte[] backupContainersRaw = null;
@@ -564,6 +570,21 @@ public final class ProjectLoadTransaction {
                         prepared.actorRegistry() != null ? prepared.actorRegistry() : new com.director.actor.ActorRegistry());
             }
 
+            // 4.2.7 工程素材视图（C.2.3）— 仅内存，不写共享库、无新磁盘事务域
+            if (replaceActorAssets) {
+                actorAssetsMutated = true;
+                if (prepared.actorAssetSnapshotKind() == DirectorProjectArchive.ActorAssetSnapshotKind.PRESENT) {
+                    com.director.actor.asset.project.ProjectAssetViews.install(
+                            prepared.actorAssets() != null
+                                    ? prepared.actorAssets()
+                                    : com.director.actor.asset.project.ProjectAssetSnapshotBuilder.empty());
+                } else {
+                    // ABSENT legacy: drop any previous project overlay; resolve via shared library only.
+                    com.director.actor.asset.project.ProjectAssetViews.clear();
+                }
+                com.director.actor.asset.project.ProjectAssetViews.clearDirty();
+            }
+
             // 4.3 磁盘协调提交（时间线 + 容器域 + 演员路径库 + 演员注册表）
             if (dir != null) {
                 diskMutated = true;
@@ -624,9 +645,11 @@ public final class ProjectLoadTransaction {
                 WorldRestoreJournal.deleteIfMatches(dir, restoreBatchId);
             }
             boolean rollbackOk = performRollback(
-                    containersMutated, timelineMutated, actorPathsMutated, actorRegistryMutated, diskMutated,
-                    prepared.replaceContainers(), replaceActorPaths, replaceActorRegistry,
+                    containersMutated, timelineMutated, actorPathsMutated, actorRegistryMutated,
+                    actorAssetsMutated, diskMutated,
+                    prepared.replaceContainers(), replaceActorPaths, replaceActorRegistry, replaceActorAssets,
                     oldContainerBytes, oldTimelineDto, oldActorPathsSnapshot, oldActorRegistryLive,
+                    oldActorAssetViews,
                     oldRecoveredPartial, oldRecoveredFile, oldRecoveredAuthorized,
                     oldSaveGuardBlocked, oldContainerRecoveryBlocked, oldActorPathsRecoveryBlocked,
                     oldActorRegistryRecoveryBlocked,
@@ -738,6 +761,26 @@ public final class ProjectLoadTransaction {
             } catch (Throwable previewErr) {
                 LOGGER.warn("[ProjectLoadTransaction] 提交后清理演员预览实体异常（不影响已提交工程）: {}", previewErr.getMessage());
             }
+            try {
+                com.director.actor.skin.ActorSkinTextureManager.clearAll();
+            } catch (Throwable skinErr) {
+                LOGGER.warn("[ProjectLoadTransaction] 提交后清理皮肤纹理缓存异常（不影响已提交工程）: {}",
+                        skinErr.getMessage());
+            }
+            // PRE-02: cancel in-flight placement holding a stale registry, then rebind runtime.
+            try {
+                com.director.ui.actor.placement.ActorPlacementController.getInstance().cancelPlacement();
+            } catch (Throwable placementErr) {
+                LOGGER.warn("[ProjectLoadTransaction] 提交后取消演员放置异常（不影响已提交工程）: {}",
+                        placementErr.getMessage());
+            }
+            try {
+                com.director.actor.runtime.ActorRuntimeController.getInstance()
+                        .bind(liveModel, com.director.actor.ActorRegistryManager.getInstance());
+            } catch (Throwable bindErr) {
+                LOGGER.warn("[ProjectLoadTransaction] 提交后重新绑定演员运行时异常（不影响已提交工程）: {}",
+                        bindErr.getMessage());
+            }
             if (onWorkspaceSwitched != null) {
                 try {
                     onWorkspaceSwitched.run();
@@ -784,14 +827,17 @@ public final class ProjectLoadTransaction {
             boolean timelineMutated,
             boolean actorPathsMutated,
             boolean actorRegistryMutated,
+            boolean actorAssetsMutated,
             boolean diskMutated,
             boolean replaceContainers,
             boolean replaceActorPaths,
             boolean replaceActorRegistry,
+            boolean replaceActorAssets,
             byte[] oldContainerBytes,
             TimelineModelPersistence.TimelineDTO oldTimelineDto,
             List<com.director.actor.path.ActorPathDefinition> oldActorPathsSnapshot,
             com.director.actor.ActorRegistry oldActorRegistryLive,
+            com.director.actor.asset.project.ProjectAssetViews oldActorAssetViews,
             boolean oldRecoveredPartial,
             Path oldRecoveredFile,
             boolean oldRecoveredAuthorized,
@@ -820,11 +866,21 @@ public final class ProjectLoadTransaction {
             CommitHooks hooks) {
         boolean ok = true;
 
+        if (actorAssetsMutated && replaceActorAssets) {
+            try {
+                com.director.actor.asset.project.ProjectAssetViews.restore(oldActorAssetViews);
+            } catch (Throwable t) {
+                ok = false;
+                LOGGER.error("[ProjectLoadTransaction] 回滚工程素材视图失败: {}", t.getMessage(), t);
+            }
+        }
+
         if (actorRegistryMutated && replaceActorRegistry) {
             try {
                 if (Boolean.TRUE.equals(FORCE_ACTOR_REGISTRY_MEMORY_ROLLBACK_FAILURE.get())) {
                     throw new IllegalStateException("测试注入：演员注册表内存回滚失败");
                 }
+                // Identity only — re-arm deferred save after recovery locks are restored (PRE-01).
                 com.director.actor.ActorRegistryManager.restoreLiveRegistrySession(oldActorRegistryLive);
             } catch (Throwable t) {
                 ok = false;
@@ -871,6 +927,7 @@ public final class ProjectLoadTransaction {
 
         invalidateBlockControllerForReconvergence();
 
+        // Restore prior write-protection state BEFORE re-arming deferred registry saves.
         if (timelineFile != null) {
             TimelineModelPersistence.setSaveGuardBlocked(timelineFile, oldSaveGuardBlocked);
         }
@@ -884,6 +941,10 @@ public final class ProjectLoadTransaction {
         if (actorRegistryFile != null) {
             com.director.actor.persistence.ActorRegistryPersistence.setTransactionRecoveryBlocked(
                     actorRegistryFile, oldActorRegistryRecoveryBlocked);
+        }
+        if (actorRegistryMutated && replaceActorRegistry && ok) {
+            // Only when locks restored to writable: re-arm from live authority (never bypass protection).
+            com.director.actor.ActorRegistryManager.rearmDeferredSaveFromLive();
         }
 
         if (diskMutated && journal != null) {
@@ -1253,10 +1314,23 @@ public final class ProjectLoadTransaction {
     /** Apply irreversible in-memory actor registry clear after durable new-project proof. */
     public static void applyInMemoryActorClearAfterResetCommit() {
         com.director.actor.ActorRegistryManager.clearInMemoryForProjectReset();
+        // C.2.3: clear project asset overlay; keep shared libraries intact.
+        com.director.actor.asset.project.ProjectAssetViews.clear();
+        try {
+            com.director.ui.actor.placement.ActorPlacementController.getInstance().cancelPlacement();
+        } catch (Throwable ignored) {
+            // Placement controller may be unavailable in headless tests.
+        }
         try {
             com.director.actor.preview.ActorPreviewManager.getInstance().clear();
         } catch (Throwable ignored) {
             // Preview may be unavailable in headless tests.
+        }
+        try {
+            com.director.actor.runtime.ActorRuntimeController.getInstance()
+                    .bind(null, com.director.actor.ActorRegistryManager.getInstance());
+        } catch (Throwable ignored) {
+            // Runtime may be unavailable in headless tests.
         }
     }
 

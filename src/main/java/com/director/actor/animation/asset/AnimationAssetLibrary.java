@@ -9,7 +9,7 @@ import java.util.Objects;
 import java.util.Optional;
 
 /** Project-facing registry for new rig-based animation assets. */
-public final class AnimationAssetLibrary {
+public class AnimationAssetLibrary {
     private static final AnimationAssetLibrary INSTANCE = new AnimationAssetLibrary();
     private final Map<String, AnimationAsset> assets = new LinkedHashMap<>();
     private long revision;
@@ -34,7 +34,12 @@ public final class AnimationAssetLibrary {
     /** Persistence must bypass the export-sensitive rendering view. */
     public static AnimationAssetLibrary getEditorInstance() { return INSTANCE; }
 
-    public static AnimationAssetLibrary getInstance() { return com.director.export.video.ExportResourceViews.resolve(AnimationAssetLibrary.class, INSTANCE); }
+    public static AnimationAssetLibrary getInstance() {
+        return com.director.export.video.ExportResourceViews.resolve(
+                AnimationAssetLibrary.class,
+                com.director.actor.asset.project.ProjectAssetViews.resolve(
+                        AnimationAssetLibrary.class, INSTANCE));
+    }
 
     public Optional<AnimationAsset> register(AnimationAsset asset) {
         Objects.requireNonNull(asset, "asset");

@@ -20,7 +20,6 @@ public final class ActorSelectorPanel {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ActorSelectorPanel.class);
 
-    private final ActorRegistry actorRegistry;
     private final TimelineModel timelineModel;
 
     private boolean createPopupOpen = false;
@@ -37,8 +36,12 @@ public final class ActorSelectorPanel {
     private Actor deletingActor = null;
 
     public ActorSelectorPanel(ActorRegistry actorRegistry, TimelineModel timelineModel) {
-        this.actorRegistry = actorRegistry;
+        // PRE-02: do not cache ActorRegistry — project switch swaps the manager instance.
         this.timelineModel = timelineModel;
+    }
+
+    private ActorRegistry registry() {
+        return ActorRegistryManager.getInstance();
     }
 
     public void render() {
@@ -55,7 +58,7 @@ public final class ActorSelectorPanel {
     }
 
     private void renderActorList() {
-        List<Actor> actors = actorRegistry.getAllActors();
+        List<Actor> actors = registry().getAllActors();
 
         if (actors.isEmpty()) {
             ImGui.textDisabled(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Selector.NO_ACTORS));
@@ -253,7 +256,7 @@ public final class ActorSelectorPanel {
     }
 
     private void deleteActor(Actor actor) {
-        if (actor != null) ActorDeletionService.delete(timelineModel, actorRegistry, actor.getActorId());
+        if (actor != null) ActorDeletionService.delete(timelineModel, registry(), actor.getActorId());
     }
 
     private void updateActorTrackDisplayName(Actor actor) {

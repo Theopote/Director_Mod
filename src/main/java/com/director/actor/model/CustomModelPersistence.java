@@ -120,6 +120,15 @@ public final class CustomModelPersistence {
         }
     }
 
+    /** Stable JSON for project asset snapshots (C.2.3). */
+    public static JsonObject toJsonObject(CustomModelDefinition model) {
+        return writeModel(model);
+    }
+
+    public static CustomModelDefinition fromJsonObject(JsonObject in) {
+        return readModel(in);
+    }
+
     private static JsonObject writeModel(CustomModelDefinition model) {
         JsonObject out = new JsonObject();
         out.addProperty("id", model.id());

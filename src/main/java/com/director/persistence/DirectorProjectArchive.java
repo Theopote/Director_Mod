@@ -64,6 +64,10 @@ public final class DirectorProjectArchive {
     public static final String ENTRY_ACTOR_PATHS = "actor_paths.json";
     /** C.2.2：工程级演员实例/演员组快照（向后兼容不含该条目的旧 Format v2 工程包）。 */
     public static final String ENTRY_ACTOR_REGISTRY = "actor_registry.json";
+    /** C.2.3：工程演员素材依赖闭包清单（向后兼容不含该条目的旧 Format v2 工程包）。 */
+    public static final String ENTRY_ACTOR_ASSETS = "actor_assets.json";
+    /** C.2.3：工程演员二进制素材前缀（皮肤 / 模型贴图等）。 */
+    public static final String ENTRY_ACTOR_FILES_PREFIX = "actor_files/";
 
     public static final String SNAPSHOT_DEPENDENCY_NOTICE =
             "World-bound Director project snapshot. Excludes Minecraft world terrain, full actor asset libraries, mods, and resource packs.";
@@ -71,10 +75,14 @@ public final class DirectorProjectArchive {
     public static final int DEFAULT_MAX_MANIFEST_BYTES = 1024 * 1024;            // 1 MiB
     public static final int DEFAULT_MAX_TIMELINE_BYTES = 64 * 1024 * 1024;       // 64 MiB
     public static final int DEFAULT_MAX_CONTAINERS_BYTES = 256 * 1024 * 1024;    // 256 MiB
-    /** 累计上限与合法单条目上限组合（1 + 64 + 256 = 321 MiB）严格相容。 */
+    /**
+     * 累计上限：原三域 321 MiB + actor_assets 清单 + actor_files 二进制
+     * （见 {@link com.director.actor.asset.project.ProjectAssetLimits}）。
+     */
     public static final long DEFAULT_MAX_TOTAL_UNCOMPRESSED_BYTES =
-            (long) DEFAULT_MAX_MANIFEST_BYTES + DEFAULT_MAX_TIMELINE_BYTES + DEFAULT_MAX_CONTAINERS_BYTES;
-    public static final int DEFAULT_MAX_ENTRY_COUNT = 20;
+            com.director.actor.asset.project.ProjectAssetLimits.ARCHIVE_MAX_TOTAL_UNCOMPRESSED_BYTES;
+    public static final int DEFAULT_MAX_ENTRY_COUNT =
+            com.director.actor.asset.project.ProjectAssetLimits.ARCHIVE_MAX_ENTRY_COUNT;
     public static final long DEFAULT_MAX_TRACKED_NBT_BYTES = 512L * 1024 * 1024; // 512 MiB
 
     private DirectorProjectArchive() {}
@@ -132,6 +140,13 @@ public final class DirectorProjectArchive {
         NOT_APPLICABLE
     }
 
+    /** How {@code actor_assets.json} appears in a Format v2 archive (C.2.3). */
+    public enum ActorAssetSnapshotKind {
+        ABSENT,
+        PRESENT,
+        NOT_APPLICABLE
+    }
+
     /** 预校验通过后的不可变加载准备包（零实时状态副作用）。 */
     public record PreparedArchive(
             Path sourcePath,
@@ -146,7 +161,9 @@ public final class DirectorProjectArchive {
             java.util.List<com.director.actor.path.ActorPathDefinition> actorPaths,
             ActorPathSnapshotKind actorPathSnapshotKind,
             com.director.actor.ActorRegistry actorRegistry,
-            ActorRegistrySnapshotKind actorRegistrySnapshotKind
+            ActorRegistrySnapshotKind actorRegistrySnapshotKind,
+            com.director.actor.asset.project.ProjectAssetSnapshot actorAssets,
+            ActorAssetSnapshotKind actorAssetSnapshotKind
     ) {
         public PreparedArchive(
                 Path sourcePath,
@@ -163,7 +180,9 @@ public final class DirectorProjectArchive {
                     java.util.List.of(),
                     standaloneJson ? ActorPathSnapshotKind.NOT_APPLICABLE : ActorPathSnapshotKind.ABSENT,
                     new com.director.actor.ActorRegistry(),
-                    standaloneJson ? ActorRegistrySnapshotKind.NOT_APPLICABLE : ActorRegistrySnapshotKind.ABSENT);
+                    standaloneJson ? ActorRegistrySnapshotKind.NOT_APPLICABLE : ActorRegistrySnapshotKind.ABSENT,
+                    null,
+                    standaloneJson ? ActorAssetSnapshotKind.NOT_APPLICABLE : ActorAssetSnapshotKind.ABSENT);
         }
 
         public PreparedArchive(
@@ -183,7 +202,9 @@ public final class DirectorProjectArchive {
                     actorPaths == null ? java.util.List.of() : actorPaths,
                     actorPathSnapshotKind,
                     new com.director.actor.ActorRegistry(),
-                    standaloneJson ? ActorRegistrySnapshotKind.NOT_APPLICABLE : ActorRegistrySnapshotKind.ABSENT);
+                    standaloneJson ? ActorRegistrySnapshotKind.NOT_APPLICABLE : ActorRegistrySnapshotKind.ABSENT,
+                    null,
+                    standaloneJson ? ActorAssetSnapshotKind.NOT_APPLICABLE : ActorAssetSnapshotKind.ABSENT);
         }
 
         public PreparedArchive(
@@ -201,6 +222,27 @@ public final class DirectorProjectArchive {
                     expectedContainerCount, sourceWorldId, sourceWorldIdentity, sourceDimensionKey,
                     actorPaths == null ? java.util.List.of() : actorPaths,
                     standaloneJson ? ActorPathSnapshotKind.NOT_APPLICABLE : ActorPathSnapshotKind.PRESENT);
+        }
+
+        public PreparedArchive(
+                Path sourcePath,
+                boolean standaloneJson,
+                boolean replaceContainers,
+                TimelineModel stagingModel,
+                byte[] containerBytes,
+                int expectedContainerCount,
+                String sourceWorldId,
+                String sourceWorldIdentity,
+                String sourceDimensionKey,
+                java.util.List<com.director.actor.path.ActorPathDefinition> actorPaths,
+                ActorPathSnapshotKind actorPathSnapshotKind,
+                com.director.actor.ActorRegistry actorRegistry,
+                ActorRegistrySnapshotKind actorRegistrySnapshotKind) {
+            this(sourcePath, standaloneJson, replaceContainers, stagingModel, containerBytes,
+                    expectedContainerCount, sourceWorldId, sourceWorldIdentity, sourceDimensionKey,
+                    actorPaths, actorPathSnapshotKind, actorRegistry, actorRegistrySnapshotKind,
+                    null,
+                    standaloneJson ? ActorAssetSnapshotKind.NOT_APPLICABLE : ActorAssetSnapshotKind.ABSENT);
         }
     }
 
@@ -342,21 +384,48 @@ public final class DirectorProjectArchive {
                 return SaveResult.fail("演员注册表数据超过容量上限（" + activeLimits.maxTimelineBytes() + " 字节），无法导出");
             }
 
+            // C.2.3: always embed actor asset dependency closure (incl. explicit empty).
+            com.director.actor.asset.project.ProjectAssetSnapshotBuilder.BuildResult assetBuild;
+            try {
+                assetBuild = com.director.actor.asset.project.ProjectAssetSnapshotBuilder.build(
+                        model, com.director.actor.ActorRegistryManager.getInstance());
+            } catch (Exception assetErr) {
+                return SaveResult.fail("演员素材快照构建失败："
+                        + (assetErr.getMessage() != null ? assetErr.getMessage() : assetErr.getClass().getSimpleName()));
+            }
+            byte[] actorAssetsBytes = com.director.actor.asset.project.ProjectAssetSnapshotCodec
+                    .toJsonBytes(assetBuild.snapshot());
+            var actorFileEntries = assetBuild.snapshot().filesByArchivePath();
+
             byte[] manifestBytes = PRETTY_MANIFEST_GSON.toJson(manifest).getBytes(StandardCharsets.UTF_8);
             if (manifestBytes.length > activeLimits.maxManifestBytes()) {
                 return SaveResult.fail("Manifest 超过容量上限（" + activeLimits.maxManifestBytes() + " 字节），无法导出");
             }
+            long actorFilesTotal = 0L;
+            for (byte[] fileBytes : actorFileEntries.values()) {
+                actorFilesTotal += fileBytes.length;
+            }
             long totalUncompressed = (long) manifestBytes.length + timelineBytes.length
                     + (containerBytes != null ? containerBytes.length : 0L)
                     + (long) actorPathsBytes.length
-                    + (long) actorRegistryBytes.length;
+                    + (long) actorRegistryBytes.length
+                    + (long) actorAssetsBytes.length
+                    + actorFilesTotal;
             if (totalUncompressed > activeLimits.maxTotalUncompressedBytes()) {
                 return SaveResult.fail("工程包累计解压体积超过上限（" + activeLimits.maxTotalUncompressedBytes() + " 字节），无法导出");
+            }
+            int entryBudget = 5
+                    + (containerBytes != null && containerBytes.length > 0 ? 1 : 0)
+                    + actorFileEntries.size();
+            if (entryBudget > activeLimits.maxEntryCount()) {
+                return SaveResult.fail("工程包条目数量超过上限（" + activeLimits.maxEntryCount() + "）");
             }
 
             final byte[] finalContainers = containerBytes;
             final byte[] finalActorPaths = actorPathsBytes;
             final byte[] finalActorRegistry = actorRegistryBytes;
+            final byte[] finalActorAssets = actorAssetsBytes;
+            final var finalActorFiles = actorFileEntries;
             AtomicFileWriter.write(normalized, temp -> {
                 try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(temp))) {
                     writeZipEntry(zos, ENTRY_MANIFEST, manifestBytes);
@@ -366,6 +435,10 @@ public final class DirectorProjectArchive {
                     }
                     writeZipEntry(zos, ENTRY_ACTOR_PATHS, finalActorPaths);
                     writeZipEntry(zos, ENTRY_ACTOR_REGISTRY, finalActorRegistry);
+                    writeZipEntry(zos, ENTRY_ACTOR_ASSETS, finalActorAssets);
+                    for (var fileEntry : finalActorFiles.entrySet()) {
+                        writeZipEntry(zos, fileEntry.getKey(), fileEntry.getValue());
+                    }
                 }
             });
 
@@ -454,9 +527,13 @@ public final class DirectorProjectArchive {
         byte[] containerBytes = null;
         byte[] actorPathsBytes = null;
         byte[] actorRegistryBytes = null;
+        byte[] actorAssetsBytes = null;
+        java.util.Map<String, byte[]> actorFileBytes = new java.util.LinkedHashMap<>();
         Set<String> seenEntries = new HashSet<>();
+        Set<String> seenNormalizedFiles = new HashSet<>();
         int entryCount = 0;
         long totalRead = 0L;
+        long actorFilesTotal = 0L;
 
         try (ZipInputStream zis = new ZipInputStream(Files.newInputStream(normalized))) {
             ZipEntry entry;
@@ -492,6 +569,30 @@ public final class DirectorProjectArchive {
                     actorRegistryBytes = readBounded(zis, activeLimits.maxTimelineBytes(),
                             activeLimits.maxTotalUncompressedBytes() - totalRead, ENTRY_ACTOR_REGISTRY);
                     totalRead += actorRegistryBytes.length;
+                } else if (ENTRY_ACTOR_ASSETS.equals(name)) {
+                    actorAssetsBytes = readBounded(zis,
+                            com.director.actor.asset.project.ProjectAssetLimits.MAX_MANIFEST_BYTES,
+                            activeLimits.maxTotalUncompressedBytes() - totalRead, ENTRY_ACTOR_ASSETS);
+                    totalRead += actorAssetsBytes.length;
+                } else if (name.startsWith(ENTRY_ACTOR_FILES_PREFIX)) {
+                    String safeName = com.director.actor.asset.project.ProjectAssetSnapshotCodec
+                            .normalizeArchivePath(name);
+                    String normalizedKey = safeName.toLowerCase(java.util.Locale.ROOT);
+                    if (!seenNormalizedFiles.add(normalizedKey)) {
+                        throw new IOException("工程包素材规范化路径冲突: " + safeName);
+                    }
+                    if (actorFileBytes.size() >= com.director.actor.asset.project.ProjectAssetLimits.MAX_FILE_ENTRIES) {
+                        throw new IOException("工程包素材文件条目超过上限");
+                    }
+                    byte[] fileBytes = readBounded(zis,
+                            com.director.actor.asset.project.ProjectAssetLimits.MAX_BINARY_FILE_BYTES,
+                            Math.min(
+                                    activeLimits.maxTotalUncompressedBytes() - totalRead,
+                                    com.director.actor.asset.project.ProjectAssetLimits.MAX_BINARY_TOTAL_BYTES - actorFilesTotal),
+                            safeName);
+                    actorFileBytes.put(safeName, fileBytes);
+                    totalRead += fileBytes.length;
+                    actorFilesTotal += fileBytes.length;
                 } else {
                     throw new IOException("工程包包含不支持的未知条目: " + name);
                 }
@@ -624,6 +725,22 @@ public final class DirectorProjectArchive {
             registryKind = ActorRegistrySnapshotKind.PRESENT;
         }
 
+        // 12) 工程素材快照：ABSENT / PRESENT（含空）/ 损坏拒绝（C.2.3）— 无新磁盘事务域
+        ActorAssetSnapshotKind assetKind;
+        com.director.actor.asset.project.ProjectAssetSnapshot stagedAssets = null;
+        if (actorAssetsBytes == null) {
+            if (!actorFileBytes.isEmpty()) {
+                throw new IllegalArgumentException("工程包存在 actor_files 但缺少 actor_assets.json");
+            }
+            assetKind = ActorAssetSnapshotKind.ABSENT;
+        } else if (actorAssetsBytes.length == 0) {
+            throw new IllegalArgumentException("工程包 actor_assets.json 为零字节，不是合法空快照");
+        } else {
+            stagedAssets = com.director.actor.asset.project.ProjectAssetSnapshotCodec.parseStrict(
+                    actorAssetsBytes, actorFileBytes);
+            assetKind = ActorAssetSnapshotKind.PRESENT;
+        }
+
         return new PreparedArchive(
                 normalized,
                 false,
@@ -637,7 +754,9 @@ public final class DirectorProjectArchive {
                 stagedActorPaths,
                 pathKind,
                 stagedActors,
-                registryKind);
+                registryKind,
+                stagedAssets,
+                assetKind);
     }
 
     private static PreparedArchive prepareStandaloneTimelineJson(

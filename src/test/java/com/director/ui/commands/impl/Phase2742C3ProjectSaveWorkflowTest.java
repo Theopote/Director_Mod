@@ -54,6 +54,7 @@ class Phase2742C3ProjectSaveWorkflowTest {
     @BeforeEach
     void setUp() {
         ProjectCommandsImpl.clearActiveProjectArchive();
+        com.director.actor.asset.project.ProjectAssetViews.clear();
         DirectorServices.get().containers().clear();
         ProjectWorldBinding.overrideForTesting(WORLD_A_OW);
         PersistenceSaveStatus.resetForTests();
@@ -63,6 +64,7 @@ class Phase2742C3ProjectSaveWorkflowTest {
     @AfterEach
     void tearDown() {
         ProjectCommandsImpl.clearActiveProjectArchive();
+        com.director.actor.asset.project.ProjectAssetViews.clear();
         ProjectLoadTransaction.clearActiveResetBatchThreadLocal();
         DirectorServices.get().containers().clear();
         ProjectWorldBinding.overrideForTesting(null);
@@ -78,11 +80,11 @@ class Phase2742C3ProjectSaveWorkflowTest {
         WorldIdentifier.overrideWorldSavePathForTesting(worldDir);
         com.director.actor.path.ActorPathLibraryManager.reloadForCurrentWorld();
         com.director.actor.rig.skeleton.CustomRigPersistence.loadFromWorld(
-                com.director.actor.rig.skeleton.CustomRigLibrary.getInstance());
+                com.director.actor.rig.skeleton.CustomRigLibrary.getEditorInstance());
         com.director.actor.animation.asset.AnimationAssetPersistence.loadFromWorld(
                 com.director.actor.animation.asset.AnimationAssetLibrary.getEditorInstance());
         com.director.actor.model.CustomModelPersistence.loadFromWorld(
-                com.director.actor.model.CustomModelLibrary.getInstance());
+                com.director.actor.model.CustomModelLibrary.getEditorInstance());
         return worldDir;
     }
 

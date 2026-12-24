@@ -31,7 +31,8 @@ public final class ActorSkinTextureManager {
     private static final String NAMESPACE = "director";
     private static final String PATH_PREFIX = "actor_skins/";
 
-    record CachedSkin(String fileName, Identifier id) {}
+    /** Cache keyed by path + content fingerprint so A/B same path different bytes never collide. */
+    record CachedSkin(String fileName, String contentKey, Identifier id) {}
 
     private static final Map<UUID, CachedSkin> CACHE = new HashMap<>();
     /** Failed (actorId, skinFileName) pairs — skip disk I/O until invalidate/clear. */
@@ -55,9 +56,12 @@ public final class ActorSkinTextureManager {
 
         var actor = ActorRegistryManager.getInstance().getActor(actorId).orElse(null);
         String skinFileName = actor == null ? null : actor.getSkinFileName();
+        String contentKey = skinContentKey(skinFileName);
         CachedSkin cached = CACHE.get(actorId);
         if (cached != null) {
-            if (cached.fileName().equals(skinFileName)) return cached.id();
+            if (cached.fileName().equals(skinFileName) && cached.contentKey().equals(contentKey)) {
+                return cached.id();
+            }
             invalidate(actorId);
         }
         if (skinFileName == null || skinFileName.isBlank()) {
@@ -68,36 +72,48 @@ public final class ActorSkinTextureManager {
             return null;
         }
 
-        Path skinPath = resolveSkinPath(actorId, skinFileName);
-        if (skinPath == null || !Files.exists(skinPath)) {
-            markFailed(failKey, skinPath == null ? "path rejected or missing" : "file missing: " + skinPath);
-            return null;
-        }
+        byte[] projectBytes = com.director.actor.asset.project.ProjectAssetViews
+                .findSkinBytes(skinFileName.trim()).orElse(null);
 
         TextureManager textureManager = client.getTextureManager();
-        Identifier id = Identifier.of(NAMESPACE, PATH_PREFIX + actorId);
+        // Include content key in identifier path so GPU textures for A/B never alias.
+        String safeKey = Integer.toHexString(contentKey.hashCode());
+        Identifier id = Identifier.of(NAMESPACE, PATH_PREFIX + actorId + "/" + safeKey);
 
         NativeImage image = null;
         NativeImageBackedTexture texture = null;
+        Path skinPath = null;
         try {
-            try (var in = Files.newInputStream(skinPath)) {
-                image = NativeImage.read(in);
+            if (projectBytes != null) {
+                try (var in = new java.io.ByteArrayInputStream(projectBytes)) {
+                    image = NativeImage.read(in);
+                }
+            } else {
+                skinPath = resolveSkinPath(actorId, skinFileName);
+                if (skinPath == null || !Files.exists(skinPath)) {
+                    markFailed(failKey, skinPath == null ? "path rejected or missing" : "file missing: " + skinPath);
+                    return null;
+                }
+                try (var in = Files.newInputStream(skinPath)) {
+                    image = NativeImage.read(in);
+                }
             }
 
-            Supplier<String> nameSupplier = () -> NAMESPACE + ":" + PATH_PREFIX + actorId;
+            Supplier<String> nameSupplier = () -> id.toString();
             texture = new NativeImageBackedTexture(nameSupplier, image);
             textureManager.registerTexture(id, texture);
-            CACHE.put(actorId, new CachedSkin(skinFileName, id));
+            CACHE.put(actorId, new CachedSkin(skinFileName, contentKey, id));
             FAILED.remove(failKey);
-            LOGGER.debug("[ActorSkinTextureManager] 注册皮肤纹理: {} -> {}", skinPath, id);
+            LOGGER.debug("[ActorSkinTextureManager] 注册皮肤纹理: {} -> {}",
+                    projectBytes != null ? "project-snapshot" : skinPath, id);
             return id;
         } catch (IOException e) {
-            markFailed(failKey, "read failed: " + skinPath);
-            LOGGER.error("[ActorSkinTextureManager] 读取皮肤纹理失败: {}", skinPath, e);
+            markFailed(failKey, "read failed: " + (projectBytes != null ? "project-snapshot" : skinPath));
+            LOGGER.error("[ActorSkinTextureManager] 读取皮肤纹理失败", e);
             return null;
         } catch (RuntimeException e) {
-            markFailed(failKey, "register failed: " + skinPath);
-            LOGGER.error("[ActorSkinTextureManager] 注册皮肤纹理失败: {}", skinPath, e);
+            markFailed(failKey, "register failed");
+            LOGGER.error("[ActorSkinTextureManager] 注册皮肤纹理失败", e);
             return null;
         } finally {
             if (!CACHE.containsKey(actorId)) {
@@ -116,6 +132,14 @@ public final class ActorSkinTextureManager {
                 }
             }
         }
+    }
+
+    private static String skinContentKey(String skinFileName) {
+        if (skinFileName == null || skinFileName.isBlank()) return "";
+        return com.director.actor.asset.project.ProjectAssetViews
+                .contentFingerprint(
+                        com.director.actor.asset.project.ProjectAssetKind.SKIN, skinFileName.trim())
+                .orElse("shared:" + skinFileName.trim());
     }
 
     /**

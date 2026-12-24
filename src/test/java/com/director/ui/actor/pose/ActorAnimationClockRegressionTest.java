@@ -19,9 +19,14 @@ class ActorAnimationClockRegressionTest {
     private EntityActionEvent action(EntityActionClip.ActionType type) {return new EntityActionEvent(type,Map.of());}
     private AnimationAsset asset(String suffix,float duration) {
         var a=new AnimationAsset("audit:"+suffix,"Audit",ArticulatedPlayerRig.DEFINITION,duration,AnimationLoopMode.LOOP);
-        AnimationAssetLibrary.getInstance().register(a);ids.add(a.id());return a;
+        AnimationAssetLibrary.getEditorInstance().register(a);ids.add(a.id());return a;
     }
-    @AfterEach void cleanup() {ids.forEach(AnimationAssetLibrary.getInstance()::remove);ActorRegistryManager.setRegistry(null);}
+    @BeforeEach void resetViews() { com.director.actor.asset.project.ProjectAssetViews.clear(); }
+    @AfterEach void cleanup() {
+        ids.forEach(AnimationAssetLibrary.getEditorInstance()::remove);
+        com.director.actor.asset.project.ProjectAssetViews.clear();
+        ActorRegistryManager.setRegistry(null);
+    }
     @Test void simultaneousDistinctAnimationEventsShouldBothBeCollected() {
         var track=new ActorTrack();var clip=new EntityAnimationClip("Two events",0,2);
         clip.setAnimationId("wave");
@@ -45,7 +50,7 @@ class ActorAnimationClockRegressionTest {
     @Test void locomotionAuthoringTimeShouldMatchVisibleDistancePhase() {
         ActorRegistryManager.setRegistry(new ActorRegistry());var actor=new Actor("Audit",ActorType.PLAYER);
         ActorRegistryManager.getInstance().registerActor(actor);var a=asset("locomotion-clock",2);a.setPurpose(AnimationData.Purpose.LOCOMOTION);
-        var model=new TimelineModel(new TimelineViewportState());model.setCurrentTime(1);
+        var model=new TimelineModel(new TimelineViewportState(), false);model.setCurrentTime(1);
         var owner=new TimelineTrack("Audit",TrackType.ACTOR);var track=new ActorTrack();track.setActorRef(new ActorRef(actor.getActorId()));
         owner.setActorTrackPayload(track);model.addTrack(owner);model.selectItem(owner,false);
         var spawn=new EntitySpawnClip("Spawn",0,4);track.addClip(spawn);owner.addClip(new EntityTimelineClip(spawn,0));
@@ -76,7 +81,7 @@ class ActorAnimationClockRegressionTest {
         ActorRegistryManager.setRegistry(new ActorRegistry());var actor=new Actor("Audit",ActorType.PLAYER);
         ActorRegistryManager.getInstance().registerActor(actor);
         var manual=asset("manual-layer",4);var later=asset("later-action",4);
-        var model=new TimelineModel(new TimelineViewportState());model.setCurrentTime(2);
+        var model=new TimelineModel(new TimelineViewportState(), false);model.setCurrentTime(2);
         var owner=new TimelineTrack("Audit",TrackType.ACTOR);var track=new ActorTrack();track.setActorRef(new ActorRef(actor.getActorId()));
         owner.setActorTrackPayload(track);model.addTrack(owner);model.selectItem(owner,false);
         var spawn=new EntitySpawnClip("Spawn",0,4);spawn.setBoneAnimationId(manual.id());track.addClip(spawn);owner.addClip(new EntityTimelineClip(spawn,0));

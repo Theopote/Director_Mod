@@ -526,12 +526,14 @@ class Phase2741ArchiveSafetyFixTest {
                 srcCm, WORLD_A_OW, smallContainerCap);
         assertFalse(saveFail.success(), "Save must enforce maxContainersBytes symmetrically with load");
 
-        // Verify DEFAULT total uncompressed limit is >= 1 + 64 + 256 MiB (321 MiB)
+        // C.2.3: DEFAULT total includes base domains + actor asset budgets
         assertEquals(
-                (long) DirectorProjectArchive.DEFAULT_MAX_MANIFEST_BYTES
-                        + DirectorProjectArchive.DEFAULT_MAX_TIMELINE_BYTES
-                        + DirectorProjectArchive.DEFAULT_MAX_CONTAINERS_BYTES,
+                com.director.actor.asset.project.ProjectAssetLimits.ARCHIVE_MAX_TOTAL_UNCOMPRESSED_BYTES,
                 DirectorProjectArchive.DEFAULT_MAX_TOTAL_UNCOMPRESSED_BYTES);
+        assertTrue(DirectorProjectArchive.DEFAULT_MAX_TOTAL_UNCOMPRESSED_BYTES
+                >= (long) DirectorProjectArchive.DEFAULT_MAX_MANIFEST_BYTES
+                + DirectorProjectArchive.DEFAULT_MAX_TIMELINE_BYTES
+                + DirectorProjectArchive.DEFAULT_MAX_CONTAINERS_BYTES);
     }
 
     @Test

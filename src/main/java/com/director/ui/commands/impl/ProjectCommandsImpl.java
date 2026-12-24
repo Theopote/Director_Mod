@@ -82,12 +82,21 @@ public final class ProjectCommandsImpl implements ProjectCommands {
     }
 
     /** C3-01: 工程持久化内容修订快照（与工作区自动保存独立；播放/拖动/缩放绝不递增）。 */
-    public record ProjectEditStamp(long timelineEditRevision, long containerManagerRevision, long containerAutoSaveSeq) {
+    public record ProjectEditStamp(
+            long timelineEditRevision,
+            long containerManagerRevision,
+            long containerAutoSaveSeq,
+            long projectAssetRevision) {
+        public ProjectEditStamp(long timelineEditRevision, long containerManagerRevision, long containerAutoSaveSeq) {
+            this(timelineEditRevision, containerManagerRevision, containerAutoSaveSeq, 0L);
+        }
+
         public static ProjectEditStamp capture(TimelineModel model, ContainerManager containers) {
             long tRev = model != null ? model.getEditRevision() : 0L;
             long cRev = containers != null ? containers.getMutationRevision() : 0L;
             long cSeq = com.director.core.container.persistence.ContainerPersistence.getAutoSaveRequestSeq();
-            return new ProjectEditStamp(tRev, cRev, cSeq);
+            long aRev = com.director.actor.asset.project.ProjectAssetViews.revision();
+            return new ProjectEditStamp(tRev, cRev, cSeq, aRev);
         }
     }
 
@@ -1070,6 +1079,7 @@ public final class ProjectCommandsImpl implements ProjectCommands {
         }
         // C3-01: 仅使用保存前捕获的修订快照更新已保存归档版本；若保存期间发生新编辑，归档自动保持 dirty
         activeProjectArchive = active.withSavedStamp(stampBeforeSave);
+        com.director.actor.asset.project.ProjectAssetViews.clearDirty();
         return true;
     }
 

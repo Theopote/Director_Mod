@@ -223,6 +223,11 @@ public final class AnimationAssetPersistence {
         return writeAsset(asset);
     }
 
+    /** Decode a single asset payload for project snapshots (C.2.3). */
+    public static AnimationAsset fromJsonObject(JsonObject in) {
+        return readAsset(in);
+    }
+
     private static JsonObject writeAsset(AnimationAsset asset) {
         float latest = asset.latestAuthoredTime();
         if (asset.duration() < latest) {

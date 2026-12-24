@@ -621,6 +621,13 @@ public class TimelinePanel extends AbstractPanel
     public void onProjectSwitchedCleanup() {
         clearWorkspaceEditingState();
         autoSave.clearDirty();
+        // PRE-02: rebind runtime after ActorRegistryManager reference swap on project open/reset.
+        try {
+            com.director.actor.runtime.ActorRuntimeController.getInstance()
+                    .bind(model, com.director.actor.ActorRegistryManager.getInstance());
+        } catch (Throwable ignored) {
+            // Headless / early bootstrap may lack a client runtime.
+        }
     }
 
     /**

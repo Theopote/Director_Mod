@@ -9,7 +9,7 @@ import java.util.Objects;
 import java.util.Optional;
 
 /** Project-facing registry for user-authored custom rig skeletons (used by {@code ActorType.CUSTOM}). */
-public final class CustomRigLibrary {
+public class CustomRigLibrary {
     private static final CustomRigLibrary INSTANCE = new CustomRigLibrary();
     private final Map<String, RigDefinition> rigs = new LinkedHashMap<>();
     private java.nio.file.Path worldFile;
@@ -22,7 +22,12 @@ public final class CustomRigLibrary {
     /** Persistence must bypass the export-sensitive rendering view. */
     public static CustomRigLibrary getEditorInstance() { return INSTANCE; }
 
-    public static CustomRigLibrary getInstance() { return com.director.export.video.ExportResourceViews.resolve(CustomRigLibrary.class, INSTANCE); }
+    public static CustomRigLibrary getInstance() {
+        return com.director.export.video.ExportResourceViews.resolve(
+                CustomRigLibrary.class,
+                com.director.actor.asset.project.ProjectAssetViews.resolve(
+                        CustomRigLibrary.class, INSTANCE));
+    }
 
     boolean belongsTo(java.nio.file.Path file) {
         return worldFile != null && file != null

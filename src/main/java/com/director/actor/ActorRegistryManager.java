@@ -114,8 +114,9 @@ public final class ActorRegistryManager {
     }
 
     /**
-     * Pre-commit rollback: restore the exact pre-mutation registry instance and re-arm deferred
-     * persistence from live memory (never rehydrate a stale pending JSON).
+     * Pre-commit rollback: restore the exact pre-mutation registry instance.
+     * Does <strong>not</strong> re-arm deferred saves — caller must restore recovery locks first,
+     * then call {@link #rearmDeferredSaveFromLive()} only when writes are allowed (C.2.3 PRE-01).
      */
     public static synchronized void restoreLiveRegistrySession(ActorRegistry previousLive) {
         if (boundRegistryFile != null) {
@@ -125,15 +126,27 @@ public final class ActorRegistryManager {
         if (boundRegistryFile == null) {
             boundRegistryFile = ActorRegistryPersistence.currentRegistryFile();
         }
-        // Fresh capture from live authority so unsaved edits keep a persistence opportunity.
-        if (boundRegistryFile != null && ActorRegistryPersistence.canQueueSave(boundRegistryFile)) {
-            try {
-                SAVES.submit(boundRegistryFile, ActorRegistryPersistence.snapshot(registry));
-            } catch (RuntimeException failure) {
-                LOGGER.error("Unable to re-arm actor registry save after rollback", failure);
-                PersistenceSaveStatus.reportFailure(PersistenceSaveStatus.Domain.ACTOR,
-                        PersistenceSaveStatus.SOURCE_ACTOR_REGISTRY, failure.getMessage(), boundRegistryFile);
-            }
+    }
+
+    /**
+     * Re-arm deferred persistence from live memory after recovery locks are restored.
+     * No-ops when the bound file is recovery-blocked (must not bypass write protection).
+     */
+    public static synchronized boolean rearmDeferredSaveFromLive() {
+        if (registry == null || boundRegistryFile == null) return true;
+        if (!ActorRegistryPersistence.canQueueSave(boundRegistryFile)) {
+            LOGGER.debug("[ActorRegistryManager] Skip re-arm: registry writes still protected for {}",
+                    boundRegistryFile);
+            return false;
+        }
+        try {
+            SAVES.submit(boundRegistryFile, ActorRegistryPersistence.snapshot(registry));
+            return true;
+        } catch (RuntimeException failure) {
+            LOGGER.error("Unable to re-arm actor registry save after rollback", failure);
+            PersistenceSaveStatus.reportFailure(PersistenceSaveStatus.Domain.ACTOR,
+                    PersistenceSaveStatus.SOURCE_ACTOR_REGISTRY, failure.getMessage(), boundRegistryFile);
+            return false;
         }
     }
 

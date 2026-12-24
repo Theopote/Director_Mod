@@ -9,7 +9,7 @@ import java.util.Objects;
 import java.util.Optional;
 
 /** Project-facing registry for user-authored custom block-cuboid models. */
-public final class CustomModelLibrary {
+public class CustomModelLibrary {
     private static final CustomModelLibrary INSTANCE = new CustomModelLibrary();
     private final Map<String, CustomModelDefinition> models = new LinkedHashMap<>();
     private java.nio.file.Path worldFile;
@@ -22,7 +22,12 @@ public final class CustomModelLibrary {
     /** Persistence must bypass the export-sensitive rendering view. */
     public static CustomModelLibrary getEditorInstance() { return INSTANCE; }
 
-    public static CustomModelLibrary getInstance() { return com.director.export.video.ExportResourceViews.resolve(CustomModelLibrary.class, INSTANCE); }
+    public static CustomModelLibrary getInstance() {
+        return com.director.export.video.ExportResourceViews.resolve(
+                CustomModelLibrary.class,
+                com.director.actor.asset.project.ProjectAssetViews.resolve(
+                        CustomModelLibrary.class, INSTANCE));
+    }
 
     boolean belongsTo(java.nio.file.Path file) {
         return worldFile != null && file != null
