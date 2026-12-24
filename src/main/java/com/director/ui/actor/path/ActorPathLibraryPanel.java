@@ -93,6 +93,18 @@ public final class ActorPathLibraryPanel {
                 if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
                     ImGui.setTooltip(readOnlyReason.isEmpty() ? "复制当前选中路径" : readOnlyReason);
                 }
+                ImGui.sameLine();
+                ImGui.beginDisabled(!readOnlyReason.isEmpty() || sel.getWaypoints().size() < 2);
+                if (ImGui.smallButton(ActorPropertyAdapterI18n.tr("gui.director.actor.path.project_ground")
+                        + "##actorPathProject")) {
+                    projectSelectedToGround(sel);
+                }
+                ImGui.endDisabled();
+                if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                    ImGui.setTooltip(readOnlyReason.isEmpty()
+                            ? ActorPropertyAdapterI18n.tr("gui.director.actor.path.project_ground_tip")
+                            : readOnlyReason);
+                }
             }
         }
         ImGui.sameLine();
@@ -335,6 +347,27 @@ public final class ActorPathLibraryPanel {
             renamingPathId = null;
         }
     }
+    private void projectSelectedToGround(ActorPathDefinition source) {
+        if (source == null || viewLibrary == null) return;
+        var client = net.minecraft.client.MinecraftClient.getInstance();
+        if (client == null || client.world == null) {
+            lastError = ActorPropertyAdapterI18n.tr("gui.director.actor.path.tool_inactive");
+            return;
+        }
+        String[] truncated = {""};
+        if (edit(model -> {
+            var result = ActorPathEditing.projectToGround(model, viewLibrary, source,
+                    ActorPathController.requireClientTerrain(), ActorPathController.librarySaver());
+            selectedPathId = result.path().getId();
+            if (result.truncated()) {
+                truncated[0] = ActorPropertyAdapterI18n.tr("gui.director.actor.path.ground_truncated")
+                        + (result.warning().isEmpty() ? "" : " " + result.warning());
+            }
+        })) {
+            lastError = truncated[0];
+        }
+    }
+
     private void duplicatePath(ActorPathDefinition source) {
         if (source == null || viewLibrary == null) return;
         String baseName = source.getName() + " Copy";

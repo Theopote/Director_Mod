@@ -531,6 +531,27 @@ public final class EditorToolPropertyAdapter implements IPropertyAdapter<EditorT
             if (!controller.getLastError().isEmpty()) ImGui.textWrapped(controller.getLastError());
             ImGui.beginDisabled(controller.isReadOnly());
 
+            PropertyRow.field(ActorPropertyAdapterI18n.tr("gui.director.actor.path.draw_mode"));
+            int modeOrdinal = controller.getDrawMode().ordinal();
+            ImInt drawMode = new ImInt(modeOrdinal);
+            String[] drawLabels = {
+                    ActorPropertyAdapterI18n.tr("gui.director.actor.path.draw_mode_anchor"),
+                    ActorPropertyAdapterI18n.tr("gui.director.actor.path.draw_mode_ground")
+            };
+            if (ImGui.combo("##actorPathDrawMode", drawMode, drawLabels)) {
+                controller.setDrawMode(ActorPathController.DrawMode.values()[
+                        Math.max(0, Math.min(drawMode.get(), drawLabels.length - 1))]);
+            }
+            if (controller.getDrawMode() == ActorPathController.DrawMode.GROUND_DRAW) {
+                ImGui.textWrapped(ActorPropertyAdapterI18n.tr("gui.director.actor.path.ground_draw_hint"));
+            } else {
+                imgui.type.ImBoolean snap = new imgui.type.ImBoolean(controller.isSnapAnchorsToGround());
+                if (ImGui.checkbox(ActorPropertyAdapterI18n.tr("gui.director.actor.path.snap_ground")
+                        + "##actorPathSnapGround", snap)) {
+                    controller.setSnapAnchorsToGround(snap.get());
+                }
+            }
+
             ActorRouteClip.InterpolationMode[] modes = ActorRouteClip.InterpolationMode.values();
             ImInt interpolation = new ImInt(controller.getInterpolationMode().ordinal());
             PropertyRow.field(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.ToolEditor.CURVE_TYPE));
@@ -557,6 +578,15 @@ public final class EditorToolPropertyAdapter implements IPropertyAdapter<EditorT
             ImGui.beginDisabled(controller.getAnchorCount() < 2);
             if (ImGui.button(Icons.SAVE + " " + ActorPropertyAdapterI18n.tr("gui.director.actor.path.save_library") + "##actorPathSave", ImGui.getContentRegionAvailX(), 0)) {
                 controller.finalizePath();
+            }
+            ImGui.endDisabled();
+            ImGui.beginDisabled(!controller.isLibraryEditing() || controller.getAnchorCount() < 2);
+            if (ImGui.button(ActorPropertyAdapterI18n.tr("gui.director.actor.path.project_ground")
+                    + "##actorPathProjectGround", ImGui.getContentRegionAvailX(), 0)) {
+                controller.projectEditingPathToGround();
+            }
+            if (ImGui.isItemHovered()) {
+                ImGui.setTooltip(ActorPropertyAdapterI18n.tr("gui.director.actor.path.project_ground_tip"));
             }
             ImGui.endDisabled();
             ImGui.beginDisabled(!controller.canRemoveSelectedAnchor());

@@ -8,6 +8,7 @@ import com.director.timeline.playback.entity.ActorRouteSampler;
 import com.director.ui.timeline.commands.*;
 import org.joml.Vector3f;
 import java.util.*;
+// ActorPathGroundProjection is same package
 
 /** Path geometry transactions. Library definitions and route instances are separate targets. */
 public final class ActorPathEditing {
@@ -295,6 +296,30 @@ public final class ActorPathEditing {
             route.setSourcePathId(null);
         }));
     }
+
+    /**
+     * Project {@code source} onto standable ground and save a <strong>new</strong> library path.
+     * Original geometry is unchanged. Uses LINEAR interpolation so the baked surface is preserved.
+     */
+    public static GroundProjectResult projectToGround(TimelineModel model, ActorPathLibrary library,
+            ActorPathDefinition source, GroundRoute.Terrain terrain, Runnable save) {
+        requireEditing(model);
+        requirePath(library, source);
+        if (source.getWaypoints().size() < 2) throw new IllegalArgumentException("路径至少需要两个锚点");
+        var projected = ActorPathGroundProjection.project(source.getWaypoints(), source.getInterpolationMode(), terrain);
+        if (!projected.valid())
+            throw new IllegalArgumentException(projected.warning().isEmpty()
+                    ? "无法投影到可站立地面" : projected.warning());
+        String base = source.getName() + " (ground)";
+        String candidate = base;
+        for (int suffix = 2; !library.isNameAvailable(candidate, null); suffix++)
+            candidate = base + " " + suffix;
+        ActorPathDefinition created = saveNew(model, library, candidate, projected.waypoints(),
+                ActorRouteClip.InterpolationMode.LINEAR, save);
+        return new GroundProjectResult(created, projected.warning(), projected.truncated());
+    }
+
+    public record GroundProjectResult(ActorPathDefinition path, String warning, boolean truncated) {}
 
     /** Undoable library duplicate (geometry + visibility; not locked). */
     public static ActorPathDefinition duplicate(TimelineModel model, ActorPathLibrary library,

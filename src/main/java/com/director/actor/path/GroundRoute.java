@@ -61,6 +61,8 @@ public final class GroundRoute {
     public boolean valid() { return !points.isEmpty(); }
     public String warning() { return warning; }
     public double length() { return distances.length == 0 ? 0 : distances[distances.length - 1]; }
+    /** Baked ground polyline (feet positions). Empty when {@link #valid()} is false. */
+    public List<Vec3d> points() { return points; }
 
     public Sample sample(double time, double speed, ActorRouteClip.LoopMode loop) {
         if (!valid()) throw new IllegalStateException("No supported route");
