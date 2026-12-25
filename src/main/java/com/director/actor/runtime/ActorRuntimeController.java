@@ -279,6 +279,24 @@ public final class ActorRuntimeController {
         return true;
     }
 
+    /**
+     * Immediately re-sync attached props and custom model visuals for {@code actorId}
+     * against the current preview entity transform (e.g. while dragging the actor Gizmo
+     * or inspector transform sliders before mouse release).
+     */
+    public void refreshAttachedVisuals(UUID actorId) {
+        if (actorId == null || !ActorPreviewManager.getInstance().hasWorld()) return;
+        Entity entity = ActorPreviewManager.getInstance().getPreview(actorId);
+        if (entity == null || entity.isRemoved()) return;
+        Actor actor = actorRegistry == null ? null : actorRegistry.getActor(actorId).orElse(null);
+        if (actor != null) {
+            CustomModelPreviewRenderer.getInstance().syncActor(actor, entity, !entity.isInvisible());
+        }
+        ActorPropRuntime propRuntime = previewResources.propsFor(actorId);
+        propRuntime.setActorEntity(entity);
+        propRuntime.update();
+    }
+
     private ActorRuntimeController() {
     }
 

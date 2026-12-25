@@ -86,6 +86,29 @@ class PropRegistryAndHoldDefaultsTest {
             assertDoesNotThrow(() -> PropEventParameters.validate(
                     com.director.timeline.model.entity.EntityActionClip.ActionType.ATTACH_PROP, p), preset.name());
         }
+
+        // Switching MAIN_HAND <-> OFF_HAND mirrors even custom-tweaked offsets/rotations.
+        var custom = new LinkedHashMap<String, Object>();
+        custom.put("slot", "MAIN_HAND");
+        custom.put("propId", "iron_sword");
+        custom.put("offsetX", 0.08f);
+        custom.put("offsetY", 0.03f);
+        custom.put("rotationX", -15f);
+        custom.put("rotationY", 12f);
+        custom.put("rotationZ", -80f);
+        custom.put("propScale", 1.1f);
+        custom.put("itemPose", "HAND");
+        PropHoldDefaults.adaptForSlotChange(custom, ActorPropSlot.MAIN_HAND, ActorPropSlot.OFF_HAND, sword);
+        assertEquals(-0.08f, ((Number) custom.get("offsetX")).floatValue(), 1e-4f);
+        assertEquals(0.03f, ((Number) custom.get("offsetY")).floatValue(), 1e-4f);
+        assertEquals(-12f, ((Number) custom.get("rotationY")).floatValue(), 1e-4f);
+        assertEquals(80f, ((Number) custom.get("rotationZ")).floatValue(), 1e-4f);
+
+        // Switching across body regions (OFF_HAND -> BACK) recalibrates to back pose.
+        PropHoldDefaults.adaptForSlotChange(custom, ActorPropSlot.OFF_HAND, ActorPropSlot.BACK, sword);
+        assertEquals(45f, ((Number) custom.get("rotationZ")).floatValue(), 1e-4f);
+        assertEquals(180f, ((Number) custom.get("rotationY")).floatValue(), 1e-4f);
+        assertEquals("FIXED", custom.get("itemPose"));
     }
 
     @Test

@@ -685,6 +685,7 @@ public final class ActorGizmoController {
             default -> {
             }
         }
+        com.director.actor.runtime.ActorRuntimeController.getInstance().refreshAttachedVisuals(targetActorId);
     }
 
     private TimelineModel resolveTimelineModel() {
@@ -754,6 +755,7 @@ public final class ActorGizmoController {
                     ActorPreviewManager.getInstance().setRootRotation(preview, sample.rotation);
                     if (preview instanceof com.director.actor.preview.ActorPosePreview previewEntity)
                         previewEntity.setActorTransformScale(sample.scale);
+                    com.director.actor.runtime.ActorRuntimeController.getInstance().refreshAttachedVisuals(targetActorId);
                 } else if (originalPosition != null && originalRotation != null) {
                     ActorPreviewManager.getInstance().setRootRotation(preview,new org.joml.Vector3f(
                             (float)originalRotation.x,(float)originalRotation.y,(float)originalRotation.z));

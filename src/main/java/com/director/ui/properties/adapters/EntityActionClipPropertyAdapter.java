@@ -22,6 +22,7 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
     private int lastFrame = -1;
     private String error = "";
     private boolean cancelledUntilRelease;
+    private boolean hasLiveDrag;
     private final ImString propFilter = new ImString(64);
     private final ImString propCustomId = new ImString(96);
     @Override public Class<EntityActionClip> getTargetType() { return EntityActionClip.class; }
@@ -34,12 +35,12 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
                 || com.director.ui.actor.pose.ActorBoneGizmoController.getInstance().isDragging();
         int frame = ImGui.getFrameCount();
         if (session != null && (frame != lastFrame+1 || competing || !session.isCurrent(model,source))) {
-            session.cancel(); session = null; error = tr("cancelled");
+            session.cancel(); session = null; hasLiveDrag = false; error = tr("cancelled");
             cancelledUntilRelease = true;
         }
         lastFrame = frame;
         if (ImGui.isKeyPressed(imgui.flag.ImGuiKey.Escape)) {
-            if (session != null) session.cancel(); session = null;
+            if (session != null) session.cancel(); session = null; hasLiveDrag = false;
             cancelledUntilRelease = true;
             error = "";
         }
@@ -63,6 +64,11 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
         }
         var clip = (EntityActionClip)session.draft();
         Actor actor = resolveActor(source);
+        boolean discreteEdit = false;
+        boolean sliderDeactivated = false;
+        var beforeType = clip.getActionType();
+        boolean beforeOnce = clip.isTriggerOnce();
+        var beforeParams = new java.util.LinkedHashMap<>(clip.getParams());
         ImGui.text(tr("title")); ImGui.textWrapped(tr("preview_hint"));
         PropertyRow.field(tr("type"));
         if (ImGui.beginCombo("##propEventType",tr("type_"+clip.getActionType().name()))) {
@@ -73,35 +79,43 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
                     if (PropEventParameters.supports(type)) {
                         clip.setParams(PropEventParameters.sanitizeForTypeSwitch(type, clip.getParams()));
                     }
+                    discreteEdit = true;
                 }
                 ImGui.endDisabled();
             }
             ImGui.endCombo();
         }
         ImGui.textWrapped(tr("trigger_hint"));
-        if (!clip.isTriggerOnce() && ImGui.button(tr("normalize_trigger"))) clip.setTriggerOnce(true);
+        if (!clip.isTriggerOnce() && ImGui.button(tr("normalize_trigger"))) {
+            clip.setTriggerOnce(true);
+            discreteEdit = true;
+        }
         var params = new java.util.LinkedHashMap<>(clip.getParams()); var type = clip.getActionType();
         if (PropEventParameters.supports(type)) {
             if (type == EntityActionClip.ActionType.SWITCH_PROP) {
-                slot(actor, type, params, "oldSlot", true);
-                slot(actor, type, params, "newSlot", false);
-                prop(params, "newPropId", type);
+                discreteEdit |= slot(actor, type, params, "oldSlot", true);
+                discreteEdit |= slot(actor, type, params, "newSlot", false);
+                discreteEdit |= prop(params, "newPropId", type);
             } else {
-                slot(actor, type, params, "slot", false);
-                if (type == EntityActionClip.ActionType.ATTACH_PROP) prop(params, "propId", type);
+                discreteEdit |= slot(actor, type, params, "slot", false);
+                if (type == EntityActionClip.ActionType.ATTACH_PROP) discreteEdit |= prop(params, "propId", type);
             }
             if (type == EntityActionClip.ActionType.ATTACH_PROP || type == EntityActionClip.ActionType.SWITCH_PROP) {
                 ensureHoldDefaults(params, type);
                 var hold = currentHoldPose(params, type);
-                vector(params, "offset", tr("offset"), hold.offsetX(), hold.offsetY(), hold.offsetZ(), 0.02f, "%.2f");
-                vector(params, "rotation", tr("rotation"), hold.rotationX(), hold.rotationY(), hold.rotationZ(), 1.0f, "%.1f°");
-                number(params, "propScale", tr("scale"), hold.propScale(), 0.01f, 0.01f, 10.0f, "%.2fx");
+                sliderDeactivated |= vector(params, "offset", tr("offset"), hold.offsetX(), hold.offsetY(), hold.offsetZ(), 0.02f, "%.2f");
+                sliderDeactivated |= vector(params, "rotation", tr("rotation"), hold.rotationX(), hold.rotationY(), hold.rotationZ(), 1.0f, "%.1f°");
+                sliderDeactivated |= number(params, "propScale", tr("scale"), hold.propScale(), 0.01f, 0.01f, 10.0f, "%.2fx");
                 String pose = params.get("itemPose") instanceof String value ? value : hold.itemPose();
                 com.director.ui.actor.pose.ActorGripControls.render(type, params);
                 PropertyRow.field(tr("item_pose"));
                 if (ImGui.beginCombo("##propItemPose", tr("pose_" + pose))) {
-                    for (String choice : List.of("FIXED", "HAND", "HEAD"))
-                        if (ImGui.selectable(tr("pose_" + choice), choice.equals(pose))) params.put("itemPose", choice);
+                    for (String choice : List.of("FIXED", "HAND", "HEAD")) {
+                        if (ImGui.selectable(tr("pose_" + choice), choice.equals(pose))) {
+                            params.put("itemPose", choice);
+                            discreteEdit = true;
+                        }
+                    }
                     ImGui.endCombo();
                 }
                 PropertyRow.field(tr("hold_preset"));
@@ -112,6 +126,7 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
                         if (ImGui.selectable(tr("hold_preset_" + preset.name()) + "##preset_" + preset.name(), false)) {
                             PropHoldDefaults.applyPose(params,
                                     PropHoldDefaults.poseForPreset(preset, activeSlot, activeDescriptor));
+                            discreteEdit = true;
                         }
                     }
                     ImGui.endCombo();
@@ -119,17 +134,19 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
                 ImGui.textWrapped(tr("scale_hint"));
                 if (ImGui.button(tr("apply_hold_defaults") + "##applyHoldDefaults")) {
                     applyHoldDefaults(params, type, true);
+                    discreteEdit = true;
                 }
                 ImGui.sameLine();
                 if (ImGui.button(tr("reset_visual") + "##resetPropVisual")) {
                     PropEventParameters.HOLD_VISUAL_KEYS.forEach(params::remove);
                     applyHoldDefaults(params, type, true);
+                    discreteEdit = true;
                 }
             }
             if (type == EntityActionClip.ActionType.THROW_PROP) {
-                vector(params, "target", tr("target"), 0f, 1f, 3f, 0.1f, "%.2f");
-                number(params, "arcHeight", tr("arc"), 1.5f, 0.05f, 0.0f, 64.0f, "%.2f m");
-                number(params, "flightTime", tr("flight"), 0.8f, 0.05f, 0.05f, 60.0f, "%.2f s");
+                sliderDeactivated |= vector(params, "target", tr("target"), 0f, 1f, 3f, 0.1f, "%.2f");
+                sliderDeactivated |= number(params, "arcHeight", tr("arc"), 1.5f, 0.05f, 0.0f, 64.0f, "%.2f m");
+                sliderDeactivated |= number(params, "flightTime", tr("flight"), 0.8f, 0.05f, 0.05f, 60.0f, "%.2f s");
             }
         }
         if (Card.begin("entity_action_clip.extras", tr("extras"), false)) {
@@ -139,13 +156,38 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
         }
         Card.end();
         clip.setParams(params);
-        if (ImGui.button(tr("apply")+"##propEventApply")) {
+        boolean draftChanged = beforeType != clip.getActionType()
+                || beforeOnce != clip.isTriggerOnce()
+                || !beforeParams.equals(clip.getParams());
+        if (draftChanged) {
+            try {
+                session.publishLive();
+                error = "";
+                if (!discreteEdit) hasLiveDrag = true;
+            } catch (RuntimeException invalid) {
+                error = invalid.getMessage();
+            }
+        }
+        boolean finishDrag = sliderDeactivated || (hasLiveDrag && !ImGui.isAnyItemActive() && !ImGui.isMouseDown(0));
+        if ((discreteEdit || finishDrag) && session != null) {
             var edit = session;
-            try { error = edit.commit() ? "" : tr("cancelled"); session = null; }
+            try {
+                error = edit.commit() ? "" : tr("cancelled");
+                session = null;
+                hasLiveDrag = false;
+            } catch (RuntimeException invalid) {
+                error = invalid.getMessage();
+            }
+        }
+        if (session != null && ImGui.button(tr("apply")+"##propEventApply")) {
+            var edit = session;
+            try { error = edit.commit() ? "" : tr("cancelled"); session = null; hasLiveDrag = false; }
             catch (RuntimeException invalid) { error = invalid.getMessage(); }
         }
-        ImGui.sameLine();
-        if (ImGui.button(tr("cancel")+"##propEventCancel")) { if (session != null) session.cancel(); session = null; error = ""; }
+        if (session != null) {
+            ImGui.sameLine();
+            if (ImGui.button(tr("cancel")+"##propEventCancel")) { session.cancel(); session = null; hasLiveDrag = false; error = ""; }
+        }
         if (error != null && !error.isEmpty()) ImGui.textWrapped(error);
         return false;
     }
@@ -157,7 +199,8 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
                 .forEach(entry -> ImGui.textWrapped(entry.getKey() + " · " + entry.getValue()));
         return false;
     }
-    private void slot(Actor actor, EntityActionClip.ActionType type, Map<String, Object> params, String key, boolean optional) {
+    private boolean slot(Actor actor, EntityActionClip.ActionType type, Map<String, Object> params, String key, boolean optional) {
+        boolean changed = false;
         String current = params.get(key) instanceof String s ? s : "";
         if (!optional && !params.containsKey(key)) {
             current = ActorPropSlot.MAIN_HAND.name();
@@ -165,27 +208,36 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
             applyHoldDefaults(params, type, false);
         }
         String label = current.isEmpty() ? tr("none") : current;
+        ActorPropSlot previousSlot = null;
         try {
-            label = tr("slot_" + ActorPropSlot.valueOf(current).name());
+            previousSlot = ActorPropSlot.valueOf(current);
+            label = tr("slot_" + previousSlot.name());
         } catch (IllegalArgumentException ignored) {
         }
         PropertyRow.field(tr(key));
         if (ImGui.beginCombo("##propEvent" + key, label)) {
-            if (optional && ImGui.selectable(tr("none"), current.isEmpty())) params.remove(key);
+            if (optional && ImGui.selectable(tr("none"), current.isEmpty())) {
+                params.remove(key);
+                changed = true;
+            }
             for (var slot : ActorPropSlot.values()) {
                 ImGui.beginDisabled(!PropEventParameters.supportsSlot(actor, slot, type));
                 if (ImGui.selectable(tr("slot_" + slot.name()), current.equals(slot.name()))) {
-                    boolean autoRecalibrate = !optional && PropHoldDefaults.matchesPose(params, currentHoldPose(params, type));
                     params.put(key, slot.name());
-                    if (!optional) applyHoldDefaults(params, type, autoRecalibrate);
+                    if (!optional) {
+                        PropHoldDefaults.adaptForSlotChange(params, previousSlot, slot, currentDescriptor(params, type));
+                    }
+                    changed = true;
                 }
                 ImGui.endDisabled();
             }
             ImGui.endCombo();
         }
+        return changed;
     }
 
-    private void prop(Map<String, Object> params, String key, EntityActionClip.ActionType type) {
+    private boolean prop(Map<String, Object> params, String key, EntityActionClip.ActionType type) {
+        boolean changed = false;
         if (!params.containsKey(key)) {
             var first = PropRegistry.getInstance().suggest("", 1);
             if (!first.isEmpty()) {
@@ -210,6 +262,7 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
                     boolean autoRecalibrate = PropHoldDefaults.matchesPose(params, currentHoldPose(params, type));
                     params.put(key, item.getId());
                     applyHoldDefaults(params, type, autoRecalibrate);
+                    changed = true;
                 }
             }
             ImGui.endCombo();
@@ -225,6 +278,7 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
                 params.put(key, resolved.get().getId());
                 applyHoldDefaults(params, type, autoRecalibrate);
                 error = "";
+                changed = true;
             } else {
                 error = tr("prop_unknown");
             }
@@ -233,6 +287,7 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
             ImGui.textDisabled(tr("prop_resolved", current,
                     PropRegistry.getInstance().get(current).map(d -> d.getVisualType().name()).orElse("?")));
         }
+        return changed;
     }
 
     private void ensureHoldDefaults(Map<String, Object> params, EntityActionClip.ActionType type) {
@@ -281,7 +336,7 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
                 : ActorRegistryManager.getInstance().getActor(ref.getActorId()).orElse(null);
     }
 
-    private void vector(Map<String, Object> params, String prefix, String label,
+    private boolean vector(Map<String, Object> params, String prefix, String label,
                         float fx, float fy, float fz, float speed, String format) {
         float[] values = {
                 value(params, prefix + "X", fx),
@@ -291,9 +346,11 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
         float[] before = values.clone();
         PropertyRow.field(label);
         boolean changed = ImGui.dragFloat3("##propEvent" + prefix, values, speed, 0f, 0f, format);
+        boolean deactivated = ImGui.isItemDeactivatedAfterEdit();
         if (com.director.ui.properties.NumericFieldReset.requested()) {
             values[0] = fx; values[1] = fy; values[2] = fz;
             changed = true;
+            deactivated = true;
         }
         com.director.ui.properties.NumericFieldReset.tip(String.format(java.util.Locale.ROOT, "%.2f, %.2f, %.2f", fx, fy, fz));
         String[] axes = {"X", "Y", "Z"};
@@ -301,16 +358,22 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
             if (changed && Float.compare(before[i], values[i]) != 0) params.put(prefix + axes[i], values[i]);
         if (prefix.equals("target"))
             for (int i = 0; i < 3; i++) params.putIfAbsent(prefix + axes[i], values[i]);
+        return deactivated;
     }
 
-    private void number(Map<String, Object> params, String key, String label,
+    private boolean number(Map<String, Object> params, String key, String label,
                         float fallback, float speed, float min, float max, String format) {
         float[] values = {value(params, key, fallback)};
         PropertyRow.field(label);
         boolean changed = ImGui.dragFloat("##propEvent" + key, values, speed, min, max, format);
-        if (com.director.ui.properties.NumericFieldReset.apply(values, fallback)) changed = true;
+        boolean deactivated = ImGui.isItemDeactivatedAfterEdit();
+        if (com.director.ui.properties.NumericFieldReset.apply(values, fallback)) {
+            changed = true;
+            deactivated = true;
+        }
         com.director.ui.properties.NumericFieldReset.tip(String.format(java.util.Locale.ROOT, "%.2f", fallback));
         if (changed) params.put(key, Math.clamp(values[0], min, max));
+        return deactivated;
     }
 
     private float value(Map<String, Object> params, String key, float fallback) {

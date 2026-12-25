@@ -173,6 +173,7 @@ public final class ActorNumericEditSession {
                     posePreview.setActorTransformScale(scale);
                 }
             }
+            com.director.actor.runtime.ActorRuntimeController.getInstance().refreshAttachedVisuals(actorId());
         }
     }
 

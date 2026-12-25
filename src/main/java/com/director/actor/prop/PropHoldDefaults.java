@@ -158,6 +158,45 @@ public final class PropHoldDefaults {
                 && pose.itemPose().equals(params.getOrDefault("itemPose", pose.itemPose()));
     }
 
+    /**
+     * Adapts hold visual parameters when switching from {@code fromSlot} to {@code toSlot}.
+     * <ul>
+     *   <li>If parameters still match {@code fromSlot}'s default pose, or when switching across
+     *       distinct body regions (e.g. hand ↔ back/head/both hands), applies {@code toSlot}'s
+     *       calibrated default pose.</li>
+     *   <li>When switching directly between {@code MAIN_HAND} ↔ {@code OFF_HAND} with custom
+     *       user tweaks, mirrors {@code offsetX}, {@code rotationY}, and {@code rotationZ}
+     *       across the body midline so the prop immediately faces the right way in the new hand.</li>
+     * </ul>
+     */
+    public static void adaptForSlotChange(Map<String, Object> params,
+                                          ActorPropSlot fromSlot,
+                                          ActorPropSlot toSlot,
+                                          PropDescriptor descriptor) {
+        if (params == null || toSlot == null || fromSlot == toSlot) return;
+        boolean handSwap = (fromSlot == ActorPropSlot.MAIN_HAND && toSlot == ActorPropSlot.OFF_HAND)
+                || (fromSlot == ActorPropSlot.OFF_HAND && toSlot == ActorPropSlot.MAIN_HAND);
+        if (fromSlot != null && matchesPose(params, forHold(fromSlot, descriptor))) {
+            applyForced(params, toSlot, descriptor);
+            return;
+        }
+        if (handSwap) {
+            negateIfPresent(params, "offsetX");
+            negateIfPresent(params, "rotationY");
+            negateIfPresent(params, "rotationZ");
+            return;
+        }
+        applyForced(params, toSlot, descriptor);
+    }
+
+    private static void negateIfPresent(Map<String, Object> params, String key) {
+        Object value = params.get(key);
+        if (value instanceof Number n) {
+            float negated = -n.floatValue();
+            params.put(key, Math.abs(negated) < 1e-6f ? 0f : negated);
+        }
+    }
+
     public static boolean looksLikeHandheldTool(String minecraftId) {
         String path = normalizePath(minecraftId);
         if (path.isEmpty()) return false;

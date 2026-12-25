@@ -149,7 +149,17 @@ public final class ActorAnimationEventPanel {
                         String candidateLabel = com.director.i18n.ActorPropertyAdapterI18n.tr(
                                 "gui.director.actor.prop_event.slot_" + slot.name());
                         if(ImGui.selectable(candidateLabel + "##" + slot.name(), slot.name().equals(selected))) {
-                            params.put(key,slot.name());
+                            ActorPropSlot previousSlot = null;
+                            try { if (!selected.isEmpty()) previousSlot = ActorPropSlot.valueOf(selected); }
+                            catch (IllegalArgumentException ignored) {}
+                            params.put(key, slot.name());
+                            if (!key.equals("oldSlot") && (type == EntityActionClip.ActionType.ATTACH_PROP
+                                    || type == EntityActionClip.ActionType.SWITCH_PROP)) {
+                                String propKey = type == EntityActionClip.ActionType.SWITCH_PROP ? "newPropId" : "propId";
+                                var descriptor = PropRegistry.getInstance()
+                                        .get(params.get(propKey) instanceof String id ? id : "").orElse(null);
+                                PropHoldDefaults.adaptForSlotChange(params, previousSlot, slot, descriptor);
+                            }
                         }
                         ImGui.endDisabled();
                     }
