@@ -54,10 +54,19 @@ class ActorClipPropertyEditSessionTest {
         assertThrows(IllegalArgumentException.class, rejected::commit);
         assertNull(spawn.getSecondaryPreset());
 
-        // Same-action OVERRIDE secondaries are rejected; a different action may still OVERRIDE a bone subset.
-        var secondary = new ActorPresetBinding("attack", false, 2f, com.director.actor.rig.skeleton.PoseScope.UPPER.apply(
+        // Cross-action OVERRIDE on overlapping bones conflicts (A-01); ADDITIVE secondary is allowed.
+        var overlapping = new ActorPresetBinding("attack", false, 2f, com.director.actor.rig.skeleton.PoseScope.UPPER.apply(
                 com.director.actor.rig.skeleton.PoseBlendSettings.DEFAULT,
                 com.director.actor.rig.skeleton.ArticulatedPlayerRig.DEFINITION));
+        var blocked = new ActorClipPropertyEditSession(model, spawn);
+        ((EntitySpawnClip) blocked.draft()).setSecondaryPreset(overlapping);
+        assertThrows(IllegalArgumentException.class, blocked::commit);
+        assertNull(spawn.getSecondaryPreset());
+
+        var secondary = new ActorPresetBinding("attack", false, 2f,
+                new com.director.actor.rig.skeleton.PoseBlendSettings(
+                        com.director.actor.rig.skeleton.PoseLayer.BlendMode.ADDITIVE, .5f,
+                        com.director.actor.rig.skeleton.RigPose.ALL_CHANNELS, true, java.util.Set.of()));
         var edit = new ActorClipPropertyEditSession(model, spawn);
         ((EntitySpawnClip) edit.draft()).setSecondaryPreset(secondary);
         assertTrue(edit.commit());
@@ -326,5 +335,25 @@ class ActorClipPropertyEditSessionTest {
         assertTrue(edit.commit());assertEquals(settings,animation.getBlendSettings());
         history.undo();assertEquals(0,animation.getBlendSettings().fadeIn());
         history.redo();assertEquals(settings,animation.getBlendSettings());
+    }
+
+    /** N-2: many live publishes still produce a single undo entry on commit. */
+    @Test void manyLivePublishesCommitAsOneUndo() {
+        var source = look();
+        source.setStrength(0.25f);
+        float original = source.getStrength();
+        var edit = new ActorClipPropertyEditSession(model, source);
+        for (int i = 1; i <= 60; i++) {
+            float value = i / 100f;
+            ((EntityLookAtClip) edit.draft()).setStrength(value);
+            edit.publishLive();
+            assertEquals(value, source.getStrength(), 1e-5f);
+        }
+        assertEquals(0, history.getUndoSize());
+        assertTrue(edit.commit());
+        assertEquals(1, history.getUndoSize());
+        assertEquals(0.6f, source.getStrength(), 1e-5f);
+        assertTrue(history.undo());
+        assertEquals(original, source.getStrength(), 1e-5f);
     }
 }

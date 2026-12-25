@@ -13,31 +13,29 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class ActorPresetValidationTest {
     @Test
-    void rejectsSameActionOverrideEvenWhenPartial() {
-        var secondary = new ActorPresetBinding("walk", false, 1f,
+    void rejectsOverlappingOverrideAcrossActions() {
+        var primary = new ActorPresetBinding("walk", false, 1f,
+                new PoseBlendSettings(PoseLayer.BlendMode.OVERRIDE, 1f, RigPose.ROTATION, false, Set.of("head")));
+        var secondary = new ActorPresetBinding("wave", false, 1f,
                 new PoseBlendSettings(PoseLayer.BlendMode.OVERRIDE, 1f, RigPose.ROTATION, false, Set.of("head")));
         assertThrows(IllegalArgumentException.class,
-                () -> ActorPresetValidation.requireDistinctFullOverride("walk", secondary));
+                () -> ActorPresetValidation.requireDistinctOverride(primary, secondary));
     }
 
     @Test
-    void allowsDifferentActionOverride() {
-        var secondary = new ActorPresetBinding("wave", false, 1f, PoseBlendSettings.DEFAULT);
-        assertDoesNotThrow(() -> ActorPresetValidation.requireDistinctFullOverride("walk", secondary));
-    }
-
-    @Test
-    void allowsSameActionAdditive() {
-        var secondary = new ActorPresetBinding("walk", false, 1f,
+    void allowsDifferentActionAdditive() {
+        var primary = new ActorPresetBinding("walk", false, 1f, PoseBlendSettings.DEFAULT);
+        var secondary = new ActorPresetBinding("wave", false, 1f,
                 new PoseBlendSettings(PoseLayer.BlendMode.ADDITIVE, .5f, RigPose.ROTATION, false, Set.of("head")));
-        assertDoesNotThrow(() -> ActorPresetValidation.requireDistinctFullOverride("walk", secondary));
+        assertDoesNotThrow(() -> ActorPresetValidation.requireDistinctOverride(primary, secondary));
     }
 
     @Test
-    void allowsZeroWeightSameActionOverride() {
+    void allowsZeroWeightOverride() {
+        var primary = new ActorPresetBinding("walk", false, 1f, PoseBlendSettings.DEFAULT);
         var secondary = new ActorPresetBinding("walk", false, 1f,
                 new PoseBlendSettings(PoseLayer.BlendMode.OVERRIDE, 0f, RigPose.ALL_CHANNELS, true, Set.of()));
-        assertDoesNotThrow(() -> ActorPresetValidation.requireDistinctFullOverride("walk", secondary));
+        assertDoesNotThrow(() -> ActorPresetValidation.requireDistinctOverride(primary, secondary));
     }
 
     @Test
@@ -46,6 +44,6 @@ class ActorPresetValidationTest {
                 new PoseBlendSettings(PoseLayer.BlendMode.OVERRIDE, 1f, RigPose.ROTATION, false, Set.of("left_leg")));
         var secondary = new ActorPresetBinding("walk", false, 1f,
                 new PoseBlendSettings(PoseLayer.BlendMode.OVERRIDE, .8f, RigPose.ROTATION, false, Set.of("head")));
-        assertDoesNotThrow(() -> ActorPresetValidation.requireDistinctOverride(primary, secondary, "walk"));
+        assertDoesNotThrow(() -> ActorPresetValidation.requireDistinctOverride(primary, secondary));
     }
 }

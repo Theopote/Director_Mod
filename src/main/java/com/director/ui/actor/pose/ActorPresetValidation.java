@@ -4,7 +4,6 @@ import com.director.actor.Actor;
 import com.director.actor.animation.*;
 import com.director.actor.animation.asset.*;
 import com.director.actor.rig.ActorRigCompatibility;
-import com.director.actor.rig.skeleton.PoseLayer;
 import com.director.actor.rig.skeleton.RigPoseComposer;
 import com.director.i18n.ActorPropertyAdapterI18n;
 import com.director.timeline.model.entity.ActorPresetBinding;
@@ -18,30 +17,20 @@ public final class ActorPresetValidation {
         return ActorPropertyAdapterI18n.tr("gui.director.actor.preset.error." + key);
     }
 
-    public static void require(Actor actor,EntitySpawnClip spawn,AnimationAssetLibrary library,String id) {
-        if(spawn==null || id==null) throw new IllegalArgumentException(err("select_required"));
+    public static void require(Actor actor, EntitySpawnClip spawn, AnimationAssetLibrary library, String id) {
+        if (spawn == null || id == null) throw new IllegalArgumentException(err("select_required"));
         requireAction(library, id);
         requireReference(actor, library, id, spawn.getBoneAnimationId());
-        var rig=ActorRigCompatibility.resolveRig(actor).orElse(null);
+        var rig = ActorRigCompatibility.resolveRig(actor).orElse(null);
         var primary = ActorPresetBinding.select(id, spawn.getPreset(), rig);
-        requireDistinctOverride(primary, spawn.getSecondaryPreset(), id);
+        requireDistinctOverride(primary, spawn.getSecondaryPreset());
     }
 
-    /**
-     * Rejects a secondary preset that OVERRIDE-drives the same animation as the primary
-     * on any non-empty channel mask (including partial bone sets). Additive / zero-weight
-     * / empty-channel secondaries remain allowed.
-     */
-    public static void requireDistinctFullOverride(String primaryId, ActorPresetBinding secondary) {
-        if (secondary == null || primaryId == null || !primaryId.equals(secondary.animationId())) return;
-        var blend = secondary.blend();
-        if (blend.mode() == PoseLayer.BlendMode.OVERRIDE && blend.weight() > 0f && blend.channels() != 0)
-            throw new IllegalArgumentException(err("same_action_override"));
-    }
-    public static void requireDistinctOverride(ActorPresetBinding primary, ActorPresetBinding secondary, String primaryId) {
-        if(primary!=null && secondary!=null && secondary.conflictsWith(primary))
+    /** Rejects a secondary OVERRIDE that fights the primary for bones/channels (any animation id). */
+    public static void requireDistinctOverride(ActorPresetBinding primary, ActorPresetBinding secondary) {
+        if (primary != null && secondary != null && secondary.conflictsWith(primary)) {
             throw new IllegalArgumentException(err("overlap_bones"));
-        if(primary==null) requireDistinctFullOverride(primaryId,secondary);
+        }
     }
 
     public static void requireAction(AnimationAssetLibrary library, String id) {
@@ -52,7 +41,7 @@ public final class ActorPresetValidation {
     }
 
     public static void requireReference(Actor actor, AnimationAssetLibrary library, String id, String manualId) {
-        if(id.equals(manualId)) throw new IllegalArgumentException(err("manual_collision"));
+        if (id.equals(manualId)) throw new IllegalArgumentException(err("manual_collision"));
         var rig = ActorRigCompatibility.resolveRig(actor).orElse(null);
         var asset = library.find(id).orElse(null);
         boolean compatible = asset != null

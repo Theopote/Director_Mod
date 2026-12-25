@@ -16,12 +16,21 @@ public record ActorPresetBinding(String animationId, boolean loop, float speed, 
         return animationId.equals(primaryId) && blend.mode() == PoseLayer.BlendMode.OVERRIDE
                 && blend.weight() > 0f && blend.channels() != 0;
     }
+    /**
+     * True when two OVERRIDE layers fight for the same bones/channels.
+     * Animation ids may differ — cross-action bone fights must still conflict
+     * so the secondary picker can fall back to ADDITIVE.
+     */
     public boolean conflictsWith(ActorPresetBinding other) {
-        if(other==null || !animationId.equals(other.animationId())
-                || blend.mode()!=PoseLayer.BlendMode.OVERRIDE || other.blend().mode()!=PoseLayer.BlendMode.OVERRIDE
-                || blend.weight()<=0 || other.blend().weight()<=0 || (blend.channels()&other.blend().channels())==0)
+        if (other == null
+                || blend.mode() != PoseLayer.BlendMode.OVERRIDE
+                || other.blend().mode() != PoseLayer.BlendMode.OVERRIDE
+                || blend.weight() <= 0
+                || other.blend().weight() <= 0
+                || (blend.channels() & other.blend().channels()) == 0) {
             return false;
-        if(blend.allBones() || other.blend().allBones()) return true;
+        }
+        if (blend.allBones() || other.blend().allBones()) return true;
         return blend.boneIds().stream().anyMatch(other.blend().boneIds()::contains);
     }
     /** A new selection gets its own loop default; prior loop flags must not leak between purposes. */

@@ -2104,7 +2104,7 @@ public class TimelineModelPersistence {
         primary = validateLoadedPreset(primary, spawn.getBoneAnimationId(), warnings);
         secondary = validateLoadedPreset(secondary, spawn.getBoneAnimationId(), warnings);
         if (primary != null && secondary != null && secondary.conflictsWith(primary)) {
-            warnings.add("已移除与主预设重叠驱动同一动作的第二预设：" + secondary.animationId());
+            warnings.add("已移除与主预设骨骼冲突的第二预设：" + secondary.animationId());
             secondary = null;
         }
         spawn.setPreset(primary);

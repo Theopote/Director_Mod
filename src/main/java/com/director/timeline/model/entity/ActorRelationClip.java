@@ -67,7 +67,8 @@ public class ActorRelationClip extends EntityClip {
     }
 
     public void setDistance(float distance) {
-        this.distance = Math.max(0.1f, distance);
+        requireFinite("distance", distance, 0.1f, 64f);
+        this.distance = distance;
         samplingChanged();
     }
 
@@ -76,6 +77,7 @@ public class ActorRelationClip extends EntityClip {
     }
 
     public void setAngle(float angle) {
+        requireFinite("angle", angle, -3600f, 3600f);
         this.angle = angle;
         samplingChanged();
     }
@@ -83,7 +85,7 @@ public class ActorRelationClip extends EntityClip {
     public float getAngularSpeed() { return angularSpeed; }
 
     public void setAngularSpeed(float degreesPerSecond) {
-        if (!Float.isFinite(degreesPerSecond) || Math.abs(degreesPerSecond) > 3600f) throw new IllegalArgumentException("Angular speed must be finite and within ±3600 degrees per second");
+        requireFinite("angularSpeed", degreesPerSecond, -3600f, 3600f);
         angularSpeed = degreesPerSecond;
         samplingChanged();
     }
@@ -93,8 +95,15 @@ public class ActorRelationClip extends EntityClip {
     }
 
     public void setHeightOffset(float heightOffset) {
+        requireFinite("heightOffset", heightOffset, -64f, 64f);
         this.heightOffset = heightOffset;
         samplingChanged();
+    }
+
+    private static void requireFinite(String name, float value, float min, float max) {
+        if (!Float.isFinite(value) || value < min || value > max) {
+            throw new IllegalArgumentException(name + " must be finite and within [" + min + ", " + max + "]");
+        }
     }
 
     public boolean isMaintainLookAt() {
