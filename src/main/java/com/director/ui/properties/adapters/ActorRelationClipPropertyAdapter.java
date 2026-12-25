@@ -102,8 +102,8 @@ public final class ActorRelationClipPropertyAdapter implements IPropertyAdapter<
                 float[] distance = {clip.getDistance()};
                 PropertyRow.field(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Relation.DISTANCE));
                 if (ImGui.sliderFloat("##relationDistance",
-                        distance, 0.1f, 20.0f, "%.2f")) {
-                    clip.setDistance(distance[0]);
+                        distance, ActorRelationClip.MIN_DISTANCE, ActorRelationClip.MAX_DISTANCE, "%.2f")) {
+                    clip.setDistance(Math.clamp(distance[0], ActorRelationClip.MIN_DISTANCE, ActorRelationClip.MAX_DISTANCE));
                     changed = true;
                 }
                 gesture.observe("distance", changed);
@@ -113,10 +113,9 @@ public final class ActorRelationClipPropertyAdapter implements IPropertyAdapter<
             if (showAngle) {
                 float[] angle = {clip.getAngle()};
                 PropertyRow.field(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Relation.ANGLE));
-                if (ImGui.sliderFloat("##relationAngle",
-                        angle, -180.0f, 180.0f,
-                        "%.1f")) {
-                    clip.setAngle(angle[0]);
+                if (ImGui.dragFloat("##relationAngle",
+                        angle, 1.0f, ActorRelationClip.MIN_ANGLE, ActorRelationClip.MAX_ANGLE, "%.1f")) {
+                    clip.setAngle(Math.clamp(angle[0], ActorRelationClip.MIN_ANGLE, ActorRelationClip.MAX_ANGLE));
                     changed = true;
                 }
                 gesture.observe("angle", changed);
@@ -126,17 +125,20 @@ public final class ActorRelationClipPropertyAdapter implements IPropertyAdapter<
             if (relationType == ActorRelationClip.RelationType.CIRCLE_AROUND) {
                 float[] speed = {clip.getAngularSpeed()};
                 PropertyRow.field(ActorPropertyAdapterI18n.tr("gui.director.actor.behavior.angular_speed"));
-                boolean speedChanged = ImGui.sliderFloat("##relationAngularSpeed", speed, -360f, 360f, "%.1f /s");
-                if (speedChanged) clip.setAngularSpeed(speed[0]);
+                boolean speedChanged = ImGui.dragFloat("##relationAngularSpeed",
+                        speed, 1.0f, ActorRelationClip.MIN_ANGULAR_SPEED, ActorRelationClip.MAX_ANGULAR_SPEED, "%.1f /s");
+                if (speedChanged) {
+                    clip.setAngularSpeed(Math.clamp(speed[0], ActorRelationClip.MIN_ANGULAR_SPEED, ActorRelationClip.MAX_ANGULAR_SPEED));
+                }
                 gesture.observe("angularSpeed", speedChanged);
             }
 
             if (showHeight) {
                 float[] height = {clip.getHeightOffset()};
                 PropertyRow.field(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Relation.HEIGHT_OFFSET));
-                if (ImGui.sliderFloat("##relationHeight",
-                        height, -5.0f, 5.0f, "%.2f")) {
-                    clip.setHeightOffset(height[0]);
+                if (ImGui.dragFloat("##relationHeight",
+                        height, 0.1f, ActorRelationClip.MIN_HEIGHT_OFFSET, ActorRelationClip.MAX_HEIGHT_OFFSET, "%.2f")) {
+                    clip.setHeightOffset(Math.clamp(height[0], ActorRelationClip.MIN_HEIGHT_OFFSET, ActorRelationClip.MAX_HEIGHT_OFFSET));
                     changed = true;
                 }
                 gesture.observe("height", changed);

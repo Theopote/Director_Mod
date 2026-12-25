@@ -72,7 +72,8 @@ class ActorNumericEditSessionTest {
         source.setMode(EntityLookAtClip.TargetMode.ENTITY_UUID); source.setTargetEntityUuid(target); source.setStrength(.8f); spawn().addLookTarget(source);
         var edit = session(ActorNumericEditSession.Kind.LOOK_AT);
         for (int i = 0; i < 50; i++) edit.updateStrength(i / 100f);
-        assertEquals(.8f, source.getStrength()); edit.commit(); assertEquals(.49f, source.getStrength());
+        assertEquals(.49f, source.getStrength(), 1e-6f); assertEquals(0, history.getUndoSize());
+        edit.commit(); assertEquals(.49f, source.getStrength(), 1e-6f);
         assertEquals(EntityLookAtClip.TargetMode.ENTITY_UUID, source.getMode()); assertEquals(target, source.getTargetEntityUuid());
         assertEquals(1, history.getUndoSize()); history.undo(); assertEquals(.8f, source.getStrength());
         history.redo(); assertEquals(.49f, source.getStrength()); assertEquals(target, source.getTargetEntityUuid());

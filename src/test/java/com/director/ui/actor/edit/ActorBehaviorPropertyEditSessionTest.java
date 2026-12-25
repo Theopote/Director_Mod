@@ -124,8 +124,10 @@ class ActorBehaviorPropertyEditSessionTest {
     @Test void noOpCancelAndNonFiniteRelationValuesDoNotWrite() {
         var c = relation(track,null,1,3); assertTrue(new ActorClipPropertyEditSession(model,c).commit());
         var edit = new ActorClipPropertyEditSession(model,c); ((ActorRelationClip)edit.draft()).setDistance(8); edit.cancel(); assertFalse(edit.commit());
-        edit = new ActorClipPropertyEditSession(model,c); ((ActorRelationClip)edit.draft()).setAngle(Float.NaN);
-        assertThrows(IllegalArgumentException.class,edit::commit); assertEquals(0,c.getAngle()); assertEquals(2,c.getDistance()); assertEquals(0,history.getUndoSize());
+        var invalidEdit = new ActorClipPropertyEditSession(model,c);
+        assertThrows(IllegalArgumentException.class, () -> ((ActorRelationClip) invalidEdit.draft()).setAngle(Float.NaN));
+        invalidEdit.cancel();
+        assertEquals(0,c.getAngle()); assertEquals(2,c.getDistance()); assertEquals(0,history.getUndoSize());
     }
     @Test void decimalMinimumDurationSurvivesFloatRounding() {
         var c = new ActorActionClip("Short",2,2.1f); attach(track,c);

@@ -63,14 +63,22 @@ public final class ActorSpawnPresetPropertyUI {
         }
     }
 
-    /** When primary OVERRIDE fights secondary OVERRIDE, downgrade secondary (mirrors secondary picker). */
-    private static void reconcileSecondaryAgainstPrimary(EntitySpawnClip draft, ActorPresetBinding primary,
-            ActorClipInspectorGesture gesture) {
+    /**
+     * When user edits cause primary OVERRIDE to fight secondary OVERRIDE, downgrade secondary
+     * to ADDITIVE with weight capped at 0.5. Never mutates draft when {@code fromUserInteraction} is false
+     * so simply opening the inspector on a legacy conflicting clip neither mutates data nor creates an undo entry.
+     */
+    static boolean reconcileSecondaryAgainstPrimary(EntitySpawnClip draft, ActorPresetBinding primary,
+            boolean fromUserInteraction) {
+        if (!fromUserInteraction || draft == null) return false;
         var secondary = draft.getSecondaryPreset();
-        if (primary == null || secondary == null || !secondary.conflictsWith(primary)) return;
+        if (primary == null || secondary == null || !secondary.conflictsWith(primary)) return false;
         draft.setSecondaryPreset(additive(secondary, Math.min(.5f, secondary.blend().weight())));
-        gesture.requestCommit();
+        return true;
     }
+
+    private static EntitySpawnClip secondaryDowngradeNoticeOwner;
+    private static boolean secondaryDowngradeNoticeVisible;
     /** Called after the inspector draft commits, so duplication never races a pending property edit. */
     private static String independentError = "";
     private static EntitySpawnClip independentErrorOwner;
@@ -145,6 +153,10 @@ public final class ActorSpawnPresetPropertyUI {
     }
 
     public static void render(EntitySpawnClip source,EntitySpawnClip draft,ActorClipInspectorGesture gesture) {
+        if (secondaryDowngradeNoticeOwner != source) {
+            secondaryDowngradeNoticeVisible = false;
+            secondaryDowngradeNoticeOwner = source;
+        }
         boolean focus=focusRequest.consume(source);
         if(focus) ImGui.setNextItemOpen(true,imgui.flag.ImGuiCond.Always);
         if(!Card.begin("spawnPresetCard", presetText("title"), false)) {Card.end();playbackQuery.clear();return;}
@@ -168,6 +180,7 @@ public final class ActorSpawnPresetPropertyUI {
                             ? matched.name() + " · " + matched.purpose().label() + (matched.compatible() ? "" : " · " + presetText("incompatible"))
                             : presetText("missing", id);
                 }
+                boolean primaryComboChanged = false;
                 if (ImGui.beginCombo(presetText("primary") + "##primaryAsset", current)) {
                     try {
                         ImGui.setNextItemWidth(-1f);
@@ -175,6 +188,8 @@ public final class ActorSpawnPresetPropertyUI {
                         String query = pickerSearch.get().trim().toLowerCase(Locale.ROOT);
                         if (ImGui.selectable(presetText("none") + "##clearPrimary", binding == null) && binding != null) {
                             binding = null;
+                            primaryComboChanged = true;
+                            secondaryDowngradeNoticeVisible = false;
                             gesture.requestCommit();
                         }
                         if (query.isEmpty() && !recentPresets.isEmpty()) {
@@ -187,6 +202,7 @@ public final class ActorSpawnPresetPropertyUI {
                                 var candidate = ActorPresetBinding.select(entry.id(), binding, rig);
                                 if (ImGui.selectable(entry.name() + "##recentPrimary_" + entry.id(), selected) && !selected) {
                                     binding = candidate;
+                                    primaryComboChanged = true;
                                     rememberRecent(entry.id());
                                     gesture.requestCommit();
                                 }
@@ -201,6 +217,7 @@ public final class ActorSpawnPresetPropertyUI {
                             var candidate = ActorPresetBinding.select(entry.id(), binding, rig);
                             if (ImGui.selectable(entry.name() + " · " + entry.purpose().label() + "##" + entry.id(), selected) && !selected) {
                                 binding = candidate;
+                                primaryComboChanged = true;
                                 rememberRecent(entry.id());
                                 gesture.requestCommit();
                             }
@@ -209,11 +226,24 @@ public final class ActorSpawnPresetPropertyUI {
                         ImGui.endCombo();
                     }
                 }
-                draft.setPreset(binding);
-                reconcileSecondaryAgainstPrimary(draft, binding, gesture);
+                if (primaryComboChanged) {
+                    draft.setPreset(binding);
+                    if (reconcileSecondaryAgainstPrimary(draft, binding, true)) {
+                        secondaryDowngradeNoticeVisible = true;
+                        gesture.requestCommit();
+                    } else {
+                        secondaryDowngradeNoticeVisible = false;
+                    }
+                }
                 renderSecondary(draft, gesture, catalog, rig);
+                if (secondaryDowngradeNoticeVisible && draft.getSecondaryPreset() != null) {
+                    com.director.ui.feedback.InlineNotice.draw(
+                            com.director.ui.feedback.InlineNotice.Level.INFO,
+                            presetText("primary_blocked"));
+                }
                 if(binding==null) {playbackQuery.clear();return;}
                 boolean changed;
+                boolean primaryControlsChanged = false;
                 var model=com.director.core.DirectorServices.get().containerTimeline().getTimelineModel();
                 var playback=playbackQuery.sample(payload,model.getCurrentTime());
                 boolean distanceClock= com.director.actor.runtime.ActorPresetClock.followsDistance(binding.animationId(), playback);
@@ -224,41 +254,41 @@ public final class ActorSpawnPresetPropertyUI {
                 ImGui.beginDisabled(distanceClock);
                 boolean loop=binding.loop();changed=ImGui.checkbox(presetText("loop"),loop);
                 if(ImGui.isItemHovered()) ImGui.setTooltip("Loop playback when clip duration exceeds animation length.");
-                if(changed) loop=!loop;gesture.observe("presetLoop",changed);
-                float[] speed={binding.speed()};changed=ImGui.sliderFloat(presetText("speed"),speed,.01f,4);gesture.observe("presetSpeed",changed);
+                if(changed) loop=!loop;primaryControlsChanged|=changed;gesture.observe("presetLoop",changed);
+                float[] speed={binding.speed()};changed=ImGui.sliderFloat(presetText("speed"),speed,.01f,4);primaryControlsChanged|=changed;gesture.observe("presetSpeed",changed);
                 if(ImGui.isItemHovered()) ImGui.setTooltip("Playback speed multiplier (0.01x - 4.0x). Disabled when driven by path distance.");
                 ImGui.endDisabled();
                 var blend=binding.blend();float[] weight={blend.weight()};
                 changed=ImGui.sliderFloat(presetText("primary_weight"),weight,0,1);
                 if(com.director.ui.properties.NumericFieldReset.apply(weight, 1f)) changed=true;
                 com.director.ui.properties.NumericFieldReset.hover("Blend weight (0 = off, 1 = full).", "1");
-                gesture.observe("presetWeight",changed);
+                primaryControlsChanged|=changed;gesture.observe("presetWeight",changed);
                 var mode=new ImInt(blend.mode().ordinal());
                 float[] fades={blend.fadeIn(),blend.fadeOut()};
                 int channels=blend.channels();
                 if(ImGui.treeNode(presetText("advanced") + "##presetAdvancedBlend")) {
                     changed=ImGui.combo(presetText("blend"),mode,new String[]{presetText("override"),presetText("additive")});
                     if(ImGui.isItemHovered()) ImGui.setTooltip("OVERRIDE replaces lower layers; ADDITIVE adds delta on top.");
-                    gesture.observe("presetMode",changed);
+                    primaryControlsChanged|=changed;gesture.observe("presetMode",changed);
                     float fadeLimit=Math.max(0.05f, draft.getLength());
                     float[] fadeIn={fades[0]};
                     changed=ImGui.sliderFloat(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.blend.fade_in")+"##presetFadeIn", fadeIn, 0f, fadeLimit, "%.2f s");
                     if(com.director.ui.properties.NumericFieldReset.apply(fadeIn, 0f)) changed=true;
                     com.director.ui.properties.NumericFieldReset.hover("Fade-in / fade-out durations in seconds (clamped to clip duration).", "0");
                     if(changed && Float.isFinite(fadeIn[0])) fades[0]=fadeIn[0];
-                    gesture.observe("presetFadeIn",changed);
+                    primaryControlsChanged|=changed;gesture.observe("presetFadeIn",changed);
                     float[] fadeOut={fades[1]};
                     changed=ImGui.sliderFloat(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.blend.fade_out")+"##presetFadeOut", fadeOut, 0f, fadeLimit, "%.2f s");
                     if(com.director.ui.properties.NumericFieldReset.apply(fadeOut, 0f)) changed=true;
                     com.director.ui.properties.NumericFieldReset.hover("Fade-in / fade-out durations in seconds (clamped to clip duration).", "0");
                     if(changed && Float.isFinite(fadeOut[0])) fades[1]=fadeOut[0];
-                    gesture.observe("presetFadeOut",changed);
+                    primaryControlsChanged|=changed;gesture.observe("presetFadeOut",changed);
                     ImGui.textDisabled(presetText("fade_hint"));
                     int[] bits={RigPose.TRANSLATION,RigPose.ROTATION,RigPose.SCALE};
                     String[] labels={presetText("translation"),presetText("rotation"),presetText("scale")};
                     for(int i=0;i<bits.length;i++) {
                         changed=ImGui.checkbox(labels[i],(channels&bits[i])!=0);
-                        if(changed) channels^=bits[i];gesture.observe("presetChannel"+i,changed);
+                        if(changed) channels^=bits[i];primaryControlsChanged|=changed;gesture.observe("presetChannel"+i,changed);
                     }
                     ImGui.treePop();
                 }
@@ -266,25 +296,32 @@ public final class ActorSpawnPresetPropertyUI {
                 var scopeInput=new ActorPresetBinding(binding.animationId(),loop,speed[0],
                         new PoseBlendSettings(PoseLayer.BlendMode.values()[mode.get()],weight[0],channels,
                                 blend.allBones(),blend.boneIds(),fades[0],fades[1]));
-                blend=renderScopeButtons(scopeInput,rig,gesture).blend();
+                var scopeOutput=renderScopeButtons(scopeInput,rig,gesture);
+                primaryControlsChanged|=!scopeOutput.equals(scopeInput);
+                blend=scopeOutput.blend();
                 ImGui.textDisabled(presetText("scope_help"));
                 if(ImGui.isItemHovered()) ImGui.setTooltip(presetText("scope_hint"));
                 boolean all=blend.allBones();
                 var bones=new LinkedHashSet<>(blend.boneIds());
                 if(ImGui.treeNode(presetText("custom_bones") + "##presetCustomBones")) {
                     changed=ImGui.checkbox(presetText("all_bones"),all);
-                    if(changed) all=!all;gesture.observe("presetAllBones",changed);
+                    if(changed) all=!all;primaryControlsChanged|=changed;gesture.observe("presetAllBones",changed);
                     if(!all && rig!=null) for(var bone:rig.bones()) {
                         changed=ImGui.checkbox(bone.displayName()+"##presetBone"+bone.id(),bones.contains(bone.id()));
                         if(changed) {if(!bones.remove(bone.id())) bones.add(bone.id());}
-                        gesture.observe("presetBone"+bone.id(),changed);
+                        primaryControlsChanged|=changed;gesture.observe("presetBone"+bone.id(),changed);
                     }
                     ImGui.treePop();
                 }
                 var next=new ActorPresetBinding(binding.animationId(),loop,speed[0],new PoseBlendSettings(
                         PoseLayer.BlendMode.values()[mode.get()],weight[0],channels,all,bones,fades[0],fades[1]));
-                draft.setPreset(next);
-                reconcileSecondaryAgainstPrimary(draft, next, gesture);
+                if (primaryControlsChanged) {
+                    draft.setPreset(next);
+                    if (reconcileSecondaryAgainstPrimary(draft, next, true)) {
+                        secondaryDowngradeNoticeVisible = true;
+                        gesture.requestCommit();
+                    }
+                }
                 float time=com.director.core.DirectorServices.get().containerTimeline().getTimelineModel().getCurrentTime();
                 var feedback=ActorPresetFeedback.resolve(next,rig,time-draft.getStartTime(),draft.getLength(),playback,actor==null?null:actor.getRigProfile());
                 boolean muted=source.isMuted() || wrapper!=null && wrapper.getParentTrack()!=null && wrapper.getParentTrack().isMuted();
@@ -347,6 +384,7 @@ public final class ActorSpawnPresetPropertyUI {
                 ImGui.textWrapped(presetText("secondary_overlap"));
                 ImGui.treePop();
             }
+            boolean secondaryEdited = false;
             if (ImGui.beginCombo(presetText("action") + "##secondaryAsset", label)) {
                 try {
                     ImGui.setNextItemWidth(-1f);
@@ -354,6 +392,8 @@ public final class ActorSpawnPresetPropertyUI {
                     String query = pickerSearch.get().trim().toLowerCase(Locale.ROOT);
                     if (ImGui.selectable(presetText("none") + "##clearSecondary", binding == null) && binding != null) {
                         binding = null;
+                        secondaryEdited = true;
+                        secondaryDowngradeNoticeVisible = false;
                         gesture.requestCommit();
                     }
                     for (var entry : catalog) {
@@ -369,35 +409,52 @@ public final class ActorSpawnPresetPropertyUI {
                             if (ActorPresetScope.UPPER.supported(rig) && first)
                                 binding = ActorPresetScope.UPPER.apply(binding, rig);
                             binding = withWeight(binding, .8f);
+                            secondaryEdited = true;
                             gesture.requestCommit();
-                            if (primary != null && binding.conflictsWith(primary)) binding = additive(binding, .5f);
+                            if (primary != null && binding.conflictsWith(primary)) {
+                                binding = additive(binding, .5f);
+                                secondaryDowngradeNoticeVisible = true;
+                            } else {
+                                secondaryDowngradeNoticeVisible = false;
+                            }
                         }
                     }
                 } finally { ImGui.endCombo(); }
             }
             if (binding == null) {
-                draft.setSecondaryPreset(null);
+                if (secondaryEdited) {
+                    draft.setSecondaryPreset(null);
+                }
                 return;
             }
             boolean loop = binding.loop();
             boolean changed = ImGui.checkbox(presetText("loop") + "##secondaryLoop", loop);
             if (changed) loop = !loop;
+            secondaryEdited |= changed;
             gesture.observe("secondaryLoop", changed);
             float[] speed = {binding.speed()};
             changed = ImGui.sliderFloat(presetText("speed") + "##secondarySpeed", speed, .01f, 4f);
+            secondaryEdited |= changed;
             gesture.observe("secondarySpeed", changed);
             var blend = binding.blend();
             float[] weight = {blend.weight()};
             changed = ImGui.sliderFloat(presetText("weight") + "##secondaryWeight", weight, 0f, 1f);
             if (com.director.ui.properties.NumericFieldReset.apply(weight, 1f)) changed = true;
             com.director.ui.properties.NumericFieldReset.tip("1");
+            secondaryEdited |= changed;
             gesture.observe("secondaryWeight", changed);
             var updated = new ActorPresetBinding(binding.animationId(), loop, speed[0],
                     new PoseBlendSettings(blend.mode(), weight[0], blend.channels(), blend.allBones(), blend.boneIds(),
                             blend.fadeIn(), blend.fadeOut()));
             var scoped = renderScopeButtons(updated, rig, gesture);
-            draft.setSecondaryPreset(scoped);
-            reconcileSecondaryAgainstPrimary(draft, draft.getPreset(), gesture);
+            secondaryEdited |= !scoped.equals(updated);
+            if (secondaryEdited) {
+                draft.setSecondaryPreset(scoped);
+                if (reconcileSecondaryAgainstPrimary(draft, draft.getPreset(), true)) {
+                    secondaryDowngradeNoticeVisible = true;
+                    gesture.requestCommit();
+                }
+            }
         } finally { ImGui.treePop(); }
     }
 }

@@ -39,4 +39,27 @@ class ActorRelationClipValidationTest {
         assertThrows(IllegalArgumentException.class, () -> clip.setDistance(100f));
         assertEquals(before, clip.getDistance());
     }
+
+    @Test
+    void angularSpeedRejectsNaNAndOutOfRangeAndKeepsPrevious() {
+        var clip = new ActorRelationClip("rel", 0, 5);
+        clip.setAngularSpeed(45f);
+        assertThrows(IllegalArgumentException.class, () -> clip.setAngularSpeed(Float.NaN));
+        assertThrows(IllegalArgumentException.class, () -> clip.setAngularSpeed(5000f));
+        assertThrows(IllegalArgumentException.class, () -> clip.setAngularSpeed(-5000f));
+        assertEquals(45f, clip.getAngularSpeed());
+    }
+
+    @Test
+    void acceptsFullModelRangeValues() {
+        var clip = new ActorRelationClip("rel", 0, 5);
+        clip.setDistance(30f);
+        clip.setAngle(2000f);
+        clip.setAngularSpeed(3600f);
+        clip.setHeightOffset(-64f);
+        assertEquals(30f, clip.getDistance());
+        assertEquals(2000f, clip.getAngle());
+        assertEquals(3600f, clip.getAngularSpeed());
+        assertEquals(-64f, clip.getHeightOffset());
+    }
 }

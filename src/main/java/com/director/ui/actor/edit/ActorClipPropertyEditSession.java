@@ -59,9 +59,11 @@ public final class ActorClipPropertyEditSession {
             c.setAngle(angle); c.setAngularSpeed(angularSpeed); c.setHeightOffset(height); c.setMaintainLookAt(look);
         }
         public void validate() {
-            if (type == null || !Float.isFinite(distance) || distance < .1f || distance > 64f
-                    || !Float.isFinite(angle) || Math.abs(angle) > 3600f
-                    || !Float.isFinite(height) || Math.abs(height) > 64f)
+            if (type == null
+                    || !Float.isFinite(distance) || distance < ActorRelationClip.MIN_DISTANCE || distance > ActorRelationClip.MAX_DISTANCE
+                    || !Float.isFinite(angle) || angle < ActorRelationClip.MIN_ANGLE || angle > ActorRelationClip.MAX_ANGLE
+                    || !Float.isFinite(angularSpeed) || angularSpeed < ActorRelationClip.MIN_ANGULAR_SPEED || angularSpeed > ActorRelationClip.MAX_ANGULAR_SPEED
+                    || !Float.isFinite(height) || height < ActorRelationClip.MIN_HEIGHT_OFFSET || height > ActorRelationClip.MAX_HEIGHT_OFFSET)
                 throw new IllegalArgumentException("关系参数无效");
         }
     }

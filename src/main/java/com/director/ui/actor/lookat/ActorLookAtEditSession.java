@@ -23,6 +23,7 @@ public final class ActorLookAtEditSession {
     private final long contextRevision;
     private boolean finished;
     private boolean livePublished;
+    private State lastPublished;
 
     public ActorLookAtEditSession(TimelineModel model, TimelineTrack owner) {
         this.model = Objects.requireNonNull(model);
@@ -85,14 +86,18 @@ public final class ActorLookAtEditSession {
         }
         if (source == null || source.isMuted()) return source == null;
         State live = State.of(source);
-        return live.equals(before) || live.equals(State.of(draft));
+        return live.equals(before)
+                || (lastPublished != null && live.equals(lastPublished))
+                || live.equals(State.of(draft));
     }
 
     /** Write draft onto the live look clip so strength/point update during property drag. */
     public void publishLive() {
         if (finished || source == null) return;
         if (!isCurrent()) return;
-        State.of(draft).apply(source);
+        State next = State.of(draft);
+        next.apply(source);
+        lastPublished = next;
         livePublished = true;
     }
 
@@ -109,6 +114,7 @@ public final class ActorLookAtEditSession {
         }
         finished = true;
         livePublished = false;
+        lastPublished = null;
     }
 
     public boolean clear() {
@@ -124,13 +130,20 @@ public final class ActorLookAtEditSession {
         State after = State.of(draft);
         if (!after.valid()) { cancel(); return null; }
         if (source != null) {
-            if (before.equals(after)) { finished = true; return source; }
-            State current = State.of(source);
-            if (current.equals(after)) before.apply(source);
+            if (before.equals(after)) {
+                if (livePublished) before.apply(source);
+                finished = true;
+                livePublished = false;
+                lastPublished = null;
+                return source;
+            }
+            if (livePublished) before.apply(source);
             TimelineCommandBridge.execute(new StateChangeCommand(model,
                     "Edit actor look target", () -> spawn.editLookTarget(source, before::apply),
                     () -> spawn.editLookTarget(source, after::apply)));
             finished = true;
+            livePublished = false;
+            lastPublished = null;
             return source;
         }
         finished = true;

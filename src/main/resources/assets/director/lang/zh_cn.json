@@ -2816,7 +2816,7 @@
   "gui.director.actor.preset.use_upper": "当前片段改为仅上半身",
   "gui.director.actor.preset.none": "无预设",
   "gui.director.actor.preset.primary": "主动作预设",
-  "gui.director.actor.preset.primary_blocked": "第二预设与主动作抢同一骨骼；已自动改为叠加混合。",
+  "gui.director.actor.preset.primary_blocked": "第二预设与主动作抢同一骨骼；已自动改为叠加混合（权重上限 50%）。",
   "gui.director.actor.preset.search": "搜索...",
   "gui.director.actor.preset.recent": "最近使用",
   "gui.director.actor.preset.layer_bar": "姿态层",

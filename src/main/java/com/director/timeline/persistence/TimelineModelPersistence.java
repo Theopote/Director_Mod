@@ -2098,16 +2098,30 @@ public class TimelineModelPersistence {
     }
 
     @FunctionalInterface
-    private interface RelationFloatSetter {
+    interface RelationFloatSetter {
         void set(float value);
     }
 
-    private static void applyRelationFloat(Float value, String field, RelationFloatSetter apply) {
+    static void applyRelationFloat(
+            Float value, String field, float min, float max,
+            RelationFloatSetter apply, List<String> warnings) {
         if (value == null) return;
+        if (!Float.isFinite(value)) {
+            LOGGER.warn("[TimelineModelPersistence] 已忽略非有限关系参数 {}={}，保留默认值", field, value);
+            if (warnings != null) {
+                warnings.add("已忽略无效关系参数 " + field + "=" + value + "，保留默认值");
+            }
+            return;
+        }
         try {
             apply.set(value);
         } catch (IllegalArgumentException invalid) {
-            LOGGER.warn("[TimelineModelPersistence] 已忽略无效关系参数 {}={}，保留默认值", field, value);
+            float clamped = Math.clamp(value, min, max);
+            apply.set(clamped);
+            LOGGER.warn("[TimelineModelPersistence] 关系参数 {}={} 超出范围 [{}, {}]，已夹取为 {}", field, value, min, max, clamped);
+            if (warnings != null) {
+                warnings.add("关系参数 " + field + "=" + value + " 超出范围，已夹取为 " + clamped);
+            }
         }
     }
 
@@ -2376,11 +2390,28 @@ public class TimelineModelPersistence {
                 if (cdto.relationType != null) {
                     ParseUtils.setEnumIfValid(cdto.relationType, com.director.timeline.model.entity.ActorRelationClip.RelationType.class, "RelationType", rel::setRelationType);
                 }
-                // Soft-load: B-01 setters reject NaN/OOB; keep defaults instead of failing the whole timeline.
-                applyRelationFloat(cdto.relationDistance, "distance", rel::setDistance);
-                applyRelationFloat(cdto.relationAngle, "angle", rel::setAngle);
-                applyRelationFloat(cdto.relationAngularSpeed, "angularSpeed", rel::setAngularSpeed);
-                applyRelationFloat(cdto.relationHeightOffset, "heightOffset", rel::setHeightOffset);
+                // Soft-load: clamp finite out-of-range values to bounds and record user-visible warnings;
+                // non-finite values keep defaults with a warning.
+                var relationWarnings = new ArrayList<>(rel.getLoadWarnings());
+                applyRelationFloat(cdto.relationDistance, "distance",
+                        com.director.timeline.model.entity.ActorRelationClip.MIN_DISTANCE,
+                        com.director.timeline.model.entity.ActorRelationClip.MAX_DISTANCE,
+                        rel::setDistance, relationWarnings);
+                applyRelationFloat(cdto.relationAngle, "angle",
+                        com.director.timeline.model.entity.ActorRelationClip.MIN_ANGLE,
+                        com.director.timeline.model.entity.ActorRelationClip.MAX_ANGLE,
+                        rel::setAngle, relationWarnings);
+                applyRelationFloat(cdto.relationAngularSpeed, "angularSpeed",
+                        com.director.timeline.model.entity.ActorRelationClip.MIN_ANGULAR_SPEED,
+                        com.director.timeline.model.entity.ActorRelationClip.MAX_ANGULAR_SPEED,
+                        rel::setAngularSpeed, relationWarnings);
+                applyRelationFloat(cdto.relationHeightOffset, "heightOffset",
+                        com.director.timeline.model.entity.ActorRelationClip.MIN_HEIGHT_OFFSET,
+                        com.director.timeline.model.entity.ActorRelationClip.MAX_HEIGHT_OFFSET,
+                        rel::setHeightOffset, relationWarnings);
+                if (!relationWarnings.isEmpty()) {
+                    rel.setLoadWarnings(relationWarnings);
+                }
                 if (cdto.relationMaintainLookAt != null) rel.setMaintainLookAt(cdto.relationMaintainLookAt);
             }
             default -> {

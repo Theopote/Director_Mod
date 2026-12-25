@@ -62,12 +62,21 @@ public class ActorRelationClip extends EntityClip {
         samplingChanged();
     }
 
+    public static final float MIN_DISTANCE = 0.1f;
+    public static final float MAX_DISTANCE = 64f;
+    public static final float MIN_ANGLE = -3600f;
+    public static final float MAX_ANGLE = 3600f;
+    public static final float MIN_ANGULAR_SPEED = -3600f;
+    public static final float MAX_ANGULAR_SPEED = 3600f;
+    public static final float MIN_HEIGHT_OFFSET = -64f;
+    public static final float MAX_HEIGHT_OFFSET = 64f;
+
     public float getDistance() {
         return distance;
     }
 
     public void setDistance(float distance) {
-        requireFinite("distance", distance, 0.1f, 64f);
+        requireFinite("distance", distance, MIN_DISTANCE, MAX_DISTANCE);
         this.distance = distance;
         samplingChanged();
     }
@@ -77,7 +86,7 @@ public class ActorRelationClip extends EntityClip {
     }
 
     public void setAngle(float angle) {
-        requireFinite("angle", angle, -3600f, 3600f);
+        requireFinite("angle", angle, MIN_ANGLE, MAX_ANGLE);
         this.angle = angle;
         samplingChanged();
     }
@@ -85,7 +94,7 @@ public class ActorRelationClip extends EntityClip {
     public float getAngularSpeed() { return angularSpeed; }
 
     public void setAngularSpeed(float degreesPerSecond) {
-        requireFinite("angularSpeed", degreesPerSecond, -3600f, 3600f);
+        requireFinite("angularSpeed", degreesPerSecond, MIN_ANGULAR_SPEED, MAX_ANGULAR_SPEED);
         angularSpeed = degreesPerSecond;
         samplingChanged();
     }
@@ -95,7 +104,7 @@ public class ActorRelationClip extends EntityClip {
     }
 
     public void setHeightOffset(float heightOffset) {
-        requireFinite("heightOffset", heightOffset, -64f, 64f);
+        requireFinite("heightOffset", heightOffset, MIN_HEIGHT_OFFSET, MAX_HEIGHT_OFFSET);
         this.heightOffset = heightOffset;
         samplingChanged();
     }
