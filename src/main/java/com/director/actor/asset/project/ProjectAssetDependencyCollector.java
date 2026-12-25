@@ -5,12 +5,9 @@ import com.director.actor.ActorRegistry;
 import com.director.actor.ActorType;
 import com.director.actor.animation.AnimationLibrary;
 import com.director.actor.animation.asset.AnimationAsset;
-import com.director.actor.animation.asset.AnimationAssetLibrary;
 import com.director.actor.model.CustomModelDefinition;
-import com.director.actor.model.CustomModelLibrary;
 import com.director.actor.model.texture.CustomModelTexturePaths;
 import com.director.actor.rig.skeleton.ArticulatedPlayerRig;
-import com.director.actor.rig.skeleton.CustomRigLibrary;
 import com.director.actor.rig.skeleton.HumanoidRig;
 import com.director.actor.rig.skeleton.QuadrupedRig;
 import com.director.actor.rig.skeleton.RigDefinition;
@@ -100,14 +97,11 @@ public final class ProjectAssetDependencyCollector {
         ProjectAssetRef ref = new ProjectAssetRef(ProjectAssetKind.ANIMATION_ASSET, id);
         if (!enter(ref, refs, diagnoses, stack, visiting)) return;
         try {
-            AnimationAsset asset = AnimationAssetLibrary.getEditorInstance().find(id).orElse(null);
-            if (asset == null) {
-                // Prefer project overlay if present during collect-from-open scenarios.
-                asset = AnimationAssetLibrary.getInstance().find(id).orElse(null);
-            }
+            // Project snapshot wins over shared; never use export freeze for dependency collect.
+            AnimationAsset asset = ProjectAssetAuthority.findAnimation(id).orElse(null);
             if (asset == null) {
                 refs.remove(ref);
-                diagnoses.add(ProjectAssetDiagnosis.missing(ref, "共享动画素材缺失: " + id));
+                diagnoses.add(ProjectAssetDiagnosis.missing(ref, "动画素材缺失: " + id));
                 return;
             }
             resolveRig(asset.rigId(), refs, diagnoses, stack, visiting);
@@ -126,15 +120,18 @@ public final class ProjectAssetDependencyCollector {
         ProjectAssetRef ref = new ProjectAssetRef(ProjectAssetKind.CUSTOM_MODEL, id);
         if (!enter(ref, refs, diagnoses, stack, visiting)) return;
         try {
-            CustomModelDefinition model = CustomModelLibrary.getEditorInstance().find(id)
-                    .or(() -> CustomModelLibrary.getInstance().find(id))
-                    .orElse(null);
+            CustomModelDefinition model = ProjectAssetAuthority.findModel(id).orElse(null);
             if (model == null) {
                 refs.remove(ref);
                 diagnoses.add(ProjectAssetDiagnosis.missing(ref, "自定义模型缺失: " + id));
                 return;
             }
             resolveRig(model.rigId(), refs, diagnoses, stack, visiting);
+            // Project snapshot texture keys first, then world directory (do not rely only on world enum).
+            for (String textureKey : ProjectAssetViews.modelTextureKeys(id)) {
+                add(new ProjectAssetRef(ProjectAssetKind.MODEL_TEXTURE, id + "/" + textureKey),
+                        refs, diagnoses, stack, visiting);
+            }
             Map<String, Path> textures = CustomModelTexturePaths.loadFromWorld(id);
             for (Map.Entry<String, Path> entry : textures.entrySet()) {
                 if (entry.getValue() != null && Files.isRegularFile(entry.getValue())) {
@@ -167,9 +164,7 @@ public final class ProjectAssetDependencyCollector {
         ProjectAssetRef ref = new ProjectAssetRef(ProjectAssetKind.CUSTOM_RIG, id);
         if (!enter(ref, refs, diagnoses, stack, visiting)) return;
         try {
-            RigDefinition rig = CustomRigLibrary.getEditorInstance().find(id)
-                    .or(() -> CustomRigLibrary.getInstance().find(id))
-                    .orElse(null);
+            RigDefinition rig = ProjectAssetAuthority.findRig(id).orElse(null);
             if (rig == null) {
                 refs.remove(ref);
                 diagnoses.add(ProjectAssetDiagnosis.missing(ref, "自定义骨架缺失: " + id));

@@ -23,6 +23,26 @@ public final class ProjectAssetIntegrity {
         }
     }
 
+    /**
+     * Size-check before allocating: refuses files larger than {@code maxBytes}.
+     * Does not read unbounded then reject.
+     */
+    public static byte[] readBounded(java.nio.file.Path file, int maxBytes) throws IOException {
+        Objects.requireNonNull(file, "file");
+        if (maxBytes <= 0) throw new IllegalArgumentException("maxBytes must be positive");
+        long size = java.nio.file.Files.size(file);
+        if (size > maxBytes) {
+            throw new IOException("文件超过上限 " + maxBytes + " 字节: " + file);
+        }
+        try (var in = java.nio.file.Files.newInputStream(file)) {
+            byte[] bytes = in.readNBytes(maxBytes + 1);
+            if (bytes.length > maxBytes) {
+                throw new IOException("文件超过上限 " + maxBytes + " 字节: " + file);
+            }
+            return bytes;
+        }
+    }
+
     public static void requireMatching(byte[] bytes, long expectedLength, String expectedSha256) {
         if (bytes == null) throw new IllegalArgumentException("素材字节为空");
         if (bytes.length != expectedLength) {

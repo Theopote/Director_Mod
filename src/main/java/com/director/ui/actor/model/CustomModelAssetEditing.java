@@ -106,7 +106,11 @@ public final class CustomModelAssetEditing {
     private static void applyModelChecked(CustomModelLibrary library,CustomModelDefinition expected,CustomModelDefinition definition) {
         if(library.find(expected.id()).orElse(null)!=expected) throw new IllegalArgumentException("模型已变化，请重新编辑");
         library.register(definition);
-        CustomModelPersistence.saveToWorld(library);
+        // With a project overlay, register() writes the overlay only — do not flush shared world.
+        // Without an overlay, persist the shared editor library as before.
+        if (com.director.actor.asset.project.ProjectAssetViews.captureActive() == null) {
+            CustomModelPersistence.saveToWorld(CustomModelLibrary.getEditorInstance());
+        }
         rebuildClientResources(definition);
     }
 
@@ -115,7 +119,7 @@ public final class CustomModelAssetEditing {
             if (FabricLoader.getInstance().getEnvironmentType() != EnvType.CLIENT) {
                 return;
             }
-            Map<String, Path> textures = CustomModelTexturePaths.loadFromWorld(definition.id());
+            Map<String, Path> textures = CustomModelTexturePaths.loadEffective(definition.id());
             int[] atlas = CustomModelAtlasDimensions.resolve(definition.id(), textures);
             CustomModelResourceService.buildForModel(
                     definition,

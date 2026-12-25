@@ -18,7 +18,17 @@ public record ProjectAssetDiagnosis(
         ILLEGAL,
         CYCLE,
         HASH_MISMATCH,
-        LENGTH_MISMATCH
+        LENGTH_MISMATCH,
+        BUDGET_EXCEEDED,
+        SECURITY
+    }
+
+    public static ProjectAssetDiagnosis budget(ProjectAssetRef ref, String detail) {
+        return new ProjectAssetDiagnosis(ref, Severity.ERROR, Code.BUDGET_EXCEEDED, detail);
+    }
+
+    public static ProjectAssetDiagnosis security(ProjectAssetRef ref, String detail) {
+        return new ProjectAssetDiagnosis(ref, Severity.ERROR, Code.SECURITY, detail);
     }
 
     public ProjectAssetDiagnosis {

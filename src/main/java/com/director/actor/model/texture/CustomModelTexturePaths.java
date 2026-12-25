@@ -1,5 +1,7 @@
 package com.director.actor.model.texture;
 
+import com.director.actor.asset.project.ProjectAssetIntegrity;
+import com.director.actor.asset.project.ProjectAssetViews;
 import com.director.util.WorldIdentifier;
 
 import java.io.IOException;
@@ -8,6 +10,7 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Stream;
 
 /** Resolves persisted Blockbench texture PNG paths inside the current world save. */
@@ -43,6 +46,38 @@ public final class CustomModelTexturePaths {
             }
         } catch (IOException ignored) {
             return Map.of();
+        }
+        return textures;
+    }
+
+    /**
+     * Effective textures for rendering / atlas: project snapshot bytes win over world files.
+     * Project bytes are materialized under {@code director/.project_texture_cache/} keyed by
+     * content hash so same modelId + different content never aliases GPU cache entries.
+     */
+    public static Map<String, Path> loadEffective(String modelId) {
+        Map<String, Path> textures = new LinkedHashMap<>(loadFromWorld(modelId));
+        Set<String> projectKeys = ProjectAssetViews.modelTextureKeys(modelId);
+        Path save = WorldIdentifier.getWorldSavePath();
+        if (save == null || projectKeys.isEmpty()) {
+            return textures;
+        }
+        Path cacheRoot = save.resolve("director").resolve(".project_texture_cache")
+                .resolve(DirectorRuntimeResourcePack.sanitize(modelId));
+        for (String textureKey : projectKeys) {
+            byte[] bytes = ProjectAssetViews.findModelTextureBytes(modelId, textureKey).orElse(null);
+            if (bytes == null) continue;
+            try {
+                String hash = ProjectAssetIntegrity.sha256Hex(bytes);
+                Path file = cacheRoot.resolve(hash).resolve(textureKey + ".png");
+                if (!Files.isRegularFile(file) || Files.size(file) != bytes.length) {
+                    Files.createDirectories(file.getParent());
+                    Files.write(file, bytes);
+                }
+                textures.put(textureKey, file);
+            } catch (IOException ignored) {
+                // Fall through to world path if materialization fails.
+            }
         }
         return textures;
     }

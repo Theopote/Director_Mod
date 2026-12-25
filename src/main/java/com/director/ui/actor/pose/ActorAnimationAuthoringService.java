@@ -55,6 +55,13 @@ public final class ActorAnimationAuthoringService {
     private static boolean write(ActorAnimationEditContext context, Collection<Paste> keys,
                                  boolean overwrite, String description) {
         if (context == null || !context.isCurrent() || keys == null || keys.isEmpty()) return false;
+        // CoW before mutating so project edits never rewrite the shared library object.
+        var editable = com.director.actor.asset.project.ProjectAssetViews
+                .ensureEditableAnimation(context.asset().id());
+        if (editable.isPresent() && editable.get() != context.asset()) {
+            context = ActorAnimationEditContext.capture(context.model(), context.track(), context.clip());
+            if (context == null || context.asset() != editable.get() || !context.isCurrent()) return false;
+        }
         Draft draft = new Draft(context.asset());
         if (context.assetTime() > context.duration() && context.canExtend() && Float.isFinite(context.assetTime()))
             draft.duration = context.assetTime();

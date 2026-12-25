@@ -18,7 +18,8 @@ import java.util.Set;
 
 /** Serialize / parse {@code actor_assets.json} with integrity cross-checks against file bytes. */
 public final class ProjectAssetSnapshotCodec {
-    private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
+    /** Shared with {@link ProjectAssetSnapshotBuilder} for identical SHA-256 of JSON payloads. */
+    public static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
     private static final String FORMAT = "director:actor_assets";
 
     private ProjectAssetSnapshotCodec() {}
@@ -75,23 +76,73 @@ public final class ProjectAssetSnapshotCodec {
         Set<String> seenNormalized = new LinkedHashSet<>();
         Set<String> seenKeys = new LinkedHashSet<>();
         Map<String, byte[]> safeFiles = files == null ? Map.of() : files;
+        long binaryTotal = 0L;
 
         for (JsonElement element : assetsArr) {
+            if (!element.isJsonObject()) {
+                throw new IllegalArgumentException("素材条目必须是对象");
+            }
             JsonObject item = element.getAsJsonObject();
-            ProjectAssetKind kind = ProjectAssetKind.valueOf(required(item, "kind").getAsString());
+            ProjectAssetKind kind;
+            try {
+                kind = ProjectAssetKind.valueOf(required(item, "kind").getAsString());
+            } catch (IllegalArgumentException badKind) {
+                throw new IllegalArgumentException("不支持的素材 kind: " + item.get("kind"), badKind);
+            }
             String id = required(item, "id").getAsString();
+            if (id == null || id.isBlank()) {
+                throw new IllegalArgumentException("素材 id 不能为空");
+            }
             String key = kind.name() + ":" + id;
             if (!seenKeys.add(key)) {
                 throw new IllegalArgumentException("重复素材条目: " + key);
             }
             String archivePath = optionalString(item, "archivePath");
             long byteLength = required(item, "byteLength").getAsLong();
+            if (byteLength < 0) {
+                throw new IllegalArgumentException("非法 byteLength: " + byteLength);
+            }
             String sha256 = required(item, "sha256").getAsString();
-            JsonObject payload = item.has("payload") && item.get("payload").isJsonObject()
-                    ? item.getAsJsonObject("payload") : null;
+            JsonObject payload = item.has("payload") && !item.get("payload").isJsonNull()
+                    ? (item.get("payload").isJsonObject() ? item.getAsJsonObject("payload") : null)
+                    : null;
+            if (item.has("payload") && !item.get("payload").isJsonNull() && payload == null) {
+                throw new IllegalArgumentException("payload 必须是 JSON 对象: " + key);
+            }
+
+            boolean binaryKind = kind == ProjectAssetKind.SKIN || kind == ProjectAssetKind.MODEL_TEXTURE;
+            boolean jsonKind = kind == ProjectAssetKind.ANIMATION_ASSET
+                    || kind == ProjectAssetKind.CUSTOM_RIG
+                    || kind == ProjectAssetKind.CUSTOM_MODEL;
+
+            if (binaryKind) {
+                if (payload != null) {
+                    throw new IllegalArgumentException("二进制素材不得携带 JSON payload: " + key);
+                }
+                if (archivePath == null || archivePath.isBlank()) {
+                    throw new IllegalArgumentException("二进制素材缺少 archivePath: " + key);
+                }
+            } else if (jsonKind) {
+                if (payload == null) {
+                    throw new IllegalArgumentException("JSON 素材缺少 payload: " + key);
+                }
+                if (archivePath != null && !archivePath.isBlank()) {
+                    throw new IllegalArgumentException("JSON 素材不得携带 archivePath: " + key);
+                }
+                String payloadId = payload.has("id") && payload.get("id").isJsonPrimitive()
+                        ? payload.get("id").getAsString() : null;
+                if (payloadId == null || !id.equals(payloadId)) {
+                    throw new IllegalArgumentException(
+                            "清单 id 与 payload.id 不一致: 清单=" + id + " payload=" + payloadId);
+                }
+            }
 
             if (archivePath != null && !archivePath.isBlank()) {
                 String safePath = normalizeArchivePath(archivePath);
+                if (!archivePath.replace('\\', '/').equals(safePath)
+                        && !normalizeArchivePath(archivePath.replace('\\', '/')).equals(safePath)) {
+                    // requireSafeRelativePath already normalizes; reject ambiguous forms early
+                }
                 if (!seenArchivePaths.add(safePath)) {
                     throw new IllegalArgumentException("重复归档文件路径: " + safePath);
                 }
@@ -105,16 +156,28 @@ public final class ProjectAssetSnapshotCodec {
                 ProjectAssetPathSafety.requireSafeRelativePath(safePath);
                 byte[] fileBytes = safeFiles.get(safePath);
                 if (fileBytes == null) {
+                    // Also try original key in case map used pre-normalized path
+                    fileBytes = safeFiles.get(archivePath);
+                }
+                if (fileBytes == null) {
                     throw new IllegalArgumentException("缺失归档文件: " + safePath);
                 }
+                if (fileBytes.length > ProjectAssetLimits.MAX_BINARY_FILE_BYTES) {
+                    throw new IllegalArgumentException("归档文件超过单文件上限: " + safePath);
+                }
+                binaryTotal += fileBytes.length;
+                if (binaryTotal > ProjectAssetLimits.MAX_BINARY_TOTAL_BYTES) {
+                    throw new IllegalArgumentException("归档二进制累计超过上限 "
+                            + ProjectAssetLimits.MAX_BINARY_TOTAL_BYTES);
+                }
                 ProjectAssetIntegrity.requireMatching(fileBytes, byteLength, sha256);
-                if (kind == ProjectAssetKind.SKIN || kind == ProjectAssetKind.MODEL_TEXTURE) {
+                if (binaryKind) {
                     ProjectAssetIntegrity.validatePngOrThrow(fileBytes, safePath);
                 }
+                archivePath = safePath;
             } else if (payload == null) {
                 throw new IllegalArgumentException("素材条目缺少 payload 与 archivePath: " + key);
             } else {
-                // JSON-payload assets: integrity over canonical payload bytes
                 byte[] payloadBytes = GSON.toJson(payload).getBytes(StandardCharsets.UTF_8);
                 ProjectAssetIntegrity.requireMatching(payloadBytes, byteLength, sha256);
                 archivePath = "";
@@ -123,7 +186,6 @@ public final class ProjectAssetSnapshotCodec {
                     byteLength, sha256, payload));
         }
 
-        // Reject orphan files not listed in manifest
         for (String path : safeFiles.keySet()) {
             String safePath = normalizeArchivePath(path);
             if (!seenArchivePaths.contains(safePath)) {

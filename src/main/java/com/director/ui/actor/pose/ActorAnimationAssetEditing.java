@@ -395,6 +395,8 @@ public final class ActorAnimationAssetEditing {
 
     private static AnimationAsset requireAsset(AnimationAssetLibrary library, String id) {
         Objects.requireNonNull(library, "library");
+        // Project overlay active: CoW shared → overlay before mutation so shared stays pristine.
+        com.director.actor.asset.project.ProjectAssetViews.ensureEditableAnimation(id);
         return library.find(id).orElseThrow(() -> new IllegalArgumentException("动画资产不存在"));
     }
 
