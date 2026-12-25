@@ -44,9 +44,13 @@ public final class ActorPropPreviewVisual {
         }
         if (entity==null) return;
         if (entity instanceof DisplayEntity.ItemDisplayEntity item)
-            item.setItemDisplayContext("HAND".equals(itemPose)
-                    ? (slot==ActorPropSlot.OFF_HAND?ItemDisplayContext.THIRD_PERSON_LEFT_HAND:ItemDisplayContext.THIRD_PERSON_RIGHT_HAND)
-                    : ItemDisplayContext.FIXED);
+            item.setItemDisplayContext(switch (itemPose == null ? "FIXED" : itemPose) {
+                case "HAND" -> slot == ActorPropSlot.OFF_HAND
+                        ? ItemDisplayContext.THIRD_PERSON_LEFT_HAND
+                        : ItemDisplayContext.THIRD_PERSON_RIGHT_HAND;
+                case "HEAD" -> ItemDisplayContext.HEAD;
+                default -> ItemDisplayContext.FIXED;
+            });
         var origin=socket.getTranslation(new Vector3f());
         entity.setPosition(origin.x,origin.y,origin.z);
         // Retain the full affine matrix, including nonuniform parent scale/shear.

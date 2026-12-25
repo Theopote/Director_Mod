@@ -31,19 +31,61 @@ class PropRegistryAndHoldDefaultsTest {
     }
 
     @Test
-    void holdDefaultsDifferForToolVsBlockAndLeftRightShareHandPose() {
+    void holdDefaultsDifferForToolVsBlockAndMirrorOffHand() {
         var pick = PropRegistry.getInstance().get("iron_pickaxe").orElseThrow();
         var stone = PropRegistry.getInstance().get("stone").orElseThrow();
         var main = PropHoldDefaults.forHold(ActorPropSlot.MAIN_HAND, pick);
         var off = PropHoldDefaults.forHold(ActorPropSlot.OFF_HAND, pick);
         assertEquals("HAND", main.itemPose());
         assertEquals(main.itemPose(), off.itemPose());
-        assertEquals(main.rotationZ(), off.rotationZ(), 1e-4f);
+        assertEquals(-main.rotationZ(), off.rotationZ(), 1e-4f,
+                "Off-hand melee tool should mirror Z rotation relative to main hand");
         var blockHand = PropHoldDefaults.forHold(ActorPropSlot.MAIN_HAND, stone);
         assertEquals("FIXED", blockHand.itemPose());
         assertTrue(blockHand.propScale() < 1f);
         assertTrue(PropHoldDefaults.looksLikeHandheldTool("minecraft:iron_pickaxe"));
         assertFalse(PropHoldDefaults.looksLikeHandheldTool("minecraft:stone"));
+    }
+
+    @Test
+    void semanticCategoriesAndHoldPresetsCalibrateBackHeadJuggleAndReverseGrip() {
+        var sword = new PropDescriptor("iron_sword", "Iron Sword", PropVisualType.ITEM, "minecraft:iron_sword");
+        var shield = new PropDescriptor("shield", "Shield", PropVisualType.ITEM, "minecraft:shield");
+        var snowball = new PropDescriptor("snowball", "Snowball", PropVisualType.ITEM, "minecraft:snowball");
+        var helmet = new PropDescriptor("iron_helmet", "Iron Helmet", PropVisualType.ITEM, "minecraft:iron_helmet");
+
+        var backSword = PropHoldDefaults.forHold(ActorPropSlot.BACK, sword);
+        assertEquals("FIXED", backSword.itemPose());
+        assertEquals(45f, backSword.rotationZ(), 1e-4f);
+        assertTrue(backSword.offsetZ() < 0f, "Back weapon should sit behind torso");
+
+        var backShield = PropHoldDefaults.forHold(ActorPropSlot.BACK, shield);
+        assertEquals(0f, backShield.rotationZ(), 1e-4f);
+        assertTrue(backShield.offsetZ() < 0f);
+
+        var palmBall = PropHoldDefaults.forHold(ActorPropSlot.MAIN_HAND, snowball);
+        assertEquals("FIXED", palmBall.itemPose());
+        assertTrue(palmBall.propScale() < 1f);
+
+        var headHelmet = PropHoldDefaults.forHold(ActorPropSlot.HEAD, helmet);
+        assertEquals("HEAD", headHelmet.itemPose());
+
+        var params = new LinkedHashMap<String, Object>();
+        params.put("slot", "MAIN_HAND");
+        params.put("propId", "iron_sword");
+        PropHoldDefaults.applyForced(params, ActorPropSlot.MAIN_HAND, sword);
+        assertTrue(PropHoldDefaults.matchesPose(params, PropHoldDefaults.forHold(ActorPropSlot.MAIN_HAND, sword)));
+        params.put("offsetX", 0.5f);
+        assertFalse(PropHoldDefaults.matchesPose(params, PropHoldDefaults.forHold(ActorPropSlot.MAIN_HAND, sword)));
+
+        for (var preset : PropHoldDefaults.HoldPreset.values()) {
+            var p = new LinkedHashMap<String, Object>();
+            p.put("slot", "MAIN_HAND");
+            p.put("propId", "iron_sword");
+            PropHoldDefaults.applyPose(p, PropHoldDefaults.poseForPreset(preset, ActorPropSlot.MAIN_HAND, sword));
+            assertDoesNotThrow(() -> PropEventParameters.validate(
+                    com.director.timeline.model.entity.EntityActionClip.ActionType.ATTACH_PROP, p), preset.name());
+        }
     }
 
     @Test

@@ -3824,5 +3824,15 @@
   "gui.director.actor.assets.import_pack_done": "Imported pack \"%s\": %d added, %d skipped (undoable).",
   "gui.director.actor.assets.import_pack_failed": "Animation pack import failed: %s",
   "gui.director.actor.assets.export_pack_done": "Exported %d animation(s) to %s.",
-  "gui.director.actor.assets.export_pack_failed": "Animation pack export failed: %s"
+  "gui.director.actor.assets.export_pack_failed": "Animation pack export failed: %s",
+  "gui.director.actor.prop_event.pose_HEAD": "Vanilla head pose",
+  "gui.director.actor.prop_event.hold_preset": "Hold posture preset",
+  "gui.director.actor.prop_event.hold_preset_pick": "Apply a posture preset...",
+  "gui.director.actor.prop_event.hold_preset_RECOMMENDED": "Auto-recommended (by prop & slot)",
+  "gui.director.actor.prop_event.hold_preset_STANDARD_GRIP": "Standard weapon / tool grip",
+  "gui.director.actor.prop_event.hold_preset_REVERSE_GRIP": "Reverse grip (icepick / twirl)",
+  "gui.director.actor.prop_event.hold_preset_TWO_HAND_CARRY": "Two-hand chest carry (heavy box)",
+  "gui.director.actor.prop_event.hold_preset_BACK_DIAGONAL": "Diagonal back sling",
+  "gui.director.actor.prop_event.hold_preset_PALM_JUGGLE": "Palm-centered (juggling / toss)",
+  "gui.director.actor.prop_event.hold_preset_HEAD_WORN": "Vanilla head-worn"
 }

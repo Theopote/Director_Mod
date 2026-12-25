@@ -100,8 +100,20 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
                 com.director.ui.actor.pose.ActorGripControls.render(type, params);
                 PropertyRow.field(tr("item_pose"));
                 if (ImGui.beginCombo("##propItemPose", tr("pose_" + pose))) {
-                    for (String choice : List.of("FIXED", "HAND"))
+                    for (String choice : List.of("FIXED", "HAND", "HEAD"))
                         if (ImGui.selectable(tr("pose_" + choice), choice.equals(pose))) params.put("itemPose", choice);
+                    ImGui.endCombo();
+                }
+                PropertyRow.field(tr("hold_preset"));
+                if (ImGui.beginCombo("##propHoldPreset", tr("hold_preset_pick"))) {
+                    var activeSlot = currentSlot(params, type);
+                    var activeDescriptor = currentDescriptor(params, type);
+                    for (var preset : PropHoldDefaults.HoldPreset.values()) {
+                        if (ImGui.selectable(tr("hold_preset_" + preset.name()) + "##preset_" + preset.name(), false)) {
+                            PropHoldDefaults.applyPose(params,
+                                    PropHoldDefaults.poseForPreset(preset, activeSlot, activeDescriptor));
+                        }
+                    }
                     ImGui.endCombo();
                 }
                 ImGui.textWrapped(tr("scale_hint"));
@@ -163,8 +175,9 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
             for (var slot : ActorPropSlot.values()) {
                 ImGui.beginDisabled(!PropEventParameters.supportsSlot(actor, slot, type));
                 if (ImGui.selectable(tr("slot_" + slot.name()), current.equals(slot.name()))) {
+                    boolean autoRecalibrate = !optional && PropHoldDefaults.matchesPose(params, currentHoldPose(params, type));
                     params.put(key, slot.name());
-                    applyHoldDefaults(params, type, false);
+                    if (!optional) applyHoldDefaults(params, type, autoRecalibrate);
                 }
                 ImGui.endDisabled();
             }
@@ -194,8 +207,9 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
                 String row = item.getDisplayName() + "  (" + item.getId() + ")";
                 if (ImGui.selectable(row + "##" + item.getId(), item.getId().equals(current)
                         || (item.getBlockStateId() != null && item.getBlockStateId().equals(current)))) {
+                    boolean autoRecalibrate = PropHoldDefaults.matchesPose(params, currentHoldPose(params, type));
                     params.put(key, item.getId());
-                    applyHoldDefaults(params, type, false);
+                    applyHoldDefaults(params, type, autoRecalibrate);
                 }
             }
             ImGui.endCombo();
@@ -207,8 +221,9 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
             String id = propCustomId.get().trim();
             var resolved = PropRegistry.getInstance().get(id);
             if (!id.isEmpty() && resolved.isPresent()) {
+                boolean autoRecalibrate = PropHoldDefaults.matchesPose(params, currentHoldPose(params, type));
                 params.put(key, resolved.get().getId());
-                applyHoldDefaults(params, type, false);
+                applyHoldDefaults(params, type, autoRecalibrate);
                 error = "";
             } else {
                 error = tr("prop_unknown");
@@ -238,16 +253,22 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
         else PropHoldDefaults.applyMissing(params, slot, descriptor);
     }
 
-    private PropHoldDefaults.Pose currentHoldPose(Map<String, Object> params, EntityActionClip.ActionType type) {
+    private ActorPropSlot currentSlot(Map<String, Object> params, EntityActionClip.ActionType type) {
         String slotKey = type == EntityActionClip.ActionType.SWITCH_PROP ? "newSlot" : "slot";
-        String propKey = type == EntityActionClip.ActionType.SWITCH_PROP ? "newPropId" : "propId";
-        ActorPropSlot slot = ActorPropSlot.MAIN_HAND;
         try {
-            if (params.containsKey(slotKey)) slot = PropEventParameters.slot(params, slotKey);
+            if (params.containsKey(slotKey)) return PropEventParameters.slot(params, slotKey);
         } catch (RuntimeException ignored) {
         }
-        var descriptor = PropRegistry.getInstance().get(params.get(propKey) instanceof String id ? id : "").orElse(null);
-        return PropHoldDefaults.forHold(slot, descriptor);
+        return ActorPropSlot.MAIN_HAND;
+    }
+
+    private PropDescriptor currentDescriptor(Map<String, Object> params, EntityActionClip.ActionType type) {
+        String propKey = type == EntityActionClip.ActionType.SWITCH_PROP ? "newPropId" : "propId";
+        return PropRegistry.getInstance().get(params.get(propKey) instanceof String id ? id : "").orElse(null);
+    }
+
+    private PropHoldDefaults.Pose currentHoldPose(Map<String, Object> params, EntityActionClip.ActionType type) {
+        return PropHoldDefaults.forHold(currentSlot(params, type), currentDescriptor(params, type));
     }
 
     private static Actor resolveActor(EntityActionClip source) {

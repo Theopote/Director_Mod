@@ -149,8 +149,11 @@ public final class PropEventParameters {
                 double scale=number(params,"propScale");
                 if (scale < .01f || scale > 10) throw new IllegalArgumentException("道具尺寸倍率范围为 0.01–10");
             }
-            if (params.containsKey("itemPose") && !"FIXED".equals(params.get("itemPose")) && !"HAND".equals(params.get("itemPose")))
-                throw new IllegalArgumentException("请选择固定或握持物品朝向");
+            if (params.containsKey("itemPose")
+                    && !"FIXED".equals(params.get("itemPose"))
+                    && !"HAND".equals(params.get("itemPose"))
+                    && !"HEAD".equals(params.get("itemPose")))
+                throw new IllegalArgumentException("请选择固定、握持或头戴物品朝向");
         }
         if (type == ActionType.THROW_PROP) {
             number(params,"targetX"); number(params,"targetY"); number(params,"targetZ");

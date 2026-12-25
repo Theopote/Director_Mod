@@ -3824,5 +3824,15 @@
   "gui.director.actor.assets.import_pack_done": "已导入动画包「%s」：新增 %d 个动画，跳过 %d 个（可撤销）。",
   "gui.director.actor.assets.import_pack_failed": "导入动画包失败：%s",
   "gui.director.actor.assets.export_pack_done": "已打包导出 %d 个动画至 %s。",
-  "gui.director.actor.assets.export_pack_failed": "导出动画包失败：%s"
+  "gui.director.actor.assets.export_pack_failed": "导出动画包失败：%s",
+  "gui.director.actor.prop_event.pose_HEAD": "原版头戴模型",
+  "gui.director.actor.prop_event.hold_preset": "快捷握持姿态",
+  "gui.director.actor.prop_event.hold_preset_pick": "选择姿态预设...",
+  "gui.director.actor.prop_event.hold_preset_RECOMMENDED": "自动推荐（按道具与槽位）",
+  "gui.director.actor.prop_event.hold_preset_STANDARD_GRIP": "正握武器/工具",
+  "gui.director.actor.prop_event.hold_preset_REVERSE_GRIP": "反握武器（反手刀/甩斧）",
+  "gui.director.actor.prop_event.hold_preset_TWO_HAND_CARRY": "双手胸前抱重物",
+  "gui.director.actor.prop_event.hold_preset_BACK_DIAGONAL": "背部斜挂武器",
+  "gui.director.actor.prop_event.hold_preset_PALM_JUGGLE": "掌心托物（杂耍/抛接）",
+  "gui.director.actor.prop_event.hold_preset_HEAD_WORN": "原版头戴"
 }

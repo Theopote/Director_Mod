@@ -49,7 +49,8 @@ public final class RuntimeProp {
         visualScale=scale;
     }
     public void setItemPose(String pose) {
-        if (!"FIXED".equals(pose) && !"HAND".equals(pose)) throw new IllegalArgumentException("Invalid item pose");
+        if (!"FIXED".equals(pose) && !"HAND".equals(pose) && !"HEAD".equals(pose))
+            throw new IllegalArgumentException("Invalid item pose");
         itemPose=pose;
     }
 
