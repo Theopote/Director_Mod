@@ -939,8 +939,9 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
                     bbModelRigId.get().trim(),
                     bbModelModelId.get().trim(),
                     actor);
-            bbModelRigId.set(result.rig().id());
-            bbModelModelId.set(result.model().id());
+            // Clear ID drafts after a successful import so importing a second .bbmodel suggests fresh IDs.
+            bbModelRigId.set("");
+            bbModelModelId.set("");
             StringBuilder message = new StringBuilder(ActorPropertyAdapterI18n.tr("gui.director.actor.identity.import_done"));
             if (!result.warnings().isEmpty()) {
                 message.append('\n').append(String.join("\n", result.warnings()));

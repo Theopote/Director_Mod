@@ -16,6 +16,7 @@ public final class BbModelFile {
     public static final class Meta {
         public String format_version;
         public String model_format;
+        public Boolean box_uv;
     }
 
     public static final class Resolution {
@@ -31,12 +32,16 @@ public final class BbModelFile {
         public float[] to;
         public float[] origin;
         public float[] rotation;
+        public Float inflate;
+        public Boolean box_uv;
+        public float[] uv_offset;
         public Map<String, Face> faces;
     }
 
     public static final class Face {
         public float[] uv;
         public Object texture;
+        public Integer rotation;
     }
 
     public static final class OutlinerGroup {
@@ -60,5 +65,9 @@ public final class BbModelFile {
         public String name;
         public String source;
         public String uuid;
+        public Integer uv_width;
+        public Integer uv_height;
+        public String path;
+        public String relative_path;
     }
 }

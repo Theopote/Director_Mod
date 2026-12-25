@@ -193,6 +193,11 @@ public final class CustomModelPersistence {
         writeFace(out, "west", faceUvs.west());
         writeFace(out, "up", faceUvs.up());
         writeFace(out, "down", faceUvs.down());
+        if (faceUvs.hasAnyRotation()) {
+            JsonArray rots = new JsonArray();
+            for (int i = 0; i < 6; i++) rots.add(faceUvs.rotation(i));
+            out.add("rotations", rots);
+        }
         return out;
     }
 
@@ -209,13 +214,22 @@ public final class CustomModelPersistence {
     }
 
     private static CuboidFaceUvs readFaceUvs(JsonObject in) {
+        int[] rotations = null;
+        if (in.has("rotations") && in.get("rotations").isJsonArray()) {
+            JsonArray arr = in.getAsJsonArray("rotations");
+            rotations = new int[Math.min(6, arr.size())];
+            for (int i = 0; i < rotations.length; i++) {
+                rotations[i] = arr.get(i).getAsInt();
+            }
+        }
         return new CuboidFaceUvs(
                 readFace(in, "north"),
                 readFace(in, "south"),
                 readFace(in, "east"),
                 readFace(in, "west"),
                 readFace(in, "up"),
-                readFace(in, "down"));
+                readFace(in, "down"),
+                rotations);
     }
 
     private static float[] readFace(JsonObject in, String name) {

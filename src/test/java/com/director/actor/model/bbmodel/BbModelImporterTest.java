@@ -264,6 +264,89 @@ class BbModelImporterTest {
         assertTrue(result.warnings().stream().anyMatch(w -> w.contains("无效 cuboid")));
     }
 
+    @Test
+    void importsBedrockBoxUvAndInflateAndFaceRotation() throws Exception {
+        String bedrock = """
+                {
+                  "meta": { "format_version": "4.10", "model_format": "bedrock", "box_uv": true },
+                  "resolution": { "width": 64, "height": 64 },
+                  "elements": [
+                    {
+                      "uuid": "e1",
+                      "name": "head",
+                      "from": [-4, 0, -4],
+                      "to": [4, 8, 4],
+                      "inflate": 0.5,
+                      "uv_offset": [0, 0]
+                    },
+                    {
+                      "uuid": "e2",
+                      "name": "badge",
+                      "from": [-2, 0, -2],
+                      "to": [2, 4, 2],
+                      "box_uv": false,
+                      "faces": {
+                        "north": { "uv": [0, 0, 4, 4], "texture": 0, "rotation": 90 }
+                      }
+                    }
+                  ],
+                  "textures": [
+                    { "id": "0", "name": "mob.png", "uv_width": 128, "uv_height": 64, "source": "data:image/png;base64,iVBORw0KGgo=" }
+                  ],
+                  "outliner": [
+                    { "name": "root", "uuid": "b0", "origin": [0, 0, 0], "children": ["e1", "e2"] }
+                  ]
+                }
+                """;
+        BbModelImportResult result = BbModelImporter.importFile(
+                writeModel("bedrock.bbmodel", bedrock), "test:bedrock_rig", "test:bedrock_model", "minecraft:white_concrete");
+
+        assertEquals(2, result.model().cuboids().size());
+        BoneCuboid head = result.model().cuboids().get(0);
+        assertTrue(head.usesCustomTexture());
+        assertEquals("0", head.textureId());
+        // Inflate 0.5px on each side expands 8px box to 9px (0.5625 blocks) and shifts offset by -0.5px (-0.28125).
+        assertVector3f(new Vector3f(-0.28125f, -0.03125f, -0.28125f), head.offset());
+        assertVector3f(new Vector3f(0.5625f, 0.5625f, 0.5625f), head.size());
+        assertEquals(8f, head.faceUvs().north()[0], 1e-4f);
+        assertEquals(8f, head.faceUvs().north()[1], 1e-4f);
+        assertEquals(16f, head.faceUvs().north()[2], 1e-4f);
+        assertEquals(16f, head.faceUvs().north()[3], 1e-4f);
+
+        BoneCuboid badge = result.model().cuboids().get(1);
+        assertTrue(badge.usesCustomTexture());
+        assertEquals(90, badge.faceUvs().rotation(com.director.actor.model.texture.CuboidFaceUvs.FACE_NORTH));
+    }
+
+    @Test
+    void rejectsNonPngTextureAndWarnsExternalTexture() throws Exception {
+        String json = """
+                {
+                  "resolution": { "width": 16, "height": 16 },
+                  "elements": [
+                    { "uuid": "e1", "name": "box", "from": [0, 0, 0], "to": [8, 8, 8] }
+                  ],
+                  "textures": [
+                    { "id": "ext", "name": "external.png", "path": "C:/textures/external.png" },
+                    { "id": "bad", "name": "not_png.png", "source": "data:image/png;base64,SGVsbG8gV29ybGQ=" }
+                  ],
+                  "outliner": [
+                    { "name": "root", "uuid": "b0", "origin": [0, 0, 0], "children": ["e1"] }
+                  ]
+                }
+                """;
+        com.director.util.WorldIdentifier.overrideWorldSavePathForTesting(tempDir);
+        try {
+            BbModelImportResult result = BbModelImporter.importFile(
+                    writeModel("bad_tex.bbmodel", json), "test:bad_rig", "test:bad_model", "minecraft:stone");
+            assertTrue(result.extractedTextures().isEmpty());
+            assertTrue(result.warnings().stream().anyMatch(w -> w.contains("未嵌入")));
+            assertTrue(result.warnings().stream().anyMatch(w -> w.contains("不是有效的 PNG")));
+        } finally {
+            com.director.util.WorldIdentifier.overrideWorldSavePathForTesting(null);
+        }
+    }
+
     private Path writeModel(String name, String json) throws Exception {
         return Files.writeString(tempDir.resolve(name), json);
     }

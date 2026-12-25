@@ -18,7 +18,7 @@ import java.util.List;
 /** Parses Blockbench .bbmodel JSON into {@link BbModelFile}. */
 public final class BbModelParser {
     private static final Gson GSON = new Gson();
-    private static final int FILE_SIZE_LIMIT = 4 * 1024 * 1024;
+    private static final int FILE_SIZE_LIMIT = 16 * 1024 * 1024;
     private static final Type ELEMENT_LIST_TYPE = new TypeToken<List<BbModelFile.Element>>() {}.getType();
     private static final Type TEXTURE_LIST_TYPE = new TypeToken<List<BbModelFile.Texture>>() {}.getType();
 
@@ -28,7 +28,7 @@ public final class BbModelParser {
         try (var input = Files.newInputStream(file)) {
             byte[] bytes = input.readNBytes(FILE_SIZE_LIMIT + 1);
             if (bytes.length > FILE_SIZE_LIMIT) {
-                throw new BbModelImportException("bbmodel 文件超过 4 MiB 限制");
+                throw new BbModelImportException("bbmodel 文件超过 16 MiB 限制");
             }
             return parse(new String(bytes, StandardCharsets.UTF_8));
         }

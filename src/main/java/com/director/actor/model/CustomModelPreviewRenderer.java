@@ -123,10 +123,15 @@ public final class CustomModelPreviewRenderer {
         sc.entity().setPosition(translation.x, translation.y, translation.z);
         AffineTransformation transform;
         if (sc.entity() instanceof DisplayEntity.ItemDisplayEntity) {
-            // Geometry (offset + size) is already baked into the item model JSON.
-            // Apply bone rotation/scale only; FIXED display scale is forced to 1 in the model.
+            // Item model geometry is centered at Minecraft's (8,8,8) pixel origin and scaled down
+            // by 1/itemDisplayScale() only if its span exceeds 48px. Compensate center offset & scale
+            // here so ItemDisplay aligns identically with BlockDisplay and ActorModelPicking.
+            Vector3f center = new Vector3f(sc.cuboid().offset()).fma(0.5f, sc.cuboid().size());
+            Vector3f rotatedCenter = rotation.transform(center.mul(boneScale));
+            float modelScale = com.director.actor.model.texture.CustomModelResourceBuilder.itemDisplayScale(sc.cuboid());
+            Vector3f displayScale = new Vector3f(boneScale).mul(modelScale);
             transform = new AffineTransformation(
-                    new Vector3f(), new Quaternionf(rotation), new Vector3f(boneScale), new Quaternionf());
+                    rotatedCenter, new Quaternionf(rotation), displayScale, new Quaternionf());
         } else {
             Vector3f localOffset = new Vector3f(sc.cuboid().offset()).mul(boneScale);
             Vector3f rotatedOffset = rotation.transform(localOffset);

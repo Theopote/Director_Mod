@@ -23,8 +23,20 @@ public final class CustomModelResourceBuilder {
     private static final float PIXELS_PER_BLOCK = 16f;
     private static final float MIN_PIXEL = -16f;
     private static final float MAX_PIXEL = 32f;
+    private static final float MAX_SPAN_PIXELS = MAX_PIXEL - MIN_PIXEL; // 48 pixels (3 blocks)
+    private static final float MODEL_CENTER_PIXEL = 8f;
 
     private CustomModelResourceBuilder() {}
+
+    /**
+     * Uniform scale factor applied to the {@code ItemDisplayEntity} when a cuboid exceeds
+     * Minecraft's 48-pixel (3-block) item model span. Models <= 3 blocks use scale 1.0.
+     */
+    public static float itemDisplayScale(BoneCuboid cuboid) {
+        if (cuboid == null) return 1.0f;
+        float maxExtentPx = Math.max(cuboid.size().x, Math.max(cuboid.size().y, cuboid.size().z)) * PIXELS_PER_BLOCK;
+        return maxExtentPx > MAX_SPAN_PIXELS ? (maxExtentPx / MAX_SPAN_PIXELS) : 1.0f;
+    }
 
     public static GeneratedItemModel build(
             String modelId,
@@ -66,13 +78,18 @@ public final class CustomModelResourceBuilder {
     public static String contentKey(
             BoneCuboid cuboid, int atlasWidth, int atlasHeight, String textureContentHash) {
         CuboidFaceUvs faces = cuboid.faceUvs();
-        String payload = vector(cuboid.offset()) + "|" + vector(cuboid.size()) + "|"
+        String rotations = faces != null && faces.hasAnyRotation()
+                ? faces.rotation(0) + "," + faces.rotation(1) + "," + faces.rotation(2) + ","
+                  + faces.rotation(3) + "," + faces.rotation(4) + "," + faces.rotation(5)
+                : "-";
+        String payload = "v2|" + vector(cuboid.size()) + "|"
                 + face(faces == null ? null : faces.north()) + "|"
                 + face(faces == null ? null : faces.south()) + "|"
                 + face(faces == null ? null : faces.east()) + "|"
                 + face(faces == null ? null : faces.west()) + "|"
                 + face(faces == null ? null : faces.up()) + "|"
                 + face(faces == null ? null : faces.down()) + "|"
+                + rotations + "|"
                 + atlasWidth + "|" + atlasHeight + "|" + textureContentHash;
         return sha256(payload);
     }
@@ -88,19 +105,27 @@ public final class CustomModelResourceBuilder {
         textures.addProperty("0", "director:" + texturePath);
         root.add("textures", textures);
 
-        JsonObject element = new JsonObject();
-        JsonArray from = pixelArray(toPixelCorner(cuboid.offset(), cuboid.size(), false));
-        JsonArray to = pixelArray(toPixelCorner(cuboid.offset(), cuboid.size(), true));
-        element.add("from", from);
-        element.add("to", to);
+        // Center the cuboid at Minecraft item-model origin (8, 8, 8) and scale down only if span > 48px.
+        // CustomModelPreviewRenderer compensates the bone-local center offset and itemDisplayScale().
+        float modelScale = itemDisplayScale(cuboid);
+        float halfX = (cuboid.size().x * PIXELS_PER_BLOCK) / (2f * modelScale);
+        float halfY = (cuboid.size().y * PIXELS_PER_BLOCK) / (2f * modelScale);
+        float halfZ = (cuboid.size().z * PIXELS_PER_BLOCK) / (2f * modelScale);
+        Vector3f fromPx = new Vector3f(MODEL_CENTER_PIXEL - halfX, MODEL_CENTER_PIXEL - halfY, MODEL_CENTER_PIXEL - halfZ);
+        Vector3f toPx = new Vector3f(MODEL_CENTER_PIXEL + halfX, MODEL_CENTER_PIXEL + halfY, MODEL_CENTER_PIXEL + halfZ);
 
+        JsonObject element = new JsonObject();
+        element.add("from", pixelArray(fromPx));
+        element.add("to", pixelArray(toPx));
+
+        CuboidFaceUvs uvs = cuboid.faceUvs();
         JsonObject faces = new JsonObject();
-        addFace(faces, "north", cuboid.faceUvs() == null ? null : cuboid.faceUvs().north(), atlasWidth, atlasHeight);
-        addFace(faces, "south", cuboid.faceUvs() == null ? null : cuboid.faceUvs().south(), atlasWidth, atlasHeight);
-        addFace(faces, "east", cuboid.faceUvs() == null ? null : cuboid.faceUvs().east(), atlasWidth, atlasHeight);
-        addFace(faces, "west", cuboid.faceUvs() == null ? null : cuboid.faceUvs().west(), atlasWidth, atlasHeight);
-        addFace(faces, "up", cuboid.faceUvs() == null ? null : cuboid.faceUvs().up(), atlasWidth, atlasHeight);
-        addFace(faces, "down", cuboid.faceUvs() == null ? null : cuboid.faceUvs().down(), atlasWidth, atlasHeight);
+        addFace(faces, "north", uvs == null ? null : uvs.north(), uvs == null ? 0 : uvs.rotation(CuboidFaceUvs.FACE_NORTH), atlasWidth, atlasHeight);
+        addFace(faces, "south", uvs == null ? null : uvs.south(), uvs == null ? 0 : uvs.rotation(CuboidFaceUvs.FACE_SOUTH), atlasWidth, atlasHeight);
+        addFace(faces, "east", uvs == null ? null : uvs.east(), uvs == null ? 0 : uvs.rotation(CuboidFaceUvs.FACE_EAST), atlasWidth, atlasHeight);
+        addFace(faces, "west", uvs == null ? null : uvs.west(), uvs == null ? 0 : uvs.rotation(CuboidFaceUvs.FACE_WEST), atlasWidth, atlasHeight);
+        addFace(faces, "up", uvs == null ? null : uvs.up(), uvs == null ? 0 : uvs.rotation(CuboidFaceUvs.FACE_UP), atlasWidth, atlasHeight);
+        addFace(faces, "down", uvs == null ? null : uvs.down(), uvs == null ? 0 : uvs.rotation(CuboidFaceUvs.FACE_DOWN), atlasWidth, atlasHeight);
         element.add("faces", faces);
 
         JsonArray elements = new JsonArray();
@@ -118,13 +143,16 @@ public final class CustomModelResourceBuilder {
         return root.toString();
     }
 
-    private static void addFace(JsonObject faces, String name, float[] uv, int atlasWidth, int atlasHeight) {
+    private static void addFace(JsonObject faces, String name, float[] uv, int rotation, int atlasWidth, int atlasHeight) {
         if (uv == null || uv.length < 4) {
             return;
         }
         JsonObject face = new JsonObject();
         face.add("uv", uvArray(normalizeUv(uv, atlasWidth, atlasHeight)));
         face.addProperty("texture", "#0");
+        if (rotation == 90 || rotation == 180 || rotation == 270) {
+            face.addProperty("rotation", rotation);
+        }
         faces.add(name, face);
     }
 

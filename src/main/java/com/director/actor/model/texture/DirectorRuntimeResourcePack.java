@@ -128,7 +128,12 @@ public final class DirectorRuntimeResourcePack {
     public static void registerProfile(Consumer<ResourcePackProfile> consumer) {
         Path root = rootDirectory();
         if (!Files.isDirectory(root)) {
-            return;
+            try {
+                ensurePackSkeleton();
+            } catch (IOException e) {
+                LOGGER.warn("[DirectorRuntimeResourcePack] 无法初始化运行时资源包目录: {}", root, e);
+                return;
+            }
         }
         ResourcePackInfo info = new ResourcePackInfo(
                 PACK_ID,
@@ -183,9 +188,11 @@ public final class DirectorRuntimeResourcePack {
         }
         try { client.execute(() -> {
             try {
-                ResourcePackProfile profile = client.getResourcePackManager().getProfile(PACK_ID);
+                var packManager = client.getResourcePackManager();
+                packManager.scanPacks();
+                ResourcePackProfile profile = packManager.getProfile(PACK_ID);
                 if (profile != null) {
-                    client.getResourcePackManager().enable(PACK_ID);
+                    packManager.enable(PACK_ID);
                 }
                 client.reloadResources().whenComplete((unused, failure) -> reloadReadiness.completed(request, failure));
             } catch (RuntimeException e) {

@@ -105,6 +105,7 @@ public final class BbModelImporter {
         RigDefinition rig = new RigDefinition(rigId, displayName, bones);
         int atlasWidth = bbModel.resolution == null ? 64 : Math.max(1, bbModel.resolution.width);
         int atlasHeight = bbModel.resolution == null ? 64 : Math.max(1, bbModel.resolution.height);
+        boolean modelBoxUv = bbModel.meta != null && Boolean.TRUE.equals(bbModel.meta.box_uv);
         TextureExtraction extractedTextures = extractTextures(bbModel.textures, modelId, warnings);
         try {
             List<BoneCuboid> cuboids = buildCuboids(
@@ -117,6 +118,7 @@ public final class BbModelImporter {
                     extractedTextures.byKey(),
                     atlasWidth,
                     atlasHeight,
+                    modelBoxUv,
                     warnings);
             CustomModelDefinition model = new CustomModelDefinition(modelId, displayName, rigId, cuboids);
 
@@ -273,6 +275,7 @@ public final class BbModelImporter {
             Map<String, Path> extractedTextures,
             int atlasWidth,
             int atlasHeight,
+            boolean modelBoxUv,
             List<String> warnings) {
         List<BoneCuboid> cuboids = new ArrayList<>();
         int ignoredRotations = 0;
@@ -295,10 +298,18 @@ public final class BbModelImporter {
                 continue;
             }
 
+            float inflate = (element.inflate != null && Float.isFinite(element.inflate)) ? element.inflate : 0f;
+            float fx = from[0] - inflate;
+            float fy = from[1] - inflate;
+            float fz = from[2] - inflate;
+            float tx = to[0] + inflate;
+            float ty = to[1] + inflate;
+            float tz = to[2] + inflate;
+
             Vector3f size = new Vector3f(
-                    (to[0] - from[0]) / PIXELS_PER_BLOCK,
-                    (to[1] - from[1]) / PIXELS_PER_BLOCK,
-                    (to[2] - from[2]) / PIXELS_PER_BLOCK);
+                    (tx - fx) / PIXELS_PER_BLOCK,
+                    (ty - fy) / PIXELS_PER_BLOCK,
+                    (tz - fz) / PIXELS_PER_BLOCK);
             if (size.x <= 0f || size.y <= 0f || size.z <= 0f) {
                 invalidGeometry++;
                 continue;
@@ -306,19 +317,24 @@ public final class BbModelImporter {
 
             float[] boneOrigin = boneOrigins.getOrDefault(entry.getValue(), ZERO_ORIGIN);
             Vector3f offset = new Vector3f(
-                    (from[0] - boneOrigin[0]) / PIXELS_PER_BLOCK,
-                    (from[1] - boneOrigin[1]) / PIXELS_PER_BLOCK,
-                    (from[2] - boneOrigin[2]) / PIXELS_PER_BLOCK);
+                    (fx - boneOrigin[0]) / PIXELS_PER_BLOCK,
+                    (fy - boneOrigin[1]) / PIXELS_PER_BLOCK,
+                    (fz - boneOrigin[2]) / PIXELS_PER_BLOCK);
             applyMirrorX(offset);
 
             try {
-                String textureKey = resolveElementTextureKey(element, textures, warnings);
-                if (textureKey != null) textureKey = sanitizeTextureFileName(textureKey);
-                CuboidFaceUvs faceUvs = parseFaceUvs(element);
+                boolean useBoxUv = element.box_uv != null ? element.box_uv : modelBoxUv;
+                BbModelFile.Texture resolvedTexture = resolveElementTexture(element, textures, useBoxUv, warnings);
+                String textureKey = resolvedTexture == null ? null : sanitizeTextureFileName(textureKey(resolvedTexture));
+                CuboidFaceUvs faceUvs = parseFaceUvs(element, useBoxUv);
+                int elemAtlasW = (resolvedTexture != null && resolvedTexture.uv_width != null && resolvedTexture.uv_width > 0)
+                        ? resolvedTexture.uv_width : atlasWidth;
+                int elemAtlasH = (resolvedTexture != null && resolvedTexture.uv_height != null && resolvedTexture.uv_height > 0)
+                        ? resolvedTexture.uv_height : atlasHeight;
                 if (textureKey != null && faceUvs != null && faceUvs.hasAnyFace()) {
                     BoneCuboid draft = new BoneCuboid(entry.getValue(), offset, size, defaultBlockStateId, null, textureKey, faceUvs);
                     String itemModelId = resolveItemModelId(
-                            draft, modelId, textureKey, extractedTextures, atlasWidth, atlasHeight);
+                            draft, modelId, textureKey, extractedTextures, elemAtlasW, elemAtlasH);
                     cuboids.add(new BoneCuboid(
                             entry.getValue(), offset, size, defaultBlockStateId, itemModelId, textureKey, faceUvs));
                 } else {
@@ -366,13 +382,17 @@ public final class BbModelImporter {
         }
 
         for (BbModelFile.Texture texture : textures) {
-            if (texture == null || texture.source == null || texture.source.isBlank()) {
+            if (texture == null) {
+                continue;
+            }
+            if (texture.source == null || texture.source.isBlank()) {
+                warnings.add("贴图 \"" + textureKey(texture) + "\" 未嵌入 .bbmodel（可能为外部链接路径），请在 Blockbench 中嵌入贴图后重新导出");
                 continue;
             }
             String textureKey = textureKey(texture);
             byte[] pngBytes = decodeTextureSource(texture.source);
             if (pngBytes == null) {
-                warnings.add("贴图 \"" + textureKey + "\" 解码失败，已跳过");
+                warnings.add("贴图 \"" + textureKey + "\" 不是有效的 PNG Base64 数据，已跳过");
                 continue;
             }
             String safeTextureKey = sanitizeTextureFileName(textureKey);
@@ -461,12 +481,33 @@ public final class BbModelImporter {
     }
 
     private static byte[] decodeTextureSource(String source) {
-        String payload = source.startsWith(DATA_URL_PREFIX) ? source.substring(DATA_URL_PREFIX.length()) : source;
+        String trimmed = source.trim();
+        String payload = trimmed;
+        if (trimmed.startsWith("data:")) {
+            int marker = trimmed.indexOf(";base64,");
+            if (marker < 0) {
+                return null;
+            }
+            payload = trimmed.substring(marker + ";base64,".length());
+        }
         try {
-            return Base64.getDecoder().decode(payload);
+            byte[] bytes = Base64.getMimeDecoder().decode(payload);
+            return isPngBytes(bytes) ? bytes : null;
         } catch (IllegalArgumentException e) {
             return null;
         }
+    }
+
+    private static boolean isPngBytes(byte[] bytes) {
+        return bytes != null && bytes.length >= 8
+                && bytes[0] == (byte) 0x89
+                && bytes[1] == (byte) 0x50
+                && bytes[2] == (byte) 0x4E
+                && bytes[3] == (byte) 0x47
+                && bytes[4] == (byte) 0x0D
+                && bytes[5] == (byte) 0x0A
+                && bytes[6] == (byte) 0x1A
+                && bytes[7] == (byte) 0x0A;
     }
 
     private static String textureKey(BbModelFile.Texture texture) {
@@ -573,17 +614,45 @@ public final class BbModelImporter {
                 draft, modelId, textureKey, extractedTextures, atlasWidth, atlasHeight);
     }
 
-    private static CuboidFaceUvs parseFaceUvs(BbModelFile.Element element) {
-        if (element.faces == null || element.faces.isEmpty()) {
-            return null;
+    private static CuboidFaceUvs parseFaceUvs(BbModelFile.Element element, boolean useBoxUv) {
+        if (element.faces != null && !element.faces.isEmpty()) {
+            float[] north = readFaceUv(element.faces.get("north"));
+            float[] south = readFaceUv(element.faces.get("south"));
+            float[] east = readFaceUv(element.faces.get("east"));
+            float[] west = readFaceUv(element.faces.get("west"));
+            float[] up = readFaceUv(element.faces.get("up"));
+            float[] down = readFaceUv(element.faces.get("down"));
+            int[] rotations = new int[] {
+                    readFaceRotation(element.faces.get("north")),
+                    readFaceRotation(element.faces.get("south")),
+                    readFaceRotation(element.faces.get("east")),
+                    readFaceRotation(element.faces.get("west")),
+                    readFaceRotation(element.faces.get("up")),
+                    readFaceRotation(element.faces.get("down"))
+            };
+            CuboidFaceUvs perFace = new CuboidFaceUvs(north, south, east, west, up, down, rotations);
+            if (perFace.hasAnyFace()) {
+                return perFace;
+            }
         }
-        return new CuboidFaceUvs(
-                readFaceUv(element.faces.get("north")),
-                readFaceUv(element.faces.get("south")),
-                readFaceUv(element.faces.get("east")),
-                readFaceUv(element.faces.get("west")),
-                readFaceUv(element.faces.get("up")),
-                readFaceUv(element.faces.get("down")));
+        if (useBoxUv && element.uv_offset != null && element.uv_offset.length >= 2
+                && element.from != null && element.to != null && element.from.length >= 3 && element.to.length >= 3) {
+            float u = element.uv_offset[0];
+            float v = element.uv_offset[1];
+            float w = Math.abs(element.to[0] - element.from[0]);
+            float h = Math.abs(element.to[1] - element.from[1]);
+            float d = Math.abs(element.to[2] - element.from[2]);
+            if (w > 0f || h > 0f || d > 0f) {
+                return new CuboidFaceUvs(
+                        new float[] {u + d, v + d, u + d + w, v + d + h},
+                        new float[] {u + d + w + d, v + d, u + d + w + d + w, v + d + h},
+                        new float[] {u, v + d, u + d, v + d + h},
+                        new float[] {u + d + w, v + d, u + d + w + d, v + d + h},
+                        new float[] {u + d, v, u + d + w, v + d},
+                        new float[] {u + d + w, v + d, u + d + w + w, v});
+            }
+        }
+        return null;
     }
 
     private static float[] readFaceUv(BbModelFile.Face face) {
@@ -593,28 +662,40 @@ public final class BbModelImporter {
         return new float[] {face.uv[0], face.uv[1], face.uv[2], face.uv[3]};
     }
 
-    private static String resolveElementTextureKey(
-            BbModelFile.Element element, List<BbModelFile.Texture> textures, List<String> warnings) {
-        if (element.faces == null || element.faces.isEmpty()) {
+    private static int readFaceRotation(BbModelFile.Face face) {
+        return (face == null || face.rotation == null) ? 0 : face.rotation;
+    }
+
+    private static BbModelFile.Texture resolveElementTexture(
+            BbModelFile.Element element, List<BbModelFile.Texture> textures, boolean useBoxUv, List<String> warnings) {
+        if (textures == null || textures.isEmpty()) {
             return null;
         }
         Integer firstValid = null;
         Integer otherValid = null;
-        for (BbModelFile.Face face : element.faces.values()) {
-            if (face == null || face.texture == null) continue;
-            int index = parseTextureIndex(face.texture);
-            if (textures == null || index < 0 || index >= textures.size()) continue;
-            if (firstValid == null) firstValid = index;
-            else if (!firstValid.equals(index)) otherValid = index;
+        if (element.faces != null && !element.faces.isEmpty()) {
+            for (BbModelFile.Face face : element.faces.values()) {
+                if (face == null || face.texture == null) continue;
+                int index = parseTextureIndex(face.texture);
+                if (index < 0 || index >= textures.size()) continue;
+                if (firstValid == null) firstValid = index;
+                else if (!firstValid.equals(index)) otherValid = index;
+            }
         }
-        if (firstValid == null) return null;
+        if (firstValid == null) {
+            // Box UV elements in Bedrock/Modded Entity models omit per-face texture indices and use texture 0.
+            if (useBoxUv && element.uv_offset != null && element.uv_offset.length >= 2) {
+                return textures.getFirst();
+            }
+            return null;
+        }
         if (otherValid != null) {
             // MVP: one texture per cuboid; multi-atlas cubes keep the first face's texture.
             String message = "cuboid \"" + element.name + "\" 使用了多张贴图，MVP 仅保留首个有效面";
             warnings.add(message);
             LOGGER.warn("[BbModelImporter] {}", message);
         }
-        return textureKey(textures.get(firstValid));
+        return textures.get(firstValid);
     }
 
     private static int parseTextureIndex(Object textureRef) {
