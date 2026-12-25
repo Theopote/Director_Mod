@@ -11,11 +11,18 @@ public final class ActorAppearanceEditing {
     private ActorAppearanceEditing() {}
     public record Style(float motion,float tempo,float lean,float arms,float legs) {
         public static Style capture(RigProfileStyle s) {return new Style(s.motionScale,s.tempo,s.leanBias,s.armExpressiveness,s.legExpressiveness);}
-        void apply(RigProfileStyle s) {s.motionScale=motion;s.tempo=tempo;s.leanBias=lean;s.armExpressiveness=arms;s.legExpressiveness=legs;}
-        void validate() {
+        public void apply(RigProfileStyle s) {s.motionScale=motion;s.tempo=tempo;s.leanBias=lean;s.armExpressiveness=arms;s.legExpressiveness=legs;}
+        public void validate() {
             if(!range(motion,.5f,1.5f)||!range(tempo,.7f,1.3f)||!range(lean,.5f,1.5f)||!range(arms,.3f,1.5f)||!range(legs,.3f,1.5f))
                 throw new IllegalArgumentException("风格数值超出范围");
         }
+    }
+
+    /** Non-undoable live preview while a style slider is held. */
+    public static void stylePreview(Actor actor, Style live) {
+        if (actor == null || actor.getRigProfile() == null || live == null) return;
+        live.validate();
+        live.apply(actor.getRigProfile().getStyle());
     }
     public record Binding(String rig,String model) {
         public static Binding capture(Actor a){return new Binding(a.getCustomRigId(),a.getCustomModelId());}
@@ -46,6 +53,27 @@ public final class ActorAppearanceEditing {
         TimelineCommandBridge.execute(new StateChangeCommand(model,"Edit actor style",
             ()->applyStyle(model,actor,style,after,before),()->applyStyle(model,actor,style,before,after)));
     }
+
+    /**
+     * Commit after live slider preview: style may already equal {@code after}.
+     * Undo baseline remains {@code before}.
+     */
+    public static void styleCommit(TimelineModel model, Actor actor, Style before, Style after) {
+        require(model, actor);
+        after.validate();
+        if (before.equals(after)) return;
+        var style = actor.getRigProfile().getStyle();
+        Style current = Style.capture(style);
+        if (!current.equals(before) && !current.equals(after)) {
+            throw new IllegalArgumentException("风格已变化，请重新编辑");
+        }
+        // Execute expects source at before, then applies after (same frame — no visible flicker).
+        before.apply(style);
+        TimelineCommandBridge.execute(new StateChangeCommand(model, "Edit actor style",
+                () -> applyStyle(model, actor, style, after, before),
+                () -> applyStyle(model, actor, style, before, after)));
+    }
+
     private static void applyStyle(TimelineModel model,Actor actor,RigProfileStyle style,Style expected,Style next) {
         require(model,actor);
         if(actor.getRigProfile().getStyle()!=style || !expected.equals(Style.capture(style))) throw new IllegalArgumentException("风格目标已变化");

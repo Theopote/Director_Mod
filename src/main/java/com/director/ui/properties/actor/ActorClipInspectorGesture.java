@@ -61,6 +61,11 @@ public final class ActorClipInspectorGesture {
         if (id.equals(widget)) { rendered = true; released |= ImGui.isItemDeactivated(); }
         if (ImGui.isItemActive()) { widget = id; rendered = true; }
         if (changed && !ImGui.isItemActive()) released = true;
+        // Live-publish while dragging so actor preview tracks the slider, not only on release.
+        if (changed && session != null) {
+            try { session.publishLive(); }
+            catch (RuntimeException failure) { report(failure.getMessage()); }
+        }
     }
     public void requestCommit() { released = true; dirty = true; }
     public void report(String message) {

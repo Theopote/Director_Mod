@@ -168,6 +168,8 @@ public final class ActorClipPropertyEditSession {
     private final long contextRevision;
     private final Map<String,EntityAnimationClip> boneReferences=new HashMap<>();
     private boolean finished;
+    /** True after {@link #publishLive()} mutated the live source for drag preview. */
+    private boolean livePublished;
 
     public ActorClipPropertyEditSession(TimelineModel model, EntityClip source) {
         this(model, source, null);
@@ -205,8 +207,24 @@ public final class ActorClipPropertyEditSession {
     }
     public EntityClip draft() { return draft; }
     public boolean isCurrent(TimelineModel currentModel, EntityClip currentSource) {
-        return !finished && contextRevision == model.getActorEditContextRevision() && currentModel == model && currentSource == source && time == model.getCurrentTime()
-                && validBinding() && common.equals(Common.capture(source)) && before.equals(capture(source));
+        if (finished || contextRevision != model.getActorEditContextRevision() || currentModel != model
+                || currentSource != source || time != model.getCurrentTime() || !validBinding()
+                || !common.equals(Common.capture(source))) {
+            return false;
+        }
+        // Allow live-published draft values on source (preview during slider drag).
+        State live = capture(source);
+        return live.equals(before) || live.equals(capture(draft));
+    }
+
+    /** Push draft onto the live source so runtime sampling updates while the mouse is held. */
+    public void publishLive() {
+        if (finished) return;
+        if (!validBinding()) throw new IllegalArgumentException("片段目标或源数据已变化，无法预览属性修改");
+        State after = capture(draft);
+        after.validate();
+        writeState(after);
+        livePublished = true;
     }
     private boolean validBinding() {
         return !model.isPlaying() && !model.isScrubbing() && Float.isFinite(model.getCurrentTime()) && model.getCurrentTime() >= 0
@@ -234,7 +252,17 @@ public final class ActorClipPropertyEditSession {
                 };
     }
 
-    public void cancel() { finished = true; }
+    public void cancel() {
+        if (!finished && livePublished) {
+            try {
+                if (validBinding()) writeState(before);
+            } catch (RuntimeException ignored) {
+                // Best-effort restore; binding may already be gone.
+            }
+        }
+        finished = true;
+        livePublished = false;
+    }
     public boolean commit() {
         if (!isCurrent(model, source)) { cancel(); return false; }
         if (draft instanceof EntitySpawnClip spawn && spawn.hasInvalidTransform())
@@ -245,6 +273,10 @@ public final class ActorClipPropertyEditSession {
             throw new IllegalArgumentException("此变换片段使用关键帧，请在播放头处编辑关键帧");
         after.validate();
         validateBehavior(after, before, true);
+        State current = capture(source);
+        if (!current.equals(before) && !current.equals(after)) { cancel(); return false; }
+        // Execute expects source at before, then applies after (live preview may already be after).
+        if (current.equals(after)) writeState(before);
         TimelineCommandBridge.execute(new StateChangeCommand(model, "Edit selected actor clip",
                 () -> apply(after, before, false), () -> apply(before, after, true)));
         finished = true; return true;
@@ -256,24 +288,27 @@ public final class ActorClipPropertyEditSession {
         if (!validBinding() || !expectedCommon.equals(Common.capture(source)) || !expected.equals(capture(source)))
             throw new IllegalArgumentException("片段目标或源数据已变化，无法应用属性修改");
         validateBehavior(next, expected, forward);
-        // Undo may restore an older, malformed value; validate new user input before constructing the command.
+        writeState(next);
+        if(expected instanceof Spawn beforeSpawn && next instanceof Spawn afterSpawn
+                && !Objects.equals(beforeSpawn.preset,afterSpawn.preset)) model.invalidateActorEditContext();
+    }
+
+    private void writeState(State next) {
         if (spawnOwner == null) {
-            if(source instanceof EntitySpawnClip spawn && spawn.getBoneAnimation()!=null)
-                boneReferences.putIfAbsent(spawn.getBoneAnimationId(),spawn.getBoneAnimation());
+            if (source instanceof EntitySpawnClip spawn && spawn.getBoneAnimation() != null)
+                boneReferences.putIfAbsent(spawn.getBoneAnimationId(), spawn.getBoneAnimation());
             next.apply(source);
-            if(source instanceof EntitySpawnClip spawn && spawn.getBoneAnimationId()!=null) {
-                var saved=boneReferences.get(spawn.getBoneAnimationId());
-                if(saved!=null) {
-                    saved.setAnimationId(spawn.getBoneAnimationId());spawn.restoreBoneAnimation(saved);
-                } else boneReferences.put(spawn.getBoneAnimationId(),spawn.getBoneAnimation());
+            if (source instanceof EntitySpawnClip spawn && spawn.getBoneAnimationId() != null) {
+                var saved = boneReferences.get(spawn.getBoneAnimationId());
+                if (saved != null) {
+                    saved.setAnimationId(spawn.getBoneAnimationId());
+                    spawn.restoreBoneAnimation(saved);
+                } else boneReferences.put(spawn.getBoneAnimationId(), spawn.getBoneAnimation());
             }
-        }
-        else if (source instanceof ActorActionClip action) spawnOwner.editActionInterval(action, next::apply);
+        } else if (source instanceof ActorActionClip action) spawnOwner.editActionInterval(action, next::apply);
         else if (source instanceof ActorPoseClip pose) spawnOwner.editPoseInterval(pose, next::apply);
         else if (source instanceof EntityLookAtClip look) spawnOwner.editLookTarget(look, next::apply);
         else spawnOwner.editStateInterval((EntityStateClip) source, next::apply);
-        if(expected instanceof Spawn beforeSpawn && next instanceof Spawn afterSpawn
-                && !Objects.equals(beforeSpawn.preset,afterSpawn.preset)) model.invalidateActorEditContext();
     }
     private static State capture(EntityClip clip) {
         if (clip instanceof EntityTransformClip c) return new Transform(new Vector3f(c.getFromPos()), new Vector3f(c.getToPos()),

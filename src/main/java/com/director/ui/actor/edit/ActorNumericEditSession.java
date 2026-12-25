@@ -10,6 +10,8 @@ import java.util.UUID;
 /** One inspector gesture, bound to the actor/track/playhead at activation. */
 public final class ActorNumericEditSession {
     public enum Kind { TRANSFORM, SCALE, LOOK_AT }
+    private static volatile ActorNumericEditSession active;
+
     private final Kind kind;
     private final ActorTransformEditSession transform;
     private final ActorLookAtEditSession look;
@@ -22,6 +24,31 @@ public final class ActorNumericEditSession {
     private boolean finished;
     private boolean explicitTarget;
     private boolean positionChanged, rotationChanged, scaleChanged;
+
+    public static boolean isLiveDragging(UUID actorId) {
+        ActorNumericEditSession session = active;
+        return session != null && !session.finished && actorId != null
+                && actorId.equals(session.actorId());
+    }
+
+    public static org.joml.Vector3f livePreviewScale(UUID actorId) {
+        ActorNumericEditSession session = active;
+        if (session == null || session.finished || session.transform == null || actorId == null
+                || !actorId.equals(session.actorId())) {
+            return null;
+        }
+        return new org.joml.Vector3f(session.transform.draft().getToScale());
+    }
+
+    public static net.minecraft.util.math.Vec3d liveLookAtPoint(UUID actorId) {
+        ActorNumericEditSession session = active;
+        if (session == null || session.finished || session.look == null || actorId == null
+                || !actorId.equals(session.actorId())) {
+            return null;
+        }
+        var point = session.look.draft().getWorldPoint();
+        return new net.minecraft.util.math.Vec3d(point.x, point.y, point.z);
+    }
 
     public ActorNumericEditSession(TimelineModel model, TimelineTrack track, Kind kind,
                                   ActorTransformEditService.TransformSnapshot sample) {
@@ -56,6 +83,7 @@ public final class ActorNumericEditSession {
             initialMode = look.draft().getMode(); initialPoint = new Vector3f(look.draft().getWorldPoint());
             initialTarget = look.draft().getTargetEntityUuid(); initialStrength = look.draft().getStrength();
         }
+        active = this;
     }
     public boolean isCurrent(TimelineModel model, TimelineTrack owner, UUID actor) {
         return !finished && (transform != null ? transform.model() == model && transform.owner() == owner
@@ -63,6 +91,9 @@ public final class ActorNumericEditSession {
                 : look.model() == model && look.owner() == owner && look.actorId().equals(actor) && look.isCurrent());
     }
     public Kind kind() { return kind; }
+    public UUID actorId() {
+        return transform != null ? transform.actorId() : look.actorId();
+    }
     public void updateTransform(Vector3f position, Vector3f rotation, Vector3f scale) {
         if (finished || transform == null || !position.isFinite() || !rotation.isFinite() || !scale.isFinite())
             throw new IllegalArgumentException("变换数值无效，请输入有限数值");
@@ -84,10 +115,13 @@ public final class ActorNumericEditSession {
             draft.setFromRot(fromRotation.x, fromRotation.y, fromRotation.z);
             draft.setFromScale(fromScale.x, fromScale.y, fromScale.z);
         }
+        pushLivePreview();
     }
     public void updateStrength(float strength) {
         if (finished || look == null || !Float.isFinite(strength)) throw new IllegalArgumentException("注视强度无效");
         look.draft().setStrength(strength);
+        look.publishLive();
+        pushLivePreview();
     }
     public void updateLookTarget(EntityLookAtClip.TargetMode mode, Vector3f point) {
         if (finished || look == null || mode == null || point == null || !point.isFinite())
@@ -97,13 +131,57 @@ public final class ActorNumericEditSession {
         look.draft().setMode(mode); look.draft().setWorldPoint(point.x, point.y, point.z);
         if (mode != EntityLookAtClip.TargetMode.ENTITY_UUID) look.draft().setTargetEntityUuid(null);
         explicitTarget = true;
+        look.publishLive();
+        pushLivePreview();
     }
     public void updateEntityTarget(UUID actorId) {
         if(finished || look==null || actorId==null || com.director.actor.ActorRegistryManager.getInstance().getActor(actorId).isEmpty())
             throw new IllegalArgumentException("注视演员不存在");
         look.draft().setMode(EntityLookAtClip.TargetMode.ENTITY_UUID);look.draft().setTargetEntityUuid(actorId);explicitTarget=true;
+        look.publishLive();
+        pushLivePreview();
     }
-    public void cancel() { finished = true; if (transform != null) transform.cancel(); else look.cancel(); }
+
+    /** Mirror gizmo live preview so property-panel drags update the actor immediately. */
+    public void pushLivePreview() {
+        if (finished) return;
+        UUID id = actorId();
+        var preview = com.director.actor.preview.ActorPreviewManager.getInstance().getPreview(id);
+        if (preview == null) return;
+        if (transform != null) {
+            var draft = transform.draft();
+            var to = draft.getToPos();
+            var rot = draft.getToRot();
+            var scale = draft.getToScale();
+            if (positionChanged || kind == Kind.TRANSFORM) {
+                preview.refreshPositionAndAngles(to.x, to.y, to.z, rot.x, rot.y);
+            }
+            if (rotationChanged || kind == Kind.TRANSFORM) {
+                com.director.actor.preview.ActorPreviewManager.getInstance().setRootRotation(preview, rot);
+                preview.setBodyYaw(rot.x);
+                preview.setHeadYaw(rot.x);
+                preview.lastYaw = rot.x;
+                preview.lastPitch = rot.y;
+            }
+            if (scaleChanged || kind == Kind.SCALE || kind == Kind.TRANSFORM) {
+                com.director.actor.preview.ActorPreviewManager.getInstance().setRootScale(preview, scale);
+                if (preview instanceof com.director.actor.preview.ActorPosePreview posePreview) {
+                    posePreview.setActorTransformScale(scale);
+                }
+            }
+        }
+    }
+
+    private void clearActive() {
+        if (active == this) active = null;
+    }
+
+    public void cancel() {
+        finished = true;
+        clearActive();
+        if (transform != null) transform.cancel();
+        else look.cancel();
+    }
     public void commit() {
         if (finished) return;
         if (transform != null) {
@@ -125,6 +203,7 @@ public final class ActorNumericEditSession {
             look.commit();
         }
         finished = true;
+        clearActive();
     }
     private static float clamp(float value) { return Math.clamp(value, .01f, 100); }
 }

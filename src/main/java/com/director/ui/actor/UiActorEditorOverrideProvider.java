@@ -17,7 +17,8 @@ public final class UiActorEditorOverrideProvider implements ActorEditorOverrideP
     @Override
     public boolean isDraggingActor(UUID actorId) {
         var gizmo = ActorGizmoController.getInstance();
-        return gizmo.isDragging() && actorId != null && actorId.equals(gizmo.getTargetActorId());
+        if (gizmo.isDragging() && actorId != null && actorId.equals(gizmo.getTargetActorId())) return true;
+        return com.director.ui.actor.edit.ActorNumericEditSession.isLiveDragging(actorId);
     }
 
     @Override
@@ -43,7 +44,9 @@ public final class UiActorEditorOverrideProvider implements ActorEditorOverrideP
 
     @Override
     public Vector3f previewScale(UUID actorId) {
-        return ActorGizmoController.getInstance().previewScale(actorId);
+        var gizmoScale = ActorGizmoController.getInstance().previewScale(actorId);
+        if (gizmoScale != null) return gizmoScale;
+        return com.director.ui.actor.edit.ActorNumericEditSession.livePreviewScale(actorId);
     }
 
     @Override
@@ -58,6 +61,8 @@ public final class UiActorEditorOverrideProvider implements ActorEditorOverrideP
 
     @Override
     public Vec3d previewLookAtPoint(UUID actorId) {
-        return MarkerDragController.getInstance().previewPoint(actorId, null);
+        var marker = MarkerDragController.getInstance().previewPoint(actorId, null);
+        if (marker != null) return marker;
+        return com.director.ui.actor.edit.ActorNumericEditSession.liveLookAtPoint(actorId);
     }
 }

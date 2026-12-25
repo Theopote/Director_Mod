@@ -22,6 +22,7 @@ public final class ActorLookAtEditSession {
     private final EntityLookAtClip draft;
     private final long contextRevision;
     private boolean finished;
+    private boolean livePublished;
 
     public ActorLookAtEditSession(TimelineModel model, TimelineTrack owner) {
         this.model = Objects.requireNonNull(model);
@@ -69,17 +70,30 @@ public final class ActorLookAtEditSession {
     }
 
     public boolean isCurrent() {
-        return !finished && contextRevision == model.getActorEditContextRevision() && !model.isPlaying() && !model.isScrubbing() && Float.isFinite(time) && time >= 0
-                && Float.compare(time, model.getCurrentTime()) == 0
-                && model.getAllTracks().contains(owner) && owner.getType() == TrackType.ACTOR
-                && !owner.isLocked() && !owner.isMuted()
-                && owner.getActorTrackPayload() == payload && payload.getActorRef() != null
-                && Objects.equals(actorId, payload.getActorRef().getActorId())
-                && ActorRegistryManager.getInstance().getActor(actorId).isPresent()
-                && resolveSpawn(model, owner) == spawn
-                && spawn.getStartTime() == spawnStart && spawn.getEndTime() == spawnEnd
-                && resolveSource(model, owner) == source
-                && (source == null || !source.isMuted() && before.equals(State.of(source)));
+        if (finished || contextRevision != model.getActorEditContextRevision() || model.isPlaying()
+                || model.isScrubbing() || !Float.isFinite(time) || time < 0
+                || Float.compare(time, model.getCurrentTime()) != 0
+                || !model.getAllTracks().contains(owner) || owner.getType() != TrackType.ACTOR
+                || owner.isLocked() || owner.isMuted()
+                || owner.getActorTrackPayload() != payload || payload.getActorRef() == null
+                || !Objects.equals(actorId, payload.getActorRef().getActorId())
+                || ActorRegistryManager.getInstance().getActor(actorId).isEmpty()
+                || resolveSpawn(model, owner) != spawn
+                || spawn.getStartTime() != spawnStart || spawn.getEndTime() != spawnEnd
+                || resolveSource(model, owner) != source) {
+            return false;
+        }
+        if (source == null || source.isMuted()) return source == null;
+        State live = State.of(source);
+        return live.equals(before) || live.equals(State.of(draft));
+    }
+
+    /** Write draft onto the live look clip so strength/point update during property drag. */
+    public void publishLive() {
+        if (finished || source == null) return;
+        if (!isCurrent()) return;
+        State.of(draft).apply(source);
+        livePublished = true;
     }
 
     EntityTimelineClip selectionFor() { return spawn.getTimelineClip(); }
@@ -89,7 +103,13 @@ public final class ActorLookAtEditSession {
     public TimelineModel model() { return model; }
     public TimelineTrack owner() { return owner; }
     public UUID actorId() { return actorId; }
-    public void cancel() { finished = true; }
+    public void cancel() {
+        if (!finished && livePublished && source != null && before != null) {
+            try { before.apply(source); } catch (RuntimeException ignored) { }
+        }
+        finished = true;
+        livePublished = false;
+    }
 
     public boolean clear() {
         if (!isCurrent() || source == null) { cancel(); return false; }
@@ -103,13 +123,17 @@ public final class ActorLookAtEditSession {
         if (!isCurrent()) { cancel(); return null; }
         State after = State.of(draft);
         if (!after.valid()) { cancel(); return null; }
-        finished = true;
         if (source != null) {
-            if (!before.equals(after)) TimelineCommandBridge.execute(new StateChangeCommand(model,
+            if (before.equals(after)) { finished = true; return source; }
+            State current = State.of(source);
+            if (current.equals(after)) before.apply(source);
+            TimelineCommandBridge.execute(new StateChangeCommand(model,
                     "Edit actor look target", () -> spawn.editLookTarget(source, before::apply),
                     () -> spawn.editLookTarget(source, after::apply)));
+            finished = true;
             return source;
         }
+        finished = true;
         TimelineCommandBridge.execute(new StateChangeCommand(model, "Create actor look target",
                 () -> spawn.removeLookTarget(draft), () -> spawn.addLookTarget(draft)));
         return draft;
