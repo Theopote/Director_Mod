@@ -40,26 +40,36 @@ public final class ActorSpawnPresetPropertyUI {
 
     private static void renderLayerBar(EntitySpawnClip draft, ActorPresetBinding primary, ActorPresetBinding secondary) {
         if (primary == null && secondary == null && draft.getBoneAnimationId() == null) return;
-        if (ImGui.treeNode("姿态层##actorPoseLayerBar")) {
+        if (ImGui.treeNode(presetText("layer_bar") + "##actorPoseLayerBar")) {
             float barH = com.director.ui.theme.UITheme.scaled(16f);
             if (primary != null) {
                 var b = primary.blend();
                 ImGui.progressBar(Math.clamp(b.weight(), 0f, 1f), -1f, barH,
-                        String.format(Locale.ROOT, "主层: %s (%s · %.0f%%)", primary.animationId(), b.mode().name(), b.weight() * 100f));
+                        presetText("layer_primary", primary.animationId(), b.mode().name(), Math.round(b.weight() * 100f)));
             }
             if (secondary != null) {
                 var b = secondary.blend();
                 ImGui.progressBar(Math.clamp(b.weight(), 0f, 1f), -1f, barH,
-                        String.format(Locale.ROOT, "副层: %s (%s · %.0f%%)", secondary.animationId(), b.mode().name(), b.weight() * 100f));
+                        presetText("layer_secondary", secondary.animationId(), b.mode().name(), Math.round(b.weight() * 100f)));
             }
             if (draft.getBoneAnimationId() != null) {
                 var b = draft.getBlendSettings();
                 float w = draft.isBoneAnimationMuted() ? 0f : b.weight();
+                String modeLabel = draft.isBoneAnimationMuted() ? presetText("muted") : b.mode().name();
                 ImGui.progressBar(Math.clamp(w, 0f, 1f), -1f, barH,
-                        String.format(Locale.ROOT, "手动关键帧: %s (%.0f%%)", draft.isBoneAnimationMuted() ? "已静音" : b.mode().name(), w * 100f));
+                        presetText("layer_manual", modeLabel, Math.round(w * 100f)));
             }
             ImGui.treePop();
         }
+    }
+
+    /** When primary OVERRIDE fights secondary OVERRIDE, downgrade secondary (mirrors secondary picker). */
+    private static void reconcileSecondaryAgainstPrimary(EntitySpawnClip draft, ActorPresetBinding primary,
+            ActorClipInspectorGesture gesture) {
+        var secondary = draft.getSecondaryPreset();
+        if (primary == null || secondary == null || !secondary.conflictsWith(primary)) return;
+        draft.setSecondaryPreset(additive(secondary, Math.min(.5f, secondary.blend().weight())));
+        gesture.requestCommit();
     }
     /** Called after the inspector draft commits, so duplication never races a pending property edit. */
     private static String independentError = "";
@@ -161,29 +171,25 @@ public final class ActorSpawnPresetPropertyUI {
                 if (ImGui.beginCombo(presetText("primary") + "##primaryAsset", current)) {
                     try {
                         ImGui.setNextItemWidth(-1f);
-                        ImGui.inputTextWithHint("##primaryPresetSearch", "搜索...", pickerSearch);
+                        ImGui.inputTextWithHint("##primaryPresetSearch", presetText("search"), pickerSearch);
                         String query = pickerSearch.get().trim().toLowerCase(Locale.ROOT);
                         if (ImGui.selectable(presetText("none") + "##clearPrimary", binding == null) && binding != null) {
                             binding = null;
                             gesture.requestCommit();
                         }
-                        var secondary = draft.getSecondaryPreset();
                         if (query.isEmpty() && !recentPresets.isEmpty()) {
                             ImGui.separator();
-                            ImGui.textDisabled("最近使用");
+                            ImGui.textDisabled(presetText("recent"));
                             for (String recentId : recentPresets) {
                                 var entry = findEntry(catalog, recentId);
                                 if (entry == null || entry.isPose() || !entry.compatible() || entry.id().equals(draft.getBoneAnimationId())) continue;
                                 boolean selected = binding != null && entry.id().equals(binding.animationId());
                                 var candidate = ActorPresetBinding.select(entry.id(), binding, rig);
-                                boolean blocked = secondary != null && candidate != null && secondary.conflictsWith(candidate);
-                                ImGui.beginDisabled(blocked);
                                 if (ImGui.selectable(entry.name() + "##recentPrimary_" + entry.id(), selected) && !selected) {
                                     binding = candidate;
                                     rememberRecent(entry.id());
                                     gesture.requestCommit();
                                 }
-                                ImGui.endDisabled();
                             }
                             ImGui.separator();
                         }
@@ -193,22 +199,18 @@ public final class ActorSpawnPresetPropertyUI {
                                     && !entry.id().toLowerCase(Locale.ROOT).contains(query)) continue;
                             boolean selected = binding != null && entry.id().equals(binding.animationId());
                             var candidate = ActorPresetBinding.select(entry.id(), binding, rig);
-                            boolean blocked = secondary != null && candidate != null && secondary.conflictsWith(candidate);
-                            ImGui.beginDisabled(blocked);
                             if (ImGui.selectable(entry.name() + " · " + entry.purpose().label() + "##" + entry.id(), selected) && !selected) {
                                 binding = candidate;
                                 rememberRecent(entry.id());
                                 gesture.requestCommit();
                             }
-                            ImGui.endDisabled();
-                            if (blocked && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled))
-                                ImGui.setTooltip(presetText("primary_blocked"));
                         }
                     } finally {
                         ImGui.endCombo();
                     }
                 }
                 draft.setPreset(binding);
+                reconcileSecondaryAgainstPrimary(draft, binding, gesture);
                 renderSecondary(draft, gesture, catalog, rig);
                 if(binding==null) {playbackQuery.clear();return;}
                 boolean changed;
@@ -282,6 +284,7 @@ public final class ActorSpawnPresetPropertyUI {
                 var next=new ActorPresetBinding(binding.animationId(),loop,speed[0],new PoseBlendSettings(
                         PoseLayer.BlendMode.values()[mode.get()],weight[0],channels,all,bones,fades[0],fades[1]));
                 draft.setPreset(next);
+                reconcileSecondaryAgainstPrimary(draft, next, gesture);
                 float time=com.director.core.DirectorServices.get().containerTimeline().getTimelineModel().getCurrentTime();
                 var feedback=ActorPresetFeedback.resolve(next,rig,time-draft.getStartTime(),draft.getLength(),playback,actor==null?null:actor.getRigProfile());
                 boolean muted=source.isMuted() || wrapper!=null && wrapper.getParentTrack()!=null && wrapper.getParentTrack().isMuted();
@@ -347,7 +350,7 @@ public final class ActorSpawnPresetPropertyUI {
             if (ImGui.beginCombo(presetText("action") + "##secondaryAsset", label)) {
                 try {
                     ImGui.setNextItemWidth(-1f);
-                    ImGui.inputTextWithHint("##secondaryPresetSearch", "Search...", pickerSearch);
+                    ImGui.inputTextWithHint("##secondaryPresetSearch", presetText("search"), pickerSearch);
                     String query = pickerSearch.get().trim().toLowerCase(Locale.ROOT);
                     if (ImGui.selectable(presetText("none") + "##clearSecondary", binding == null) && binding != null) {
                         binding = null;
@@ -392,7 +395,9 @@ public final class ActorSpawnPresetPropertyUI {
             var updated = new ActorPresetBinding(binding.animationId(), loop, speed[0],
                     new PoseBlendSettings(blend.mode(), weight[0], blend.channels(), blend.allBones(), blend.boneIds(),
                             blend.fadeIn(), blend.fadeOut()));
-            draft.setSecondaryPreset(renderScopeButtons(updated, rig, gesture));
+            var scoped = renderScopeButtons(updated, rig, gesture);
+            draft.setSecondaryPreset(scoped);
+            reconcileSecondaryAgainstPrimary(draft, draft.getPreset(), gesture);
         } finally { ImGui.treePop(); }
     }
 }

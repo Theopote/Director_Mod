@@ -2097,6 +2097,20 @@ public class TimelineModelPersistence {
         }
     }
 
+    @FunctionalInterface
+    private interface RelationFloatSetter {
+        void set(float value);
+    }
+
+    private static void applyRelationFloat(Float value, String field, RelationFloatSetter apply) {
+        if (value == null) return;
+        try {
+            apply.set(value);
+        } catch (IllegalArgumentException invalid) {
+            LOGGER.warn("[TimelineModelPersistence] 已忽略无效关系参数 {}={}，保留默认值", field, value);
+        }
+    }
+
     private static void restoreSpawnPresets(EntityClipDTO dto, com.director.timeline.model.entity.EntitySpawnClip spawn) {
         var primary = readSpawnPreset(dto.spawnPreset);
         var secondary = readSpawnPreset(dto.spawnSecondaryPreset);
@@ -2362,12 +2376,11 @@ public class TimelineModelPersistence {
                 if (cdto.relationType != null) {
                     ParseUtils.setEnumIfValid(cdto.relationType, com.director.timeline.model.entity.ActorRelationClip.RelationType.class, "RelationType", rel::setRelationType);
                 }
-                if (cdto.relationDistance != null) rel.setDistance(cdto.relationDistance);
-                if (cdto.relationAngle != null) rel.setAngle(cdto.relationAngle);
-                if (cdto.relationAngularSpeed != null) {
-                    rel.setAngularSpeed(cdto.relationAngularSpeed);
-                }
-                if (cdto.relationHeightOffset != null) rel.setHeightOffset(cdto.relationHeightOffset);
+                // Soft-load: B-01 setters reject NaN/OOB; keep defaults instead of failing the whole timeline.
+                applyRelationFloat(cdto.relationDistance, "distance", rel::setDistance);
+                applyRelationFloat(cdto.relationAngle, "angle", rel::setAngle);
+                applyRelationFloat(cdto.relationAngularSpeed, "angularSpeed", rel::setAngularSpeed);
+                applyRelationFloat(cdto.relationHeightOffset, "heightOffset", rel::setHeightOffset);
                 if (cdto.relationMaintainLookAt != null) rel.setMaintainLookAt(cdto.relationMaintainLookAt);
             }
             default -> {

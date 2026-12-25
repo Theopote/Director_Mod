@@ -12,10 +12,6 @@ public record ActorPresetBinding(String animationId, boolean loop, float speed, 
         Objects.requireNonNull(blend);
     }
 
-    public boolean fullyOverridesSameAction(String primaryId) {
-        return animationId.equals(primaryId) && blend.mode() == PoseLayer.BlendMode.OVERRIDE
-                && blend.weight() > 0f && blend.channels() != 0;
-    }
     /**
      * True when two OVERRIDE layers fight for the same bones/channels.
      * Animation ids may differ — cross-action bone fights must still conflict
