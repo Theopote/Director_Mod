@@ -13,11 +13,16 @@ public final class HumanoidTopology {
 
     public static boolean matches(RigDefinition rig) {
         if (rig == null) return false;
-        if (rig.boneCount() == 11) {
+        if (rig.boneCount() == 11 || rig.boneCount() == ArticulatedPlayerRig.DEFINITION.boneCount()) {
             if (!sameParent(rig,ArticulatedPlayerRig.LEFT_FOREARM,HumanoidRig.LEFT_ARM)
                     || !sameParent(rig,ArticulatedPlayerRig.RIGHT_FOREARM,HumanoidRig.RIGHT_ARM)
                     || !sameParent(rig,ArticulatedPlayerRig.LEFT_SHIN,HumanoidRig.LEFT_LEG)
                     || !sameParent(rig,ArticulatedPlayerRig.RIGHT_SHIN,HumanoidRig.RIGHT_LEG)) return false;
+            if (rig.boneCount() == ArticulatedPlayerRig.DEFINITION.boneCount()
+                    && (!sameParent(rig, ArticulatedPlayerRig.PROP_MAIN_HAND, ArticulatedPlayerRig.RIGHT_FOREARM)
+                    || !sameParent(rig, ArticulatedPlayerRig.PROP_OFF_HAND, ArticulatedPlayerRig.LEFT_FOREARM))) {
+                return false;
+            }
         } else if (rig.boneCount() != HumanoidRig.DEFINITION.boneCount()) return false;
         return sameParent(rig, HumanoidRig.ROOT, null)
                 && sameParent(rig, HumanoidRig.BODY, HumanoidRig.ROOT)

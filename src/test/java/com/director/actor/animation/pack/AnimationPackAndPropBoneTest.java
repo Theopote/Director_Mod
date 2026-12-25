@@ -107,11 +107,11 @@ class AnimationPackAndPropBoneTest {
                 EntityActionClip.ActionType.THROW_PROP,
                 Map.of(
                         "slot", ActorPropSlot.MAIN_HAND.name(),
-                        "targetX", "1.0",
-                        "targetY", "0.5",
-                        "targetZ", "0.0",
-                        "arcHeight", "2.0",
-                        "flightTime", "1.2"))));
+                        "targetX", 1.0f,
+                        "targetY", 0.5f,
+                        "targetZ", 0.0f,
+                        "arcHeight", 2.0f,
+                        "flightTime", 1.2f))));
         asset.addMarker(AnimationMarker.event(0.6f, "toss_spark", new EntityActionEvent(
                 EntityActionClip.ActionType.SPAWN_PARTICLE,
                 Map.of("particleId", "minecraft:poof"))));
@@ -237,7 +237,8 @@ class AnimationPackAndPropBoneTest {
         // Animated twirl & bounce on prop_main_hand (e.g. spinning axe or tossing/bouncing heavy box)
         RigPose twirlPose = new RigPose(rig);
         Quaternionf spin90 = new Quaternionf().rotateX((float) Math.toRadians(90.0));
-        twirlPose.setLocalTransform(mainPropIdx, new BoneTransform(new Vector3f(0f, 0.25f, 0f), spin90, new Vector3f(1f, 1f, 1f)));
+        Vector3f liftedLocal = new Vector3f(rig.bone(mainPropIdx).restLocal().translation()).add(0f, 0.25f, 0f);
+        twirlPose.setLocalTransform(mainPropIdx, new BoneTransform(liftedLocal, spin90, new Vector3f(1f, 1f, 1f)));
 
         Matrix4f restSocket = ActorPropSocketResolver.resolve(
                 restPose, actorWorld, ActorPropSlot.MAIN_HAND, new Vector3f(), new Vector3f()).orElseThrow();
