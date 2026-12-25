@@ -62,7 +62,16 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
         if (ImGui.beginCombo("##propEventType",tr("type_"+clip.getActionType().name()))) {
             for (var type : EntityActionClip.ActionType.values()) {
                 ImGui.beginDisabled(!PropEventParameters.supports(type));
-                if (ImGui.selectable(tr("type_"+type.name()),type == clip.getActionType())) clip.setActionType(type);
+                if (ImGui.selectable(tr("type_"+type.name()),type == clip.getActionType())) {
+                    clip.setActionType(type);
+                    if (PropEventParameters.supports(type)) {
+                        // Keep authored values; fill only missing required/default keys.
+                        var merged = new LinkedHashMap<>(clip.getParams());
+                        for (var entry : PropEventParameters.authoringDefaults(type).entrySet())
+                            merged.putIfAbsent(entry.getKey(), entry.getValue());
+                        clip.setParams(merged);
+                    }
+                }
                 ImGui.endDisabled();
             }
             ImGui.endCombo();

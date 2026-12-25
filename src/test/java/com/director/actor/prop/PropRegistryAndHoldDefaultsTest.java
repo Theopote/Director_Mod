@@ -60,6 +60,24 @@ class PropRegistryAndHoldDefaultsTest {
     }
 
     @Test
+    void authoringDefaultsValidateForAllPropEventTypes() {
+        for (var type : new com.director.timeline.model.entity.EntityActionClip.ActionType[] {
+                com.director.timeline.model.entity.EntityActionClip.ActionType.ATTACH_PROP,
+                com.director.timeline.model.entity.EntityActionClip.ActionType.DETACH_PROP,
+                com.director.timeline.model.entity.EntityActionClip.ActionType.SWITCH_PROP,
+                com.director.timeline.model.entity.EntityActionClip.ActionType.THROW_PROP
+        }) {
+            var params = PropEventParameters.authoringDefaults(type);
+            assertDoesNotThrow(() -> PropEventParameters.validate(type, params), type.name());
+        }
+        var attach = PropEventParameters.authoringDefaults(
+                com.director.timeline.model.entity.EntityActionClip.ActionType.ATTACH_PROP);
+        assertEquals("iron_pickaxe", attach.get("propId"));
+        assertEquals("MAIN_HAND", attach.get("slot"));
+        assertEquals("HAND", attach.get("itemPose"));
+    }
+
+    @Test
     void samplerDefaultsToolItemPoseWithoutInventingOffsets() {
         var track = new com.director.timeline.model.entity.ActorTrack();
         var spawn = new com.director.timeline.model.entity.EntitySpawnClip("S", 0, 10);

@@ -186,6 +186,11 @@ public final class DirectorLang {
             public static final String ENTITY_TRANSFORM = "gui.director.timeline.context.entity_transform";
             public static final String ENTITY_ANIMATION = "gui.director.timeline.context.entity_animation";
             public static final String ENTITY_ACTION = "gui.director.timeline.context.entity_action";
+            public static final String PROP_EVENT_SUBMENU = "gui.director.timeline.context.prop_event_submenu";
+            public static final String PROP_ATTACH = "gui.director.timeline.context.prop_attach";
+            public static final String PROP_DETACH = "gui.director.timeline.context.prop_detach";
+            public static final String PROP_SWITCH = "gui.director.timeline.context.prop_switch";
+            public static final String PROP_THROW = "gui.director.timeline.context.prop_throw";
             public static final String ENTITY_STATE = "gui.director.timeline.context.entity_state";
             public static final String ENTITY_LOOK_AT = "gui.director.timeline.context.entity_look_at";
             public static final String ENTITY_DESPAWN = "gui.director.timeline.context.entity_despawn";
@@ -274,6 +279,10 @@ public final class DirectorLang {
             public static final String ENTITY_TRANSFORM = "gui.director.timeline.default.entity_transform";
             public static final String ENTITY_ANIMATION = "gui.director.timeline.default.entity_animation";
             public static final String ENTITY_ACTION = "gui.director.timeline.default.entity_action";
+            public static final String PROP_ATTACH = "gui.director.timeline.default.prop_attach";
+            public static final String PROP_DETACH = "gui.director.timeline.default.prop_detach";
+            public static final String PROP_SWITCH = "gui.director.timeline.default.prop_switch";
+            public static final String PROP_THROW = "gui.director.timeline.default.prop_throw";
             public static final String ENTITY_STATE = "gui.director.timeline.default.entity_state";
             public static final String ENTITY_LOOK_AT = "gui.director.timeline.default.entity_look_at";
             public static final String ENTITY_DESPAWN = "gui.director.timeline.default.entity_despawn";

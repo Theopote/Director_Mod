@@ -8,10 +8,48 @@ import java.util.*;
 
 /** Shared typed contract for authoring and dispatch; unknown JSON metadata is preserved. */
 public final class PropEventParameters {
+    private static final String DEFAULT_ATTACH_PROP_ID = "iron_pickaxe";
+    private static final String DEFAULT_SWITCH_PROP_ID = "iron_sword";
+
     private PropEventParameters() {}
     public static boolean supports(ActionType type) {
         return type == ActionType.ATTACH_PROP || type == ActionType.DETACH_PROP
                 || type == ActionType.SWITCH_PROP || type == ActionType.THROW_PROP;
+    }
+
+    /**
+     * Seed params for a newly authored timeline prop event so Apply/validate succeed
+     * without requiring the author to fill every field first.
+     */
+    public static Map<String, Object> authoringDefaults(ActionType type) {
+        LinkedHashMap<String, Object> params = new LinkedHashMap<>();
+        if (!supports(type)) return params;
+        ActorPropSlot slot = ActorPropSlot.MAIN_HAND;
+        switch (type) {
+            case ATTACH_PROP -> {
+                params.put("slot", slot.name());
+                params.put("propId", DEFAULT_ATTACH_PROP_ID);
+                PropHoldDefaults.applyForced(params, slot,
+                        PropRegistry.getInstance().get(DEFAULT_ATTACH_PROP_ID).orElse(null));
+            }
+            case DETACH_PROP -> params.put("slot", slot.name());
+            case SWITCH_PROP -> {
+                params.put("newSlot", slot.name());
+                params.put("newPropId", DEFAULT_SWITCH_PROP_ID);
+                PropHoldDefaults.applyForced(params, slot,
+                        PropRegistry.getInstance().get(DEFAULT_SWITCH_PROP_ID).orElse(null));
+            }
+            case THROW_PROP -> {
+                params.put("slot", slot.name());
+                params.put("targetX", 0f);
+                params.put("targetY", 1f);
+                params.put("targetZ", 3f);
+                params.put("arcHeight", 1.5f);
+                params.put("flightTime", 0.8f);
+            }
+            default -> { }
+        }
+        return params;
     }
     public static boolean supportsSlot(Actor actor, ActorPropSlot slot, ActionType type) {
         return actor != null && slot != null && com.director.actor.ActorBehaviorCapabilities.supportsLegacyPose(actor)

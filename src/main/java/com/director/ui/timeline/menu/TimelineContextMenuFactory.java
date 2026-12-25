@@ -36,6 +36,7 @@ import com.director.timeline.model.camera.path.CranePathClip;
 import com.director.timeline.model.camera.path.CustomPathClip;
 import com.director.timeline.model.camera.path.DollyPathClip;
 import com.director.timeline.model.camera.path.OrbitPathClip;
+import com.director.actor.prop.PropEventParameters;
 import com.director.timeline.model.entity.EntityActionClip;
 import com.director.timeline.model.entity.ActorRelationClip;
 import com.director.timeline.model.entity.EntityAnimationClip;
@@ -850,13 +851,16 @@ public class TimelineContextMenuFactory {
                                 addEntityClip(track, clip);
                             }, null, block)
                             .separator()
-                            .item(tr(DirectorLang.Timeline.ContextMenu.ENTITY_ACTION), () -> {
-                                float currentTime = model.getCurrentTime();
-                                EntityActionClip clip =
-                                    new EntityActionClip(
-                                        tr(DirectorLang.Timeline.DefaultNames.ENTITY_ACTION), currentTime, currentTime + 0.5f);
-                                addEntityClip(track, clip);
-                            }, null, block)
+                            .submenu(tr(DirectorLang.Timeline.ContextMenu.PROP_EVENT_SUBMENU), propMenu -> propMenu
+                                .item(tr(DirectorLang.Timeline.ContextMenu.PROP_ATTACH),
+                                        () -> addPropEventClip(track, EntityActionClip.ActionType.ATTACH_PROP), null, block)
+                                .item(tr(DirectorLang.Timeline.ContextMenu.PROP_DETACH),
+                                        () -> addPropEventClip(track, EntityActionClip.ActionType.DETACH_PROP), null, block)
+                                .item(tr(DirectorLang.Timeline.ContextMenu.PROP_SWITCH),
+                                        () -> addPropEventClip(track, EntityActionClip.ActionType.SWITCH_PROP), null, block)
+                                .item(tr(DirectorLang.Timeline.ContextMenu.PROP_THROW),
+                                        () -> addPropEventClip(track, EntityActionClip.ActionType.THROW_PROP), null, block)
+                            )
                             .item(tr(DirectorLang.Timeline.ContextMenu.ENTITY_STATE), () ->
                                     createAuthoredActorClip(track, ActorTrackClipKind.STATE), null, block)
                             // Spawn-owned LookAt interval (not a track-level LookAt clip).
@@ -991,6 +995,22 @@ public class TimelineContextMenuFactory {
             return;
         }
         service.focusCreatedInterval(model, clip);
+    }
+
+    private void addPropEventClip(TimelineTrack track, EntityActionClip.ActionType type) {
+        if (track == null || type == null) return;
+        float currentTime = model.getCurrentTime();
+        String name = switch (type) {
+            case ATTACH_PROP -> tr(DirectorLang.Timeline.DefaultNames.PROP_ATTACH);
+            case DETACH_PROP -> tr(DirectorLang.Timeline.DefaultNames.PROP_DETACH);
+            case SWITCH_PROP -> tr(DirectorLang.Timeline.DefaultNames.PROP_SWITCH);
+            case THROW_PROP -> tr(DirectorLang.Timeline.DefaultNames.PROP_THROW);
+            default -> tr(DirectorLang.Timeline.DefaultNames.ENTITY_ACTION);
+        };
+        EntityActionClip clip = new EntityActionClip(name, currentTime, currentTime + 0.5f);
+        clip.setActionType(type);
+        clip.setParams(PropEventParameters.authoringDefaults(type));
+        addEntityClip(track, clip);
     }
 
     private void addEntityClip(TimelineTrack track, EntityClip clip) {
