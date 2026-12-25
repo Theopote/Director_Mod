@@ -82,6 +82,9 @@ public final class ActorRelationTimeResolver {
             if (position==null || !position.isFinite()) { sample.visibility=0; sample.speed=0; return; }
             sample.position.set(position);
             sample.rootControl = EntitySample.RootControl.RELATION;
+            // Relation owns root placement: inherit target speed for visual gait; follower route
+            // distance-phase must not drive joints while rootControl is RELATION (see ActorRouteGait).
+            sample.speed = Float.isFinite(target.speed) ? Math.max(0f, target.speed) : 0f;
             sample.rotation.x = switch (type) {
                 case FOLLOW -> yaw;
                 case FACE_TO_FACE -> yaw + 180f;

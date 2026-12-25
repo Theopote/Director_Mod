@@ -112,9 +112,10 @@ public final class ActorPropTimelineSampler {
         return new Snapshot(held,List.copyOf(flights));
     }
     /**
-     * Prop ownership is scoped to the active Spawn presence window.
-     * Independent ATTACH/DETACH/THROW clips and embedded animation prop events that started in an
-     * earlier appearance do not leak into a later Spawn; authors place new attach events per appearance.
+     * Prop ownership is scoped to the Spawn that owns each event's time
+     * ({@link ActorTrack#findSpawnClipAt(float)}), not a closed wall-clock window alone.
+     * Shared boundaries therefore belong to the later Spawn (same as presence); an event at the
+     * shared instant does not leak into the earlier appearance's Replay.
      */
     private static List<Event> eventsInCurrentPresence(ActorTrack track, float time, List<Event> events) {
         if (events == null || events.isEmpty()) return List.of();
@@ -123,11 +124,9 @@ public final class ActorPropTimelineSampler {
             // Unbound / no spawn clip: keep absolute timeline semantics for asset preview.
             return events;
         }
-        float start = spawn.getStartTime();
-        float end = spawn.getEndTime();
         var scoped = new ArrayList<Event>(events.size());
         for (var event : events) {
-            if (event.time + 1e-5f >= start && event.time - 1e-5f <= end) scoped.add(event);
+            if (track.findSpawnClipAt(event.time) == spawn) scoped.add(event);
         }
         return List.copyOf(scoped);
     }

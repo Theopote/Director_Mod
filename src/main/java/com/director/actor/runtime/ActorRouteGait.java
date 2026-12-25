@@ -8,6 +8,8 @@ import com.director.timeline.playback.entity.*;
 public final class ActorRouteGait {
     private ActorRouteGait() {}
     public static boolean followsDistance(EntitySample sample) {
+        // When a relation owns root placement, the follower's own route no longer drives motion.
+        if (sample.rootControl == EntitySample.RootControl.RELATION) return false;
         return sample.routeClip!=null && (sample.action==ActorActionType.WALK || sample.action==ActorActionType.RUN);
     }
     /** Bounded start/stop pose release; never changes distance, speed, or the gait phase. */
