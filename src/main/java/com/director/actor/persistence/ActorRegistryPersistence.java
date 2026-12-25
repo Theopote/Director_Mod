@@ -540,7 +540,11 @@ public class ActorRegistryPersistence {
                         }
                     }
                     if (groupObj.has("formationSpacing")) {
-                        group.setFormationSpacing(groupObj.get("formationSpacing").getAsFloat());
+                        try {
+                            float spacing = groupObj.get("formationSpacing").getAsFloat();
+                            if (Float.isFinite(spacing)) group.setFormationSpacing(spacing);
+                        } catch (Exception ignored) {
+                        }
                     }
                     if (groupObj.has("delayPolicy")) {
                         try {
@@ -549,7 +553,11 @@ public class ActorRegistryPersistence {
                         }
                     }
                     if (groupObj.has("delayStepSeconds")) {
-                        group.setDelayStepSeconds(groupObj.get("delayStepSeconds").getAsFloat());
+                        try {
+                            float step = groupObj.get("delayStepSeconds").getAsFloat();
+                            if (Float.isFinite(step)) group.setDelayStepSeconds(step);
+                        } catch (Exception ignored) {
+                        }
                     }
                     if (groupObj.has("actorIds")) {
                         for (JsonElement actorIdElement : groupObj.getAsJsonArray("actorIds")) {

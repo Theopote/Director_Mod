@@ -146,11 +146,12 @@ class ActorGroupTransactionsTest {
         group.setFormationType(ActorGroup.FormationType.CIRCLE);
         model.setCurrentTime(0f);
         assertEquals(2, service.placeGroupAppearances(model, group, new Vec3d(0, 2, 0), 30));
-        assertEquals(30, ((EntitySpawnClip)a.getActorTrackPayload().getClips().getFirst()).getYawDeg());
-        assertEquals(210, ((EntitySpawnClip)b.getActorTrackPayload().getClips().getFirst()).getYawDeg());
+        // Inward-facing circle: 2 members stand opposite each other and face one another (120 deg & -60 deg).
+        assertEquals(120f, ((EntitySpawnClip)a.getActorTrackPayload().getClips().getFirst()).getYawDeg(), 0.01f);
+        assertEquals(-60f, ((EntitySpawnClip)b.getActorTrackPayload().getClips().getFirst()).getYawDeg(), 0.01f);
         assertTrue(history.undo()); assertTrue(a.getClips().isEmpty()); assertTrue(b.getClips().isEmpty());
         assertTrue(history.redo());
-        assertEquals(210, ((EntitySpawnClip)b.getActorTrackPayload().getClips().getFirst()).getYawDeg());
+        assertEquals(-60f, ((EntitySpawnClip)b.getActorTrackPayload().getClips().getFirst()).getYawDeg(), 0.01f);
     }
     @Test void groupAddAppearanceRejectsPlaybackAndMutedTracks() {
         var track = member(ActorType.PLAYER); model.setPlaying(true);
@@ -296,5 +297,37 @@ class ActorGroupTransactionsTest {
         assertEquals(0,service.createActionClips(model,group,ActorActionType.WALK,2,1,true));
         assertEquals(0,service.placeGroupAppearances(model,group,new Vec3d(1,2,3),0));
         assertTrue(track.getClips().isEmpty()); assertFalse(history.undo());
+    }
+    @Test void groupAddAppearanceHonorsSequentialDelayWithoutOverlap() {
+        var a = member(ActorType.PLAYER); var b = member(ActorType.PLAYER); var c = member(ActorType.PLAYER);
+        group.setDelayPolicy(ActorGroup.DelayPolicy.SEQUENTIAL);
+        group.setDelayStepSeconds(0.5f);
+        model.setCurrentTime(1f);
+        assertEquals(3, service.placeGroupAppearances(model, group, new Vec3d(0, 64, 0), 0));
+        assertEquals(1.0f, a.getActorTrackPayload().getClips().getFirst().getStartTime(), 1e-4f);
+        assertEquals(1.5f, b.getActorTrackPayload().getClips().getFirst().getStartTime(), 1e-4f);
+        assertEquals(2.0f, c.getActorTrackPayload().getClips().getFirst().getStartTime(), 1e-4f);
+        assertTrue(history.undo());
+        assertTrue(a.getClips().isEmpty() && b.getClips().isEmpty() && c.getClips().isEmpty());
+    }
+    @Test void editingUnrelatedActorTrackDoesNotBlockGroupUndo() {
+        var groupMember = member(ActorType.PLAYER);
+        var spawn = actionSpawn(groupMember);
+        // Add an unrelated actor track not in the group
+        var outsiderActor = new Actor("Outsider", ActorType.PLAYER);
+        ActorRegistryManager.getInstance().registerActor(outsiderActor);
+        var outsiderPayload = new ActorTrack();
+        outsiderPayload.setActorRef(new ActorRef(outsiderActor.getActorId()));
+        var outsiderTrack = new TimelineTrack("Outsider", TrackType.ACTOR);
+        outsiderTrack.setActorTrackPayload(outsiderPayload);
+        model.addTrack(outsiderTrack);
+        var outsiderSpawn = actionSpawn(outsiderTrack);
+
+        assertEquals(1, service.createActionClips(model, group, ActorActionType.WALK, 2, 1, true));
+        // Modify the unrelated track after the group command
+        outsiderSpawn.setPosition(42, 64, 99);
+        assertTrue(history.undo());
+        assertTrue(spawn.getActionIntervals().isEmpty());
+        assertEquals(42f, outsiderSpawn.getPosition().x);
     }
 }

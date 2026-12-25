@@ -66,7 +66,11 @@ public class ActorGroupController {
                             (float) (radius * Math.sin(Math.toRadians(angle))),
                             facingYaw
                     );
-                    positions.add(new FormationPosition(actorIds.get(i), pos, facingYaw + angle));
+                    // Face inward toward the circle center using Minecraft yaw convention: forward = (-sin(yaw), cos(yaw)).
+                    double dx = centerPosition.x - pos.x;
+                    double dz = centerPosition.z - pos.z;
+                    float inwardYaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
+                    positions.add(new FormationPosition(actorIds.get(i), pos, inwardYaw));
                 }
             }
             case GRID -> {
@@ -130,7 +134,7 @@ public class ActorGroupController {
                 long seed = group.getRandomSeed();
                 java.util.Random random = new java.util.Random(seed);
                 for (UUID actorId : actorIds) {
-                    float randomDelay = random.nextFloat() * delayStep * actorIds.size();
+                    float randomDelay = random.nextFloat() * delayStep;
                     triggers.add(new ActionTrigger(actorId, action, baseTime + randomDelay));
                 }
             }

@@ -144,4 +144,40 @@ class ActorGroupControllerTest {
         assertEquals(List.of(1.2f, 1.1f, 1.0f, 1.1f, 1.2f),
                 triggers.stream().map(ActorGroupController.ActionTrigger::triggerTime).toList());
     }
+
+    @Test
+    void circleFormationFacesInwardTowardCenter() {
+        ActorGroup group = new ActorGroup("circle-inward");
+        for (int i = 0; i < 4; i++) group.addActor(UUID.randomUUID());
+        group.setFormationType(ActorGroup.FormationType.CIRCLE);
+        group.setFormationSpacing(2.0f);
+        Vec3d center = new Vec3d(10, 64, 20);
+        var positions = ActorGroupController.getInstance().calculateFormation(group, center, 0f);
+        assertEquals(4, positions.size());
+        for (var pos : positions) {
+            double rad = Math.toRadians(pos.yaw());
+            double fx = -Math.sin(rad);
+            double fz = Math.cos(rad);
+            double dx = center.x - pos.position().x;
+            double dz = center.z - pos.position().z;
+            double len = Math.hypot(dx, dz);
+            assertEquals(dx / len, fx, 0.001);
+            assertEquals(dz / len, fz, 0.001);
+        }
+    }
+
+    @Test
+    void randomDelayStaysWithinDelayStepRegardlessOfGroupSize() {
+        ActorGroup group = new ActorGroup("random-bounded");
+        for (int i = 0; i < 20; i++) group.addActor(UUID.randomUUID());
+        group.setDelayPolicy(ActorGroup.DelayPolicy.RANDOM);
+        group.setDelayStepSeconds(0.5f);
+        var triggers = ActorGroupController.getInstance()
+                .applyDelayPolicy(group, ActorActionType.IDLE, 2.0f);
+        assertEquals(20, triggers.size());
+        for (var trigger : triggers) {
+            org.junit.jupiter.api.Assertions.assertTrue(trigger.triggerTime() >= 2.0f - EPS);
+            org.junit.jupiter.api.Assertions.assertTrue(trigger.triggerTime() <= 2.5f + EPS);
+        }
+    }
 }

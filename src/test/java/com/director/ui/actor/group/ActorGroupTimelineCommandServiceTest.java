@@ -273,10 +273,10 @@ class ActorGroupTimelineCommandServiceTest {
         int created = svc.createActionClips(model, group, ActorActionType.RUN, duration, 1.0f, true);
         assertEquals(4, created);
 
-        assertRandomDelayClipBounds(atA, 8.0f, 8.0f + 0.2f * 4, duration, ActorActionType.RUN);
-        assertRandomDelayClipBounds(atB, 8.0f, 8.0f + 0.2f * 4, duration, ActorActionType.RUN);
-        assertRandomDelayClipBounds(atC, 8.0f, 8.0f + 0.2f * 4, duration, ActorActionType.RUN);
-        assertRandomDelayClipBounds(atD, 8.0f, 8.0f + 0.2f * 4, duration, ActorActionType.RUN);
+        assertRandomDelayClipBounds(atA, 8.0f, 8.0f + 0.2f, duration, ActorActionType.RUN);
+        assertRandomDelayClipBounds(atB, 8.0f, 8.0f + 0.2f, duration, ActorActionType.RUN);
+        assertRandomDelayClipBounds(atC, 8.0f, 8.0f + 0.2f, duration, ActorActionType.RUN);
+        assertRandomDelayClipBounds(atD, 8.0f, 8.0f + 0.2f, duration, ActorActionType.RUN);
     }
 
     @Test
@@ -763,7 +763,80 @@ class ActorGroupTimelineCommandServiceTest {
                 }
             }
         }
-        return (float) Math.toDegrees(Math.atan2(forward.x, forward.z));
+        return (float) Math.toDegrees(Math.atan2(-forward.x, forward.z));
+    }
+
+    @Test
+    void copyRouteWestwardHeadingUsesMinecraftYawConvention() {
+        TimelineModel model = new TimelineModel(new TimelineViewportState());
+        model.setCurrentTime(1.0f);
+
+        UUID sourceId = UUID.randomUUID();
+        UUID t1 = UUID.randomUUID();
+        UUID t2 = UUID.randomUUID();
+        UUID t3 = UUID.randomUUID();
+
+        ActorTrack srcTrack = createActorTrackPayload(sourceId);
+        ActorRouteClip srcRoute = new ActorRouteClip("west-route", 0.0f, 5.0f);
+        // Heading West (-X): Minecraft yaw = +90 deg.
+        srcRoute.setWaypoints(List.of(new Vector3f(0, 64, 0), new Vector3f(-10, 64, 0)));
+        srcTrack.addClip(srcRoute);
+
+        TimelineTrack tt1 = createActorTimelineTrack("t1", createActorTrackPayload(t1));
+        TimelineTrack tt2 = createActorTimelineTrack("t2", createActorTrackPayload(t2));
+        TimelineTrack tt3 = createActorTimelineTrack("t3", createActorTrackPayload(t3));
+        model.addTrack(createActorTimelineTrack("src", srcTrack));
+        model.addTrack(tt1);
+        model.addTrack(tt2);
+        model.addTrack(tt3);
+
+        ActorGroup group = new ActorGroup("west-line");
+        group.addActor(t1);
+        group.addActor(t2);
+        group.addActor(t3);
+        group.setFormationType(ActorGroup.FormationType.LINE);
+        group.setFormationSpacing(2.0f);
+
+        assertEquals(3, ActorGroupTimelineCommandService.getInstance().copyLatestRouteFromActor(model, group, sourceId));
+        // At yaw=+90 deg, LINE offsets (-2, 0, +2) along local X map to (0, -2), (0, 0), (0, +2) in world Z.
+        assertEquals(-2.0f, findLatestRouteClip(tt1.getActorTrackPayload()).getWaypoints().getFirst().z, 0.001f);
+        assertEquals(0.0f, findLatestRouteClip(tt2.getActorTrackPayload()).getWaypoints().getFirst().z, 0.001f);
+        assertEquals(2.0f, findLatestRouteClip(tt3.getActorTrackPayload()).getWaypoints().getFirst().z, 0.001f);
+    }
+
+    @Test
+    void freeRouteCopyPreservesSpawnOffsetWhenPlayheadOutsideSpawn() {
+        TimelineModel model = new TimelineModel(new TimelineViewportState());
+        model.setCurrentTime(0.0f); // Outside spawns [10, 20]
+
+        UUID sourceId = UUID.randomUUID();
+        UUID memberId = UUID.randomUUID();
+
+        ActorTrack srcTrack = createActorTrackPayload(sourceId);
+        EntitySpawnClip srcSpawn = new EntitySpawnClip("SrcSpawn", 10f, 20f);
+        srcSpawn.setPosition(1, 64, 2);
+        srcTrack.addClip(srcSpawn);
+        ActorRouteClip srcRoute = new ActorRouteClip("route", 12f, 16f);
+        srcRoute.setWaypoints(List.of(new Vector3f(1, 64, 2), new Vector3f(1, 64, 12)));
+        srcTrack.addClip(srcRoute);
+
+        ActorTrack memTrack = createActorTrackPayload(memberId);
+        EntitySpawnClip memSpawn = new EntitySpawnClip("MemSpawn", 10f, 20f);
+        memSpawn.setPosition(6, 64, 5);
+        memTrack.addClip(memSpawn);
+
+        model.addTrack(createActorTimelineTrack("src", srcTrack));
+        model.addTrack(createActorTimelineTrack("mem", memTrack));
+
+        ActorGroup group = new ActorGroup("free-group");
+        group.addActor(memberId);
+        group.setFormationType(ActorGroup.FormationType.FREE);
+
+        assertEquals(1, ActorGroupTimelineCommandService.getInstance().copyLatestRouteFromActor(model, group, sourceId));
+        ActorRouteClip copied = findLatestRouteClip(memTrack);
+        assertNotNull(copied);
+        assertEquals(new Vector3f(6, 64, 5), copied.getWaypoints().getFirst());
+        assertEquals(new Vector3f(6, 64, 15), copied.getWaypoints().get(1));
     }
 
     @Test void groupActionsUseEachMembersDelayedSpawnAndUndoTogether() {

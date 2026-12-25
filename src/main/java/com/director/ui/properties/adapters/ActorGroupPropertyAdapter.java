@@ -68,7 +68,12 @@ public final class ActorGroupPropertyAdapter implements IPropertyAdapter<ActorGr
         boolean changed = false;
         UITheme.title(getAdapterName());
         if (readOnly) {
-            com.director.ui.feedback.InlineNotice.drawReason(model == null ? "未加载时间线项目" : model.isPlaying() ? "时间线正在播放，暂停后可编辑" : "正在拖动时间线播放头");
+            String reasonKey = model == null
+                    ? "gui.director.properties.adapter.actor.group.readonly_no_project"
+                    : model.isPlaying()
+                            ? "gui.director.properties.adapter.actor.group.readonly_playing"
+                            : "gui.director.properties.adapter.actor.group.readonly_scrubbing";
+            com.director.ui.feedback.InlineNotice.drawReason(ActorPropertyAdapterI18n.tr(reasonKey));
         }
         ImGui.beginDisabled(readOnly);
 
@@ -181,7 +186,8 @@ public final class ActorGroupPropertyAdapter implements IPropertyAdapter<ActorGr
                     for (int i = 0; i < triggers.size(); i++) {
                         var trigger = triggers.get(i);
                         String name = registry.getActor(trigger.actorId()).map(Actor::getName)
-                                .orElse("未知演员 (" + trigger.actorId().toString().substring(0, 8) + ")");
+                                .orElse(ActorPropertyAdapterI18n.tr("gui.director.properties.adapter.actor.group.unknown_actor_fmt",
+                                        trigger.actorId().toString().substring(0, 8)));
                         String trackName;
                         try {
                             trackName = model == null ? memberText("no_track") :
@@ -200,7 +206,8 @@ public final class ActorGroupPropertyAdapter implements IPropertyAdapter<ActorGr
                         UUID actorId = members.get(index);
                         String label = registry.getActor(actorId)
                                 .map(Actor::getName)
-                                .orElse("未知演员 (" + actorId.toString().substring(0, 8) + ")");
+                                .orElse(ActorPropertyAdapterI18n.tr("gui.director.properties.adapter.actor.group.unknown_actor_fmt",
+                                        actorId.toString().substring(0, 8)));
                         ImGui.textWrapped((index + 1) + ". " + label);
                         ImGui.beginDisabled(index == 0);
                         boolean up = ImGui.smallButton(memberText("up") + "##memberUp" + actorId);
@@ -217,8 +224,10 @@ public final class ActorGroupPropertyAdapter implements IPropertyAdapter<ActorGr
                         }
                         ImGui.sameLine();
                         if (ImGui.smallButton(Icons.DELETE + "##removeGroupActor" + actorId)) {
-                            com.director.ui.actor.ActorProjectEditing.setMembership(model, registry, group, actorId, false);
-                            changed = true;
+                            try {
+                                com.director.ui.actor.ActorProjectEditing.setMembership(model, registry, group, actorId, false);
+                                error = ""; changed = true;
+                            } catch (IllegalArgumentException failure) { error = failure.getMessage(); }
                             break;
                         }
                     }
@@ -241,13 +250,15 @@ public final class ActorGroupPropertyAdapter implements IPropertyAdapter<ActorGr
             float[] danger = UITheme.toFloatArrayPublic(UITheme.Semantic.DANGER);
             ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, danger[0], danger[1], danger[2], danger[3]);
             try {
-                if (ImGui.button("确认删除分组##confirmDeleteGroup")) {
+                if (ImGui.button(ActorPropertyAdapterI18n.tr("gui.director.properties.adapter.actor.group.confirm_delete") + "##confirmDeleteGroup")) {
                     confirmDeleteGroup = false;
-                    com.director.ui.actor.ActorProjectEditing.deleteGroup(model, ActorRegistryManager.getInstance(), group, () -> {
-                        com.director.core.DirectorServices.get().uiSelection().clearSelection();
-                        com.director.ui.properties.PropertyContextService.get().clear();
-                    });
-                    changed = true;
+                    try {
+                        com.director.ui.actor.ActorProjectEditing.deleteGroup(model, ActorRegistryManager.getInstance(), group, () -> {
+                            com.director.core.DirectorServices.get().uiSelection().clearSelection();
+                            com.director.ui.properties.PropertyContextService.get().clear();
+                        });
+                        error = ""; changed = true;
+                    } catch (IllegalArgumentException failure) { error = failure.getMessage(); }
                 }
             } finally {
                 ImGui.popStyleColor();

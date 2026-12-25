@@ -12,6 +12,7 @@ public final class ActorGroupEditCommand extends BaseTimelineCommand {
     private final List<Change> changes;
     private final String description;
     private final com.director.actor.ActorRegistry registry = com.director.actor.ActorRegistryManager.getInstance();
+    private final java.util.Set<com.director.timeline.model.TimelineTrack> scopedTracks;
     private record TrackState(com.director.timeline.model.TimelineTrack track,
             com.director.timeline.model.entity.ActorTrack payload, com.director.actor.ActorRef actorRef, com.director.actor.Actor actor,
             List<com.director.timeline.model.TimelineClip> wrappers,
@@ -19,7 +20,8 @@ public final class ActorGroupEditCommand extends BaseTimelineCommand {
             List<com.google.gson.JsonElement> values) {}
     private List<TrackState> expected;
     private List<TrackState> snapshot() {
-        return model.getAllTracks().stream().filter(t -> t.getActorTrackPayload() != null)
+        return model.getAllTracks().stream()
+                .filter(t -> t.getActorTrackPayload() != null && (scopedTracks == null || scopedTracks.contains(t)))
                 .map(t -> new TrackState(t, t.getActorTrackPayload(), t.getActorTrackPayload().getActorRef(),
                         t.getActorTrackPayload().getActorRef() == null ? null : registry.getActor(t.getActorTrackPayload().getActorRef().getActorId()).orElse(null),
                         List.copyOf(t.getClips()), List.copyOf(t.getActorTrackPayload().getClips()),
@@ -31,17 +33,36 @@ public final class ActorGroupEditCommand extends BaseTimelineCommand {
         if (registry != com.director.actor.ActorRegistryManager.getInstance() || !expected.equals(snapshot()))
             throw new IllegalArgumentException("群组操作的工程、轨道绑定或片段已变化，无法覆盖新数据");
     }
-    private ActorGroupEditCommand(TimelineModel model, String description, List<Change> changes) {
+    private ActorGroupEditCommand(TimelineModel model, String description,
+                                  java.util.Collection<com.director.timeline.model.TimelineTrack> touchedTracks,
+                                  List<Change> changes) {
         super(model, "actor_group_edit");
         this.description = description;
         this.changes = List.copyOf(changes);
+        if (touchedTracks != null) {
+            var set = java.util.Collections.newSetFromMap(
+                    new java.util.IdentityHashMap<com.director.timeline.model.TimelineTrack, Boolean>());
+            for (var track : touchedTracks) {
+                if (track != null) set.add(track);
+            }
+            this.scopedTracks = set;
+        } else {
+            this.scopedTracks = null;
+        }
         this.expected = snapshot();
     }
     /** @return {@link com.director.ui.timeline.commands.TimelineCommand.Result} from the bridge, or null if no changes. */
     public static com.director.ui.timeline.commands.TimelineCommand.Result execute(
             TimelineModel model, String description, List<Change> changes) {
+        return execute(model, description, null, changes);
+    }
+    /** @return {@link com.director.ui.timeline.commands.TimelineCommand.Result} from the bridge, or null if no changes. */
+    public static com.director.ui.timeline.commands.TimelineCommand.Result execute(
+            TimelineModel model, String description,
+            java.util.Collection<com.director.timeline.model.TimelineTrack> touchedTracks,
+            List<Change> changes) {
         if (changes.isEmpty()) return null;
-        return TimelineCommandBridge.execute(new ActorGroupEditCommand(model, description, changes));
+        return TimelineCommandBridge.execute(new ActorGroupEditCommand(model, description, touchedTracks, changes));
     }
     @Override protected void doExecute() {
         validate();

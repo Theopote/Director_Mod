@@ -352,10 +352,11 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
     public void renderGroupCommands(ActorGroup group) {
         var currentModel = DirectorServices.get().containerTimeline().getTimelineModel();
         groupResults.values().removeIf(r -> r.model() != currentModel || r.group() != group);
+        // Natural staging workflow: place group first, then copy routes / schedule actions / presets.
+        renderGroupPlacement(group);
+        renderGroupRouteAuthoring(group);
         renderGroupActionAuthoring(group);
         renderGroupPresetAuthoring(currentModel, group);
-        renderGroupRouteAuthoring(group);
-        renderGroupPlacement(group);
     }
 
     private void renderGroupPresetAuthoring(TimelineModel model, ActorGroup group) {
@@ -496,18 +497,28 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
                 ImGui.endCombo();
             }
 
-            var sourceRoute = sourceActorId == null ? null : ActorGroupTimelineCommandService.getInstance().findLatestRouteClip(
-                    DirectorServices.get().containerTimeline().getTimelineModel(), sourceActorId);
             var routeModel = DirectorServices.get().containerTimeline().getTimelineModel();
             var routeService = ActorGroupTimelineCommandService.getInstance();
+            var available = sourceActorId == null ? java.util.List.<com.director.timeline.model.entity.ActorRouteClip>of()
+                    : routeService.availableRoutes(routeModel, sourceActorId);
             UUID routeId = routeClips.get(group);
-            if (routeId != null) sourceRoute = routeService.availableRoutes(routeModel, sourceActorId).stream()
-                    .filter(c -> c.getId().equals(routeClips.get(group))).findFirst().orElse(null);
+            com.director.timeline.model.entity.ActorRouteClip sourceRoute = null;
+            if (routeId != null) {
+                final UUID targetRouteId = routeId;
+                sourceRoute = available.stream().filter(c -> c.getId().equals(targetRouteId)).findFirst().orElse(null);
+                if (sourceRoute == null) {
+                    routeClips.remove(group);
+                    routeId = null;
+                }
+            }
+            if (sourceRoute == null && sourceActorId != null) {
+                sourceRoute = routeService.findLatestRouteClip(routeModel, sourceActorId);
+            }
             String routeLabel = sourceRoute == null ? ActorPropertyAdapterI18n.tr("gui.director.actor.group_route.choose")
                     : String.format("%s (%.2f–%.2f)", sourceRoute.getName(), sourceRoute.getStartTime(), sourceRoute.getEndTime());
             PropertyRow.field(ActorPropertyAdapterI18n.tr("gui.director.actor.group_route.clip"));
             if (ImGui.beginCombo("##actor_project_clip", routeLabel)) {
-                for (var candidate : routeService.availableRoutes(routeModel, sourceActorId)) {
+                for (var candidate : available) {
                     if (ImGui.selectable(String.format("%s (%.2f–%.2f)##%s", candidate.getName(), candidate.getStartTime(), candidate.getEndTime(), candidate.getId()), candidate == sourceRoute)) {
                         routeClips.put(group, candidate.getId()); sourceRoute = candidate;
                     }

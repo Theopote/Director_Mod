@@ -75,16 +75,18 @@ public final class ActorGroupTimelineCommandService {
         String name = asset.map(AnimationAsset::name).orElseGet(() -> com.director.actor.animation.AnimationLibrary.getInstance()
                 .get(animationId).map(AnimationData::getName).orElse(animationId));
         List<ActorGroupEditCommand.Change> changes = new ArrayList<>();
+        List<TimelineTrack> touchedTracks = new ArrayList<>();
         for (var placement : plan.placements()) {
             var clip = new EntityAnimationClip(name, placement.start(), placement.end());
             clip.setAnimationId(animationId);
             clip.setSource(asset.isPresent() ? EntityAnimationClip.AnimationSource.CUSTOM : EntityAnimationClip.AnimationSource.BUILT_IN);
             clip.setLoop(loop);
             var track = placement.track();
+            touchedTracks.add(track);
             var wrapper = prepareWrapper(clip, track.getActorTrackPayload().getColorRgba());
             changes.add(addClipChange(track, clip, wrapper));
         }
-        ActorGroupEditCommand.execute(model, "Schedule group animation presets", changes);
+        ActorGroupEditCommand.execute(model, "Schedule group animation presets", touchedTracks, changes);
         return changes.size();
     }
 
@@ -144,7 +146,7 @@ public final class ActorGroupTimelineCommandService {
         return new PresetPlan(new Preview(eligible, skipped, null, 0), List.copyOf(placements));
     }
 
-    private record ActionPlacement(EntitySpawnClip spawn, float start, float end) {}
+    private record ActionPlacement(TimelineTrack track, EntitySpawnClip spawn, float start, float end) {}
     private record ActionPlan(Preview preview, List<ActionPlacement> placements) {}
 
     public Preview previewActions(TimelineModel model, ActorGroup group, ActorActionType action, float duration) {
@@ -184,7 +186,7 @@ public final class ActorGroupTimelineCommandService {
                 continue;
             }
             if (spawn.getActionIntervals().stream().anyMatch(clip -> overlapsAction(clip, start, end))) overwritten++;
-            placements.add(new ActionPlacement(spawn, start, end));
+            placements.add(new ActionPlacement(track, spawn, start, end));
             eligible.add(id);
         }
         return new ActionPlan(new Preview(eligible, skipped, null, overwritten), List.copyOf(placements));
@@ -297,7 +299,9 @@ public final class ActorGroupTimelineCommandService {
         if (!plan.preview().canExecute() || !Float.isFinite(intensity)) return 0;
         float clampedIntensity = Math.clamp(intensity, 0, 1);
         List<ActorGroupEditCommand.Change> changes = new ArrayList<>();
+        List<TimelineTrack> touchedTracks = new ArrayList<>();
         for (var placement : plan.placements()) {
+            touchedTracks.add(placement.track());
             var spawn = placement.spawn();
             var before = spawn.getActionIntervals();
             var after = ActionClipIntervalResolver.resolve(before, placement.start(), placement.end(),
@@ -306,7 +310,7 @@ public final class ActorGroupTimelineCommandService {
                     () -> spawn.replaceActionIntervals(after, before),
                     () -> spawn.replaceActionIntervals(before, after)));
         }
-        ActorGroupEditCommand.execute(model, "Group actor actions", changes);
+        ActorGroupEditCommand.execute(model, "Group actor actions", touchedTracks, changes);
         return plan.placements().size();
     }
 
@@ -325,18 +329,20 @@ public final class ActorGroupTimelineCommandService {
         var ids = group.getActorIds();
         var triggers = GROUP_CONTROLLER.applyDelayPolicy(group, ActorActionType.IDLE, 0);
         List<ActorGroupEditCommand.Change> changes = new ArrayList<>();
+        List<TimelineTrack> touchedTracks = new ArrayList<>();
         for (UUID id : preview.eligible()) {
             var track = resolveTrack(model, id);
+            touchedTracks.add(track);
             float delay = Math.max(0, resolveTriggerTime(triggers, id, 0)) + followDelay(group, source, sourceActorId, id);
             ActorRouteClip copy = null;
             if (source != null) {
                 Vector3f offset = computeFormationOffset(group, source, ids.indexOf(id), ids.size());
                 if (group.getFormationType() == ActorGroup.FormationType.FREE) {
-                    var sourceSpawn = findSpawnClipAt(Objects.requireNonNull(resolveTrack(model, sourceActorId)).getActorTrackPayload(), model.getCurrentTime());
-                    EntitySpawnClip memberSpawn = null;
-                    if (track != null) {
-                        memberSpawn = findSpawnClipAt(track.getActorTrackPayload(), model.getCurrentTime());
-                    }
+                    var sourceTrack = resolveTrack(model, sourceActorId);
+                    var sourceSpawn = sourceTrack == null ? null : findReferenceSpawnClip(
+                            sourceTrack.getActorTrackPayload(), model.getCurrentTime(), source.getStartTime());
+                    EntitySpawnClip memberSpawn = track == null ? null : findReferenceSpawnClip(
+                            track.getActorTrackPayload(), model.getCurrentTime(), source.getStartTime());
                     if (sourceSpawn != null && memberSpawn != null)
                         offset = new Vector3f(memberSpawn.getPosition()).sub(sourceSpawn.getPosition());
                 }
@@ -353,7 +359,7 @@ public final class ActorGroupTimelineCommandService {
             }
             changes.add(addClipChange(track, copy, wrapper));
         }
-        ActorGroupEditCommand.execute(model, "Group actor routes", changes);
+        ActorGroupEditCommand.execute(model, "Group actor routes", touchedTracks, changes);
         return changes.size();
     }
 
@@ -414,9 +420,10 @@ public final class ActorGroupTimelineCommandService {
         float duration = DEFAULT_SPAWN_CLIP_DURATION;
         var registry = ActorRegistryManager.getInstance();
         var positions = placementPositions(model, group, preview.eligible(), base, yaw);
-        List<ActorTrack> payloads = new ArrayList<>();
+        var triggers = GROUP_CONTROLLER.applyDelayPolicy(group, ActorActionType.IDLE, 0f);
         record MemberPlan(UUID id, Actor actor, TimelineTrack track, boolean newTrack,
                           ActorGroupController.FormationPosition formation,
+                          float delay,
                           EntitySpawnClip spawn, EntityTimelineClip wrapper) {}
         List<MemberPlan> plans = new ArrayList<>();
         for (UUID id : preview.eligible()) {
@@ -424,6 +431,8 @@ public final class ActorGroupTimelineCommandService {
             if (actor == null) return 0;
             var formation = positions.stream().filter(p -> p.actorId().equals(id)).findFirst().orElse(null);
             if (formation == null) return 0;
+            float memberDelay = Math.max(0f, resolveTriggerTime(triggers, id, 0f));
+            if (!Float.isFinite(memberDelay)) return 0;
             TimelineTrack track = resolveTrack(model, id);
             boolean newTrack = track == null;
             ActorTrack payload;
@@ -438,31 +447,52 @@ public final class ActorGroupTimelineCommandService {
                 payload = track.getActorTrackPayload();
                 if (payload == null) return 0;
             }
-            payloads.add(payload);
-            plans.add(new MemberPlan(id, actor, track, newTrack, formation, null, null));
+            plans.add(new MemberPlan(id, actor, track, newTrack, formation, memberDelay, null, null));
         }
 
-        // VALIDATE — common free start for every payload (muted still occupies)
-        float commonStart;
-        try {
-            commonStart = com.director.ui.actor.placement.ActorPlacementEditing
-                    .commonFreeSpawnStart(payloads, requestedPlayhead, duration);
-        } catch (IllegalArgumentException unavailable) {
-            return 0;
+        // VALIDATE — common free base start honoring each member's delay offset (muted spawns still occupy)
+        float commonStart = Math.max(0f, requestedPlayhead);
+        boolean adjusted = true;
+        int guard = 0;
+        while (adjusted && guard++ < 1024) {
+            adjusted = false;
+            for (MemberPlan plan : plans) {
+                ActorTrack payload = plan.track().getActorTrackPayload();
+                if (payload == null) continue;
+                float start = commonStart + plan.delay();
+                float end = start + duration;
+                if (!Float.isFinite(start) || !Float.isFinite(end)) return 0;
+                for (EntityClip clip : payload.getClips()) {
+                    if (!(clip instanceof EntitySpawnClip existing)) continue;
+                    if (existing.getStartTime() < end && existing.getEndTime() > start) {
+                        float neededBase = existing.getEndTime() - plan.delay();
+                        if (neededBase > commonStart) {
+                            commonStart = neededBase;
+                            adjusted = true;
+                        }
+                    }
+                }
+            }
         }
-        for (ActorTrack payload : payloads) {
-            if (payload != null && com.director.ui.actor.placement.ActorPlacementEditing
-                    .spawnRangeOverlaps(payload, commonStart, commonStart + duration, null)) {
+        for (MemberPlan plan : plans) {
+            ActorTrack payload = plan.track().getActorTrackPayload();
+            float start = commonStart + plan.delay();
+            float end = start + duration;
+            if (!Float.isFinite(start) || !Float.isFinite(end)
+                    || (payload != null && com.director.ui.actor.placement.ActorPlacementEditing
+                            .spawnRangeOverlaps(payload, start, end, null))) {
                 return 0;
             }
         }
 
-        // Build spawn plans at commonStart
+        // Build spawn plans at commonStart + memberDelay
         List<MemberPlan> staged = new ArrayList<>();
         List<ActorGroupEditCommand.Change> changes = new ArrayList<>();
+        List<TimelineTrack> touchedTracks = new ArrayList<>();
         for (MemberPlan plan : plans) {
             var pos = plan.formation().position();
-            var spawn = new EntitySpawnClip("Spawn", commonStart, commonStart + duration);
+            float memberStart = commonStart + plan.delay();
+            var spawn = new EntitySpawnClip("Spawn", memberStart, memberStart + duration);
             spawn.setPosition((float) pos.x, (float) pos.y, (float) pos.z);
             spawn.setYawDeg(plan.formation().yaw());
             spawn.setPitchDeg(0f);
@@ -472,6 +502,7 @@ public final class ActorGroupTimelineCommandService {
             var wrapper = new EntityTimelineClip(spawn, payload.getColorRgba());
             spawn.setTimelineClip(previousWrapper);
             TimelineTrack track = plan.track();
+            touchedTracks.add(track);
             boolean newTrack = plan.newTrack();
             changes.add(new ActorGroupEditCommand.Change(() -> {
                 payload.removeClip(spawn.getId());
@@ -488,11 +519,11 @@ public final class ActorGroupTimelineCommandService {
                 if (!payload.getClips().contains(spawn)) payload.addClip(spawn);
                 if (!track.getClips().contains(wrapper)) track.addClip(wrapper);
             }));
-            staged.add(new MemberPlan(plan.id(), plan.actor(), track, newTrack, plan.formation(), spawn, wrapper));
+            staged.add(new MemberPlan(plan.id(), plan.actor(), track, newTrack, plan.formation(), plan.delay(), spawn, wrapper));
         }
 
         // COMMIT — one group command; mid-failure rolls back via ActorGroupEditCommand
-        var commit = ActorGroupEditCommand.execute(model, "Group add appearance", changes);
+        var commit = ActorGroupEditCommand.execute(model, "Group add appearance", touchedTracks, changes);
         if (commit != com.director.ui.timeline.commands.TimelineCommand.Result.APPLIED) {
             return 0;
         }
@@ -531,6 +562,7 @@ public final class ActorGroupTimelineCommandService {
         var positions = placementPositions(model, group, preview.eligible(), base, yaw);
         float time = model.getCurrentTime();
         List<ActorGroupEditCommand.Change> changes = new ArrayList<>();
+        List<TimelineTrack> touchedTracks = new ArrayList<>();
         for (UUID id : preview.eligible()) {
             var track = resolveTrack(model, id);
             if (track == null) continue;
@@ -539,6 +571,7 @@ public final class ActorGroupTimelineCommandService {
             var position = formation.position();
             EntitySpawnClip existing = findSpawnClipAt(payload, time);
             if (existing == null) continue; // relocate never creates
+            touchedTracks.add(track);
             EntitySpawnClip clip = existing;
             Vector3f beforePosition = new Vector3f(clip.getPosition());
             float beforeYaw = clip.getYawDeg(), beforePitch = clip.getPitchDeg();
@@ -551,7 +584,7 @@ public final class ActorGroupTimelineCommandService {
             }));
         }
         if (changes.isEmpty()) return 0;
-        var commit = ActorGroupEditCommand.execute(model, "Relocate actor group", changes);
+        var commit = ActorGroupEditCommand.execute(model, "Relocate actor group", touchedTracks, changes);
         if (commit != com.director.ui.timeline.commands.TimelineCommand.Result.APPLIED) return 0;
         return changes.size();
     }
@@ -770,7 +803,22 @@ public final class ActorGroupTimelineCommandService {
                 }
             }
         }
-        return (float) Math.toDegrees(Math.atan2(forward.x, forward.z));
+        // Minecraft yaw convention: forward = (-sin(yaw), cos(yaw)), so yaw = atan2(-forward.x, forward.z).
+        return (float) Math.toDegrees(Math.atan2(-forward.x, forward.z));
+    }
+
+    private EntitySpawnClip findReferenceSpawnClip(ActorTrack actorTrack, float preferredTime, float fallbackTime) {
+        if (actorTrack == null) return null;
+        EntitySpawnClip spawn = actorTrack.findSpawnClipAt(preferredTime);
+        if (spawn != null) return spawn;
+        spawn = actorTrack.findSpawnClipAt(fallbackTime);
+        if (spawn != null) return spawn;
+        for (EntityClip clip : actorTrack.getClips()) {
+            if (clip instanceof EntitySpawnClip candidate && !clip.isMuted()) {
+                return candidate;
+            }
+        }
+        return null;
     }
 
     private EntitySpawnClip findSpawnClipAt(ActorTrack actorTrack, float timeSeconds) {
