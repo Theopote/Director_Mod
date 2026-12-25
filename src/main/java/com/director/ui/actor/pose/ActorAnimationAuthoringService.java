@@ -244,7 +244,10 @@ public final class ActorAnimationAuthoringService {
         };
     }
     private static String opposite(RigDefinition rig,String id) {
-        String result=id.startsWith("left_")?"right_"+id.substring(5):id.startsWith("right_")?"left_"+id.substring(6):id;
+        String result;
+        if (ArticulatedPlayerRig.PROP_MAIN_HAND.equals(id)) result = ArticulatedPlayerRig.PROP_OFF_HAND;
+        else if (ArticulatedPlayerRig.PROP_OFF_HAND.equals(id)) result = ArticulatedPlayerRig.PROP_MAIN_HAND;
+        else result = id.startsWith("left_")?"right_"+id.substring(5):id.startsWith("right_")?"left_"+id.substring(6):id;
         return rig.findBoneIndex(result)>=0?result:id;
     }
 

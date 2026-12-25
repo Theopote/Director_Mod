@@ -219,11 +219,12 @@ class ActorAnimationAuthoringServiceTest {
         assertTrue(asset.findBoneTrack("head").orElseThrow().rotation().findAt(2).isPresent());
     }
     @Test void mirrorUndoRemovesNewTracksAndPreservesOriginalSparseKeys() {
+        int rotatableBones = ArticulatedPlayerRig.DEFINITION.boneCount() - 1;
         asset.getOrCreateBoneTrack("left_arm").rotation().put(1, new Quaternionf().rotateZ(.3f), InterpolationMode.STEP);
         assertTrue(ActorAnimationAuthoringService.mirror(context, List.of(1f), InterpolationMode.LINEAR));
-        assertEquals(10, asset.boneTracks().size()); assertTrue(history.undo());
+        assertEquals(rotatableBones, asset.boneTracks().size()); assertTrue(history.undo());
         assertEquals(1, asset.boneTracks().size()); assertFalse(history.undo());
-        assertTrue(history.redo()); assertEquals(10, asset.boneTracks().size());
+        assertTrue(history.redo()); assertEquals(rotatableBones, asset.boneTracks().size());
     }
     @Test void timelineRoundTripRejectsFrozenKeyframeEditWithoutHistory() {
         model.setCurrentTime(2); model.setCurrentTime(1);
