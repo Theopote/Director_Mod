@@ -65,23 +65,14 @@ public final class ProjectAssetPathSafety {
 
     /**
      * Ensure {@code candidate} resolves inside {@code root} after real-path expansion
-     * (rejects symlink escape when the platform resolves links).
+     * (rejects symlink escape when the platform resolves links, and normalizes Windows
+     * 8.3 short paths such as {@code RUNNER~1} even when multiple parent directories do not yet exist).
      */
     public static Path requireInsideRoot(Path root, Path candidate) throws IOException {
         Objects.requireNonNull(root, "root");
         Objects.requireNonNull(candidate, "candidate");
-        Path realRoot = Files.exists(root) ? root.toRealPath() : root.toAbsolutePath().normalize();
-        Path realCandidate;
-        if (Files.exists(candidate)) {
-            realCandidate = candidate.toRealPath();
-        } else {
-            Path parent = candidate.getParent();
-            if (parent != null && Files.exists(parent)) {
-                realCandidate = parent.toRealPath().resolve(candidate.getFileName()).normalize();
-            } else {
-                realCandidate = candidate.toAbsolutePath().normalize();
-            }
-        }
+        Path realRoot = resolveRealPathThroughExistingAncestor(root);
+        Path realCandidate = resolveRealPathThroughExistingAncestor(candidate);
         if (!realCandidate.startsWith(realRoot)) {
             throw new IOException("路径逃逸根目录: " + candidate + " 不在 " + realRoot + " 内");
         }
@@ -90,6 +81,29 @@ public final class ProjectAssetPathSafety {
             throw new IOException("拒绝符号链接素材文件: " + candidate);
         }
         return realCandidate;
+    }
+
+    private static Path resolveRealPathThroughExistingAncestor(Path path) throws IOException {
+        Path normalized = path.toAbsolutePath().normalize();
+        if (Files.exists(normalized)) {
+            return normalized.toRealPath();
+        }
+        java.util.Deque<Path> missingSegments = new java.util.ArrayDeque<>();
+        Path cursor = normalized;
+        while (cursor != null && !Files.exists(cursor)) {
+            Path name = cursor.getFileName();
+            if (name == null) break;
+            missingSegments.addFirst(name);
+            cursor = cursor.getParent();
+        }
+        if (cursor == null || !Files.exists(cursor)) {
+            return normalized;
+        }
+        Path resolved = cursor.toRealPath();
+        for (Path segment : missingSegments) {
+            resolved = resolved.resolve(segment);
+        }
+        return resolved.normalize();
     }
 
     public static void rejectSymlinkEscape(Path file) throws IOException {
