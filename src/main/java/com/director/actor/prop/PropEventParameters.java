@@ -11,6 +11,31 @@ public final class PropEventParameters {
     private static final String DEFAULT_ATTACH_PROP_ID = "iron_pickaxe";
     private static final String DEFAULT_SWITCH_PROP_ID = "iron_sword";
 
+    public static final Set<String> GRIP_KEYS = Set.of(
+            "gripEnabled", "gripWeight",
+            "rightGripX", "rightGripY", "rightGripZ",
+            "leftGripX", "leftGripY", "leftGripZ",
+            "elbowPoleX", "elbowPoleY", "elbowPoleZ");
+
+    public static final Set<String> HOLD_VISUAL_KEYS = Set.of(
+            "offsetX", "offsetY", "offsetZ",
+            "rotationX", "rotationY", "rotationZ",
+            "propScale", "itemPose");
+
+    public static final Set<String> THROW_KEYS = Set.of(
+            "targetX", "targetY", "targetZ", "arcHeight", "flightTime");
+
+    public static final Set<String> KNOWN_KEYS = Set.of(
+            "slot", "oldSlot", "newSlot", "propId", "newPropId",
+            "offsetX", "offsetY", "offsetZ",
+            "rotationX", "rotationY", "rotationZ",
+            "propScale", "itemPose",
+            "targetX", "targetY", "targetZ", "arcHeight", "flightTime",
+            "gripEnabled", "gripWeight",
+            "rightGripX", "rightGripY", "rightGripZ",
+            "leftGripX", "leftGripY", "leftGripZ",
+            "elbowPoleX", "elbowPoleY", "elbowPoleZ");
+
     private PropEventParameters() {}
     public static boolean supports(ActionType type) {
         return type == ActionType.ATTACH_PROP || type == ActionType.DETACH_PROP
@@ -50,6 +75,55 @@ public final class PropEventParameters {
             default -> { }
         }
         return params;
+    }
+
+    /**
+     * Transitions an existing event's parameter map to {@code nextType}:
+     * preserves custom unknown metadata and compatible values (e.g. migrating slot/propId
+     * between ATTACH_PROP and SWITCH_PROP), strips stale keys exclusive to other event types,
+     * and fills any missing required defaults.
+     */
+    public static Map<String, Object> sanitizeForTypeSwitch(ActionType nextType, Map<String, Object> existing) {
+        LinkedHashMap<String, Object> result = existing == null
+                ? new LinkedHashMap<>()
+                : new LinkedHashMap<>(existing);
+        if (!supports(nextType)) {
+            return result;
+        }
+        // Migrate slot / propId between ATTACH_PROP and SWITCH_PROP before stripping stale keys.
+        if (nextType == ActionType.SWITCH_PROP) {
+            if (!result.containsKey("newSlot") && result.get("slot") instanceof String s) result.put("newSlot", s);
+            if (!result.containsKey("newPropId") && result.get("propId") instanceof String p) result.put("newPropId", p);
+            result.remove("slot");
+            result.remove("propId");
+            THROW_KEYS.forEach(result::remove);
+        } else {
+            if (!result.containsKey("slot") && result.get("newSlot") instanceof String s) result.put("slot", s);
+            if (nextType == ActionType.ATTACH_PROP
+                    && !result.containsKey("propId") && result.get("newPropId") instanceof String p) {
+                result.put("propId", p);
+            }
+            result.remove("oldSlot");
+            result.remove("newSlot");
+            result.remove("newPropId");
+            if (nextType != ActionType.ATTACH_PROP) {
+                result.remove("propId");
+                HOLD_VISUAL_KEYS.forEach(result::remove);
+                GRIP_KEYS.forEach(result::remove);
+            }
+            if (nextType != ActionType.THROW_PROP) {
+                THROW_KEYS.forEach(result::remove);
+            }
+        }
+        for (var entry : authoringDefaults(nextType).entrySet()) {
+            result.putIfAbsent(entry.getKey(), entry.getValue());
+        }
+        // Clear grip keys if the active slot is not BOTH_HANDS.
+        String activeSlotKey = nextType == ActionType.SWITCH_PROP ? "newSlot" : "slot";
+        if (!"BOTH_HANDS".equals(result.get(activeSlotKey))) {
+            GRIP_KEYS.forEach(result::remove);
+        }
+        return result;
     }
     public static boolean supportsSlot(Actor actor, ActorPropSlot slot, ActionType type) {
         return actor != null && slot != null && com.director.actor.ActorBehaviorCapabilities.supportsLegacyPose(actor)

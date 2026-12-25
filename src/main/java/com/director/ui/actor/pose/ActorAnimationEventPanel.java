@@ -20,6 +20,7 @@ public final class ActorAnimationEventPanel {
     private AnimationEvent.Timing timing=AnimationEvent.Timing.CLIP;
     private EntityActionClip.ActionType type=EntityActionClip.ActionType.PLAY_SOUND;
     private Map<String,Object> params=new LinkedHashMap<>();
+    private final ImString propFilter = new ImString(64);
     private String message="";
     private final ActorAnimationEventTimeline timeline = new ActorAnimationEventTimeline();
     private void load(AnimationEvent event) {
@@ -52,6 +53,7 @@ public final class ActorAnimationEventPanel {
         source = clip;
         before = ActorAnimationEventEditing.copy(clip.getEvents());
         index = -1;
+        propFilter.set("");
         message = "";
     }
 
@@ -93,7 +95,12 @@ public final class ActorAnimationEventPanel {
             if(ImGui.isItemHovered()) ImGui.setTooltip("CLIP fires once per clip span; ASSET fires on each animation loop cycle.");
             if(ImGui.beginCombo(tr("action"),type.getDisplayName())) {
                 for(var candidate:AnimationEventParameters.supported())
-                    if(ImGui.selectable(candidate.getDisplayName(),type==candidate)) {type=candidate;params=defaults(type);}
+                    if(ImGui.selectable(candidate.getDisplayName(),type==candidate)) {
+                        type=candidate;
+                        params=PropEventParameters.supports(type)
+                                ? new LinkedHashMap<>(PropEventParameters.sanitizeForTypeSwitch(type, params))
+                                : defaults(type);
+                    }
                 ImGui.endCombo();
             }
             if(ImGui.isItemHovered()) ImGui.setTooltip("Event action type triggered at the specified phase.");
@@ -111,6 +118,7 @@ public final class ActorAnimationEventPanel {
                 inputFloat("count","粒子数量",8);
                 inputFloat("spread","扩散范围",.25f);
                 inputFloat("speed","速度",.02f);
+                ImGui.textWrapped(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.constraints.particles.preview_only"));
             } else if(type==EntityActionClip.ActionType.CAMERA_SHAKE) {
                 inputFloat("intensity","抖动强度",.25f);
                 inputFloat("duration","持续时间",.35f);
@@ -119,20 +127,47 @@ public final class ActorAnimationEventPanel {
                 var visible=new imgui.type.ImBoolean(!Boolean.FALSE.equals(params.get("visible")));
                 if(ImGui.checkbox("设为可见",visible)) params.put("visible",visible.get());
             } else {
+            var payload = owner == null ? null : owner.getActorTrackPayload();
+            var actorRef = payload == null ? null : payload.getActorRef();
+            var actor = actorRef == null || actorRef.getActorId() == null ? null
+                    : com.director.actor.ActorRegistryManager.getInstance().getActor(actorRef.getActorId()).orElse(null);
             String[] slots=type==EntityActionClip.ActionType.SWITCH_PROP?new String[]{"newSlot","oldSlot"}:new String[]{"slot"};
             for(String key:slots) {
                 String selected=params.get(key) instanceof String text?text:"";
-                if(ImGui.beginCombo(tr(key)+"##"+key,selected)) {
-                    if(key.equals("oldSlot")&&ImGui.selectable(tr("none"))) params.remove(key);
-                    for(var slot:ActorPropSlot.values()) if(ImGui.selectable(slot.name(),slot.name().equals(selected))) params.put(key,slot.name());
+                String slotLabel = selected.isEmpty() ? tr("none") : selected;
+                try {
+                    if (!selected.isEmpty()) {
+                        slotLabel = com.director.i18n.ActorPropertyAdapterI18n.tr(
+                                "gui.director.actor.prop_event.slot_" + ActorPropSlot.valueOf(selected).name());
+                    }
+                } catch (IllegalArgumentException ignored) {}
+                if(ImGui.beginCombo(tr(key)+"##"+key,slotLabel)) {
+                    if(key.equals("oldSlot")&&ImGui.selectable(tr("none"), selected.isEmpty())) params.remove(key);
+                    for(var slot:ActorPropSlot.values()) {
+                        boolean slotAllowed = actor == null || PropEventParameters.supportsSlot(actor, slot, type);
+                        ImGui.beginDisabled(!slotAllowed);
+                        String candidateLabel = com.director.i18n.ActorPropertyAdapterI18n.tr(
+                                "gui.director.actor.prop_event.slot_" + slot.name());
+                        if(ImGui.selectable(candidateLabel + "##" + slot.name(), slot.name().equals(selected))) {
+                            params.put(key,slot.name());
+                        }
+                        ImGui.endDisabled();
+                    }
                     ImGui.endCombo();
                 }
             }
             if(type==EntityActionClip.ActionType.ATTACH_PROP || type==EntityActionClip.ActionType.SWITCH_PROP) {
                 String key=type==EntityActionClip.ActionType.SWITCH_PROP?"newPropId":"propId";
                 String selected=params.get(key) instanceof String text?text:"";
-                if(ImGui.beginCombo(tr("prop"),selected)) {for(var prop:PropRegistry.getInstance().getAll())
-                    if(ImGui.selectable(prop.getDisplayName()+"##"+prop.getId(),prop.getId().equals(selected))) params.put(key,prop.getId());ImGui.endCombo();}
+                String selectedLabel = PropRegistry.getInstance().get(selected).map(PropDescriptor::getDisplayName).orElse(selected);
+                ImGui.inputText(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.prop_event.prop_search") + "##animPropFilter", propFilter);
+                var candidates = PropRegistry.getInstance().suggest(propFilter.get().trim(), 48);
+                if(ImGui.beginCombo(tr("prop"),selectedLabel)) {
+                    for(var prop:candidates)
+                        if(ImGui.selectable(prop.getDisplayName()+" ("+prop.getId()+")##"+prop.getId(),prop.getId().equals(selected)))
+                            params.put(key,prop.getId());
+                    ImGui.endCombo();
+                }
             }
             if(type==EntityActionClip.ActionType.ATTACH_PROP || type==EntityActionClip.ActionType.SWITCH_PROP) {
                 for(String key:List.of("offsetX","offsetY","offsetZ","rotationX","rotationY","rotationZ","propScale")) {
@@ -140,7 +175,7 @@ public final class ActorAnimationEventPanel {
                     if(ImGui.inputFloat(tr(key)+"##"+key,value)) params.put(key,value.get());
                 }
                 String pose=params.get("itemPose") instanceof String text?text:"FIXED";
-                ActorGripControls.render(params);
+                ActorGripControls.render(type, params);
                 if(ImGui.beginCombo(tr("orientation"),pose)) {for(String candidate:List.of("FIXED","HAND"))
                     if(ImGui.selectable(candidate,candidate.equals(pose))) params.put("itemPose",candidate);ImGui.endCombo();}
             }
@@ -150,8 +185,6 @@ public final class ActorAnimationEventPanel {
                     var value=new ImFloat(params.get(key) instanceof Number n?n.floatValue():fallback);
                     if(ImGui.inputFloat(tr(key)+"##"+key,value)||!params.containsKey(key)) params.put(key,value.get());
                 }
-            if(type==EntityActionClip.ActionType.SPAWN_PARTICLE)
-                ImGui.textWrapped(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.constraints.particles.preview_only"));
             }
             if(ImGui.collapsingHeader(tr("advanced"))) params.forEach((key,value)->ImGui.textWrapped(key+"："+value));
             if(ImGui.button(tr("apply"))) {
@@ -183,13 +216,15 @@ public final class ActorAnimationEventPanel {
         if(ImGui.inputFloat(label+"##event:"+key,value) || !params.containsKey(key)) params.put(key,value.get());
     }
     private static Map<String,Object> defaults(EntityActionClip.ActionType type) {
+        if (PropEventParameters.supports(type)) {
+            return new LinkedHashMap<>(PropEventParameters.authoringDefaults(type));
+        }
         return switch(type) {
             case PLAY_SOUND -> new LinkedHashMap<>(Map.of("soundId","minecraft:entity.player.attack.sweep","volume",.8f,"pitch",1f));
             case SPAWN_PARTICLE -> new LinkedHashMap<>(Map.of("particle","POOF","count",8,"spread",.25f,"speed",.02f));
             case CAMERA_SHAKE -> new LinkedHashMap<>(Map.of("intensity",.25f,"duration",.35f,"frequency",14f));
             case SET_VISIBILITY -> new LinkedHashMap<>(Map.of("visible",true));
-            case SWITCH_PROP -> new LinkedHashMap<>(Map.of("newSlot","MAIN_HAND"));
-            default -> new LinkedHashMap<>(Map.of("slot","MAIN_HAND"));
+            default -> new LinkedHashMap<>();
         };
     }
 }

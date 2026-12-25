@@ -95,4 +95,40 @@ class PropRegistryAndHoldDefaultsTest {
         assertEquals(0f, att.y(), 1e-4f);
         assertEquals(0f, att.z(), 1e-4f);
     }
+
+    @Test
+    void sanitizeForTypeSwitchStripsStaleKeysAndMigratesCompatibleFields() {
+        var initial = new java.util.LinkedHashMap<String, Object>();
+        initial.put("slot", "BOTH_HANDS");
+        initial.put("propId", "iron_sword");
+        initial.put("gripEnabled", true);
+        initial.put("gripWeight", 0.8f);
+        initial.put("customTag", "keep-me");
+
+        // ATTACH_PROP -> SWITCH_PROP: migrates slot/propId to newSlot/newPropId, keeps grip on BOTH_HANDS & customTag.
+        var switched = PropEventParameters.sanitizeForTypeSwitch(
+                com.director.timeline.model.entity.EntityActionClip.ActionType.SWITCH_PROP, initial);
+        assertFalse(switched.containsKey("slot"));
+        assertFalse(switched.containsKey("propId"));
+        assertEquals("BOTH_HANDS", switched.get("newSlot"));
+        assertEquals("iron_sword", switched.get("newPropId"));
+        assertEquals(true, switched.get("gripEnabled"));
+        assertEquals("keep-me", switched.get("customTag"));
+        assertDoesNotThrow(() -> PropEventParameters.validate(
+                com.director.timeline.model.entity.EntityActionClip.ActionType.SWITCH_PROP, switched));
+
+        // SWITCH_PROP -> THROW_PROP: strips newSlot/newPropId/hold visual/grip keys, populates throw defaults, keeps customTag.
+        var thrown = PropEventParameters.sanitizeForTypeSwitch(
+                com.director.timeline.model.entity.EntityActionClip.ActionType.THROW_PROP, switched);
+        assertEquals("BOTH_HANDS", thrown.get("slot"));
+        assertFalse(thrown.containsKey("newSlot"));
+        assertFalse(thrown.containsKey("newPropId"));
+        assertFalse(thrown.containsKey("gripEnabled"));
+        assertFalse(thrown.containsKey("gripWeight"));
+        assertFalse(thrown.containsKey("propScale"));
+        assertTrue(thrown.containsKey("flightTime"));
+        assertEquals("keep-me", thrown.get("customTag"));
+        assertDoesNotThrow(() -> PropEventParameters.validate(
+                com.director.timeline.model.entity.EntityActionClip.ActionType.THROW_PROP, thrown));
+    }
 }
