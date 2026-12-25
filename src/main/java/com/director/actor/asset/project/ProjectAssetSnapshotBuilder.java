@@ -104,7 +104,7 @@ public final class ProjectAssetSnapshotBuilder {
             long binaryTotal) throws IOException {
         String relative = ProjectAssetPathSafety.requireSafeRelativePath(ref.id());
         // PRE-01: save authority never consults export freeze.
-        byte[] bytes = ProjectAssetAuthority.findSkinBytesForSave(relative).orElse(null);
+        byte[] bytes = readBinaryForSave(ref, () -> ProjectAssetAuthority.findSkinBytesForSave(relative));
         if (bytes == null) {
             throw new IOException("皮肤文件缺失: " + relative);
         }
@@ -139,7 +139,8 @@ public final class ProjectAssetSnapshotBuilder {
         String modelId = id.substring(0, slash);
         String textureKey = id.substring(slash + 1);
         // PRE-01: save authority never consults export freeze.
-        byte[] bytes = ProjectAssetAuthority.findModelTextureBytesForSave(modelId, textureKey).orElse(null);
+        byte[] bytes = readBinaryForSave(ref,
+                () -> ProjectAssetAuthority.findModelTextureBytesForSave(modelId, textureKey));
         if (bytes == null) {
             throw new IOException("模型贴图缺失: " + id);
         }
@@ -156,6 +157,26 @@ public final class ProjectAssetSnapshotBuilder {
         String archivePath = ProjectAssetPathSafety.archiveFileEntry(
                 ProjectAssetKind.MODEL_TEXTURE, modelId, textureKey + ".png");
         return putBinary(ref, archivePath, bytes, entries, files, binaryTotal);
+    }
+
+    @FunctionalInterface
+    private interface BinarySaveLookup {
+        java.util.Optional<byte[]> get() throws ProjectAssetAccessException;
+    }
+
+    /** Maps classified access failures to fatal pack diagnoses; plain missing stays null. */
+    private static byte[] readBinaryForSave(ProjectAssetRef ref, BinarySaveLookup lookup)
+            throws ProjectAssetPackException {
+        try {
+            return lookup.get().orElse(null);
+        } catch (ProjectAssetAccessException access) {
+            ProjectAssetDiagnosis diagnosis = switch (access.kind()) {
+                case SECURITY -> ProjectAssetDiagnosis.security(ref, access.getMessage());
+                case BUDGET -> ProjectAssetDiagnosis.budget(ref, access.getMessage());
+                case IO -> ProjectAssetDiagnosis.corrupt(ref, access.getMessage());
+            };
+            throw new ProjectAssetPackException(diagnosis, true, access);
+        }
     }
 
     private static long putBinary(

@@ -216,8 +216,19 @@ public final class ProjectAssetSnapshotCodec {
                     throw new IllegalArgumentException("suppressed 条目必须是对象");
                 }
                 JsonObject item = element.getAsJsonObject();
-                ProjectAssetKind kind = ProjectAssetKind.valueOf(required(item, "kind").getAsString());
+                ProjectAssetKind kind;
+                try {
+                    kind = ProjectAssetKind.valueOf(required(item, "kind").getAsString());
+                } catch (IllegalArgumentException unknown) {
+                    throw new IllegalArgumentException("不支持的 suppressed 素材类型", unknown);
+                }
+                if (kind == ProjectAssetKind.SKIN || kind == ProjectAssetKind.MODEL_TEXTURE) {
+                    throw new IllegalArgumentException("suppressed 不支持二进制素材类型: " + kind);
+                }
                 String id = required(item, "id").getAsString();
+                if (id == null || id.isBlank()) {
+                    throw new IllegalArgumentException("suppressed id 为空");
+                }
                 ProjectAssetRef ref = new ProjectAssetRef(kind, id);
                 if (!seenSuppressed.add(ref.stableKey())) {
                     throw new IllegalArgumentException("重复 suppressed 条目: " + ref.stableKey());

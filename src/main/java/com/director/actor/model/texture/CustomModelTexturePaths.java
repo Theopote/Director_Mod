@@ -1,6 +1,7 @@
 package com.director.actor.model.texture;
 
 import com.director.actor.asset.project.ProjectAssetIntegrity;
+import com.director.actor.asset.project.ProjectAssetLimits;
 import com.director.actor.asset.project.ProjectAssetPathSafety;
 import com.director.actor.asset.project.ProjectAssetViews;
 import com.director.util.WorldIdentifier;
@@ -75,10 +76,21 @@ public final class CustomModelTexturePaths {
                 Path file = cacheRoot.resolve(hash).resolve(
                         DirectorRuntimeResourcePack.sanitize(textureKey) + ".png");
                 ProjectAssetPathSafety.requireInsideRoot(directorRoot, file);
-                if (!Files.isRegularFile(file) || Files.size(file) != bytes.length) {
-                    Files.createDirectories(file.getParent());
-                    Files.write(file, bytes);
+                ProjectAssetPathSafety.rejectSymlinkEscape(file);
+                if (Files.isRegularFile(file)
+                        && Files.size(file) == bytes.length
+                        && java.util.Arrays.equals(
+                                ProjectAssetIntegrity.readBounded(
+                                        file, ProjectAssetLimits.MAX_BINARY_FILE_BYTES),
+                                bytes)) {
+                    textures.put(textureKey, file);
+                    continue;
                 }
+                // Same-length corrupt / symlink / first materialize — rewrite under hash key.
+                Files.createDirectories(file.getParent());
+                Files.write(file, bytes);
+                ProjectAssetPathSafety.requireInsideRoot(directorRoot, file);
+                ProjectAssetPathSafety.rejectSymlinkEscape(file);
                 textures.put(textureKey, file);
             } catch (IOException | RuntimeException ignored) {
                 // Fall through to world path if materialization fails.

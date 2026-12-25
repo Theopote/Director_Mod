@@ -11,6 +11,7 @@ import com.director.actor.rig.skeleton.RigDefinition;
 import com.director.actor.rig.skeleton.RigDefinitionPersistence;
 import com.director.timeline.model.TimelineModel;
 
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -45,6 +46,8 @@ public final class ProjectAssetViews {
     private final Set<String> removedAnimations = new LinkedHashSet<>();
     private final Set<String> removedRigs = new LinkedHashSet<>();
     private final Set<String> removedModels = new LinkedHashSet<>();
+    /** Identity-keyed so replace/remove can detach without accumulating listeners. */
+    private final Map<AnimationAsset, Runnable> overlayDirtyListeners = new IdentityHashMap<>();
     private long revision;
     private boolean dirty;
 
@@ -92,7 +95,21 @@ public final class ProjectAssetViews {
     }
 
     private void attachOverlayDirtyListener(AnimationAsset asset) {
-        asset.addMetadataListener(this::markEditedIfCurrent);
+        if (asset == null || overlayDirtyListeners.containsKey(asset)) return;
+        Runnable listener = this::markEditedIfCurrent;
+        overlayDirtyListeners.put(asset, listener);
+        asset.addMetadataListener(listener);
+    }
+
+    private void detachOverlayDirtyListener(AnimationAsset asset) {
+        if (asset == null) return;
+        Runnable listener = overlayDirtyListeners.remove(asset);
+        if (listener != null) asset.removeMetadataListener(listener);
+    }
+
+    private void detachOverlayDirtyListenerById(String id) {
+        if (id == null) return;
+        overlayAnimations.find(id).ifPresent(this::detachOverlayDirtyListener);
     }
 
     /** True only while this instance is the process-active project overlay. */
@@ -229,8 +246,8 @@ public final class ProjectAssetViews {
         var export = com.director.export.video.ExportResourceViews.resolve(
                 ProjectAssetBinaryBundle.class, null);
         if (export != null) {
-            Optional<byte[]> frozen = export.skin(relativePath);
-            if (frozen.isPresent()) return frozen;
+            // Export freeze is authoritative for binaries: presence and absence stay fixed.
+            return export.skin(relativePath);
         }
         ProjectAssetViews view = active;
         if (view == null || relativePath == null) return Optional.empty();
@@ -241,8 +258,8 @@ public final class ProjectAssetViews {
         var export = com.director.export.video.ExportResourceViews.resolve(
                 ProjectAssetBinaryBundle.class, null);
         if (export != null) {
-            Optional<byte[]> frozen = export.modelTexture(modelId, textureKey);
-            if (frozen.isPresent()) return frozen;
+            // Export freeze is authoritative for binaries: presence and absence stay fixed.
+            return export.modelTexture(modelId, textureKey);
         }
         ProjectAssetViews view = active;
         if (view == null || modelId == null || textureKey == null) return Optional.empty();
@@ -347,27 +364,36 @@ public final class ProjectAssetViews {
         @Override public Optional<AnimationAsset> register(AnimationAsset asset) {
             ProjectAssetViews.this.requireCurrent();
             removedAnimations.remove(asset.id());
+            ProjectAssetViews.this.detachOverlayDirtyListenerById(asset.id());
             var previous = overlay.register(asset);
+            previous.ifPresent(ProjectAssetViews.this::detachOverlayDirtyListener);
             ProjectAssetViews.this.attachOverlayDirtyListener(asset);
             ProjectAssetViews.this.markEditedIfCurrent();
             return previous;
         }
 
         @Override public boolean addIfAbsent(AnimationAsset asset) {
+            ProjectAssetViews.this.requireCurrent();
             if (removedAnimations.contains(asset.id())) {
+                ProjectAssetViews.this.detachOverlayDirtyListenerById(asset.id());
                 overlay.register(asset);
                 removedAnimations.remove(asset.id());
+                ProjectAssetViews.this.attachOverlayDirtyListener(asset);
                 ProjectAssetViews.this.markEditedIfCurrent();
                 return true;
             }
             if (overlay.contains(asset.id()) || shared.contains(asset.id())) return false;
             boolean added = overlay.addIfAbsent(asset);
-            if (added) ProjectAssetViews.this.markEditedIfCurrent();
+            if (added) {
+                ProjectAssetViews.this.attachOverlayDirtyListener(asset);
+                ProjectAssetViews.this.markEditedIfCurrent();
+            }
             return added;
         }
 
         @Override public boolean remove(String id) {
             ProjectAssetViews.this.requireCurrent();
+            ProjectAssetViews.this.detachOverlayDirtyListenerById(id);
             boolean inOverlay = overlay.remove(id);
             boolean inShared = shared.contains(id);
             if (inOverlay || inShared) {
@@ -397,6 +423,9 @@ public final class ProjectAssetViews {
 
         @Override public void clear() {
             ProjectAssetViews.this.requireCurrent();
+            for (AnimationAsset asset : java.util.List.copyOf(overlay.all())) {
+                ProjectAssetViews.this.detachOverlayDirtyListener(asset);
+            }
             overlay.clear();
             removedAnimations.clear();
             ProjectAssetViews.this.markEditedIfCurrent();
@@ -435,6 +464,7 @@ public final class ProjectAssetViews {
         }
 
         @Override public boolean addIfAbsent(RigDefinition rig) {
+            ProjectAssetViews.this.requireCurrent();
             if (removedRigs.contains(rig.id())) {
                 overlay.register(rig);
                 removedRigs.remove(rig.id());
@@ -475,6 +505,7 @@ public final class ProjectAssetViews {
         }
 
         @Override public void clear() {
+            ProjectAssetViews.this.requireCurrent();
             overlay.clear();
             removedRigs.clear();
             ProjectAssetViews.this.markEditedIfCurrent();
@@ -513,6 +544,7 @@ public final class ProjectAssetViews {
         }
 
         @Override public boolean addIfAbsent(CustomModelDefinition model) {
+            ProjectAssetViews.this.requireCurrent();
             if (removedModels.contains(model.id())) {
                 overlay.register(model);
                 removedModels.remove(model.id());
@@ -553,6 +585,7 @@ public final class ProjectAssetViews {
         }
 
         @Override public void clear() {
+            ProjectAssetViews.this.requireCurrent();
             overlay.clear();
             removedModels.clear();
             ProjectAssetViews.this.markEditedIfCurrent();

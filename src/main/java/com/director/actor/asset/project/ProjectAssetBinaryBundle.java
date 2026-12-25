@@ -105,7 +105,11 @@ public final class ProjectAssetBinaryBundle {
         }
 
         for (String skinId : skinIds) {
-            ProjectAssetAuthority.findSkinBytesForSave(skinId).ifPresent(b -> skins.put(skinId, b));
+            try {
+                ProjectAssetAuthority.findSkinBytesForSave(skinId).ifPresent(b -> skins.put(skinId, b));
+            } catch (ProjectAssetAccessException ignored) {
+                // Export freeze records absence; save path separately rejects security/budget.
+            }
         }
         for (String modelId : modelIds) {
             CustomModelDefinition model = ProjectAssetAuthority.findModel(modelId).orElse(null);
@@ -134,7 +138,11 @@ public final class ProjectAssetBinaryBundle {
     private static void putTexture(Map<String, byte[]> textures, String modelId, String textureKey) {
         String id = modelId + "/" + textureKey;
         if (textures.containsKey(id)) return;
-        ProjectAssetAuthority.findModelTextureBytesForSave(modelId, textureKey)
-                .ifPresent(b -> textures.put(id, b));
+        try {
+            ProjectAssetAuthority.findModelTextureBytesForSave(modelId, textureKey)
+                    .ifPresent(b -> textures.put(id, b));
+        } catch (ProjectAssetAccessException ignored) {
+            // Leave missing in freeze; do not fall through later via shared disk.
+        }
     }
 }

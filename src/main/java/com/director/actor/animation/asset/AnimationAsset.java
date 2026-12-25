@@ -27,7 +27,7 @@ public final class AnimationAsset {
     private final java.util.Set<Runnable> metadataListeners = new java.util.HashSet<>();
     /** Project overlay / persistence hooks (C.2.4): fires on name, purpose, duration, tracks. */
     public void addMetadataListener(Runnable listener) { metadataListeners.add(listener); }
-    void removeMetadataListener(Runnable listener) { metadataListeners.remove(listener); }
+    public void removeMetadataListener(Runnable listener) { metadataListeners.remove(listener); }
     private void metadataChanged() { metadataListeners.forEach(Runnable::run); }
 
     public AnimationAsset(String id, String name, RigDefinition rig, float duration, AnimationLoopMode loopMode) {

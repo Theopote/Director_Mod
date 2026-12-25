@@ -56,15 +56,17 @@ public final class ProjectAssetAuthority {
 
     /**
      * Save-path binary resolve: project overlay bytes → shared disk (never export freeze).
-     * Returns a defensive copy.
+     * Returns a defensive copy. Missing file → empty; security / budget → {@link ProjectAssetAccessException}.
      */
-    public static Optional<byte[]> findSkinBytesForSave(String relativePath) {
+    public static Optional<byte[]> findSkinBytesForSave(String relativePath)
+            throws ProjectAssetAccessException {
         if (relativePath == null || relativePath.isBlank()) return Optional.empty();
         String relative;
         try {
             relative = ProjectAssetPathSafety.requireSafeRelativePath(relativePath.trim());
         } catch (RuntimeException illegal) {
-            return Optional.empty();
+            throw new ProjectAssetAccessException(
+                    ProjectAssetAccessException.Kind.SECURITY, illegal.getMessage(), illegal);
         }
         Optional<byte[]> project = ProjectAssetViews.findSkinBytesLocalStatic(relative);
         if (project.isPresent()) return Optional.of(project.get().clone());
@@ -72,7 +74,8 @@ public final class ProjectAssetAuthority {
     }
 
     /** Save-path model texture: project overlay → shared disk (never export freeze). */
-    public static Optional<byte[]> findModelTextureBytesForSave(String modelId, String textureKey) {
+    public static Optional<byte[]> findModelTextureBytesForSave(String modelId, String textureKey)
+            throws ProjectAssetAccessException {
         if (modelId == null || textureKey == null || modelId.isBlank() || textureKey.isBlank()) {
             return Optional.empty();
         }
@@ -81,7 +84,11 @@ public final class ProjectAssetAuthority {
         return readSharedModelTexture(modelId, textureKey).map(byte[]::clone);
     }
 
-    static Optional<byte[]> readSharedSkin(String relative) {
+    /**
+     * Shared-disk skin read. Empty only when the world path is unavailable or the file is absent.
+     * Path escape / symlink / budget throw {@link ProjectAssetAccessException}.
+     */
+    static Optional<byte[]> readSharedSkin(String relative) throws ProjectAssetAccessException {
         Path world = WorldIdentifier.getWorldSavePath();
         if (world == null) return Optional.empty();
         Path directorRoot = world.resolve("director");
@@ -91,12 +98,15 @@ public final class ProjectAssetAuthority {
             ProjectAssetPathSafety.rejectSymlinkEscape(file);
             if (!Files.isRegularFile(file)) return Optional.empty();
             return Optional.of(ProjectAssetIntegrity.readBounded(file, ProjectAssetLimits.MAX_BINARY_FILE_BYTES));
-        } catch (IOException | RuntimeException ignored) {
-            return Optional.empty();
+        } catch (ProjectAssetAccessException access) {
+            throw access;
+        } catch (IOException | RuntimeException failure) {
+            throw classifySharedRead(failure);
         }
     }
 
-    static Optional<byte[]> readSharedModelTexture(String modelId, String textureKey) {
+    static Optional<byte[]> readSharedModelTexture(String modelId, String textureKey)
+            throws ProjectAssetAccessException {
         try {
             Map<String, Path> textures = CustomModelTexturePaths.loadFromWorld(modelId);
             Path file = textures.get(textureKey);
@@ -109,8 +119,25 @@ public final class ProjectAssetAuthority {
             if (root != null) ProjectAssetPathSafety.requireInsideRoot(root, file);
             ProjectAssetPathSafety.rejectSymlinkEscape(file);
             return Optional.of(ProjectAssetIntegrity.readBounded(file, ProjectAssetLimits.MAX_BINARY_FILE_BYTES));
-        } catch (IOException | RuntimeException ignored) {
-            return Optional.empty();
+        } catch (ProjectAssetAccessException access) {
+            throw access;
+        } catch (IOException | RuntimeException failure) {
+            throw classifySharedRead(failure);
         }
+    }
+
+    private static ProjectAssetAccessException classifySharedRead(Exception failure) {
+        String message = failure.getMessage();
+        if (failure instanceof IllegalArgumentException
+                || ProjectAssetAccessException.isSecurityMessage(message)) {
+            return new ProjectAssetAccessException(
+                    ProjectAssetAccessException.Kind.SECURITY, message, failure);
+        }
+        if (ProjectAssetAccessException.isBudgetMessage(message)) {
+            return new ProjectAssetAccessException(
+                    ProjectAssetAccessException.Kind.BUDGET, message, failure);
+        }
+        return new ProjectAssetAccessException(
+                ProjectAssetAccessException.Kind.IO, message, failure);
     }
 }
