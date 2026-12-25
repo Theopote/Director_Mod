@@ -13,6 +13,7 @@ import com.director.timeline.model.TimelineModel;
 
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -26,8 +27,11 @@ import java.util.Set;
  * Delete installs a tombstone so the shared same-id asset does not silently reappear.
  */
 public final class ProjectAssetViews {
+    private static final java.util.concurrent.atomic.AtomicLong IDENTITY =
+            new java.util.concurrent.atomic.AtomicLong();
     private static volatile ProjectAssetViews active;
 
+    private final long identity = IDENTITY.incrementAndGet();
     private final ProjectAssetSnapshot snapshot;
     private final AnimationAssetLibrary overlayAnimations = new AnimationAssetLibrary();
     private final CustomRigLibrary overlayRigs = new CustomRigLibrary();
@@ -58,21 +62,67 @@ public final class ProjectAssetViews {
             contentFingerprints.put(entry.ref().stableKey(),
                     ProjectAssetIntegrity.contentFingerprint(entry.kind(), entry.id(), entry.sha256()));
             switch (entry.kind()) {
-                case ANIMATION_ASSET -> overlayAnimations.register(
-                        AnimationAssetPersistence.fromJsonObject(entry.payload()));
+                case ANIMATION_ASSET -> {
+                    AnimationAsset asset = AnimationAssetPersistence.fromJsonObject(entry.payload());
+                    overlayAnimations.register(asset);
+                    attachOverlayDirtyListener(asset);
+                }
                 case CUSTOM_RIG -> overlayRigs.register(
                         RigDefinitionPersistence.read(entry.payload()));
                 case CUSTOM_MODEL -> overlayModels.register(
                         CustomModelPersistence.fromJsonObject(entry.payload()));
                 case SKIN -> {
                     byte[] bytes = snapshot.filesByArchivePath().get(entry.archivePath());
-                    if (bytes != null) skinsByRelativePath.put(entry.id(), bytes);
+                    if (bytes != null) skinsByRelativePath.put(entry.id(), bytes.clone());
                 }
                 case MODEL_TEXTURE -> {
                     byte[] bytes = snapshot.filesByArchivePath().get(entry.archivePath());
-                    if (bytes != null) modelTexturesByRef.put(entry.id(), bytes);
+                    if (bytes != null) modelTexturesByRef.put(entry.id(), bytes.clone());
                 }
             }
+        }
+        for (ProjectAssetRef ref : snapshot.suppressed()) {
+            switch (ref.kind()) {
+                case ANIMATION_ASSET -> removedAnimations.add(ref.id());
+                case CUSTOM_RIG -> removedRigs.add(ref.id());
+                case CUSTOM_MODEL -> removedModels.add(ref.id());
+                default -> { /* binary suppressions unused */ }
+            }
+        }
+    }
+
+    private void attachOverlayDirtyListener(AnimationAsset asset) {
+        asset.addMetadataListener(this::markEditedIfCurrent);
+    }
+
+    /** True only while this instance is the process-active project overlay. */
+    public boolean isCurrent() {
+        return this == active;
+    }
+
+    public long identity() {
+        return identity;
+    }
+
+    /** PRE-03: refuse mutations from a detached/stale project view. */
+    public void requireCurrent() {
+        if (this != active) {
+            throw new IllegalStateException("工程素材视图已失效（工程已切换），拒绝修改");
+        }
+    }
+
+    private void markEditedIfCurrent() {
+        if (this != active) return;
+        dirty = true;
+        revision++;
+        try {
+            if (com.director.core.DirectorServices.isInitialized()) {
+                TimelineModel model = com.director.core.DirectorServices.get()
+                        .containerTimeline().getTimelineModel();
+                if (model != null) model.markDirty();
+            }
+        } catch (Throwable ignored) {
+            // Headless / early bootstrap
         }
     }
 
@@ -108,17 +158,37 @@ public final class ProjectAssetViews {
     public static void markEdited() {
         ProjectAssetViews view = active;
         if (view == null) return;
-        view.dirty = true;
-        view.revision++;
-        try {
-            if (com.director.core.DirectorServices.isInitialized()) {
-                TimelineModel model = com.director.core.DirectorServices.get()
-                        .containerTimeline().getTimelineModel();
-                if (model != null) model.markDirty();
-            }
-        } catch (Throwable ignored) {
-            // Headless / early bootstrap
+        view.markEditedIfCurrent();
+    }
+
+    /** Persistable tombstones for the active project (empty when no overlay). */
+    public static List<ProjectAssetRef> captureSuppressed() {
+        ProjectAssetViews view = active;
+        if (view == null) return List.of();
+        List<ProjectAssetRef> out = new java.util.ArrayList<>();
+        for (String id : view.removedAnimations) {
+            out.add(new ProjectAssetRef(ProjectAssetKind.ANIMATION_ASSET, id));
         }
+        for (String id : view.removedRigs) {
+            out.add(new ProjectAssetRef(ProjectAssetKind.CUSTOM_RIG, id));
+        }
+        for (String id : view.removedModels) {
+            out.add(new ProjectAssetRef(ProjectAssetKind.CUSTOM_MODEL, id));
+        }
+        return List.copyOf(out);
+    }
+
+    /** Save-path lookup: project overlay only (no export freeze). */
+    public static Optional<byte[]> findSkinBytesLocalStatic(String relativePath) {
+        ProjectAssetViews view = active;
+        if (view == null || relativePath == null) return Optional.empty();
+        return view.findSkinBytesLocal(relativePath);
+    }
+
+    public static Optional<byte[]> findModelTextureBytesLocalStatic(String modelId, String textureKey) {
+        ProjectAssetViews view = active;
+        if (view == null) return Optional.empty();
+        return view.findModelTextureBytesLocal(modelId, textureKey);
     }
 
     public static void clearDirty() {
@@ -150,7 +220,8 @@ public final class ProjectAssetViews {
         if (shared.isEmpty()) return Optional.empty();
         AnimationAsset copy = AnimationAssetPersistence.copy(shared.get());
         view.overlayAnimations.register(copy);
-        markEdited();
+        view.attachOverlayDirtyListener(copy);
+        view.markEditedIfCurrent();
         return Optional.of(copy);
     }
 
@@ -189,24 +260,24 @@ public final class ProjectAssetViews {
         ProjectAssetViews view = active;
         if (view == null || relativePath == null || bytes == null) return;
         String id = relativePath.trim();
-        view.skinsByRelativePath.put(id, bytes);
+        view.skinsByRelativePath.put(id, bytes.clone());
         view.contentFingerprints.put(
                 new ProjectAssetRef(ProjectAssetKind.SKIN, id).stableKey(),
                 ProjectAssetIntegrity.contentFingerprint(
                         ProjectAssetKind.SKIN, id, ProjectAssetIntegrity.sha256Hex(bytes)));
-        markEdited();
+        view.markEditedIfCurrent();
     }
 
     public static void putModelTextureBytes(String modelId, String textureKey, byte[] bytes) {
         ProjectAssetViews view = active;
         if (view == null || modelId == null || textureKey == null || bytes == null) return;
         String id = modelId + "/" + textureKey;
-        view.modelTexturesByRef.put(id, bytes);
+        view.modelTexturesByRef.put(id, bytes.clone());
         view.contentFingerprints.put(
                 new ProjectAssetRef(ProjectAssetKind.MODEL_TEXTURE, id).stableKey(),
                 ProjectAssetIntegrity.contentFingerprint(
                         ProjectAssetKind.MODEL_TEXTURE, id, ProjectAssetIntegrity.sha256Hex(bytes)));
-        markEdited();
+        view.markEditedIfCurrent();
     }
 
     Optional<byte[]> findSkinBytesLocal(String relativePath) {
@@ -274,9 +345,11 @@ public final class ProjectAssetViews {
         }
 
         @Override public Optional<AnimationAsset> register(AnimationAsset asset) {
+            ProjectAssetViews.this.requireCurrent();
             removedAnimations.remove(asset.id());
             var previous = overlay.register(asset);
-            markEdited();
+            ProjectAssetViews.this.attachOverlayDirtyListener(asset);
+            ProjectAssetViews.this.markEditedIfCurrent();
             return previous;
         }
 
@@ -284,21 +357,22 @@ public final class ProjectAssetViews {
             if (removedAnimations.contains(asset.id())) {
                 overlay.register(asset);
                 removedAnimations.remove(asset.id());
-                markEdited();
+                ProjectAssetViews.this.markEditedIfCurrent();
                 return true;
             }
             if (overlay.contains(asset.id()) || shared.contains(asset.id())) return false;
             boolean added = overlay.addIfAbsent(asset);
-            if (added) markEdited();
+            if (added) ProjectAssetViews.this.markEditedIfCurrent();
             return added;
         }
 
         @Override public boolean remove(String id) {
+            ProjectAssetViews.this.requireCurrent();
             boolean inOverlay = overlay.remove(id);
             boolean inShared = shared.contains(id);
             if (inOverlay || inShared) {
                 removedAnimations.add(id);
-                markEdited();
+                ProjectAssetViews.this.markEditedIfCurrent();
                 return true;
             }
             return false;
@@ -322,9 +396,10 @@ public final class ProjectAssetViews {
         @Override public int size() { return all().size(); }
 
         @Override public void clear() {
+            ProjectAssetViews.this.requireCurrent();
             overlay.clear();
             removedAnimations.clear();
-            markEdited();
+            ProjectAssetViews.this.markEditedIfCurrent();
         }
 
         @Override public long revision() {
@@ -352,9 +427,10 @@ public final class ProjectAssetViews {
         }
 
         @Override public Optional<RigDefinition> register(RigDefinition rig) {
+            ProjectAssetViews.this.requireCurrent();
             removedRigs.remove(rig.id());
             var previous = overlay.register(rig);
-            markEdited();
+            ProjectAssetViews.this.markEditedIfCurrent();
             return previous;
         }
 
@@ -362,21 +438,22 @@ public final class ProjectAssetViews {
             if (removedRigs.contains(rig.id())) {
                 overlay.register(rig);
                 removedRigs.remove(rig.id());
-                markEdited();
+                ProjectAssetViews.this.markEditedIfCurrent();
                 return true;
             }
             if (overlay.contains(rig.id()) || shared.contains(rig.id())) return false;
             boolean added = overlay.addIfAbsent(rig);
-            if (added) markEdited();
+            if (added) ProjectAssetViews.this.markEditedIfCurrent();
             return added;
         }
 
         @Override public boolean remove(String id) {
+            ProjectAssetViews.this.requireCurrent();
             boolean inOverlay = overlay.remove(id);
             boolean inShared = shared.contains(id);
             if (inOverlay || inShared) {
                 removedRigs.add(id);
-                markEdited();
+                ProjectAssetViews.this.markEditedIfCurrent();
                 return true;
             }
             return false;
@@ -400,7 +477,7 @@ public final class ProjectAssetViews {
         @Override public void clear() {
             overlay.clear();
             removedRigs.clear();
-            markEdited();
+            ProjectAssetViews.this.markEditedIfCurrent();
         }
 
         @Override public long revision() {
@@ -428,9 +505,10 @@ public final class ProjectAssetViews {
         }
 
         @Override public Optional<CustomModelDefinition> register(CustomModelDefinition model) {
+            ProjectAssetViews.this.requireCurrent();
             removedModels.remove(model.id());
             var previous = overlay.register(model);
-            markEdited();
+            ProjectAssetViews.this.markEditedIfCurrent();
             return previous;
         }
 
@@ -438,21 +516,22 @@ public final class ProjectAssetViews {
             if (removedModels.contains(model.id())) {
                 overlay.register(model);
                 removedModels.remove(model.id());
-                markEdited();
+                ProjectAssetViews.this.markEditedIfCurrent();
                 return true;
             }
             if (overlay.contains(model.id()) || shared.contains(model.id())) return false;
             boolean added = overlay.addIfAbsent(model);
-            if (added) markEdited();
+            if (added) ProjectAssetViews.this.markEditedIfCurrent();
             return added;
         }
 
         @Override public boolean remove(String id) {
+            ProjectAssetViews.this.requireCurrent();
             boolean inOverlay = overlay.remove(id);
             boolean inShared = shared.contains(id);
             if (inOverlay || inShared) {
                 removedModels.add(id);
-                markEdited();
+                ProjectAssetViews.this.markEditedIfCurrent();
                 return true;
             }
             return false;
@@ -476,7 +555,7 @@ public final class ProjectAssetViews {
         @Override public void clear() {
             overlay.clear();
             removedModels.clear();
-            markEdited();
+            ProjectAssetViews.this.markEditedIfCurrent();
         }
 
         @Override public long revision() {

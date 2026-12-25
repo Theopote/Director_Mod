@@ -4,13 +4,19 @@ import com.director.actor.animation.asset.AnimationAsset;
 import com.director.actor.animation.asset.AnimationAssetLibrary;
 import com.director.actor.model.CustomModelDefinition;
 import com.director.actor.model.CustomModelLibrary;
+import com.director.actor.model.texture.CustomModelTexturePaths;
 import com.director.actor.rig.skeleton.CustomRigLibrary;
 import com.director.actor.rig.skeleton.RigDefinition;
+import com.director.util.WorldIdentifier;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
 import java.util.Optional;
 
 /**
- * Save / dependency-collect authority: project overlay &gt; shared editor.
+ * Save / dependency-collect authority: project overlay &gt; shared editor / disk.
  * Never consults {@link com.director.export.video.ExportResourceViews} — export freeze
  * must not rewrite the next project save.
  */
@@ -46,5 +52,65 @@ public final class ProjectAssetAuthority {
     public static Optional<CustomModelDefinition> findModel(String id) {
         if (id == null || id.isBlank()) return Optional.empty();
         return models().find(id);
+    }
+
+    /**
+     * Save-path binary resolve: project overlay bytes → shared disk (never export freeze).
+     * Returns a defensive copy.
+     */
+    public static Optional<byte[]> findSkinBytesForSave(String relativePath) {
+        if (relativePath == null || relativePath.isBlank()) return Optional.empty();
+        String relative;
+        try {
+            relative = ProjectAssetPathSafety.requireSafeRelativePath(relativePath.trim());
+        } catch (RuntimeException illegal) {
+            return Optional.empty();
+        }
+        Optional<byte[]> project = ProjectAssetViews.findSkinBytesLocalStatic(relative);
+        if (project.isPresent()) return Optional.of(project.get().clone());
+        return readSharedSkin(relative).map(byte[]::clone);
+    }
+
+    /** Save-path model texture: project overlay → shared disk (never export freeze). */
+    public static Optional<byte[]> findModelTextureBytesForSave(String modelId, String textureKey) {
+        if (modelId == null || textureKey == null || modelId.isBlank() || textureKey.isBlank()) {
+            return Optional.empty();
+        }
+        Optional<byte[]> project = ProjectAssetViews.findModelTextureBytesLocalStatic(modelId, textureKey);
+        if (project.isPresent()) return Optional.of(project.get().clone());
+        return readSharedModelTexture(modelId, textureKey).map(byte[]::clone);
+    }
+
+    static Optional<byte[]> readSharedSkin(String relative) {
+        Path world = WorldIdentifier.getWorldSavePath();
+        if (world == null) return Optional.empty();
+        Path directorRoot = world.resolve("director");
+        Path file = directorRoot.resolve(relative.replace('/', java.io.File.separatorChar)).normalize();
+        try {
+            ProjectAssetPathSafety.requireInsideRoot(directorRoot, file);
+            ProjectAssetPathSafety.rejectSymlinkEscape(file);
+            if (!Files.isRegularFile(file)) return Optional.empty();
+            return Optional.of(ProjectAssetIntegrity.readBounded(file, ProjectAssetLimits.MAX_BINARY_FILE_BYTES));
+        } catch (IOException | RuntimeException ignored) {
+            return Optional.empty();
+        }
+    }
+
+    static Optional<byte[]> readSharedModelTexture(String modelId, String textureKey) {
+        try {
+            Map<String, Path> textures = CustomModelTexturePaths.loadFromWorld(modelId);
+            Path file = textures.get(textureKey);
+            if (file == null || !Files.isRegularFile(file)) {
+                Path root = CustomModelTexturePaths.worldTextureRoot(modelId);
+                if (root != null) file = root.resolve(textureKey + ".png");
+            }
+            if (file == null || !Files.isRegularFile(file)) return Optional.empty();
+            Path root = CustomModelTexturePaths.worldTextureRoot(modelId);
+            if (root != null) ProjectAssetPathSafety.requireInsideRoot(root, file);
+            ProjectAssetPathSafety.rejectSymlinkEscape(file);
+            return Optional.of(ProjectAssetIntegrity.readBounded(file, ProjectAssetLimits.MAX_BINARY_FILE_BYTES));
+        } catch (IOException | RuntimeException ignored) {
+            return Optional.empty();
+        }
     }
 }

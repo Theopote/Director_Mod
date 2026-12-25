@@ -94,10 +94,11 @@ final class ExportActorResources {
         resources.put(CustomModelLibrary.class, models);
         resources.put(AnimationAssetLibrary.class, animations);
         resources.put(AnimationLibrary.class, builtIns);
-        // Freeze skin / model-texture bytes so export is not affected by later shared edits.
+        // Freeze skin / model-texture bytes (project + shared disk) so export is stable.
         resources.put(
                 com.director.actor.asset.project.ProjectAssetBinaryBundle.class,
-                com.director.actor.asset.project.ProjectAssetBinaryBundle.captureLive());
+                com.director.actor.asset.project.ProjectAssetBinaryBundle.captureForExport(
+                        timeline, ActorRegistryManager.getInstance()));
         return resources;
     }
 }

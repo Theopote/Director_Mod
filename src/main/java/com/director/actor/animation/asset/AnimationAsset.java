@@ -25,7 +25,8 @@ public final class AnimationAsset {
     private final Map<String, BoneTrack> boneTracks = new LinkedHashMap<>();
     private final List<AnimationMarker> markers = new ArrayList<>();
     private final java.util.Set<Runnable> metadataListeners = new java.util.HashSet<>();
-    void addMetadataListener(Runnable listener) { metadataListeners.add(listener); }
+    /** Project overlay / persistence hooks (C.2.4): fires on name, purpose, duration, tracks. */
+    public void addMetadataListener(Runnable listener) { metadataListeners.add(listener); }
     void removeMetadataListener(Runnable listener) { metadataListeners.remove(listener); }
     private void metadataChanged() { metadataListeners.forEach(Runnable::run); }
 

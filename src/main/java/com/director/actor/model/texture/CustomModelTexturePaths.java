@@ -1,6 +1,7 @@
 package com.director.actor.model.texture;
 
 import com.director.actor.asset.project.ProjectAssetIntegrity;
+import com.director.actor.asset.project.ProjectAssetPathSafety;
 import com.director.actor.asset.project.ProjectAssetViews;
 import com.director.util.WorldIdentifier;
 
@@ -62,20 +63,24 @@ public final class CustomModelTexturePaths {
         if (save == null || projectKeys.isEmpty()) {
             return textures;
         }
-        Path cacheRoot = save.resolve("director").resolve(".project_texture_cache")
+        Path directorRoot = save.resolve("director");
+        Path cacheRoot = directorRoot.resolve(".project_texture_cache")
                 .resolve(DirectorRuntimeResourcePack.sanitize(modelId));
         for (String textureKey : projectKeys) {
+            // Preview/export path: Export freeze → project overlay (never write shared disk).
             byte[] bytes = ProjectAssetViews.findModelTextureBytes(modelId, textureKey).orElse(null);
             if (bytes == null) continue;
             try {
                 String hash = ProjectAssetIntegrity.sha256Hex(bytes);
-                Path file = cacheRoot.resolve(hash).resolve(textureKey + ".png");
+                Path file = cacheRoot.resolve(hash).resolve(
+                        DirectorRuntimeResourcePack.sanitize(textureKey) + ".png");
+                ProjectAssetPathSafety.requireInsideRoot(directorRoot, file);
                 if (!Files.isRegularFile(file) || Files.size(file) != bytes.length) {
                     Files.createDirectories(file.getParent());
                     Files.write(file, bytes);
                 }
                 textures.put(textureKey, file);
-            } catch (IOException ignored) {
+            } catch (IOException | RuntimeException ignored) {
                 // Fall through to world path if materialization fails.
             }
         }

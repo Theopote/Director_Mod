@@ -3,17 +3,13 @@ package com.director.actor.asset.project;
 import com.director.actor.ActorRegistry;
 import com.director.actor.animation.asset.AnimationAssetPersistence;
 import com.director.actor.model.CustomModelPersistence;
-import com.director.actor.model.texture.CustomModelTexturePaths;
 import com.director.actor.rig.skeleton.RigDefinitionPersistence;
 import com.director.timeline.model.TimelineModel;
-import com.director.util.WorldIdentifier;
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -84,7 +80,7 @@ public final class ProjectAssetSnapshotBuilder {
             }
         }
         return new BuildResult(
-                new ProjectAssetSnapshot(entries, files),
+                new ProjectAssetSnapshot(entries, files, ProjectAssetViews.captureSuppressed()),
                 closure,
                 List.copyOf(packDiagnoses),
                 System.nanoTime() - start);
@@ -92,7 +88,7 @@ public final class ProjectAssetSnapshotBuilder {
 
     /** Explicit empty snapshot (new project / no dependencies). */
     public static ProjectAssetSnapshot empty() {
-        return new ProjectAssetSnapshot(List.of(), Map.of());
+        return new ProjectAssetSnapshot(List.of(), Map.of(), List.of());
     }
 
     private static ProjectAssetSnapshot.AssetEntry jsonEntry(ProjectAssetRef ref, JsonObject payload) {
@@ -107,33 +103,10 @@ public final class ProjectAssetSnapshotBuilder {
             Map<String, byte[]> files,
             long binaryTotal) throws IOException {
         String relative = ProjectAssetPathSafety.requireSafeRelativePath(ref.id());
-        byte[] bytes = ProjectAssetViews.findSkinBytes(relative).orElse(null);
+        // PRE-01: save authority never consults export freeze.
+        byte[] bytes = ProjectAssetAuthority.findSkinBytesForSave(relative).orElse(null);
         if (bytes == null) {
-            Path world = WorldIdentifier.getWorldSavePath();
-            if (world == null) {
-                throw new IOException("无活动世界且工程快照无皮肤: " + relative);
-            }
-            Path directorRoot = world.resolve("director");
-            Path file = directorRoot.resolve(relative.replace('/', java.io.File.separatorChar)).normalize();
-            try {
-                ProjectAssetPathSafety.requireInsideRoot(directorRoot, file);
-                ProjectAssetPathSafety.rejectSymlinkEscape(file);
-            } catch (IllegalArgumentException | IOException security) {
-                throw new ProjectAssetPackException(
-                        ProjectAssetDiagnosis.security(ref, security.getMessage()), true, security);
-            }
-            if (!Files.isRegularFile(file)) {
-                throw new IOException("皮肤文件缺失: " + relative);
-            }
-            try {
-                bytes = ProjectAssetIntegrity.readBounded(file, ProjectAssetLimits.MAX_BINARY_FILE_BYTES);
-            } catch (IOException budget) {
-                if (budget.getMessage() != null && budget.getMessage().contains("上限")) {
-                    throw new ProjectAssetPackException(
-                            ProjectAssetDiagnosis.budget(ref, budget.getMessage()), true, budget);
-                }
-                throw budget;
-            }
+            throw new IOException("皮肤文件缺失: " + relative);
         }
         if (bytes.length > ProjectAssetLimits.MAX_BINARY_FILE_BYTES) {
             throw new ProjectAssetPackException(
@@ -165,38 +138,10 @@ public final class ProjectAssetSnapshotBuilder {
         }
         String modelId = id.substring(0, slash);
         String textureKey = id.substring(slash + 1);
-        byte[] bytes = ProjectAssetViews.findModelTextureBytes(modelId, textureKey).orElse(null);
+        // PRE-01: save authority never consults export freeze.
+        byte[] bytes = ProjectAssetAuthority.findModelTextureBytesForSave(modelId, textureKey).orElse(null);
         if (bytes == null) {
-            Map<String, Path> textures = CustomModelTexturePaths.loadFromWorld(modelId);
-            Path file = textures.get(textureKey);
-            if (file == null || !Files.isRegularFile(file)) {
-                Path root = CustomModelTexturePaths.worldTextureRoot(modelId);
-                if (root != null) {
-                    file = root.resolve(textureKey + ".png");
-                }
-            }
-            if (file == null || !Files.isRegularFile(file)) {
-                throw new IOException("模型贴图缺失: " + id);
-            }
-            Path root = CustomModelTexturePaths.worldTextureRoot(modelId);
-            try {
-                if (root != null) {
-                    ProjectAssetPathSafety.requireInsideRoot(root, file);
-                }
-                ProjectAssetPathSafety.rejectSymlinkEscape(file);
-            } catch (IllegalArgumentException | IOException security) {
-                throw new ProjectAssetPackException(
-                        ProjectAssetDiagnosis.security(ref, security.getMessage()), true, security);
-            }
-            try {
-                bytes = ProjectAssetIntegrity.readBounded(file, ProjectAssetLimits.MAX_BINARY_FILE_BYTES);
-            } catch (IOException budget) {
-                if (budget.getMessage() != null && budget.getMessage().contains("上限")) {
-                    throw new ProjectAssetPackException(
-                            ProjectAssetDiagnosis.budget(ref, budget.getMessage()), true, budget);
-                }
-                throw budget;
-            }
+            throw new IOException("模型贴图缺失: " + id);
         }
         if (bytes.length > ProjectAssetLimits.MAX_BINARY_FILE_BYTES) {
             throw new ProjectAssetPackException(

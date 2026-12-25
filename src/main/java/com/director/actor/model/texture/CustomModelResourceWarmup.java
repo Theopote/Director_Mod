@@ -54,7 +54,7 @@ public final class CustomModelResourceWarmup {
                 continue;
             }
             warmedModels++;
-            Map<String, Path> textures = CustomModelTexturePaths.loadFromWorld(model.id());
+            Map<String, Path> textures = CustomModelTexturePaths.loadEffective(model.id());
             int[] atlas = CustomModelAtlasDimensions.resolve(model.id(), textures);
             wroteAny |= CustomModelResourceService.buildForModel(
                     model,

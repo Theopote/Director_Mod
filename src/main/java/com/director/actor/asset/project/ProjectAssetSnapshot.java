@@ -13,22 +13,38 @@ public final class ProjectAssetSnapshot {
 
     private final List<AssetEntry> assets;
     private final Map<String, byte[]> filesByArchivePath;
+    /** Project-local suppressions (tombstones) so shared same-id assets stay hidden after reopen. */
+    private final List<ProjectAssetRef> suppressed;
     private final long contentRevision;
 
     public ProjectAssetSnapshot(List<AssetEntry> assets, Map<String, byte[]> filesByArchivePath) {
+        this(assets, filesByArchivePath, List.of());
+    }
+
+    public ProjectAssetSnapshot(
+            List<AssetEntry> assets,
+            Map<String, byte[]> filesByArchivePath,
+            List<ProjectAssetRef> suppressed) {
         this.assets = List.copyOf(assets == null ? List.of() : assets);
         this.filesByArchivePath = Map.copyOf(filesByArchivePath == null ? Map.of() : filesByArchivePath);
+        this.suppressed = List.copyOf(suppressed == null ? List.of() : suppressed);
         long rev = 17L;
         for (AssetEntry entry : this.assets) {
             rev = rev * 31 + Objects.hash(entry.kind(), entry.id(), entry.sha256(), entry.byteLength());
+        }
+        for (ProjectAssetRef ref : this.suppressed) {
+            rev = rev * 31 + ref.stableKey().hashCode();
         }
         this.contentRevision = rev;
     }
 
     public List<AssetEntry> assets() { return assets; }
     public Map<String, byte[]> filesByArchivePath() { return filesByArchivePath; }
+    public List<ProjectAssetRef> suppressed() { return suppressed; }
     public long contentRevision() { return contentRevision; }
-    public boolean isEmpty() { return assets.isEmpty() && filesByArchivePath.isEmpty(); }
+    public boolean isEmpty() {
+        return assets.isEmpty() && filesByArchivePath.isEmpty() && suppressed.isEmpty();
+    }
 
     public record AssetEntry(
             ProjectAssetKind kind,

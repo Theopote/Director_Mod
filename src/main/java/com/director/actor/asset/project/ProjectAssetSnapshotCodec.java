@@ -40,6 +40,16 @@ public final class ProjectAssetSnapshotCodec {
             assets.add(item);
         }
         root.add("assets", assets);
+        if (!snapshot.suppressed().isEmpty()) {
+            JsonArray suppressed = new JsonArray();
+            for (ProjectAssetRef ref : snapshot.suppressed()) {
+                JsonObject item = new JsonObject();
+                item.addProperty("kind", ref.kind().name());
+                item.addProperty("id", ref.id());
+                suppressed.add(item);
+            }
+            root.add("suppressed", suppressed);
+        }
         byte[] bytes = GSON.toJson(root).getBytes(StandardCharsets.UTF_8);
         if (bytes.length > ProjectAssetLimits.MAX_MANIFEST_BYTES) {
             throw new IllegalArgumentException("actor_assets.json 超过上限 "
@@ -195,7 +205,30 @@ public final class ProjectAssetSnapshotCodec {
         if (safeFiles.size() > ProjectAssetLimits.MAX_FILE_ENTRIES) {
             throw new IllegalArgumentException("actor_files 条目数超过上限 " + ProjectAssetLimits.MAX_FILE_ENTRIES);
         }
-        return new ProjectAssetSnapshot(entries, safeFiles);
+        List<ProjectAssetRef> suppressed = new ArrayList<>();
+        if (root.has("suppressed") && !root.get("suppressed").isJsonNull()) {
+            if (!root.get("suppressed").isJsonArray()) {
+                throw new IllegalArgumentException("suppressed 必须是数组");
+            }
+            Set<String> seenSuppressed = new LinkedHashSet<>();
+            for (JsonElement element : root.getAsJsonArray("suppressed")) {
+                if (!element.isJsonObject()) {
+                    throw new IllegalArgumentException("suppressed 条目必须是对象");
+                }
+                JsonObject item = element.getAsJsonObject();
+                ProjectAssetKind kind = ProjectAssetKind.valueOf(required(item, "kind").getAsString());
+                String id = required(item, "id").getAsString();
+                ProjectAssetRef ref = new ProjectAssetRef(kind, id);
+                if (!seenSuppressed.add(ref.stableKey())) {
+                    throw new IllegalArgumentException("重复 suppressed 条目: " + ref.stableKey());
+                }
+                if (seenKeys.contains(ref.stableKey())) {
+                    throw new IllegalArgumentException("suppressed 与 assets 冲突: " + ref.stableKey());
+                }
+                suppressed.add(ref);
+            }
+        }
+        return new ProjectAssetSnapshot(entries, safeFiles, suppressed);
     }
 
     public static String normalizeArchivePath(String path) {

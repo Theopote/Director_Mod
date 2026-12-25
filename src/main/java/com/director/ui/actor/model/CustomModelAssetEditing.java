@@ -79,7 +79,7 @@ public final class CustomModelAssetEditing {
                 null,
                 textureId,
                 faceUvs);
-        Map<String, Path> textures = CustomModelTexturePaths.loadFromWorld(model.id());
+        Map<String, Path> textures = CustomModelTexturePaths.loadEffective(model.id());
         int[] atlas = CustomModelAtlasDimensions.resolve(model.id(), textures);
         CustomModelResourceCache.getInstance().loadForCurrentWorld();
         String itemModelId = CustomModelItemModelResolver.resolve(
