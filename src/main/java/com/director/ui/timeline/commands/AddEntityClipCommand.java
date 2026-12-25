@@ -39,7 +39,10 @@ public class AddEntityClipCommand extends BaseTimelineCommand {
         }
 
         float length = Math.max(0.05f, entityClip.getEndTime() - entityClip.getStartTime());
-        float resolvedStart = track.resolveClipStartTime(entityClip.getStartTime(), length, null);
+        // Pass the new wrapper as exclude so actorRangesConflict can allow ACTION/RELATION/etc.
+        // to sit inside a Spawn; null exclude treated every clip as occupied and shoved prop
+        // events past the performance window (where they have no effect).
+        float resolvedStart = track.resolveClipStartTime(entityClip.getStartTime(), length, timelineClip);
         entityClip.setTimeRange(resolvedStart, resolvedStart + length);
         timelineClip.setTimeRange(resolvedStart, resolvedStart + length);
 

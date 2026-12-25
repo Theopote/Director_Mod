@@ -2730,6 +2730,7 @@
   "gui.director.actor.track.create_at_playhead": "Create a clip at the playhead",
   "gui.director.actor.track.brush_gesture": "Hold Alt and drag on the expanded Action row or on the actor’s action band.",
   "gui.director.actor.track.behavior_requires_spawn": "Move the playhead inside an active performance clip to add a behavior.",
+  "gui.director.actor.track.prop_requires_spawn": "Move the playhead inside an active performance clip to add a prop event (outside it has no effect).",
   "gui.director.actor.track.current_brush": "Current semantic-action brush: %s",
   "gui.director.actor.track.brush_unsupported": "This brush does not apply to this actor. Choose a supported action below.",
   "gui.director.actor.track.create_no_project": "No timeline project is open, so a clip cannot be created.",

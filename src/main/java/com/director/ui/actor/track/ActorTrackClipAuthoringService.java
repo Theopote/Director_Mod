@@ -2,15 +2,19 @@ package com.director.ui.actor.track;
 
 import com.director.core.DirectorServices;
 import com.director.actor.action.ActorActionType;
+import com.director.actor.prop.PropEventParameters;
 import com.director.i18n.DirectorLang;
 import com.director.timeline.model.TimelineModel;
 import com.director.timeline.model.TimelineTrack;
 import com.director.timeline.model.TrackType;
 import com.director.timeline.model.entity.ActorActionClip;
 import com.director.timeline.model.entity.ActorPoseClip;
+import com.director.timeline.model.entity.EntityActionClip;
 import com.director.timeline.model.entity.EntityClip;
 import com.director.timeline.model.entity.EntityLookAtClip;
+import com.director.timeline.model.entity.EntitySpawnClip;
 import com.director.timeline.model.entity.EntityStateClip;
+import com.director.ui.timeline.commands.AddEntityClipCommand;
 import com.director.ui.timeline.commands.StateChangeCommand;
 import com.director.ui.timeline.commands.TimelineCommandBridge;
 import com.director.timeline.model.entity.EntityTimelineClip;
@@ -21,6 +25,8 @@ public final class ActorTrackClipAuthoringService {
 
     private static final float DEFAULT_DURATION_SECONDS = 2.0f;
     private static final float DEFAULT_STATE_DURATION_SECONDS = 3.0f;
+    private static final float DEFAULT_PROP_EVENT_DURATION_SECONDS = 0.5f;
+    private static final float MIN_PROP_EVENT_DURATION_SECONDS = 0.05f;
     private static final String REFUSE_NO_PROJECT = "gui.director.actor.track.create_no_project";
     private static final String REFUSE_BUSY = "gui.director.actor.track.create_busy";
     private static final String REFUSE_NO_TRACK = "gui.director.actor.track.create_no_track";
@@ -32,6 +38,8 @@ public final class ActorTrackClipAuthoringService {
     private static final String REFUSE_OVERLAP = "gui.director.actor.track.create_action_overlap";
     private static final String REFUSE_REJECTED = "gui.director.actor.track.create_rejected";
     private static final String REFUSE_BAD_VALUES = "gui.director.actor.track.create_bad_values";
+    private static final String REFUSE_BEHAVIOR_REQUIRES_SPAWN = "gui.director.actor.track.behavior_requires_spawn";
+    private static final String REFUSE_PROP_REQUIRES_SPAWN = "gui.director.actor.track.prop_requires_spawn";
     private static final String NAME_LOOK_AT = "gui.director.properties.adapter.timeline.track.actor_clip_look_at";
     private static final String NAME_POSE = "gui.director.properties.adapter.timeline.track.actor_clip_pose";
     private static final String NAME_STATE = "gui.director.properties.adapter.timeline.track.actor_clip_state";
@@ -88,6 +96,57 @@ public final class ActorTrackClipAuthoringService {
         return null;
     }
 
+    /**
+     * Prop events only make sense while the actor is present: playhead must sit inside an active Spawn.
+     * Returns null when creation is allowed; otherwise a translation key.
+     */
+    public String propEventBlockReason(TimelineModel model, TimelineTrack timelineTrack) {
+        String blocked = creationBlockReason(model, timelineTrack);
+        if (blocked != null) return blocked;
+        if (activeSpawnAtPlayhead(model, timelineTrack) == null) return REFUSE_PROP_REQUIRES_SPAWN;
+        return null;
+    }
+
+    /**
+     * Creates a track-level prop event clipped to the active Spawn under the playhead.
+     * Outside that range the event would not affect the current appearance (sampler scopes by Spawn).
+     */
+    public EntityTimelineClip createPropEvent(TimelineModel model, TimelineTrack timelineTrack,
+                                              EntityActionClip.ActionType type) {
+        String blocked = propEventBlockReason(model, timelineTrack);
+        if (blocked != null) return refuse(blocked);
+        if (!PropEventParameters.supports(type)) return refuse(REFUSE_REJECTED);
+        EntitySpawnClip spawn = activeSpawnAtPlayhead(model, timelineTrack);
+        if (spawn == null) return refuse(REFUSE_PROP_REQUIRES_SPAWN);
+        float start = Math.max(0.0f, model.getCurrentTime());
+        // Match ActorTrack.findSpawnClipAt: presence includes the Spawn end instant.
+        if (!(start >= spawn.getStartTime() && start <= spawn.getEndTime())) return refuse(REFUSE_PROP_REQUIRES_SPAWN);
+        float end = Math.min(start + DEFAULT_PROP_EVENT_DURATION_SECONDS, spawn.getEndTime());
+        if (end - start < MIN_PROP_EVENT_DURATION_SECONDS - 1e-5f) return refuse(REFUSE_BAD_TIME);
+        EntityActionClip clip = new EntityActionClip(propEventClipName(type), start, end);
+        clip.setActionType(type);
+        clip.setParams(PropEventParameters.authoringDefaults(type));
+        TimelineCommandBridge.execute(new AddEntityClipCommand(model, timelineTrack, clip));
+        var wrapper = clip.getTimelineClip();
+        if (wrapper == null || !timelineTrack.getClips().contains(wrapper)) return refuse(REFUSE_REJECTED);
+        model.selectItem(wrapper, false);
+        lastCreatedInterval = clip;
+        lastRefusal = null;
+        return wrapper;
+    }
+
+    /** Focus a newly created track-level prop event in the property panel. */
+    public void focusCreatedPropEvent(TimelineModel model, EntityTimelineClip wrapper) {
+        if (!DirectorServices.isInitialized() || model == null || wrapper == null
+                || !(wrapper.getEntityClip() instanceof EntityActionClip action)
+                || !PropEventParameters.supports(action.getActionType())) return;
+        model.selectItem(wrapper, false);
+        DirectorServices.get().uiSelection().selectClip(action);
+        var context = com.director.ui.properties.PropertyContextService.get();
+        context.onTimelineSelectionChanged(wrapper);
+        context.clearActorInterval();
+    }
+
     private EntityTimelineClip refuse(String key) {
         lastRefusal = key;
         lastCreatedInterval = null;
@@ -130,7 +189,7 @@ public final class ActorTrackClipAuthoringService {
         var spawn = actorTrack.findSpawnClipAt(start);
         if (spawn == null || !actorTrack.isPresentAt(start) || spawn.getEndTime() <= start
                 || spawn.getTimelineClip() == null || !timelineTrack.getClips().contains(spawn.getTimelineClip()))
-            return refuse("gui.director.actor.track.behavior_requires_spawn");
+            return refuse(REFUSE_BEHAVIOR_REQUIRES_SPAWN);
         float end = Math.min(clip.getEndTime(), spawn.getEndTime());
         if (clip instanceof ActorActionClip && (end - start < .1f - 1e-5f
                 || actorTrack.hasActionOverlap(spawn, null, start, end)))
@@ -196,12 +255,39 @@ public final class ActorTrackClipAuthoringService {
     }
 
     private static EntityTimelineClip transformTarget(TimelineModel model, TimelineTrack track) {
+        var spawn = activeSpawnAtPlayhead(model, track);
+        return spawn != null ? spawn.getTimelineClip() : null;
+    }
+
+    private static EntitySpawnClip activeSpawnAtPlayhead(TimelineModel model, TimelineTrack track) {
+        if (model == null || track == null) return null;
         var payload = track.getActorTrackPayload();
         float time = model.getCurrentTime();
-        if (payload == null || !payload.isPresentAt(time)) return null;
+        if (payload == null || !Float.isFinite(time) || !payload.isPresentAt(time)) return null;
         var spawn = payload.findSpawnClipAt(time);
+        if (spawn == null) return null;
         var wrapper = spawn.getTimelineClip();
-        return wrapper != null && track.getClips().contains(wrapper) ? wrapper : null;
+        if (wrapper == null || !track.getClips().contains(wrapper)) return null;
+        if (!(time >= spawn.getStartTime() && time <= spawn.getEndTime())) return null;
+        return spawn;
+    }
+
+    private static String propEventClipName(EntityActionClip.ActionType type) {
+        String key = switch (type) {
+            case ATTACH_PROP -> DirectorLang.Timeline.DefaultNames.PROP_ATTACH;
+            case DETACH_PROP -> DirectorLang.Timeline.DefaultNames.PROP_DETACH;
+            case SWITCH_PROP -> DirectorLang.Timeline.DefaultNames.PROP_SWITCH;
+            case THROW_PROP -> DirectorLang.Timeline.DefaultNames.PROP_THROW;
+            default -> DirectorLang.Timeline.DefaultNames.ENTITY_ACTION;
+        };
+        String fallback = switch (type) {
+            case ATTACH_PROP -> "Attach Prop";
+            case DETACH_PROP -> "Detach Prop";
+            case SWITCH_PROP -> "Switch Prop";
+            case THROW_PROP -> "Throw Prop";
+            default -> "Action";
+        };
+        return clipName(key, fallback);
     }
 
     public boolean openTransformInspector(TimelineModel model, TimelineTrack track) {

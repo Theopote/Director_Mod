@@ -319,4 +319,29 @@ class ActorTrackClipAuthoringServiceTest {
         assertTrue(history.undo());
         assertEquals(1f, moving.getStartTime());
     }
+
+    @Test void propEventCreationRequiresActiveSpawnAndClampsToItsEnd() {
+        assertEquals("gui.director.actor.track.prop_requires_spawn",
+                service.propEventBlockReason(model, track));
+        assertNull(service.createPropEvent(model, track, EntityActionClip.ActionType.ATTACH_PROP));
+        assertEquals("gui.director.actor.track.prop_requires_spawn", service.lastRefusal());
+        assertTrue(track.getClips().isEmpty());
+
+        addSpawn(2, 3.2f);
+        assertNull(service.propEventBlockReason(model, track));
+        var wrapper = service.createPropEvent(model, track, EntityActionClip.ActionType.ATTACH_PROP);
+        assertNotNull(wrapper);
+        var clip = (EntityActionClip) wrapper.getEntityClip();
+        assertEquals(EntityActionClip.ActionType.ATTACH_PROP, clip.getActionType());
+        assertEquals(3f, clip.getStartTime(), 1e-5f);
+        assertEquals(3.2f, clip.getEndTime(), 1e-5f); // clamped to spawn end
+        assertEquals("iron_pickaxe", clip.getParams().get("propId"));
+        assertEquals(2, track.getClips().size());
+        assertTrue(history.undo());
+        assertEquals(1, track.getClips().size());
+
+        model.setCurrentTime(3.18f);
+        assertNull(service.createPropEvent(model, track, EntityActionClip.ActionType.DETACH_PROP));
+        assertEquals("gui.director.actor.track.create_bad_time", service.lastRefusal());
+    }
 }

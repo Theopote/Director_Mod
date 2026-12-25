@@ -39,7 +39,6 @@ import com.director.timeline.model.camera.path.OrbitPathClip;
 import com.director.actor.ActorCapabilities;
 import com.director.actor.ActorRegistryManager;
 import com.director.actor.action.ActorActionType;
-import com.director.actor.prop.PropEventParameters;
 import com.director.i18n.ActorPropertyAdapterI18n;
 import com.director.timeline.model.entity.EntityActionClip;
 import com.director.timeline.model.entity.ActorRelationClip;
@@ -834,7 +833,9 @@ public class TimelineContextMenuFactory {
             case ACTOR -> {
                 var authoring = ActorTrackClipAuthoringService.getInstance();
                 String blockKey = authoring.creationBlockReason(model, track);
-                String block = blockKey == null ? null : com.director.i18n.ActorPropertyAdapterI18n.tr(blockKey);
+                String block = blockKey == null ? null : ActorPropertyAdapterI18n.tr(blockKey);
+                String propBlockKey = authoring.propEventBlockReason(model, track);
+                String propBlock = propBlockKey == null ? null : ActorPropertyAdapterI18n.tr(propBlockKey);
                 builder
                         .item(tr(DirectorLang.Timeline.ContextMenu.ENTITY_TRANSFORM),
                                 () -> authoring.openTransformInspector(model, track),
@@ -881,13 +882,13 @@ public class TimelineContextMenuFactory {
                                     createAuthoredActorClip(track, ActorTrackClipKind.POSE), null, block)
                             .submenu(tr(DirectorLang.Timeline.ContextMenu.PROP_EVENT_SUBMENU), propMenu -> propMenu
                                 .item(tr(DirectorLang.Timeline.ContextMenu.PROP_ATTACH),
-                                        () -> addPropEventClip(track, EntityActionClip.ActionType.ATTACH_PROP), null, block)
+                                        () -> addPropEventClip(track, EntityActionClip.ActionType.ATTACH_PROP), null, propBlock)
                                 .item(tr(DirectorLang.Timeline.ContextMenu.PROP_DETACH),
-                                        () -> addPropEventClip(track, EntityActionClip.ActionType.DETACH_PROP), null, block)
+                                        () -> addPropEventClip(track, EntityActionClip.ActionType.DETACH_PROP), null, propBlock)
                                 .item(tr(DirectorLang.Timeline.ContextMenu.PROP_SWITCH),
-                                        () -> addPropEventClip(track, EntityActionClip.ActionType.SWITCH_PROP), null, block)
+                                        () -> addPropEventClip(track, EntityActionClip.ActionType.SWITCH_PROP), null, propBlock)
                                 .item(tr(DirectorLang.Timeline.ContextMenu.PROP_THROW),
-                                        () -> addPropEventClip(track, EntityActionClip.ActionType.THROW_PROP), null, block)
+                                        () -> addPropEventClip(track, EntityActionClip.ActionType.THROW_PROP), null, propBlock)
                             )
                             .item(tr(DirectorLang.Timeline.ContextMenu.ENTITY_STATE), () ->
                                     createAuthoredActorClip(track, ActorTrackClipKind.STATE), null, block)
@@ -1039,18 +1040,13 @@ public class TimelineContextMenuFactory {
 
     private void addPropEventClip(TimelineTrack track, EntityActionClip.ActionType type) {
         if (track == null || type == null) return;
-        float currentTime = model.getCurrentTime();
-        String name = switch (type) {
-            case ATTACH_PROP -> tr(DirectorLang.Timeline.DefaultNames.PROP_ATTACH);
-            case DETACH_PROP -> tr(DirectorLang.Timeline.DefaultNames.PROP_DETACH);
-            case SWITCH_PROP -> tr(DirectorLang.Timeline.DefaultNames.PROP_SWITCH);
-            case THROW_PROP -> tr(DirectorLang.Timeline.DefaultNames.PROP_THROW);
-            default -> tr(DirectorLang.Timeline.DefaultNames.ENTITY_ACTION);
-        };
-        EntityActionClip clip = new EntityActionClip(name, currentTime, currentTime + 0.5f);
-        clip.setActionType(type);
-        clip.setParams(PropEventParameters.authoringDefaults(type));
-        addEntityClip(track, clip);
+        var service = ActorTrackClipAuthoringService.getInstance();
+        var wrapper = service.createPropEvent(model, track, type);
+        if (wrapper == null) {
+            notifyActorClipRefusal(service.lastRefusal());
+            return;
+        }
+        service.focusCreatedPropEvent(model, wrapper);
     }
 
     private void addEntityClip(TimelineTrack track, EntityClip clip) {

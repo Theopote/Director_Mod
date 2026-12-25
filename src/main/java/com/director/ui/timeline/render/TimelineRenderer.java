@@ -662,7 +662,8 @@ public class TimelineRenderer {
                 }
             }
 
-            boolean canAddProp = blockReason == null;
+            String propBlockReason = service.propEventBlockReason(model, track);
+            boolean canAddProp = propBlockReason == null;
             if (ImGui.beginMenu(DirectorI18n.translate(DirectorLang.Timeline.ContextMenu.PROP_EVENT_SUBMENU), canAddProp)) {
                 addQuickPropEvent(track, com.director.timeline.model.entity.EntityActionClip.ActionType.ATTACH_PROP,
                         DirectorLang.Timeline.ContextMenu.PROP_ATTACH);
@@ -675,9 +676,10 @@ public class TimelineRenderer {
                 ImGui.endMenu();
             }
 
-            if (!canAddBehavior) {
+            if (!canAddBehavior || !canAddProp) {
                 ImGui.separator();
-                String hintKey = blockReason != null ? blockReason : "gui.director.timeline.actor_quick_add.require_spawn";
+                String hintKey = blockReason != null ? blockReason
+                        : (propBlockReason != null ? propBlockReason : "gui.director.timeline.actor_quick_add.require_spawn");
                 ImGui.textDisabled(DirectorI18n.translate(hintKey));
             }
 
@@ -705,26 +707,14 @@ public class TimelineRenderer {
                                    com.director.timeline.model.entity.EntityActionClip.ActionType type,
                                    String labelKey) {
         if (!ImGui.menuItem(DirectorI18n.translate(labelKey))) return;
-        float t = model.getCurrentTime();
-        String name = switch (type) {
-            case ATTACH_PROP -> DirectorI18n.translate(DirectorLang.Timeline.DefaultNames.PROP_ATTACH);
-            case DETACH_PROP -> DirectorI18n.translate(DirectorLang.Timeline.DefaultNames.PROP_DETACH);
-            case SWITCH_PROP -> DirectorI18n.translate(DirectorLang.Timeline.DefaultNames.PROP_SWITCH);
-            case THROW_PROP -> DirectorI18n.translate(DirectorLang.Timeline.DefaultNames.PROP_THROW);
-            default -> DirectorI18n.translate(DirectorLang.Timeline.DefaultNames.ENTITY_ACTION);
-        };
-        var clip = new com.director.timeline.model.entity.EntityActionClip(name, t, t + 0.5f);
-        clip.setActionType(type);
-        clip.setParams(com.director.actor.prop.PropEventParameters.authoringDefaults(type));
-        com.director.ui.timeline.commands.TimelineCommandBridge.execute(
-                new com.director.ui.timeline.commands.AddEntityClipCommand(model, track, clip));
-        var wrapper = clip.getTimelineClip();
-        if (com.director.core.DirectorServices.isInitialized() && wrapper != null
-                && track.getClips().contains(wrapper)) {
-            model.selectItem(wrapper, false);
-            com.director.core.DirectorServices.get().uiSelection().selectClip(clip);
+        var service = com.director.ui.actor.track.ActorTrackClipAuthoringService.getInstance();
+        var wrapper = service.createPropEvent(model, track, type);
+        if (wrapper == null) {
+            quickAddFeedback = service.lastRefusal();
+            return;
         }
         setActorRowExpanded(track, true);
+        service.focusCreatedPropEvent(model, wrapper);
         ImGui.closeCurrentPopup();
     }
 
