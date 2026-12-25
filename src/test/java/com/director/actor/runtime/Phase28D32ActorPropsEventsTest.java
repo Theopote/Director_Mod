@@ -88,6 +88,12 @@ class Phase28D32ActorPropsEventsTest {
         payload.addClip(spawnB);
         track.addClip(new EntityTimelineClip(spawnB, 0));
         attach(2f, "stone", "MAIN_HAND");
+        // Spawn B has its own attach — must not inherit Spawn A's stone without it.
+        var attachB = new EntityActionClip("AttachB", 21f, 21.1f);
+        attachB.setActionType(EntityActionClip.ActionType.ATTACH_PROP);
+        attachB.setParams(Map.of("slot", "MAIN_HAND", "propId", "dirt"));
+        payload.addClip(attachB);
+        track.addClip(new EntityTimelineClip(attachB, 0));
         // Other actor track
         var other = new Actor("Other", ActorType.PLAYER);
         registry.registerActor(other);
@@ -105,9 +111,28 @@ class Phase28D32ActorPropsEventsTest {
         payload2.addClip(c2);
         track2.addClip(new EntityTimelineClip(c2, 0));
         assertEquals("stone", sample(3f).held().get(ActorPropSlot.MAIN_HAND).propId());
+        assertTrue(sample(15f).held().isEmpty(), "gap between spawns must clear held props");
+        assertEquals("dirt", sample(23f).held().get(ActorPropSlot.MAIN_HAND).propId(),
+                "Spawn B must use its own attach, not inherit Spawn A stone");
+        assertFalse(sample(23f).held().get(ActorPropSlot.MAIN_HAND).propId().equals("stone"));
         var otherSnap = ActorPropTimelineSampler.sample(payload2, 3f, at -> new Vec3d(0, 0, 0));
         assertEquals("dirt", otherSnap.held().get(ActorPropSlot.OFF_HAND).propId());
         assertFalse(otherSnap.held().containsKey(ActorPropSlot.MAIN_HAND));
+        // Mute other track must not clear this track's props
+        track2.setMuted(true);
+        assertEquals("stone", sample(3f).held().get(ActorPropSlot.MAIN_HAND).propId());
+    }
+
+    @Test
+    void t03b_secondSpawnDoesNotInheritFirstSpawnAttachWithoutOwnEvent() {
+        var spawnB = new EntitySpawnClip("SpawnB", 20f, 30f);
+        payload.addClip(spawnB);
+        track.addClip(new EntityTimelineClip(spawnB, 0));
+        attach(2f, "stone", "MAIN_HAND");
+        assertFalse(sample(3f).held().isEmpty());
+        assertTrue(sample(15f).held().isEmpty());
+        assertTrue(sample(23f).held().isEmpty(),
+                "second appearance without attach must start empty (no cross-spawn leak)");
     }
 
     @Test
@@ -214,30 +239,47 @@ class Phase28D32ActorPropsEventsTest {
     }
 
     @Test
-    void t11_t12_bothHandsGripCanChangeArmsOrReportSatisfied() {
+    void t11_t12_bothHandsGripConvergesOnReachableTarget() {
         var pose = new RigPose(ArticulatedPlayerRig.DEFINITION);
-        var grip = new ActorGripSettings(true, 1f, 0.2f, 0, 0, -0.2f, 0, 0, 0, 1, 0);
-        var att = new ActorPropTimelineSampler.Attachment("stone", 0, 0.4f, 0.5f, 0, 0, 0, 1f, null, grip);
-        var beforeR = pose.localTransform(
-                ArticulatedPlayerRig.DEFINITION.requireBoneIndex(HumanoidRig.RIGHT_ARM)).rotation();
-        var beforeL = pose.localTransform(
-                ArticulatedPlayerRig.DEFINITION.requireBoneIndex(HumanoidRig.LEFT_ARM)).rotation();
+        // Reachable body-anchored target used by production grip tests.
+        var grip = new ActorGripSettings(true, 1f, -.25f, 0, 0, .25f, 0, 0, 0, -1, -1);
+        var att = new ActorPropTimelineSampler.Attachment("stone", 0, .15f, .35f, 0, 0, 0, 1f, "FIXED", grip);
+        int head = ArticulatedPlayerRig.DEFINITION.requireBoneIndex(HumanoidRig.HEAD);
+        int rightLeg = ArticulatedPlayerRig.DEFINITION.requireBoneIndex(HumanoidRig.RIGHT_LEG);
+        var beforeHead = pose.localTransform(head).toMatrix();
+        var beforeLeg = pose.localTransform(rightLeg).toMatrix();
+        var world0 = ActorWorldPoseEvaluator.resolve(pose, new Vector3f(), new Vector3f(), new Vector3f(1), true);
+        var socket = ActorPropSocketResolver.gripSocket(world0, true, new Vector3f(0, .15f, .35f), new Vector3f()).orElseThrow();
+        float errBefore = handError(world0, true, socket, grip);
         var result = ActorHandGripConstraint.applyWithStatus(pose, new Vector3f(), new Vector3f(),
                 new Vector3f(1, 1, 1), true, att);
-        assertTrue(result.applied() || "solve_no_improve".equals(result.reason())
-                || "invalid_target".equals(result.reason()),
-                "grip must return a concrete reason: " + result.reason());
-        if ("applied".equals(result.reason()) || result.reason().startsWith("partial")) {
-            float dotR = Math.abs(beforeR.dot(result.pose().localTransform(
-                    ArticulatedPlayerRig.DEFINITION.requireBoneIndex(HumanoidRig.RIGHT_ARM)).rotation()));
-            float dotL = Math.abs(beforeL.dot(result.pose().localTransform(
-                    ArticulatedPlayerRig.DEFINITION.requireBoneIndex(HumanoidRig.LEFT_ARM)).rotation()));
-            assertTrue(dotR < 0.9999f || dotL < 0.9999f, "applied grip must change at least one arm");
+        assertTrue(result.applied(), "reachable grip must apply, got " + result.reason());
+        assertTrue("applied".equals(result.reason()) || result.reason().startsWith("partial")
+                || "already_satisfied".equals(result.reason()), result.reason());
+        if (!"already_satisfied".equals(result.reason())) {
+            var world1 = ActorWorldPoseEvaluator.resolve(result.pose(), new Vector3f(), new Vector3f(), new Vector3f(1), true);
+            float errAfter = handError(world1, true, socket, grip);
+            assertTrue(errAfter < errBefore * 0.25f, "hands must approach targets; before=" + errBefore + " after=" + errAfter);
         }
-        if ("already_satisfied".equals(result.reason())) {
-            assertTrue(result.applied());
-            assertEquals(1f, result.weight(), 1e-5f);
-        }
+        assertTrue(beforeHead.equals(result.pose().localTransform(head).toMatrix(), 1e-6f));
+        assertTrue(beforeLeg.equals(result.pose().localTransform(rightLeg).toMatrix(), 1e-6f));
+        // Zero weight: full pose unchanged
+        var zeroAtt = new ActorPropTimelineSampler.Attachment("stone", 0, .15f, .35f, 0, 0, 0, 1f, "FIXED",
+                new ActorGripSettings(true, 0f, -.25f, 0, 0, .25f, 0, 0, 0, -1, -1));
+        var zero = ActorHandGripConstraint.applyWithStatus(pose, new Vector3f(), new Vector3f(),
+                new Vector3f(1, 1, 1), true, zeroAtt);
+        assertFalse(zero.applied());
+        assertEquals("disabled", zero.reason());
+    }
+
+    private static float handError(com.director.actor.rig.skeleton.RigWorldPose world, boolean player,
+                                   org.joml.Matrix4f prop, ActorGripSettings grip) {
+        var right = ActorPropSocketResolver.resolve(world, player, ActorPropSlot.MAIN_HAND, new Vector3f(), new Vector3f())
+                .orElseThrow().getTranslation(new Vector3f());
+        var left = ActorPropSocketResolver.resolve(world, player, ActorPropSlot.OFF_HAND, new Vector3f(), new Vector3f())
+                .orElseThrow().getTranslation(new Vector3f());
+        return right.distanceSquared(prop.transformPosition(grip.right()))
+                + left.distanceSquared(prop.transformPosition(grip.left()));
     }
 
     @Test

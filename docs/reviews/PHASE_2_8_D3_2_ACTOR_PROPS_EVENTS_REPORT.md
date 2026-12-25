@@ -148,28 +148,28 @@ Walk/Wave/Attack + 道具：沿用既有混合引擎；本轮不新增专用求�
 
 套件：`Phase28D32LookAtPreTest` + `Phase28D32ActorPropsEventsTest` + D.3.1/D.2 收紧。
 
-| ID | 内容 | 等级 |
+| ID | 内容 | 等级（D.4-PRE-05 修正） |
 |---|---|---|
 | PRE-01 | fade 包络 × 强度；持久化缺省 0 | BEHAVIOR |
 | PRE-02 | CAMERA 注入样本；无自由相机回退 | BEHAVIOR |
 | PRE-03 | bodyApplied 需有效 yaw；保留 pitch/roll | BEHAVIOR |
 | PRE-04 | 零强度姿态不变；乱序 Seek 强度一致 | BEHAVIOR |
-| T01/T02 | 道具随 ATTACH 出现；静音/删除清空 | BEHAVIOR |
-| T03/T04 | 多 Spawn / 多演员隔离 | BEHAVIOR |
-| T05 | Runtime dispose 清理 | BEHAVIOR |
-| T06/T07 | 手部 socket 随世界平移/缩放 | BEHAVIOR |
-| T08/T09 | 非人形 / NaN 安全 empty | BEHAVIOR |
-| T10/T13/T14 | 不支持骨架；零权重不变姿 | BEHAVIOR |
-| T11/T12 | 双手握持改臂或具体 reason | BEHAVIOR |
-| T18/T19 | 道具参数 DTO 往返 | BEHAVIOR |
-| T20–T23 | 事件 id 稳定；Seek/反向不重复 collect | BEHAVIOR |
-| T24 | 同时 ATTACH+DETACH → 空 | BEHAVIOR |
-| T25 | Replay 回退确定性 | BEHAVIOR |
-| T26 | 诊断不改姿态 | BEHAVIOR |
+| T01/T02 | 道具事件静音、删除 | **PARTIAL** |
+| T03/T04 | 多 Spawn 采样（含间隙与第二次出场）+ 多演员；跨 Spawn 泄漏已在 D.4-PRE 修复 | **BEHAVIOR**（修正后） |
+| T05 | 单独 `Runtime.dispose` | **PARTIAL** |
+| T06/T07 | 世界变换使挂点位移 | **PARTIAL** |
+| T08/T09 | 缺失骨骼及非法偏移 | BEHAVIOR |
+| T10/T13/T14 | 不支持骨架；零权重 | BEHAVIOR |
+| T11/T12 | 可达目标收敛；无关骨不变（D.4-PRE 收紧） | **BEHAVIOR**（修正后） |
+| T18/T19 | DTO 往返（非 Undo/Redo） | **PARTIAL** |
+| T20–T23 | 原仅 collect；运行时分发见 D.4-PRE `samplePlayback` | **PARTIAL** → D.4 **BEHAVIOR** |
+| T24 | 同时 ATTACH+DETACH 排序 | BEHAVIOR |
+| T25 | 重新采样确定性 | **PARTIAL** |
+| T26 | 禁用握持时单骨不变 | **PARTIAL** |
 | T15–T17 动作组合 | 既有 D.2 / LookAt 套件 | PARTIAL / 既有 BEHAVIOR |
 | 导出取消恢复 / 真机粒子 | — | MANUAL_REQUIRED |
 
-已删除恒真断言（含 `gazeApplied \|\| !gazeApplied`、T24 恒真 OR）。
+已删除恒真断言。D.4-PRE 起不以测试数量作为主要衡量指标。
 
 ---
 

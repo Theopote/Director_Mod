@@ -61,9 +61,11 @@ public final class ActorHandGripConstraint {
                 new Vector3f(attachment.x(), attachment.y(), attachment.z()),
                 new Vector3f(attachment.rx(), attachment.ry(), attachment.rz())).orElse(null);
         if (socket == null) return false;
-        float thr = 1e-4f;
+        // World-space threshold scales with actor size so large/small actors don't false-fail.
+        float scaleMag = java.lang.Math.max(scale.x, java.lang.Math.max(scale.y, scale.z));
+        if (!Float.isFinite(scaleMag) || scaleMag <= 0f) scaleMag = 1f;
+        float thr = 1e-4f * scaleMag * scaleMag;
         for (boolean main : new boolean[]{true, false}) {
-            String arm = main ? HumanoidRig.RIGHT_ARM : HumanoidRig.LEFT_ARM;
             var target = socket.transformPosition((main ? settings.right() : settings.left()).mul(attachment.scale()));
             var slot = main ? ActorPropSlot.MAIN_HAND : ActorPropSlot.OFF_HAND;
             var hand = ActorPropSocketResolver.resolve(world, player, slot, new Vector3f(), new Vector3f())

@@ -61,8 +61,10 @@ public final class ActorRelationClipPropertyAdapter implements IPropertyAdapter<
         UITheme.title(getAdapterName());
 
         if (Card.begin("actor_relation_clip.section_basic", ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.SECTION_BASIC))) {
-            PropertyRow.value("时间范围", String.format(java.util.Locale.ROOT, "%.2fs → %.2fs", clip.getStartTime(), clip.getEndTime()));
-            PropertyRow.value("持续时长", String.format(java.util.Locale.ROOT, "%.2fs", clip.getLength()));
+            PropertyRow.value(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.TIME_RANGE),
+                    String.format(java.util.Locale.ROOT, "%.2fs → %.2fs", clip.getStartTime(), clip.getEndTime()));
+            PropertyRow.value(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.DURATION),
+                    String.format(java.util.Locale.ROOT, "%.2fs", clip.getLength()));
         }
         Card.end();
 
@@ -219,7 +221,9 @@ public final class ActorRelationClipPropertyAdapter implements IPropertyAdapter<
             }
 
             if (clip.getTargetActorId() != null && findActorById(actors, clip.getTargetActorId()) == null) {
-                ImGui.textDisabled("目标演员缺失 (" + clip.getTargetActorId().toString().substring(0, 8) + ")");
+                ImGui.textColored(1f, 0.55f, 0.2f, 1f, ActorPropertyAdapterI18n.tr(
+                        "gui.director.properties.adapter.actor.relation.target_missing",
+                        clip.getTargetActorId().toString().substring(0, 8)));
             }
         }
         Card.end();

@@ -72,18 +72,25 @@ public final class ActorPropTimelineSampler {
     }
     private static Map<ActorPropSlot,Attachment> heldAt(ActorTrack track,float time,boolean historical) {
         if(!Float.isFinite(time) || time<0) return Map.of();
+        // Off-stage: no held props. Presence-window scoping prevents Spawn A attach leaking into Spawn B.
+        if (!com.director.timeline.playback.entity.ActorEventSources.present(track, time)) return Map.of();
         var compiled=eventsUpTo(track,time);if(compiled==null) return Map.of();
-        var replay=historical?new Replay():compiled.replay;
-        replay.advance(compiled.events,time);
+        var scoped = eventsInCurrentPresence(track, time, compiled.events);
+        // Never reuse the cached forward replay for scoped windows — prior-spawn state must not carry over.
+        var replay = new Replay();
+        replay.advance(scoped, time);
         return Collections.unmodifiableMap(new EnumMap<>(replay.held));
     }
     public static Snapshot sampleTransforms(ActorTrack track, float time, LaunchTransform launchTransform,
             java.util.function.BiConsumer<Float,ActorDiagnosticReason> diagnostic) {
         if (!Float.isFinite(time) || time < 0) return new Snapshot(Map.of(),List.of());
+        if (!com.director.timeline.playback.entity.ActorEventSources.present(track, time))
+            return new Snapshot(Map.of(),List.of());
         var compiled = eventsUpTo(track, time);
         if (compiled == null) return new Snapshot(Map.of(),List.of());
-        var state = compiled.replay;
-        state.advance(compiled.events, time);
+        var scoped = eventsInCurrentPresence(track, time, compiled.events);
+        var state = new Replay();
+        state.advance(scoped, time);
         var held=Collections.unmodifiableMap(new EnumMap<>(state.held));
         for (var issue : state.issues) diagnostic.accept(issue.time(),issue.reason());
         var flights = new ArrayList<Flight>();
@@ -103,6 +110,26 @@ public final class ActorPropTimelineSampler {
             flights.add(new Flight(event.id,slot,attachment,position,transform));
         }
         return new Snapshot(held,List.copyOf(flights));
+    }
+    /**
+     * Prop ownership is scoped to the active Spawn presence window.
+     * Independent ATTACH/DETACH/THROW clips and embedded animation prop events that started in an
+     * earlier appearance do not leak into a later Spawn; authors place new attach events per appearance.
+     */
+    private static List<Event> eventsInCurrentPresence(ActorTrack track, float time, List<Event> events) {
+        if (events == null || events.isEmpty()) return List.of();
+        var spawn = track.findSpawnClipAt(time);
+        if (spawn == null) {
+            // Unbound / no spawn clip: keep absolute timeline semantics for asset preview.
+            return events;
+        }
+        float start = spawn.getStartTime();
+        float end = spawn.getEndTime();
+        var scoped = new ArrayList<Event>(events.size());
+        for (var event : events) {
+            if (event.time + 1e-5f >= start && event.time - 1e-5f <= end) scoped.add(event);
+        }
+        return List.copyOf(scoped);
     }
     private record Thrown(Event event, ActorPropSlot slot, Attachment attachment) {}
     private record Issue(float time, ActorDiagnosticReason reason) {}
