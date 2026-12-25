@@ -14,6 +14,9 @@ import java.util.Locale;
  * Never re-evaluates poses; only formats already-captured {@link ActorPoseFeedback}.
  */
 public final class ActorControlAttribution {
+    /** Below this speed, path gait is considered stopped — no gait-conflict tip. */
+    static final float GAIT_SPEED_EPS = 0.05f;
+
     private ActorControlAttribution() {}
 
     public static String rootLabel(EntitySample.RootControl root) {
@@ -49,7 +52,9 @@ public final class ActorControlAttribution {
         if (motion != null && motion.rootControl() == EntitySample.RootControl.RELATION) {
             tips.add(ActorPropertyAdapterI18n.tr("gui.director.actor.control.tip.root_relation"));
         }
-        if (motion != null && motion.routeId() != null && fullBodyPresetOverridesGait(feedback)) {
+        if (motion != null && motion.routeId() != null
+                && Float.isFinite(motion.speed()) && motion.speed() > GAIT_SPEED_EPS
+                && fullBodyPresetOverridesGait(feedback)) {
             tips.add(ActorPropertyAdapterI18n.tr("gui.director.actor.control.tip.preset_over_gait"));
         }
         if (feedback.gazeApplied()) {
@@ -61,21 +66,33 @@ public final class ActorControlAttribution {
         return tips;
     }
 
-    /** True when a PRESET stage applied OVERRIDE at full weight on all bones (likely covers gait limbs). */
+    /**
+     * True only when an OVERRIDE preset at near-full weight actually covers <b>both</b> legs
+     * (rotation), which would fight path gait. Upper-body Wave (arm only) must return false.
+     * ADDITIVE / partial weight / empty channels never count as full gait override.
+     */
     static boolean fullBodyPresetOverridesGait(ActorPoseFeedback feedback) {
-        if (feedback.coordination() == null) return false;
+        if (feedback == null || feedback.coordination() == null) return false;
         for (var stage : feedback.coordination().stages()) {
             if (stage.kind() != ActorPoseStage.Kind.PRESET && stage.kind() != ActorPoseStage.Kind.SECONDARY_PRESET)
                 continue;
             if (stage.state() != ActorPoseStage.State.APPLIED) continue;
             if (stage.detailCode() != ActorPoseStage.Detail.OVERRIDE) continue;
             if (!(stage.weight() >= 0.999f)) continue;
-            boolean armsOrLegs = stage.channels().stream().anyMatch(ch ->
-                    HumanoidRig.LEFT_LEG.equals(ch.bone()) || HumanoidRig.RIGHT_LEG.equals(ch.bone())
-                            || HumanoidRig.LEFT_ARM.equals(ch.bone()) || HumanoidRig.RIGHT_ARM.equals(ch.bone()));
-            if (armsOrLegs) return true;
+            if (coversBothLegs(stage)) return true;
         }
         return false;
+    }
+
+    /** Both left and right leg rotation channels authored under this OVERRIDE stage. */
+    static boolean coversBothLegs(ActorPoseStage stage) {
+        boolean left = false, right = false;
+        for (var ch : stage.channels()) {
+            if (ch.channel() != RigPose.ROTATION) continue;
+            if (HumanoidRig.LEFT_LEG.equals(ch.bone()) || "left_shin".equals(ch.bone())) left = true;
+            if (HumanoidRig.RIGHT_LEG.equals(ch.bone()) || "right_shin".equals(ch.bone())) right = true;
+        }
+        return left && right;
     }
 
     public static String channelLabel(int channel) {

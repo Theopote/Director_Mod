@@ -21,6 +21,8 @@ public final class ActorSpawnPresetPropertyUI {
     private static final imgui.type.ImString pickerSearch = new imgui.type.ImString(128);
     private static final java.util.Deque<String> recentPresets = new java.util.ArrayDeque<>();
     private static final int MAX_RECENT_PRESETS = 5;
+    /** null = all categories. Creator-facing filter for the primary preset combo. */
+    private static com.director.actor.animation.ActorPresetCategory pickerCategory;
 
     private static void rememberRecent(String animationId) {
         if (animationId == null || animationId.isBlank()) return;
@@ -185,6 +187,7 @@ public final class ActorSpawnPresetPropertyUI {
                     try {
                         ImGui.setNextItemWidth(-1f);
                         ImGui.inputTextWithHint("##primaryPresetSearch", presetText("search"), pickerSearch);
+                        renderCategoryFilter();
                         String query = pickerSearch.get().trim().toLowerCase(Locale.ROOT);
                         if (ImGui.selectable(presetText("none") + "##clearPrimary", binding == null) && binding != null) {
                             binding = null;
@@ -192,7 +195,7 @@ public final class ActorSpawnPresetPropertyUI {
                             secondaryDowngradeNoticeVisible = false;
                             gesture.requestCommit();
                         }
-                        if (query.isEmpty() && !recentPresets.isEmpty()) {
+                        if (query.isEmpty() && pickerCategory == null && !recentPresets.isEmpty()) {
                             ImGui.separator();
                             ImGui.textDisabled(presetText("recent"));
                             for (String recentId : recentPresets) {
@@ -209,13 +212,13 @@ public final class ActorSpawnPresetPropertyUI {
                             }
                             ImGui.separator();
                         }
-                        for (var entry : catalog) {
-                            if (entry.isPose() || !entry.compatible() || entry.id().equals(draft.getBoneAnimationId())) continue;
-                            if (!query.isEmpty() && !entry.name().toLowerCase(Locale.ROOT).contains(query)
-                                    && !entry.id().toLowerCase(Locale.ROOT).contains(query)) continue;
+                        var filtered = catalogCache.filter(catalog, query, null, null, pickerCategory, true, draft.getBoneAnimationId());
+                        for (var entry : filtered) {
+                            if (entry.isPose()) continue;
                             boolean selected = binding != null && entry.id().equals(binding.animationId());
+                            String label = entry.name() + " · " + categoryLabel(entry.category());
                             var candidate = ActorPresetBinding.select(entry.id(), binding, rig);
-                            if (ImGui.selectable(entry.name() + " · " + entry.purpose().label() + "##" + entry.id(), selected) && !selected) {
+                            if (ImGui.selectable(label + "##" + entry.id(), selected) && !selected) {
                                 binding = candidate;
                                 primaryComboChanged = true;
                                 rememberRecent(entry.id());
@@ -245,11 +248,7 @@ public final class ActorSpawnPresetPropertyUI {
                 boolean changed;
                 boolean primaryControlsChanged = false;
                 var model=com.director.core.DirectorServices.get().containerTimeline().getTimelineModel();
-                var liveFeedback = com.director.actor.runtime.ActorRuntimeController.getInstance()
-                        .poseFeedback(model, actor == null ? null : actor.getActorId());
-                for (String tip : com.director.actor.runtime.ActorControlAttribution.tipsForSpawn(liveFeedback)) {
-                    ImGui.textWrapped(tip);
-                }
+                renderLiveControlTips(source, payload, model, actor);
                 var playback=playbackQuery.sample(payload,model.getCurrentTime());
                 boolean distanceClock= com.director.actor.runtime.ActorPresetClock.followsDistance(binding.animationId(), playback);
                 if(distanceClock) ImGui.textWrapped(presetText("distance_clock"));
@@ -270,24 +269,24 @@ public final class ActorSpawnPresetPropertyUI {
                 primaryControlsChanged|=changed;gesture.observe("presetWeight",changed);
                 var mode=new ImInt(blend.mode().ordinal());
                 float[] fades={blend.fadeIn(),blend.fadeOut()};
+                float fadeLimit=Math.max(0.05f, draft.getLength());
+                float[] fadeIn={fades[0]};
+                changed=ImGui.sliderFloat(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.blend.fade_in")+"##presetFadeIn", fadeIn, 0f, fadeLimit, "%.2f s");
+                if(com.director.ui.properties.NumericFieldReset.apply(fadeIn, 0f)) changed=true;
+                com.director.ui.properties.NumericFieldReset.hover("Fade-in / fade-out durations in seconds (clamped to clip duration).", "0");
+                if(changed && Float.isFinite(fadeIn[0])) fades[0]=fadeIn[0];
+                primaryControlsChanged|=changed;gesture.observe("presetFadeIn",changed);
+                float[] fadeOut={fades[1]};
+                changed=ImGui.sliderFloat(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.blend.fade_out")+"##presetFadeOut", fadeOut, 0f, fadeLimit, "%.2f s");
+                if(com.director.ui.properties.NumericFieldReset.apply(fadeOut, 0f)) changed=true;
+                com.director.ui.properties.NumericFieldReset.hover("Fade-in / fade-out durations in seconds (clamped to clip duration).", "0");
+                if(changed && Float.isFinite(fadeOut[0])) fades[1]=fadeOut[0];
+                primaryControlsChanged|=changed;gesture.observe("presetFadeOut",changed);
                 int channels=blend.channels();
                 if(ImGui.treeNode(presetText("advanced") + "##presetAdvancedBlend")) {
                     changed=ImGui.combo(presetText("blend"),mode,new String[]{presetText("override"),presetText("additive")});
                     if(ImGui.isItemHovered()) ImGui.setTooltip("OVERRIDE replaces lower layers; ADDITIVE adds delta on top.");
                     primaryControlsChanged|=changed;gesture.observe("presetMode",changed);
-                    float fadeLimit=Math.max(0.05f, draft.getLength());
-                    float[] fadeIn={fades[0]};
-                    changed=ImGui.sliderFloat(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.blend.fade_in")+"##presetFadeIn", fadeIn, 0f, fadeLimit, "%.2f s");
-                    if(com.director.ui.properties.NumericFieldReset.apply(fadeIn, 0f)) changed=true;
-                    com.director.ui.properties.NumericFieldReset.hover("Fade-in / fade-out durations in seconds (clamped to clip duration).", "0");
-                    if(changed && Float.isFinite(fadeIn[0])) fades[0]=fadeIn[0];
-                    primaryControlsChanged|=changed;gesture.observe("presetFadeIn",changed);
-                    float[] fadeOut={fades[1]};
-                    changed=ImGui.sliderFloat(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.blend.fade_out")+"##presetFadeOut", fadeOut, 0f, fadeLimit, "%.2f s");
-                    if(com.director.ui.properties.NumericFieldReset.apply(fadeOut, 0f)) changed=true;
-                    com.director.ui.properties.NumericFieldReset.hover("Fade-in / fade-out durations in seconds (clamped to clip duration).", "0");
-                    if(changed && Float.isFinite(fadeOut[0])) fades[1]=fadeOut[0];
-                    primaryControlsChanged|=changed;gesture.observe("presetFadeOut",changed);
                     ImGui.textDisabled(presetText("fade_hint"));
                     int[] bits={RigPose.TRANSLATION,RigPose.ROTATION,RigPose.SCALE};
                     String[] labels={presetText("translation"),presetText("rotation"),presetText("scale")};
@@ -373,6 +372,25 @@ public final class ActorSpawnPresetPropertyUI {
 
     private static String presetText(String key, Object... args) {
         return com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.preset." + key, args);
+    }
+
+    private static String categoryLabel(com.director.actor.animation.ActorPresetCategory category) {
+        if (category == null) return presetText("category_all");
+        return com.director.i18n.ActorPropertyAdapterI18n.tr(category.i18nKey());
+    }
+
+    private static void renderCategoryFilter() {
+        if (ImGui.smallButton((pickerCategory == null ? "[" : "") + presetText("category_all")
+                + (pickerCategory == null ? "]" : "") + "##catAll")) {
+            pickerCategory = null;
+        }
+        for (var cat : com.director.actor.animation.ActorPresetCategory.values()) {
+            ImGui.sameLine();
+            boolean active = pickerCategory == cat;
+            if (ImGui.smallButton((active ? "[" : "") + categoryLabel(cat) + (active ? "]" : "") + "##cat" + cat.name())) {
+                pickerCategory = active ? null : cat;
+            }
+        }
     }
 
     private static void renderSecondary(EntitySpawnClip draft, ActorClipInspectorGesture gesture,
@@ -463,5 +481,32 @@ public final class ActorSpawnPresetPropertyUI {
                 }
             }
         } finally { ImGui.treePop(); }
+    }
+
+    /**
+     * Live tips only when the playhead's spawn matches the clip being edited.
+     * Same actor id with multiple spawns must not leak another clip's feedback.
+     */
+    static void renderLiveControlTips(EntitySpawnClip source, ActorTrack payload,
+                                      com.director.timeline.model.TimelineModel model,
+                                      com.director.actor.Actor actor) {
+        if (model == null || payload == null || actor == null) {
+            ImGui.textDisabled(presetText("feedback_unavailable"));
+            return;
+        }
+        EntitySpawnClip atPlayhead = payload.findSpawnClipAt(model.getCurrentTime());
+        if (atPlayhead == null || !java.util.Objects.equals(atPlayhead.getId(), source.getId())) {
+            ImGui.textDisabled(presetText("feedback_playhead_elsewhere"));
+            return;
+        }
+        var liveFeedback = com.director.actor.runtime.ActorRuntimeController.getInstance()
+                .poseFeedback(model, actor.getActorId());
+        if (liveFeedback == null) {
+            ImGui.textDisabled(presetText("feedback_unavailable"));
+            return;
+        }
+        for (String tip : com.director.actor.runtime.ActorControlAttribution.tipsForSpawn(liveFeedback)) {
+            ImGui.textWrapped(tip);
+        }
     }
 }

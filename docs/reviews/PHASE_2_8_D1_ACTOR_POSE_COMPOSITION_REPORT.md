@@ -61,14 +61,15 @@
 | ID | 内容 | 等级 |
 |---|---|---|
 | T01 | 路径 → rootControl ROUTE | BEHAVIOR |
+| T01b | Wave 上肢不触发全身步态冲突提示（D.2-PRE 补强） | BEHAVIOR |
 | T02 | 不相交 OVERRIDE 不冲突 | CONTRACT |
 | T03 | OVERRIDE+ADDITIVE 不冲突 | CONTRACT |
 | T04/T05 | 部分权重 / 零权重 DISABLED | CONTRACT |
-| T07 | LookAt 头通道标签 | BEHAVIOR |
-| T08 | Grip 臂通道标签 | BEHAVIOR |
+| T07 | LookAt 头通道标签（归因契约；真机注视见 D.2） | CONTRACT |
+| T08 | Grip 臂通道标签（归因契约；真实求解见 D.2 T05） | CONTRACT |
 | T09 | 关系提升 rootControl | BEHAVIOR |
 | T10 | 降级仅用户交互；被动不改 | BEHAVIOR |
-| T12 | 加载冲突降级语义 | CONTRACT |
+| T12 | 真实 `entityClipToDTO`/`FromDTO` 加载冲突降级（D.2-PRE） | BEHAVIOR |
 | T13/T14 | 快速姿态采样 + 屏蔽标志 | BEHAVIOR |
 | T17 | Transform 覆盖路径 | BEHAVIOR |
 | T21/T24 | 诊断只读不脏 | CONTRACT |

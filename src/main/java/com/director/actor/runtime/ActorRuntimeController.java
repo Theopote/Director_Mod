@@ -1153,11 +1153,14 @@ public final class ActorRuntimeController {
                 var grip=held.get(ActorPropSlot.BOTH_HANDS);
                 if(grip!=null && grip.grip().enabled() && grip.grip().weight() > 0f) {
                     gazeFrame.markProcessed();
-                    preview.setFinalRigPose(ActorHandGripConstraint.apply(preview.getFinalRigPose(),
+                    var gripResult = ActorHandGripConstraint.applyWithStatus(preview.getFinalRigPose(),
                         new org.joml.Vector3f((float)entity.getX(),(float)entity.getY(),(float)entity.getZ()),
-                        preview.getActorRootRotation(),preview.getActorTransformScale(),entity instanceof com.director.actor.preview.PreviewPlayerActorEntity,grip));
+                        preview.getActorRootRotation(),preview.getActorTransformScale(),
+                        entity instanceof com.director.actor.preview.PreviewPlayerActorEntity, grip);
+                    preview.setFinalRigPose(gripResult.pose());
                     if (poseFeedback != null) {
-                        poseFeedback = poseFeedback.withGrip("道具握持已生效", true, Math.clamp(grip.grip().weight(), 0f, 1f));
+                        poseFeedback = poseFeedback.withGrip(gripFeedbackMessage(gripResult),
+                                gripResult.applied(), gripResult.weight());
                     }
                 } else if (poseFeedback != null && poseFeedback.gripApplied()) {
                     poseFeedback = poseFeedback.withGrip("道具握持未启用", false, 0f);
@@ -1561,6 +1564,20 @@ public final class ActorRuntimeController {
      */
     private static float lerp(float a, float b, float t) {
         return a + (b - a) * Math.clamp(t, 0f, 1f);
+    }
+
+    /** Maps grip solve outcome to feedback copy — request ≠ applied. */
+    static String gripFeedbackMessage(ActorHandGripConstraint.ApplyResult result) {
+        if (result == null) return "道具握持未启用";
+        return switch (result.reason()) {
+            case "applied" -> "道具握持已生效";
+            case "partial" -> "道具握持部分生效";
+            case "unsupported_rig" -> "当前骨架不支持道具握持";
+            case "invalid_target" -> "道具握持目标无效";
+            case "solve_no_improve" -> "道具握持求解未改变姿态";
+            case "disabled", "missing_input" -> "道具握持未启用";
+            default -> result.applied() ? "道具握持已生效" : "道具握持未生效";
+        };
     }
 }
 

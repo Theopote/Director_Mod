@@ -1,0 +1,59 @@
+package com.director.actor.animation;
+
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Creator-facing preset categories (usage intent), not internal {@link AnimationData.Purpose} codes.
+ * Unmapped custom project assets fall under {@link #CUSTOM}.
+ */
+public enum ActorPresetCategory {
+    MOVEMENT,
+    COMMUNICATION,
+    POSE,
+    WORK,
+    PERFORMANCE,
+    CUSTOM;
+
+    private static final Map<String, ActorPresetCategory> BY_ID = Map.ofEntries(
+            Map.entry("walk", MOVEMENT),
+            Map.entry("run", MOVEMENT),
+            Map.entry("wave", COMMUNICATION),
+            Map.entry("point", COMMUNICATION),
+            Map.entry("nod", COMMUNICATION),
+            Map.entry("shake_head", COMMUNICATION),
+            Map.entry("idle", POSE),
+            Map.entry("sit", POSE),
+            Map.entry("meditate", POSE),
+            Map.entry("hold_item_idle", POSE),
+            Map.entry("attack", WORK),
+            Map.entry("carry", WORK),
+            Map.entry("throw_prepare", WORK),
+            Map.entry("dance", PERFORMANCE),
+            Map.entry("celebrate", PERFORMANCE),
+            Map.entry("bow", PERFORMANCE),
+            Map.entry("jump", PERFORMANCE),
+            Map.entry("cheer", PERFORMANCE),
+            Map.entry("graze", PERFORMANCE),
+            Map.entry("roar", PERFORMANCE)
+    );
+
+    /** Stable ids that are intentionally not exposed as spawn presets (static poses for gallery). */
+    public static final Set<String> STATIC_POSE_IDS = Set.of("idle", "sit", "meditate", "hold_item_idle");
+
+    public static ActorPresetCategory of(String animationId, AnimationData.Purpose purpose,
+                                         boolean projectAsset) {
+        if (animationId == null) return CUSTOM;
+        var mapped = BY_ID.get(animationId.toLowerCase(Locale.ROOT));
+        if (mapped != null) return mapped;
+        if (projectAsset) return CUSTOM;
+        if (purpose == AnimationData.Purpose.LOCOMOTION) return MOVEMENT;
+        if (purpose == AnimationData.Purpose.STATIC_POSE) return POSE;
+        return PERFORMANCE;
+    }
+
+    public String i18nKey() {
+        return "gui.director.actor.preset.category." + name().toLowerCase(Locale.ROOT);
+    }
+}

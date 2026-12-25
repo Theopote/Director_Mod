@@ -12,9 +12,13 @@ public final class ActorAnimationCatalog {
     public enum Source { PROJECT, BUILTIN }
     public record Entry(String id,String name,String rigName,AnimationData.Purpose purpose,Source source,boolean compatible) {
         public boolean isPose() { return purpose == AnimationData.Purpose.STATIC_POSE; }
+        public ActorPresetCategory category() {
+            return ActorPresetCategory.of(id, purpose, source == Source.PROJECT);
+        }
         public boolean matches(String query) {
             String text=query==null?"":query.strip().toLowerCase(Locale.ROOT);
-            return text.isEmpty() || (name+" "+id+" "+rigName+" "+purpose.label()).toLowerCase(Locale.ROOT).contains(text);
+            return text.isEmpty() || (name+" "+id+" "+rigName+" "+purpose.label()+" "+category().name())
+                    .toLowerCase(Locale.ROOT).contains(text);
         }
     }
     private ActorAnimationCatalog() {}
@@ -30,6 +34,7 @@ public final class ActorAnimationCatalog {
         private String query, excluded;
         private Source source;
         private AnimationData.Purpose purpose;
+        private ActorPresetCategory category;
         private boolean compatible;
 
         public List<Entry> entries(AnimationAssetLibrary library,AnimationLibrary builtins,Actor actor) {
@@ -46,12 +51,17 @@ public final class ActorAnimationCatalog {
         }
         public List<Entry> filter(List<Entry> entries,String query,Source source,AnimationData.Purpose purpose,
                                   boolean compatibleOnly,String excludedId) {
+            return filter(entries, query, source, purpose, null, compatibleOnly, excludedId);
+        }
+        public List<Entry> filter(List<Entry> entries,String query,Source source,AnimationData.Purpose purpose,
+                                  ActorPresetCategory category, boolean compatibleOnly,String excludedId) {
             if(filtered==null || filteredInput!=entries || !Objects.equals(this.query,query)
-                    || this.source!=source || this.purpose!=purpose || compatible!=compatibleOnly
+                    || this.source!=source || this.purpose!=purpose || this.category!=category
+                    || compatible!=compatibleOnly
                     || !Objects.equals(excluded,excludedId)) {
-                filtered=ActorAnimationCatalog.filter(entries,query,source,purpose,compatibleOnly,excludedId);
+                filtered=ActorAnimationCatalog.filter(entries,query,source,purpose,category,compatibleOnly,excludedId);
                 filteredInput=entries; this.query=query; this.source=source; this.purpose=purpose;
-                compatible=compatibleOnly; excluded=excludedId;
+                this.category=category; compatible=compatibleOnly; excluded=excludedId;
             }
             return filtered;
         }
@@ -69,8 +79,15 @@ public final class ActorAnimationCatalog {
     }
     public static List<Entry> filter(List<Entry> entries,String query,Source source,AnimationData.Purpose purpose,
                                      boolean compatibleOnly,String excludedId) {
+        return filter(entries, query, source, purpose, null, compatibleOnly, excludedId);
+    }
+
+    public static List<Entry> filter(List<Entry> entries,String query,Source source,AnimationData.Purpose purpose,
+                                     ActorPresetCategory category, boolean compatibleOnly,String excludedId) {
         return entries.stream().filter(e->e.matches(query) && (source==null || e.source()==source)
-                && (purpose==null || e.purpose()==purpose) && (!compatibleOnly || e.compatible())
+                && (purpose==null || e.purpose()==purpose)
+                && (category==null || e.category()==category)
+                && (!compatibleOnly || e.compatible())
                 && !Objects.equals(e.id(),excludedId)).toList();
     }
 }

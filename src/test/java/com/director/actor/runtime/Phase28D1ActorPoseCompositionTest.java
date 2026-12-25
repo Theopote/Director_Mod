@@ -224,17 +224,32 @@ class Phase28D1ActorPoseCompositionTest {
 
     @Test
     void t12_loadConflictDowngradesSecondaryInsteadOfDropping() {
-        var primary = overrideAll("walk", 1f);
-        var secondary = overrideAll("wave", 0.8f);
-        assertTrue(secondary.conflictsWith(primary));
-        // Mirror persistence helper semantics.
-        var blend = secondary.blend();
-        var downgraded = new ActorPresetBinding(secondary.animationId(), secondary.loop(), secondary.speed(),
-                new PoseBlendSettings(PoseLayer.BlendMode.ADDITIVE, Math.min(0.5f, blend.weight()),
-                        blend.channels(), blend.allBones(), blend.boneIds(), blend.fadeIn(), blend.fadeOut()));
-        assertFalse(downgraded.conflictsWith(primary));
-        assertEquals("wave", downgraded.animationId());
-        assertEquals(0.5f, downgraded.blend().weight(), 1e-6f);
+        spawn.setPreset(overrideAll("walk", 1f));
+        spawn.setSecondaryPreset(overrideAll("wave", 0.8f));
+        assertTrue(spawn.getSecondaryPreset().conflictsWith(spawn.getPreset()));
+        var dto = com.director.timeline.persistence.TimelineModelPersistence.entityClipToDTO(spawn);
+        var restored = (EntitySpawnClip) com.director.timeline.persistence.TimelineModelPersistence.entityClipFromDTO(dto);
+        assertNotNull(restored.getSecondaryPreset(), "secondary must not be dropped on load");
+        assertEquals("wave", restored.getSecondaryPreset().animationId());
+        assertEquals(PoseLayer.BlendMode.ADDITIVE, restored.getSecondaryPreset().blend().mode());
+        assertEquals(0.5f, restored.getSecondaryPreset().blend().weight(), 1e-6f);
+        assertFalse(restored.getLoadWarnings().isEmpty());
+    }
+
+    @Test
+    void t01b_waveArmDoesNotFullBodyOverrideGaitTip() {
+        var route = new ActorRouteClip("Path", 1f, 9f);
+        route.setWaypoints(List.of(new Vector3f(0, 0, 0), new Vector3f(20, 0, 0)));
+        assertTrue(ActorRouteMotionParams.setOnceSourceDuration(route, 8f));
+        payload.addClip(route);
+        track.addClip(new EntityTimelineClip(route, 0));
+        spawn.setPreset(overrideBones("wave", Set.of("body", "right_arm"), 1f));
+        var sample = sampleAt(5f);
+        var evaluated = evaluate(sample);
+        var feedback = new ActorPoseFeedback(5, 1, java.util.Map.of(), List.of(), "x", false, 0f,
+                new ActorCoordinationFeedback(ActorCoordinationFeedback.Motion.capture(sample),
+                        "wave", false, evaluated.stages()));
+        assertFalse(ActorControlAttribution.fullBodyPresetOverridesGait(feedback));
     }
 
     @Test
