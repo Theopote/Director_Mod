@@ -101,8 +101,12 @@ public final class ActorRelationClipPropertyAdapter implements IPropertyAdapter<
             if (showDistance) {
                 float[] distance = {clip.getDistance()};
                 PropertyRow.field(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Relation.DISTANCE));
-                if (ImGui.sliderFloat("##relationDistance",
-                        distance, ActorRelationClip.MIN_DISTANCE, ActorRelationClip.MAX_DISTANCE, "%.2f")) {
+                boolean distChanged = ImGui.dragFloat("##relationDistance",
+                        distance, 0.1f, ActorRelationClip.MIN_DISTANCE, ActorRelationClip.MAX_DISTANCE, "%.2f m");
+                if (com.director.ui.properties.NumericFieldReset.apply(distance, 2.0f)) distChanged = true;
+                com.director.ui.properties.NumericFieldReset.hover(
+                        ActorPropertyAdapterI18n.tr("gui.director.properties.adapter.actor.relation.distance_tip"), "2.0 m");
+                if (distChanged) {
                     clip.setDistance(Math.clamp(distance[0], ActorRelationClip.MIN_DISTANCE, ActorRelationClip.MAX_DISTANCE));
                     changed = true;
                 }
@@ -113,8 +117,12 @@ public final class ActorRelationClipPropertyAdapter implements IPropertyAdapter<
             if (showAngle) {
                 float[] angle = {clip.getAngle()};
                 PropertyRow.field(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Relation.ANGLE));
-                if (ImGui.dragFloat("##relationAngle",
-                        angle, 1.0f, ActorRelationClip.MIN_ANGLE, ActorRelationClip.MAX_ANGLE, "%.1f")) {
+                boolean angleChanged = ImGui.dragFloat("##relationAngle",
+                        angle, 1.0f, ActorRelationClip.MIN_ANGLE, ActorRelationClip.MAX_ANGLE, "%.1f°");
+                if (com.director.ui.properties.NumericFieldReset.apply(angle, 0.0f)) angleChanged = true;
+                com.director.ui.properties.NumericFieldReset.hover(
+                        ActorPropertyAdapterI18n.tr("gui.director.properties.adapter.actor.relation.angle_tip"), "0°");
+                if (angleChanged) {
                     clip.setAngle(Math.clamp(angle[0], ActorRelationClip.MIN_ANGLE, ActorRelationClip.MAX_ANGLE));
                     changed = true;
                 }
@@ -126,7 +134,10 @@ public final class ActorRelationClipPropertyAdapter implements IPropertyAdapter<
                 float[] speed = {clip.getAngularSpeed()};
                 PropertyRow.field(ActorPropertyAdapterI18n.tr("gui.director.actor.behavior.angular_speed"));
                 boolean speedChanged = ImGui.dragFloat("##relationAngularSpeed",
-                        speed, 1.0f, ActorRelationClip.MIN_ANGULAR_SPEED, ActorRelationClip.MAX_ANGULAR_SPEED, "%.1f /s");
+                        speed, 1.0f, ActorRelationClip.MIN_ANGULAR_SPEED, ActorRelationClip.MAX_ANGULAR_SPEED, "%.1f°/s");
+                if (com.director.ui.properties.NumericFieldReset.apply(speed, 30.0f)) speedChanged = true;
+                com.director.ui.properties.NumericFieldReset.hover(
+                        ActorPropertyAdapterI18n.tr("gui.director.properties.adapter.actor.relation.angular_speed_tip"), "30°/s");
                 if (speedChanged) {
                     clip.setAngularSpeed(Math.clamp(speed[0], ActorRelationClip.MIN_ANGULAR_SPEED, ActorRelationClip.MAX_ANGULAR_SPEED));
                 }
@@ -136,8 +147,12 @@ public final class ActorRelationClipPropertyAdapter implements IPropertyAdapter<
             if (showHeight) {
                 float[] height = {clip.getHeightOffset()};
                 PropertyRow.field(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Relation.HEIGHT_OFFSET));
-                if (ImGui.dragFloat("##relationHeight",
-                        height, 0.1f, ActorRelationClip.MIN_HEIGHT_OFFSET, ActorRelationClip.MAX_HEIGHT_OFFSET, "%.2f")) {
+                boolean heightChanged = ImGui.dragFloat("##relationHeight",
+                        height, 0.1f, ActorRelationClip.MIN_HEIGHT_OFFSET, ActorRelationClip.MAX_HEIGHT_OFFSET, "%.2f m");
+                if (com.director.ui.properties.NumericFieldReset.apply(height, 0.0f)) heightChanged = true;
+                com.director.ui.properties.NumericFieldReset.hover(
+                        ActorPropertyAdapterI18n.tr("gui.director.properties.adapter.actor.relation.height_tip"), "0 m");
+                if (heightChanged) {
                     clip.setHeightOffset(Math.clamp(height[0], ActorRelationClip.MIN_HEIGHT_OFFSET, ActorRelationClip.MAX_HEIGHT_OFFSET));
                     changed = true;
                 }
@@ -209,6 +224,7 @@ public final class ActorRelationClipPropertyAdapter implements IPropertyAdapter<
         }
         Card.end();
 
+        com.director.ui.properties.actor.ActorRuntimeDiagnosticsUI.render(source);
         gesture.end();
         return false;
     }

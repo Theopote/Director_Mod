@@ -64,7 +64,8 @@ public final class ActorClipPropertyEditSession {
                     || !Float.isFinite(angle) || angle < ActorRelationClip.MIN_ANGLE || angle > ActorRelationClip.MAX_ANGLE
                     || !Float.isFinite(angularSpeed) || angularSpeed < ActorRelationClip.MIN_ANGULAR_SPEED || angularSpeed > ActorRelationClip.MAX_ANGULAR_SPEED
                     || !Float.isFinite(height) || height < ActorRelationClip.MIN_HEIGHT_OFFSET || height > ActorRelationClip.MAX_HEIGHT_OFFSET)
-                throw new IllegalArgumentException("关系参数无效");
+                throw new IllegalArgumentException(com.director.i18n.ActorPropertyAdapterI18n.tr(
+                        "gui.director.properties.adapter.actor.relation.invalid_parameters"));
         }
     }
     private record Event(EntityActionClip.ActionType type, boolean once, Map<String,Object> params) implements State {

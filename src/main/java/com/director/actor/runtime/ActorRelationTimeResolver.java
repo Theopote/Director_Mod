@@ -47,7 +47,9 @@ public final class ActorRelationTimeResolver {
                 invalid = "angularSpeed=" + sample.relationAngularSpeed;
             else if (!Float.isFinite(sample.relationLocalTime)) invalid = "localTime=" + sample.relationLocalTime;
             if (invalid != null) {
-                diagnostic.accept(actor, "关系参数无效（" + invalid + "），已使用自身轨道位置");
+                String key = "gui.director.actor.diagnostics.relation_invalid_fallback";
+                String translated = com.director.i18n.ActorPropertyAdapterI18n.tr(key, invalid);
+                diagnostic.accept(actor, translated.contains(invalid) ? translated : translated + " (" + invalid + ")");
                 return;
             }
             var target=source.apply(sample.relationTargetActorId,time);

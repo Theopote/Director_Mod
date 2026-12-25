@@ -320,6 +320,8 @@ public final class ActorSpawnPresetPropertyUI {
                     if (reconcileSecondaryAgainstPrimary(draft, next, true)) {
                         secondaryDowngradeNoticeVisible = true;
                         gesture.requestCommit();
+                    } else {
+                        secondaryDowngradeNoticeVisible = false;
                     }
                 }
                 float time=com.director.core.DirectorServices.get().containerTimeline().getTimelineModel().getCurrentTime();

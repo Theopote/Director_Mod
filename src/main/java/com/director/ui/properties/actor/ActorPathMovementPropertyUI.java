@@ -15,33 +15,16 @@ public final class ActorPathMovementPropertyUI {
     private static String error = "";
     private ActorPathMovementPropertyUI() {}
     private static String tr(String key) { return ActorPropertyAdapterI18n.tr("gui.director.actor.path_movement." + key); }
-    /** Route facts for the transform tool. Authoring stays on the track and route pages. */
-    public static void renderSummary(UUID actorId) {
-        var model = DirectorServices.get().containerTimeline().getTimelineModel();
-        if (!Card.begin("actorPathSummary", tr("header"), true)) { Card.end(); return; }
-        try {
-            com.director.timeline.model.TimelineTrack owner;
-            try {
-                owner = model == null ? null
-                        : com.director.ui.actor.pose.ActorAnimationAssetEditing.resolveActorTrack(model, actorId);
-            } catch (IllegalArgumentException unavailable) {
-                ImGui.textWrapped(unavailable.getMessage());
-                return;
-            }
-            if (model != null && owner != null) renderMovementSummary(model, owner);
-            else ImGui.textWrapped(tr("place_first"));
-        } finally {
-            Card.end();
-        }
-    }
-    public static void render(UUID actorId) { render(actorId, null); }
-    public static void render(UUID actorId, String title) {
+    public static void render(UUID actorId) { render(actorId, null, "actorPathMovement"); }
+    public static void render(UUID actorId, String title) { render(actorId, title, "actorPathMovement"); }
+    public static void render(UUID actorId, String title, String cardId) {
         var model = DirectorServices.get().containerTimeline().getTimelineModel();
         if (!java.util.Objects.equals(actor, actorId) || scope != model) {
             actor = actorId; scope = model; path = null; error = "";
         }
         String heading = title == null || title.isBlank() ? tr("header") : title;
-        if (!Card.begin("actorPathMovement", heading, true)) { Card.end(); return; }
+        String resolvedCardId = cardId == null || cardId.isBlank() ? "actorPathMovement" : cardId;
+        if (!Card.begin(resolvedCardId, heading, true)) { Card.end(); return; }
         try {
             com.director.timeline.model.TimelineTrack owner;
             try {owner=model==null?null:com.director.ui.actor.pose.ActorAnimationAssetEditing.resolveActorTrack(model,actorId);}

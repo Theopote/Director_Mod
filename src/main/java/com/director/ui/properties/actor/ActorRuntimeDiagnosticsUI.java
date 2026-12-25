@@ -15,7 +15,7 @@ public final class ActorRuntimeDiagnosticsUI {
         if (!Card.begin("clipDiagnostics", tr("title"), false)) { Card.end(); return; }
         try {
             if(!clip.getLoadWarnings().isEmpty()) {
-                ImGui.textWrapped("加载时已恢复此片段的部分混合参数：");
+                ImGui.textWrapped(tr("load_warnings_header"));
                 for(var warning:clip.getLoadWarnings()) ImGui.textWrapped(warning);
             }
             if(clip.getTimelineClip()==null || clip.getTimelineClip().getParentTrack()==null) return;
