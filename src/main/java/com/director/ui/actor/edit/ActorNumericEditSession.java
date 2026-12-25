@@ -162,6 +162,10 @@ public final class ActorNumericEditSession {
                 preview.setHeadYaw(rot.x);
                 preview.lastYaw = rot.x;
                 preview.lastPitch = rot.y;
+                if (preview instanceof net.minecraft.entity.LivingEntity living) {
+                    living.lastBodyYaw = rot.x;
+                    living.lastHeadYaw = rot.x;
+                }
             }
             if (scaleChanged || kind == Kind.SCALE || kind == Kind.TRANSFORM) {
                 com.director.actor.preview.ActorPreviewManager.getInstance().setRootScale(preview, scale);

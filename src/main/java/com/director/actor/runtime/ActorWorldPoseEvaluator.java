@@ -20,7 +20,10 @@ public final class ActorWorldPoseEvaluator {
      * Pure custom cuboid hosts keep world axes.
      */
     public static boolean usesLivingGazeAxes(Actor actor, Entity entity) {
-        if (actor != null && actor.getCustomModelId() != null && !actor.getCustomModelId().isBlank()) return false;
+        if (actor != null && (actor.getType() == ActorType.CUSTOM
+                || (actor.getCustomModelId() != null && !actor.getCustomModelId().isBlank()))) {
+            return false;
+        }
         return entity instanceof PreviewPlayerActorEntity || entity instanceof LivingEntity;
     }
 

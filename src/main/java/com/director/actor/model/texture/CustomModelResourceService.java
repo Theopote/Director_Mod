@@ -73,6 +73,9 @@ public final class CustomModelResourceService {
                 continue;
             }
             Path textureFile = extractedTextures.get(cuboid.textureId());
+            if (textureFile == null) {
+                textureFile = extractedTextures.get(DirectorRuntimeResourcePack.sanitize(cuboid.textureId()));
+            }
             if (textureFile == null || !Files.isRegularFile(textureFile)) {
                 LOGGER.warn("[CustomModelResourceService] 缺少贴图文件 textureId={} model={}",
                         cuboid.textureId(), model.id());
@@ -83,12 +86,16 @@ public final class CustomModelResourceService {
                 CustomModelResourceCache.CacheEntry entry = cache.resolve(
                         cuboid, model.id(), cuboid.textureId(), textureHash, atlasWidth, atlasHeight);
                 wroteAny |= ensureRuntimeTexture(textureFile, model.id(), cuboid.textureId());
-                if (CustomModelResourceCache.hasRuntimeArtifacts(entry)) {
-                    generatedModels.add(Identifier.of("director", "custom_model_piece/" + entry.pieceKey()));
+                String savedPieceKey = extractPieceKey(cuboid.itemModelId());
+                String targetPieceKey = savedPieceKey != null ? savedPieceKey : entry.pieceKey();
+                boolean keyMatchesCache = targetPieceKey.equals(entry.pieceKey());
+                boolean targetArtifactsExist = hasRuntimeArtifacts(targetPieceKey);
+                if (keyMatchesCache && targetArtifactsExist) {
+                    generatedModels.add(Identifier.of("director", "custom_model_piece/" + targetPieceKey));
                     continue;
                 }
                 GeneratedItemModel generated = CustomModelResourceBuilder.build(
-                        model.id(), entry.pieceKey(), cuboid, cuboid.textureId(), atlasWidth, atlasHeight);
+                        model.id(), targetPieceKey, cuboid, cuboid.textureId(), atlasWidth, atlasHeight);
                 DirectorRuntimeResourcePack.writeModel(generated);
                 generatedModels.add(generated.modelId());
                 wroteAny = true;
@@ -115,5 +122,20 @@ public final class CustomModelResourceService {
         }
         DirectorRuntimeResourcePack.writeTexture(sourcePng, modelId, textureKey);
         return true;
+    }
+
+    private static String extractPieceKey(String itemModelId) {
+        if (itemModelId == null) return null;
+        final String prefix = "director:custom_model_piece/";
+        if (!itemModelId.startsWith(prefix)) return null;
+        String key = itemModelId.substring(prefix.length());
+        return key.isBlank() ? null : key;
+    }
+
+    private static boolean hasRuntimeArtifacts(String pieceKey) {
+        if (pieceKey == null || pieceKey.isBlank()) return false;
+        Path modelFile = DirectorRuntimeResourcePack.modelPath("custom_model_piece/" + pieceKey);
+        Path itemFile = DirectorRuntimeResourcePack.itemDefinitionPath("custom_model_piece/" + pieceKey);
+        return Files.isRegularFile(modelFile) && Files.isRegularFile(itemFile);
     }
 }

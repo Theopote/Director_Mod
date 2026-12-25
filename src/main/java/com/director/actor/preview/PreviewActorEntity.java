@@ -72,6 +72,7 @@ public class PreviewActorEntity extends ArmorStandEntity implements ActorPosePre
     public PreviewActorEntity(EntityType<? extends ArmorStandEntity> type, ClientWorld world) {
         super(type, world);
         this.noClip = true; // 无碰撞
+        this.setHideBasePlate(true); // 隐藏盔甲架石板底座，避免预览演员脚底出现旋转底座
     }
 
     /**
