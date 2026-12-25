@@ -1,7 +1,9 @@
 package com.director.ui.properties.adapters;
 
+import com.director.core.DirectorServices;
 import com.director.i18n.ActorPropertyAdapterI18n;
 import com.director.i18n.DirectorLang;
+import com.director.ui.actor.pick.ActorViewportRay;
 import com.director.ui.properties.IPropertyAdapter;
 import com.director.ui.properties.PropertyRow;
 import com.director.ui.properties.Card;
@@ -12,7 +14,11 @@ import com.director.timeline.model.entity.EntityLookAtClip;
 import imgui.ImGui;
 import imgui.type.ImInt;
 import imgui.type.ImString;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.util.hit.HitResult;
+import net.minecraft.util.math.BlockPos;
 import org.joml.Vector3f;
+import org.lwjgl.glfw.GLFW;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -27,16 +33,24 @@ public class EntityLookAtClipPropertyAdapter implements IPropertyAdapter<EntityL
     private EntityLookAtClip uuidSource;
     private UUID cachedTarget;
     private int uuidFrame = -1;
+    /** One-shot world block pick for WORLD_POINT targets (same idea as orbit path pick). */
+    private boolean pickingWorldPoint;
+    private EntityLookAtClip pickingClip;
+    private boolean lastLeftMouseDown;
     @Override public Class<EntityLookAtClip> getTargetType() { return EntityLookAtClip.class; }
     @Override public boolean renderProperties(EntityLookAtClip source) {
         return renderInterval(source, null);
     }
 
     public boolean renderInterval(EntityLookAtClip source, com.director.timeline.model.entity.EntitySpawnClip spawn) {
-        if (source != null && ImGui.isKeyPressed(imgui.flag.ImGuiKey.Escape))
-            entityUuid.set(source.getTargetEntityUuid() == null ? "" : source.getTargetEntityUuid().toString());
+        if (source != null && ImGui.isKeyPressed(imgui.flag.ImGuiKey.Escape)) {
+            if (pickingWorldPoint) cancelWorldPick();
+            else entityUuid.set(source.getTargetEntityUuid() == null ? "" : source.getTargetEntityUuid().toString());
+        }
         var draft = gesture.begin(source, spawn);
         if (!(draft instanceof EntityLookAtClip clip)) { gesture.end(); return false; }
+        if (pickingClip != null && pickingClip != source && pickingClip != clip) cancelWorldPick();
+        handleWorldPointPick(clip);
         if (source != null && (uuidFrame != ImGui.getFrameCount() - 1 || uuidSource != source || !Objects.equals(cachedTarget, source.getTargetEntityUuid()))) {
             uuidSource = source;
             cachedTarget = source.getTargetEntityUuid();
@@ -52,7 +66,10 @@ public class EntityLookAtClipPropertyAdapter implements IPropertyAdapter<EntityL
             var modes = EntityLookAtClip.TargetMode.values(); var index = new ImInt(clip.getMode().ordinal());
             PropertyRow.field(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LookAt.TARGET_MODE));
             boolean changed = ImGui.combo("##lookClipMode", index, ActorPropertyAdapterI18n.lookAtTargetModeLabels());
-            if (changed) clip.setMode(modes[index.get()]);
+            if (changed) {
+                clip.setMode(modes[index.get()]);
+                if (modes[index.get()] != EntityLookAtClip.TargetMode.WORLD_POINT) cancelWorldPick();
+            }
             gesture.observe("mode", changed);
         }
         Card.end();
@@ -63,6 +80,22 @@ public class EntityLookAtClipPropertyAdapter implements IPropertyAdapter<EntityL
                 boolean changed = ImGui.dragFloat3("##lookClipWorldPoint", xyz, 0.1f, 0f, 0f, "%.2f");
                 if (changed) clip.setWorldPoint(xyz[0], xyz[1], xyz[2]);
                 gesture.observe("point", changed);
+                boolean picking = pickingWorldPoint && (pickingClip == source || pickingClip == clip);
+                if (ImGui.button((picking
+                        ? ActorPropertyAdapterI18n.tr("gui.director.actor.look_at.pick_cancel")
+                        : ActorPropertyAdapterI18n.tr("gui.director.actor.look_at.pick_block"))
+                        + "##lookAtPickBlock")) {
+                    if (picking) cancelWorldPick();
+                    else {
+                        pickingWorldPoint = true;
+                        pickingClip = source != null ? source : clip;
+                        lastLeftMouseDown = false;
+                    }
+                }
+                if (picking) {
+                    ImGui.textColored(1f, 0.75f, 0.2f, 1f,
+                            ActorPropertyAdapterI18n.tr("gui.director.actor.look_at.pick_hint"));
+                }
             } else if (clip.getMode() == EntityLookAtClip.TargetMode.CAMERA) {
                 ImGui.text(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LookAt.LOOK_AT_CAMERA));
             } else if (clip.getTargetEntityUuid() != null) {
@@ -164,5 +197,50 @@ public class EntityLookAtClipPropertyAdapter implements IPropertyAdapter<EntityL
         Card.end();
         gesture.end();
         return false;
+    }
+
+    private void cancelWorldPick() {
+        pickingWorldPoint = false;
+        pickingClip = null;
+        lastLeftMouseDown = false;
+    }
+
+    /** Click a block in the Minecraft world to fill WORLD_POINT (block center). */
+    private void handleWorldPointPick(EntityLookAtClip clip) {
+        if (!pickingWorldPoint || pickingClip == null || clip == null) return;
+        MinecraftClient client = MinecraftClient.getInstance();
+        if (client == null || client.world == null || client.getWindow() == null) return;
+
+        long window = client.getWindow().getHandle();
+        if (GLFW.glfwGetKey(window, GLFW.GLFW_KEY_ESCAPE) == GLFW.GLFW_PRESS) {
+            cancelWorldPick();
+            return;
+        }
+
+        boolean leftDown = GLFW.glfwGetMouseButton(window, GLFW.GLFW_MOUSE_BUTTON_LEFT) == GLFW.GLFW_PRESS;
+        if (DirectorServices.get().imgui().isPointerOverDirectorUi()) {
+            lastLeftMouseDown = leftDown;
+            return;
+        }
+        boolean justPressed = leftDown && !lastLeftMouseDown;
+        lastLeftMouseDown = leftDown;
+        if (!justPressed) return;
+
+        var hit = ActorViewportRay.blockHit();
+        if (hit == null && client.crosshairTarget instanceof net.minecraft.util.hit.BlockHitResult crosshair
+                && crosshair.getType() == HitResult.Type.BLOCK) {
+            hit = crosshair;
+        }
+        if (hit == null || hit.getType() != HitResult.Type.BLOCK) return;
+
+        BlockPos pos = hit.getBlockPos();
+        float x = pos.getX() + 0.5f;
+        float y = pos.getY() + 0.5f;
+        float z = pos.getZ() + 0.5f;
+        Vector3f previous = clip.getWorldPoint();
+        cancelWorldPick();
+        if (previous != null && previous.x == x && previous.y == y && previous.z == z) return;
+        clip.setWorldPoint(x, y, z);
+        gesture.requestCommit();
     }
 }
