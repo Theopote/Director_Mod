@@ -212,8 +212,21 @@ public final class ActorPropTimelineSampler {
         return p.containsKey(key)?((Number)p.get(key)).floatValue():fallback;
     }
     private static Attachment attachment(Map<String,Object> p,String id) {
-        return new Attachment((String)p.get(id),value(p,"offsetX",0),value(p,"offsetY",0),value(p,"offsetZ",0),
-                value(p,"rotationX",0),value(p,"rotationY",0),value(p,"rotationZ",0),
-                value(p,"propScale",1),p.getOrDefault("itemPose","FIXED").toString(),ActorGripSettings.from(p));
+        String propId = (String) p.get(id);
+        // Numeric offsets stay 0 unless authored — socket bones already place near the hand.
+        // itemPose falls back to hold defaults so tools render in HAND without forcing offsets.
+        String itemPose = p.get("itemPose") instanceof String pose ? pose : null;
+        if (itemPose == null) {
+            ActorPropSlot slot = ActorPropSlot.MAIN_HAND;
+            try {
+                if (p.containsKey("slot") || p.containsKey("newSlot"))
+                    slot = PropEventParameters.slot(p, p.containsKey("slot") ? "slot" : "newSlot");
+            } catch (RuntimeException ignored) {
+            }
+            itemPose = PropHoldDefaults.forHold(slot, PropRegistry.getInstance().get(propId).orElse(null)).itemPose();
+        }
+        return new Attachment(propId, value(p, "offsetX", 0), value(p, "offsetY", 0), value(p, "offsetZ", 0),
+                value(p, "rotationX", 0), value(p, "rotationY", 0), value(p, "rotationZ", 0),
+                value(p, "propScale", 1), itemPose, ActorGripSettings.from(p));
     }
 }

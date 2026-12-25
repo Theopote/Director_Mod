@@ -12,6 +12,7 @@ import com.director.ui.properties.Card;
 import com.director.timeline.model.entity.EntityActionClip;
 import imgui.ImGui;
 import imgui.type.ImFloat;
+import imgui.type.ImString;
 import java.util.*;
 
 /** Multi-field event forms commit atomically with an explicit Apply button. */
@@ -20,8 +21,11 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
     private int lastFrame = -1;
     private String error = "";
     private boolean cancelledUntilRelease;
+    private final ImString propFilter = new ImString(64);
+    private final ImString propCustomId = new ImString(96);
     @Override public Class<EntityActionClip> getTargetType() { return EntityActionClip.class; }
     private String tr(String key) { return ActorPropertyAdapterI18n.tr("gui.director.actor.prop_event."+key); }
+    private String tr(String key, Object... args) { return ActorPropertyAdapterI18n.tr("gui.director.actor.prop_event."+key, args); }
     @Override public boolean renderProperties(EntityActionClip source) {
         com.director.ui.properties.actor.ActorRuntimeDiagnosticsUI.render(source);
         var model = DirectorServices.get().containerTimeline().getTimelineModel();
@@ -68,29 +72,40 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
         var params = new java.util.LinkedHashMap<>(clip.getParams()); var type = clip.getActionType();
         if (PropEventParameters.supports(type)) {
             if (type == EntityActionClip.ActionType.SWITCH_PROP) {
-                slot(actor,type,params,"oldSlot",true); slot(actor,type,params,"newSlot",false); prop(params,"newPropId");
+                slot(actor, type, params, "oldSlot", true);
+                slot(actor, type, params, "newSlot", false);
+                prop(params, "newPropId", type);
             } else {
-                slot(actor,type,params,"slot",false);
-                if (type == EntityActionClip.ActionType.ATTACH_PROP) prop(params,"propId");
+                slot(actor, type, params, "slot", false);
+                if (type == EntityActionClip.ActionType.ATTACH_PROP) prop(params, "propId", type);
             }
             if (type == EntityActionClip.ActionType.ATTACH_PROP || type == EntityActionClip.ActionType.SWITCH_PROP) {
-                vector(params,"offset",tr("offset"),0); vector(params,"rotation",tr("rotation"),0);
-                number(params,"propScale",tr("scale"),1);
-                String pose=params.get("itemPose") instanceof String value?value:"FIXED";
+                ensureHoldDefaults(params, type);
+                var hold = currentHoldPose(params, type);
+                vector(params, "offset", tr("offset"), hold.offsetX(), hold.offsetY(), hold.offsetZ());
+                vector(params, "rotation", tr("rotation"), hold.rotationX(), hold.rotationY(), hold.rotationZ());
+                number(params, "propScale", tr("scale"), hold.propScale());
+                String pose = params.get("itemPose") instanceof String value ? value : hold.itemPose();
                 com.director.ui.actor.pose.ActorGripControls.render(params);
                 PropertyRow.field(tr("item_pose"));
-                if (ImGui.beginCombo("##propItemPose",tr("pose_"+pose))) {
-                    for (String choice : List.of("FIXED","HAND"))
-                        if (ImGui.selectable(tr("pose_"+choice),choice.equals(pose))) params.put("itemPose",choice);
+                if (ImGui.beginCombo("##propItemPose", tr("pose_" + pose))) {
+                    for (String choice : List.of("FIXED", "HAND"))
+                        if (ImGui.selectable(tr("pose_" + choice), choice.equals(pose))) params.put("itemPose", choice);
                     ImGui.endCombo();
                 }
                 ImGui.textWrapped(tr("scale_hint"));
-                if (ImGui.button(tr("reset_visual")+"##resetPropVisual")) {
-                    for (String key : List.of("rotationX","rotationY","rotationZ","propScale","itemPose")) params.remove(key);
+                if (ImGui.button(tr("apply_hold_defaults") + "##applyHoldDefaults")) {
+                    applyHoldDefaults(params, type, true);
+                }
+                ImGui.sameLine();
+                if (ImGui.button(tr("reset_visual") + "##resetPropVisual")) {
+                    for (String key : List.of("offsetX", "offsetY", "offsetZ",
+                            "rotationX", "rotationY", "rotationZ", "propScale", "itemPose")) params.remove(key);
+                    applyHoldDefaults(params, type, true);
                 }
             }
             if (type == EntityActionClip.ActionType.THROW_PROP) {
-                vector(params,"target",tr("target"),0);
+                vector(params, "target", tr("target"), 0f, 0f, 0f);
                 number(params,"arcHeight",tr("arc"),1.5f); number(params,"flightTime",tr("flight"),1);
             }
         }
@@ -120,48 +135,134 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
                 .forEach(entry -> ImGui.textWrapped(entry.getKey() + " · " + entry.getValue()));
         return false;
     }
-    private void slot(Actor actor,EntityActionClip.ActionType type,Map<String,Object> params,String key,boolean optional) {
+    private void slot(Actor actor, EntityActionClip.ActionType type, Map<String, Object> params, String key, boolean optional) {
         String current = params.get(key) instanceof String s ? s : "";
-        if (!optional && !params.containsKey(key)) { current = ActorPropSlot.MAIN_HAND.name(); params.put(key,current); }
+        if (!optional && !params.containsKey(key)) {
+            current = ActorPropSlot.MAIN_HAND.name();
+            params.put(key, current);
+            applyHoldDefaults(params, type, false);
+        }
         String label = current.isEmpty() ? tr("none") : current;
-        try { label = tr("slot_"+ActorPropSlot.valueOf(current).name()); } catch (IllegalArgumentException ignored) {}
+        try {
+            label = tr("slot_" + ActorPropSlot.valueOf(current).name());
+        } catch (IllegalArgumentException ignored) {
+        }
         PropertyRow.field(tr(key));
-        if (ImGui.beginCombo("##propEvent"+key,label)) {
-            if (optional && ImGui.selectable(tr("none"),current.isEmpty())) params.remove(key);
+        if (ImGui.beginCombo("##propEvent" + key, label)) {
+            if (optional && ImGui.selectable(tr("none"), current.isEmpty())) params.remove(key);
             for (var slot : ActorPropSlot.values()) {
-                ImGui.beginDisabled(!PropEventParameters.supportsSlot(actor,slot,type));
-                if (ImGui.selectable(tr("slot_"+slot.name()),current.equals(slot.name()))) params.put(key,slot.name());
+                ImGui.beginDisabled(!PropEventParameters.supportsSlot(actor, slot, type));
+                if (ImGui.selectable(tr("slot_" + slot.name()), current.equals(slot.name()))) {
+                    params.put(key, slot.name());
+                    applyHoldDefaults(params, type, false);
+                }
                 ImGui.endDisabled();
             }
             ImGui.endCombo();
         }
     }
-    private void prop(Map<String,Object> params,String key) {
-        var entries = PropRegistry.getInstance().getAll().stream().sorted(Comparator.comparing(PropDescriptor::getId)).toList();
-        if (!params.containsKey(key) && !entries.isEmpty()) params.put(key,entries.getFirst().getId());
+
+    private void prop(Map<String, Object> params, String key, EntityActionClip.ActionType type) {
+        if (!params.containsKey(key)) {
+            var first = PropRegistry.getInstance().suggest("", 1);
+            if (!first.isEmpty()) {
+                params.put(key, first.getFirst().getId());
+                applyHoldDefaults(params, type, false);
+            }
+        }
         String current = params.get(key) instanceof String s ? s : "";
         String label = PropRegistry.getInstance().get(current).map(PropDescriptor::getDisplayName).orElse(current);
         PropertyRow.field(tr(key));
-        if (ImGui.beginCombo("##propEvent"+key,label)) {
-            for (var item : entries) if (ImGui.selectable(item.getDisplayName()+"##"+item.getId(),item.getId().equals(current))) params.put(key,item.getId());
+        PropertyRow.field(tr("prop_search"));
+        ImGui.setNextItemWidth(-1f);
+        ImGui.inputText("##propFilter" + key, propFilter);
+        String filter = propFilter.get().trim();
+        var entries = PropRegistry.getInstance().suggest(filter, 48);
+        if (ImGui.beginCombo("##propEvent" + key, label.isBlank() ? tr("prop_pick") : label)) {
+            if (entries.isEmpty()) ImGui.textDisabled(tr("prop_empty"));
+            for (var item : entries) {
+                String row = item.getDisplayName() + "  (" + item.getId() + ")";
+                if (ImGui.selectable(row + "##" + item.getId(), item.getId().equals(current)
+                        || (item.getBlockStateId() != null && item.getBlockStateId().equals(current)))) {
+                    params.put(key, item.getId());
+                    applyHoldDefaults(params, type, false);
+                }
+            }
             ImGui.endCombo();
         }
+        PropertyRow.field(tr("prop_custom_id"));
+        ImGui.setNextItemWidth(-1f);
+        ImGui.inputText("##propCustom" + key, propCustomId);
+        if (ImGui.button(tr("prop_use_custom") + "##useCustom" + key)) {
+            String id = propCustomId.get().trim();
+            var resolved = PropRegistry.getInstance().get(id);
+            if (!id.isEmpty() && resolved.isPresent()) {
+                params.put(key, resolved.get().getId());
+                applyHoldDefaults(params, type, false);
+                error = "";
+            } else {
+                error = tr("prop_unknown");
+            }
+        }
+        if (!current.isBlank()) {
+            ImGui.textDisabled(tr("prop_resolved", current,
+                    PropRegistry.getInstance().get(current).map(d -> d.getVisualType().name()).orElse("?")));
+        }
     }
-    private void vector(Map<String,Object> params,String prefix,String label,float fallback) {
-        float[] values = new float[3]; String[] axes = {"X","Y","Z"};
-        for (int i=0;i<3;i++) values[i] = value(params,prefix+axes[i],fallback);
+
+    private void ensureHoldDefaults(Map<String, Object> params, EntityActionClip.ActionType type) {
+        applyHoldDefaults(params, type, false);
+    }
+
+    private void applyHoldDefaults(Map<String, Object> params, EntityActionClip.ActionType type, boolean forced) {
+        String slotKey = type == EntityActionClip.ActionType.SWITCH_PROP ? "newSlot" : "slot";
+        String propKey = type == EntityActionClip.ActionType.SWITCH_PROP ? "newPropId" : "propId";
+        ActorPropSlot slot;
+        try {
+            slot = params.containsKey(slotKey) ? PropEventParameters.slot(params, slotKey) : ActorPropSlot.MAIN_HAND;
+        } catch (RuntimeException ignored) {
+            slot = ActorPropSlot.MAIN_HAND;
+        }
+        var descriptor = PropRegistry.getInstance().get(params.get(propKey) instanceof String id ? id : "").orElse(null);
+        if (forced) PropHoldDefaults.applyForced(params, slot, descriptor);
+        else PropHoldDefaults.applyMissing(params, slot, descriptor);
+    }
+
+    private PropHoldDefaults.Pose currentHoldPose(Map<String, Object> params, EntityActionClip.ActionType type) {
+        String slotKey = type == EntityActionClip.ActionType.SWITCH_PROP ? "newSlot" : "slot";
+        String propKey = type == EntityActionClip.ActionType.SWITCH_PROP ? "newPropId" : "propId";
+        ActorPropSlot slot = ActorPropSlot.MAIN_HAND;
+        try {
+            if (params.containsKey(slotKey)) slot = PropEventParameters.slot(params, slotKey);
+        } catch (RuntimeException ignored) {
+        }
+        var descriptor = PropRegistry.getInstance().get(params.get(propKey) instanceof String id ? id : "").orElse(null);
+        return PropHoldDefaults.forHold(slot, descriptor);
+    }
+
+    private void vector(Map<String, Object> params, String prefix, String label, float fx, float fy, float fz) {
+        float[] values = {
+                value(params, prefix + "X", fx),
+                value(params, prefix + "Y", fy),
+                value(params, prefix + "Z", fz)
+        };
         float[] before = values.clone();
         PropertyRow.field(label);
         boolean changed = ImGui.inputFloat3("##propEvent" + prefix, values);
-        for (int i=0;i<3;i++) if (changed && Float.compare(before[i],values[i]) != 0) params.put(prefix+axes[i],values[i]);
-        if (prefix.equals("target")) for (int i=0;i<3;i++) params.putIfAbsent(prefix+axes[i],values[i]);
+        String[] axes = {"X", "Y", "Z"};
+        for (int i = 0; i < 3; i++)
+            if (changed && Float.compare(before[i], values[i]) != 0) params.put(prefix + axes[i], values[i]);
+        if (prefix.equals("target"))
+            for (int i = 0; i < 3; i++) params.putIfAbsent(prefix + axes[i], values[i]);
     }
-    private void number(Map<String,Object> params,String key,String label,float fallback) {
-        var value = new ImFloat(value(params,key,fallback));
+
+    private void number(Map<String, Object> params, String key, String label, float fallback) {
+        var value = new ImFloat(value(params, key, fallback));
         PropertyRow.field(label);
-        if (ImGui.inputFloat("##propEvent" + key, value)) params.put(key,value.get());
+        if (ImGui.inputFloat("##propEvent" + key, value)) params.put(key, value.get());
     }
-    private float value(Map<String,Object> params,String key,float fallback) {
-        return params.get(key) instanceof Number value ? value.floatValue() : fallback;
+
+    private float value(Map<String, Object> params, String key, float fallback) {
+        return params.get(key) instanceof Number number ? number.floatValue() : fallback;
     }
 }
