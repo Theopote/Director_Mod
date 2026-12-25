@@ -166,6 +166,9 @@ public final class ActorPlacementController {
                 cancelPlacement();
                 return logFailure(StartFailure.PREVIEW_FAILED, actorName, null);
             }
+            previewEntity.setInvisible(false);
+            // Move off world origin immediately so the ghost is visible before the next Director tick.
+            updatePreviewPosition(client);
 
             isPlacing = true;
             lastRightMouseDown = false;
@@ -402,9 +405,12 @@ public final class ActorPlacementController {
                     new org.joml.Vector3f((float)position.x,(float)position.y,(float)position.z),
                     new org.joml.Vector3f(yaw, 0f, 0f));
             timelineModel.selectItem(owner,false);
-            // 7. 清理临时预览实体（使用 ActorPreviewManager）
-            ActorPreviewManager previewManager = ActorPreviewManager.getInstance();
-            previewManager.removePreview(pendingActor.getActorId());
+            // Keep the placement ghost as the runtime preview — discarding it here caused a visible
+            // gap (and sometimes a permanently missing actor) until the next successful ensurePreview.
+            previewEntity.setInvisible(false);
+            previewEntity.refreshPositionAndAngles(position.x, position.y, position.z, yaw, 0f);
+            previewEntity.setBodyYaw(yaw);
+            previewEntity.setHeadYaw(yaw);
             previewEntity = null;
             pendingActor = null;placementModel=null;placementRegistry=null;
             isPlacing = false;

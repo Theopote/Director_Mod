@@ -299,8 +299,10 @@ public final class ActorPreviewManager {
             entity.setVelocity(0.0, 0.0, 0.0);
             entity.setSilent(true);
             entity.setInvulnerable(true);
+            // Placement / spawn must never inherit a sticky invisible flag from a prior sample.
+            entity.setInvisible(false);
 
-            // 默认放在原点，真正位置由 RuntimeController 每帧驱动
+            // 默认放在原点，真正位置由 PlacementController / RuntimeController 每帧驱动
             entity.refreshPositionAndAngles(0, 0, 0, 0, 0);
 
             // 添加到世界（仅客户端）
