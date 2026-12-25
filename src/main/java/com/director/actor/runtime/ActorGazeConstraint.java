@@ -28,14 +28,14 @@ public final class ActorGazeConstraint {
         basis.invert().transformDirection(direction);
         if(!direction.isFinite() || direction.lengthSquared()<1e-10f) return false;
         direction.normalize();
-        float yaw=(float)Math.atan2(playerModelAxes?-direction.x:direction.x,playerModelAxes?-direction.z:direction.z);
-        float pitch=(float)Math.asin(Math.clamp(playerModelAxes?direction.y:-direction.y,-1f,1f));
+        float yaw=(float)java.lang.Math.atan2(playerModelAxes?-direction.x:direction.x,playerModelAxes?-direction.z:direction.z);
+        float pitch=(float)java.lang.Math.asin(java.lang.Math.clamp(playerModelAxes?direction.y:-direction.y,-1f,1f));
         if(settings.limited()) {
-            yaw=Math.clamp(yaw,-(float)Math.toRadians(settings.maxYaw()),(float)Math.toRadians(settings.maxYaw()));
-            pitch=Math.clamp(pitch,-(float)Math.toRadians(settings.maxPitch()),(float)Math.toRadians(settings.maxPitch()));
+            yaw=java.lang.Math.clamp(yaw,-(float)java.lang.Math.toRadians(settings.maxYaw()),(float)java.lang.Math.toRadians(settings.maxYaw()));
+            pitch=java.lang.Math.clamp(pitch,-(float)java.lang.Math.toRadians(settings.maxPitch()),(float)java.lang.Math.toRadians(settings.maxPitch()));
         }
         var desired=new Quaternionf().rotationYXZ(yaw,pitch,0);
-        var rotation=current.rotation().slerp(desired,Math.clamp(strength,0,1));
+        var rotation=current.rotation().slerp(desired,java.lang.Math.clamp(strength,0,1));
         pose.setLocalTransform(head,current.withRotation(rotation),RigPose.ROTATION);
         return true;
     }
@@ -52,10 +52,13 @@ public final class ActorGazeConstraint {
         var origin=world.transform(body).getTranslation(new Vector3f());
         var direction=basis.invert().transformDirection(new Vector3f(target).sub(origin));
         if(!direction.isFinite() || direction.lengthSquared()<1e-8f) return false;
-        float yaw=(float)Math.atan2(axes?-direction.x:direction.x,axes?-direction.z:direction.z);
-        float angle=Math.clamp(yaw*settings.bodyShare(),-(float)Math.PI/4,(float)Math.PI/4);
-        var desired=new Quaternionf().rotationY(angle);
-        pose.setLocalTransform(body,current.withRotation(current.rotation().slerp(desired,Math.clamp(strength,0,1))),RigPose.ROTATION);
+        float yaw=(float)java.lang.Math.atan2(axes?-direction.x:direction.x,axes?-direction.z:direction.z);
+        float angle=java.lang.Math.clamp(yaw*settings.bodyShare(),-(float)java.lang.Math.PI/4,(float)java.lang.Math.PI/4);
+        // ACT-A-05: apply yaw as a local delta on the authored body rotation.
+        // Slerping toward a pure-Y quaternion would wipe existing Pitch/Roll.
+        var desired=new Quaternionf(current.rotation()).rotateLocalY(angle);
+        pose.setLocalTransform(body,current.withRotation(
+                current.rotation().slerp(desired,java.lang.Math.clamp(strength,0,1))),RigPose.ROTATION);
         return true;
     }
 }

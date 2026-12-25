@@ -12,7 +12,11 @@ import org.joml.Vector3f;
 /** Shared render-space mapping. Placement already includes consumed root translation. */
 public final class ActorWorldPoseEvaluator {
     private ActorWorldPoseEvaluator() {}
-    public record Result(RigPose pose,RigWorldPose world,boolean gazeApplied) {}
+    public record Result(RigPose pose,RigWorldPose world,boolean gazeApplied,boolean bodyApplied) {
+        public Result(RigPose pose, RigWorldPose world, boolean gazeApplied) {
+            this(pose, world, gazeApplied, false);
+        }
+    }
 
     /**
      * LivingEntityRenderer applies rotateY(180)+scale(-1,-1,1). Gaze yaw/pitch written to
@@ -91,11 +95,10 @@ public final class ActorWorldPoseEvaluator {
     public static Result evaluate(RigPose input,Vector3f position,Vector3f rotation,Vector3f scale,
                                   boolean playerRender,boolean gazeLivingAxes,Vector3f target,float strength,ActorGazeSettings settings) {
         var pose=input.copy();var world=resolve(pose,position,rotation,scale,playerRender);
-        if(ActorGazeConstraint.applyBody(pose,world,target,gazeLivingAxes,strength,settings))
-            world=resolve(pose,position,rotation,scale,playerRender);
+        boolean body=ActorGazeConstraint.applyBody(pose,world,target,gazeLivingAxes,strength,settings);
+        if(body) world=resolve(pose,position,rotation,scale,playerRender);
         boolean applied=target!=null && ActorGazeConstraint.apply(pose,world,target,gazeLivingAxes,strength,settings);
-        if(applied)
-            world=resolve(pose,position,rotation,scale,playerRender);
-        return new Result(pose,world,applied);
+        if(applied) world=resolve(pose,position,rotation,scale,playerRender);
+        return new Result(pose,world,applied,body);
     }
 }

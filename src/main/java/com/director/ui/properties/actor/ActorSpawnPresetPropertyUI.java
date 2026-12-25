@@ -187,7 +187,7 @@ public final class ActorSpawnPresetPropertyUI {
                     try {
                         ImGui.setNextItemWidth(-1f);
                         ImGui.inputTextWithHint("##primaryPresetSearch", presetText("search"), pickerSearch);
-                        renderCategoryFilter();
+                        renderCategoryFilter(catalog, draft.getBoneAnimationId());
                         String query = pickerSearch.get().trim().toLowerCase(Locale.ROOT);
                         if (ImGui.selectable(presetText("none") + "##clearPrimary", binding == null) && binding != null) {
                             binding = null;
@@ -379,18 +379,40 @@ public final class ActorSpawnPresetPropertyUI {
         return com.director.i18n.ActorPropertyAdapterI18n.tr(category.i18nKey());
     }
 
-    private static void renderCategoryFilter() {
-        if (ImGui.smallButton((pickerCategory == null ? "[" : "") + presetText("category_all")
-                + (pickerCategory == null ? "]" : "") + "##catAll")) {
-            pickerCategory = null;
+    /**
+     * Category chips wrap to available width and hide categories with no compatible spawn actions.
+     * Static poses are excluded from the spawn picker, so empty POSE is not shown.
+     */
+    private static void renderCategoryFilter(
+            List<com.director.ui.actor.pose.ActorAnimationCatalog.Entry> catalog, String excludedId) {
+        var available = new java.util.LinkedHashSet<com.director.actor.animation.ActorPresetCategory>();
+        for (var entry : catalog) {
+            if (entry == null || entry.isPose() || !entry.compatible() || Objects.equals(entry.id(), excludedId))
+                continue;
+            available.add(entry.category());
         }
-        for (var cat : com.director.actor.animation.ActorPresetCategory.values()) {
-            ImGui.sameLine();
+        if (pickerCategory != null && !available.contains(pickerCategory)) pickerCategory = null;
+        float pad = ImGui.getStyle().getFramePaddingX() * 2f + ImGui.getStyle().getItemSpacingX();
+        boolean firstInRow = true;
+        firstInRow = categoryChip(presetText("category_all"), "##catAll", pickerCategory == null, firstInRow, pad,
+                () -> pickerCategory = null);
+        for (var cat : available) {
             boolean active = pickerCategory == cat;
-            if (ImGui.smallButton((active ? "[" : "") + categoryLabel(cat) + (active ? "]" : "") + "##cat" + cat.name())) {
-                pickerCategory = active ? null : cat;
-            }
+            firstInRow = categoryChip(categoryLabel(cat), "##cat" + cat.name(), active, firstInRow, pad, () ->
+                    pickerCategory = active ? null : cat);
         }
+    }
+
+    private static boolean categoryChip(String label, String id, boolean active, boolean firstInRow,
+                                        float pad, Runnable onClick) {
+        String text = (active ? "[" : "") + label + (active ? "]" : "");
+        float width = ImGui.calcTextSize(text).x + pad;
+        if (!firstInRow) {
+            if (ImGui.getContentRegionAvailX() < width) firstInRow = true;
+            else ImGui.sameLine();
+        }
+        if (ImGui.smallButton(text + id)) onClick.run();
+        return false;
     }
 
     private static void renderSecondary(EntitySpawnClip draft, ActorClipInspectorGesture gesture,

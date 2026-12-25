@@ -13,6 +13,16 @@ class ActorGazeConstraintTest {
         return p;
     }
     private RigWorldPose world(RigPose p) {return PlayerRenderWorldPose.resolve(p,new Vector3f(2,3,4),37,new Vector3f(1.2f,.8f,1.5f));}
+    @Test void bodyAssistPreservesAuthoredPitchAndRoll() {
+        var p=pose();
+        var settings=new ActorGazeSettings(false,80,60,.5f);
+        var result=ActorWorldPoseEvaluator.evaluate(p,new Vector3f(2,3,4),new Vector3f(37,0,0),
+                new Vector3f(1.2f,.8f,1.5f),true,true,new Vector3f(12,4,6),1f,settings);
+        assertTrue(result.bodyApplied());
+        var after=result.pose().localTransform(HumanoidRig.BODY).rotation().getEulerAnglesXYZ(new Vector3f());
+        assertTrue(java.lang.Math.abs(after.x)>0.1f || java.lang.Math.abs(after.z)>0.1f,
+                "ACT-A-05: body assist must not wipe pitch/roll via pure-Y slerp");
+    }
     @Test void zeroWeightPreservesAuthoredHeadAndHalfWeightSlerpsFromIt() {
         var original=pose();var target=new Vector3f(5,6,9);var initial=original.localTransform(HumanoidRig.HEAD);
         assertFalse(ActorGazeConstraint.apply(original,world(original),target,true,0));

@@ -16,7 +16,12 @@ import org.joml.Vector3f;
 import java.util.Objects;
 import java.util.UUID;
 
+/**
+ * LookAt property card — ordinary: target, strength, body assist; advanced: angle limits.
+ * Reuses existing data model; no new Dockspace window.
+ */
 public class EntityLookAtClipPropertyAdapter implements IPropertyAdapter<EntityLookAtClip> {
+    private static final float DEFAULT_BODY_SHARE = 0.35f;
     private final ActorClipInspectorGesture gesture = new ActorClipInspectorGesture();
     private final ImString entityUuid = new ImString(64);
     private EntityLookAtClip uuidSource;
@@ -41,8 +46,6 @@ public class EntityLookAtClipPropertyAdapter implements IPropertyAdapter<EntityL
         UITheme.title(Icons.SMILE + " " + ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LookAt.TITLE));
         if (source != null) {
             ImGui.text(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.START_FMT, source.getStartTime()));
-        }
-        if (source != null) {
             ImGui.text(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.END_FMT, source.getEndTime()));
         }
         if (Card.begin("entity_look_at_clip.section_target_mode", ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LookAt.SECTION_TARGET_MODE))) {
@@ -63,7 +66,15 @@ public class EntityLookAtClipPropertyAdapter implements IPropertyAdapter<EntityL
             } else if (clip.getMode() == EntityLookAtClip.TargetMode.CAMERA) {
                 ImGui.text(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LookAt.LOOK_AT_CAMERA));
             } else if (clip.getTargetEntityUuid() != null) {
-                ImGui.text(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LookAt.TARGET_ENTITY_UUID_FMT, clip.getTargetEntityUuid()));
+                var registry = com.director.actor.ActorRegistryManager.getInstance();
+                String name = registry.getActor(clip.getTargetEntityUuid()).map(com.director.actor.Actor::getName)
+                        .orElse(null);
+                if (name != null) {
+                    ImGui.text(ActorPropertyAdapterI18n.tr("gui.director.actor.look_at.target_named", name));
+                } else {
+                    ImGui.textColored(1f, 0.55f, 0.2f, 1f,
+                            ActorPropertyAdapterI18n.tr("gui.director.actor.look_at.target_missing"));
+                }
             } else {
                 ImGui.textDisabled(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LookAt.NO_TARGET_ENTITY));
             }
@@ -83,16 +94,19 @@ public class EntityLookAtClipPropertyAdapter implements IPropertyAdapter<EntityL
                     }
                     ImGui.endCombo();
                 }
-            }
-            if (clip.getMode() == EntityLookAtClip.TargetMode.ENTITY_UUID) {
-                PropertyRow.field(ActorPropertyAdapterI18n.tr("gui.director.actor.clip_inspector.entity_uuid"));
-                ImGui.inputText("##lookClipEntityUuid", entityUuid);
-                if (ImGui.button(ActorPropertyAdapterI18n.tr("gui.director.actor.clip_inspector.apply_entity") + "##lookClipApplyEntity")) {
-                    try {
-                        String text = entityUuid.get().trim(); UUID parsed = UUID.fromString(text);
-                        if (!parsed.toString().equalsIgnoreCase(text)) throw new IllegalArgumentException();
-                        clip.setTargetEntityUuid(parsed); gesture.requestCommit();
-                    } catch (IllegalArgumentException invalid) { gesture.report(ActorPropertyAdapterI18n.tr("gui.director.actor.clip_inspector.invalid_uuid")); }
+                if (ImGui.treeNode(ActorPropertyAdapterI18n.tr("gui.director.actor.look_at.advanced_id") + "##lookAtAdvId")) {
+                    PropertyRow.field(ActorPropertyAdapterI18n.tr("gui.director.actor.clip_inspector.entity_uuid"));
+                    ImGui.inputText("##lookClipEntityUuid", entityUuid);
+                    if (ImGui.button(ActorPropertyAdapterI18n.tr("gui.director.actor.clip_inspector.apply_entity") + "##lookClipApplyEntity")) {
+                        try {
+                            String text = entityUuid.get().trim(); UUID parsed = UUID.fromString(text);
+                            if (!parsed.toString().equalsIgnoreCase(text)) throw new IllegalArgumentException();
+                            clip.setTargetEntityUuid(parsed); gesture.requestCommit();
+                        } catch (IllegalArgumentException invalid) {
+                            gesture.report(ActorPropertyAdapterI18n.tr("gui.director.actor.clip_inspector.invalid_uuid"));
+                        }
+                    }
+                    ImGui.treePop();
                 }
             }
         }
@@ -106,20 +120,33 @@ public class EntityLookAtClipPropertyAdapter implements IPropertyAdapter<EntityL
             gesture.observe("strength", changed);
             com.director.ui.properties.NumericFieldReset.hover(
                     ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LookAt.STRENGTH_TOOLTIP), "1");
-            var settings=clip.getGazeSettings();
-            boolean limit=ImGui.checkbox(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.constraints.gaze.limit")+"##gazeLimits",settings.limited())?!settings.limited():settings.limited();
-            boolean limitsChanged=limit!=settings.limited();
-            gesture.observe("gazeLimitToggle",limitsChanged);
-            float[] yaw={settings.maxYaw()},pitch={settings.maxPitch()},body={settings.bodyShare()};
-            boolean yawChanged=ImGui.sliderFloat(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.constraints.gaze.yaw")+"##gazeYaw",yaw,1,180);
-            gesture.observe("gazeYaw",yawChanged);
-            boolean pitchChanged=ImGui.sliderFloat(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.constraints.gaze.pitch")+"##gazePitch",pitch,1,90);
-            gesture.observe("gazePitch",pitchChanged);
-            boolean bodyChanged=ImGui.sliderFloat(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.constraints.gaze.body")+"##gazeBody",body,0,1);
-            gesture.observe("gazeBody",bodyChanged);
-            if(limitsChanged || yawChanged || pitchChanged || bodyChanged)
-                clip.setGazeSettings(new com.director.actor.runtime.ActorGazeSettings(limit,yaw[0],pitch[0],body[0]));
-            ImGui.textWrapped(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.constraints.gaze.hint"));
+            var settings = clip.getGazeSettings();
+            boolean bodyOn = settings.bodyShare() > 0f;
+            boolean bodyToggled = ImGui.checkbox(
+                    ActorPropertyAdapterI18n.tr("gui.director.actor.look_at.body_assist") + "##gazeBodyAssist", bodyOn);
+            if (bodyToggled) {
+                float share = bodyOn ? 0f : DEFAULT_BODY_SHARE;
+                clip.setGazeSettings(new com.director.actor.runtime.ActorGazeSettings(
+                        settings.limited(), settings.maxYaw(), settings.maxPitch(), share));
+                gesture.requestCommit();
+            }
+            if (ImGui.treeNode(ActorPropertyAdapterI18n.tr("gui.director.actor.look_at.advanced_limits") + "##gazeAdvLimits")) {
+                boolean limit = ImGui.checkbox(ActorPropertyAdapterI18n.tr("gui.director.actor.constraints.gaze.limit") + "##gazeLimits",
+                        settings.limited()) ? !settings.limited() : settings.limited();
+                boolean limitsChanged = limit != settings.limited();
+                gesture.observe("gazeLimitToggle", limitsChanged);
+                float[] yaw = {settings.maxYaw()}, pitch = {settings.maxPitch()}, body = {settings.bodyShare()};
+                boolean yawChanged = ImGui.sliderFloat(ActorPropertyAdapterI18n.tr("gui.director.actor.constraints.gaze.yaw") + "##gazeYaw", yaw, 1, 180);
+                gesture.observe("gazeYaw", yawChanged);
+                boolean pitchChanged = ImGui.sliderFloat(ActorPropertyAdapterI18n.tr("gui.director.actor.constraints.gaze.pitch") + "##gazePitch", pitch, 1, 90);
+                gesture.observe("gazePitch", pitchChanged);
+                boolean bodyChanged = ImGui.sliderFloat(ActorPropertyAdapterI18n.tr("gui.director.actor.constraints.gaze.body") + "##gazeBody", body, 0, 1);
+                gesture.observe("gazeBody", bodyChanged);
+                if (limitsChanged || yawChanged || pitchChanged || bodyChanged)
+                    clip.setGazeSettings(new com.director.actor.runtime.ActorGazeSettings(limit, yaw[0], pitch[0], body[0]));
+                ImGui.textWrapped(ActorPropertyAdapterI18n.tr("gui.director.actor.constraints.gaze.hint"));
+                ImGui.treePop();
+            }
         }
         Card.end();
         gesture.end();

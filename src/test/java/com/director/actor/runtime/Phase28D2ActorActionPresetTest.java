@@ -141,14 +141,13 @@ class Phase28D2ActorActionPresetTest {
                 withWave.pose().localTransform(left).rotation()), "left leg must keep gait");
         assertTrue(nearRot(gaitOnly.pose().localTransform(right).rotation(),
                 withWave.pose().localTransform(right).rotation()), "right leg must keep gait");
-        // Wave authors right arm — expect a visible difference vs gait-only when wave applied.
+        assertFalse(nearRot(gaitOnly.pose().localTransform(arm).rotation(),
+                withWave.pose().localTransform(arm).rotation()), "Wave must change right arm vs gait-only");
         var feedback = feedbackFor(sample, withWave.stages());
         assertFalse(ActorControlAttribution.fullBodyPresetOverridesGait(feedback),
                 "upper-body Wave must not tip full-body gait conflict");
         assertTrue(ActorControlAttribution.tipsForSpawn(feedback).stream()
                 .noneMatch(t -> t.contains("步态") || t.toLowerCase().contains("gait")));
-        // Arm may or may not differ depending on wave sample at this clock — still require no gait tip.
-        assertNotNull(withWave.pose().localTransform(arm));
     }
 
     @Test
@@ -320,15 +319,27 @@ class Phase28D2ActorActionPresetTest {
         payload.addClip(route);
         track.addClip(new EntityTimelineClip(route, 0));
         spawn.setPreset(overrideAll("run", 1f));
-        var sample = sampleAt(5f);
-        assertNotNull(sample.presetAnimation != null ? sample.presetAnimation : sample.animationId);
-        var resolved = ActorPresetClock.resolve(
-                sample.presetAnimation != null ? sample.presetAnimation
-                        : com.director.timeline.playback.entity.ActorAnimationLayerSample.from(sample),
-                sample, actor.getRigProfile());
-        assertNotNull(resolved);
-        assertTrue(ActorPresetClock.followsDistance("run", sample) || resolved.settings() != null);
-        var evaluated = evaluate(sample);
+        var sampleA = sampleAt(3f);
+        var sampleB = sampleAt(6f);
+        assertTrue(ActorPresetClock.followsDistance("run", sampleA), "run on route must use distance clock");
+        assertTrue(ActorPresetClock.followsDistance("run", sampleB));
+        var layerA = sampleA.presetAnimation != null ? sampleA.presetAnimation
+                : com.director.timeline.playback.entity.ActorAnimationLayerSample.from(sampleA);
+        var layerB = sampleB.presetAnimation != null ? sampleB.presetAnimation
+                : com.director.timeline.playback.entity.ActorAnimationLayerSample.from(sampleB);
+        var resolvedA = ActorPresetClock.resolve(layerA, sampleA, actor.getRigProfile());
+        var resolvedB = ActorPresetClock.resolve(layerB, sampleB, actor.getRigProfile());
+        assertNotNull(resolvedA);
+        assertNotNull(resolvedB);
+        // Different path progress → different locomotion phase after distance remap.
+        assertNotEquals(resolvedA.localTime(), resolvedB.localTime(), 1e-4f);
+        // Seek back to A: clock continuous / deterministic.
+        var again = ActorPresetClock.resolve(
+                sampleAt(3f).presetAnimation != null ? sampleAt(3f).presetAnimation
+                        : com.director.timeline.playback.entity.ActorAnimationLayerSample.from(sampleAt(3f)),
+                sampleAt(3f), actor.getRigProfile());
+        assertEquals(resolvedA.localTime(), again.localTime(), 1e-4f);
+        var evaluated = evaluate(sampleB);
         assertTrue(evaluated.stages().stream().anyMatch(s ->
                 s.kind() == ActorPoseStage.Kind.PRESET && s.state() == ActorPoseStage.State.APPLIED));
     }

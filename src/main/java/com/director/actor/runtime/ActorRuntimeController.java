@@ -1483,7 +1483,9 @@ public final class ActorRuntimeController {
                     }
                     gazeFrame.markProcessed();
                     preview.setFinalRigPose(placed.pose());
-                    gazeFeedback(placed.gazeApplied()?"注视已生效":"注视未生效：目标过近或头部变换无效",placed.gazeApplied(),strength);
+                    String gazeMsg = !placed.gazeApplied() ? "注视未生效：目标过近或头部变换无效"
+                            : placed.bodyApplied() ? "注视已生效（含身体辅助）" : "注视已生效";
+                    gazeFeedback(gazeMsg, placed.gazeApplied(), strength);
                     return;
                 }
             }
