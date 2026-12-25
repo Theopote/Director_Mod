@@ -51,10 +51,11 @@ public abstract class ArmorStandRendererMixin {
         }
         if (state instanceof DirectorActorBoneScaleHolder boneScaleHolder) {
             var pose = entity instanceof PreviewActorEntity preview ? preview.getFinalRigPose() : null;
+            boolean humanoid = pose != null && com.director.actor.rig.skeleton.HumanoidTopology.matches(pose.rig());
             String[] bones = { HumanoidRig.BODY, HumanoidRig.HEAD, HumanoidRig.LEFT_ARM,
                     HumanoidRig.RIGHT_ARM, HumanoidRig.LEFT_LEG, HumanoidRig.RIGHT_LEG };
             for (String bone : bones) {
-                var scale = pose == null ? new org.joml.Vector3f(1f) : pose.localTransform(bone).scale();
+                var scale = !humanoid ? new org.joml.Vector3f(1f) : pose.localTransform(bone).scale();
                 boneScaleHolder.director$setBoneScale(bone, scale.x, scale.y, scale.z);
             }
         }
