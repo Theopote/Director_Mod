@@ -118,7 +118,9 @@ public final class CustomModelPreviewRenderer {
 
     private void applyTransform(SpawnedCuboid sc, Matrix4f boneWorldMatrix) {
         Vector3f translation = boneWorldMatrix.getTranslation(new Vector3f());
-        Quaternionf rotation = boneWorldMatrix.getNormalizedRotation(new Quaternionf());
+        // boneWorldMatrix includes actor/bone scale; getNormalizedRotation assumes unit scale
+        // and corrupts the quaternion whenever scale != 1 (causing wild spinning on scale changes).
+        Quaternionf rotation = boneWorldMatrix.getUnnormalizedRotation(new Quaternionf()).normalize();
         Vector3f boneScale = boneWorldMatrix.getScale(new Vector3f());
         sc.entity().setPosition(translation.x, translation.y, translation.z);
         AffineTransformation transform;
