@@ -120,6 +120,19 @@ public class EntityLookAtClipPropertyAdapter implements IPropertyAdapter<EntityL
             gesture.observe("strength", changed);
             com.director.ui.properties.NumericFieldReset.hover(
                     ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LookAt.STRENGTH_TOOLTIP), "1");
+            float fadeLimit = Math.max(0.05f, clip.getLength());
+            float[] fadeIn = {clip.getFadeIn()};
+            changed = ImGui.sliderFloat(ActorPropertyAdapterI18n.tr("gui.director.actor.look_at.fade_in") + "##lookFadeIn",
+                    fadeIn, 0f, fadeLimit, "%.2f s");
+            if (com.director.ui.properties.NumericFieldReset.apply(fadeIn, 0f)) changed = true;
+            if (changed && Float.isFinite(fadeIn[0])) clip.setFadeIn(Math.max(0f, fadeIn[0]));
+            gesture.observe("lookFadeIn", changed);
+            float[] fadeOut = {clip.getFadeOut()};
+            changed = ImGui.sliderFloat(ActorPropertyAdapterI18n.tr("gui.director.actor.look_at.fade_out") + "##lookFadeOut",
+                    fadeOut, 0f, fadeLimit, "%.2f s");
+            if (com.director.ui.properties.NumericFieldReset.apply(fadeOut, 0f)) changed = true;
+            if (changed && Float.isFinite(fadeOut[0])) clip.setFadeOut(Math.max(0f, fadeOut[0]));
+            gesture.observe("lookFadeOut", changed);
             var settings = clip.getGazeSettings();
             boolean bodyOn = settings.bodyShare() > 0f;
             boolean bodyToggled = ImGui.checkbox(

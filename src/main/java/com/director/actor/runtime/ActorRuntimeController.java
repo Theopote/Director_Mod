@@ -1163,7 +1163,9 @@ public final class ActorRuntimeController {
                                 gripResult.applied(), gripResult.weight());
                     }
                 } else if (poseFeedback != null && poseFeedback.gripApplied()) {
-                    poseFeedback = poseFeedback.withGrip("道具握持未启用", false, 0f);
+                    poseFeedback = poseFeedback.withGrip(
+                            com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.grip.feedback.disabled"),
+                            false, 0f);
                 }
             }
             CustomModelPreviewRenderer.getInstance().syncActor(actor, entity, lastSample.visibility > 0.01f);
@@ -1440,9 +1442,15 @@ public final class ActorRuntimeController {
             var draft = ActorEditorOverrides.get().previewLookAtPoint(actor.getActorId());
             var point = draft == null ? lastSample.lookAtPoint
                     : new org.joml.Vector3f((float)draft.x, (float)draft.y, (float)draft.z);
+            float gazeTime = timelineSource.getCurrentTime();
             resolvedGaze = ActorLookAtTargetResolver.resolveClient(lastSample.lookAtMode, point,
-                    lastSample.lookAtEntityUuid, actor.getActorId());
-            if (resolvedGaze == null) gazeFeedback("注视未生效：目标不存在或无法解析", false, 0);
+                    lastSample.lookAtEntityUuid, actor.getActorId(), gazeTime);
+            if (resolvedGaze == null) {
+                String miss = "CAMERA".equals(lastSample.lookAtMode)
+                        ? com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.look_at.feedback.no_camera")
+                        : com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.look_at.feedback.no_target");
+                gazeFeedback(miss, false, 0);
+            }
         }
 
         @Override public void updateGaze() {
@@ -1483,9 +1491,10 @@ public final class ActorRuntimeController {
                     }
                     gazeFrame.markProcessed();
                     preview.setFinalRigPose(placed.pose());
-                    String gazeMsg = !placed.gazeApplied() ? "注视未生效：目标过近或头部变换无效"
-                            : placed.bodyApplied() ? "注视已生效（含身体辅助）" : "注视已生效";
-                    gazeFeedback(gazeMsg, placed.gazeApplied(), strength);
+                    String gazeMsg = gazeResultMessage(placed);
+                    // Head or body contribution counts as applied for attribution.
+                    boolean applied = placed.gazeApplied() || placed.bodyApplied();
+                    gazeFeedback(gazeMsg, applied, strength);
                     return;
                 }
             }
@@ -1568,17 +1577,39 @@ public final class ActorRuntimeController {
         return a + (b - a) * Math.clamp(t, 0f, 1f);
     }
 
+    static String gazeResultMessage(ActorWorldPoseEvaluator.Result placed) {
+        if (placed == null)
+            return com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.look_at.feedback.no_pose");
+        if (placed.gazeApplied() && placed.bodyApplied())
+            return com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.look_at.feedback.head_and_body");
+        if (placed.gazeApplied())
+            return com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.look_at.feedback.head");
+        if (placed.bodyApplied())
+            return com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.look_at.feedback.body_only");
+        return com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.look_at.feedback.no_effect");
+    }
+
     /** Maps grip solve outcome to feedback copy — request ≠ applied. */
     static String gripFeedbackMessage(ActorHandGripConstraint.ApplyResult result) {
-        if (result == null) return "道具握持未启用";
+        if (result == null)
+            return com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.grip.feedback.disabled");
         return switch (result.reason()) {
-            case "applied" -> "道具握持已生效";
-            case "partial" -> "道具握持部分生效";
-            case "unsupported_rig" -> "当前骨架不支持道具握持";
-            case "invalid_target" -> "道具握持目标无效";
-            case "solve_no_improve" -> "道具握持求解未改变姿态";
-            case "disabled", "missing_input" -> "道具握持未启用";
-            default -> result.applied() ? "道具握持已生效" : "道具握持未生效";
+            case "applied" -> com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.grip.feedback.applied");
+            case "partial", "partial_right", "partial_left" ->
+                    com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.grip.feedback.partial");
+            case "already_satisfied" ->
+                    com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.grip.feedback.satisfied");
+            case "unsupported_rig" ->
+                    com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.grip.feedback.unsupported");
+            case "invalid_target" ->
+                    com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.grip.feedback.invalid_target");
+            case "solve_no_improve" ->
+                    com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.grip.feedback.no_improve");
+            case "disabled", "missing_input" ->
+                    com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.grip.feedback.disabled");
+            default -> result.applied()
+                    ? com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.grip.feedback.applied")
+                    : com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.grip.feedback.inactive");
         };
     }
 }

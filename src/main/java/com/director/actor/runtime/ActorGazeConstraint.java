@@ -54,11 +54,15 @@ public final class ActorGazeConstraint {
         if(!direction.isFinite() || direction.lengthSquared()<1e-8f) return false;
         float yaw=(float)java.lang.Math.atan2(axes?-direction.x:direction.x,axes?-direction.z:direction.z);
         float angle=java.lang.Math.clamp(yaw*settings.bodyShare(),-(float)java.lang.Math.PI/4,(float)java.lang.Math.PI/4);
+        float blend=java.lang.Math.clamp(strength,0,1);
+        // Near-zero assist is not "applied" — avoid false bodyApplied diagnostics.
+        if(java.lang.Math.abs(angle)*blend<1e-5f) return false;
         // ACT-A-05: apply yaw as a local delta on the authored body rotation.
         // Slerping toward a pure-Y quaternion would wipe existing Pitch/Roll.
         var desired=new Quaternionf(current.rotation()).rotateLocalY(angle);
-        pose.setLocalTransform(body,current.withRotation(
-                current.rotation().slerp(desired,java.lang.Math.clamp(strength,0,1))),RigPose.ROTATION);
+        var blended=current.rotation().slerp(desired,blend);
+        if(1f-java.lang.Math.abs(blended.dot(current.rotation()))<1e-7f) return false;
+        pose.setLocalTransform(body,current.withRotation(blended),RigPose.ROTATION);
         return true;
     }
 }

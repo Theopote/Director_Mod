@@ -5,21 +5,14 @@ import org.joml.Vector3f;
 import java.util.UUID;
 
 /**
- * EntityLookAtClip v1.0
- *
- * <p>LookAt：看向某个点/某个实体/摄像机。
- *
- * <p>目标类型：
- * <ul>
- *   <li>WORLD_POINT - 世界坐标点</li>
- *   <li>ENTITY_UUID - 其他实体</li>
- *   <li>CAMERA - 摄像机（看向镜头）</li>
- * </ul>
- *
- * @author Director Team
- * @version 1.0
+ * LookAt：看向某个点/某个演员/演出摄像机。
+ * Fade in/out are timeline-local envelopes (same math as pose fades); 0/0 preserves legacy instant strength.
  */
 public class EntityLookAtClip extends EntityClip {
+
+    /** Short defaults for newly authored clips only — loaded projects keep authored (often 0) values. */
+    public static final float DEFAULT_NEW_FADE_IN = 0.25f;
+    public static final float DEFAULT_NEW_FADE_OUT = 0.25f;
 
     public enum TargetMode {
         WORLD_POINT("世界坐标"),
@@ -44,19 +37,15 @@ public class EntityLookAtClip extends EntityClip {
 
     /** 头部跟随强度（0-1） */
     private float strength = 1.0f;
+    /** Timeline seconds; 0 = no ramp (legacy). */
+    private float fadeIn = 0f;
+    private float fadeOut = 0f;
     private com.director.actor.runtime.ActorGazeSettings gazeSettings=com.director.actor.runtime.ActorGazeSettings.DEFAULT;
     public com.director.actor.runtime.ActorGazeSettings getGazeSettings() { return gazeSettings; }
     public void setGazeSettings(com.director.actor.runtime.ActorGazeSettings settings) {
         gazeSettings=java.util.Objects.requireNonNull(settings);samplingChanged();
     }
 
-    /**
-     * 构造函数
-     *
-     * @param name 片段名称
-     * @param startTime 开始时间（秒）
-     * @param endTime 结束时间（秒）
-     */
     public EntityLookAtClip(String name, float startTime, float endTime) {
         this(java.util.UUID.randomUUID(), name, startTime, endTime);
     }
@@ -65,12 +54,18 @@ public class EntityLookAtClip extends EntityClip {
         super(id, name, startTime, endTime);
     }
 
+    /** Factory for newly authored clips with short smooth defaults. */
+    public static EntityLookAtClip authored(String name, float startTime, float endTime) {
+        var clip = new EntityLookAtClip(name, startTime, endTime);
+        clip.setFadeIn(DEFAULT_NEW_FADE_IN);
+        clip.setFadeOut(DEFAULT_NEW_FADE_OUT);
+        return clip;
+    }
+
     @Override
     public EntityClipType getClipType() {
         return EntityClipType.LOOK_AT;
     }
-
-    // ========== Getters and Setters ==========
 
     public TargetMode getMode() {
         return mode;
@@ -107,5 +102,47 @@ public class EntityLookAtClip extends EntityClip {
         this.strength = Math.max(0f, Math.min(1f, strength));
         samplingChanged();
     }
-}
 
+    public float getFadeIn() { return fadeIn; }
+    public float getFadeOut() { return fadeOut; }
+
+    public void setFadeIn(float seconds) {
+        if (!Float.isFinite(seconds) || seconds < 0f)
+            throw new IllegalArgumentException("Fade in must be finite and nonnegative");
+        if (fadeIn == seconds) return;
+        fadeIn = seconds;
+        samplingChanged();
+    }
+
+    public void setFadeOut(float seconds) {
+        if (!Float.isFinite(seconds) || seconds < 0f)
+            throw new IllegalArgumentException("Fade out must be finite and nonnegative");
+        if (fadeOut == seconds) return;
+        fadeOut = seconds;
+        samplingChanged();
+    }
+
+    /**
+     * Effective strength at absolute timeline time: authored strength × envelope.
+     * Envelope uses visible clip window [start, end]; oversized fades shrink proportionally.
+     */
+    public float effectiveStrengthAt(float timeSeconds) {
+        float duration = getLength();
+        float local = timeSeconds - getStartTime();
+        return strength * envelopeAt(local, duration, fadeIn, fadeOut);
+    }
+
+    /** Same smoothstep envelope as {@link com.director.actor.rig.skeleton.PoseBlendSettings#envelopeAt}. */
+    public static float envelopeAt(float localTime, float duration, float fadeIn, float fadeOut) {
+        if (!Float.isFinite(localTime) || !Float.isFinite(duration) || duration <= 0
+                || localTime < 0 || localTime > duration) return 0f;
+        if (!Float.isFinite(fadeIn) || fadeIn < 0 || !Float.isFinite(fadeOut) || fadeOut < 0) return 0f;
+        double total = (double) fadeIn + fadeOut;
+        double scale = total > duration ? duration / total : 1;
+        double in = fadeIn * scale, out = fadeOut * scale;
+        double rampIn = in == 0 ? 1 : Math.clamp(localTime / in, 0d, 1d);
+        double rampOut = out == 0 ? 1 : Math.clamp(((double) duration - localTime) / out, 0d, 1d);
+        double t = Math.min(rampIn, rampOut);
+        return (float) (t * t * (3 - 2 * t));
+    }
+}

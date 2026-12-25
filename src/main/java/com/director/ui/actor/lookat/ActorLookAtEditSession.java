@@ -38,8 +38,9 @@ public final class ActorLookAtEditSession {
         spawnEnd = spawn.getEndTime();
         source = resolveSource(model,owner);
         before = source == null ? null : State.of(source);
-        draft = new EntityLookAtClip("LookAt", source == null ? time : source.getStartTime(),
-                source == null ? spawnEnd : source.getEndTime());
+        draft = source == null
+                ? EntityLookAtClip.authored("LookAt", time, spawnEnd)
+                : new EntityLookAtClip("LookAt", source.getStartTime(), source.getEndTime());
         if (before != null) before.apply(draft);
         if (!isCurrent()) throw new IllegalArgumentException("演员注视目标当前不可编辑");
     }
@@ -153,16 +154,20 @@ public final class ActorLookAtEditSession {
     }
 
     private record State(EntityLookAtClip.TargetMode mode, Vector3f point, UUID target,
-                         float strength, float start, float end, boolean muted,com.director.actor.runtime.ActorGazeSettings settings) {
+                         float strength, float fadeIn, float fadeOut, float start, float end, boolean muted,
+                         com.director.actor.runtime.ActorGazeSettings settings) {
         static State of(EntityLookAtClip clip) {
             return new State(clip.getMode(), new Vector3f(clip.getWorldPoint()), clip.getTargetEntityUuid(),
-                    clip.getStrength(), clip.getStartTime(), clip.getEndTime(), clip.isMuted(),clip.getGazeSettings());
+                    clip.getStrength(), clip.getFadeIn(), clip.getFadeOut(),
+                    clip.getStartTime(), clip.getEndTime(), clip.isMuted(), clip.getGazeSettings());
         }
         boolean valid() { return point.isFinite() && Float.isFinite(strength)
+                && Float.isFinite(fadeIn) && fadeIn >= 0 && Float.isFinite(fadeOut) && fadeOut >= 0
                 && Float.isFinite(start) && Float.isFinite(end) && start >= 0 && end >= start; }
         void apply(EntityLookAtClip clip) {
             clip.setMode(mode); clip.setWorldPoint(point.x, point.y, point.z);
             clip.setTargetEntityUuid(target); clip.setStrength(strength);
+            clip.setFadeIn(fadeIn); clip.setFadeOut(fadeOut);
             clip.setGazeSettings(settings);
             clip.setTimeRange(start, end); clip.setMuted(muted);
         }

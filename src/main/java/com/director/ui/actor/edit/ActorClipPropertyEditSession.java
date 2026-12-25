@@ -31,15 +31,18 @@ public final class ActorClipPropertyEditSession {
                 throw new IllegalArgumentException("变换数值无效，缩放范围为 0.01–100");
         }
     }
-    private record Look(EntityLookAtClip.TargetMode mode, Vector3f point, UUID target, float strength, com.director.actor.runtime.ActorGazeSettings settings) implements State {
+    private record Look(EntityLookAtClip.TargetMode mode, Vector3f point, UUID target, float strength,
+                        float fadeIn, float fadeOut, com.director.actor.runtime.ActorGazeSettings settings) implements State {
         public void apply(EntityClip clip) {
             var c = (EntityLookAtClip) clip; c.setMode(mode); c.setWorldPoint(point.x, point.y, point.z);
-            c.setTargetEntityUuid(target); c.setStrength(strength); c.setGazeSettings(settings);
+            c.setTargetEntityUuid(target); c.setStrength(strength);
+            c.setFadeIn(fadeIn); c.setFadeOut(fadeOut); c.setGazeSettings(settings);
         }
         public void validate() {
             if (mode == null || !point.isFinite() || !Float.isFinite(strength) || strength < 0 || strength > 1
+                    || !Float.isFinite(fadeIn) || fadeIn < 0 || !Float.isFinite(fadeOut) || fadeOut < 0
                     || mode == EntityLookAtClip.TargetMode.ENTITY_UUID && target == null)
-                throw new IllegalArgumentException("注视属性无效，请检查坐标、强度或目标实体 UUID");
+                throw new IllegalArgumentException("注视属性无效，请检查坐标、强度、过渡或目标实体 UUID");
         }
     }
     private record Action(ActorActionType type, float intensity, boolean loop, float start, float end) implements State {
@@ -317,7 +320,8 @@ public final class ActorClipPropertyEditSession {
         if (clip instanceof EntityTransformClip c) return new Transform(new Vector3f(c.getFromPos()), new Vector3f(c.getToPos()),
                 new Vector3f(c.getFromRot()), new Vector3f(c.getToRot()), new Vector3f(c.getFromScale()),
                 new Vector3f(c.getToScale()), c.getInterpolation(), c.getPathId(), c.isFollowPath());
-        if (clip instanceof EntityLookAtClip c) return new Look(c.getMode(), new Vector3f(c.getWorldPoint()), c.getTargetEntityUuid(), c.getStrength(), c.getGazeSettings());
+        if (clip instanceof EntityLookAtClip c) return new Look(c.getMode(), new Vector3f(c.getWorldPoint()), c.getTargetEntityUuid(),
+                c.getStrength(), c.getFadeIn(), c.getFadeOut(), c.getGazeSettings());
         if (clip instanceof ActorActionClip c) return new Action(c.getActionType(), c.getIntensity(), c.isLoop(), c.getStartTime(), c.getEndTime());
         if (clip instanceof ActorRelationClip c) return new Relation(c.getTargetActorId(), c.getRelationType(), c.getDistance(), c.getAngle(), c.getAngularSpeed(), c.getHeightOffset(), c.isMaintainLookAt());
         if (clip instanceof EntityActionClip c) return new Event(c.getActionType(),c.isTriggerOnce(),PropEventParameters.copy(c.getParams(),true));

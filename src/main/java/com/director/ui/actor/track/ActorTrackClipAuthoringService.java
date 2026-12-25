@@ -215,7 +215,7 @@ public final class ActorTrackClipAuthoringService {
     }
 
     private EntityLookAtClip createLookAtCameraClip(float start) {
-        EntityLookAtClip clip = new EntityLookAtClip(clipName(NAME_LOOK_AT, "Look At Camera"), start, start + DEFAULT_DURATION_SECONDS);
+        EntityLookAtClip clip = EntityLookAtClip.authored(clipName(NAME_LOOK_AT, "Look At Camera"), start, start + DEFAULT_DURATION_SECONDS);
         clip.setMode(EntityLookAtClip.TargetMode.CAMERA);
         clip.setStrength(1.0f);
         return clip;

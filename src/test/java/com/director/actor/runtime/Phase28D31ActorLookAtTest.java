@@ -238,14 +238,18 @@ class Phase28D31ActorLookAtTest {
     @Test
     void t15_t16_angleWrapAndCoincidentStable() {
         var pose = new RigPose(ArticulatedPlayerRig.DEFINITION);
-        // Behind actor (±180)
-        assertDoesNotThrow(() -> gazeAt(pose.copy(), new Vector3f(0, 0, 0), new Vector3f(0, 1.6f, -10), 1f,
-                ActorGazeSettings.DEFAULT));
-        // Vertical
-        var up = gazeAt(pose.copy(), new Vector3f(0, 0, 0), new Vector3f(0, 20, 0), 1f, ActorGazeSettings.DEFAULT);
-        assertTrue(up.gazeApplied() || !up.gazeApplied()); // may fail length check if eye≈target line
-        // Coincident with eye → no NaN
+        // Behind actor (±180) — must apply without NaN
+        var behind = gazeAt(pose.copy(), new Vector3f(0, 0, 0), new Vector3f(0, 1.6f, 10), 1f,
+                ActorGazeSettings.DEFAULT);
+        assertTrue(behind.gazeApplied());
+        assertTrue(behind.pose().localTransform(HumanoidRig.HEAD).rotation().isFinite());
+        // Vertical above
+        var up = gazeAt(pose.copy(), new Vector3f(0, 0, 0), new Vector3f(0, 20, 0.5f), 1f, ActorGazeSettings.DEFAULT);
+        assertTrue(up.gazeApplied());
+        assertTrue(up.pose().localTransform(HumanoidRig.HEAD).rotation().isFinite());
+        // Coincident with eye → no NaN; may refuse apply when direction length ~0
         var coincident = gazeAt(pose.copy(), new Vector3f(0, 0, 0), new Vector3f(0, 1.62f, 0), 1f, ActorGazeSettings.DEFAULT);
+        assertTrue(coincident.pose().localTransform(HumanoidRig.HEAD).rotation().isFinite());
         assertFalse(Float.isNaN(coincident.pose().localTransform(HumanoidRig.HEAD).rotation().x));
     }
 

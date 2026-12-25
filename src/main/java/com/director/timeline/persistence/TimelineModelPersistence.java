@@ -353,6 +353,8 @@ public class TimelineModelPersistence {
         public Vec3DTO lookAtWorldPoint;
         public String lookAtTargetEntityUuid;
         public Float lookAtStrength;
+        public Float lookAtFadeIn;
+        public Float lookAtFadeOut;
         public com.director.actor.runtime.ActorGazeSettings gazeSettings;
 
         // ===== EntityAnimationClip =====
@@ -1992,6 +1994,8 @@ public class TimelineModelPersistence {
                 cdto.lookAtWorldPoint = Vec3DTO.from(lc.getWorldPoint());
                 cdto.lookAtTargetEntityUuid = lc.getTargetEntityUuid() != null ? lc.getTargetEntityUuid().toString() : null;
                 cdto.lookAtStrength = lc.getStrength();
+                cdto.lookAtFadeIn = lc.getFadeIn();
+                cdto.lookAtFadeOut = lc.getFadeOut();
                 cdto.gazeSettings=lc.getGazeSettings();
             }
             case com.director.timeline.model.entity.EntityAnimationClip ac -> {
@@ -2291,6 +2295,11 @@ public class TimelineModelPersistence {
                     ParseUtils.setUuidIfValid(cdto.lookAtTargetEntityUuid, "lc.setTargetEntityUuid", lc::setTargetEntityUuid);
                 }
                 if (cdto.lookAtStrength != null) lc.setStrength(cdto.lookAtStrength);
+                // Missing fade fields → 0 (legacy instant). Present values restore authored fades.
+                if (cdto.lookAtFadeIn != null && Float.isFinite(cdto.lookAtFadeIn) && cdto.lookAtFadeIn >= 0f)
+                    lc.setFadeIn(cdto.lookAtFadeIn);
+                if (cdto.lookAtFadeOut != null && Float.isFinite(cdto.lookAtFadeOut) && cdto.lookAtFadeOut >= 0f)
+                    lc.setFadeOut(cdto.lookAtFadeOut);
                 if(cdto.gazeSettings!=null) lc.setGazeSettings(cdto.gazeSettings);
             }
             case com.director.timeline.model.entity.EntityAnimationClip ac -> {

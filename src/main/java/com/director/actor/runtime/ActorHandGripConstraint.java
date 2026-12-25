@@ -42,9 +42,35 @@ public final class ActorHandGripConstraint {
         boolean left = solve(result, position, rotation, scale, player, HumanoidRig.LEFT_ARM,
                 ArticulatedPlayerRig.LEFT_FOREARM,
                 socket.transformPosition(settings.left().mul(attachment.scale())), pole, settings.weight());
-        if (!right && !left) return ApplyResult.unchanged(input, "solve_no_improve");
         float w = java.lang.Math.clamp(settings.weight(), 0f, 1f);
-        return new ApplyResult(result, true, w, right && left ? "applied" : "partial");
+        if (!right && !left) {
+            // Distinguish "already at target" from "solver could not improve a bad pose".
+            boolean near = handNearTarget(input, position, rotation, scale, player, attachment, settings);
+            return near ? new ApplyResult(input, true, w, "already_satisfied")
+                    : ApplyResult.unchanged(input, "solve_no_improve");
+        }
+        return new ApplyResult(result, true, w,
+                right && left ? "applied" : (right ? "partial_right" : "partial_left"));
+    }
+
+    private static boolean handNearTarget(RigPose pose, Vector3f position, Vector3f rotation, Vector3f scale,
+                                         boolean player, ActorPropTimelineSampler.Attachment attachment,
+                                         ActorGripSettings settings) {
+        var world = ActorWorldPoseEvaluator.resolve(pose, position, rotation, scale, player);
+        var socket = ActorPropSocketResolver.gripSocket(world, player,
+                new Vector3f(attachment.x(), attachment.y(), attachment.z()),
+                new Vector3f(attachment.rx(), attachment.ry(), attachment.rz())).orElse(null);
+        if (socket == null) return false;
+        float thr = 1e-4f;
+        for (boolean main : new boolean[]{true, false}) {
+            String arm = main ? HumanoidRig.RIGHT_ARM : HumanoidRig.LEFT_ARM;
+            var target = socket.transformPosition((main ? settings.right() : settings.left()).mul(attachment.scale()));
+            var slot = main ? ActorPropSlot.MAIN_HAND : ActorPropSlot.OFF_HAND;
+            var hand = ActorPropSocketResolver.resolve(world, player, slot, new Vector3f(), new Vector3f())
+                    .map(m -> m.getTranslation(new Vector3f())).orElse(null);
+            if (hand == null || !target.isFinite() || hand.distanceSquared(target) > thr) return false;
+        }
+        return true;
     }
     /** @return true when the arm/forearm transforms were updated. */
     private static boolean solve(RigPose pose,Vector3f position,Vector3f rotation,Vector3f scale,boolean player,

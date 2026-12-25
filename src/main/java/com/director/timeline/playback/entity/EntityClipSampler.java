@@ -285,7 +285,7 @@ public class EntityClipSampler {
 
         // ========== 处理 LookAt Clip（看向目标）==========
         // 规则：叠加（强度最大）
-        applyLookAt(result, track.findLookAtClipAt(timeSeconds));
+        applyLookAt(result, track.findLookAtClipAt(timeSeconds), timeSeconds);
 
         // ========== 处理 Despawn Clip（离场）==========
         if (presetOwner != null && track.hasCompletedDespawn(timeSeconds, presetOwner, EntityDespawnClip.DespawnMode.HIDE))
@@ -557,7 +557,7 @@ public class EntityClipSampler {
      * 应用 LookAt Clip（看向目标）。
      * 规则：叠加（强度最大）
      */
-    private void applyLookAt(EntitySample result, EntityLookAtClip best) {
+    private void applyLookAt(EntitySample result, EntityLookAtClip best, float timeSeconds) {
         if (best == null) {
             return;
         }
@@ -566,7 +566,9 @@ public class EntityClipSampler {
         result.lookAtMode = best.getMode().name();
         result.lookAtPoint.set(best.getWorldPoint());
         result.lookAtEntityUuid = best.getTargetEntityUuid();
-        result.lookAtStrength = best.getStrength();
+        // Authored strength × timeline envelope (fade in/out); 0/0 fades → legacy instant.
+        float effective = best.effectiveStrengthAt(timeSeconds);
+        result.lookAtStrength = Float.isFinite(effective) ? Math.clamp(effective, 0f, 1f) : 0f;
         result.gazeSettings=best.getGazeSettings();
     }
 

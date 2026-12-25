@@ -406,10 +406,12 @@ public final class ActorSpawnPresetPropertyUI {
     private static boolean categoryChip(String label, String id, boolean active, boolean firstInRow,
                                         float pad, Runnable onClick) {
         String text = (active ? "[" : "") + label + (active ? "]" : "");
-        float width = ImGui.calcTextSize(text).x + pad;
+        float width = ImGui.calcTextSize(text).x + ImGui.getStyle().getFramePaddingX() * 2f;
         if (!firstInRow) {
-            if (ImGui.getContentRegionAvailX() < width) firstInRow = true;
-            else ImGui.sameLine();
+            // After a widget ImGui advances to the next line — use previous item's right edge vs content max.
+            float spacing = ImGui.getStyle().getItemSpacingX();
+            float contentRight = ImGui.getWindowPosX() + ImGui.getWindowContentRegionMaxX();
+            if (ImGui.getItemRectMaxX() + spacing + width <= contentRight) ImGui.sameLine();
         }
         if (ImGui.smallButton(text + id)) onClick.run();
         return false;
