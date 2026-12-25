@@ -17,8 +17,9 @@ public class CenterHandle extends AbstractGizmoHandle {
     private Vec3d dragPlaneNormal;
     @Override public void onDragStart(Vec3d origin,Vec3d direction) {
         dragging=true;
-        dragPlaneNormal=origin.subtract(position).normalize();
-        dragStartHitPoint=RaycastUtil.rayToPlaneIntersection(origin,direction,position,dragPlaneNormal);
+        dragOrigin=position;
+        dragPlaneNormal=origin.subtract(dragMathOrigin()).normalize();
+        dragStartHitPoint=RaycastUtil.rayToPlaneIntersection(origin,direction,dragMathOrigin(),dragPlaneNormal);
     }
     
     public CenterHandle(String id, Vec3d position, double radius) {
@@ -44,12 +45,12 @@ public class CenterHandle extends AbstractGizmoHandle {
             return Vec3d.ZERO;
         }
         
-        // ✅ 使用与摄像机垂直的平面来计算当前拖拽位置
-        // 1. 计算从 position 到摄像机的方向作为平面法线
+        // ✅ 使用与摄像机垂直的平面来计算当前拖拽位置（相对冻结拖拽原点）
+        // 1. 计算从 drag origin 到摄像机的方向作为平面法线
         Vec3d planeNormal = dragPlaneNormal;
         
         // 2. 计算平面常数 d (平面方程: nx*x + ny*y + nz*z = d)
-        double planeD = planeNormal.dotProduct(position);
+        double planeD = planeNormal.dotProduct(dragMathOrigin());
         
         // 3. 计算射线与平面的交点
         double denominator = planeNormal.dotProduct(rayDir);

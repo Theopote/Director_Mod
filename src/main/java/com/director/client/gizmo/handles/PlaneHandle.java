@@ -63,8 +63,8 @@ public class PlaneHandle extends AbstractGizmoHandle {
             return Vec3d.ZERO;
         }
         
-        // 计算当前射线与平面的交点
-        Vec3d currentHit = RaycastUtil.rayToPlaneIntersection(rayOrigin, rayDir, position, planeNormal);
+        // 相对冻结拖拽原点求交，避免视觉 pivot 跟随演员时抵消平面平移增量
+        Vec3d currentHit = RaycastUtil.rayToPlaneIntersection(rayOrigin, rayDir, dragMathOrigin(), planeNormal);
         if (currentHit == null) {
             return Vec3d.ZERO;
         }

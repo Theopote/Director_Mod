@@ -16,6 +16,8 @@ public abstract class AbstractGizmoHandle implements GizmoHandle {
     protected Vec3d dragStartRayOrigin;
     protected Vec3d dragStartRayDir;
     protected Vec3d dragStartHitPoint;
+    /** Frozen at gesture start so live visual pivot/handle moves do not cancel translate deltas. */
+    protected Vec3d dragOrigin;
     
     public AbstractGizmoHandle(String id, Vec3d position) {
         this.id = id;
@@ -35,17 +37,23 @@ public abstract class AbstractGizmoHandle implements GizmoHandle {
     public void setPosition(Vec3d position) {
         this.position = position;
     }
+
+    /** Origin used for drag math; stays put even if {@link #setPosition} follows a live preview. */
+    protected Vec3d dragMathOrigin() {
+        return dragging && dragOrigin != null ? dragOrigin : position;
+    }
     
     @Override
     public void onDragStart(Vec3d rayOrigin, Vec3d rayDir) {
         this.dragging = true;
+        this.dragOrigin = position;
         this.dragStartRayOrigin = rayOrigin;
         this.dragStartRayDir = rayDir;
         HitResult hit = intersectRay(rayOrigin, rayDir);
         if (hit.isHit()) {
             this.dragStartHitPoint = rayOrigin.add(rayDir.multiply(hit.getDistance()));
         } else {
-            this.dragStartHitPoint = position;
+            this.dragStartHitPoint = dragMathOrigin();
         }
     }
     
@@ -55,6 +63,7 @@ public abstract class AbstractGizmoHandle implements GizmoHandle {
         this.dragStartRayOrigin = null;
         this.dragStartRayDir = null;
         this.dragStartHitPoint = null;
+        this.dragOrigin = null;
     }
     
     @Override

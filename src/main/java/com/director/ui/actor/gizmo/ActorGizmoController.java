@@ -653,6 +653,8 @@ public final class ActorGizmoController {
                 preview.refreshPositionAndAngles(
                         to.x, to.y, to.z,
                         preview.getYaw(), preview.getPitch());
+                // Visual pivot follows the actor; AxisHandle/PlaneHandle/CenterHandle freeze
+                // dragOrigin at gesture start so live setPivot no longer cancels translate deltas.
                 GizmoManager gm = GizmoManager.get();
                 if (gm.isActive()) {
                     Vec3d pos = new Vec3d(to.x, to.y, to.z);

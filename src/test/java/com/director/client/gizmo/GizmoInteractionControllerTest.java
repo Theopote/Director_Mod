@@ -96,4 +96,24 @@ class GizmoInteractionControllerTest {
         double size=.5*com.director.client.gizmo.util.GizmoVisualScale.distanceMultiplier(Vec3d.ZERO,origin);
         controller.update(origin,ray(size,size),false,false); assertSame(plane,controller.getHoveredHandle());
     }
+
+    /**
+     * Regression: live preview may move AxisHandle.position (visual pivot) mid-drag.
+     * Drag math must keep using frozen dragOrigin so further translate deltas stay valid.
+     */
+    @Test void movingAxisHandleVisualPositionMidDragKeepsFurtherTranslateDelta() {
+        var axis = new AxisHandle("x", Vec3d.ZERO, Axis.X, 2, .15);
+        Vec3d cam = new Vec3d(0, 0, 8);
+        Vec3d startDir = new Vec3d(0.5, 0, 0).subtract(cam).normalize();
+        axis.onDragStart(cam, startDir);
+        Vec3d movedDir = new Vec3d(1.5, 0, 0).subtract(cam).normalize();
+        Vec3d first = axis.onDragUpdate(cam, movedDir);
+        assertTrue(first.lengthSquared() > 1e-6, "first translate delta must be nonzero");
+        // Simulate live-preview setPivot following the actor:
+        axis.setPosition(axis.getPosition().add(first));
+        Vec3d furtherDir = new Vec3d(2.5, 0, 0).subtract(cam).normalize();
+        Vec3d second = axis.onDragUpdate(cam, furtherDir);
+        assertTrue(second.lengthSquared() > 1e-6,
+                "visual pivot follow must not cancel further translate deltas");
+    }
 }

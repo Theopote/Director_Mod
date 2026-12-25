@@ -267,6 +267,7 @@ public class GizmoManager {
         }
         
         // 先同步手柄/旋转环位置与半径，再跑射线检测，避免“看得见但点不到”
+        // Translate drag math uses frozen dragOrigin, so live visual pivot updates are safe.
         updateHandlePositions();
 
         controller.update(rayOrigin, rayDir, mouseDown, mouseReleased);
@@ -277,7 +278,6 @@ public class GizmoManager {
             return;
         }
 
-        // 先同步手柄/旋转环位置与半径，再跑射线检测，避免“看得见但点不到”
         updateHandlePositions();
 
         controller.update(rayOrigin, rayDir, mouseDown, mouseReleased,mousePressed);
