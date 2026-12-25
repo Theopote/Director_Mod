@@ -43,17 +43,21 @@ public final class ActorPropertyEditing {
             throw new IllegalArgumentException("现有动画与目标演员类型不兼容");
         var before = actor.getType();
         var profile = actor.getRigProfile();
+        // Capture CUSTOM binding so undo can restore model after setType clears it on leave.
+        var beforeBinding = ActorAppearanceEditing.Binding.capture(actor);
         // Capture the new default once so redo preserves the same profile instance.
         var nextProfile = new Actor("preview", type).getRigProfile();
         TimelineCommandBridge.execute(new StateChangeCommand(model, "Change actor type", () -> {
             checkTypeTarget(model, registry, actor, type, nextProfile, before);
             actor.setType(before);
             actor.setRigProfile(profile);
+            beforeBinding.apply(actor);
             refresh.run();
         }, () -> {
             checkTypeTarget(model, registry, actor, before, profile, type);
             actor.setType(type);
             actor.setRigProfile(nextProfile);
+            // setType already clears customModelId when leaving CUSTOM; keep rig id for switch-back.
             refresh.run();
         }));
     }

@@ -124,8 +124,9 @@ public final class Actor {
 
     public void setType(ActorType type) {
         if (type == null || type == this.type) return;
-        // When leaving CUSTOM, customRigId is intentionally left intact so switching back can
-        // restore the previous binding. Callers must validate compatibility before use.
+        ActorType previousType = this.type;
+        // When leaving CUSTOM, keep customRigId so switching back can restore the skeleton
+        // binding, but clear customModelId so non-CUSTOM previews never keep BlockDisplay overlays.
         var replacement = createDefaultRigProfile(type);
         if (rigProfile != null && rigProfile.getStyle() != null) {
             var previous = rigProfile.getStyle();
@@ -138,6 +139,9 @@ public final class Actor {
         }
         this.type = type;
         this.rigProfile = replacement;
+        if (previousType == ActorType.CUSTOM && type != ActorType.CUSTOM) {
+            this.customModelId = null;
+        }
     }
 
     public ActorRigProfile getRigProfile() {

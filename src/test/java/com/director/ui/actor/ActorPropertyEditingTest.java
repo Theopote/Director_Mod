@@ -98,4 +98,38 @@ class ActorPropertyEditingTest {
         actor.setType(null);
         assertSame(profile, actor.getRigProfile());
     }
+
+    @Test void leaveCustomClearsModelKeepsRigAndUndoRestores() {
+        var model = new TimelineModel(new TimelineViewportState());
+        var history = new TimelineCommandHistory();
+        TimelineCommandBridge.bind(history);
+        var actor = new Actor("Custom", ActorType.CUSTOM);
+        actor.setCustomRigId("project:rig");
+        actor.setCustomModelId("project:model");
+        ActorRegistryManager.getInstance().registerActor(actor);
+
+        ActorPropertyEditing.changeType(model, actor, ActorType.PLAYER, () -> {});
+        assertEquals(ActorType.PLAYER, actor.getType());
+        assertNull(actor.getCustomModelId(), "离开 CUSTOM 必须清除外观模型");
+        assertEquals("project:rig", actor.getCustomRigId(), "骨架 id 保留以便切回");
+
+        assertTrue(history.undo());
+        assertEquals(ActorType.CUSTOM, actor.getType());
+        assertEquals("project:rig", actor.getCustomRigId());
+        assertEquals("project:model", actor.getCustomModelId());
+
+        assertTrue(history.redo());
+        assertEquals(ActorType.PLAYER, actor.getType());
+        assertNull(actor.getCustomModelId());
+        assertEquals("project:rig", actor.getCustomRigId());
+    }
+
+    @Test void setTypeDirectlyClearsStaleCustomModel() {
+        var actor = new Actor("Custom", ActorType.CUSTOM);
+        actor.setCustomRigId("project:rig");
+        actor.setCustomModelId("project:model");
+        actor.setType(ActorType.VILLAGER);
+        assertNull(actor.getCustomModelId());
+        assertEquals("project:rig", actor.getCustomRigId());
+    }
 }

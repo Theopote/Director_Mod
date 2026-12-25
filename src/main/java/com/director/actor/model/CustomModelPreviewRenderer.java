@@ -1,6 +1,7 @@
 package com.director.actor.model;
 
 import com.director.actor.Actor;
+import com.director.actor.ActorType;
 import com.director.actor.preview.ActorPosePreview;
 import com.director.actor.rig.skeleton.RigDefinitions;
 import com.director.actor.rig.skeleton.RigPose;
@@ -63,7 +64,8 @@ public final class CustomModelPreviewRenderer {
     /** Uses the host's final pose, including gaze, to place its custom display model. */
     public void syncActor(Actor actor, Entity host, boolean visible) {
         UUID actorId = actor.getActorId();
-        String modelId = actor.getCustomModelId();
+        // Only CUSTOM actors own BlockDisplay overlays; other types must not keep stale models.
+        String modelId = actor.getType() == ActorType.CUSTOM ? actor.getCustomModelId() : null;
         if (!visible || modelId == null || modelId.isBlank()) {
             remove(actorId);
             return;
