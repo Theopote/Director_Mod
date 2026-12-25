@@ -411,6 +411,7 @@ public final class EditorToolPropertyAdapter implements IPropertyAdapter<EditorT
                 degreeSlider(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Pose.RIGHT_LEG) + "##actorLocalRightLeg", poseRightLegDeg);
             }
 
+            ImGui.textWrapped(ActorPropertyAdapterI18n.tr("gui.director.actor.pose.quick_keep_hint"));
             if (ImGui.button(Icons.ADD + " "
                     + ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.ToolEditor.CREATE_LOCAL_POSE_CLIP)
                     + "##createActorLocalPoseClip")) {

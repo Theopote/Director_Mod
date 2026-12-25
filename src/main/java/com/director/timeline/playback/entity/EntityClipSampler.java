@@ -224,7 +224,10 @@ public class EntityClipSampler {
         result.active = presetOwner != null
                 && !track.hasCompletedDespawn(timeSeconds, presetOwner, EntityDespawnClip.DespawnMode.REMOVE);
         // ========== 处理 Spawn Clip（优先级最高，作为基础）==========
-        if (presetOwner != null) applySpawnClip(result, presetOwner, timeSeconds);
+        if (presetOwner != null) {
+            applySpawnClip(result, presetOwner, timeSeconds);
+            result.rootControl = EntitySample.RootControl.SPAWN;
+        }
 
         // ========== 处理 ActorRoute Clip（路线移动）==========
         // 规则：last-wins（取 startTime 最大的那个），Transform 仍可覆盖它；
@@ -232,15 +235,17 @@ public class EntityClipSampler {
         ActorRouteClip activeRoute = track.findRouteClipAt(timeSeconds);
         if (activeRoute != null) {
             applyActorRoute(result, activeRoute, timeSeconds);
+            result.rootControl = EntitySample.RootControl.ROUTE;
         } else if (presetOwner != null) {
             ActorRouteClip completedRoute = track.findLastCompletedRouteClipInSpawn(timeSeconds, presetOwner);
             if (completedRoute != null) {
                 applyCompletedActorRoute(result, completedRoute);
+                result.rootControl = EntitySample.RootControl.ROUTE;
             }
         }
 
         // ========== 处理 Transform Clip（位置/旋转/缩放）==========
-        // 规则：覆盖（最后一个生效，按时间排序）
+        // 规则：覆盖路径（最后一个生效，按时间排序）— Transform 赢于 Route。
         applyTransform(result, transformClips, timeSeconds);
 
         // Presets form the base layer; explicit EntityAnimationClips override them during their active window (DIR-073-F10).
@@ -366,6 +371,7 @@ public class EntityClipSampler {
 
         applyTransformClip(result, active, time);
         result.routeClip = null;
+        result.rootControl = EntitySample.RootControl.TRANSFORM;
         result.speed = transformSpeed(active, time);
         result.motionLocalTime = active.sourceTime(time);
     }

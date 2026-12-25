@@ -2132,8 +2132,16 @@ public class TimelineModelPersistence {
         primary = validateLoadedPreset(primary, spawn.getBoneAnimationId(), warnings);
         secondary = validateLoadedPreset(secondary, spawn.getBoneAnimationId(), warnings);
         if (primary != null && secondary != null && secondary.conflictsWith(primary)) {
-            warnings.add("已移除与主预设骨骼冲突的第二预设：" + secondary.animationId());
-            secondary = null;
+            // D.1-C: keep the authored secondary — downgrade OVERRIDE→ADDITIVE instead of deleting.
+            var blend = secondary.blend();
+            float weight = Math.min(0.5f, blend.weight());
+            secondary = new com.director.timeline.model.entity.ActorPresetBinding(
+                    secondary.animationId(), secondary.loop(), secondary.speed(),
+                    new com.director.actor.rig.skeleton.PoseBlendSettings(
+                            com.director.actor.rig.skeleton.PoseLayer.BlendMode.ADDITIVE,
+                            weight, blend.channels(), blend.allBones(), blend.boneIds(),
+                            blend.fadeIn(), blend.fadeOut()));
+            warnings.add("第二预设与主预设骨骼冲突，已降级为叠加：" + secondary.animationId());
         }
         spawn.setPreset(primary);
         spawn.setSecondaryPreset(secondary);

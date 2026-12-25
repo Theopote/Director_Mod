@@ -28,13 +28,13 @@
 | 行走 + 手持道具 | 道具挂 socket；双手 grip 可再写臂 | 是（PARTIAL） | `ActorProp*` + `HandGripConstraint` | 道具事件入口分散 | grip 可改手臂关键帧结果 | D.3 统一道具入口 |
 | 行走 + 手动骨骼关键帧 | 手工层在预设之后；脚接触尊重 authoredWeights | 是（MASK） | Evaluator G→H | Make Unique 后才独立 | 共享资产串改 | KEEP |
 | 基础动作 + 上半身预设 | ActionClip 定语义；预设 OVERRIDE UPPER | 是 | Sampler + Evaluator | 层条有主/副 | 预设全骨会盖步态臂腿 | KEEP |
-| 两个 OVERRIDE | `conflictsWith` 跨动作抢骨 → UI 副层改 ADDITIVE；加载冲突丢副层 | 是（CONFLICT→降级） | `ActorPresetBinding` / `reconcileSecondary` | 文案已更新 | 曾阻断主选（已修） | KEEP |
+| 两个 OVERRIDE | UI 副层改 ADDITIVE（仅用户交互）；**加载冲突降级为 ADDITIVE，不再丢弃** | 是（CONFLICT→降级） | `reconcileSecondary` / Persistence | inlineNotice + load warning | 否（保留 id） | KEEP（D.1-C） |
 | OVERRIDE + ADDITIVE | compose 允许；ADDITIVE 相对 rest | 是 | `RigPoseComposer` | 高级面板有模式 | 否 | KEEP |
 | 两不相交骨骼遮罩 | 无 `conflictsWith`；两层并存 | 是 | boneIds 交集为空 | 需懂遮罩 | 否 | KEEP |
 | LookAt + 手动头部 | Gaze 在 FinalRigPose 后写头 → **注视赢** | 部分 | Gaze pass | 易困惑 | **是** | D.3 P1：优先级可切换或提示 |
 | LookAt + 身体旋转 | 根/路径 yaw 与头角分离 | 是 | 根 TRS vs 头 | 清晰 | 否 | KEEP |
 | 手部动画 + 道具 IK | grip 启用时双手约束最后写臂 | PARTIAL | `HandGripConstraint` | 弱 | grip 可盖手部动画 | D.3：grip 权重可视化 |
-| 路径 + 根节点动画 | 路径采样覆盖位置；TransformClip 无生产 create（LEGACY） | PARTIAL | Sampler 路由优先 | Transform 入口易误解 | 关系/路径后写位置 | D.1：标明根运动来源 |
+| 路径 + 根节点动画 | **Transform 覆盖路径**（清空 routeClip）；无生产 create（LEGACY） | PARTIAL | Sampler：Transform 后于 Route | 入口易误解 | 是（有意） | D.1：`rootControl` 诊断；KEEP 优先级 |
 | 路径 + 演员关系 | 先路径贴地，再关系覆盖位置 | 是（LAST） | `resolveInto` after route | 关系像「吸」到目标 | 是（有意） | KEEP；诊断已有 |
 | 组动作 + 单演员动作 | 组命令写入各成员 Spawn/Route；成员可再改 | PARTIAL | `ActorGroupTimelineCommandService` | 可接受 | 后改成员不回写组定义 | D.4：成员偏离提示 |
 

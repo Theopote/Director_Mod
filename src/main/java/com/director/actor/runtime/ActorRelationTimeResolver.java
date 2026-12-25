@@ -81,6 +81,7 @@ public final class ActorRelationTimeResolver {
             position=constraint.project(actor,time,sample,position);
             if (position==null || !position.isFinite()) { sample.visibility=0; sample.speed=0; return; }
             sample.position.set(position);
+            sample.rootControl = EntitySample.RootControl.RELATION;
             sample.rotation.x = switch (type) {
                 case FOLLOW -> yaw;
                 case FACE_TO_FACE -> yaw + 180f;

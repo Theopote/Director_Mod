@@ -68,7 +68,7 @@ public final class ActorSpawnPresetPropertyUI {
      * to ADDITIVE with weight capped at 0.5. Never mutates draft when {@code fromUserInteraction} is false
      * so simply opening the inspector on a legacy conflicting clip neither mutates data nor creates an undo entry.
      */
-    static boolean reconcileSecondaryAgainstPrimary(EntitySpawnClip draft, ActorPresetBinding primary,
+    public static boolean reconcileSecondaryAgainstPrimary(EntitySpawnClip draft, ActorPresetBinding primary,
             boolean fromUserInteraction) {
         if (!fromUserInteraction || draft == null) return false;
         var secondary = draft.getSecondaryPreset();
@@ -245,6 +245,11 @@ public final class ActorSpawnPresetPropertyUI {
                 boolean changed;
                 boolean primaryControlsChanged = false;
                 var model=com.director.core.DirectorServices.get().containerTimeline().getTimelineModel();
+                var liveFeedback = com.director.actor.runtime.ActorRuntimeController.getInstance()
+                        .poseFeedback(model, actor == null ? null : actor.getActorId());
+                for (String tip : com.director.actor.runtime.ActorControlAttribution.tipsForSpawn(liveFeedback)) {
+                    ImGui.textWrapped(tip);
+                }
                 var playback=playbackQuery.sample(payload,model.getCurrentTime());
                 boolean distanceClock= com.director.actor.runtime.ActorPresetClock.followsDistance(binding.animationId(), playback);
                 if(distanceClock) ImGui.textWrapped(presetText("distance_clock"));

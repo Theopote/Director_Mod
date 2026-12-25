@@ -1151,11 +1151,16 @@ public final class ActorRuntimeController {
             if(entity instanceof com.director.actor.preview.ActorPosePreview preview && preview.getFinalRigPose()!=null) {
                 var held=ActorPropTimelineSampler.heldAt(actorTrack,timelineSource.getCurrentTime());
                 var grip=held.get(ActorPropSlot.BOTH_HANDS);
-                if(grip!=null && grip.grip().enabled()) {
+                if(grip!=null && grip.grip().enabled() && grip.grip().weight() > 0f) {
                     gazeFrame.markProcessed();
                     preview.setFinalRigPose(ActorHandGripConstraint.apply(preview.getFinalRigPose(),
                         new org.joml.Vector3f((float)entity.getX(),(float)entity.getY(),(float)entity.getZ()),
                         preview.getActorRootRotation(),preview.getActorTransformScale(),entity instanceof com.director.actor.preview.PreviewPlayerActorEntity,grip));
+                    if (poseFeedback != null) {
+                        poseFeedback = poseFeedback.withGrip("道具握持已生效", true, Math.clamp(grip.grip().weight(), 0f, 1f));
+                    }
+                } else if (poseFeedback != null && poseFeedback.gripApplied()) {
+                    poseFeedback = poseFeedback.withGrip("道具握持未启用", false, 0f);
                 }
             }
             CustomModelPreviewRenderer.getInstance().syncActor(actor, entity, lastSample.visibility > 0.01f);

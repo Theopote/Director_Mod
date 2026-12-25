@@ -1,7 +1,7 @@
 # Actor Pose Evaluation Contract
 
-**Phase**: 2.8-D.0  
-**HEAD**: `109a5177b56e97d2636617432632b0d3a85f4ec4`  
+**Phase**: 2.8-D.1（相对 D.0 已按生产代码修正）  
+**HEAD**: 见 `PHASE_2_8_D1_ACTOR_POSE_COMPOSITION_REPORT.md`  
 **性质**: 源码求证的**当前实际**求值顺序（非目标重写规格）
 
 ---
@@ -11,10 +11,10 @@
 | 阶段 | 生产入口 | 输出 |
 |---|---|---|
 | ① 时间输入 | `ActorRuntimeController.ActorBinding.update(time, windows)` | 当前导演时间 |
-| ② Clip 采样 | `EntityClipSampler.sample`（经 `sampleCache`） | `EntitySample` |
+| ② Clip 采样 | `EntityClipSampler.sample`（经 `sampleCache`） | `EntitySample` + `rootControl`（SPAWN→ROUTE→**TRANSFORM 覆盖路径**） |
 | ③ 激活 / 退场 | `handleSpawnLifecycle` | PreviewEntity 生成或移除 |
 | ④ 贴地路径 | `applyGroundRoute` | 可能修正 `sample.position` / 速度 |
-| ⑤ 关系约束 | `ActorRelationTimeResolver.resolveInto` | 覆盖位置 / 朝向 / 可选注视 |
+| ⑤ 关系约束 | `ActorRelationTimeResolver.resolveInto` | 覆盖位置 / 朝向；`rootControl=RELATION` |
 | ⑥ 应用到实体 | `applySample` → 根 TRS、可见性、State | 世界根变换 |
 | ⑦ 骨架合成 | `applyRigProfile` → `ActorPoseEvaluator.evaluate` | `FinalRigPose` |
 | ⑧ 注视 | `resolveGaze` / `updateGaze` → `applyLookAt` | 头 / 眼朝向（后处理） |
@@ -65,8 +65,8 @@
 
 | 控制域 | 谁赢 | 证据 |
 |---|---|---|
-| 世界位置 / 根 yaw | 采样位置 → 关系可覆盖 → Gizmo 拖动时跳过写回 | `applySample` / `ActorRelationTimeResolver` |
-| 路径速度 / 自动步态语义 | `routeClip` + `resolveAutoAction` | `EntityClipSampler` |
+| 世界位置 / 根 yaw | Spawn → Route → **Transform 覆盖 Route** → Runtime **Relation 覆盖**；Gizmo 拖动跳过写回 | `EntitySample.rootControl` |
+| 路径速度 / 自动步态语义 | `routeClip`（Transform 生效时为 null）+ `resolveAutoAction` | `EntityClipSampler` |
 | 局部骨骼 | Evaluator 层序 D→H，后层在遮罩内覆盖前层 | `RigPoseComposer.compose` |
 | 头部注视 | Gaze 后处理可覆盖头部通道 | `applyLookAt` |
 | 双手道具 IK | 握持约束最后写手臂 | `ActorHandGripConstraint` |

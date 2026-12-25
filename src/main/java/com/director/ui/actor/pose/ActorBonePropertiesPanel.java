@@ -300,15 +300,24 @@ public final class ActorBonePropertiesPanel {
                     + " / 缩放 " + (track == null ? 0 : track.scale().keyframes().size()));
         }
         var feedback=com.director.actor.runtime.ActorRuntimeController.getInstance().poseFeedback(model,actorId);
-        ImGui.textDisabled("本帧实际控制来源（包含当前预览草稿）");
+        ImGui.textDisabled(net.minecraft.client.resource.language.I18n.translate(
+                "gui.director.actor.control.sources_heading"));
         if(feedback==null) {
-            ImGui.textWrapped("当前没有可用的本帧求解结果，请等待预览刷新。");
+            ImGui.textWrapped(net.minecraft.client.resource.language.I18n.translate(
+                    "gui.director.actor.control.sources_unavailable"));
         } else {
+            ImGui.textDisabled(net.minecraft.client.resource.language.I18n.translate(
+                    "gui.director.actor.control.root_heading")
+                    + " · " + com.director.actor.runtime.ActorControlAttribution.rootLabel(feedback));
             for(int channel:new int[]{RigPose.TRANSLATION,RigPose.ROTATION,RigPose.SCALE})
                 if(ActorBoneInspector.supports(rig,boneId,channel))
                     ImGui.textWrapped(ActorBoneInspector.label(channel)+"："+feedback.source(boneId,channel));
             if(HumanoidRig.HEAD.equals(boneId)) ImGui.textWrapped(feedback.gaze());
-            for(String issue:feedback.diagnostics()) ImGui.textWrapped("未生效图层："+issue);
+            for(String tip:com.director.actor.runtime.ActorControlAttribution.tipsForBone(feedback, boneId))
+                ImGui.textWrapped(tip);
+            for(String issue:feedback.diagnostics()) ImGui.textWrapped(
+                    net.minecraft.client.resource.language.I18n.translate("gui.director.actor.control.layer_rejected")
+                            + issue);
         }
     }
 

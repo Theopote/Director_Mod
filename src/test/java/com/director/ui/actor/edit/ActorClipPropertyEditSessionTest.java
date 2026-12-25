@@ -100,7 +100,12 @@ class ActorClipPropertyEditSessionTest {
         var duplicate = (EntitySpawnClip) com.director.timeline.persistence.TimelineModelPersistence.entityClipFromDTO(
                 com.director.timeline.persistence.TimelineModelPersistence.entityClipToDTO(spawn));
         assertEquals(spawn.getPreset(), duplicate.getPreset());
-        assertNull(duplicate.getSecondaryPreset());
+        // D.1-C: conflicting secondary is downgraded to ADDITIVE (kept), not deleted.
+        assertNotNull(duplicate.getSecondaryPreset());
+        assertEquals(com.director.actor.rig.skeleton.PoseLayer.BlendMode.ADDITIVE,
+                duplicate.getSecondaryPreset().blend().mode());
+        assertEquals(spawn.getPreset().animationId(), duplicate.getSecondaryPreset().animationId());
+        assertTrue(duplicate.getLoadWarnings().stream().anyMatch(w -> w.contains("降级") || w.contains("叠加")));
     }
     @Test void changedAnimationReferenceMustExistButLegacyMissingReferenceCanBeInspectedAndRestored() {
         var clip=new EntityAnimationClip("Animation",0,10);clip.setAnimationId("missing:old");attach(clip);

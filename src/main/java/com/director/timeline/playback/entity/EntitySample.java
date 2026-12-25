@@ -193,6 +193,13 @@ public class EntitySample {
     /** Effective route only; a Transform clip clears this because it takes precedence. */
     public com.director.timeline.model.entity.ActorRouteClip routeClip;
 
+    /**
+     * Who last wrote world position/yaw in the sample pipeline (before runtime relation).
+     * Runtime may promote to {@link RootControl#RELATION} after {@code ActorRelationTimeResolver}.
+     */
+    public enum RootControl { SPAWN, ROUTE, TRANSFORM, RELATION }
+    public RootControl rootControl = RootControl.SPAWN;
+
     // ==========================================================
     // 工具方法
     // ==========================================================
@@ -265,6 +272,7 @@ public class EntitySample {
         // 速度插值（线性）
         speed = lerp(a.speed, b.speed, t);
         routeClip = t < 0.5f ? a.routeClip : b.routeClip;
+        rootControl = t < 0.5f ? a.rootControl : b.rootControl;
 
         // 布尔值：取最近关键帧的值（不插值）
         actionLoop = (t < 0.5f) ? a.actionLoop : b.actionLoop;
@@ -364,6 +372,7 @@ public class EntitySample {
         // 速度
         speed = s.speed;
         routeClip = s.routeClip;
+        rootControl = s.rootControl;
     }
 
     private float lerp(float a, float b, float t) {
