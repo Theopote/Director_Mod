@@ -36,7 +36,11 @@ import com.director.timeline.model.camera.path.CranePathClip;
 import com.director.timeline.model.camera.path.CustomPathClip;
 import com.director.timeline.model.camera.path.DollyPathClip;
 import com.director.timeline.model.camera.path.OrbitPathClip;
+import com.director.actor.ActorCapabilities;
+import com.director.actor.ActorRegistryManager;
+import com.director.actor.action.ActorActionType;
 import com.director.actor.prop.PropEventParameters;
+import com.director.i18n.ActorPropertyAdapterI18n;
 import com.director.timeline.model.entity.EntityActionClip;
 import com.director.timeline.model.entity.ActorRelationClip;
 import com.director.timeline.model.entity.EntityAnimationClip;
@@ -44,6 +48,7 @@ import com.director.timeline.model.entity.EntityClip;
 import com.director.timeline.model.entity.EntityDespawnClip;
 import com.director.ui.actor.track.ActorTrackClipAuthoringService;
 import com.director.ui.actor.track.ActorTrackClipKind;
+import com.director.ui.timeline.interaction.ActionBrushState;
 import com.director.timeline.model.entity.EntitySpawnClip;
 import com.director.timeline.model.weather.WeatherKeyframe;
 import org.jetbrains.annotations.NotNull;
@@ -851,6 +856,29 @@ public class TimelineContextMenuFactory {
                                 addEntityClip(track, clip);
                             }, null, block)
                             .separator()
+                            .submenu(tr(DirectorLang.Timeline.ContextMenu.ACTOR_ACTION_SUBMENU), actionMenu -> {
+                                var actor = resolveTrackActor(track);
+                                boolean any = false;
+                                for (ActorActionType action : ActorActionType.values()) {
+                                    if (action == ActorActionType.CUSTOM) continue;
+                                    if (actor != null && !ActorCapabilities.of(actor).supports(action)) continue;
+                                    any = true;
+                                    ActorActionType chosen = action;
+                                    actionMenu.item(ActorPropertyAdapterI18n.actionSemanticLabel(action),
+                                            () -> createAuthoredActorClip(track, ActorTrackClipKind.ACTION, chosen),
+                                            null, block);
+                                }
+                                if (!any) {
+                                    // Unbound / unknown actor: still offer brush-or-IDLE create; authoring will refuse clearly.
+                                    actionMenu.item(ActorPropertyAdapterI18n.actionSemanticLabel(
+                                                    ActionBrushState.get() != null ? ActionBrushState.get() : ActorActionType.IDLE),
+                                            () -> createAuthoredActorClip(track, ActorTrackClipKind.ACTION,
+                                                    ActionBrushState.get()),
+                                            null, block);
+                                }
+                            })
+                            .item(tr(DirectorLang.Timeline.ContextMenu.ACTOR_POSE), () ->
+                                    createAuthoredActorClip(track, ActorTrackClipKind.POSE), null, block)
                             .submenu(tr(DirectorLang.Timeline.ContextMenu.PROP_EVENT_SUBMENU), propMenu -> propMenu
                                 .item(tr(DirectorLang.Timeline.ContextMenu.PROP_ATTACH),
                                         () -> addPropEventClip(track, EntityActionClip.ActionType.ATTACH_PROP), null, block)
@@ -988,13 +1016,25 @@ public class TimelineContextMenuFactory {
     }
 
     private void createAuthoredActorClip(TimelineTrack track, ActorTrackClipKind kind) {
+        createAuthoredActorClip(track, kind, kind == ActorTrackClipKind.ACTION ? ActionBrushState.get() : null);
+    }
+
+    private void createAuthoredActorClip(TimelineTrack track, ActorTrackClipKind kind, ActorActionType actionType) {
         var service = ActorTrackClipAuthoringService.getInstance();
-        var clip = service.createClip(model, track, kind, null);
+        var clip = service.createClip(model, track, kind, actionType);
         if (clip == null) {
             notifyActorClipRefusal(service.lastRefusal());
             return;
         }
         service.focusCreatedInterval(model, clip);
+    }
+
+    private static com.director.actor.Actor resolveTrackActor(TimelineTrack track) {
+        if (track == null || track.getActorTrackPayload() == null
+                || track.getActorTrackPayload().getActorRef() == null) return null;
+        return ActorRegistryManager.getInstance()
+                .getActor(track.getActorTrackPayload().getActorRef().getActorId())
+                .orElse(null);
     }
 
     private void addPropEventClip(TimelineTrack track, EntityActionClip.ActionType type) {

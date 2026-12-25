@@ -2384,6 +2384,8 @@
   "gui.director.timeline.context.prop_detach": "卸下道具",
   "gui.director.timeline.context.prop_switch": "切换道具",
   "gui.director.timeline.context.prop_throw": "投掷道具",
+  "gui.director.timeline.context.actor_action_submenu": "语义动作",
+  "gui.director.timeline.context.actor_pose": "局部姿态",
   "gui.director.timeline.context.entity_state": "外观状态",
   "gui.director.timeline.context.entity_look_at": "注视",
   "gui.director.timeline.context.entity_despawn": "离场",

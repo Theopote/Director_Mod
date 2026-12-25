@@ -2384,6 +2384,8 @@
   "gui.director.timeline.context.prop_detach": "Detach prop",
   "gui.director.timeline.context.prop_switch": "Switch prop",
   "gui.director.timeline.context.prop_throw": "Throw prop",
+  "gui.director.timeline.context.actor_action_submenu": "Action semantics",
+  "gui.director.timeline.context.actor_pose": "Local pose",
   "gui.director.timeline.context.entity_state": "State",
   "gui.director.timeline.context.entity_look_at": "Look At",
   "gui.director.timeline.context.entity_despawn": "Despawn",

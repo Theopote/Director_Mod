@@ -191,6 +191,8 @@ public final class DirectorLang {
             public static final String PROP_DETACH = "gui.director.timeline.context.prop_detach";
             public static final String PROP_SWITCH = "gui.director.timeline.context.prop_switch";
             public static final String PROP_THROW = "gui.director.timeline.context.prop_throw";
+            public static final String ACTOR_ACTION_SUBMENU = "gui.director.timeline.context.actor_action_submenu";
+            public static final String ACTOR_POSE = "gui.director.timeline.context.actor_pose";
             public static final String ENTITY_STATE = "gui.director.timeline.context.entity_state";
             public static final String ENTITY_LOOK_AT = "gui.director.timeline.context.entity_look_at";
             public static final String ENTITY_DESPAWN = "gui.director.timeline.context.entity_despawn";
