@@ -1172,8 +1172,11 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
 
         var viewport = ImGui.getMainViewport();
         ImGui.setNextWindowPos(viewport.getCenterX(), viewport.getCenterY(), imgui.flag.ImGuiCond.Appearing, 0.5f, 0.5f);
-        if (ImGui.beginPopupModal(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.POPUP_CREATE),
-                imgui.flag.ImGuiWindowFlags.AlwaysAutoResize)) {
+        // Fixed width: AlwaysAutoResize + PropertyRow(-1) collapses the modal so Chinese type
+        // explanations wrap to a few characters per line.
+        ImGui.setNextWindowSize(460f, 0f, imgui.flag.ImGuiCond.Appearing);
+        ImGui.setNextWindowSizeConstraints(420f, 200f, 720f, 480f);
+        if (ImGui.beginPopupModal(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.POPUP_CREATE))) {
             ImGui.text(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.CREATE_NEW_ACTOR));
             ImGui.separator();
 
@@ -1199,11 +1202,15 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
                 ImGui.endCombo();
             }
             
+            ImGui.spacing();
+            ImGui.pushTextWrapPos(ImGui.getCursorPosX() + Math.max(280f, ImGui.getContentRegionAvailX()));
             ImGui.textWrapped(com.director.actor.rig.ActorRigCompatibility.explanation(newActorType));
+            ImGui.popTextWrapPos();
             ImGui.separator();
             
             // Buttons
-            if (submitOnEnter || ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.CREATE))) {
+            float buttonW = 120f;
+            if (submitOnEnter || ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.CREATE), buttonW, 0f)) {
                 String name = newActorName.get().strip();
                 if (name.isBlank()) {
                     createError = ActorPropertyAdapterI18n.tr("gui.director.actor.identity.name_required");
@@ -1221,7 +1228,7 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
 
             ImGui.sameLine();
             
-            if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.CANCEL))) {
+            if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.CANCEL), buttonW, 0f)) {
                 ImGui.closeCurrentPopup();
             }
             

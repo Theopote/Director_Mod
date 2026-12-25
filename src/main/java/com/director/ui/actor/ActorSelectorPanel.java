@@ -101,23 +101,30 @@ public final class ActorSelectorPanel {
         }
 
         String popupCreate = ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Selector.POPUP_CREATE);
-        if (ImGui.beginPopupModal(popupCreate, ImGuiWindowFlags.AlwaysAutoResize)) {
+        ImGui.setNextWindowSize(420f, 0f, imgui.flag.ImGuiCond.Appearing);
+        ImGui.setNextWindowSizeConstraints(380f, 160f, 720f, 480f);
+        if (ImGui.beginPopupModal(popupCreate)) {
             ImGui.text(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Selector.NAME_LABEL));
             ImGui.sameLine();
+            ImGui.setNextItemWidth(-1f);
             ImGui.inputText("##ActorName", newActorName);
 
             ImGui.text(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Selector.TYPE_LABEL));
             ImGui.sameLine();
+            ImGui.setNextItemWidth(-1f);
             renderActorTypeCombo();
 
+            ImGui.pushTextWrapPos(ImGui.getCursorPosX() + Math.max(280f, ImGui.getContentRegionAvailX()));
             ImGui.textDisabled(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Selector.PLACE_HINT));
+            ImGui.popTextWrapPos();
             if (!createError.isEmpty()) {
                 InlineNotice.draw(InlineNotice.Level.ERROR, createError);
             }
 
             ImGui.separator();
 
-            if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.CREATE))) {
+            float buttonW = 120f;
+            if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.CREATE), buttonW, 0f)) {
                 StartResult result = createActorAndTrack();
                 if (result.success()) {
                     createError = "";
@@ -130,7 +137,7 @@ public final class ActorSelectorPanel {
 
             ImGui.sameLine();
 
-            if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.CANCEL))) {
+            if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.CANCEL), buttonW, 0f)) {
                 ImGui.closeCurrentPopup();
                 createPopupOpen = false;
             }
