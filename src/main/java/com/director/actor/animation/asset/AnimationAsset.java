@@ -21,6 +21,10 @@ public final class AnimationAsset {
     private float duration;
     private AnimationLoopMode loopMode;
     private com.director.actor.animation.AnimationData.Purpose purpose = com.director.actor.animation.AnimationData.Purpose.PERFORMANCE;
+    private String category = "";
+    private String author = "";
+    private String description = "";
+    private final List<String> tags = new ArrayList<>();
     private final Runnable trackChanged = this::metadataChanged;
     private final Map<String, BoneTrack> boneTracks = new LinkedHashMap<>();
     private final List<AnimationMarker> markers = new ArrayList<>();
@@ -195,4 +199,40 @@ public final class AnimationAsset {
     }
     public Map<String, BoneTrack> boneTracks() { return Collections.unmodifiableMap(boneTracks); }
     public List<AnimationMarker> markers() { return Collections.unmodifiableList(markers); }
+
+    public String category() { return category; }
+    public void setCategory(String category) {
+        String next = category == null ? "" : category.trim();
+        if (!this.category.equals(next)) { this.category = next; metadataChanged(); }
+    }
+
+    public String author() { return author; }
+    public void setAuthor(String author) {
+        String next = author == null ? "" : author.trim();
+        if (!this.author.equals(next)) { this.author = next; metadataChanged(); }
+    }
+
+    public String description() { return description; }
+    public void setDescription(String description) {
+        String next = description == null ? "" : description.trim();
+        if (!this.description.equals(next)) { this.description = next; metadataChanged(); }
+    }
+
+    public List<String> tags() { return Collections.unmodifiableList(tags); }
+    public void setTags(List<String> next) {
+        List<String> normalized = new ArrayList<>();
+        if (next != null) {
+            for (String tag : next) {
+                if (tag != null && !tag.isBlank()) {
+                    String trimmed = tag.trim();
+                    if (!normalized.contains(trimmed)) normalized.add(trimmed);
+                }
+            }
+        }
+        if (!this.tags.equals(normalized)) {
+            this.tags.clear();
+            this.tags.addAll(normalized);
+            metadataChanged();
+        }
+    }
 }

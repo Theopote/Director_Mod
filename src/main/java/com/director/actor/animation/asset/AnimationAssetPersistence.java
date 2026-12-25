@@ -243,6 +243,14 @@ public final class AnimationAssetPersistence {
         out.addProperty("duration", asset.duration());
         out.addProperty("loopMode", asset.loopMode().name());
         out.addProperty("purpose", asset.purpose().name());
+        if (!asset.category().isEmpty()) out.addProperty("category", asset.category());
+        if (!asset.author().isEmpty()) out.addProperty("author", asset.author());
+        if (!asset.description().isEmpty()) out.addProperty("description", asset.description());
+        if (!asset.tags().isEmpty()) {
+            JsonArray tags = new JsonArray();
+            asset.tags().forEach(tags::add);
+            out.add("tags", tags);
+        }
         JsonObject tracks = new JsonObject();
         for (var entry : asset.boneTracks().entrySet()) {
             JsonObject track = new JsonObject();
@@ -258,6 +266,12 @@ public final class AnimationAssetPersistence {
             value.addProperty("time", marker.time());
             value.addProperty("name", marker.name());
             if (marker.sound() != null) value.add("sound", GSON.toJsonTree(marker.sound()));
+            if (marker.action() != null) {
+                JsonObject act = new JsonObject();
+                act.addProperty("type", marker.action().type().name());
+                act.add("params", GSON.toJsonTree(marker.action().params()));
+                value.add("action", act);
+            }
             markers.add(value);
         }
         out.add("markers", markers);
@@ -304,12 +318,35 @@ public final class AnimationAssetPersistence {
                     throw new IllegalArgumentException("Invalid scale keyframe");
             }
         }
+        if (in.has("category") && in.get("category").isJsonPrimitive()) asset.setCategory(in.get("category").getAsString());
+        if (in.has("author") && in.get("author").isJsonPrimitive()) asset.setAuthor(in.get("author").getAsString());
+        if (in.has("description") && in.get("description").isJsonPrimitive()) asset.setDescription(in.get("description").getAsString());
+        if (in.has("tags") && in.get("tags").isJsonArray()) {
+            List<String> tags = new ArrayList<>();
+            for (JsonElement tagEl : in.getAsJsonArray("tags")) {
+                if (tagEl != null && tagEl.isJsonPrimitive()) tags.add(tagEl.getAsString());
+            }
+            asset.setTags(tags);
+        }
         if (in.has("markers")) {
             for (JsonElement markerElement : in.getAsJsonArray("markers")) {
                 JsonObject marker = markerElement.getAsJsonObject();
                 var sound = GSON.fromJson(marker.get("sound"), AnimationMarker.Sound.class);
+                com.director.timeline.playback.entity.EntityActionEvent action = null;
+                if (marker.has("action") && marker.get("action").isJsonObject()) {
+                    JsonObject actObj = marker.getAsJsonObject("action");
+                    var actType = com.director.timeline.model.entity.EntityActionClip.ActionType.valueOf(
+                            required(actObj, "type").getAsString());
+                    java.util.Map<String, Object> params = java.util.Map.of();
+                    if (actObj.has("params") && actObj.get("params").isJsonObject()) {
+                        @SuppressWarnings("unchecked")
+                        java.util.Map<String, Object> parsedParams = GSON.fromJson(actObj.get("params"), java.util.Map.class);
+                        if (parsedParams != null) params = parsedParams;
+                    }
+                    action = new com.director.timeline.playback.entity.EntityActionEvent(actType, params);
+                }
                 asset.addMarker(new AnimationMarker(required(marker, "time").getAsFloat(),
-                        required(marker, "name").getAsString(), sound));
+                        required(marker, "name").getAsString(), sound, action));
             }
         }
         return asset;

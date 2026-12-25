@@ -181,6 +181,10 @@ public final class ActorAnimationAssetEditing {
                                        com.director.actor.rig.skeleton.RigDefinition rig) {
         AnimationAsset copy = new AnimationAsset(id, name, rig, source.duration(), source.loopMode());
         copy.setPurpose(source.purpose());
+        copy.setCategory(source.category());
+        copy.setAuthor(source.author());
+        copy.setDescription(source.description());
+        copy.setTags(source.tags());
         source.boneTracks().forEach((bone, track) -> {
             if (rig.findBoneIndex(bone) < 0) return;
             BoneTrack target = copy.getOrCreateBoneTrack(bone);
@@ -229,6 +233,42 @@ public final class ActorAnimationAssetEditing {
         if (referenceCount(model, id) > 0) throw new IllegalArgumentException("动画仍被时间线引用，请先清除片段中的引用");
         TimelineCommandBridge.execute(new StateChangeCommand(model, "Delete animation asset",
                 () -> insertUnique(library, asset), () -> removeOwned(model, library, asset)));
+    }
+
+    /**
+     * Imports a {@code .dirpack} animation pack archive into the project library as a single
+     * undoable command (using {@link com.director.actor.animation.pack.AnimationPackIO.ConflictPolicy#RENAME}
+     * so existing project assets are never overwritten silently).
+     */
+    public static com.director.actor.animation.pack.AnimationPackIO.ImportReport importPack(
+            TimelineModel model, AnimationAssetLibrary library, java.nio.file.Path packFile)
+            throws java.io.IOException {
+        requireEditing(model);
+        Objects.requireNonNull(library, "library");
+        var staging = new AnimationAssetLibrary();
+        for (AnimationAsset existing : library.all()) {
+            staging.addIfAbsent(existing);
+        }
+        var report = com.director.actor.animation.pack.AnimationPackIO.importPack(
+                packFile, staging, com.director.actor.animation.pack.AnimationPackIO.ConflictPolicy.RENAME);
+        var imported = new java.util.ArrayList<AnimationAsset>();
+        for (String id : report.importedIds()) {
+            staging.find(id).ifPresent(imported::add);
+        }
+        if (!imported.isEmpty()) {
+            TimelineCommandBridge.execute(new StateChangeCommand(model, "Import animation pack",
+                    () -> {
+                        for (int i = imported.size() - 1; i >= 0; i--) {
+                            removeOwned(model, library, imported.get(i));
+                        }
+                    },
+                    () -> {
+                        for (AnimationAsset asset : imported) {
+                            insertUnique(library, asset);
+                        }
+                    }));
+        }
+        return report;
     }
 
     public record AttachmentPreview(int overlappingClips, int references) {}

@@ -3816,5 +3816,13 @@
   "gui.director.actor.path.refs_fmt": "已被时间线引用 %d 次",
   "gui.director.actor.path.closed_loop": "闭合路径",
   "gui.director.actor.path.closed_loop_tip": "将末点平滑连接回起点形成封闭环路（至少需要 3 个锚点；锚点绘制时右键起点也可自动闭合）",
-  "gui.director.actor.path.whole_path_selected_hint": "已整体选中路径：拖动 Gizmo 箭头可整体平移所有航点"
+  "gui.director.actor.path.whole_path_selected_hint": "已整体选中路径：拖动 Gizmo 箭头可整体平移所有航点",
+  "gui.director.actor.assets.import_pack": "导入动画包 (.dirpack)",
+  "gui.director.actor.assets.export_pack": "导出动画包 (.dirpack)",
+  "gui.director.actor.assets.import_pack_dialog": "导入 Director 动画包",
+  "gui.director.actor.assets.export_pack_dialog": "导出 Director 动画包",
+  "gui.director.actor.assets.import_pack_done": "已导入动画包「%s」：新增 %d 个动画，跳过 %d 个（可撤销）。",
+  "gui.director.actor.assets.import_pack_failed": "导入动画包失败：%s",
+  "gui.director.actor.assets.export_pack_done": "已打包导出 %d 个动画至 %s。",
+  "gui.director.actor.assets.export_pack_failed": "导出动画包失败：%s"
 }

@@ -40,6 +40,7 @@ public final class PlayerRenderWorldPose {
                 case HumanoidRig.RIGHT_LEG -> new Vector3f(-1.9f/16,12f/16,0);
                 case ArticulatedPlayerRig.LEFT_FOREARM,ArticulatedPlayerRig.RIGHT_FOREARM -> new Vector3f(0,.25f,0);
                 case ArticulatedPlayerRig.LEFT_SHIN,ArticulatedPlayerRig.RIGHT_SHIN -> new Vector3f(0,.375f,0);
+                case ArticulatedPlayerRig.PROP_MAIN_HAND,ArticulatedPlayerRig.PROP_OFF_HAND -> new Vector3f(0,.375f,0);
                 default -> new Vector3f();
             };
             boolean root=HumanoidRig.ROOT.equals(id);

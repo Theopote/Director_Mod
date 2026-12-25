@@ -1,9 +1,30 @@
 package com.director.actor.animation.asset;
 
-/** Named point in an animation, optionally carrying a sound. */
-public record AnimationMarker(float time, String name, Sound sound) {
+import com.director.timeline.playback.entity.EntityActionEvent;
+
+/**
+ * Named point in an animation, optionally carrying a sound or a general {@link EntityActionEvent}
+ * (such as prop attach/switch/throw, particle burst, or camera shake) so animation packs stay
+ * self-contained when shared and applied to any actor.
+ */
+public record AnimationMarker(float time, String name, Sound sound, EntityActionEvent action) {
     public AnimationMarker(float time, String name) {
-        this(time, name, null);
+        this(time, name, null, null);
+    }
+
+    public AnimationMarker(float time, String name, Sound sound) {
+        this(time, name, sound, null);
+    }
+
+    public static AnimationMarker event(float time, String name, EntityActionEvent action) {
+        if (action == null) throw new IllegalArgumentException("Marker action must not be null");
+        return new AnimationMarker(time, name, null, action);
+    }
+
+    /** Returns the explicit action event, or the legacy sound event if present. */
+    public EntityActionEvent resolvedAction() {
+        if (action != null) return action;
+        return sound != null ? sound.action() : null;
     }
 
     public record Sound(String soundId, float volume, float pitch) {
@@ -13,8 +34,8 @@ public record AnimationMarker(float time, String name, Sound sound) {
                     java.util.Map.of("soundId", soundId, "volume", volume, "pitch", pitch));
         }
 
-        public com.director.timeline.playback.entity.EntityActionEvent action() {
-            return new com.director.timeline.playback.entity.EntityActionEvent(
+        public EntityActionEvent action() {
+            return new EntityActionEvent(
                     com.director.timeline.model.entity.EntityActionClip.ActionType.PLAY_SOUND,
                     java.util.Map.of("soundId", soundId, "volume", volume, "pitch", pitch));
         }

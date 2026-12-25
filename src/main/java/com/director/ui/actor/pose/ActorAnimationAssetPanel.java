@@ -151,6 +151,11 @@ public final class ActorAnimationAssetPanel {
             if(visible.stream().noneMatch(e->e.id().equals(selected.id()))) ImGui.textDisabled("此资产不在当前筛选结果中；筛选不会更改现有引用。");
             ImGui.textDisabled(selected.id() + " · " + selected.duration() + "s");
             ImGui.textDisabled(I18n.translate("gui.director.actor.assets.rig") + selected.rig().displayName());
+            if (!selected.category().isEmpty() || !selected.author().isEmpty()) {
+                String meta = selected.category().isEmpty() ? selected.author()
+                        : (selected.author().isEmpty() ? selected.category() : selected.category() + " · " + selected.author());
+                ImGui.textDisabled(meta);
+            }
             ImGui.textDisabled("时间线引用：" + ActorAnimationAssetEditing.referenceCount(model, selected.id()));
             ImGui.textWrapped("编辑此资产会影响所有引用它的片段。需要独立修改时，请先复制。");
         }
@@ -367,6 +372,55 @@ public final class ActorAnimationAssetPanel {
                 org.slf4j.LoggerFactory.getLogger(ActorAnimationAssetPanel.class).warn("Animation export failed", e);
             }
         }
+        ImGui.separator();
+        ImGui.beginDisabled(readOnly);
+        if (ImGui.button(I18n.translate("gui.director.actor.assets.import_pack") + "##assetImportPack")) {
+            try {
+                float time = model.getCurrentTime();
+                String file = choosePackFile(false);
+                if (file != null) {
+                    if (com.director.core.DirectorServices.get().containerTimeline().getTimelineModel() != model
+                            || !java.util.Objects.equals(actorId, com.director.ui.actor.selection.ActorSelectionHub.getSelectedActorId())
+                            || Float.compare(time, model.getCurrentTime()) != 0)
+                        throw new IllegalArgumentException(I18n.translate("gui.director.actor.assets.import_context_changed"));
+                    var result = ActorAnimationAssetEditing.importPack(model, library, java.nio.file.Path.of(file));
+                    if (!result.importedIds().isEmpty()) {
+                        library.find(result.importedIds().getFirst()).ifPresent(a -> selectAsset(a, library));
+                    }
+                    message = I18n.translate("gui.director.actor.assets.import_pack_done",
+                            result.manifest().name(), result.importedIds().size(), result.skippedIds().size());
+                }
+            } catch (java.io.IOException | RuntimeException e) {
+                message = I18n.translate("gui.director.actor.assets.import_pack_failed", e.getMessage());
+                org.slf4j.LoggerFactory.getLogger(ActorAnimationAssetPanel.class).warn("Animation pack import failed", e);
+            }
+        }
+        ImGui.endDisabled();
+        var projectAssets = library.all();
+        ImGui.beginDisabled(projectAssets.isEmpty());
+        ImGui.sameLine();
+        if (ImGui.button(I18n.translate("gui.director.actor.assets.export_pack") + "##assetExportPack")) {
+            try {
+                String file = choosePackFile(true);
+                if (file != null) {
+                    java.nio.file.Path path = java.nio.file.Path.of(file);
+                    String fileName = path.getFileName().toString();
+                    if (!fileName.toLowerCase(java.util.Locale.ROOT).endsWith(com.director.actor.animation.pack.AnimationPackIO.FILE_EXTENSION)) {
+                        path = path.resolveSibling(fileName + com.director.actor.animation.pack.AnimationPackIO.FILE_EXTENSION);
+                    }
+                    String packName = path.getFileName().toString().replaceAll("(?i)\\.dirpack$", "");
+                    String packId = "pack:" + packName.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9_.-]+", "_");
+                    var manifest = com.director.actor.animation.pack.AnimationPackIO.exportPack(
+                            path, packId, packName, "", "1.0.0", "", "", List.of(), projectAssets);
+                    message = I18n.translate("gui.director.actor.assets.export_pack_done",
+                            manifest.entries().size(), path.toString());
+                }
+            } catch (java.io.IOException | RuntimeException e) {
+                message = I18n.translate("gui.director.actor.assets.export_pack_failed", e.getMessage());
+                org.slf4j.LoggerFactory.getLogger(ActorAnimationAssetPanel.class).warn("Animation pack export failed", e);
+            }
+        }
+        ImGui.endDisabled();
         if (!message.isEmpty()) ImGui.textWrapped(message);
         if (!standaloneTab) ImGui.treePop();
     }
@@ -432,6 +486,20 @@ public final class ActorAnimationAssetPanel {
                             "导出动画（请选择新文件名）", "animation.json", filters, "Director animation JSON")
                     : org.lwjgl.util.tinyfd.TinyFileDialogs.tinyfd_openFileDialog(
                             "导入 Director 动画", "", filters, "Director animation JSON", false);
+        }
+    }
+
+    private static String choosePackFile(boolean save) {
+        try (var stack = org.lwjgl.system.MemoryStack.stackPush()) {
+            var filters = stack.mallocPointer(1);
+            filters.put(stack.UTF8("*.dirpack")).flip();
+            return save
+                    ? org.lwjgl.util.tinyfd.TinyFileDialogs.tinyfd_saveFileDialog(
+                            I18n.translate("gui.director.actor.assets.export_pack_dialog"),
+                            "animations.dirpack", filters, "Director Animation Pack (*.dirpack)")
+                    : org.lwjgl.util.tinyfd.TinyFileDialogs.tinyfd_openFileDialog(
+                            I18n.translate("gui.director.actor.assets.import_pack_dialog"),
+                            "", filters, "Director Animation Pack (*.dirpack)", false);
         }
     }
 }

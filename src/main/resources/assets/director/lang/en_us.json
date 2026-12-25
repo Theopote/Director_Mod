@@ -3816,5 +3816,13 @@
   "gui.director.actor.path.refs_fmt": "Referenced %d time(s) on timeline",
   "gui.director.actor.path.closed_loop": "Closed Loop",
   "gui.director.actor.path.closed_loop_tip": "Connect the last waypoint smoothly back to the first to form a closed loop (requires at least 3 anchors; right-clicking near anchor 1 while drawing also snaps closed)",
-  "gui.director.actor.path.whole_path_selected_hint": "Whole path selected: drag the Gizmo arrows to translate all waypoints together"
+  "gui.director.actor.path.whole_path_selected_hint": "Whole path selected: drag the Gizmo arrows to translate all waypoints together",
+  "gui.director.actor.assets.import_pack": "Import Pack (.dirpack)",
+  "gui.director.actor.assets.export_pack": "Export Pack (.dirpack)",
+  "gui.director.actor.assets.import_pack_dialog": "Import Director Animation Pack",
+  "gui.director.actor.assets.export_pack_dialog": "Export Director Animation Pack",
+  "gui.director.actor.assets.import_pack_done": "Imported pack \"%s\": %d added, %d skipped (undoable).",
+  "gui.director.actor.assets.import_pack_failed": "Animation pack import failed: %s",
+  "gui.director.actor.assets.export_pack_done": "Exported %d animation(s) to %s.",
+  "gui.director.actor.assets.export_pack_failed": "Animation pack export failed: %s"
 }

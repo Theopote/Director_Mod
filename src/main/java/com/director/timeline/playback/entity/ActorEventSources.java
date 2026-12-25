@@ -67,13 +67,11 @@ public final class ActorEventSources {
                 org.slf4j.LoggerFactory.getLogger(ActorEventSources.class).warn(
                         "Actor animation event budget exceeded in {}; using the most recent crossings", animation.getName());
         }
-        if (types.test(EntityActionClip.ActionType.PLAY_SOUND)) {
-            for (var clip : track.getClips()) {
-                if (!(clip instanceof EntitySpawnClip spawn) || spawn.isMuted()
-                        || spawn.getEndTime() < from || spawn.getStartTime() > to) continue;
-                collectPresetSounds(result, track, spawn, spawn.getPreset(), "primary", from, to);
-                collectPresetSounds(result, track, spawn, spawn.getSecondaryPreset(), "secondary", from, to);
-            }
+        for (var clip : track.getClips()) {
+            if (!(clip instanceof EntitySpawnClip spawn) || spawn.isMuted()
+                    || spawn.getEndTime() < from || spawn.getStartTime() > to) continue;
+            collectPresetMarkerEvents(result, track, spawn, spawn.getPreset(), "primary", from, to, types);
+            collectPresetMarkerEvents(result, track, spawn, spawn.getSecondaryPreset(), "secondary", from, to, types);
         }
         if (includeActions) for (var clip : track.getClips()) {
             if (clip instanceof EntityActionClip action && !action.isMuted() && types.test(action.getActionType())
@@ -87,8 +85,9 @@ public final class ActorEventSources {
         return List.copyOf(result);
     }
 
-    private static void collectPresetSounds(List<Occurrence> result, ActorTrack track, EntitySpawnClip spawn,
-                                            ActorPresetBinding binding, String slot, float from, float to) {
+    private static void collectPresetMarkerEvents(List<Occurrence> result, ActorTrack track, EntitySpawnClip spawn,
+                                                  ActorPresetBinding binding, String slot, float from, float to,
+                                                  Predicate<EntityActionClip.ActionType> types) {
         if (binding == null) return;
         var asset = com.director.actor.animation.asset.AnimationAssetLibrary.getInstance()
                 .find(binding.animationId()).orElse(null);
@@ -97,10 +96,11 @@ public final class ActorEventSources {
         int index = 0;
         for (var marker : asset.markers()) {
             String id = spawn.getId() + ":" + slot + ":" + index++;
-            if (marker.sound() == null) continue;
+            EntityActionEvent action = marker.resolvedAction();
+            if (action == null || !types.test(action.type())) continue;
             for (float at : clock.times(marker.time() / asset.duration())) {
                 if (present(track, at) && track.findSpawnClipAt(at) == spawn)
-                    result.add(new Occurrence(id + ":" + at, at, marker.sound().action()));
+                    result.add(new Occurrence(id + ":" + at, at, action));
             }
         }
     }

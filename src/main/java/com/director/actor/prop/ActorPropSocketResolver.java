@@ -53,6 +53,9 @@ public final class ActorPropSocketResolver {
         return socket.isFinite()?Optional.of(socket):Optional.empty();
     }
     private static Matrix4f hand(RigWorldPose pose,String bone,boolean player) {
+        String propSocket=HumanoidRig.LEFT_ARM.equals(bone)?ArticulatedPlayerRig.PROP_OFF_HAND:ArticulatedPlayerRig.PROP_MAIN_HAND;
+        int propIndex=pose.rig().findBoneIndex(propSocket);
+        if(propIndex>=0) return pose.transform(propIndex);
         String joint=HumanoidRig.LEFT_ARM.equals(bone)?ArticulatedPlayerRig.LEFT_FOREARM:ArticulatedPlayerRig.RIGHT_FOREARM;
         int index=pose.rig().findBoneIndex(joint);
         if(index>=0) return pose.transform(index).translate(0,player?.375f:-.375f,0);

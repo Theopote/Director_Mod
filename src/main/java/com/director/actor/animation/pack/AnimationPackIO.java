@@ -1,0 +1,358 @@
+package com.director.actor.animation.pack;
+
+import com.director.actor.animation.asset.AnimationAsset;
+import com.director.actor.animation.asset.AnimationAssetLibrary;
+import com.director.actor.animation.asset.AnimationAssetPersistence;
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
+
+/**
+ * Atomic export, safe inspection, and conflict-aware import for Director {@code .dirpack} animation packs.
+ */
+public final class AnimationPackIO {
+    public static final String FILE_EXTENSION = ".dirpack";
+    private static final String MANIFEST_ENTRY = "manifest.json";
+    private static final long MAX_PACK_BYTES = 32L * 1024L * 1024L;
+    private static final int MAX_ENTRIES = 512;
+    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+
+    public enum ConflictPolicy {
+        SKIP,
+        OVERWRITE,
+        RENAME
+    }
+
+    public record InspectedPack(AnimationPackManifest manifest, List<AnimationAsset> assets, List<String> warnings) {
+        public InspectedPack {
+            assets = List.copyOf(assets);
+            warnings = List.copyOf(warnings);
+        }
+    }
+
+    public record ImportReport(
+            AnimationPackManifest manifest,
+            List<String> importedIds,
+            List<String> skippedIds,
+            List<String> renamedIds,
+            List<String> warnings
+    ) {
+        public ImportReport {
+            importedIds = List.copyOf(importedIds);
+            skippedIds = List.copyOf(skippedIds);
+            renamedIds = List.copyOf(renamedIds);
+            warnings = List.copyOf(warnings);
+        }
+    }
+
+    private AnimationPackIO() {}
+
+    /** Export a collection of animation assets as a portable {@code .dirpack} ZIP archive. */
+    public static AnimationPackManifest exportPack(
+            Path outputFile,
+            String packId,
+            String name,
+            String author,
+            String version,
+            String category,
+            String description,
+            List<String> tags,
+            List<AnimationAsset> assets) throws IOException {
+        Objects.requireNonNull(outputFile, "outputFile");
+        if (assets == null || assets.isEmpty()) {
+            throw new IllegalArgumentException("动作包至少需要包含 1 个动画资产");
+        }
+        List<AnimationPackManifest.Entry> entries = new ArrayList<>();
+        Map<String, String> filePayloads = new LinkedHashMap<>();
+        int index = 0;
+        for (AnimationAsset asset : assets) {
+            if (asset == null) continue;
+            JsonObject assetJson = AnimationAssetPersistence.toJsonObject(asset);
+            // Validate round-trip before writing.
+            AnimationAssetPersistence.fromJsonObject(assetJson);
+            String safeBase = sanitizeEntryName(asset.id());
+            String entryPath = "animations/" + safeBase + ".json";
+            while (filePayloads.containsKey(entryPath)) {
+                entryPath = "animations/" + safeBase + "_" + (++index) + ".json";
+            }
+            filePayloads.put(entryPath, GSON.toJson(assetJson));
+            entries.add(new AnimationPackManifest.Entry(
+                    asset.id(), entryPath, asset.name(), asset.rigId(), asset.duration(),
+                    asset.category(), asset.tags()));
+        }
+        if (entries.isEmpty()) {
+            throw new IllegalArgumentException("动作包至少需要包含 1 个有效动画资产");
+        }
+        AnimationPackManifest manifest = AnimationPackManifest.create(
+                packId, name, author, version, category, description, tags, entries);
+
+        Path parent = outputFile.toAbsolutePath().getParent();
+        if (parent != null) Files.createDirectories(parent);
+        Path tmp = Files.createTempFile(parent != null ? parent : Path.of("."), "director-pack-", ".tmp");
+        try {
+            try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(tmp), StandardCharsets.UTF_8)) {
+                writeZipEntry(zos, MANIFEST_ENTRY, GSON.toJson(writeManifest(manifest)));
+                for (var payload : filePayloads.entrySet()) {
+                    writeZipEntry(zos, payload.getKey(), payload.getValue());
+                }
+            }
+            try {
+                Files.move(tmp, outputFile, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (IOException atomicUnsupported) {
+                Files.move(tmp, outputFile, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(tmp);
+        }
+        return manifest;
+    }
+
+    /** Safely inspect and decode a {@code .dirpack} archive without modifying any library. */
+    public static InspectedPack inspectPack(Path packFile) throws IOException {
+        Objects.requireNonNull(packFile, "packFile");
+        if (!Files.isRegularFile(packFile)) {
+            throw new IOException("动作包文件不存在: " + packFile);
+        }
+        Map<String, String> textEntries = readZipTextEntries(packFile);
+        String manifestJson = textEntries.get(MANIFEST_ENTRY);
+        if (manifestJson == null) {
+            throw new IOException("动作包缺少 manifest.json");
+        }
+        AnimationPackManifest manifest = readManifest(JsonParser.parseString(manifestJson).getAsJsonObject());
+        List<AnimationAsset> decoded = new ArrayList<>();
+        List<String> warnings = new ArrayList<>();
+        for (AnimationPackManifest.Entry entry : manifest.entries()) {
+            String assetText = textEntries.get(normalizeEntryPath(entry.file()));
+            if (assetText == null) {
+                warnings.add("缺少动画文件: " + entry.file());
+                continue;
+            }
+            try {
+                AnimationAsset asset = AnimationAssetPersistence.fromJsonObject(
+                        JsonParser.parseString(assetText).getAsJsonObject());
+                if (asset.category().isEmpty() && !manifest.category().isEmpty()) {
+                    asset.setCategory(manifest.category());
+                }
+                if (asset.author().isEmpty() && !manifest.author().isEmpty()) {
+                    asset.setAuthor(manifest.author());
+                }
+                decoded.add(asset);
+            } catch (RuntimeException invalid) {
+                warnings.add("跳过无效动画 \"" + entry.assetId() + "\": " + invalid.getMessage());
+            }
+        }
+        return new InspectedPack(manifest, decoded, warnings);
+    }
+
+    /** Import all valid animations from a {@code .dirpack} into {@code targetLibrary}. */
+    public static ImportReport importPack(
+            Path packFile,
+            AnimationAssetLibrary targetLibrary,
+            ConflictPolicy policy) throws IOException {
+        Objects.requireNonNull(targetLibrary, "targetLibrary");
+        ConflictPolicy effectivePolicy = policy == null ? ConflictPolicy.RENAME : policy;
+        InspectedPack inspected = inspectPack(packFile);
+        List<String> imported = new ArrayList<>();
+        List<String> skipped = new ArrayList<>();
+        List<String> renamed = new ArrayList<>();
+        List<String> warnings = new ArrayList<>(inspected.warnings());
+
+        for (AnimationAsset asset : inspected.assets()) {
+            String id = asset.id();
+            boolean exists = targetLibrary.find(id).isPresent();
+            if (!exists) {
+                targetLibrary.register(asset);
+                imported.add(id);
+                continue;
+            }
+            switch (effectivePolicy) {
+                case SKIP -> skipped.add(id);
+                case OVERWRITE -> {
+                    targetLibrary.register(asset);
+                    imported.add(id);
+                }
+                case RENAME -> {
+                    String nextId = allocateUniqueId(id, targetLibrary);
+                    JsonObject json = AnimationAssetPersistence.toJsonObject(asset);
+                    json.addProperty("id", nextId);
+                    AnimationAsset copy = AnimationAssetPersistence.fromJsonObject(json);
+                    targetLibrary.register(copy);
+                    imported.add(nextId);
+                    renamed.add(id + " -> " + nextId);
+                }
+            }
+        }
+        return new ImportReport(inspected.manifest(), imported, skipped, renamed, warnings);
+    }
+
+    private static String allocateUniqueId(String baseId, AnimationAssetLibrary library) {
+        int suffix = 2;
+        String candidate = baseId + "_" + suffix;
+        while (library.find(candidate).isPresent()) {
+            candidate = baseId + "_" + (++suffix);
+        }
+        return candidate;
+    }
+
+    private static Map<String, String> readZipTextEntries(Path packFile) throws IOException {
+        Map<String, String> entries = new LinkedHashMap<>();
+        long totalBytes = 0L;
+        int entryCount = 0;
+        try (ZipInputStream zis = new ZipInputStream(Files.newInputStream(packFile), StandardCharsets.UTF_8)) {
+            ZipEntry entry;
+            while ((entry = zis.getNextEntry()) != null) {
+                if (entry.isDirectory()) continue;
+                if (++entryCount > MAX_ENTRIES) {
+                    throw new IOException("动作包条目数超过上限 (" + MAX_ENTRIES + ")");
+                }
+                String normalized = normalizeEntryPath(entry.getName());
+                byte[] bytes = readBounded(zis, MAX_PACK_BYTES - totalBytes);
+                totalBytes += bytes.length;
+                entries.put(normalized, new String(bytes, StandardCharsets.UTF_8));
+            }
+        }
+        return entries;
+    }
+
+    private static byte[] readBounded(InputStream in, long remainingBudget) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int read;
+        long total = 0;
+        while ((read = in.read(buf)) >= 0) {
+            total += read;
+            if (total > remainingBudget) {
+                throw new IOException("动作包解压后体积超过 32 MiB 限制");
+            }
+            out.write(buf, 0, read);
+        }
+        return out.toByteArray();
+    }
+
+    private static String normalizeEntryPath(String raw) throws IOException {
+        if (raw == null || raw.isBlank()) throw new IOException("动作包包含空条目路径");
+        String norm = raw.replace('\\', '/').trim();
+        while (norm.startsWith("./")) norm = norm.substring(2);
+        if (norm.startsWith("/") || norm.contains("..") || norm.contains(":")) {
+            throw new IOException("动作包包含非法路径: " + raw);
+        }
+        return norm;
+    }
+
+    private static void writeZipEntry(ZipOutputStream zos, String path, String content) throws IOException {
+        zos.putNextEntry(new ZipEntry(path));
+        zos.write(content.getBytes(StandardCharsets.UTF_8));
+        zos.closeEntry();
+    }
+
+    private static String sanitizeEntryName(String id) {
+        String s = id.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_\\-]", "_");
+        return s.isBlank() ? "animation" : s;
+    }
+
+    private static JsonObject writeManifest(AnimationPackManifest manifest) {
+        JsonObject root = new JsonObject();
+        root.addProperty("format", manifest.format());
+        root.addProperty("schemaVersion", manifest.schemaVersion());
+        root.addProperty("packId", manifest.packId());
+        root.addProperty("name", manifest.name());
+        root.addProperty("author", manifest.author());
+        root.addProperty("version", manifest.version());
+        root.addProperty("category", manifest.category());
+        root.addProperty("description", manifest.description());
+        JsonArray tags = new JsonArray();
+        manifest.tags().forEach(tags::add);
+        root.add("tags", tags);
+        JsonArray entries = new JsonArray();
+        for (var entry : manifest.entries()) {
+            JsonObject obj = new JsonObject();
+            obj.addProperty("assetId", entry.assetId());
+            obj.addProperty("file", entry.file());
+            obj.addProperty("name", entry.name());
+            obj.addProperty("rigId", entry.rigId());
+            obj.addProperty("duration", entry.duration());
+            obj.addProperty("category", entry.category());
+            JsonArray eTags = new JsonArray();
+            entry.tags().forEach(eTags::add);
+            obj.add("tags", eTags);
+            entries.add(obj);
+        }
+        root.add("entries", entries);
+        return root;
+    }
+
+    private static AnimationPackManifest readManifest(JsonObject root) {
+        String format = reqString(root, "format");
+        int schemaVersion = reqInt(root, "schemaVersion");
+        String packId = reqString(root, "packId");
+        String name = optString(root, "name");
+        String author = optString(root, "author");
+        String version = optString(root, "version");
+        String category = optString(root, "category");
+        String description = optString(root, "description");
+        List<String> tags = readStringList(root.get("tags"));
+        List<AnimationPackManifest.Entry> entries = new ArrayList<>();
+        if (root.has("entries") && root.get("entries").isJsonArray()) {
+            for (JsonElement el : root.getAsJsonArray("entries")) {
+                JsonObject obj = el.getAsJsonObject();
+                entries.add(new AnimationPackManifest.Entry(
+                        reqString(obj, "assetId"),
+                        reqString(obj, "file"),
+                        optString(obj, "name"),
+                        reqString(obj, "rigId"),
+                        obj.has("duration") ? obj.get("duration").getAsFloat() : 0f,
+                        optString(obj, "category"),
+                        readStringList(obj.get("tags"))));
+            }
+        }
+        return new AnimationPackManifest(
+                format, schemaVersion, packId, name, author, version, category, description, tags, entries);
+    }
+
+    private static List<String> readStringList(JsonElement element) {
+        if (element == null || !element.isJsonArray()) return List.of();
+        List<String> out = new ArrayList<>();
+        for (JsonElement item : element.getAsJsonArray()) {
+            if (item != null && item.isJsonPrimitive()) out.add(item.getAsString());
+        }
+        return out;
+    }
+
+    private static String reqString(JsonObject obj, String key) {
+        if (obj == null || !obj.has(key) || obj.get(key).isJsonNull()) {
+            throw new IllegalArgumentException("Missing manifest field: " + key);
+        }
+        return obj.get(key).getAsString();
+    }
+
+    private static int reqInt(JsonObject obj, String key) {
+        if (obj == null || !obj.has(key) || obj.get(key).isJsonNull()) {
+            throw new IllegalArgumentException("Missing manifest field: " + key);
+        }
+        return obj.get(key).getAsInt();
+    }
+
+    private static String optString(JsonObject obj, String key) {
+        return (obj != null && obj.has(key) && !obj.get(key).isJsonNull()) ? obj.get(key).getAsString() : "";
+    }
+}
