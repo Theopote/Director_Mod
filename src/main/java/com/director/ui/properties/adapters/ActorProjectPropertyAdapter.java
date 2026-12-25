@@ -846,7 +846,9 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
             for (var rig : customRigs) {
                 boolean isSelected = rig.id().equals(actor.getCustomRigId());
                 if (ImGui.selectable(rig.displayName() + "##rig:" + rig.id(), isSelected)) {
-                    editModelBinding(actor,rig.id(),null);
+                    var matchingModels = com.director.actor.model.CustomModelLibrary.getInstance().forRig(rig.id());
+                    String autoModelId = matchingModels.size() == 1 ? matchingModels.getFirst().id() : null;
+                    editModelBinding(actor, rig.id(), autoModelId);
                     modified = true;
                 }
                 if (isSelected) {

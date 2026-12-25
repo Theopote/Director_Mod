@@ -90,6 +90,22 @@ public final class DirectorRuntimeResourcePack {
         if (!Files.exists(packMeta) || !Files.readString(packMeta).contains("\"pack_format\": 69")) {
             Files.writeString(packMeta, meta, StandardCharsets.UTF_8);
         }
+        Path blocksAtlas = root.resolve("assets").resolve("minecraft").resolve("atlases").resolve("blocks.json");
+        if (!Files.exists(blocksAtlas)) {
+            Files.createDirectories(blocksAtlas.getParent());
+            String atlasJson = """
+                    {
+                      "sources": [
+                        {
+                          "type": "directory",
+                          "source": "custom_model",
+                          "prefix": "custom_model/"
+                        }
+                      ]
+                    }
+                    """.trim() + System.lineSeparator();
+            Files.writeString(blocksAtlas, atlasJson, StandardCharsets.UTF_8);
+        }
     }
 
     public static void writeTexture(Path sourcePng, String modelId, String textureKey) throws IOException {
@@ -155,7 +171,7 @@ public final class DirectorRuntimeResourcePack {
                 info,
                 factory,
                 ResourceType.CLIENT_RESOURCES,
-                new ResourcePackPosition(false, ResourcePackProfile.InsertionPosition.TOP, false)));
+                new ResourcePackPosition(true, ResourcePackProfile.InsertionPosition.TOP, false)));
     }
 
     /**
