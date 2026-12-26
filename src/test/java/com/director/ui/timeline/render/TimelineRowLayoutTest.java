@@ -54,4 +54,27 @@ class TimelineRowLayoutTest {
                 TimelineRenderer.visibleActorInterval(spawn, clippedAtEnd));
         assertNull(TimelineRenderer.visibleActorInterval(spawn, outside));
     }
+
+    @Test void hiddenCollapsedGroupTracksConsumeZeroHeightAndAreSkippedByHitTests() {
+        // Track 0 = collapsed group anchor (30px), Track 1 & 2 = hidden members (0px), Track 3 = next visible track (30px)
+        var layout = new TimelineRowLayout(new float[]{30f, 0f, 0f, 30f}, 2f, 20f, 0, 5, 3, 0);
+        assertEquals(4, layout.trackCount());
+        assertFalse(layout.isHidden(0));
+        assertTrue(layout.isHidden(1));
+        assertTrue(layout.isHidden(2));
+        assertFalse(layout.isHidden(3));
+        assertEquals(0f, layout.trackTop(0));
+        assertEquals(32f, layout.trackTop(1));
+        assertEquals(32f, layout.trackTop(2));
+        assertEquals(32f, layout.trackTop(3));
+        assertEquals(62f, layout.totalHeight());
+        assertEquals(0, layout.ownerAt(0f));
+        assertEquals(0, layout.headerAt(29f));
+        assertEquals(-1, layout.headerAt(30f)); // in gap
+        // At y=32f, hidden tracks 1 & 2 must be skipped and resolve directly to track 3
+        assertEquals(3, layout.ownerAt(32f));
+        assertEquals(3, layout.headerAt(32f));
+        assertArrayEquals(new int[]{0, 3}, layout.visibleRange(0f, 62f));
+        assertArrayEquals(new int[]{3, 3}, layout.visibleRange(32f, 30f));
+    }
 }

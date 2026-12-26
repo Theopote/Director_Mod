@@ -1205,7 +1205,8 @@ public class TimelinePanel extends AbstractPanel
         dropTargetTrackIndex = dragDropHandler.handleDragDropTarget(
                 layout.trackRegionTop(), scrollY, layout.contentX(), renderer.getMath()
         );
-        boolean actorRowClick = interactionHandler.handleActionPaintGesture(canvasHovered, layout.contentX(),
+        boolean actorRowClick = renderer.handleActorGroupFolderInteraction(canvasHovered)
+                || interactionHandler.handleActionPaintGesture(canvasHovered, layout.contentX(),
                 layout.trackRegionTop(), layout.trackViewportHeight(), scrollY)
                 || renderer.handleActorIntervalSummary(canvasHovered)
                 || renderer.handleActorRowClick(layout.winX(), layout.contentX(),

@@ -986,5 +986,153 @@ class ActorGroupTimelineCommandServiceTest {
         assertTrue(tA.getActorTrackPayload().getClips().stream()
                 .noneMatch(com.director.timeline.model.entity.EntityActionClip.class::isInstance));
     }
+
+    @Test
+    void shiftGroupTimePreservesDelayOffsetsClampsAtZeroAndUndoesInOneStep() {
+        var model = new TimelineModel(new TimelineViewportState());
+        var history = new com.director.ui.timeline.commands.TimelineCommandHistory();
+        com.director.ui.timeline.commands.TimelineCommandBridge.bind(history);
+
+        UUID a = UUID.randomUUID();
+        UUID b = UUID.randomUUID();
+        var group = new ActorGroup("Squad");
+        group.addActor(a);
+        group.addActor(b);
+
+        var tA = createActorTimelineTrack("A", createActorTrackPayload(a));
+        var tB = createActorTimelineTrack("B", createActorTrackPayload(b));
+        var sA = new EntitySpawnClip("SpawnA", 1.0f, 5.0f);
+        var sB = new EntitySpawnClip("SpawnB", 2.5f, 6.5f);
+        tA.getActorTrackPayload().addClip(sA);
+        tA.addClip(new com.director.timeline.model.entity.EntityTimelineClip(sA, 0xFFFFFFFF));
+        tB.getActorTrackPayload().addClip(sB);
+        tB.addClip(new com.director.timeline.model.entity.EntityTimelineClip(sB, 0xFFFFFFFF));
+        model.addTrack(tA);
+        model.addTrack(tB);
+
+        var svc = ActorGroupTimelineCommandService.getInstance();
+        var range = svc.computeGroupTimeRange(model, group);
+        assertEquals(1.0f, range.startTime(), 1e-4f);
+        assertEquals(6.5f, range.endTime(), 1e-4f);
+        assertEquals(2, range.clipCount());
+        assertEquals(2, range.memberTrackCount());
+
+        // Shift forward by +3.0s
+        int shifted = svc.shiftGroupTime(model, group, 3.0f);
+        assertEquals(2, shifted);
+        assertEquals(4.0f, sA.getStartTime(), 1e-4f);
+        assertEquals(8.0f, sA.getEndTime(), 1e-4f);
+        assertEquals(5.5f, sB.getStartTime(), 1e-4f);
+        assertEquals(9.5f, sB.getEndTime(), 1e-4f);
+
+        // Shift backward past t=0: clamped by minStart (4.0s), preserving 1.5s relative delay!
+        int clamped = svc.shiftGroupTime(model, group, -10.0f);
+        assertEquals(2, clamped);
+        assertEquals(0.0f, sA.getStartTime(), 1e-4f);
+        assertEquals(1.5f, sB.getStartTime(), 1e-4f);
+
+        // Undo back to +3.0s, then undo back to original
+        assertTrue(history.undo());
+        assertEquals(4.0f, sA.getStartTime(), 1e-4f);
+        assertEquals(5.5f, sB.getStartTime(), 1e-4f);
+        assertTrue(history.undo());
+        assertEquals(1.0f, sA.getStartTime(), 1e-4f);
+        assertEquals(2.5f, sB.getStartTime(), 1e-4f);
+    }
+
+    @Test
+    void adjustGroupDurationMuteLockAndSelectClipsWorkAtomically() {
+        var model = new TimelineModel(new TimelineViewportState());
+        var history = new com.director.ui.timeline.commands.TimelineCommandHistory();
+        com.director.ui.timeline.commands.TimelineCommandBridge.bind(history);
+
+        UUID a = UUID.randomUUID();
+        UUID b = UUID.randomUUID();
+        var group = new ActorGroup("Chorus");
+        group.addActor(a);
+        group.addActor(b);
+
+        var tA = createActorTimelineTrack("A", createActorTrackPayload(a));
+        var tB = createActorTimelineTrack("B", createActorTrackPayload(b));
+        var sA = new EntitySpawnClip("SpawnA", 1.0f, 5.0f);
+        var sB = new EntitySpawnClip("SpawnB", 2.0f, 6.0f);
+        tA.getActorTrackPayload().addClip(sA);
+        tA.addClip(new com.director.timeline.model.entity.EntityTimelineClip(sA, 0xFFFFFFFF));
+        tB.getActorTrackPayload().addClip(sB);
+        tB.addClip(new com.director.timeline.model.entity.EntityTimelineClip(sB, 0xFFFFFFFF));
+        model.addTrack(tA);
+        model.addTrack(tB);
+
+        var svc = ActorGroupTimelineCommandService.getInstance();
+
+        // Uniform duration
+        assertEquals(2, svc.setGroupSpawnDuration(model, group, 8.0f));
+        assertEquals(9.0f, sA.getEndTime(), 1e-4f);
+        assertEquals(10.0f, sB.getEndTime(), 1e-4f);
+        assertTrue(history.undo());
+        assertEquals(5.0f, sA.getEndTime(), 1e-4f);
+        assertEquals(6.0f, sB.getEndTime(), 1e-4f);
+
+        // Extend end time
+        assertEquals(2, svc.adjustGroupSpawnEnd(model, group, 2.5f));
+        assertEquals(7.5f, sA.getEndTime(), 1e-4f);
+        assertEquals(8.5f, sB.getEndTime(), 1e-4f);
+        assertTrue(history.undo());
+        assertEquals(5.0f, sA.getEndTime(), 1e-4f);
+
+        // Whole-group mute + undo
+        assertEquals(2, svc.setGroupTracksMuted(model, group, true));
+        assertTrue(tA.isMuted() && tB.isMuted());
+        assertTrue(history.undo());
+        assertFalse(tA.isMuted() || tB.isMuted());
+
+        // Whole-group lock + undo
+        assertEquals(2, svc.setGroupTracksLocked(model, group, true));
+        assertTrue(tA.isLocked() && tB.isLocked());
+        assertTrue(history.undo());
+        assertFalse(tA.isLocked() || tB.isLocked());
+
+        // Select all group clips
+        assertEquals(2, svc.selectAllGroupClips(model, group));
+        assertEquals(2, model.getSelectedItems().size());
+    }
+
+    @Test
+    void actorGroupTimelineFoldersCollapseHidesNonAnchorMembers() {
+        var model = new TimelineModel(new TimelineViewportState());
+        UUID a = UUID.randomUUID();
+        UUID b = UUID.randomUUID();
+        UUID c = UUID.randomUUID();
+        var group = new ActorGroup("Dancers");
+        group.addActor(a);
+        group.addActor(b);
+        group.addActor(c);
+        com.director.actor.ActorRegistryManager.getInstance().registerGroup(group);
+
+        var tA = createActorTimelineTrack("A", createActorTrackPayload(a));
+        var tB = createActorTimelineTrack("B", createActorTrackPayload(b));
+        var tC = createActorTimelineTrack("C", createActorTrackPayload(c));
+        model.addTrack(tA);
+        model.addTrack(tB);
+        model.addTrack(tC);
+
+        var folders = new com.director.ui.timeline.render.ActorGroupTimelineFolders();
+        folders.prepare(model);
+        assertFalse(folders.isCollapsedGroupAnchor(tA));
+        assertFalse(folders.isHiddenByCollapsedGroup(tB));
+        assertFalse(folders.isHiddenByCollapsedGroup(tC));
+
+        folders.toggleCollapsed(group.getGroupId());
+        folders.prepare(model);
+        assertTrue(folders.isCollapsedGroupAnchor(tA));
+        assertFalse(folders.isHiddenByCollapsedGroup(tA));
+        assertTrue(folders.isHiddenByCollapsedGroup(tB));
+        assertTrue(folders.isHiddenByCollapsedGroup(tC));
+
+        folders.toggleCollapsed(group.getGroupId());
+        folders.prepare(model);
+        assertFalse(folders.isCollapsedGroupAnchor(tA));
+        assertFalse(folders.isHiddenByCollapsedGroup(tB));
+    }
 }
 

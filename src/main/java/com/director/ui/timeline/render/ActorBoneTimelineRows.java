@@ -360,6 +360,13 @@ public final class ActorBoneTimelineRows {
     }
 
     public TimelineRowLayout prepare(TimelineModel model, java.util.function.ToDoubleFunction<TimelineTrack> headerHeight, float gap) {
+        return prepare(model, headerHeight, track -> false, gap);
+    }
+
+    public TimelineRowLayout prepare(TimelineModel model,
+                                     java.util.function.ToDoubleFunction<TimelineTrack> headerHeight,
+                                     java.util.function.Predicate<TimelineTrack> suppressChildren,
+                                     float gap) {
         renderModel = model;
         importSelection(model);
         keyHits.clear();
@@ -376,6 +383,7 @@ public final class ActorBoneTimelineRows {
         for (int i = 0; i < counts.length; i++) {
             var track = model.getTrackAt(i);
             heights[i] = (float) headerHeight.applyAsDouble(track);
+            if (heights[i] <= 0f || (suppressChildren != null && suppressChildren.test(track))) continue;
             var payload = track.getActorTrackPayload();
             if (payload == null || payload.getActorRef() == null) continue;
             var registry = ActorRegistryManager.getInstance();

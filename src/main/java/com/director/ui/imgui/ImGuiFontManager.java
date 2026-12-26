@@ -169,7 +169,12 @@ public class ImGuiFontManager {
         cjkConfig.setRasterizerMultiply(1.06f);
 
         final short[] chineseGlyphRanges = new short[]{
+            (short) 0x0370, (short) 0x03FF,  // 希腊字母与符号（Δ 等）
             (short) 0x2000, (short) 0x206F,  // 常规标点符号
+            (short) 0x2190, (short) 0x21FF,  // 箭头符号（← ↑ → ↓ ↔）
+            (short) 0x2200, (short) 0x22FF,  // 数学运算符（− ≤ ≥ ≈ ≠）
+            (short) 0x2460, (short) 0x24FF,  // 带圈数字（①②③）
+            (short) 0x25A0, (short) 0x27BF,  // 几何图形、杂项符号与装饰符（● ○ ◆ ▶ ◀ ★ ⚠ ✓）
             (short) 0x3000, (short) 0x303F,  // CJK 符号和标点
             (short) 0x4E00, (short) 0x9FFF,  // CJK 统一汉字（常用汉字）
             (short) 0xFF00, (short) 0xFFEF,  // 全角 ASCII、全角标点

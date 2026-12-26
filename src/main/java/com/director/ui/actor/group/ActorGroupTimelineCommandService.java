@@ -1055,4 +1055,242 @@ public final class ActorGroupTimelineCommandService {
         }
         return fallback;
     }
+
+    // ==================== Whole-Group Timeline Operations (Step 1) ====================
+
+    /** Merged time span across all clips belonging to member tracks of an ActorGroup. */
+    public record GroupTimeRange(float startTime, float endTime, int clipCount, int memberTrackCount) {
+        public static final GroupTimeRange EMPTY = new GroupTimeRange(0f, 0f, 0, 0);
+        public boolean isEmpty() { return clipCount <= 0 || endTime <= startTime; }
+        public float duration() { return isEmpty() ? 0f : endTime - startTime; }
+    }
+
+    /** Returns member tracks of {@code group} that currently exist in {@code model}, in group member order. */
+    public List<TimelineTrack> resolveGroupTracks(TimelineModel model, ActorGroup group) {
+        if (model == null || group == null || group.size() == 0) return List.of();
+        List<TimelineTrack> tracks = new ArrayList<>();
+        for (UUID id : group.getActorIds()) {
+            TimelineTrack track = resolveTrack(model, id);
+            if (track != null && !tracks.contains(track)) {
+                tracks.add(track);
+            }
+        }
+        return List.copyOf(tracks);
+    }
+
+    /** Computes the merged [minStart, maxEnd] span across all clips of all member tracks in {@code group}. */
+    public GroupTimeRange computeGroupTimeRange(TimelineModel model, ActorGroup group) {
+        List<TimelineTrack> tracks = resolveGroupTracks(model, group);
+        if (tracks.isEmpty()) return GroupTimeRange.EMPTY;
+        float minStart = Float.POSITIVE_INFINITY;
+        float maxEnd = Float.NEGATIVE_INFINITY;
+        int clipCount = 0;
+        for (TimelineTrack track : tracks) {
+            var payload = track.getActorTrackPayload();
+            if (payload == null) continue;
+            for (EntityClip clip : payload.getClips()) {
+                float s = clip.getStartTime();
+                float e = clip.getEndTime();
+                if (!Float.isFinite(s) || !Float.isFinite(e)) continue;
+                if (s < minStart) minStart = s;
+                if (e > maxEnd) maxEnd = e;
+                clipCount++;
+            }
+        }
+        if (clipCount == 0 || !Float.isFinite(minStart) || !Float.isFinite(maxEnd)) {
+            return new GroupTimeRange(0f, 0f, 0, tracks.size());
+        }
+        return new GroupTimeRange(minStart, Math.max(minStart, maxEnd), clipCount, tracks.size());
+    }
+
+    /**
+     * Shifts every clip across all unlocked member tracks of {@code group} by {@code deltaSeconds}
+     * in a single undoable command, preserving all per-member delay offsets and clamping at t = 0.
+     *
+     * @return number of shifted clips
+     */
+    public int shiftGroupTime(TimelineModel model, ActorGroup group, float deltaSeconds) {
+        if (model == null || group == null || !Float.isFinite(deltaSeconds) || Math.abs(deltaSeconds) < 1e-4f) {
+            return 0;
+        }
+        if (model.isPlaying() || model.isScrubbing()) return 0;
+        List<TimelineTrack> tracks = resolveGroupTracks(model, group);
+        if (tracks.isEmpty()) return 0;
+
+        float minStart = Float.POSITIVE_INFINITY;
+        List<TimelineTrack> unlocked = new ArrayList<>();
+        for (TimelineTrack track : tracks) {
+            if (track.isLocked() || track.getActorTrackPayload() == null) continue;
+            List<EntityClip> clips = track.getActorTrackPayload().getClips();
+            if (clips.isEmpty()) continue;
+            unlocked.add(track);
+            for (EntityClip clip : clips) {
+                if (Float.isFinite(clip.getStartTime()) && clip.getStartTime() < minStart) {
+                    minStart = clip.getStartTime();
+                }
+            }
+        }
+        if (unlocked.isEmpty() || !Float.isFinite(minStart)) return 0;
+
+        float effectiveDelta = Math.max(deltaSeconds, -minStart);
+        if (Math.abs(effectiveDelta) < 1e-4f) return 0;
+
+        List<ActorGroupEditCommand.Change> changes = new ArrayList<>();
+        for (TimelineTrack track : unlocked) {
+            for (EntityClip clip : track.getActorTrackPayload().getClips()) {
+                float oldStart = clip.getStartTime();
+                float oldEnd = clip.getEndTime();
+                float newStart = Math.max(0f, oldStart + effectiveDelta);
+                float newEnd = Math.max(newStart + 0.05f, oldEnd + effectiveDelta);
+                changes.add(new ActorGroupEditCommand.Change(
+                        () -> clip.setTimeRange(oldStart, oldEnd),
+                        () -> clip.setTimeRange(newStart, newEnd)));
+            }
+        }
+        if (changes.isEmpty()) return 0;
+        ActorGroupEditCommand.execute(model, "Shift actor group time", unlocked, changes);
+        return changes.size();
+    }
+
+    /**
+     * Uniformly extends or trims the end time of the primary/last {@link EntitySpawnClip}
+     * on each unlocked member track by {@code deltaEndSeconds} in one undoable command.
+     *
+     * @return number of adjusted spawn clips
+     */
+    public int adjustGroupSpawnEnd(TimelineModel model, ActorGroup group, float deltaEndSeconds) {
+        if (model == null || group == null || !Float.isFinite(deltaEndSeconds) || Math.abs(deltaEndSeconds) < 1e-4f) {
+            return 0;
+        }
+        if (model.isPlaying() || model.isScrubbing()) return 0;
+        List<TimelineTrack> tracks = resolveGroupTracks(model, group);
+        if (tracks.isEmpty()) return 0;
+
+        List<TimelineTrack> touched = new ArrayList<>();
+        List<ActorGroupEditCommand.Change> changes = new ArrayList<>();
+        for (TimelineTrack track : tracks) {
+            if (track.isLocked() || track.getActorTrackPayload() == null) continue;
+            EntitySpawnClip target = findLastSpawnClip(track.getActorTrackPayload());
+            if (target == null) continue;
+            float oldStart = target.getStartTime();
+            float oldEnd = target.getEndTime();
+            float newEnd = Math.max(oldStart + 0.1f, oldEnd + deltaEndSeconds);
+            if (Math.abs(newEnd - oldEnd) < 1e-4f) continue;
+            touched.add(track);
+            changes.add(new ActorGroupEditCommand.Change(
+                    () -> target.setTimeRange(oldStart, oldEnd),
+                    () -> target.setTimeRange(oldStart, newEnd)));
+        }
+        if (changes.isEmpty()) return 0;
+        ActorGroupEditCommand.execute(model, "Adjust actor group duration", touched, changes);
+        return changes.size();
+    }
+
+    /**
+     * Uniformly sets the duration of the active (or first) {@link EntitySpawnClip} on each
+     * unlocked member track to {@code targetDurationSeconds} in one undoable command.
+     *
+     * @return number of updated spawn clips
+     */
+    public int setGroupSpawnDuration(TimelineModel model, ActorGroup group, float targetDurationSeconds) {
+        if (model == null || group == null || !Float.isFinite(targetDurationSeconds) || targetDurationSeconds < 0.1f) {
+            return 0;
+        }
+        if (model.isPlaying() || model.isScrubbing()) return 0;
+        List<TimelineTrack> tracks = resolveGroupTracks(model, group);
+        if (tracks.isEmpty()) return 0;
+
+        float playhead = model.getCurrentTime();
+        List<TimelineTrack> touched = new ArrayList<>();
+        List<ActorGroupEditCommand.Change> changes = new ArrayList<>();
+        for (TimelineTrack track : tracks) {
+            if (track.isLocked() || track.getActorTrackPayload() == null) continue;
+            ActorTrack payload = track.getActorTrackPayload();
+            EntitySpawnClip target = findReferenceSpawnClip(payload, playhead, 0f);
+            if (target == null) continue;
+            float oldStart = target.getStartTime();
+            float oldEnd = target.getEndTime();
+            float newEnd = oldStart + targetDurationSeconds;
+            // Clamp before next spawn clip on the same track if any.
+            for (EntityClip other : payload.getClips()) {
+                if (other instanceof EntitySpawnClip otherSpawn && otherSpawn != target
+                        && otherSpawn.getStartTime() >= oldEnd - 1e-4f) {
+                    newEnd = Math.min(newEnd, otherSpawn.getStartTime());
+                }
+            }
+            newEnd = Math.max(oldStart + 0.1f, newEnd);
+            if (Math.abs(newEnd - oldEnd) < 1e-4f) continue;
+            final float committedEnd = newEnd;
+            touched.add(track);
+            changes.add(new ActorGroupEditCommand.Change(
+                    () -> target.setTimeRange(oldStart, oldEnd),
+                    () -> target.setTimeRange(oldStart, committedEnd)));
+        }
+        if (changes.isEmpty()) return 0;
+        ActorGroupEditCommand.execute(model, "Set actor group spawn duration", touched, changes);
+        return changes.size();
+    }
+
+    /** Toggles mute state for all member tracks in {@code group} in a single undoable command. */
+    public int setGroupTracksMuted(TimelineModel model, ActorGroup group, boolean muted) {
+        if (model == null || group == null || model.isPlaying() || model.isScrubbing()) return 0;
+        List<TimelineTrack> tracks = resolveGroupTracks(model, group);
+        List<TimelineTrack> touched = new ArrayList<>();
+        List<ActorGroupEditCommand.Change> changes = new ArrayList<>();
+        for (TimelineTrack track : tracks) {
+            boolean before = track.isMuted();
+            if (before == muted) continue;
+            touched.add(track);
+            changes.add(new ActorGroupEditCommand.Change(
+                    () -> track.setMuted(before),
+                    () -> track.setMuted(muted)));
+        }
+        if (changes.isEmpty()) return 0;
+        ActorGroupEditCommand.execute(model, muted ? "Mute actor group" : "Unmute actor group", touched, changes);
+        return changes.size();
+    }
+
+    /** Toggles lock state for all member tracks in {@code group} in a single undoable command. */
+    public int setGroupTracksLocked(TimelineModel model, ActorGroup group, boolean locked) {
+        if (model == null || group == null || model.isPlaying() || model.isScrubbing()) return 0;
+        List<TimelineTrack> tracks = resolveGroupTracks(model, group);
+        List<TimelineTrack> touched = new ArrayList<>();
+        List<ActorGroupEditCommand.Change> changes = new ArrayList<>();
+        for (TimelineTrack track : tracks) {
+            boolean before = track.isLocked();
+            if (before == locked) continue;
+            touched.add(track);
+            changes.add(new ActorGroupEditCommand.Change(
+                    () -> track.setLocked(before),
+                    () -> track.setLocked(locked)));
+        }
+        if (changes.isEmpty()) return 0;
+        ActorGroupEditCommand.execute(model, locked ? "Lock actor group" : "Unlock actor group", touched, changes);
+        return changes.size();
+    }
+
+    /** Selects all timeline clips across every member track of {@code group}. */
+    public int selectAllGroupClips(TimelineModel model, ActorGroup group) {
+        if (model == null || group == null) return 0;
+        List<TimelineTrack> tracks = resolveGroupTracks(model, group);
+        List<Object> clips = new ArrayList<>();
+        for (TimelineTrack track : tracks) {
+            clips.addAll(track.getClips());
+        }
+        if (clips.isEmpty()) return 0;
+        model.addItemsToSelection(clips, true);
+        return clips.size();
+    }
+
+    private static EntitySpawnClip findLastSpawnClip(ActorTrack payload) {
+        EntitySpawnClip last = null;
+        for (EntityClip clip : payload.getClips()) {
+            if (clip instanceof EntitySpawnClip spawn) {
+                if (last == null || spawn.getEndTime() > last.getEndTime()) {
+                    last = spawn;
+                }
+            }
+        }
+        return last;
+    }
 }

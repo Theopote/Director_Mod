@@ -352,13 +352,101 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
     public void renderGroupCommands(ActorGroup group) {
         var currentModel = DirectorServices.get().containerTimeline().getTimelineModel();
         groupResults.values().removeIf(r -> r.model() != currentModel || r.group() != group);
-        // Natural staging workflow: place group first, then bind leader relations / routes / actions / presets / props.
+        // Natural staging workflow: whole-group timeline controls, place group, then bind leader relations / routes / actions / presets / props.
+        renderGroupTimelineControls(currentModel, group);
         renderGroupPlacement(group);
         renderGroupLeaderRelations(currentModel, group);
         renderGroupPropAuthoring(currentModel, group);
         renderGroupRouteAuthoring(group);
         renderGroupActionAuthoring(group);
         renderGroupPresetAuthoring(currentModel, group);
+    }
+
+    private final imgui.type.ImFloat groupTimeShiftDelta = new imgui.type.ImFloat(0f);
+    private final imgui.type.ImFloat groupUniformDuration = new imgui.type.ImFloat(5f);
+
+    private void renderGroupTimelineControls(TimelineModel model, ActorGroup group) {
+        String prefix = "gui.director.properties.adapter.actor.group_timeline.";
+        if (!Card.begin("actorProjectGroupTimeline_" + group.getGroupId(),
+                ActorPropertyAdapterI18n.tr(prefix + "title"), true)) {
+            Card.end();
+            return;
+        }
+        try {
+            var service = ActorGroupTimelineCommandService.getInstance();
+            var tracks = service.resolveGroupTracks(model, group);
+            var range = service.computeGroupTimeRange(model, group);
+            if (range.isEmpty()) {
+                ImGui.textDisabled(ActorPropertyAdapterI18n.tr(prefix + "empty", tracks.size()));
+            } else {
+                ImGui.textDisabled(ActorPropertyAdapterI18n.tr(prefix + "range",
+                        String.format("%.2fs", range.startTime()),
+                        String.format("%.2fs", range.endTime()),
+                        range.clipCount(),
+                        range.memberTrackCount()));
+            }
+
+            boolean busy = model == null || model.isPlaying() || model.isScrubbing();
+            boolean hasTracks = !tracks.isEmpty();
+            boolean allMuted = hasTracks && tracks.stream().allMatch(TimelineTrack::isMuted);
+            boolean allLocked = hasTracks && tracks.stream().allMatch(TimelineTrack::isLocked);
+
+            // Quick batch toggles: Select All Clips | Mute/Unmute | Lock/Unlock
+            ImGui.beginDisabled(!hasTracks);
+            try {
+                if (ImGui.button(ActorPropertyAdapterI18n.tr(prefix + "select_clips") + "##grpSel_" + group.getGroupId())) {
+                    service.selectAllGroupClips(model, group);
+                }
+                ImGui.sameLine();
+                ImGui.beginDisabled(busy);
+                try {
+                    if (ImGui.button(ActorPropertyAdapterI18n.tr(prefix + (allMuted ? "unmute_all" : "mute_all"))
+                            + "##grpMute_" + group.getGroupId())) {
+                        service.setGroupTracksMuted(model, group, !allMuted);
+                    }
+                    ImGui.sameLine();
+                    if (ImGui.button(ActorPropertyAdapterI18n.tr(prefix + (allLocked ? "unlock_all" : "lock_all"))
+                            + "##grpLock_" + group.getGroupId())) {
+                        service.setGroupTracksLocked(model, group, !allLocked);
+                    }
+                } finally {
+                    ImGui.endDisabled();
+                }
+            } finally {
+                ImGui.endDisabled();
+            }
+
+            // Whole-group time shift
+            PropertyRow.field(ActorPropertyAdapterI18n.tr(prefix + "shift_label"));
+            ImGui.dragFloat("##grpShiftDelta_" + group.getGroupId(), groupTimeShiftDelta.getData(), 0.1f, -300f, 300f, "%+.2fs");
+            com.director.ui.properties.NumericFieldReset.apply(groupTimeShiftDelta.getData(), 0f);
+            ImGui.sameLine();
+            ImGui.beginDisabled(busy || range.isEmpty() || Math.abs(groupTimeShiftDelta.get()) < 1e-4f);
+            try {
+                if (ImGui.button(ActorPropertyAdapterI18n.tr(prefix + "shift_apply") + "##grpShiftBtn_" + group.getGroupId())) {
+                    int shifted = service.shiftGroupTime(model, group, groupTimeShiftDelta.get());
+                    if (shifted > 0) groupTimeShiftDelta.set(0f);
+                }
+            } finally {
+                ImGui.endDisabled();
+            }
+
+            // Uniform spawn duration
+            PropertyRow.field(ActorPropertyAdapterI18n.tr(prefix + "duration_label"));
+            ImGui.dragFloat("##grpUniformDur_" + group.getGroupId(), groupUniformDuration.getData(), 0.1f, 0.1f, 600f, "%.2fs");
+            com.director.ui.properties.NumericFieldReset.apply(groupUniformDuration.getData(), 5f);
+            ImGui.sameLine();
+            ImGui.beginDisabled(busy || range.isEmpty() || groupUniformDuration.get() < 0.1f);
+            try {
+                if (ImGui.button(ActorPropertyAdapterI18n.tr(prefix + "duration_apply") + "##grpDurBtn_" + group.getGroupId())) {
+                    service.setGroupSpawnDuration(model, group, groupUniformDuration.get());
+                }
+            } finally {
+                ImGui.endDisabled();
+            }
+        } finally {
+            Card.end();
+        }
     }
 
     private String groupPropId = "iron_sword";

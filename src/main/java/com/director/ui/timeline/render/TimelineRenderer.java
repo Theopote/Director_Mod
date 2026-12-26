@@ -1038,7 +1038,18 @@ public class TimelineRenderer {
         return band * bandHeight;
     }
 
+    private final ActorGroupTimelineFolders actorGroupFolders = new ActorGroupTimelineFolders();
+
+    public ActorGroupTimelineFolders getActorGroupFolders() {
+        return actorGroupFolders;
+    }
+
+    public boolean handleActorGroupFolderInteraction(boolean canvasHovered) {
+        return actorGroupFolders.handleInteraction(model, math, canvasHovered);
+    }
+
     public float prepareTrackRows() {
+        actorGroupFolders.prepare(model);
         if (model != null && !PENDING_AUTO_EXPAND.isEmpty()) {
             synchronized (PENDING_AUTO_EXPAND) {
                 var it = PENDING_AUTO_EXPAND.iterator();
@@ -1052,9 +1063,11 @@ public class TimelineRenderer {
             }
         }
         var layout = actorBoneRows.prepare(model, track -> {
+            if (actorGroupFolders.isHiddenByCollapsedGroup(track)) return 0.0;
+            if (actorGroupFolders.isCollapsedGroupAnchor(track)) return TRACK_HEIGHT;
             if (actorHeightSteps.getOrDefault(track, 0) == 0) return TRACK_HEIGHT;
             return expandedActorTrackHeight(track);
-        }, TRACK_GAP);
+        }, actorGroupFolders::isCollapsedGroupAnchor, TRACK_GAP);
         math.setRowLayout(layout);
         return layout.totalHeight();
     }
@@ -1318,6 +1331,7 @@ public class TimelineRenderer {
         actorIntervalSummaries.clear();
         spatialHits.clear();
         compactActorIntervals.clear();
+        actorGroupFolders.beginFrameRender();
 
         syncViewportFromState();
         float scrollY = viewport.getScrollY();
@@ -1354,10 +1368,19 @@ public class TimelineRenderer {
                 }
                 float trackY = winY + math.trackContentY(idx) - scrollY;
                 float headerHeight = trackHeight(idx);
+                if (headerHeight <= 0f) {
+                    continue;
+                }
+                if (actorGroupFolders.isCollapsedGroupAnchor(track)) {
+                    actorGroupFolders.renderCollapsedGroupRow(
+                            drawList, model, math, track, winX, contentX, contentW, trackY, headerHeight);
+                    continue;
+                }
                 
                 // 使用 TimelineTrackRenderer 渲染轨道
                 trackRenderer.renderTrack(drawList, track, idx, winX, contentX, trackY, contentW,
                         actorBoneRows.supports(track), headerHeight, isActorRowExpanded(track));
+                actorGroupFolders.renderExpandedMemberDecor(drawList, track, winX, labelWidth, trackY, headerHeight);
                 if (track.getType() == TrackType.ACTOR && isActorHeaderExpanded(headerHeight))
                     renderActorHeaderBands(drawList, track, winX, contentX, contentX + contentW, trackY, headerHeight);
                 actorBoneRows.render(drawList, track, winX, contentX, contentX + contentW, trackY, headerHeight, TRACK_GAP, math);
