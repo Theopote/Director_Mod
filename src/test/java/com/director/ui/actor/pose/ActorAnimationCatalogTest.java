@@ -18,7 +18,7 @@ class ActorAnimationCatalogTest {
             builtins.register(animation);
             var rows=cache.entries(library,builtins,player);
             assertNotSame(before,rows);assertTrue(rows.stream().anyMatch(e->e.id().equals(id)));
-            add(id,"Project shadow",HumanoidRig.DEFINITION,AnimationData.Purpose.PERFORMANCE);
+            add(id,"Project shadow",QuadrupedRig.DEFINITION,AnimationData.Purpose.PERFORMANCE);
             var shadow=cache.entries(library,builtins,player).stream().filter(e->e.id().equals(id)).findFirst().orElseThrow();
             assertEquals(ActorAnimationCatalog.Source.PROJECT,shadow.source());assertFalse(shadow.compatible());
             library.remove(id);builtins.remove(id);
@@ -76,7 +76,7 @@ class ActorAnimationCatalogTest {
     @Test void searchSourcePurposeAndCompatibilityIntersectWithoutChangingAssets() {
         var wave=add("project:wave","挥手 Wave",ArticulatedPlayerRig.DEFINITION,AnimationData.Purpose.PERFORMANCE);
         add("project:walk","Walk",ArticulatedPlayerRig.DEFINITION,AnimationData.Purpose.LOCOMOTION);
-        add("project:other","Other",HumanoidRig.DEFINITION,AnimationData.Purpose.PERFORMANCE);
+        add("project:other","Other",QuadrupedRig.DEFINITION,AnimationData.Purpose.PERFORMANCE);
         var catalog=entries(player);
         var results=ActorAnimationCatalog.filter(catalog,"  WAVE  ",ActorAnimationCatalog.Source.PROJECT,AnimationData.Purpose.PERFORMANCE,true,null);
         assertEquals(List.of("project:wave"),results.stream().map(ActorAnimationCatalog.Entry::id).toList());
@@ -87,7 +87,7 @@ class ActorAnimationCatalogTest {
         assertEquals(3,library.size());assertTrue(wave.boneTracks().isEmpty());assertEquals("挥手 Wave",wave.name());
     }
     @Test void projectIdShadowsBuiltinEvenWhenProjectRigIsIncompatible() {
-        add("walk","Shadow",HumanoidRig.DEFINITION,AnimationData.Purpose.PERFORMANCE);
+        add("walk","Shadow",QuadrupedRig.DEFINITION,AnimationData.Purpose.PERFORMANCE);
         var rows=entries(player).stream().filter(e->e.id().equals("walk")).toList();
         assertEquals(1,rows.size());assertEquals(ActorAnimationCatalog.Source.PROJECT,rows.getFirst().source());
         assertFalse(rows.getFirst().compatible());

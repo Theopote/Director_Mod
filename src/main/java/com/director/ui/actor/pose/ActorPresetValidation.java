@@ -45,8 +45,7 @@ public final class ActorPresetValidation {
         var rig = ActorRigCompatibility.resolveRig(actor).orElse(null);
         var asset = library.find(id).orElse(null);
         boolean compatible = asset != null
-                ? rig != null && ActorRigCompatibility.accepts(actor, asset.rigId())
-                    && RigPoseComposer.sameLayout(rig, asset.rig())
+                ? ActorRigCompatibility.acceptsForPlayback(actor, asset.rig())
                 : ActorRigCompatibility.acceptsBuiltin(rig, id);
         if (!compatible) throw new IllegalArgumentException(err("incompatible"));
     }

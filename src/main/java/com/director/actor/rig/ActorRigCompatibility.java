@@ -44,6 +44,31 @@ public final class ActorRigCompatibility {
         }
         return accepts(actor.getType(), rigId);
     }
+
+    /**
+     * Playback / pack-reuse compatibility check with cross-humanoid retargeting.
+     *
+     * <p>Any two humanoid-compatible rigs (PLAYER, ZOMBIE, SKELETON, VILLAGER, or CUSTOM
+     * rigs matching {@link HumanoidTopology}) can share animation packs seamlessly because
+     * {@link RigPoseComposer#promoteByBoneId} maps every shared bone by ID and skips extra joints.
+     * Distinct families (e.g. QUADRUPED) remain strictly isolated.</p>
+     */
+    public static boolean acceptsForPlayback(Actor actor, RigDefinition assetRig) {
+        if (actor == null || assetRig == null) return false;
+        RigDefinition targetRig = resolveRig(actor).orElse(null);
+        if (targetRig == null) return false;
+        if (accepts(actor, assetRig.id()) && RigPoseComposer.sameLayout(targetRig, assetRig)) {
+            return true;
+        }
+        return isHumanoidRetargetable(targetRig) && isHumanoidRetargetable(assetRig);
+    }
+
+    public static boolean isHumanoidRetargetable(RigDefinition rig) {
+        if (rig == null) return false;
+        if (HumanoidTopology.matches(rig)) return true;
+        // VillagerRig shares root, body, head, left_leg, right_leg (plus arms)
+        return VillagerRig.DEFINITION.id().equals(rig.id());
+    }
     /** Rig this actor can currently author/play keyframe animation against, if any. */
     public static Optional<RigDefinition> resolveRig(Actor actor) {
         if (actor == null) return Optional.empty();

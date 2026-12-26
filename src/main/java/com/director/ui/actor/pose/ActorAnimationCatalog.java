@@ -70,7 +70,7 @@ public final class ActorAnimationCatalog {
         RigDefinition rig=ActorRigCompatibility.resolveRig(actor).orElse(null);
         var entries=new LinkedHashMap<String,Entry>();
         for(var asset:library.all()) {
-            boolean compatible=rig!=null && ActorRigCompatibility.accepts(actor,asset.rigId()) && RigPoseComposer.sameLayout(rig,asset.rig());
+            boolean compatible=ActorRigCompatibility.acceptsForPlayback(actor, asset.rig());
             entries.put(asset.id(),new Entry(asset.id(),asset.name(),asset.rig().displayName(),asset.purpose(),Source.PROJECT,compatible));
         }
         for(var animation:builtins) entries.putIfAbsent(animation.getId(),new Entry(animation.getId(),animation.getName(),

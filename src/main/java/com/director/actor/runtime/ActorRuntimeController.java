@@ -84,8 +84,10 @@ public final class ActorRuntimeController {
 
     private static com.director.actor.rig.skeleton.RigDefinition playerChassis(
             Actor actor, com.director.actor.rig.skeleton.RigDefinition sampled) {
-        if (actor != null && actor.getType() == com.director.actor.ActorType.PLAYER)
-            return com.director.actor.rig.skeleton.ArticulatedPlayerRig.DEFINITION;
+        if (actor != null) {
+            var resolved = com.director.actor.rig.ActorRigCompatibility.resolveRig(actor);
+            if (resolved.isPresent()) return resolved.get();
+        }
         return sampled;
     }
 
@@ -1001,7 +1003,7 @@ public final class ActorRuntimeController {
             if(rig==null) pose=com.director.actor.rig.skeleton.LegacyHumanoidPoseAdapter.convert(base);
             else {
                 var asset = com.director.actor.animation.asset.AnimationAssetLibrary.getInstance().find(at.animationId)
-                        .filter(value -> com.director.actor.rig.ActorRigCompatibility.accepts(sourceActor,value.rigId()));
+                        .filter(value -> com.director.actor.rig.ActorRigCompatibility.acceptsForPlayback(sourceActor, value.rig()));
                 var sampledDefinition=asset.isPresent()?asset.get().rig():rig;
                 var definition=playerChassis(sourceActor,sampledDefinition);
                 var primaryClock=ActorPresetClock.resolve(com.director.timeline.playback.entity.ActorAnimationLayerSample.from(at),at,sourceActor.getRigProfile());
@@ -1345,7 +1347,7 @@ public final class ActorRuntimeController {
             var primaryClock=ActorPresetClock.resolve(primaryRaw,s,rig);
             var rigAsset = com.director.actor.animation.asset.AnimationAssetLibrary.getInstance()
                     .find(s.animationId)
-                    .filter(asset -> com.director.actor.rig.ActorRigCompatibility.accepts(actor, asset.rigId()));
+                    .filter(asset -> com.director.actor.rig.ActorRigCompatibility.acceptsForPlayback(actor, asset.rig()));
             var legacyRig = com.director.actor.rig.ActorRigCompatibility.resolveRig(actor).orElse(null);
             var legacyPose = rigAsset.isEmpty() && boneDraft == null
                     ? AnimationDataSampler.sampleRig(primaryClock.id(), legacyRig, primaryClock.localTime(),

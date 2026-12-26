@@ -41,6 +41,15 @@ public final class ActorAnimationAssetPanel {
     private static Runnable pendingConfirmAction;
     private static boolean openConfirmModal;
     private static final String CONFIRM_MODAL_ID = "ConfirmReferencedAssetEdit##actorAssets";
+    private static final String SAVE_PACK_MODAL_ID = "SaveActorActionPack##actorAssets";
+    private static boolean openSavePackModal;
+    private static final ImString packNameDraft = new ImString(128);
+    private static final imgui.type.ImInt packCategoryIdx = new imgui.type.ImInt(0);
+    private static final ImString packAuthorDraft = new ImString(64);
+    private static final ImString packDescDraft = new ImString(256);
+    private static final ImString packTagsDraft = new ImString(128);
+    private static final imgui.type.ImBoolean installImportedPackGlobally = new imgui.type.ImBoolean(true);
+    private static final String[] PACK_CATEGORIES = {"combat", "dance", "daily", "juggling", "locomotion", "custom"};
 
     private record FilterState(String search, int purpose, int source, boolean compatibleOnly) {}
 
@@ -68,6 +77,7 @@ public final class ActorAnimationAssetPanel {
         if (model == null) return;
         if (!standaloneTab && !ImGui.treeNode("动画资产库##actorAssets")) return;
         var library = AnimationAssetLibrary.getInstance();
+        com.director.actor.animation.pack.GlobalAnimationPackStore.getInstance().syncInto(library);
         var settings = ActorAnimationAuthoringSettings.getInstance();
         if (ownerModel != model) {
             ownerModel = model;
@@ -281,11 +291,7 @@ public final class ActorAnimationAssetPanel {
             }
             ImGui.endPopup();
         }
-        if (selected == null) {
-            ImGui.endDisabled();
-            ImGui.treePop();
-            return;
-        }
+        if (selected != null) {
             TimelineTrack target = null;
             com.director.timeline.model.entity.EntitySpawnClip preview = null;
             String reason = "";
@@ -336,6 +342,7 @@ public final class ActorAnimationAssetPanel {
                 ImGui.endDisabled();
             }
         }
+        }
         ImGui.endDisabled();
         ImGui.separator();
         ImGui.inputText("导入 ID（留空保留原 ID）##assetImportId", importId);
@@ -373,6 +380,25 @@ public final class ActorAnimationAssetPanel {
             }
         }
         ImGui.separator();
+        // Save current actor's active animation (+ prop events) as a portable / global Animation Pack
+        if (actorId != null) {
+            ImGui.beginDisabled(readOnly);
+            if (ImGui.button(I18n.translate("gui.director.actor.assets.save_current_as_pack") + "##assetSaveActorPack",
+                    -1f, com.director.ui.theme.UITheme.Spacing.BUTTON_HEIGHT)) {
+                String defaultName = actor != null ? actor.getName() + "_Action" : "ActorAction";
+                if (selected != null && !selected.name().isBlank()) defaultName = selected.name();
+                packNameDraft.set(defaultName);
+                openSavePackModal = true;
+            }
+            ImGui.endDisabled();
+        }
+        renderSavePackModal(model, library, actorId);
+
+        int globalPackCount = com.director.actor.animation.pack.GlobalAnimationPackStore.getInstance().getCachedPackCount();
+        if (globalPackCount > 0) {
+            ImGui.textDisabled(I18n.translate("gui.director.actor.assets.global_pack_count", globalPackCount));
+        }
+        ImGui.checkbox(I18n.translate("gui.director.actor.assets.install_global") + "##installGlobalPack", installImportedPackGlobally);
         ImGui.beginDisabled(readOnly);
         if (ImGui.button(I18n.translate("gui.director.actor.assets.import_pack") + "##assetImportPack")) {
             try {
@@ -383,7 +409,14 @@ public final class ActorAnimationAssetPanel {
                             || !java.util.Objects.equals(actorId, com.director.ui.actor.selection.ActorSelectionHub.getSelectedActorId())
                             || Float.compare(time, model.getCurrentTime()) != 0)
                         throw new IllegalArgumentException(I18n.translate("gui.director.actor.assets.import_context_changed"));
-                    var result = ActorAnimationAssetEditing.importPack(model, library, java.nio.file.Path.of(file));
+                    com.director.actor.animation.pack.AnimationPackIO.ImportReport result;
+                    if (installImportedPackGlobally.get()) {
+                        result = com.director.actor.animation.pack.GlobalAnimationPackStore.getInstance()
+                                .installPack(java.nio.file.Path.of(file), library,
+                                        com.director.actor.animation.pack.AnimationPackIO.ConflictPolicy.RENAME);
+                    } else {
+                        result = ActorAnimationAssetEditing.importPack(model, library, java.nio.file.Path.of(file));
+                    }
                     if (!result.importedIds().isEmpty()) {
                         library.find(result.importedIds().getFirst()).ifPresent(a -> selectAsset(a, library));
                     }
@@ -423,6 +456,82 @@ public final class ActorAnimationAssetPanel {
         ImGui.endDisabled();
         if (!message.isEmpty()) ImGui.textWrapped(message);
         if (!standaloneTab) ImGui.treePop();
+    }
+
+    private static void renderSavePackModal(TimelineModel model, AnimationAssetLibrary library, UUID actorId) {
+        if (openSavePackModal) {
+            ImGui.openPopup(SAVE_PACK_MODAL_ID);
+            openSavePackModal = false;
+        }
+        if (!ImGui.beginPopupModal(SAVE_PACK_MODAL_ID, imgui.flag.ImGuiWindowFlags.AlwaysAutoResize)) {
+            return;
+        }
+        try {
+            ImGui.textWrapped(I18n.translate("gui.director.actor.assets.save_pack_hint"));
+            ImGui.separator();
+            ImGui.inputText(I18n.translate("gui.director.actor.assets.pack_name") + "##savePackName", packNameDraft);
+            String[] catLabels = new String[PACK_CATEGORIES.length];
+            for (int i = 0; i < PACK_CATEGORIES.length; i++) {
+                catLabels[i] = I18n.translate("gui.director.actor.assets.pack_cat_" + PACK_CATEGORIES[i]);
+            }
+            ImGui.combo(I18n.translate("gui.director.actor.assets.pack_category") + "##savePackCat", packCategoryIdx, catLabels);
+            ImGui.inputText(I18n.translate("gui.director.actor.assets.pack_author") + "##savePackAuthor", packAuthorDraft);
+            ImGui.inputText(I18n.translate("gui.director.actor.assets.pack_desc") + "##savePackDesc", packDescDraft);
+            ImGui.inputText(I18n.translate("gui.director.actor.assets.pack_tags") + "##savePackTags", packTagsDraft);
+            ImGui.separator();
+
+            String category = PACK_CATEGORIES[Math.clamp(packCategoryIdx.get(), 0, PACK_CATEGORIES.length - 1)];
+            List<String> tags = ActorActionPackExporter.parseTags(packTagsDraft.get());
+            float btnH = com.director.ui.theme.UITheme.Spacing.BUTTON_HEIGHT;
+
+            if (ImGui.button(I18n.translate("gui.director.actor.assets.save_to_global") + "##savePackGlobal", 0f, btnH)) {
+                try {
+                    var extracted = ActorActionPackExporter.extractCurrentActorAction(
+                            model, library, actorId, packNameDraft.get(), category, packAuthorDraft.get(), tags);
+                    var savedPath = com.director.actor.animation.pack.GlobalAnimationPackStore.getInstance()
+                            .saveAssetAsGlobalPack(packNameDraft.get(), category, packAuthorDraft.get(),
+                                    packDescDraft.get(), tags, extracted.asset(), library);
+                    selectAsset(extracted.asset(), library);
+                    message = I18n.translate("gui.director.actor.assets.save_global_done",
+                            extracted.asset().name(), extracted.propEventCount(), savedPath.getFileName().toString());
+                    ImGui.closeCurrentPopup();
+                } catch (java.io.IOException | RuntimeException ex) {
+                    message = I18n.translate("gui.director.actor.assets.export_pack_failed", ex.getMessage());
+                    ImGui.closeCurrentPopup();
+                }
+            }
+            ImGui.sameLine();
+            if (ImGui.button(I18n.translate("gui.director.actor.assets.export_dirpack_file") + "##savePackFile", 0f, btnH)) {
+                try {
+                    var extracted = ActorActionPackExporter.extractCurrentActorAction(
+                            model, library, actorId, packNameDraft.get(), category, packAuthorDraft.get(), tags);
+                    String file = choosePackFile(true);
+                    if (file != null) {
+                        java.nio.file.Path path = java.nio.file.Path.of(file);
+                        String fileName = path.getFileName().toString();
+                        if (!fileName.toLowerCase(java.util.Locale.ROOT).endsWith(com.director.actor.animation.pack.AnimationPackIO.FILE_EXTENSION)) {
+                            path = path.resolveSibling(fileName + com.director.actor.animation.pack.AnimationPackIO.FILE_EXTENSION);
+                        }
+                        String packTitle = packNameDraft.get().isBlank() ? extracted.asset().name() : packNameDraft.get().trim();
+                        String packId = "pack:" + packTitle.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9_.-]+", "_");
+                        com.director.actor.animation.pack.AnimationPackIO.exportPack(
+                                path, packId, packTitle, packAuthorDraft.get().trim(), "1.0.0",
+                                category, packDescDraft.get().trim(), tags, List.of(extracted.asset()));
+                        message = I18n.translate("gui.director.actor.assets.export_pack_done", 1, path.toString());
+                    }
+                    ImGui.closeCurrentPopup();
+                } catch (java.io.IOException | RuntimeException ex) {
+                    message = I18n.translate("gui.director.actor.assets.export_pack_failed", ex.getMessage());
+                    ImGui.closeCurrentPopup();
+                }
+            }
+            ImGui.sameLine();
+            if (ImGui.button(I18n.translate("gui.director.properties.adapter.actor.common.cancel") + "##savePackCancel", 0f, btnH)) {
+                ImGui.closeCurrentPopup();
+            }
+        } finally {
+            ImGui.endPopup();
+        }
     }
 
     private static void renderSounds(TimelineModel model, AnimationAssetLibrary library, AnimationAsset asset) {
