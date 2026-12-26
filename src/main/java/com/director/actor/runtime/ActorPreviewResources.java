@@ -29,6 +29,14 @@ final class ActorPreviewResources {
         props.clear();
     }
 
+    int activePropCount() {
+        int total = 0;
+        for (ActorPropRuntime rt : props.values()) {
+            total += rt.getAllProps().size() + rt.getTimelineProjectiles().size();
+        }
+        return total;
+    }
+
     void removeEntityAndModel(UUID actorId) {
         ActorPreviewManager.getInstance().removePreview(actorId);
         CustomModelPreviewRenderer.getInstance().remove(actorId);

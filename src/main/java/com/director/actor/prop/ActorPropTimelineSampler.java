@@ -74,11 +74,18 @@ public final class ActorPropTimelineSampler {
         if(!Float.isFinite(time) || time<0) return Map.of();
         // Off-stage: no held props. Presence-window scoping prevents Spawn A attach leaking into Spawn B.
         if (!com.director.timeline.playback.entity.ActorEventSources.present(track, time)) return Map.of();
+        var metrics = com.director.actor.runtime.ActorPerformanceMetrics.get();
+        long t0 = metrics.isEnabled() ? System.nanoTime() : 0L;
         var compiled=eventsUpTo(track,time);if(compiled==null) return Map.of();
         var scoped = eventsInCurrentPresence(track, time, compiled.events);
         // Never reuse the cached forward replay for scoped windows — prior-spawn state must not carry over.
         var replay = new Replay();
         replay.advance(scoped, time);
+        if (t0 != 0L) {
+            metrics.propHistoryRebuildCount.incrementAndGet();
+            metrics.propHistoryRebuildNanos.addAndGet(System.nanoTime() - t0);
+            metrics.propEventsReplayedCount.addAndGet(replay.cursor);
+        }
         return Collections.unmodifiableMap(new EnumMap<>(replay.held));
     }
     public static Snapshot sampleTransforms(ActorTrack track, float time, LaunchTransform launchTransform,
@@ -86,11 +93,18 @@ public final class ActorPropTimelineSampler {
         if (!Float.isFinite(time) || time < 0) return new Snapshot(Map.of(),List.of());
         if (!com.director.timeline.playback.entity.ActorEventSources.present(track, time))
             return new Snapshot(Map.of(),List.of());
+        var metrics = com.director.actor.runtime.ActorPerformanceMetrics.get();
+        long t0 = metrics.isEnabled() ? System.nanoTime() : 0L;
         var compiled = eventsUpTo(track, time);
         if (compiled == null) return new Snapshot(Map.of(),List.of());
         var scoped = eventsInCurrentPresence(track, time, compiled.events);
         var state = new Replay();
         state.advance(scoped, time);
+        if (t0 != 0L) {
+            metrics.propHistoryRebuildCount.incrementAndGet();
+            metrics.propHistoryRebuildNanos.addAndGet(System.nanoTime() - t0);
+            metrics.propEventsReplayedCount.addAndGet(state.cursor);
+        }
         var held=Collections.unmodifiableMap(new EnumMap<>(state.held));
         for (var issue : state.issues) diagnostic.accept(issue.time(),issue.reason());
         var flights = new ArrayList<Flight>();
@@ -180,6 +194,8 @@ public final class ActorPropTimelineSampler {
         // Compile a short look-ahead window, rather than rebuilding history on every render frame.
         float horizon = (float)Math.min(Float.MAX_VALUE, (Math.floor((double)time / 5) + 1) * 5);
         var events = compileEvents(track, horizon);
+        var metrics = com.director.actor.runtime.ActorPerformanceMetrics.get();
+        if (metrics.isEnabled()) metrics.propEventsCompiledCount.addAndGet(events.size());
         if (cache.size() >= 256 && !cache.containsKey(track)) cache.remove(cache.keySet().iterator().next());
         var compiled = new CompiledEvents(epoch, horizon, events,
                 cached != null && cached.epoch.equals(epoch) && events.size() >= cached.events.size()

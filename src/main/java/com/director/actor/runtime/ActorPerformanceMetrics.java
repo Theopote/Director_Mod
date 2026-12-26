@@ -1,0 +1,143 @@
+package com.director.actor.runtime;
+
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * Opt-in, default-off lightweight performance metrics for the actor runtime (Phase 2.8-G.1).
+ *
+ * <p>Design guarantees:</p>
+ * <ul>
+ *   <li>Disabled by default: callers check {@link #isEnabled()} before calling {@link System#nanoTime()}
+ *       or formatting anything — zero timing, string, or temporary object overhead when off.</li>
+ *   <li>Never persisted into project files, never emits Undo/Dirty, never logs per frame.</li>
+ *   <li>Holds only primitive counters — never retains worlds, entities, tracks, or projects.</li>
+ * </ul>
+ */
+public final class ActorPerformanceMetrics {
+
+    private static final ActorPerformanceMetrics INSTANCE = new ActorPerformanceMetrics();
+
+    private volatile boolean enabled = false;
+
+    // Instantaneous gauges
+    public final AtomicInteger activeActorCount = new AtomicInteger();
+    public final AtomicInteger actorTrackCount = new AtomicInteger();
+    public final AtomicInteger activePropCount = new AtomicInteger();
+
+    // Evaluation counts & durations (nanoseconds)
+    public final AtomicLong frameCount = new AtomicLong();
+    public final AtomicLong frameTotalNanos = new AtomicLong();
+    public final AtomicLong frameMaxNanos = new AtomicLong();
+
+    public final AtomicLong poseEvalCount = new AtomicLong();
+    public final AtomicLong poseEvalNanos = new AtomicLong();
+    public final AtomicLong historicalPoseRebuildCount = new AtomicLong();
+
+    public final AtomicLong pathSampleCount = new AtomicLong();
+    public final AtomicLong pathSampleNanos = new AtomicLong();
+
+    public final AtomicLong relationEvalCount = new AtomicLong();
+    public final AtomicLong relationEvalNanos = new AtomicLong();
+
+    public final AtomicLong propHistoryRebuildCount = new AtomicLong();
+    public final AtomicLong propHistoryRebuildNanos = new AtomicLong();
+    public final AtomicLong propEventsCompiledCount = new AtomicLong();
+    public final AtomicLong propEventsReplayedCount = new AtomicLong();
+
+    // Visual sync & DisplayEntity lifecycle
+    public final AtomicLong propVisualSyncCount = new AtomicLong();
+    public final AtomicLong displayEntityCreatedCount = new AtomicLong();
+    public final AtomicLong displayEntityDiscardedCount = new AtomicLong();
+
+    // Cache hits, misses & invalidations
+    public final AtomicLong clipCacheHits = new AtomicLong();
+    public final AtomicLong clipCacheMisses = new AtomicLong();
+    public final AtomicLong clipCacheInvalidations = new AtomicLong();
+
+    public final AtomicLong poseCacheHits = new AtomicLong();
+    public final AtomicLong poseCacheMisses = new AtomicLong();
+    public final AtomicLong poseCacheInvalidations = new AtomicLong();
+
+    public final AtomicLong propCacheHits = new AtomicLong();
+    public final AtomicLong propCacheMisses = new AtomicLong();
+
+    private ActorPerformanceMetrics() {}
+
+    public static ActorPerformanceMetrics get() {
+        return INSTANCE;
+    }
+
+    public boolean isEnabled() {
+        return enabled;
+    }
+
+    public void setEnabled(boolean enabled) {
+        this.enabled = enabled;
+    }
+
+    public void recordFrameNanos(long nanos) {
+        if (!enabled) return;
+        frameCount.incrementAndGet();
+        frameTotalNanos.addAndGet(nanos);
+        long cur = frameMaxNanos.get();
+        while (nanos > cur && !frameMaxNanos.compareAndSet(cur, nanos)) {
+            cur = frameMaxNanos.get();
+        }
+    }
+
+    public void reset() {
+        activeActorCount.set(0);
+        actorTrackCount.set(0);
+        activePropCount.set(0);
+        frameCount.set(0);
+        frameTotalNanos.set(0);
+        frameMaxNanos.set(0);
+        poseEvalCount.set(0);
+        poseEvalNanos.set(0);
+        historicalPoseRebuildCount.set(0);
+        pathSampleCount.set(0);
+        pathSampleNanos.set(0);
+        relationEvalCount.set(0);
+        relationEvalNanos.set(0);
+        propHistoryRebuildCount.set(0);
+        propHistoryRebuildNanos.set(0);
+        propEventsCompiledCount.set(0);
+        propEventsReplayedCount.set(0);
+        propVisualSyncCount.set(0);
+        displayEntityCreatedCount.set(0);
+        displayEntityDiscardedCount.set(0);
+        clipCacheHits.set(0);
+        clipCacheMisses.set(0);
+        clipCacheInvalidations.set(0);
+        poseCacheHits.set(0);
+        poseCacheMisses.set(0);
+        poseCacheInvalidations.set(0);
+        propCacheHits.set(0);
+        propCacheMisses.set(0);
+    }
+
+    /** On-demand plain-text summary for debug commands or benchmark reports. */
+    public String formatSummary() {
+        long frames = frameCount.get();
+        double avgFrameMs = frames == 0 ? 0.0 : (frameTotalNanos.get() / 1_000_000.0) / frames;
+        double maxFrameMs = frameMaxNanos.get() / 1_000_000.0;
+        return String.format(java.util.Locale.ROOT,
+                "ActorPerf[actors=%d/%d, props=%d, frames=%d (avg=%.3fms max=%.3fms), "
+                        + "pose=%d (%.2fms, histRebuild=%d), path=%d (%.2fms), rel=%d (%.2fms), "
+                        + "propHist=%d (%.2fms, compiled=%d, replayed=%d), "
+                        + "propVisualSync=%d (created=%d, discarded=%d), "
+                        + "cache(clip=%d/%d inv=%d, pose=%d/%d inv=%d, prop=%d/%d)]",
+                activeActorCount.get(), actorTrackCount.get(), activePropCount.get(),
+                frames, avgFrameMs, maxFrameMs,
+                poseEvalCount.get(), poseEvalNanos.get() / 1_000_000.0, historicalPoseRebuildCount.get(),
+                pathSampleCount.get(), pathSampleNanos.get() / 1_000_000.0,
+                relationEvalCount.get(), relationEvalNanos.get() / 1_000_000.0,
+                propHistoryRebuildCount.get(), propHistoryRebuildNanos.get() / 1_000_000.0,
+                propEventsCompiledCount.get(), propEventsReplayedCount.get(),
+                propVisualSyncCount.get(), displayEntityCreatedCount.get(), displayEntityDiscardedCount.get(),
+                clipCacheHits.get(), clipCacheMisses.get(), clipCacheInvalidations.get(),
+                poseCacheHits.get(), poseCacheMisses.get(), poseCacheInvalidations.get(),
+                propCacheHits.get(), propCacheMisses.get());
+    }
+}

@@ -64,19 +64,27 @@ final class ActorTrackSampleCache {
 
     EntitySample sampleClips(float time, long paths, boolean emitEvents,
                              List<ActorEventSources.PlaybackWindow> windows) {
+        var metrics = ActorPerformanceMetrics.get();
+        boolean measure = metrics.isEnabled();
         var epoch = clipEpoch(paths);
         int key = Float.floatToIntBits(time);
         if (windows.isEmpty() && playback != null && playback.time() == key && playback.epoch().equals(epoch)) {
+            if (measure) metrics.clipCacheHits.incrementAndGet();
             return playback.sample() == null ? null : playback.sample().copy();
         }
         if (!emitEvents) {
             if (!epoch.equals(historicalClipEpoch)) {
+                if (measure && historicalClipEpoch != null) metrics.clipCacheInvalidations.incrementAndGet();
                 historicalClips.clear();
                 historicalClipEpoch = epoch;
             }
             var stored = historicalClips.get(key);
-            if (stored != null) return stored.copy();
+            if (stored != null) {
+                if (measure) metrics.clipCacheHits.incrementAndGet();
+                return stored.copy();
+            }
         }
+        if (measure) metrics.clipCacheMisses.incrementAndGet();
 
         var sampled = !windows.isEmpty() ? sampler.samplePlayback(time, windows)
                 : emitEvents ? sampler.sampleAt(time) : sampler.sampleSnapshot(time);
@@ -88,16 +96,29 @@ final class ActorTrackSampleCache {
     }
 
     CommittedPose committedPose(float time, long paths, int appearance, Supplier<CommittedPose> reconstruct) {
+        var metrics = ActorPerformanceMetrics.get();
+        boolean measure = metrics.isEnabled();
         var epoch = poseEpoch(paths, appearance);
         if (!epoch.equals(historicalPoseEpoch)) {
+            if (measure && historicalPoseEpoch != null) metrics.poseCacheInvalidations.incrementAndGet();
             historicalPoses.clear();
             absentPoses.clear();
             historicalPoseEpoch = epoch;
         }
         int key = Float.floatToIntBits(time);
-        if (absentPoses.containsKey(key)) return null;
+        if (absentPoses.containsKey(key)) {
+            if (measure) metrics.poseCacheHits.incrementAndGet();
+            return null;
+        }
         var cached = historicalPoses.get(key);
-        if (cached != null) return cached;
+        if (cached != null) {
+            if (measure) metrics.poseCacheHits.incrementAndGet();
+            return cached;
+        }
+        if (measure) {
+            metrics.poseCacheMisses.incrementAndGet();
+            metrics.historicalPoseRebuildCount.incrementAndGet();
+        }
         var pose = reconstruct.get();
         if (pose == null) absentPoses.put(key, Boolean.TRUE);
         else historicalPoses.put(key, pose);
@@ -106,9 +127,15 @@ final class ActorTrackSampleCache {
 
     ActorPropTimelineSampler.Snapshot propSnapshot(float time, long paths, int appearance,
                                                    Supplier<ActorPropTimelineSampler.Snapshot> reconstruct) {
+        var metrics = ActorPerformanceMetrics.get();
+        boolean measure = metrics.isEnabled();
         var epoch = poseEpoch(paths, appearance);
         int key = Float.floatToIntBits(time);
-        if (props != null && props.time() == key && props.epoch().equals(epoch)) return props.snapshot();
+        if (props != null && props.time() == key && props.epoch().equals(epoch)) {
+            if (measure) metrics.propCacheHits.incrementAndGet();
+            return props.snapshot();
+        }
+        if (measure) metrics.propCacheMisses.incrementAndGet();
         var snapshot = reconstruct.get();
         props = snapshot == null ? null : new PropEntry(key, epoch, snapshot);
         return snapshot;

@@ -246,7 +246,9 @@ public final class ActorRigCompatibility {
      */
     public static TypeChangeCheck diagnoseTypeChange(TimelineModel model, UUID actorId, ActorType targetType) {
         if (model == null || actorId == null || targetType == null) {
-            return new TypeChangeCheck(false, "上下文无效，无法切换演员类型。", java.util.List.of(), "");
+            return new TypeChangeCheck(false,
+                    com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.type_change.invalid_context"),
+                    java.util.List.of(), "");
         }
         Actor actor = ActorRegistryManager.getInstance().getActor(actorId).orElse(null);
         Optional<RigDefinition> targetRig = resolveTargetRig(actor, targetType);
@@ -261,13 +263,16 @@ public final class ActorRigCompatibility {
             }
             if (!blocking.isEmpty()) {
                 return new TypeChangeCheck(false,
-                        "切换为自定义演员前需要绑定兼容骨架，当前已绑定动画：" + String.join("、", blocking),
+                        com.director.i18n.ActorPropertyAdapterI18n.tr(
+                                "gui.director.actor.type_change.custom_rig_required", String.join("、", blocking)),
                         java.util.List.copyOf(blocking),
-                        "请先为自定义演员选择兼容骨架，或在对应出场/动作片段中解绑上述动画后再切换。");
+                        com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.type_change.custom_rig_suggestion"));
             }
             return actor != null
                     ? TypeChangeCheck.ALLOWED
-                    : new TypeChangeCheck(false, "演员不存在，无法切换类型。", java.util.List.of(), "");
+                    : new TypeChangeCheck(false,
+                            com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.type_change.actor_missing"),
+                            java.util.List.of(), "");
         }
         for (var track : model.getAllTracks()) {
             var payload = track.getActorTrackPayload();
@@ -290,9 +295,10 @@ public final class ActorRigCompatibility {
         }
         if (!blocking.isEmpty()) {
             return new TypeChangeCheck(false,
-                    "现有绑定动画与目标演员骨架不兼容：" + String.join("、", blocking),
+                    com.director.i18n.ActorPropertyAdapterI18n.tr(
+                            "gui.director.actor.type_change.incompatible_animations", String.join("、", blocking)),
                     java.util.List.copyOf(blocking),
-                    "为保护现有骨骼编辑数据，请先在对应出场或动作片段中更换或移除上述动画，再切换演员类型。");
+                    com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.type_change.incompatible_suggestion"));
         }
         return TypeChangeCheck.ALLOWED;
     }

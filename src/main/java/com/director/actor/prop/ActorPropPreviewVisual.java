@@ -41,8 +41,14 @@ public final class ActorPropPreviewVisual {
             if (entity==null) { unavailable=true; return; }
             entity.setInvulnerable(true); entity.setNoGravity(true); entity.setSilent(true);
             nextWorld.addEntity(entity);
+            if (com.director.actor.runtime.ActorPerformanceMetrics.get().isEnabled()) {
+                com.director.actor.runtime.ActorPerformanceMetrics.get().displayEntityCreatedCount.incrementAndGet();
+            }
         }
         if (entity==null) return;
+        if (com.director.actor.runtime.ActorPerformanceMetrics.get().isEnabled()) {
+            com.director.actor.runtime.ActorPerformanceMetrics.get().propVisualSyncCount.incrementAndGet();
+        }
         if (entity instanceof DisplayEntity.ItemDisplayEntity item)
             item.setItemDisplayContext(switch (itemPose == null ? "FIXED" : itemPose) {
                 case "HAND" -> slot == ActorPropSlot.OFF_HAND
@@ -74,6 +80,14 @@ public final class ActorPropPreviewVisual {
         }
         return null; // Unsupported custom models do not silently render a different asset.
     }
-    private void discard() { if (entity!=null) entity.discard(); entity=null; }
+    private void discard() {
+        if (entity!=null) {
+            entity.discard();
+            if (com.director.actor.runtime.ActorPerformanceMetrics.get().isEnabled()) {
+                com.director.actor.runtime.ActorPerformanceMetrics.get().displayEntityDiscardedCount.incrementAndGet();
+            }
+        }
+        entity=null;
+    }
     public void dispose() { discard(); world=null; unavailable=false; }
 }

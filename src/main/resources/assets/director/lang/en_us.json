@@ -4042,5 +4042,11 @@
   "gui.director.actor.tool_status.edit_path_hint": "Drag waypoints to adjust route · Esc to exit",
   "gui.director.actor.tool_status.pose": "Bone Pose",
   "gui.director.actor.tool_status.pose_hint": "Click a bone to select and drag to rotate · Esc to cancel",
+  "gui.director.actor.type_change.invalid_context": "Invalid context; cannot change actor type.",
+  "gui.director.actor.type_change.actor_missing": "Actor no longer exists; cannot change type.",
+  "gui.director.actor.type_change.custom_rig_required": "Switching to Custom actor requires a compatible rig for bound animation(s): %s",
+  "gui.director.actor.type_change.custom_rig_suggestion": "Bind a compatible custom rig first, or unbind the listed animation(s) from Spawn/action clips before switching.",
+  "gui.director.actor.type_change.incompatible_animations": "Bound animation(s) are incompatible with the target actor skeleton: %s",
+  "gui.director.actor.type_change.incompatible_suggestion": "To protect authored bone keyframes, replace or remove the listed animation(s) on their Spawn/action clips before changing actor type.",
   "gui.director.actor.spawn_edit.hub_ownership_note": "Note: Actions & Look-At belong to this Spawn; Paths, Props, Sounds, and Relations are independent clips on the actor track."
 }

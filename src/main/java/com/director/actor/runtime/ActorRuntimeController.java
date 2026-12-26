@@ -611,8 +611,11 @@ public final class ActorRuntimeController {
                 || lastUpdateAppearanceStamp != appearance;
         boolean gazeHot = needsGazeHotPath();
         if (!frameDirty && !gazeHot) return;
+        var perf = ActorPerformanceMetrics.get();
+        long frameT0 = perf.isEnabled() ? System.nanoTime() : 0L;
         if (!frameDirty) {
             ActorPosePass.run(runtimes.values());
+            if (frameT0 != 0L) perf.recordFrameNanos(System.nanoTime() - frameT0);
             return;
         }
         lastUpdateTimeBits = timeBits;
@@ -648,6 +651,16 @@ public final class ActorRuntimeController {
             activePassRuntimes.add(rt);
         }
         ActorPosePass.run(activePassRuntimes);
+        if (frameT0 != 0L) {
+            int activeCount = 0;
+            for (TrackRuntime rt : activePassRuntimes) {
+                if (rt.spawned) activeCount++;
+            }
+            perf.activeActorCount.set(activeCount);
+            perf.actorTrackCount.set(runtimes.size());
+            perf.activePropCount.set(previewResources.activePropCount());
+            perf.recordFrameNanos(System.nanoTime() - frameT0);
+        }
     }
 
     void preparePlaybackEvents(List<PlaybackWindow> windows) {
