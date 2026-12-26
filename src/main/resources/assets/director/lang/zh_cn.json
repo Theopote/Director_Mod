@@ -3920,5 +3920,8 @@
   "gui.director.properties.adapter.actor.group_timeline.rotate_pivot_GROUP_CENTER": "编队整体转向（公转+自转）",
   "gui.director.properties.adapter.actor.group_timeline.rotate_pivot_INDIVIDUAL_ORIGINS": "各自原地自转",
   "gui.director.properties.adapter.actor.group_timeline.rotate_pivot_ORBIT_ONLY": "仅编队公转（保持朝向）",
-  "gui.director.properties.adapter.actor.group_timeline.record_keyframe": "在播放头记录组关键帧（当前 %d 处）"
+   "gui.director.properties.adapter.actor.group_timeline.record_keyframe": "在播放头记录组关键帧（当前 %d 处）",
+  "gui.director.actor.track.surface_follow": "沿实体方块表面移动（贴地）",
+  "gui.director.actor.track.surface_follow_tip": "开启后，演员沿关键帧或路径移动时自动贴合实体方块/台阶表面，不飘空不钻地，自动穿过花草火把等无碰撞装饰",
+  "gui.director.properties.adapter.actor.group_timeline.surface_follow": "全组沿实体方块表面移动（贴地）"
 }

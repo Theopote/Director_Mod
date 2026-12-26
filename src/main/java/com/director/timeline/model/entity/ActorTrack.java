@@ -55,6 +55,9 @@ public class ActorTrack {
     /** 轨道颜色（可选，UI 用） */
     private int colorRgba = 0xFF66CCFF;
 
+    /** 是否强制贴合实体方块表面移动（自动穿过花草等无碰撞装饰，不飘空不钻地）。 */
+    private boolean surfaceFollow = false;
+
     /** Identity is stable while clip start times are editable. */
     private final Map<UUID,EntityClip> clips = new LinkedHashMap<>();
     private List<EntityClip> sortedClips = List.of();
@@ -87,6 +90,17 @@ public class ActorTrack {
     }
 
     // ========== 基础属性 ==========
+
+    public boolean isSurfaceFollow() {
+        return surfaceFollow;
+    }
+
+    public void setSurfaceFollow(boolean surfaceFollow) {
+        if (this.surfaceFollow != surfaceFollow) {
+            this.surfaceFollow = surfaceFollow;
+            bumpSamplingRevision();
+        }
+    }
 
     /**
      * 获取 Actor 引用

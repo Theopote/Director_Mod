@@ -86,6 +86,22 @@ public final class ActorTrackPropertyAdapter implements IPropertyAdapter<Timelin
             com.director.ui.actor.selection.ActorSelectionHub.selectActor(actor.getActorId());
             com.director.ui.properties.PropertyContextService.get().inspectActorObject(actor);
         }
+        boolean busy = model.isPlaying() || model.isScrubbing() || track.isLocked();
+        ImGui.beginDisabled(busy);
+        var sfBox = new imgui.type.ImBoolean(payload.isSurfaceFollow());
+        if (ImGui.checkbox(ActorPropertyAdapterI18n.tr("gui.director.actor.track.surface_follow") + "##actorTrackSurfaceFollow", sfBox)) {
+            boolean before = payload.isSurfaceFollow();
+            boolean after = sfBox.get();
+            com.director.ui.timeline.commands.TimelineCommandBridge.execute(
+                    new com.director.ui.timeline.commands.StateChangeCommand(
+                            model, "Toggle actor surface follow",
+                            () -> payload.setSurfaceFollow(before),
+                            () -> payload.setSurfaceFollow(after)));
+        }
+        ImGui.endDisabled();
+        if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+            ImGui.setTooltip(ActorPropertyAdapterI18n.tr("gui.director.actor.track.surface_follow_tip"));
+        }
         }
         Card.end();
         if (com.director.ui.properties.actor.ActorPropertyBreadcrumb.render(track, null, null, java.util.List.of())) return false;

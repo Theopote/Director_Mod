@@ -1065,8 +1065,21 @@ public final class ActorRuntimeController {
         }
 
         private void applyGroundRoute(UUID id, EntitySample sample, float time) {
-            // Authored actor paths are exact 3D curves, independent of world terrain.
             if (sample.routeClip != null) sample.routeClip.setTerrainWarning("");
+            if (actorTrack == null || !actorTrack.isSurfaceFollow() || sample == null || sample.visibility <= 0.01f) {
+                return;
+            }
+            var client = net.minecraft.client.MinecraftClient.getInstance();
+            if (client == null || client.world == null) return;
+            double jumpOffset = com.director.actor.path.ActorSurfaceFollowEvaluator
+                    .sampleRouteJumpOffset(sample.routeClip, time);
+            double refGroundY = sample.position.y - jumpOffset;
+            double resolvedGroundY = com.director.actor.path.ActorSurfaceFollowEvaluator.evaluateSurfaceY(
+                    sample.position.x,
+                    sample.position.z,
+                    refGroundY,
+                    com.director.actor.path.ActorSurfaceFollowEvaluator.worldQuery(client.world));
+            sample.position.y = (float) (resolvedGroundY + jumpOffset);
         }
 
         /**

@@ -430,6 +430,19 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
                 gizmoCtrl.setSnapToGroundOnXZ(snapBox.get());
             }
 
+            // Whole-group playback surface-follow toggle (moves along solid blocks, ignores flowers/grass)
+            boolean allSurfaceFollow = hasTracks && tracks.stream()
+                    .allMatch(t -> t.getActorTrackPayload() != null && t.getActorTrackPayload().isSurfaceFollow());
+            ImGui.beginDisabled(busy || !hasTracks);
+            var groupSfBox = new imgui.type.ImBoolean(allSurfaceFollow);
+            if (ImGui.checkbox(ActorPropertyAdapterI18n.tr(prefix + "surface_follow") + "##grpSurfaceFollow_" + group.getGroupId(), groupSfBox)) {
+                service.setGroupSurfaceFollow(model, group, groupSfBox.get());
+            }
+            ImGui.endDisabled();
+            if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                ImGui.setTooltip(ActorPropertyAdapterI18n.tr("gui.director.actor.track.surface_follow_tip"));
+            }
+
             // Record synchronized group keyframe at playhead
             int kfCount = service.collectGroupKeyframes(model, group).size();
             ImGui.beginDisabled(busy || !hasTracks);

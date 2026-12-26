@@ -1269,6 +1269,29 @@ public final class ActorGroupTimelineCommandService {
         return changes.size();
     }
 
+    /** Toggles solid-surface terrain following for all member tracks in {@code group} in one undoable command. */
+    public int setGroupSurfaceFollow(TimelineModel model, ActorGroup group, boolean surfaceFollow) {
+        if (model == null || group == null || model.isPlaying() || model.isScrubbing()) return 0;
+        List<TimelineTrack> tracks = resolveGroupTracks(model, group);
+        List<TimelineTrack> touched = new ArrayList<>();
+        List<ActorGroupEditCommand.Change> changes = new ArrayList<>();
+        for (TimelineTrack track : tracks) {
+            var payload = track.getActorTrackPayload();
+            if (payload == null) continue;
+            boolean before = payload.isSurfaceFollow();
+            if (before == surfaceFollow) continue;
+            touched.add(track);
+            changes.add(new ActorGroupEditCommand.Change(
+                    () -> payload.setSurfaceFollow(before),
+                    () -> payload.setSurfaceFollow(surfaceFollow)));
+        }
+        if (changes.isEmpty()) return 0;
+        ActorGroupEditCommand.execute(model,
+                surfaceFollow ? "Enable group surface follow" : "Disable group surface follow",
+                touched, changes);
+        return changes.size();
+    }
+
     /** Selects all timeline clips across every member track of {@code group}. */
     public int selectAllGroupClips(TimelineModel model, ActorGroup group) {
         if (model == null || group == null) return 0;

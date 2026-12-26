@@ -3920,5 +3920,8 @@
   "gui.director.properties.adapter.actor.group_timeline.rotate_pivot_GROUP_CENTER": "Formation Turn (Orbit + Facing)",
   "gui.director.properties.adapter.actor.group_timeline.rotate_pivot_INDIVIDUAL_ORIGINS": "Spin Each In Place",
   "gui.director.properties.adapter.actor.group_timeline.rotate_pivot_ORBIT_ONLY": "Orbit Only (Keep Facing)",
-  "gui.director.properties.adapter.actor.group_timeline.record_keyframe": "Record Group Keyframe at Playhead (%d)"
+  "gui.director.properties.adapter.actor.group_timeline.record_keyframe": "Record Group Keyframe at Playhead (%d)",
+  "gui.director.actor.track.surface_follow": "Follow Solid Block Surface",
+  "gui.director.actor.track.surface_follow_tip": "Keep the actor grounded on solid blocks and stairs during playback/export without floating or clipping into terrain, while passing through flowers, grass, and non-collidable decorations",
+  "gui.director.properties.adapter.actor.group_timeline.surface_follow": "Group Follow Solid Block Surface"
 }

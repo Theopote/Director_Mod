@@ -266,6 +266,7 @@ public class TimelineModelPersistence {
         public EntityBindingDTO binding;
         public boolean enabled = true;
         public int colorRgba = 0xFF66CCFF;
+        public boolean surfaceFollow = false;
         public List<EntityClipDTO> clips = new ArrayList<>();
     }
 
@@ -1070,6 +1071,7 @@ public class TimelineModelPersistence {
                 etDTO.displayName = actorTrack.getDisplayName();
                 etDTO.enabled = actorTrack.isEnabled();
                 etDTO.colorRgba = actorTrack.getColorRgba();
+                etDTO.surfaceFollow = actorTrack.isSurfaceFollow();
 
                 com.director.actor.ActorRef actorRef = actorTrack.getActorRef();
                 if (actorRef != null) {
@@ -1773,6 +1775,7 @@ public class TimelineModelPersistence {
                     com.director.timeline.model.entity.ActorTrack actorTrack = new com.director.timeline.model.entity.ActorTrack(etDTO.displayName);
                     actorTrack.setEnabled(etDTO.enabled);
                     actorTrack.setColorRgba(etDTO.colorRgba);
+                    actorTrack.setSurfaceFollow(etDTO.surfaceFollow);
 
                     if (etDTO.actorRefId != null) {
                         { UUID actorRefId = ParseUtils.uuidOrNull(etDTO.actorRefId, "ActorTrack.actorRefId"); if (actorRefId != null) actorTrack.setActorRef(new com.director.actor.ActorRef(actorRefId)); }
