@@ -52,8 +52,8 @@ public final class ShortcutContext {
         if (io == null) {
             return false;
         }
-        // 检查是否有任何输入框处于活动状态
-        return ImGui.isAnyItemActive() && ImGui.isAnyItemFocused();
+        // 使用 Dear ImGui 的 WantTextInput 准确判断文本/数值输入，避免普通按钮/画布焦点误拦截 Delete 等快捷键
+        return io.getWantTextInput();
     }
     
     /**

@@ -104,6 +104,7 @@ public class ShortcutDispatcher {
         // 无修饰 Delete：按焦点路由到 CONTAINER_DELETE 或 TIMELINE_DELETE；带修饰的 Delete 仍走 ShortcutBindings -> TIMELINE_DELETE
         // Esc：时间线有进行中交互时取消交互，否则清除选区
         ShortcutAction shortcut;
+        boolean allowUnfocusedTimelineDelete = false;
         if (key == GLFW.GLFW_KEY_ESCAPE && !ctrlPressed && !shiftPressed && !altPressed) {
             if (com.director.ui.panels.TimelinePanel.isFocused()
                     && panelRegistry != null) {
@@ -128,6 +129,8 @@ public class ShortcutDispatcher {
                 && (key == GLFW.GLFW_KEY_I || key == GLFW.GLFW_KEY_O)) {
             shortcut = key == GLFW.GLFW_KEY_I ? ShortcutAction.SET_IN_POINT : ShortcutAction.SET_OUT_POINT;
         } else if (key == GLFW.GLFW_KEY_DELETE && !ctrlPressed && !shiftPressed && !altPressed) {
+            com.director.ui.panels.TimelinePanel timelinePanel = panelRegistry == null ? null
+                    : panelRegistry.getPanel(com.director.ui.panels.TimelinePanel.class);
             if (com.director.ui.panels.ContainerPanel.isContainerTreeFocused()) {
                 shortcut = ShortcutAction.CONTAINER_DELETE;
             } else if (com.director.ui.panels.TimelinePanel.isFocused()) {
@@ -135,6 +138,9 @@ public class ShortcutDispatcher {
             } else if (CameraPathEditController.getInstance().isActive() && !ImGui.isAnyItemActive()) {
                 CameraPathEditController.getInstance().requestDeleteSelectedKeyframes();
                 return;
+            } else if (timelinePanel != null && timelinePanel.hasDeletableSelection() && !ImGui.isAnyItemActive()) {
+                shortcut = ShortcutAction.TIMELINE_DELETE;
+                allowUnfocusedTimelineDelete = true;
             } else {
                 shortcut = null;
             }
@@ -147,7 +153,9 @@ public class ShortcutDispatcher {
                 && !com.director.ui.panels.ContainerPanel.isContainerTreeFocused()
                 && !ImGui.isAnyItemActive();
         if (shortcut != null && requiresTimelineFocus(shortcut)
-                && !com.director.ui.panels.TimelinePanel.isFocused() && !viewportHistory) {
+                && !com.director.ui.panels.TimelinePanel.isFocused()
+                && !viewportHistory
+                && !allowUnfocusedTimelineDelete) {
             if (LOGGER.isDebugEnabled()) {
                 LOGGER.debug("[ShortcutDispatcher] 时间线快捷键需要 Timeline 焦点，已忽略: action={}", shortcut);
             }

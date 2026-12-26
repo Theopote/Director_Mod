@@ -1823,6 +1823,11 @@ public class TimelinePanel extends AbstractPanel
         markDataChanged();
     }
 
+    /** 当前时间线可见且存在可删除的选中片段、关键帧或标记。 */
+    public boolean hasDeletableSelection() {
+        return !isExporting() && isVisible() && model != null && !model.getSelectedItems().isEmpty();
+    }
+
     /**
      * 删除选中的项（公共方法，供 Facade 调用）
      */
