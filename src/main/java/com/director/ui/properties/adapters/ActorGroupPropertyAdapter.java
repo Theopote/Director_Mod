@@ -91,6 +91,38 @@ public final class ActorGroupPropertyAdapter implements IPropertyAdapter<ActorGr
                 else { commit(group, com.director.ui.actor.ActorProjectEditing.GroupState.capture(group).withName(nameDraft.get())); changed = true; }
             }
             ImGui.text(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.MEMBER_COUNT_FMT, group.size()));
+            var reg = ActorRegistryManager.getInstance();
+            var groupActors = group.getActorIds().stream()
+                    .map(id -> reg.getActor(id).orElse(null))
+                    .filter(java.util.Objects::nonNull)
+                    .toList();
+            if (!groupActors.isEmpty()) {
+                boolean allShow = groupActors.stream().allMatch(Actor::isShowNameTag);
+                var grpNameTagBox = new imgui.type.ImBoolean(allShow);
+                if (ImGui.checkbox(ActorPropertyAdapterI18n.tr("gui.director.actor.group.show_name_tag") + "##groupShowNameTag", grpNameTagBox)) {
+                    boolean nextShow = grpNameTagBox.get();
+                    java.util.Map<Actor, Boolean> beforeStates = new java.util.LinkedHashMap<>();
+                    for (Actor member : groupActors) beforeStates.put(member, member.isShowNameTag());
+                    com.director.ui.timeline.commands.TimelineCommandBridge.execute(
+                            new com.director.ui.timeline.commands.StateChangeCommand(
+                                    model, "Toggle group name tags",
+                                    () -> {
+                                        beforeStates.forEach((a, prev) -> {
+                                            a.setShowNameTag(prev);
+                                            com.director.actor.preview.ActorPreviewManager.getInstance().syncNameTag(a);
+                                        });
+                                        ActorRegistryManager.scheduleSave();
+                                    },
+                                    () -> {
+                                        for (Actor a : beforeStates.keySet()) {
+                                            a.setShowNameTag(nextShow);
+                                            com.director.actor.preview.ActorPreviewManager.getInstance().syncNameTag(a);
+                                        }
+                                        ActorRegistryManager.scheduleSave();
+                                    }));
+                    changed = true;
+                }
+            }
         }
         Card.end();
 

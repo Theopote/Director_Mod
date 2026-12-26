@@ -44,6 +44,10 @@ public final class Actor {
     public enum PlayerModel { DEFAULT, WIDE, SLIM }
     private PlayerModel playerModel = PlayerModel.DEFAULT;
     private com.director.actor.rig.skeleton.LimbBendMode limbBendMode = com.director.actor.rig.skeleton.LimbBendMode.SMOOTH;
+    private boolean showNameTag = true;
+
+    public boolean isShowNameTag() { return showNameTag; }
+    public void setShowNameTag(boolean showNameTag) { this.showNameTag = showNameTag; }
 
     public com.director.actor.rig.skeleton.LimbBendMode getLimbBendMode() { return limbBendMode; }
     public void setLimbBendMode(com.director.actor.rig.skeleton.LimbBendMode value) {
@@ -192,6 +196,7 @@ public final class Actor {
         Actor copy = new Actor(name, this.type);
         copy.setPlayerModel(getPlayerModel());
         copy.setLimbBendMode(getLimbBendMode());
+        copy.setShowNameTag(isShowNameTag());
         copy.setSkinFileName(getSkinFileName());
         copy.setCustomRigId(getCustomRigId());
         copy.setCustomModelId(getCustomModelId());

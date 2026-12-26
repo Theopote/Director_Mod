@@ -3942,5 +3942,7 @@
   "gui.director.actor.assets.export_dirpack_file": "Export .dirpack File",
   "gui.director.actor.assets.save_global_done": "Saved \"%s\" (%d prop events) to global library: %s (available in all worlds)",
   "gui.director.actor.assets.global_pack_count": "Global library: %d animation pack(s) loaded across worlds",
-  "gui.director.actor.assets.install_global": "Also install to global library (reuse across worlds)"
+  "gui.director.actor.assets.install_global": "Also install to global library (reuse across worlds)",
+  "gui.director.actor.show_name_tag": "Show Overhead Name Tag",
+  "gui.director.actor.group.show_name_tag": "Show Group Overhead Name Tags"
 }

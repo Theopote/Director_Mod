@@ -942,6 +942,33 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
             nameDraftSource = actor.getName();
             editingActorName.set(nameDraftSource);
         }
+
+        // ---- Overhead Name Tag Toggle ----
+        boolean nameTagEditable = com.director.ui.actor.ActorAppearanceEditing.editable(DirectorServices.get().containerTimeline().getTimelineModel());
+        ImGui.beginDisabled(!nameTagEditable);
+        var showNameBox = new imgui.type.ImBoolean(actor.isShowNameTag());
+        if (ImGui.checkbox(ActorPropertyAdapterI18n.tr("gui.director.actor.show_name_tag") + "##actorShowNameTag", showNameBox)) {
+            boolean before = actor.isShowNameTag();
+            boolean after = showNameBox.get();
+            timeline = DirectorServices.get().containerTimeline().getTimelineModel();
+            if (timeline != null) {
+                com.director.ui.timeline.commands.TimelineCommandBridge.execute(
+                        new com.director.ui.timeline.commands.StateChangeCommand(
+                                timeline, "Toggle actor name tag",
+                                () -> {
+                                    actor.setShowNameTag(before);
+                                    ActorPreviewManager.getInstance().syncNameTag(actor);
+                                    ActorRegistryManager.scheduleSave();
+                                },
+                                () -> {
+                                    actor.setShowNameTag(after);
+                                    ActorPreviewManager.getInstance().syncNameTag(actor);
+                                    ActorRegistryManager.scheduleSave();
+                                }));
+                modified = true;
+            }
+        }
+        ImGui.endDisabled();
         
         // ---- Type ----
         boolean typeEditable = com.director.ui.actor.ActorAppearanceEditing.editable(DirectorServices.get().containerTimeline().getTimelineModel());

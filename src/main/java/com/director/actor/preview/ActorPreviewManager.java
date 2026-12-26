@@ -286,11 +286,8 @@ public final class ActorPreviewManager {
                 return null;
             }
 
-            // 设置名称
-            entity.setCustomNameVisible(true);
-            if (actor.getName() != null) {
-                entity.setCustomName(net.minecraft.text.Text.literal(actor.getName()));
-            }
+            // 设置名称（遵守 actor.isShowNameTag()）
+            applyNameTagToEntity(entity, actor);
 
             if (entity instanceof MobEntity mob) {
                 mob.setAiDisabled(true);
@@ -317,6 +314,26 @@ public final class ActorPreviewManager {
         } catch (RuntimeException e) {
             LOGGER.error("[ActorPreviewManager] 创建预览实体失败: {}", actor.getName(), e);
             return null;
+        }
+    }
+
+    /** Immediately updates a live preview entity's overhead name tag visibility and text. */
+    public void syncNameTag(Actor actor) {
+        if (actor == null) return;
+        Entity entity = previews.get(actor.getActorId());
+        if (entity != null) {
+            applyNameTagToEntity(entity, actor);
+        }
+    }
+
+    private static void applyNameTagToEntity(Entity entity, Actor actor) {
+        if (entity == null || actor == null) return;
+        boolean show = actor.isShowNameTag();
+        entity.setCustomNameVisible(show);
+        if (show && actor.getName() != null && !actor.getName().isBlank()) {
+            entity.setCustomName(net.minecraft.text.Text.literal(actor.getName()));
+        } else {
+            entity.setCustomName(null);
         }
     }
 

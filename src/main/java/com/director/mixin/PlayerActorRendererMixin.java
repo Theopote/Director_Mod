@@ -12,6 +12,18 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class PlayerActorRendererMixin {
     @Inject(method="updateRenderState(Lnet/minecraft/entity/PlayerLikeEntity;Lnet/minecraft/client/render/entity/state/PlayerEntityRenderState;F)V",at=@At("TAIL"))
     private void director$pose(net.minecraft.entity.PlayerLikeEntity entity,PlayerEntityRenderState state,float delta,CallbackInfo ci) {
-        PlayerActorRenderPoses.put(state,entity instanceof PreviewPlayerActorEntity preview ? preview.getFinalRigPose() : null);
+        if (entity instanceof PreviewPlayerActorEntity preview) {
+            PlayerActorRenderPoses.put(state, preview.getFinalRigPose());
+            var actor = preview.getActor();
+            if (actor != null) {
+                if (!actor.isShowNameTag()) {
+                    state.displayName = null;
+                } else if (actor.getName() != null && !actor.getName().isBlank()) {
+                    state.displayName = net.minecraft.text.Text.literal(actor.getName());
+                }
+            }
+        } else {
+            PlayerActorRenderPoses.put(state, null);
+        }
     }
 }

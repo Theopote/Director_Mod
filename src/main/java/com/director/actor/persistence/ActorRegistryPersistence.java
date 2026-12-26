@@ -214,6 +214,7 @@ public class ActorRegistryPersistence {
             actorObj.addProperty("type", actor.getType().name());
             actorObj.addProperty("playerModel", actor.getPlayerModel().name());
             actorObj.addProperty("limbBendMode", actor.getLimbBendMode().name());
+            actorObj.addProperty("showNameTag", actor.isShowNameTag());
             if (actor.getSkinFileName() != null) {
                 actorObj.addProperty("skinFileName", actor.getSkinFileName());
             }
@@ -364,6 +365,9 @@ public class ActorRegistryPersistence {
                 if (actorObj.has("playerModel") && !actorObj.get("playerModel").isJsonNull()) {
                     actor.setPlayerModel(Actor.PlayerModel.valueOf(actorObj.get("playerModel").getAsString()));
                 }
+                if (actorObj.has("showNameTag") && !actorObj.get("showNameTag").isJsonNull()) {
+                    actor.setShowNameTag(actorObj.get("showNameTag").getAsBoolean());
+                }
                 if (actorObj.has("skinFileName") && !actorObj.get("skinFileName").isJsonNull()) {
                     String skin = actorObj.get("skinFileName").getAsString();
                     requireSafeSkinReference(skin);
@@ -482,6 +486,12 @@ public class ActorRegistryPersistence {
                             actor.setPlayerModel(Actor.PlayerModel.valueOf(actorObj.get("playerModel").getAsString()));
                         } catch (IllegalArgumentException | IllegalStateException ignored) {
                             // Unknown model values retain the legacy default appearance.
+                        }
+                    }
+                    if (actorObj.has("showNameTag") && !actorObj.get("showNameTag").isJsonNull()) {
+                        try {
+                            actor.setShowNameTag(actorObj.get("showNameTag").getAsBoolean());
+                        } catch (Exception ignored) {
                         }
                     }
                     if (actorObj.has("skinFileName")) {

@@ -3942,5 +3942,7 @@
   "gui.director.actor.assets.export_dirpack_file": "导出 .dirpack 文件",
   "gui.director.actor.assets.save_global_done": "已保存「%s」（含 %d 个道具事件）到全局动作库：%s（所有世界通用）",
   "gui.director.actor.assets.global_pack_count": "全局动作库已加载 %d 个动作包（跨存档通用）",
-  "gui.director.actor.assets.install_global": "导入时同时安装到全局动作库（跨存档复用）"
+  "gui.director.actor.assets.install_global": "导入时同时安装到全局动作库（跨存档复用）",
+  "gui.director.actor.show_name_tag": "显示头顶名称",
+  "gui.director.actor.group.show_name_tag": "全组显示头顶名称"
 }
