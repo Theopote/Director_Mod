@@ -115,6 +115,12 @@ public class EntitySample {
     /** 是否保持注视目标 */
     public boolean relationMaintainLookAt = true;
 
+    /** 相对关系默认朝向的额外偏航角（度） */
+    public float relationFacingOffset = 0f;
+
+    /** 注视目标身体高度系数（1.0=眼睛, 0.65=胸口/手部, 0.1=脚部） */
+    public float relationLookAtHeightFactor = 1.0f;
+
     /** LookAt 目标模式（来自 EntityLookAtClip） */
     public String lookAtMode; // "WORLD_POINT", "ENTITY_UUID", "CAMERA"
 
@@ -326,6 +332,8 @@ public class EntitySample {
         relationLocalTime = s.relationLocalTime;
         relationHeightOffset = s.relationHeightOffset;
         relationMaintainLookAt = s.relationMaintainLookAt;
+        relationFacingOffset = s.relationFacingOffset;
+        relationLookAtHeightFactor = s.relationLookAtHeightFactor;
         lookAtMode = s.lookAtMode;
         lookAtPoint.set(s.lookAtPoint);
         lookAtEntityUuid = s.lookAtEntityUuid;

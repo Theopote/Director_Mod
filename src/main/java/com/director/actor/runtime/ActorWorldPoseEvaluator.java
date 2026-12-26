@@ -20,15 +20,27 @@ public final class ActorWorldPoseEvaluator {
 
     /**
      * LivingEntityRenderer applies rotateY(180)+scale(-1,-1,1). Gaze yaw/pitch written to
-     * ModelPart must use the same axis convention as the player model path.
-     * Pure custom cuboid hosts keep world axes.
+     * ModelPart must match the forward axis of the {@link RigWorldPose} passed to
+     * {@link ActorGazeConstraint}:
+     * <ul>
+     *   <li>{@code true} (−Z forward): {@link PreviewPlayerActorEntity} (via {@link PlayerRenderWorldPose})
+     *       and Villager/Quadruped rigs (which rotate by π in {@link #resolve}).</li>
+     *   <li>{@code false} (+Z forward): native biped mobs ({@code ZOMBIE}, {@code SKELETON}, etc.)
+     *       and {@code CUSTOM} models whose {@link #resolve} keeps world +Z forward.</li>
+     * </ul>
      */
     public static boolean usesLivingGazeAxes(Actor actor, Entity entity) {
         if (actor != null && (actor.getType() == ActorType.CUSTOM
                 || (actor.getCustomModelId() != null && !actor.getCustomModelId().isBlank()))) {
             return false;
         }
-        return entity instanceof PreviewPlayerActorEntity || entity instanceof LivingEntity;
+        if (entity instanceof PreviewPlayerActorEntity) {
+            return true;
+        }
+        if (actor != null) {
+            return usesLivingGazeAxes(actor.getType());
+        }
+        return false;
     }
 
     static boolean usesLivingGazeAxes(Actor actor) {
@@ -38,7 +50,10 @@ public final class ActorWorldPoseEvaluator {
 
     public static boolean usesLivingGazeAxes(ActorType type) {
         if (type == null || type == ActorType.CUSTOM) return false;
-        return true;
+        if (type == ActorType.PLAYER) return true;
+        var family = com.director.actor.rig.ActorRigCompatibility.family(type);
+        return family == com.director.actor.rig.ActorRigCompatibility.Family.VILLAGER
+                || family == com.director.actor.rig.ActorRigCompatibility.Family.QUADRUPED;
     }
 
     public static RigWorldPose resolve(RigPose pose,Vector3f position,float yaw,Vector3f scale,boolean player) {

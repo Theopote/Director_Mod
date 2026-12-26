@@ -286,6 +286,13 @@ public final class ActorRuntimeController {
      */
     public void refreshAttachedVisuals(UUID actorId) {
         if (actorId == null || !ActorPreviewManager.getInstance().hasWorld()) return;
+        syncSingleActorVisuals(actorId);
+        if (timelineSource != null) {
+            refreshDependentRelations(actorId, timelineSource.getCurrentTime(), new java.util.HashSet<>());
+        }
+    }
+
+    private void syncSingleActorVisuals(UUID actorId) {
         Entity entity = ActorPreviewManager.getInstance().getPreview(actorId);
         if (entity == null || entity.isRemoved()) return;
         Actor actor = actorRegistry == null ? null : actorRegistry.getActor(actorId).orElse(null);
@@ -295,6 +302,61 @@ public final class ActorRuntimeController {
         ActorPropRuntime propRuntime = previewResources.propsFor(actorId);
         propRuntime.setActorEntity(entity);
         propRuntime.update();
+    }
+
+    /**
+     * Re-evaluates active relation followers in real time when their target actor is being
+     * dragged via Gizmo or numeric sliders (before mouse release commits the timeline edit).
+     */
+    private void refreshDependentRelations(UUID movedTargetId, float time, java.util.Set<UUID> visited) {
+        if (movedTargetId == null || !visited.add(movedTargetId) || visited.size() > 64) return;
+        for (TrackRuntime rt : runtimes.values()) {
+            if (rt.actor == null || !rt.spawned || rt.lastSample == null) continue;
+            if (!rt.lastSample.relationEnabled || !movedTargetId.equals(rt.lastSample.relationTargetActorId)) continue;
+            UUID dependentId = rt.actor.getActorId();
+            if (dependentId == null || dependentId.equals(movedTargetId)) continue;
+            Entity depEntity = ActorPreviewManager.getInstance().getPreview(dependentId);
+            if (depEntity == null || depEntity.isRemoved()) continue;
+
+            EntitySample liveSample = rt.lastSample.copy();
+            ActorRelationTimeResolver.resolveInto(dependentId, liveSample, time,
+                    (id, t) -> sampleLiveOrCommittedRelationTarget(rt, id, t),
+                    rt::constrainRelationPlacement);
+            if (!liveSample.position.isFinite() || !liveSample.rotation.isFinite()) continue;
+
+            ActorPreviewManager.getInstance().setRootRotation(depEntity, liveSample.rotation);
+            depEntity.setBodyYaw(liveSample.rotation.x);
+            depEntity.setHeadYaw(liveSample.rotation.x);
+            depEntity.refreshPositionAndAngles(
+                    liveSample.position.x, liveSample.position.y, liveSample.position.z,
+                    liveSample.rotation.x, liveSample.rotation.y);
+            depEntity.lastYaw = depEntity.getYaw();
+            depEntity.lastPitch = depEntity.getPitch();
+            if (depEntity instanceof net.minecraft.entity.LivingEntity living) {
+                living.lastBodyYaw = living.bodyYaw;
+                living.lastHeadYaw = living.headYaw;
+            }
+            if (liveSample.lookAtEnabled && "WORLD_POINT".equals(liveSample.lookAtMode)) {
+                rt.applyLookAt(depEntity, liveSample, new Vec3d(
+                        liveSample.lookAtPoint.x, liveSample.lookAtPoint.y, liveSample.lookAtPoint.z));
+                TrackRuntime.syncGazeAngles(depEntity);
+            }
+            syncSingleActorVisuals(dependentId);
+            refreshDependentRelations(dependentId, time, visited);
+        }
+    }
+
+    private EntitySample sampleLiveOrCommittedRelationTarget(TrackRuntime caller, UUID targetId, float time) {
+        EntitySample committed = caller.sampleRelationTarget(targetId, time);
+        Entity liveEntity = ActorPreviewManager.getInstance().getPreview(targetId);
+        if (liveEntity == null || liveEntity.isRemoved()) return committed;
+        EntitySample live = committed != null ? committed.copy() : new EntitySample();
+        live.active = !liveEntity.isInvisible();
+        live.visibility = liveEntity.isInvisible() ? 0f : 1f;
+        live.position.set((float) liveEntity.getX(), (float) liveEntity.getY(), (float) liveEntity.getZ());
+        var rootRot = ActorPreviewManager.getInstance().rootRotation(liveEntity);
+        live.rotation.set(liveEntity.getYaw(), rootRot.y, rootRot.z);
+        return live;
     }
 
     private ActorRuntimeController() {

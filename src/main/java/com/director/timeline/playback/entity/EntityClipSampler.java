@@ -801,6 +801,8 @@ public class EntityClipSampler {
         result.relationLocalTime = active.sourceTime(timeSeconds);
         result.relationHeightOffset = active.getHeightOffset();
         result.relationMaintainLookAt = active.isMaintainLookAt();
+        result.relationFacingOffset = active.getFacingYawOffset();
+        result.relationLookAtHeightFactor = active.getLookAtPart().eyeHeightFactor();
     }
 
     private float computeRouteDuration(ActorRouteClip clip) {

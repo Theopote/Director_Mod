@@ -18,6 +18,22 @@ public class ActorRelationClip extends EntityClip {
         RELATIVE_POSITION
     }
 
+    public enum LookAtPart {
+        EYES(1.0f),
+        CHEST(0.65f),
+        FEET(0.1f);
+
+        private final float eyeHeightFactor;
+
+        LookAtPart(float eyeHeightFactor) {
+            this.eyeHeightFactor = eyeHeightFactor;
+        }
+
+        public float eyeHeightFactor() {
+            return eyeHeightFactor;
+        }
+    }
+
     private UUID targetActorId;
     private RelationType relationType = RelationType.FACE_TO_FACE;
     private float distance = 2.0f;
@@ -25,6 +41,8 @@ public class ActorRelationClip extends EntityClip {
     private float angularSpeed = 30f;
     private float heightOffset = 0f;
     private boolean maintainLookAt = true;
+    private float facingYawOffset = 0f;
+    private LookAtPart lookAtPart = LookAtPart.EYES;
 
     public ActorRelationClip(String name, float startTime, float endTime) {
         this(java.util.UUID.randomUUID(), name, startTime, endTime);
@@ -70,6 +88,8 @@ public class ActorRelationClip extends EntityClip {
     public static final float MAX_ANGULAR_SPEED = 3600f;
     public static final float MIN_HEIGHT_OFFSET = -64f;
     public static final float MAX_HEIGHT_OFFSET = 64f;
+    public static final float MIN_FACING_OFFSET = -180f;
+    public static final float MAX_FACING_OFFSET = 180f;
 
     public float getDistance() {
         return distance;
@@ -121,6 +141,25 @@ public class ActorRelationClip extends EntityClip {
 
     public void setMaintainLookAt(boolean maintainLookAt) {
         this.maintainLookAt = maintainLookAt;
+        samplingChanged();
+    }
+
+    public float getFacingYawOffset() {
+        return facingYawOffset;
+    }
+
+    public void setFacingYawOffset(float facingYawOffset) {
+        requireFinite("facingYawOffset", facingYawOffset, MIN_FACING_OFFSET, MAX_FACING_OFFSET);
+        this.facingYawOffset = facingYawOffset;
+        samplingChanged();
+    }
+
+    public LookAtPart getLookAtPart() {
+        return lookAtPart;
+    }
+
+    public void setLookAtPart(LookAtPart lookAtPart) {
+        this.lookAtPart = lookAtPart != null ? lookAtPart : LookAtPart.EYES;
         samplingChanged();
     }
 }

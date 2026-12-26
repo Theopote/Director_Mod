@@ -3846,5 +3846,12 @@
   "gui.director.properties.adapter.actor.relation.pass_self_to_target": "当前 → 目标",
   "gui.director.properties.adapter.actor.relation.pass_created": "已在片段中点生成双轨同步交接事件（可撤销）。",
   "gui.director.properties.adapter.actor.relation.pass_failed": "生成失败：请确认双方演员轨道均已存在且未锁定。",
-  "gui.director.timeline.actor_subrow.prop": "道具事件"
+  "gui.director.timeline.actor_subrow.prop": "道具事件",
+  "gui.director.properties.adapter.actor.relation.mirror_plane_angle": "镜像平面角度",
+  "gui.director.properties.adapter.actor.relation.facing_offset": "面向角度偏移",
+  "gui.director.properties.adapter.actor.relation.facing_offset_tip": "在关系默认朝向基础上微调身体面向（0°=正对目标，±90°=侧身）",
+  "gui.director.properties.adapter.actor.relation.look_part": "注视部位",
+  "gui.director.properties.adapter.actor.relation.look_part_EYES": "头部 / 眼睛",
+  "gui.director.properties.adapter.actor.relation.look_part_CHEST": "胸口 / 手部",
+  "gui.director.properties.adapter.actor.relation.look_part_FEET": "脚部"
 }

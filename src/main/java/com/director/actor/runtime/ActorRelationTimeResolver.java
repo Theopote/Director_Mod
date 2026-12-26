@@ -91,21 +91,27 @@ public final class ActorRelationTimeResolver {
             } else {
                 sample.speed = inheritedSpeed;
             }
-            sample.rotation.x = switch (type) {
+            float facingOffset = Float.isFinite(sample.relationFacingOffset) ? sample.relationFacingOffset : 0f;
+            float baseYaw = switch (type) {
                 case FOLLOW -> yaw;
-                case FACE_TO_FACE, MIRROR, PASS_OBJECT -> yaw + 180f;
+                case FACE_TO_FACE, PASS_OBJECT -> yaw + 180f;
+                case MIRROR -> 2f * (float) (angle % 360d) + 180f - yaw;
                 case RELATIVE_POSITION -> target.rotation.x;
-                case CIRCLE_AROUND -> sample.relationAngularSpeed == 0 ? sample.rotation.x
-                        : (float) (angle % 360d) + (sample.relationAngularSpeed < 0 ? -90f : 90f);
+                case CIRCLE_AROUND -> sample.relationMaintainLookAt
+                        ? (float) (angle % 360d) + 180f
+                        : (sample.relationAngularSpeed == 0 ? sample.rotation.x
+                        : (float) (angle % 360d) + (sample.relationAngularSpeed < 0 ? -90f : 90f));
             };
-            sample.rotation.x = (sample.rotation.x % 360f + 360f) % 360f;
+            sample.rotation.x = ((baseYaw + facingOffset) % 360f + 360f) % 360f;
             if (sample.relationMaintainLookAt && type!=ActorRelationClip.RelationType.RELATIVE_POSITION) {
                 sample.lookAtEnabled=true; sample.lookAtMode="WORLD_POINT";
                 float eye = target.standingEyeHeight;
                 float scaleY = target.scale.y;
                 if (!Float.isFinite(eye) || eye <= 0f) eye = com.director.actor.ActorEyeHeight.standing(null);
                 if (!Float.isFinite(scaleY) || scaleY <= 0f) scaleY = 1f;
-                sample.lookAtPoint.set(target.position.x, target.position.y + eye * scaleY, target.position.z);
+                float partFactor = Float.isFinite(sample.relationLookAtHeightFactor)
+                        ? Math.clamp(sample.relationLookAtHeightFactor, 0f, 1.5f) : 1.0f;
+                sample.lookAtPoint.set(target.position.x, target.position.y + eye * scaleY * partFactor, target.position.z);
                 sample.lookAtStrength=Math.max(.85f,sample.lookAtStrength);
             }
         } finally { visiting.remove(actor); }

@@ -415,6 +415,8 @@ public class TimelineModelPersistence {
         public Float relationAngularSpeed;
         public Float relationHeightOffset;
         public Boolean relationMaintainLookAt;
+        public Float relationFacingOffset;
+        public String relationLookAtPart;
     }
 
     /**
@@ -2069,6 +2071,10 @@ public class TimelineModelPersistence {
                 cdto.relationAngularSpeed = rel.getAngularSpeed();
                 cdto.relationHeightOffset = rel.getHeightOffset();
                 cdto.relationMaintainLookAt = rel.isMaintainLookAt();
+                if (Math.abs(rel.getFacingYawOffset()) > 1e-5f) cdto.relationFacingOffset = rel.getFacingYawOffset();
+                if (rel.getLookAtPart() != com.director.timeline.model.entity.ActorRelationClip.LookAtPart.EYES) {
+                    cdto.relationLookAtPart = rel.getLookAtPart().name();
+                }
             }
             default -> {
             }
@@ -2430,6 +2436,17 @@ public class TimelineModelPersistence {
                     rel.setLoadWarnings(relationWarnings);
                 }
                 if (cdto.relationMaintainLookAt != null) rel.setMaintainLookAt(cdto.relationMaintainLookAt);
+                if (cdto.relationFacingOffset != null && Float.isFinite(cdto.relationFacingOffset)) {
+                    rel.setFacingYawOffset(Math.clamp(cdto.relationFacingOffset,
+                            com.director.timeline.model.entity.ActorRelationClip.MIN_FACING_OFFSET,
+                            com.director.timeline.model.entity.ActorRelationClip.MAX_FACING_OFFSET));
+                }
+                if (cdto.relationLookAtPart != null && !cdto.relationLookAtPart.isBlank()) {
+                    try {
+                        rel.setLookAtPart(com.director.timeline.model.entity.ActorRelationClip.LookAtPart.valueOf(cdto.relationLookAtPart));
+                    } catch (IllegalArgumentException ignored) {
+                    }
+                }
             }
             default -> {
             }

@@ -138,6 +138,37 @@ class ActorRelationTimeResolverTest {
         assertEquals(expected.z, leftArmRot.z, 1e-4f);
         assertEquals(expected.w, leftArmRot.w, 1e-4f);
     }
+    @Test void circleAroundWithMaintainLookAtFacesInwardAndRespectsFacingOffsetAndLookPart() {
+        var sample = follower(b);
+        sample.relationType = "CIRCLE_AROUND";
+        sample.relationAngle = 90f;
+        sample.relationAngularSpeed = 0f;
+        sample.relationMaintainLookAt = true;
+        sample.relationFacingOffset = 15f;
+        sample.relationLookAtHeightFactor = com.director.timeline.model.entity.ActorRelationClip.LookAtPart.CHEST.eyeHeightFactor();
+        var target = base(0, 0);
+        target.standingEyeHeight = 1.6f;
+        ActorRelationTimeResolver.resolveInto(a, sample, 0, (id, t) -> target);
+        // Position at angle=90° -> inward facing is 270°, plus 15° offset -> 285°.
+        assertEquals(285f, sample.rotation.x, 1e-4f);
+        assertEquals(1.6f * 0.65f, sample.lookAtPoint.y, 1e-4f);
+    }
+    @Test void mirrorReflectsTargetYawAcrossMirrorPlane() {
+        var sample = follower(b);
+        sample.relationType = "MIRROR";
+        sample.relationAngle = 30f; // plane normal at yaw + 30°
+        ActorRelationTimeResolver.resolveInto(a, sample, 0, (id, t) -> base(0, 10f));
+        // planeYaw = 40°, reflected = 2*40 + 180 - 10 = 250°
+        assertEquals(250f, sample.rotation.x, 1e-4f);
+    }
+    @Test void nativeHumanoidMobsUseWorldForwardGazeAxesWhilePlayerUsesLivingAxes() {
+        assertTrue(ActorWorldPoseEvaluator.usesLivingGazeAxes(com.director.actor.ActorType.PLAYER));
+        assertTrue(ActorWorldPoseEvaluator.usesLivingGazeAxes(com.director.actor.ActorType.VILLAGER));
+        assertTrue(ActorWorldPoseEvaluator.usesLivingGazeAxes(com.director.actor.ActorType.COW));
+        assertFalse(ActorWorldPoseEvaluator.usesLivingGazeAxes(com.director.actor.ActorType.ZOMBIE));
+        assertFalse(ActorWorldPoseEvaluator.usesLivingGazeAxes(com.director.actor.ActorType.SKELETON));
+        assertFalse(ActorWorldPoseEvaluator.usesLivingGazeAxes(com.director.actor.ActorType.CUSTOM));
+    }
     @Test void maintainGazeWritesWorldPointWithoutRewritingRootRotation() {
         var s=follower(b); s.relationMaintainLookAt=true; ActorRelationTimeResolver.resolveInto(a,s,1,(id,t)->base(0,0));
         assertEquals("WORLD_POINT",s.lookAtMode); assertEquals(new Vector3f(0,1.62f,0),s.lookAtPoint);

@@ -117,7 +117,10 @@ public final class ActorRelationClipPropertyAdapter implements IPropertyAdapter<
 
             if (showAngle) {
                 float[] angle = {clip.getAngle()};
-                PropertyRow.field(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Relation.ANGLE));
+                String angleLabel = relationType == ActorRelationClip.RelationType.MIRROR
+                        ? ActorPropertyAdapterI18n.tr("gui.director.properties.adapter.actor.relation.mirror_plane_angle")
+                        : ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Relation.ANGLE);
+                PropertyRow.field(angleLabel);
                 boolean angleChanged = ImGui.dragFloat("##relationAngle",
                         angle, 1.0f, ActorRelationClip.MIN_ANGLE, ActorRelationClip.MAX_ANGLE, "%.1f°");
                 if (com.director.ui.properties.NumericFieldReset.apply(angle, 0.0f)) angleChanged = true;
@@ -162,6 +165,21 @@ public final class ActorRelationClipPropertyAdapter implements IPropertyAdapter<
             }
 
             if (showLookAt) {
+                float[] facingOffset = {clip.getFacingYawOffset()};
+                PropertyRow.field(ActorPropertyAdapterI18n.tr("gui.director.properties.adapter.actor.relation.facing_offset"));
+                boolean facingChanged = ImGui.dragFloat("##relationFacingOffset",
+                        facingOffset, 1.0f, ActorRelationClip.MIN_FACING_OFFSET, ActorRelationClip.MAX_FACING_OFFSET, "%.1f°");
+                if (com.director.ui.properties.NumericFieldReset.apply(facingOffset, 0.0f)) facingChanged = true;
+                com.director.ui.properties.NumericFieldReset.hover(
+                        ActorPropertyAdapterI18n.tr("gui.director.properties.adapter.actor.relation.facing_offset_tip"), "0°");
+                if (facingChanged) {
+                    clip.setFacingYawOffset(Math.clamp(facingOffset[0],
+                            ActorRelationClip.MIN_FACING_OFFSET, ActorRelationClip.MAX_FACING_OFFSET));
+                    changed = true;
+                }
+                gesture.observe("facingOffset", changed);
+                changed = false;
+
                 boolean maintainLookAt = clip.isMaintainLookAt();
                 PropertyRow.label(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Relation.MAINTAIN_LOOK_AT));
                 if (ImGui.checkbox("##relationLookAt",
@@ -171,6 +189,23 @@ public final class ActorRelationClipPropertyAdapter implements IPropertyAdapter<
                 }
                 gesture.observe("look", changed);
                 changed = false;
+
+                if (clip.isMaintainLookAt()) {
+                    var currentPart = clip.getLookAtPart();
+                    PropertyRow.field(ActorPropertyAdapterI18n.tr("gui.director.properties.adapter.actor.relation.look_part"));
+                    if (ImGui.beginCombo("##relationLookPart",
+                            ActorPropertyAdapterI18n.tr("gui.director.properties.adapter.actor.relation.look_part_" + currentPart.name()))) {
+                        for (var part : ActorRelationClip.LookAtPart.values()) {
+                            if (ImGui.selectable(
+                                    ActorPropertyAdapterI18n.tr("gui.director.properties.adapter.actor.relation.look_part_" + part.name()),
+                                    part == currentPart)) {
+                                clip.setLookAtPart(part);
+                                gesture.requestCommit();
+                            }
+                        }
+                        ImGui.endCombo();
+                    }
+                }
             }
             ImGui.endDisabled();
         }

@@ -56,17 +56,19 @@ public final class ActorClipPropertyEditSession {
         }
     }
     private record Relation(UUID target, ActorRelationClip.RelationType type, float distance, float angle, float angularSpeed,
-                            float height, boolean look) implements State {
+                            float height, boolean look, float facingOffset, ActorRelationClip.LookAtPart lookAtPart) implements State {
         public void apply(EntityClip clip) {
             var c = (ActorRelationClip) clip; c.setTargetActorId(target); c.setRelationType(type); c.setDistance(distance);
             c.setAngle(angle); c.setAngularSpeed(angularSpeed); c.setHeightOffset(height); c.setMaintainLookAt(look);
+            c.setFacingYawOffset(facingOffset); c.setLookAtPart(lookAtPart);
         }
         public void validate() {
             if (type == null
                     || !Float.isFinite(distance) || distance < ActorRelationClip.MIN_DISTANCE || distance > ActorRelationClip.MAX_DISTANCE
                     || !Float.isFinite(angle) || angle < ActorRelationClip.MIN_ANGLE || angle > ActorRelationClip.MAX_ANGLE
                     || !Float.isFinite(angularSpeed) || angularSpeed < ActorRelationClip.MIN_ANGULAR_SPEED || angularSpeed > ActorRelationClip.MAX_ANGULAR_SPEED
-                    || !Float.isFinite(height) || height < ActorRelationClip.MIN_HEIGHT_OFFSET || height > ActorRelationClip.MAX_HEIGHT_OFFSET)
+                    || !Float.isFinite(height) || height < ActorRelationClip.MIN_HEIGHT_OFFSET || height > ActorRelationClip.MAX_HEIGHT_OFFSET
+                    || !Float.isFinite(facingOffset) || facingOffset < ActorRelationClip.MIN_FACING_OFFSET || facingOffset > ActorRelationClip.MAX_FACING_OFFSET)
                 throw new IllegalArgumentException(com.director.i18n.ActorPropertyAdapterI18n.tr(
                         "gui.director.properties.adapter.actor.relation.invalid_parameters"));
         }
@@ -323,7 +325,7 @@ public final class ActorClipPropertyEditSession {
         if (clip instanceof EntityLookAtClip c) return new Look(c.getMode(), new Vector3f(c.getWorldPoint()), c.getTargetEntityUuid(),
                 c.getStrength(), c.getFadeIn(), c.getFadeOut(), c.getGazeSettings());
         if (clip instanceof ActorActionClip c) return new Action(c.getActionType(), c.getIntensity(), c.isLoop(), c.getStartTime(), c.getEndTime());
-        if (clip instanceof ActorRelationClip c) return new Relation(c.getTargetActorId(), c.getRelationType(), c.getDistance(), c.getAngle(), c.getAngularSpeed(), c.getHeightOffset(), c.isMaintainLookAt());
+        if (clip instanceof ActorRelationClip c) return new Relation(c.getTargetActorId(), c.getRelationType(), c.getDistance(), c.getAngle(), c.getAngularSpeed(), c.getHeightOffset(), c.isMaintainLookAt(), c.getFacingYawOffset(), c.getLookAtPart());
         if (clip instanceof EntityActionClip c) return new Event(c.getActionType(),c.isTriggerOnce(),PropEventParameters.copy(c.getParams(),true));
         if (clip instanceof EntitySpawnClip c) return new Spawn(new Vector3f(c.getPosition()),c.getYawDeg(),c.getPitchDeg(),c.getRollDeg(),new Vector3f(c.getScale()),c.isVisibleOnSpawn(),c.getStartTime(),c.getEndTime(),c.getBoneAnimationId(),c.getBlendSettings(),c.getPreset(),c.getSecondaryPreset(),c.isBoneAnimationMuted(),c.getSourceOffset(),c.getStoredSourceLength());
         if (clip instanceof ActorPoseClip c) return new PoseState(List.of(c.isOverrideBody(),c.isOverrideHead(),c.isOverrideArms(),c.isOverrideLegs()),
