@@ -2,14 +2,15 @@ package com.director.ui.actor.pose;
 
 import com.director.actor.Actor;
 import com.director.actor.ActorRegistryManager;
+import com.director.actor.animation.AnimationDataSampler;
 import com.director.actor.animation.asset.AnimationAsset;
 import com.director.actor.animation.asset.AnimationAssetLibrary;
 import com.director.actor.animation.asset.AnimationLoopMode;
 import com.director.actor.rig.ActorRigCompatibility;
-import com.director.actor.animation.AnimationDataSampler;
 import com.director.actor.rig.skeleton.PoseBlendSettings;
 import com.director.actor.rig.skeleton.RigDefinition;
 import com.director.actor.rig.skeleton.RigPose;
+import com.director.actor.rig.skeleton.RigPoseComposer;
 import com.director.actor.runtime.ActorAnimationDraftView;
 import com.director.actor.runtime.ActorRuntimeController;
 import com.director.timeline.model.TimelineModel;
@@ -20,12 +21,14 @@ import java.util.UUID;
 import java.util.function.LongSupplier;
 
 /**
- * Non-destructive, editor-only animation try-on session (Phase 2.8-F.2 / F2-01).
+ * Non-destructive, editor-only animation try-on session (Phase 2.8-F.2 / F.2-R).
  *
- * <p>Reuses existing {@link AnimationAsset#sampleScaled} / {@link AnimationDataSampler#sampleRig}
- * and feeds {@link ActorAnimationDraftView} through {@link com.director.actor.runtime.ActorEditorOverrides}.
- * Never mutates {@link TimelineModel}, never creates clips, never marks projects dirty, never pushes
- * undo records, and is unconditionally suppressed during formal playback and video export.</p>
+ * <p>Reuses {@link AnimationAsset#sampleScaled}, {@link AnimationDataSampler#sampleRig}, and
+ * {@link RigPoseComposer#promoteByBoneId} (bone-ID mapping) via
+ * {@link com.director.actor.runtime.ActorEditorOverrides}. Validates actor, skeleton, animation
+ * existence, and playback compatibility up front in {@link #start}, and actively terminates
+ * (never silently hides and resurrects) whenever playback, scrubbing, export, deletion, or
+ * rig-incompatibility occurs.</p>
  */
 public final class ActorAnimationTryOnSession {
 
@@ -42,6 +45,7 @@ public final class ActorAnimationTryOnSession {
 
     private final LongSupplier nanoClock;
     private TimelineModel ownerModel;
+    private long startContextRevision = -1L;
     private UUID actorId;
     private String animationId;
     private long startedAtNanos;
@@ -50,13 +54,18 @@ public final class ActorAnimationTryOnSession {
         this.nanoClock = nanoClock;
     }
 
-    /** Starts (or switches) a non-destructive try-on preview for {@code actorId}. */
+    /**
+     * Validates actor existence, resolvable rig, animation existence, playback compatibility,
+     * and non-playing/non-exporting state before starting try-on. Returns {@code false} and
+     * leaves no active session on any failure.
+     */
     public synchronized boolean start(TimelineModel model, UUID actorId, String animationId) {
         if (actorId == null || animationId == null || animationId.isBlank()) {
             stop();
             return false;
         }
-        if (ActorRuntimeController.getInstance().isExportSessionActive()) {
+        if (!TimelineSamplingContext.current().isPreview()
+                || ActorRuntimeController.getInstance().isExportSessionActive()) {
             stop();
             return false;
         }
@@ -64,7 +73,13 @@ public final class ActorAnimationTryOnSession {
             stop();
             return false;
         }
+        Actor actor = ActorRegistryManager.getInstance().getActor(actorId).orElse(null);
+        if (actor == null || !ActorRigCompatibility.acceptsAnimationForPlayback(actor, animationId)) {
+            stop();
+            return false;
+        }
         this.ownerModel = model;
+        this.startContextRevision = model == null ? -1L : model.getActorEditContextRevision();
         this.actorId = actorId;
         this.animationId = animationId;
         this.startedAtNanos = nanoClock.getAsLong();
@@ -73,6 +88,7 @@ public final class ActorAnimationTryOnSession {
 
     public synchronized void stop() {
         this.ownerModel = null;
+        this.startContextRevision = -1L;
         this.actorId = null;
         this.animationId = null;
         this.startedAtNanos = 0L;
@@ -87,66 +103,84 @@ public final class ActorAnimationTryOnSession {
     }
 
     public synchronized boolean isActive() {
-        return actorId != null && animationId != null;
+        return validateOrStop() != null;
     }
 
     public synchronized boolean isTrying(UUID candidateActorId, String candidateAnimationId) {
-        return actorId != null && animationId != null
-                && actorId.equals(candidateActorId)
-                && animationId.equals(candidateAnimationId);
+        if (candidateActorId == null || candidateAnimationId == null) return false;
+        if (!candidateActorId.equals(actorId) || !candidateAnimationId.equals(animationId)) return false;
+        return validateOrStop() != null;
     }
 
     public synchronized UUID activeActorId() {
-        return actorId;
+        return validateOrStop() != null ? actorId : null;
     }
 
     public synchronized String activeAnimationId() {
-        return animationId;
+        return validateOrStop() != null ? animationId : null;
     }
 
     /**
      * Produces a transient {@link ActorAnimationDraftView} for {@code targetActorId} using the
-     * existing rig animation samplers. Returns {@code null} during export, formal playback,
-     * scrubbing, or when the animation is incompatible with the actor's rig.
+     * shared bone-ID mapping ({@link RigPoseComposer#promoteByBoneId}). Actively terminates the
+     * session if playback, scrubbing, export, deletion, or rig-incompatibility occurred so try-on
+     * never resurrects unexpectedly.
      */
     public synchronized ActorAnimationDraftView previewDraft(UUID targetActorId) {
         if (actorId == null || animationId == null || !actorId.equals(targetActorId)) {
             return null;
         }
-        if (!TimelineSamplingContext.current().isPreview()
-                || ActorRuntimeController.getInstance().isExportSessionActive()) {
-            return null;
-        }
-        if (ownerModel != null && (ownerModel.isPlaying() || ownerModel.isScrubbing())) {
-            return null;
-        }
-        Actor actor = ActorRegistryManager.getInstance().getActor(targetActorId).orElse(null);
+        Actor actor = validateOrStop();
         if (actor == null) {
+            return null;
+        }
+        RigDefinition targetRig = ActorRigCompatibility.resolveRig(actor).orElse(null);
+        if (targetRig == null) {
             stop();
             return null;
         }
         float elapsedSeconds = Math.max(0f, (nanoClock.getAsLong() - startedAtNanos) / 1_000_000_000.0f);
         AnimationAsset asset = AnimationAssetLibrary.getInstance().find(animationId).orElse(null);
         if (asset != null) {
-            if (!ActorRigCompatibility.acceptsForPlayback(actor, asset.rig())) {
-                return null;
-            }
             RigPose sampled = asset.sampleScaled(elapsedSeconds, 1.0f, AnimationLoopMode.LOOP);
-            RigDefinition targetRig = ActorRigCompatibility.resolveRig(actor).orElse(asset.rig());
-            RigPose promoted = targetRig.id().equals(asset.rig().id())
-                    ? sampled
-                    : com.director.actor.rig.skeleton.RigPoseComposer.promoteByBoneId(sampled, targetRig);
-            return new TryOnDraftView(asset.id(), targetRig, promoted);
+            RigPose mapped = RigPoseComposer.promoteByBoneId(sampled, targetRig);
+            return new TryOnDraftView(asset.id(), targetRig, mapped);
         }
-        RigDefinition rig = ActorRigCompatibility.resolveRig(actor).orElse(null);
-        if (rig == null) {
-            return null;
-        }
-        RigPose builtinPose = AnimationDataSampler.sampleRig(animationId, rig, elapsedSeconds, true, 1.0f);
+        RigPose builtinPose = AnimationDataSampler.sampleRig(animationId, targetRig, elapsedSeconds, true, 1.0f);
         if (builtinPose == null) {
+            stop();
             return null;
         }
-        return new TryOnDraftView(animationId, rig, builtinPose);
+        RigPose mapped = RigPoseComposer.promoteByBoneId(builtinPose, targetRig);
+        return new TryOnDraftView(animationId, targetRig, mapped);
+    }
+
+    /**
+     * Validates that the currently active try-on session is still legal. If playback/scrubbing
+     * started (including a play→pause cycle that bumped {@code actorEditContextRevision}), export
+     * started, the actor or animation was deleted, or the actor's rig became incompatible, stops
+     * the session immediately and returns {@code null}.
+     */
+    private Actor validateOrStop() {
+        if (actorId == null || animationId == null) {
+            return null;
+        }
+        if (!TimelineSamplingContext.current().isPreview()
+                || ActorRuntimeController.getInstance().isExportSessionActive()) {
+            stop();
+            return null;
+        }
+        if (ownerModel != null && (ownerModel.isPlaying() || ownerModel.isScrubbing()
+                || ownerModel.getActorEditContextRevision() != startContextRevision)) {
+            stop();
+            return null;
+        }
+        Actor actor = ActorRegistryManager.getInstance().getActor(actorId).orElse(null);
+        if (actor == null || !ActorRigCompatibility.acceptsAnimationForPlayback(actor, animationId)) {
+            stop();
+            return null;
+        }
+        return actor;
     }
 
     private record TryOnDraftView(String animationId, RigDefinition rig, RigPose authoredPose)

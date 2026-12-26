@@ -47,13 +47,30 @@ public final class RigPoseComposer {
         }
         return new Result(result,diagnostics);
     }
-    /** Copy matching bone ids onto {@code target} (e.g. 7-bone humanoid → 11-bone articulated player). */
+    /**
+     * Maps matching bone IDs from {@code source} onto {@code target} (bone-ID mapping, not full
+     * arbitrary-skeleton retargeting). Preserves {@code limbBendMode}, authored transforms, and
+     * {@code authoredChannels}; target-only bones remain default and source-only bones are ignored.
+     *
+     * <p>Zero-copy fast path applies only when {@code source.rig() == target}. When two distinct
+     * {@link RigDefinition} instances share the same layout, copies by index onto {@code target}
+     * so the returned pose is always bound to {@code target}.</p>
+     */
     public static RigPose promoteByBoneId(RigPose source, RigDefinition target) {
         Objects.requireNonNull(source, "source");
         Objects.requireNonNull(target, "target");
-        if (sameLayout(source.rig(), target)) return source;
+        if (source.rig() == target) return source;
         var result = new RigPose(target);
         result.setLimbBendMode(source.limbBendMode());
+        if (sameLayout(source.rig(), target)) {
+            for (int i = 0; i < target.boneCount(); i++) {
+                if (!source.isAuthored(i)) continue;
+                int channels = source.authoredChannels(i);
+                if (channels == 0) channels = RigPose.ALL_CHANNELS;
+                result.setLocalTransform(i, source.localTransform(i), channels);
+            }
+            return result;
+        }
         for (int i = 0; i < target.boneCount(); i++) {
             String id = target.bone(i).id();
             int from = source.rig().findBoneIndex(id);

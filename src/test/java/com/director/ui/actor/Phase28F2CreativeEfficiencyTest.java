@@ -127,23 +127,31 @@ class Phase28F2CreativeEfficiencyTest {
         assertEquals(undoBefore, history.getUndoSize());
         assertNull(spawn.getPreset());
 
-        // Formal playback suppresses try-on
+        // Formal playback terminates try-on and does NOT resurrect after stopping playback (F.2-R Task 04)
         model.setPlaying(true);
         assertNull(tryOn.previewDraft(actor.getActorId()));
+        assertFalse(tryOn.isActive());
         model.setPlaying(false);
-        assertNotNull(tryOn.previewDraft(actor.getActorId()));
+        assertNull(tryOn.previewDraft(actor.getActorId()));
 
-        // Video export suppresses try-on
+        // Re-start for export & context tests
+        assertTrue(tryOn.start(model, actor.getActorId(), asset.id()));
+        // Video export terminates try-on
         ActorRuntimeController.getInstance().setExportSessionActive(true, false);
         assertNull(tryOn.previewDraft(actor.getActorId()));
+        assertFalse(tryOn.isActive());
         ActorRuntimeController.getInstance().setExportSessionActive(false, false);
+        assertNull(tryOn.previewDraft(actor.getActorId()));
 
-        // Export sampling context suppresses try-on
+        // Export sampling context terminates try-on
+        assertTrue(tryOn.start(model, actor.getActorId(), asset.id()));
         try (var ignored = TimelineSamplingContext.open(TimelineSamplingContext.EXPORT)) {
             assertNull(tryOn.previewDraft(actor.getActorId()));
         }
+        assertFalse(tryOn.isActive());
 
         // Switching actor or project clears try-on automatically
+        assertTrue(tryOn.start(model, actor.getActorId(), asset.id()));
         var otherActor = new Actor("Other", ActorType.VILLAGER);
         ActorRegistryManager.getInstance().registerActor(otherActor);
         tryOn.onContextChanged(model, otherActor.getActorId());

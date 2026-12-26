@@ -46,21 +46,50 @@ public final class ActorRigCompatibility {
     }
 
     /**
-     * Playback / pack-reuse compatibility check with cross-humanoid retargeting.
+     * Playback &amp; try-on compatibility check using bone-ID mapping (not full arbitrary retargeting).
      *
-     * <p>Any two humanoid-compatible rigs (PLAYER, ZOMBIE, SKELETON, VILLAGER, or CUSTOM
-     * rigs matching {@link HumanoidTopology}) can share animation packs seamlessly because
-     * {@link RigPoseComposer#promoteByBoneId} maps every shared bone by ID and skips extra joints.
-     * Distinct families (e.g. QUADRUPED) remain strictly isolated.</p>
+     * <p>Compatibility layers in {@link ActorRigCompatibility}:</p>
+     * <ol>
+     *   <li><b>Strict editing</b> ({@link #accepts(Actor, String)}, {@link #requireCompatible}):
+     *       required for authoring keyframes into an animation asset or editing embedded bone tracks.</li>
+     *   <li><b>Playback &amp; try-on</b> ({@link #acceptsForPlayback}, {@link #acceptsAnimationForPlayback}):
+     *       allows identical bone layouts OR cross-humanoid bone-ID mapping (PLAYER, ZOMBIE, SKELETON,
+     *       VILLAGER, or humanoid-topology CUSTOM rigs). Distinct families (e.g. QUADRUPED) stay isolated.</li>
+     *   <li><b>Built-in animations</b> ({@link #acceptsBuiltin}): supports built-in Pose library clips
+     *       when at least one non-generic control bone matches.</li>
+     *   <li><b>Actor type change</b> ({@link #canChangeType}): remains strict for bound assets so switching
+     *       an actor's type never silently strips articulated joints or breaks embedded bone authoring.</li>
+     * </ol>
      */
     public static boolean acceptsForPlayback(Actor actor, RigDefinition assetRig) {
         if (actor == null || assetRig == null) return false;
         RigDefinition targetRig = resolveRig(actor).orElse(null);
-        if (targetRig == null) return false;
-        if (accepts(actor, assetRig.id()) && RigPoseComposer.sameLayout(targetRig, assetRig)) {
+        return acceptsForPlayback(targetRig, assetRig);
+    }
+
+    /** Layout-aware playback compatibility between two resolved rig definitions. */
+    public static boolean acceptsForPlayback(RigDefinition targetRig, RigDefinition assetRig) {
+        if (targetRig == null || assetRig == null) return false;
+        if (RigPoseComposer.sameLayout(targetRig, assetRig)) {
             return true;
         }
         return isHumanoidRetargetable(targetRig) && isHumanoidRetargetable(assetRig);
+    }
+
+    /**
+     * Unified playback &amp; try-on compatibility for any animation ID (project/global asset or built-in).
+     * Returns {@code false} if the actor, actor rig, or animation does not exist, or if incompatible.
+     */
+    public static boolean acceptsAnimationForPlayback(Actor actor, String animationId) {
+        if (actor == null || animationId == null || animationId.isBlank()) return false;
+        RigDefinition targetRig = resolveRig(actor).orElse(null);
+        if (targetRig == null) return false;
+        var asset = AnimationAssetLibrary.getInstance().find(animationId).orElse(null);
+        if (asset != null) {
+            return acceptsForPlayback(targetRig, asset.rig());
+        }
+        var builtin = AnimationLibrary.getInstance().get(animationId).orElse(null);
+        return builtin != null && acceptsBuiltin(targetRig, builtin);
     }
 
     public static boolean isHumanoidRetargetable(RigDefinition rig) {
@@ -178,7 +207,7 @@ public final class ActorRigCompatibility {
             for (String id : com.director.actor.query.ActorAnimationReferences.ids(payload)) {
                 var asset = AnimationAssetLibrary.getInstance().find(id).orElse(null);
                 if (asset != null) {
-                    if (!acceptsTarget(targetType, targetRig, asset.rigId())) return false;
+                    if (!acceptsTarget(targetType, targetRig, asset)) return false;
                 } else {
                     var builtin = AnimationLibrary.getInstance().get(id);
                     if (builtin.isPresent()
@@ -202,10 +231,14 @@ public final class ActorRigCompatibility {
         return defaultRig(targetType);
     }
 
-    private static boolean acceptsTarget(ActorType targetType, Optional<RigDefinition> targetRig, String assetRigId) {
+    private static boolean acceptsTarget(ActorType targetType, Optional<RigDefinition> targetRig,
+                                         com.director.actor.animation.asset.AnimationAsset asset) {
+        if (asset == null) return false;
+        String assetRigId = asset.rigId();
         if (assetRigId == null || assetRigId.isBlank()) return false;
         if (targetType == ActorType.CUSTOM) {
-            return targetRig.map(rig -> rig.id().equals(assetRigId)).orElse(false);
+            return targetRig.map(rig -> rig.id().equals(assetRigId)
+                    && RigPoseComposer.sameLayout(rig, asset.rig())).orElse(false);
         }
         return accepts(targetType, assetRigId);
     }
