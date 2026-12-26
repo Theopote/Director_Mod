@@ -10,6 +10,8 @@ public final class ActorAnimationEditingLifecycle {
         ActorKeyframeTimePanel.cancelAll();
         ActorKeyframeInterpolationPanel.cancelAll();
         ActorBonePropertiesPanel.cancelNumericDraft();
+        ActorAnimationTryOnSession.getInstance().stop();
+        com.director.ui.actor.sound.ActorSoundPreviewPlayer.getInstance().stop();
         var gizmo=ActorBoneGizmoController.getInstance();
         if(gizmo.isDragging()) gizmo.cancelDraft();
     }

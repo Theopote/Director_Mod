@@ -46,6 +46,7 @@ public final class ActorAnimationTryOnSession {
     private final LongSupplier nanoClock;
     private TimelineModel ownerModel;
     private long startContextRevision = -1L;
+    private float startTimelineTime = Float.NaN;
     private UUID actorId;
     private String animationId;
     private long startedAtNanos;
@@ -80,6 +81,7 @@ public final class ActorAnimationTryOnSession {
         }
         this.ownerModel = model;
         this.startContextRevision = model == null ? -1L : model.getActorEditContextRevision();
+        this.startTimelineTime = model == null ? Float.NaN : model.getCurrentTime();
         this.actorId = actorId;
         this.animationId = animationId;
         this.startedAtNanos = nanoClock.getAsLong();
@@ -89,6 +91,7 @@ public final class ActorAnimationTryOnSession {
     public synchronized void stop() {
         this.ownerModel = null;
         this.startContextRevision = -1L;
+        this.startTimelineTime = Float.NaN;
         this.actorId = null;
         this.animationId = null;
         this.startedAtNanos = 0L;
@@ -171,7 +174,9 @@ public final class ActorAnimationTryOnSession {
             return null;
         }
         if (ownerModel != null && (ownerModel.isPlaying() || ownerModel.isScrubbing()
-                || ownerModel.getActorEditContextRevision() != startContextRevision)) {
+                || ownerModel.getActorEditContextRevision() != startContextRevision
+                || (Float.isFinite(startTimelineTime)
+                    && Math.abs(ownerModel.getCurrentTime() - startTimelineTime) > 1e-4f))) {
             stop();
             return null;
         }

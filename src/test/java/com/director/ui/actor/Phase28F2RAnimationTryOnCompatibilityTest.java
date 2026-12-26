@@ -320,5 +320,17 @@ class Phase28F2RAnimationTryOnCompatibilityTest {
         tryOn.stop();
         assertFalse(tryOn.isActive());
         assertNull(tryOn.previewDraft(player.getActorId()));
+
+        // 6. Single-click timeline seek (setCurrentTime) also terminates try-on
+        assertTrue(tryOn.start(model, player.getActorId(), asset.id()));
+        model.setCurrentTime(4.5f);
+        assertFalse(tryOn.isActive());
+        assertNull(tryOn.previewDraft(player.getActorId()));
+
+        // 7. Switching actor via ActorAnimationEditingLifecycle.cancelTransientWork() stops global try-on
+        assertTrue(ActorAnimationTryOnSession.getInstance().start(model, player.getActorId(), asset.id()));
+        assertTrue(ActorAnimationTryOnSession.getInstance().isActive());
+        com.director.ui.actor.pose.ActorAnimationEditingLifecycle.cancelTransientWork();
+        assertFalse(ActorAnimationTryOnSession.getInstance().isActive());
     }
 }
