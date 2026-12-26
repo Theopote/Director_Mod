@@ -363,9 +363,16 @@ public class PropertiesPanel extends AbstractPanel implements ICommandsAware {
                 || !track.getClips().contains(wrapper)) return false;
 
         UITheme.title(clip.getName());
-        // Ancestry: Actor › Track(role) › Clip. Track navigation is the breadcrumb middle segment
+        // Ancestry: Actor › Track(role) › Clip (› Interval). Track navigation is the breadcrumb middle segment
         // (no duplicate "打开轨道 · Actor1" button — that repeated the same action under a same-looking name).
-        if (com.director.ui.properties.actor.ActorPropertyBreadcrumb.render(track, clip, null, java.util.List.of()))
+        java.util.List<String> detail = java.util.List.of();
+        if (clip instanceof com.director.timeline.model.entity.EntitySpawnClip spawn) {
+            var interval = com.director.ui.properties.PropertyContextService.get().inspectedActorInterval(spawn);
+            if (interval != null && interval.getName() != null && !interval.getName().isBlank()) {
+                detail = java.util.List.of(interval.getName());
+            }
+        }
+        if (com.director.ui.properties.actor.ActorPropertyBreadcrumb.render(track, clip, null, detail))
             return true;
 
         ImGui.beginDisabled(track.isLocked() || model.isPlaying() || model.isScrubbing()

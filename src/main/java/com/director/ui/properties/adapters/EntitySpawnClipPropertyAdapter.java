@@ -47,10 +47,6 @@ public class EntitySpawnClipPropertyAdapter implements IPropertyAdapter<EntitySp
         var interval = context.inspectedActorInterval(source);
         if (interval != null) {
             extraPage = ExtraPage.NONE;
-            if (com.director.ui.properties.actor.ActorPropertyBreadcrumb.render(
-                    ownerTrack, source, null, java.util.List.of(interval.getName()))) {
-                return false;
-            }
             if (ImGui.button(ActorPropertyAdapterI18n.tr("gui.director.actor.look_interval.back_to_spawn"))) {
                 context.clearActorInterval();
             } else {
@@ -65,9 +61,6 @@ public class EntitySpawnClipPropertyAdapter implements IPropertyAdapter<EntitySp
                 renderExtraPage(source);
                 return false;
             }
-        }
-        if (com.director.ui.properties.actor.ActorPropertyBreadcrumb.render(ownerTrack, source, null, java.util.List.of())) {
-            return false;
         }
         com.director.ui.properties.actor.ActorPanelChrome.status(timeline, ownerTrack, null, false);
         var draft = gesture.begin(source);

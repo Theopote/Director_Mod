@@ -31,6 +31,7 @@ public final class ActorPropertyBreadcrumb {
         for (int i = 0; i < items.size(); i++) {
             if (i > 0) {
                 ImGui.sameLine(0, 0);
+                ImGui.alignTextToFramePadding();
                 ImGui.textDisabled(" / ");
                 ImGui.sameLine(0, 0);
             }
@@ -38,12 +39,13 @@ public final class ActorPropertyBreadcrumb {
             boolean clickable = item.kind() != Kind.DETAIL
                     && (i < lastStructural || (detailTrail && i == lastStructural));
             if (!clickable) {
+                ImGui.alignTextToFramePadding();
                 ImGui.textDisabled(item.label());
                 continue;
             }
             ImGui.pushID("crumb" + i);
             try {
-                if (ImGui.smallButton(item.label())) navigated = navigate(item.kind(), owner, clip) || navigated;
+                if (ImGui.button(item.label())) navigated = navigate(item.kind(), owner, clip) || navigated;
                 // Track crumb uses a role label ("轨道"); show the real track name on hover.
                 if (item.kind() == Kind.TRACK && owner != null && ImGui.isItemHovered()) {
                     ImGui.setTooltip(owner.getName() == null || owner.getName().isBlank()
@@ -119,7 +121,9 @@ public final class ActorPropertyBreadcrumb {
                 leaveKeyInspectors();
                 model.selectItem(wrapper, false);
                 ui.selectClip(clip);
-                com.director.ui.properties.PropertyContextService.get().onTimelineSelectionChanged(wrapper);
+                var context = com.director.ui.properties.PropertyContextService.get();
+                context.onTimelineSelectionChanged(wrapper);
+                context.clearActorInterval();
                 yield true;
             }
             case DETAIL -> false;

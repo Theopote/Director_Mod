@@ -136,9 +136,6 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
         }
         if (source == null) return false;
         var ownerTrack = source.getTimelineClip() == null ? null : source.getTimelineClip().getParentTrack();
-        if (com.director.ui.properties.actor.ActorPropertyBreadcrumb.render(ownerTrack, source, null, List.of())) {
-            return false;
-        }
         if (lastSource != source || lastModel != model) {
             if (session != null) { session.cancel(); session = null; }
             lastSource = source;
