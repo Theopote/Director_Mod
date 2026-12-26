@@ -35,8 +35,14 @@ public class DeleteClipCommand extends BaseTimelineCommand {
     private List<com.director.lighting.PointLight> removedLights=List.of();
     private EntityClip linkedEntityClip;
     private ActorTrack linkedActorTrack;
+    private List<CascadedPropEvent> removedPropEvents = List.of();
+    private boolean undoPropsRestored;
     private Actor removedActor;
     private boolean removedActorFromRegistry;
+
+    private record CascadedPropEvent(
+            com.director.timeline.model.entity.EntityActionClip entityClip,
+            EntityTimelineClip timelineClip) {}
 
     public DeleteClipCommand(TimelineModel model, TimelineClip clip, List<TimelineClip> clipList) {
         super(model, "clip_deleted");
@@ -53,6 +59,8 @@ public class DeleteClipCommand extends BaseTimelineCommand {
         removedLights=List.of();
         linkedEntityClip = null;
         linkedActorTrack = null;
+        removedPropEvents = List.of();
+        undoPropsRestored = false;
         removedActor = null;
         removedActorFromRegistry = false;
         applied = false;
@@ -77,7 +85,16 @@ public class DeleteClipCommand extends BaseTimelineCommand {
                 TimelineTrack parentTrack = clip.getParentTrack();
                 linkedActorTrack = parentTrack != null ? parentTrack.getActorTrackPayload() : null;
                 if (linkedActorTrack != null) {
+                    if (linkedEntityClip instanceof com.director.timeline.model.entity.EntitySpawnClip spawn) {
+                        removedPropEvents = collectOwnedPropEvents(linkedActorTrack, spawn);
+                    }
                     linkedActorTrack.removeClip(linkedEntityClip.getId());
+                    for (CascadedPropEvent prop : removedPropEvents) {
+                        linkedActorTrack.removeClip(prop.entityClip().getId());
+                        if (prop.timelineClip() != null && ownerTrack != null) {
+                            ownerTrack.removeClip(prop.timelineClip());
+                        }
+                    }
                 }
             }
 
@@ -151,6 +168,22 @@ public class DeleteClipCommand extends BaseTimelineCommand {
         if (linkedActorTrack != null && linkedEntityClip != null) {
             linkedActorTrack.addClip(linkedEntityClip);
             undoEntityAdded = true;
+            if (!removedPropEvents.isEmpty()) {
+                boolean previous = audio.isSuppressAutoCreate();
+                audio.setSuppressAutoCreate(true);
+                try {
+                    for (CascadedPropEvent prop : removedPropEvents) {
+                        linkedActorTrack.addClip(prop.entityClip());
+                        if (prop.timelineClip() != null && ownerTrack != null
+                                && !ownerTrack.getClips().contains(prop.timelineClip())) {
+                            ownerTrack.addClip(prop.timelineClip());
+                        }
+                    }
+                } finally {
+                    audio.setSuppressAutoCreate(previous);
+                }
+                undoPropsRestored = true;
+            }
         }
         if (!removedLights.isEmpty()) {
             com.director.lighting.LightLifecycle.restore(model, removedLights);
@@ -187,6 +220,15 @@ public class DeleteClipCommand extends BaseTimelineCommand {
         }
         if (linkedActorTrack != null && linkedEntityClip != null) {
             linkedActorTrack.addClip(linkedEntityClip);
+            for (CascadedPropEvent prop : removedPropEvents) {
+                if (!linkedActorTrack.getClips().contains(prop.entityClip())) {
+                    linkedActorTrack.addClip(prop.entityClip());
+                }
+                if (prop.timelineClip() != null && ownerTrack != null
+                        && !ownerTrack.getClips().contains(prop.timelineClip())) {
+                    ownerTrack.addClip(prop.timelineClip());
+                }
+            }
         }
         com.director.lighting.LightLifecycle.restore(model, removedLights);
         restoreAudio.run();
@@ -213,6 +255,14 @@ public class DeleteClipCommand extends BaseTimelineCommand {
         if (undoEntityAdded && linkedActorTrack != null && linkedEntityClip != null) {
             linkedActorTrack.removeClip(linkedEntityClip.getId());
         }
+        if (undoPropsRestored && linkedActorTrack != null) {
+            for (CascadedPropEvent prop : removedPropEvents) {
+                linkedActorTrack.removeClip(prop.entityClip().getId());
+                if (prop.timelineClip() != null && ownerTrack != null) {
+                    ownerTrack.removeClip(prop.timelineClip());
+                }
+            }
+        }
         if (undoLightsRestored) {
             com.director.lighting.LightLifecycle.removeUnreferenced(model,
                     removedLights.stream().map(com.director.lighting.PointLight::id).toList());
@@ -228,6 +278,24 @@ public class DeleteClipCommand extends BaseTimelineCommand {
     @Override
     public String getDescription() {
         return clip != null ? "删除片段: " + clip.getLabel() : "删除片段";
+    }
+
+    private static List<CascadedPropEvent> collectOwnedPropEvents(
+            ActorTrack actorTrack,
+            com.director.timeline.model.entity.EntitySpawnClip spawn) {
+        java.util.ArrayList<CascadedPropEvent> out = new java.util.ArrayList<>();
+        for (EntityClip candidate : actorTrack.getClips()) {
+            if (!(candidate instanceof com.director.timeline.model.entity.EntityActionClip action)) continue;
+            if (!com.director.actor.prop.PropEventParameters.supports(action.getActionType())) continue;
+            float t = action.getStartTime();
+            var owner = actorTrack.findSpawnClipAt(t);
+            boolean belongs = owner == spawn
+                    || (owner == null && spawn.isMuted() && t >= spawn.getStartTime() && t <= spawn.getEndTime());
+            if (belongs) {
+                out.add(new CascadedPropEvent(action, action.getTimelineClip()));
+            }
+        }
+        return out.isEmpty() ? List.of() : List.copyOf(out);
     }
 
     @Override

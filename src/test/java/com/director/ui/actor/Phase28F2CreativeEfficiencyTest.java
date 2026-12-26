@@ -312,4 +312,51 @@ class Phase28F2CreativeEfficiencyTest {
         assertFalse(r3.advisories().contains(ActorActionPropLinkage.AdvisoryKind.BOTH_HANDS_GRIP_DISABLED));
         assertEquals(0.75f, ((Number) propClip.getParam("gripWeight")).floatValue(), 1e-4f);
     }
+
+    @Test
+    void deletingSpawnCascadesOwnedPropEventsWithAtomicUndoAndKeepsOtherSpawnsAndSounds() {
+        // Add a second Spawn [12, 18]
+        var spawn2 = new EntitySpawnClip("Spawn2", 12f, 18f);
+        payload.addClip(spawn2);
+        var spawn2Wrapper = new EntityTimelineClip(spawn2, payload.getColorRgba());
+        track.addClip(spawn2Wrapper);
+
+        // Prop1 on Spawn1, Sound1 on Spawn1, Prop2 on Spawn2
+        model.setCurrentTime(2.0f);
+        var prop1Wrapper = ActorTrackClipAuthoringService.getInstance()
+                .createPropEvent(model, track, EntityActionClip.ActionType.ATTACH_PROP);
+        var sound1Wrapper = ActorTrackClipAuthoringService.getInstance()
+                .createSoundEvent(model, track, "minecraft:block.stone.break", 0.8f, 1.0f);
+        model.setCurrentTime(14.0f);
+        var prop2Wrapper = ActorTrackClipAuthoringService.getInstance()
+                .createPropEvent(model, track, EntityActionClip.ActionType.ATTACH_PROP);
+        assertNotNull(prop1Wrapper);
+        assertNotNull(sound1Wrapper);
+        assertNotNull(prop2Wrapper);
+
+        // Delete Spawn1 via DeleteClipCommand
+        var spawn1Wrapper = spawn.getTimelineClip();
+        history.executeCommand(new com.director.ui.timeline.commands.DeleteClipCommand(
+                model, spawn1Wrapper, track.getClips()));
+
+        // Spawn1 and its prop1 are deleted; prop2 (on Spawn2) and sound1 are preserved
+        assertFalse(payload.getClips().contains(spawn));
+        assertFalse(payload.getClips().contains(prop1Wrapper.getEntityClip()));
+        assertFalse(track.getClips().contains(prop1Wrapper));
+        assertTrue(payload.getClips().contains(prop2Wrapper.getEntityClip()));
+        assertTrue(track.getClips().contains(prop2Wrapper));
+        assertTrue(payload.getClips().contains(sound1Wrapper.getEntityClip()));
+
+        // Undo restores both Spawn1 and prop1 atomically
+        history.undo();
+        assertTrue(payload.getClips().contains(spawn));
+        assertTrue(payload.getClips().contains(prop1Wrapper.getEntityClip()));
+        assertTrue(track.getClips().contains(prop1Wrapper));
+
+        // Redo removes both again
+        history.redo();
+        assertFalse(payload.getClips().contains(spawn));
+        assertFalse(payload.getClips().contains(prop1Wrapper.getEntityClip()));
+        assertFalse(track.getClips().contains(prop1Wrapper));
+    }
 }
