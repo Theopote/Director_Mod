@@ -4,7 +4,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Opt-in, default-off lightweight performance metrics for the actor runtime (Phase 2.8-G.1).
+ * Opt-in, default-off lightweight performance metrics for the actor runtime (Phase 2.8-G.1 / G.2.1).
  *
  * <p>Design guarantees:</p>
  * <ul>
@@ -40,10 +40,21 @@ public final class ActorPerformanceMetrics {
     public final AtomicLong relationEvalCount = new AtomicLong();
     public final AtomicLong relationEvalNanos = new AtomicLong();
 
+    // Prop evaluation & G.2.1 incremental replay metrics
+    public final AtomicLong propCompileCount = new AtomicLong();
+    public final AtomicLong propEventsCompiledCount = new AtomicLong();
+    public final AtomicLong propSpawnIndexRebuildCount = new AtomicLong();
     public final AtomicLong propHistoryRebuildCount = new AtomicLong();
     public final AtomicLong propHistoryRebuildNanos = new AtomicLong();
-    public final AtomicLong propEventsCompiledCount = new AtomicLong();
+    public final AtomicLong propFullRebuildCount = new AtomicLong();
+    public final AtomicLong propIncrementalAdvanceCount = new AtomicLong();
+    public final AtomicLong propCheckpointHits = new AtomicLong();
+    public final AtomicLong propHistoricalQueryCount = new AtomicLong();
+    /** Actual events executed per evaluation (never cumulative cursor). */
+    public final AtomicLong propEventsExecutedCount = new AtomicLong();
+    /** Alias kept in sync with {@link #propEventsExecutedCount} for G.1 report continuity. */
     public final AtomicLong propEventsReplayedCount = new AtomicLong();
+    public final AtomicLong propCacheInvalidations = new AtomicLong();
 
     // Visual sync & DisplayEntity lifecycle
     public final AtomicLong propVisualSyncCount = new AtomicLong();
@@ -100,10 +111,18 @@ public final class ActorPerformanceMetrics {
         pathSampleNanos.set(0);
         relationEvalCount.set(0);
         relationEvalNanos.set(0);
+        propCompileCount.set(0);
+        propEventsCompiledCount.set(0);
+        propSpawnIndexRebuildCount.set(0);
         propHistoryRebuildCount.set(0);
         propHistoryRebuildNanos.set(0);
-        propEventsCompiledCount.set(0);
+        propFullRebuildCount.set(0);
+        propIncrementalAdvanceCount.set(0);
+        propCheckpointHits.set(0);
+        propHistoricalQueryCount.set(0);
+        propEventsExecutedCount.set(0);
         propEventsReplayedCount.set(0);
+        propCacheInvalidations.set(0);
         propVisualSyncCount.set(0);
         displayEntityCreatedCount.set(0);
         displayEntityDiscardedCount.set(0);
@@ -117,7 +136,7 @@ public final class ActorPerformanceMetrics {
         propCacheMisses.set(0);
     }
 
-    /** On-demand plain-text summary for debug commands or benchmark reports. */
+    /** On-demand plain-text summary for debug inspection or benchmark reports. */
     public String formatSummary() {
         long frames = frameCount.get();
         double avgFrameMs = frames == 0 ? 0.0 : (frameTotalNanos.get() / 1_000_000.0) / frames;
@@ -125,7 +144,7 @@ public final class ActorPerformanceMetrics {
         return String.format(java.util.Locale.ROOT,
                 "ActorPerf[actors=%d/%d, props=%d, frames=%d (avg=%.3fms max=%.3fms), "
                         + "pose=%d (%.2fms, histRebuild=%d), path=%d (%.2fms), rel=%d (%.2fms), "
-                        + "propHist=%d (%.2fms, compiled=%d, replayed=%d), "
+                        + "prop(eval=%d %.2fms, compile=%d/%d, spawnIdx=%d, inc=%d, full=%d, cpHit=%d, histQ=%d, exec=%d, inv=%d), "
                         + "propVisualSync=%d (created=%d, discarded=%d), "
                         + "cache(clip=%d/%d inv=%d, pose=%d/%d inv=%d, prop=%d/%d)]",
                 activeActorCount.get(), actorTrackCount.get(), activePropCount.get(),
@@ -134,7 +153,10 @@ public final class ActorPerformanceMetrics {
                 pathSampleCount.get(), pathSampleNanos.get() / 1_000_000.0,
                 relationEvalCount.get(), relationEvalNanos.get() / 1_000_000.0,
                 propHistoryRebuildCount.get(), propHistoryRebuildNanos.get() / 1_000_000.0,
-                propEventsCompiledCount.get(), propEventsReplayedCount.get(),
+                propCompileCount.get(), propEventsCompiledCount.get(),
+                propSpawnIndexRebuildCount.get(), propIncrementalAdvanceCount.get(),
+                propFullRebuildCount.get(), propCheckpointHits.get(),
+                propHistoricalQueryCount.get(), propEventsExecutedCount.get(), propCacheInvalidations.get(),
                 propVisualSyncCount.get(), displayEntityCreatedCount.get(), displayEntityDiscardedCount.get(),
                 clipCacheHits.get(), clipCacheMisses.get(), clipCacheInvalidations.get(),
                 poseCacheHits.get(), poseCacheMisses.get(), poseCacheInvalidations.get(),
