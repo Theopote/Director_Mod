@@ -328,7 +328,7 @@ public final class ActorGroupTimelineFolders {
                     int fill = allMuted ? GROUP_BAR_FILL_MUTED : (allLocked ? GROUP_BAR_FILL_LOCKED : GROUP_BAR_FILL);
                     float barTop = trackY + 2f;
                     float barBottom = trackY + rowHeight - 2f;
-                    float stripHeight = 4.5f;
+                    float stripHeight = 3.0f;
                     float stripTop = barBottom - stripHeight;
 
                     drawList.addRectFilled(clippedLeft, barTop, clippedRight, barBottom, fill, 4f);
@@ -336,13 +336,13 @@ public final class ActorGroupTimelineFolders {
                     drawList.addRectFilled(clippedLeft + 1f, stripTop, clippedRight - 1f, barBottom - 1f, GROUP_BAR_STRIP_BG, 2f);
 
                     int n = Math.min(members.size(), 4);
-                    float lineH = Math.max(1f, (stripHeight - 1f) / Math.max(1, n));
+                    float lineH = Math.max(1f, (stripHeight - 0.5f) / Math.max(1, n));
                     for (int i = 0; i < n; i++) {
                         TimelineTrack member = members.get(i);
                         var payload = member.getActorTrackPayload();
                         if (payload == null) continue;
-                        float y0 = stripTop + 0.5f + i * lineH;
-                        float y1 = Math.min(barBottom - 1.5f, y0 + Math.max(1f, lineH - 0.3f));
+                        float y0 = stripTop + 0.25f + i * lineH;
+                        float y1 = Math.min(barBottom - 1.25f, y0 + Math.max(1f, lineH));
                         for (EntityClip clip : payload.getClips()) {
                             if (!(clip instanceof EntitySpawnClip)) continue;
                             float cs = clip.getStartTime() + previewDeltaShift;
@@ -364,12 +364,14 @@ public final class ActorGroupTimelineFolders {
                                 TimelineColors.rgba(224, 242, 254, 210), 1f);
                     }
 
-                    // Clean summary label in upper zone (never occluded by member ticks)
+                    // Clean vertically-centered summary label in upper zone
                     if (clippedRight - clippedLeft > 56f) {
                         float dur = Math.max(0f, previewEnd - previewStart);
                         String summary = String.format("%s · %d · %.1fs", group.getName(), members.size(), dur);
+                        float textH = ImGui.calcTextSize(summary).y;
+                        float textY = barTop + Math.max(0f, (stripTop - barTop - textH) * 0.5f);
                         drawList.pushClipRect(clippedLeft + 6f, barTop, clippedRight - 6f, stripTop, true);
-                        drawList.addText(clippedLeft + 6f, barTop + 1.5f, TimelineColors.COLOR_TEXT_LIGHT, summary);
+                        drawList.addText(clippedLeft + 6f, textY, TimelineColors.COLOR_TEXT_LIGHT, summary);
                         drawList.popClipRect();
                     }
                 } finally {

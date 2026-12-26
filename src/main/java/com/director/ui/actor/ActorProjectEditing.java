@@ -95,6 +95,189 @@ public final class ActorProjectEditing {
             registry.registerGroup(group);ActorRegistryManager.saveImmediately();
         },()->{requireGroup(registry,group);registry.removeGroup(group.getGroupId());clearInspection.run();ActorRegistryManager.saveImmediately();}));
     }
+
+    /**
+     * Deletes {@code group} AND removes group-exclusive member actors (along with their timeline tracks)
+     * in a single undoable command. Actors that also belong to another group are preserved.
+     *
+     * @return number of member actors deleted
+     */
+    public static int deleteGroupWithMembers(TimelineModel model, ActorRegistry registry, ActorGroup group, Runnable clearInspection) {
+        editing(model, registry);
+        requireGroup(registry, group);
+        Set<UUID> sharedWithOtherGroups = new HashSet<>();
+        for (ActorGroup other : registry.getAllGroups()) {
+            if (other != null && other != group) {
+                sharedWithOtherGroups.addAll(other.getActorIds());
+            }
+        }
+        List<Actor> actorsToDelete = new ArrayList<>();
+        Set<UUID> actorIdsToDelete = new HashSet<>();
+        for (UUID memberId : group.getActorIds()) {
+            if (sharedWithOtherGroups.contains(memberId)) continue;
+            registry.getActor(memberId).ifPresent(actor -> {
+                actorsToDelete.add(actor);
+                actorIdsToDelete.add(memberId);
+            });
+        }
+        record TrackSlot(int index, com.director.timeline.model.TimelineTrack track) {}
+        List<TrackSlot> tracksToRemove = new ArrayList<>();
+        if (model != null && !actorIdsToDelete.isEmpty()) {
+            var allTracks = model.getAllTracks();
+            for (int i = 0; i < allTracks.size(); i++) {
+                var track = allTracks.get(i);
+                var payload = track != null ? track.getActorTrackPayload() : null;
+                if (payload != null && payload.getActorRef() != null
+                        && actorIdsToDelete.contains(payload.getActorRef().getActorId())) {
+                    tracksToRemove.add(new TrackSlot(i, track));
+                }
+            }
+        }
+        TimelineCommandBridge.execute(new StateChangeCommand(model, "Delete actor group and members", () -> {
+            current(registry);
+            if (registry.getGroup(group.getGroupId()).isPresent()) {
+                throw new IllegalArgumentException("分组 ID 已占用");
+            }
+            for (Actor actor : actorsToDelete) {
+                registry.addActorIfAbsent(actor);
+            }
+            if (model != null) {
+                for (TrackSlot slot : tracksToRemove) {
+                    if (!model.getAllTracks().contains(slot.track())) {
+                        model.addTrack(slot.track());
+                    }
+                }
+                model.invalidateActorEditContext();
+            }
+            registry.registerGroup(group);
+            ActorRegistryManager.saveImmediately();
+        }, () -> {
+            requireGroup(registry, group);
+            registry.removeGroup(group.getGroupId());
+            if (model != null) {
+                for (int i = tracksToRemove.size() - 1; i >= 0; i--) {
+                    model.removeTrack(tracksToRemove.get(i).track());
+                }
+                model.invalidateActorEditContext();
+            }
+            for (Actor actor : actorsToDelete) {
+                registry.removeActor(actor.getActorId());
+            }
+            if (clearInspection != null) clearInspection.run();
+            ActorRegistryManager.saveImmediately();
+        }));
+        return actorsToDelete.size();
+    }
+
+    /**
+     * Batch-creates {@code count} new actors of {@code type} and appends them to {@code group}
+     * in a single undoable command.
+     */
+    public static List<Actor> createAndAddMembers(TimelineModel model, ActorRegistry registry,
+                                                  ActorGroup group, ActorType type, int count) {
+        editing(model, registry);
+        requireGroup(registry, group);
+        if (type == null || count < 1 || count > 32) {
+            throw new IllegalArgumentException("批量数量需在 1～32 之间");
+        }
+        String basePrefix = (group.getName() == null || group.getName().isBlank()) ? "Actor" : group.getName().strip() + "_";
+        Set<String> reservedNames = new HashSet<>();
+        List<Actor> created = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            String name = uniqueActorNameWithReserved(basePrefix, registry, model, reservedNames);
+            reservedNames.add(name);
+            created.add(new Actor(name, type));
+        }
+        List<UUID> beforeMembers = List.copyOf(group.getActorIds());
+        List<UUID> afterMembers = new ArrayList<>(beforeMembers);
+        created.forEach(a -> afterMembers.add(a.getActorId()));
+
+        TimelineCommandBridge.execute(new StateChangeCommand(model, "Batch create group members", () -> {
+            requireGroup(registry, group);
+            group.clearActors();
+            beforeMembers.forEach(group::addActor);
+            for (Actor actor : created) {
+                registry.removeActor(actor.getActorId());
+            }
+            if (!ActorRegistryManager.saveImmediately()) ActorRegistryManager.scheduleSave();
+        }, () -> {
+            requireGroup(registry, group);
+            for (Actor actor : created) {
+                if (!registry.addActorIfAbsent(actor)) {
+                    throw new IllegalArgumentException("批量创建演员身份冲突");
+                }
+            }
+            group.clearActors();
+            afterMembers.forEach(group::addActor);
+            if (!ActorRegistryManager.saveImmediately()) ActorRegistryManager.scheduleSave();
+        }));
+        return List.copyOf(created);
+    }
+
+    /**
+     * Deep-clones {@code template} {@code count} times (copying type, skin, custom rig/model, and
+     * rig style) and adds them to {@code group} in a single undoable command.
+     */
+    public static List<Actor> cloneAndAddMembers(TimelineModel model, ActorRegistry registry,
+                                                 ActorGroup group, Actor template, int count,
+                                                 boolean includeTemplateIfAbsent) {
+        editing(model, registry);
+        requireGroup(registry, group);
+        if (template == null || registry.getActor(template.getActorId()).orElse(null) != template) {
+            throw new IllegalArgumentException("模板演员不存在或已变化");
+        }
+        if (count < 1 || count > 32) {
+            throw new IllegalArgumentException("克隆数量需在 1～32 之间");
+        }
+        String basePrefix = template.getName() + "_";
+        Set<String> reservedNames = new HashSet<>();
+        List<Actor> clones = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            String name = uniqueActorNameWithReserved(basePrefix, registry, model, reservedNames);
+            reservedNames.add(name);
+            clones.add(template.cloneWithNewIdentity(name));
+        }
+        List<UUID> beforeMembers = List.copyOf(group.getActorIds());
+        List<UUID> afterMembers = new ArrayList<>(beforeMembers);
+        if (includeTemplateIfAbsent && !afterMembers.contains(template.getActorId())) {
+            afterMembers.add(template.getActorId());
+        }
+        clones.forEach(a -> afterMembers.add(a.getActorId()));
+
+        TimelineCommandBridge.execute(new StateChangeCommand(model, "Clone template into actor group", () -> {
+            requireGroup(registry, group);
+            group.clearActors();
+            beforeMembers.forEach(group::addActor);
+            for (Actor clone : clones) {
+                registry.removeActor(clone.getActorId());
+            }
+            if (!ActorRegistryManager.saveImmediately()) ActorRegistryManager.scheduleSave();
+        }, () -> {
+            requireGroup(registry, group);
+            for (Actor clone : clones) {
+                if (!registry.addActorIfAbsent(clone)) {
+                    throw new IllegalArgumentException("克隆演员身份冲突");
+                }
+            }
+            group.clearActors();
+            afterMembers.forEach(group::addActor);
+            if (!ActorRegistryManager.saveImmediately()) ActorRegistryManager.scheduleSave();
+        }));
+        return List.copyOf(clones);
+    }
+
+    private static String uniqueActorNameWithReserved(String prefix, ActorRegistry registry,
+                                                      TimelineModel model, Set<String> reserved) {
+        String trimmed = (prefix == null || prefix.isBlank()) ? "Actor_" : prefix.trim();
+        int index = 1;
+        while (true) {
+            String candidate = trimmed + index;
+            if (!reserved.contains(candidate) && !isNameTaken(candidate, registry, model)) {
+                return candidate;
+            }
+            index++;
+        }
+    }
     public static void appearance(TimelineModel model,ActorRegistry registry,Actor actor,Appearance after,Runnable refresh) {
         editing(model,registry);var before=Appearance.capture(actor);if(before.equals(after)) return;
         TimelineCommandBridge.execute(new StateChangeCommand(model,"Edit actor appearance",

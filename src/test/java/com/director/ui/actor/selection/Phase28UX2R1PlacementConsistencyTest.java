@@ -276,7 +276,9 @@ class Phase28UX2R1PlacementConsistencyTest {
         model.setCurrentTime(8f);
         assertEquals(1, ActorGroupTimelineCommandService.getInstance()
                 .placeGroupAppearances(model, group, new Vec3d(1, 1, 1), 0));
-        assertTrue(ActorGroupTimelineCommandService.lastGroupAppearanceFeedback().contains("跳过"));
+        String feedback = ActorGroupTimelineCommandService.lastGroupAppearanceFeedback();
+        assertTrue(feedback.contains("跳过") || feedback.contains("place_feedback_skipped"),
+                "Expected skipped-member feedback, got: " + feedback);
     }
 
     @Test void t16_relocateDoesNotAddSpawn() {

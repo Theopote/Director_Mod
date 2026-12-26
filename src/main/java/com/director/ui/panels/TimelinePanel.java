@@ -1032,21 +1032,25 @@ public class TimelinePanel extends AbstractPanel
         int memberCount = com.director.ui.actor.group.ActorGroupTimelineCommandService.getInstance()
                 .resolveGroupTracks(model, group).size();
 
-        ImGui.pushStyleColor(imgui.flag.ImGuiCol.ChildBg, 0.09f, 0.17f, 0.23f, 0.95f);
-        ImGui.pushStyleColor(imgui.flag.ImGuiCol.Border, 0.22f, 0.74f, 0.97f, 0.85f);
-        ImGui.beginChild("##ActorGroupBreadcrumb", 0f, 26f, true,
+        float barHeight = ImGui.getFrameHeight() + 10f;
+        ImGui.pushStyleVar(imgui.flag.ImGuiStyleVar.WindowPadding, 8f, 5f);
+        ImGui.pushStyleVar(imgui.flag.ImGuiStyleVar.ItemSpacing, 8f, 4f);
+        ImGui.pushStyleColor(imgui.flag.ImGuiCol.ChildBg, 0.09f, 0.16f, 0.22f, 0.96f);
+        ImGui.pushStyleColor(imgui.flag.ImGuiCol.Border, 0.22f, 0.62f, 0.85f, 0.70f);
+        ImGui.beginChild("##ActorGroupBreadcrumb", 0f, barHeight, true,
                 ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse);
         try {
-            if (ImGui.smallButton(com.director.i18n.DirectorI18n.translate("gui.director.timeline.actor_group.breadcrumb_back"))) {
+            if (ImGui.button(com.director.i18n.DirectorI18n.translate("gui.director.timeline.actor_group.breadcrumb_back"))) {
                 folders.exitGroup();
                 viewportState.setScrollY(0f);
             }
             ImGui.sameLine();
-            ImGui.textColored(0.55f, 0.85f, 0.98f, 1.0f,
+            ImGui.alignTextToFramePadding();
+            ImGui.textColored(0.70f, 0.89f, 0.99f, 1.0f,
                     com.director.i18n.DirectorI18n.translate("gui.director.timeline.actor_group.breadcrumb_path",
                             group.getName(), memberCount));
             ImGui.sameLine();
-            if (ImGui.smallButton(com.director.i18n.DirectorI18n.translate("gui.director.timeline.actor_group.menu_inspect")
+            if (ImGui.button(com.director.i18n.DirectorI18n.translate("gui.director.timeline.actor_group.menu_inspect")
                     + "##breadcrumbInspect")) {
                 DirectorServices.get().uiSelection().clearSelection();
                 com.director.ui.actor.gizmo.ActorGizmoController.getInstance().clearTarget();
@@ -1055,6 +1059,7 @@ public class TimelinePanel extends AbstractPanel
         } finally {
             ImGui.endChild();
             ImGui.popStyleColor(2);
+            ImGui.popStyleVar(2);
         }
     }
 

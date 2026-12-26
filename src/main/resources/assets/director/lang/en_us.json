@@ -3896,5 +3896,19 @@
   "gui.director.properties.adapter.actor.group_timeline.gizmo_mode": "3D Group Gizmo",
   "gui.director.properties.adapter.actor.group_timeline.gizmo_move": "Move Formation",
   "gui.director.properties.adapter.actor.group_timeline.gizmo_rotate": "Rotate Formation",
-  "gui.director.properties.adapter.actor.group_timeline.gizmo_ground_snap": "Snap to ground on XZ drag"
+  "gui.director.properties.adapter.actor.group_timeline.gizmo_ground_snap": "Snap to ground on XZ drag",
+  "gui.director.actor.group_members.batch_create_section": "Batch Create in Group",
+  "gui.director.actor.group_members.batch_type": "Actor Type",
+  "gui.director.actor.group_members.batch_count": "Count",
+  "gui.director.actor.group_members.batch_create_btn": "Create & Add to Group",
+  "gui.director.actor.group_members.clone_section": "Clone Template into Group",
+  "gui.director.actor.group_members.clone_template": "Template Actor",
+  "gui.director.actor.group_members.clone_count": "Copies",
+  "gui.director.actor.group_members.clone_include_template": "Also add template as leader",
+  "gui.director.actor.group_members.clone_btn": "Clone & Add to Group",
+  "gui.director.actor.group_members.add_existing_section": "Add Existing Actors",
+  "gui.director.properties.adapter.actor.group.confirm_delete_only": "Dissolve Group Only",
+  "gui.director.properties.adapter.actor.group.confirm_delete_only_tip": "Remove the group while keeping all member actors and tracks (undoable)",
+  "gui.director.properties.adapter.actor.group.confirm_delete_with_members": "Delete Group & Members",
+  "gui.director.properties.adapter.actor.group.confirm_delete_with_members_tip": "Delete the group along with group-exclusive actors and their timeline tracks (undoable)"
 }

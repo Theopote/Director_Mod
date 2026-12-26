@@ -1195,5 +1195,72 @@ class ActorGroupTimelineCommandServiceTest {
         assertEquals(12f, sB.getPosition().x, 1e-4f);
         assertEquals(0f, sB.getYawDeg(), 1e-4f);
     }
+
+    @Test
+    void batchCreateCloneTemplateAndDeleteGroupWithMembersUndoCleanly() {
+        var model = new TimelineModel(new TimelineViewportState());
+        var history = new com.director.ui.timeline.commands.TimelineCommandHistory();
+        com.director.ui.timeline.commands.TimelineCommandBridge.bind(history);
+        var registry = com.director.actor.ActorRegistryManager.getInstance();
+
+        var group = com.director.ui.actor.ActorProjectEditing.createGroup(model, registry, "Guards");
+
+        // 1. Batch create 3 actors directly inside the group
+        var created = com.director.ui.actor.ActorProjectEditing.createAndAddMembers(
+                model, registry, group, com.director.actor.ActorType.PLAYER, 3);
+        assertEquals(3, created.size());
+        assertEquals(3, group.size());
+        for (var a : created) {
+            assertTrue(registry.contains(a.getActorId()));
+            assertTrue(group.containsActor(a.getActorId()));
+        }
+        assertTrue(history.undo());
+        assertEquals(0, group.size());
+        for (var a : created) assertFalse(registry.contains(a.getActorId()));
+        assertTrue(history.redo());
+        assertEquals(3, group.size());
+
+        // 2. Deep-clone a configured template actor (with skin + custom rig/model) into the group
+        var template = new com.director.actor.Actor("Knight", com.director.actor.ActorType.CUSTOM);
+        template.setSkinFileName("skins/knight.png");
+        template.setCustomRigId("project:knight_rig");
+        template.setCustomModelId("project:knight_model");
+        registry.registerActor(template);
+
+        var clones = com.director.ui.actor.ActorProjectEditing.cloneAndAddMembers(
+                model, registry, group, template, 2, true);
+        assertEquals(2, clones.size());
+        assertEquals(6, group.size()); // 3 created + template + 2 clones
+        assertTrue(group.containsActor(template.getActorId()));
+        for (var clone : clones) {
+            assertEquals("skins/knight.png", clone.getSkinFileName());
+            assertEquals("project:knight_rig", clone.getCustomRigId());
+            assertEquals("project:knight_model", clone.getCustomModelId());
+            assertTrue(group.containsActor(clone.getActorId()));
+        }
+
+        // 3. Put one member into a second group so we verify shared members are preserved on cascade delete
+        var otherGroup = com.director.ui.actor.ActorProjectEditing.createGroup(model, registry, "VIP");
+        com.director.ui.actor.ActorProjectEditing.setMembership(model, registry, otherGroup, template.getActorId(), true);
+
+        // Give one exclusive member a timeline track
+        var exclusiveActor = clones.getFirst();
+        var exclusiveTrack = createActorTimelineTrack("Knight_1", createActorTrackPayload(exclusiveActor.getActorId()));
+        model.addTrack(exclusiveTrack);
+        assertEquals(1, model.getTrackCount());
+
+        int deletedCount = com.director.ui.actor.ActorProjectEditing.deleteGroupWithMembers(model, registry, group, () -> {});
+        assertEquals(5, deletedCount); // 6 members minus 1 shared template
+        assertFalse(registry.containsGroup(group.getGroupId()));
+        assertTrue(registry.contains(template.getActorId()), "Actor shared with another group must be preserved");
+        assertFalse(registry.contains(exclusiveActor.getActorId()));
+        assertEquals(0, model.getTrackCount(), "Deleted member's timeline track must be removed");
+
+        // Single undo restores the group, all 5 exclusive actors, AND the removed timeline track
+        assertTrue(history.undo());
+        assertTrue(registry.containsGroup(group.getGroupId()));
+        assertTrue(registry.contains(exclusiveActor.getActorId()));
+        assertEquals(1, model.getTrackCount());
+    }
 }
 

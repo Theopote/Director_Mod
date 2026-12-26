@@ -3896,5 +3896,19 @@
   "gui.director.properties.adapter.actor.group_timeline.gizmo_mode": "3D 整组操纵",
   "gui.director.properties.adapter.actor.group_timeline.gizmo_move": "移动编队",
   "gui.director.properties.adapter.actor.group_timeline.gizmo_rotate": "旋转编队",
-  "gui.director.properties.adapter.actor.group_timeline.gizmo_ground_snap": "水平拖动自动贴合地面"
+  "gui.director.properties.adapter.actor.group_timeline.gizmo_ground_snap": "水平拖动自动贴合地面",
+  "gui.director.actor.group_members.batch_create_section": "组内批量新建",
+  "gui.director.actor.group_members.batch_type": "演员类型",
+  "gui.director.actor.group_members.batch_count": "新建数量",
+  "gui.director.actor.group_members.batch_create_btn": "新建并加入演员组",
+  "gui.director.actor.group_members.clone_section": "模板克隆扩编",
+  "gui.director.actor.group_members.clone_template": "模板演员",
+  "gui.director.actor.group_members.clone_count": "克隆份数",
+  "gui.director.actor.group_members.clone_include_template": "同时将模板作为领队加入组",
+  "gui.director.actor.group_members.clone_btn": "克隆并加入演员组",
+  "gui.director.actor.group_members.add_existing_section": "从已有演员添加",
+  "gui.director.properties.adapter.actor.group.confirm_delete_only": "仅解散分组",
+  "gui.director.properties.adapter.actor.group.confirm_delete_only_tip": "删除分组，但保留组内所有演员与时间线轨道（可撤销）",
+  "gui.director.properties.adapter.actor.group.confirm_delete_with_members": "删除组及成员",
+  "gui.director.properties.adapter.actor.group.confirm_delete_with_members_tip": "删除分组并连带移除仅属于该组的演员及其时间线轨道（可撤销）"
 }

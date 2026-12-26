@@ -30,6 +30,11 @@ public final class ActorGroupPropertyAdapter implements IPropertyAdapter<ActorGr
     private boolean editingDraft;
     private boolean confirmDeleteGroup;
     private String error = "";
+    private com.director.actor.ActorType batchCreateType = com.director.actor.ActorType.PLAYER;
+    private final int[] batchCreateCount = {3};
+    private UUID cloneTemplateActorId;
+    private final int[] cloneCount = {3};
+    private final imgui.type.ImBoolean cloneIncludeTemplate = new imgui.type.ImBoolean(true);
     private void commit(ActorGroup group, com.director.ui.actor.ActorProjectEditing.GroupState next) {
         try {
             com.director.ui.actor.ActorProjectEditing.updateGroup(
@@ -158,36 +163,106 @@ public final class ActorGroupPropertyAdapter implements IPropertyAdapter<ActorGr
             if (Card.begin("actor_group.section_members", ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Group.SECTION_MEMBERS))) {
                 var registry = ActorRegistryManager.getInstance();
                 ImGui.textWrapped(memberText("order_hint"));
-                PropertyRow.field(memberText("search"));
-                ImGui.inputText("##memberSearch", memberSearch);
-                String query = memberSearch.get().strip().toLowerCase(java.util.Locale.ROOT);
-                var matches = registry.getAllActors().stream()
-                        .filter(a -> !group.containsActor(a.getActorId()) && a.getName().toLowerCase(java.util.Locale.ROOT).contains(query))
-                        .map(Actor::getActorId).toList();
-                ImGui.textWrapped(ActorPropertyAdapterI18n.tr("gui.director.actor.group_members.match_count", matches.size()));
-                ImGui.beginDisabled(matches.isEmpty());
-                if (ImGui.button(memberText("add_matches"))) {
+
+                // ① Batch create new actors directly inside the group
+                ImGui.separator();
+                ImGui.textDisabled(memberText("batch_create_section"));
+                PropertyRow.field(memberText("batch_type"));
+                if (ImGui.beginCombo("##groupBatchType", ActorPropertyAdapterI18n.actorTypeLabel(batchCreateType))) {
+                    for (var type : com.director.actor.ActorType.values()) {
+                        if (ImGui.selectable(ActorPropertyAdapterI18n.actorTypeLabel(type) + "##batchType_" + type.name(),
+                                type == batchCreateType)) {
+                            batchCreateType = type;
+                        }
+                    }
+                    ImGui.endCombo();
+                }
+                PropertyRow.field(memberText("batch_count"));
+                ImGui.sliderInt("##groupBatchCount", batchCreateCount, 1, 32);
+                if (ImGui.button(memberText("batch_create_btn"), -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
                     try {
-                        com.director.ui.actor.ActorProjectEditing.addMembers(model, registry, group, matches);
+                        com.director.ui.actor.ActorProjectEditing.createAndAddMembers(
+                                model, registry, group, batchCreateType, batchCreateCount[0]);
                         error = ""; changed = true;
                     } catch (IllegalArgumentException failure) { error = failure.getMessage(); }
                 }
-                ImGui.endDisabled();
-                PropertyRow.field(memberText("add"));
-                if (ImGui.beginCombo("##groupAddMember", memberText("choose"))) {
-                    int count = 0;
-                    for (Actor candidate : registry.getAllActors()) {
-                        if (group.containsActor(candidate.getActorId()) || !candidate.getName().toLowerCase(java.util.Locale.ROOT).contains(query)) continue;
-                        count++;
-                        if (ImGui.selectable(candidate.getName() + "##addMember" + candidate.getActorId())) {
-                            try {
-                                com.director.ui.actor.ActorProjectEditing.setMembership(model, registry, group, candidate.getActorId(), true);
-                                error = ""; changed = true;
-                            } catch (IllegalArgumentException failure) { error = failure.getMessage(); }
-                        }
+
+                // ② Deep-clone a template actor N times into the group
+                var allActors = registry.getAllActors();
+                if (!allActors.isEmpty()) {
+                    ImGui.separator();
+                    ImGui.textDisabled(memberText("clone_section"));
+                    Actor resolvedTemplate = cloneTemplateActorId == null ? null
+                            : registry.getActor(cloneTemplateActorId).orElse(null);
+                    if (resolvedTemplate == null) {
+                        UUID leaderId = group.getActorIds().isEmpty() ? null : group.getActorIds().getFirst();
+                        resolvedTemplate = leaderId != null
+                                ? registry.getActor(leaderId).orElse(allActors.getFirst())
+                                : allActors.getFirst();
+                        cloneTemplateActorId = resolvedTemplate.getActorId();
                     }
-                    if (count == 0) ImGui.textDisabled(memberText("empty"));
-                    ImGui.endCombo();
+                    PropertyRow.field(memberText("clone_template"));
+                    String tplLabel = resolvedTemplate.getName() + " (" + ActorPropertyAdapterI18n.actorTypeLabel(resolvedTemplate.getType()) + ")";
+                    if (ImGui.beginCombo("##groupCloneTemplate", tplLabel)) {
+                        for (Actor candidate : allActors) {
+                            String itemLabel = candidate.getName() + " (" + ActorPropertyAdapterI18n.actorTypeLabel(candidate.getType()) + ")";
+                            if (ImGui.selectable(itemLabel + "##cloneTpl_" + candidate.getActorId(),
+                                    candidate.getActorId().equals(cloneTemplateActorId))) {
+                                cloneTemplateActorId = candidate.getActorId();
+                                resolvedTemplate = candidate;
+                            }
+                        }
+                        ImGui.endCombo();
+                    }
+                    PropertyRow.field(memberText("clone_count"));
+                    ImGui.sliderInt("##groupCloneCount", cloneCount, 1, 32);
+                    if (!group.containsActor(resolvedTemplate.getActorId())) {
+                        ImGui.checkbox(memberText("clone_include_template") + "##cloneIncTpl", cloneIncludeTemplate);
+                    }
+                    final Actor templateToClone = resolvedTemplate;
+                    if (ImGui.button(memberText("clone_btn"), -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
+                        try {
+                            com.director.ui.actor.ActorProjectEditing.cloneAndAddMembers(
+                                    model, registry, group, templateToClone, cloneCount[0], cloneIncludeTemplate.get());
+                            error = ""; changed = true;
+                        } catch (IllegalArgumentException failure) { error = failure.getMessage(); }
+                    }
+                }
+
+                // ③ Secondary collapsible entry: add existing actors from project
+                if (ImGui.treeNode(memberText("add_existing_section"))) {
+                    PropertyRow.field(memberText("search"));
+                    ImGui.inputText("##memberSearch", memberSearch);
+                    String query = memberSearch.get().strip().toLowerCase(java.util.Locale.ROOT);
+                    var matches = allActors.stream()
+                            .filter(a -> !group.containsActor(a.getActorId()) && a.getName().toLowerCase(java.util.Locale.ROOT).contains(query))
+                            .map(Actor::getActorId).toList();
+                    ImGui.textWrapped(ActorPropertyAdapterI18n.tr("gui.director.actor.group_members.match_count", matches.size()));
+                    ImGui.beginDisabled(matches.isEmpty());
+                    if (ImGui.button(memberText("add_matches"), 0f, UITheme.Spacing.BUTTON_HEIGHT)) {
+                        try {
+                            com.director.ui.actor.ActorProjectEditing.addMembers(model, registry, group, matches);
+                            error = ""; changed = true;
+                        } catch (IllegalArgumentException failure) { error = failure.getMessage(); }
+                    }
+                    ImGui.endDisabled();
+                    PropertyRow.field(memberText("add"));
+                    if (ImGui.beginCombo("##groupAddMember", memberText("choose"))) {
+                        int count = 0;
+                        for (Actor candidate : allActors) {
+                            if (group.containsActor(candidate.getActorId()) || !candidate.getName().toLowerCase(java.util.Locale.ROOT).contains(query)) continue;
+                            count++;
+                            if (ImGui.selectable(candidate.getName() + "##addMember" + candidate.getActorId())) {
+                                try {
+                                    com.director.ui.actor.ActorProjectEditing.setMembership(model, registry, group, candidate.getActorId(), true);
+                                    error = ""; changed = true;
+                                } catch (IllegalArgumentException failure) { error = failure.getMessage(); }
+                            }
+                        }
+                        if (count == 0) ImGui.textDisabled(memberText("empty"));
+                        ImGui.endCombo();
+                    }
+                    ImGui.treePop();
                 }
                 if (ImGui.treeNode(memberText("preview"))) {
                     ImGui.textWrapped(memberText("preview_hint"));
@@ -253,17 +328,34 @@ public final class ActorGroupPropertyAdapter implements IPropertyAdapter<ActorGr
         var projectAdapter=com.director.ui.properties.PropertyAdapterRegistry.getAdapterFor((Object)"ACTOR_PROJECT");
         if(projectAdapter instanceof ActorProjectPropertyAdapter project) project.renderGroupCommands(group);
         if (!confirmDeleteGroup) {
-            if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.DELETE_GROUP))) {
+            if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.DELETE_GROUP),
+                    0f, UITheme.Spacing.BUTTON_HEIGHT)) {
                 confirmDeleteGroup = true;
             }
         } else {
+            if (ImGui.button(ActorPropertyAdapterI18n.tr("gui.director.properties.adapter.actor.group.confirm_delete_only") + "##confirmDeleteGroupOnly",
+                    0f, UITheme.Spacing.BUTTON_HEIGHT)) {
+                confirmDeleteGroup = false;
+                try {
+                    com.director.ui.actor.ActorProjectEditing.deleteGroup(model, ActorRegistryManager.getInstance(), group, () -> {
+                        com.director.core.DirectorServices.get().uiSelection().clearSelection();
+                        com.director.ui.properties.PropertyContextService.get().clear();
+                    });
+                    error = ""; changed = true;
+                } catch (IllegalArgumentException failure) { error = failure.getMessage(); }
+            }
+            if (ImGui.isItemHovered()) {
+                ImGui.setTooltip(ActorPropertyAdapterI18n.tr("gui.director.properties.adapter.actor.group.confirm_delete_only_tip"));
+            }
+            ImGui.sameLine();
             float[] danger = UITheme.toFloatArrayPublic(UITheme.Semantic.DANGER);
             ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, danger[0], danger[1], danger[2], danger[3]);
             try {
-                if (ImGui.button(ActorPropertyAdapterI18n.tr("gui.director.properties.adapter.actor.group.confirm_delete") + "##confirmDeleteGroup")) {
+                if (ImGui.button(ActorPropertyAdapterI18n.tr("gui.director.properties.adapter.actor.group.confirm_delete_with_members") + "##confirmDeleteGroupAll",
+                        0f, UITheme.Spacing.BUTTON_HEIGHT)) {
                     confirmDeleteGroup = false;
                     try {
-                        com.director.ui.actor.ActorProjectEditing.deleteGroup(model, ActorRegistryManager.getInstance(), group, () -> {
+                        com.director.ui.actor.ActorProjectEditing.deleteGroupWithMembers(model, ActorRegistryManager.getInstance(), group, () -> {
                             com.director.core.DirectorServices.get().uiSelection().clearSelection();
                             com.director.ui.properties.PropertyContextService.get().clear();
                         });
@@ -273,8 +365,12 @@ public final class ActorGroupPropertyAdapter implements IPropertyAdapter<ActorGr
             } finally {
                 ImGui.popStyleColor();
             }
+            if (ImGui.isItemHovered()) {
+                ImGui.setTooltip(ActorPropertyAdapterI18n.tr("gui.director.properties.adapter.actor.group.confirm_delete_with_members_tip"));
+            }
             ImGui.sameLine();
-            if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.CANCEL) + "##cancelDeleteGroup")) {
+            if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.CANCEL) + "##cancelDeleteGroup",
+                    0f, UITheme.Spacing.BUTTON_HEIGHT)) {
                 confirmDeleteGroup = false;
             }
         }
