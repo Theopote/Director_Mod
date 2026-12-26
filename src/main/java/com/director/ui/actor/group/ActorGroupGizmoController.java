@@ -539,7 +539,6 @@ public final class ActorGroupGizmoController {
                 || matrices == null || vcp == null || cameraPos == null) {
             return;
         }
-        VertexConsumer lines = vcp.getBuffer(RenderLayer.getLines());
         matrices.push();
         matrices.translate(-cameraPos.x, -cameraPos.y, -cameraPos.z);
         Matrix4f mat = matrices.peek().getPositionMatrix();
@@ -547,21 +546,29 @@ public final class ActorGroupGizmoController {
         float r = dragging ? 0.35f : 0.22f;
         float g = dragging ? 0.95f : 0.74f;
         float b = 0.97f;
-        float a = dragging ? 0.95f : 0.75f;
+        float baseAlpha = dragging ? 0.95f : 0.75f;
 
         float cx = (float) previewCenter.x;
         float cy = (float) previewCenter.y + 0.05f;
         float cz = (float) previewCenter.z;
 
-        // Center ring
-        drawHorizontalRing(lines, mat, cx, cy, cz, 0.28f, 1.0f, 0.85f, 0.35f, a);
+        // Dual-pass visible + occluded X-ray so formation ground rings stay visible even under terrain/grass
+        for (boolean occluded : new boolean[]{false, true}) {
+            VertexConsumer lines = vcp.getBuffer(occluded
+                    ? com.director.client.renderer.RenderLayers.getGizmoLinesOccluded()
+                    : com.director.client.renderer.RenderLayers.getGizmoLinesVisible());
+            float a = baseAlpha * (occluded ? 0.50f : 1.0f);
 
-        for (Vec3d p : previewGroundPoints) {
-            float px = (float) p.x;
-            float py = (float) p.y + 0.05f;
-            float pz = (float) p.z;
-            drawHorizontalRing(lines, mat, px, py, pz, RING_RADIUS, r, g, b, a);
-            drawLine(lines, mat, cx, cy, cz, px, py, pz, r, g, b, a * 0.45f);
+            // Center ring
+            drawHorizontalRing(lines, mat, cx, cy, cz, 0.28f, 1.0f, 0.85f, 0.35f, a);
+
+            for (Vec3d p : previewGroundPoints) {
+                float px = (float) p.x;
+                float py = (float) p.y + 0.05f;
+                float pz = (float) p.z;
+                drawHorizontalRing(lines, mat, px, py, pz, RING_RADIUS, r, g, b, a);
+                drawLine(lines, mat, cx, cy, cz, px, py, pz, r, g, b, a * 0.45f);
+            }
         }
         matrices.pop();
     }

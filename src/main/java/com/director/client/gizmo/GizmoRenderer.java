@@ -135,18 +135,23 @@ public class GizmoRenderer {
 
             boolean moveHandles = context.getMode() == GizmoMode.TRANSLATE || context.getMode() == GizmoMode.SCALE;
             if (moveHandles) {
-                // === 2️⃣ 渲染三轴线条（纯色，使用 VertexConsumerProvider） ===
+                // === 2️⃣ 渲染三轴线条（双 Pass：可见 100% + 被方块/地形遮挡 55% 透视） ===
                 try {
-                    VertexConsumer lineBuffer = vcp.getBuffer(RenderLayer.getLines());
+                    for (boolean occluded : new boolean[]{false, true}) {
+                        VertexConsumer lineBuffer = vcp.getBuffer(occluded
+                                ? com.director.client.renderer.RenderLayers.getGizmoLinesOccluded()
+                                : com.director.client.renderer.RenderLayers.getGizmoLinesVisible());
+                        float alphaScale = occluded ? 0.55f : 1.0f;
 
-                    Vec3d xEnd = getAxisEndPoint(pivot, Axis.X, axisLength, cameraPos);
-                    drawLineToBuffer(lineBuffer, posMat, pivot, xEnd, axisColor(Axis.X, time));
+                        Vec3d xEnd = getAxisEndPoint(pivot, Axis.X, axisLength, cameraPos);
+                        drawLineToBuffer(lineBuffer, posMat, pivot, xEnd, withAlphaScale(axisColor(Axis.X, time), alphaScale));
 
-                    Vec3d yEnd = getAxisEndPoint(pivot, Axis.Y, axisLength, cameraPos);
-                    drawLineToBuffer(lineBuffer, posMat, pivot, yEnd, axisColor(Axis.Y, time));
+                        Vec3d yEnd = getAxisEndPoint(pivot, Axis.Y, axisLength, cameraPos);
+                        drawLineToBuffer(lineBuffer, posMat, pivot, yEnd, withAlphaScale(axisColor(Axis.Y, time), alphaScale));
 
-                    Vec3d zEnd = getAxisEndPoint(pivot, Axis.Z, axisLength, cameraPos);
-                    drawLineToBuffer(lineBuffer, posMat, pivot, zEnd, axisColor(Axis.Z, time));
+                        Vec3d zEnd = getAxisEndPoint(pivot, Axis.Z, axisLength, cameraPos);
+                        drawLineToBuffer(lineBuffer, posMat, pivot, zEnd, withAlphaScale(axisColor(Axis.Z, time), alphaScale));
+                    }
 
                     LOGGER.debug("[GizmoRenderer] ✅ 轴手柄线条渲染完成: 3条轴 (X={}, Y={}, Z={})",
                             java.util.Arrays.toString(COLOR_X),
@@ -256,20 +261,26 @@ public class GizmoRenderer {
                                          double arrowRadius,
                                          Vec3d cameraPos,
                                          double time) {
-        // Finish the complete solid pass before requesting a different layer. The provider
-        // may flush its previous BufferBuilder when getBuffer switches layers.
-        for (boolean solid : new boolean[]{true,false}) {
-            VertexConsumer buffer=vcp.getBuffer(solid
-                    ? com.director.client.renderer.RenderLayers.getPreviewLayer() : RenderLayer.getLines());
-            for (Axis axis:Axis.values()) {
-                var tip=getAxisEndPoint(pivot,axis,axisLength,cameraPos);
-                var color=axisColor(axis,time).clone();
-                if(solid) color[3]=.55f;
-                if(context.getMode()==GizmoMode.SCALE) {
-                    if(solid) drawSolidCube(buffer,posMat,tip,color,arrowRadius*2);
-                    else drawCube(buffer,posMat,tip,color,arrowRadius*2);
-                } else drawArrowHead(posMat,buffer,tip,axis,color,arrowHeight,arrowRadius,
-                        axisFacingSign(axis,pivot,cameraPos),solid);
+        // Dual-pass visible + occluded X-ray rendering so arrowheads remain visible even inside terrain.
+        for (boolean solid : new boolean[]{true, false}) {
+            for (boolean occluded : new boolean[]{false, true}) {
+                VertexConsumer buffer = vcp.getBuffer(solid
+                        ? (occluded ? com.director.client.renderer.RenderLayers.getGizmoFillOccluded()
+                                    : com.director.client.renderer.RenderLayers.getGizmoFillVisible())
+                        : (occluded ? com.director.client.renderer.RenderLayers.getGizmoLinesOccluded()
+                                    : com.director.client.renderer.RenderLayers.getGizmoLinesVisible()));
+                float alphaScale = occluded ? 0.45f : 1.0f;
+                for (Axis axis : Axis.values()) {
+                    var tip = getAxisEndPoint(pivot, axis, axisLength, cameraPos);
+                    var color = axisColor(axis, time).clone();
+                    if (solid) color[3] = 0.65f * alphaScale;
+                    else color[3] *= alphaScale;
+                    if (context.getMode() == GizmoMode.SCALE) {
+                        if (solid) drawSolidCube(buffer, posMat, tip, color, arrowRadius * 2);
+                        else drawCube(buffer, posMat, tip, color, arrowRadius * 2);
+                    } else drawArrowHead(posMat, buffer, tip, axis, color, arrowHeight, arrowRadius,
+                            axisFacingSign(axis, pivot, cameraPos), solid);
+                }
             }
         }
     }
@@ -356,23 +367,28 @@ public class GizmoRenderer {
      * ✅ v4.9: 添加动态大小支持
      */
     private void renderPlaneHandles(Matrix4f posMat, VertexConsumerProvider vcp, Vec3d center, double time, double planeSize, Vec3d cameraPos) {
-        VertexConsumer fillConsumer = vcp.getBuffer(com.director.client.renderer.RenderLayers.getPreviewLayer());
+        for (boolean occluded : new boolean[]{false, true}) {
+            VertexConsumer fillConsumer = vcp.getBuffer(occluded
+                    ? com.director.client.renderer.RenderLayers.getGizmoFillOccluded()
+                    : com.director.client.renderer.RenderLayers.getGizmoFillVisible());
+            float alphaScale = occluded ? 0.45f : 1.0f;
 
-        // XY 平面
-        renderPlane(fillConsumer, posMat, center, Axis.X, Axis.Y, planeSize,cameraPos);
+            // XY 平面
+            renderPlane(fillConsumer, posMat, center, Axis.X, Axis.Y, planeSize, cameraPos, alphaScale);
 
-        // XZ 平面
-        renderPlane(fillConsumer, posMat, center, Axis.X, Axis.Z, planeSize,cameraPos);
+            // XZ 平面
+            renderPlane(fillConsumer, posMat, center, Axis.X, Axis.Z, planeSize, cameraPos, alphaScale);
 
-        // YZ 平面
-        renderPlane(fillConsumer, posMat, center, Axis.Y, Axis.Z, planeSize,cameraPos);
+            // YZ 平面
+            renderPlane(fillConsumer, posMat, center, Axis.Y, Axis.Z, planeSize, cameraPos, alphaScale);
+        }
     }
 
     /**
      * 渲染单个平面
      * ✅ v4.9: 添加动态大小支持
      */
-    private void renderPlane(VertexConsumer consumer, Matrix4f posMat, Vec3d center, Axis a1, Axis a2, double planeSize, Vec3d cameraPos) {
+    private void renderPlane(VertexConsumer consumer, Matrix4f posMat, Vec3d center, Axis a1, Axis a2, double planeSize, Vec3d cameraPos, float alphaScale) {
         center=com.director.client.gizmo.util.GizmoVisualScale.planeCenter(center,cameraPos,a1,a2,planeSize);
         Vec3d dir1 = getAxisDirection(a1);
         Vec3d dir2 = getAxisDirection(a2);
@@ -391,6 +407,7 @@ public class GizmoRenderer {
                 finalColor = new float[]{1.0f, 1.0f, 1.0f, 0.6f}; // 高亮
             }
         }
+        finalColor[3] *= alphaScale;
 
         // 绘制平面（四边形）
         drawQuad(consumer, posMat, p1, p2, p3, p4, finalColor);
@@ -401,17 +418,20 @@ public class GizmoRenderer {
      * ✅ 修复：添加距离缩放参数，使中心手柄大小随距离动态调整
      */
     private void renderCenterHandle(Matrix4f posMat, VertexConsumerProvider vcp, Vec3d center, double time, double distanceMultiplier) {
-        VertexConsumer consumer = vcp.getBuffer(RenderLayer.getLines());
-
         float[] color = COLOR_CENTER.clone();
         if (controller.getHoveredHandle() instanceof CenterHandle) {
             color = COLOR_HOVER.clone();
             color[3] *= (1.0f + 0.3f * (float) Math.sin(System.currentTimeMillis() * 0.005)); // 脉冲效果
         }
 
-        // ✅ 使用动态计算的中心手柄大小
+        // ✅ 使用动态计算的中心手柄大小（双 Pass 透视）
         double centerSize = BASE_CENTER_RADIUS * distanceMultiplier;
-        drawCube(consumer, posMat, center, color, centerSize);
+        for (boolean occluded : new boolean[]{false, true}) {
+            VertexConsumer consumer = vcp.getBuffer(occluded
+                    ? com.director.client.renderer.RenderLayers.getGizmoLinesOccluded()
+                    : com.director.client.renderer.RenderLayers.getGizmoLinesVisible());
+            drawCube(consumer, posMat, center, withAlphaScale(color, occluded ? 0.55f : 1.0f), centerSize);
+        }
     }
 
     // ========== 辅助渲染方法 ==========
@@ -460,43 +480,20 @@ public class GizmoRenderer {
     }
 
     private void drawQuad(VertexConsumer consumer, Matrix4f posMat, Vec3d p1, Vec3d p2, Vec3d p3, Vec3d p4, float[] color) {
-        // 计算法线向量（垂直于四边形平面）
-        Vec3d edge1 = p2.subtract(p1);
-        Vec3d edge2 = p3.subtract(p1);
-        Vec3d normal = edge1.crossProduct(edge2).normalize();
-        float nx = (float)normal.x;
-        float ny = (float)normal.y;
-        float nz = (float)normal.z;
+        // RenderLayers.getGizmoFillVisible / getGizmoFillOccluded uses POSITION_COLOR format.
+        consumer.vertex(posMat, (float) p1.x, (float) p1.y, (float) p1.z)
+                .color(color[0], color[1], color[2], color[3]);
+        consumer.vertex(posMat, (float) p2.x, (float) p2.y, (float) p2.z)
+                .color(color[0], color[1], color[2], color[3]);
+        consumer.vertex(posMat, (float) p3.x, (float) p3.y, (float) p3.z)
+                .color(color[0], color[1], color[2], color[3]);
+        consumer.vertex(posMat, (float) p4.x, (float) p4.y, (float) p4.z)
+                .color(color[0], color[1], color[2], color[3]);
+    }
 
-        // ✅ 需要完整的顶点属性：UV0, UV2 (light), Normal
-        // 参考 SelectionRenderer.emitQuad() 的实现
-        consumer.vertex(posMat, (float)p1.x, (float)p1.y, (float)p1.z)
-                .color(color[0], color[1], color[2], color[3])
-                .texture(0.0f, 0.0f)  // UV0
-                .overlay(OverlayTexture.DEFAULT_UV)  // Overlay UV
-                .light(LightmapTextureManager.MAX_LIGHT_COORDINATE)  // UV2 (光照)
-                .normal(nx, ny, nz);  // Normal
-
-        consumer.vertex(posMat, (float)p2.x, (float)p2.y, (float)p2.z)
-                .color(color[0], color[1], color[2], color[3])
-                .texture(1.0f, 0.0f)  // UV0
-                .overlay(OverlayTexture.DEFAULT_UV)
-                .light(LightmapTextureManager.MAX_LIGHT_COORDINATE)  // UV2
-                .normal(nx, ny, nz);
-
-        consumer.vertex(posMat, (float)p3.x, (float)p3.y, (float)p3.z)
-                .color(color[0], color[1], color[2], color[3])
-                .texture(1.0f, 1.0f)  // UV0
-                .overlay(OverlayTexture.DEFAULT_UV)
-                .light(LightmapTextureManager.MAX_LIGHT_COORDINATE)  // UV2
-                .normal(nx, ny, nz);
-
-        consumer.vertex(posMat, (float)p4.x, (float)p4.y, (float)p4.z)
-                .color(color[0], color[1], color[2], color[3])
-                .texture(0.0f, 1.0f)  // UV0
-                .overlay(OverlayTexture.DEFAULT_UV)
-                .light(LightmapTextureManager.MAX_LIGHT_COORDINATE)  // UV2
-                .normal(nx, ny, nz);
+    private static float[] withAlphaScale(float[] color, float scale) {
+        if (scale >= 0.999f) return color;
+        return new float[]{color[0], color[1], color[2], color[3] * scale};
     }
 
     /**
@@ -561,48 +558,54 @@ public class GizmoRenderer {
      */
     private void renderRotationRings(Matrix4f posMat, VertexConsumerProvider vcp, Vec3d center, double time,
                                    double distanceMultiplier) {
-        VertexConsumer lineConsumer = vcp.getBuffer(RenderLayer.getLines());
-
-        // A small cross makes the exact joint pivot visible inside the rings.
-        double marker=.045*distanceMultiplier;
-        for(Axis axis:Axis.values()) {
-            var offset=getAxisDirection(axis).multiply(marker);
-            drawLineToBuffer(lineConsumer,posMat,center.subtract(offset),center.add(offset),COLOR_CENTER);
-        }
-
         List<com.director.client.gizmo.handles.RotationHandle> rotationHandles =
                 controller.getRotationHandles();
 
-        for (com.director.client.gizmo.handles.RotationHandle rotHandle : rotationHandles) {
-            float[] color = getRotationRingColor(rotHandle.getAxis());
+        for (boolean occluded : new boolean[]{false, true}) {
+            VertexConsumer lineConsumer = vcp.getBuffer(occluded
+                    ? com.director.client.renderer.RenderLayers.getGizmoLinesOccluded()
+                    : com.director.client.renderer.RenderLayers.getGizmoLinesVisible());
+            float alphaScale = occluded ? 0.55f : 1.0f;
 
-            // 检查是否激活或悬停
-            RotationHandle hoveredRotation = controller.getHoveredRotationHandle();
-            if (controller.getActiveRotationHandle() == rotHandle) {
-                color = new float[]{1.0f, 1.0f, 1.0f, 1.0f}; // 白色高亮
-                color[3] = 1.0f; // Stable feedback during a rotation gesture.
-            } else if (hoveredRotation == rotHandle) {
-                color = new float[]{color[0], color[1], color[2], 1.0f};
-                color[0] = Math.min(1.0f, color[0] + 0.25f);
-                color[1] = Math.min(1.0f, color[1] + 0.25f);
-                color[2] = Math.min(1.0f, color[2] + 0.25f);
+            // A small cross makes the exact joint pivot visible inside the rings.
+            double marker = .045 * distanceMultiplier;
+            for (Axis axis : Axis.values()) {
+                var offset = getAxisDirection(axis).multiply(marker);
+                drawLineToBuffer(lineConsumer, posMat, center.subtract(offset), center.add(offset),
+                        withAlphaScale(COLOR_CENTER, alphaScale));
             }
 
-            double ringRadius = rotHandle.getRadius();
-            if (ringRadius <= 0.0) {
-                ringRadius = com.director.client.gizmo.util.GizmoVisualScale.BASE_ROTATION_RING_RADIUS
-                        * distanceMultiplier * context.getRotationRadiusScale();
-            }
+            for (com.director.client.gizmo.handles.RotationHandle rotHandle : rotationHandles) {
+                float[] color = getRotationRingColor(rotHandle.getAxis());
 
-            // 使用 SelectionRenderer 的 drawRing 方法
-            OverlayRenderHelper.drawRing(
-                    lineConsumer,
-                    posMat,
-                    center,
-                    rotHandle.getAxis(),
-                    ringRadius,
-                    color
-            );
+                // 检查是否激活或悬停
+                RotationHandle hoveredRotation = controller.getHoveredRotationHandle();
+                if (controller.getActiveRotationHandle() == rotHandle) {
+                    color = new float[]{1.0f, 1.0f, 1.0f, 1.0f}; // 白色高亮
+                    color[3] = 1.0f; // Stable feedback during a rotation gesture.
+                } else if (hoveredRotation == rotHandle) {
+                    color = new float[]{color[0], color[1], color[2], 1.0f};
+                    color[0] = Math.min(1.0f, color[0] + 0.25f);
+                    color[1] = Math.min(1.0f, color[1] + 0.25f);
+                    color[2] = Math.min(1.0f, color[2] + 0.25f);
+                }
+
+                double ringRadius = rotHandle.getRadius();
+                if (ringRadius <= 0.0) {
+                    ringRadius = com.director.client.gizmo.util.GizmoVisualScale.BASE_ROTATION_RING_RADIUS
+                            * distanceMultiplier * context.getRotationRadiusScale();
+                }
+
+                // 使用 SelectionRenderer 的 drawRing 方法
+                OverlayRenderHelper.drawRing(
+                        lineConsumer,
+                        posMat,
+                        center,
+                        rotHandle.getAxis(),
+                        ringRadius,
+                        withAlphaScale(color, alphaScale)
+                );
+            }
         }
     }
 
