@@ -19,19 +19,21 @@ import imgui.flag.ImGuiMouseCursor;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 
 /**
- * View-only collapsible folder state and whole-group summary bar controller for {@link ActorGroup}s
- * on the Timeline.
+ * Compound-row & drill-in isolation view controller for {@link ActorGroup}s on the Timeline.
  *
- * <p>Underlying {@link TimelineModel} tracks remain individual {@link TrackType#ACTOR} tracks so
- * persistence, deterministic sampling, video export, and per-member fine tuning remain unchanged.</p>
+ * <ul>
+ *   <li><b>Main Timeline (default):</b> Every {@link ActorGroup} with member tracks appears as a
+ *       single compound row with whole-group summary bar, mute/lock, drag-shift, and drag-resize.</li>
+ *   <li><b>Drill-In Isolation (double-click / Enter Group):</b> Switches the Timeline panel scope
+ *       to show ONLY that group's member tracks as normal, full-featured actor tracks, with a
+ *       breadcrumb bar at the top to return to the Main Timeline.</li>
+ * </ul>
  */
 public final class ActorGroupTimelineFolders {
 
@@ -39,29 +41,21 @@ public final class ActorGroupTimelineFolders {
     private static final int GROUP_ACCENT_COLOR = TimelineColors.rgba(56, 189, 248, 255);
     private static final int GROUP_LABEL_BG = TimelineColors.rgba(30, 44, 56, 255);
     private static final int GROUP_CANVAS_BG = TimelineColors.rgba(24, 34, 44, 220);
-    private static final int GROUP_BAR_FILL = TimelineColors.rgba(46, 128, 178, 215);
+    private static final int GROUP_BAR_FILL = TimelineColors.rgba(40, 114, 162, 225);
     private static final int GROUP_BAR_FILL_LOCKED = TimelineColors.rgba(96, 108, 120, 180);
     private static final int GROUP_BAR_FILL_MUTED = TimelineColors.rgba(60, 74, 86, 140);
     private static final int GROUP_BAR_BORDER = TimelineColors.rgba(125, 211, 252, 235);
-    private static final int GROUP_BAR_TICK = TimelineColors.rgba(224, 242, 254, 150);
-    private static final int GROUP_PILL_BG = TimelineColors.rgba(38, 92, 128, 220);
-    private static final int GROUP_PILL_BG_HOVER = TimelineColors.rgba(52, 122, 168, 240);
+    private static final int GROUP_BAR_STRIP_BG = TimelineColors.rgba(16, 42, 62, 185);
+    private static final int GROUP_BAR_TICK = TimelineColors.rgba(186, 230, 253, 215);
     private static final float EDGE_HIT_WIDTH = 8f;
     private static final float DRAG_THRESHOLD_PX = 3f;
 
     public record GroupMembership(
             ActorGroup group,
             List<TimelineTrack> memberTracks,
-            int memberIndex,
-            boolean collapsed
+            int memberIndex
     ) {
         public boolean isAnchor() { return memberIndex == 0; }
-        public boolean isHidden() { return collapsed && memberIndex > 0; }
-        public boolean isCollapsedAnchor() { return collapsed && memberIndex == 0; }
-    }
-
-    private record PillHit(ActorGroup group, float x1, float y1, float x2, float y2) {
-        boolean contains(float x, float y) { return x >= x1 && x <= x2 && y >= y1 && y <= y2; }
     }
 
     private record FolderHit(
@@ -93,36 +87,42 @@ public final class ActorGroupTimelineFolders {
             boolean moved
     ) {}
 
-    private final Set<UUID> collapsedGroupIds = new HashSet<>();
+    /** Null = Main Timeline (groups rendered as single compound rows); non-null = Drill-In Isolation view. */
+    private UUID isolatedGroupId;
     private final Map<TimelineTrack, GroupMembership> memberships = new IdentityHashMap<>();
-    private final List<PillHit> expandedPillHits = new ArrayList<>();
-    private final List<FolderHit> collapsedFolderHits = new ArrayList<>();
+    private final List<FolderHit> compoundRowHits = new ArrayList<>();
 
     private ActiveDrag activeDrag;
     private UUID contextMenuGroupId;
 
-    public boolean isCollapsed(UUID groupId) {
-        return groupId != null && collapsedGroupIds.contains(groupId);
+    public boolean isInGroupIsolation() {
+        return isolatedGroupId != null;
     }
 
-    public void setCollapsed(UUID groupId, boolean collapsed) {
-        if (groupId == null) return;
-        if (collapsed) collapsedGroupIds.add(groupId);
-        else collapsedGroupIds.remove(groupId);
+    public UUID getIsolatedGroupId() {
+        return isolatedGroupId;
     }
 
-    public void toggleCollapsed(UUID groupId) {
+    public ActorGroup getIsolatedGroup() {
+        if (isolatedGroupId == null) return null;
+        return ActorRegistryManager.getInstance().getGroup(isolatedGroupId).orElse(null);
+    }
+
+    public void enterGroup(UUID groupId) {
         if (groupId == null) return;
-        if (!collapsedGroupIds.remove(groupId)) {
-            collapsedGroupIds.add(groupId);
-        }
+        this.isolatedGroupId = groupId;
+        this.activeDrag = null;
+    }
+
+    public void exitGroup() {
+        this.isolatedGroupId = null;
+        this.activeDrag = null;
     }
 
     public void clearState() {
-        collapsedGroupIds.clear();
+        isolatedGroupId = null;
         memberships.clear();
-        expandedPillHits.clear();
-        collapsedFolderHits.clear();
+        compoundRowHits.clear();
         activeDrag = null;
         contextMenuGroupId = null;
     }
@@ -134,26 +134,26 @@ public final class ActorGroupTimelineFolders {
     /** Rebuilds per-frame group-to-track membership lookup for {@code model}. */
     public void prepare(TimelineModel model) {
         memberships.clear();
-        if (model == null) return;
+        if (model == null) {
+            isolatedGroupId = null;
+            return;
+        }
         var groups = ActorRegistryManager.getInstance().getAllGroups();
         if (groups.isEmpty()) {
-            collapsedGroupIds.clear();
+            isolatedGroupId = null;
             return;
         }
 
         // Map actorId -> first ActorGroup containing it (deterministic order)
         Map<UUID, ActorGroup> actorToGroup = new HashMap<>();
-        Set<UUID> liveGroupIds = new HashSet<>();
         for (ActorGroup group : groups) {
             if (group == null || group.getGroupId() == null) continue;
-            liveGroupIds.add(group.getGroupId());
             for (UUID actorId : group.getActorIds()) {
                 actorToGroup.putIfAbsent(actorId, group);
             }
         }
-        collapsedGroupIds.retainAll(liveGroupIds);
 
-        // Collect member tracks in TimelineModel track order so anchor is always the topmost visible row.
+        // Collect member tracks in TimelineModel track order so anchor is always the topmost row.
         Map<UUID, List<TimelineTrack>> groupTracks = new HashMap<>();
         Map<UUID, ActorGroup> groupById = new HashMap<>();
         for (TimelineTrack track : model.getAllTracks()) {
@@ -166,13 +166,17 @@ public final class ActorGroupTimelineFolders {
             groupTracks.computeIfAbsent(group.getGroupId(), k -> new ArrayList<>()).add(track);
         }
 
+        // Auto-exit isolation if the isolated group was deleted or no longer has tracks in this model.
+        if (isolatedGroupId != null && !groupTracks.containsKey(isolatedGroupId)) {
+            isolatedGroupId = null;
+        }
+
         for (var entry : groupTracks.entrySet()) {
             UUID groupId = entry.getKey();
             ActorGroup group = groupById.get(groupId);
             List<TimelineTrack> tracks = List.copyOf(entry.getValue());
-            boolean collapsed = collapsedGroupIds.contains(groupId);
             for (int i = 0; i < tracks.size(); i++) {
-                memberships.put(tracks.get(i), new GroupMembership(group, tracks, i, collapsed));
+                memberships.put(tracks.get(i), new GroupMembership(group, tracks, i));
             }
         }
     }
@@ -181,72 +185,59 @@ public final class ActorGroupTimelineFolders {
         return track == null ? null : memberships.get(track);
     }
 
-    public boolean isHiddenByCollapsedGroup(TimelineTrack track) {
+    /**
+     * Returns {@code true} if {@code track} should be hidden (height = 0) in the current view scope:
+     * <ul>
+     *   <li>In Main Timeline: hides non-anchor member tracks (indices &gt; 0) of every group.</li>
+     *   <li>In Drill-In Isolation: hides every track that does NOT belong to {@code isolatedGroupId}.</li>
+     * </ul>
+     */
+    public boolean isTrackHidden(TimelineTrack track) {
+        if (track == null) return false;
         GroupMembership m = membershipOf(track);
-        return m != null && m.isHidden();
+        if (isolatedGroupId != null) {
+            return m == null || !isolatedGroupId.equals(m.group().getGroupId());
+        }
+        return m != null && !m.isAnchor();
     }
 
-    public boolean isCollapsedGroupAnchor(TimelineTrack track) {
+    /**
+     * Returns {@code true} if {@code track} is rendered as a single compound ActorGroup row
+     * (only in Main Timeline view, for the first member track of each group).
+     */
+    public boolean isCompoundGroupAnchor(TimelineTrack track) {
+        if (isolatedGroupId != null || track == null) return false;
         GroupMembership m = membershipOf(track);
-        return m != null && m.isCollapsedAnchor();
+        return m != null && m.isAnchor();
     }
 
     public void beginFrameRender() {
-        expandedPillHits.clear();
-        collapsedFolderHits.clear();
+        compoundRowHits.clear();
     }
 
     /**
-     * Renders group visual indicator on an expanded member track (left cyan rail, plus a compact
-     * clickable {@code [v N]} collapse badge on the first member track).
+     * Renders subtle cyan group rail on member tracks inside Drill-In Isolation view
+     * (never overlaps track name or buttons).
      */
-    public void renderExpandedMemberDecor(
+    public void renderIsolatedMemberRail(
             ImDrawList drawList,
             TimelineTrack track,
             float winX,
-            float labelWidth,
             float trackY,
             float headerHeight
     ) {
+        if (isolatedGroupId == null) return;
         GroupMembership m = membershipOf(track);
-        if (m == null || m.collapsed()) return;
-
-        // Left group rail
+        if (m == null || !isolatedGroupId.equals(m.group().getGroupId())) return;
         drawList.addRectFilled(winX, trackY, winX + 3.5f, trackY + headerHeight, GROUP_ACCENT_COLOR);
-
-        if (!m.isAnchor()) return;
-
-        // Compact clickable [v N] pill right before the actor '+' button
-        float separatorX = winX + labelWidth + TimelineTrackRenderer.getNameButtonsSeparatorOffset();
-        float pillRight = separatorX - 24f;
-        String label = Icons.CHEVRON_DOWN + " " + m.memberTracks().size();
-        float textW = ImGui.calcTextSize(label).x;
-        float pillW = Math.max(28f, textW + 8f);
-        float pillLeft = pillRight - pillW;
-        float pillTop = trackY + 4f;
-        float pillBottom = trackY + Math.min(headerHeight, TimelineRenderer.getTrackHeight()) - 4f;
-        if (pillLeft <= winX + 44f) return;
-
-        float mx = ImGui.getMousePosX();
-        float my = ImGui.getMousePosY();
-        boolean hovered = mx >= pillLeft && mx <= pillRight && my >= pillTop && my <= pillBottom;
-        drawList.addRectFilled(pillLeft, pillTop, pillRight, pillBottom, hovered ? GROUP_PILL_BG_HOVER : GROUP_PILL_BG, 3f);
-        drawList.addRect(pillLeft, pillTop, pillRight, pillBottom, GROUP_ACCENT_COLOR, 3f);
-        drawList.addText(pillLeft + 4f, pillTop + 1f, TimelineColors.COLOR_TEXT_LIGHT, label);
-
-        expandedPillHits.add(new PillHit(m.group(), pillLeft, pillTop, pillRight, pillBottom));
-        if (hovered && ImGui.isWindowHovered()) {
-            ImGui.setTooltip(DirectorI18n.translate(
-                    "gui.director.timeline.actor_group.collapse_tooltip",
-                    m.group().getName(), m.memberTracks().size()));
-        }
     }
 
     /**
-     * Renders a collapsed {@link ActorGroup} as a single folder row with whole-group mute/lock
-     * controls on the left and a draggable merged summary bar on the right.
+     * Renders an {@link ActorGroup} as a single compound row in the Main Timeline:
+     * left label with {@code > GroupName (N)}, whole-group Lock/Mute buttons, and right
+     * summary bar with a clear upper label zone and a dedicated bottom micro-strip for member timing.
      */
-    public void renderCollapsedGroupRow(
+    public void renderCompoundGroupRow(
             ImDrawList drawList,
             TimelineModel model,
             TimelineRenderMath math,
@@ -258,7 +249,7 @@ public final class ActorGroupTimelineFolders {
             float rowHeight
     ) {
         GroupMembership m = membershipOf(anchorTrack);
-        if (m == null || !m.isCollapsedAnchor()) return;
+        if (m == null || !isCompoundGroupAnchor(anchorTrack)) return;
 
         ActorGroup group = m.group();
         List<TimelineTrack> members = m.memberTracks();
@@ -303,7 +294,7 @@ public final class ActorGroupTimelineFolders {
                 allMuted ? TimelineColors.rgba(150, 150, 150, 140) : TimelineColors.rgba(180, 220, 240, 225),
                 allMuted ? Icons.PAUSE : Icons.VOLUME);
 
-        // 3. Right canvas: merged summary bar with member clip mini-bars
+        // 3. Right canvas: compound summary bar (clean upper text zone + bottom 4px member strip)
         var range = ActorGroupTimelineCommandService.getInstance().computeGroupTimeRange(model, group);
         float barLeftX = 0f;
         float barRightX = 0f;
@@ -335,44 +326,50 @@ public final class ActorGroupTimelineFolders {
                 drawList.pushClipRect(contentX, trackY, rightX, trackY + rowHeight, true);
                 try {
                     int fill = allMuted ? GROUP_BAR_FILL_MUTED : (allLocked ? GROUP_BAR_FILL_LOCKED : GROUP_BAR_FILL);
-                    float barTop = trackY + 3f;
-                    float barBottom = trackY + rowHeight - 3f;
-                    drawList.addRectFilled(clippedLeft, barTop, clippedRight, barBottom, fill, 4f);
-                    drawList.addRect(clippedLeft, barTop, clippedRight, barBottom,
-                            isInspected ? TimelineColors.COLOR_SELECTED_BORDER : GROUP_BAR_BORDER, 4f, 0, isInspected ? 1.8f : 1.0f);
+                    float barTop = trackY + 2f;
+                    float barBottom = trackY + rowHeight - 2f;
+                    float stripHeight = 4.5f;
+                    float stripTop = barBottom - stripHeight;
 
-                    // Subtle per-member mini-bars showing staggered wave offsets inside the summary bar
-                    int n = Math.min(members.size(), 6);
-                    float innerH = Math.max(2f, (barBottom - barTop - 4f) / Math.max(1, n));
+                    drawList.addRectFilled(clippedLeft, barTop, clippedRight, barBottom, fill, 4f);
+                    // Dedicated bottom timing strip so member ticks never cover the title text
+                    drawList.addRectFilled(clippedLeft + 1f, stripTop, clippedRight - 1f, barBottom - 1f, GROUP_BAR_STRIP_BG, 2f);
+
+                    int n = Math.min(members.size(), 4);
+                    float lineH = Math.max(1f, (stripHeight - 1f) / Math.max(1, n));
                     for (int i = 0; i < n; i++) {
                         TimelineTrack member = members.get(i);
                         var payload = member.getActorTrackPayload();
                         if (payload == null) continue;
-                        float y0 = barTop + 2f + i * innerH;
-                        float y1 = Math.min(barBottom - 2f, y0 + Math.max(1.5f, innerH - 1f));
+                        float y0 = stripTop + 0.5f + i * lineH;
+                        float y1 = Math.min(barBottom - 1.5f, y0 + Math.max(1f, lineH - 0.3f));
                         for (EntityClip clip : payload.getClips()) {
                             if (!(clip instanceof EntitySpawnClip)) continue;
                             float cs = clip.getStartTime() + previewDeltaShift;
                             float ce = clip.getEndTime() + previewDeltaShift + previewDeltaEnd;
-                            float cx0 = Math.max(clippedLeft + 1f, math.timeToX(cs));
-                            float cx1 = Math.min(clippedRight - 1f, math.timeToX(Math.max(cs + 0.05f, ce)));
+                            float cx0 = Math.max(clippedLeft + 2f, math.timeToX(cs));
+                            float cx1 = Math.min(clippedRight - 2f, math.timeToX(Math.max(cs + 0.05f, ce)));
                             if (cx1 > cx0) {
-                                drawList.addRectFilled(cx0, y0, cx1, y1, GROUP_BAR_TICK, 1f);
+                                drawList.addRectFilled(cx0, y0, cx1, y1, GROUP_BAR_TICK);
                             }
                         }
                     }
 
+                    drawList.addRect(clippedLeft, barTop, clippedRight, barBottom,
+                            isInspected ? TimelineColors.COLOR_SELECTED_BORDER : GROUP_BAR_BORDER, 4f, 0, isInspected ? 1.8f : 1.0f);
+
                     // Right-edge resize handle accent
                     if (!allLocked && barRightX >= contentX && barRightX <= rightX) {
-                        drawList.addRectFilled(barRightX - 3f, barTop + 3f, barRightX - 1f, barBottom - 3f,
+                        drawList.addRectFilled(barRightX - 3f, barTop + 3f, barRightX - 1f, stripTop - 1f,
                                 TimelineColors.rgba(224, 242, 254, 210), 1f);
                     }
 
-                    // Summary label inside bar if wide enough
-                    if (clippedRight - clippedLeft > 64f) {
-                        String summary = group.getName() + " · " + members.size();
-                        drawList.pushClipRect(clippedLeft + 6f, barTop, clippedRight - 6f, barBottom, true);
-                        drawList.addText(clippedLeft + 6f, barTop + 3f, TimelineColors.COLOR_TEXT_LIGHT, summary);
+                    // Clean summary label in upper zone (never occluded by member ticks)
+                    if (clippedRight - clippedLeft > 56f) {
+                        float dur = Math.max(0f, previewEnd - previewStart);
+                        String summary = String.format("%s · %d · %.1fs", group.getName(), members.size(), dur);
+                        drawList.pushClipRect(clippedLeft + 6f, barTop, clippedRight - 6f, stripTop, true);
+                        drawList.addText(clippedLeft + 6f, barTop + 1.5f, TimelineColors.COLOR_TEXT_LIGHT, summary);
                         drawList.popClipRect();
                     }
                 } finally {
@@ -381,7 +378,7 @@ public final class ActorGroupTimelineFolders {
             }
         }
 
-        collapsedFolderHits.add(new FolderHit(
+        compoundRowHits.add(new FolderHit(
                 group, members,
                 winX, contentX, rightX,
                 trackY, trackY + rowHeight,
@@ -393,7 +390,7 @@ public final class ActorGroupTimelineFolders {
     }
 
     /**
-     * Handles clicks, summary-bar drags, and context menu for ActorGroup folder rows.
+     * Handles clicks, double-click drill-in, summary-bar drags, and context menu for ActorGroup compound rows.
      *
      * @return {@code true} if the event was consumed so underlying clip/track handlers skip it
      */
@@ -419,22 +416,8 @@ public final class ActorGroupTimelineFolders {
         float mx = ImGui.getMousePosX();
         float my = ImGui.getMousePosY();
 
-        // 2. Check expanded group [v N] pill badges
-        for (PillHit pill : expandedPillHits) {
-            if (!pill.contains(mx, my)) continue;
-            if (ImGui.isMouseClicked(ImGuiMouseButton.Left)) {
-                toggleCollapsed(pill.group().getGroupId());
-                return true;
-            }
-            if (ImGui.isMouseClicked(ImGuiMouseButton.Right)) {
-                contextMenuGroupId = pill.group().getGroupId();
-                ImGui.openPopup(CONTEXT_POPUP_ID);
-                return true;
-            }
-        }
-
-        // 3. Check collapsed group folder rows
-        for (FolderHit hit : collapsedFolderHits) {
+        // 2. Check compound group rows (only present in Main Timeline view)
+        for (FolderHit hit : compoundRowHits) {
             if (!hit.containsRow(mx, my)) continue;
 
             boolean allLocked = !hit.memberTracks().isEmpty()
@@ -442,7 +425,6 @@ public final class ActorGroupTimelineFolders {
             boolean allMuted = !hit.memberTracks().isEmpty()
                     && hit.memberTracks().stream().allMatch(TimelineTrack::isMuted);
 
-            // Hover cursor feedback on summary bar right edge
             if (!allLocked && hit.containsBarRightEdge(mx, my)) {
                 ImGui.setMouseCursor(ImGuiMouseCursor.ResizeEW);
             } else if (!allLocked && hit.containsBar(mx, my)) {
@@ -456,15 +438,15 @@ public final class ActorGroupTimelineFolders {
             }
 
             if (ImGui.isMouseDoubleClicked(ImGuiMouseButton.Left)) {
-                toggleCollapsed(hit.group().getGroupId());
+                enterGroup(hit.group().getGroupId());
                 return true;
             }
 
             if (ImGui.isMouseClicked(ImGuiMouseButton.Left)) {
                 var service = ActorGroupTimelineCommandService.getInstance();
-                // Left label buttons
+                // Left label buttons: chevron > drills into group isolation view
                 if (mx <= hit.chevronX2()) {
-                    toggleCollapsed(hit.group().getGroupId());
+                    enterGroup(hit.group().getGroupId());
                     return true;
                 }
                 if (mx >= hit.lockX1() && mx <= hit.lockX2()) {
@@ -475,7 +457,7 @@ public final class ActorGroupTimelineFolders {
                     service.setGroupTracksMuted(model, hit.group(), !allMuted);
                     return true;
                 }
-                // Label name area -> inspect group
+                // Label name area -> inspect group (opens group properties + 3D Group Gizmo)
                 if (mx < hit.contentX()) {
                     inspectGroup(hit.group());
                     return true;
@@ -497,7 +479,7 @@ public final class ActorGroupTimelineFolders {
                     }
                     return true;
                 }
-                // Empty canvas area on a collapsed group row: still consume click so hidden member clips aren't hit
+                // Empty canvas area on a compound group row: inspect group & consume click
                 inspectGroup(hit.group());
                 return true;
             }
@@ -568,17 +550,14 @@ public final class ActorGroupTimelineFolders {
             }
             var service = ActorGroupTimelineCommandService.getInstance();
             List<TimelineTrack> members = service.resolveGroupTracks(model, group);
-            boolean collapsed = isCollapsed(group.getGroupId());
             boolean allMuted = !members.isEmpty() && members.stream().allMatch(TimelineTrack::isMuted);
             boolean allLocked = !members.isEmpty() && members.stream().allMatch(TimelineTrack::isLocked);
 
             ImGui.textDisabled(group.getName() + " (" + members.size() + ")");
             ImGui.separator();
 
-            if (ImGui.menuItem(DirectorI18n.translate(collapsed
-                    ? "gui.director.timeline.actor_group.menu_expand"
-                    : "gui.director.timeline.actor_group.menu_collapse"))) {
-                toggleCollapsed(group.getGroupId());
+            if (ImGui.menuItem(DirectorI18n.translate("gui.director.timeline.actor_group.menu_enter"))) {
+                enterGroup(group.getGroupId());
             }
             if (ImGui.menuItem(DirectorI18n.translate("gui.director.timeline.actor_group.menu_inspect"))) {
                 inspectGroup(group);
@@ -614,6 +593,7 @@ public final class ActorGroupTimelineFolders {
     private static void inspectGroup(ActorGroup group) {
         if (group == null) return;
         DirectorServices.get().uiSelection().clearSelection();
+        com.director.ui.actor.gizmo.ActorGizmoController.getInstance().clearTarget();
         PropertyContextService.get().inspectActorObject(group);
     }
 }

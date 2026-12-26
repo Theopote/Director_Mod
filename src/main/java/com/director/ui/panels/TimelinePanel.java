@@ -1021,7 +1021,45 @@ public class TimelinePanel extends AbstractPanel
     ) {
     }
 
+    private void renderGroupIsolationBreadcrumb() {
+        var folders = renderer.getActorGroupFolders();
+        if (!folders.isInGroupIsolation()) return;
+        var group = folders.getIsolatedGroup();
+        if (group == null) {
+            folders.exitGroup();
+            return;
+        }
+        int memberCount = com.director.ui.actor.group.ActorGroupTimelineCommandService.getInstance()
+                .resolveGroupTracks(model, group).size();
+
+        ImGui.pushStyleColor(imgui.flag.ImGuiCol.ChildBg, 0.09f, 0.17f, 0.23f, 0.95f);
+        ImGui.pushStyleColor(imgui.flag.ImGuiCol.Border, 0.22f, 0.74f, 0.97f, 0.85f);
+        ImGui.beginChild("##ActorGroupBreadcrumb", 0f, 26f, true,
+                ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse);
+        try {
+            if (ImGui.smallButton(com.director.i18n.DirectorI18n.translate("gui.director.timeline.actor_group.breadcrumb_back"))) {
+                folders.exitGroup();
+                viewportState.setScrollY(0f);
+            }
+            ImGui.sameLine();
+            ImGui.textColored(0.55f, 0.85f, 0.98f, 1.0f,
+                    com.director.i18n.DirectorI18n.translate("gui.director.timeline.actor_group.breadcrumb_path",
+                            group.getName(), memberCount));
+            ImGui.sameLine();
+            if (ImGui.smallButton(com.director.i18n.DirectorI18n.translate("gui.director.timeline.actor_group.menu_inspect")
+                    + "##breadcrumbInspect")) {
+                DirectorServices.get().uiSelection().clearSelection();
+                com.director.ui.actor.gizmo.ActorGizmoController.getInstance().clearTarget();
+                com.director.ui.properties.PropertyContextService.get().inspectActorObject(group);
+            }
+        } finally {
+            ImGui.endChild();
+            ImGui.popStyleColor(2);
+        }
+    }
+
     private void renderTimelineCanvas() {
+        renderGroupIsolationBreadcrumb();
         ImDrawList drawList = ImGui.getWindowDrawList();
         TimelineCanvasLayout layout = computeTimelineCanvasLayout();
         boolean skipDividerDrag = shouldSkipDividerDragForKeyframes(layout);

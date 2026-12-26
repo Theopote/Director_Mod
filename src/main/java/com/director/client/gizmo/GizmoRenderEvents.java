@@ -110,6 +110,8 @@ public class GizmoRenderEvents {
             // 渲染 Gizmo
             LOGGER.debug("[GizmoRenderEvents] 调用 gm.render()");
             gm.render(time, cameraPos, context.matrices(), vcp);
+            com.director.ui.actor.group.ActorGroupGizmoController.getInstance()
+                    .renderGroundPreview(context.matrices(), vcp, cameraPos);
             LOGGER.debug("[GizmoRenderEvents] gm.render() 调用完成");
             
         } catch (Exception e) {
@@ -134,6 +136,8 @@ public class GizmoRenderEvents {
         return controller != null && controller.getTransformApplier() instanceof VoxelGizmo
                 || controller != null && controller.getTransformApplier()
                 instanceof com.director.ui.actor.gizmo.ActorTransformApplier
+                || controller != null && controller.getTransformApplier()
+                instanceof com.director.ui.actor.group.ActorGroupTransformApplier
                 || controller != null && controller.getTransformApplier() instanceof com.director.ui.lighting.PointLightTransformApplier;
     }
 

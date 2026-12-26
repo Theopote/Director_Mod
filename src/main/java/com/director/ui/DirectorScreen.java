@@ -1041,6 +1041,9 @@ public class DirectorScreen extends Screen {
         // ⭐ Actor Gizmo：跟随预览实体并确保 TransformApplier 就绪（须在交互 tick 之前，且在相机路径之后）
         com.director.ui.actor.gizmo.ActorGizmoController.getInstance().update();
 
+        // ⭐ Actor Group Gizmo：选中演员组时在编队中心激活整组移动/旋转 Gizmo 与地面落点预览
+        com.director.ui.actor.group.ActorGroupGizmoController.getInstance().update();
+
         // ⭐ Actor Bone Gizmo：Pose 工具下跟随选中骨骼并接管旋转环
         com.director.ui.actor.pose.ActorBoneGizmoController.getInstance().update();
 

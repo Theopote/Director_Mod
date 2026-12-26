@@ -3870,6 +3870,9 @@
   "gui.director.timeline.actor_group.drag_resize_tooltip": "整组统一调整时长 %s（松开鼠标提交，可撤销）",
   "gui.director.timeline.actor_group.menu_expand": "展开组内成员轨道",
   "gui.director.timeline.actor_group.menu_collapse": "折叠为单行组轨道",
+  "gui.director.timeline.actor_group.menu_enter": "进入演员组编辑（双击）",
+  "gui.director.timeline.actor_group.breadcrumb_back": "← 返回主时间线",
+  "gui.director.timeline.actor_group.breadcrumb_path": "主时间线 > 演员组：%s（%d 名成员）",
   "gui.director.timeline.actor_group.menu_inspect": "查看演员组属性",
   "gui.director.timeline.actor_group.menu_select_clips": "全选组内所有片段",
   "gui.director.timeline.actor_group.menu_mute": "整组静音",
@@ -3889,5 +3892,9 @@
   "gui.director.properties.adapter.actor.group_timeline.shift_label": "整体平移",
   "gui.director.properties.adapter.actor.group_timeline.shift_apply": "平移",
   "gui.director.properties.adapter.actor.group_timeline.duration_label": "出场时长",
-  "gui.director.properties.adapter.actor.group_timeline.duration_apply": "统一"
+  "gui.director.properties.adapter.actor.group_timeline.duration_apply": "统一",
+  "gui.director.properties.adapter.actor.group_timeline.gizmo_mode": "3D 整组操纵",
+  "gui.director.properties.adapter.actor.group_timeline.gizmo_move": "移动编队",
+  "gui.director.properties.adapter.actor.group_timeline.gizmo_rotate": "旋转编队",
+  "gui.director.properties.adapter.actor.group_timeline.gizmo_ground_snap": "水平拖动自动贴合地面"
 }

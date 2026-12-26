@@ -3870,6 +3870,9 @@
   "gui.director.timeline.actor_group.drag_resize_tooltip": "Adjust whole group duration %s (release to commit, undoable)",
   "gui.director.timeline.actor_group.menu_expand": "Expand Member Tracks",
   "gui.director.timeline.actor_group.menu_collapse": "Collapse to Single Group Row",
+  "gui.director.timeline.actor_group.menu_enter": "Enter Group Timeline (Double-Click)",
+  "gui.director.timeline.actor_group.breadcrumb_back": "← Back to Main Timeline",
+  "gui.director.timeline.actor_group.breadcrumb_path": "Main Timeline > Actor Group: %s (%d members)",
   "gui.director.timeline.actor_group.menu_inspect": "Inspect Actor Group",
   "gui.director.timeline.actor_group.menu_select_clips": "Select All Group Clips",
   "gui.director.timeline.actor_group.menu_mute": "Mute Whole Group",
@@ -3889,5 +3892,9 @@
   "gui.director.properties.adapter.actor.group_timeline.shift_label": "Shift Time",
   "gui.director.properties.adapter.actor.group_timeline.shift_apply": "Shift",
   "gui.director.properties.adapter.actor.group_timeline.duration_label": "Spawn Duration",
-  "gui.director.properties.adapter.actor.group_timeline.duration_apply": "Apply"
+  "gui.director.properties.adapter.actor.group_timeline.duration_apply": "Apply",
+  "gui.director.properties.adapter.actor.group_timeline.gizmo_mode": "3D Group Gizmo",
+  "gui.director.properties.adapter.actor.group_timeline.gizmo_move": "Move Formation",
+  "gui.director.properties.adapter.actor.group_timeline.gizmo_rotate": "Rotate Formation",
+  "gui.director.properties.adapter.actor.group_timeline.gizmo_ground_snap": "Snap to ground on XZ drag"
 }

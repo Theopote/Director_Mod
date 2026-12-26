@@ -1098,11 +1098,12 @@ class ActorGroupTimelineCommandServiceTest {
     }
 
     @Test
-    void actorGroupTimelineFoldersCollapseHidesNonAnchorMembers() {
+    void actorGroupTimelineFoldersDefaultCompoundRowAndDrillInIsolation() {
         var model = new TimelineModel(new TimelineViewportState());
         UUID a = UUID.randomUUID();
         UUID b = UUID.randomUUID();
         UUID c = UUID.randomUUID();
+        UUID outsider = UUID.randomUUID();
         var group = new ActorGroup("Dancers");
         group.addActor(a);
         group.addActor(b);
@@ -1112,27 +1113,87 @@ class ActorGroupTimelineCommandServiceTest {
         var tA = createActorTimelineTrack("A", createActorTrackPayload(a));
         var tB = createActorTimelineTrack("B", createActorTrackPayload(b));
         var tC = createActorTimelineTrack("C", createActorTrackPayload(c));
+        var tOut = createActorTimelineTrack("Outsider", createActorTrackPayload(outsider));
         model.addTrack(tA);
         model.addTrack(tB);
         model.addTrack(tC);
+        model.addTrack(tOut);
 
         var folders = new com.director.ui.timeline.render.ActorGroupTimelineFolders();
+        // Main Timeline (default): group collapses to 1 compound row; outsider stays normal
         folders.prepare(model);
-        assertFalse(folders.isCollapsedGroupAnchor(tA));
-        assertFalse(folders.isHiddenByCollapsedGroup(tB));
-        assertFalse(folders.isHiddenByCollapsedGroup(tC));
+        assertFalse(folders.isInGroupIsolation());
+        assertTrue(folders.isCompoundGroupAnchor(tA));
+        assertFalse(folders.isTrackHidden(tA));
+        assertTrue(folders.isTrackHidden(tB));
+        assertTrue(folders.isTrackHidden(tC));
+        assertFalse(folders.isTrackHidden(tOut));
 
-        folders.toggleCollapsed(group.getGroupId());
+        // Drill-In Isolation: only group members are visible as normal tracks; outsider is hidden
+        folders.enterGroup(group.getGroupId());
         folders.prepare(model);
-        assertTrue(folders.isCollapsedGroupAnchor(tA));
-        assertFalse(folders.isHiddenByCollapsedGroup(tA));
-        assertTrue(folders.isHiddenByCollapsedGroup(tB));
-        assertTrue(folders.isHiddenByCollapsedGroup(tC));
+        assertTrue(folders.isInGroupIsolation());
+        assertFalse(folders.isCompoundGroupAnchor(tA));
+        assertFalse(folders.isTrackHidden(tA));
+        assertFalse(folders.isTrackHidden(tB));
+        assertFalse(folders.isTrackHidden(tC));
+        assertTrue(folders.isTrackHidden(tOut));
 
-        folders.toggleCollapsed(group.getGroupId());
+        // Exit isolation returns to Main Timeline compound row
+        folders.exitGroup();
         folders.prepare(model);
-        assertFalse(folders.isCollapsedGroupAnchor(tA));
-        assertFalse(folders.isHiddenByCollapsedGroup(tB));
+        assertFalse(folders.isInGroupIsolation());
+        assertTrue(folders.isCompoundGroupAnchor(tA));
+        assertTrue(folders.isTrackHidden(tB));
+        assertFalse(folders.isTrackHidden(tOut));
+    }
+
+    @Test
+    void actorGroupGizmoRotateAndAtomicCommitUndoCleanly() {
+        // Verify Minecraft yaw rotation (+90° maps +Z forward to -X)
+        var rotated = ActorGroupGizmoController.rotateOffsetXZ(new net.minecraft.util.math.Vec3d(0, 1.5, 2.0), 90.0);
+        assertEquals(-2.0, rotated.x, 1e-4);
+        assertEquals(1.5, rotated.y, 1e-4);
+        assertEquals(0.0, rotated.z, 1e-4);
+
+        var model = new TimelineModel(new TimelineViewportState());
+        var history = new com.director.ui.timeline.commands.TimelineCommandHistory();
+        com.director.ui.timeline.commands.TimelineCommandBridge.bind(history);
+
+        UUID a = UUID.randomUUID();
+        UUID b = UUID.randomUUID();
+        var tA = createActorTimelineTrack("A", createActorTrackPayload(a));
+        var tB = createActorTimelineTrack("B", createActorTrackPayload(b));
+        var sA = new EntitySpawnClip("SpawnA", 0f, 5f);
+        sA.setPosition(10f, 64f, 10f);
+        sA.setYawDeg(0f);
+        var sB = new EntitySpawnClip("SpawnB", 0f, 5f);
+        sB.setPosition(12f, 64f, 10f);
+        sB.setYawDeg(0f);
+        tA.getActorTrackPayload().addClip(sA);
+        tA.addClip(new com.director.timeline.model.entity.EntityTimelineClip(sA, 0xFFFFFFFF));
+        tB.getActorTrackPayload().addClip(sB);
+        tB.addClip(new com.director.timeline.model.entity.EntityTimelineClip(sB, 0xFFFFFFFF));
+        model.addTrack(tA);
+        model.addTrack(tB);
+
+        var transforms = List.of(
+                new ActorGroupGizmoController.MemberTransform(a, tA, sA,
+                        new Vector3f(10f, 64f, 10f), 0f, new Vector3f(15f, 65f, 12f), 45f),
+                new ActorGroupGizmoController.MemberTransform(b, tB, sB,
+                        new Vector3f(12f, 64f, 10f), 0f, new Vector3f(17f, 65f, 12f), 45f)
+        );
+        assertEquals(2, ActorGroupGizmoController.commitGroupTransform(model, transforms, "Move actor group"));
+        assertEquals(15f, sA.getPosition().x, 1e-4f);
+        assertEquals(45f, sA.getYawDeg(), 1e-4f);
+        assertEquals(17f, sB.getPosition().x, 1e-4f);
+
+        // Single undo restores both members atomically
+        assertTrue(history.undo());
+        assertEquals(10f, sA.getPosition().x, 1e-4f);
+        assertEquals(0f, sA.getYawDeg(), 1e-4f);
+        assertEquals(12f, sB.getPosition().x, 1e-4f);
+        assertEquals(0f, sB.getYawDeg(), 1e-4f);
     }
 }
 

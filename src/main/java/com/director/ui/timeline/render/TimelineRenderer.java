@@ -1063,11 +1063,11 @@ public class TimelineRenderer {
             }
         }
         var layout = actorBoneRows.prepare(model, track -> {
-            if (actorGroupFolders.isHiddenByCollapsedGroup(track)) return 0.0;
-            if (actorGroupFolders.isCollapsedGroupAnchor(track)) return TRACK_HEIGHT;
+            if (actorGroupFolders.isTrackHidden(track)) return 0.0;
+            if (actorGroupFolders.isCompoundGroupAnchor(track)) return TRACK_HEIGHT;
             if (actorHeightSteps.getOrDefault(track, 0) == 0) return TRACK_HEIGHT;
             return expandedActorTrackHeight(track);
-        }, actorGroupFolders::isCollapsedGroupAnchor, TRACK_GAP);
+        }, actorGroupFolders::isCompoundGroupAnchor, TRACK_GAP);
         math.setRowLayout(layout);
         return layout.totalHeight();
     }
@@ -1371,8 +1371,8 @@ public class TimelineRenderer {
                 if (headerHeight <= 0f) {
                     continue;
                 }
-                if (actorGroupFolders.isCollapsedGroupAnchor(track)) {
-                    actorGroupFolders.renderCollapsedGroupRow(
+                if (actorGroupFolders.isCompoundGroupAnchor(track)) {
+                    actorGroupFolders.renderCompoundGroupRow(
                             drawList, model, math, track, winX, contentX, contentW, trackY, headerHeight);
                     continue;
                 }
@@ -1380,7 +1380,7 @@ public class TimelineRenderer {
                 // 使用 TimelineTrackRenderer 渲染轨道
                 trackRenderer.renderTrack(drawList, track, idx, winX, contentX, trackY, contentW,
                         actorBoneRows.supports(track), headerHeight, isActorRowExpanded(track));
-                actorGroupFolders.renderExpandedMemberDecor(drawList, track, winX, labelWidth, trackY, headerHeight);
+                actorGroupFolders.renderIsolatedMemberRail(drawList, track, winX, trackY, headerHeight);
                 if (track.getType() == TrackType.ACTOR && isActorHeaderExpanded(headerHeight))
                     renderActorHeaderBands(drawList, track, winX, contentX, contentX + contentW, trackY, headerHeight);
                 actorBoneRows.render(drawList, track, winX, contentX, contentX + contentW, trackY, headerHeight, TRACK_GAP, math);
