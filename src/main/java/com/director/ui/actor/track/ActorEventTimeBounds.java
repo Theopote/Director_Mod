@@ -1,5 +1,6 @@
 package com.director.ui.actor.track;
 
+import com.director.timeline.layout.TimelineClipLayoutResolver;
 import com.director.timeline.model.TimelineClip;
 import com.director.timeline.model.TimelineTrack;
 import com.director.timeline.model.TrackType;
@@ -17,8 +18,12 @@ import java.util.List;
  * Single source of truth for actor sound-event ({@link EntityActionClip.ActionType#PLAY_SOUND})
  * time constraints relative to the actor's active {@link EntitySpawnClip} intervals.
  *
- * <p>Shared by clip authoring, property-panel editing, timeline dragging, and timeline
- * move/resize commands so all entry points enforce identical Spawn presence rules.</p>
+ * <p><b>Instantaneous trigger semantics</b>: independent sound events fire at {@code startTime}
+ * whenever {@code startTime} lies inside at least one active (non-muted) Spawn clip
+ * {@code [spawn.getStartTime(), spawn.getEndTime()]} (both endpoints inclusive), matching
+ * {@link ActorTrack#findSpawnClipAt(float)} and
+ * {@link com.director.timeline.playback.entity.ActorEventSources#present(ActorTrack, float)}.
+ * The audible tail or visual clip width does not need to remain inside the Spawn.</p>
  */
 public final class ActorEventTimeBounds {
     public static final float MIN_SOUND_DURATION_SECONDS = 0.05f;
@@ -48,7 +53,8 @@ public final class ActorEventTimeBounds {
     }
 
     /**
-     * Whether {@code triggerTime} falls inside at least one active Spawn on {@code payload}.
+     * Whether {@code triggerTime} falls inside at least one active Spawn on {@code payload}
+     * (inclusive of Spawn start and end endpoints, matching {@link ActorTrack#findSpawnClipAt}).
      * Unbound actor tracks (no actorRef) are treated as unrestricted isolated assets, matching
      * {@link com.director.timeline.playback.entity.ActorEventSources#present}.
      */
@@ -93,21 +99,121 @@ public final class ActorEventTimeBounds {
     }
 
     /**
-     * Clamps a candidate sound-event start time into the covering or nearest active Spawn
-     * (supporting multi-Spawn tracks without locking the event to its creation Spawn).
-     * Returns {@code Float.NaN} if no active Spawn exists.
+     * Clamps a candidate instantaneous trigger time into the covering or nearest active Spawn
+     * {@code [spawnStart, spawnEnd]} (inclusive). Returns {@code Float.NaN} when no active Spawn
+     * exists on {@code payload}.
      */
-    public static float clampToNearestSpawn(ActorTrack payload, float candidateStart, float duration) {
+    public static float clampTriggerTimeToNearestSpawn(ActorTrack payload, float candidateStart) {
+        if (!Float.isFinite(candidateStart)) return Float.NaN;
         EntitySpawnClip target = findCoveringOrNearestSpawn(payload, candidateStart);
         if (target == null) return Float.NaN;
-        float len = Float.isFinite(duration) && duration > 0f ? duration : MIN_SOUND_DURATION_SECONDS;
-        float maxStart = Math.max(target.getStartTime(), target.getEndTime() - len);
-        // If the sound clip is longer than the Spawn, clamping trigger time into [spawnStart, spawnEnd]
-        // still guarantees startTime is inside the Spawn so ActorEventSources fires it.
-        if (maxStart < target.getStartTime()) {
-            return target.getStartTime();
+        float lo = Math.max(0f, target.getStartTime());
+        float hi = Math.max(lo, target.getEndTime());
+        return Math.clamp(candidateStart, lo, hi);
+    }
+
+    /**
+     * Resolves a legal left-edge resize start time for a sound event by intersecting each active
+     * Spawn with {@code [minAllowedStart, maxAllowedStart]} and picking the closest legal value
+     * to {@code candidateStart}. Never throws when a Spawn does not overlap the legal resize range;
+     * returns {@code Float.NaN} if no active Spawn has a non-empty legal intersection.
+     */
+    public static float resolveSoundResizeStart(
+            ActorTrack payload,
+            float candidateStart,
+            float minAllowedStart,
+            float maxAllowedStart) {
+        if (!Float.isFinite(candidateStart) || !Float.isFinite(minAllowedStart)
+                || !Float.isFinite(maxAllowedStart) || minAllowedStart > maxAllowedStart) {
+            return Float.NaN;
         }
-        return Math.clamp(candidateStart, target.getStartTime(), target.getEndTime());
+        if (payload == null || payload.getActorRef() == null) {
+            return Math.clamp(candidateStart, Math.max(0f, minAllowedStart), maxAllowedStart);
+        }
+        float best = Float.NaN;
+        float bestDist = Float.POSITIVE_INFINITY;
+        for (EntitySpawnClip spawn : activeSpawns(payload)) {
+            float lo = Math.max(Math.max(0f, minAllowedStart), spawn.getStartTime());
+            float hi = Math.min(maxAllowedStart, spawn.getEndTime());
+            if (lo > hi) continue;
+            float clamped = Math.clamp(candidateStart, lo, hi);
+            float dist = Math.abs(clamped - candidateStart);
+            if (dist < bestDist) {
+                bestDist = dist;
+                best = clamped;
+            }
+        }
+        return best;
+    }
+
+    /**
+     * Resolves a dragged sound event's start time so it simultaneously satisfies:
+     * <ol>
+     *   <li>Active Spawn trigger-time constraint ({@code [spawnStart, spawnEnd]} inclusive)</li>
+     *   <li>Track non-overlap intervals ({@code occupied} sorted by start)</li>
+     *   <li>Minimum timeline time ({@code minTime >= 0})</li>
+     * </ol>
+     * Returns {@code Float.NaN} when no legal position exists (e.g. zero active Spawns or every
+     * Spawn is fully blocked by occupied intervals).
+     */
+    public static float resolveSoundDragStart(
+            ActorTrack payload,
+            List<TimelineClipLayoutResolver.Interval> occupied,
+            float candidateStart,
+            float length,
+            float minTime) {
+        if (!Float.isFinite(candidateStart) || !Float.isFinite(minTime)) return Float.NaN;
+        float effectiveMin = Math.max(0f, minTime);
+        float effectiveLen = Float.isFinite(length) && length > 0f ? length : 0f;
+        List<TimelineClipLayoutResolver.Interval> occ = occupied == null ? List.of() : occupied;
+
+        if (payload == null || payload.getActorRef() == null) {
+            return TimelineClipLayoutResolver.resolveNearestStartSorted(occ, candidateStart, effectiveLen, effectiveMin);
+        }
+
+        float best = Float.NaN;
+        float bestDist = Float.POSITIVE_INFINITY;
+        for (EntitySpawnClip spawn : activeSpawns(payload)) {
+            float spawnLo = Math.max(effectiveMin, spawn.getStartTime());
+            float spawnHi = spawn.getEndTime();
+            if (spawnLo > spawnHi) continue;
+
+            if (occ.isEmpty() || effectiveLen <= 0f) {
+                float clamped = Math.clamp(candidateStart, spawnLo, spawnHi);
+                float dist = Math.abs(clamped - candidateStart);
+                if (dist < bestDist) {
+                    bestDist = dist;
+                    best = clamped;
+                }
+                continue;
+            }
+
+            // Carve out blocked start ranges (interval.start - len, interval.end) from [spawnLo, spawnHi]
+            float freeLo = spawnLo;
+            for (TimelineClipLayoutResolver.Interval interval : occ) {
+                if (interval.end() <= freeLo) continue;
+                float freeHi = Math.min(spawnHi, interval.start() - effectiveLen);
+                if (freeHi >= freeLo) {
+                    float clamped = Math.clamp(candidateStart, freeLo, freeHi);
+                    float dist = Math.abs(clamped - candidateStart);
+                    if (dist < bestDist) {
+                        bestDist = dist;
+                        best = clamped;
+                    }
+                }
+                freeLo = Math.max(freeLo, interval.end());
+                if (freeLo > spawnHi) break;
+            }
+            if (freeLo <= spawnHi) {
+                float clamped = Math.clamp(candidateStart, freeLo, spawnHi);
+                float dist = Math.abs(clamped - candidateStart);
+                if (dist < bestDist) {
+                    bestDist = dist;
+                    best = clamped;
+                }
+            }
+        }
+        return best;
     }
 
     /** Resolves the ActorTrack payload from a TimelineTrack, or null if not an actor track. */

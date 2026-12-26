@@ -191,7 +191,7 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
                     float duration = Math.max(com.director.ui.actor.track.ActorEventTimeBounds.MIN_SOUND_DURATION_SECONDS,
                             clip.getEndTime() - clip.getStartTime());
                     float snapped = com.director.ui.actor.track.ActorEventTimeBounds
-                            .clampToNearestSpawn(actorPayload, source.getStartTime(), duration);
+                            .clampTriggerTimeToNearestSpawn(actorPayload, source.getStartTime());
                     if (Float.isFinite(snapped)) {
                         clip.setTimeRange(snapped, snapped + duration);
                         discreteEdit = true;
@@ -285,8 +285,7 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
                 for (var candidate : EntityActionClip.ActionType.values()) {
                     if (!PropEventParameters.supports(candidate)) continue;
                     if (ImGui.selectable(tr("type_" + candidate.name()), candidate == clip.getActionType())) {
-                        clip.setActionType(candidate);
-                        clip.setParams(PropEventParameters.sanitizeForTypeSwitch(candidate, clip.getParams()));
+                        switchPropType(clip, candidate, params);
                         discreteEdit = true;
                     }
                 }
@@ -590,5 +589,25 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
 
     private float value(Map<String, Object> params, String key, float fallback) {
         return params.get(key) instanceof Number number ? number.floatValue() : fallback;
+    }
+
+    /**
+     * Switches a prop event draft to {@code nextType} and synchronizes the authoritative
+     * {@code params} map in place so stale fields from the previous prop type can never be
+     * written back onto {@code draft}.
+     */
+    public static void switchPropType(EntityActionClip draft, EntityActionClip.ActionType nextType,
+                                      Map<String, Object> authoritativeParams) {
+        Objects.requireNonNull(draft, "draft");
+        Objects.requireNonNull(nextType, "nextType");
+        Objects.requireNonNull(authoritativeParams, "authoritativeParams");
+        if (!PropEventParameters.supports(nextType)) {
+            throw new IllegalArgumentException("目标类型不是合法的道具事件: " + nextType);
+        }
+        var sanitized = PropEventParameters.sanitizeForTypeSwitch(nextType, authoritativeParams);
+        draft.setActionType(nextType);
+        draft.setParams(sanitized);
+        authoritativeParams.clear();
+        authoritativeParams.putAll(sanitized);
     }
 }

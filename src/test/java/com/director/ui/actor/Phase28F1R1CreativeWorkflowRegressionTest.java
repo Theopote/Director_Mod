@@ -176,7 +176,7 @@ class Phase28F1R1CreativeWorkflowRegressionTest {
         assertEquals(12.0f, sound.getStartTime(), 1e-4f);
 
         // Drag clamp helper snaps a gap candidate near Spawn2 into Spawn2 instead of locking to Spawn1
-        float clampedNearSpawn2 = ActorEventTimeBounds.clampToNearestSpawn(payload, 9.2f, 0.5f);
+        float clampedNearSpawn2 = ActorEventTimeBounds.clampTriggerTimeToNearestSpawn(payload, 9.2f);
         assertEquals(10.0f, clampedNearSpawn2, 1e-4f);
 
         history.undo();
@@ -198,7 +198,7 @@ class Phase28F1R1CreativeWorkflowRegressionTest {
                 t -> t == EntityActionClip.ActionType.PLAY_SOUND, true).isEmpty());
 
         // Snapping back into the shortened Spawn succeeds and restores playback
-        float snapped = ActorEventTimeBounds.clampToNearestSpawn(payload, sound.getStartTime(), 0.5f);
+        float snapped = ActorEventTimeBounds.clampTriggerTimeToNearestSpawn(payload, sound.getStartTime());
         assertTrue(ActorEventTimeBounds.isValidSoundTriggerTime(payload, snapped));
         var fixSession = new ActorClipPropertyEditSession(model, sound);
         ((EntityActionClip) fixSession.draft()).setTimeRange(snapped, snapped + 0.5f);

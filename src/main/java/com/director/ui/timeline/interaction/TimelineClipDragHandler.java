@@ -322,16 +322,20 @@ public final class TimelineClipDragHandler {
         }
 
         if (targetTrack != null && !isBoundAudioClip) {
-            snappedStart = TimelineClipLayoutResolver.resolveNearestStartSorted(
-                    clipIntervals(targetTrack, handle.clip), snappedStart, length, 0f);
+            var occupied = clipIntervals(targetTrack, handle.clip);
             if (com.director.ui.actor.track.ActorEventTimeBounds.isSoundEvent(handle.clip)) {
                 var actorPayload = com.director.ui.actor.track.ActorEventTimeBounds.resolveActorTrack(targetTrack);
-                float clamped = com.director.ui.actor.track.ActorEventTimeBounds
-                        .clampToNearestSpawn(actorPayload, snappedStart, length);
-                if (Float.isFinite(clamped)) {
-                    snappedStart = clamped;
+                float resolved = com.director.ui.actor.track.ActorEventTimeBounds
+                        .resolveSoundDragStart(actorPayload, occupied, snappedStart, length, 0f);
+                if (!Float.isFinite(resolved)) {
+                    // No legal position satisfies both Spawn and collision constraints: keep original position.
+                    snappedStart = start0;
+                } else {
+                    snappedStart = resolved;
                 }
             } else {
+                snappedStart = TimelineClipLayoutResolver.resolveNearestStartSorted(
+                        occupied, snappedStart, length, 0f);
                 var spawnBounds = enclosingSpawnBounds(targetTrack, handle.clip, start0, end0);
                 if (spawnBounds != null) {
                     float maxStart = Math.max(spawnBounds.getStartTime(), spawnBounds.getEndTime() - length);
@@ -464,16 +468,20 @@ public final class TimelineClipDragHandler {
             float snappedStart = Math.max(0f, Math.min(snap.snappedTime, handle.clip.getEndTime() - minLength));
             if (handle.track != null) {
                 var occupied = clipIntervals(handle.track, handle.clip);
+                float layoutMinStart = TimelineClipLayoutResolver.clampResizeStart(
+                        occupied, 0f, originalEnd, minLength, 0f);
                 snappedStart = TimelineClipLayoutResolver.clampResizeStart(
                         occupied, snappedStart, originalEnd, minLength, 0f);
                 if (com.director.ui.actor.track.ActorEventTimeBounds.isSoundEvent(handle.clip)) {
                     var actorPayload = com.director.ui.actor.track.ActorEventTimeBounds.resolveActorTrack(handle.track);
-                    var targetSpawn = com.director.ui.actor.track.ActorEventTimeBounds
-                            .findCoveringOrNearestSpawn(actorPayload, snappedStart);
-                    if (targetSpawn != null) {
-                        snappedStart = Math.clamp(snappedStart, targetSpawn.getStartTime(),
-                                Math.min(targetSpawn.getEndTime(), originalEnd - minLength));
+                    float maxAllowedStart = originalEnd - minLength;
+                    float resolved = com.director.ui.actor.track.ActorEventTimeBounds
+                            .resolveSoundResizeStart(actorPayload, snappedStart, layoutMinStart, maxAllowedStart);
+                    if (!Float.isFinite(resolved)) {
+                        // No active Spawn intersects the legal resize interval: preserve original start safely.
+                        return;
                     }
+                    snappedStart = resolved;
                 } else {
                     var spawnBounds = enclosingSpawnBounds(handle.track, handle.clip, originalStart, originalEnd);
                     if (spawnBounds != null) {
