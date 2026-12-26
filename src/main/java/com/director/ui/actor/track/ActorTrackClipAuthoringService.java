@@ -147,6 +147,125 @@ public final class ActorTrackClipAuthoringService {
         context.clearActorInterval();
     }
 
+    /**
+     * Creates a track-level {@link com.director.timeline.model.entity.ActorRelationClip} at the
+     * playhead (auto-selecting another actor in the scene as default target when available).
+     */
+    public EntityTimelineClip createRelation(TimelineModel model, TimelineTrack timelineTrack) {
+        String blocked = creationBlockReason(model, timelineTrack);
+        if (blocked != null) return refuse(blocked);
+        if (!Float.isFinite(model.getCurrentTime())) return refuse(REFUSE_BAD_TIME);
+        float start = Math.max(0.0f, model.getCurrentTime());
+        float end = start + DEFAULT_DURATION_SECONDS;
+        EntitySpawnClip spawn = activeSpawnAtPlayhead(model, timelineTrack);
+        if (spawn != null && spawn.getEndTime() > start + 0.1f) {
+            end = Math.min(end, spawn.getEndTime());
+        }
+        var clip = new com.director.timeline.model.entity.ActorRelationClip(
+                com.director.i18n.TimelinePropertyAdapterI18n.tr(DirectorLang.Timeline.DefaultNames.ACTOR_RELATION),
+                start, end);
+        ActorTrack payload = timelineTrack.getActorTrackPayload();
+        java.util.UUID selfId = payload == null || payload.getActorRef() == null ? null : payload.getActorRef().getActorId();
+        for (var candidate : com.director.actor.ActorRegistryManager.getInstance().getAllActors()) {
+            if (selfId == null || !selfId.equals(candidate.getActorId())) {
+                clip.setTargetActorId(candidate.getActorId());
+                break;
+            }
+        }
+        TimelineCommandBridge.execute(new AddEntityClipCommand(model, timelineTrack, clip));
+        var wrapper = clip.getTimelineClip();
+        if (wrapper == null || !timelineTrack.getClips().contains(wrapper)) return refuse(REFUSE_REJECTED);
+        model.selectItem(wrapper, false);
+        lastCreatedInterval = clip;
+        lastRefusal = null;
+        return wrapper;
+    }
+
+    /**
+     * Generates a synchronized pair of {@code DETACH_PROP} + {@code ATTACH_PROP} events at the
+     * midpoint of a {@code PASS_OBJECT} relation clip in a single undoable transaction.
+     *
+     * @param targetToSelf true: target actor hands prop to this clip's owner; false: owner hands prop to target actor
+     * @return true if both tracks were found and the handoff events were created
+     */
+    public boolean createPassObjectHandoff(TimelineModel model,
+                                           com.director.timeline.model.entity.ActorRelationClip relation,
+                                           String propId,
+                                           com.director.actor.prop.ActorPropSlot slot,
+                                           boolean targetToSelf) {
+        if (model == null || relation == null || relation.getTargetActorId() == null
+                || propId == null || propId.isBlank() || slot == null) {
+            refuse(REFUSE_BAD_VALUES);
+            return false;
+        }
+        var wrapper = relation.getTimelineClip();
+        TimelineTrack selfTrack = wrapper == null ? null : wrapper.getParentTrack();
+        if (selfTrack == null || !model.getAllTracks().contains(selfTrack)) {
+            refuse(REFUSE_NO_TRACK);
+            return false;
+        }
+        float handoffTime = (relation.getStartTime() + relation.getEndTime()) * 0.5f;
+        TimelineTrack targetTrack = com.director.timeline.actor.ActorTrackOwnership.resolveOwnerTrack(
+                model.getAllTracks(), relation.getTargetActorId(), handoffTime);
+        if (targetTrack == null) {
+            for (TimelineTrack candidate : model.getAllTracks()) {
+                if (candidate.getType() == TrackType.ACTOR && candidate.getActorTrackPayload() != null
+                        && candidate.getActorTrackPayload().getActorRef() != null
+                        && relation.getTargetActorId().equals(candidate.getActorTrackPayload().getActorRef().getActorId())) {
+                    targetTrack = candidate;
+                    break;
+                }
+            }
+        }
+        if (targetTrack == null || targetTrack == selfTrack || selfTrack.isLocked() || targetTrack.isLocked()) {
+            refuse(REFUSE_NO_TRACK);
+            return false;
+        }
+        TimelineTrack giverTrack = targetToSelf ? targetTrack : selfTrack;
+        TimelineTrack receiverTrack = targetToSelf ? selfTrack : targetTrack;
+        ActorTrack giverPayload = giverTrack.getActorTrackPayload();
+        ActorTrack receiverPayload = receiverTrack.getActorTrackPayload();
+        if (giverPayload == null || receiverPayload == null) {
+            refuse(REFUSE_NO_TRACK);
+            return false;
+        }
+
+        float eventEnd = Math.max(handoffTime + MIN_PROP_EVENT_DURATION_SECONDS,
+                Math.min(handoffTime + 0.25f, relation.getEndTime()));
+        EntityActionClip detach = new EntityActionClip(propEventClipName(EntityActionClip.ActionType.DETACH_PROP),
+                handoffTime, eventEnd);
+        detach.setActionType(EntityActionClip.ActionType.DETACH_PROP);
+        detach.setParams(java.util.Map.of("slot", slot.name()));
+
+        EntityActionClip attach = new EntityActionClip(propEventClipName(EntityActionClip.ActionType.ATTACH_PROP),
+                handoffTime, eventEnd);
+        attach.setActionType(EntityActionClip.ActionType.ATTACH_PROP);
+        var attachParams = new java.util.LinkedHashMap<String, Object>();
+        attachParams.put("slot", slot.name());
+        attachParams.put("propId", propId);
+        var descriptor = com.director.actor.prop.PropRegistry.getInstance().get(propId).orElse(null);
+        com.director.actor.prop.PropHoldDefaults.applyForced(attachParams, slot, descriptor);
+        attach.setParams(attachParams);
+
+        EntityTimelineClip detachWrapper = new EntityTimelineClip(detach, giverPayload.getColorRgba());
+        EntityTimelineClip attachWrapper = new EntityTimelineClip(attach, receiverPayload.getColorRgba());
+        TimelineCommandBridge.execute(new StateChangeCommand(model, "Generate PASS_OBJECT prop handoff",
+                () -> {
+                    giverTrack.removeClip(detachWrapper);
+                    giverPayload.removeClip(detach.getId());
+                    receiverTrack.removeClip(attachWrapper);
+                    receiverPayload.removeClip(attach.getId());
+                },
+                () -> {
+                    giverPayload.addClip(detach);
+                    giverTrack.addClip(detachWrapper);
+                    receiverPayload.addClip(attach);
+                    receiverTrack.addClip(attachWrapper);
+                }));
+        lastRefusal = null;
+        return true;
+    }
+
     private EntityTimelineClip refuse(String key) {
         lastRefusal = key;
         lastCreatedInterval = null;

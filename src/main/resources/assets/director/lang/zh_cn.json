@@ -3834,5 +3834,16 @@
   "gui.director.actor.prop_event.hold_preset_TWO_HAND_CARRY": "双手胸前抱重物",
   "gui.director.actor.prop_event.hold_preset_BACK_DIAGONAL": "背部斜挂武器",
   "gui.director.actor.prop_event.hold_preset_PALM_JUGGLE": "掌心托物（杂耍/抛接）",
-  "gui.director.actor.prop_event.hold_preset_HEAD_WORN": "原版头戴"
+  "gui.director.actor.prop_event.hold_preset_HEAD_WORN": "原版头戴",
+  "gui.director.actor.track.create_relation": "演员关系",
+  "gui.director.actor.track.create_relation_tip": "在播放头添加演员关系片段（跟随、面对面、相对位置、环绕、镜像动作、道具交接）",
+  "gui.director.actor.track.create_prop_event": "装备道具",
+  "gui.director.actor.track.create_prop_event_tip": "在播放头添加装备道具事件片段",
+  "gui.director.properties.adapter.actor.relation.pass_section": "道具交接事件",
+  "gui.director.properties.adapter.actor.relation.pass_prop": "交接道具",
+  "gui.director.properties.adapter.actor.relation.pass_slot": "交接槽位",
+  "gui.director.properties.adapter.actor.relation.pass_target_to_self": "目标 → 当前",
+  "gui.director.properties.adapter.actor.relation.pass_self_to_target": "当前 → 目标",
+  "gui.director.properties.adapter.actor.relation.pass_created": "已在片段中点生成双轨同步交接事件（可撤销）。",
+  "gui.director.properties.adapter.actor.relation.pass_failed": "生成失败：请确认双方演员轨道均已存在且未锁定。"
 }

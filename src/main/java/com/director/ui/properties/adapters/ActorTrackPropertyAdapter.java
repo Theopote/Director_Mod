@@ -130,6 +130,43 @@ public final class ActorTrackPropertyAdapter implements IPropertyAdapter<Timelin
         if (Card.begin("actorTrack.create.interaction", ActorPropertyAdapterI18n.tr("gui.director.actor.track.category_interaction"))) {
             ImGui.beginDisabled(blocked != null);
             renderActorClipButton(track, ActorTrackClipKind.LOOK_AT_CAMERA);
+            if (ImGui.beginTable("##actorTrackInterGrid", 2, imgui.flag.ImGuiTableFlags.SizingStretchSame)) {
+                ImGui.tableNextColumn();
+                if (ImGui.button(ActorPropertyAdapterI18n.tr("gui.director.actor.track.create_relation") + "##actorTrackRelation", -1f, 0f)) {
+                    var created = service.createRelation(model, track);
+                    if (created != null) {
+                        createNotice.clear();
+                        model.selectItem(created, false);
+                        if (com.director.core.DirectorServices.isInitialized()
+                                && created.getEntityClip() != null) {
+                            com.director.core.DirectorServices.get().uiSelection().selectClip(created.getEntityClip());
+                        }
+                    } else {
+                        createNotice.show(track, InlineNotice.Level.WARNING, refusalText(service.lastRefusal()));
+                    }
+                }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip(ActorPropertyAdapterI18n.tr("gui.director.actor.track.create_relation_tip"));
+                }
+                ImGui.tableNextColumn();
+                if (ImGui.button(ActorPropertyAdapterI18n.tr("gui.director.actor.track.create_prop_event") + "##actorTrackProp", -1f, 0f)) {
+                    var created = service.createPropEvent(model, track, com.director.timeline.model.entity.EntityActionClip.ActionType.ATTACH_PROP);
+                    if (created != null) {
+                        createNotice.clear();
+                        model.selectItem(created, false);
+                        if (com.director.core.DirectorServices.isInitialized()
+                                && created.getEntityClip() != null) {
+                            com.director.core.DirectorServices.get().uiSelection().selectClip(created.getEntityClip());
+                        }
+                    } else {
+                        createNotice.show(track, InlineNotice.Level.WARNING, refusalText(service.lastRefusal()));
+                    }
+                }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip(ActorPropertyAdapterI18n.tr("gui.director.actor.track.create_prop_event_tip"));
+                }
+                ImGui.endTable();
+            }
             ImGui.endDisabled();
         }
         Card.end();

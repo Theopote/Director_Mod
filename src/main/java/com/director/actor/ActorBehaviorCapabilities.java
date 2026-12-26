@@ -16,7 +16,6 @@ public final class ActorBehaviorCapabilities {
                     .map(com.director.actor.rig.skeleton.HumanoidTopology::matches).orElse(false);
     }
     public static boolean supportsRelation(ActorRelationClip.RelationType type) {
-        return type == ActorRelationClip.RelationType.FACE_TO_FACE || type == ActorRelationClip.RelationType.FOLLOW
-                || type == ActorRelationClip.RelationType.CIRCLE_AROUND || type == ActorRelationClip.RelationType.RELATIVE_POSITION;
+        return type != null;
     }
 }

@@ -381,7 +381,7 @@ class Phase28D4MultiActorCoordinationTest {
         UUID a = UUID.randomUUID(), b = UUID.randomUUID();
         var s = baseAt(10, 0);
         s.relationEnabled = true;
-        s.relationType = "MIRROR";
+        s.relationType = "UNKNOWN_RELATION";
         s.relationTargetActorId = b;
         s.relationDistance = 2;
         var messages = new ArrayList<String>();

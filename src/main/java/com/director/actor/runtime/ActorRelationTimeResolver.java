@@ -60,12 +60,12 @@ public final class ActorRelationTimeResolver {
             if (target.visibility<=.01f) { sample.visibility=0; sample.speed=0; return; }
             float yaw=worldLookYaw(target);
             double angle = switch (type) {
-                case FACE_TO_FACE -> yaw;
+                case FACE_TO_FACE, PASS_OBJECT -> yaw;
+                case MIRROR -> yaw + sample.relationAngle;
                 case FOLLOW -> yaw + 180d;
                 case RELATIVE_POSITION -> sample.relationAngle;
                 case CIRCLE_AROUND -> sample.relationAngle
                         + (double) sample.relationAngularSpeed * sample.relationLocalTime;
-                default -> Double.NaN;
             };
             if (!Double.isFinite(angle)) {
                 diagnostic.accept(actor, "关系类型缺少位置解析实现：" + type);
@@ -82,16 +82,21 @@ public final class ActorRelationTimeResolver {
             if (position==null || !position.isFinite()) { sample.visibility=0; sample.speed=0; return; }
             sample.position.set(position);
             sample.rootControl = EntitySample.RootControl.RELATION;
-            // Relation owns root placement: inherit target speed for visual gait; follower route
-            // distance-phase must not drive joints while rootControl is RELATION (see ActorRouteGait).
-            sample.speed = Float.isFinite(target.speed) ? Math.max(0f, target.speed) : 0f;
+            // Relation owns root placement: inherit target speed for visual gait; for CIRCLE_AROUND
+            // include orbital linear speed so actors walk naturally around a stationary target.
+            float inheritedSpeed = Float.isFinite(target.speed) ? Math.max(0f, target.speed) : 0f;
+            if (type == ActorRelationClip.RelationType.CIRCLE_AROUND) {
+                float orbitalSpeed = Math.abs((float) Math.toRadians(sample.relationAngularSpeed)) * sample.relationDistance;
+                sample.speed = (float) Math.hypot(inheritedSpeed, orbitalSpeed);
+            } else {
+                sample.speed = inheritedSpeed;
+            }
             sample.rotation.x = switch (type) {
                 case FOLLOW -> yaw;
-                case FACE_TO_FACE -> yaw + 180f;
+                case FACE_TO_FACE, MIRROR, PASS_OBJECT -> yaw + 180f;
                 case RELATIVE_POSITION -> target.rotation.x;
                 case CIRCLE_AROUND -> sample.relationAngularSpeed == 0 ? sample.rotation.x
                         : (float) (angle % 360d) + (sample.relationAngularSpeed < 0 ? -90f : 90f);
-                default -> sample.rotation.x;
             };
             sample.rotation.x = (sample.rotation.x % 360f + 360f) % 360f;
             if (sample.relationMaintainLookAt && type!=ActorRelationClip.RelationType.RELATIVE_POSITION) {

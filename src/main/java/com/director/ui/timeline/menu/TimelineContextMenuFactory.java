@@ -904,11 +904,13 @@ public class TimelineContextMenuFactory {
                             }, null, block)
                             .separator()
                             .item(tr(DirectorLang.Timeline.ContextMenu.ACTOR_RELATION), () -> {
-                                float currentTime = model.getCurrentTime();
-                                ActorRelationClip clip =
-                                    new ActorRelationClip(
-                                        tr(DirectorLang.Timeline.DefaultNames.ACTOR_RELATION), currentTime, currentTime + 2.0f);
-                                addEntityClip(track, clip);
+                                var created = com.director.ui.actor.track.ActorTrackClipAuthoringService.getInstance()
+                                        .createRelation(model, track);
+                                if (created != null && com.director.core.DirectorServices.isInitialized()
+                                        && created.getEntityClip() != null) {
+                                    model.selectItem(created, false);
+                                    com.director.core.DirectorServices.get().uiSelection().selectClip(created.getEntityClip());
+                                }
                             }, null, block)
                         .end();
             }

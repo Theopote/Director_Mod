@@ -86,16 +86,20 @@ class ActorBehaviorPropertyEditSessionTest {
         assertEquals(14.5f,c.getDistance()); assertEquals(1,history.getUndoSize()); history.undo();
         assertNull(c.getTargetActorId()); assertEquals(2,c.getDistance()); history.redo(); assertEquals(target.getActorId(),c.getTargetActorId());
     }
-    @Test void selfMissingAndUnimplementedRelationshipTargetsReject() {
+    @Test void selfAndMissingRelationshipTargetsRejectWhileAllSixRelationTypesCommit() {
+        var validTarget = other();
         var c = relation(track,null,1,3); var edit = new ActorClipPropertyEditSession(model,c);
         ((ActorRelationClip)edit.draft()).setTargetActorId(actor.getActorId()); assertThrows(IllegalArgumentException.class,edit::commit);
         edit = new ActorClipPropertyEditSession(model,c); ((ActorRelationClip)edit.draft()).setTargetActorId(UUID.randomUUID());
         assertThrows(IllegalArgumentException.class,edit::commit);
-        for (var type : new ActorRelationClip.RelationType[]{ActorRelationClip.RelationType.PASS_OBJECT,ActorRelationClip.RelationType.MIRROR}) {
-            edit = new ActorClipPropertyEditSession(model,c); ((ActorRelationClip)edit.draft()).setRelationType(type);
-            assertThrows(IllegalArgumentException.class,edit::commit);
-        }
         assertNull(c.getTargetActorId()); assertEquals(0,history.getUndoSize());
+        for (var type : new ActorRelationClip.RelationType[]{ActorRelationClip.RelationType.PASS_OBJECT,ActorRelationClip.RelationType.MIRROR}) {
+            edit = new ActorClipPropertyEditSession(model,c);
+            ((ActorRelationClip)edit.draft()).setRelationType(type);
+            ((ActorRelationClip)edit.draft()).setTargetActorId(validTarget.getActorId());
+            assertTrue(edit.commit());
+            assertEquals(type, c.getRelationType());
+        }
     }
     @Test void simultaneousRelationCycleIsRejected() {
         var b = other(); var bTrack = track(b); relation(bTrack,actor.getActorId(),1,3);
@@ -134,8 +138,8 @@ class ActorBehaviorPropertyEditSessionTest {
         var edit = new ActorClipPropertyEditSession(model,c); ((ActorActionClip)edit.draft()).setIntensity(.5f);
         assertTrue(edit.commit()); assertEquals(.5f,c.getIntensity()); history.undo(); assertEquals(1,c.getIntensity());
     }
-    @Test void undoRestoresIgnoredLegacyRelationshipWithoutTreatingItAsRuntimeDependency() {
-        var b = other(); relation(track(b),actor.getActorId(),1,3);
+    @Test void undoRestoresMirrorRelationshipCleanlyWhenNoCycleExists() {
+        var b = other(); track(b);
         var c = relation(track,b.getActorId(),1,3); c.setRelationType(ActorRelationClip.RelationType.MIRROR);
         var edit = new ActorClipPropertyEditSession(model,c); var draft = (ActorRelationClip)edit.draft();
         draft.setRelationType(ActorRelationClip.RelationType.FOLLOW); draft.setTargetActorId(null); assertTrue(edit.commit());

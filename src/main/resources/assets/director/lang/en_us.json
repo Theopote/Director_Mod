@@ -3834,5 +3834,16 @@
   "gui.director.actor.prop_event.hold_preset_TWO_HAND_CARRY": "Two-hand chest carry (heavy box)",
   "gui.director.actor.prop_event.hold_preset_BACK_DIAGONAL": "Diagonal back sling",
   "gui.director.actor.prop_event.hold_preset_PALM_JUGGLE": "Palm-centered (juggling / toss)",
-  "gui.director.actor.prop_event.hold_preset_HEAD_WORN": "Vanilla head-worn"
+  "gui.director.actor.prop_event.hold_preset_HEAD_WORN": "Vanilla head-worn",
+  "gui.director.actor.track.create_relation": "Actor Relation",
+  "gui.director.actor.track.create_relation_tip": "Add an Actor Relation clip at the playhead (Follow, Face-to-Face, Relative, Circle, Mirror, Pass Object)",
+  "gui.director.actor.track.create_prop_event": "Attach Prop",
+  "gui.director.actor.track.create_prop_event_tip": "Add an Attach Prop event clip at the playhead",
+  "gui.director.properties.adapter.actor.relation.pass_section": "Prop Handoff Events",
+  "gui.director.properties.adapter.actor.relation.pass_prop": "Handoff Prop",
+  "gui.director.properties.adapter.actor.relation.pass_slot": "Handoff Slot",
+  "gui.director.properties.adapter.actor.relation.pass_target_to_self": "Target → Self",
+  "gui.director.properties.adapter.actor.relation.pass_self_to_target": "Self → Target",
+  "gui.director.properties.adapter.actor.relation.pass_created": "Generated synchronized handoff events at clip midpoint (undoable).",
+  "gui.director.properties.adapter.actor.relation.pass_failed": "Failed: ensure both actor tracks exist and are unlocked."
 }

@@ -31,6 +31,9 @@ public final class ActorRelationClipPropertyAdapter implements IPropertyAdapter<
     private ActorRegistry recentTargetsRegistry;
     private TimelineModel recentTargetsModel;
     private long recentTargetsProjectRevision;
+    private String handoffPropId = "iron_sword";
+    private com.director.actor.prop.ActorPropSlot handoffSlot = com.director.actor.prop.ActorPropSlot.MAIN_HAND;
+    private String handoffFeedback = "";
 
     @Override
     public Class<ActorRelationClip> getTargetType() {
@@ -88,16 +91,12 @@ public final class ActorRelationClipPropertyAdapter implements IPropertyAdapter<
             ImGui.textWrapped(ActorPropertyAdapterI18n.tr("gui.director.actor.behavior.relation_ground_hint"));
 
             ActorRelationClip.RelationType relationType = clip.getRelationType();
-            boolean showDistance = relationType == ActorRelationClip.RelationType.FACE_TO_FACE
-                    || relationType == ActorRelationClip.RelationType.FOLLOW
-                    || relationType == ActorRelationClip.RelationType.CIRCLE_AROUND
-                    || relationType == ActorRelationClip.RelationType.RELATIVE_POSITION;
+            boolean showDistance = true;
             boolean showAngle = relationType == ActorRelationClip.RelationType.CIRCLE_AROUND
-                    || relationType == ActorRelationClip.RelationType.RELATIVE_POSITION;
-            boolean showHeight = relationType != ActorRelationClip.RelationType.PASS_OBJECT;
-            boolean showLookAt = relationType == ActorRelationClip.RelationType.FACE_TO_FACE
-                    || relationType == ActorRelationClip.RelationType.FOLLOW
-                    || relationType == ActorRelationClip.RelationType.CIRCLE_AROUND;
+                    || relationType == ActorRelationClip.RelationType.RELATIVE_POSITION
+                    || relationType == ActorRelationClip.RelationType.MIRROR;
+            boolean showHeight = true;
+            boolean showLookAt = relationType != ActorRelationClip.RelationType.RELATIVE_POSITION;
 
             ImGui.beginDisabled(!ActorBehaviorCapabilities.supportsRelation(relationType));
             if (showDistance) {
@@ -227,6 +226,55 @@ public final class ActorRelationClipPropertyAdapter implements IPropertyAdapter<
             }
         }
         Card.end();
+
+        if (clip.getRelationType() == ActorRelationClip.RelationType.PASS_OBJECT
+                && Card.begin("actor_relation_clip.section_pass_object",
+                ActorPropertyAdapterI18n.tr("gui.director.properties.adapter.actor.relation.pass_section"))) {
+            var registryProps = com.director.actor.prop.PropRegistry.getInstance();
+            var propLabel = registryProps.get(handoffPropId)
+                    .map(com.director.actor.prop.PropDescriptor::getDisplayName).orElse(handoffPropId);
+            PropertyRow.field(ActorPropertyAdapterI18n.tr("gui.director.properties.adapter.actor.relation.pass_prop"));
+            if (ImGui.beginCombo("##relationPassProp", propLabel)) {
+                for (var item : registryProps.suggest("", 32)) {
+                    if (ImGui.selectable(item.getDisplayName() + "##passProp_" + item.getId(),
+                            item.getId().equals(handoffPropId))) {
+                        handoffPropId = item.getId();
+                    }
+                }
+                ImGui.endCombo();
+            }
+            PropertyRow.field(ActorPropertyAdapterI18n.tr("gui.director.properties.adapter.actor.relation.pass_slot"));
+            if (ImGui.beginCombo("##relationPassSlot",
+                    ActorPropertyAdapterI18n.tr("gui.director.actor.prop_event.slot_" + handoffSlot.name()))) {
+                for (var s : com.director.actor.prop.ActorPropSlot.values()) {
+                    if (ImGui.selectable(
+                            ActorPropertyAdapterI18n.tr("gui.director.actor.prop_event.slot_" + s.name()) + "##passSlot_" + s.name(),
+                            s == handoffSlot)) {
+                        handoffSlot = s;
+                    }
+                }
+                ImGui.endCombo();
+            }
+            ImGui.beginDisabled(model == null || clip.getTargetActorId() == null);
+            if (ImGui.button(ActorPropertyAdapterI18n.tr("gui.director.properties.adapter.actor.relation.pass_target_to_self") + "##passT2S")) {
+                boolean ok = com.director.ui.actor.track.ActorTrackClipAuthoringService.getInstance()
+                        .createPassObjectHandoff(model, source, handoffPropId, handoffSlot, true);
+                handoffFeedback = ActorPropertyAdapterI18n.tr(ok
+                        ? "gui.director.properties.adapter.actor.relation.pass_created"
+                        : "gui.director.properties.adapter.actor.relation.pass_failed");
+            }
+            ImGui.sameLine();
+            if (ImGui.button(ActorPropertyAdapterI18n.tr("gui.director.properties.adapter.actor.relation.pass_self_to_target") + "##passS2T")) {
+                boolean ok = com.director.ui.actor.track.ActorTrackClipAuthoringService.getInstance()
+                        .createPassObjectHandoff(model, source, handoffPropId, handoffSlot, false);
+                handoffFeedback = ActorPropertyAdapterI18n.tr(ok
+                        ? "gui.director.properties.adapter.actor.relation.pass_created"
+                        : "gui.director.properties.adapter.actor.relation.pass_failed");
+            }
+            ImGui.endDisabled();
+            if (!handoffFeedback.isEmpty()) ImGui.textWrapped(handoffFeedback);
+            Card.end();
+        }
 
         com.director.ui.properties.actor.ActorRuntimeDiagnosticsUI.render(source);
         gesture.end();

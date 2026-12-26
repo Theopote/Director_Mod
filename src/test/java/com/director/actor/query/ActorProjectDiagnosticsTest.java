@@ -47,7 +47,7 @@ class ActorProjectDiagnosticsTest {
         var reasons = ActorProjectDiagnostics.scan(model, registry).stream().map(ActorProjectDiagnostics.Issue::reason).toList();
         assertTrue(reasons.contains(ActorProjectDiagnostics.Reason.MISSING_PATH));
         assertTrue(reasons.contains(ActorProjectDiagnostics.Reason.UNSUPPORTED_ACTION));
-        assertTrue(reasons.contains(ActorProjectDiagnostics.Reason.UNSUPPORTED_RELATION));
+        assertFalse(reasons.contains(ActorProjectDiagnostics.Reason.UNSUPPORTED_RELATION));
         assertNotNull(route.getSourcePathId());
     }
     @Test void checksCustomDependenciesAndMissingRelationTargets() {

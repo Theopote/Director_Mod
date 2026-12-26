@@ -1166,6 +1166,20 @@ public final class ActorRuntimeController {
             if (!spawned || actor == null || lastSample == null || ownerTrack.isMuted()) return;
             Entity entity = ActorPreviewManager.getInstance().getPreview(actor.getActorId());
             if (entity == null) return;
+            if (lastSample.relationEnabled && "MIRROR".equals(lastSample.relationType)
+                    && lastSample.relationTargetActorId != null
+                    && entity instanceof com.director.actor.preview.ActorPosePreview selfPreview
+                    && selfPreview.getFinalRigPose() != null) {
+                Entity targetEntity = ActorPreviewManager.getInstance().getPreview(lastSample.relationTargetActorId);
+                if (targetEntity instanceof com.director.actor.preview.ActorPosePreview targetPreview
+                        && targetPreview.getFinalRigPose() != null) {
+                    var mirrored = ActorRelationPoseMirror.mirrorPose(
+                            targetPreview.getFinalRigPose(), selfPreview.getFinalRigPose().rig());
+                    if (mirrored != null) {
+                        selfPreview.setFinalRigPose(mirrored);
+                    }
+                }
+            }
             if(entity instanceof com.director.actor.preview.ActorPosePreview preview && preview.getFinalRigPose()!=null) {
                 var held=ActorPropTimelineSampler.heldAt(actorTrack,timelineSource.getCurrentTime());
                 var grip=held.get(ActorPropSlot.BOTH_HANDS);

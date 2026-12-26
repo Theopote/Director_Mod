@@ -91,18 +91,52 @@ class ActorRelationTimeResolverTest {
         var s=follower(b); ActorRelationTimeResolver.resolveInto(a,s,1,(id,t)->null); assertEquals(10,s.position.x);
         var target=base(4,0); target.active=false; ActorRelationTimeResolver.resolveInto(a,s,1,(id,t)->target); assertEquals(10,s.position.x);
     }
-    @Test void unsupportedRelationReportsDiagnosticWithoutMovingActor() {
+    @Test void unknownRelationReportsDiagnosticWithoutMovingActor() {
         var messages = new ArrayList<String>();
         var sample = follower(b);
-        sample.relationType = "MIRROR";
+        sample.relationType = "UNKNOWN_RELATION";
         ActorRelationTimeResolver.resolveInto(a, sample, 1, (id, time) -> base(4, 0),
                 (id, time, value, requested) -> requested,
                 (id, message) -> messages.add(message));
         assertEquals(10, sample.position.x);
         assertEquals(1, messages.size());
     }
-    @Test void unsupportedRelationDoesNotRewritePosition() {
-        var s=follower(b); s.relationType="PASS_OBJECT"; ActorRelationTimeResolver.resolveInto(a,s,1,(id,t)->base(4,0)); assertEquals(10,s.position.x);
+    @Test void mirrorAndPassObjectPlaceActorFacingTarget() {
+        var mirror = follower(b);
+        mirror.relationType = "MIRROR";
+        ActorRelationTimeResolver.resolveInto(a, mirror, 1, (id, t) -> base(4, 0));
+        assertEquals(new Vector3f(4, 0, 2), mirror.position);
+        assertEquals(180f, mirror.rotation.x, 1e-4f);
+
+        var pass = follower(b);
+        pass.relationType = "PASS_OBJECT";
+        ActorRelationTimeResolver.resolveInto(a, pass, 1, (id, t) -> base(4, 0));
+        assertEquals(new Vector3f(4, 0, 2), pass.position);
+        assertEquals(180f, pass.rotation.x, 1e-4f);
+    }
+    @Test void circleAroundComputesOrbitalLinearSpeedForStationaryTarget() {
+        var sample = follower(b);
+        sample.relationType = "CIRCLE_AROUND";
+        sample.relationDistance = 2.0f;
+        sample.relationAngularSpeed = 90.0f; // pi/2 rad/s * 2m = pi m/s
+        sample.relationLocalTime = 1.0f;
+        ActorRelationTimeResolver.resolveInto(a, sample, 1, (id, t) -> base(0, 0));
+        assertEquals((float) Math.PI, sample.speed, 1e-3f);
+    }
+    @Test void mirrorPoseSwapsLeftAndRightLimbsAndPropHands() {
+        var rig = com.director.actor.rig.skeleton.ArticulatedPlayerRig.DEFINITION;
+        var source = new com.director.actor.rig.skeleton.RigPose(rig);
+        var raised = new org.joml.Quaternionf().rotateX(-1.0f).rotateZ(0.3f);
+        source.setLocalTransform(com.director.actor.rig.skeleton.HumanoidRig.RIGHT_ARM,
+                source.localTransform(com.director.actor.rig.skeleton.HumanoidRig.RIGHT_ARM).withRotation(raised));
+        var mirrored = ActorRelationPoseMirror.mirrorPose(source, rig);
+        assertNotNull(mirrored);
+        var leftArmRot = mirrored.localTransform(com.director.actor.rig.skeleton.HumanoidRig.LEFT_ARM).rotation();
+        var expected = ActorRelationPoseMirror.mirrorAcrossX(raised);
+        assertEquals(expected.x, leftArmRot.x, 1e-4f);
+        assertEquals(expected.y, leftArmRot.y, 1e-4f);
+        assertEquals(expected.z, leftArmRot.z, 1e-4f);
+        assertEquals(expected.w, leftArmRot.w, 1e-4f);
     }
     @Test void maintainGazeWritesWorldPointWithoutRewritingRootRotation() {
         var s=follower(b); s.relationMaintainLookAt=true; ActorRelationTimeResolver.resolveInto(a,s,1,(id,t)->base(0,0));
