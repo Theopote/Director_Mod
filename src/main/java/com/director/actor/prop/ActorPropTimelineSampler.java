@@ -118,8 +118,8 @@ public final class ActorPropTimelineSampler {
 
     private ActorPropTimelineSampler() {}
 
-    /** Package-visible cache clear for deterministic tests &amp; project-switch hygiene. */
-    static void clearThreadCache() {
+    /** Clears the current thread's compiled prop timeline cache (project/world switch &amp; tests). */
+    public static void clearThreadCache() {
         CACHE.get().clear();
     }
 

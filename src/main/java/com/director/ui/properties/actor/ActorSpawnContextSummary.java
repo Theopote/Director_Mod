@@ -74,7 +74,7 @@ public final class ActorSpawnContextSummary {
         boolean inside = Float.isFinite(currentTime)
                 && payload.findSpawnClipAt(currentTime) == source;
         Map<ActorPropSlot, ActorPropTimelineSampler.Attachment> activeHeld = inside
-                ? ActorPropTimelineSampler.heldAt(payload, currentTime)
+                ? ActorPropTimelineSampler.historicalHeldAt(payload, currentTime)
                 : Map.of();
 
         return new Summary(idx, total, List.copyOf(owned), otherCount, inside, activeHeld);

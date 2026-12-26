@@ -431,6 +431,7 @@ public final class ActorRuntimeController {
             diagnostics.clear();
             previewResources.clearEntitiesAndModels();
             previewResources.clearProps();
+            ActorPropTimelineSampler.clearThreadCache();
             LOGGER.info("[ActorRuntime] 已禁用，清空所有预览实体和道具");
         } else {
             LOGGER.info("[ActorRuntime] 已启用");
@@ -446,6 +447,7 @@ public final class ActorRuntimeController {
     public void clearPropPreviews() {
         diagnostics.clear();
         previewResources.clearProps();
+        ActorPropTimelineSampler.clearThreadCache();
     }
 
     public boolean isEnabled() {

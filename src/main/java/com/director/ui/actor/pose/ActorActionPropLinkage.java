@@ -58,7 +58,7 @@ public final class ActorActionPropLinkage {
             return new Report(List.of(), List.of(), null);
         }
         Map<ActorPropSlot, ActorPropTimelineSampler.Attachment> held =
-                ActorPropTimelineSampler.heldAt(track, time);
+                ActorPropTimelineSampler.historicalHeldAt(track, time);
         if (held.isEmpty()) {
             return new Report(List.of(), List.of(), null);
         }
