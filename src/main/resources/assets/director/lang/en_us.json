@@ -3910,5 +3910,15 @@
   "gui.director.properties.adapter.actor.group.confirm_delete_only": "Dissolve Group Only",
   "gui.director.properties.adapter.actor.group.confirm_delete_only_tip": "Remove the group while keeping all member actors and tracks (undoable)",
   "gui.director.properties.adapter.actor.group.confirm_delete_with_members": "Delete Group & Members",
-  "gui.director.properties.adapter.actor.group.confirm_delete_with_members_tip": "Delete the group along with group-exclusive actors and their timeline tracks (undoable)"
+  "gui.director.properties.adapter.actor.group.confirm_delete_with_members_tip": "Delete the group along with group-exclusive actors and their timeline tracks (undoable)",
+  "gui.director.timeline.actor_group.drag_keyframe_tooltip": "Move group keyframe to %s (release to commit, undoable)",
+  "gui.director.timeline.actor_group.kf_interp_linear": "Interpolation: Linear",
+  "gui.director.timeline.actor_group.kf_interp_ease": "Interpolation: Ease In/Out",
+  "gui.director.timeline.actor_group.kf_interp_step": "Interpolation: Step",
+  "gui.director.timeline.actor_group.kf_delete": "Delete Group Keyframe",
+  "gui.director.properties.adapter.actor.group_timeline.rotate_pivot": "Rotation Mode",
+  "gui.director.properties.adapter.actor.group_timeline.rotate_pivot_GROUP_CENTER": "Formation Turn (Orbit + Facing)",
+  "gui.director.properties.adapter.actor.group_timeline.rotate_pivot_INDIVIDUAL_ORIGINS": "Spin Each In Place",
+  "gui.director.properties.adapter.actor.group_timeline.rotate_pivot_ORBIT_ONLY": "Orbit Only (Keep Facing)",
+  "gui.director.properties.adapter.actor.group_timeline.record_keyframe": "Record Group Keyframe at Playhead (%d)"
 }

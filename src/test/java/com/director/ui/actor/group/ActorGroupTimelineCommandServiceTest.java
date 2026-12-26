@@ -1262,5 +1262,82 @@ class ActorGroupTimelineCommandServiceTest {
         assertTrue(registry.contains(exclusiveActor.getActorId()));
         assertEquals(1, model.getTrackCount());
     }
+
+    @Test
+    void groupKeyframesAndThreeRotationModesWorkAtomically() {
+        // 1. Verify all 3 rotation pivot modes
+        var base = new net.minecraft.util.math.Vec3d(0, 64, 2);
+        var pivot = new net.minecraft.util.math.Vec3d(0, 64, 0);
+        // GROUP_CENTER: orbits pos (-2, 64, 0) AND rotates yaw (+90)
+        var posGroup = ActorGroupGizmoController.computeRotatedPosition(base, pivot, 90.0, ActorGroupGizmoController.RotatePivotMode.GROUP_CENTER);
+        assertEquals(-2.0, posGroup.x, 1e-4);
+        assertEquals(0.0, posGroup.z, 1e-4);
+        assertEquals(90f, ActorGroupGizmoController.computeRotatedYaw(0f, 90.0, ActorGroupGizmoController.RotatePivotMode.GROUP_CENTER), 1e-4f);
+        // INDIVIDUAL_ORIGINS: keeps pos fixed (0, 64, 2) AND rotates yaw (+90)
+        var posInd = ActorGroupGizmoController.computeRotatedPosition(base, pivot, 90.0, ActorGroupGizmoController.RotatePivotMode.INDIVIDUAL_ORIGINS);
+        assertEquals(0.0, posInd.x, 1e-4);
+        assertEquals(2.0, posInd.z, 1e-4);
+        assertEquals(90f, ActorGroupGizmoController.computeRotatedYaw(0f, 90.0, ActorGroupGizmoController.RotatePivotMode.INDIVIDUAL_ORIGINS), 1e-4f);
+        // ORBIT_ONLY: orbits pos (-2, 64, 0) AND keeps original yaw (0)
+        var posOrbit = ActorGroupGizmoController.computeRotatedPosition(base, pivot, 90.0, ActorGroupGizmoController.RotatePivotMode.ORBIT_ONLY);
+        assertEquals(-2.0, posOrbit.x, 1e-4);
+        assertEquals(0f, ActorGroupGizmoController.computeRotatedYaw(0f, 90.0, ActorGroupGizmoController.RotatePivotMode.ORBIT_ONLY), 1e-4f);
+
+        // 2. Verify record, move, interpolation, auto-key commit, delete + single-step undo
+        var model = new TimelineModel(new TimelineViewportState());
+        var history = new com.director.ui.timeline.commands.TimelineCommandHistory();
+        com.director.ui.timeline.commands.TimelineCommandBridge.bind(history);
+
+        UUID a = UUID.randomUUID();
+        UUID b = UUID.randomUUID();
+        var group = new ActorGroup("March");
+        group.addActor(a);
+        group.addActor(b);
+
+        var tA = createActorTimelineTrack("A", createActorTrackPayload(a));
+        var tB = createActorTimelineTrack("B", createActorTrackPayload(b));
+        var sA = new EntitySpawnClip("SpawnA", 0f, 10f);
+        sA.setPosition(0f, 64f, 0f);
+        var sB = new EntitySpawnClip("SpawnB", 0f, 10f);
+        sB.setPosition(2f, 64f, 0f);
+        tA.getActorTrackPayload().addClip(sA);
+        tA.addClip(new com.director.timeline.model.entity.EntityTimelineClip(sA, 0xFFFFFFFF));
+        tB.getActorTrackPayload().addClip(sB);
+        tB.addClip(new com.director.timeline.model.entity.EntityTimelineClip(sB, 0xFFFFFFFF));
+        model.addTrack(tA);
+        model.addTrack(tB);
+
+        var svc = ActorGroupTimelineCommandService.getInstance();
+        assertFalse(svc.hasGroupKeyframes(model, group));
+
+        model.setCurrentTime(1.0f);
+        assertEquals(2, svc.recordGroupKeyframeAtPlayhead(model, group));
+        assertTrue(svc.hasGroupKeyframes(model, group));
+        var markers = svc.collectGroupKeyframes(model, group);
+        assertEquals(1, markers.size());
+        assertEquals(1.0f, markers.getFirst().time(), 1e-4f);
+        assertEquals(2, markers.getFirst().memberCount());
+
+        // Auto-keyframe commit at t=4.0s
+        assertEquals(2, ActorGroupGizmoController.commitGroupKeyframeTransforms(model, List.of(
+                new ActorGroupGizmoController.KeyframeCommit(tA, sA, 4.0f, new Vector3f(5f, 64f, 0f), new Vector3f(90f, 0f, 0f), new Vector3f(1f, 1f, 1f)),
+                new ActorGroupGizmoController.KeyframeCommit(tB, sB, 4.0f, new Vector3f(7f, 64f, 0f), new Vector3f(90f, 0f, 0f), new Vector3f(1f, 1f, 1f))
+        ), "Move actor group"));
+        assertEquals(2, svc.collectGroupKeyframes(model, group).size());
+
+        // Move group keyframe from 4.0s to 6.0s + change interpolation to EASE_IN_OUT
+        assertEquals(2, svc.moveGroupKeyframe(model, group, 4.0f, 6.0f));
+        assertEquals(6.0f, svc.collectGroupKeyframes(model, group).get(1).time(), 1e-4f);
+        assertEquals(2, svc.setGroupKeyframeInterpolation(model, group, 6.0f,
+                com.director.timeline.model.TimelineInterpolation.SMOOTH));
+        assertEquals(com.director.timeline.model.TimelineInterpolation.SMOOTH,
+                svc.collectGroupKeyframes(model, group).get(1).interpolation());
+
+        // Delete group keyframe at 6.0s and undo to restore
+        assertEquals(2, svc.deleteGroupKeyframe(model, group, 6.0f));
+        assertEquals(1, svc.collectGroupKeyframes(model, group).size());
+        assertTrue(history.undo());
+        assertEquals(2, svc.collectGroupKeyframes(model, group).size());
+    }
 }
 

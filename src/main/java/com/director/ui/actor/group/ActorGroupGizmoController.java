@@ -10,7 +10,9 @@ import com.director.client.gizmo.GizmoType;
 import com.director.core.DirectorServices;
 import com.director.timeline.model.TimelineModel;
 import com.director.timeline.model.TimelineTrack;
+import com.director.timeline.model.entity.EntityClipKeyframe;
 import com.director.timeline.model.entity.EntitySpawnClip;
+import com.director.timeline.playback.entity.EntityClipSampler;
 import com.director.ui.actor.gizmo.ActorGizmoController;
 import com.director.ui.actor.pose.ActorBoneGizmoController;
 import com.director.ui.properties.PropertyContextService;
@@ -33,10 +35,14 @@ import java.util.UUID;
 /**
  * 3D Viewport Whole-Group Gizmo controller for {@link ActorGroup}.
  *
- * <p>When an {@link ActorGroup} is inspected (and no single-actor Gizmo owns the viewport),
- * activates a {@link GizmoManager} transform handle at the formation's center so the user can
- * drag-move or rotate the entire formation in 3D with live ground-snapping preview dots and
- * single-step atomic undo/redo via {@link ActorGroupEditCommand}.</p>
+ * <ul>
+ *   <li>Live Gizmo pivot &amp; bounding-box follow during drag (updates every frame).</li>
+ *   <li>Three rotation modes: {@link RotatePivotMode#GROUP_CENTER}, {@link RotatePivotMode#INDIVIDUAL_ORIGINS},
+ *       and {@link RotatePivotMode#ORBIT_ONLY}.</li>
+ *   <li>Seamless keyframing: edits base spawn transform when unkeyed, or automatically records/updates
+ *       synchronized {@link EntityClipKeyframe}s at the playhead once the group has keyframes.</li>
+ *   <li>Formation ground preview rings rendered inside {@code GizmoRenderEvents} (excluded from video export).</li>
+ * </ul>
  */
 public final class ActorGroupGizmoController {
 
@@ -49,6 +55,16 @@ public final class ActorGroupGizmoController {
         return INSTANCE;
     }
 
+    /** Rotation semantics for whole-group 3D rotation gestures. */
+    public enum RotatePivotMode {
+        /** Orbit positions around formation center AND rotate each member's facing yaw. */
+        GROUP_CENTER,
+        /** Keep each member's position fixed and spin every member in place by the same yaw delta. */
+        INDIVIDUAL_ORIGINS,
+        /** Orbit positions around formation center while preserving each member's original facing yaw. */
+        ORBIT_ONLY
+    }
+
     public record MemberTransform(
             UUID actorId,
             TimelineTrack track,
@@ -59,20 +75,42 @@ public final class ActorGroupGizmoController {
             float newYaw
     ) {}
 
-    private record DragMember(
-            UUID actorId,
-            TimelineTrack track,
-            EntitySpawnClip spawn,
-            Vec3d basePos,
-            float baseYaw
-    ) {}
+    private static final class DragMember {
+        final UUID actorId;
+        final TimelineTrack track;
+        final EntitySpawnClip spawn;
+        final Vec3d basePos;
+        final float baseYaw;
+        final float basePitch;
+        final float baseRoll;
+        final Vector3f baseScale;
+        Vec3d currentPos;
+        float currentYaw;
+
+        DragMember(UUID actorId, TimelineTrack track, EntitySpawnClip spawn,
+                   Vec3d basePos, float baseYaw, float basePitch, float baseRoll, Vector3f baseScale) {
+            this.actorId = actorId;
+            this.track = track;
+            this.spawn = spawn;
+            this.basePos = basePos;
+            this.baseYaw = baseYaw;
+            this.basePitch = basePitch;
+            this.baseRoll = baseRoll;
+            this.baseScale = baseScale;
+            this.currentPos = basePos;
+            this.currentYaw = baseYaw;
+        }
+    }
 
     private GizmoMode currentMode = GizmoMode.TRANSLATE;
+    private RotatePivotMode rotatePivotMode = RotatePivotMode.GROUP_CENTER;
     private boolean snapToGroundOnXZ = true;
 
     private UUID activeGroupId;
     private boolean ownsGizmo;
     private boolean dragging;
+    private boolean dragWriteKeyframes;
+    private float dragTime;
     private GizmoMode dragMode;
     private Vec3d dragPivot;
     private final List<DragMember> dragMembers = new ArrayList<>();
@@ -98,6 +136,14 @@ public final class ActorGroupGizmoController {
         if (ownsGizmo && GizmoManager.get().getContext() != null) {
             GizmoManager.get().getContext().setMode(currentMode);
         }
+    }
+
+    public RotatePivotMode getRotatePivotMode() {
+        return rotatePivotMode;
+    }
+
+    public void setRotatePivotMode(RotatePivotMode mode) {
+        this.rotatePivotMode = mode != null ? mode : RotatePivotMode.GROUP_CENTER;
     }
 
     public boolean isSnapToGroundOnXZ() {
@@ -163,28 +209,9 @@ public final class ActorGroupGizmoController {
             return;
         }
 
-        // Compute formation bounding box & center pivot
-        double minX = Double.POSITIVE_INFINITY, minY = Double.POSITIVE_INFINITY, minZ = Double.POSITIVE_INFINITY;
-        double maxX = Double.NEGATIVE_INFINITY, maxY = Double.NEGATIVE_INFINITY, maxZ = Double.NEGATIVE_INFINITY;
-        double sumX = 0, sumZ = 0;
-        List<Vec3d> points = new ArrayList<>(members.size());
-        for (DragMember m : members) {
-            Vec3d p = m.basePos();
-            points.add(p);
-            sumX += p.x;
-            sumZ += p.z;
-            minX = Math.min(minX, p.x - 0.5);
-            minY = Math.min(minY, p.y);
-            minZ = Math.min(minZ, p.z - 0.5);
-            maxX = Math.max(maxX, p.x + 0.5);
-            maxY = Math.max(maxY, p.y + 1.8);
-            maxZ = Math.max(maxZ, p.z + 0.5);
-        }
-        Vec3d pivot = new Vec3d(sumX / members.size(), minY, sumZ / members.size());
-        Box box = new Box(minX, minY, minZ, maxX, maxY, maxZ);
-
-        previewGroundPoints = List.copyOf(points);
-        previewCenter = pivot;
+        BoundsAndPivot bp = computeBounds(members, false);
+        previewGroundPoints = bp.points();
+        previewCenter = bp.pivot();
 
         GizmoManager gm = GizmoManager.get();
         boolean needsActivate = !gm.isActive() || gm.getType() != GizmoType.TRANSFORM || !ownsGizmo;
@@ -192,22 +219,22 @@ public final class ActorGroupGizmoController {
             if (gm.isActive()) {
                 gm.deactivate();
             }
-            gm.activate(GizmoType.TRANSFORM, box, pivot);
+            gm.activate(GizmoType.TRANSFORM, bp.box(), bp.pivot());
             ownsGizmo = true;
             configureGroupGizmo(gm);
-            lastBox = box;
-            lastPivot = pivot;
+            lastBox = bp.box();
+            lastPivot = bp.pivot();
             return;
         }
 
         configureGroupGizmo(gm);
-        if (lastBox == null || !lastBox.equals(box)) {
-            gm.setTargetBox(box);
-            lastBox = box;
+        if (lastBox == null || !lastBox.equals(bp.box())) {
+            gm.setTargetBox(bp.box());
+            lastBox = bp.box();
         }
-        if (lastPivot == null || lastPivot.squaredDistanceTo(pivot) > PIVOT_THRESHOLD_SQ) {
-            gm.setPivot(pivot);
-            lastPivot = pivot;
+        if (lastPivot == null || lastPivot.squaredDistanceTo(bp.pivot()) > PIVOT_THRESHOLD_SQ) {
+            gm.setPivot(bp.pivot());
+            lastPivot = bp.pivot();
         }
     }
 
@@ -261,14 +288,11 @@ public final class ActorGroupGizmoController {
 
         dragMembers.clear();
         dragMembers.addAll(members);
-        double sx = 0, sy = Double.POSITIVE_INFINITY, sz = 0;
-        for (DragMember m : members) {
-            sx += m.basePos().x;
-            sy = Math.min(sy, m.basePos().y);
-            sz += m.basePos().z;
-        }
-        dragPivot = new Vec3d(sx / members.size(), sy, sz / members.size());
+        BoundsAndPivot bp = computeBounds(members, false);
+        dragPivot = bp.pivot();
         dragMode = currentMode;
+        dragTime = model.getCurrentTime();
+        dragWriteKeyframes = ActorGroupTimelineCommandService.getInstance().hasGroupKeyframes(model, group);
         dragging = true;
     }
 
@@ -278,17 +302,21 @@ public final class ActorGroupGizmoController {
         boolean horizontalOnly = Math.abs(totalDelta.y) < 1e-4
                 && (Math.abs(totalDelta.x) > 1e-4 || Math.abs(totalDelta.z) > 1e-4);
 
-        List<Vec3d> points = new ArrayList<>(dragMembers.size());
         for (DragMember m : dragMembers) {
-            Vec3d target = m.basePos().add(totalDelta);
+            Vec3d target = m.basePos.add(totalDelta);
             if (snapToGroundOnXZ && horizontalOnly && world != null) {
                 target = ActorGroupTimelineCommandService.snapPositionToGround(world, target);
             }
-            m.spawn().setPosition((float) target.x, (float) target.y, (float) target.z);
-            points.add(target);
+            m.currentPos = target;
+            if (!dragWriteKeyframes) {
+                m.spawn.setPosition((float) target.x, (float) target.y, (float) target.z);
+            }
         }
-        previewGroundPoints = List.copyOf(points);
-        previewCenter = dragPivot.add(totalDelta);
+        // Live-update Gizmo pivot & bounding box so the 3D Gizmo moves smoothly with the actors!
+        BoundsAndPivot bp = computeBounds(dragMembers, true);
+        previewGroundPoints = bp.points();
+        previewCenter = bp.pivot();
+        syncLiveGizmoTransform(bp);
         refreshLiveRuntime();
     }
 
@@ -296,20 +324,23 @@ public final class ActorGroupGizmoController {
         if (!dragging || dragMembers.isEmpty() || !Double.isFinite(yawDeltaDegrees)) return;
         ClientWorld world = currentClientWorld();
 
-        List<Vec3d> points = new ArrayList<>(dragMembers.size());
         for (DragMember m : dragMembers) {
-            Vec3d offset = m.basePos().subtract(dragPivot);
-            Vec3d rotatedOffset = rotateOffsetXZ(offset, yawDeltaDegrees);
-            Vec3d target = dragPivot.add(rotatedOffset);
-            if (snapToGroundOnXZ && world != null) {
-                target = ActorGroupTimelineCommandService.snapPositionToGround(world, target);
+            Vec3d targetPos = computeRotatedPosition(m.basePos, dragPivot, yawDeltaDegrees, rotatePivotMode);
+            if (snapToGroundOnXZ && rotatePivotMode != RotatePivotMode.INDIVIDUAL_ORIGINS && world != null) {
+                targetPos = ActorGroupTimelineCommandService.snapPositionToGround(world, targetPos);
             }
-            m.spawn().setPosition((float) target.x, (float) target.y, (float) target.z);
-            m.spawn().setYawDeg((float) (m.baseYaw() + yawDeltaDegrees));
-            points.add(target);
+            float targetYaw = computeRotatedYaw(m.baseYaw, yawDeltaDegrees, rotatePivotMode);
+            m.currentPos = targetPos;
+            m.currentYaw = targetYaw;
+            if (!dragWriteKeyframes) {
+                m.spawn.setPosition((float) targetPos.x, (float) targetPos.y, (float) targetPos.z);
+                m.spawn.setYawDeg(targetYaw);
+            }
         }
-        previewGroundPoints = List.copyOf(points);
+        BoundsAndPivot bp = computeBounds(dragMembers, true);
+        previewGroundPoints = bp.points();
         previewCenter = dragPivot;
+        syncLiveGizmoTransform(new BoundsAndPivot(bp.box(), dragPivot, bp.points()));
         refreshLiveRuntime();
     }
 
@@ -322,37 +353,69 @@ public final class ActorGroupGizmoController {
             return;
         }
 
-        List<MemberTransform> transforms = new ArrayList<>(dragMembers.size());
-        for (DragMember m : dragMembers) {
-            Vector3f oldPos = new Vector3f((float) m.basePos().x, (float) m.basePos().y, (float) m.basePos().z);
-            Vector3f newPos = new Vector3f(m.spawn().getPosition());
-            float oldYaw = m.baseYaw();
-            float newYaw = m.spawn().getYawDeg();
-            // Restore original before atomic command commit so ActorGroupEditCommand snapshots pre-drag state.
-            m.spawn().setPosition(oldPos.x, oldPos.y, oldPos.z);
-            m.spawn().setYawDeg(oldYaw);
-            if (oldPos.distanceSquared(newPos) > 1e-6f || Math.abs(oldYaw - newYaw) > 1e-4f) {
-                transforms.add(new MemberTransform(m.actorId(), m.track(), m.spawn(), oldPos, oldYaw, newPos, newYaw));
+        String desc = dragMode == GizmoMode.ROTATE ? "Rotate actor group" : "Move actor group";
+        if (dragWriteKeyframes) {
+            List<KeyframeCommit> commits = new ArrayList<>(dragMembers.size());
+            for (DragMember m : dragMembers) {
+                if (m.basePos.squaredDistanceTo(m.currentPos) > 1e-6 || Math.abs(m.baseYaw - m.currentYaw) > 1e-4f) {
+                    commits.add(new KeyframeCommit(
+                            m.track, m.spawn, dragTime,
+                            new Vector3f((float) m.currentPos.x, (float) m.currentPos.y, (float) m.currentPos.z),
+                            new Vector3f(m.currentYaw, m.basePitch, m.baseRoll),
+                            new Vector3f(m.baseScale)));
+                }
+            }
+            dragMembers.clear();
+            if (!commits.isEmpty()) {
+                commitGroupKeyframeTransforms(model, commits, desc);
+            }
+        } else {
+            List<MemberTransform> transforms = new ArrayList<>(dragMembers.size());
+            for (DragMember m : dragMembers) {
+                Vector3f oldPos = new Vector3f((float) m.basePos.x, (float) m.basePos.y, (float) m.basePos.z);
+                Vector3f newPos = new Vector3f((float) m.currentPos.x, (float) m.currentPos.y, (float) m.currentPos.z);
+                float oldYaw = m.baseYaw;
+                float newYaw = m.currentYaw;
+                // Restore pre-drag state so ActorGroupEditCommand snapshots cleanly.
+                m.spawn.setPosition(oldPos.x, oldPos.y, oldPos.z);
+                m.spawn.setYawDeg(oldYaw);
+                if (oldPos.distanceSquared(newPos) > 1e-6f || Math.abs(oldYaw - newYaw) > 1e-4f) {
+                    transforms.add(new MemberTransform(m.actorId, m.track, m.spawn, oldPos, oldYaw, newPos, newYaw));
+                }
+            }
+            dragMembers.clear();
+            if (!transforms.isEmpty()) {
+                commitGroupTransform(model, transforms, desc);
             }
         }
-        dragMembers.clear();
-
-        if (!transforms.isEmpty()) {
-            String desc = dragMode == GizmoMode.ROTATE ? "Rotate actor group" : "Move actor group";
-            commitGroupTransform(model, transforms, desc);
-        }
+        lastPivot = null;
+        lastBox = null;
         refreshLiveRuntime();
     }
 
     public void cancelDrag() {
         if (!dragging) return;
         dragging = false;
-        for (DragMember m : dragMembers) {
-            m.spawn().setPosition((float) m.basePos().x, (float) m.basePos().y, (float) m.basePos().z);
-            m.spawn().setYawDeg(m.baseYaw());
+        if (!dragWriteKeyframes) {
+            for (DragMember m : dragMembers) {
+                m.spawn.setPosition((float) m.basePos.x, (float) m.basePos.y, (float) m.basePos.z);
+                m.spawn.setYawDeg(m.baseYaw);
+            }
         }
         dragMembers.clear();
+        lastPivot = null;
+        lastBox = null;
         refreshLiveRuntime();
+    }
+
+    private void syncLiveGizmoTransform(BoundsAndPivot bp) {
+        if (!ownsGizmo) return;
+        GizmoManager gm = GizmoManager.get();
+        if (!gm.isActive()) return;
+        gm.setPivot(bp.pivot());
+        gm.setTargetBox(bp.box());
+        lastPivot = bp.pivot();
+        lastBox = bp.box();
     }
 
     // ==================== Pure Testable Helpers ====================
@@ -370,7 +433,21 @@ public final class ActorGroupGizmoController {
         return new Vec3d(rx, offset.y, rz);
     }
 
-    /** Commits a batch of member spawn position/yaw transforms as one atomic undoable command. */
+    public static Vec3d computeRotatedPosition(Vec3d basePos, Vec3d pivot, double yawDeltaDegrees, RotatePivotMode mode) {
+        if (mode == RotatePivotMode.INDIVIDUAL_ORIGINS) {
+            return basePos;
+        }
+        return pivot.add(rotateOffsetXZ(basePos.subtract(pivot), yawDeltaDegrees));
+    }
+
+    public static float computeRotatedYaw(float baseYaw, double yawDeltaDegrees, RotatePivotMode mode) {
+        if (mode == RotatePivotMode.ORBIT_ONLY) {
+            return baseYaw;
+        }
+        return (float) (baseYaw + yawDeltaDegrees);
+    }
+
+    /** Commits a batch of base spawn position/yaw transforms as one atomic undoable command. */
     public static int commitGroupTransform(TimelineModel model, List<MemberTransform> transforms, String description) {
         if (model == null || transforms == null || transforms.isEmpty()) return 0;
         List<TimelineTrack> touched = new ArrayList<>(transforms.size());
@@ -391,6 +468,60 @@ public final class ActorGroupGizmoController {
                         spawn.setPosition(afterPos.x, afterPos.y, afterPos.z);
                         spawn.setYawDeg(afterYaw);
                     }));
+        }
+        ActorGroupEditCommand.execute(model, description, touched, changes);
+        return changes.size();
+    }
+
+    public record KeyframeCommit(
+            TimelineTrack track,
+            EntitySpawnClip spawn,
+            float time,
+            Vector3f position,
+            Vector3f rotation,
+            Vector3f scale
+    ) {}
+
+    /** Commits synchronized keyframe updates/additions at {@code time} as one atomic undoable command. */
+    public static int commitGroupKeyframeTransforms(TimelineModel model, List<KeyframeCommit> commits, String description) {
+        if (model == null || commits == null || commits.isEmpty()) return 0;
+        List<TimelineTrack> touched = new ArrayList<>(commits.size());
+        List<ActorGroupEditCommand.Change> changes = new ArrayList<>(commits.size());
+        for (KeyframeCommit c : commits) {
+            touched.add(c.track());
+            EntitySpawnClip spawn = c.spawn();
+            EntityClipKeyframe existing = spawn.findKeyframeAt(c.time(), ActorGroupTimelineCommandService.GROUP_KEYFRAME_EPSILON);
+            Vector3f afterPos = new Vector3f(c.position());
+            Vector3f afterRot = new Vector3f(c.rotation());
+            Vector3f afterScale = new Vector3f(c.scale());
+            if (existing != null) {
+                Vector3f beforePos = existing.getPosition();
+                Vector3f beforeRot = existing.getRotation();
+                Vector3f beforeScale = existing.getScale();
+                int beforeChannels = existing.getChannels();
+                changes.add(new ActorGroupEditCommand.Change(
+                        () -> {
+                            existing.setPosition(beforePos.x, beforePos.y, beforePos.z);
+                            existing.setRotation(beforeRot.x, beforeRot.y, beforeRot.z);
+                            existing.setScale(beforeScale.x, beforeScale.y, beforeScale.z);
+                            existing.setChannels(beforeChannels);
+                        },
+                        () -> {
+                            existing.setPosition(afterPos.x, afterPos.y, afterPos.z);
+                            existing.setRotation(afterRot.x, afterRot.y, afterRot.z);
+                            existing.setScale(afterScale.x, afterScale.y, afterScale.z);
+                            existing.setChannels(EntityClipKeyframe.ALL);
+                        }));
+            } else {
+                EntityClipKeyframe kf = new EntityClipKeyframe(c.time());
+                kf.setPosition(afterPos.x, afterPos.y, afterPos.z);
+                kf.setRotation(afterRot.x, afterRot.y, afterRot.z);
+                kf.setScale(afterScale.x, afterScale.y, afterScale.z);
+                kf.setChannels(EntityClipKeyframe.ALL);
+                changes.add(new ActorGroupEditCommand.Change(
+                        () -> spawn.removeKeyframe(kf.getId()),
+                        () -> spawn.restoreKeyframe(kf)));
+            }
         }
         ActorGroupEditCommand.execute(model, description, touched, changes);
         return changes.size();
@@ -430,7 +561,6 @@ public final class ActorGroupGizmoController {
             float py = (float) p.y + 0.05f;
             float pz = (float) p.z;
             drawHorizontalRing(lines, mat, px, py, pz, RING_RADIUS, r, g, b, a);
-            // Spoke line connecting center to member ground point
             drawLine(lines, mat, cx, cy, cz, px, py, pz, r, g, b, a * 0.45f);
         }
         matrices.pop();
@@ -468,6 +598,30 @@ public final class ActorGroupGizmoController {
 
     // ==================== Internal Lookups ====================
 
+    private record BoundsAndPivot(Box box, Vec3d pivot, List<Vec3d> points) {}
+
+    private static BoundsAndPivot computeBounds(List<DragMember> members, boolean useCurrent) {
+        double minX = Double.POSITIVE_INFINITY, minY = Double.POSITIVE_INFINITY, minZ = Double.POSITIVE_INFINITY;
+        double maxX = Double.NEGATIVE_INFINITY, maxY = Double.NEGATIVE_INFINITY, maxZ = Double.NEGATIVE_INFINITY;
+        double sumX = 0, sumZ = 0;
+        List<Vec3d> points = new ArrayList<>(members.size());
+        for (DragMember m : members) {
+            Vec3d p = useCurrent ? m.currentPos : m.basePos;
+            points.add(p);
+            sumX += p.x;
+            sumZ += p.z;
+            minX = Math.min(minX, p.x - 0.5);
+            minY = Math.min(minY, p.y);
+            minZ = Math.min(minZ, p.z - 0.5);
+            maxX = Math.max(maxX, p.x + 0.5);
+            maxY = Math.max(maxY, p.y + 1.8);
+            maxZ = Math.max(maxZ, p.z + 0.5);
+        }
+        Vec3d pivot = new Vec3d(sumX / members.size(), minY, sumZ / members.size());
+        Box box = new Box(minX, minY, minZ, maxX, maxY, maxZ);
+        return new BoundsAndPivot(box, pivot, List.copyOf(points));
+    }
+
     private static List<DragMember> collectEditableMembers(TimelineModel model, ActorGroup group) {
         var service = ActorGroupTimelineCommandService.getInstance();
         float playhead = model.getCurrentTime();
@@ -479,27 +633,29 @@ public final class ActorGroupGizmoController {
             EntitySpawnClip spawn = payload.findSpawnClipAt(playhead);
             if (spawn == null) continue;
             UUID actorId = payload.getActorRef().getActorId();
-            Vector3f pos = spawn.getPosition();
-            if (pos == null) continue;
-            result.add(new DragMember(actorId, track, spawn, new Vec3d(pos.x, pos.y, pos.z), spawn.getYawDeg()));
+            var sample = new EntityClipSampler(payload).sampleSnapshot(playhead);
+            Vec3d pos = new Vec3d(sample.position.x, sample.position.y, sample.position.z);
+            result.add(new DragMember(actorId, track, spawn, pos,
+                    sample.rotation.x, sample.rotation.y, sample.rotation.z,
+                    new Vector3f(sample.scale)));
         }
         return result;
     }
 
     private void refreshLiveRuntime() {
         try {
-            ActorRuntimeController.getInstance().update();
+            if (!dragWriteKeyframes) {
+                ActorRuntimeController.getInstance().update();
+            }
             for (DragMember m : dragMembers) {
-                var preview = ActorPreviewManager.getInstance().getPreview(m.actorId());
+                var preview = ActorPreviewManager.getInstance().getPreview(m.actorId);
                 if (preview != null) {
-                    Vector3f p = m.spawn().getPosition();
-                    float yaw = m.spawn().getYawDeg();
-                    preview.setPosition(p.x, p.y, p.z);
-                    preview.setYaw(yaw);
-                    preview.setBodyYaw(yaw);
-                    preview.setHeadYaw(yaw);
+                    preview.setPosition(m.currentPos.x, m.currentPos.y, m.currentPos.z);
+                    preview.setYaw(m.currentYaw);
+                    preview.setBodyYaw(m.currentYaw);
+                    preview.setHeadYaw(m.currentYaw);
                 }
-                ActorRuntimeController.getInstance().refreshAttachedVisuals(m.actorId());
+                ActorRuntimeController.getInstance().refreshAttachedVisuals(m.actorId);
             }
         } catch (Throwable ignored) {
             // Safe in headless unit tests where MinecraftClient / runtime is absent.

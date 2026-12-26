@@ -391,26 +391,56 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
             boolean allMuted = hasTracks && tracks.stream().allMatch(TimelineTrack::isMuted);
             boolean allLocked = hasTracks && tracks.stream().allMatch(TimelineTrack::isLocked);
 
-            // 3D Whole-Group Gizmo mode (Move / Rotate) + terrain snapping toggle
+            // 3D Whole-Group Gizmo mode (Move / Rotate) + Rotation Pivot + terrain snapping + Record Group Keyframe
             var gizmoCtrl = com.director.ui.actor.group.ActorGroupGizmoController.getInstance();
             var mode = gizmoCtrl.getMode();
             PropertyRow.field(ActorPropertyAdapterI18n.tr(prefix + "gizmo_mode"));
             boolean isMove = mode == com.director.client.gizmo.GizmoMode.TRANSLATE;
             if (isMove) ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, 0.16f, 0.48f, 0.72f, 1.0f);
-            if (ImGui.button(ActorPropertyAdapterI18n.tr(prefix + "gizmo_move") + "##grpGizmoMove_" + group.getGroupId())) {
+            if (ImGui.button(ActorPropertyAdapterI18n.tr(prefix + "gizmo_move") + "##grpGizmoMove_" + group.getGroupId(),
+                    0f, UITheme.Spacing.BUTTON_HEIGHT)) {
                 gizmoCtrl.setMode(com.director.client.gizmo.GizmoMode.TRANSLATE);
             }
             if (isMove) ImGui.popStyleColor();
             ImGui.sameLine();
             boolean isRotate = mode == com.director.client.gizmo.GizmoMode.ROTATE;
             if (isRotate) ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, 0.16f, 0.48f, 0.72f, 1.0f);
-            if (ImGui.button(ActorPropertyAdapterI18n.tr(prefix + "gizmo_rotate") + "##grpGizmoRot_" + group.getGroupId())) {
+            if (ImGui.button(ActorPropertyAdapterI18n.tr(prefix + "gizmo_rotate") + "##grpGizmoRot_" + group.getGroupId(),
+                    0f, UITheme.Spacing.BUTTON_HEIGHT)) {
                 gizmoCtrl.setMode(com.director.client.gizmo.GizmoMode.ROTATE);
             }
             if (isRotate) ImGui.popStyleColor();
+
+            // 3 Rotation pivot modes: Group Center / Individual Origins / Orbit Only
+            PropertyRow.field(ActorPropertyAdapterI18n.tr(prefix + "rotate_pivot"));
+            var pivotMode = gizmoCtrl.getRotatePivotMode();
+            if (ImGui.beginCombo("##grpRotPivot_" + group.getGroupId(),
+                    ActorPropertyAdapterI18n.tr(prefix + "rotate_pivot_" + pivotMode.name()))) {
+                for (var opt : com.director.ui.actor.group.ActorGroupGizmoController.RotatePivotMode.values()) {
+                    if (ImGui.selectable(ActorPropertyAdapterI18n.tr(prefix + "rotate_pivot_" + opt.name()) + "##rp_" + opt.name(),
+                            opt == pivotMode)) {
+                        gizmoCtrl.setRotatePivotMode(opt);
+                    }
+                }
+                ImGui.endCombo();
+            }
+
             var snapBox = new imgui.type.ImBoolean(gizmoCtrl.isSnapToGroundOnXZ());
             if (ImGui.checkbox(ActorPropertyAdapterI18n.tr(prefix + "gizmo_ground_snap") + "##grpGizmoSnap_" + group.getGroupId(), snapBox)) {
                 gizmoCtrl.setSnapToGroundOnXZ(snapBox.get());
+            }
+
+            // Record synchronized group keyframe at playhead
+            int kfCount = service.collectGroupKeyframes(model, group).size();
+            ImGui.beginDisabled(busy || !hasTracks);
+            try {
+                if (ImGui.button(com.director.ui.theme.Icons.KEYFRAME + " "
+                        + ActorPropertyAdapterI18n.tr(prefix + "record_keyframe", kfCount)
+                        + "##grpRecordKf_" + group.getGroupId(), -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
+                    service.recordGroupKeyframeAtPlayhead(model, group);
+                }
+            } finally {
+                ImGui.endDisabled();
             }
 
             // Quick batch toggles: Select All Clips | Mute/Unmute | Lock/Unlock

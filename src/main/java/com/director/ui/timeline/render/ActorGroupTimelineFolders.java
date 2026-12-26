@@ -38,6 +38,7 @@ import java.util.UUID;
 public final class ActorGroupTimelineFolders {
 
     private static final String CONTEXT_POPUP_ID = "##ActorGroupTimelineContextMenu";
+    private static final String KEYFRAME_POPUP_ID = "##ActorGroupKeyframeContextMenu";
     private static final int GROUP_ACCENT_COLOR = TimelineColors.rgba(56, 189, 248, 255);
     private static final int GROUP_LABEL_BG = TimelineColors.rgba(30, 44, 56, 255);
     private static final int GROUP_CANVAS_BG = TimelineColors.rgba(24, 34, 44, 220);
@@ -48,6 +49,7 @@ public final class ActorGroupTimelineFolders {
     private static final int GROUP_BAR_STRIP_BG = TimelineColors.rgba(16, 42, 62, 185);
     private static final int GROUP_BAR_TICK = TimelineColors.rgba(186, 230, 253, 215);
     private static final float EDGE_HIT_WIDTH = 8f;
+    private static final float KEYFRAME_HIT_RADIUS = 7f;
     private static final float DRAG_THRESHOLD_PX = 3f;
 
     public record GroupMembership(
@@ -58,6 +60,13 @@ public final class ActorGroupTimelineFolders {
         public boolean isAnchor() { return memberIndex == 0; }
     }
 
+    private record KeyframeHit(ActorGroup group, float time, float x, float y,
+                               com.director.timeline.model.TimelineInterpolation interpolation) {
+        boolean contains(float mx, float my) {
+            return Math.abs(mx - x) <= KEYFRAME_HIT_RADIUS && Math.abs(my - y) <= KEYFRAME_HIT_RADIUS;
+        }
+    }
+
     private record FolderHit(
             ActorGroup group,
             List<TimelineTrack> memberTracks,
@@ -65,6 +74,7 @@ public final class ActorGroupTimelineFolders {
             float topY, float bottomY,
             float barLeftX, float barRightX,
             boolean hasRange,
+            float keyframeX1, float keyframeX2,
             float lockX1, float lockX2,
             float muteX1, float muteX2,
             float chevronX2
@@ -76,7 +86,7 @@ public final class ActorGroupTimelineFolders {
         }
     }
 
-    private enum DragMode { SHIFT, RESIZE_END }
+    private enum DragMode { SHIFT, RESIZE_END, MOVE_KEYFRAME }
 
     private record ActiveDrag(
             UUID groupId,
@@ -91,9 +101,14 @@ public final class ActorGroupTimelineFolders {
     private UUID isolatedGroupId;
     private final Map<TimelineTrack, GroupMembership> memberships = new IdentityHashMap<>();
     private final List<FolderHit> compoundRowHits = new ArrayList<>();
+    private final List<KeyframeHit> keyframeHits = new ArrayList<>();
 
     private ActiveDrag activeDrag;
     private UUID contextMenuGroupId;
+    private UUID selectedKeyframeGroupId;
+    private float selectedKeyframeTime = Float.NaN;
+    private UUID keyframeMenuGroupId;
+    private float keyframeMenuTime = Float.NaN;
 
     public boolean isInGroupIsolation() {
         return isolatedGroupId != null;
@@ -213,6 +228,7 @@ public final class ActorGroupTimelineFolders {
 
     public void beginFrameRender() {
         compoundRowHits.clear();
+        keyframeHits.clear();
     }
 
     /**
@@ -285,8 +301,13 @@ public final class ActorGroupTimelineFolders {
 
         drawList.addLine(separatorX, trackY, separatorX, trackY + rowHeight, TimelineColors.COLOR_SEPARATOR_LINE, 1.0f);
 
+        float keyframeX = winX + labelWidth - 62f;
         float lockX = winX + labelWidth - 42f;
         float muteX = winX + labelWidth - 22f;
+        boolean canKey = !allLocked && !allMuted && !model.isPlaying() && !model.isScrubbing();
+        drawList.addText(keyframeX, trackY + 6f,
+                canKey ? TimelineColors.COLOR_KEYFRAME : TimelineColors.rgba(100, 100, 100, 120),
+                Icons.KEYFRAME);
         drawList.addText(lockX, trackY + 6f,
                 allLocked ? TimelineColors.rgba(220, 190, 90, 255) : TimelineColors.rgba(140, 150, 160, 190),
                 allLocked ? Icons.LOCK : Icons.UNLOCK);
@@ -374,6 +395,32 @@ public final class ActorGroupTimelineFolders {
                         drawList.addText(clippedLeft + 6f, textY, TimelineColors.COLOR_TEXT_LIGHT, summary);
                         drawList.popClipRect();
                     }
+
+                    // Aggregated Group Keyframe Diamonds (◆) rendered on top of the summary bar
+                    var kfMarkers = ActorGroupTimelineCommandService.getInstance().collectGroupKeyframes(model, group);
+                    float kfCenterY = trackY + rowHeight * 0.5f;
+                    for (var marker : kfMarkers) {
+                        float kt = marker.time() + previewDeltaShift;
+                        boolean isBeingDragged = activeDrag != null
+                                && activeDrag.mode() == DragMode.MOVE_KEYFRAME
+                                && group.getGroupId().equals(activeDrag.groupId())
+                                && Math.abs(activeDrag.originalStart() - marker.time()) <= ActorGroupTimelineCommandService.GROUP_KEYFRAME_EPSILON;
+                        if (isBeingDragged) {
+                            kt = Math.clamp(marker.time() + math.pixelsToTime(ImGui.getMousePosX() - activeDrag.startMouseX()),
+                                    range.startTime(), range.endTime());
+                        }
+                        float kx = math.timeToX(kt);
+                        if (kx < contentX - 6f || kx > rightX + 6f) continue;
+                        boolean isSel = group.getGroupId().equals(selectedKeyframeGroupId)
+                                && Float.isFinite(selectedKeyframeTime)
+                                && Math.abs(selectedKeyframeTime - marker.time()) <= ActorGroupTimelineCommandService.GROUP_KEYFRAME_EPSILON;
+                        float r = isSel ? 5.5f : 4.5f;
+                        int kfColor = isSel ? TimelineColors.rgba(255, 240, 120, 255) : TimelineColors.COLOR_KEYFRAME;
+                        drawList.addQuadFilled(kx, kfCenterY - r, kx + r, kfCenterY, kx, kfCenterY + r, kx - r, kfCenterY, kfColor);
+                        drawList.addQuad(kx, kfCenterY - r, kx + r, kfCenterY, kx, kfCenterY + r, kx - r, kfCenterY,
+                                isSel ? TimelineColors.COLOR_TEXT_LIGHT : TimelineColors.rgba(20, 20, 25, 220), isSel ? 1.5f : 1.0f);
+                        keyframeHits.add(new KeyframeHit(group, marker.time(), kx, kfCenterY, marker.interpolation()));
+                    }
                 } finally {
                     drawList.popClipRect();
                 }
@@ -385,6 +432,7 @@ public final class ActorGroupTimelineFolders {
                 winX, contentX, rightX,
                 trackY, trackY + rowHeight,
                 barLeftX, barRightX, hasRange,
+                keyframeX - 2f, keyframeX + 18f,
                 lockX - 2f, lockX + 18f,
                 muteX - 2f, muteX + 18f,
                 chevronX2
@@ -403,10 +451,23 @@ public final class ActorGroupTimelineFolders {
     ) {
         if (model == null) return false;
 
-        boolean popupConsumed = renderContextMenu(model);
+        boolean popupConsumed = renderContextMenu(model) | renderKeyframeContextMenu(model);
         if (popupConsumed) return true;
 
-        // 1. Update ongoing summary bar drag
+        // Keyboard Delete for selected group keyframe
+        if (selectedKeyframeGroupId != null && Float.isFinite(selectedKeyframeTime)
+                && !ImGui.getIO().getWantTextInput()
+                && ImGui.isKeyPressed(imgui.flag.ImGuiKey.Delete)) {
+            ActorGroup g = ActorRegistryManager.getInstance().getGroup(selectedKeyframeGroupId).orElse(null);
+            if (g != null && !model.isPlaying() && !model.isScrubbing()) {
+                ActorGroupTimelineCommandService.getInstance().deleteGroupKeyframe(model, g, selectedKeyframeTime);
+                selectedKeyframeGroupId = null;
+                selectedKeyframeTime = Float.NaN;
+                return true;
+            }
+        }
+
+        // 1. Update ongoing summary bar / keyframe drag
         if (activeDrag != null) {
             return updateActiveDrag(model, math);
         }
@@ -417,6 +478,31 @@ public final class ActorGroupTimelineFolders {
 
         float mx = ImGui.getMousePosX();
         float my = ImGui.getMousePosY();
+
+        // 1.5 Check aggregated Group Keyframe diamonds (highest priority on summary bar)
+        for (KeyframeHit kfHit : keyframeHits) {
+            if (!kfHit.contains(mx, my)) continue;
+            ImGui.setMouseCursor(ImGuiMouseCursor.Hand);
+            if (ImGui.isMouseClicked(ImGuiMouseButton.Right)) {
+                selectedKeyframeGroupId = kfHit.group().getGroupId();
+                selectedKeyframeTime = kfHit.time();
+                keyframeMenuGroupId = kfHit.group().getGroupId();
+                keyframeMenuTime = kfHit.time();
+                ImGui.openPopup(KEYFRAME_POPUP_ID);
+                return true;
+            }
+            if (ImGui.isMouseClicked(ImGuiMouseButton.Left)) {
+                inspectGroup(kfHit.group());
+                selectedKeyframeGroupId = kfHit.group().getGroupId();
+                selectedKeyframeTime = kfHit.time();
+                if (!model.isPlaying() && !model.isScrubbing()) {
+                    var range = ActorGroupTimelineCommandService.getInstance().computeGroupTimeRange(model, kfHit.group());
+                    activeDrag = new ActiveDrag(kfHit.group().getGroupId(), DragMode.MOVE_KEYFRAME, mx,
+                            kfHit.time(), range.endTime(), false);
+                }
+                return true;
+            }
+        }
 
         // 2. Check compound group rows (only present in Main Timeline view)
         for (FolderHit hit : compoundRowHits) {
@@ -449,6 +535,11 @@ public final class ActorGroupTimelineFolders {
                 // Left label buttons: chevron > drills into group isolation view
                 if (mx <= hit.chevronX2()) {
                     enterGroup(hit.group().getGroupId());
+                    return true;
+                }
+                if (mx >= hit.keyframeX1() && mx <= hit.keyframeX2()) {
+                    inspectGroup(hit.group());
+                    service.recordGroupKeyframeAtPlayhead(model, hit.group());
                     return true;
                 }
                 if (mx >= hit.lockX1() && mx <= hit.lockX2()) {
@@ -509,7 +600,12 @@ public final class ActorGroupTimelineFolders {
 
         float deltaSec = math.pixelsToTime(dx);
         if (moved) {
-            if (drag.mode() == DragMode.SHIFT) {
+            if (drag.mode() == DragMode.MOVE_KEYFRAME) {
+                float targetTime = Math.max(0f, drag.originalStart() + deltaSec);
+                ImGui.setTooltip(DirectorI18n.translate(
+                        "gui.director.timeline.actor_group.drag_keyframe_tooltip",
+                        String.format("%.2fs", targetTime)));
+            } else if (drag.mode() == DragMode.SHIFT) {
                 float clamped = Math.max(deltaSec, -drag.originalStart());
                 ImGui.setTooltip(DirectorI18n.translate(
                         "gui.director.timeline.actor_group.drag_shift_tooltip",
@@ -526,7 +622,11 @@ public final class ActorGroupTimelineFolders {
             activeDrag = null;
             if (moved && Math.abs(deltaSec) >= 0.01f) {
                 var service = ActorGroupTimelineCommandService.getInstance();
-                if (drag.mode() == DragMode.SHIFT) {
+                if (drag.mode() == DragMode.MOVE_KEYFRAME) {
+                    float newTime = Math.max(0f, drag.originalStart() + deltaSec);
+                    service.moveGroupKeyframe(model, group, drag.originalStart(), newTime);
+                    selectedKeyframeTime = newTime;
+                } else if (drag.mode() == DragMode.SHIFT) {
                     service.shiftGroupTime(model, group, deltaSec);
                 } else {
                     service.adjustGroupSpawnEnd(model, group, deltaSec);
@@ -534,6 +634,45 @@ public final class ActorGroupTimelineFolders {
             }
         } else if (!ImGui.isMouseDown(ImGuiMouseButton.Left)) {
             activeDrag = null;
+        }
+        return true;
+    }
+
+    private boolean renderKeyframeContextMenu(TimelineModel model) {
+        if (keyframeMenuGroupId == null || !Float.isFinite(keyframeMenuTime)) return false;
+        if (!ImGui.beginPopup(KEYFRAME_POPUP_ID)) {
+            return false;
+        }
+        try {
+            ActorGroup group = ActorRegistryManager.getInstance().getGroup(keyframeMenuGroupId).orElse(null);
+            if (group == null) {
+                ImGui.closeCurrentPopup();
+                keyframeMenuGroupId = null;
+                return true;
+            }
+            var service = ActorGroupTimelineCommandService.getInstance();
+            ImGui.textDisabled(String.format("%s · %.2fs", group.getName(), keyframeMenuTime));
+            ImGui.separator();
+            if (ImGui.menuItem(DirectorI18n.translate("gui.director.timeline.actor_group.kf_interp_linear"))) {
+                service.setGroupKeyframeInterpolation(model, group, keyframeMenuTime,
+                        com.director.timeline.model.TimelineInterpolation.LINEAR);
+            }
+            if (ImGui.menuItem(DirectorI18n.translate("gui.director.timeline.actor_group.kf_interp_ease"))) {
+                service.setGroupKeyframeInterpolation(model, group, keyframeMenuTime,
+                        com.director.timeline.model.TimelineInterpolation.SMOOTH);
+            }
+            if (ImGui.menuItem(DirectorI18n.translate("gui.director.timeline.actor_group.kf_interp_step"))) {
+                service.setGroupKeyframeInterpolation(model, group, keyframeMenuTime,
+                        com.director.timeline.model.TimelineInterpolation.STEP);
+            }
+            ImGui.separator();
+            if (ImGui.menuItem(DirectorI18n.translate("gui.director.timeline.actor_group.kf_delete"))) {
+                service.deleteGroupKeyframe(model, group, keyframeMenuTime);
+                selectedKeyframeGroupId = null;
+                selectedKeyframeTime = Float.NaN;
+            }
+        } finally {
+            ImGui.endPopup();
         }
         return true;
     }

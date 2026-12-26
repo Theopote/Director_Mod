@@ -1293,4 +1293,213 @@ public final class ActorGroupTimelineCommandService {
         }
         return last;
     }
+
+    // ==================== Unified Group Keyframes ====================
+
+    public static final float GROUP_KEYFRAME_EPSILON = 0.02f;
+
+    /** Aggregated keyframe marker shown on a compound ActorGroup row on the Main Timeline. */
+    public record GroupKeyframeMarker(
+            float time,
+            int memberCount,
+            com.director.timeline.model.TimelineInterpolation interpolation
+    ) {}
+
+    /** Collects merged group keyframe timestamps across all member tracks' spawn clips. */
+    public List<GroupKeyframeMarker> collectGroupKeyframes(TimelineModel model, ActorGroup group) {
+        List<TimelineTrack> tracks = resolveGroupTracks(model, group);
+        if (tracks.isEmpty()) return List.of();
+        List<float[]> rawTimes = new ArrayList<>();
+        List<com.director.timeline.model.TimelineInterpolation> rawInterps = new ArrayList<>();
+        for (TimelineTrack track : tracks) {
+            var payload = track.getActorTrackPayload();
+            if (payload == null) continue;
+            for (EntityClip clip : payload.getClips()) {
+                if (!(clip instanceof EntitySpawnClip spawn)) continue;
+                for (var kf : spawn.getKeyframes()) {
+                    float t = kf.getTime();
+                    if (!Float.isFinite(t)) continue;
+                    rawTimes.add(new float[]{t});
+                    rawInterps.add(kf.getInterpolation() != null
+                            ? kf.getInterpolation()
+                            : com.director.timeline.model.TimelineInterpolation.LINEAR);
+                }
+            }
+        }
+        if (rawTimes.isEmpty()) return List.of();
+
+        // Sort indices by time and cluster within GROUP_KEYFRAME_EPSILON
+        List<Integer> order = new ArrayList<>(rawTimes.size());
+        for (int i = 0; i < rawTimes.size(); i++) order.add(i);
+        order.sort(java.util.Comparator.comparingDouble(i -> rawTimes.get(i)[0]));
+
+        List<GroupKeyframeMarker> markers = new ArrayList<>();
+        float bucketTime = rawTimes.get(order.getFirst())[0];
+        int bucketCount = 1;
+        var bucketInterp = rawInterps.get(order.getFirst());
+        for (int idx = 1; idx < order.size(); idx++) {
+            int i = order.get(idx);
+            float t = rawTimes.get(i)[0];
+            if (Math.abs(t - bucketTime) <= GROUP_KEYFRAME_EPSILON) {
+                bucketCount++;
+            } else {
+                markers.add(new GroupKeyframeMarker(bucketTime, bucketCount, bucketInterp));
+                bucketTime = t;
+                bucketCount = 1;
+                bucketInterp = rawInterps.get(i);
+            }
+        }
+        markers.add(new GroupKeyframeMarker(bucketTime, bucketCount, bucketInterp));
+        return List.copyOf(markers);
+    }
+
+    /** Returns {@code true} if any member of {@code group} has at least one spawn transform keyframe. */
+    public boolean hasGroupKeyframes(TimelineModel model, ActorGroup group) {
+        for (TimelineTrack track : resolveGroupTracks(model, group)) {
+            var payload = track.getActorTrackPayload();
+            if (payload == null) continue;
+            for (EntityClip clip : payload.getClips()) {
+                if (clip instanceof EntitySpawnClip spawn && !spawn.getKeyframes().isEmpty()) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Records (or updates) a transform keyframe at {@code model.getCurrentTime()} for every eligible
+     * member of {@code group} that has an active {@link EntitySpawnClip} at the playhead.
+     *
+     * @return number of members keyed
+     */
+    public int recordGroupKeyframeAtPlayhead(TimelineModel model, ActorGroup group) {
+        if (model == null || group == null || model.isPlaying() || model.isScrubbing()) return 0;
+        float t = model.getCurrentTime();
+        if (!Float.isFinite(t) || t < 0f) return 0;
+
+        List<TimelineTrack> tracks = resolveGroupTracks(model, group);
+        List<TimelineTrack> touched = new ArrayList<>();
+        List<ActorGroupEditCommand.Change> changes = new ArrayList<>();
+
+        for (TimelineTrack track : tracks) {
+            if (track.isLocked() || track.isMuted() || track.getActorTrackPayload() == null) continue;
+            ActorTrack payload = track.getActorTrackPayload();
+            EntitySpawnClip spawn = payload.findSpawnClipAt(t);
+            if (spawn == null) continue;
+
+            var sample = new com.director.timeline.playback.entity.EntityClipSampler(payload).sampleSnapshot(t);
+            Vector3f pos = new Vector3f(sample.position);
+            Vector3f rot = new Vector3f(sample.rotation);
+            Vector3f scale = new Vector3f(sample.scale);
+            var existing = spawn.findKeyframeAt(t, GROUP_KEYFRAME_EPSILON);
+
+            touched.add(track);
+            if (existing != null) {
+                Vector3f oldPos = existing.getPosition();
+                Vector3f oldRot = existing.getRotation();
+                Vector3f oldScale = existing.getScale();
+                int oldChannels = existing.getChannels();
+                changes.add(new ActorGroupEditCommand.Change(
+                        () -> {
+                            existing.setPosition(oldPos.x, oldPos.y, oldPos.z);
+                            existing.setRotation(oldRot.x, oldRot.y, oldRot.z);
+                            existing.setScale(oldScale.x, oldScale.y, oldScale.z);
+                            existing.setChannels(oldChannels);
+                        },
+                        () -> {
+                            existing.setPosition(pos.x, pos.y, pos.z);
+                            existing.setRotation(rot.x, rot.y, rot.z);
+                            existing.setScale(scale.x, scale.y, scale.z);
+                            existing.setChannels(com.director.timeline.model.entity.EntityClipKeyframe.ALL);
+                        }));
+            } else {
+                var kf = new com.director.timeline.model.entity.EntityClipKeyframe(t);
+                kf.setPosition(pos.x, pos.y, pos.z);
+                kf.setRotation(rot.x, rot.y, rot.z);
+                kf.setScale(scale.x, scale.y, scale.z);
+                kf.setChannels(com.director.timeline.model.entity.EntityClipKeyframe.ALL);
+                changes.add(new ActorGroupEditCommand.Change(
+                        () -> spawn.removeKeyframe(kf.getId()),
+                        () -> spawn.restoreKeyframe(kf)));
+            }
+        }
+        if (changes.isEmpty()) return 0;
+        ActorGroupEditCommand.execute(model, "Record actor group keyframe", touched, changes);
+        return changes.size();
+    }
+
+    /** Moves all member keyframes matching {@code oldTime} to {@code newTime} in one undoable command. */
+    public int moveGroupKeyframe(TimelineModel model, ActorGroup group, float oldTime, float newTime) {
+        if (model == null || group == null || model.isPlaying() || model.isScrubbing()) return 0;
+        if (!Float.isFinite(oldTime) || !Float.isFinite(newTime) || Math.abs(newTime - oldTime) < 1e-4f) return 0;
+
+        List<TimelineTrack> touched = new ArrayList<>();
+        List<ActorGroupEditCommand.Change> changes = new ArrayList<>();
+        for (TimelineTrack track : resolveGroupTracks(model, group)) {
+            if (track.isLocked() || track.getActorTrackPayload() == null) continue;
+            for (EntityClip clip : track.getActorTrackPayload().getClips()) {
+                if (!(clip instanceof EntitySpawnClip spawn)) continue;
+                var kf = spawn.findKeyframeAt(oldTime, GROUP_KEYFRAME_EPSILON);
+                if (kf == null) continue;
+                float beforeTime = kf.getTime();
+                float clamped = Math.clamp(newTime, spawn.getStartTime(), spawn.getEndTime());
+                if (Math.abs(clamped - beforeTime) < 1e-4f) continue;
+                touched.add(track);
+                changes.add(new ActorGroupEditCommand.Change(
+                        () -> kf.setTime(beforeTime),
+                        () -> kf.setTime(clamped)));
+            }
+        }
+        if (changes.isEmpty()) return 0;
+        ActorGroupEditCommand.execute(model, "Move actor group keyframe", touched, changes);
+        return changes.size();
+    }
+
+    /** Deletes all member keyframes matching {@code time} in one undoable command. */
+    public int deleteGroupKeyframe(TimelineModel model, ActorGroup group, float time) {
+        if (model == null || group == null || model.isPlaying() || model.isScrubbing() || !Float.isFinite(time)) return 0;
+        List<TimelineTrack> touched = new ArrayList<>();
+        List<ActorGroupEditCommand.Change> changes = new ArrayList<>();
+        for (TimelineTrack track : resolveGroupTracks(model, group)) {
+            if (track.isLocked() || track.getActorTrackPayload() == null) continue;
+            for (EntityClip clip : track.getActorTrackPayload().getClips()) {
+                if (!(clip instanceof EntitySpawnClip spawn)) continue;
+                var kf = spawn.findKeyframeAt(time, GROUP_KEYFRAME_EPSILON);
+                if (kf == null) continue;
+                touched.add(track);
+                changes.add(new ActorGroupEditCommand.Change(
+                        () -> spawn.restoreKeyframe(kf),
+                        () -> spawn.removeKeyframe(kf.getId())));
+            }
+        }
+        if (changes.isEmpty()) return 0;
+        ActorGroupEditCommand.execute(model, "Delete actor group keyframe", touched, changes);
+        return changes.size();
+    }
+
+    /** Updates interpolation curve for all member keyframes matching {@code time} in one undoable command. */
+    public int setGroupKeyframeInterpolation(TimelineModel model, ActorGroup group, float time,
+                                             com.director.timeline.model.TimelineInterpolation interpolation) {
+        if (model == null || group == null || interpolation == null
+                || model.isPlaying() || model.isScrubbing() || !Float.isFinite(time)) return 0;
+        List<TimelineTrack> touched = new ArrayList<>();
+        List<ActorGroupEditCommand.Change> changes = new ArrayList<>();
+        for (TimelineTrack track : resolveGroupTracks(model, group)) {
+            if (track.isLocked() || track.getActorTrackPayload() == null) continue;
+            for (EntityClip clip : track.getActorTrackPayload().getClips()) {
+                if (!(clip instanceof EntitySpawnClip spawn)) continue;
+                var kf = spawn.findKeyframeAt(time, GROUP_KEYFRAME_EPSILON);
+                if (kf == null || kf.getInterpolation() == interpolation) continue;
+                var before = kf.getInterpolation();
+                touched.add(track);
+                changes.add(new ActorGroupEditCommand.Change(
+                        () -> kf.setInterpolation(before),
+                        () -> kf.setInterpolation(interpolation)));
+            }
+        }
+        if (changes.isEmpty()) return 0;
+        ActorGroupEditCommand.execute(model, "Set actor group keyframe interpolation", touched, changes);
+        return changes.size();
+    }
 }

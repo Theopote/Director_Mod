@@ -3910,5 +3910,15 @@
   "gui.director.properties.adapter.actor.group.confirm_delete_only": "仅解散分组",
   "gui.director.properties.adapter.actor.group.confirm_delete_only_tip": "删除分组，但保留组内所有演员与时间线轨道（可撤销）",
   "gui.director.properties.adapter.actor.group.confirm_delete_with_members": "删除组及成员",
-  "gui.director.properties.adapter.actor.group.confirm_delete_with_members_tip": "删除分组并连带移除仅属于该组的演员及其时间线轨道（可撤销）"
+  "gui.director.properties.adapter.actor.group.confirm_delete_with_members_tip": "删除分组并连带移除仅属于该组的演员及其时间线轨道（可撤销）",
+  "gui.director.timeline.actor_group.drag_keyframe_tooltip": "移动组关键帧至 %s（松开鼠标提交，可撤销）",
+  "gui.director.timeline.actor_group.kf_interp_linear": "插值曲线：线性（Linear）",
+  "gui.director.timeline.actor_group.kf_interp_ease": "插值曲线：缓入缓出（Ease In/Out）",
+  "gui.director.timeline.actor_group.kf_interp_step": "插值曲线：阶梯（Step）",
+  "gui.director.timeline.actor_group.kf_delete": "删除此组关键帧",
+  "gui.director.properties.adapter.actor.group_timeline.rotate_pivot": "旋转模式",
+  "gui.director.properties.adapter.actor.group_timeline.rotate_pivot_GROUP_CENTER": "编队整体转向（公转+自转）",
+  "gui.director.properties.adapter.actor.group_timeline.rotate_pivot_INDIVIDUAL_ORIGINS": "各自原地自转",
+  "gui.director.properties.adapter.actor.group_timeline.rotate_pivot_ORBIT_ONLY": "仅编队公转（保持朝向）",
+  "gui.director.properties.adapter.actor.group_timeline.record_keyframe": "在播放头记录组关键帧（当前 %d 处）"
 }
