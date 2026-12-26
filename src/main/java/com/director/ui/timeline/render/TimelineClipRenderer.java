@@ -47,7 +47,7 @@ public final class TimelineClipRenderer {
      * <p>片段上下两侧的内边距。
      * 轨道高度 22px 时，与 clipTop/clipBottom 公式中的 ±1 配合，使片段视觉高度约 18px。
      */
-    private static final float CLIP_VERT_PADDING = 1.0f;
+    static final float CLIP_VERT_PADDING = 1.0f;
     
     /**
      * 片段文本 X 偏移（像素）
@@ -200,8 +200,11 @@ public final class TimelineClipRenderer {
         float clampedX1 = Math.max(contentX, x1);
         float clampedX2 = Math.min(maxX, x2);
 
-        // ★ 轨道锁定功能：如果轨道锁定，将片段颜色变灰
+        // ★ 轨道锁定功能：如果轨道锁定，将片段颜色变灰；同时将旧版橙黄色(0xFF66CCFF ABGR)演员片段统一换为靛紫色以避开选中高亮冲突
         int col = clip.getColor();
+        if (clip instanceof EntityTimelineClip && col == 0xFF66CCFF) {
+            col = com.director.timeline.model.entity.ActorTrack.DEFAULT_CLIP_COLOR_ABGR;
+        }
         boolean isTrackLocked = track != null && track.isLocked();
         if (isTrackLocked) {
             col = TimelineColors.grayscale(col);
@@ -243,10 +246,10 @@ public final class TimelineClipRenderer {
                     ? TimelineColors.COLOR_TEXT_DARK 
                     : TimelineColors.COLOR_TEXT_LIGHT;
                 
-                // 垂直居中对齐：使用片段中心位置
-                float clipCenterY = (clipTop + clipBottom) * 0.5f;
-                // 文本基准线在底部，需要向上偏移约7像素以居中对齐
-                float textY = clipCenterY - 7.0f - (ActorBlendEnvelope.settings(clip)!=null?1.5f:0);
+                // 精确垂直居中对齐
+                float textH = ImGui.calcTextSize(clip.getLabel()).y;
+                float textY = clipTop + Math.max(0f, (clipBottom - clipTop - textH) * 0.5f)
+                        - (ActorBlendEnvelope.settings(clip) != null ? 1.0f : 0f);
                 
                 drawList.addText(textX, textY, textColor, clip.getLabel());
             }
@@ -372,10 +375,10 @@ public final class TimelineClipRenderer {
                     ? TimelineColors.COLOR_TEXT_DARK 
                     : TimelineColors.COLOR_TEXT_LIGHT;
                 
-                // 垂直居中对齐：使用片段中心位置
-                float clipCenterY = (clipTop + clipBottom) * 0.5f;
-                // 文本基准线在底部，需要向上偏移约7像素以居中对齐
-                float textY = clipCenterY - 7.0f - (ActorBlendEnvelope.settings(clip)!=null?1.5f:0);
+                // 精确垂直居中对齐
+                float textH = ImGui.calcTextSize(actionLabel).y;
+                float textY = clipTop + Math.max(0f, (clipBottom - clipTop - textH) * 0.5f)
+                        - (ActorBlendEnvelope.settings(clip) != null ? 1.0f : 0f);
                 
                 drawList.addText(textX, textY, textColor, actionLabel);
             }

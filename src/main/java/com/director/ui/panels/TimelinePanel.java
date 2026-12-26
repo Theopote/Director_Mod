@@ -1032,9 +1032,11 @@ public class TimelinePanel extends AbstractPanel
         int memberCount = com.director.ui.actor.group.ActorGroupTimelineCommandService.getInstance()
                 .resolveGroupTracks(model, group).size();
 
-        float barHeight = ImGui.getFrameHeight() + 10f;
-        ImGui.pushStyleVar(imgui.flag.ImGuiStyleVar.WindowPadding, 8f, 5f);
-        ImGui.pushStyleVar(imgui.flag.ImGuiStyleVar.ItemSpacing, 8f, 4f);
+        // Compact single-line height matching the toolbar row right above, with vertically centered button text
+        ImGui.pushStyleVar(imgui.flag.ImGuiStyleVar.WindowPadding, 6f, 3f);
+        ImGui.pushStyleVar(imgui.flag.ImGuiStyleVar.FramePadding, 8f, 3f);
+        ImGui.pushStyleVar(imgui.flag.ImGuiStyleVar.ItemSpacing, 8f, 0f);
+        float barHeight = ImGui.getFrameHeight() + 6f;
         ImGui.pushStyleColor(imgui.flag.ImGuiCol.ChildBg, 0.09f, 0.16f, 0.22f, 0.96f);
         ImGui.pushStyleColor(imgui.flag.ImGuiCol.Border, 0.22f, 0.62f, 0.85f, 0.70f);
         ImGui.beginChild("##ActorGroupBreadcrumb", 0f, barHeight, true,
@@ -1059,7 +1061,7 @@ public class TimelinePanel extends AbstractPanel
         } finally {
             ImGui.endChild();
             ImGui.popStyleColor(2);
-            ImGui.popStyleVar(2);
+            ImGui.popStyleVar(3);
         }
     }
 

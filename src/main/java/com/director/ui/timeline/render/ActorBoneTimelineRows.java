@@ -423,7 +423,8 @@ public final class ActorBoneTimelineRows {
     public void render(ImDrawList draw, TimelineTrack track, float x, float contentX, float right,
                        float y, float height, float gap, TimelineRenderMath math) {
         if (!supports(track)) return;
-        draw.addText(x + 8, y + 6, TimelineColors.COLOR_TEXT_LIGHT, expanded.contains(track) ? "v" : ">");
+        float chevronY = y + Math.max(0f, (Math.min(height, TimelineRenderer.getTrackHeight()) - ImGui.getFontSize()) * 0.5f);
+        draw.addText(x + 8, chevronY, TimelineColors.COLOR_TEXT_LIGHT, expanded.contains(track) ? "v" : ">");
         if (!expanded.contains(track)) return;
         var selection = ActorBoneSelectionController.getInstance();
         var actorId = track.getActorTrackPayload().getActorRef().getActorId();

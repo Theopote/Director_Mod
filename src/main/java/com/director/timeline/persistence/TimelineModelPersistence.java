@@ -265,7 +265,7 @@ public class TimelineModelPersistence {
         public String displayName;
         public EntityBindingDTO binding;
         public boolean enabled = true;
-        public int colorRgba = 0xFF66CCFF;
+        public int colorRgba = com.director.timeline.model.entity.ActorTrack.DEFAULT_CLIP_COLOR_ABGR;
         public boolean surfaceFollow = false;
         public List<EntityClipDTO> clips = new ArrayList<>();
     }

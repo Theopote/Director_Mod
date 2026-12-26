@@ -285,17 +285,18 @@ public final class ActorGroupTimelineFolders {
         }
         drawList.addLine(winX, trackY + rowHeight, rightX, trackY + rowHeight, TimelineColors.COLOR_SEPARATOR_LINE, 1.0f);
 
-        // 2. Left header: chevron > + group name (N) + separator + group lock + group mute
+        // 2. Left header: chevron > + group name (N) + separator + group keyframe + lock + mute (all vertically centered)
+        float textY = trackY + Math.max(0f, (rowHeight - ImGui.getFontSize()) * 0.5f);
         float separatorX = winX + labelWidth + TimelineTrackRenderer.getNameButtonsSeparatorOffset();
         float chevronX = winX + 8f;
         float chevronX2 = winX + 24f;
-        drawList.addText(chevronX, trackY + 6f, GROUP_ACCENT_COLOR, Icons.CHEVRON_RIGHT);
+        drawList.addText(chevronX, textY, GROUP_ACCENT_COLOR, Icons.CHEVRON_RIGHT);
 
         String title = group.getName() + " (" + members.size() + ")";
         float nameX = chevronX2 + 2f;
         if (separatorX - nameX > 12f) {
             drawList.pushClipRect(nameX, trackY, separatorX - 4f, trackY + rowHeight, true);
-            drawList.addText(nameX, trackY + 6f, TimelineColors.COLOR_TEXT_LIGHT, title);
+            drawList.addText(nameX, textY, TimelineColors.COLOR_TEXT_LIGHT, title);
             drawList.popClipRect();
         }
 
@@ -305,13 +306,13 @@ public final class ActorGroupTimelineFolders {
         float lockX = winX + labelWidth - 42f;
         float muteX = winX + labelWidth - 22f;
         boolean canKey = !allLocked && !allMuted && !model.isPlaying() && !model.isScrubbing();
-        drawList.addText(keyframeX, trackY + 6f,
+        drawList.addText(keyframeX, textY,
                 canKey ? TimelineColors.COLOR_KEYFRAME : TimelineColors.rgba(100, 100, 100, 120),
                 Icons.KEYFRAME);
-        drawList.addText(lockX, trackY + 6f,
+        drawList.addText(lockX, textY,
                 allLocked ? TimelineColors.rgba(220, 190, 90, 255) : TimelineColors.rgba(140, 150, 160, 190),
                 allLocked ? Icons.LOCK : Icons.UNLOCK);
-        drawList.addText(muteX, trackY + 6f,
+        drawList.addText(muteX, textY,
                 allMuted ? TimelineColors.rgba(150, 150, 150, 140) : TimelineColors.rgba(180, 220, 240, 225),
                 allMuted ? Icons.PAUSE : Icons.VOLUME);
 
@@ -347,14 +348,15 @@ public final class ActorGroupTimelineFolders {
                 drawList.pushClipRect(contentX, trackY, rightX, trackY + rowHeight, true);
                 try {
                     int fill = allMuted ? GROUP_BAR_FILL_MUTED : (allLocked ? GROUP_BAR_FILL_LOCKED : GROUP_BAR_FILL);
-                    float barTop = trackY + 2f;
-                    float barBottom = trackY + rowHeight - 2f;
-                    float stripHeight = 3.0f;
+                    // Match standard TimelineClipRenderer height & flat sharp corners (no rounding)
+                    float barTop = trackY + TimelineClipRenderer.CLIP_VERT_PADDING + 1.0f;
+                    float barBottom = trackY + rowHeight - TimelineClipRenderer.CLIP_VERT_PADDING - 1.0f;
+                    float stripHeight = 2.5f;
                     float stripTop = barBottom - stripHeight;
 
-                    drawList.addRectFilled(clippedLeft, barTop, clippedRight, barBottom, fill, 4f);
+                    drawList.addRectFilled(clippedLeft, barTop, clippedRight, barBottom, fill, 0.0f);
                     // Dedicated bottom timing strip so member ticks never cover the title text
-                    drawList.addRectFilled(clippedLeft + 1f, stripTop, clippedRight - 1f, barBottom - 1f, GROUP_BAR_STRIP_BG, 2f);
+                    drawList.addRectFilled(clippedLeft + 1f, stripTop, clippedRight - 1f, barBottom - 1f, GROUP_BAR_STRIP_BG, 0.0f);
 
                     int n = Math.min(members.size(), 4);
                     float lineH = Math.max(1f, (stripHeight - 0.5f) / Math.max(1, n));
@@ -363,7 +365,7 @@ public final class ActorGroupTimelineFolders {
                         var payload = member.getActorTrackPayload();
                         if (payload == null) continue;
                         float y0 = stripTop + 0.25f + i * lineH;
-                        float y1 = Math.min(barBottom - 1.25f, y0 + Math.max(1f, lineH));
+                        float y1 = Math.min(barBottom - 1.0f, y0 + Math.max(1f, lineH));
                         for (EntityClip clip : payload.getClips()) {
                             if (!(clip instanceof EntitySpawnClip)) continue;
                             float cs = clip.getStartTime() + previewDeltaShift;
@@ -377,22 +379,17 @@ public final class ActorGroupTimelineFolders {
                     }
 
                     drawList.addRect(clippedLeft, barTop, clippedRight, barBottom,
-                            isInspected ? TimelineColors.COLOR_SELECTED_BORDER : GROUP_BAR_BORDER, 4f, 0, isInspected ? 1.8f : 1.0f);
+                            isInspected ? TimelineColors.COLOR_KEYFRAME_SELECTED : TimelineColors.rgba(0, 0, 0, 200),
+                            0.0f, 0, isInspected ? 2.0f : 1.0f);
 
-                    // Right-edge resize handle accent
-                    if (!allLocked && barRightX >= contentX && barRightX <= rightX) {
-                        drawList.addRectFilled(barRightX - 3f, barTop + 3f, barRightX - 1f, stripTop - 1f,
-                                TimelineColors.rgba(224, 242, 254, 210), 1f);
-                    }
-
-                    // Clean vertically-centered summary label in upper zone
+                    // Clean vertically-centered summary label across the clip height
                     if (clippedRight - clippedLeft > 56f) {
                         float dur = Math.max(0f, previewEnd - previewStart);
                         String summary = String.format("%s · %d · %.1fs", group.getName(), members.size(), dur);
                         float textH = ImGui.calcTextSize(summary).y;
-                        float textY = barTop + Math.max(0f, (stripTop - barTop - textH) * 0.5f);
-                        drawList.pushClipRect(clippedLeft + 6f, barTop, clippedRight - 6f, stripTop, true);
-                        drawList.addText(clippedLeft + 6f, textY, TimelineColors.COLOR_TEXT_LIGHT, summary);
+                        float barTextY = barTop + Math.max(0f, (barBottom - barTop - textH) * 0.5f);
+                        drawList.pushClipRect(clippedLeft + 6f, barTop, clippedRight - 6f, barBottom, true);
+                        drawList.addText(clippedLeft + 6f, barTextY, TimelineColors.COLOR_TEXT_LIGHT, summary);
                         drawList.popClipRect();
                     }
 

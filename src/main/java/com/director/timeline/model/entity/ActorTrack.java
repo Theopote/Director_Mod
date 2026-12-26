@@ -52,8 +52,11 @@ public class ActorTrack {
     /** 轨道开关 */
     private boolean enabled = true;
 
+    /** 演员片段默认色（ImGui ABGR：柔和靛紫色 rgba(116, 92, 168, 235)，与橙黄色选中高亮清晰区分） */
+    public static final int DEFAULT_CLIP_COLOR_ABGR = 0xEBA85C74;
+
     /** 轨道颜色（可选，UI 用） */
-    private int colorRgba = 0xFF66CCFF;
+    private int colorRgba = DEFAULT_CLIP_COLOR_ABGR;
 
     /** 是否强制贴合实体方块表面移动（自动穿过花草等无碰撞装饰，不飘空不钻地）。 */
     private boolean surfaceFollow = false;

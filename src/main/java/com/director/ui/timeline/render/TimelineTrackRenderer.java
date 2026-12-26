@@ -123,7 +123,8 @@ public final class TimelineTrackRenderer {
         // 6. 计算分割位置（名称和按钮之间的分割线）
         float separatorX = winX + viewport.getLeftLabelWidth() + TRACK_NAME_BUTTONS_SEPARATOR_OFFSET;
         
-        // 7. 绘制文字和图标（名称会被裁剪到分割位置）
+        // 7. 绘制文字和图标（统一垂直居中对齐）
+        float rowTextY = y + Math.max(0f, (Math.min(height, TRACK_HEIGHT) - ImGui.getFontSize()) * 0.5f);
         float labelX = winX + TRACK_LABEL_TEXT_OFFSET + (expandable ? 20f : 0f);
         if (type == TrackType.ACTOR) {
             float bandX = winX + (expandable ? 28f : 8f);
@@ -131,14 +132,14 @@ public final class TimelineTrackRenderer {
             int chevronColor = hasSubRows
                     ? TimelineColors.COLOR_TEXT_LIGHT
                     : TimelineColors.rgba(140, 140, 150, 140);
-            drawList.addText(bandX, y + TRACK_ICON_OFFSET_Y, chevronColor,
+            drawList.addText(bandX, rowTextY, chevronColor,
                     actorBandsExpanded && hasSubRows ? Icons.CHEVRON_DOWN : Icons.CHEVRON_RIGHT);
             labelX += 16f;
         }
         if (type != null) {
             String icon = type.getIcon();
             if (icon != null) {
-                drawList.addText(labelX, y + TRACK_ICON_OFFSET_Y, TimelineColors.rgba(200, 200, 200, 255), icon);
+                drawList.addText(labelX, rowTextY, TimelineColors.rgba(200, 200, 200, 255), icon);
                 labelX += ImGui.calcTextSize(icon).x + TRACK_LABEL_ICON_SPACING;
             } else if (logger.isWarnEnabled()) {
                 logger.warn("Track type icon is null for track: {}", track.getName());
@@ -160,7 +161,7 @@ public final class TimelineTrackRenderer {
             );
             
             // 绘制文本（会被裁剪到分割线位置）
-            drawList.addText(labelX, y + TRACK_ICON_OFFSET_Y, TimelineColors.COLOR_TEXT_LIGHT, trackName);
+            drawList.addText(labelX, rowTextY, TimelineColors.COLOR_TEXT_LIGHT, trackName);
             
             // 恢复裁剪区域
             drawList.popClipRect();
@@ -171,7 +172,7 @@ public final class TimelineTrackRenderer {
             int plusColor = enabled
                     ? TimelineColors.rgba(235, 195, 220, 235)
                     : TimelineColors.rgba(120, 120, 125, 120);
-            drawList.addText(quickAddX, y + TRACK_ICON_OFFSET_Y, plusColor, Icons.PLUS);
+            drawList.addText(quickAddX, rowTextY, plusColor, Icons.PLUS);
         }
         
         // 8. 绘制分割线（名称和按钮之间）
@@ -192,7 +193,7 @@ public final class TimelineTrackRenderer {
             int iconColor = isActive 
                     ? TimelineColors.rgba(100, 200, 255, 255)  // 激活：亮蓝色
                     : TimelineColors.rgba(140, 140, 140, 180); // 未激活：灰色
-            drawList.addText(visibilityX, y + TRACK_ICON_OFFSET_Y, iconColor, icon);
+            drawList.addText(visibilityX, rowTextY, iconColor, icon);
         }
         
         // ⭐ v3.5：激活时间按钮（仅 TIME 轨道，放在原来隐藏按钮的位置）
@@ -204,7 +205,7 @@ public final class TimelineTrackRenderer {
             int iconColor = isActive 
                     ? TimelineColors.rgba(240, 160, 60, 255)  // 激活：橙色（与时间轨道颜色一致）
                     : TimelineColors.rgba(140, 140, 140, 180); // 未激活：灰色
-            drawList.addText(visibilityX, y + TRACK_ICON_OFFSET_Y, iconColor, icon);
+            drawList.addText(visibilityX, rowTextY, iconColor, icon);
         }
         
         // ⭐ v1.1：激活季节按钮（仅 SEASON 轨道，放在原来隐藏按钮的位置）
@@ -216,7 +217,7 @@ public final class TimelineTrackRenderer {
             int iconColor = isActive 
                     ? TimelineColors.rgba(60, 200, 100, 255)  // 激活：绿色（与季节轨道颜色一致）
                     : TimelineColors.rgba(140, 140, 140, 180); // 未激活：灰色
-            drawList.addText(visibilityX, y + TRACK_ICON_OFFSET_Y, iconColor, icon);
+            drawList.addText(visibilityX, rowTextY, iconColor, icon);
         }
         
         // ⭐ v1.0：激活天气按钮（仅 WEATHER 轨道，放在原来隐藏按钮的位置）
@@ -228,7 +229,7 @@ public final class TimelineTrackRenderer {
             int iconColor = isActive 
                     ? TimelineColors.rgba(80, 140, 180, 255)  // 激活：蓝色（与天气轨道颜色一致）
                     : TimelineColors.rgba(140, 140, 140, 180); // 未激活：灰色
-            drawList.addText(visibilityX, y + TRACK_ICON_OFFSET_Y, iconColor, icon);
+            drawList.addText(visibilityX, rowTextY, iconColor, icon);
         }
 
         // ⭐ v5.0：对于摄像机轨道，只有在激活状态下才显示可用的关键帧按钮
@@ -248,13 +249,13 @@ public final class TimelineTrackRenderer {
             int keyframeColor = keyframeEnabled 
                     ? TimelineColors.COLOR_KEYFRAME 
                     : TimelineColors.rgba(100, 100, 100, 100);  // 禁用状态：更暗的灰色
-            drawList.addText(keyframeX, y + TRACK_ICON_OFFSET_Y, keyframeColor, Icons.KEYFRAME);
+            drawList.addText(keyframeX, rowTextY, keyframeColor, Icons.KEYFRAME);
         }
 
         if (track.isLocked()) {
-            drawList.addText(lockX, y + TRACK_ICON_OFFSET_Y, TimelineColors.rgba(200, 180, 100, 255), Icons.LOCK);
+            drawList.addText(lockX, rowTextY, TimelineColors.rgba(200, 180, 100, 255), Icons.LOCK);
         } else {
-            drawList.addText(lockX, y + TRACK_ICON_OFFSET_Y, TimelineColors.rgba(120, 120, 120, 180), Icons.UNLOCK);
+            drawList.addText(lockX, rowTextY, TimelineColors.rgba(120, 120, 120, 180), Icons.UNLOCK);
         }
         
         // ⭐ v5.0：摄像机轨道不显示隐藏/显示按钮
@@ -264,13 +265,13 @@ public final class TimelineTrackRenderer {
         if (type != TrackType.CAMERA && type != TrackType.TIME && type != TrackType.SEASON && type != TrackType.WEATHER) {
             boolean visible = type == TrackType.ACTOR ? !track.isMuted() : track.isVisible();
             if (type == TrackType.ACTOR) {
-                drawList.addText(visibilityX, y + TRACK_ICON_OFFSET_Y,
+                drawList.addText(visibilityX, rowTextY,
                         TimelineColors.rgba(180, 180, 180, visible ? 200 : 100),
                         visible ? Icons.VOLUME : Icons.PAUSE);
             } else if (!visible) {
-                drawList.addText(visibilityX, y + TRACK_ICON_OFFSET_Y, TimelineColors.rgba(150, 150, 150, 255), Icons.INVISIBLE);
+                drawList.addText(visibilityX, rowTextY, TimelineColors.rgba(150, 150, 150, 255), Icons.INVISIBLE);
             } else {
-                drawList.addText(visibilityX, y + TRACK_ICON_OFFSET_Y, TimelineColors.rgba(180, 180, 180, 200), Icons.VISIBLE);
+                drawList.addText(visibilityX, rowTextY, TimelineColors.rgba(180, 180, 180, 200), Icons.VISIBLE);
             }
         }
 
