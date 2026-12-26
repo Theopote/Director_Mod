@@ -51,7 +51,9 @@ public final class UiActorEditorOverrideProvider implements ActorEditorOverrideP
 
     @Override
     public ActorAnimationDraftView boneDraft(UUID actorId, float timelineTime) {
-        return ActorBoneGizmoController.getInstance().previewAnimationDraft(actorId, timelineTime);
+        var bone = ActorBoneGizmoController.getInstance().previewAnimationDraft(actorId, timelineTime);
+        if (bone != null) return bone;
+        return com.director.ui.actor.pose.ActorAnimationTryOnSession.getInstance().previewDraft(actorId);
     }
 
     @Override
@@ -64,5 +66,11 @@ public final class UiActorEditorOverrideProvider implements ActorEditorOverrideP
         var marker = MarkerDragController.getInstance().previewPoint(actorId, null);
         if (marker != null) return marker;
         return com.director.ui.actor.edit.ActorNumericEditSession.liveLookAtPoint(actorId);
+    }
+
+    @Override
+    public void clearTransientPreviews() {
+        com.director.ui.actor.pose.ActorAnimationTryOnSession.getInstance().stop();
+        com.director.ui.actor.sound.ActorSoundPreviewPlayer.getInstance().stop();
     }
 }

@@ -379,6 +379,7 @@ public final class ActorRuntimeController {
             this.timelineSource.removeTrackStructureListener(trackStructureListener);
         }
         if (this.timelineSource != source || this.actorRegistry != registry) {
+            ActorEditorOverrides.get().clearTransientPreviews();
             lastEventSeekRevision = Long.MIN_VALUE;
             runtimes.clear();
             // Phase 2.8-B / B03: binding a different model/registry must drop UUID-keyed preview
@@ -465,6 +466,9 @@ public final class ActorRuntimeController {
      */
     public void setEditorSessionActive(boolean active) {
         this.editorSessionActive = active;
+        if (!active) {
+            ActorEditorOverrides.get().clearTransientPreviews();
+        }
         reconcileEnableFromOwnership();
     }
 
@@ -482,6 +486,7 @@ public final class ActorRuntimeController {
     public void setExportSessionActive(boolean active, boolean mayDisableWhenIdle) {
         this.exportSessionActive = active;
         if (active) {
+            ActorEditorOverrides.get().clearTransientPreviews();
             setEnabled(true);
         } else if (mayDisableWhenIdle) {
             reconcileEnableFromOwnership();

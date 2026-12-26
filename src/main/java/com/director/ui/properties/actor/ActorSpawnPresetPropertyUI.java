@@ -355,6 +355,9 @@ public final class ActorSpawnPresetPropertyUI {
                 } else if(routeFeedback==ActorPresetRouteFeedback.DISTANCE_CLOCK) {
                     ImGui.textWrapped(presetText("leg_distance"));
                 }
+                renderPropGripLinkage(source, payload,
+                        com.director.core.DirectorServices.get().containerTimeline().getTimelineModel(),
+                        next == null ? null : next.animationId());
                 if(ImGui.treeNode(presetText("composition"))) {
                     ImGui.textWrapped(presetText("composition_route"));
                     ImGui.textWrapped(presetText("composition_manual"));
@@ -372,6 +375,56 @@ public final class ActorSpawnPresetPropertyUI {
 
     private static String presetText(String key, Object... args) {
         return com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.preset." + key, args);
+    }
+
+    /** Read-only held-prop & grip advisory strip inside Spawn preset editor (Phase 2.8-F.2 / F2-04). */
+    private static void renderPropGripLinkage(EntitySpawnClip source, ActorTrack payload,
+                                              com.director.timeline.model.TimelineModel model,
+                                              String activePresetId) {
+        if (payload == null || model == null) return;
+        boolean hasAction = activePresetId != null && !activePresetId.isBlank();
+        var report = com.director.ui.actor.pose.ActorActionPropLinkage.inspect(
+                payload, model.getCurrentTime(), hasAction,
+                com.director.ui.actor.pose.ActorActionPropLinkage.isTwoHandOrientedAnimation(activePresetId));
+        if (!report.hasHeldProps()) {
+            ImGui.textDisabled(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.linkage.no_prop"));
+            return;
+        }
+        String summary = report.heldProps().stream()
+                .map(p -> {
+                    String slotName = com.director.i18n.ActorPropertyAdapterI18n.tr(
+                            "gui.director.actor.prop_event.slot_" + p.slot().name());
+                    if (p.slot() == com.director.actor.prop.ActorPropSlot.BOTH_HANDS) {
+                        String gripState = p.gripEnabled()
+                                ? com.director.i18n.ActorPropertyAdapterI18n.tr(
+                                        "gui.director.actor.linkage.grip_on", Math.round(p.gripWeight() * 100f))
+                                : com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.linkage.grip_off");
+                        return p.displayName() + " (" + slotName + " · " + gripState + ")";
+                    }
+                    return p.displayName() + " (" + slotName + ")";
+                })
+                .collect(java.util.stream.Collectors.joining(", "));
+        ImGui.textDisabled(com.director.i18n.ActorPropertyAdapterI18n.tr(
+                "gui.director.actor.linkage.held_summary", summary));
+        if (report.primaryPropClip() != null && report.primaryPropClip().getTimelineClip() != null) {
+            ImGui.sameLine();
+            if (ImGui.button(com.director.i18n.ActorPropertyAdapterI18n.tr(
+                    "gui.director.actor.linkage.edit_prop") + "##spawnPresetEditProp")) {
+                com.director.ui.actor.track.ActorTrackClipAuthoringService.getInstance()
+                        .focusCreatedPropEvent(model, report.primaryPropClip().getTimelineClip());
+            }
+        }
+        for (var advisory : report.advisories()) {
+            var level = advisory == com.director.ui.actor.pose.ActorActionPropLinkage.AdvisoryKind.BOTH_HANDS_GRIP_ACTIVE_WITH_ACTION
+                    ? com.director.ui.feedback.InlineNotice.Level.INFO
+                    : com.director.ui.feedback.InlineNotice.Level.WARNING;
+            String key = switch (advisory) {
+                case SINGLE_HAND_PROP_WITH_TWO_HAND_ACTION -> "gui.director.actor.linkage.adv_single_hand_two_hand_action";
+                case BOTH_HANDS_GRIP_DISABLED -> "gui.director.actor.linkage.adv_both_hands_grip_disabled";
+                case BOTH_HANDS_GRIP_ACTIVE_WITH_ACTION -> "gui.director.actor.linkage.adv_both_hands_grip_active";
+            };
+            com.director.ui.feedback.InlineNotice.draw(level, com.director.i18n.ActorPropertyAdapterI18n.tr(key));
+        }
     }
 
     private static String categoryLabel(com.director.actor.animation.ActorPresetCategory category) {

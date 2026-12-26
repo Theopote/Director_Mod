@@ -22,4 +22,6 @@ public interface ActorEditorOverrideProvider {
     default ActorAnimationDraftView boneDraft(UUID actorId, float timelineTime) { return null; }
     default RigPose previewAuthoredPose(UUID actorId, String animationId, RigPose sampled) { return sampled; }
     default Vec3d previewLookAtPoint(UUID actorId) { return null; }
+    /** Clears transient editor previews (action try-on, sound preview) on exit/switch/export. */
+    default void clearTransientPreviews() {}
 }

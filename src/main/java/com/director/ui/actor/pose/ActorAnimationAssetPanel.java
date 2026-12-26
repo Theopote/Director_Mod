@@ -73,6 +73,80 @@ public final class ActorAnimationAssetPanel {
         }
     }
 
+    /** Non-destructive try-on preview vs explicit formal apply controls (Phase 2.8-F.2 / F2-01). */
+    private static void renderTryOnControls(TimelineModel model, UUID actorId, String animationId, boolean isStaticPose) {
+        if (actorId == null || animationId == null || animationId.isBlank()) return;
+        var tryOn = ActorAnimationTryOnSession.getInstance();
+        boolean trying = tryOn.isTrying(actorId, animationId);
+        boolean busy = model.isPlaying() || model.isScrubbing()
+                || ActorBoneGizmoController.getInstance().isDragging()
+                || ActorBonePropertiesPanel.hasNumericDraft();
+        ImGui.beginDisabled(busy);
+        if (trying) {
+            if (ImGui.button(I18n.translate("gui.director.actor.assets.try_on_stop") + "##stopTryOn")) {
+                tryOn.stop();
+            }
+        } else {
+            if (ImGui.button(I18n.translate("gui.director.actor.assets.try_on_start") + "##startTryOn")) {
+                tryOn.start(model, actorId, animationId);
+            }
+        }
+        if (ImGui.isItemHovered()) {
+            ImGui.setTooltip(I18n.translate("gui.director.actor.assets.try_on_tip"));
+        }
+        if (!isStaticPose) {
+            try {
+                var owner = ActorAnimationAssetEditing.resolveActorTrack(model, actorId);
+                var spawn = ActorEmbeddedAnimation.target(model, owner);
+                ImGui.sameLine();
+                ImGui.beginDisabled(spawn == null);
+                if (ImGui.button(I18n.translate("gui.director.actor.assets.apply_to_spawn") + "##applyAnimToSpawn")) {
+                    tryOn.stop();
+                    run(() -> ActorPoseGalleryEditing.bind(model, actorId, spawn, animationId));
+                }
+                if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                    ImGui.setTooltip(I18n.translate("gui.director.actor.assets.apply_to_spawn_tip"));
+                }
+                ImGui.endDisabled();
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
+        ImGui.endDisabled();
+        if (trying) {
+            com.director.ui.feedback.InlineNotice.draw(
+                    com.director.ui.feedback.InlineNotice.Level.INFO,
+                    I18n.translate("gui.director.actor.assets.try_on_active_hint"));
+        }
+    }
+
+    /** Compact held-prop & grip status strip inside the animation browser (Phase 2.8-F.2 / F2-04). */
+    private static void renderActorPropGripSummary(TimelineModel model, UUID actorId, String activeAnimId) {
+        if (model == null || actorId == null) return;
+        TimelineTrack ownerTrack;
+        try {
+            ownerTrack = ActorAnimationAssetEditing.resolveActorTrack(model, actorId);
+        } catch (IllegalArgumentException ignored) {
+            return;
+        }
+        if (ownerTrack == null || ownerTrack.getActorTrackPayload() == null) return;
+        var report = ActorActionPropLinkage.inspect(ownerTrack.getActorTrackPayload(),
+                model.getCurrentTime(),
+                activeAnimId != null && !activeAnimId.isBlank(),
+                ActorActionPropLinkage.isTwoHandOrientedAnimation(activeAnimId));
+        if (!report.hasHeldProps()) return;
+        String summary = report.heldProps().stream()
+                .map(p -> p.displayName() + " (" + I18n.translate("gui.director.actor.prop_event.slot_" + p.slot().name()) + ")")
+                .collect(java.util.stream.Collectors.joining(", "));
+        ImGui.textDisabled(I18n.translate("gui.director.actor.linkage.held_summary", summary));
+        if (report.primaryPropClip() != null && report.primaryPropClip().getTimelineClip() != null) {
+            ImGui.sameLine();
+            if (ImGui.button(I18n.translate("gui.director.actor.linkage.edit_prop") + "##assetEditProp")) {
+                com.director.ui.actor.track.ActorTrackClipAuthoringService.getInstance()
+                        .focusCreatedPropEvent(model, report.primaryPropClip().getTimelineClip());
+            }
+        }
+    }
+
     private static void renderStatic(TimelineModel model, UUID actorId, boolean standaloneTab) {
         if (model == null) return;
         if (!standaloneTab && !ImGui.treeNode("动画资产库##actorAssets")) return;
@@ -82,6 +156,7 @@ public final class ActorAnimationAssetPanel {
         if (ownerModel != model) {
             ownerModel = model;
             ownerActor = actorId;
+            ActorAnimationTryOnSession.getInstance().onContextChanged(model, actorId);
             actorFilterStates.clear();
             selected = null; selectedBuiltin=null; search.set(""); purposeFilter.set(0); sourceFilter.set(0); compatibleOnly.set(true);
             name.set(""); importId.set(""); message = "";
@@ -92,6 +167,7 @@ public final class ActorAnimationAssetPanel {
                 actorFilterStates.put(ownerActor, new FilterState(search.get(), purposeFilter.get(), sourceFilter.get(), compatibleOnly.get()));
             }
             ownerActor = actorId;
+            ActorAnimationTryOnSession.getInstance().onContextChanged(model, actorId);
             selected = null; selectedBuiltin = null; name.set(""); importId.set(""); message = "";
             targetId.set(ActorAnimationAssetEditing.uniqueId(library, "project:animation"));
             FilterState restored = actorId == null ? null : actorFilterStates.get(actorId);
@@ -167,27 +243,17 @@ public final class ActorAnimationAssetPanel {
                 ImGui.textDisabled(meta);
             }
             ImGui.textDisabled("时间线引用：" + ActorAnimationAssetEditing.referenceCount(model, selected.id()));
+            renderTryOnControls(model, actorId, selected.id(), selected.purpose() == AnimationData.Purpose.STATIC_POSE);
             ImGui.textWrapped("编辑此资产会影响所有引用它的片段。需要独立修改时，请先复制。");
         }
         if (selectedBuiltin != null) {
             ImGui.textWrapped("内置动作："+selectedBuiltin.name()+"（只读）");
             ImGui.textDisabled(selectedBuiltin.id()+" · "+selectedBuiltin.rigName()+" · "+selectedBuiltin.purpose().label());
+            renderTryOnControls(model, actorId, selectedBuiltin.id(), selectedBuiltin.isPose());
             if(selectedBuiltin.isPose()) ImGui.textWrapped("静态内置姿态请从姿态库应用到当前帧。");
-            else {
-                try {
-                    var owner=ActorAnimationAssetEditing.resolveActorTrack(model,actorId);
-                    var spawn=ActorEmbeddedAnimation.target(model,owner);
-                    ImGui.beginDisabled(spawn==null || model.isPlaying() || model.isScrubbing()
-                            || ActorBoneGizmoController.getInstance().isDragging()
-                            || ActorBonePropertiesPanel.hasNumericDraft());
-                    if(ImGui.button("绑定到当前演员片段##assetBuiltinBind"))
-                        run(()->ActorPoseGalleryEditing.bind(model,actorId,spawn,selectedBuiltin.id()));
-                    ImGui.endDisabled();
-                } catch(IllegalArgumentException failure) {
-                    ImGui.textWrapped(failure.getMessage());
-                }
-            }
         }
+        renderActorPropGripSummary(model, actorId, selected != null ? selected.id()
+                : (selectedBuiltin != null ? selectedBuiltin.id() : null));
         boolean readOnly = model.isPlaying() || model.isScrubbing() || ActorBoneGizmoController.getInstance().isDragging()
                 || ActorBonePropertiesPanel.hasNumericDraft();
         if (readOnly) ImGui.textWrapped(I18n.translate("gui.director.actor.assets.read_only"));

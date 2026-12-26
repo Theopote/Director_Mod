@@ -76,6 +76,18 @@ public class DirectorClient implements ClientModInitializer {
         registerKeyBindings();
         initializeRendererRegistry();
         initializeContainerIntakeSystem();
+        net.fabricmc.fabric.api.resource.ResourceManagerHelper.get(net.minecraft.resource.ResourceType.CLIENT_RESOURCES)
+                .registerReloadListener(new net.fabricmc.fabric.api.resource.SimpleSynchronousResourceReloadListener() {
+                    @Override
+                    public net.minecraft.util.Identifier getFabricId() {
+                        return net.minecraft.util.Identifier.of("director", "sound_search_index");
+                    }
+
+                    @Override
+                    public void reload(net.minecraft.resource.ResourceManager manager) {
+                        com.director.actor.prop.SoundResourceSearchIndex.getInstance().invalidate();
+                    }
+                });
 
         try {
             DirectorServices.initializeClient();

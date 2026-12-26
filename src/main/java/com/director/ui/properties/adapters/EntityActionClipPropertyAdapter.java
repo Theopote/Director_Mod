@@ -29,6 +29,7 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
     private final ImString propFilter = new ImString(64);
     private final ImString propCustomId = new ImString(96);
     private final ImString soundCustomId = new ImString(128);
+    private final ImString soundSearch = new ImString(96);
 
     /**
      * Pure-Java synchronization state for the custom sound ID input field.
@@ -144,6 +145,8 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
             soundIdInputActive = false;
             propFilter.set("");
             propCustomId.set("");
+            soundSearch.set("");
+            com.director.ui.actor.sound.ActorSoundPreviewPlayer.getInstance().stop();
             String initialSound = source.getParams().get("soundId") instanceof String s ? s : "";
             soundIdSync.reset(initialSound);
             soundCustomId.set(soundIdSync.text());
@@ -278,6 +281,57 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
             }
             sliderDeactivated |= number(params, "volume", tr("sound_volume"), 0.8f, 0.02f, 0.0f, 4.0f, "%.2f");
             sliderDeactivated |= number(params, "pitch", tr("sound_pitch"), 1.0f, 0.02f, 0.1f, 4.0f, "%.2f");
+
+            // F2-03: Non-destructive sound preview button using current volume & pitch
+            float previewVol = value(params, "volume", 0.8f);
+            float previewPitch = value(params, "pitch", 1.0f);
+            var previewPlayer = com.director.ui.actor.sound.ActorSoundPreviewPlayer.getInstance();
+            boolean previewing = previewPlayer.isPlayingPreview();
+            if (ImGui.button(tr("sound_preview") + "##previewCurrentSound")) {
+                previewPlayer.preview(currentSound, previewVol, previewPitch);
+            }
+            if (ImGui.isItemHovered()) ImGui.setTooltip(tr("sound_preview_tip"));
+            if (previewing) {
+                ImGui.sameLine();
+                if (ImGui.button(tr("sound_preview_stop") + "##stopPreviewSound")) {
+                    previewPlayer.stop();
+                }
+            }
+
+            // F2-02: Cached sound resource search (vanilla + loaded resource packs), collapsed by default
+            if (ImGui.treeNode(tr("sound_search_title") + "##soundResourceSearch")) {
+                ImGui.setNextItemWidth(-1f);
+                ImGui.inputTextWithHint("##soundSearchInput", tr("sound_search_hint"), soundSearch);
+                var matches = SoundResourceSearchIndex.getInstance().search(soundSearch.get(), 40);
+                ImGui.textDisabled(tr("sound_search_count", matches.size(),
+                        SoundResourceSearchIndex.getInstance().catalogSize()));
+                if (!matches.isEmpty()) {
+                    float listH = Math.min(com.director.ui.theme.UITheme.scaled(140f),
+                            matches.size() * (ImGui.getFrameHeightWithSpacing()) + 8f);
+                    ImGui.beginChild("soundSearchResults", 0f, listH, true);
+                    for (int idx = 0; idx < matches.size(); idx++) {
+                        String candidateId = matches.get(idx);
+                        ImGui.pushID(idx);
+                        if (ImGui.button(com.director.ui.theme.Icons.PLAY + "##sndPrev")) {
+                            previewPlayer.preview(candidateId, previewVol, previewPitch);
+                        }
+                        if (ImGui.isItemHovered()) ImGui.setTooltip(tr("sound_preview_tip"));
+                        ImGui.sameLine();
+                        if (ImGui.selectable(candidateId + "##sndPick", candidateId.equals(currentSound))) {
+                            params.put("soundId", candidateId);
+                            soundIdSync.onPresetSelected(candidateId);
+                            soundCustomId.set(candidateId);
+                            error = "";
+                            discreteEdit = true;
+                        }
+                        ImGui.popID();
+                    }
+                    ImGui.endChild();
+                } else {
+                    ImGui.textDisabled(tr("sound_search_empty"));
+                }
+                ImGui.treePop();
+            }
         } else {
             ImGui.text(tr("title")); ImGui.textWrapped(tr("preview_hint"));
             PropertyRow.field(tr("type"));
