@@ -44,7 +44,7 @@ public final class ActorBoneTimelineRows {
     static int boneRowStart(TimelineTrack track, float headerHeight) {
         return ActorRootTimelineRows.COUNT
                 + (TimelineRenderer.isActorHeaderExpanded(headerHeight) ? 0
-                : TimelineRenderer.activeBehaviorBands(track).size());
+                : TimelineRenderer.activeSpawnIntervalBands(track).size());
     }
     private final ActorRootTimelineRows rootRows = new ActorRootTimelineRows();
     private final ActorKeyframeInterpolationPanel interpolationPanel = new ActorKeyframeInterpolationPanel();

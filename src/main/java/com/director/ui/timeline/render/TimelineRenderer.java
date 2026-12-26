@@ -116,7 +116,8 @@ public class TimelineRenderer {
         ACTION("gui.director.actor.behavior.intervals", TimelineColors.rgba(232, 152, 72, 255)),
         POSE("gui.director.actor.pose_edit.intervals", TimelineColors.rgba(185, 109, 158, 255)),
         LOOK("gui.director.actor.look_interval.title", TimelineColors.rgba(161, 124, 224, 255)),
-        STATE("gui.director.actor.state_edit.intervals", TimelineColors.rgba(75, 170, 151, 255));
+        STATE("gui.director.actor.state_edit.intervals", TimelineColors.rgba(75, 170, 151, 255)),
+        PROP("gui.director.timeline.actor_subrow.prop", TimelineColors.rgba(244, 114, 182, 255));
 
         final String labelKey;
         final int accentColor;
@@ -194,11 +195,13 @@ public class TimelineRenderer {
         var activeBands = activeBehaviorBands(track);
         int actionIdx = activeBands.indexOf(BehaviorBand.ACTION);
         if (expanded) {
-            if (!actorBoneRows.isExpanded(track) || isActorHeaderExpanded(headerHeight) || actionIdx < 0)
+            var spawnBands = activeSpawnIntervalBands(track);
+            int spawnActionIdx = spawnBands.indexOf(BehaviorBand.ACTION);
+            if (!actorBoneRows.isExpanded(track) || isActorHeaderExpanded(headerHeight) || spawnActionIdx < 0)
                 return null;
             return new ActionPaintRow(index, true,
                     top + ActorBoneTimelineRows.behaviorRowsOffset(headerHeight, TRACK_GAP)
-                            + actionIdx * ActorBoneTimelineRows.CHILD_HEIGHT,
+                            + spawnActionIdx * ActorBoneTimelineRows.CHILD_HEIGHT,
                     ActorBoneTimelineRows.CHILD_HEIGHT);
         }
         if (!isActorHeaderExpanded(headerHeight) || actionIdx < 0)
@@ -240,7 +243,7 @@ public class TimelineRenderer {
             case ACTION -> ACTION_BAND;
             case POSE -> POSE_BAND;
             case LOOK -> LOOK_BAND;
-            case STATE -> STATE_BAND;
+            case STATE, PROP -> STATE_BAND;
         };
     }
 
@@ -275,8 +278,26 @@ public class TimelineRenderer {
                 case ANIMATION, ACTOR_ACTION -> present.add(BehaviorBand.ACTION);
                 case ACTOR_POSE -> present.add(BehaviorBand.POSE);
                 case LOOK_AT -> present.add(BehaviorBand.LOOK);
-                case STATE, ACTION -> present.add(BehaviorBand.STATE);
+                case STATE -> present.add(BehaviorBand.STATE);
+                case ACTION -> present.add(BehaviorBand.PROP);
                 default -> {}
+            }
+        }
+        if (present.isEmpty()) return List.of();
+        return java.util.Arrays.stream(BehaviorBand.values()).filter(present::contains).toList();
+    }
+
+    /** Spawn-owned interval bands rendered under Root TRS when only bone rows are expanded. */
+    static List<BehaviorBand> activeSpawnIntervalBands(TimelineTrack track) {
+        if (track == null || track.getType() != TrackType.ACTOR) return List.of();
+        var present = java.util.EnumSet.noneOf(BehaviorBand.class);
+        for (var clip : track.getClips()) {
+            if (!(clip instanceof EntityTimelineClip actor)) continue;
+            if (actor.getEntityClip() instanceof EntitySpawnClip spawn) {
+                if (!spawn.getActionIntervals().isEmpty()) present.add(BehaviorBand.ACTION);
+                if (!spawn.getPoseIntervals().isEmpty()) present.add(BehaviorBand.POSE);
+                if (!spawn.getLookTargets().isEmpty()) present.add(BehaviorBand.LOOK);
+                if (!spawn.getStateIntervals().isEmpty()) present.add(BehaviorBand.STATE);
             }
         }
         if (present.isEmpty()) return List.of();
@@ -676,6 +697,21 @@ public class TimelineRenderer {
                 ImGui.endMenu();
             }
 
+            boolean canAddRelation = blockReason == null;
+            if (ImGui.menuItem(DirectorI18n.translate(DirectorLang.Timeline.ContextMenu.ACTOR_RELATION), "", false, canAddRelation)) {
+                var created = service.createRelation(model, track);
+                if (created != null) {
+                    setActorRowExpanded(track, true);
+                    if (com.director.core.DirectorServices.isInitialized() && created.getEntityClip() != null) {
+                        model.selectItem(created, false);
+                        com.director.core.DirectorServices.get().uiSelection().selectClip(created.getEntityClip());
+                    }
+                    ImGui.closeCurrentPopup();
+                } else {
+                    quickAddFeedback = service.lastRefusal();
+                }
+            }
+
             if (!canAddBehavior || !canAddProp) {
                 ImGui.separator();
                 String hintKey = blockReason != null ? blockReason
@@ -788,7 +824,7 @@ public class TimelineRenderer {
     private void renderActorBehaviorRows(ImDrawList draw, TimelineTrack track, float left, float contentX,
                                          float contentW, float trackY, float headerHeight) {
         if (!actorBoneRows.isExpanded(track) || isActorHeaderExpanded(headerHeight)) return;
-        var behaviors = activeBehaviorBands(track);
+        var behaviors = activeSpawnIntervalBands(track);
         if (behaviors.isEmpty()) return;
         float rowHeight = ActorBoneTimelineRows.CHILD_HEIGHT;
         float top = trackY + ActorBoneTimelineRows.behaviorRowsOffset(headerHeight, TRACK_GAP);
@@ -966,8 +1002,11 @@ public class TimelineRenderer {
         float left = Math.max(contentX, math.timeToX(actorClip.getStartTime()));
         float right = Math.min(contentX + contentW, math.timeToX(actorClip.getEndTime()));
         if (right <= left) return;
-        float top = trackY + 2f;
-        float bottom = trackY + 7f;
+        var spatials = spatialTypes(track);
+        int slot = Math.max(0, spatials.indexOf(actorClip.getEntityClip().getClipType()));
+        float barHeight = spatials.size() <= 1 ? 5f : 3f;
+        float top = trackY + 1.5f + slot * (barHeight + 1f);
+        float bottom = top + barHeight;
         boolean muted = track.isMuted() || actorClip.getEntityClip().isMuted();
         int color = muted ? MUTED_INTERVAL_COLOR : switch (actorClip.getEntityClip().getClipType()) {
             case ACTOR_ROUTE -> TimelineColors.rgba(56, 189, 248, 235);
@@ -993,7 +1032,8 @@ public class TimelineRenderer {
             case ANIMATION, ACTOR_ACTION -> behaviorBandIndex(track, BehaviorBand.ACTION, headerHeight);
             case ACTOR_POSE -> behaviorBandIndex(track, BehaviorBand.POSE, headerHeight);
             case LOOK_AT -> behaviorBandIndex(track, BehaviorBand.LOOK, headerHeight);
-            case STATE, ACTION -> behaviorBandIndex(track, BehaviorBand.STATE, headerHeight);
+            case STATE -> behaviorBandIndex(track, BehaviorBand.STATE, headerHeight);
+            case ACTION -> behaviorBandIndex(track, BehaviorBand.PROP, headerHeight);
         };
         return band * bandHeight;
     }

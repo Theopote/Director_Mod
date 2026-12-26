@@ -3845,5 +3845,6 @@
   "gui.director.properties.adapter.actor.relation.pass_target_to_self": "Target → Self",
   "gui.director.properties.adapter.actor.relation.pass_self_to_target": "Self → Target",
   "gui.director.properties.adapter.actor.relation.pass_created": "Generated synchronized handoff events at clip midpoint (undoable).",
-  "gui.director.properties.adapter.actor.relation.pass_failed": "Failed: ensure both actor tracks exist and are unlocked."
+  "gui.director.properties.adapter.actor.relation.pass_failed": "Failed: ensure both actor tracks exist and are unlocked.",
+  "gui.director.timeline.actor_subrow.prop": "Props"
 }

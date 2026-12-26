@@ -3845,5 +3845,6 @@
   "gui.director.properties.adapter.actor.relation.pass_target_to_self": "目标 → 当前",
   "gui.director.properties.adapter.actor.relation.pass_self_to_target": "当前 → 目标",
   "gui.director.properties.adapter.actor.relation.pass_created": "已在片段中点生成双轨同步交接事件（可撤销）。",
-  "gui.director.properties.adapter.actor.relation.pass_failed": "生成失败：请确认双方演员轨道均已存在且未锁定。"
+  "gui.director.properties.adapter.actor.relation.pass_failed": "生成失败：请确认双方演员轨道均已存在且未锁定。",
+  "gui.director.timeline.actor_subrow.prop": "道具事件"
 }

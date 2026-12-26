@@ -157,6 +157,31 @@ class TimelineRenderMathRowsTest {
         assertEquals(3, TimelineRenderer.behaviorBandIndex(track, TimelineRenderer.BehaviorBand.LOOK, expandedWithRoute));
     }
 
+    @Test void propEventsUseDedicatedPropBandWithoutCreatingEmptyBoneSubRows() {
+        float h = TimelineRenderer.getTrackHeight();
+        var track = new TimelineTrack("Actor", TrackType.ACTOR);
+        var spawnClip = new com.director.timeline.model.entity.EntitySpawnClip("Spawn", 0, 10);
+        track.addClip(new EntityTimelineClip(spawnClip, 0));
+
+        var propAction = new com.director.timeline.model.entity.EntityActionClip("Attach Sword", 1, 1.5f);
+        propAction.setActionType(com.director.timeline.model.entity.EntityActionClip.ActionType.ATTACH_PROP);
+        var propWrapper = new EntityTimelineClip(propAction, 0);
+        track.addClip(propWrapper);
+
+        // Header bands include PROP; bone-only expansion must NOT allocate an empty Spawn interval row.
+        assertEquals(java.util.List.of(TimelineRenderer.BehaviorBand.PROP), TimelineRenderer.activeBehaviorBands(track));
+        assertTrue(TimelineRenderer.activeSpawnIntervalBands(track).isEmpty());
+        assertEquals(ActorRootTimelineRows.COUNT, ActorBoneTimelineRows.boneRowStart(track, h));
+
+        // Adding a STATE clip puts STATE and PROP on distinct bands without overlap.
+        var stateWrapper = new EntityTimelineClip(new EntityStateClip("Sneak", 1, 3), 0);
+        track.addClip(stateWrapper);
+        float expandedH = TimelineRenderer.expandedActorTrackHeight(track);
+        assertEquals(3 * h, expandedH, 1e-4f);
+        assertEquals(1 * h, TimelineRenderer.clipBandOffset(stateWrapper, expandedH), 1e-4f);
+        assertEquals(2 * h, TimelineRenderer.clipBandOffset(propWrapper, expandedH), 1e-4f);
+    }
+
     @Test void actorTrackHeaderRegistersQuickAddControlHit() {
         var hitRegistry = new TimelineTrackControlHit();
         var track = new TimelineTrack("Actor", TrackType.ACTOR);
