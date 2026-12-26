@@ -223,12 +223,24 @@ public final class ActorAnimationAssetPanel {
                 var asset=library.find(entry.id()).orElse(null);
                 boolean isSelected=asset!=null?selected==asset:selectedBuiltin!=null
                         && entry.id().equals(selectedBuiltin.id());
-                if(ImGui.selectable(entry.name()+" · "+entry.purpose().label()+"##asset:"+entry.id(),isSelected)) {
+                String compatTag = actorId == null ? "" : switch (entry.compatibilityLevel()) {
+                    case DIRECT_EDITABLE -> " · " + I18n.translate("gui.director.actor.assets.compat_edit_short");
+                    case PLAYBACK_MAPPED -> " · " + I18n.translate("gui.director.actor.assets.compat_mapped_short");
+                    case INCOMPATIBLE -> " · " + I18n.translate("gui.director.actor.assets.compat_incompat_short");
+                };
+                if(ImGui.selectable(entry.name()+" · "+entry.purpose().label()+compatTag+"##asset:"+entry.id(),isSelected)) {
                     if(asset!=null) {selectedBuiltin=null;selectAsset(asset,library);}
                     else {selected=null;selectedBuiltin=entry;}
                     message="";
                 }
-                if(ImGui.isItemHovered()) ImGui.setTooltip(entry.id()+" · "+entry.rigName()+(entry.compatible() || actorId==null?"":" · 与当前演员不兼容"));
+                if(ImGui.isItemHovered()) {
+                    String compatTip = actorId == null ? "" : " · " + switch (entry.compatibilityLevel()) {
+                        case DIRECT_EDITABLE -> I18n.translate("gui.director.actor.assets.compat_edit_tip");
+                        case PLAYBACK_MAPPED -> I18n.translate("gui.director.actor.assets.compat_mapped_tip");
+                        case INCOMPATIBLE -> I18n.translate("gui.director.actor.assets.compat_incompat_tip");
+                    };
+                    ImGui.setTooltip(entry.id()+" · "+entry.rigName()+compatTip);
+                }
             }
             ImGui.endChild();
         }
@@ -243,6 +255,18 @@ public final class ActorAnimationAssetPanel {
                 ImGui.textDisabled(meta);
             }
             ImGui.textDisabled("时间线引用：" + ActorAnimationAssetEditing.referenceCount(model, selected.id()));
+            if (actor != null) {
+                var level = com.director.actor.rig.ActorRigCompatibility.evaluateAsset(actor, selected);
+                switch (level) {
+                    case DIRECT_EDITABLE -> ImGui.textDisabled(I18n.translate("gui.director.actor.assets.compat_edit_tip"));
+                    case PLAYBACK_MAPPED -> com.director.ui.feedback.InlineNotice.draw(
+                            com.director.ui.feedback.InlineNotice.Level.INFO,
+                            I18n.translate("gui.director.actor.assets.compat_mapped_tip"));
+                    case INCOMPATIBLE -> com.director.ui.feedback.InlineNotice.draw(
+                            com.director.ui.feedback.InlineNotice.Level.WARNING,
+                            I18n.translate("gui.director.actor.assets.compat_incompat_tip"));
+                }
+            }
             renderTryOnControls(model, actorId, selected.id(), selected.purpose() == AnimationData.Purpose.STATIC_POSE);
             ImGui.textWrapped("编辑此资产会影响所有引用它的片段。需要独立修改时，请先复制。");
         }
@@ -333,6 +357,8 @@ public final class ActorAnimationAssetPanel {
             ImGui.openPopup(CONFIRM_MODAL_ID);
             openConfirmModal = false;
         }
+        ImGui.setNextWindowSizeConstraints(com.director.ui.theme.UITheme.scaled(360f), 0f,
+                com.director.ui.theme.UITheme.scaled(560f), Float.MAX_VALUE);
         if (ImGui.beginPopupModal(CONFIRM_MODAL_ID, imgui.flag.ImGuiWindowFlags.AlwaysAutoResize)) {
             ImGui.textWrapped((pendingConfirmTitle != null ? pendingConfirmTitle : "Edit Asset")
                     + " affects " + pendingConfirmRefs + " timeline clip(s).");
@@ -529,6 +555,8 @@ public final class ActorAnimationAssetPanel {
             ImGui.openPopup(SAVE_PACK_MODAL_ID);
             openSavePackModal = false;
         }
+        ImGui.setNextWindowSizeConstraints(com.director.ui.theme.UITheme.scaled(400f), 0f,
+                com.director.ui.theme.UITheme.scaled(580f), Float.MAX_VALUE);
         if (!ImGui.beginPopupModal(SAVE_PACK_MODAL_ID, imgui.flag.ImGuiWindowFlags.AlwaysAutoResize)) {
             return;
         }

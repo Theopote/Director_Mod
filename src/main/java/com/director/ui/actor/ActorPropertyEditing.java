@@ -39,8 +39,9 @@ public final class ActorPropertyEditing {
         var registry = ActorRegistryManager.getInstance();
         if (registry.getActor(actor.getActorId()).orElse(null) != actor)
             throw new IllegalArgumentException("演员已删除或替换，请重新选择");
-        if (!com.director.actor.rig.ActorRigCompatibility.canChangeType(model, actor.getActorId(), type))
-            throw new IllegalArgumentException("现有动画与目标演员类型不兼容");
+        var typeCheck = com.director.actor.rig.ActorRigCompatibility.diagnoseTypeChange(model, actor.getActorId(), type);
+        if (!typeCheck.allowed())
+            throw new IllegalArgumentException(typeCheck.reason());
         var before = actor.getType();
         var profile = actor.getRigProfile();
         // Capture CUSTOM binding so undo can restore model after setType clears it on leave.

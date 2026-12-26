@@ -66,3 +66,20 @@ F 应减少「为完成一条主线必须切换的面板次数」与「同一意
 | F-SND-NEW | 新增 P1 | **已闭环（F.1-C）** | 新增独立声音事件（`PLAY_SOUND`）创建入口、常用音效预设、触发时间/音量/音调编辑及导出一致验证 |
 | F-GRIP-NEW | 新增 P1 | **已闭环（F.1-D）** | `ActorGripControls` 增加非双手槽位上下文提示，并补齐快速上手文档说明 |
 | F-UX-02/03/04/05/07/09/11/12 | 待处理 | 留待 F.2 / F.3 | 按路线图分阶段推进，不在 F.1 扩大修改面 |
+
+---
+
+## Phase 2.8-F.2 / F.2-R / F.3 状态回写
+
+| ID | 原状态 | F.3 后状态 | 说明 |
+|---|---|---|---|
+| F-UX-02 | 待处理 | **已闭环（F.3 Task 01）** | 新增 `ActorSpawnContextSummary`，在出场「演出内容」区显示多出场序号、本次出场道具空态、其他出场道具提示与播放头实时持物，不自动继承跨出场道具 |
+| F-UX-03 | 待处理 | **已闭环（F.3 Task 02）** | 新增 `ActorControlAttribution.rootControlSummary`，在出场属性面板直接读取已捕获的 `ActorPoseFeedback` 展示当前位置控制来源；`RELATION` 覆盖自身路径时明确提示并说明不删除原路径 |
+| F-UX-04 | 待处理 | **已闭环（F.3 Task 03）** | `EntityLookAtClipPropertyAdapter` 拾取状态接入 `ActorWorldToolStatus` 与 `ActorAnimationEditingLifecycle.cancelTransientWork()`，底部状态栏实时显示拾取提示与 Esc 取消 |
+| F-UX-05 | 待处理 | **已闭环（F.3 Task 05）** | 为 `ActorSelectorPanel`、`ActorPathLibraryPanel`、`ActorProjectPropertyAdapter`、`ActorAnimationAssetPanel` 的 `AlwaysAutoResize` 中文弹窗统一补充最小/最大宽度约束 |
+| F-UX-07 | 待处理 | **已闭环（F.3 Task 03）** | 新增只读 `ActorWorldToolStatus` 接入 `StatusBarPanel`，统一展示放置演员、拾取注视、路径绘制/编辑、骨骼姿态工具的真实按键与 Esc 取消提示，播放/导出期间自动隐藏 |
+| F-UX-09 | 待处理 | **已核实（既有已达标）** | 核实 `zh_cn.json` 中 `bodyShare` 已译为「身体分担」、`envelope_hint` 已给出导演向说明，无需重复改动 |
+| F-UX-11 | 待处理 | **按路线留待 G 阶段** | 长演出多道具预览缓存优化按路线图归属 G 阶段，F.3 不做性能架构重构 |
+| F-UX-12 | 待处理 | **已闭环（F.3 Task 05）** | `EntityLookAtClipPropertyAdapter` 在「注视摄像机」模式下新增组合提示，说明优先追踪时间线摄像机片段（含跟随/环绕镜头） |
+| F3-RIG-COMPAT | 新增 P1 | **已闭环（F.3 Task 04）** | `ActorRigCompatibility` 新增 `CompatibilityLevel`（`DIRECT_EDITABLE` / `PLAYBACK_MAPPED` / `INCOMPATIBLE`）与 `diagnoseTypeChange()`，动画列表清晰标注可编辑/跨骨架可播放/不兼容，类型切换失败指出阻塞动画及非破坏性建议 |
+| F3-LIFECYCLE | 新增 P1 | **已闭环（F.3 Task 06）** | `ActorAnimationEditingLifecycle.cancelTransientWork()` 统一纳入 LookAt 世界拾取、动画试穿与声音试听清理，并由 `TimelineModel.setPlaying(true)`、`UiActorEditorOverrideProvider.clearTransientPreviews()`、`ActorSelectionHub` 与 `ToolRegistry` 统一触发 |

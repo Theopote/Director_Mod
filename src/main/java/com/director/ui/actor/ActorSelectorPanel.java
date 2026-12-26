@@ -191,6 +191,7 @@ public final class ActorSelectorPanel {
             return;
         }
 
+        ImGui.setNextWindowSizeConstraints(UITheme.scaled(340f), 0f, UITheme.scaled(520f), Float.MAX_VALUE);
         if (ImGui.beginPopupModal(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Selector.POPUP_EDIT_NAME), ImGuiWindowFlags.AlwaysAutoResize)) {
             ImGui.text(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Selector.ACTOR_NAME_LABEL));
             ImGui.sameLine();
@@ -232,6 +233,7 @@ public final class ActorSelectorPanel {
             return;
         }
 
+        ImGui.setNextWindowSizeConstraints(UITheme.scaled(360f), 0f, UITheme.scaled(560f), Float.MAX_VALUE);
         if (ImGui.beginPopupModal(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Selector.POPUP_DELETE), ImGuiWindowFlags.AlwaysAutoResize)) {
             ImGui.text(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Selector.DELETE_CONFIRM));
             ImGui.text(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Selector.DELETE_NAME_FMT, deletingActor.getName()));

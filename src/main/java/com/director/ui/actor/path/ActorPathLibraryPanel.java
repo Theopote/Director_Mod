@@ -362,6 +362,7 @@ public final class ActorPathLibraryPanel {
 
         ImVec2 center = ImGui.getMainViewport().getCenter();
         ImGui.setNextWindowPos(center.x, center.y, ImGuiCond.Appearing, 0.5f, 0.5f);
+        ImGui.setNextWindowSizeConstraints(UITheme.scaled(360f), 0f, UITheme.scaled(560f), Float.MAX_VALUE);
         if (ImGui.beginPopupModal(DELETE_POPUP_ID, ImGuiWindowFlags.AlwaysAutoResize)) {
             ActorPathDefinition path = ActorPathLibraryManager.getPath(pendingDeletePathId);
             String pathName = path != null ? path.getName() : pendingDeletePathId.toString();

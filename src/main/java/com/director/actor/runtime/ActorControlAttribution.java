@@ -29,6 +29,30 @@ public final class ActorControlAttribution {
         return rootLabel(feedback.coordination().motion().rootControl());
     }
 
+    /**
+     * Read-only summary of what currently drives an actor's root position (Phase 2.8-F.3 / F-UX-03).
+     * Consumes already-captured {@link ActorPoseFeedback} — never re-evaluates root motion in UI.
+     */
+    public record RootControlSummary(EntitySample.RootControl control, String label, String explanationKey) {
+        public boolean hasExplanation() { return explanationKey != null && !explanationKey.isEmpty(); }
+    }
+
+    public static RootControlSummary rootControlSummary(ActorPoseFeedback feedback, boolean hasOwnRoute) {
+        EntitySample.RootControl control = (feedback == null || feedback.coordination() == null
+                || feedback.coordination().motion() == null
+                || feedback.coordination().motion().rootControl() == null)
+                ? EntitySample.RootControl.SPAWN
+                : feedback.coordination().motion().rootControl();
+        String label = rootLabel(control);
+        String explanationKey = "";
+        if (control == EntitySample.RootControl.RELATION) {
+            explanationKey = hasOwnRoute
+                    ? "gui.director.actor.control.tip.root_relation_overrides_route"
+                    : "gui.director.actor.control.tip.root_relation";
+        }
+        return new RootControlSummary(control, label, explanationKey);
+    }
+
     /** Tips relevant to the currently selected bone (empty when quiet / no conflict). */
     public static List<String> tipsForBone(ActorPoseFeedback feedback, String boneId) {
         List<String> tips = new ArrayList<>(2);

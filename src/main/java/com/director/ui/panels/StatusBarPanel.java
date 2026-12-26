@@ -190,6 +190,14 @@ public class StatusBarPanel extends AbstractPanel implements IPanelRegistryAware
             }
         }
 
+        // 5.5. F-UX-04 / F-UX-07: Active actor world tool & cancel hint (read-only)
+        boolean isPlayingNow = commands != null && commands.playback() != null && commands.playback().isPlaying();
+        var actorTool = com.director.ui.properties.actor.ActorWorldToolStatus
+                .current(isPlayingNow, export.isExporting());
+        if (actorTool.isActive()) {
+            segment(limit, "[" + actorTool.label() + "] " + actorTool.hint(), UITheme.Semantic.INFO);
+        }
+
         // 6. Container visibility batch operations
         if (ContainerVisibilityFeedback.hasMessage()) {
             String visibilityMessage = ContainerVisibilityFeedback.getStatusMessage();

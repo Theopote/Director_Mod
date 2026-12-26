@@ -70,7 +70,6 @@ public final class UiActorEditorOverrideProvider implements ActorEditorOverrideP
 
     @Override
     public void clearTransientPreviews() {
-        com.director.ui.actor.pose.ActorAnimationTryOnSession.getInstance().stop();
-        com.director.ui.actor.sound.ActorSoundPreviewPlayer.getInstance().stop();
+        com.director.ui.actor.pose.ActorAnimationEditingLifecycle.cancelTransientWork();
     }
 }

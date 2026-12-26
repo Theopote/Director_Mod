@@ -10,7 +10,16 @@ import java.util.*;
 /** Read-only metadata browsing. Does not sample poses or mutate assets/selection. */
 public final class ActorAnimationCatalog {
     public enum Source { PROJECT, BUILTIN }
-    public record Entry(String id,String name,String rigName,AnimationData.Purpose purpose,Source source,boolean compatible) {
+    public record Entry(String id, String name, String rigName, AnimationData.Purpose purpose,
+                        Source source, boolean compatible,
+                        ActorRigCompatibility.CompatibilityLevel compatibilityLevel) {
+        public Entry(String id, String name, String rigName, AnimationData.Purpose purpose,
+                     Source source, boolean compatible) {
+            this(id, name, rigName, purpose, source, compatible,
+                    compatible ? ActorRigCompatibility.CompatibilityLevel.PLAYBACK_MAPPED
+                            : ActorRigCompatibility.CompatibilityLevel.INCOMPATIBLE);
+        }
+        public boolean editable() { return compatibilityLevel.canEdit(); }
         public boolean isPose() { return purpose == AnimationData.Purpose.STATIC_POSE; }
         public ActorPresetCategory category() {
             return ActorPresetCategory.of(id, purpose, source == Source.PROJECT);
@@ -67,14 +76,17 @@ public final class ActorAnimationCatalog {
         }
     }
     public static List<Entry> entries(AnimationAssetLibrary library,Collection<AnimationData> builtins,Actor actor) {
-        RigDefinition rig=ActorRigCompatibility.resolveRig(actor).orElse(null);
         var entries=new LinkedHashMap<String,Entry>();
         for(var asset:library.all()) {
-            boolean compatible=ActorRigCompatibility.acceptsForPlayback(actor, asset.rig());
-            entries.put(asset.id(),new Entry(asset.id(),asset.name(),asset.rig().displayName(),asset.purpose(),Source.PROJECT,compatible));
+            var level = ActorRigCompatibility.evaluateAsset(actor, asset);
+            entries.put(asset.id(),new Entry(asset.id(),asset.name(),asset.rig().displayName(),asset.purpose(),
+                    Source.PROJECT, level.canPlay(), level));
         }
-        for(var animation:builtins) entries.putIfAbsent(animation.getId(),new Entry(animation.getId(),animation.getName(),
-                "内置动作",animation.purpose(),Source.BUILTIN,ActorRigCompatibility.acceptsBuiltin(rig, animation)));
+        for(var animation:builtins) {
+            var level = ActorRigCompatibility.evaluateBuiltin(actor, animation);
+            entries.putIfAbsent(animation.getId(),new Entry(animation.getId(),animation.getName(),
+                    "内置动作",animation.purpose(),Source.BUILTIN, level.canPlay(), level));
+        }
         return List.copyOf(entries.values());
     }
     public static List<Entry> filter(List<Entry> entries,String query,Source source,AnimationData.Purpose purpose,

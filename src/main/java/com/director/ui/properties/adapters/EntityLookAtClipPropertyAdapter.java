@@ -34,9 +34,22 @@ public class EntityLookAtClipPropertyAdapter implements IPropertyAdapter<EntityL
     private UUID cachedTarget;
     private int uuidFrame = -1;
     /** One-shot world block pick for WORLD_POINT targets (same idea as orbit path pick). */
+    private static volatile EntityLookAtClipPropertyAdapter activeWorldPicker;
     private boolean pickingWorldPoint;
     private EntityLookAtClip pickingClip;
     private boolean lastLeftMouseDown;
+
+    public static boolean isAnyWorldPointPicking() {
+        var picker = activeWorldPicker;
+        return picker != null && picker.pickingWorldPoint;
+    }
+
+    public static void cancelActiveWorldPick() {
+        var picker = activeWorldPicker;
+        if (picker != null) {
+            picker.cancelWorldPick();
+        }
+    }
     @Override public Class<EntityLookAtClip> getTargetType() { return EntityLookAtClip.class; }
     @Override public boolean renderProperties(EntityLookAtClip source) {
         return renderInterval(source, null);
@@ -90,6 +103,7 @@ public class EntityLookAtClipPropertyAdapter implements IPropertyAdapter<EntityL
                         pickingWorldPoint = true;
                         pickingClip = source != null ? source : clip;
                         lastLeftMouseDown = false;
+                        activeWorldPicker = this;
                     }
                 }
                 if (picking) {
@@ -98,6 +112,7 @@ public class EntityLookAtClipPropertyAdapter implements IPropertyAdapter<EntityL
                 }
             } else if (clip.getMode() == EntityLookAtClip.TargetMode.CAMERA) {
                 ImGui.text(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.LookAt.LOOK_AT_CAMERA));
+                ImGui.textDisabled(ActorPropertyAdapterI18n.tr("gui.director.actor.look_at.camera_combo_hint"));
             } else if (clip.getTargetEntityUuid() != null) {
                 var registry = com.director.actor.ActorRegistryManager.getInstance();
                 String name = registry.getActor(clip.getTargetEntityUuid()).map(com.director.actor.Actor::getName)
@@ -203,6 +218,9 @@ public class EntityLookAtClipPropertyAdapter implements IPropertyAdapter<EntityL
         pickingWorldPoint = false;
         pickingClip = null;
         lastLeftMouseDown = false;
+        if (activeWorldPicker == this) {
+            activeWorldPicker = null;
+        }
     }
 
     /** Click a block in the Minecraft world to fill WORLD_POINT (block center). */

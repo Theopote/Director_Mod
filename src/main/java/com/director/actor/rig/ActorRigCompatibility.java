@@ -12,6 +12,33 @@ import java.util.UUID;
 /** Explicit authoring capabilities; procedural motion profiles are not skeleton bindings. */
 public final class ActorRigCompatibility {
     public enum Family { HUMANOID, VILLAGER, QUADRUPED, CUSTOM }
+
+    /**
+     * Explicit capability level of an animation relative to a specific actor (Phase 2.8-F.3 / Task 04).
+     * Never inferred from rig ID or actor type alone — always backed by real compatibility checks.
+     */
+    public enum CompatibilityLevel {
+        /** Native rig match & identical layout: editable, playable, try-on, applicable. */
+        DIRECT_EDITABLE,
+        /** Cross-humanoid bone-ID mapping or built-in partial remap: playable & try-on, not directly editable. */
+        PLAYBACK_MAPPED,
+        /** Incompatible skeleton family or unbound CUSTOM actor. */
+        INCOMPATIBLE;
+
+        public boolean canEdit() { return this == DIRECT_EDITABLE; }
+        public boolean canPlay() { return this != INCOMPATIBLE; }
+        public boolean canTryOn() { return this != INCOMPATIBLE; }
+    }
+
+    /** Detailed non-destructive diagnostic for actor type changes (Phase 2.8-F.3 / Task 04). */
+    public record TypeChangeCheck(
+            boolean allowed,
+            String reason,
+            java.util.List<String> blockingAnimations,
+            String suggestion) {
+        public static final TypeChangeCheck ALLOWED =
+                new TypeChangeCheck(true, "", java.util.List.of(), "");
+    }
     private ActorRigCompatibility() {}
     public static Family family(ActorType type) {
         if (type == null) return Family.CUSTOM;
@@ -90,6 +117,29 @@ public final class ActorRigCompatibility {
         }
         var builtin = AnimationLibrary.getInstance().get(animationId).orElse(null);
         return builtin != null && acceptsBuiltin(targetRig, builtin);
+    }
+
+    /** Evaluates an animation asset's real capability level for {@code actor}. */
+    public static CompatibilityLevel evaluateAsset(Actor actor, com.director.actor.animation.asset.AnimationAsset asset) {
+        if (actor == null || asset == null) return CompatibilityLevel.INCOMPATIBLE;
+        RigDefinition targetRig = resolveRig(actor).orElse(null);
+        if (targetRig == null) return CompatibilityLevel.INCOMPATIBLE;
+        if (accepts(actor, asset.rigId()) && RigPoseComposer.sameLayout(targetRig, asset.rig())) {
+            return CompatibilityLevel.DIRECT_EDITABLE;
+        }
+        if (acceptsForPlayback(targetRig, asset.rig())) {
+            return CompatibilityLevel.PLAYBACK_MAPPED;
+        }
+        return CompatibilityLevel.INCOMPATIBLE;
+    }
+
+    /** Evaluates a built-in (read-only) animation's real capability level for {@code actor}. */
+    public static CompatibilityLevel evaluateBuiltin(Actor actor, AnimationData builtin) {
+        if (actor == null || builtin == null) return CompatibilityLevel.INCOMPATIBLE;
+        RigDefinition targetRig = resolveRig(actor).orElse(null);
+        return targetRig != null && acceptsBuiltin(targetRig, builtin)
+                ? CompatibilityLevel.PLAYBACK_MAPPED
+                : CompatibilityLevel.INCOMPATIBLE;
     }
 
     public static boolean isHumanoidRetargetable(RigDefinition rig) {
@@ -186,19 +236,38 @@ public final class ActorRigCompatibility {
      * For CUSTOM, the actor's existing {@code customRigId} must resolve and match asset rig ids.
      */
     public static boolean canChangeType(TimelineModel model, UUID actorId, ActorType targetType) {
-        if (model == null || actorId == null || targetType == null) return false;
+        return diagnoseTypeChange(model, actorId, targetType).allowed();
+    }
+
+    /**
+     * Diagnoses whether {@code actorId} may switch to {@code targetType}, reporting concrete
+     * blocking animation IDs/names and a non-destructive suggestion when rejected.
+     * Never mutates the actor, timeline, or bound animations.
+     */
+    public static TypeChangeCheck diagnoseTypeChange(TimelineModel model, UUID actorId, ActorType targetType) {
+        if (model == null || actorId == null || targetType == null) {
+            return new TypeChangeCheck(false, "上下文无效，无法切换演员类型。", java.util.List.of(), "");
+        }
         Actor actor = ActorRegistryManager.getInstance().getActor(actorId).orElse(null);
         Optional<RigDefinition> targetRig = resolveTargetRig(actor, targetType);
+        java.util.LinkedHashSet<String> blocking = new java.util.LinkedHashSet<>();
+
         if (targetType == ActorType.CUSTOM && targetRig.isEmpty()) {
-            // Switching to CUSTOM requires a resolvable customRigId when animations exist;
-            // with no animation references the change is still allowed (author can bind later).
             for (var track : model.getAllTracks()) {
                 var payload = track.getActorTrackPayload();
                 if (payload == null || payload.getActorRef() == null
                         || !actorId.equals(payload.getActorRef().getActorId())) continue;
-                if (!com.director.actor.query.ActorAnimationReferences.ids(payload).isEmpty()) return false;
+                blocking.addAll(com.director.actor.query.ActorAnimationReferences.ids(payload));
             }
-            return actor != null;
+            if (!blocking.isEmpty()) {
+                return new TypeChangeCheck(false,
+                        "切换为自定义演员前需要绑定兼容骨架，当前已绑定动画：" + String.join("、", blocking),
+                        java.util.List.copyOf(blocking),
+                        "请先为自定义演员选择兼容骨架，或在对应出场/动作片段中解绑上述动画后再切换。");
+            }
+            return actor != null
+                    ? TypeChangeCheck.ALLOWED
+                    : new TypeChangeCheck(false, "演员不存在，无法切换类型。", java.util.List.of(), "");
         }
         for (var track : model.getAllTracks()) {
             var payload = track.getActorTrackPayload();
@@ -207,17 +276,25 @@ public final class ActorRigCompatibility {
             for (String id : com.director.actor.query.ActorAnimationReferences.ids(payload)) {
                 var asset = AnimationAssetLibrary.getInstance().find(id).orElse(null);
                 if (asset != null) {
-                    if (!acceptsTarget(targetType, targetRig, asset)) return false;
+                    if (!acceptsTarget(targetType, targetRig, asset)) {
+                        blocking.add(asset.name().isBlank() ? id : asset.name() + " (" + id + ")");
+                    }
                 } else {
                     var builtin = AnimationLibrary.getInstance().get(id);
                     if (builtin.isPresent()
                             && targetRig.map(rig -> !acceptsBuiltin(rig, builtin.get())).orElse(true)) {
-                        return false;
+                        blocking.add(builtin.get().getName().isBlank() ? id : builtin.get().getName() + " (" + id + ")");
                     }
                 }
             }
         }
-        return true;
+        if (!blocking.isEmpty()) {
+            return new TypeChangeCheck(false,
+                    "现有绑定动画与目标演员骨架不兼容：" + String.join("、", blocking),
+                    java.util.List.copyOf(blocking),
+                    "为保护现有骨骼编辑数据，请先在对应出场或动作片段中更换或移除上述动画，再切换演员类型。");
+        }
+        return TypeChangeCheck.ALLOWED;
     }
 
     /** Effective skeleton the actor would animate against after switching to {@code targetType}. */

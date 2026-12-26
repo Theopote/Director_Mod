@@ -153,7 +153,6 @@ public class EntitySpawnClipPropertyAdapter implements IPropertyAdapter<EntitySp
 
             // Gather overlapping track-level clips (clearly distinguished from Spawn-owned intervals)
             var routes = new java.util.ArrayList<com.director.timeline.model.entity.ActorRouteClip>();
-            var props = new java.util.ArrayList<com.director.timeline.model.entity.EntityActionClip>();
             var sounds = new java.util.ArrayList<com.director.timeline.model.entity.EntityActionClip>();
             var relations = new java.util.ArrayList<com.director.timeline.model.entity.ActorRelationClip>();
             int trackAnims = 0;
@@ -163,12 +162,34 @@ public class EntitySpawnClipPropertyAdapter implements IPropertyAdapter<EntitySp
                     if (c instanceof com.director.timeline.model.entity.ActorRouteClip r) routes.add(r);
                     else if (c instanceof com.director.timeline.model.entity.ActorRelationClip rel) relations.add(rel);
                     else if (c instanceof com.director.timeline.model.entity.EntityAnimationClip) trackAnims++;
-                    else if (c instanceof com.director.timeline.model.entity.EntityActionClip act) {
-                        if (act.getActionType() == com.director.timeline.model.entity.EntityActionClip.ActionType.PLAY_SOUND) {
-                            sounds.add(act);
-                        } else if (com.director.actor.prop.PropEventParameters.supports(act.getActionType())) {
-                            props.add(act);
-                        }
+                    else if (c instanceof com.director.timeline.model.entity.EntityActionClip act
+                            && act.getActionType() == com.director.timeline.model.entity.EntityActionClip.ActionType.PLAY_SOUND) {
+                        sounds.add(act);
+                    }
+                }
+            }
+            float currentTime = timeline == null ? Float.NaN : timeline.getCurrentTime();
+            var spawnCtx = com.director.ui.properties.actor.ActorSpawnContextSummary
+                    .summarize(payload, source, currentTime);
+            var props = spawnCtx.ownedProps();
+
+            // F-UX-02: Show Spawn ordinal when actor has multiple Spawns
+            if (spawnCtx.isMultiSpawn()) {
+                ImGui.textDisabled(tr("hub_spawn_ordinal", spawnCtx.spawnIndex(), spawnCtx.totalSpawns()));
+            }
+
+            // F-UX-03: Surface live root position control directly from captured ActorPoseFeedback
+            if (spawnCtx.playheadInsideSpawn() && payload != null && payload.getActorRef() != null) {
+                var feedback = com.director.actor.runtime.ActorRuntimeController.getInstance()
+                        .poseFeedback(timeline, payload.getActorRef().getActorId());
+                if (feedback != null) {
+                    var rootSummary = com.director.actor.runtime.ActorControlAttribution
+                            .rootControlSummary(feedback, !routes.isEmpty());
+                    ImGui.textDisabled(tr("hub_root_control", rootSummary.label()));
+                    if (rootSummary.hasExplanation()) {
+                        com.director.ui.feedback.InlineNotice.draw(
+                                com.director.ui.feedback.InlineNotice.Level.INFO,
+                                ActorPropertyAdapterI18n.tr(rootSummary.explanationKey()));
                     }
                 }
             }
@@ -237,9 +258,18 @@ public class EntitySpawnClipPropertyAdapter implements IPropertyAdapter<EntitySp
                             }
                         });
 
-                // 4. Props (track-level EntityActionClip)
-                String propStatus = props.isEmpty() ? tr("hub_none") : summarizeProp(props);
-                hubRow(tr("hub_prop"), propStatus, tr("hub_prop_tip"), !props.isEmpty(), !readOnly, "hubProp",
+                // 4. Props (Spawn-scoped track-level EntityActionClip — F-UX-02)
+                String propStatus;
+                String propTip = tr("hub_prop_tip");
+                if (props.isEmpty()) {
+                    propStatus = spawnCtx.isMultiSpawn() ? tr("hub_prop_none_this_spawn") : tr("hub_none");
+                    if (spawnCtx.otherSpawnPropCount() > 0) {
+                        propTip = tr("hub_prop_other_spawn_tip", spawnCtx.otherSpawnPropCount());
+                    }
+                } else {
+                    propStatus = summarizeProp(props);
+                }
+                hubRow(tr("hub_prop"), propStatus, propTip, !props.isEmpty(), !readOnly, "hubProp",
                         () -> selectTrackClip(timeline, props.getFirst()),
                         () -> {
                             ensurePlayheadInsideSpawn(timeline, source);
@@ -289,6 +319,17 @@ public class EntitySpawnClipPropertyAdapter implements IPropertyAdapter<EntitySp
                         });
 
                 ImGui.endTable();
+            }
+            if (props.isEmpty() && spawnCtx.otherSpawnPropCount() > 0) {
+                com.director.ui.feedback.InlineNotice.draw(
+                        com.director.ui.feedback.InlineNotice.Level.INFO,
+                        tr("hub_prop_other_spawn_notice", spawnCtx.otherSpawnPropCount()));
+            } else if (!spawnCtx.activeHeldProps().isEmpty()) {
+                String activeSummary = spawnCtx.activeHeldProps().entrySet().stream()
+                        .map(e -> com.director.actor.prop.PropRegistry.getInstance().get(e.getValue().propId())
+                                .map(com.director.actor.prop.PropDescriptor::getDisplayName).orElse(e.getValue().propId()))
+                        .collect(java.util.stream.Collectors.joining(", "));
+                ImGui.textDisabled(tr("hub_prop_active_now", activeSummary));
             }
             ImGui.textDisabled(tr("hub_ownership_note"));
         } finally {

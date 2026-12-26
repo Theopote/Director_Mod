@@ -12,6 +12,7 @@ public final class ActorAnimationEditingLifecycle {
         ActorBonePropertiesPanel.cancelNumericDraft();
         ActorAnimationTryOnSession.getInstance().stop();
         com.director.ui.actor.sound.ActorSoundPreviewPlayer.getInstance().stop();
+        com.director.ui.properties.adapters.EntityLookAtClipPropertyAdapter.cancelActiveWorldPick();
         var gizmo=ActorBoneGizmoController.getInstance();
         if(gizmo.isDragging()) gizmo.cancelDraft();
     }

@@ -77,6 +77,7 @@ import java.nio.file.Paths;
  */
 public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
     private java.util.UUID incompatibleTypeActor;
+    private String incompatibleTypeDetail = "";
     
     private static final Logger LOGGER = LoggerFactory.getLogger(ActorProjectPropertyAdapter.class);
     
@@ -983,7 +984,10 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
                 boolean isSelected = type == actor.getType();
                 if (ImGui.selectable(typeLabels[i], isSelected)) {
                     timeline = DirectorServices.get().containerTimeline().getTimelineModel();
-                    if (timeline != null && com.director.actor.rig.ActorRigCompatibility.canChangeType(timeline, actor.getActorId(), type)) {
+                    var typeCheck = timeline == null
+                            ? com.director.actor.rig.ActorRigCompatibility.TypeChangeCheck.ALLOWED
+                            : com.director.actor.rig.ActorRigCompatibility.diagnoseTypeChange(timeline, actor.getActorId(), type);
+                    if (timeline != null && typeCheck.allowed()) {
                         if (actor.getType() != type) {
                             com.director.ui.actor.pose.ActorBoneGizmoController.getInstance().deactivate();
                             com.director.ui.actor.ActorPropertyEditing.changeType(timeline, actor, type, () -> {
@@ -1002,9 +1006,12 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
                             });
                         }
                         incompatibleTypeActor = null;
+                        incompatibleTypeDetail = "";
                         modified = true;
                     } else {
                         incompatibleTypeActor = actor.getActorId();
+                        incompatibleTypeDetail = typeCheck.reason()
+                                + (typeCheck.suggestion().isEmpty() ? "" : "\n" + typeCheck.suggestion());
                     }
                 }
                 if (isSelected) {
@@ -1014,7 +1021,10 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
             ImGui.endCombo();
         }
         if (actor.getActorId().equals(incompatibleTypeActor)) {
-            ImGui.textWrapped(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.identity.incompatible_type"));
+            String msg = incompatibleTypeDetail != null && !incompatibleTypeDetail.isBlank()
+                    ? incompatibleTypeDetail
+                    : com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.identity.incompatible_type");
+            com.director.ui.feedback.InlineNotice.draw(com.director.ui.feedback.InlineNotice.Level.WARNING, msg);
         }
         ImGui.endDisabled();
         if (!typeEditable) ImGui.textWrapped(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.identity.pause_to_change"));
@@ -1655,6 +1665,7 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
         var viewport = ImGui.getMainViewport();
         ImGui.setNextWindowPos(viewport.getCenterX(), viewport.getCenterY(), imgui.flag.ImGuiCond.Appearing, 0.5f, 0.5f);
         imgui.type.ImBoolean open = new imgui.type.ImBoolean(true);
+        ImGui.setNextWindowSizeConstraints(UITheme.scaled(360f), 0f, UITheme.scaled(560f), Float.MAX_VALUE);
         if (ImGui.beginPopupModal(deletePopup, open, imgui.flag.ImGuiWindowFlags.AlwaysAutoResize)) {
             try {
                 if (!open.get() || ImGui.isKeyPressed(imgui.flag.ImGuiKey.Escape)) {
