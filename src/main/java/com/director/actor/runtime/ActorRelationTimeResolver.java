@@ -91,6 +91,9 @@ public final class ActorRelationTimeResolver {
             } else {
                 sample.speed = inheritedSpeed;
             }
+            // Re-run automatic WALK/RUN inference using the relation-resolved speed
+            // (EntityClipSampler ran earlier when the follower's own speed was still 0).
+            com.director.timeline.playback.entity.EntityClipSampler.resolveAutoAction(sample);
             float facingOffset = Float.isFinite(sample.relationFacingOffset) ? sample.relationFacingOffset : 0f;
             float baseYaw = switch (type) {
                 case FOLLOW -> yaw;

@@ -3853,5 +3853,16 @@
   "gui.director.properties.adapter.actor.relation.look_part": "Look-At Part",
   "gui.director.properties.adapter.actor.relation.look_part_EYES": "Head / Eyes",
   "gui.director.properties.adapter.actor.relation.look_part_CHEST": "Chest / Hands",
-  "gui.director.properties.adapter.actor.relation.look_part_FEET": "Feet"
+  "gui.director.properties.adapter.actor.relation.look_part_FEET": "Feet",
+  "gui.director.actor.group.place_feedback": "Added appearance at %s for %d actor(s)",
+  "gui.director.actor.group.place_feedback_shifted": "Added appearance at %s for %d actor(s) (shifted to avoid overlap)",
+  "gui.director.actor.group.place_feedback_skipped": " (%d skipped)",
+  "gui.director.properties.adapter.actor.group_relation.title": "Leader Relations",
+  "gui.director.properties.adapter.actor.group_relation.hint": "Bind members #2..N to follow leader #1 using the current formation and spacing (animate only the leader).",
+  "gui.director.properties.adapter.actor.group_relation.bind": "Bind Leader Relations",
+  "gui.director.properties.adapter.actor.group_prop.title": "Batch Equip Prop",
+  "gui.director.properties.adapter.actor.group_prop.prop": "Prop",
+  "gui.director.properties.adapter.actor.group_prop.slot": "Slot",
+  "gui.director.properties.adapter.actor.group_prop.hint": "Attach a calibrated prop to all eligible members at the playhead using the group's delay policy.",
+  "gui.director.properties.adapter.actor.group_prop.equip": "Equip Prop for Group"
 }

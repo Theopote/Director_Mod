@@ -3853,5 +3853,16 @@
   "gui.director.properties.adapter.actor.relation.look_part": "注视部位",
   "gui.director.properties.adapter.actor.relation.look_part_EYES": "头部 / 眼睛",
   "gui.director.properties.adapter.actor.relation.look_part_CHEST": "胸口 / 手部",
-  "gui.director.properties.adapter.actor.relation.look_part_FEET": "脚部"
+  "gui.director.properties.adapter.actor.relation.look_part_FEET": "脚部",
+  "gui.director.actor.group.place_feedback": "已在 %s 为 %d 名演员添加出场",
+  "gui.director.actor.group.place_feedback_shifted": "已在 %s 为 %d 名演员添加出场（时间冲突，已统一追加）",
+  "gui.director.actor.group.place_feedback_skipped": "（跳过 %d 名）",
+  "gui.director.properties.adapter.actor.group_relation.title": "一键领队关系",
+  "gui.director.properties.adapter.actor.group_relation.hint": "按当前编队与间距，将第 2～N 名成员自动绑定跟随第 1 名领队（行军/巡逻只需动画化领队即可）。",
+  "gui.director.properties.adapter.actor.group_relation.bind": "按编队绑定领队关系",
+  "gui.director.properties.adapter.actor.group_prop.title": "批量装备道具",
+  "gui.director.properties.adapter.actor.group_prop.prop": "道具",
+  "gui.director.properties.adapter.actor.group_prop.slot": "槽位",
+  "gui.director.properties.adapter.actor.group_prop.hint": "按当前组延迟策略（同步/顺序/波浪/随机）在播放头为全组装备道具并自动校准握持姿态。",
+  "gui.director.properties.adapter.actor.group_prop.equip": "为全组装备道具"
 }

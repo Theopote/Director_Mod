@@ -352,11 +352,97 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
     public void renderGroupCommands(ActorGroup group) {
         var currentModel = DirectorServices.get().containerTimeline().getTimelineModel();
         groupResults.values().removeIf(r -> r.model() != currentModel || r.group() != group);
-        // Natural staging workflow: place group first, then copy routes / schedule actions / presets.
+        // Natural staging workflow: place group first, then bind leader relations / routes / actions / presets / props.
         renderGroupPlacement(group);
+        renderGroupLeaderRelations(currentModel, group);
+        renderGroupPropAuthoring(currentModel, group);
         renderGroupRouteAuthoring(group);
         renderGroupActionAuthoring(group);
         renderGroupPresetAuthoring(currentModel, group);
+    }
+
+    private String groupPropId = "iron_sword";
+    private com.director.actor.prop.ActorPropSlot groupPropSlot = com.director.actor.prop.ActorPropSlot.MAIN_HAND;
+
+    private void renderGroupLeaderRelations(TimelineModel model, ActorGroup group) {
+        String prefix = "gui.director.properties.adapter.actor.group_relation.";
+        if (!Card.begin("actorProjectGroupRelation_" + group.getGroupId(),
+                ActorPropertyAdapterI18n.tr(prefix + "title"), false)) {
+            Card.end();
+            return;
+        }
+        try {
+            ImGui.textWrapped(ActorPropertyAdapterI18n.tr(prefix + "hint"));
+            var service = ActorGroupTimelineCommandService.getInstance();
+            var preview = service.previewLeaderRelations(model, group);
+            renderGroupPreview(preview);
+            ImGui.beginDisabled(!preview.canExecute());
+            try {
+                if (ImGui.button(ActorPropertyAdapterI18n.tr(prefix + "bind") + "##groupBindLeader_" + group.getGroupId())) {
+                    var beforeClips = clipSnapshot(model);
+                    int count = service.bindLeaderRelations(model, group);
+                    rememberGroupResult("leaderRelations", group, count, model, beforeClips);
+                }
+            } finally {
+                ImGui.endDisabled();
+            }
+            renderGroupResult("leaderRelations", group);
+        } finally {
+            Card.end();
+        }
+    }
+
+    private void renderGroupPropAuthoring(TimelineModel model, ActorGroup group) {
+        String prefix = "gui.director.properties.adapter.actor.group_prop.";
+        if (!Card.begin("actorProjectGroupProp_" + group.getGroupId(),
+                ActorPropertyAdapterI18n.tr(prefix + "title"), false)) {
+            Card.end();
+            return;
+        }
+        try {
+            var registryProps = com.director.actor.prop.PropRegistry.getInstance();
+            String propLabel = registryProps.get(groupPropId)
+                    .map(com.director.actor.prop.PropDescriptor::getDisplayName).orElse(groupPropId);
+            PropertyRow.field(ActorPropertyAdapterI18n.tr(prefix + "prop"));
+            if (ImGui.beginCombo("##groupPropItem_" + group.getGroupId(), propLabel)) {
+                for (var item : registryProps.suggest("", 32)) {
+                    if (ImGui.selectable(item.getDisplayName() + "##gProp_" + item.getId(),
+                            item.getId().equals(groupPropId))) {
+                        groupPropId = item.getId();
+                    }
+                }
+                ImGui.endCombo();
+            }
+            PropertyRow.field(ActorPropertyAdapterI18n.tr(prefix + "slot"));
+            if (ImGui.beginCombo("##groupPropSlot_" + group.getGroupId(),
+                    ActorPropertyAdapterI18n.tr("gui.director.actor.prop_event.slot_" + groupPropSlot.name()))) {
+                for (var slot : com.director.actor.prop.ActorPropSlot.values()) {
+                    if (ImGui.selectable(
+                            ActorPropertyAdapterI18n.tr("gui.director.actor.prop_event.slot_" + slot.name()) + "##gSlot_" + slot.name(),
+                            slot == groupPropSlot)) {
+                        groupPropSlot = slot;
+                    }
+                }
+                ImGui.endCombo();
+            }
+            ImGui.textWrapped(ActorPropertyAdapterI18n.tr(prefix + "hint"));
+            var service = ActorGroupTimelineCommandService.getInstance();
+            var preview = service.previewGroupPropEvents(model, group, groupPropId, groupPropSlot);
+            renderGroupPreview(preview);
+            ImGui.beginDisabled(!preview.canExecute());
+            try {
+                if (ImGui.button(ActorPropertyAdapterI18n.tr(prefix + "equip") + "##groupEquipProp_" + group.getGroupId())) {
+                    var beforeClips = clipSnapshot(model);
+                    int count = service.createGroupPropEvents(model, group, groupPropId, groupPropSlot);
+                    rememberGroupResult("props", group, count, model, beforeClips);
+                }
+            } finally {
+                ImGui.endDisabled();
+            }
+            renderGroupResult("props", group);
+        } finally {
+            Card.end();
+        }
     }
 
     private void renderGroupPresetAuthoring(TimelineModel model, ActorGroup group) {

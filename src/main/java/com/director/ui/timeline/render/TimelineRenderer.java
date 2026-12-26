@@ -697,7 +697,7 @@ public class TimelineRenderer {
                 ImGui.endMenu();
             }
 
-            boolean canAddRelation = blockReason == null;
+            boolean canAddRelation = canAddBehavior;
             if (ImGui.menuItem(DirectorI18n.translate(DirectorLang.Timeline.ContextMenu.ACTOR_RELATION), "", false, canAddRelation)) {
                 var created = service.createRelation(model, track);
                 if (created != null) {

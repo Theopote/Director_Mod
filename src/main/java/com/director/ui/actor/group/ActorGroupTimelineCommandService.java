@@ -234,9 +234,13 @@ public final class ActorGroupTimelineCommandService {
         for (UUID id : members.eligible()) {
             var payload = Objects.requireNonNull(resolveTrack(model, id)).getActorTrackPayload();
             float time = model.getCurrentTime();
-            var sample = new com.director.timeline.playback.entity.EntityClipSampler(payload).sampleSnapshot(time);
             var spawn = payload.findSpawnClipAt(time);
-            boolean controlled = sample.relationEnabled || sample.routeClip != null || spawn != null && !spawn.getKeyframes().isEmpty()
+            if (spawn == null) {
+                skipped.add(new SkippedMember(id, SkipReason.NO_ACTION_SPAWN));
+                continue;
+            }
+            var sample = new com.director.timeline.playback.entity.EntityClipSampler(payload).sampleSnapshot(time);
+            boolean controlled = sample.relationEnabled || sample.routeClip != null || !spawn.getKeyframes().isEmpty()
                     || payload.findClipsAt(time).stream()
                             .anyMatch(c -> !c.isMuted() && c instanceof EntityTransformClip);
             if (controlled) skipped.add(new SkippedMember(id, SkipReason.PLACEMENT_CONTROLLED));
@@ -363,9 +367,11 @@ public final class ActorGroupTimelineCommandService {
         return changes.size();
     }
 
+    private static final double CAMERA_FORWARD_PLACE_DISTANCE = 4.0;
+
     /**
-     * Group "add appearance" at camera — same semantics as solo {@code ActorPlacementEditing.place}
-     * (always new spawn / auto-append). Does not rewrite existing spawns.
+     * Group "add appearance" at camera — projects 4 blocks ahead of the camera and snaps
+     * each member individually to the ground surface so formations never float in midair.
      */
     public int placeGroupAtCamera(ActorGroup group) {
         MinecraftClient client = MinecraftClient.getInstance();
@@ -373,19 +379,48 @@ public final class ActorGroupTimelineCommandService {
         if (client == null || client.world == null || model == null) return 0;
         CameraSample camera = CameraAccessor.sampleFromGameCamera(client);
         if (camera == null) return 0;
-        return placeGroupAppearances(model, group,
-                new Vec3d(camera.position().x, camera.position().y, camera.position().z), camera.yaw());
+        Vec3d anchor = projectCameraForward(camera);
+        return placeGroupAppearances(model, group, anchor, camera.yaw(), client.world);
     }
 
-    /** Group "adjust position" at camera — rewrite current spawn under playhead only. */
+    /** Group "adjust position" at camera — rewrite current spawn under playhead with ground snapping. */
     public int relocateGroupAtCamera(ActorGroup group) {
         MinecraftClient client = MinecraftClient.getInstance();
         TimelineModel model = DirectorServices.get().containerTimeline().getTimelineModel();
         if (client == null || client.world == null || model == null) return 0;
         CameraSample camera = CameraAccessor.sampleFromGameCamera(client);
         if (camera == null) return 0;
-        return relocateGroup(model, group,
-                new Vec3d(camera.position().x, camera.position().y, camera.position().z), camera.yaw());
+        Vec3d anchor = projectCameraForward(camera);
+        return relocateGroup(model, group, anchor, camera.yaw(), client.world);
+    }
+
+    private static Vec3d projectCameraForward(CameraSample camera) {
+        double yawRad = Math.toRadians(camera.yaw());
+        double fx = -Math.sin(yawRad);
+        double fz = Math.cos(yawRad);
+        return new Vec3d(
+                camera.position().x + fx * CAMERA_FORWARD_PLACE_DISTANCE,
+                camera.position().y,
+                camera.position().z + fz * CAMERA_FORWARD_PLACE_DISTANCE);
+    }
+
+    static Vec3d snapPositionToGround(net.minecraft.client.world.ClientWorld world, Vec3d pos) {
+        if (world == null || pos == null) return pos;
+        int bx = (int) Math.floor(pos.x);
+        int bz = (int) Math.floor(pos.z);
+        int startY = Math.clamp((int) Math.floor(pos.y), world.getBottomY() + 1, world.getTopYInclusive() - 1);
+        int minY = Math.max(world.getBottomY(), startY - 32);
+        var mutable = new net.minecraft.util.math.BlockPos.Mutable();
+        // Scan downward for solid support with 2 blocks of headroom above it.
+        for (int y = startY; y >= minY; y--) {
+            mutable.set(bx, y, bz);
+            var state = world.getBlockState(mutable);
+            if (!state.getCollisionShape(world, mutable).isEmpty()) {
+                double topY = y + state.getCollisionShape(world, mutable).getMax(net.minecraft.util.math.Direction.Axis.Y);
+                return new Vec3d(pos.x, topY, pos.z);
+            }
+        }
+        return pos;
     }
 
     private static UUID lastGroupFeedbackActor;
@@ -407,6 +442,11 @@ public final class ActorGroupTimelineCommandService {
      * All participating members share one start time; no per-member seek/select during commit.
      */
     public int placeGroupAppearances(TimelineModel model, ActorGroup group, Vec3d base, float yaw) {
+        return placeGroupAppearances(model, group, base, yaw, null);
+    }
+
+    public int placeGroupAppearances(TimelineModel model, ActorGroup group, Vec3d base, float yaw,
+                                     net.minecraft.client.world.ClientWorld groundWorld) {
         lastGroupFeedback = "";
         lastGroupFeedbackActor = null;
         lastGroupStart = Float.NaN;
@@ -490,7 +530,7 @@ public final class ActorGroupTimelineCommandService {
         List<ActorGroupEditCommand.Change> changes = new ArrayList<>();
         List<TimelineTrack> touchedTracks = new ArrayList<>();
         for (MemberPlan plan : plans) {
-            var pos = plan.formation().position();
+            var pos = snapPositionToGround(groundWorld, plan.formation().position());
             float memberStart = commonStart + plan.delay();
             var spawn = new EntitySpawnClip("Spawn", memberStart, memberStart + duration);
             spawn.setPosition((float) pos.x, (float) pos.y, (float) pos.z);
@@ -532,14 +572,15 @@ public final class ActorGroupTimelineCommandService {
         lastGroupStart = commonStart;
         lastGroupFeedbackActor = staged.isEmpty() ? null : staged.getFirst().id();
         int totalSec = Math.max(0, (int) Math.floor(commonStart));
-        String msg = String.format("已在 %02d:%02d 为 %d 名演员添加出场",
-                totalSec / 60, totalSec % 60, staged.size());
-        if (Math.abs(commonStart - requestedPlayhead) > 1e-3f) {
-            msg = String.format("已在 %02d:%02d 为 %d 名演员添加出场（时间冲突，已统一追加）",
-                    totalSec / 60, totalSec % 60, staged.size());
-        }
+        String timeStr = String.format("%02d:%02d", totalSec / 60, totalSec % 60);
+        String msg = Math.abs(commonStart - requestedPlayhead) > 1e-3f
+                ? com.director.i18n.ActorPropertyAdapterI18n.tr(
+                        "gui.director.actor.group.place_feedback_shifted", timeStr, staged.size())
+                : com.director.i18n.ActorPropertyAdapterI18n.tr(
+                        "gui.director.actor.group.place_feedback", timeStr, staged.size());
         if (!preview.skipped().isEmpty()) {
-            msg = msg + String.format("（跳过 %d 名）", preview.skipped().size());
+            msg = msg + com.director.i18n.ActorPropertyAdapterI18n.tr(
+                    "gui.director.actor.group.place_feedback_skipped", preview.skipped().size());
         }
         lastGroupFeedback = msg;
         model.setCurrentTime(commonStart);
@@ -555,6 +596,11 @@ public final class ActorGroupTimelineCommandService {
 
     /** Group adjust-position: rewrite current spawn under playhead only; never creates Spawn. */
     public int relocateGroup(TimelineModel model, ActorGroup group, Vec3d base, float yaw) {
+        return relocateGroup(model, group, base, yaw, null);
+    }
+
+    public int relocateGroup(TimelineModel model, ActorGroup group, Vec3d base, float yaw,
+                             net.minecraft.client.world.ClientWorld groundWorld) {
         Preview preview = previewPlacement(model, group);
         if (!preview.canExecute() || base == null || !Double.isFinite(base.x) || !Double.isFinite(base.y)
                 || !Double.isFinite(base.z) || !Float.isFinite(yaw)) return 0;
@@ -568,7 +614,7 @@ public final class ActorGroupTimelineCommandService {
             if (track == null) continue;
             var payload = track.getActorTrackPayload();
             var formation = positions.stream().filter(p -> p.actorId().equals(id)).findFirst().orElseThrow();
-            var position = formation.position();
+            var position = snapPositionToGround(groundWorld, formation.position());
             EntitySpawnClip existing = findSpawnClipAt(payload, time);
             if (existing == null) continue; // relocate never creates
             touchedTracks.add(track);
@@ -587,6 +633,165 @@ public final class ActorGroupTimelineCommandService {
         var commit = ActorGroupEditCommand.execute(model, "Relocate actor group", touchedTracks, changes);
         if (commit != com.director.ui.timeline.commands.TimelineCommand.Result.APPLIED) return 0;
         return changes.size();
+    }
+
+    /** Preview one-click leader relation binding (members 2..N follow member 1 by current formation). */
+    public Preview previewLeaderRelations(TimelineModel model, ActorGroup group) {
+        if (group == null || group.size() < 2) {
+            return new Preview(List.of(), List.of(), "no_members", 0);
+        }
+        UUID leaderId = group.getActorIds().getFirst();
+        Preview members = previewMembers(model, group, null, leaderId);
+        if (members.problem() != null) return members;
+        float time = model.getCurrentTime();
+        List<UUID> eligible = new ArrayList<>();
+        List<SkippedMember> skipped = new ArrayList<>(members.skipped());
+        for (UUID id : members.eligible()) {
+            var track = resolveTrack(model, id);
+            var spawn = track == null || track.getActorTrackPayload() == null
+                    ? null : track.getActorTrackPayload().findSpawnClipAt(time);
+            if (spawn == null || spawn.getEndTime() - time < 0.1f - 1e-5f) {
+                skipped.add(new SkippedMember(id, SkipReason.NO_ACTION_SPAWN));
+            } else {
+                eligible.add(id);
+            }
+        }
+        return new Preview(eligible, skipped, null, 0);
+    }
+
+    /**
+     * Binds all eligible non-leader group members to follow the group's leader (member #1)
+     * according to the current {@link ActorGroup.FormationType} and spacing in one undoable command.
+     */
+    public int bindLeaderRelations(TimelineModel model, ActorGroup group) {
+        Preview preview = previewLeaderRelations(model, group);
+        if (!preview.canExecute()) return 0;
+        var ids = group.getActorIds();
+        UUID leaderId = ids.getFirst();
+        float start = Math.max(0f, model.getCurrentTime());
+        float spacing = Math.max(com.director.timeline.model.entity.ActorRelationClip.MIN_DISTANCE,
+                group.getFormationSpacing());
+        var formationPositions = GROUP_CONTROLLER.calculateFormation(group, Vec3d.ZERO, 0f);
+        Vec3d leaderPos = formationPositions.isEmpty() ? Vec3d.ZERO : formationPositions.getFirst().position();
+
+        List<ActorGroupEditCommand.Change> changes = new ArrayList<>();
+        List<TimelineTrack> touchedTracks = new ArrayList<>();
+        String relationName = com.director.i18n.TimelinePropertyAdapterI18n.tr(
+                com.director.i18n.DirectorLang.Timeline.DefaultNames.ACTOR_RELATION);
+        UUID previousChainedFollower = leaderId;
+
+        for (int i = 1; i < ids.size(); i++) {
+            UUID id = ids.get(i);
+            if (!preview.eligible().contains(id)) continue;
+            var track = resolveTrack(model, id);
+            if (track == null || track.getActorTrackPayload() == null) continue;
+            var spawn = track.getActorTrackPayload().findSpawnClipAt(start);
+            if (spawn == null) continue;
+            float end = spawn.getEndTime();
+            if (end - start < 0.1f - 1e-5f) continue;
+
+            var rel = new com.director.timeline.model.entity.ActorRelationClip(relationName, start, end);
+            if (group.getFormationType() == ActorGroup.FormationType.FOLLOW_LEADER) {
+                // Chain each follower to the previous actor so the column bends smoothly around corners.
+                rel.setRelationType(com.director.timeline.model.entity.ActorRelationClip.RelationType.FOLLOW);
+                rel.setTargetActorId(previousChainedFollower);
+                rel.setDistance(Math.min(com.director.timeline.model.entity.ActorRelationClip.MAX_DISTANCE, spacing));
+                rel.setMaintainLookAt(true);
+                previousChainedFollower = id;
+            } else {
+                Vec3d memberPos = i < formationPositions.size() ? formationPositions.get(i).position() : Vec3d.ZERO;
+                double dx = memberPos.x - leaderPos.x;
+                double dz = memberPos.z - leaderPos.z;
+                float dist = (float) Math.hypot(dx, dz);
+                if (dist < com.director.timeline.model.entity.ActorRelationClip.MIN_DISTANCE) {
+                    dist = Math.min(com.director.timeline.model.entity.ActorRelationClip.MAX_DISTANCE, spacing * i);
+                    dx = dist;
+                    dz = 0;
+                }
+                // Match ActorRelationTimeResolver: x = -sin(angle)*d, z = cos(angle)*d -> angle = atan2(-dx, dz)
+                float angleDeg = (float) Math.toDegrees(Math.atan2(-dx, dz));
+                rel.setRelationType(com.director.timeline.model.entity.ActorRelationClip.RelationType.RELATIVE_POSITION);
+                rel.setTargetActorId(leaderId);
+                rel.setDistance(Math.clamp(dist,
+                        com.director.timeline.model.entity.ActorRelationClip.MIN_DISTANCE,
+                        com.director.timeline.model.entity.ActorRelationClip.MAX_DISTANCE));
+                rel.setAngle(angleDeg);
+                rel.setMaintainLookAt(false);
+            }
+            touchedTracks.add(track);
+            var wrapper = prepareWrapper(rel, track.getActorTrackPayload().getColorRgba());
+            changes.add(addClipChange(track, rel, wrapper));
+        }
+        if (changes.isEmpty()) return 0;
+        var result = ActorGroupEditCommand.execute(model, "Bind group leader relations", touchedTracks, changes);
+        return result == com.director.ui.timeline.commands.TimelineCommand.Result.APPLIED ? changes.size() : 0;
+    }
+
+    /** Preview batch prop equip across eligible group members using the group's delay policy. */
+    public Preview previewGroupPropEvents(TimelineModel model, ActorGroup group, String propId,
+                                          com.director.actor.prop.ActorPropSlot slot) {
+        Preview members = previewMembers(model, group, null, null);
+        if (members.problem() != null) return members;
+        if (propId == null || propId.isBlank() || slot == null) {
+            return new Preview(List.of(), members.skipped(), "invalid_parameters", 0);
+        }
+        float baseStart = Math.max(0f, model.getCurrentTime());
+        var triggers = GROUP_CONTROLLER.applyDelayPolicy(group, ActorActionType.IDLE, baseStart);
+        List<UUID> eligible = new ArrayList<>();
+        List<SkippedMember> skipped = new ArrayList<>(members.skipped());
+        for (UUID id : members.eligible()) {
+            var track = resolveTrack(model, id);
+            float start = resolveTriggerTime(triggers, id, baseStart);
+            var spawn = track == null || track.getActorTrackPayload() == null
+                    ? null : track.getActorTrackPayload().findSpawnClipAt(start);
+            if (spawn == null || spawn.getEndTime() - start < 0.05f - 1e-5f) {
+                skipped.add(new SkippedMember(id, SkipReason.NO_ACTION_SPAWN));
+            } else {
+                eligible.add(id);
+            }
+        }
+        return new Preview(eligible, skipped, null, 0);
+    }
+
+    /**
+     * Batch-attaches a calibrated prop to all eligible group members at playhead + delay policy
+     * in a single undoable command (e.g. wave-drawing swords or equipping shields across a squad).
+     */
+    public int createGroupPropEvents(TimelineModel model, ActorGroup group, String propId,
+                                     com.director.actor.prop.ActorPropSlot slot) {
+        Preview preview = previewGroupPropEvents(model, group, propId, slot);
+        if (!preview.canExecute()) return 0;
+        float baseStart = Math.max(0f, model.getCurrentTime());
+        var triggers = GROUP_CONTROLLER.applyDelayPolicy(group, ActorActionType.IDLE, baseStart);
+        var descriptor = com.director.actor.prop.PropRegistry.getInstance().get(propId).orElse(null);
+        String label = descriptor != null ? descriptor.getDisplayName() : propId;
+
+        List<ActorGroupEditCommand.Change> changes = new ArrayList<>();
+        List<TimelineTrack> touchedTracks = new ArrayList<>();
+        for (UUID id : preview.eligible()) {
+            var track = resolveTrack(model, id);
+            if (track == null || track.getActorTrackPayload() == null) continue;
+            float start = resolveTriggerTime(triggers, id, baseStart);
+            var spawn = track.getActorTrackPayload().findSpawnClipAt(start);
+            if (spawn == null) continue;
+            float end = Math.min(start + 0.5f, spawn.getEndTime());
+            if (end - start < 0.05f - 1e-5f) continue;
+
+            var clip = new com.director.timeline.model.entity.EntityActionClip(label, start, end);
+            clip.setActionType(com.director.timeline.model.entity.EntityActionClip.ActionType.ATTACH_PROP);
+            var params = new java.util.LinkedHashMap<String, Object>();
+            params.put("slot", slot.name());
+            params.put("propId", propId);
+            com.director.actor.prop.PropHoldDefaults.applyForced(params, slot, descriptor);
+            clip.setParams(params);
+
+            touchedTracks.add(track);
+            var wrapper = prepareWrapper(clip, track.getActorTrackPayload().getColorRgba());
+            changes.add(addClipChange(track, clip, wrapper));
+        }
+        if (changes.isEmpty()) return 0;
+        var result = ActorGroupEditCommand.execute(model, "Batch attach group props", touchedTracks, changes);
+        return result == com.director.ui.timeline.commands.TimelineCommand.Result.APPLIED ? changes.size() : 0;
     }
 
     /** Delegates to {@link #placeGroupAppearances} (production add-appearance entry). */

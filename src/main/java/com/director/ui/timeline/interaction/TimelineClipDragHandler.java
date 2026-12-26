@@ -324,6 +324,11 @@ public final class TimelineClipDragHandler {
         if (targetTrack != null && !isBoundAudioClip) {
             snappedStart = TimelineClipLayoutResolver.resolveNearestStartSorted(
                     clipIntervals(targetTrack, handle.clip), snappedStart, length, 0f);
+            var spawnBounds = enclosingSpawnBounds(targetTrack, handle.clip, start0, end0);
+            if (spawnBounds != null) {
+                float maxStart = Math.max(spawnBounds.getStartTime(), spawnBounds.getEndTime() - length);
+                snappedStart = Math.clamp(snappedStart, spawnBounds.getStartTime(), maxStart);
+            }
         }
 
         handle.clip.offsetTime(snappedStart - handle.clip.getStartTime());
@@ -452,6 +457,10 @@ public final class TimelineClipDragHandler {
                 var occupied = clipIntervals(handle.track, handle.clip);
                 snappedStart = TimelineClipLayoutResolver.clampResizeStart(
                         occupied, snappedStart, originalEnd, minLength, 0f);
+                var spawnBounds = enclosingSpawnBounds(handle.track, handle.clip, originalStart, originalEnd);
+                if (spawnBounds != null) {
+                    snappedStart = Math.max(snappedStart, spawnBounds.getStartTime());
+                }
             }
             if (handle.clip instanceof com.director.timeline.model.entity.EntityTimelineClip entity
                     && (entity.getEntityClip() instanceof com.director.timeline.model.entity.EntitySpawnClip
@@ -469,6 +478,10 @@ public final class TimelineClipDragHandler {
                 var occupied = clipIntervals(handle.track, handle.clip);
                 snappedEnd = TimelineClipLayoutResolver.clampResizeEnd(
                         occupied, originalStart, snappedEnd, minLength);
+                var spawnBounds = enclosingSpawnBounds(handle.track, handle.clip, originalStart, originalEnd);
+                if (spawnBounds != null) {
+                    snappedEnd = Math.min(snappedEnd, spawnBounds.getEndTime());
+                }
             }
             handle.clip.setEndTime(snappedEnd);
         }
@@ -477,6 +490,29 @@ public final class TimelineClipDragHandler {
         com.director.ui.timeline.audio.TimelineAudioService.getInstance()
                 .updateClipTimeRangePreview(handle.clip, handle.clip.getStartTime(), handle.clip.getEndTime());
         callbacks.onDataChanged();
+    }
+
+    /**
+     * Relation and prop-event sub-clips only take effect inside an active actor Spawn clip.
+     * Returns the enclosing Spawn when one exists so drag/resize stays inside the actor's presence.
+     */
+    private static com.director.timeline.model.entity.EntitySpawnClip enclosingSpawnBounds(
+            TimelineTrack track, TimelineClip clip, float originStart, float originEnd) {
+        if (track == null || track.getType() != TrackType.ACTOR
+                || !(clip instanceof com.director.timeline.model.entity.EntityTimelineClip entity)) {
+            return null;
+        }
+        var inner = entity.getEntityClip();
+        if (!(inner instanceof com.director.timeline.model.entity.ActorRelationClip)
+                && !(inner instanceof com.director.timeline.model.entity.EntityActionClip)) {
+            return null;
+        }
+        var payload = track.getActorTrackPayload();
+        if (payload == null) return null;
+        float mid = (originStart + originEnd) * 0.5f;
+        var spawn = payload.findSpawnClipAt(mid);
+        if (spawn == null) spawn = payload.findSpawnClipAt(originStart);
+        return spawn;
     }
 
     public boolean finishInteraction(InteractionMode mode, Object obj) {

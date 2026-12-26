@@ -101,8 +101,13 @@ public final class ActorGroupPropertyAdapter implements IPropertyAdapter<ActorGr
 
             PropertyRow.field(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Group.SPACING));
             ImGui.sliderFloat("##groupFormationSpacing", spacingDraft, 0.1f, 12.0f, "%.1f");
+            boolean spacingReset = com.director.ui.properties.NumericFieldReset.apply(spacingDraft, 1.5f);
+            com.director.ui.properties.NumericFieldReset.tip("1.5");
             editingDraft |= ImGui.isItemActive();
-            if (ImGui.isItemDeactivatedAfterEdit()) { commit(group, com.director.ui.actor.ActorProjectEditing.GroupState.capture(group).withSpacing(spacingDraft[0])); changed = true; }
+            if (ImGui.isItemDeactivatedAfterEdit() || spacingReset) {
+                commit(group, com.director.ui.actor.ActorProjectEditing.GroupState.capture(group).withSpacing(spacingDraft[0]));
+                changed = true;
+            }
 
         }
         Card.end();
@@ -138,8 +143,13 @@ public final class ActorGroupPropertyAdapter implements IPropertyAdapter<ActorGr
             }
             PropertyRow.field(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Group.DELAY_STEP));
             ImGui.sliderFloat("##groupDelayStep", stepDraft, 0.0f, 5.0f, "%.2fs");
+            boolean stepReset = com.director.ui.properties.NumericFieldReset.apply(stepDraft, 0.0f);
+            com.director.ui.properties.NumericFieldReset.tip("0.00s");
             editingDraft |= ImGui.isItemActive();
-            if (ImGui.isItemDeactivatedAfterEdit()) { commit(group, com.director.ui.actor.ActorProjectEditing.GroupState.capture(group).withStep(stepDraft[0])); changed = true; }
+            if (ImGui.isItemDeactivatedAfterEdit() || stepReset) {
+                commit(group, com.director.ui.actor.ActorProjectEditing.GroupState.capture(group).withStep(stepDraft[0]));
+                changed = true;
+            }
 
         }
         Card.end();

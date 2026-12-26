@@ -878,5 +878,113 @@ class ActorGroupTimelineCommandServiceTest {
         assertTrue(history.redo());
         assertEquals(ActorActionType.RUN, new EntityClipSampler(tracks.get(1).getActorTrackPayload()).sampleSnapshot(3.75f).action);
     }
+
+    @Test
+    void previewPlacementSkipsMembersWithoutActiveSpawnAtPlayhead() {
+        var model = new TimelineModel(new TimelineViewportState());
+        model.setCurrentTime(1.0f);
+        var group = new ActorGroup("RelocateCheck");
+        UUID presentId = UUID.randomUUID();
+        UUID absentId = UUID.randomUUID();
+        group.addActor(presentId);
+        group.addActor(absentId);
+
+        var t1 = addActionSpawn(createActorTimelineTrack("Present", createActorTrackPayload(presentId)));
+        var t2 = createActorTimelineTrack("Absent", createActorTrackPayload(absentId));
+        var futureSpawn = new EntitySpawnClip("Future", 5f, 10f);
+        t2.getActorTrackPayload().addClip(futureSpawn);
+        t2.addClip(new com.director.timeline.model.entity.EntityTimelineClip(futureSpawn, 0));
+        model.addTrack(t1);
+        model.addTrack(t2);
+
+        var preview = ActorGroupTimelineCommandService.getInstance().previewPlacement(model, group);
+        assertEquals(List.of(presentId), preview.eligible());
+        assertEquals(1, preview.skipped().size());
+        assertEquals(ActorGroupTimelineCommandService.SkipReason.NO_ACTION_SPAWN, preview.skipped().getFirst().reason());
+    }
+
+    @Test
+    void bindLeaderRelationsSupportsFollowChainAndLineRelativeWithSingleUndo() {
+        var model = new TimelineModel(new TimelineViewportState());
+        model.setCurrentTime(1.0f);
+        var history = new com.director.ui.timeline.commands.TimelineCommandHistory();
+        com.director.ui.timeline.commands.TimelineCommandBridge.bind(history);
+
+        var group = new ActorGroup("Squad");
+        group.setFormationType(ActorGroup.FormationType.FOLLOW_LEADER);
+        group.setFormationSpacing(2.5f);
+        UUID leader = UUID.randomUUID();
+        UUID f1 = UUID.randomUUID();
+        UUID f2 = UUID.randomUUID();
+        group.addActor(leader);
+        group.addActor(f1);
+        group.addActor(f2);
+
+        var tLeader = addActionSpawn(createActorTimelineTrack("Leader", createActorTrackPayload(leader)));
+        var t1 = addActionSpawn(createActorTimelineTrack("F1", createActorTrackPayload(f1)));
+        var t2 = addActionSpawn(createActorTimelineTrack("F2", createActorTrackPayload(f2)));
+        model.addTrack(tLeader);
+        model.addTrack(t1);
+        model.addTrack(t2);
+
+        var svc = ActorGroupTimelineCommandService.getInstance();
+        int bound = svc.bindLeaderRelations(model, group);
+        assertEquals(2, bound);
+        var rel1 = t1.getActorTrackPayload().getClips().stream()
+                .filter(com.director.timeline.model.entity.ActorRelationClip.class::isInstance)
+                .map(com.director.timeline.model.entity.ActorRelationClip.class::cast).findFirst().orElseThrow();
+        var rel2 = t2.getActorTrackPayload().getClips().stream()
+                .filter(com.director.timeline.model.entity.ActorRelationClip.class::isInstance)
+                .map(com.director.timeline.model.entity.ActorRelationClip.class::cast).findFirst().orElseThrow();
+        assertEquals(com.director.timeline.model.entity.ActorRelationClip.RelationType.FOLLOW, rel1.getRelationType());
+        assertEquals(leader, rel1.getTargetActorId());
+        assertEquals(2.5f, rel1.getDistance(), 1e-4f);
+        assertEquals(f1, rel2.getTargetActorId(), "FOLLOW_LEADER should chain member #3 to member #2");
+
+        assertTrue(history.undo());
+        assertTrue(t1.getActorTrackPayload().getClips().stream()
+                .noneMatch(com.director.timeline.model.entity.ActorRelationClip.class::isInstance));
+        assertTrue(t2.getActorTrackPayload().getClips().stream()
+                .noneMatch(com.director.timeline.model.entity.ActorRelationClip.class::isInstance));
+    }
+
+    @Test
+    void createGroupPropEventsAppliesDelayPolicyAndCalibratedHoldPose() {
+        var model = new TimelineModel(new TimelineViewportState());
+        model.setCurrentTime(2.0f);
+        var history = new com.director.ui.timeline.commands.TimelineCommandHistory();
+        com.director.ui.timeline.commands.TimelineCommandBridge.bind(history);
+
+        var group = new ActorGroup("Guards");
+        group.setDelayPolicy(ActorGroup.DelayPolicy.SEQUENTIAL);
+        group.setDelayStepSeconds(0.5f);
+        UUID a = UUID.randomUUID();
+        UUID b = UUID.randomUUID();
+        group.addActor(a);
+        group.addActor(b);
+
+        var tA = addActionSpawn(createActorTimelineTrack("GuardA", createActorTrackPayload(a)));
+        var tB = addActionSpawn(createActorTimelineTrack("GuardB", createActorTrackPayload(b)));
+        model.addTrack(tA);
+        model.addTrack(tB);
+
+        var svc = ActorGroupTimelineCommandService.getInstance();
+        int equipped = svc.createGroupPropEvents(model, group, "iron_sword", com.director.actor.prop.ActorPropSlot.MAIN_HAND);
+        assertEquals(2, equipped);
+        var actA = tA.getActorTrackPayload().getClips().stream()
+                .filter(com.director.timeline.model.entity.EntityActionClip.class::isInstance)
+                .map(com.director.timeline.model.entity.EntityActionClip.class::cast).findFirst().orElseThrow();
+        var actB = tB.getActorTrackPayload().getClips().stream()
+                .filter(com.director.timeline.model.entity.EntityActionClip.class::isInstance)
+                .map(com.director.timeline.model.entity.EntityActionClip.class::cast).findFirst().orElseThrow();
+        assertEquals(2.0f, actA.getStartTime(), 1e-4f);
+        assertEquals(2.5f, actB.getStartTime(), 1e-4f);
+        assertEquals("HAND", actA.getParams().get("itemPose"));
+        assertEquals(-90f, ((Number) actA.getParams().get("rotationZ")).floatValue(), 1e-4f);
+
+        assertTrue(history.undo());
+        assertTrue(tA.getActorTrackPayload().getClips().stream()
+                .noneMatch(com.director.timeline.model.entity.EntityActionClip.class::isInstance));
+    }
 }
 

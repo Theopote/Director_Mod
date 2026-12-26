@@ -155,12 +155,11 @@ public final class ActorTrackClipAuthoringService {
         String blocked = creationBlockReason(model, timelineTrack);
         if (blocked != null) return refuse(blocked);
         if (!Float.isFinite(model.getCurrentTime())) return refuse(REFUSE_BAD_TIME);
-        float start = Math.max(0.0f, model.getCurrentTime());
-        float end = start + DEFAULT_DURATION_SECONDS;
         EntitySpawnClip spawn = activeSpawnAtPlayhead(model, timelineTrack);
-        if (spawn != null && spawn.getEndTime() > start + 0.1f) {
-            end = Math.min(end, spawn.getEndTime());
-        }
+        if (spawn == null) return refuse(REFUSE_BEHAVIOR_REQUIRES_SPAWN);
+        float start = Math.max(0.0f, model.getCurrentTime());
+        float end = Math.min(start + DEFAULT_DURATION_SECONDS, spawn.getEndTime());
+        if (end - start < 0.1f - 1e-5f) return refuse(REFUSE_BAD_TIME);
         var clip = new com.director.timeline.model.entity.ActorRelationClip(
                 com.director.i18n.TimelinePropertyAdapterI18n.tr(DirectorLang.Timeline.DefaultNames.ACTOR_RELATION),
                 start, end);

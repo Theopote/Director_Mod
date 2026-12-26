@@ -169,6 +169,32 @@ class ActorRelationTimeResolverTest {
         assertFalse(ActorWorldPoseEvaluator.usesLivingGazeAxes(com.director.actor.ActorType.SKELETON));
         assertFalse(ActorWorldPoseEvaluator.usesLivingGazeAxes(com.director.actor.ActorType.CUSTOM));
     }
+    @Test void movingRelationsAutoPromoteIdleToWalkOrRunUnlessActionExplicit() {
+        var movingTarget = base(0, 0);
+        movingTarget.speed = 2.0f;
+
+        var follow = follower(b);
+        follow.action = com.director.actor.action.ActorActionType.IDLE;
+        follow.actionExplicit = false;
+        ActorRelationTimeResolver.resolveInto(a, follow, 1, (id, t) -> movingTarget);
+        assertEquals(com.director.actor.action.ActorActionType.WALK, follow.action);
+
+        var orbit = follower(b);
+        orbit.relationType = "CIRCLE_AROUND";
+        orbit.relationDistance = 2.0f;
+        orbit.relationAngularSpeed = 90f; // orbital linear speed = pi (~3.14 m/s -> WALK)
+        orbit.action = com.director.actor.action.ActorActionType.IDLE;
+        orbit.actionExplicit = false;
+        ActorRelationTimeResolver.resolveInto(a, orbit, 1, (id, t) -> base(0, 0));
+        assertEquals(com.director.actor.action.ActorActionType.WALK, orbit.action);
+
+        // Explicit director action (e.g. DANCE / SIT) is preserved.
+        var explicit = follower(b);
+        explicit.action = com.director.actor.action.ActorActionType.DANCE;
+        explicit.actionExplicit = true;
+        ActorRelationTimeResolver.resolveInto(a, explicit, 1, (id, t) -> movingTarget);
+        assertEquals(com.director.actor.action.ActorActionType.DANCE, explicit.action);
+    }
     @Test void maintainGazeWritesWorldPointWithoutRewritingRootRotation() {
         var s=follower(b); s.relationMaintainLookAt=true; ActorRelationTimeResolver.resolveInto(a,s,1,(id,t)->base(0,0));
         assertEquals("WORLD_POINT",s.lookAtMode); assertEquals(new Vector3f(0,1.62f,0),s.lookAtPoint);
