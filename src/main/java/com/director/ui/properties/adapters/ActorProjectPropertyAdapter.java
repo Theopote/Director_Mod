@@ -243,10 +243,23 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
                 }
                 ImGui.endCombo();
             }
+            // Map actorId -> list of group names so grouped actors display a clear badge and are searchable by group
+            java.util.Map<UUID, java.util.List<String>> actorGroups = new java.util.HashMap<>();
+            for (ActorGroup group : actorRegistry.getAllGroups()) {
+                if (group == null) continue;
+                for (UUID memberId : group.getActorIds()) {
+                    actorGroups.computeIfAbsent(memberId, k -> new java.util.ArrayList<>()).add(group.getName());
+                }
+            }
+
             String query = actorSearch.get().strip().toLowerCase(java.util.Locale.ROOT);
             var filtered = actors.stream().filter(actor -> actorTypeFilter == null || actor.getType() == actorTypeFilter)
-                    .filter(actor -> (actor.getName() + " (" + ActorPropertyAdapterI18n.actorTypeLabel(actor.getType()) + ")")
-                            .toLowerCase(java.util.Locale.ROOT).contains(query)).toList();
+                    .filter(actor -> {
+                        var groups = actorGroups.get(actor.getActorId());
+                        String groupSuffix = groups == null ? "" : " " + String.join(" ", groups);
+                        return (actor.getName() + " (" + ActorPropertyAdapterI18n.actorTypeLabel(actor.getType()) + ")" + groupSuffix)
+                                .toLowerCase(java.util.Locale.ROOT).contains(query);
+                    }).toList();
             if (filtered.isEmpty()) {
                 ImGui.textDisabled(ActorPropertyAdapterI18n.tr("gui.director.actor.browser.no_match"));
                 return false;
@@ -256,12 +269,31 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
                 imgui.ImGuiListClipper.forEach(filtered.size(), new imgui.callback.ImListClipperCallback() {
                     @Override public void accept(int index) {
                         Actor actor = filtered.get(index);
-                        String label = actor.getName() + " (" + ActorPropertyAdapterI18n.actorTypeLabel(actor.getType()) + ")";
+                        var memberGroups = actorGroups.get(actor.getActorId());
+                        String groupTag = "";
+                        if (memberGroups != null && !memberGroups.isEmpty()) {
+                            String first = memberGroups.getFirst();
+                            groupTag = memberGroups.size() == 1
+                                    ? " [" + first + "]"
+                                    : " [" + first + " +" + (memberGroups.size() - 1) + "]";
+                        }
+                        String label = actor.getName() + " (" + ActorPropertyAdapterI18n.actorTypeLabel(actor.getType()) + ")" + groupTag;
                 ImGui.pushID(actor.getActorId().toString());
                 String placeLabel = ActorPropertyAdapterI18n.tr("gui.director.actor.identity.place_world");
                 float buttonWidth = ImGui.calcTextSize(placeLabel).x + ImGui.getStyle().getFramePaddingX() * 2;
                 float rowWidth = Math.max(30, ImGui.getContentRegionAvailX() - buttonWidth - ImGui.getStyle().getItemSpacingX());
+                float rowMinX = ImGui.getCursorScreenPosX();
+                float rowMinY = ImGui.getCursorScreenPosY();
                 if (ImGui.selectable(label + "###actorRow", actor.getActorId().equals(selectedActorId), 0, rowWidth, 0)) selectActor(actor);
+                if (memberGroups != null && !memberGroups.isEmpty()) {
+                    float rowMaxY = ImGui.getItemRectMaxY();
+                    ImGui.getWindowDrawList().addRectFilled(rowMinX - 3f, rowMinY, rowMinX, rowMaxY,
+                            imgui.ImColor.rgba(56, 189, 248, 255));
+                    if (ImGui.isItemHovered()) {
+                        ImGui.setTooltip(ActorPropertyAdapterI18n.tr(
+                                "gui.director.actor.browser.in_group_tip", String.join(", ", memberGroups)));
+                    }
+                }
                 if (ImGui.beginPopupContextItem("ActorContextMenu")) {
                     if (ImGui.menuItem(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.EDIT))) editActor(actor);
                     if (ImGui.menuItem(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.ADD_APPEARANCE))) ActorSelectionHub.beginPlace(actor);
