@@ -170,3 +170,31 @@ flowchart TB
 - 播放中 mute/lock 对每个右键项的禁用矩阵
 - Undo 后选择/高亮完整恢复
 - `ActorPathMovementPropertyUI` / `ActorLiveTransformPropertyUI` 每个控件的命令名
+
+
+---
+
+## Phase 2.8-F.0/F.1 实际操作入口矩阵（18 项核心操作）
+
+分类标准：`PRIMARY`（主推荐入口）/ `SHORTCUT`（快捷入口）/ `ADVANCED`（高级/精修入口）/ `DUPLICATE`（重复入口）/ `LEGACY`（旧路径）/ `UNREACHABLE`（不可达）。
+
+| 操作 | 分类 | 当前主要入口 | 快捷入口 | 所需选中对象 | 所需工具模式 | 播放头条件 | 锁定/静音限制 | 实际执行命令 | 创建后选中状态 | Undo/Redo | 重复/问题说明 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1. 创建演员 | PRIMARY | 演员面板「新建演员」 | 演员组「组内批量新建 / 模板克隆」 | 无（或演员组） | 无（放置态可选） | 无 | 暂停态 | `ActorProjectEditing.createIdentity` / `createAndAddMembers` | 选中新演员或保留组 | 是 | `ActorSelectorPanel` 为 UNREACHABLE |
+| 2. 放置及重新定位 | PRIMARY | 演员属性「放置到世界 / 摄像机处添加出场」；调整位置用 3D Gizmo | 演员列表行「放置」 | 演员（或演员组） | 放置工具 / Gizmo | 任意 `t>=0` | 暂停态、未锁定 | `ActorPlacementEditing.place` / `relocate` | 选中新 Spawn 或保留目标 | 是 | — |
+| 3. 添加出场 | PRIMARY | 演员属性「在摄像机处添加出场」/ 世界点击放置 | 演员组「在摄像机前放置编队」 | 演员 / 演员组 | 无 / 放置工具 | `t>=0`（冲突自动后移） | 暂停态、非锁定/静音 | `ActorPlacementEditing.place` / `placeGroupAppearances` | 选中新 Spawn | 是 | — |
+| 4. 调整出场时间 | PRIMARY | 选中 Spawn → 属性「时间范围」或时间线拖拽边缘 | 演员组复合条拖拽 / 右边缘拖拽 | Spawn 片段 / 演员组 | 无 | 无 | 暂停态、未锁定 | `ActorClipPropertyEditSession` / `shiftGroupTime` | 保持选中 | 是 | — |
+| 5. 创建路径 | PRIMARY | Spawn「演出内容 → 移动路径 +」→ 轨道「沿路径移动」 | 演员路径工具（世界点选） | Spawn / 演员轨道 | 演员路径工具 | 任意 | 暂停态、未锁定 | `ActorPathEditing` + `AddEntityClipCommand` | 选中新路线片段 | 是 | 轨道级独立片段 |
+| 6. 添加动作 | PRIMARY | Spawn「演出内容 → 动作动画 +」 | 演员轨道「动作」按钮 / 画刷 | Spawn / 演员轨道 | 无 / 画刷 | Spawn 内（Hub 自动钳入） | 暂停态、非锁定/静音 | `ActorTrackClipAuthoringService.createClip(ACTION)` | 打开新动作区间编辑 | 是 | Spawn 归属区间 |
+| 7. 编辑骨骼关键帧 | ADVANCED | 姿态工具（选中骨骼）+ 时间线骨骼子行 / DopeSheet | 双击演员组钻入后展开骨骼行 | 演员 + 骨骼 | Pose 工具 | Spawn 内 | 暂停态、非锁定/静音 | `ActorAnimationAuthoringService` | 选中关键帧/骨骼 | 是 | — |
+| 8. 应用动画素材 | PRIMARY | 动画资产库 →「作为当前演员片段的动作预设」 | Spawn 属性「出场与动画」预设下拉 | 演员 / Spawn | 无 | Spawn 内 | 暂停态、非锁定/静音 | `ActorAnimationAssetEditing.applyPreset` | 选中 Spawn | 是 | 跨人形自动重定向 |
+| 9. 添加注视 | PRIMARY | Spawn「演出内容 → 注视目标 +」 | 演员轨道「注视摄像机」/ LookAt 工具 | Spawn / 演员轨道 | 无 / LookAt 工具 | Spawn 内（Hub 自动钳入） | 暂停态、非锁定/静音 | `ActorTrackClipAuthoringService.createClip(LOOK_AT_CAMERA)` | 打开新注视区间编辑 | 是 | Spawn 归属区间 |
+| 10. 添加道具 | PRIMARY | Spawn「演出内容 → 道具 +」 | 演员轨道「装备道具」/ 轨道 `+` 菜单 / 演员组「批量装备道具」 | Spawn / 演员轨道 / 组 | 无 | Spawn 内 | 暂停态、非锁定/静音 | `ActorTrackClipAuthoringService.createPropEvent` | 选中并聚焦新道具事件 | 是 | 轨道级独立片段 |
+| 11. 双手握持 | PRIMARY | 选中道具事件 → 槽位切「双手 (`BOTH_HANDS`)」→ 勾选启用握持 | 非双手槽位时显示切换提示 | `EntityActionClip(ATTACH/SWITCH_PROP)` | 无 | 无 | 暂停态、未锁定 | `ActorClipPropertyEditSession` | 保持选中 | 是 | 与普通附着共享参数面板 |
+| 12. 添加声音 | PRIMARY | Spawn「演出内容 → 声音事件 +」或 演员轨道「添加声音事件」 | 动画资产库「预设音效」（循环动画音） | Spawn / 演员轨道 | 无 | Spawn 内（Hub 自动钳入） | 暂停态、非锁定/静音 | `ActorTrackClipAuthoringService.createSoundEvent` | 选中并聚焦新声音事件 | 是 | 无需先建骨骼动画 |
+| 13. 添加其他事件 | ADVANCED | 动画事件面板（粒子 / 相机震动 / 显隐） | 动作包标记导入 | `EntityAnimationClip` | 无 | 动画片段内 | 暂停态、未锁定 | `ActorAnimationEventEditing` | 选中事件 | 是 | — |
+| 14. 创建关系 | PRIMARY | Spawn「演出内容 → 演员关系 +」 | 演员轨道「添加关系」/ 演员组「按编队绑定领队关系」 | Spawn / 演员轨道 / 组 | 无 | Spawn 内 | 暂停态、非锁定/静音 | `ActorTrackClipAuthoringService.createRelation` | 选中新关系片段 | 是 | 轨道级独立片段 |
+| 15. 创建群组 | PRIMARY | 演员面板顶部「新建组」→ 组内批量新建 / 模板克隆 | — | 无 | 无 | 无 | 暂停态 | `ActorProjectEditing.createGroup` | 选中新演员组 | 是 | — |
+| 16. 群组关键帧 | PRIMARY | 主时间线复合组轨左侧 `◆` / 属性「在播放头记录组关键帧」 | 已有关键帧时拖 3D 整组 Gizmo 自动写帧 | 演员组 | 无 / 3D 整组 Gizmo | Spawn 内 | 暂停态、非锁定/静音 | `ActorGroupTimelineCommandService.recordGroupKeyframeAtPlayhead` | 保持组选中 | 是 | 聚合单步 Undo |
+| 17. 保存动作包 | PRIMARY | 动画资产库「将当前演员动作保存为动作包」弹窗 | 「导出动作包」（导出整个工程） | 演员（有骨骼动作/预设） | 无 | 动作覆盖处 | 暂停态 | `ActorActionPackExporter` + `GlobalAnimationPackStore` / `AnimationPackIO` | 选中导出资产 | 不入时间线 Undo | 支持全局库与 `.dirpack` |
+| 18. 导入动作包 | PRIMARY | 动画资产库「导入动作包」（可勾选安装到全局库） | — | 无（空工程亦可达） | 无 | 无 | 暂停态 | `GlobalAnimationPackStore.installPack` / `ActorAnimationAssetEditing.importPack` | 选中首条导入资产 | 工程导入可 Undo | 不污染 C.2 快照 |

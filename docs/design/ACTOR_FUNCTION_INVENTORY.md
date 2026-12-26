@@ -109,3 +109,21 @@
 | NOT_VERIFIED（需真机） | 贯穿 MANUAL_REQUIRED 项 |
 
 **说明：** DUPLICATE_ENTRY 可与 COMPLETE/PARTIAL 并存（能力可用但入口冗余）。
+
+
+---
+
+## Phase 2.8-F.0/F.1 增量更新（基线 `a5239719` + F.1 实施）
+
+| ID | 名称 | 分类 | 当前主要入口 | 快捷入口 | 所需选中 / 条件 | 执行命令 / Undo | 状态 |
+|---|---|---|---|---|---|---|---|
+| F-ACT-11 | 头顶名称显示开关 | PRIMARY | 演员属性「显示头顶名称」/ 演员组「全组显示头顶名称」 | — | 选中演员或演员组，暂停态 | `StateChangeCommand` / 是 | COMPLETE |
+| F-PRE-06 | 沿实体方块表面移动（贴地） | PRIMARY | 演员轨道「沿实体方块表面移动（贴地）」/ 演员组「全组沿实体方块表面移动（贴地）」 | — | 选中轨道或演员组，暂停态 | `StateChangeCommand` / `ActorGroupEditCommand` / 是 | COMPLETE |
+| F-PER-01 | 出场演出内容总览导航 | PRIMARY | 选中 Spawn 片段 → 属性面板「演出内容」卡片 | — | 选中 Spawn 片段 | 复用 `ActorTrackClipAuthoringService` / 是 | COMPLETE |
+| F-SND-01 | 独立演出声音事件（无需骨骼动画） | PRIMARY | Spawn「演出内容 → 声音事件 +」或 演员轨道「添加声音事件」 | 选中 `EntityActionClip(PLAY_SOUND)` 编辑触发时间/常用音效/音量/音调 | 播放头在 Spawn 内（Spawn Hub 会自动钳入），非锁定/静音 | `AddEntityClipCommand` + `ActorClipPropertyEditSession` / 是 | COMPLETE |
+| F-SND-02 | 动画内部循环声音事件 | ADVANCED | 动画资产库「预设音效」或动画事件面板 | — | 选中 `AnimationAsset` | `ActorAnimationAssetEditing.changeSoundMarker` / 是 | COMPLETE |
+| F-PRP-02 | 双手握持参数 (`BOTH_HANDS`) | PRIMARY | 选中道具事件 → 槽位切「双手」→ `ActorGripControls`（非双手时显示上下文切换提示） | — | 选中 `ATTACH_PROP`/`SWITCH_PROP` | `ActorClipPropertyEditSession` / 是 | COMPLETE |
+| F-REL-02 | MIRROR 与 PASS_OBJECT 关系 | PRIMARY | Spawn「演出内容 → 演员关系 +」或 轨道「添加关系」→ 选 `MIRROR`/`PASS_OBJECT` | `PASS_OBJECT` 一键生成双轨道具交接事件 | 播放头在 Spawn 内 | `AddEntityClipCommand` + `StateChangeCommand` / 是 | COMPLETE |
+| F-GRP-02 | 演员组批量新建 / 模板克隆 / 级联删除 | PRIMARY | 演员组属性「成员管理」与底部删除确认 | — | 选中演员组，暂停态 | `ActorProjectEditing` / 是 | COMPLETE |
+| F-GRP-03 | 演员组时间线复合轨 + 双击钻入 + 组关键帧 + 3D 整组 Gizmo | PRIMARY | 主时间线默认 1 行复合组轨（`◆` 打帧 / 拖拽平移 / 右边缘调时长 / 双击钻入隔离视图）；3D 视口支持编队转向/各自自转/仅公转 | 属性面板「时间线整组控制」 | 选中演员组，暂停态 | `ActorGroupEditCommand` / 是 | COMPLETE |
+| F-PCK-01 | 跨人形全局动作包（`.dirpack`） | PRIMARY | 动画资产库「将当前演员动作保存为动作包」「导入动作包」（支持安装至全局库） | — | 暂停态（未选中资产亦可达） | `GlobalAnimationPackStore` + `AnimationPackIO` / C.2 快照隔离 | COMPLETE |

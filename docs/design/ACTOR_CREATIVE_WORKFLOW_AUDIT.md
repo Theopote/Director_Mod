@@ -125,3 +125,22 @@
 | 滑条延迟反馈 | NOT_VERIFIED | |
 
 区分：真实性能 / 状态同步 / 反馈 / 纯视觉 — 本轮无 P0 性能新证；导出描边属已修复历史 P1。
+
+
+---
+
+## Phase 2.8-F.0/F.1 审计更新
+
+1. **创作心智闭环已打通**：
+   - `EntitySpawnClipPropertyAdapter` 顶部接入 `ActorPropertyBreadcrumb`，并新增「演出内容（Performance Content）」导航卡，将移动路径、动作动画、注视目标、道具、声音事件、演员关系六大创作意图收敛到出场属性中，避免用户先猜测底层片段类型。
+   - 卡片明确区分所有权（动作/注视归属当前 Spawn；路径/道具/声音/关系为演员轨道上的独立片段），且不复制任何子编辑器。
+2. **独立声音事件闭环已补齐**：
+   - 复用已有的 `EntityActionClip(ActionType.PLAY_SOUND)`、`ActorEventSources.collect`、`ActorAnimationEventEffects.dispatch` 与 `ActorAnimationSoundExport.collect`。
+   - 新增 `ActorTrackClipAuthoringService.createSoundEvent` 与 `EntityActionClipPropertyAdapter` 的 `PLAY_SOUND` 编辑表单（含 11 种常用 Minecraft 音效中文预设、自定义 Sound ID、触发时间、音量、音调），无需创建骨骼动画即可直接添加演出声音。
+3. **双手握持上下文提示已补齐**：
+   - `ActorGripControls` 在非 `BOTH_HANDS` 槽位下明确提示切换至「双手」以展开握持 IK 参数（`gripEnabled`、`gripWeight`、`rightGrip`、`leftGrip`、`elbowPole`）。
+4. **验收期间新增功能回归结论（PRE-01～PRE-04）**：
+   - **PRE-01**：修复了 `GlobalAnimationPackStore.syncInto` 在 C.2 `ProjectAssetViews` 激活时可能写入快照视图的隐患，并改为注册深拷贝；`installPack` 增加文件名规范化与路径穿越防线。
+   - **PRE-02**：群组 3D Gizmo 三种旋转模式、实时跟随、关系驱动成员隔离与单步原子 Undo/Redo 回归通过。
+   - **PRE-03**：`ActorSurfaceFollowEvaluator` 无状态 5 点空间采样确保随机 Seek、预览与导出高度完全一致。
+   - **PRE-04**：Gizmo 双 Pass X-Ray 渲染位于 `"Gizmo"` 阶段（导出自动过滤）；单演员与群组头顶名称标签开关完整持久化并即时同步。

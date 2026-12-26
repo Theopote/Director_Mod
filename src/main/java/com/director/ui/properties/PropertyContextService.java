@@ -129,7 +129,8 @@ public final class PropertyContextService {
                 : actorInspection instanceof com.director.actor.ActorGroup group
                     && registry.getGroup(group.getGroupId()).orElse(null)==actorInspection;
         if(!valid) actorInspection=null;
-        if(actorInspection==null && !cleared && !ToolRegistry.get().hasNonSelectionActiveTool()) {
+        if(actorInspection==null && !cleared && com.director.core.DirectorServices.isInitialized()
+                && !ToolRegistry.get().hasNonSelectionActiveTool()) {
             var selected=DirectorServices.get().uiSelection().getSelectedActorId();
             if(selected!=null) return registry.getActor(selected).orElse(null);
         }

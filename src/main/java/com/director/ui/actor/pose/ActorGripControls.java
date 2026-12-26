@@ -22,6 +22,7 @@ public final class ActorGripControls {
         String slot = String.valueOf(params.getOrDefault(slotKey, ""));
         if (!"BOTH_HANDS".equals(slot)) {
             PropEventParameters.GRIP_KEYS.forEach(params::remove);
+            ImGui.textDisabled(com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.constraints.grip.switch_hint"));
             return;
         }
         boolean enabled = Boolean.TRUE.equals(params.get("gripEnabled"));

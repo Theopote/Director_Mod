@@ -183,6 +183,18 @@ public final class ActorTrackPropertyAdapter implements IPropertyAdapter<Timelin
                 }
                 ImGui.endTable();
             }
+            if (ImGui.button(ActorPropertyAdapterI18n.tr("gui.director.actor.track.create_sound_event") + "##actorTrackSound", -1f, 0f)) {
+                var created = service.createSoundEvent(model, track);
+                if (created != null) {
+                    createNotice.clear();
+                    service.focusCreatedSoundEvent(model, created);
+                } else {
+                    createNotice.show(track, InlineNotice.Level.WARNING, refusalText(service.lastRefusal()));
+                }
+            }
+            if (ImGui.isItemHovered()) {
+                ImGui.setTooltip(ActorPropertyAdapterI18n.tr("gui.director.actor.track.create_sound_event_tip"));
+            }
             ImGui.endDisabled();
         }
         Card.end();

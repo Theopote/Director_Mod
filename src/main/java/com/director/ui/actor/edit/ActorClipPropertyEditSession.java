@@ -73,13 +73,27 @@ public final class ActorClipPropertyEditSession {
                         "gui.director.properties.adapter.actor.relation.invalid_parameters"));
         }
     }
-    private record Event(EntityActionClip.ActionType type, boolean once, Map<String,Object> params) implements State {
+    private record Event(EntityActionClip.ActionType type, boolean once, float startTime, float endTime,
+                         Map<String,Object> params) implements State {
         public void apply(EntityClip clip) {
             var c = (EntityActionClip) clip;
             var copied = PropEventParameters.copy(params,false);
-            c.setActionType(type); c.setTriggerOnce(once); c.setParams(copied);
+            c.setActionType(type); c.setTriggerOnce(once);
+            if (Float.isFinite(startTime) && Float.isFinite(endTime) && endTime > startTime) {
+                c.setTimeRange(startTime, endTime);
+            }
+            c.setParams(copied);
         }
-        public void validate() { PropEventParameters.validate(type,params); }
+        public void validate() {
+            if (!Float.isFinite(startTime) || startTime < 0f || !Float.isFinite(endTime) || endTime <= startTime) {
+                throw new IllegalArgumentException("事件时间范围无效");
+            }
+            if (PropEventParameters.supports(type)) {
+                PropEventParameters.validate(type, params);
+            } else {
+                com.director.actor.prop.AnimationEventParameters.validateActor(null, type, params);
+            }
+        }
     }
     private record Spawn(Vector3f position, float yaw, float pitch, float roll, Vector3f scale, boolean visible, float start, float end, String animationId, com.director.actor.rig.skeleton.PoseBlendSettings blend, ActorPresetBinding preset, ActorPresetBinding secondaryPreset, boolean boneMuted, float sourceOffset, Float sourceLength) implements State {
         public void apply(EntityClip clip) {
@@ -290,8 +304,12 @@ public final class ActorClipPropertyEditSession {
         finished = true; return true;
     }
     private void apply(State expected, State next, boolean forward) {
-        float expectedStart = expected instanceof Action a ? a.start : expected instanceof Spawn s ? s.start : common.start;
-        float expectedEnd = expected instanceof Action a ? a.end : expected instanceof Spawn s ? s.end : common.end;
+        float expectedStart = expected instanceof Action a ? a.start
+                : expected instanceof Spawn s ? s.start
+                : expected instanceof Event e ? e.startTime : common.start;
+        float expectedEnd = expected instanceof Action a ? a.end
+                : expected instanceof Spawn s ? s.end
+                : expected instanceof Event e ? e.endTime : common.end;
         Common expectedCommon = new Common(common.name,expectedStart,expectedEnd,common.muted,common.weight,common.keys);
         if (!validBinding() || !expectedCommon.equals(Common.capture(source)) || !expected.equals(capture(source)))
             throw new IllegalArgumentException("片段目标或源数据已变化，无法应用属性修改");
@@ -326,7 +344,8 @@ public final class ActorClipPropertyEditSession {
                 c.getStrength(), c.getFadeIn(), c.getFadeOut(), c.getGazeSettings());
         if (clip instanceof ActorActionClip c) return new Action(c.getActionType(), c.getIntensity(), c.isLoop(), c.getStartTime(), c.getEndTime());
         if (clip instanceof ActorRelationClip c) return new Relation(c.getTargetActorId(), c.getRelationType(), c.getDistance(), c.getAngle(), c.getAngularSpeed(), c.getHeightOffset(), c.isMaintainLookAt(), c.getFacingYawOffset(), c.getLookAtPart());
-        if (clip instanceof EntityActionClip c) return new Event(c.getActionType(),c.isTriggerOnce(),PropEventParameters.copy(c.getParams(),true));
+        if (clip instanceof EntityActionClip c) return new Event(c.getActionType(), c.isTriggerOnce(),
+                c.getStartTime(), c.getEndTime(), PropEventParameters.copy(c.getParams(), true));
         if (clip instanceof EntitySpawnClip c) return new Spawn(new Vector3f(c.getPosition()),c.getYawDeg(),c.getPitchDeg(),c.getRollDeg(),new Vector3f(c.getScale()),c.isVisibleOnSpawn(),c.getStartTime(),c.getEndTime(),c.getBoneAnimationId(),c.getBlendSettings(),c.getPreset(),c.getSecondaryPreset(),c.isBoneAnimationMuted(),c.getSourceOffset(),c.getStoredSourceLength());
         if (clip instanceof ActorPoseClip c) return new PoseState(List.of(c.isOverrideBody(),c.isOverrideHead(),c.isOverrideArms(),c.isOverrideLegs()),
                 List.of(c.getBodyPitch(),c.getBodyYaw(),c.getBodyRoll(),c.getHeadPitch(),c.getHeadYaw(),c.getLeftArmPitch(),c.getLeftArmYaw(),c.getLeftArmRoll(),c.getRightArmPitch(),c.getRightArmYaw(),c.getRightArmRoll(),c.getLeftLegPitch(),c.getRightLegPitch()));
@@ -368,7 +387,14 @@ public final class ActorClipPropertyEditSession {
                     throw new IllegalArgumentException("动作时间范围与已有主动作重叠");
             }
         } else if (next instanceof Event e) {
-            if (forward) PropEventParameters.validateActor(ActorRegistryManager.getInstance().getActor(actor).orElse(null),e.type,e.params);
+            if (forward) {
+                var currentActor = ActorRegistryManager.getInstance().getActor(actor).orElse(null);
+                if (PropEventParameters.supports(e.type)) {
+                    PropEventParameters.validateActor(currentActor, e.type, e.params);
+                } else {
+                    com.director.actor.prop.AnimationEventParameters.validateActor(currentActor, e.type, e.params);
+                }
+            }
         } else if (next instanceof Spawn s) {
             var old = (Spawn) expected;
             if (forward) {

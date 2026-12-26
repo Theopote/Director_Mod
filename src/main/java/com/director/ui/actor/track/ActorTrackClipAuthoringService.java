@@ -148,6 +148,62 @@ public final class ActorTrackClipAuthoringService {
     }
 
     /**
+     * Creates an independent timeline-level {@link EntityActionClip.ActionType#PLAY_SOUND} event
+     * inside the active Spawn under the playhead — no bone animation required.
+     */
+    public EntityTimelineClip createSoundEvent(TimelineModel model, TimelineTrack timelineTrack) {
+        return createSoundEvent(model, timelineTrack, "minecraft:block.stone.break", 0.8f, 1.0f);
+    }
+
+    public EntityTimelineClip createSoundEvent(TimelineModel model, TimelineTrack timelineTrack,
+                                               String soundId, float volume, float pitch) {
+        String blocked = propEventBlockReason(model, timelineTrack);
+        if (blocked != null) return refuse(blocked);
+        EntitySpawnClip spawn = activeSpawnAtPlayhead(model, timelineTrack);
+        if (spawn == null) return refuse(REFUSE_PROP_REQUIRES_SPAWN);
+        float start = Math.max(0.0f, model.getCurrentTime());
+        if (!(start >= spawn.getStartTime() && start <= spawn.getEndTime())) return refuse(REFUSE_PROP_REQUIRES_SPAWN);
+        float end = Math.min(start + DEFAULT_PROP_EVENT_DURATION_SECONDS, spawn.getEndTime());
+        if (end - start < MIN_PROP_EVENT_DURATION_SECONDS - 1e-5f) {
+            start = Math.max(spawn.getStartTime(), spawn.getEndTime() - MIN_PROP_EVENT_DURATION_SECONDS);
+            end = spawn.getEndTime();
+            if (end - start < MIN_PROP_EVENT_DURATION_SECONDS - 1e-5f) return refuse(REFUSE_BAD_TIME);
+        }
+        var params = new java.util.LinkedHashMap<String, Object>();
+        params.put("soundId", (soundId == null || soundId.isBlank()) ? "minecraft:block.stone.break" : soundId.trim());
+        params.put("volume", Float.isFinite(volume) ? Math.clamp(volume, 0f, 4f) : 0.8f);
+        params.put("pitch", Float.isFinite(pitch) ? Math.clamp(pitch, 0.1f, 4f) : 1.0f);
+        try {
+            com.director.actor.prop.AnimationEventParameters.validateActor(null, EntityActionClip.ActionType.PLAY_SOUND, params);
+        } catch (IllegalArgumentException invalid) {
+            return refuse(REFUSE_BAD_VALUES);
+        }
+        String label = com.director.i18n.ActorPropertyAdapterI18n.tr("gui.director.actor.prop_event.type_PLAY_SOUND");
+        EntityActionClip clip = new EntityActionClip(label, start, end);
+        clip.setActionType(EntityActionClip.ActionType.PLAY_SOUND);
+        clip.setParams(params);
+        TimelineCommandBridge.execute(new AddEntityClipCommand(model, timelineTrack, clip));
+        var wrapper = clip.getTimelineClip();
+        if (wrapper == null || !timelineTrack.getClips().contains(wrapper)) return refuse(REFUSE_REJECTED);
+        model.selectItem(wrapper, false);
+        lastCreatedInterval = clip;
+        lastRefusal = null;
+        return wrapper;
+    }
+
+    /** Focus a newly created track-level sound event in the property panel. */
+    public void focusCreatedSoundEvent(TimelineModel model, EntityTimelineClip wrapper) {
+        if (!DirectorServices.isInitialized() || model == null || wrapper == null
+                || !(wrapper.getEntityClip() instanceof EntityActionClip action)
+                || action.getActionType() != EntityActionClip.ActionType.PLAY_SOUND) return;
+        model.selectItem(wrapper, false);
+        DirectorServices.get().uiSelection().selectClip(action);
+        var context = com.director.ui.properties.PropertyContextService.get();
+        context.onTimelineSelectionChanged(wrapper);
+        context.clearActorInterval();
+    }
+
+    /**
      * Creates a track-level {@link com.director.timeline.model.entity.ActorRelationClip} at the
      * playhead (auto-selecting another actor in the scene as default target when available).
      */

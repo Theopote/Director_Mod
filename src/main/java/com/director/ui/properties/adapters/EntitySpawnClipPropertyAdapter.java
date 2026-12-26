@@ -24,11 +24,13 @@ public class EntitySpawnClipPropertyAdapter implements IPropertyAdapter<EntitySp
             new java.util.IdentityHashMap<>();
     private final ActorClipInspectorGesture gesture = new ActorClipInspectorGesture();
     private final EntityLookAtClipPropertyAdapter lookInspector = new EntityLookAtClipPropertyAdapter();
+    private final com.director.ui.feedback.InlineNotice hubNotice = new com.director.ui.feedback.InlineNotice();
     private enum ExtraPage { NONE, COORDINATION, INDEPENDENT, ROOT }
     private ExtraPage extraPage = ExtraPage.NONE;
     private java.util.UUID extraOwner;
     @Override public Class<EntitySpawnClip> getTargetType() { return EntitySpawnClip.class; }
     private String tr(String key) { return ActorPropertyAdapterI18n.tr("gui.director.actor.spawn_edit."+key); }
+    private String tr(String key, Object... args) { return ActorPropertyAdapterI18n.tr("gui.director.actor.spawn_edit."+key, args); }
     @Override public boolean renderProperties(EntitySpawnClip source) {
         var context = PropertyContextService.get();
         ownedIntervals.retain(source);
@@ -39,9 +41,16 @@ public class EntitySpawnClipPropertyAdapter implements IPropertyAdapter<EntitySp
             extraOwner = source.getId();
             extraPage = ExtraPage.NONE;
         }
+        var timeline = com.director.core.DirectorServices.isInitialized()
+                ? com.director.core.DirectorServices.get().containerTimeline().getTimelineModel() : null;
+        var ownerTrack = source.getTimelineClip() == null ? null : source.getTimelineClip().getParentTrack();
         var interval = context.inspectedActorInterval(source);
         if (interval != null) {
             extraPage = ExtraPage.NONE;
+            if (com.director.ui.properties.actor.ActorPropertyBreadcrumb.render(
+                    ownerTrack, source, null, java.util.List.of(interval.getName()))) {
+                return false;
+            }
             if (ImGui.button(ActorPropertyAdapterI18n.tr("gui.director.actor.look_interval.back_to_spawn"))) {
                 context.clearActorInterval();
             } else {
@@ -57,9 +66,9 @@ public class EntitySpawnClipPropertyAdapter implements IPropertyAdapter<EntitySp
                 return false;
             }
         }
-        var timeline = com.director.core.DirectorServices.isInitialized()
-                ? com.director.core.DirectorServices.get().containerTimeline().getTimelineModel() : null;
-        var ownerTrack = source.getTimelineClip() == null ? null : source.getTimelineClip().getParentTrack();
+        if (com.director.ui.properties.actor.ActorPropertyBreadcrumb.render(ownerTrack, source, null, java.util.List.of())) {
+            return false;
+        }
         com.director.ui.properties.actor.ActorPanelChrome.status(timeline, ownerTrack, null, false);
         var draft = gesture.begin(source);
         if (!(draft instanceof EntitySpawnClip clip)) { gesture.end(); return false; }
@@ -125,8 +134,224 @@ public class EntitySpawnClipPropertyAdapter implements IPropertyAdapter<EntitySp
         }
         com.director.ui.properties.Card.end();
         gesture.end();
+        renderPerformanceHub(source, timeline, ownerTrack);
         renderIntervalList(source, timeline);
         return false;
+    }
+
+    /**
+     * F.1-B: Creative-intent performance navigation hub on the Spawn inspector.
+     * Shows concise status + Edit / Add entries for all 6 performance categories without
+     * duplicating editors or misrepresenting independent track clips as Spawn-owned data.
+     */
+    private void renderPerformanceHub(EntitySpawnClip source,
+                                      com.director.timeline.model.TimelineModel timeline,
+                                      com.director.timeline.model.TimelineTrack ownerTrack) {
+        if (!com.director.ui.properties.Card.begin("spawn.performance_hub", tr("hub_title"), true)) {
+            com.director.ui.properties.Card.end();
+            return;
+        }
+        try {
+            hubNotice.render(source);
+            var payload = ownerTrack != null ? ownerTrack.getActorTrackPayload() : null;
+            var service = com.director.ui.actor.track.ActorTrackClipAuthoringService.getInstance();
+            String blocked = service.creationBlockReason(timeline, ownerTrack);
+            boolean readOnly = blocked != null;
+
+            // Gather overlapping track-level clips (clearly distinguished from Spawn-owned intervals)
+            var routes = new java.util.ArrayList<com.director.timeline.model.entity.ActorRouteClip>();
+            var props = new java.util.ArrayList<com.director.timeline.model.entity.EntityActionClip>();
+            var sounds = new java.util.ArrayList<com.director.timeline.model.entity.EntityActionClip>();
+            var relations = new java.util.ArrayList<com.director.timeline.model.entity.ActorRelationClip>();
+            int trackAnims = 0;
+            if (payload != null) {
+                for (EntityClip c : payload.getClips()) {
+                    if (c.getEndTime() < source.getStartTime() - 1e-4f || c.getStartTime() > source.getEndTime() + 1e-4f) continue;
+                    if (c instanceof com.director.timeline.model.entity.ActorRouteClip r) routes.add(r);
+                    else if (c instanceof com.director.timeline.model.entity.ActorRelationClip rel) relations.add(rel);
+                    else if (c instanceof com.director.timeline.model.entity.EntityAnimationClip) trackAnims++;
+                    else if (c instanceof com.director.timeline.model.entity.EntityActionClip act) {
+                        if (act.getActionType() == com.director.timeline.model.entity.EntityActionClip.ActionType.PLAY_SOUND) {
+                            sounds.add(act);
+                        } else if (com.director.actor.prop.PropEventParameters.supports(act.getActionType())) {
+                            props.add(act);
+                        }
+                    }
+                }
+            }
+
+            int actionCount = source.getActionIntervals().size() + trackAnims
+                    + (source.getPreset() != null ? 1 : 0) + (source.getSecondaryPreset() != null ? 1 : 0);
+            int lookCount = source.getLookTargets().size();
+
+            if (ImGui.beginTable("##spawnPerfHubTable", 3,
+                    imgui.flag.ImGuiTableFlags.SizingStretchProp | imgui.flag.ImGuiTableFlags.BordersInnerH)) {
+                ImGui.tableSetupColumn("cat", imgui.flag.ImGuiTableColumnFlags.WidthStretch, 1.0f);
+                ImGui.tableSetupColumn("status", imgui.flag.ImGuiTableColumnFlags.WidthStretch, 0.9f);
+                ImGui.tableSetupColumn("act", imgui.flag.ImGuiTableColumnFlags.WidthFixed, 92f);
+
+                // 1. Movement Path (track-level ActorRouteClip)
+                hubRow(tr("hub_path"),
+                        routes.isEmpty() ? tr("hub_none") : tr("hub_count_route", routes.size()),
+                        tr("hub_path_tip"), !routes.isEmpty(), !readOnly, "hubPath",
+                        () -> selectTrackClip(timeline, routes.getFirst()),
+                        () -> {
+                            if (payload != null && payload.getActorRef() != null) {
+                                com.director.ui.actor.selection.ActorSelectionHub.selectActor(payload.getActorRef().getActorId());
+                                if (com.director.core.DirectorServices.isInitialized() && ownerTrack != null) {
+                                    timeline.selectItem(ownerTrack, false);
+                                    com.director.core.DirectorServices.get().uiSelection().selectTrack(ownerTrack);
+                                    PropertyContextService.get().onTimelineSelectionChanged(ownerTrack);
+                                }
+                                hubNotice.show(source, com.director.ui.feedback.InlineNotice.Level.INFO, tr("hub_path_opened"));
+                            }
+                        });
+
+                // 2. Actions & Animations (Spawn-owned ActorActionClip / preset)
+                hubRow(tr("hub_action"),
+                        actionCount == 0 ? tr("hub_none") : tr("hub_count_item", actionCount),
+                        tr("hub_action_tip"), !source.getActionIntervals().isEmpty(), !readOnly, "hubAction",
+                        () -> PropertyContextService.get().inspectActorInterval(source, source.getActionIntervals().getFirst()),
+                        () -> {
+                            ensurePlayheadInsideSpawn(timeline, source);
+                            var created = service.createClip(timeline, ownerTrack,
+                                    com.director.ui.actor.track.ActorTrackClipKind.ACTION,
+                                    com.director.actor.action.ActorActionType.DANCE);
+                            if (created != null && service.lastCreatedInterval() != null) {
+                                PropertyContextService.get().inspectActorInterval(source, service.lastCreatedInterval());
+                                hubNotice.show(source, com.director.ui.feedback.InlineNotice.Level.INFO, tr("hub_created_action"));
+                            } else {
+                                hubNotice.show(source, com.director.ui.feedback.InlineNotice.Level.WARNING,
+                                        ActorPropertyAdapterI18n.tr(service.lastRefusal()));
+                            }
+                        });
+
+                // 3. Look-At (Spawn-owned EntityLookAtClip)
+                hubRow(tr("hub_lookat"),
+                        lookCount == 0 ? tr("hub_none") : tr("hub_count_item", lookCount),
+                        tr("hub_lookat_tip"), lookCount > 0, !readOnly, "hubLookAt",
+                        () -> PropertyContextService.get().inspectActorInterval(source, source.getLookTargets().getFirst()),
+                        () -> {
+                            ensurePlayheadInsideSpawn(timeline, source);
+                            var created = service.createClip(timeline, ownerTrack,
+                                    com.director.ui.actor.track.ActorTrackClipKind.LOOK_AT_CAMERA, null);
+                            if (created != null && service.lastCreatedInterval() != null) {
+                                PropertyContextService.get().inspectActorInterval(source, service.lastCreatedInterval());
+                                hubNotice.show(source, com.director.ui.feedback.InlineNotice.Level.INFO, tr("hub_created_lookat"));
+                            } else {
+                                hubNotice.show(source, com.director.ui.feedback.InlineNotice.Level.WARNING,
+                                        ActorPropertyAdapterI18n.tr(service.lastRefusal()));
+                            }
+                        });
+
+                // 4. Props (track-level EntityActionClip)
+                String propStatus = props.isEmpty() ? tr("hub_none") : summarizeProp(props);
+                hubRow(tr("hub_prop"), propStatus, tr("hub_prop_tip"), !props.isEmpty(), !readOnly, "hubProp",
+                        () -> selectTrackClip(timeline, props.getFirst()),
+                        () -> {
+                            ensurePlayheadInsideSpawn(timeline, source);
+                            var created = service.createPropEvent(timeline, ownerTrack,
+                                    com.director.timeline.model.entity.EntityActionClip.ActionType.ATTACH_PROP);
+                            if (created != null) {
+                                service.focusCreatedPropEvent(timeline, created);
+                                hubNotice.show(source, com.director.ui.feedback.InlineNotice.Level.INFO, tr("hub_created_prop"));
+                            } else {
+                                hubNotice.show(source, com.director.ui.feedback.InlineNotice.Level.WARNING,
+                                        ActorPropertyAdapterI18n.tr(service.lastRefusal()));
+                            }
+                        });
+
+                // 5. Sound Events (track-level independent PLAY_SOUND — no bone animation required!)
+                hubRow(tr("hub_sound"),
+                        sounds.isEmpty() ? tr("hub_none") : tr("hub_count_item", sounds.size()),
+                        tr("hub_sound_tip"), !sounds.isEmpty(), !readOnly, "hubSound",
+                        () -> selectTrackClip(timeline, sounds.getFirst()),
+                        () -> {
+                            ensurePlayheadInsideSpawn(timeline, source);
+                            var created = service.createSoundEvent(timeline, ownerTrack);
+                            if (created != null) {
+                                service.focusCreatedSoundEvent(timeline, created);
+                                hubNotice.show(source, com.director.ui.feedback.InlineNotice.Level.INFO, tr("hub_created_sound"));
+                            } else {
+                                hubNotice.show(source, com.director.ui.feedback.InlineNotice.Level.WARNING,
+                                        ActorPropertyAdapterI18n.tr(service.lastRefusal()));
+                            }
+                        });
+
+                // 6. Actor Relations (track-level ActorRelationClip)
+                hubRow(tr("hub_relation"),
+                        relations.isEmpty() ? tr("hub_none") : tr("hub_count_item", relations.size()),
+                        tr("hub_relation_tip"), !relations.isEmpty(), !readOnly, "hubRelation",
+                        () -> selectTrackClip(timeline, relations.getFirst()),
+                        () -> {
+                            ensurePlayheadInsideSpawn(timeline, source);
+                            var created = service.createRelation(timeline, ownerTrack);
+                            if (created != null) {
+                                selectTrackClip(timeline, created.getEntityClip());
+                                hubNotice.show(source, com.director.ui.feedback.InlineNotice.Level.INFO, tr("hub_created_relation"));
+                            } else {
+                                hubNotice.show(source, com.director.ui.feedback.InlineNotice.Level.WARNING,
+                                        ActorPropertyAdapterI18n.tr(service.lastRefusal()));
+                            }
+                        });
+
+                ImGui.endTable();
+            }
+            ImGui.textDisabled(tr("hub_ownership_note"));
+        } finally {
+            com.director.ui.properties.Card.end();
+        }
+    }
+
+    private void hubRow(String label, String status, String tip, boolean canEdit, boolean canAdd,
+                        String id, Runnable onEdit, Runnable onAdd) {
+        ImGui.tableNextRow();
+        ImGui.tableNextColumn();
+        ImGui.alignTextToFramePadding();
+        ImGui.text(label);
+        if (ImGui.isItemHovered()) ImGui.setTooltip(tip);
+        ImGui.tableNextColumn();
+        ImGui.alignTextToFramePadding();
+        ImGui.textDisabled(status);
+        ImGui.tableNextColumn();
+        ImGui.beginDisabled(!canEdit);
+        if (ImGui.button(tr("hub_edit") + "##edit_" + id)) onEdit.run();
+        ImGui.endDisabled();
+        ImGui.sameLine();
+        ImGui.beginDisabled(!canAdd);
+        if (ImGui.button("+##add_" + id)) onAdd.run();
+        ImGui.endDisabled();
+        if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) ImGui.setTooltip(tip);
+    }
+
+    private static void ensurePlayheadInsideSpawn(com.director.timeline.model.TimelineModel timeline, EntitySpawnClip spawn) {
+        if (timeline == null || spawn == null) return;
+        float t = timeline.getCurrentTime();
+        if (t < spawn.getStartTime() || t >= spawn.getEndTime() - 0.05f) {
+            timeline.setCurrentTime(spawn.getStartTime());
+        }
+    }
+
+    private static void selectTrackClip(com.director.timeline.model.TimelineModel timeline, EntityClip clip) {
+        if (timeline == null || clip == null || clip.getTimelineClip() == null) return;
+        timeline.selectItem(clip.getTimelineClip(), false);
+        if (com.director.core.DirectorServices.isInitialized()) {
+            com.director.core.DirectorServices.get().uiSelection().selectClip(clip);
+        }
+        var ctx = PropertyContextService.get();
+        ctx.onTimelineSelectionChanged(clip.getTimelineClip());
+        ctx.clearActorInterval();
+    }
+
+    private String summarizeProp(java.util.List<com.director.timeline.model.entity.EntityActionClip> props) {
+        var first = props.getFirst();
+        Object rawId = first.getParams().get("propId");
+        if (rawId instanceof String id && !id.isBlank()) {
+            String display = com.director.actor.prop.PropRegistry.getInstance().get(id)
+                    .map(com.director.actor.prop.PropDescriptor::getDisplayName).orElse(id);
+            return props.size() == 1 ? display : display + " +" + (props.size() - 1);
+        }
+        return tr("hub_count_item", props.size());
     }
 
     private boolean degreeSlider(String labelKey, String id, float current, float min, float max,

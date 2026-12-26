@@ -63,7 +63,9 @@ public final class AnimationEventParameters {
 
     private static void identifier(Map<String, Object> params, String key) {
         String value = text(params, key, "");
-        if (net.minecraft.util.Identifier.tryParse(value) == null)
+        if (value.isBlank()) throw new IllegalArgumentException("参数不能为空：" + key);
+        var parsed = net.minecraft.util.Identifier.tryParse(value);
+        if (parsed == null || parsed.getPath().isBlank())
             throw new IllegalArgumentException("声音 ID 格式无效：" + value);
     }
 

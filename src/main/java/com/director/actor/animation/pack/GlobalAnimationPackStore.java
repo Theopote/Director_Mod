@@ -70,15 +70,27 @@ public final class GlobalAnimationPackStore {
      * Scans the global packs folder (if changed since last check) and registers any missing
      * global assets into {@code library} without overwriting project-local assets.
      *
+     * <p>C.2 snapshot safety: if {@code library} is an active {@code ProjectAssetViews} or
+     * {@code ExportResourceViews} overlay, redirects to {@link AnimationAssetLibrary#getEditorInstance()}
+     * so archived project snapshots are never mutated and always retain priority over global packs.</p>
+     *
      * @return number of newly synced assets added to {@code library}
      */
     public synchronized int syncInto(AnimationAssetLibrary library) {
         if (library == null) return 0;
+        AnimationAssetLibrary target = library;
+        if (library == AnimationAssetLibrary.getInstance()
+                && library != AnimationAssetLibrary.getEditorInstance()) {
+            target = AnimationAssetLibrary.getEditorInstance();
+        }
         refreshIfNeeded();
         int added = 0;
         for (AnimationAsset asset : cachedAssets) {
-            if (library.find(asset.id()).isEmpty()) {
-                library.register(asset);
+            if (target.find(asset.id()).isEmpty()) {
+                // Deep-copy so project edits never mutate the global store's cached asset instance.
+                var json = com.director.actor.animation.asset.AnimationAssetPersistence.toJsonObject(asset);
+                var copy = com.director.actor.animation.asset.AnimationAssetPersistence.fromJsonObject(json);
+                target.register(copy);
                 added++;
             }
         }
@@ -97,13 +109,15 @@ public final class GlobalAnimationPackStore {
         // Validate before copying into global directory
         AnimationPackIO.inspectPack(sourcePackFile);
 
-        Path dir = getPacksDirectory();
+        Path dir = getPacksDirectory().toAbsolutePath().normalize();
         Files.createDirectories(dir);
-        String fileName = sourcePackFile.getFileName().toString();
-        if (!fileName.toLowerCase(Locale.ROOT).endsWith(AnimationPackIO.FILE_EXTENSION)) {
-            fileName = fileName + AnimationPackIO.FILE_EXTENSION;
+        Path fileNamePath = sourcePackFile.getFileName();
+        String rawName = fileNamePath == null ? "pack" : fileNamePath.toString();
+        String baseName = sanitizeFileBase(rawName.replaceAll("(?i)\\.dirpack$", ""));
+        Path dest = dir.resolve(baseName + AnimationPackIO.FILE_EXTENSION).normalize();
+        if (!dest.startsWith(dir)) {
+            throw new IOException("非法动作包文件名: " + rawName);
         }
-        Path dest = dir.resolve(fileName);
         if (!sourcePackFile.toAbsolutePath().normalize().equals(dest.toAbsolutePath().normalize())) {
             Files.copy(sourcePackFile, dest, StandardCopyOption.REPLACE_EXISTING);
         }

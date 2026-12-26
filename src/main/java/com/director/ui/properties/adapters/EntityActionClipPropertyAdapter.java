@@ -25,6 +25,20 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
     private boolean hasLiveDrag;
     private final ImString propFilter = new ImString(64);
     private final ImString propCustomId = new ImString(96);
+    private final ImString soundCustomId = new ImString(128);
+    private static final String[][] COMMON_SOUNDS = {
+            {"minecraft:block.stone.break", "stone_break"},
+            {"minecraft:block.wood.place", "wood_place"},
+            {"minecraft:block.anvil.land", "anvil_land"},
+            {"minecraft:entity.player.attack.sweep", "sword_sweep"},
+            {"minecraft:block.grass.step", "footstep_grass"},
+            {"minecraft:block.stone.step", "footstep_stone"},
+            {"minecraft:entity.villager.ambient", "villager_talk"},
+            {"minecraft:entity.generic.explode", "explode"},
+            {"minecraft:block.bell.use", "bell_use"},
+            {"minecraft:block.wooden_door.open", "door_open"},
+            {"minecraft:entity.generic.splash", "splash"}
+    };
     @Override public Class<EntityActionClip> getTargetType() { return EntityActionClip.class; }
     private String tr(String key) { return ActorPropertyAdapterI18n.tr("gui.director.actor.prop_event."+key); }
     private String tr(String key, Object... args) { return ActorPropertyAdapterI18n.tr("gui.director.actor.prop_event."+key, args); }
@@ -45,10 +59,15 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
             error = "";
         }
         if (source == null) return false;
+        var ownerTrack = source.getTimelineClip() == null ? null : source.getTimelineClip().getParentTrack();
+        if (com.director.ui.properties.actor.ActorPropertyBreadcrumb.render(ownerTrack, source, null, List.of())) {
+            return false;
+        }
         if (lastSource != source) {
             lastSource = source;
             propFilter.set("");
             propCustomId.set("");
+            soundCustomId.set(source.getParams().get("soundId") instanceof String s ? s : "minecraft:block.stone.break");
             error = "";
         }
         if (competing) return renderReadOnly(source, ActorPropertyAdapterI18n.tr("gui.director.actor.clip_inspector.gizmo"));
@@ -68,16 +87,25 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
         boolean sliderDeactivated = false;
         var beforeType = clip.getActionType();
         boolean beforeOnce = clip.isTriggerOnce();
+        float beforeStart = clip.getStartTime();
         var beforeParams = new java.util.LinkedHashMap<>(clip.getParams());
         ImGui.text(tr("title")); ImGui.textWrapped(tr("preview_hint"));
         PropertyRow.field(tr("type"));
         if (ImGui.beginCombo("##propEventType",tr("type_"+clip.getActionType().name()))) {
             for (var type : EntityActionClip.ActionType.values()) {
-                ImGui.beginDisabled(!PropEventParameters.supports(type));
+                boolean supported = PropEventParameters.supports(type) || type == EntityActionClip.ActionType.PLAY_SOUND;
+                ImGui.beginDisabled(!supported);
                 if (ImGui.selectable(tr("type_"+type.name()),type == clip.getActionType())) {
                     clip.setActionType(type);
                     if (PropEventParameters.supports(type)) {
                         clip.setParams(PropEventParameters.sanitizeForTypeSwitch(type, clip.getParams()));
+                    } else if (type == EntityActionClip.ActionType.PLAY_SOUND) {
+                        var soundParams = new java.util.LinkedHashMap<String, Object>();
+                        soundParams.put("soundId", "minecraft:block.stone.break");
+                        soundParams.put("volume", 0.8f);
+                        soundParams.put("pitch", 1.0f);
+                        clip.setParams(soundParams);
+                        soundCustomId.set("minecraft:block.stone.break");
                     }
                     discreteEdit = true;
                 }
@@ -91,7 +119,54 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
             discreteEdit = true;
         }
         var params = new java.util.LinkedHashMap<>(clip.getParams()); var type = clip.getActionType();
-        if (PropEventParameters.supports(type)) {
+        if (type == EntityActionClip.ActionType.PLAY_SOUND) {
+            ImGui.textWrapped(tr("sound_independent_hint"));
+            // Trigger time (clamped to >= 0, preserving duration)
+            float duration = Math.max(0.05f, clip.getEndTime() - clip.getStartTime());
+            float[] startArr = {clip.getStartTime()};
+            PropertyRow.field(tr("sound_time"));
+            if (ImGui.dragFloat("##soundEventTime", startArr, 0.05f, 0f, 3600f, "%.2f s")) {
+                float nextStart = Math.max(0f, startArr[0]);
+                if (Float.isFinite(nextStart)) {
+                    clip.setTimeRange(nextStart, nextStart + duration);
+                }
+            }
+            if (ImGui.isItemDeactivatedAfterEdit()) sliderDeactivated = true;
+
+            String currentSound = params.get("soundId") instanceof String s ? s : "minecraft:block.stone.break";
+            if (!params.containsKey("soundId")) params.put("soundId", currentSound);
+            String presetLabel = currentSound;
+            for (String[] entry : COMMON_SOUNDS) {
+                if (entry[0].equals(currentSound)) {
+                    presetLabel = tr("sound_preset_" + entry[1]) + " (" + entry[0] + ")";
+                    break;
+                }
+            }
+            PropertyRow.field(tr("sound_preset"));
+            if (ImGui.beginCombo("##soundPresetCombo", presetLabel)) {
+                for (String[] entry : COMMON_SOUNDS) {
+                    String row = tr("sound_preset_" + entry[1]) + "  (" + entry[0] + ")";
+                    if (ImGui.selectable(row + "##snd_" + entry[1], entry[0].equals(currentSound))) {
+                        params.put("soundId", entry[0]);
+                        soundCustomId.set(entry[0]);
+                        discreteEdit = true;
+                    }
+                }
+                ImGui.endCombo();
+            }
+            PropertyRow.field(tr("sound_id"));
+            ImGui.setNextItemWidth(-1f);
+            ImGui.inputText("##soundCustomId", soundCustomId);
+            if (ImGui.isItemDeactivatedAfterEdit()) {
+                String entered = soundCustomId.get().trim();
+                if (!entered.isEmpty()) {
+                    params.put("soundId", entered);
+                    discreteEdit = true;
+                }
+            }
+            sliderDeactivated |= number(params, "volume", tr("sound_volume"), 0.8f, 0.02f, 0.0f, 4.0f, "%.2f");
+            sliderDeactivated |= number(params, "pitch", tr("sound_pitch"), 1.0f, 0.02f, 0.1f, 4.0f, "%.2f");
+        } else if (PropEventParameters.supports(type)) {
             if (type == EntityActionClip.ActionType.SWITCH_PROP) {
                 discreteEdit |= slot(actor, type, params, "oldSlot", true);
                 discreteEdit |= slot(actor, type, params, "newSlot", false);
@@ -158,6 +233,7 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
         clip.setParams(params);
         boolean draftChanged = beforeType != clip.getActionType()
                 || beforeOnce != clip.isTriggerOnce()
+                || Math.abs(beforeStart - clip.getStartTime()) > 1e-5f
                 || !beforeParams.equals(clip.getParams());
         if (draftChanged) {
             try {
