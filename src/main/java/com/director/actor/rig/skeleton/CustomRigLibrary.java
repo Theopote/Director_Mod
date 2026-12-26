@@ -10,12 +10,21 @@ import java.util.Optional;
 
 /** Project-facing registry for user-authored custom rig skeletons (used by {@code ActorType.CUSTOM}). */
 public class CustomRigLibrary {
+    private static final java.util.concurrent.atomic.AtomicLong ENTRY_SEQUENCE = new java.util.concurrent.atomic.AtomicLong();
     private static final CustomRigLibrary INSTANCE = new CustomRigLibrary();
     private final Map<String, RigDefinition> rigs = new LinkedHashMap<>();
+    private final Map<String, Long> entryRevisions = new LinkedHashMap<>();
+    private long clearEpoch = ENTRY_SEQUENCE.incrementAndGet();
     private java.nio.file.Path worldFile;
 
     private long revision;
     public long revision() { return revision; }
+
+    /** Monotonic per-rig revision (Phase 2.8-G.2.2). */
+    public long revisionOf(String id) {
+        if (id == null || id.isBlank()) return 0L;
+        return entryRevisions.getOrDefault(id, clearEpoch);
+    }
 
     public CustomRigLibrary() {}
 
@@ -47,7 +56,10 @@ public class CustomRigLibrary {
     public Optional<RigDefinition> register(RigDefinition rig) {
         Objects.requireNonNull(rig, "rig");
         var previous = rigs.put(rig.id(), rig);
-        if (previous != rig) revision++;
+        if (previous != rig) {
+            revision++;
+            entryRevisions.put(rig.id(), ENTRY_SEQUENCE.incrementAndGet());
+        }
         return Optional.ofNullable(previous);
     }
 
@@ -56,12 +68,25 @@ public class CustomRigLibrary {
         Objects.requireNonNull(rig, "rig");
         if (rigs.putIfAbsent(rig.id(), rig) != null) return false;
         revision++;
+        entryRevisions.put(rig.id(), ENTRY_SEQUENCE.incrementAndGet());
         return true;
     }
 
     public Optional<RigDefinition> find(String id) { return Optional.ofNullable(rigs.get(id)); }
     public boolean contains(String id) { return rigs.containsKey(id); }
-    public boolean remove(String id) { if (rigs.remove(id) == null) return false; revision++; return true; }
-    public void clear() { if (!rigs.isEmpty()) { rigs.clear(); revision++; } }
+    public boolean remove(String id) {
+        if (rigs.remove(id) == null) return false;
+        revision++;
+        entryRevisions.put(id, ENTRY_SEQUENCE.incrementAndGet());
+        return true;
+    }
+    public void clear() {
+        if (!rigs.isEmpty()) {
+            rigs.clear();
+            entryRevisions.clear();
+            clearEpoch = ENTRY_SEQUENCE.incrementAndGet();
+            revision++;
+        }
+    }
     public List<RigDefinition> all() { return Collections.unmodifiableList(new ArrayList<>(rigs.values())); }
 }

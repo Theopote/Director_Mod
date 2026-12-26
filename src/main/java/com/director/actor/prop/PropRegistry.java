@@ -23,6 +23,7 @@ import java.util.Optional;
 public final class PropRegistry {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(PropRegistry.class);
+    private static final java.util.concurrent.atomic.AtomicLong ENTRY_SEQUENCE = new java.util.concurrent.atomic.AtomicLong();
     private static final PropRegistry INSTANCE = new PropRegistry();
 
     public static PropRegistry getInstance() {
@@ -30,10 +31,27 @@ public final class PropRegistry {
     }
 
     private final Map<String, PropDescriptor> descriptors = new LinkedHashMap<>();
+    private final Map<String, Long> entryRevisions = new LinkedHashMap<>();
     private long revision;
 
     public long revision() {
         return revision;
+    }
+
+    /**
+     * Monotonic per-prop revision (Phase 2.8-G.2.2).
+     * Normalizes short vs {@code minecraft:} ids so editing {@code stone} invalidates {@code minecraft:stone}.
+     */
+    public long revisionOf(String propId) {
+        if (propId == null || propId.isBlank()) return 0L;
+        String key = propId.trim();
+        long rev = entryRevisions.getOrDefault(key, 0L);
+        Identifier parsed = parseId(key);
+        if (parsed != null) {
+            rev = Math.max(rev, entryRevisions.getOrDefault(parsed.getPath(), 0L));
+            rev = Math.max(rev, entryRevisions.getOrDefault(parsed.toString(), 0L));
+        }
+        return rev;
     }
 
     private PropRegistry() {
@@ -45,8 +63,16 @@ public final class PropRegistry {
             LOGGER.warn("[PropRegistry] 尝试注册无效的道具描述符");
             return;
         }
-        descriptors.put(descriptor.getId(), descriptor);
+        String key = descriptor.getId().trim();
+        descriptors.put(key, descriptor);
         revision++;
+        long seq = ENTRY_SEQUENCE.incrementAndGet();
+        entryRevisions.put(key, seq);
+        Identifier parsed = parseId(key);
+        if (parsed != null) {
+            entryRevisions.put(parsed.getPath(), seq);
+            entryRevisions.put(parsed.toString(), seq);
+        }
         LOGGER.debug("[PropRegistry] 注册道具: {}", descriptor.getId());
     }
 

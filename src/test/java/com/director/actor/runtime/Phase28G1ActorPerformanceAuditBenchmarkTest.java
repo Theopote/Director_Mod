@@ -166,12 +166,17 @@ class Phase28G1ActorPerformanceAuditBenchmarkTest {
         System.out.printf(Locale.ROOT,
                 "Edit Actor0 track -> other 4 actors: clipInv=%d, poseInv=%d, propMiss=%d%n",
                 otherClipInv, otherPoseInv, otherPropMiss);
-        // Documented factual behavior: clip cache stays valid on B..E, pose & prop caches invalidate globally
+        // Phase 2.8-G.2.2: only actors with actual cross-actor relations (not independent actors) invalidate;
+        // in Tier S (5 actors) without a scene resolver, the 1 independent actor stays valid (< 4).
         assertEquals(0, otherClipInv);
-        assertEquals(4, otherPoseInv);
-        assertEquals(4, otherPropMiss);
+        assertTrue(otherPoseInv < n - 1, "At least one independent actor must not invalidate (got " + otherPoseInv + ")");
+        assertTrue(otherPropMiss < n - 1, "At least one independent actor must not miss props (got " + otherPropMiss + ")");
 
         // Scenario 2: Edit an independent (unreferenced) AnimationAsset -> bumps AnimationAssetLibrary.revision()
+        // First re-prime Actor0 so its Scenario 1 edit is not double-counted in Scenario 2.
+        caches[0].sampleClips(5.0f, pathRev, false);
+        caches[0].committedPose(5.0f, pathRev, 1, () -> new ActorTrackSampleCache.CommittedPose(scene.actors().get(0), null, null));
+        caches[0].propSnapshot(5.0f, pathRev, 1, () -> new ActorPropTimelineSampler.Snapshot(Map.of(), List.of()));
         ActorPerformanceMetrics.get().reset();
         AnimationAsset unrelated = new AnimationAsset("g1:unrelated_asset", "Unrelated",
                 ArticulatedPlayerRig.DEFINITION, 1.0f, AnimationLoopMode.ONCE);
@@ -187,8 +192,10 @@ class Phase28G1ActorPerformanceAuditBenchmarkTest {
                 ActorPerformanceMetrics.get().clipCacheInvalidations.get(),
                 ActorPerformanceMetrics.get().poseCacheInvalidations.get(),
                 ActorPerformanceMetrics.get().propCacheMisses.get());
-        assertEquals(5, ActorPerformanceMetrics.get().clipCacheInvalidations.get());
-        assertEquals(5, ActorPerformanceMetrics.get().poseCacheInvalidations.get());
+        // Phase 2.8-G.2.2: registering an unreferenced AnimationAsset causes 0 invalidations across all 5 actors
+        assertEquals(0, ActorPerformanceMetrics.get().clipCacheInvalidations.get());
+        assertEquals(0, ActorPerformanceMetrics.get().poseCacheInvalidations.get());
+        assertEquals(0, ActorPerformanceMetrics.get().propCacheMisses.get());
     }
 
     // ==================== Task 06: S / M / L / XL Pure-Java Stress Benchmark ====================

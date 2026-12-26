@@ -21,8 +21,17 @@ public final class ActorRelationTimeResolver {
     public static void resolveInto(UUID actor,EntitySample sample,float time,BiFunction<UUID,Float,EntitySample> source,
             PlacementConstraint constraint,java.util.function.BiConsumer<UUID,String> diagnostic) {
         if (actor==null || sample==null || !Float.isFinite(time)) return;
+        var perf = ActorPerformanceMetrics.get();
+        long relT0 = (perf.isEnabled() && sample.relationEnabled && sample.relationTargetActorId != null)
+                ? System.nanoTime() : 0L;
         try { resolve(actor,sample,time,source,constraint,diagnostic,new HashSet<>()); }
         catch (Cycle ignored) { diagnostic.accept(actor,"关系链存在循环或超过 128 层，已使用自身轨道位置"); }
+        finally {
+            if (relT0 != 0L) {
+                perf.relationEvalCount.incrementAndGet();
+                perf.relationEvalNanos.addAndGet(System.nanoTime() - relT0);
+            }
+        }
     }
     private static void resolve(UUID actor,EntitySample sample,float time,BiFunction<UUID,Float,EntitySample> source,PlacementConstraint constraint,java.util.function.BiConsumer<UUID,String> diagnostic,Set<UUID> visiting) {
         if (!visiting.add(actor) || visiting.size()>128) throw new Cycle();

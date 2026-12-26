@@ -23,11 +23,20 @@ import java.util.*;
 public class AnimationLibrary {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(AnimationLibrary.class);
+    private static final java.util.concurrent.atomic.AtomicLong ENTRY_SEQUENCE = new java.util.concurrent.atomic.AtomicLong();
     private static final AnimationLibrary INSTANCE = new AnimationLibrary();
 
     private final Map<String, AnimationData> animations = new LinkedHashMap<>();
+    private final Map<String, Long> entryRevisions = new LinkedHashMap<>();
+    private long clearEpoch = ENTRY_SEQUENCE.incrementAndGet();
     private long revision;
     public long revision() { return revision; }
+
+    /** Monotonic per-animation revision (Phase 2.8-G.2.2). */
+    public long revisionOf(String id) {
+        if (id == null || id.isBlank()) return 0L;
+        return entryRevisions.getOrDefault(id, clearEpoch);
+    }
 
     private AnimationLibrary() { this(true); }
 
@@ -55,7 +64,10 @@ public class AnimationLibrary {
             return;
         }
 
-        if(animations.put(animationData.getId(), animationData)!=animationData) revision++;
+        if(animations.put(animationData.getId(), animationData)!=animationData) {
+            revision++;
+            entryRevisions.put(animationData.getId(), ENTRY_SEQUENCE.incrementAndGet());
+        }
         LOGGER.info("[AnimationLibrary] 注册动画: {} ({})", animationData.getId(), animationData.getName());
     }
 
@@ -79,6 +91,7 @@ public class AnimationLibrary {
         boolean removed = animations.remove(animationId) != null;
         if (removed) {
             revision++;
+            entryRevisions.put(animationId, ENTRY_SEQUENCE.incrementAndGet());
             LOGGER.info("[AnimationLibrary] 移除动画: {}", animationId);
         }
         return removed;
@@ -90,6 +103,8 @@ public class AnimationLibrary {
     public void clear() {
         int count = animations.size();
         animations.clear();
+        entryRevisions.clear();
+        clearEpoch = ENTRY_SEQUENCE.incrementAndGet();
         BuiltInAnimations.registerInto(this);
         if (count > 0) revision++;
         LOGGER.info("[AnimationLibrary] 清空后已恢复内建动画 (曾有 {} 个)", count);
@@ -98,6 +113,9 @@ public class AnimationLibrary {
     /** Re-registers the built-in clip set without wiping project registrations. */
     public void resetBuiltIns() {
         BuiltInAnimations.registerInto(this);
+        for (String id : animations.keySet()) {
+            entryRevisions.put(id, ENTRY_SEQUENCE.incrementAndGet());
+        }
         revision++;
     }
 

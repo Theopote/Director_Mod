@@ -84,7 +84,8 @@ public final class ActorPropTimelineSampler {
     private static final class CompiledPropTimeline {
         final Epoch epoch;
         float compiledTo;
-        final IdentityHashMap<EntitySpawnClip, SpawnTimeline> bySpawn = new IdentityHashMap<>();
+        /** Keyed by Spawn UUID (never EntitySpawnClip) so WeakHashMap<ActorTrack, ...> never retains ActorTrack. */
+        final Map<UUID, SpawnTimeline> bySpawn = new HashMap<>();
         final SpawnTimeline unbound = new SpawnTimeline();
 
         CompiledPropTimeline(Epoch epoch, float compiledTo) {
@@ -97,7 +98,7 @@ public final class ActorPropTimelineSampler {
             for (Event event : sortedEvents) {
                 EntitySpawnClip owner = track.findSpawnClipAt(event.time);
                 if (owner != null) {
-                    bySpawn.computeIfAbsent(owner, ignored -> new SpawnTimeline()).append(event);
+                    bySpawn.computeIfAbsent(owner.getId(), ignored -> new SpawnTimeline()).append(event);
                 } else if (allowUnbound) {
                     unbound.append(event);
                 }
@@ -109,7 +110,7 @@ public final class ActorPropTimelineSampler {
             if (spawn == null) {
                 return track.getActorRef() == null ? unbound : null;
             }
-            return bySpawn.get(spawn);
+            return bySpawn.get(spawn.getId());
         }
     }
 
@@ -121,6 +122,7 @@ public final class ActorPropTimelineSampler {
     /** Clears the current thread's compiled prop timeline cache (project/world switch &amp; tests). */
     public static void clearThreadCache() {
         CACHE.get().clear();
+        com.director.actor.runtime.ActorCacheDependencies.clearThreadCache();
     }
 
     /** Package-visible cache size for bounded-cache verification tests. */
@@ -377,10 +379,13 @@ public final class ActorPropTimelineSampler {
 
     private static CompiledPropTimeline compiledTimeline(ActorTrack track, float time, boolean measure) {
         if (track == null || !track.isEnabled()) return null;
-        var epoch = new Epoch(track.samplingRevision(),
-                com.director.actor.animation.asset.AnimationAssetLibrary.getInstance().revision(),
-                com.director.actor.animation.AnimationLibrary.getInstance().revision(), PropRegistry.getInstance().revision(),
-                com.director.actor.path.ActorPathLibraryManager.getInstance().geometryRevision(),
+        var deps = com.director.actor.runtime.ActorCacheDependencies.of(track);
+        var epoch = new Epoch(
+                track.samplingRevision(),
+                com.director.actor.runtime.ActorCacheDependencies.animationAssetSignature(deps),
+                com.director.actor.runtime.ActorCacheDependencies.builtinAnimationSignature(deps),
+                com.director.actor.runtime.ActorCacheDependencies.propSignature(deps),
+                com.director.actor.runtime.ActorCacheDependencies.pathSignature(deps),
                 com.director.timeline.playback.entity.ActorEventSources.clockStyle(track));
         var cache = CACHE.get();
         var cached = cache.get(track);

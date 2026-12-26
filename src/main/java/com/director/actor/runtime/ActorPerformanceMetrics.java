@@ -72,6 +72,14 @@ public final class ActorPerformanceMetrics {
 
     public final AtomicLong propCacheHits = new AtomicLong();
     public final AtomicLong propCacheMisses = new AtomicLong();
+    public final AtomicLong propSnapshotInvalidations = new AtomicLong();
+    // Phase 2.8-G.2.2: invalidation reason breakdown
+    public final AtomicLong invalidationByTrackEdit = new AtomicLong();
+    public final AtomicLong invalidationByAssetChange = new AtomicLong();
+    public final AtomicLong invalidationByPathChange = new AtomicLong();
+    public final AtomicLong invalidationByRelationChange = new AtomicLong();
+    public final AtomicLong invalidationByPropDefChange = new AtomicLong();
+    public final AtomicLong invalidationByOther = new AtomicLong();
 
     private ActorPerformanceMetrics() {}
 
@@ -134,6 +142,13 @@ public final class ActorPerformanceMetrics {
         poseCacheInvalidations.set(0);
         propCacheHits.set(0);
         propCacheMisses.set(0);
+        propSnapshotInvalidations.set(0);
+        invalidationByTrackEdit.set(0);
+        invalidationByAssetChange.set(0);
+        invalidationByPathChange.set(0);
+        invalidationByRelationChange.set(0);
+        invalidationByPropDefChange.set(0);
+        invalidationByOther.set(0);
     }
 
     /** On-demand plain-text summary for debug inspection or benchmark reports. */

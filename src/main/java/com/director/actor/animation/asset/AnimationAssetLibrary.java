@@ -7,11 +7,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicLong;
 
 /** Project-facing registry for new rig-based animation assets. */
 public class AnimationAssetLibrary {
+    private static final AtomicLong ENTRY_SEQUENCE = new AtomicLong();
     private static final AnimationAssetLibrary INSTANCE = new AnimationAssetLibrary();
     private final Map<String, AnimationAsset> assets = new LinkedHashMap<>();
+    private final Map<String, Runnable> listeners = new LinkedHashMap<>();
+    private final Map<String, Long> entryRevisions = new LinkedHashMap<>();
+    private long clearEpoch = ENTRY_SEQUENCE.incrementAndGet();
     private long revision;
     private java.nio.file.Path worldFile;
     private boolean readOnlySnapshot;
@@ -25,12 +30,37 @@ public class AnimationAssetLibrary {
         worldFile = file.toAbsolutePath().normalize();
     }
 
-    private final Runnable metadataChanged;
     public AnimationAssetLibrary() {
-        var owner = new java.lang.ref.WeakReference<>(this);
-        metadataChanged = () -> { var library=owner.get(); if(library!=null) library.revision++; };
     }
     public long revision() { return revision; }
+
+    /**
+     * Monotonic per-asset revision (Phase 2.8-G.2.2).
+     * Never resets on clear/reload/ID-reuse because it draws from a global monotonic sequence.
+     */
+    public long revisionOf(String id) {
+        if (id == null || id.isBlank()) return 0L;
+        return entryRevisions.getOrDefault(id, clearEpoch);
+    }
+
+    private void attachListener(AnimationAsset asset) {
+        String id = asset.id();
+        var owner = new java.lang.ref.WeakReference<>(this);
+        Runnable listener = () -> {
+            var library = owner.get();
+            if (library != null) {
+                library.revision++;
+                library.entryRevisions.put(id, ENTRY_SEQUENCE.incrementAndGet());
+            }
+        };
+        listeners.put(id, listener);
+        asset.addMetadataListener(listener);
+    }
+
+    private void detachListener(AnimationAsset asset) {
+        Runnable listener = listeners.remove(asset.id());
+        if (listener != null) asset.removeMetadataListener(listener);
+    }
 
     /** Marks this library as an immutable snapshot (e.g. export capture) that refuses mutations. */
     public AnimationAssetLibrary markReadOnlySnapshot() {
@@ -68,8 +98,10 @@ public class AnimationAssetLibrary {
         Objects.requireNonNull(asset, "asset");
         var previous=assets.put(asset.id(), asset);
         if(previous!=asset) {
-            if(previous!=null) previous.removeMetadataListener(metadataChanged);
-            asset.addMetadataListener(metadataChanged); revision++;
+            if(previous!=null) detachListener(previous);
+            attachListener(asset);
+            revision++;
+            entryRevisions.put(asset.id(), ENTRY_SEQUENCE.incrementAndGet());
         }
         return Optional.ofNullable(previous);
     }
@@ -80,20 +112,30 @@ public class AnimationAssetLibrary {
         requireWritable();
         Objects.requireNonNull(asset, "asset");
         if(assets.putIfAbsent(asset.id(), asset)!=null) return false;
-        asset.addMetadataListener(metadataChanged); revision++; return true;
+        attachListener(asset);
+        revision++;
+        entryRevisions.put(asset.id(), ENTRY_SEQUENCE.incrementAndGet());
+        return true;
     }
     public boolean contains(String id) { return assets.containsKey(id); }
     public boolean remove(String id) {
         requireWritable();
         var removed=assets.remove(id); if(removed==null) return false;
-        removed.removeMetadataListener(metadataChanged); revision++; return true;
+        detachListener(removed);
+        revision++;
+        entryRevisions.put(id, ENTRY_SEQUENCE.incrementAndGet());
+        return true;
     }
     public int size() { return assets.size(); }
     public void clear() {
         requireWritable();
         if(assets.isEmpty()) return;
-        assets.values().forEach(asset->asset.removeMetadataListener(metadataChanged));
-        assets.clear(); revision++;
+        assets.values().forEach(this::detachListener);
+        assets.clear();
+        listeners.clear();
+        entryRevisions.clear();
+        clearEpoch = ENTRY_SEQUENCE.incrementAndGet();
+        revision++;
     }
     public List<AnimationAsset> all() { return Collections.unmodifiableList(new ArrayList<>(assets.values())); }
 }

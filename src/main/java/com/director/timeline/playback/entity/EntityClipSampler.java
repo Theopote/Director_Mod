@@ -714,6 +714,19 @@ public class EntityClipSampler {
 
     private void applyActorRoute(EntitySample result, ActorRouteClip active, float timeSeconds) {
         if (active == null) return;
+        var perf = com.director.actor.runtime.ActorPerformanceMetrics.get();
+        long pathT0 = perf.isEnabled() ? System.nanoTime() : 0L;
+        try {
+            applyActorRouteBody(result, active, timeSeconds);
+        } finally {
+            if (pathT0 != 0L) {
+                perf.pathSampleCount.incrementAndGet();
+                perf.pathSampleNanos.addAndGet(System.nanoTime() - pathT0);
+            }
+        }
+    }
+
+    private void applyActorRouteBody(EntitySample result, ActorRouteClip active, float timeSeconds) {
 
         result.routeClip = active;
 

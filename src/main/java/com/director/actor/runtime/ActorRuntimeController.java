@@ -686,6 +686,28 @@ public final class ActorRuntimeController {
         return hash;
     }
 
+    /** Phase 2.8-G.2.2: active (non-muted, enabled) ActorTracks bound to {@code actorId}. */
+    private List<ActorTrack> activeTracksForActor(UUID actorId) {
+        if (actorId == null || runtimes.isEmpty()) return List.of();
+        List<ActorTrack> result = null;
+        for (TrackRuntime rt : runtimes.values()) {
+            if (rt.ownerTrack.isMuted() || !rt.actorTrack.isEnabled()) continue;
+            UUID bound = rt.actorTrack.getActorId();
+            if (actorId.equals(bound)) {
+                if (result == null) result = new java.util.ArrayList<>(2);
+                result.add(rt.actorTrack);
+            }
+        }
+        return result == null ? List.of() : result;
+    }
+
+    /** Phase 2.8-G.2.2: appearance stamp for a related actor during cross-actor dependency hashing. */
+    private int appearanceStampForActor(UUID actorId) {
+        if (actorId == null || actorRegistry == null) return 0;
+        Actor actor = actorRegistry.getActor(actorId).orElse(null);
+        return actor == null ? 0 : appearanceStamp(actor);
+    }
+
     private boolean needsGazeHotPath() {
         if (ActorEditorOverrides.get().isMarkerDragging()) return true;
         for (TrackRuntime rt : runtimes.values()) {
@@ -852,7 +874,10 @@ public final class ActorRuntimeController {
                 throw new IllegalArgumentException("Track does not have ActorTrack payload");
             }
             this.sampler = new EntityClipSampler(actorTrack);
-            this.sampleCache = new ActorTrackSampleCache(actorTrack, sampler, actorRegistry);
+            this.sampleCache = new ActorTrackSampleCache(
+                    actorTrack, sampler, actorRegistry,
+                    ActorRuntimeController.this::activeTracksForActor,
+                    ActorRuntimeController.this::appearanceStampForActor);
         }
 
         /**
@@ -1340,6 +1365,19 @@ public final class ActorRuntimeController {
             if (rig == null) {
                 return;
             }
+            var perf = ActorPerformanceMetrics.get();
+            long poseT0 = perf.isEnabled() ? System.nanoTime() : 0L;
+            try {
+                applyRigProfileBody(s, deltaTime, boneDraft, rig);
+            } finally {
+                if (poseT0 != 0L) {
+                    perf.poseEvalCount.incrementAndGet();
+                    perf.poseEvalNanos.addAndGet(System.nanoTime() - poseT0);
+                }
+            }
+        }
+
+        private void applyRigProfileBody(EntitySample s,float deltaTime,ActorAnimationDraftView boneDraft,ActorRigProfile rig) {
 
             ActorActionType action = s.action;
             if (action == null) {

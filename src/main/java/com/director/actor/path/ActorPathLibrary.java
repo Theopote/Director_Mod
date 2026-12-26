@@ -19,11 +19,29 @@ public final class ActorPathLibrary {
 
     private static final AtomicLong GLOBAL_GEOMETRY_REVISION = new AtomicLong();
     private final Map<UUID, ActorPathDefinition> byId = new LinkedHashMap<>();
-    private long geometryRevision = GLOBAL_GEOMETRY_REVISION.incrementAndGet();
+    private final Map<UUID, Long> entryRevisions = new LinkedHashMap<>();
+    private long clearEpoch = GLOBAL_GEOMETRY_REVISION.incrementAndGet();
+    private long geometryRevision = clearEpoch;
 
     public long geometryRevision() { return geometryRevision; }
 
-    void noteGeometry() { geometryRevision = GLOBAL_GEOMETRY_REVISION.incrementAndGet(); }
+    /** Monotonic per-path geometry revision (Phase 2.8-G.2.2). */
+    public long geometryRevisionOf(UUID id) {
+        if (id == null) return 0L;
+        return entryRevisions.getOrDefault(id, clearEpoch);
+    }
+
+    void noteGeometry() {
+        geometryRevision = GLOBAL_GEOMETRY_REVISION.incrementAndGet();
+    }
+
+    void noteGeometry(UUID pathId) {
+        long rev = GLOBAL_GEOMETRY_REVISION.incrementAndGet();
+        geometryRevision = rev;
+        if (pathId != null) {
+            entryRevisions.put(pathId, rev);
+        }
+    }
 
     public List<ActorPathDefinition> getAll() {
         return Collections.unmodifiableList(new ArrayList<>(byId.values()));
@@ -55,7 +73,9 @@ public final class ActorPathLibrary {
     private void clearEntriesOnly() {
         for (ActorPathDefinition path : byId.values()) path.attachLibrary(null);
         byId.clear();
-        noteGeometry();
+        entryRevisions.clear();
+        clearEpoch = GLOBAL_GEOMETRY_REVISION.incrementAndGet();
+        geometryRevision = clearEpoch;
     }
 
     @Nullable
@@ -116,7 +136,7 @@ public final class ActorPathLibrary {
         ActorPathDefinition previous = byId.put(path.getId(), path);
         if (previous != null && previous != path) previous.attachLibrary(null);
         path.attachLibrary(this);
-        noteGeometry();
+        noteGeometry(path.getId());
         return path;
     }
 
@@ -141,7 +161,7 @@ public final class ActorPathLibrary {
         ActorPathBoundGeometry.mirrorLocalFromLibrary(removed);
         byId.remove(id);
         removed.attachLibrary(null);
-        noteGeometry();
+        noteGeometry(id);
         return true;
     }
 
