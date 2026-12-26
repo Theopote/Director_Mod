@@ -132,7 +132,11 @@ public final class ActorAnimationTryOnSession {
                 return null;
             }
             RigPose sampled = asset.sampleScaled(elapsedSeconds, 1.0f, AnimationLoopMode.LOOP);
-            return new TryOnDraftView(asset.id(), asset.rig(), sampled);
+            RigDefinition targetRig = ActorRigCompatibility.resolveRig(actor).orElse(asset.rig());
+            RigPose promoted = targetRig.id().equals(asset.rig().id())
+                    ? sampled
+                    : com.director.actor.rig.skeleton.RigPoseComposer.promoteByBoneId(sampled, targetRig);
+            return new TryOnDraftView(asset.id(), targetRig, promoted);
         }
         RigDefinition rig = ActorRigCompatibility.resolveRig(actor).orElse(null);
         if (rig == null) {

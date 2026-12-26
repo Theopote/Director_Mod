@@ -144,10 +144,19 @@ class Phase28F2CreativeEfficiencyTest {
         }
 
         // Switching actor or project clears try-on automatically
-        var otherActor = new Actor("Other", ActorType.PLAYER);
+        var otherActor = new Actor("Other", ActorType.VILLAGER);
+        ActorRegistryManager.getInstance().registerActor(otherActor);
         tryOn.onContextChanged(model, otherActor.getActorId());
         assertFalse(tryOn.isActive());
         assertNull(tryOn.previewDraft(actor.getActorId()));
+
+        // Cross-humanoid try-on (ArticulatedPlayerRig asset on VILLAGER) promotes to VillagerRig cleanly
+        assertTrue(tryOn.start(model, otherActor.getActorId(), asset.id()));
+        var villagerDraft = tryOn.previewDraft(otherActor.getActorId());
+        assertNotNull(villagerDraft);
+        assertEquals(com.director.actor.rig.skeleton.VillagerRig.DEFINITION.id(), villagerDraft.rig().id());
+        assertTrue(com.director.actor.rig.ActorRigCompatibility.accepts(otherActor, villagerDraft.rig().id()));
+        tryOn.stop();
     }
 
     @Test
