@@ -14,6 +14,7 @@ public class AnimationAssetLibrary {
     private final Map<String, AnimationAsset> assets = new LinkedHashMap<>();
     private long revision;
     private java.nio.file.Path worldFile;
+    private boolean readOnlySnapshot;
 
     boolean belongsTo(java.nio.file.Path file) {
         return file.toAbsolutePath().normalize().equals(worldFile);
@@ -31,6 +32,27 @@ public class AnimationAssetLibrary {
     }
     public long revision() { return revision; }
 
+    /** Marks this library as an immutable snapshot (e.g. export capture) that refuses mutations. */
+    public AnimationAssetLibrary markReadOnlySnapshot() {
+        this.readOnlySnapshot = true;
+        return this;
+    }
+
+    public boolean isReadOnlySnapshot() { return readOnlySnapshot; }
+
+    /**
+     * Whether background global-pack synchronization may write directly into this library instance.
+     * Project overlays and read-only export snapshots return {@code false} so global sync targets
+     * {@link #getEditorInstance()} instead and never mutates archived or exported snapshots.
+     */
+    public boolean acceptsGlobalPackSync() { return !readOnlySnapshot; }
+
+    private void requireWritable() {
+        if (readOnlySnapshot) {
+            throw new UnsupportedOperationException("Cannot mutate read-only AnimationAssetLibrary snapshot");
+        }
+    }
+
     /** Persistence must bypass the export-sensitive rendering view. */
     public static AnimationAssetLibrary getEditorInstance() { return INSTANCE; }
 
@@ -42,6 +64,7 @@ public class AnimationAssetLibrary {
     }
 
     public Optional<AnimationAsset> register(AnimationAsset asset) {
+        requireWritable();
         Objects.requireNonNull(asset, "asset");
         var previous=assets.put(asset.id(), asset);
         if(previous!=asset) {
@@ -54,17 +77,20 @@ public class AnimationAssetLibrary {
     public Optional<AnimationAsset> find(String id) { return Optional.ofNullable(assets.get(id)); }
     /** Editor insert: unlike register, never replaces an existing asset. */
     public boolean addIfAbsent(AnimationAsset asset) {
+        requireWritable();
         Objects.requireNonNull(asset, "asset");
         if(assets.putIfAbsent(asset.id(), asset)!=null) return false;
         asset.addMetadataListener(metadataChanged); revision++; return true;
     }
     public boolean contains(String id) { return assets.containsKey(id); }
     public boolean remove(String id) {
+        requireWritable();
         var removed=assets.remove(id); if(removed==null) return false;
         removed.removeMetadataListener(metadataChanged); revision++; return true;
     }
     public int size() { return assets.size(); }
     public void clear() {
+        requireWritable();
         if(assets.isEmpty()) return;
         assets.values().forEach(asset->asset.removeMetadataListener(metadataChanged));
         assets.clear(); revision++;

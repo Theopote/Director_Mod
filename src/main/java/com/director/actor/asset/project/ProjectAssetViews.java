@@ -351,6 +351,8 @@ public final class ProjectAssetViews {
             this.shared = shared;
         }
 
+        @Override public boolean acceptsGlobalPackSync() { return false; }
+
         @Override public Optional<AnimationAsset> find(String id) {
             if (id != null && removedAnimations.contains(id)) return Optional.empty();
             return overlay.find(id).or(() -> shared.find(id));

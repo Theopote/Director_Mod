@@ -78,11 +78,9 @@ public final class GlobalAnimationPackStore {
      */
     public synchronized int syncInto(AnimationAssetLibrary library) {
         if (library == null) return 0;
-        AnimationAssetLibrary target = library;
-        if (library == AnimationAssetLibrary.getInstance()
-                && library != AnimationAssetLibrary.getEditorInstance()) {
-            target = AnimationAssetLibrary.getEditorInstance();
-        }
+        AnimationAssetLibrary target = library.acceptsGlobalPackSync()
+                ? library
+                : AnimationAssetLibrary.getEditorInstance();
         refreshIfNeeded();
         int added = 0;
         for (AnimationAsset asset : cachedAssets) {

@@ -184,6 +184,19 @@ public class MoveClipCommand extends BaseTimelineCommand {
                 setResult(TimelineCommand.Result.REJECTED);
                 return;
             }
+            if (com.director.ui.actor.track.ActorEventTimeBounds.isSoundEvent(timelineClip)
+                    && Float.compare(oldStartTime, newStartTime) != 0) {
+                var actorPayload = com.director.ui.actor.track.ActorEventTimeBounds
+                        .resolveActorTrack(effectiveTargetTrack);
+                if (!com.director.ui.actor.track.ActorEventTimeBounds.isValidSoundTriggerTime(actorPayload, newStartTime)) {
+                    LOGGER.info("[Timeline] 声音事件目标时间不在有效出场范围内，拒绝移动: {}", timelineClip.getLabel());
+                    if (oldState != null) {
+                        restore(timelineClip, oldState);
+                    }
+                    setResult(TimelineCommand.Result.REJECTED);
+                    return;
+                }
+            }
         }
         applied = true;
         moveTo(newTrack);

@@ -3988,5 +3988,14 @@
   "gui.director.actor.spawn_edit.hub_created_prop": "已添加道具事件并切换至编辑。",
   "gui.director.actor.spawn_edit.hub_created_sound": "已添加独立声音事件并切换至编辑。",
   "gui.director.actor.spawn_edit.hub_created_relation": "已添加演员关系并切换至编辑。",
+  "gui.director.actor.prop_event.sound_title": "声音事件",
+  "gui.director.actor.prop_event.sound_outside_spawn_warn": "当前触发时间不在演员有效出场（Spawn）范围内，播放与导出时不会触发。请调整触发时间或延长出场片段。",
+  "gui.director.actor.prop_event.sound_snap_to_spawn": "对齐至最近出场",
+  "gui.director.actor.prop_event.sound_id_empty_label": "（未设置声音 ID）",
+  "gui.director.actor.prop_event.sound_revert_id": "恢复当前值",
+  "gui.director.actor.prop_event.sound_diag_empty": "声音 ID 不能为空，请输入合法声音 ID 或点击恢复。",
+  "gui.director.actor.prop_event.sound_diag_invalid": "声音 ID 格式无效（需类似 minecraft:block.stone.break）。",
+  "gui.director.actor.prop_event.sound_diag_missing": "当前资源环境中未找到该声音（可能资源包未加载），已保留原始 ID。",
+  "gui.director.actor.prop_event.sound_diag_valid": "声音资源有效",
   "gui.director.actor.spawn_edit.hub_ownership_note": "注：动作与注视归属当前出场；路径、道具、声音与关系为演员轨道上的独立片段。"
 }

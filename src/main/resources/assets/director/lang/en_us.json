@@ -3988,5 +3988,14 @@
   "gui.director.actor.spawn_edit.hub_created_prop": "Added prop event and opened editor.",
   "gui.director.actor.spawn_edit.hub_created_sound": "Added independent sound event and opened editor.",
   "gui.director.actor.spawn_edit.hub_created_relation": "Added actor relation and opened editor.",
+  "gui.director.actor.prop_event.sound_title": "Sound Event",
+  "gui.director.actor.prop_event.sound_outside_spawn_warn": "Trigger time is outside any active actor Spawn range — this sound will not play or export. Move it into a valid Spawn or extend the Spawn clip.",
+  "gui.director.actor.prop_event.sound_snap_to_spawn": "Snap to Nearest Spawn",
+  "gui.director.actor.prop_event.sound_id_empty_label": "(No Sound ID)",
+  "gui.director.actor.prop_event.sound_revert_id": "Revert to Current Value",
+  "gui.director.actor.prop_event.sound_diag_empty": "Sound ID cannot be empty. Enter a valid ID or click Revert.",
+  "gui.director.actor.prop_event.sound_diag_invalid": "Invalid Sound ID format (expected e.g. minecraft:block.stone.break).",
+  "gui.director.actor.prop_event.sound_diag_missing": "Sound resource not found in the current environment (e.g. missing resource pack); original ID preserved.",
+  "gui.director.actor.prop_event.sound_diag_valid": "Sound resource available",
   "gui.director.actor.spawn_edit.hub_ownership_note": "Note: Actions & Look-At belong to this Spawn; Paths, Props, Sounds, and Relations are independent clips on the actor track."
 }

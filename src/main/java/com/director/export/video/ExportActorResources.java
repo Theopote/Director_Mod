@@ -84,6 +84,7 @@ final class ExportActorResources {
                         + invalidAsset.getMessage(), invalidAsset);
             }
         }
+        animations.markReadOnlySnapshot();
         var builtIns = new AnimationLibrary(false);
         for (var animation : AnimationLibrary.getInstance().getAllAnimations()) {
             builtIns.register(gson.fromJson(gson.toJson(animation), AnimationData.class));

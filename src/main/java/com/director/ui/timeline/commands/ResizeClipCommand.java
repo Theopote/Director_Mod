@@ -67,6 +67,19 @@ public class ResizeClipCommand extends BaseTimelineCommand {
             setResult(TimelineCommand.Result.NO_CHANGE);
             return;
         }
+        if (com.director.ui.actor.track.ActorEventTimeBounds.isSoundEvent(clip)
+                && Float.compare(oldStartTime, newStartTime) != 0) {
+            var actorPayload = com.director.ui.actor.track.ActorEventTimeBounds
+                    .resolveActorTrack(clip.getParentTrack());
+            if (!com.director.ui.actor.track.ActorEventTimeBounds.isValidSoundTriggerTime(actorPayload, newStartTime)) {
+                LOGGER.info("[Timeline] 声音事件起始时间不在有效出场范围内，拒绝调整: {}", clip.getLabel());
+                if (oldState != null) {
+                    clip.restoreStateFrom(oldState);
+                }
+                setResult(TimelineCommand.Result.REJECTED);
+                return;
+            }
+        }
         applied = true;
         if (newState == null) {
             if (clip instanceof AudioTimelineClip) {

@@ -324,10 +324,19 @@ public final class TimelineClipDragHandler {
         if (targetTrack != null && !isBoundAudioClip) {
             snappedStart = TimelineClipLayoutResolver.resolveNearestStartSorted(
                     clipIntervals(targetTrack, handle.clip), snappedStart, length, 0f);
-            var spawnBounds = enclosingSpawnBounds(targetTrack, handle.clip, start0, end0);
-            if (spawnBounds != null) {
-                float maxStart = Math.max(spawnBounds.getStartTime(), spawnBounds.getEndTime() - length);
-                snappedStart = Math.clamp(snappedStart, spawnBounds.getStartTime(), maxStart);
+            if (com.director.ui.actor.track.ActorEventTimeBounds.isSoundEvent(handle.clip)) {
+                var actorPayload = com.director.ui.actor.track.ActorEventTimeBounds.resolveActorTrack(targetTrack);
+                float clamped = com.director.ui.actor.track.ActorEventTimeBounds
+                        .clampToNearestSpawn(actorPayload, snappedStart, length);
+                if (Float.isFinite(clamped)) {
+                    snappedStart = clamped;
+                }
+            } else {
+                var spawnBounds = enclosingSpawnBounds(targetTrack, handle.clip, start0, end0);
+                if (spawnBounds != null) {
+                    float maxStart = Math.max(spawnBounds.getStartTime(), spawnBounds.getEndTime() - length);
+                    snappedStart = Math.clamp(snappedStart, spawnBounds.getStartTime(), maxStart);
+                }
             }
         }
 
@@ -457,9 +466,19 @@ public final class TimelineClipDragHandler {
                 var occupied = clipIntervals(handle.track, handle.clip);
                 snappedStart = TimelineClipLayoutResolver.clampResizeStart(
                         occupied, snappedStart, originalEnd, minLength, 0f);
-                var spawnBounds = enclosingSpawnBounds(handle.track, handle.clip, originalStart, originalEnd);
-                if (spawnBounds != null) {
-                    snappedStart = Math.max(snappedStart, spawnBounds.getStartTime());
+                if (com.director.ui.actor.track.ActorEventTimeBounds.isSoundEvent(handle.clip)) {
+                    var actorPayload = com.director.ui.actor.track.ActorEventTimeBounds.resolveActorTrack(handle.track);
+                    var targetSpawn = com.director.ui.actor.track.ActorEventTimeBounds
+                            .findCoveringOrNearestSpawn(actorPayload, snappedStart);
+                    if (targetSpawn != null) {
+                        snappedStart = Math.clamp(snappedStart, targetSpawn.getStartTime(),
+                                Math.min(targetSpawn.getEndTime(), originalEnd - minLength));
+                    }
+                } else {
+                    var spawnBounds = enclosingSpawnBounds(handle.track, handle.clip, originalStart, originalEnd);
+                    if (spawnBounds != null) {
+                        snappedStart = Math.max(snappedStart, spawnBounds.getStartTime());
+                    }
                 }
             }
             if (handle.clip instanceof com.director.timeline.model.entity.EntityTimelineClip entity

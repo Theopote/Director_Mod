@@ -245,6 +245,9 @@ public final class ActorClipPropertyEditSession {
         if (!validBinding()) throw new IllegalArgumentException("片段目标或源数据已变化，无法预览属性修改");
         State after = capture(draft);
         after.validate();
+        if (after instanceof Event) {
+            validateBehavior(after, before, true);
+        }
         writeState(after);
         livePublished = true;
     }
@@ -388,6 +391,17 @@ public final class ActorClipPropertyEditSession {
             }
         } else if (next instanceof Event e) {
             if (forward) {
+                var old = (Event) expected;
+                boolean oldIsSound = old.type == EntityActionClip.ActionType.PLAY_SOUND;
+                boolean nextIsSound = e.type == EntityActionClip.ActionType.PLAY_SOUND;
+                if (oldIsSound != nextIsSound) {
+                    throw new IllegalArgumentException("声音事件与道具事件属于不同创作类别，不能互相转换");
+                }
+                if (nextIsSound && (Float.compare(e.startTime, old.startTime) != 0
+                        || Float.compare(e.endTime, old.endTime) != 0)) {
+                    com.director.ui.actor.track.ActorEventTimeBounds.requireValidSoundTime(
+                            payload, e.startTime, e.endTime);
+                }
                 var currentActor = ActorRegistryManager.getInstance().getActor(actor).orElse(null);
                 if (PropEventParameters.supports(e.type)) {
                     PropEventParameters.validateActor(currentActor, e.type, e.params);

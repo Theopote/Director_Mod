@@ -19,13 +19,89 @@ import java.util.*;
 public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityActionClip> {
     private ActorClipPropertyEditSession session;
     private EntityActionClip lastSource;
+    private com.director.timeline.model.TimelineModel lastModel;
     private int lastFrame = -1;
     private String error = "";
     private boolean cancelledUntilRelease;
     private boolean hasLiveDrag;
+    private boolean soundIdInputActive;
+    private final SoundIdFieldSync soundIdSync = new SoundIdFieldSync();
     private final ImString propFilter = new ImString(64);
     private final ImString propCustomId = new ImString(96);
     private final ImString soundCustomId = new ImString(128);
+
+    /**
+     * Pure-Java synchronization state for the custom sound ID input field.
+     * Prevents active typing from being overwritten each frame while guaranteeing that
+     * Undo/Redo, preset changes, external edits, and failed commits stay consistent with the model.
+     */
+    public static final class SoundIdFieldSync {
+        private String text = "";
+        private String lastSyncedModelId = "";
+        private boolean dirtyFromInvalid;
+        private String validationError = "";
+
+        public String text() { return text; }
+        public String lastSyncedModelId() { return lastSyncedModelId; }
+        public boolean isDirtyFromInvalid() { return dirtyFromInvalid; }
+        public String validationError() { return validationError; }
+
+        public void reset(String modelSoundId) {
+            String normalized = modelSoundId == null ? "" : modelSoundId;
+            text = normalized;
+            lastSyncedModelId = normalized;
+            dirtyFromInvalid = false;
+            validationError = "";
+        }
+
+        /** Syncs buffer with model when the user is not actively typing in the input box. */
+        public void syncFromModel(String modelSoundId, boolean inputActive) {
+            if (inputActive) return;
+            String normalized = modelSoundId == null ? "" : modelSoundId;
+            if (!Objects.equals(normalized, lastSyncedModelId)) {
+                text = normalized;
+                lastSyncedModelId = normalized;
+                dirtyFromInvalid = false;
+                validationError = "";
+            }
+        }
+
+        public void onPresetSelected(String presetSoundId) {
+            reset(presetSoundId);
+        }
+
+        public void onUserInput(String currentText) {
+            text = currentText == null ? "" : currentText;
+        }
+
+        /**
+         * Validates and attempts to commit user-entered text. Returns the accepted normalized
+         * sound ID (for {@code VALID} or {@code MISSING_RESOURCE}), or {@code null} when rejected
+         * ({@code EMPTY} / {@code INVALID_FORMAT}).
+         */
+        public String commitText(String entered, String currentModelSoundId,
+                                 java.util.function.Predicate<net.minecraft.util.Identifier> resourceExists) {
+            String raw = entered == null ? "" : entered;
+            var diag = SoundResourceDiagnostics.diagnose(raw, resourceExists);
+            if (!diag.isSyntaxValid()) {
+                text = raw;
+                dirtyFromInvalid = true;
+                validationError = diag.status() == SoundResourceDiagnostics.Status.EMPTY
+                        ? ActorPropertyAdapterI18n.tr("gui.director.actor.prop_event.sound_diag_empty")
+                        : ActorPropertyAdapterI18n.tr("gui.director.actor.prop_event.sound_diag_invalid");
+                return null;
+            }
+            text = diag.normalizedId();
+            lastSyncedModelId = diag.normalizedId();
+            dirtyFromInvalid = false;
+            validationError = "";
+            return diag.normalizedId();
+        }
+
+        public void revertToModel(String currentModelSoundId) {
+            reset(currentModelSoundId);
+        }
+    }
     private static final String[][] COMMON_SOUNDS = {
             {"minecraft:block.stone.break", "stone_break"},
             {"minecraft:block.wood.place", "wood_place"},
@@ -63,17 +139,28 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
         if (com.director.ui.properties.actor.ActorPropertyBreadcrumb.render(ownerTrack, source, null, List.of())) {
             return false;
         }
-        if (lastSource != source) {
+        if (lastSource != source || lastModel != model) {
+            if (session != null) { session.cancel(); session = null; }
             lastSource = source;
+            lastModel = model;
+            hasLiveDrag = false;
+            soundIdInputActive = false;
             propFilter.set("");
             propCustomId.set("");
-            soundCustomId.set(source.getParams().get("soundId") instanceof String s ? s : "minecraft:block.stone.break");
+            String initialSound = source.getParams().get("soundId") instanceof String s ? s : "";
+            soundIdSync.reset(initialSound);
+            soundCustomId.set(soundIdSync.text());
             error = "";
         }
         if (competing) return renderReadOnly(source, ActorPropertyAdapterI18n.tr("gui.director.actor.clip_inspector.gizmo"));
         if (cancelledUntilRelease) {
             if (ImGui.isMouseDown(0) || ImGui.isAnyItemActive()) return renderReadOnly(source, tr("cancelled"));
             cancelledUntilRelease = false;
+        }
+        boolean isSoundCategory = source.getActionType() == EntityActionClip.ActionType.PLAY_SOUND;
+        boolean isPropCategory = PropEventParameters.supports(source.getActionType());
+        if (!isSoundCategory && !isPropCategory) {
+            return renderReadOnly(source, tr("unavailable"));
         }
         if (session == null) {
             try { session = new ActorClipPropertyEditSession(model,source); }
@@ -89,40 +176,33 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
         boolean beforeOnce = clip.isTriggerOnce();
         float beforeStart = clip.getStartTime();
         var beforeParams = new java.util.LinkedHashMap<>(clip.getParams());
-        ImGui.text(tr("title")); ImGui.textWrapped(tr("preview_hint"));
-        PropertyRow.field(tr("type"));
-        if (ImGui.beginCombo("##propEventType",tr("type_"+clip.getActionType().name()))) {
-            for (var type : EntityActionClip.ActionType.values()) {
-                boolean supported = PropEventParameters.supports(type) || type == EntityActionClip.ActionType.PLAY_SOUND;
-                ImGui.beginDisabled(!supported);
-                if (ImGui.selectable(tr("type_"+type.name()),type == clip.getActionType())) {
-                    clip.setActionType(type);
-                    if (PropEventParameters.supports(type)) {
-                        clip.setParams(PropEventParameters.sanitizeForTypeSwitch(type, clip.getParams()));
-                    } else if (type == EntityActionClip.ActionType.PLAY_SOUND) {
-                        var soundParams = new java.util.LinkedHashMap<String, Object>();
-                        soundParams.put("soundId", "minecraft:block.stone.break");
-                        soundParams.put("volume", 0.8f);
-                        soundParams.put("pitch", 1.0f);
-                        clip.setParams(soundParams);
-                        soundCustomId.set("minecraft:block.stone.break");
-                    }
-                    discreteEdit = true;
-                }
-                ImGui.endDisabled();
-            }
-            ImGui.endCombo();
-        }
-        ImGui.textWrapped(tr("trigger_hint"));
-        if (!clip.isTriggerOnce() && ImGui.button(tr("normalize_trigger"))) {
-            clip.setTriggerOnce(true);
-            discreteEdit = true;
-        }
-        var params = new java.util.LinkedHashMap<>(clip.getParams()); var type = clip.getActionType();
-        if (type == EntityActionClip.ActionType.PLAY_SOUND) {
+        var params = new java.util.LinkedHashMap<>(clip.getParams());
+        var type = clip.getActionType();
+        if (isSoundCategory) {
+            ImGui.text(tr("sound_title"));
             ImGui.textWrapped(tr("sound_independent_hint"));
-            // Trigger time (clamped to >= 0, preserving duration)
-            float duration = Math.max(0.05f, clip.getEndTime() - clip.getStartTime());
+            var actorPayload = com.director.ui.actor.track.ActorEventTimeBounds.resolveActorTrack(ownerTrack);
+            boolean withinSpawn = com.director.ui.actor.track.ActorEventTimeBounds
+                    .isValidSoundTriggerTime(actorPayload, source.getStartTime());
+            if (!withinSpawn) {
+                com.director.ui.feedback.InlineNotice.draw(
+                        com.director.ui.feedback.InlineNotice.Level.WARNING,
+                        tr("sound_outside_spawn_warn"));
+                var nearest = com.director.ui.actor.track.ActorEventTimeBounds
+                        .findCoveringOrNearestSpawn(actorPayload, source.getStartTime());
+                if (nearest != null && ImGui.button(tr("sound_snap_to_spawn") + "##snapSoundToSpawn")) {
+                    float duration = Math.max(com.director.ui.actor.track.ActorEventTimeBounds.MIN_SOUND_DURATION_SECONDS,
+                            clip.getEndTime() - clip.getStartTime());
+                    float snapped = com.director.ui.actor.track.ActorEventTimeBounds
+                            .clampToNearestSpawn(actorPayload, source.getStartTime(), duration);
+                    if (Float.isFinite(snapped)) {
+                        clip.setTimeRange(snapped, snapped + duration);
+                        discreteEdit = true;
+                    }
+                }
+            }
+            float duration = Math.max(com.director.ui.actor.track.ActorEventTimeBounds.MIN_SOUND_DURATION_SECONDS,
+                    clip.getEndTime() - clip.getStartTime());
             float[] startArr = {clip.getStartTime()};
             PropertyRow.field(tr("sound_time"));
             if (ImGui.dragFloat("##soundEventTime", startArr, 0.05f, 0f, 3600f, "%.2f s")) {
@@ -133,9 +213,12 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
             }
             if (ImGui.isItemDeactivatedAfterEdit()) sliderDeactivated = true;
 
-            String currentSound = params.get("soundId") instanceof String s ? s : "minecraft:block.stone.break";
-            if (!params.containsKey("soundId")) params.put("soundId", currentSound);
-            String presetLabel = currentSound;
+            String currentSound = params.get("soundId") instanceof String s ? s : "";
+            soundIdSync.syncFromModel(currentSound, soundIdInputActive);
+            if (!soundIdInputActive && !soundCustomId.get().equals(soundIdSync.text())) {
+                soundCustomId.set(soundIdSync.text());
+            }
+            String presetLabel = currentSound.isEmpty() ? tr("sound_id_empty_label") : currentSound;
             for (String[] entry : COMMON_SOUNDS) {
                 if (entry[0].equals(currentSound)) {
                     presetLabel = tr("sound_preset_" + entry[1]) + " (" + entry[0] + ")";
@@ -148,7 +231,9 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
                     String row = tr("sound_preset_" + entry[1]) + "  (" + entry[0] + ")";
                     if (ImGui.selectable(row + "##snd_" + entry[1], entry[0].equals(currentSound))) {
                         params.put("soundId", entry[0]);
+                        soundIdSync.onPresetSelected(entry[0]);
                         soundCustomId.set(entry[0]);
+                        error = "";
                         discreteEdit = true;
                     }
                 }
@@ -157,16 +242,65 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
             PropertyRow.field(tr("sound_id"));
             ImGui.setNextItemWidth(-1f);
             ImGui.inputText("##soundCustomId", soundCustomId);
+            soundIdInputActive = ImGui.isItemActive();
+            if (soundIdInputActive) {
+                soundIdSync.onUserInput(soundCustomId.get());
+            }
             if (ImGui.isItemDeactivatedAfterEdit()) {
-                String entered = soundCustomId.get().trim();
-                if (!entered.isEmpty()) {
-                    params.put("soundId", entered);
+                String accepted = soundIdSync.commitText(soundCustomId.get(), currentSound,
+                        id -> SoundResourceDiagnostics.diagnose(id.toString()).status() == SoundResourceDiagnostics.Status.VALID);
+                if (accepted != null) {
+                    params.put("soundId", accepted);
+                    soundCustomId.set(accepted);
+                    error = "";
                     discreteEdit = true;
+                } else {
+                    error = soundIdSync.validationError();
+                }
+            }
+            if (soundIdSync.isDirtyFromInvalid()) {
+                com.director.ui.feedback.InlineNotice.draw(
+                        com.director.ui.feedback.InlineNotice.Level.ERROR,
+                        soundIdSync.validationError());
+                if (ImGui.button(tr("sound_revert_id") + "##revertSoundId")) {
+                    soundIdSync.revertToModel(currentSound);
+                    soundCustomId.set(soundIdSync.text());
+                    error = "";
+                }
+            } else {
+                var diag = SoundResourceDiagnostics.diagnose(currentSound);
+                switch (diag.status()) {
+                    case EMPTY -> com.director.ui.feedback.InlineNotice.draw(
+                            com.director.ui.feedback.InlineNotice.Level.ERROR, tr("sound_diag_empty"));
+                    case INVALID_FORMAT -> com.director.ui.feedback.InlineNotice.draw(
+                            com.director.ui.feedback.InlineNotice.Level.ERROR, tr("sound_diag_invalid"));
+                    case MISSING_RESOURCE -> com.director.ui.feedback.InlineNotice.draw(
+                            com.director.ui.feedback.InlineNotice.Level.WARNING, tr("sound_diag_missing"));
+                    case VALID -> ImGui.textDisabled(tr("sound_diag_valid"));
                 }
             }
             sliderDeactivated |= number(params, "volume", tr("sound_volume"), 0.8f, 0.02f, 0.0f, 4.0f, "%.2f");
             sliderDeactivated |= number(params, "pitch", tr("sound_pitch"), 1.0f, 0.02f, 0.1f, 4.0f, "%.2f");
-        } else if (PropEventParameters.supports(type)) {
+        } else {
+            ImGui.text(tr("title")); ImGui.textWrapped(tr("preview_hint"));
+            PropertyRow.field(tr("type"));
+            if (ImGui.beginCombo("##propEventType", tr("type_" + clip.getActionType().name()))) {
+                for (var candidate : EntityActionClip.ActionType.values()) {
+                    if (!PropEventParameters.supports(candidate)) continue;
+                    if (ImGui.selectable(tr("type_" + candidate.name()), candidate == clip.getActionType())) {
+                        clip.setActionType(candidate);
+                        clip.setParams(PropEventParameters.sanitizeForTypeSwitch(candidate, clip.getParams()));
+                        discreteEdit = true;
+                    }
+                }
+                ImGui.endCombo();
+            }
+            ImGui.textWrapped(tr("trigger_hint"));
+            if (!clip.isTriggerOnce() && ImGui.button(tr("normalize_trigger"))) {
+                clip.setTriggerOnce(true);
+                discreteEdit = true;
+            }
+            type = clip.getActionType();
             if (type == EntityActionClip.ActionType.SWITCH_PROP) {
                 discreteEdit |= slot(actor, type, params, "oldSlot", true);
                 discreteEdit |= slot(actor, type, params, "newSlot", false);
@@ -262,7 +396,12 @@ public class EntityActionClipPropertyAdapter implements IPropertyAdapter<EntityA
         }
         if (session != null) {
             ImGui.sameLine();
-            if (ImGui.button(tr("cancel")+"##propEventCancel")) { session.cancel(); session = null; hasLiveDrag = false; error = ""; }
+            if (ImGui.button(tr("cancel")+"##propEventCancel")) {
+                session.cancel(); session = null; hasLiveDrag = false; error = "";
+                String currentModelSound = source.getParams().get("soundId") instanceof String s ? s : "";
+                soundIdSync.revertToModel(currentModelSound);
+                soundCustomId.set(soundIdSync.text());
+            }
         }
         if (error != null && !error.isEmpty()) ImGui.textWrapped(error);
         return false;
