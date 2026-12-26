@@ -76,12 +76,15 @@ public final class ActorAnimationAssetPanel {
     /** Non-destructive try-on preview vs explicit formal apply controls (Phase 2.8-F.2 / F2-01). */
     private static void renderTryOnControls(TimelineModel model, UUID actorId, String animationId, boolean isStaticPose) {
         if (actorId == null || animationId == null || animationId.isBlank()) return;
+        var actor = com.director.actor.ActorRegistryManager.getInstance().getActor(actorId).orElse(null);
+        boolean playable = actor != null
+                && com.director.actor.rig.ActorRigCompatibility.acceptsAnimationForPlayback(actor, animationId);
         var tryOn = ActorAnimationTryOnSession.getInstance();
         boolean trying = tryOn.isTrying(actorId, animationId);
         boolean busy = model.isPlaying() || model.isScrubbing()
                 || ActorBoneGizmoController.getInstance().isDragging()
                 || ActorBonePropertiesPanel.hasNumericDraft();
-        ImGui.beginDisabled(busy);
+        ImGui.beginDisabled(busy || (!trying && !playable));
         if (trying) {
             if (ImGui.button(I18n.translate("gui.director.actor.assets.try_on_stop") + "##stopTryOn")) {
                 tryOn.stop();
@@ -91,21 +94,25 @@ public final class ActorAnimationAssetPanel {
                 tryOn.start(model, actorId, animationId);
             }
         }
-        if (ImGui.isItemHovered()) {
-            ImGui.setTooltip(I18n.translate("gui.director.actor.assets.try_on_tip"));
+        if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+            ImGui.setTooltip(playable
+                    ? I18n.translate("gui.director.actor.assets.try_on_tip")
+                    : I18n.translate("gui.director.actor.assets.compat_incompat_tip"));
         }
         if (!isStaticPose) {
             try {
                 var owner = ActorAnimationAssetEditing.resolveActorTrack(model, actorId);
                 var spawn = ActorEmbeddedAnimation.target(model, owner);
                 ImGui.sameLine();
-                ImGui.beginDisabled(spawn == null);
+                ImGui.beginDisabled(spawn == null || !playable);
                 if (ImGui.button(I18n.translate("gui.director.actor.assets.apply_to_spawn") + "##applyAnimToSpawn")) {
                     tryOn.stop();
                     run(() -> ActorPoseGalleryEditing.bind(model, actorId, spawn, animationId));
                 }
                 if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
-                    ImGui.setTooltip(I18n.translate("gui.director.actor.assets.apply_to_spawn_tip"));
+                    ImGui.setTooltip(playable
+                            ? I18n.translate("gui.director.actor.assets.apply_to_spawn_tip")
+                            : I18n.translate("gui.director.actor.assets.compat_incompat_tip"));
                 }
                 ImGui.endDisabled();
             } catch (IllegalArgumentException ignored) {

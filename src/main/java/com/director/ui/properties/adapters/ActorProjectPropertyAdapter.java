@@ -971,6 +971,10 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
         }
         ImGui.endDisabled();
         
+        if (incompatibleTypeActor != null && !actor.getActorId().equals(incompatibleTypeActor)) {
+            incompatibleTypeActor = null;
+            incompatibleTypeDetail = "";
+        }
         // ---- Type ----
         boolean typeEditable = com.director.ui.actor.ActorAppearanceEditing.editable(DirectorServices.get().containerTimeline().getTimelineModel());
         ImGui.beginDisabled(!typeEditable);
