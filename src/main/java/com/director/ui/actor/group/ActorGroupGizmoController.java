@@ -79,6 +79,7 @@ public final class ActorGroupGizmoController {
         final UUID actorId;
         final TimelineTrack track;
         final EntitySpawnClip spawn;
+        final boolean relationDriven;
         final Vec3d basePos;
         final float baseYaw;
         final float basePitch;
@@ -87,11 +88,12 @@ public final class ActorGroupGizmoController {
         Vec3d currentPos;
         float currentYaw;
 
-        DragMember(UUID actorId, TimelineTrack track, EntitySpawnClip spawn,
+        DragMember(UUID actorId, TimelineTrack track, EntitySpawnClip spawn, boolean relationDriven,
                    Vec3d basePos, float baseYaw, float basePitch, float baseRoll, Vector3f baseScale) {
             this.actorId = actorId;
             this.track = track;
             this.spawn = spawn;
+            this.relationDriven = relationDriven;
             this.basePos = basePos;
             this.baseYaw = baseYaw;
             this.basePitch = basePitch;
@@ -303,6 +305,7 @@ public final class ActorGroupGizmoController {
                 && (Math.abs(totalDelta.x) > 1e-4 || Math.abs(totalDelta.z) > 1e-4);
 
         for (DragMember m : dragMembers) {
+            if (m.relationDriven) continue;
             Vec3d target = m.basePos.add(totalDelta);
             if (snapToGroundOnXZ && horizontalOnly && world != null) {
                 target = ActorGroupTimelineCommandService.snapPositionToGround(world, target);
@@ -312,12 +315,13 @@ public final class ActorGroupGizmoController {
                 m.spawn.setPosition((float) target.x, (float) target.y, (float) target.z);
             }
         }
-        // Live-update Gizmo pivot & bounding box so the 3D Gizmo moves smoothly with the actors!
+        refreshLiveRuntime();
+        syncCurrentPositionsFromPreviews();
+        // Live-update Gizmo pivot & bounding box from actual actor positions so Gizmo never detaches!
         BoundsAndPivot bp = computeBounds(dragMembers, true);
         previewGroundPoints = bp.points();
         previewCenter = bp.pivot();
         syncLiveGizmoTransform(bp);
-        refreshLiveRuntime();
     }
 
     void handleRotateUpdate(double yawDeltaDegrees) {
@@ -325,6 +329,7 @@ public final class ActorGroupGizmoController {
         ClientWorld world = currentClientWorld();
 
         for (DragMember m : dragMembers) {
+            if (m.relationDriven) continue;
             Vec3d targetPos = computeRotatedPosition(m.basePos, dragPivot, yawDeltaDegrees, rotatePivotMode);
             if (snapToGroundOnXZ && rotatePivotMode != RotatePivotMode.INDIVIDUAL_ORIGINS && world != null) {
                 targetPos = ActorGroupTimelineCommandService.snapPositionToGround(world, targetPos);
@@ -337,11 +342,12 @@ public final class ActorGroupGizmoController {
                 m.spawn.setYawDeg(targetYaw);
             }
         }
+        refreshLiveRuntime();
+        syncCurrentPositionsFromPreviews();
         BoundsAndPivot bp = computeBounds(dragMembers, true);
         previewGroundPoints = bp.points();
-        previewCenter = dragPivot;
-        syncLiveGizmoTransform(new BoundsAndPivot(bp.box(), dragPivot, bp.points()));
-        refreshLiveRuntime();
+        previewCenter = bp.pivot();
+        syncLiveGizmoTransform(bp);
     }
 
     void handleDragEnd() {
@@ -357,6 +363,7 @@ public final class ActorGroupGizmoController {
         if (dragWriteKeyframes) {
             List<KeyframeCommit> commits = new ArrayList<>(dragMembers.size());
             for (DragMember m : dragMembers) {
+                if (m.relationDriven) continue;
                 if (m.basePos.squaredDistanceTo(m.currentPos) > 1e-6 || Math.abs(m.baseYaw - m.currentYaw) > 1e-4f) {
                     commits.add(new KeyframeCommit(
                             m.track, m.spawn, dragTime,
@@ -372,6 +379,7 @@ public final class ActorGroupGizmoController {
         } else {
             List<MemberTransform> transforms = new ArrayList<>(dragMembers.size());
             for (DragMember m : dragMembers) {
+                if (m.relationDriven) continue;
                 Vector3f oldPos = new Vector3f((float) m.basePos.x, (float) m.basePos.y, (float) m.basePos.z);
                 Vector3f newPos = new Vector3f((float) m.currentPos.x, (float) m.currentPos.y, (float) m.currentPos.z);
                 float oldYaw = m.baseYaw;
@@ -398,6 +406,7 @@ public final class ActorGroupGizmoController {
         dragging = false;
         if (!dragWriteKeyframes) {
             for (DragMember m : dragMembers) {
+                if (m.relationDriven) continue;
                 m.spawn.setPosition((float) m.basePos.x, (float) m.basePos.y, (float) m.basePos.z);
                 m.spawn.setYawDeg(m.baseYaw);
             }
@@ -642,11 +651,36 @@ public final class ActorGroupGizmoController {
             UUID actorId = payload.getActorRef().getActorId();
             var sample = new EntityClipSampler(payload).sampleSnapshot(playhead);
             Vec3d pos = new Vec3d(sample.position.x, sample.position.y, sample.position.z);
-            result.add(new DragMember(actorId, track, spawn, pos,
-                    sample.rotation.x, sample.rotation.y, sample.rotation.z,
+            float yaw = sample.rotation.x;
+            // Always prefer the live preview entity's resolved world position (honors relations + surfaceFollow!)
+            try {
+                var preview = ActorPreviewManager.getInstance().getPreview(actorId);
+                if (preview != null) {
+                    pos = new Vec3d(preview.getX(), preview.getY(), preview.getZ());
+                    yaw = preview.getYaw();
+                }
+            } catch (Throwable ignored) {
+                // Safe in headless unit tests.
+            }
+            result.add(new DragMember(actorId, track, spawn, sample.relationEnabled, pos,
+                    yaw, sample.rotation.y, sample.rotation.z,
                     new Vector3f(sample.scale)));
         }
         return result;
+    }
+
+    private void syncCurrentPositionsFromPreviews() {
+        try {
+            var previews = ActorPreviewManager.getInstance();
+            for (DragMember m : dragMembers) {
+                var preview = previews.getPreview(m.actorId);
+                if (preview != null) {
+                    m.currentPos = new Vec3d(preview.getX(), preview.getY(), preview.getZ());
+                    m.currentYaw = preview.getYaw();
+                }
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     private void refreshLiveRuntime() {
@@ -655,6 +689,7 @@ public final class ActorGroupGizmoController {
                 ActorRuntimeController.getInstance().update();
             }
             for (DragMember m : dragMembers) {
+                if (m.relationDriven) continue;
                 var preview = ActorPreviewManager.getInstance().getPreview(m.actorId);
                 if (preview != null) {
                     preview.setPosition(m.currentPos.x, m.currentPos.y, m.currentPos.z);
