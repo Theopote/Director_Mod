@@ -422,10 +422,45 @@ public class TimelineInteractionHandler {
                                          float viewportH,
                                          float scrollY,
                                          boolean rightClickedOnCanvas) {
+        handleCanvasInteractions(contentX, trackAreaTop, contentW, viewportH, scrollY, true, rightClickedOnCanvas);
+    }
+
+    public void handleCanvasInteractions(float contentX,
+                                         float trackAreaTop,
+                                         float contentW,
+                                         float viewportH,
+                                         float scrollY,
+                                         boolean canvasHovered,
+                                         boolean rightClickedOnCanvas) {
         if (com.director.export.video.VideoExportManager.getInstance().blockEditingDuringExport()) return;
+        boolean popupOpen = ImGui.isPopupOpen("", imgui.flag.ImGuiPopupFlags.AnyPopup);
+        boolean canInteract = canvasHovered && !popupOpen;
         ImGuiIO io = ImGui.getIO();
         float mouseX = io.getMousePosX();
         float mouseY = io.getMousePosY();
+
+        // Esc 取消正在进行的片段/路径拖拽（不提交、不产生撤销记录）
+        if (interactionManager.isInteracting(InteractionMode.DRAG_CLIP)
+                && ImGui.isKeyPressed(imgui.flag.ImGuiKey.Escape)) {
+            cancelAllInteractionsSilently();
+            return;
+        }
+
+        // 当上层弹窗或其它面板遮挡时间线画布时：
+        // 仅允许已开始的拖拽/框选正常收尾，禁止触发任何新的点击、悬停、光标切换或右键菜单（防止鼠标穿透）。
+        if (!canInteract) {
+            if (callbacks != null) {
+                callbacks.setHoveredTrack(null);
+            }
+            if (interactionManager.isInteracting()) {
+                handleDrag(null, contentX, trackAreaTop, contentW, viewportH, scrollY);
+                if (!ImGui.isMouseDown(ImGuiMouseButton.Left) && !ImGui.isMouseDown(ImGuiMouseButton.Right)) {
+                    endInteractionIfNeeded();
+                }
+            }
+            marqueeSelector.update(contentX, trackAreaTop, scrollY);
+            return;
+        }
 
         // 1) 轨道头部控件命中（锁 / 眼睛）
         TrackControlHitResult trackControlHit = TimelineTrackHitTest.hitTrackControls(
@@ -452,13 +487,6 @@ public class TimelineInteractionHandler {
 
         // 优化：更新鼠标光标（边缘时显示调整光标，中间显示箭头）
         updateMouseCursor(hit, contentX, mouseX);
-
-        // Esc 取消正在进行的片段/路径拖拽（不提交、不产生撤销记录）
-        if (interactionManager.isInteracting(InteractionMode.DRAG_CLIP)
-                && ImGui.isKeyPressed(imgui.flag.ImGuiKey.Escape)) {
-            cancelAllInteractionsSilently();
-            return;
-        }
 
         // 鼠标事件
         handleMouseButtons(hit, trackControlHit, contentX, trackAreaTop, contentW, viewportH, scrollY, rightClickedOnCanvas);

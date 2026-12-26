@@ -408,7 +408,8 @@ public final class ActorBoneTimelineRows {
     /** The timeline's invisible canvas button owns ActiveId on mouse-down.
      * Keep popup/window occlusion checks, but do not let that button block its own controls. */
     private static boolean isCanvasWindowHovered() {
-        return ImGui.isWindowHovered(ImGuiHoveredFlags.AllowWhenBlockedByActiveItem);
+        return ImGui.isWindowHovered(ImGuiHoveredFlags.AllowWhenBlockedByActiveItem)
+                && !ImGui.isPopupOpen("", imgui.flag.ImGuiPopupFlags.AnyPopup);
     }
 
     public void render(ImDrawList draw, TimelineTrack track, float x, float contentX, float right,

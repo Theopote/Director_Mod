@@ -78,8 +78,11 @@ public final class TimelineDividerHandler {
         float dividerX = winX + leftLabelWidth;
         float mouseX = ImGui.getMousePosX();
         float mouseY = ImGui.getMousePosY();
-        // ★ 优化：使用常量替换硬编码的 hover 检测范围
-        boolean hoveringDivider = mouseX >= dividerX - DIVIDER_HIT_WIDTH && mouseX <= dividerX + DIVIDER_HIT_WIDTH
+        boolean windowHovered = ImGui.isWindowHovered(imgui.flag.ImGuiHoveredFlags.ChildWindows)
+                && !ImGui.isPopupOpen("", imgui.flag.ImGuiPopupFlags.AnyPopup);
+        // ★ 优化：使用常量替换硬编码的 hover 检测范围（被弹窗或上层面板遮挡时不触发穿透）
+        boolean hoveringDivider = windowHovered
+                && mouseX >= dividerX - DIVIDER_HIT_WIDTH && mouseX <= dividerX + DIVIDER_HIT_WIDTH
                 && mouseY >= winY && mouseY <= winY + totalHeight;
         
         // ⭐ 修复：如果鼠标在关键帧上，不处理分割线拖动（避免冲突）

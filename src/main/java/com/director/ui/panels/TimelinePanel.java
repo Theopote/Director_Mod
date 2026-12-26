@@ -1213,7 +1213,7 @@ public class TimelinePanel extends AbstractPanel
         if (!actorRowClick) interactionHandler.handleCanvasInteractions(
                 layout.contentX(), layout.trackRegionTop(),
                 layout.contentW(), layout.trackViewportHeight(),
-                scrollY, rightClickedOnCanvas
+                scrollY, canvasHovered, rightClickedOnCanvas
         );
 
         if (interactionHandler.isTrackReorderDragging()) {
@@ -1440,8 +1440,8 @@ public class TimelinePanel extends AbstractPanel
             return;
         }
 
-        // ⭐ 修复：区分点击时间标尺和拖动播放头
-        if (ImGui.isMouseClicked(ImGuiMouseButton.Left) && (isInRulerArea || hovered)) {
+        // ⭐ 修复：区分点击时间标尺和拖动播放头（仅当标尺真正悬停且未被弹出菜单/上层面板遮挡时响应）
+        if (ImGui.isMouseClicked(ImGuiMouseButton.Left) && hovered) {
             RangeDrag handle = hitRangeHandle(mouseX, mouseY, contentX, winY, contentW);
             if (handle != RangeDrag.NONE) {
                 rangeDrag = handle;
@@ -1502,8 +1502,8 @@ public class TimelinePanel extends AbstractPanel
             rulerClickStartY = -1f;
         }
         
-        // ⭐ 右键点击时间标尺：检测标记或打开空白菜单
-        if (ImGui.isMouseClicked(ImGuiMouseButton.Right) && (isInRulerArea || hovered)) {
+        // ⭐ 右键点击时间标尺：检测标记或打开空白菜单（仅当标尺未被上层面板/弹窗遮挡时响应）
+        if (ImGui.isMouseClicked(ImGuiMouseButton.Right) && hovered) {
             com.director.timeline.model.TimelineMarker clickedMarker = hitTestMarker(mouseX, mouseY, contentX, winY, rulerHeight);
             if (clickedMarker != null) {
                 draggedMarker = clickedMarker;

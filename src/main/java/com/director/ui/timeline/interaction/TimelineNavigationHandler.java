@@ -66,6 +66,12 @@ public class TimelineNavigationHandler {
             return;
         }
 
+        // 被弹窗或上层面板遮挡时不响应滚轮缩放，防止鼠标穿透
+        if (!ImGui.isWindowHovered(imgui.flag.ImGuiHoveredFlags.ChildWindows)
+                || ImGui.isPopupOpen("", imgui.flag.ImGuiPopupFlags.AnyPopup)) {
+            return;
+        }
+
         // 检查鼠标是否在区域内
         float mouseX = ImGui.getIO().getMousePosX();
         float mouseY = ImGui.getIO().getMousePosY();
@@ -107,11 +113,15 @@ public class TimelineNavigationHandler {
         float mouseX = ImGui.getIO().getMousePosX();
         float mouseY = ImGui.getIO().getMousePosY();
         boolean inside = mouseX >= winX && mouseX <= winX + winW && mouseY >= winY && mouseY <= winY + totalHeight;
-        if (!inside || !ImGui.isMouseDown(ImGuiMouseButton.Middle)) {
+        if (!ImGui.isMouseDown(ImGuiMouseButton.Middle)) {
             middlePanning = false;
             return;
         }
         if (!middlePanning) {
+            if (!inside || !ImGui.isWindowHovered(imgui.flag.ImGuiHoveredFlags.ChildWindows)
+                    || ImGui.isPopupOpen("", imgui.flag.ImGuiPopupFlags.AnyPopup)) {
+                return;
+            }
             middlePanning = true;
             middleLastX = mouseX;
             middleLastY = mouseY;
