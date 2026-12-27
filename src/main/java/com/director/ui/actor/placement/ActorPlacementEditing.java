@@ -204,6 +204,8 @@ public final class ActorPlacementEditing {
                 } else if (op instanceof AppendSpawnOp ap) {
                     if (registry.getActor(ap.actor().getActorId()).orElse(null) != ap.actor())
                         throw new IllegalArgumentException("演员身份已变化");
+                    if (!model.getAllTracks().contains(ap.owner()))
+                        throw new IllegalArgumentException("目标演员轨道已不存在");
                     if (ap.owner().isLocked() || ap.owner().isMuted())
                         throw new IllegalArgumentException("演员轨道不可编辑");
                     if (spawnRangeOverlaps(ap.payload(), ap.spawn().getStartTime(), ap.spawn().getEndTime(), ap.spawn()))
@@ -213,6 +215,8 @@ public final class ActorPlacementEditing {
             List<Object> appliedOps = new ArrayList<>(ops.size());
             try {
                 for (Object op : ops) {
+                    // Record before mutating so any mid-op exception rolls back partial state cleanly.
+                    appliedOps.add(op);
                     if (op instanceof NewTrackOp nt) {
                         model.addTrack(nt.owner());
                     } else if (op instanceof AppendSpawnOp ap) {
@@ -220,7 +224,6 @@ public final class ActorPlacementEditing {
                         if (!ap.payload().getClips().contains(ap.spawn())) ap.payload().addClip(ap.spawn());
                         if (!ap.owner().getClips().contains(ap.wrapper())) ap.owner().addClip(ap.wrapper());
                     }
-                    appliedOps.add(op);
                 }
             } catch (RuntimeException failure) {
                 for (int i = appliedOps.size() - 1; i >= 0; i--) {
