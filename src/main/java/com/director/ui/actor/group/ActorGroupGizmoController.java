@@ -303,12 +303,22 @@ public final class ActorGroupGizmoController {
         ClientWorld world = currentClientWorld();
         boolean horizontalOnly = Math.abs(totalDelta.y) < 1e-4
                 && (Math.abs(totalDelta.x) > 1e-4 || Math.abs(totalDelta.z) > 1e-4);
+        boolean verticalOnly = Math.abs(totalDelta.y) >= 1e-4
+                && Math.abs(totalDelta.x) < 1e-4 && Math.abs(totalDelta.z) < 1e-4;
 
         for (DragMember m : dragMembers) {
             if (m.relationDriven) continue;
             Vec3d target = m.basePos.add(totalDelta);
-            if (snapToGroundOnXZ && horizontalOnly && world != null) {
-                target = ActorGroupTimelineCommandService.snapPositionToGround(world, target);
+            boolean memberSurfaceFollow = m.track.getActorTrackPayload() != null
+                    && m.track.getActorTrackPayload().isSurfaceFollow();
+            boolean shouldSnap = world != null
+                    && ((snapToGroundOnXZ && horizontalOnly) || (memberSurfaceFollow && !verticalOnly));
+            if (shouldSnap) {
+                // Use previous frame's resolved Y (m.currentPos.y) as refY so dragging up/down tall slopes
+                // continuously tracks the terrain instead of failing once the slope exceeds basePos.y + 2.5.
+                double refY = Double.isFinite(m.currentPos.y) ? m.currentPos.y : target.y;
+                target = ActorGroupTimelineCommandService.snapPositionToGround(
+                        world, new Vec3d(target.x, refY, target.z));
             }
             m.currentPos = target;
             if (!dragWriteKeyframes) {
@@ -331,8 +341,13 @@ public final class ActorGroupGizmoController {
         for (DragMember m : dragMembers) {
             if (m.relationDriven) continue;
             Vec3d targetPos = computeRotatedPosition(m.basePos, dragPivot, yawDeltaDegrees, rotatePivotMode);
-            if (snapToGroundOnXZ && rotatePivotMode != RotatePivotMode.INDIVIDUAL_ORIGINS && world != null) {
-                targetPos = ActorGroupTimelineCommandService.snapPositionToGround(world, targetPos);
+            boolean memberSurfaceFollow = m.track.getActorTrackPayload() != null
+                    && m.track.getActorTrackPayload().isSurfaceFollow();
+            if ((snapToGroundOnXZ || memberSurfaceFollow)
+                    && rotatePivotMode != RotatePivotMode.INDIVIDUAL_ORIGINS && world != null) {
+                double refY = Double.isFinite(m.currentPos.y) ? m.currentPos.y : targetPos.y;
+                targetPos = ActorGroupTimelineCommandService.snapPositionToGround(
+                        world, new Vec3d(targetPos.x, refY, targetPos.z));
             }
             float targetYaw = computeRotatedYaw(m.baseYaw, yawDeltaDegrees, rotatePivotMode);
             m.currentPos = targetPos;
@@ -398,6 +413,7 @@ public final class ActorGroupGizmoController {
         }
         lastPivot = null;
         lastBox = null;
+        dragWriteKeyframes = false;
         refreshLiveRuntime();
     }
 
@@ -414,6 +430,7 @@ public final class ActorGroupGizmoController {
         dragMembers.clear();
         lastPivot = null;
         lastBox = null;
+        dragWriteKeyframes = false;
         refreshLiveRuntime();
     }
 

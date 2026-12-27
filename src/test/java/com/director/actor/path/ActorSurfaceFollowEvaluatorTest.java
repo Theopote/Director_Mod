@@ -104,4 +104,33 @@ class ActorSurfaceFollowEvaluatorTest {
         assertTrue(history.redo());
         assertTrue(pA.isSurfaceFollow() && pB.isSurfaceFollow());
     }
+
+    @Test
+    void twoStageFallbackPreservesIndoorFloorWhileRescuingBuriedOrHighFloatingActors() {
+        // Indoor room: floor at Y=64, roof at Y=70
+        ActorSurfaceFollowEvaluator.SurfaceQuery indoor = (x, z, refY, up, down) -> {
+            double best = Double.NaN, bestDist = Double.POSITIVE_INFINITY;
+            for (double y : new double[]{64.0, 70.0}) {
+                if (y <= refY + up && y >= refY - down && Math.abs(y - refY) < bestDist) {
+                    bestDist = Math.abs(y - refY);
+                    best = y;
+                }
+            }
+            return Double.isFinite(best) ? OptionalDouble.of(best) : OptionalDouble.empty();
+        };
+        assertEquals(64.0, ActorSurfaceFollowEvaluator.findSurfaceWithFallback(
+                0, 0, 64.0, 2.5, 8.0, indoor).orElseThrow(), 1e-6);
+
+        // Tall hill at Y=72 only (actor buried at refY=64 -> > 2.5 blocks below surface): Stage 2 rescues to Y=72
+        ActorSurfaceFollowEvaluator.SurfaceQuery hillOnly = (x, z, refY, up, down) ->
+                (72.0 <= refY + up && 72.0 >= refY - down) ? OptionalDouble.of(72.0) : OptionalDouble.empty();
+        assertEquals(72.0, ActorSurfaceFollowEvaluator.findSurfaceWithFallback(
+                0, 0, 64.0, 2.5, 8.0, hillOnly).orElseThrow(), 1e-6);
+
+        // Deep valley ground at Y=48 (actor floating at refY=64 -> > 8 blocks above ground): Stage 2 rescues to Y=48
+        ActorSurfaceFollowEvaluator.SurfaceQuery valleyOnly = (x, z, refY, up, down) ->
+                (48.0 <= refY + up && 48.0 >= refY - down) ? OptionalDouble.of(48.0) : OptionalDouble.empty();
+        assertEquals(48.0, ActorSurfaceFollowEvaluator.findSurfaceWithFallback(
+                0, 0, 64.0, 2.5, 8.0, valleyOnly).orElseThrow(), 1e-6);
+    }
 }

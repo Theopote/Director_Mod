@@ -25,6 +25,10 @@ public final class ActorSurfaceFollowEvaluator {
     public static final double DEFAULT_MAX_STEP_UP = 2.5;
     /** Maximum downward drop search from reference Y. */
     public static final double DEFAULT_MAX_DROP_DOWN = 8.0;
+    /** Wide rescue upward search when the local window finds no walkable surface (e.g. buried in a hill). */
+    public static final double FALLBACK_MAX_STEP_UP = 32.0;
+    /** Wide rescue downward search when the local window finds no walkable surface (e.g. floating high above ground). */
+    public static final double FALLBACK_MAX_DROP_DOWN = 64.0;
     /** Foot kernel sampling radius for smooth stair/slope transitions. */
     public static final double FOOT_SAMPLE_RADIUS = 0.25;
     /** Max height delta between center and perimeter sample to blend (prevents cliff edges from pulling actor down). */
@@ -93,10 +97,27 @@ public final class ActorSurfaceFollowEvaluator {
         return weightedSum / totalWeight;
     }
 
+    /**
+     * Two-stage column search: first checks {@code [refY - maxDropDown, refY + maxStepUp]} so indoor
+     * actors stay on their floor instead of snapping onto roofs; if no walkable surface exists in that
+     * local window (e.g. actor is floating high above ground or buried inside a tall hill during large-group
+     * placement/dragging), falls back to a wide rescue window {@code [refY - 64, refY + 32]}.
+     */
+    static OptionalDouble findSurfaceWithFallback(double x, double z, double refY,
+                                                  double maxStepUp, double maxDropDown,
+                                                  SurfaceQuery windowQuery) {
+        OptionalDouble local = windowQuery.findSurfaceY(x, z, refY, maxStepUp, maxDropDown);
+        if (local.isPresent()) return local;
+        double wideUp = Math.max(maxStepUp, FALLBACK_MAX_STEP_UP);
+        double wideDown = Math.max(maxDropDown, FALLBACK_MAX_DROP_DOWN);
+        if (wideUp <= maxStepUp && wideDown <= maxDropDown) return OptionalDouble.empty();
+        return windowQuery.findSurfaceY(x, z, refY, wideUp, wideDown);
+    }
+
     /** Creates a {@link SurfaceQuery} backed by a live Minecraft {@link World}'s block collision shapes. */
     public static SurfaceQuery worldQuery(World world) {
         if (world == null) return null;
-        return (x, z, refY, maxStepUp, maxDropDown) -> {
+        SurfaceQuery singleWindow = (x, z, refY, maxStepUp, maxDropDown) -> {
             int bx = (int) Math.floor(x);
             int bz = (int) Math.floor(z);
             int topY = Math.min(world.getTopYInclusive(), (int) Math.floor(refY + maxStepUp));
@@ -130,6 +151,8 @@ public final class ActorSurfaceFollowEvaluator {
             }
             return Double.isFinite(bestY) ? OptionalDouble.of(bestY) : OptionalDouble.empty();
         };
+        return (x, z, refY, maxStepUp, maxDropDown) ->
+                findSurfaceWithFallback(x, z, refY, maxStepUp, maxDropDown, singleWindow);
     }
 
     private static boolean hasHeadroom(World world, int bx, int bz, int supportBy, double surfaceY, BlockPos.Mutable tmp) {
