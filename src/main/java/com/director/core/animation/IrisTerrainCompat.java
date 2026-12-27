@@ -113,16 +113,31 @@ public final class IrisTerrainCompat {
         if (!IRIS_PRESENT) return custom;
         if (BRIDGE == null) {
             pipelineMappingFailures++;
+            LOGGER.warn("[Director] Iris bridge unavailable for overlay pipeline {} (depthTest={}, depthWrite={}, cull={}); "
+                            + "degrading to vanilla {}",
+                    custom.getLocation(), custom.getDepthTestFunction(), custom.isWriteDepth(), custom.isCull(),
+                    vanillaSource.getLocation());
+            return vanillaSource;
+        }
+        return mapPipeline(vanillaSource, custom, BRIDGE);
+    }
+
+    /** Package-visible mapping entry for deterministic Iris fallback &amp; semantic verification tests (Phase 2.8-G.3.2). */
+    public static RenderPipeline mapPipeline(RenderPipeline vanillaSource, RenderPipeline custom, Bridge bridge) {
+        if (bridge == null) {
+            pipelineMappingFailures++;
             return vanillaSource;
         }
         try {
-            BRIDGE.copy(vanillaSource, custom);
+            bridge.copy(vanillaSource, custom);
             pipelineMappingSuccesses++;
             return custom;
         } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
             pipelineMappingFailures++;
-            LOGGER.warn("[Director] Could not map overlay pipeline {} from {} into Iris; falling back to vanilla pipeline",
-                    custom.getLocation(), vanillaSource.getLocation(), e);
+            LOGGER.warn("[Director] Could not map overlay pipeline {} (depthTest={}, depthWrite={}, cull={}) from {} into Iris; "
+                            + "degrading to vanilla pipeline (custom depth/cull semantics degraded)",
+                    custom.getLocation(), custom.getDepthTestFunction(), custom.isWriteDepth(), custom.isCull(),
+                    vanillaSource.getLocation(), e);
             return vanillaSource;
         }
     }

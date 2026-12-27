@@ -531,9 +531,10 @@ public final class ActorGroupGizmoController {
                     Vector3f basePos = spawn.getPosition();
                     float baseYaw = spawn.getYawDeg();
                     float basePitch = spawn.getPitchDeg();
+                    float baseRoll = spawn.getRollDeg();
                     Vector3f baseScale = spawn.getScale();
                     anchor.setPosition(basePos.x, basePos.y, basePos.z);
-                    anchor.setRotation(baseYaw, basePitch, 0f);
+                    anchor.setRotation(baseYaw, basePitch, baseRoll);
                     anchor.setScale(baseScale.x, baseScale.y, baseScale.z);
                     anchor.setChannels(EntityClipKeyframe.ALL);
                     changes.add(new ActorGroupEditCommand.Change(
@@ -714,7 +715,7 @@ public final class ActorGroupGizmoController {
                 if (m.relationDriven) continue;
                 var preview = ActorPreviewManager.getInstance().getPreview(m.actorId);
                 if (preview != null) {
-                    preview.refreshPositionAndAngles(m.currentPos.x, m.currentPos.y, m.currentPos.z, m.currentYaw, 0f);
+                    preview.refreshPositionAndAngles(m.currentPos.x, m.currentPos.y, m.currentPos.z, m.currentYaw, m.basePitch);
                     preview.setBodyYaw(m.currentYaw);
                     preview.setHeadYaw(m.currentYaw);
                 }
