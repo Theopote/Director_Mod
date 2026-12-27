@@ -346,8 +346,12 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
                     multiSelectedActorIds.clear();
                 }
 
-                float btnUnit = ImGui.getFrameHeight() + ImGui.getStyle().getItemSpacingX();
-                float actionsWidth = btnUnit * 3f + UITheme.scaled(4f);
+                float padX = ImGui.getStyle().getFramePaddingX() * 2f;
+                float spX = ImGui.getStyle().getItemSpacingX();
+                float actionsWidth = (ImGui.calcTextSize(com.director.ui.theme.Icons.PIN).x + padX)
+                        + (ImGui.calcTextSize(com.director.ui.theme.Icons.COPY).x + padX)
+                        + (ImGui.calcTextSize(com.director.ui.theme.Icons.DELETE).x + padX)
+                        + spX * 3f + UITheme.scaled(6f);
 
                 imgui.ImGuiListClipper.forEach(filtered.size(), new imgui.callback.ImListClipperCallback() {
                     @Override public void accept(int index) {
@@ -478,8 +482,11 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
                 ImGui.beginChild("##actorGroupBrowserRows", 0, maxH, true);
             }
             try {
-                float btnUnit = ImGui.getFrameHeight() + ImGui.getStyle().getItemSpacingX();
-                float actionsWidth = btnUnit * 2f + UITheme.scaled(4f);
+                float padX = ImGui.getStyle().getFramePaddingX() * 2f;
+                float spX = ImGui.getStyle().getItemSpacingX();
+                float actionsWidth = (ImGui.calcTextSize(com.director.ui.theme.Icons.PIN).x + padX)
+                        + (ImGui.calcTextSize(com.director.ui.theme.Icons.DELETE).x + padX)
+                        + spX * 2f + UITheme.scaled(6f);
                 for (ActorGroup group : groups) {
                     ImGui.pushID(group.getGroupId().toString());
                     String label = ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.GROUP_LABEL_FMT, group.getName(), group.size());
