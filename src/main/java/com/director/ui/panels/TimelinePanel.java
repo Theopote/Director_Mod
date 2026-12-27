@@ -1978,6 +1978,12 @@ public class TimelinePanel extends AbstractPanel
         ClipBindingDialog.open(clip);
     }
 
+    public void requestGroupDeleteConfirmation(java.util.UUID groupId) {
+        if (renderer != null && groupId != null) {
+            renderer.getActorGroupFolders().requestDeleteConfirmation(groupId);
+        }
+    }
+
 
     @Override
     public void onAddKeyframeToTrack(TimelineTrack track) {

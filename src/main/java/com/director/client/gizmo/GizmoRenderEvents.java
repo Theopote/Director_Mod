@@ -112,6 +112,8 @@ public class GizmoRenderEvents {
             gm.render(time, cameraPos, context.matrices(), vcp);
             com.director.ui.actor.group.ActorGroupGizmoController.getInstance()
                     .renderGroundPreview(context.matrices(), vcp, cameraPos);
+            com.director.ui.actor.placement.ActorWorldDragPlacer.getInstance()
+                    .renderPreview(context.matrices(), vcp, cameraPos);
             LOGGER.debug("[GizmoRenderEvents] gm.render() 调用完成");
             
         } catch (Exception e) {

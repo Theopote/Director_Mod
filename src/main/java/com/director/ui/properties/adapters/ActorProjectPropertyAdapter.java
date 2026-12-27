@@ -261,16 +261,99 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
                         return (actor.getName() + " (" + ActorPropertyAdapterI18n.actorTypeLabel(actor.getType()) + ")" + groupSuffix)
                                 .toLowerCase(java.util.Locale.ROOT).contains(query);
                     }).toList();
+            // Keep world drag placer active even if pointer leaves the list
+            com.director.ui.actor.placement.ActorWorldDragPlacer.getInstance().updateFromUi();
+
+            // Multi-selection quick action bar
+            multiSelectedActorIds.retainAll(actors.stream().map(Actor::getActorId).collect(java.util.stream.Collectors.toSet()));
+            if (multiSelectedActorIds.size() >= 2) {
+                ImGui.textColored(0.35f, 0.85f, 1.0f, 1.0f,
+                        ActorPropertyAdapterI18n.tr("gui.director.actor.browser.multi_selected", multiSelectedActorIds.size()));
+                String blockReason = sceneEditBlockReason();
+                ImGui.beginDisabled(blockReason != null);
+                if (ImGui.smallButton(com.director.ui.theme.Icons.GROUP + " "
+                        + ActorPropertyAdapterI18n.tr("gui.director.actor.browser.create_group_from_sel") + "##mkGrpFromSel")) {
+                    var model = DirectorServices.get().containerTimeline().getTimelineModel();
+                    if (model != null) {
+                        var created = com.director.ui.actor.ActorProjectEditing.createGroup(
+                                model, actorRegistry, "Group_" + (actorRegistry.getAllGroups().size() + 1));
+                        com.director.ui.actor.ActorProjectEditing.addMembers(
+                                model, actorRegistry, created, new java.util.ArrayList<>(multiSelectedActorIds));
+                        com.director.ui.properties.PropertyContextService.get().inspectActorObject(created);
+                    }
+                }
+                ImGui.endDisabled();
+                ImGui.sameLine();
+                if (ImGui.smallButton(ActorPropertyAdapterI18n.tr("gui.director.actor.browser.clear_sel") + "##clrActorMultiSel")) {
+                    multiSelectedActorIds.clear();
+                }
+            }
+
             if (filtered.isEmpty()) {
                 ImGui.textDisabled(ActorPropertyAdapterI18n.tr("gui.director.actor.browser.no_match"));
                 return false;
             }
-            ImGui.beginChild("##actorBrowserRows", 0, Math.clamp(ImGui.getContentRegionAvailY() * .6f, UITheme.scaled(100f), UITheme.scaled(320f)), true);
+            // Adaptive capped height: fits content tightly up to max height (~320px), then scrolls.
+            float rowH = ImGui.getFrameHeightWithSpacing();
+            float maxListH = Math.clamp(ImGui.getContentRegionAvailY() * .6f, UITheme.scaled(100f), UITheme.scaled(320f));
+            float desiredH = filtered.size() * rowH + ImGui.getStyle().getWindowPaddingY() * 2f + UITheme.scaled(4f);
+            float listH = Math.min(maxListH, Math.max(rowH + UITheme.scaled(6f), desiredH));
+
+            String placeBlocked = sceneEditBlockReason();
+            float listOriginX = ImGui.getCursorScreenPosX();
+            float listOriginY = ImGui.getCursorScreenPosY();
+            ImGui.beginChild("##actorBrowserRows", 0, listH, true);
             try {
+                float childMinX = ImGui.getWindowPosX();
+                float childMinY = ImGui.getWindowPosY();
+                float childMaxX = childMinX + ImGui.getWindowWidth();
+                float childMaxY = childMinY + ImGui.getWindowHeight();
+                boolean childHovered = ImGui.isWindowHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenBlockedByActiveItem);
+
+                // Marquee box selection inside actor list (drag with Alt or on empty area of list)
+                if (actorListMarqueeActive) {
+                    if (ImGui.isMouseDown(imgui.flag.ImGuiMouseButton.Left)) {
+                        actorListMarqueeCurX = ImGui.getMousePosX();
+                        actorListMarqueeCurY = ImGui.getMousePosY();
+                        float mx1 = Math.min(actorListMarqueeStartX, actorListMarqueeCurX);
+                        float my1 = Math.min(actorListMarqueeStartY, actorListMarqueeCurY);
+                        float mx2 = Math.max(actorListMarqueeStartX, actorListMarqueeCurX);
+                        float my2 = Math.max(actorListMarqueeStartY, actorListMarqueeCurY);
+                        ImGui.getForegroundDrawList().addRectFilled(mx1, my1, mx2, my2,
+                                imgui.ImColor.rgba(80, 160, 255, 42), 2f);
+                        ImGui.getForegroundDrawList().addRect(mx1, my1, mx2, my2,
+                                imgui.ImColor.rgba(80, 160, 255, 200), 2f, 0, 1.5f);
+                    } else {
+                        actorListMarqueeActive = false;
+                    }
+                } else if (childHovered && ImGui.isMouseClicked(imgui.flag.ImGuiMouseButton.Left)
+                        && (ImGui.getIO().getKeyAlt() || !ImGui.isAnyItemHovered())) {
+                    actorListMarqueeActive = true;
+                    actorListMarqueeStartX = ImGui.getMousePosX();
+                    actorListMarqueeStartY = ImGui.getMousePosY();
+                    actorListMarqueeCurX = actorListMarqueeStartX;
+                    actorListMarqueeCurY = actorListMarqueeStartY;
+                    if (!ImGui.getIO().getKeyCtrl()) {
+                        multiSelectedActorIds.clear();
+                    }
+                }
+
+                float marqueeTop = Math.min(actorListMarqueeStartY, actorListMarqueeCurY);
+                float marqueeBot = Math.max(actorListMarqueeStartY, actorListMarqueeCurY);
+                boolean marqueeSelecting = actorListMarqueeActive
+                        && Math.hypot(actorListMarqueeCurX - actorListMarqueeStartX, actorListMarqueeCurY - actorListMarqueeStartY) >= 5f;
+                if (marqueeSelecting && !ImGui.getIO().getKeyCtrl()) {
+                    multiSelectedActorIds.clear();
+                }
+
+                float btnUnit = ImGui.getFrameHeight() + ImGui.getStyle().getItemSpacingX();
+                float actionsWidth = btnUnit * 3f + UITheme.scaled(4f);
+
                 imgui.ImGuiListClipper.forEach(filtered.size(), new imgui.callback.ImListClipperCallback() {
                     @Override public void accept(int index) {
                         Actor actor = filtered.get(index);
-                        var memberGroups = actorGroups.get(actor.getActorId());
+                        UUID actorId = actor.getActorId();
+                        var memberGroups = actorGroups.get(actorId);
                         String groupTag = "";
                         if (memberGroups != null && !memberGroups.isEmpty()) {
                             String first = memberGroups.getFirst();
@@ -279,42 +362,91 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
                                     : " [" + first + " +" + (memberGroups.size() - 1) + "]";
                         }
                         String label = actor.getName() + " (" + ActorPropertyAdapterI18n.actorTypeLabel(actor.getType()) + ")" + groupTag;
-                ImGui.pushID(actor.getActorId().toString());
-                String placeLabel = ActorPropertyAdapterI18n.tr("gui.director.actor.identity.place_world");
-                float buttonWidth = ImGui.calcTextSize(placeLabel).x + ImGui.getStyle().getFramePaddingX() * 2;
-                float rowWidth = Math.max(30, ImGui.getContentRegionAvailX() - buttonWidth - ImGui.getStyle().getItemSpacingX());
-                float rowMinX = ImGui.getCursorScreenPosX();
-                float rowMinY = ImGui.getCursorScreenPosY();
-                if (ImGui.selectable(label + "###actorRow", actor.getActorId().equals(selectedActorId), 0, rowWidth, 0)) selectActor(actor);
-                if (memberGroups != null && !memberGroups.isEmpty()) {
-                    float rowMaxY = ImGui.getItemRectMaxY();
-                    ImGui.getWindowDrawList().addRectFilled(rowMinX - 3f, rowMinY, rowMinX, rowMaxY,
-                            imgui.ImColor.rgba(56, 189, 248, 255));
-                    if (ImGui.isItemHovered()) {
-                        ImGui.setTooltip(ActorPropertyAdapterI18n.tr(
-                                "gui.director.actor.browser.in_group_tip", String.join(", ", memberGroups)));
-                    }
-                }
-                if (ImGui.beginPopupContextItem("ActorContextMenu")) {
-                    if (ImGui.menuItem(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.EDIT))) editActor(actor);
-                    if (ImGui.menuItem(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.ADD_APPEARANCE))) ActorSelectionHub.beginPlace(actor);
-                    if (ImGui.menuItem(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.CLONE))) cloneActor(actor);
-                    if (ImGui.menuItem(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.DELETE))) {
-                        deletingActorId = actor.getActorId();
-                        deleteConfirmOpen = true;
-                    }
-                    ImGui.endPopup();
-                }
-                ImGui.sameLine();
-                String placeBlocked = sceneEditBlockReason();
-                ImGui.beginDisabled(placeBlocked != null);
-                if (ImGui.smallButton(placeLabel)) ActorSelectionHub.beginPlace(actor);
-                ImGui.endDisabled();
-                if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
-                    ImGui.setTooltip(placeBlocked != null ? placeBlocked
-                            : ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.PLACE_TOOLTIP));
-                }
-                ImGui.popID();
+                        ImGui.pushID(actorId.toString());
+                        float rowWidth = Math.max(30, ImGui.getContentRegionAvailX() - actionsWidth);
+                        float rowMinX = ImGui.getCursorScreenPosX();
+                        float rowMinY = ImGui.getCursorScreenPosY();
+                        if (marqueeSelecting && rowMinY + rowH >= marqueeTop && rowMinY <= marqueeBot) {
+                            multiSelectedActorIds.add(actorId);
+                        }
+                        boolean isSelected = actorId.equals(selectedActorId) || multiSelectedActorIds.contains(actorId);
+                        if (ImGui.selectable(label + "###actorRow", isSelected, 0, rowWidth, 0)) {
+                            if (ImGui.getIO().getKeyCtrl()) {
+                                if (!multiSelectedActorIds.add(actorId)) {
+                                    multiSelectedActorIds.remove(actorId);
+                                }
+                                lastClickedActorIndex = index;
+                            } else if (ImGui.getIO().getKeyShift() && lastClickedActorIndex >= 0 && lastClickedActorIndex < filtered.size()) {
+                                int a = Math.min(lastClickedActorIndex, index);
+                                int b = Math.max(lastClickedActorIndex, index);
+                                for (int k = a; k <= b; k++) {
+                                    multiSelectedActorIds.add(filtered.get(k).getActorId());
+                                }
+                            } else {
+                                multiSelectedActorIds.clear();
+                                multiSelectedActorIds.add(actorId);
+                                lastClickedActorIndex = index;
+                                selectActor(actor);
+                            }
+                        }
+                        // Drag selected actor(s) directly from list into Minecraft 3D world
+                        if (placeBlocked == null && !actorListMarqueeActive
+                                && ImGui.isItemActive() && ImGui.isMouseDragging(imgui.flag.ImGuiMouseButton.Left, 8f)
+                                && !com.director.ui.actor.placement.ActorWorldDragPlacer.getInstance().isDragging()) {
+                            java.util.List<UUID> toPlace = multiSelectedActorIds.contains(actorId) && !multiSelectedActorIds.isEmpty()
+                                    ? new java.util.ArrayList<>(multiSelectedActorIds)
+                                    : java.util.List.of(actorId);
+                            com.director.ui.actor.placement.ActorWorldDragPlacer.getInstance().beginDrag(toPlace);
+                        }
+                        if (memberGroups != null && !memberGroups.isEmpty()) {
+                            float rowMaxY = ImGui.getItemRectMaxY();
+                            ImGui.getWindowDrawList().addRectFilled(rowMinX - 3f, rowMinY, rowMinX, rowMaxY,
+                                    imgui.ImColor.rgba(56, 189, 248, 255));
+                            if (ImGui.isItemHovered()) {
+                                ImGui.setTooltip(ActorPropertyAdapterI18n.tr(
+                                        "gui.director.actor.browser.in_group_tip", String.join(", ", memberGroups)));
+                            }
+                        }
+                        if (ImGui.beginPopupContextItem("ActorContextMenu")) {
+                            if (ImGui.menuItem(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.EDIT))) editActor(actor);
+                            if (ImGui.menuItem(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.ADD_APPEARANCE))) ActorSelectionHub.beginPlace(actor);
+                            if (ImGui.menuItem(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.CLONE))) cloneActor(actor);
+                            if (ImGui.menuItem(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.DELETE))) {
+                                deletingActorId = actorId;
+                                deleteConfirmOpen = true;
+                            }
+                            ImGui.endPopup();
+                        }
+                        ImGui.sameLine();
+                        ImGui.beginDisabled(placeBlocked != null);
+                        if (ImGui.smallButton(com.director.ui.theme.Icons.PIN + "##placeRow")) {
+                            ActorSelectionHub.beginPlace(actor);
+                        }
+                        ImGui.endDisabled();
+                        if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                            ImGui.setTooltip(placeBlocked != null ? placeBlocked
+                                    : ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.PLACE_TOOLTIP));
+                        }
+                        ImGui.sameLine();
+                        ImGui.beginDisabled(placeBlocked != null);
+                        if (ImGui.smallButton(com.director.ui.theme.Icons.COPY + "##cloneRow")) {
+                            cloneActor(actor);
+                        }
+                        ImGui.endDisabled();
+                        if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                            ImGui.setTooltip(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.CLONE));
+                        }
+                        ImGui.sameLine();
+                        ImGui.beginDisabled(placeBlocked != null);
+                        if (ImGui.smallButton(com.director.ui.theme.Icons.DELETE + "##delRow")) {
+                            deletingActorId = actorId;
+                            deleteConfirmOpen = true;
+                        }
+                        ImGui.endDisabled();
+                        if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                            ImGui.setTooltip(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.DELETE));
+                        }
+                        ImGui.popID();
                     }
                 });
             } finally { ImGui.endChild(); }
@@ -324,25 +456,79 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
         }
     }
 
+    private final java.util.LinkedHashSet<UUID> multiSelectedActorIds = new java.util.LinkedHashSet<>();
+    private int lastClickedActorIndex = -1;
+    private boolean actorListMarqueeActive;
+    private float actorListMarqueeStartX, actorListMarqueeStartY, actorListMarqueeCurX, actorListMarqueeCurY;
+
     private boolean renderGroupList(ActorRegistry actorRegistry) {
         if (!Card.begin("actorProject2", ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.ACTOR_GROUPS))) { Card.end(); return false; }
         try {
-
             List<ActorGroup> groups = actorRegistry.getAllGroups();
             if (groups.isEmpty()) {
                 ImGui.textDisabled(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.NO_GROUPS));
                 return false;
             }
-
-            for(ActorGroup group:groups) {
-                ImGui.pushID(group.getGroupId().toString());
-                String label=ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.GROUP_LABEL_FMT,group.getName(),group.size());
-                boolean selected=com.director.ui.properties.PropertyContextService.get().getActorInspection()==group;
-                if(ImGui.selectable(label+"##groupRow",selected)) {
-                    ActorSelectionHub.cancelPlace();
-                    com.director.ui.properties.PropertyContextService.get().inspectActorObject(group);
+            String placeBlocked = sceneEditBlockReason();
+            float rowH = ImGui.getFrameHeightWithSpacing();
+            float maxH = UITheme.scaled(180f);
+            float desiredH = groups.size() * rowH + ImGui.getStyle().getWindowPaddingY() * 2f + UITheme.scaled(4f);
+            boolean useChild = desiredH > maxH;
+            if (useChild) {
+                ImGui.beginChild("##actorGroupBrowserRows", 0, maxH, true);
+            }
+            try {
+                float btnUnit = ImGui.getFrameHeight() + ImGui.getStyle().getItemSpacingX();
+                float actionsWidth = btnUnit * 2f + UITheme.scaled(4f);
+                for (ActorGroup group : groups) {
+                    ImGui.pushID(group.getGroupId().toString());
+                    String label = ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Project.GROUP_LABEL_FMT, group.getName(), group.size());
+                    boolean selected = com.director.ui.properties.PropertyContextService.get().getActorInspection() == group;
+                    float rowW = Math.max(30f, ImGui.getContentRegionAvailX() - actionsWidth);
+                    if (ImGui.selectable(label + "##groupRow", selected, 0, rowW, 0)) {
+                        ActorSelectionHub.cancelPlace();
+                        com.director.ui.properties.PropertyContextService.get().inspectActorObject(group);
+                    }
+                    // Drag group row directly into Minecraft 3D world to place all members
+                    if (placeBlocked == null && !group.getActorIds().isEmpty()
+                            && ImGui.isItemActive() && ImGui.isMouseDragging(imgui.flag.ImGuiMouseButton.Left, 8f)
+                            && !com.director.ui.actor.placement.ActorWorldDragPlacer.getInstance().isDragging()) {
+                        com.director.ui.actor.placement.ActorWorldDragPlacer.getInstance().beginDrag(group.getActorIds());
+                    }
+                    ImGui.sameLine();
+                    ImGui.beginDisabled(placeBlocked != null || group.size() == 0);
+                    if (ImGui.smallButton(com.director.ui.theme.Icons.PIN + "##placeGrpRow")) {
+                        com.director.ui.actor.group.ActorGroupTimelineCommandService.getInstance().placeGroupAtCamera(group);
+                        com.director.ui.properties.PropertyContextService.get().inspectActorObject(group);
+                    }
+                    ImGui.endDisabled();
+                    if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                        ImGui.setTooltip(placeBlocked != null ? placeBlocked
+                                : ActorPropertyAdapterI18n.tr("gui.director.actor.browser.group_place_tip"));
+                    }
+                    ImGui.sameLine();
+                    ImGui.beginDisabled(placeBlocked != null);
+                    if (ImGui.smallButton(com.director.ui.theme.Icons.DELETE + "##delGrpRow")) {
+                        com.director.ui.properties.PropertyContextService.get().inspectActorObject(group);
+                        var tlModel = DirectorServices.get().containerTimeline().getTimelineModel();
+                        var uiMgr = net.minecraft.client.MinecraftClient.getInstance() != null
+                                && net.minecraft.client.MinecraftClient.getInstance().currentScreen instanceof com.director.ui.DirectorScreen ds
+                                ? ds.getUIManager() : null;
+                        var tlPanel = uiMgr != null ? uiMgr.getPanelRegistry().getPanel(com.director.ui.panels.TimelinePanel.class) : null;
+                        if (tlPanel != null) {
+                            tlPanel.requestGroupDeleteConfirmation(group.getGroupId());
+                        } else if (tlModel != null) {
+                            com.director.ui.actor.ActorProjectEditing.deleteGroup(tlModel, actorRegistry, group, () -> {});
+                        }
+                    }
+                    ImGui.endDisabled();
+                    if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                        ImGui.setTooltip(ActorPropertyAdapterI18n.tr("gui.director.actor.browser.group_delete_tip"));
+                    }
+                    ImGui.popID();
                 }
-                ImGui.popID();
+            } finally {
+                if (useChild) ImGui.endChild();
             }
             return false;
         } finally {
