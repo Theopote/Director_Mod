@@ -43,7 +43,52 @@ public final class CustomModelPreviewRenderer {
     private static final Logger LOGGER = LoggerFactory.getLogger(CustomModelPreviewRenderer.class);
     private static final CustomModelPreviewRenderer INSTANCE = new CustomModelPreviewRenderer();
 
-    private record SpawnedCuboid(BoneCuboid cuboid, DisplayEntity entity) {}
+    /**
+     * Per-cuboid runtime holder with exact {@link Matrix4f} dirty tracking (Phase 2.8-G.3.3).
+     * Static/paused custom models skip redundant vector/quaternion/AffineTransformation allocations
+     * and DisplayEntity position/transformation submissions when the bone world matrix is unchanged.
+     */
+    private static final class SpawnedCuboid {
+        final BoneCuboid cuboid;
+        final DisplayEntity entity;
+        final Matrix4f lastBoneMatrix = new Matrix4f();
+        boolean hasTransform;
+
+        SpawnedCuboid(BoneCuboid cuboid, DisplayEntity entity) {
+            this.cuboid = cuboid;
+            this.entity = entity;
+        }
+
+        BoneCuboid cuboid() { return cuboid; }
+        DisplayEntity entity() { return entity; }
+
+        boolean updateIfChanged(Matrix4f next) {
+            if (hasTransform && exactMatrixEquals(lastBoneMatrix, next)) {
+                return false;
+            }
+            lastBoneMatrix.set(next);
+            hasTransform = true;
+            return true;
+        }
+    }
+
+    /** Exact IEEE-754 element-wise comparison with {@code -0.0f} normalized to {@code +0.0f}. */
+    public static boolean exactMatrixEquals(Matrix4f a, Matrix4f b) {
+        if (a == b) return true;
+        if (a == null || b == null) return false;
+        return sameFloatBits(a.m00(), b.m00()) && sameFloatBits(a.m01(), b.m01())
+                && sameFloatBits(a.m02(), b.m02()) && sameFloatBits(a.m03(), b.m03())
+                && sameFloatBits(a.m10(), b.m10()) && sameFloatBits(a.m11(), b.m11())
+                && sameFloatBits(a.m12(), b.m12()) && sameFloatBits(a.m13(), b.m13())
+                && sameFloatBits(a.m20(), b.m20()) && sameFloatBits(a.m21(), b.m21())
+                && sameFloatBits(a.m22(), b.m22()) && sameFloatBits(a.m23(), b.m23())
+                && sameFloatBits(a.m30(), b.m30()) && sameFloatBits(a.m31(), b.m31())
+                && sameFloatBits(a.m32(), b.m32()) && sameFloatBits(a.m33(), b.m33());
+    }
+
+    private static boolean sameFloatBits(float x, float y) {
+        return Float.floatToIntBits(x == 0.0f ? 0.0f : x) == Float.floatToIntBits(y == 0.0f ? 0.0f : y);
+    }
     public record SelectionTarget(UUID actorId,String boneId) {}
     private final Map<net.minecraft.entity.Entity,SelectionTarget> selectionTargets=new java.util.WeakHashMap<>();
     public SelectionTarget selectionTarget(net.minecraft.entity.Entity entity) { return selectionTargets.get(entity); }
@@ -117,12 +162,16 @@ public final class CustomModelPreviewRenderer {
     }
 
     private void applyTransform(SpawnedCuboid sc, Matrix4f boneWorldMatrix) {
+        if (!sc.updateIfChanged(boneWorldMatrix)) {
+            return;
+        }
         Vector3f translation = boneWorldMatrix.getTranslation(new Vector3f());
         // boneWorldMatrix includes actor/bone scale; getNormalizedRotation assumes unit scale
         // and corrupts the quaternion whenever scale != 1 (causing wild spinning on scale changes).
         Quaternionf rotation = boneWorldMatrix.getUnnormalizedRotation(new Quaternionf()).normalize();
         Vector3f boneScale = boneWorldMatrix.getScale(new Vector3f());
-        sc.entity().setPosition(translation.x, translation.y, translation.z);
+        sc.entity().refreshPositionAndAngles(
+                translation.x, translation.y, translation.z, sc.entity().getYaw(), sc.entity().getPitch());
         AffineTransformation transform;
         if (sc.entity() instanceof DisplayEntity.ItemDisplayEntity) {
             // Item model geometry is centered at Minecraft's (8,8,8) pixel origin and scaled down

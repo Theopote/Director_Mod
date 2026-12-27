@@ -173,6 +173,10 @@ public final class ActorRuntimeController {
     private float lastUpdateTime = 0f;
     private int lastUpdateTimeBits;
     private long lastEventSeekRevision = Long.MIN_VALUE;
+    /** Phase 2.8-G.3.3: per-frame O(1) lookup caches populated during {@link #update(List)} and cleared in finally. */
+    private Map<UUID, TimelineTrack> currentFrameOwners;
+    private int currentFrameOwnersTimeBits;
+    private Map<UUID, List<ActorTrack>> currentFrameActiveTracksByActor;
     private long lastUpdateEditRevision = Long.MIN_VALUE;
     private long lastUpdateSamplingRevision = Long.MIN_VALUE;
     private long lastUpdatePathRevision = Long.MIN_VALUE;
@@ -642,26 +646,42 @@ public final class ActorRuntimeController {
 
         // ① Sample + root placement for every track (single winning owner per actorId at this time).
         var owners = com.director.timeline.actor.ActorTrackOwnership.resolveOwnersAt(timelineSource.getTracks(), time);
-        var activePassRuntimes = new java.util.ArrayList<TrackRuntime>(runtimes.size());
+        Map<UUID, List<ActorTrack>> activeByActor = new java.util.HashMap<>(runtimes.size() * 2);
         for (TrackRuntime rt : runtimes.values()) {
-            UUID actorId = com.director.timeline.actor.ActorTrackOwnership.unmutedActorId(rt.ownerTrack);
-            if (actorId != null && owners.get(actorId) != rt.ownerTrack) {
-                rt.yieldOwnership();
-                continue;
+            if (rt.ownerTrack.isMuted() || !rt.actorTrack.isEnabled()) continue;
+            UUID bound = rt.actorTrack.getActorId();
+            if (bound != null) {
+                activeByActor.computeIfAbsent(bound, k -> new java.util.ArrayList<>(1)).add(rt.actorTrack);
             }
-            rt.update(time, windows);
-            activePassRuntimes.add(rt);
         }
-        ActorPosePass.run(activePassRuntimes);
-        if (frameT0 != 0L) {
-            int activeCount = 0;
-            for (TrackRuntime rt : activePassRuntimes) {
-                if (rt.spawned) activeCount++;
+        currentFrameOwners = owners;
+        currentFrameOwnersTimeBits = timeBits;
+        currentFrameActiveTracksByActor = activeByActor;
+        try {
+            var activePassRuntimes = new java.util.ArrayList<TrackRuntime>(runtimes.size());
+            for (TrackRuntime rt : runtimes.values()) {
+                UUID actorId = com.director.timeline.actor.ActorTrackOwnership.unmutedActorId(rt.ownerTrack);
+                if (actorId != null && owners.get(actorId) != rt.ownerTrack) {
+                    rt.yieldOwnership();
+                    continue;
+                }
+                rt.update(time, windows);
+                activePassRuntimes.add(rt);
             }
-            perf.activeActorCount.set(activeCount);
-            perf.actorTrackCount.set(runtimes.size());
-            perf.activePropCount.set(previewResources.activePropCount());
-            perf.recordFrameNanos(System.nanoTime() - frameT0);
+            ActorPosePass.run(activePassRuntimes);
+            if (frameT0 != 0L) {
+                int activeCount = 0;
+                for (TrackRuntime rt : activePassRuntimes) {
+                    if (rt.spawned) activeCount++;
+                }
+                perf.activeActorCount.set(activeCount);
+                perf.actorTrackCount.set(runtimes.size());
+                perf.activePropCount.set(previewResources.activePropCount());
+                perf.recordFrameNanos(System.nanoTime() - frameT0);
+            }
+        } finally {
+            currentFrameOwners = null;
+            currentFrameActiveTracksByActor = null;
         }
     }
 
@@ -686,9 +706,14 @@ public final class ActorRuntimeController {
         return hash;
     }
 
-    /** Phase 2.8-G.2.2: active (non-muted, enabled) ActorTracks bound to {@code actorId}. */
+    /** Phase 2.8-G.2.2 / G.3.3: active (non-muted, enabled) ActorTracks bound to {@code actorId}. */
     private List<ActorTrack> activeTracksForActor(UUID actorId) {
         if (actorId == null || runtimes.isEmpty()) return List.of();
+        Map<UUID, List<ActorTrack>> frameMap = currentFrameActiveTracksByActor;
+        if (frameMap != null) {
+            List<ActorTrack> cached = frameMap.get(actorId);
+            return cached == null ? List.of() : cached;
+        }
         List<ActorTrack> result = null;
         for (TrackRuntime rt : runtimes.values()) {
             if (rt.ownerTrack.isMuted() || !rt.actorTrack.isEnabled()) continue;
@@ -1017,8 +1042,12 @@ public final class ActorRuntimeController {
 
         private EntitySample sampleRelationTarget(UUID id, Float time) {
             if (actorRegistry.getActor(id).isEmpty()) return null;
-            TimelineTrack track = com.director.timeline.actor.ActorTrackOwnership.resolveOwnerTrack(
-                    timelineSource.getTracks(), id, time);
+            Map<UUID, TimelineTrack> owners = currentFrameOwners;
+            TimelineTrack track = (owners != null && time != null
+                    && Float.floatToIntBits(time) == currentFrameOwnersTimeBits)
+                    ? owners.get(id)
+                    : com.director.timeline.actor.ActorTrackOwnership.resolveOwnerTrack(
+                            timelineSource.getTracks(), id, time);
             if (track == null) return null;
             var payload = track.getActorTrackPayload();
             var runtime = runtimes.get(track);
