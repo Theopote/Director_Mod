@@ -92,14 +92,17 @@ public final class RenderLayers {
     }
 
     private static RenderLayer createGizmoFillLayer(String name, DepthTestFunction depthTest) {
-        RenderPipeline pipeline = RenderPipeline.builder(RenderPipelines.POSITION_COLOR_SNIPPET)
-            .withLocation(Identifier.of("director", "pipeline/" + name))
-            .withVertexFormat(VertexFormats.POSITION_COLOR, VertexFormat.DrawMode.QUADS)
-            .withBlend(BlendFunction.TRANSLUCENT)
-            .withCull(false)
-            .withDepthTestFunction(depthTest)
-            .withDepthWrite(false)
-            .build();
+        RenderPipeline pipeline = com.director.core.animation.IrisTerrainCompat.mapPipeline(
+            RenderPipelines.DEBUG_QUADS,
+            RenderPipeline.builder(RenderPipelines.POSITION_COLOR_SNIPPET)
+                .withLocation(Identifier.of("director", "pipeline/" + name))
+                .withVertexFormat(VertexFormats.POSITION_COLOR, VertexFormat.DrawMode.QUADS)
+                .withBlend(BlendFunction.TRANSLUCENT)
+                .withCull(false)
+                .withDepthTestFunction(depthTest)
+                .withDepthWrite(false)
+                .build()
+        );
         return RenderLayer.of(
             "director_" + name,
             256,
@@ -107,18 +110,20 @@ public final class RenderLayers {
             true,
             pipeline,
             RenderLayer.MultiPhaseParameters.builder()
-                .target(RenderPhase.ITEM_ENTITY_TARGET)
                 .build(false)
         );
     }
 
     private static RenderLayer createGizmoLineLayer(String name, DepthTestFunction depthTest) {
-        RenderPipeline pipeline = RenderPipeline.builder(RenderPipelines.RENDERTYPE_LINES_SNIPPET)
-            .withLocation(Identifier.of("director", "pipeline/" + name))
-            .withBlend(BlendFunction.TRANSLUCENT)
-            .withDepthTestFunction(depthTest)
-            .withDepthWrite(false)
-            .build();
+        RenderPipeline pipeline = com.director.core.animation.IrisTerrainCompat.mapPipeline(
+            RenderPipelines.LINES,
+            RenderPipeline.builder(RenderPipelines.RENDERTYPE_LINES_SNIPPET)
+                .withLocation(Identifier.of("director", "pipeline/" + name))
+                .withBlend(BlendFunction.TRANSLUCENT)
+                .withDepthTestFunction(depthTest)
+                .withDepthWrite(false)
+                .build()
+        );
         return RenderLayer.of(
             "director_" + name,
             256,
@@ -126,7 +131,6 @@ public final class RenderLayers {
             true,
             pipeline,
             RenderLayer.MultiPhaseParameters.builder()
-                .target(RenderPhase.ITEM_ENTITY_TARGET)
                 .build(false)
         );
     }

@@ -100,6 +100,33 @@ public final class IrisTerrainCompat {
         }
     }
 
+    /**
+     * Maps a custom Director {@link RenderPipeline} (e.g. Gizmo / interaction-hint overlay
+     * pipelines with custom {@code DepthTestFunction}) onto the Iris shader program of a
+     * matching vanilla source pipeline ({@link RenderPipelines#DEBUG_QUADS} or
+     * {@link RenderPipelines#LINES}), preserving Director's blend and depth-test state.
+     *
+     * <p>When Iris is absent, returns {@code custom} unchanged. If Iris is present but
+     * pipeline copying fails, falls back to {@code vanillaSource} so overlays never vanish.</p>
+     */
+    public static RenderPipeline mapPipeline(RenderPipeline vanillaSource, RenderPipeline custom) {
+        if (!IRIS_PRESENT) return custom;
+        if (BRIDGE == null) {
+            pipelineMappingFailures++;
+            return vanillaSource;
+        }
+        try {
+            BRIDGE.copy(vanillaSource, custom);
+            pipelineMappingSuccesses++;
+            return custom;
+        } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
+            pipelineMappingFailures++;
+            LOGGER.warn("[Director] Could not map overlay pipeline {} from {} into Iris; falling back to vanilla pipeline",
+                    custom.getLocation(), vanillaSource.getLocation(), e);
+            return vanillaSource;
+        }
+    }
+
     static RenderPipeline terrain(RenderPipeline pipeline) {
         if (!IRIS_PRESENT) return pipeline;
         if (BRIDGE == null) {
