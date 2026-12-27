@@ -482,8 +482,10 @@ public final class ActorGroupSubClipService {
             EntityClip clip = lc.clip();
             float oldS = clip.getStartTime();
             float oldE = clip.getEndTime();
-            float newS = Math.clamp(oldS + effectiveDeltaStart, minStartBound, maxEndBound - MIN_SUB_CLIP_DURATION);
-            float newE = Math.clamp(oldE + effectiveDeltaEnd, newS + MIN_SUB_CLIP_DURATION, maxEndBound);
+            float maxS = Math.max(minStartBound, maxEndBound - MIN_SUB_CLIP_DURATION);
+            float newS = Math.clamp(oldS + effectiveDeltaStart, minStartBound, maxS);
+            float minE = Math.min(maxEndBound, newS + MIN_SUB_CLIP_DURATION);
+            float newE = Math.clamp(oldE + effectiveDeltaEnd, minE, maxEndBound);
             if (Math.abs(newS - oldS) < 1e-4f && Math.abs(newE - oldE) < 1e-4f) continue;
             touched.add(lc.track());
             changes.add(new ActorGroupEditCommand.Change(

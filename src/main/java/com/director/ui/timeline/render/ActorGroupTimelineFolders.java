@@ -339,6 +339,15 @@ public final class ActorGroupTimelineFolders {
         return activeDrag != null;
     }
 
+    public void cancelActiveDrag() {
+        activeDrag = null;
+    }
+
+    private static float clampSafe(float val, float min, float max) {
+        if (min > max) return min;
+        return Math.clamp(val, min, max);
+    }
+
     /** Rebuilds per-frame group-to-track membership lookup for {@code model}. */
     public void prepare(TimelineModel model) {
         memberships.clear();
@@ -544,7 +553,7 @@ public final class ActorGroupTimelineFolders {
                     previewDeltaShift = Math.max(deltaSec, -range.startTime());
                     previewStart = range.startTime() + previewDeltaShift;
                     previewEnd = range.endTime() + previewDeltaShift;
-                } else {
+                } else if (activeDrag.mode() == DragMode.RESIZE_END) {
                     previewDeltaEnd = Math.max(deltaSec, -(range.duration() - 0.1f));
                     previewEnd = Math.max(previewStart + 0.1f, range.endTime() + previewDeltaEnd);
                 }
@@ -709,15 +718,15 @@ public final class ActorGroupTimelineFolders {
                 if (activeDrag.mode() == DragMode.SUB_SHIFT) {
                     float minDelta = minBound - sub.startTime();
                     float maxDelta = maxBound - sub.endTime();
-                    float clamped = minDelta <= maxDelta ? Math.clamp(deltaSec, minDelta, maxDelta) : 0f;
+                    float clamped = minDelta <= maxDelta ? clampSafe(deltaSec, minDelta, maxDelta) : 0f;
                     previewStart = sub.startTime() + clamped;
                     previewEnd = sub.endTime() + clamped;
                 } else if (activeDrag.mode() == DragMode.SUB_RESIZE_START) {
-                    previewStart = Math.clamp(sub.startTime() + deltaSec, minBound,
-                            sub.endTime() - ActorGroupSubClipService.MIN_SUB_CLIP_DURATION);
+                    float maxStart = Math.max(minBound, sub.endTime() - ActorGroupSubClipService.MIN_SUB_CLIP_DURATION);
+                    previewStart = clampSafe(sub.startTime() + deltaSec, minBound, maxStart);
                 } else if (activeDrag.mode() == DragMode.SUB_RESIZE_END) {
-                    previewEnd = Math.clamp(sub.endTime() + deltaSec,
-                            sub.startTime() + ActorGroupSubClipService.MIN_SUB_CLIP_DURATION, maxBound);
+                    float minEnd = Math.min(maxBound, sub.startTime() + ActorGroupSubClipService.MIN_SUB_CLIP_DURATION);
+                    previewEnd = clampSafe(sub.endTime() + deltaSec, minEnd, maxBound);
                 }
             }
 
@@ -813,6 +822,13 @@ public final class ActorGroupTimelineFolders {
                 return true;
             }
         }
+        // Pass 2: consume clicks on empty canvas/label of any group sub-clip lane so underlying handlers never steal focus
+        for (SubClipHit subHit : subClipHits) {
+            if (!subHit.containsRow(mx, my)) continue;
+            if (ImGui.isMouseClicked(ImGuiMouseButton.Left) || ImGui.isMouseClicked(ImGuiMouseButton.Right)) {
+                return true;
+            }
+        }
 
         // 1.7 Check expanded Group Sub-Clip lanes (bar hit first so multiple clips on the same lane pick accurately)
         for (SubClipHit subHit : subClipHits) {
@@ -841,6 +857,13 @@ public final class ActorGroupTimelineFolders {
                                 DragMode.SUB_SHIFT, mx, sub.startTime(), sub.endTime(), false);
                     }
                 }
+                return true;
+            }
+        }
+        // Pass 2: consume clicks on empty canvas/label of any group sub-clip lane so underlying handlers never steal focus
+        for (SubClipHit subHit : subClipHits) {
+            if (!subHit.containsRow(mx, my)) continue;
+            if (ImGui.isMouseClicked(ImGuiMouseButton.Left) || ImGui.isMouseClicked(ImGuiMouseButton.Right)) {
                 return true;
             }
         }
@@ -936,6 +959,13 @@ public final class ActorGroupTimelineFolders {
                 return true;
             }
         }
+        // Pass 2: consume clicks on empty canvas/label of any group sub-clip lane so underlying handlers never steal focus
+        for (SubClipHit subHit : subClipHits) {
+            if (!subHit.containsRow(mx, my)) continue;
+            if (ImGui.isMouseClicked(ImGuiMouseButton.Left) || ImGui.isMouseClicked(ImGuiMouseButton.Right)) {
+                return true;
+            }
+        }
 
         return false;
     }
@@ -945,7 +975,8 @@ public final class ActorGroupTimelineFolders {
         if (drag == null) return false;
 
         ActorGroup group = ActorRegistryManager.getInstance().getGroup(drag.groupId()).orElse(null);
-        if (group == null || model.isPlaying() || model.isScrubbing()) {
+        if (group == null || model.isPlaying() || model.isScrubbing()
+                || ImGui.isKeyPressed(imgui.flag.ImGuiKey.Escape)) {
             activeDrag = null;
             return true;
         }

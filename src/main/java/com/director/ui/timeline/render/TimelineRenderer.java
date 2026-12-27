@@ -1117,8 +1117,9 @@ public class TimelineRenderer {
         }
         return actorBoneRows.handleKeyCommand(model, action);
     }
-    public boolean isActorKeyInteractionActive() { return actorIntervalDrag != null || actorBoneRows.isKeyInteractionActive(); }
+    public boolean isActorKeyInteractionActive() { return actorGroupFolders.isDragging() || actorIntervalDrag != null || actorBoneRows.isKeyInteractionActive(); }
     public void cancelActorKeyInteraction() {
+        actorGroupFolders.cancelActiveDrag();
         actorBoneRows.cancelKeyInteraction();
         actorIntervalDrag = null;
         actorIntervalDragPreview = null;
