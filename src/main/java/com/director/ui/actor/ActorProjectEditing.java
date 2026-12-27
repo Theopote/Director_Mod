@@ -51,10 +51,13 @@ public final class ActorProjectEditing {
         next.apply(group);ActorRegistryManager.scheduleSave();
     }
     public static void setMembership(TimelineModel model,ActorRegistry registry,ActorGroup group,UUID actorId,boolean member) {
-        var before=GroupState.capture(group);var members=new ArrayList<>(before.members());
-        if(member) {if(!registry.contains(actorId)) throw new IllegalArgumentException("演员不存在");if(!members.contains(actorId)) members.add(actorId);}
-        else members.remove(actorId);
-        updateGroup(model,registry,group,before,before.withMembers(members));
+        if (!member) {
+            var before=GroupState.capture(group);var members=new ArrayList<>(before.members());
+            members.remove(actorId);
+            updateGroup(model,registry,group,before,before.withMembers(members));
+            return;
+        }
+        addMembers(model, registry, group, List.of(actorId));
     }
 
     /**
@@ -142,11 +145,38 @@ public final class ActorProjectEditing {
         editing(model, registry); requireGroup(registry, group);
         var before = GroupState.capture(group);
         var members = new LinkedHashSet<>(before.members());
+        List<Actor> newlyAdded = new ArrayList<>();
         for (UUID id : List.copyOf(actorIds)) {
-            if (!registry.contains(id)) throw new IllegalArgumentException("演员不存在，请刷新成员列表");
-            members.add(id);
+            Actor a = registry.getActor(id).orElse(null);
+            if (a == null) throw new IllegalArgumentException("演员不存在，请刷新成员列表");
+            if (members.add(id)) {
+                newlyAdded.add(a);
+            }
         }
-        updateGroup(model, registry, group, before, before.withMembers(List.copyOf(members)));
+        var after = before.withMembers(List.copyOf(members));
+        if (before.equals(after)) return;
+        List<com.director.timeline.model.TimelineTrack> autoTracks =
+                buildAutoStageTracksForNewMembers(model, registry, group, newlyAdded, after.members());
+        if (autoTracks.isEmpty()) {
+            updateGroup(model, registry, group, before, after);
+            return;
+        }
+        TimelineCommandBridge.execute(new StateChangeCommand(model, "Add group members", () -> {
+            applyGroup(registry, group, after, before);
+            if (model != null) {
+                for (var t : autoTracks) model.removeTrack(t);
+                model.invalidateActorEditContext();
+            }
+        }, () -> {
+            applyGroup(registry, group, before, after);
+            if (model != null) {
+                for (var t : autoTracks) {
+                    if (!model.getAllTracks().contains(t)) model.addTrack(t);
+                }
+                model.invalidateActorEditContext();
+                refreshActorRuntimeSafely();
+            }
+        }));
     }
     public static void moveMember(TimelineModel model, ActorRegistry registry, ActorGroup group, UUID actorId, int offset) {
         editing(model, registry); requireGroup(registry, group);
@@ -375,11 +405,17 @@ public final class ActorProjectEditing {
         List<UUID> beforeMembers = List.copyOf(group.getActorIds());
         List<UUID> afterMembers = new ArrayList<>(beforeMembers);
         created.forEach(a -> afterMembers.add(a.getActorId()));
+        List<com.director.timeline.model.TimelineTrack> autoTracks =
+                buildAutoStageTracksForNewMembers(model, registry, group, created, afterMembers);
 
         TimelineCommandBridge.execute(new StateChangeCommand(model, "Batch create group members", () -> {
             requireGroup(registry, group);
             group.clearActors();
             beforeMembers.forEach(group::addActor);
+            if (model != null) {
+                for (var t : autoTracks) model.removeTrack(t);
+                model.invalidateActorEditContext();
+            }
             for (Actor actor : created) {
                 registry.removeActor(actor.getActorId());
             }
@@ -393,6 +429,13 @@ public final class ActorProjectEditing {
             }
             group.clearActors();
             afterMembers.forEach(group::addActor);
+            if (model != null && !autoTracks.isEmpty()) {
+                for (var t : autoTracks) {
+                    if (!model.getAllTracks().contains(t)) model.addTrack(t);
+                }
+                model.invalidateActorEditContext();
+                refreshActorRuntimeSafely();
+            }
             if (!ActorRegistryManager.saveImmediately()) ActorRegistryManager.scheduleSave();
         }));
         return List.copyOf(created);
@@ -423,15 +466,26 @@ public final class ActorProjectEditing {
         }
         List<UUID> beforeMembers = List.copyOf(group.getActorIds());
         List<UUID> afterMembers = new ArrayList<>(beforeMembers);
+        List<Actor> actorsToStage = new ArrayList<>(clones.size() + 1);
         if (includeTemplateIfAbsent && !afterMembers.contains(template.getActorId())) {
             afterMembers.add(template.getActorId());
+            actorsToStage.add(template);
         }
-        clones.forEach(a -> afterMembers.add(a.getActorId()));
+        clones.forEach(a -> {
+            afterMembers.add(a.getActorId());
+            actorsToStage.add(a);
+        });
+        List<com.director.timeline.model.TimelineTrack> autoTracks =
+                buildAutoStageTracksForNewMembers(model, registry, group, actorsToStage, afterMembers);
 
         TimelineCommandBridge.execute(new StateChangeCommand(model, "Clone template into actor group", () -> {
             requireGroup(registry, group);
             group.clearActors();
             beforeMembers.forEach(group::addActor);
+            if (model != null) {
+                for (var t : autoTracks) model.removeTrack(t);
+                model.invalidateActorEditContext();
+            }
             for (Actor clone : clones) {
                 registry.removeActor(clone.getActorId());
             }
@@ -445,9 +499,123 @@ public final class ActorProjectEditing {
             }
             group.clearActors();
             afterMembers.forEach(group::addActor);
+            if (model != null && !autoTracks.isEmpty()) {
+                for (var t : autoTracks) {
+                    if (!model.getAllTracks().contains(t)) model.addTrack(t);
+                }
+                model.invalidateActorEditContext();
+                refreshActorRuntimeSafely();
+            }
             if (!ActorRegistryManager.saveImmediately()) ActorRegistryManager.scheduleSave();
         }));
         return List.copyOf(clones);
+    }
+
+    /**
+     * When {@code group} is already staged on {@code model} (at least one existing member has a spawn clip),
+     * automatically prepares tracks &amp; formation-aligned spawns for {@code newActors} that do not yet have
+     * tracks in {@code model}, so adding members updates the live Minecraft world immediately.
+     */
+    private static List<com.director.timeline.model.TimelineTrack> buildAutoStageTracksForNewMembers(
+            TimelineModel model, ActorRegistry registry, ActorGroup group,
+            List<Actor> newActors, List<UUID> afterMembers) {
+        if (model == null || group == null || newActors == null || newActors.isEmpty()) return List.of();
+
+        Set<UUID> existingTrackActors = new HashSet<>();
+        com.director.timeline.model.entity.EntitySpawnClip refSpawn = null;
+        boolean inheritSurfaceFollow = false;
+        float minStart = Float.POSITIVE_INFINITY;
+        float maxEnd = Float.NEGATIVE_INFINITY;
+        double maxExistingX = Double.NEGATIVE_INFINITY;
+
+        for (var track : model.getAllTracks()) {
+            var payload = track != null ? track.getActorTrackPayload() : null;
+            if (payload == null || payload.getActorRef() == null) continue;
+            UUID tid = payload.getActorRef().getActorId();
+            existingTrackActors.add(tid);
+            if (!group.containsActor(tid)) continue;
+            if (payload.isSurfaceFollow()) inheritSurfaceFollow = true;
+            for (var clip : payload.getClips()) {
+                if (clip instanceof com.director.timeline.model.entity.EntitySpawnClip sp) {
+                    if (refSpawn == null) refSpawn = sp;
+                    minStart = Math.min(minStart, sp.getStartTime());
+                    maxEnd = Math.max(maxEnd, sp.getEndTime());
+                    maxExistingX = Math.max(maxExistingX, sp.getPosition().x);
+                }
+            }
+        }
+        // Only auto-stage if the group is ALREADY placed in the timeline/world.
+        if (refSpawn == null || !Float.isFinite(minStart) || !Float.isFinite(maxEnd)) {
+            return List.of();
+        }
+
+        org.joml.Vector3f anchorPos = new org.joml.Vector3f(refSpawn.getPosition());
+        float anchorYaw = refSpawn.getYawDeg();
+        float spawnStart = minStart;
+        float spawnEnd = Math.max(minStart + 1.0f, maxEnd);
+
+        // Compute formation positions for the expanded member list
+        ActorGroup tempGroup = new ActorGroup(group.getName());
+        tempGroup.setFormationType(group.getFormationType());
+        tempGroup.setFormationSpacing(group.getFormationSpacing());
+        afterMembers.forEach(tempGroup::addActor);
+        var formations = com.director.actor.group.ActorGroupController.getInstance().calculateFormation(
+                tempGroup, new net.minecraft.util.math.Vec3d(anchorPos.x, anchorPos.y, anchorPos.z), anchorYaw);
+        Map<UUID, net.minecraft.util.math.Vec3d> formMap = new HashMap<>();
+        for (var fp : formations) {
+            formMap.put(fp.actorId(), fp.position());
+        }
+
+        net.minecraft.world.World liveWorld = null;
+        try {
+            var client = net.minecraft.client.MinecraftClient.getInstance();
+            if (client != null) liveWorld = client.world;
+        } catch (Throwable ignored) {
+        }
+        var surfaceQuery = liveWorld != null ? com.director.actor.path.ActorSurfaceFollowEvaluator.worldQuery(liveWorld) : null;
+
+        List<com.director.timeline.model.TimelineTrack> result = new ArrayList<>();
+        int freeOffsetIndex = 0;
+        for (Actor actor : newActors) {
+            if (actor == null || existingTrackActors.contains(actor.getActorId())) continue;
+            net.minecraft.util.math.Vec3d pos = formMap.get(actor.getActorId());
+            if (pos == null || group.getFormationType() == ActorGroup.FormationType.FREE) {
+                freeOffsetIndex++;
+                double baseEdgeX = Double.isFinite(maxExistingX) ? maxExistingX : anchorPos.x;
+                pos = new net.minecraft.util.math.Vec3d(
+                        baseEdgeX + freeOffsetIndex * Math.max(1.0f, group.getFormationSpacing()),
+                        anchorPos.y, anchorPos.z);
+            }
+            if (surfaceQuery != null) {
+                double sy = com.director.actor.path.ActorSurfaceFollowEvaluator.evaluateSurfaceY(
+                        pos.x, pos.z, pos.y, surfaceQuery);
+                if (Double.isFinite(sy)) {
+                    pos = new net.minecraft.util.math.Vec3d(pos.x, sy, pos.z);
+                }
+            }
+
+            var track = new com.director.timeline.model.TimelineTrack(actor.getName(), com.director.timeline.model.TrackType.ACTOR);
+            var payload = new com.director.timeline.model.entity.ActorTrack(actor.getName());
+            payload.setActorRef(new ActorRef(actor.getActorId()));
+            payload.setSurfaceFollow(inheritSurfaceFollow);
+            var spawn = new com.director.timeline.model.entity.EntitySpawnClip("Spawn", spawnStart, spawnEnd);
+            spawn.setPosition((float) pos.x, (float) pos.y, (float) pos.z);
+            spawn.setYawDeg(anchorYaw);
+            payload.addClip(spawn);
+            var wrapper = new com.director.timeline.model.entity.EntityTimelineClip(spawn, payload.getColorRgba());
+            track.setActorTrackPayload(payload);
+            track.addClip(wrapper);
+            result.add(track);
+            existingTrackActors.add(actor.getActorId());
+        }
+        return result;
+    }
+
+    private static void refreshActorRuntimeSafely() {
+        try {
+            com.director.actor.runtime.ActorRuntimeController.getInstance().update();
+        } catch (Throwable ignored) {
+        }
     }
 
     private static String uniqueActorNameWithReserved(String prefix, ActorRegistry registry,

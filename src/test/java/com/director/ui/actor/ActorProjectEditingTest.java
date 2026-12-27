@@ -121,4 +121,34 @@ class ActorProjectEditingTest {
         assertFalse(group.containsActor(actor.getActorId()));
         assertFalse(model.getAllTracks().contains(track));
     }
+
+    @Test void addingMembersToAlreadyPlacedGroupAutoStagesTracksAndUndoesCleanly() {
+        var group = registry.createGroup("Squad");
+        var leader = registry.createActor("Leader", ActorType.PLAYER);
+        group.addActor(leader.getActorId());
+
+        // Stage leader on timeline (group is now placed in the world)
+        var leaderTrack = new TimelineTrack("Leader", TrackType.ACTOR);
+        var leaderPayload = new com.director.timeline.model.entity.ActorTrack("Leader");
+        leaderPayload.setActorRef(new ActorRef(leader.getActorId()));
+        leaderPayload.setSurfaceFollow(true);
+        var spawn = new com.director.timeline.model.entity.EntitySpawnClip("Spawn", 2f, 15f);
+        spawn.setPosition(10f, 64f, 5f);
+        leaderPayload.addClip(spawn);
+        leaderTrack.setActorTrackPayload(leaderPayload);
+        leaderTrack.addClip(new com.director.timeline.model.entity.EntityTimelineClip(spawn, leaderPayload.getColorRgba()));
+        model.addTrack(leaderTrack);
+
+        // Batch create 2 new members -> must auto-stage 2 new tracks on timeline immediately
+        var created = ActorProjectEditing.createAndAddMembers(model, registry, group, ActorType.PLAYER, 2);
+        assertEquals(2, created.size());
+        assertEquals(3, model.getAllTracks().size(), "Newly created members must immediately appear on timeline/world");
+        assertTrue(model.getAllTracks().get(1).getActorTrackPayload().isSurfaceFollow(),
+                "Auto-staged tracks must inherit group surfaceFollow");
+
+        // Single Undo removes both new members and their auto-staged tracks
+        assertTrue(history.undo());
+        assertEquals(1, model.getAllTracks().size());
+        assertEquals(1, group.size());
+    }
 }
