@@ -997,15 +997,22 @@ public final class ActorRuntimeController {
         }
 
         private org.joml.Vector3f constrainRelationPlacement(UUID id,float time,EntitySample sample,org.joml.Vector3f requested) {
-            var terrain=terrainFor(id,sample);
-            if (terrain==null) { reportPlacement(id,time,"relation",true,"关系地形或演员碰撞尺寸尚未就绪"); return null; }
-            var result=com.director.actor.path.ActorRelationGroundConstraint.project(
-                    new Vec3d(sample.position.x,sample.position.y,sample.position.z),
-                    new Vec3d(requested.x,requested.y,requested.z),terrain);
-            reportPlacement(id,time,"relation",result.position()==null,result.warning());
-            if (!result.warning().isEmpty()) { sample.speed=0; EntityClipSampler.resolveAutoAction(sample); }
-            if (result.position()==null) return null;
-            var point=result.position(); return new org.joml.Vector3f((float)point.x,(float)point.y,(float)point.z);
+            if (requested == null || !requested.isFinite()) return null;
+            // Respect the actor track's surfaceFollow choice instead of ray-marching from the old
+            // pre-relation spawn position (which caused followers to get stuck behind raised blocks
+            // whenever the group Gizmo or leader moved past terrain obstacles).
+            if (actorTrack != null && actorTrack.isSurfaceFollow()) {
+                var client = net.minecraft.client.MinecraftClient.getInstance();
+                if (client != null && client.world != null) {
+                    double groundY = com.director.actor.path.ActorSurfaceFollowEvaluator.evaluateSurfaceY(
+                            requested.x, requested.z, requested.y,
+                            com.director.actor.path.ActorSurfaceFollowEvaluator.worldQuery(client.world));
+                    if (Double.isFinite(groundY)) {
+                        return new org.joml.Vector3f(requested.x, (float) groundY, requested.z);
+                    }
+                }
+            }
+            return new org.joml.Vector3f(requested);
         }
 
         private EntitySample sampleRelationTarget(UUID id, Float time) {

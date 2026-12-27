@@ -406,21 +406,12 @@ public final class ActorGroupTimelineCommandService {
 
     static Vec3d snapPositionToGround(net.minecraft.client.world.ClientWorld world, Vec3d pos) {
         if (world == null || pos == null) return pos;
-        int bx = (int) Math.floor(pos.x);
-        int bz = (int) Math.floor(pos.z);
-        int startY = Math.clamp((int) Math.floor(pos.y), world.getBottomY() + 1, world.getTopYInclusive() - 1);
-        int minY = Math.max(world.getBottomY(), startY - 32);
-        var mutable = new net.minecraft.util.math.BlockPos.Mutable();
-        // Scan downward for solid support with 2 blocks of headroom above it.
-        for (int y = startY; y >= minY; y--) {
-            mutable.set(bx, y, bz);
-            var state = world.getBlockState(mutable);
-            if (!state.getCollisionShape(world, mutable).isEmpty()) {
-                double topY = y + state.getCollisionShape(world, mutable).getMax(net.minecraft.util.math.Direction.Axis.Y);
-                return new Vec3d(pos.x, topY, pos.z);
-            }
-        }
-        return pos;
+        double surfaceY = com.director.actor.path.ActorSurfaceFollowEvaluator.evaluateSurfaceY(
+                pos.x, pos.z, pos.y,
+                com.director.actor.path.ActorSurfaceFollowEvaluator.DEFAULT_MAX_STEP_UP,
+                32.0,
+                com.director.actor.path.ActorSurfaceFollowEvaluator.worldQuery(world));
+        return Double.isFinite(surfaceY) ? new Vec3d(pos.x, surfaceY, pos.z) : pos;
     }
 
     private static UUID lastGroupFeedbackActor;

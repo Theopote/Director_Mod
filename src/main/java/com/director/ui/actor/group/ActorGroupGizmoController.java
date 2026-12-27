@@ -522,6 +522,24 @@ public final class ActorGroupGizmoController {
                             existing.setChannels(EntityClipKeyframe.ALL);
                         }));
             } else {
+                // If this member had no prior keyframes and the group keyframe is placed after spawn start,
+                // seed an anchor keyframe at spawn.getStartTime() with its base transform so EVERY member
+                // interpolates smoothly instead of clamping statically to a single keyframe.
+                if (spawn.getKeyframes().isEmpty()
+                        && c.time() > spawn.getStartTime() + ActorGroupTimelineCommandService.GROUP_KEYFRAME_EPSILON) {
+                    EntityClipKeyframe anchor = new EntityClipKeyframe(spawn.getStartTime());
+                    Vector3f basePos = spawn.getPosition();
+                    float baseYaw = spawn.getYawDeg();
+                    float basePitch = spawn.getPitchDeg();
+                    Vector3f baseScale = spawn.getScale();
+                    anchor.setPosition(basePos.x, basePos.y, basePos.z);
+                    anchor.setRotation(baseYaw, basePitch, 0f);
+                    anchor.setScale(baseScale.x, baseScale.y, baseScale.z);
+                    anchor.setChannels(EntityClipKeyframe.ALL);
+                    changes.add(new ActorGroupEditCommand.Change(
+                            () -> spawn.removeKeyframe(anchor.getId()),
+                            () -> spawn.restoreKeyframe(anchor)));
+                }
                 EntityClipKeyframe kf = new EntityClipKeyframe(c.time());
                 kf.setPosition(afterPos.x, afterPos.y, afterPos.z);
                 kf.setRotation(afterRot.x, afterRot.y, afterRot.z);
@@ -673,6 +691,10 @@ public final class ActorGroupGizmoController {
         try {
             var previews = ActorPreviewManager.getInstance();
             for (DragMember m : dragMembers) {
+                // Only relation-driven followers read back resolved world position from previews;
+                // direct-dragged members keep their authoritative Gizmo target so terrain constraints
+                // on individual preview entities never block or override the user's drag.
+                if (!m.relationDriven) continue;
                 var preview = previews.getPreview(m.actorId);
                 if (preview != null) {
                     m.currentPos = new Vec3d(preview.getX(), preview.getY(), preview.getZ());
@@ -692,8 +714,7 @@ public final class ActorGroupGizmoController {
                 if (m.relationDriven) continue;
                 var preview = ActorPreviewManager.getInstance().getPreview(m.actorId);
                 if (preview != null) {
-                    preview.setPosition(m.currentPos.x, m.currentPos.y, m.currentPos.z);
-                    preview.setYaw(m.currentYaw);
+                    preview.refreshPositionAndAngles(m.currentPos.x, m.currentPos.y, m.currentPos.z, m.currentYaw, 0f);
                     preview.setBodyYaw(m.currentYaw);
                     preview.setHeadYaw(m.currentYaw);
                 }
