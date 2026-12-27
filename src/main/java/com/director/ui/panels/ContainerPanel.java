@@ -85,7 +85,21 @@ public class ContainerPanel extends AbstractPanel implements ContainerManager.Co
     }
 
     @Override
+    public void setVisible(boolean visible) {
+        if (!visible) {
+            _containerTreeFocused = false;
+        }
+        super.setVisible(visible);
+    }
+
+    @Override
+    protected void onContentUnavailable() {
+        _containerTreeFocused = false;
+    }
+
+    @Override
     public void dispose() {
+        _containerTreeFocused = false;
         containerManager.removeListener(this);
         super.dispose();
     }

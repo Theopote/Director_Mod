@@ -131,10 +131,14 @@ public class ShortcutDispatcher {
         } else if (key == GLFW.GLFW_KEY_DELETE && !ctrlPressed && !shiftPressed && !altPressed) {
             com.director.ui.panels.TimelinePanel timelinePanel = panelRegistry == null ? null
                     : panelRegistry.getPanel(com.director.ui.panels.TimelinePanel.class);
-            if (com.director.ui.panels.ContainerPanel.isContainerTreeFocused()) {
-                shortcut = ShortcutAction.CONTAINER_DELETE;
-            } else if (com.director.ui.panels.TimelinePanel.isFocused()) {
+            com.director.ui.panels.ContainerPanel containerPanel = panelRegistry == null ? null
+                    : panelRegistry.getPanel(com.director.ui.panels.ContainerPanel.class);
+            boolean containerFocused = com.director.ui.panels.ContainerPanel.isContainerTreeFocused()
+                    && (containerPanel == null || containerPanel.isVisible());
+            if (com.director.ui.panels.TimelinePanel.isFocused()) {
                 shortcut = ShortcutAction.TIMELINE_DELETE;
+            } else if (containerFocused) {
+                shortcut = ShortcutAction.CONTAINER_DELETE;
             } else if (CameraPathEditController.getInstance().isActive() && !ImGui.isAnyItemActive()) {
                 CameraPathEditController.getInstance().requestDeleteSelectedKeyframes();
                 return;
