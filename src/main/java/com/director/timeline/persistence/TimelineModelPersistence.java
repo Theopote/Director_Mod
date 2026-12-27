@@ -295,6 +295,7 @@ public class TimelineModelPersistence {
         public float endTime;
         public boolean muted = false;
         public float weight = 1.0f;
+        public String groupBatchId;     // Optional UUID linking group-generated sub-clips
 
         // 关键帧（EntityClipKeyframe）
         public List<EntityClipKeyframeDTO> keyframes = new ArrayList<>();
@@ -1936,6 +1937,7 @@ public class TimelineModelPersistence {
         cdto.endTime = clip.getEndTime();
         cdto.muted = clip.isMuted();
         cdto.weight = clip.getWeight();
+        cdto.groupBatchId = clip.getGroupBatchId() != null ? clip.getGroupBatchId().toString() : null;
 
         // 关键帧
         for (com.director.timeline.model.entity.EntityClipKeyframe kf : clip.getKeyframes()) {
@@ -2487,6 +2489,12 @@ public class TimelineModelPersistence {
         clip.setSourceClock(cdto.sourceOffset == null ? 0 : cdto.sourceOffset, cdto.sourceLength);
         clip.setMuted(cdto.muted);
         clip.setWeight(cdto.weight);
+        if (cdto.groupBatchId != null && !cdto.groupBatchId.isBlank()) {
+            try {
+                clip.setGroupBatchId(UUID.fromString(cdto.groupBatchId));
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
         return clip;
     }
 

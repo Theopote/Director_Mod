@@ -1064,7 +1064,7 @@ public class TimelineRenderer {
         }
         var layout = actorBoneRows.prepare(model, track -> {
             if (actorGroupFolders.isTrackHidden(track)) return 0.0;
-            if (actorGroupFolders.isCompoundGroupAnchor(track)) return TRACK_HEIGHT;
+            if (actorGroupFolders.isCompoundGroupAnchor(track)) return actorGroupFolders.compoundRowHeight(model, track, TRACK_HEIGHT);
             if (actorHeightSteps.getOrDefault(track, 0) == 0) return TRACK_HEIGHT;
             return expandedActorTrackHeight(track);
         }, actorGroupFolders::isCompoundGroupAnchor, TRACK_GAP);

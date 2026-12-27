@@ -74,6 +74,10 @@ public abstract class EntityClip implements TimelineSelectable, Comparable<Entit
 
     private boolean muted = false;
     private float weight = 1.0f; // 预留：叠加/混合权重
+    /** Optional logical batch ID linking clips generated together by an ActorGroup operation. */
+    private @Nullable UUID groupBatchId;
+    public @Nullable UUID getGroupBatchId() { return groupBatchId; }
+    public void setGroupBatchId(@Nullable UUID groupBatchId) { this.groupBatchId = groupBatchId; }
     private transient EntityTimelineClip timelineClip;
     private transient List<String> loadWarnings=List.of();
     public List<String> getLoadWarnings() { return loadWarnings; }

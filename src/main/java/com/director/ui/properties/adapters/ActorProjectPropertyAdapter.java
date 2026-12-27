@@ -385,14 +385,233 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
     public void renderGroupCommands(ActorGroup group) {
         var currentModel = DirectorServices.get().containerTimeline().getTimelineModel();
         groupResults.values().removeIf(r -> r.model() != currentModel || r.group() != group);
-        // Natural staging workflow: whole-group timeline controls, place group, then bind leader relations / routes / actions / presets / props.
+        // Natural staging workflow: whole-group timeline controls, unified group sub-clips hub, then detailed tools.
         renderGroupTimelineControls(currentModel, group);
+        renderGroupSubClipHub(currentModel, group);
         renderGroupPlacement(group);
         renderGroupLeaderRelations(currentModel, group);
         renderGroupPropAuthoring(currentModel, group);
         renderGroupRouteAuthoring(group);
         renderGroupActionAuthoring(group);
         renderGroupPresetAuthoring(currentModel, group);
+    }
+
+    private UUID groupPathLibrarySelectedId;
+    private com.director.ui.actor.group.ActorGroupSubClipService.GroupRouteMode groupPathMode =
+            com.director.ui.actor.group.ActorGroupSubClipService.GroupRouteMode.FORMATION_OFFSET;
+    private final float[] groupPathDuration = {6.0f};
+    private com.director.timeline.model.entity.EntityLookAtClip.TargetMode groupLookAtMode =
+            com.director.timeline.model.entity.EntityLookAtClip.TargetMode.CAMERA;
+    private UUID groupLookAtTargetActorId;
+    private final float[] groupLookAtPoint = {0f, 64f, 0f};
+    private final float[] groupLookAtDuration = {4.0f};
+
+    private static String subClipTr(String key, Object... args) {
+        return ActorPropertyAdapterI18n.tr("gui.director.actor.group_subclip." + key, args);
+    }
+
+    private void renderGroupSubClipHub(TimelineModel model, ActorGroup group) {
+        if (!Card.begin("actorGroupSubClipHub_" + group.getGroupId(), subClipTr("title"), true)) {
+            Card.end();
+            return;
+        }
+        try {
+            boolean busy = model == null || model.isPlaying() || model.isScrubbing()
+                    || com.director.export.video.VideoExportManager.getInstance().isExporting();
+            var subs = com.director.ui.actor.group.ActorGroupSubClipService.collectGroupSubClips(model, group);
+            UUID selectedBatch = group.getGroupId().equals(
+                    com.director.ui.timeline.render.ActorGroupTimelineFolders.getSelectedSubClipGroupId())
+                    ? com.director.ui.timeline.render.ActorGroupTimelineFolders.getSelectedSubClipBatchId()
+                    : null;
+
+            if (subs.isEmpty()) {
+                ImGui.textDisabled(subClipTr("empty"));
+            } else {
+                for (var sub : subs) {
+                    boolean isSel = sub.batchId().equals(selectedBatch);
+                    String kindLabel = switch (sub.kind()) {
+                        case ROUTE -> subClipTr("kind.route");
+                        case ACTION -> subClipTr("kind.action");
+                        case LOOK_AT -> subClipTr("kind.look_at");
+                        case PROP -> subClipTr("kind.prop");
+                        case RELATION -> subClipTr("kind.relation");
+                    };
+                    String row = String.format("[%s] %s (%d · %.1f-%.1fs)##grpSub_%s",
+                            kindLabel, sub.label(), sub.memberCount(), sub.startTime(), sub.endTime(), sub.batchId());
+                    if (ImGui.selectable(row, isSel, 0, Math.max(UITheme.scaled(120f), ImGui.getContentRegionAvailX() - UITheme.scaled(32f)), 0f)) {
+                        com.director.ui.timeline.render.ActorGroupTimelineFolders.selectGroupSubClip(
+                                group.getGroupId(), sub.batchId());
+                        selectedBatch = sub.batchId();
+                    }
+                    ImGui.sameLine();
+                    ImGui.beginDisabled(busy || sub.hasLockedTrack());
+                    if (ImGui.smallButton(com.director.ui.theme.Icons.DELETE + "##delGrpSub_" + sub.batchId())) {
+                        if (com.director.ui.actor.group.ActorGroupSubClipService.deleteGroupSubClip(model, sub)) {
+                            if (isSel) {
+                                com.director.ui.timeline.render.ActorGroupTimelineFolders.clearSelectedGroupSubClip();
+                                selectedBatch = null;
+                            }
+                        }
+                        ImGui.endDisabled();
+                        break;
+                    }
+                    ImGui.endDisabled();
+                }
+
+                // Inline inspector for currently selected group sub-clip
+                if (selectedBatch != null) {
+                    var selOpt = com.director.ui.actor.group.ActorGroupSubClipService.findSubClip(model, group, selectedBatch);
+                    if (selOpt.isPresent()) {
+                        var sub = selOpt.get();
+                        ImGui.separator();
+                        ImGui.textWrapped(subClipTr("selected_header", sub.label(), sub.memberCount(), sub.startTime(), sub.endTime()));
+                        if (sub.hasLockedTrack()) {
+                            com.director.ui.feedback.InlineNotice.draw(
+                                    com.director.ui.feedback.InlineNotice.Level.WARNING, subClipTr("locked_hint"));
+                        }
+                        ImGui.beginDisabled(busy || sub.hasLockedTrack());
+                        if (ImGui.smallButton("-0.5s##subShiftL")) {
+                            com.director.ui.actor.group.ActorGroupSubClipService.shiftGroupSubClip(model, sub, -0.5f);
+                        }
+                        ImGui.sameLine();
+                        if (ImGui.smallButton("+0.5s##subShiftR")) {
+                            com.director.ui.actor.group.ActorGroupSubClipService.shiftGroupSubClip(model, sub, 0.5f);
+                        }
+                        ImGui.sameLine();
+                        if (ImGui.smallButton("-0.5s " + subClipTr("duration") + "##subDurM")) {
+                            com.director.ui.actor.group.ActorGroupSubClipService.resizeGroupSubClip(model, sub, 0f, -0.5f);
+                        }
+                        ImGui.sameLine();
+                        if (ImGui.smallButton("+0.5s " + subClipTr("duration") + "##subDurP")) {
+                            com.director.ui.actor.group.ActorGroupSubClipService.resizeGroupSubClip(model, sub, 0f, 0.5f);
+                        }
+                        if (sub.kind() == com.director.ui.actor.group.ActorGroupSubClipService.SubClipKind.LOOK_AT) {
+                            if (ImGui.button(subClipTr("update_lookat") + "##updGrpLookAt", -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
+                                com.director.ui.actor.group.ActorGroupSubClipService.updateGroupLookAtTarget(
+                                        model, sub, groupLookAtMode,
+                                        new org.joml.Vector3f(groupLookAtPoint[0], groupLookAtPoint[1], groupLookAtPoint[2]),
+                                        groupLookAtTargetActorId);
+                            }
+                        }
+                        ImGui.endDisabled();
+                    }
+                }
+            }
+
+            ImGui.separator();
+            // Direct Path Library -> Group Path authoring
+            if (ImGui.treeNode(subClipTr("add_path") + "##grpAddPathTree")) {
+                var paths = com.director.actor.path.ActorPathLibraryManager.getInstance().getAll();
+                if (paths.isEmpty()) {
+                    ImGui.textDisabled(subClipTr("no_paths"));
+                } else {
+                    var selectedPath = groupPathLibrarySelectedId == null ? paths.getFirst()
+                            : paths.stream().filter(p -> p.getId().equals(groupPathLibrarySelectedId)).findFirst().orElse(paths.getFirst());
+                    groupPathLibrarySelectedId = selectedPath.getId();
+                    PropertyRow.field(subClipTr("path_select"));
+                    if (ImGui.beginCombo("##grpPathLibCombo", selectedPath.getName())) {
+                        for (var p : paths) {
+                            if (ImGui.selectable(p.getName() + "##grpPathOpt_" + p.getId(), p.getId().equals(groupPathLibrarySelectedId))) {
+                                groupPathLibrarySelectedId = p.getId();
+                                selectedPath = p;
+                            }
+                        }
+                        ImGui.endCombo();
+                    }
+                    PropertyRow.field(subClipTr("route_mode"));
+                    String modeLabel = groupPathMode == com.director.ui.actor.group.ActorGroupSubClipService.GroupRouteMode.LEADER_FOLLOW
+                            ? subClipTr("route_mode.leader") : subClipTr("route_mode.formation");
+                    if (ImGui.beginCombo("##grpPathModeCombo", modeLabel)) {
+                        if (ImGui.selectable(subClipTr("route_mode.formation"),
+                                groupPathMode == com.director.ui.actor.group.ActorGroupSubClipService.GroupRouteMode.FORMATION_OFFSET)) {
+                            groupPathMode = com.director.ui.actor.group.ActorGroupSubClipService.GroupRouteMode.FORMATION_OFFSET;
+                        }
+                        if (ImGui.selectable(subClipTr("route_mode.leader"),
+                                groupPathMode == com.director.ui.actor.group.ActorGroupSubClipService.GroupRouteMode.LEADER_FOLLOW)) {
+                            groupPathMode = com.director.ui.actor.group.ActorGroupSubClipService.GroupRouteMode.LEADER_FOLLOW;
+                        }
+                        ImGui.endCombo();
+                    }
+                    PropertyRow.field(subClipTr("duration"));
+                    ImGui.sliderFloat("##grpPathDur", groupPathDuration, 0.5f, 60.0f, "%.1fs");
+                    ImGui.beginDisabled(busy);
+                    if (ImGui.button(subClipTr("apply_path") + "##applyGrpPathBtn", -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
+                        float startT = model == null ? 0f : Math.max(0f, model.getCurrentTime());
+                        UUID created = com.director.ui.actor.group.ActorGroupSubClipService.applyGroupPath(
+                                model, group, groupPathLibrarySelectedId, startT, groupPathDuration[0], groupPathMode);
+                        if (created != null) {
+                            com.director.ui.timeline.render.ActorGroupTimelineFolders.selectGroupSubClip(
+                                    group.getGroupId(), created);
+                        }
+                    }
+                    ImGui.endDisabled();
+                }
+                ImGui.treePop();
+            }
+
+            // Direct Group LookAt authoring
+            if (ImGui.treeNode(subClipTr("add_lookat") + "##grpAddLookAtTree")) {
+                PropertyRow.field(subClipTr("lookat_mode"));
+                String lookLabel = switch (groupLookAtMode) {
+                    case CAMERA -> subClipTr("lookat_mode.camera");
+                    case ENTITY_UUID -> subClipTr("lookat_mode.actor");
+                    case WORLD_POINT -> subClipTr("lookat_mode.point");
+                };
+                if (ImGui.beginCombo("##grpLookAtModeCombo", lookLabel)) {
+                    if (ImGui.selectable(subClipTr("lookat_mode.camera"),
+                            groupLookAtMode == com.director.timeline.model.entity.EntityLookAtClip.TargetMode.CAMERA)) {
+                        groupLookAtMode = com.director.timeline.model.entity.EntityLookAtClip.TargetMode.CAMERA;
+                    }
+                    if (ImGui.selectable(subClipTr("lookat_mode.actor"),
+                            groupLookAtMode == com.director.timeline.model.entity.EntityLookAtClip.TargetMode.ENTITY_UUID)) {
+                        groupLookAtMode = com.director.timeline.model.entity.EntityLookAtClip.TargetMode.ENTITY_UUID;
+                    }
+                    if (ImGui.selectable(subClipTr("lookat_mode.point"),
+                            groupLookAtMode == com.director.timeline.model.entity.EntityLookAtClip.TargetMode.WORLD_POINT)) {
+                        groupLookAtMode = com.director.timeline.model.entity.EntityLookAtClip.TargetMode.WORLD_POINT;
+                    }
+                    ImGui.endCombo();
+                }
+                if (groupLookAtMode == com.director.timeline.model.entity.EntityLookAtClip.TargetMode.ENTITY_UUID) {
+                    var actors = ActorRegistryManager.getInstance().getAllActors();
+                    Actor selActor = groupLookAtTargetActorId == null && !actors.isEmpty() ? actors.getFirst()
+                            : actors.stream().filter(a -> a.getActorId().equals(groupLookAtTargetActorId)).findFirst()
+                            .orElse(actors.isEmpty() ? null : actors.getFirst());
+                    if (selActor != null) groupLookAtTargetActorId = selActor.getActorId();
+                    PropertyRow.field(subClipTr("lookat_actor"));
+                    if (ImGui.beginCombo("##grpLookAtActorCombo", selActor != null ? selActor.getName() : "-")) {
+                        for (Actor a : actors) {
+                            if (ImGui.selectable(a.getName() + "##grpLookAct_" + a.getActorId(),
+                                    a.getActorId().equals(groupLookAtTargetActorId))) {
+                                groupLookAtTargetActorId = a.getActorId();
+                            }
+                        }
+                        ImGui.endCombo();
+                    }
+                } else if (groupLookAtMode == com.director.timeline.model.entity.EntityLookAtClip.TargetMode.WORLD_POINT) {
+                    PropertyRow.field(subClipTr("lookat_point"));
+                    ImGui.dragFloat3("##grpLookAtPt", groupLookAtPoint, 0.25f);
+                }
+                PropertyRow.field(subClipTr("duration"));
+                ImGui.sliderFloat("##grpLookAtDur", groupLookAtDuration, 0.5f, 60.0f, "%.1fs");
+                ImGui.beginDisabled(busy);
+                if (ImGui.button(subClipTr("apply_lookat") + "##applyGrpLookAtBtn", -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
+                    float startT = model == null ? 0f : Math.max(0f, model.getCurrentTime());
+                    UUID created = com.director.ui.actor.group.ActorGroupSubClipService.applyGroupLookAt(
+                            model, group, groupLookAtMode,
+                            new org.joml.Vector3f(groupLookAtPoint[0], groupLookAtPoint[1], groupLookAtPoint[2]),
+                            groupLookAtTargetActorId, startT, groupLookAtDuration[0]);
+                    if (created != null) {
+                        com.director.ui.timeline.render.ActorGroupTimelineFolders.selectGroupSubClip(
+                                group.getGroupId(), created);
+                    }
+                }
+                ImGui.endDisabled();
+                ImGui.treePop();
+            }
+        } finally {
+            Card.end();
+        }
     }
 
     private final imgui.type.ImFloat groupTimeShiftDelta = new imgui.type.ImFloat(0f);

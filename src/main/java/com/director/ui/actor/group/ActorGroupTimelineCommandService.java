@@ -76,8 +76,10 @@ public final class ActorGroupTimelineCommandService {
                 .get(animationId).map(AnimationData::getName).orElse(animationId));
         List<ActorGroupEditCommand.Change> changes = new ArrayList<>();
         List<TimelineTrack> touchedTracks = new ArrayList<>();
+        UUID batchId = UUID.randomUUID();
         for (var placement : plan.placements()) {
             var clip = new EntityAnimationClip(name, placement.start(), placement.end());
+            clip.setGroupBatchId(batchId);
             clip.setAnimationId(animationId);
             clip.setSource(asset.isPresent() ? EntityAnimationClip.AnimationSource.CUSTOM : EntityAnimationClip.AnimationSource.BUILT_IN);
             clip.setLoop(loop);
@@ -334,6 +336,7 @@ public final class ActorGroupTimelineCommandService {
         var triggers = GROUP_CONTROLLER.applyDelayPolicy(group, ActorActionType.IDLE, 0);
         List<ActorGroupEditCommand.Change> changes = new ArrayList<>();
         List<TimelineTrack> touchedTracks = new ArrayList<>();
+        UUID batchId = UUID.randomUUID();
         for (UUID id : preview.eligible()) {
             var track = resolveTrack(model, id);
             touchedTracks.add(track);
@@ -352,6 +355,7 @@ public final class ActorGroupTimelineCommandService {
                 }
                 if (group.getFormationType() == ActorGroup.FormationType.FOLLOW_LEADER) offset = new Vector3f();
                 copy = copyRouteClip(source, delay, offset);
+                copy.setGroupBatchId(batchId);
                 if (atPlayhead) copy.setTimeRange(model.getCurrentTime() + delay,
                         model.getCurrentTime() + delay + source.getEndTime() - source.getStartTime());
             }
@@ -667,6 +671,7 @@ public final class ActorGroupTimelineCommandService {
 
         List<ActorGroupEditCommand.Change> changes = new ArrayList<>();
         List<TimelineTrack> touchedTracks = new ArrayList<>();
+        UUID batchId = UUID.randomUUID();
         String relationName = com.director.i18n.TimelinePropertyAdapterI18n.tr(
                 com.director.i18n.DirectorLang.Timeline.DefaultNames.ACTOR_RELATION);
         UUID previousChainedFollower = leaderId;
@@ -682,6 +687,7 @@ public final class ActorGroupTimelineCommandService {
             if (end - start < 0.1f - 1e-5f) continue;
 
             var rel = new com.director.timeline.model.entity.ActorRelationClip(relationName, start, end);
+            rel.setGroupBatchId(batchId);
             if (group.getFormationType() == ActorGroup.FormationType.FOLLOW_LEADER) {
                 // Chain each follower to the previous actor so the column bends smoothly around corners.
                 rel.setRelationType(com.director.timeline.model.entity.ActorRelationClip.RelationType.FOLLOW);
@@ -759,6 +765,7 @@ public final class ActorGroupTimelineCommandService {
 
         List<ActorGroupEditCommand.Change> changes = new ArrayList<>();
         List<TimelineTrack> touchedTracks = new ArrayList<>();
+        UUID batchId = UUID.randomUUID();
         for (UUID id : preview.eligible()) {
             var track = resolveTrack(model, id);
             if (track == null || track.getActorTrackPayload() == null) continue;
@@ -769,6 +776,7 @@ public final class ActorGroupTimelineCommandService {
             if (end - start < 0.05f - 1e-5f) continue;
 
             var clip = new com.director.timeline.model.entity.EntityActionClip(label, start, end);
+            clip.setGroupBatchId(batchId);
             clip.setActionType(com.director.timeline.model.entity.EntityActionClip.ActionType.ATTACH_PROP);
             var params = new java.util.LinkedHashMap<String, Object>();
             params.put("slot", slot.name());
