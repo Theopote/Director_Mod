@@ -96,4 +96,29 @@ class ActorProjectEditingTest {
         assertThrows(IllegalArgumentException.class, () -> ActorProjectEditing.updateGroup(model, registry, group, before, before.withSpacing(4)));
         assertEquals("Other", group.getName()); assertFalse(history.undo());
     }
+    @Test void removeMemberFromGroupRemovesTimelineTrackButKeepsActorInRegistry() {
+        var group = registry.createGroup("Squad");
+        var actor = registry.createActor("Member1", ActorType.PLAYER);
+        group.addActor(actor.getActorId());
+
+        var track = new TimelineTrack("Actor: Member1", TrackType.ACTOR);
+        var payload = new com.director.timeline.model.entity.ActorTrack("Member1");
+        payload.setActorRef(new ActorRef(actor.getActorId()));
+        track.setActorTrackPayload(payload);
+        model.addTrack(track);
+
+        ActorProjectEditing.removeMemberAndTimelineTracks(model, registry, group, actor.getActorId());
+
+        assertFalse(group.containsActor(actor.getActorId()), "Actor must be removed from group");
+        assertTrue(registry.contains(actor.getActorId()), "Actor must remain in project Actors panel");
+        assertFalse(model.getAllTracks().contains(track), "Standalone actor track must not remain on timeline");
+
+        assertTrue(history.undo());
+        assertTrue(group.containsActor(actor.getActorId()));
+        assertTrue(model.getAllTracks().contains(track));
+
+        assertTrue(history.redo());
+        assertFalse(group.containsActor(actor.getActorId()));
+        assertFalse(model.getAllTracks().contains(track));
+    }
 }

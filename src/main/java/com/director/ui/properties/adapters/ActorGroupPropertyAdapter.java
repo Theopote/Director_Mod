@@ -470,7 +470,7 @@ public final class ActorGroupPropertyAdapter implements IPropertyAdapter<ActorGr
             ImGui.sameLine();
             if (ImGui.smallButton(Icons.DELETE + "##removeGroupActor")) {
                 try {
-                    com.director.ui.actor.ActorProjectEditing.setMembership(model, registry, group, actorId, false);
+                    com.director.ui.actor.ActorProjectEditing.removeMemberAndTimelineTracks(model, registry, group, actorId);
                     error = "";
                     changed = true;
                 } catch (IllegalArgumentException failure) {
@@ -568,7 +568,7 @@ public final class ActorGroupPropertyAdapter implements IPropertyAdapter<ActorGr
                 }
                 if (remove) {
                     try {
-                        com.director.ui.actor.ActorProjectEditing.setMembership(model, registry, group, actorId, false);
+                        com.director.ui.actor.ActorProjectEditing.removeMemberAndTimelineTracks(model, registry, group, actorId);
                         error = "";
                         changed = true;
                     } catch (IllegalArgumentException failure) {

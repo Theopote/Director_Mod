@@ -56,6 +56,83 @@ public final class ActorProjectEditing {
         else members.remove(actorId);
         updateGroup(model,registry,group,before,before.withMembers(members));
     }
+
+    /**
+     * Removes {@code actorId} from {@code group} and also removes its timeline track(s) from {@code model}
+     * (unless {@code actorId} is still shared with another group), while keeping the {@link Actor} intact in
+     * the project's Actors panel ({@link ActorRegistry}). Atomic and fully undoable/redoable.
+     */
+    public static void removeMemberAndTimelineTracks(TimelineModel model, ActorRegistry registry, ActorGroup group, UUID actorId) {
+        editing(model, registry);
+        requireGroup(registry, group);
+        if (actorId == null || !group.containsActor(actorId)) return;
+
+        var before = GroupState.capture(group);
+        var nextMembers = new ArrayList<>(before.members());
+        nextMembers.remove(actorId);
+        var after = before.withMembers(nextMembers);
+
+        boolean sharedWithOtherGroup = sharedActorIdsOutside(registry, group).contains(actorId);
+        List<com.director.timeline.model.TimelineTrack> tracksToRemove = new ArrayList<>();
+        Set<com.director.timeline.model.TimelineTrack> removedTrackSet = Collections.newSetFromMap(new IdentityHashMap<>());
+        if (model != null && !sharedWithOtherGroup) {
+            for (var track : model.getAllTracks()) {
+                var payload = track != null ? track.getActorTrackPayload() : null;
+                if (payload != null && payload.getActorRef() != null
+                        && actorId.equals(payload.getActorRef().getActorId())) {
+                    if (track.isLocked()) {
+                        throw new IllegalArgumentException("成员轨道已锁定（" + track.getName() + "），无法从组中移出");
+                    }
+                    tracksToRemove.add(track);
+                    removedTrackSet.add(track);
+                }
+            }
+        }
+        if (tracksToRemove.isEmpty()) {
+            updateGroup(model, registry, group, before, after);
+            return;
+        }
+        TimelineCommandBridge.execute(new StateChangeCommand(model, "Remove actor from group", () -> {
+            applyGroup(registry, group, after, before);
+            if (model != null) {
+                for (var track : tracksToRemove) {
+                    if (!model.getAllTracks().contains(track)) {
+                        model.addTrack(track);
+                    }
+                }
+                model.invalidateActorEditContext();
+            }
+        }, () -> {
+            for (var track : tracksToRemove) {
+                if (track.isLocked()) {
+                    throw new IllegalArgumentException("成员轨道已锁定（" + track.getName() + "），无法从组中移出");
+                }
+            }
+            applyGroup(registry, group, before, after);
+            if (model != null) {
+                var currentSel = model.getSelectedItems();
+                if (!currentSel.isEmpty()) {
+                    List<Object> keep = new ArrayList<>();
+                    boolean pruned = false;
+                    for (Object item : currentSel) {
+                        boolean owned = removedTrackSet.contains(item)
+                                || (item instanceof com.director.timeline.model.TimelineClip clip
+                                && removedTrackSet.contains(clip.getParentTrack()));
+                        if (owned) pruned = true;
+                        else keep.add(item);
+                    }
+                    if (pruned) {
+                        model.clearSelection();
+                        for (Object item : keep) model.selectItem(item, true);
+                    }
+                }
+                for (var track : tracksToRemove) {
+                    model.removeTrack(track);
+                }
+                model.invalidateActorEditContext();
+            }
+        }));
+    }
     public static void addMembers(TimelineModel model, ActorRegistry registry, ActorGroup group, List<UUID> actorIds) {
         editing(model, registry); requireGroup(registry, group);
         var before = GroupState.capture(group);
