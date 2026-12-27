@@ -60,8 +60,8 @@ public final class RuntimeProp {
     /** 局部旋转（相对于槽位，度） */
     private final Vector3f localRotation = new Vector3f(0, 0, 0);
 
-    /** 渲染对象（未来扩展） */
-    private final ActorPropPreviewVisual visual = new ActorPropPreviewVisual();
+    /** 渲染对象（可在同视觉资源参数编辑时无闪烁移交，避免重建 DisplayEntity） */
+    private ActorPropPreviewVisual visual = new ActorPropPreviewVisual();
 
     /** 世界位置（用于投掷时的独立位置） */
     private Vec3d worldPosition = null;
@@ -114,6 +114,22 @@ public final class RuntimeProp {
 
     ActorPropPreviewVisual visual() {
         return visual;
+    }
+
+    /**
+     * Detaches this prop's live visual so a replacement {@link RuntimeProp} for the same visual
+     * resource can adopt its {@code DisplayEntity} without discard/recreate flicker.
+     */
+    ActorPropPreviewVisual detachVisualForReuse() {
+        ActorPropPreviewVisual handoff = this.visual;
+        this.visual = new ActorPropPreviewVisual();
+        return handoff;
+    }
+
+    void adoptVisual(ActorPropPreviewVisual reused) {
+        if (reused == null || reused == this.visual) return;
+        this.visual.dispose();
+        this.visual = reused;
     }
 
     public ActorPropSlot getSlot() {

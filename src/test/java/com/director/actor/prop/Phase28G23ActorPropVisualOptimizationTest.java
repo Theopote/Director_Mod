@@ -342,7 +342,12 @@ class Phase28G23ActorPropVisualOptimizationTest {
             assertNotNull(initialProp);
             assertEquals(1.0f, initialProp.getVisualScale(), 1e-6f);
 
-            // Edit scale via Undoable session -> updates visualScale cleanly; unchanged re-sync reuses instance
+            // Edit scale via Undoable session -> updates visualScale cleanly AND transfers live visual without discard/recreate flicker!
+            initialProp.adoptVisual(visual);
+            visual.syncInternal(worldA, initialProp.getDescriptor(), new Matrix4f().translate(1f, 2f, 3f), true, 1.0f, "FIXED", ActorPropSlot.MAIN_HAND);
+            int createsBeforeEdit = backend.createCalls;
+            int discardsBeforeEdit = backend.discardCalls;
+
             var session = new ActorClipPropertyEditSession(model, clip);
             ((EntityActionClip) session.draft()).setParam("propScale", 2.0f);
             assertTrue(session.commit());
@@ -350,6 +355,10 @@ class Phase28G23ActorPropVisualOptimizationTest {
             runtime.sync(snap2);
             RuntimeProp afterEdit = runtime.getProp(ActorPropSlot.MAIN_HAND);
             assertEquals(2.0f, afterEdit.getVisualScale(), 1e-6f);
+            assertSame(visual, afterEdit.visual(), "Same visual resource edit must transfer live visual without flicker");
+            assertEquals(createsBeforeEdit, backend.createCalls, "Parameter edit must not recreate DisplayEntity");
+            assertEquals(discardsBeforeEdit, backend.discardCalls, "Parameter edit must not discard DisplayEntity");
+            assertTrue(ActorPerformanceMetrics.get().displayEntityReusedCount.get() >= 1);
             runtime.sync(snap2);
             assertSame(afterEdit, runtime.getProp(ActorPropSlot.MAIN_HAND), "Unchanged sync must preserve RuntimeProp instance");
 

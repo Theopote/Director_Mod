@@ -93,7 +93,9 @@ public final class ActorPropPreviewVisual {
 
                 @Override
                 public void setPosition(DisplayEntity entity, float x, float y, float z) {
-                    entity.setPosition(x, y, z);
+                    // Snap both current and previous-tick coordinates so newly spawned or live-dragged
+                    // props never flash from (0,0,0) or jitter against 20-TPS tickDelta interpolation.
+                    entity.refreshPositionAndAngles(x, y, z, 0f, 0f);
                 }
 
                 @Override

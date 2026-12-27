@@ -75,7 +75,15 @@ public final class ActorPropRuntime {
             if (existing != null && att.equals(prevAtt) && prevRev != null && prevRev == propRev) {
                 continue;
             }
-            attach(slot, att.create(slot));
+            RuntimeProp replacement = att.create(slot);
+            if (existing != null && sameVisualResource(existing.getDescriptor(), replacement.getDescriptor())) {
+                boolean hadLive = existing.visual().hasLiveEntity();
+                replacement.adoptVisual(existing.detachVisualForReuse());
+                if (hadLive && com.director.actor.runtime.ActorPerformanceMetrics.get().isEnabled()) {
+                    com.director.actor.runtime.ActorPerformanceMetrics.get().displayEntityReusedCount.incrementAndGet();
+                }
+            }
+            attach(slot, replacement);
             sampledHeldPropRevisions.put(slot, propRev);
         }
         sampledHeld = snapshot.held();
@@ -112,6 +120,13 @@ public final class ActorPropRuntime {
             }
         }
     }
+    private static boolean sameVisualResource(PropDescriptor a, PropDescriptor b) {
+        if (a == null || b == null) return false;
+        return Objects.equals(a.getId(), b.getId())
+                && a.getVisualType() == b.getVisualType()
+                && Objects.equals(a.getBlockStateId(), b.getBlockStateId());
+    }
+
     public Collection<RuntimeProp> getTimelineProjectiles() {
         return Collections.unmodifiableCollection(sampledFlights.values());
     }
