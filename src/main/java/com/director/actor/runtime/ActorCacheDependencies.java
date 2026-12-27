@@ -253,7 +253,42 @@ public final class ActorCacheDependencies {
             // Safe fallback for unbound standalone callers that did not supply a scene track resolver.
             return ActorTrack.globalSamplingRevision();
         }
-        Set<UUID> visited = new HashSet<>();
+        if (deps.targetActorIds().size() == 1) {
+            UUID targetId = deps.targetActorIds().get(0);
+            UUID selfId = track != null ? track.getActorId() : null;
+            if (targetId.equals(selfId)) {
+                return mix(mix(113L, targetId.getMostSignificantBits() ^ targetId.getLeastSignificantBits()), CYCLE_SENTINEL);
+            }
+            Collection<ActorTrack> active = relatedTracks.activeTracksFor(targetId);
+            if (active == null || active.isEmpty()) {
+                return mix(mix(113L, targetId.getMostSignificantBits() ^ targetId.getLeastSignificantBits()), MISSING_TARGET_SENTINEL);
+            }
+            // Fast path for single-hop relation with no transitive children: zero HashSet allocation.
+            boolean hasNested = false;
+            for (ActorTrack targetTrack : active) {
+                if (targetTrack != null && targetTrack.isEnabled() && !of(targetTrack).targetActorIds().isEmpty()) {
+                    hasNested = true;
+                    break;
+                }
+            }
+            if (!hasNested) {
+                long h = mix(113L, targetId.getMostSignificantBits() ^ targetId.getLeastSignificantBits());
+                int appearance = appearanceLookup != null ? appearanceLookup.apply(targetId) : 0;
+                h = mix(h, appearance);
+                for (ActorTrack targetTrack : active) {
+                    if (targetTrack == null || !targetTrack.isEnabled()) continue;
+                    TrackDeps tDeps = of(targetTrack);
+                    h = mix(h, targetTrack.samplingRevision());
+                    h = mix(h, animationAssetSignature(tDeps));
+                    h = mix(h, builtinAnimationSignature(tDeps));
+                    h = mix(h, pathSignature(tDeps));
+                    h = mix(h, customRigSignature(targetTrack, registry));
+                    h = mix(h, ActorEventSources.clockStyle(targetTrack, registry));
+                }
+                return h;
+            }
+        }
+        Set<UUID> visited = new HashSet<>(4);
         UUID selfId = track != null ? track.getActorId() : null;
         if (selfId != null) visited.add(selfId);
         return traverseRelated(deps.targetActorIds(), registry, relatedTracks, appearanceLookup, visited, 113L);

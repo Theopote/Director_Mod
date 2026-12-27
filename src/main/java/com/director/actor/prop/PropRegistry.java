@@ -39,19 +39,21 @@ public final class PropRegistry {
     }
 
     /**
-     * Monotonic per-prop revision (Phase 2.8-G.2.2).
-     * Normalizes short vs {@code minecraft:} ids so editing {@code stone} invalidates {@code minecraft:stone}.
+     * Monotonic per-prop revision (Phase 2.8-G.2.2 / G.2.3).
+     * Zero-allocation hot path: {@code register()} pre-populates canonical aliases only for the
+     * {@code minecraft} namespace so custom namespaces (e.g. {@code mod:stone}) never collide with
+     * {@code stone} / {@code minecraft:stone}.
      */
     public long revisionOf(String propId) {
         if (propId == null || propId.isBlank()) return 0L;
         String key = propId.trim();
-        long rev = entryRevisions.getOrDefault(key, 0L);
-        Identifier parsed = parseId(key);
-        if (parsed != null) {
-            rev = Math.max(rev, entryRevisions.getOrDefault(parsed.getPath(), 0L));
-            rev = Math.max(rev, entryRevisions.getOrDefault(parsed.toString(), 0L));
+        Long direct = entryRevisions.get(key);
+        if (direct != null) return direct;
+        if (key.startsWith("minecraft:")) {
+            Long shortRev = entryRevisions.get(key.substring("minecraft:".length()));
+            if (shortRev != null) return shortRev;
         }
-        return rev;
+        return 0L;
     }
 
     private PropRegistry() {
@@ -69,7 +71,7 @@ public final class PropRegistry {
         long seq = ENTRY_SEQUENCE.incrementAndGet();
         entryRevisions.put(key, seq);
         Identifier parsed = parseId(key);
-        if (parsed != null) {
+        if (parsed != null && "minecraft".equals(parsed.getNamespace())) {
             entryRevisions.put(parsed.getPath(), seq);
             entryRevisions.put(parsed.toString(), seq);
         }

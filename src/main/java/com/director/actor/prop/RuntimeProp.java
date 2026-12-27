@@ -35,8 +35,8 @@ public final class RuntimeProp {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(RuntimeProp.class);
 
-    /** 道具描述符 */
-    private final PropDescriptor descriptor;
+    /** 道具描述符（当 PropRegistry 同 ID 资源更新时可同步刷新） */
+    private PropDescriptor descriptor;
 
     /** 槽位 */
     private ActorPropSlot slot;
@@ -92,6 +92,28 @@ public final class RuntimeProp {
 
     public PropDescriptor getDescriptor() {
         return descriptor;
+    }
+
+    /**
+     * In-place update for same-slot prop parameter edits or descriptor refreshes (Phase 2.8-G.2.3),
+     * preserving the owned {@link ActorPropPreviewVisual} and its DisplayEntity when visual resource
+     * identity is unchanged.
+     */
+    void applyAttachment(PropDescriptor nextDescriptor, ActorPropSlot nextSlot,
+                         ActorPropTimelineSampler.Attachment attachment) {
+        if (nextDescriptor != null) {
+            this.descriptor = nextDescriptor;
+        }
+        this.slot = nextSlot;
+        setLocalOffset(attachment.x(), attachment.y(), attachment.z());
+        setLocalRotation(attachment.rx(), attachment.ry(), attachment.rz());
+        setVisualScale(attachment.scale());
+        setItemPose(attachment.itemPose());
+        setGripEnabled(attachment.grip().enabled());
+    }
+
+    ActorPropPreviewVisual visual() {
+        return visual;
     }
 
     public ActorPropSlot getSlot() {

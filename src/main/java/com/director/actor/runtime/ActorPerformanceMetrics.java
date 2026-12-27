@@ -56,10 +56,19 @@ public final class ActorPerformanceMetrics {
     public final AtomicLong propEventsReplayedCount = new AtomicLong();
     public final AtomicLong propCacheInvalidations = new AtomicLong();
 
-    // Visual sync & DisplayEntity lifecycle
+    // Visual sync & DisplayEntity lifecycle (Phase 2.8-G.2.3)
     public final AtomicLong propVisualSyncCount = new AtomicLong();
+    public final AtomicLong propVisualSyncAttemptCount = new AtomicLong();
+    public final AtomicLong propVisualNoopCount = new AtomicLong();
+    public final AtomicLong propVisualPositionUpdateCount = new AtomicLong();
+    public final AtomicLong propVisualTransformUpdateCount = new AtomicLong();
+    public final AtomicLong propVisualItemContextUpdateCount = new AtomicLong();
+    public final AtomicLong propVisualResourceRebuildCount = new AtomicLong();
+    public final AtomicLong propVisualVisibilityChangeCount = new AtomicLong();
+    public final AtomicLong propVisualSyncNanos = new AtomicLong();
     public final AtomicLong displayEntityCreatedCount = new AtomicLong();
     public final AtomicLong displayEntityDiscardedCount = new AtomicLong();
+    public final AtomicLong displayEntityReusedCount = new AtomicLong();
 
     // Cache hits, misses & invalidations
     public final AtomicLong clipCacheHits = new AtomicLong();
@@ -132,8 +141,17 @@ public final class ActorPerformanceMetrics {
         propEventsReplayedCount.set(0);
         propCacheInvalidations.set(0);
         propVisualSyncCount.set(0);
+        propVisualSyncAttemptCount.set(0);
+        propVisualNoopCount.set(0);
+        propVisualPositionUpdateCount.set(0);
+        propVisualTransformUpdateCount.set(0);
+        propVisualItemContextUpdateCount.set(0);
+        propVisualResourceRebuildCount.set(0);
+        propVisualVisibilityChangeCount.set(0);
+        propVisualSyncNanos.set(0);
         displayEntityCreatedCount.set(0);
         displayEntityDiscardedCount.set(0);
+        displayEntityReusedCount.set(0);
         clipCacheHits.set(0);
         clipCacheMisses.set(0);
         clipCacheInvalidations.set(0);
@@ -160,7 +178,7 @@ public final class ActorPerformanceMetrics {
                 "ActorPerf[actors=%d/%d, props=%d, frames=%d (avg=%.3fms max=%.3fms), "
                         + "pose=%d (%.2fms, histRebuild=%d), path=%d (%.2fms), rel=%d (%.2fms), "
                         + "prop(eval=%d %.2fms, compile=%d/%d, spawnIdx=%d, inc=%d, full=%d, cpHit=%d, histQ=%d, exec=%d, inv=%d), "
-                        + "propVisualSync=%d (created=%d, discarded=%d), "
+                        + "propVisualSync=%d (attempt=%d, noop=%d, pos=%d, xform=%d, ctx=%d, rebuild=%d, vis=%d, %.2fms, created=%d, discarded=%d, reused=%d), "
                         + "cache(clip=%d/%d inv=%d, pose=%d/%d inv=%d, prop=%d/%d)]",
                 activeActorCount.get(), actorTrackCount.get(), activePropCount.get(),
                 frames, avgFrameMs, maxFrameMs,
@@ -172,7 +190,11 @@ public final class ActorPerformanceMetrics {
                 propSpawnIndexRebuildCount.get(), propIncrementalAdvanceCount.get(),
                 propFullRebuildCount.get(), propCheckpointHits.get(),
                 propHistoricalQueryCount.get(), propEventsExecutedCount.get(), propCacheInvalidations.get(),
-                propVisualSyncCount.get(), displayEntityCreatedCount.get(), displayEntityDiscardedCount.get(),
+                propVisualSyncCount.get(), propVisualSyncAttemptCount.get(), propVisualNoopCount.get(),
+                propVisualPositionUpdateCount.get(), propVisualTransformUpdateCount.get(),
+                propVisualItemContextUpdateCount.get(), propVisualResourceRebuildCount.get(),
+                propVisualVisibilityChangeCount.get(), propVisualSyncNanos.get() / 1_000_000.0,
+                displayEntityCreatedCount.get(), displayEntityDiscardedCount.get(), displayEntityReusedCount.get(),
                 clipCacheHits.get(), clipCacheMisses.get(), clipCacheInvalidations.get(),
                 poseCacheHits.get(), poseCacheMisses.get(), poseCacheInvalidations.get(),
                 propCacheHits.get(), propCacheMisses.get());

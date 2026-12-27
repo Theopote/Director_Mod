@@ -41,31 +41,75 @@ public final class ActorPropRuntime {
     /** 关联的 PreviewActorEntity（用于更新 Transform） */
     private Entity actorEntity;
     private Map<ActorPropSlot,ActorPropTimelineSampler.Attachment> sampledHeld = Map.of();
+    private final Map<ActorPropSlot, Long> sampledHeldPropRevisions = new EnumMap<>(ActorPropSlot.class);
     private final Map<String,RuntimeProp> sampledFlights = new HashMap<>();
     private final Map<String,ActorPropTimelineSampler.Attachment> flightAttachments = new HashMap<>();
+    private final Map<String, Long> flightPropRevisions = new HashMap<>();
 
-    /** Reconcile sampled state without recreating unchanged held props on each frame. */
+    /**
+     * Reconcile sampled state without recreating unchanged held props on each frame.
+     *
+     * <p>Phase 2.8-G.2.3:
+     * <ul>
+     *   <li>Tracks {@link PropRegistry#revisionOf(String)} so descriptor replacements for the same
+     *       {@code propId} propagate immediately into {@link RuntimeProp}.</li>
+     *   <li>Reuses the existing {@link RuntimeProp} (and its owned {@link ActorPropPreviewVisual}) in-place
+     *       when the same {@code propId} remains in the same slot with updated offset/rotation/scale/pose/grip.</li>
+     * </ul>
+     */
     public void sync(ActorPropTimelineSampler.Snapshot snapshot) {
-        for (var slot : new ArrayList<>(props.keySet())) if (!snapshot.held().containsKey(slot)) detach(slot);
+        for (var slot : new ArrayList<>(props.keySet())) {
+            if (!snapshot.held().containsKey(slot)) {
+                detach(slot);
+                sampledHeldPropRevisions.remove(slot);
+            }
+        }
+        var registry = PropRegistry.getInstance();
         for (var entry : snapshot.held().entrySet()) {
-            if (!entry.getValue().equals(sampledHeld.get(entry.getKey())) || !props.containsKey(entry.getKey()))
-                attach(entry.getKey(),entry.getValue().create(entry.getKey()));
+            ActorPropSlot slot = entry.getKey();
+            ActorPropTimelineSampler.Attachment att = entry.getValue();
+            long propRev = registry.revisionOf(att.propId());
+            ActorPropTimelineSampler.Attachment prevAtt = sampledHeld.get(slot);
+            Long prevRev = sampledHeldPropRevisions.get(slot);
+            RuntimeProp existing = props.get(slot);
+            if (existing != null && att.equals(prevAtt) && prevRev != null && prevRev == propRev) {
+                continue;
+            }
+            attach(slot, att.create(slot));
+            sampledHeldPropRevisions.put(slot, propRev);
         }
         sampledHeld = snapshot.held();
+
         var active = new HashSet<String>();
         for (var flight : snapshot.flights()) {
             active.add(flight.id());
             var prop = sampledFlights.get(flight.id());
-            if (prop == null || !flight.attachment().equals(flightAttachments.get(flight.id()))) {
-                if (prop != null) prop.dispose();
-                prop = flight.attachment().create(flight.slot()); sampledFlights.put(flight.id(),prop);
-                flightAttachments.put(flight.id(),flight.attachment());
+            long propRev = registry.revisionOf(flight.attachment().propId());
+            Long prevRev = flightPropRevisions.get(flight.id());
+            boolean changed = prop == null
+                    || !flight.attachment().equals(flightAttachments.get(flight.id()))
+                    || prevRev == null || prevRev != propRev;
+            if (changed) {
+                if (prop != null && flight.attachment().propId().equals(prop.getDescriptor().getId())) {
+                    var freshDesc = registry.get(flight.attachment().propId()).orElse(prop.getDescriptor());
+                    prop.applyAttachment(freshDesc, flight.slot(), flight.attachment());
+                } else {
+                    if (prop != null) prop.dispose();
+                    prop = flight.attachment().create(flight.slot());
+                    sampledFlights.put(flight.id(), prop);
+                }
+                flightAttachments.put(flight.id(), flight.attachment());
+                flightPropRevisions.put(flight.id(), propRev);
             }
             prop.setSlot(flight.slot());
             prop.setWorldMatrix(flight.transform());
         }
-        for (var id : new ArrayList<>(sampledFlights.keySet())) if (!active.contains(id)) {
-            sampledFlights.remove(id).dispose(); flightAttachments.remove(id);
+        for (var id : new ArrayList<>(sampledFlights.keySet())) {
+            if (!active.contains(id)) {
+                sampledFlights.remove(id).dispose();
+                flightAttachments.remove(id);
+                flightPropRevisions.remove(id);
+            }
         }
     }
     public Collection<RuntimeProp> getTimelineProjectiles() {
@@ -215,7 +259,11 @@ public final class ActorPropRuntime {
     public void dispose() {
         detachAll();
         sampledHeld = Map.of();
-        sampledFlights.values().forEach(RuntimeProp::dispose); sampledFlights.clear(); flightAttachments.clear();
+        sampledHeldPropRevisions.clear();
+        sampledFlights.values().forEach(RuntimeProp::dispose);
+        sampledFlights.clear();
+        flightAttachments.clear();
+        flightPropRevisions.clear();
         actorEntity = null;
     }
 }
