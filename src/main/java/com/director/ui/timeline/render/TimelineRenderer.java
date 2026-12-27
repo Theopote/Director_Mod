@@ -1376,7 +1376,7 @@ public class TimelineRenderer {
                 }
                 if (actorGroupFolders.isCompoundGroupAnchor(track)) {
                     actorGroupFolders.renderCompoundGroupRow(
-                            drawList, model, math, track, winX, contentX, contentW, trackY, headerHeight);
+                            drawList, model, math, track, winX, contentX, contentW, trackY, TRACK_HEIGHT);
                     continue;
                 }
                 
