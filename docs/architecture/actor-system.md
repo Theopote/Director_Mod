@@ -2,7 +2,7 @@
 
 > **模块**：Phase 2.8 演员创作与运行时系统  
 > **适用基线**：Minecraft 1.21.10 / Fabric Loader 0.18.4 / Fabric API 0.138.4+1.21.10  
-> **状态**：Phase 2.8-G.3.5 冻结候选基线
+> **状态**：Phase 2.8 正式冻结（`PASS / FROZEN`，冻结代码基线 `ed7c45761c9fcc1ad964f29741ea8cfc878e3dca`）
 
 ---
 
