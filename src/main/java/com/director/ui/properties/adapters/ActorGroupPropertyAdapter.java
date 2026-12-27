@@ -323,21 +323,23 @@ public final class ActorGroupPropertyAdapter implements IPropertyAdapter<ActorGr
                 if (ImGui.treeNodeEx(membersHeader + "##groupMembersTree_" + group.getGroupId(), treeFlags)) {
                     // View mode switcher: List | Cards
                     float[] accent = UITheme.toFloatArrayPublic(UITheme.Semantic.INFO);
-                    if (!memberCardView) {
+                    boolean wasListView = !memberCardView;
+                    if (wasListView) {
                         ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, accent[0], accent[1], accent[2], 0.85f);
                     }
                     if (ImGui.smallButton(memberText("view_list") + "##grpViewList")) {
                         memberCardView = false;
                     }
-                    if (!memberCardView) ImGui.popStyleColor();
+                    if (wasListView) ImGui.popStyleColor();
                     ImGui.sameLine();
-                    if (memberCardView) {
+                    boolean wasCardView = !wasListView;
+                    if (wasCardView) {
                         ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, accent[0], accent[1], accent[2], 0.85f);
                     }
                     if (ImGui.smallButton(memberText("view_cards") + "##grpViewCards")) {
                         memberCardView = true;
                     }
-                    if (memberCardView) ImGui.popStyleColor();
+                    if (wasCardView) ImGui.popStyleColor();
 
                     if (members.isEmpty()) {
                         ImGui.textDisabled(memberText("empty"));
