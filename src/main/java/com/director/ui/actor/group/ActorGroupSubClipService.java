@@ -189,6 +189,27 @@ public final class ActorGroupSubClipService {
         return new float[]{s, e};
     }
 
+    /**
+     * Computes the merged {@code [minSpawnStart, maxSpawnEnd]} across all {@link EntitySpawnClip}s
+     * of {@code group}'s member tracks, or {@code null} if no spawn clips exist.
+     */
+    public static float[] computeGroupSpawnBounds(TimelineModel model, ActorGroup group) {
+        if (model == null || group == null) return null;
+        float minS = Float.POSITIVE_INFINITY;
+        float maxE = Float.NEGATIVE_INFINITY;
+        for (TimelineTrack track : ActorGroupTimelineCommandService.getInstance().resolveGroupTracks(model, group)) {
+            ActorTrack payload = track.getActorTrackPayload();
+            if (payload == null) continue;
+            for (EntityClip clip : payload.getClips()) {
+                if (clip instanceof EntitySpawnClip) {
+                    if (Float.isFinite(clip.getStartTime())) minS = Math.min(minS, clip.getStartTime());
+                    if (Float.isFinite(clip.getEndTime())) maxE = Math.max(maxE, clip.getEndTime());
+                }
+            }
+        }
+        return (Float.isFinite(minS) && Float.isFinite(maxE) && maxE > minS) ? new float[]{minS, maxE} : null;
+    }
+
     /** Returns the distinct present {@link SubClipKind}s for {@code group} in canonical display order. */
     public static Map<SubClipKind, List<GroupSubClip>> groupSubClipsByKind(TimelineModel model, ActorGroup group) {
         Map<SubClipKind, List<GroupSubClip>> grouped = new EnumMap<>(SubClipKind.class);
@@ -216,8 +237,18 @@ public final class ActorGroupSubClipService {
                 || !Float.isFinite(duration) || duration < MIN_SUB_CLIP_DURATION) {
             return null;
         }
+        float[] spawnBounds = computeGroupSpawnBounds(model, group);
+        if (spawnBounds != null) {
+            startTime = Math.clamp(startTime, spawnBounds[0], Math.max(spawnBounds[0], spawnBounds[1] - MIN_SUB_CLIP_DURATION));
+            duration = Math.min(duration, spawnBounds[1] - startTime);
+            if (duration < MIN_SUB_CLIP_DURATION - 1e-4f) return null;
+        }
         float[] slot = resolveNonOverlappingRange(model, group, SubClipKind.ROUTE, startTime, duration);
         if (slot == null) return null;
+        if (spawnBounds != null && slot[1] > spawnBounds[1]) {
+            slot[1] = spawnBounds[1];
+            if (slot[1] - slot[0] < MIN_SUB_CLIP_DURATION - 1e-4f) return null;
+        }
         startTime = slot[0];
         duration = slot[1] - slot[0];
         ActorPathDefinition path = ActorPathLibraryManager.getInstance().getAll().stream()
@@ -331,8 +362,18 @@ public final class ActorGroupSubClipService {
                 || !Float.isFinite(duration) || duration < MIN_SUB_CLIP_DURATION) {
             return null;
         }
+        float[] spawnBounds = computeGroupSpawnBounds(model, group);
+        if (spawnBounds != null) {
+            startTime = Math.clamp(startTime, spawnBounds[0], Math.max(spawnBounds[0], spawnBounds[1] - MIN_SUB_CLIP_DURATION));
+            duration = Math.min(duration, spawnBounds[1] - startTime);
+            if (duration < MIN_SUB_CLIP_DURATION - 1e-4f) return null;
+        }
         float[] slot = resolveNonOverlappingRange(model, group, SubClipKind.LOOK_AT, startTime, duration);
         if (slot == null) return null;
+        if (spawnBounds != null && slot[1] > spawnBounds[1]) {
+            slot[1] = spawnBounds[1];
+            if (slot[1] - slot[0] < MIN_SUB_CLIP_DURATION - 1e-4f) return null;
+        }
         startTime = slot[0];
         duration = slot[1] - slot[0];
         var service = ActorGroupTimelineCommandService.getInstance();
@@ -384,9 +425,13 @@ public final class ActorGroupSubClipService {
             return false;
         }
         if (sub.hasLockedTrack()) return false;
-        float clampedDelta = Math.max(-sub.startTime(), deltaTime);
-        if (Math.abs(clampedDelta) < 1e-4f) return false;
         ActorGroup group = com.director.actor.ActorRegistryManager.getInstance().getGroup(sub.groupId()).orElse(null);
+        float[] spawnBounds = computeGroupSpawnBounds(model, group);
+        float minDelta = spawnBounds != null ? (spawnBounds[0] - sub.startTime()) : -sub.startTime();
+        float maxDelta = spawnBounds != null ? (spawnBounds[1] - sub.endTime()) : Float.POSITIVE_INFINITY;
+        if (minDelta > maxDelta) return false;
+        float clampedDelta = Math.clamp(deltaTime, minDelta, maxDelta);
+        if (Math.abs(clampedDelta) < 1e-4f) return false;
         if (group != null && overlapsSameKind(model, group, sub.kind(),
                 sub.startTime() + clampedDelta, sub.endTime() + clampedDelta, sub.batchId())) {
             return false;
@@ -419,8 +464,14 @@ public final class ActorGroupSubClipService {
         }
         if (sub.hasLockedTrack()) return false;
         ActorGroup group = com.director.actor.ActorRegistryManager.getInstance().getGroup(sub.groupId()).orElse(null);
-        float candidateStart = Math.max(0f, sub.startTime() + deltaStart);
-        float candidateEnd = Math.max(candidateStart + MIN_SUB_CLIP_DURATION, sub.endTime() + deltaEnd);
+        float[] spawnBounds = computeGroupSpawnBounds(model, group);
+        float minStartBound = spawnBounds != null ? spawnBounds[0] : 0f;
+        float maxEndBound = spawnBounds != null ? spawnBounds[1] : Float.POSITIVE_INFINITY;
+        float effectiveDeltaStart = Math.max(minStartBound - sub.startTime(), deltaStart);
+        float effectiveDeltaEnd = Math.min(maxEndBound - sub.endTime(), deltaEnd);
+        float candidateStart = Math.max(minStartBound, sub.startTime() + effectiveDeltaStart);
+        float candidateEnd = Math.min(maxEndBound, Math.max(candidateStart + MIN_SUB_CLIP_DURATION, sub.endTime() + effectiveDeltaEnd));
+        if (candidateEnd - candidateStart < MIN_SUB_CLIP_DURATION - 1e-4f) return false;
         if (group != null && overlapsSameKind(model, group, sub.kind(), candidateStart, candidateEnd, sub.batchId())) {
             return false;
         }
@@ -431,8 +482,8 @@ public final class ActorGroupSubClipService {
             EntityClip clip = lc.clip();
             float oldS = clip.getStartTime();
             float oldE = clip.getEndTime();
-            float newS = Math.max(0f, oldS + deltaStart);
-            float newE = Math.max(newS + MIN_SUB_CLIP_DURATION, oldE + deltaEnd);
+            float newS = Math.clamp(oldS + effectiveDeltaStart, minStartBound, maxEndBound - MIN_SUB_CLIP_DURATION);
+            float newE = Math.clamp(oldE + effectiveDeltaEnd, newS + MIN_SUB_CLIP_DURATION, maxEndBound);
             if (Math.abs(newS - oldS) < 1e-4f && Math.abs(newE - oldE) < 1e-4f) continue;
             touched.add(lc.track());
             changes.add(new ActorGroupEditCommand.Change(

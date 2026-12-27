@@ -648,13 +648,14 @@ public final class ActorGroupTimelineFolders {
 
         // 4. Expanded Group Sub-Clip Lanes (one lane per SubClipKind, matching single-actor behavior rows)
         if (subExpanded) {
+            float[] spawnBounds = ActorGroupSubClipService.computeGroupSpawnBounds(model, group);
             float subY = trackY + rowHeight;
             var entries = new ArrayList<>(subClipsByKind.entrySet());
             for (int i = 0; i < entries.size(); i++) {
                 var entry = entries.get(i);
                 boolean isLast = (i == entries.size() - 1);
                 renderGroupSubClipKindLane(drawList, math, group, entry.getKey(), entry.getValue(),
-                        winX, contentX, rightX, subY, SUB_LANE_HEIGHT, isLast);
+                        spawnBounds, winX, contentX, rightX, subY, SUB_LANE_HEIGHT, isLast);
                 subY += SUB_LANE_HEIGHT;
             }
         }
@@ -666,6 +667,7 @@ public final class ActorGroupTimelineFolders {
             ActorGroup group,
             ActorGroupSubClipService.SubClipKind kind,
             List<ActorGroupSubClipService.GroupSubClip> clipsOnLane,
+            float[] spawnBounds,
             float winX, float contentX, float rightX,
             float laneY, float laneH, boolean isLastLane
     ) {
@@ -702,16 +704,20 @@ public final class ActorGroupTimelineFolders {
             float previewEnd = sub.endTime();
             if (activeDrag != null && sub.batchId().equals(activeDrag.subClipBatchId())) {
                 float deltaSec = math.pixelsToTime(ImGui.getMousePosX() - activeDrag.startMouseX());
+                float minBound = spawnBounds != null ? spawnBounds[0] : 0f;
+                float maxBound = spawnBounds != null ? spawnBounds[1] : Float.POSITIVE_INFINITY;
                 if (activeDrag.mode() == DragMode.SUB_SHIFT) {
-                    float clamped = Math.max(-sub.startTime(), deltaSec);
+                    float minDelta = minBound - sub.startTime();
+                    float maxDelta = maxBound - sub.endTime();
+                    float clamped = minDelta <= maxDelta ? Math.clamp(deltaSec, minDelta, maxDelta) : 0f;
                     previewStart = sub.startTime() + clamped;
                     previewEnd = sub.endTime() + clamped;
                 } else if (activeDrag.mode() == DragMode.SUB_RESIZE_START) {
-                    previewStart = Math.clamp(sub.startTime() + deltaSec, 0f,
+                    previewStart = Math.clamp(sub.startTime() + deltaSec, minBound,
                             sub.endTime() - ActorGroupSubClipService.MIN_SUB_CLIP_DURATION);
                 } else if (activeDrag.mode() == DragMode.SUB_RESIZE_END) {
-                    previewEnd = Math.max(sub.startTime() + ActorGroupSubClipService.MIN_SUB_CLIP_DURATION,
-                            sub.endTime() + deltaSec);
+                    previewEnd = Math.clamp(sub.endTime() + deltaSec,
+                            sub.startTime() + ActorGroupSubClipService.MIN_SUB_CLIP_DURATION, maxBound);
                 }
             }
 

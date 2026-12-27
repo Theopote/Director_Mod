@@ -240,4 +240,25 @@ class ActorGroupSubClipTest {
                 folders.compoundRowHeight(model, t1, 32.0f), 1e-4,
                 "Multiple sub-clips of the same kind must share a single lane");
     }
+
+    @Test
+    void subClipShiftAndResizeStayStrictlyWithinGroupSpawnBounds() {
+        // Spawns are [0, 30]
+        UUID b = ActorGroupSubClipService.applyGroupLookAt(
+                model, group, EntityLookAtClip.TargetMode.CAMERA, null, null, 25.0f, 3.0f);
+        assertNotNull(b);
+        var sub = ActorGroupSubClipService.findSubClip(model, group, b).orElseThrow();
+
+        // Trying to shift +10s (would reach 38s > 30s) is clamped to [27, 30]
+        assertTrue(ActorGroupSubClipService.shiftGroupSubClip(model, sub, 10.0f));
+        sub = ActorGroupSubClipService.findSubClip(model, group, b).orElseThrow();
+        assertEquals(27.0f, sub.startTime(), 1e-4f);
+        assertEquals(30.0f, sub.endTime(), 1e-4f);
+
+        // Trying to resize right edge +5s past 30s is rejected/clamped so group width never expands
+        assertFalse(ActorGroupSubClipService.resizeGroupSubClip(model, sub, 0f, 5.0f));
+        var range = ActorGroupTimelineCommandService.getInstance().computeGroupTimeRange(model, group);
+        assertEquals(0.0f, range.startTime(), 1e-4f);
+        assertEquals(30.0f, range.endTime(), 1e-4f, "Group span must never expand when dragging sub-clips");
+    }
 }
