@@ -215,7 +215,7 @@ public final class TimelineClipRenderer {
         float clipBottom = y + trackH - CLIP_VERT_PADDING - 1.0f;
         
         // 检查是否被选中（用于边框颜色）
-        boolean isSelected = clip == model.getSelectedClip();
+        boolean isSelected = clip == model.getSelectedClip() || model.isSelected(clip);
         int borderColor = isSelected 
             ? TimelineColors.COLOR_KEYFRAME_SELECTED 
             : TimelineColors.rgba(0, 0, 0, 200);
@@ -344,7 +344,7 @@ public final class TimelineClipRenderer {
         float clipBottom = y + trackH - CLIP_VERT_PADDING - 1.0f;
         
         // 检查是否被选中（用于边框颜色）
-        boolean isSelected = clip == model.getSelectedClip();
+        boolean isSelected = clip == model.getSelectedClip() || model.isSelected(clip);
         int borderColor = isSelected 
             ? TimelineColors.COLOR_KEYFRAME_SELECTED 
             : TimelineColors.rgba(0, 0, 0, 200);
@@ -434,7 +434,7 @@ public final class TimelineClipRenderer {
         drawList.addLine(x1 - eventRadius, centerY, x1, centerY - eventRadius, TimelineColors.rgba(0, 0, 0, 200), 1.0f);
 
         // 选中时显示外圈
-        if (clip == model.getSelectedClip() && !isTrackLocked) {
+        if ((clip == model.getSelectedClip() || model.isSelected(clip)) && !isTrackLocked) {
             drawList.addCircle(x1, centerY, eventRadius + 2.0f, TimelineColors.COLOR_SELECTED_BORDER, 0, 2.0f);
         }
 
