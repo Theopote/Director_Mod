@@ -262,4 +262,31 @@ class ActorGroupInheritanceOverrideTest {
         assertTrue(restoredGroup.getGroupClips().stream().anyMatch(c -> c instanceof EntityLookAtClip));
         assertTrue(restoredGroup.getGroupClips().stream().anyMatch(c -> c instanceof EntityAnimationClip));
     }
+
+    @Test
+    void freeAndFollowLeaderFormationGroupRoutesNeverCollapseMembersIntoSingleActor() {
+        ActorPathDefinition path = new ActorPathDefinition("FreeMarch");
+        path.setWaypoints(List.of(new Vector3f(0, 64, 0), new Vector3f(10, 64, 0)));
+        ActorPathLibraryManager.getInstance().add(path);
+
+        // Default FREE formation must spread members instead of stacking all on the exact same coordinate
+        group.setFormationType(ActorGroup.FormationType.FREE);
+        group.setFormationSpacing(2.0f);
+        assertNotNull(ActorGroupSubClipService.applyGroupPath(
+                model, group, path.getId(), 0f, 10f, ActorGroupSubClipService.GroupRouteMode.FORMATION_OFFSET));
+
+        var s1 = new EntityClipSampler(t1.getActorTrackPayload()).sampleSnapshot(5f);
+        var s2 = new EntityClipSampler(t2.getActorTrackPayload()).sampleSnapshot(5f);
+        var s3 = new EntityClipSampler(t3.getActorTrackPayload()).sampleSnapshot(5f);
+        assertTrue(s1.position.distance(s2.position) >= 1.0f, "FREE formation members must stay separated along route");
+        assertTrue(s2.position.distance(s3.position) >= 1.0f, "FREE formation members must stay separated along route");
+
+        // FOLLOW_LEADER formation also maintains distinct column offsets along the route
+        group.setFormationType(ActorGroup.FormationType.FOLLOW_LEADER);
+        var f1 = new EntityClipSampler(t1.getActorTrackPayload()).sampleSnapshot(5f);
+        var f2 = new EntityClipSampler(t2.getActorTrackPayload()).sampleSnapshot(5f);
+        var f3 = new EntityClipSampler(t3.getActorTrackPayload()).sampleSnapshot(5f);
+        assertTrue(f1.position.distance(f2.position) >= 1.0f, "FOLLOW_LEADER members must stay separated along route");
+        assertTrue(f2.position.distance(f3.position) >= 1.0f, "FOLLOW_LEADER members must stay separated along route");
+    }
 }

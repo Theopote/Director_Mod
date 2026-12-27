@@ -322,15 +322,27 @@ public final class ActorGroupClipInheritance {
     }
 
     private static ActorRouteClip offsetRouteForMember(ActorGroup group, UUID actorId, ActorRouteClip route) {
-        if (group.getFormationType() == ActorGroup.FormationType.FREE
-                || group.getFormationType() == ActorGroup.FormationType.FOLLOW_LEADER
-                || route.getWaypoints().isEmpty()) {
+        if (route.getWaypoints().isEmpty() || group.size() <= 1) {
             return route;
         }
         Vector3f first = route.getWaypoints().getFirst();
         float yaw = headingYaw(route.getWaypoints());
+        // FREE formation has no geometric spread in calculateFormation (all members share center),
+        // which would collapse the entire group onto 1 overlapping actor when walking a group route.
+        // Fall back to a deterministic LINE (<=4) or GRID (>4) spread using the group's spacing.
+        ActorGroup effectiveGroup = group;
+        if (group.getFormationType() == ActorGroup.FormationType.FREE) {
+            effectiveGroup = new ActorGroup(group.getGroupId(), group.getName());
+            effectiveGroup.setFormationType(group.size() > 4
+                    ? ActorGroup.FormationType.GRID
+                    : ActorGroup.FormationType.LINE);
+            effectiveGroup.setFormationSpacing(Math.max(1.0f, group.getFormationSpacing()));
+            for (UUID id : group.getActorIds()) {
+                effectiveGroup.addActor(id);
+            }
+        }
         var formations = GROUP_CONTROLLER.calculateFormation(
-                group, new Vec3d(first.x, first.y, first.z), yaw);
+                effectiveGroup, new Vec3d(first.x, first.y, first.z), yaw);
         Vec3d memberPos = null;
         for (var fp : formations) {
             if (fp.actorId().equals(actorId)) {

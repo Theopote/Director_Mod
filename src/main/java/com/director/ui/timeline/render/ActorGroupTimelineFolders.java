@@ -111,12 +111,12 @@ public final class ActorGroupTimelineFolders {
             float barLeftX, float barRightX
     ) {
         boolean containsRow(float x, float y) { return x >= winX && x <= rightX && y >= topY && y <= bottomY; }
-        boolean containsBar(float x, float y) { return x >= barLeftX && x <= barRightX && y >= topY + 2f && y <= bottomY - 2f; }
+        boolean containsBar(float x, float y) { return x >= Math.max(contentX, barLeftX) && x <= Math.min(rightX, barRightX) && y >= topY + 2f && y <= bottomY - 2f; }
         boolean containsLeftEdge(float x, float y) {
-            return Math.abs(x - barLeftX) <= EDGE_HIT_WIDTH && y >= topY + 2f && y <= bottomY - 2f;
+            return x >= contentX && x <= rightX && Math.abs(x - barLeftX) <= EDGE_HIT_WIDTH && y >= topY + 2f && y <= bottomY - 2f;
         }
         boolean containsRightEdge(float x, float y) {
-            return Math.abs(x - barRightX) <= EDGE_HIT_WIDTH && y >= topY + 2f && y <= bottomY - 2f;
+            return x >= contentX && x <= rightX && Math.abs(x - barRightX) <= EDGE_HIT_WIDTH && y >= topY + 2f && y <= bottomY - 2f;
         }
     }
 
@@ -822,15 +822,7 @@ public final class ActorGroupTimelineFolders {
                 return true;
             }
         }
-        // Pass 2: consume clicks on empty canvas/label of any group sub-clip lane so underlying handlers never steal focus
-        for (SubClipHit subHit : subClipHits) {
-            if (!subHit.containsRow(mx, my)) continue;
-            if (ImGui.isMouseClicked(ImGuiMouseButton.Left) || ImGui.isMouseClicked(ImGuiMouseButton.Right)) {
-                return true;
-            }
-        }
-
-        // 1.7 Check expanded Group Sub-Clip lanes (bar hit first so multiple clips on the same lane pick accurately)
+        // 1.7 Check expanded Group Sub-Clip lanes (bar & edge hit first so multiple clips on the same lane pick accurately)
         for (SubClipHit subHit : subClipHits) {
             if (!subHit.containsBar(mx, my) && !subHit.containsLeftEdge(mx, my) && !subHit.containsRightEdge(mx, my)) continue;
             var sub = subHit.subClip();
