@@ -65,34 +65,29 @@ public class GizmoRenderEvents {
      */
     public static void render(WorldRenderContext context) {
         try {
+            MinecraftClient client = MinecraftClient.getInstance();
+            if (client == null || client.gameRenderer == null || client.gameRenderer.getCamera() == null) {
+                return;
+            }
+            VertexConsumerProvider vcp = context.consumers();
+            if (vcp == null) {
+                return;
+            }
+            Vec3d cameraPos = client.gameRenderer.getCamera().getPos();
+
+            // Actor drag-to-world landing rings render independently of GizmoManager.isActive()
+            // (and never during video export).
+            if (!com.director.export.video.VideoExportManager.getInstance().isExporting()) {
+                com.director.ui.actor.placement.ActorWorldDragPlacer.getInstance()
+                        .renderPreview(context.matrices(), vcp, cameraPos);
+            }
+
             GizmoManager gm = GizmoManager.get();
             
             // 检查 Gizmo 是否激活
             if (!gm.isActive()) {
-                // LOGGER.debug("[GizmoRenderEvents] Gizmo 未激活，跳过渲染");
                 return;
             }
-            
-            MinecraftClient client = MinecraftClient.getInstance();
-            if (client == null) {
-                LOGGER.warn("[GizmoRenderEvents] Client 为 null");
-                return;
-            }
-            
-            if (client.gameRenderer == null || client.gameRenderer.getCamera() == null) {
-                LOGGER.warn("[GizmoRenderEvents] Camera 为 null");
-                return;
-            }
-            
-            // ✅ 获取 VertexConsumerProvider
-            VertexConsumerProvider vcp = context.consumers();
-            if (vcp == null) {
-                LOGGER.warn("[GizmoRenderEvents] VertexConsumerProvider 为 null");
-                return;
-            }
-            
-            // 获取相机位置
-            Vec3d cameraPos = client.gameRenderer.getCamera().getPos();
             
             // 获取 Gizmo 上下文信息（用于调试）
             var gizmoContext = gm.getContext();
@@ -112,8 +107,6 @@ public class GizmoRenderEvents {
             gm.render(time, cameraPos, context.matrices(), vcp);
             com.director.ui.actor.group.ActorGroupGizmoController.getInstance()
                     .renderGroundPreview(context.matrices(), vcp, cameraPos);
-            com.director.ui.actor.placement.ActorWorldDragPlacer.getInstance()
-                    .renderPreview(context.matrices(), vcp, cameraPos);
             LOGGER.debug("[GizmoRenderEvents] gm.render() 调用完成");
             
         } catch (Exception e) {

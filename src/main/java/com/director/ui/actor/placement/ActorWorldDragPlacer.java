@@ -5,11 +5,12 @@ import com.director.actor.ActorRegistry;
 import com.director.actor.ActorRegistryManager;
 import com.director.actor.path.ActorSurfaceFollowEvaluator;
 import com.director.actor.runtime.ActorRuntimeController;
-import com.director.timeline.playback.camera.CameraAccessor;
 import com.director.client.input.DirectorInputSystem;
 import com.director.core.DirectorServices;
+import com.director.export.video.VideoExportManager;
 import com.director.i18n.ActorPropertyAdapterI18n;
 import com.director.timeline.model.TimelineModel;
+import com.director.timeline.playback.camera.CameraAccessor;
 import imgui.ImGui;
 import imgui.flag.ImGuiKey;
 import imgui.flag.ImGuiMouseButton;
@@ -20,18 +21,21 @@ import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.World;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.UUID;
 
 /**
  * Handles dragging 1 or more selected actors (or an ActorGroup) directly from the Actors panel
- * into the Minecraft 3D viewport with live ground-snapped landing rings and release-to-place.
+ * into the Minecraft 3D viewport with live ground-snapped landing rings and atomic release-to-place
+ * (Phase 2.8-G.3.4-R1).
  */
 public final class ActorWorldDragPlacer {
     private static final Logger LOGGER = LoggerFactory.getLogger(ActorWorldDragPlacer.class);
@@ -40,11 +44,29 @@ public final class ActorWorldDragPlacer {
     private static final int RING_SEGMENTS = 24;
     private static final float RING_RADIUS = 0.48f;
 
+    @FunctionalInterface
+    public interface SurfaceSnapper {
+        /** Returns ground-snapped Y for (x, z, referenceY), or NaN to keep referenceY. */
+        double snapY(double x, double z, double referenceY);
+    }
+
+    public enum StepOutcome {
+        IDLE,
+        DRAGGING_OVER_UI,
+        DRAGGING_OVER_WORLD_INVALID,
+        DRAGGING_OVER_WORLD_VALID,
+        COMMITTED,
+        CANCELLED
+    }
+
     private List<UUID> draggingActorIds = List.of();
     private List<Vec3d> previewDropPoints = List.of();
     private Vec3d previewAnchor;
     private float previewYaw;
     private boolean overWorld;
+    private World dragStartWorld;
+    private int lastUpdateFrame = -1;
+    private String lastFailureMessage = "";
 
     private ActorWorldDragPlacer() {}
 
@@ -60,12 +82,42 @@ public final class ActorWorldDragPlacer {
         return draggingActorIds.size();
     }
 
+    public List<UUID> getDraggingActorIds() {
+        return draggingActorIds;
+    }
+
+    public List<Vec3d> getPreviewDropPoints() {
+        return previewDropPoints;
+    }
+
+    public boolean isOverWorld() {
+        return overWorld;
+    }
+
+    public String getLastFailureMessage() {
+        return lastFailureMessage;
+    }
+
     public void beginDrag(List<UUID> actorIds) {
         if (actorIds == null || actorIds.isEmpty()) return;
-        this.draggingActorIds = List.copyOf(actorIds);
+        // Deduplicate while preserving selection order
+        LinkedHashSet<UUID> unique = new LinkedHashSet<>();
+        for (UUID id : actorIds) {
+            if (id != null) unique.add(id);
+        }
+        if (unique.isEmpty()) return;
+        this.draggingActorIds = List.copyOf(unique);
         this.previewDropPoints = List.of();
         this.previewAnchor = null;
         this.overWorld = false;
+        this.lastFailureMessage = "";
+        this.lastUpdateFrame = -1;
+        try {
+            MinecraftClient client = MinecraftClient.getInstance();
+            this.dragStartWorld = client != null ? client.world : null;
+        } catch (Throwable ignored) {
+            this.dragStartWorld = null;
+        }
     }
 
     public void cancel() {
@@ -73,89 +125,179 @@ public final class ActorWorldDragPlacer {
         this.previewDropPoints = List.of();
         this.previewAnchor = null;
         this.overWorld = false;
+        this.dragStartWorld = null;
+        this.lastUpdateFrame = -1;
     }
 
-    /** Per-frame update called from the Actors panel UI loop while dragging. */
+    /**
+     * Unified per-frame update called once per frame from {@link com.director.ui.DirectorScreen#render}.
+     */
     public void updateFromUi() {
         if (!isDragging()) return;
-        if (ImGui.isKeyPressed(ImGuiKey.Escape)
-                || com.director.export.video.VideoExportManager.getInstance().isExporting()) {
+
+        // Deduplicate to at most one update per ImGui frame
+        int frame = ImGui.getFrameCount();
+        if (frame == lastUpdateFrame) return;
+        lastUpdateFrame = frame;
+
+        MinecraftClient client = MinecraftClient.getInstance();
+        World currentWorld = client != null ? client.world : null;
+        if (currentWorld == null || (dragStartWorld != null && currentWorld != dragStartWorld)) {
             cancel();
             return;
         }
 
-        MinecraftClient client = MinecraftClient.getInstance();
-        boolean pointerOverUi = true;
+        TimelineModel model = DirectorServices.get().containerTimeline().getTimelineModel();
+        ActorRegistry registry = ActorRegistryManager.getInstance();
+        if (model == null || registry == null || model.isPlaying() || model.isScrubbing()) {
+            cancel();
+            return;
+        }
+        // Cancel if all dragged actors were deleted while dragging
+        boolean anyExists = false;
+        for (UUID id : draggingActorIds) {
+            if (registry.contains(id)) { anyExists = true; break; }
+        }
+        if (!anyExists) {
+            cancel();
+            return;
+        }
+
+        boolean escapePressed = ImGui.isKeyPressed(ImGuiKey.Escape);
+        boolean rightClickPressed = ImGui.isMouseClicked(ImGuiMouseButton.Right);
+        boolean exporting = VideoExportManager.getInstance().isExporting();
+        boolean windowFocused = true;
+        boolean pointerOverPanels = true;
         try {
-            pointerOverUi = DirectorServices.get().imgui().isPointerOverDirectorUi();
+            var imguiRenderer = DirectorServices.get().imgui();
+            windowFocused = imguiRenderer.isPrimaryWindowFocused();
+            // Pure geometric panel/popup check (does NOT treat the source Selectable's active state as over UI!)
+            pointerOverPanels = imguiRenderer.isPointerOverDirectorPanels();
         } catch (Throwable ignored) {
         }
-        overWorld = !pointerOverUi;
 
-        if (overWorld && client != null && client.world != null) {
+        // Live raycast ONLY from current ImGui mouse coordinates — never fall back to stale getCurrentRay().
+        Vec3d liveHitPos = null;
+        float camYaw = previewYaw;
+        if (!pointerOverPanels && windowFocused) {
             BlockHitResult hit = DirectorInputSystem.raycastFromImGui();
-            if (hit == null) hit = DirectorInputSystem.getCurrentRay();
             if (hit != null && hit.getType() == HitResult.Type.BLOCK) {
-                Vec3d anchor = hit.getPos();
-                var cam = CameraAccessor.sampleFromGameCamera(client);
-                previewYaw = (cam != null && Float.isFinite(cam.yaw())) ? cam.yaw() : 0f;
-                List<Vec3d> raw = computeDropPositions(anchor, previewYaw, draggingActorIds.size(), DEFAULT_SPACING);
-                List<Vec3d> snapped = new ArrayList<>(raw.size());
-                var query = ActorSurfaceFollowEvaluator.worldQuery(client.world);
-                for (Vec3d p : raw) {
-                    double sy = ActorSurfaceFollowEvaluator.evaluateSurfaceY(p.x, p.z, p.y, query);
-                    snapped.add(Double.isFinite(sy) ? new Vec3d(p.x, sy, p.z) : p);
-                }
-                previewAnchor = anchor;
-                previewDropPoints = List.copyOf(snapped);
-            } else {
-                previewAnchor = null;
-                previewDropPoints = List.of();
+                liveHitPos = hit.getPos();
             }
+            var cam = CameraAccessor.sampleFromGameCamera(client);
+            camYaw = (cam != null && Float.isFinite(cam.yaw())) ? cam.yaw() : 0f;
+        }
+
+        var query = ActorSurfaceFollowEvaluator.worldQuery(currentWorld);
+        SurfaceSnapper snapper = (x, z, refY) -> ActorSurfaceFollowEvaluator.evaluateSurfaceY(x, z, refY, query);
+        boolean leftDown = ImGui.isMouseDown(ImGuiMouseButton.Left);
+
+        StepOutcome outcome = stepFrame(
+                escapePressed, rightClickPressed, exporting, windowFocused,
+                pointerOverPanels, leftDown, liveHitPos, camYaw, snapper,
+                () -> {
+                    if (commitPlacement(model, registry)) {
+                        ActorRuntimeController.getInstance().update();
+                    }
+                });
+
+        if (outcome == StepOutcome.DRAGGING_OVER_WORLD_VALID || outcome == StepOutcome.DRAGGING_OVER_WORLD_INVALID
+                || outcome == StepOutcome.DRAGGING_OVER_UI) {
+            String tip = (outcome == StepOutcome.DRAGGING_OVER_WORLD_VALID)
+                    ? ActorPropertyAdapterI18n.tr("gui.director.actor.browser.drag_drop_release", draggingActorIds.size())
+                    : ActorPropertyAdapterI18n.tr("gui.director.actor.browser.drag_drop_hint", draggingActorIds.size());
+            ImGui.setTooltip(tip);
+        }
+    }
+
+    /**
+     * Pure deterministic drag state-machine step (unit-testable without GLFW/Minecraft world).
+     */
+    public StepOutcome stepFrame(
+            boolean escapePressed,
+            boolean rightClickPressed,
+            boolean exporting,
+            boolean windowFocused,
+            boolean pointerOverPanels,
+            boolean leftMouseDown,
+            Vec3d liveHitPos,
+            float cameraYaw,
+            SurfaceSnapper snapper,
+            Runnable commitAction) {
+        if (!isDragging()) return StepOutcome.IDLE;
+        if (escapePressed || rightClickPressed || exporting || !windowFocused) {
+            cancel();
+            return StepOutcome.CANCELLED;
+        }
+
+        overWorld = !pointerOverPanels;
+        if (overWorld && liveHitPos != null
+                && Double.isFinite(liveHitPos.x) && Double.isFinite(liveHitPos.y) && Double.isFinite(liveHitPos.z)) {
+            previewYaw = Float.isFinite(cameraYaw) ? cameraYaw : 0f;
+            List<Vec3d> raw = computeDropPositions(liveHitPos, previewYaw, draggingActorIds.size(), DEFAULT_SPACING);
+            List<Vec3d> snapped = new ArrayList<>(raw.size());
+            for (Vec3d p : raw) {
+                double sy = snapper != null ? snapper.snapY(p.x, p.z, p.y) : Double.NaN;
+                snapped.add(Double.isFinite(sy) ? new Vec3d(p.x, sy, p.z) : p);
+            }
+            previewAnchor = liveHitPos;
+            previewDropPoints = List.copyOf(snapped);
         } else {
             previewAnchor = null;
             previewDropPoints = List.of();
         }
 
-        // Visual drag tooltip
-        String tip = overWorld && !previewDropPoints.isEmpty()
-                ? ActorPropertyAdapterI18n.tr("gui.director.actor.browser.drag_drop_release", draggingActorIds.size())
-                : ActorPropertyAdapterI18n.tr("gui.director.actor.browser.drag_drop_hint", draggingActorIds.size());
-        ImGui.setTooltip(tip);
-
-        if (!ImGui.isMouseDown(ImGuiMouseButton.Left)) {
-            if (overWorld && !previewDropPoints.isEmpty()) {
-                commitPlacement();
+        if (!leftMouseDown) {
+            boolean canCommit = overWorld && !previewDropPoints.isEmpty();
+            if (canCommit && commitAction != null) {
+                commitAction.run();
+                cancel();
+                return StepOutcome.COMMITTED;
             }
             cancel();
+            return StepOutcome.CANCELLED;
         }
+
+        if (!overWorld) return StepOutcome.DRAGGING_OVER_UI;
+        return previewDropPoints.isEmpty()
+                ? StepOutcome.DRAGGING_OVER_WORLD_INVALID
+                : StepOutcome.DRAGGING_OVER_WORLD_VALID;
     }
 
-    private void commitPlacement() {
-        TimelineModel model = DirectorServices.get().containerTimeline().getTimelineModel();
-        ActorRegistry registry = ActorRegistryManager.getInstance();
-        if (model == null || registry == null || model.isPlaying() || model.isScrubbing()) return;
-
-        int placed = 0;
-        for (int i = 0; i < draggingActorIds.size() && i < previewDropPoints.size(); i++) {
-            Actor actor = registry.getActor(draggingActorIds.get(i)).orElse(null);
-            if (actor == null) continue;
-            Vec3d pos = previewDropPoints.get(i);
-            try {
-                var owner = ActorPlacementEditing.create(
-                        model, registry, actor,
-                        new Vector3f((float) pos.x, (float) pos.y, (float) pos.z),
-                        new Vector3f(previewYaw, 0f, 0f));
-                if (owner != null) {
-                    model.selectItem(owner, placed > 0);
-                    placed++;
-                }
-            } catch (RuntimeException e) {
-                LOGGER.warn("[ActorWorldDragPlacer] 拖放放置演员失败: {}", actor.getName(), e);
-            }
+    /**
+     * Atomically commits the dragged actor(s) via {@link ActorPlacementEditing#placeBatch}.
+     * Package/public for unit testing.
+     */
+    public boolean commitPlacement(TimelineModel model, ActorRegistry registry) {
+        if (model == null || registry == null || model.isPlaying() || model.isScrubbing()
+                || draggingActorIds.isEmpty() || previewDropPoints.isEmpty()) {
+            return false;
         }
-        if (placed > 0) {
-            ActorRuntimeController.getInstance().update();
+        List<Actor> actors = new ArrayList<>(draggingActorIds.size());
+        List<Vector3f> positions = new ArrayList<>(draggingActorIds.size());
+        int count = Math.min(draggingActorIds.size(), previewDropPoints.size());
+        for (int i = 0; i < count; i++) {
+            Actor actor = registry.getActor(draggingActorIds.get(i)).orElse(null);
+            if (actor == null) {
+                lastFailureMessage = "部分被拖拽的演员已不存在";
+                return false;
+            }
+            Vec3d p = previewDropPoints.get(i);
+            actors.add(actor);
+            positions.add(new Vector3f((float) p.x, (float) p.y, (float) p.z));
+        }
+        try {
+            var placedOwners = ActorPlacementEditing.placeBatch(
+                    model, registry, actors, positions, new Vector3f(previewYaw, 0f, 0f));
+            lastFailureMessage = "";
+            return !placedOwners.isEmpty();
+        } catch (RuntimeException e) {
+            lastFailureMessage = e.getMessage() != null ? e.getMessage() : "拖放放置演员失败";
+            for (Actor actor : actors) {
+                ActorPlacementEditing.reportFailure(actor.getActorId(), lastFailureMessage);
+            }
+            LOGGER.warn("[ActorWorldDragPlacer] 拖放放置演员失败: {}", lastFailureMessage, e);
+            return false;
         }
     }
 
@@ -189,6 +331,7 @@ public final class ActorWorldDragPlacer {
     /** Renders glowing 3D landing rings in the Minecraft world (excluded during video export). */
     public void renderPreview(MatrixStack matrices, VertexConsumerProvider vcp, Vec3d cameraPos) {
         if (!isDragging() || !overWorld || previewDropPoints.isEmpty()
+                || VideoExportManager.getInstance().isExporting()
                 || matrices == null || vcp == null || cameraPos == null) {
             return;
         }

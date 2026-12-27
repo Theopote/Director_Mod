@@ -283,8 +283,10 @@ public class DirectorScreen extends Screen {
             }
 
             InputFocusManager.getInstance().update();
+            com.director.ui.actor.placement.ActorWorldDragPlacer.getInstance().updateFromUi();
             com.director.ui.lighting.PointLightController.get().update();
-            if (!com.director.export.video.VideoExportManager.getInstance().isExporting()) {
+            if (!com.director.export.video.VideoExportManager.getInstance().isExporting()
+                    && !com.director.ui.actor.placement.ActorWorldDragPlacer.getInstance().isDragging()) {
                 if (!com.director.ui.lighting.PointLightController.get().isActive())
                     com.director.client.gizmo.VoxelGizmo.update();
                 com.director.client.gizmo.GizmoRenderEvents.frameInteraction();
@@ -523,6 +525,7 @@ public class DirectorScreen extends Screen {
         com.director.ui.properties.adapters.VoxelPlacementDialog.clearPreview();
         com.director.client.gizmo.VoxelGizmo.stop();
         com.director.ui.lighting.PointLightController.get().stop();
+        com.director.ui.actor.placement.ActorWorldDragPlacer.getInstance().cancel();
         if (!recordingWorldChanged) persistWorkspaceBeforeShutdown();
 
         // 样式隔离已改为 DirectorStyleScope（每帧 push/pop），不再需要上下文切换或恢复

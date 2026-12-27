@@ -261,8 +261,7 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
                         return (actor.getName() + " (" + ActorPropertyAdapterI18n.actorTypeLabel(actor.getType()) + ")" + groupSuffix)
                                 .toLowerCase(java.util.Locale.ROOT).contains(query);
                     }).toList();
-            // Keep world drag placer active even if pointer leaves the list
-            com.director.ui.actor.placement.ActorWorldDragPlacer.getInstance().updateFromUi();
+            // Drag update is driven once per frame from DirectorScreen.render() so panel collapse/close never stalls drag.
 
             // Multi-selection quick action bar
             multiSelectedActorIds.retainAll(actors.stream().map(Actor::getActorId).collect(java.util.stream.Collectors.toSet()));

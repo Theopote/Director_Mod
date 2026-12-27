@@ -384,6 +384,37 @@ public class ImGuiRenderer {
         }
     }
 
+    /**
+     * Pure geometric panel/popup hit-test for UI-to-world drag handoff (Phase 2.8-G.3.4-R1).
+     * Unlike {@link #isPointerOverDirectorUi()}, this intentionally does NOT treat the source
+     * widget's {@code ImGui.isAnyItemActive()} as "still over UI" once the cursor moves over
+     * the Minecraft 3D viewport, while still blocking drops onto any Director panel, menu bar,
+     * or popup.
+     */
+    public boolean isPointerOverDirectorPanels() {
+        if (!isPrimaryWindowInputActive() || !isPrimaryWindowHovered()) {
+            return false;
+        }
+        try {
+            activateDirectorContext();
+            var focus = com.director.ui.input.InputFocusManager.getInstance();
+            if (focus.isPanelHoveredGeometricRaw() || focus.isPanelHoveredRaw()) {
+                return true;
+            }
+            // Top main menu bar band
+            float mouseY = ImGui.getIO().getMousePosY();
+            if (mouseY >= 0f && mouseY <= ImGui.getFrameHeight()) {
+                return true;
+            }
+            if (ImGui.isPopupOpen("", imgui.flag.ImGuiPopupFlags.AnyPopup)) {
+                return true;
+            }
+            return false;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
     public boolean isPrimaryWindowTextInputActive() {
         if (!isPrimaryWindowInputActive() || !isPrimaryWindowFocused()) {
             return false;

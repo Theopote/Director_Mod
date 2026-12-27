@@ -30,6 +30,7 @@ public final class ActorRegistryManager {
 
     public static synchronized void setRegistry(ActorRegistry next) {
         if (registry == next) return;
+        com.director.ui.actor.placement.ActorWorldDragPlacer.getInstance().cancel();
         ActorRegistry previous = registry;
         flushCurrent();
         if (next == null) {

@@ -19,6 +19,7 @@ public class InputFocusManager {
     private volatile boolean shouldCaptureKeyboard = false;
     private volatile boolean allowGameInput = true;
     private volatile boolean panelHoveredThisFrame = false;
+    private volatile boolean panelHoveredGeometricThisFrame = false;
 
     private static final boolean DEBUG = Boolean.getBoolean("director.input.debug");
 
@@ -39,10 +40,16 @@ public class InputFocusManager {
 
     public void beginFrame() {
         panelHoveredThisFrame = false;
+        panelHoveredGeometricThisFrame = false;
     }
 
     public void recordPanelHover() {
         panelHoveredThisFrame = true;
+    }
+
+    /** Geometric panel hover (includes AllowWhenBlockedByActiveItem for UI-to-world drags). */
+    public void recordPanelHoverGeometric() {
+        panelHoveredGeometricThisFrame = true;
     }
 
     public void update() {
@@ -130,6 +137,11 @@ public class InputFocusManager {
     /** Raw panel-hover flag from the last ImGui frame (no window-attribute gates). */
     public boolean isPanelHoveredRaw() {
         return panelHoveredThisFrame;
+    }
+
+    /** Geometric panel-hover flag from the last ImGui frame (ignores active-item blocking). */
+    public boolean isPanelHoveredGeometricRaw() {
+        return panelHoveredGeometricThisFrame;
     }
 
     /**

@@ -151,6 +151,9 @@ public abstract class AbstractPanel implements IPanel {
         if (ImGui.isWindowHovered(ImGuiHoveredFlags.RootAndChildWindows)) {
             InputFocusManager.getInstance().recordPanelHover();
         }
+        if (ImGui.isWindowHovered(ImGuiHoveredFlags.RootAndChildWindows | ImGuiHoveredFlags.AllowWhenBlockedByActiveItem)) {
+            InputFocusManager.getInstance().recordPanelHoverGeometric();
+        }
 
         try {
             if (!renderContent || renderPlaceholder || hidden) {

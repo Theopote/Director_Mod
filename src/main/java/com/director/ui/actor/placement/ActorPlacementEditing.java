@@ -99,6 +99,174 @@ public final class ActorPlacementEditing {
         }
     }
 
+    /**
+     * Atomically places 1 or more existing registry actors in a single Undo/Redo command
+     * (Phase 2.8-G.3.4-R1). Follows exact {@link #place} semantics for each actor:
+     * <ul>
+     *   <li>Unplaced actor → creates a new {@link TimelineTrack} + {@link EntitySpawnClip}.</li>
+     *   <li>Already-placed actor → appends a non-overlapping {@link EntitySpawnClip} on its existing track.</li>
+     * </ul>
+     * All actors, tracks (locked/muted), and coordinates are validated up front before any
+     * mutation so a failure never leaves partial state or extra Undo entries.
+     */
+    public static List<TimelineTrack> placeBatch(
+            TimelineModel model,
+            ActorRegistry registry,
+            List<Actor> actors,
+            List<Vector3f> positions,
+            Vector3f rotation) {
+        editable(model, registry);
+        if (actors == null || positions == null || actors.isEmpty() || actors.size() != positions.size()) {
+            throw new IllegalArgumentException("批量放置参数无效");
+        }
+        Vector3f facing = upright(rotation);
+        float playhead = model.getCurrentTime();
+        float duration = EntitySpawnClip.DEFAULT_DURATION_SECONDS;
+
+        record NewTrackOp(Actor actor, TimelineTrack owner, EntitySpawnClip spawn, EntityTimelineClip wrapper) {}
+        record AppendSpawnOp(Actor actor, TimelineTrack owner, ActorTrack payload, EntitySpawnClip spawn, EntityTimelineClip wrapper) {}
+
+        List<Object> ops = new ArrayList<>(actors.size());
+        Set<UUID> seenActorIds = new HashSet<>();
+        for (int i = 0; i < actors.size(); i++) {
+            Actor actor = actors.get(i);
+            Vector3f pos = positions.get(i);
+            if (actor == null || registry.getActor(actor.getActorId()).orElse(null) != actor) {
+                throw new IllegalArgumentException("演员不存在或已变化");
+            }
+            if (!seenActorIds.add(actor.getActorId())) {
+                throw new IllegalArgumentException("批量放置包含重复演员: " + actor.getName());
+            }
+            if (pos == null || !pos.isFinite()) {
+                throw new IllegalArgumentException("演员位置无效");
+            }
+            var existingTracks = ActorUsageQuery.findTimelineTracksUsingActor(model, actor.getActorId());
+            if (existingTracks.isEmpty()) {
+                var owner = new TimelineTrack(actor.getName(), TrackType.ACTOR);
+                var payload = new ActorTrack();
+                payload.setActorRef(new ActorRef(actor.getActorId()));
+                payload.setDisplayName(actor.getName());
+                owner.setActorTrackPayload(payload);
+                var spawn = new EntitySpawnClip("Spawn", playhead, playhead + duration);
+                spawn.setPosition(pos.x, pos.y, pos.z);
+                spawn.setYawDeg(facing.x);
+                spawn.setPitchDeg(facing.y);
+                spawn.setRollDeg(facing.z);
+                var wrapper = new EntityTimelineClip(spawn, payload.getColorRgba());
+                payload.addClip(spawn);
+                owner.addClip(wrapper);
+                ops.add(new NewTrackOp(actor, owner, spawn, wrapper));
+            } else {
+                var owner = ActorAnimationAssetEditing.resolveActorTrack(model, actor.getActorId());
+                if (owner.isLocked() || owner.isMuted()) {
+                    throw new IllegalArgumentException("演员轨道已锁定或静音: " + actor.getName());
+                }
+                var payload = owner.getActorTrackPayload();
+                if (payload == null) {
+                    throw new IllegalArgumentException("演员轨道无效: " + actor.getName());
+                }
+                float start = nextFreeSpawnStart(payload, playhead, duration);
+                var spawn = new EntitySpawnClip("Spawn", start, start + duration);
+                spawn.setPosition(pos.x, pos.y, pos.z);
+                spawn.setYawDeg(facing.x);
+                spawn.setPitchDeg(facing.y);
+                spawn.setRollDeg(facing.z);
+                var prevW = spawn.getTimelineClip();
+                var wrapper = new EntityTimelineClip(spawn, payload.getColorRgba());
+                spawn.setTimelineClip(prevW);
+                ops.add(new AppendSpawnOp(actor, owner, payload, spawn, wrapper));
+            }
+        }
+
+        String label = ops.size() == 1 ? "Place actor" : "Place " + ops.size() + " actors";
+        var result = TimelineCommandBridge.execute(new StateChangeCommand(model, label, () -> {
+            editable(model, registry);
+            for (int i = ops.size() - 1; i >= 0; i--) {
+                Object op = ops.get(i);
+                if (op instanceof NewTrackOp nt) {
+                    model.removeTrack(nt.owner());
+                } else if (op instanceof AppendSpawnOp ap) {
+                    ap.payload().removeClip(ap.spawn().getId());
+                    ap.owner().removeClip(ap.wrapper());
+                    ap.spawn().setTimelineClip(null);
+                }
+            }
+            model.invalidateActorEditContext();
+        }, () -> {
+            editable(model, registry);
+            // Re-validate before mutating on redo
+            for (Object op : ops) {
+                if (op instanceof NewTrackOp nt) {
+                    if (registry.getActor(nt.actor().getActorId()).orElse(null) != nt.actor())
+                        throw new IllegalArgumentException("演员身份已变化");
+                    if (!ActorUsageQuery.findTimelineTracksUsingActor(model, nt.actor().getActorId()).isEmpty())
+                        throw new IllegalArgumentException("演员已有轨道");
+                } else if (op instanceof AppendSpawnOp ap) {
+                    if (registry.getActor(ap.actor().getActorId()).orElse(null) != ap.actor())
+                        throw new IllegalArgumentException("演员身份已变化");
+                    if (ap.owner().isLocked() || ap.owner().isMuted())
+                        throw new IllegalArgumentException("演员轨道不可编辑");
+                    if (spawnRangeOverlaps(ap.payload(), ap.spawn().getStartTime(), ap.spawn().getEndTime(), ap.spawn()))
+                        throw new IllegalArgumentException("无法在重叠时间创建出场片段");
+                }
+            }
+            List<Object> appliedOps = new ArrayList<>(ops.size());
+            try {
+                for (Object op : ops) {
+                    if (op instanceof NewTrackOp nt) {
+                        model.addTrack(nt.owner());
+                    } else if (op instanceof AppendSpawnOp ap) {
+                        ap.spawn().setTimelineClip(ap.wrapper());
+                        if (!ap.payload().getClips().contains(ap.spawn())) ap.payload().addClip(ap.spawn());
+                        if (!ap.owner().getClips().contains(ap.wrapper())) ap.owner().addClip(ap.wrapper());
+                    }
+                    appliedOps.add(op);
+                }
+            } catch (RuntimeException failure) {
+                for (int i = appliedOps.size() - 1; i >= 0; i--) {
+                    Object op = appliedOps.get(i);
+                    if (op instanceof NewTrackOp nt) model.removeTrack(nt.owner());
+                    else if (op instanceof AppendSpawnOp ap) {
+                        ap.payload().removeClip(ap.spawn().getId());
+                        ap.owner().removeClip(ap.wrapper());
+                        ap.spawn().setTimelineClip(null);
+                    }
+                }
+                throw failure;
+            }
+            model.invalidateActorEditContext();
+        }));
+
+        if (result != TimelineCommand.Result.APPLIED) {
+            throw new IllegalStateException("批量放置演员失败");
+        }
+
+        List<TimelineTrack> owners = new ArrayList<>(ops.size());
+        List<Object> wrappersToSelect = new ArrayList<>(ops.size());
+        for (Object op : ops) {
+            if (op instanceof NewTrackOp nt) {
+                owners.add(nt.owner());
+                wrappersToSelect.add(nt.wrapper());
+                reportFailure(nt.actor().getActorId(), "");
+            } else if (op instanceof AppendSpawnOp ap) {
+                owners.add(ap.owner());
+                wrappersToSelect.add(ap.wrapper());
+                reportFailure(ap.actor().getActorId(), "");
+            }
+        }
+        if (ops.size() == 1) {
+            Object first = ops.getFirst();
+            if (first instanceof NewTrackOp nt) {
+                applyAppearanceFeedback(model, nt.owner(), nt.actor().getActorId(), nt.spawn(), nt.wrapper(), playhead);
+            } else if (first instanceof AppendSpawnOp ap) {
+                applyAppearanceFeedback(model, ap.owner(), ap.actor().getActorId(), ap.spawn(), ap.wrapper(), playhead);
+            }
+        } else if (!wrappersToSelect.isEmpty()) {
+            model.addItemsToSelection(wrappersToSelect, true);
+        }
+        return owners;
+    }
+
     private static void clearSuccess(UUID actorId) {
         if (Objects.equals(actorId, successActor)) {
             successActor = null;
