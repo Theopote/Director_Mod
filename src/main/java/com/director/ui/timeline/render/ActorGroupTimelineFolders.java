@@ -451,16 +451,25 @@ public final class ActorGroupTimelineFolders {
         boolean popupConsumed = renderContextMenu(model) | renderKeyframeContextMenu(model);
         if (popupConsumed) return true;
 
-        // Keyboard Delete for selected group keyframe
-        if (selectedKeyframeGroupId != null && Float.isFinite(selectedKeyframeTime)
-                && !ImGui.getIO().getWantTextInput()
-                && ImGui.isKeyPressed(imgui.flag.ImGuiKey.Delete)) {
-            ActorGroup g = ActorRegistryManager.getInstance().getGroup(selectedKeyframeGroupId).orElse(null);
-            if (g != null && !model.isPlaying() && !model.isScrubbing()) {
-                ActorGroupTimelineCommandService.getInstance().deleteGroupKeyframe(model, g, selectedKeyframeTime);
-                selectedKeyframeGroupId = null;
-                selectedKeyframeTime = Float.NaN;
-                return true;
+        // Keyboard Delete for selected group keyframe or selected ActorGroup
+        if (!ImGui.getIO().getWantTextInput()
+                && ImGui.isKeyPressed(imgui.flag.ImGuiKey.Delete)
+                && !model.isPlaying() && !model.isScrubbing()) {
+            if (selectedKeyframeGroupId != null && Float.isFinite(selectedKeyframeTime)) {
+                ActorGroup g = ActorRegistryManager.getInstance().getGroup(selectedKeyframeGroupId).orElse(null);
+                if (g != null) {
+                    ActorGroupTimelineCommandService.getInstance().deleteGroupKeyframe(model, g, selectedKeyframeTime);
+                    selectedKeyframeGroupId = null;
+                    selectedKeyframeTime = Float.NaN;
+                    return true;
+                }
+            } else if (model.getSelectedItems().isEmpty()
+                    && PropertyContextService.get().getContextTarget() instanceof ActorGroup inspectedGroup) {
+                ActorGroup live = ActorRegistryManager.getInstance().getGroup(inspectedGroup.getGroupId()).orElse(null);
+                if (live != null) {
+                    deleteGroupFromTimeline(model, live, true);
+                    return true;
+                }
             }
         }
 
@@ -549,11 +558,17 @@ public final class ActorGroupTimelineFolders {
                 }
                 // Label name area -> inspect group (opens group properties + 3D Group Gizmo)
                 if (mx < hit.contentX()) {
+                    selectedKeyframeGroupId = null;
+                    selectedKeyframeTime = Float.NaN;
+                    model.clearSelection();
                     inspectGroup(hit.group());
                     return true;
                 }
                 // Canvas summary bar -> inspect group + start drag (shift or right-edge resize)
                 if (hit.containsBarRightEdge(mx, my) && !allLocked && !model.isPlaying() && !model.isScrubbing()) {
+                    selectedKeyframeGroupId = null;
+                    selectedKeyframeTime = Float.NaN;
+                    model.clearSelection();
                     inspectGroup(hit.group());
                     var range = service.computeGroupTimeRange(model, hit.group());
                     activeDrag = new ActiveDrag(hit.group().getGroupId(), DragMode.RESIZE_END, mx,
@@ -561,6 +576,9 @@ public final class ActorGroupTimelineFolders {
                     return true;
                 }
                 if (hit.containsBar(mx, my)) {
+                    selectedKeyframeGroupId = null;
+                    selectedKeyframeTime = Float.NaN;
+                    model.clearSelection();
                     inspectGroup(hit.group());
                     if (!allLocked && !model.isPlaying() && !model.isScrubbing()) {
                         var range = service.computeGroupTimeRange(model, hit.group());
@@ -570,6 +588,9 @@ public final class ActorGroupTimelineFolders {
                     return true;
                 }
                 // Empty canvas area on a compound group row: inspect group & consume click
+                selectedKeyframeGroupId = null;
+                selectedKeyframeTime = Float.NaN;
+                model.clearSelection();
                 inspectGroup(hit.group());
                 return true;
             }
@@ -722,10 +743,55 @@ public final class ActorGroupTimelineFolders {
             if (ImGui.menuItem(DirectorI18n.translate("gui.director.timeline.actor_group.menu_bind_leader"))) {
                 service.bindLeaderRelations(model, group);
             }
+            ImGui.separator();
+            boolean canEdit = !model.isPlaying() && !model.isScrubbing();
+            if (ImGui.menuItem(
+                    DirectorI18n.translate("gui.director.properties.adapter.actor.group.confirm_delete_only"),
+                    "", false, canEdit)) {
+                deleteGroupFromTimeline(model, group, false);
+            }
+            if (ImGui.isItemHovered()) {
+                ImGui.setTooltip(DirectorI18n.translate("gui.director.properties.adapter.actor.group.confirm_delete_only_tip"));
+            }
+            if (ImGui.menuItem(
+                    DirectorI18n.translate("gui.director.properties.adapter.actor.group.confirm_delete_with_members"),
+                    "Del", false, canEdit)) {
+                deleteGroupFromTimeline(model, group, true);
+            }
+            if (ImGui.isItemHovered()) {
+                ImGui.setTooltip(DirectorI18n.translate("gui.director.properties.adapter.actor.group.confirm_delete_with_members_tip"));
+            }
         } finally {
             ImGui.endPopup();
         }
         return true;
+    }
+
+    private void deleteGroupFromTimeline(TimelineModel model, ActorGroup group, boolean withMembers) {
+        if (model == null || group == null) return;
+        UUID groupId = group.getGroupId();
+        Runnable clearSelection = () -> {
+            if (groupId.equals(isolatedGroupId)) exitGroup();
+            if (groupId.equals(selectedKeyframeGroupId)) {
+                selectedKeyframeGroupId = null;
+                selectedKeyframeTime = Float.NaN;
+            }
+            if (groupId.equals(contextMenuGroupId)) contextMenuGroupId = null;
+            DirectorServices.get().uiSelection().clearSelection();
+            com.director.ui.actor.gizmo.ActorGizmoController.getInstance().clearTarget();
+            PropertyContextService.get().clear();
+        };
+        try {
+            if (withMembers) {
+                com.director.ui.actor.ActorProjectEditing.deleteGroupWithMembers(
+                        model, ActorRegistryManager.getInstance(), group, clearSelection);
+            } else {
+                com.director.ui.actor.ActorProjectEditing.deleteGroup(
+                        model, ActorRegistryManager.getInstance(), group, clearSelection);
+            }
+        } catch (IllegalArgumentException ignored) {
+            // Group already removed or playback active.
+        }
     }
 
     private static void inspectGroup(ActorGroup group) {
