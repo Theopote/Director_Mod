@@ -59,10 +59,27 @@ public final class TimelineClipDragHandler {
     private final TimelineSnapGuideState snapGuideState;
     private final Callbacks callbacks;
     private final SelectionSync selectionSync;
+    private record MultiClipItem(
+            TimelineTrack track,
+            TimelineClip clip,
+            float oldStart,
+            float oldEnd,
+            TimelineClip beforeState
+    ) {}
+
+    private record MultiDragSession(
+            TimelineClip anchorClip,
+            List<MultiClipItem> clips,
+            List<TimelineKeyframeMoves.Move> keyframes,
+            float minDelta
+    ) {}
+
     private final Map<TimelineTrack, List<Interval>> gestureIntervals = new IdentityHashMap<>();
     private TimelineSnapping.Cache gestureSnapCache;
     private ContainerDragPreview containerDragPreview;
     private float containerDragGrabOffsetSeconds;
+    private MultiDragSession multiDrag;
+    private float multiDragCurrentDelta;
 
     public TimelineClipDragHandler(
             TimelineModel model,
@@ -96,9 +113,15 @@ public final class TimelineClipDragHandler {
             return;
         }
 
-        model.setSelectedClip(clip);
-        selectionSync.syncClipSelection(clip);
-        callbacks.onDataChanged();
+        boolean keepMultiSelection = !isDoubleClick
+                && model.getSelectedItems().size() > 1
+                && model.getSelectedItems().contains(clip)
+                && !ImGui.getIO().getKeyCtrl();
+        if (!keepMultiSelection) {
+            model.setSelectedClip(clip);
+            selectionSync.syncClipSelection(clip);
+            callbacks.onDataChanged();
+        }
 
         boolean isAudioTrack = track.getType() == TrackType.AUDIO;
         if ((isAudioTrack || track.getType()==TrackType.LIGHT) && isDoubleClick) {
@@ -128,6 +151,20 @@ public final class TimelineClipDragHandler {
         }
 
         clearGestureCaches();
+        multiDrag = null;
+        multiDragCurrentDelta = 0f;
+        if (keepMultiSelection && !nearLeft && !nearRight && !isAudioTrack) {
+            MultiDragSession session = buildMultiDragSession(clip);
+            if (session != null) {
+                multiDrag = session;
+                interactionManager.startInteraction(
+                        InteractionMode.DRAG_CLIP,
+                        new ClipHandle(track, clip),
+                        mouseX, ImGui.getMousePosY(),
+                        clip.getStartTime(), clip.getEndTime());
+                return;
+            }
+        }
         boolean isContainerClipDrag = !nearLeft && !nearRight && isContainerTrackClip(track, clip);
         if (!isContainerClipDrag) {
             var audioService = com.director.ui.timeline.audio.TimelineAudioService.getInstance();
@@ -228,6 +265,11 @@ public final class TimelineClipDragHandler {
     public void dragClip(float mouseX, float contentX, float mouseY, float trackAreaTop) {
         Object active = interactionManager.getActiveObject();
         if (!(active instanceof ClipHandle handle)) {
+            return;
+        }
+
+        if (multiDrag != null && multiDrag.anchorClip() == handle.clip) {
+            updateMultiSelectionDrag(handle, mouseX, contentX);
             return;
         }
 
@@ -550,6 +592,10 @@ public final class TimelineClipDragHandler {
         clearGestureCaches();
         return switch (mode) {
             case DRAG_CLIP -> {
+                if (multiDrag != null && multiDrag.anchorClip() == handle.clip) {
+                    finishMultiSelectionDrag();
+                    yield true;
+                }
                 if (containerDragPreview != null && containerDragPreview.clip() == handle.clip) {
                     ContainerDragPreview preview = containerDragPreview;
                     containerDragPreview = null;
@@ -602,6 +648,13 @@ public final class TimelineClipDragHandler {
 
     public void cancelSilently(ClipHandle handle) {
         clearGestureCaches();
+        if (multiDrag != null) {
+            restoreMultiSelectionPreview(multiDrag);
+            multiDrag = null;
+            multiDragCurrentDelta = 0f;
+            model.markDurationDirty();
+            return;
+        }
         if (containerDragPreview != null && (handle == null || containerDragPreview.clip() == handle.clip)) {
             containerDragPreview = null;
             containerDragGrabOffsetSeconds = 0f;
@@ -720,5 +773,122 @@ public final class TimelineClipDragHandler {
             return tt == TrackType.AUDIO;
         }
         return tt == TrackType.CONTAINER;
+    }
+
+    // ==================== Multi-Selection Horizontal Drag ====================
+
+    private MultiDragSession buildMultiDragSession(TimelineClip anchor) {
+        List<MultiClipItem> clips = new java.util.ArrayList<>();
+        java.util.Set<TimelineClip> seenClips = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+        List<TimelineKeyframeMoves.Move> keyframes = new java.util.ArrayList<>();
+        float minDelta = Float.NEGATIVE_INFINITY;
+
+        for (Object item : model.getSelectedItems()) {
+            if (item instanceof TimelineClip c && seenClips.add(c)) {
+                TimelineTrack t = c.getParentTrack() != null ? c.getParentTrack() : model.findTrackForClip(c);
+                if (t == null || t.isLocked()) continue;
+                if (c instanceof com.director.timeline.model.audio.AudioTimelineClip
+                        && com.director.ui.timeline.audio.TimelineAudioService.getInstance().isAudioClipBound(c)) {
+                    continue;
+                }
+                clips.add(new MultiClipItem(t, c, c.getStartTime(), c.getEndTime(), c.snapshot()));
+                minDelta = Math.max(minDelta, -c.getStartTime());
+            }
+        }
+        for (Object item : model.getSelectedItems()) {
+            if (item instanceof com.director.timeline.model.TimelineSelectable sel
+                    && !(sel instanceof TimelineClip)
+                    && !(sel instanceof com.director.timeline.model.TimelineMarker)
+                    && !(sel instanceof com.director.timeline.model.camera.path.CameraPathClip)
+                    && !(sel instanceof com.director.timeline.model.audio.AudioEvent)) {
+                for (TimelineTrack t : model.getTracks()) {
+                    if (t == null || t.isLocked()) continue;
+                    if (t.getAutomationKeyframes().contains(sel)) {
+                        float ot = sel.getStartTime();
+                        keyframes.add(new TimelineKeyframeMoves.Move(
+                                TimelineKeyframeMoves.Kind.AUTOMATION, t, null, null, sel, ot, ot));
+                        minDelta = Math.max(minDelta, -ot);
+                        break;
+                    }
+                }
+            }
+        }
+        if (clips.size() + keyframes.size() < 2) {
+            return null;
+        }
+        if (!Float.isFinite(minDelta)) minDelta = 0f;
+        return new MultiDragSession(anchor, List.copyOf(clips), List.copyOf(keyframes), minDelta);
+    }
+
+    private void updateMultiSelectionDrag(ClipHandle handle, float mouseX, float contentX) {
+        MultiDragSession session = multiDrag;
+        if (session == null) return;
+        float start0 = interactionManager.getDragStartValue();
+        float startMouseX = interactionManager.getDragStartMouseX();
+        float rawDelta = renderer.xToTime(mouseX, contentX) - renderer.xToTime(startMouseX, contentX);
+        float candidateStart = Math.max(0f, start0 + rawDelta);
+        TimelineSnapping.Result snap = TimelineSnapping.snapTimeCached(
+                model, candidateStart, handle.track, snappingCache(handle.clip), 0f);
+        snapGuideState.update(snap);
+        float delta = Math.max(session.minDelta(), snap.snappedTime - start0);
+        multiDragCurrentDelta = delta;
+
+        for (MultiClipItem item : session.clips()) {
+            float targetStart = Math.max(0f, item.oldStart() + delta);
+            item.clip().offsetTime(targetStart - item.clip().getStartTime());
+        }
+        for (TimelineKeyframeMoves.Move kf : session.keyframes()) {
+            setAutomationKeyframePreviewTime(kf.key(), Math.max(0f, kf.oldTime() + delta));
+        }
+        model.markDurationDirty();
+        callbacks.onDataChanged();
+    }
+
+    private void finishMultiSelectionDrag() {
+        MultiDragSession session = multiDrag;
+        float delta = multiDragCurrentDelta;
+        multiDrag = null;
+        multiDragCurrentDelta = 0f;
+        snapGuideState.clear();
+        if (session == null) return;
+
+        restoreMultiSelectionPreview(session);
+        if (Math.abs(delta) < 1e-4f) {
+            model.markDurationDirty();
+            callbacks.onDataChanged();
+            return;
+        }
+
+        List<com.director.ui.timeline.commands.BatchMoveSelectionCommand.ClipShift> clipShifts = new java.util.ArrayList<>(session.clips().size());
+        for (MultiClipItem item : session.clips()) {
+            float ns = Math.max(0f, item.oldStart() + delta);
+            float ne = ns + (item.oldEnd() - item.oldStart());
+            clipShifts.add(new com.director.ui.timeline.commands.BatchMoveSelectionCommand.ClipShift(
+                    item.track(), item.clip(), item.oldStart(), item.oldEnd(), ns, ne, item.beforeState()));
+        }
+        List<TimelineKeyframeMoves.Move> kfMoves = new java.util.ArrayList<>(session.keyframes().size());
+        for (TimelineKeyframeMoves.Move kf : session.keyframes()) {
+            kfMoves.add(new TimelineKeyframeMoves.Move(
+                    kf.kind(), kf.track(), kf.clip(), kf.path(), kf.key(), kf.oldTime(), Math.max(0f, kf.oldTime() + delta)));
+        }
+        commandHistory.executeCommand(new com.director.ui.timeline.commands.BatchMoveSelectionCommand(
+                model, clipShifts, kfMoves, delta));
+        callbacks.onDataChanged();
+    }
+
+    private static void restoreMultiSelectionPreview(MultiDragSession session) {
+        for (MultiClipItem item : session.clips()) {
+            item.clip().restoreStateFrom(item.beforeState());
+        }
+        for (TimelineKeyframeMoves.Move kf : session.keyframes()) {
+            setAutomationKeyframePreviewTime(kf.key(), kf.oldTime());
+        }
+    }
+
+    private static void setAutomationKeyframePreviewTime(Object key, float time) {
+        if (key instanceof com.director.timeline.model.camera.CameraKeyframe c) c.setTime(time);
+        else if (key instanceof com.director.timeline.model.weather.WeatherKeyframe w) w.setTime(time);
+        else if (key instanceof com.director.timeline.model.time.TimeKeyframe t) t.setTime(time);
+        else if (key instanceof com.director.timeline.model.season.SeasonKeyframe s) s.setTime(time);
     }
 }
