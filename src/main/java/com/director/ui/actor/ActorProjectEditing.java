@@ -40,10 +40,14 @@ public final class ActorProjectEditing {
     }
     public static void updateGroup(TimelineModel model,ActorRegistry registry,ActorGroup group,GroupState before,GroupState after) {
         editing(model,registry);requireGroup(registry,group);
+        requireGroupUnlocked(model, group, "编辑演员组");
         if(!before.equals(GroupState.capture(group))) throw new IllegalArgumentException("分组已变化，请重新编辑");
         if(before.equals(after)) return;
         TimelineCommandBridge.execute(new StateChangeCommand(model,"Edit actor group",
-                ()->applyGroup(registry,group,after,before),()->applyGroup(registry,group,before,after)));
+                ()->applyGroup(registry,group,after,before),()->{
+                    requireGroupUnlocked(model, group, "编辑演员组");
+                    applyGroup(registry,group,before,after);
+                }));
     }
     private static void applyGroup(ActorRegistry registry,ActorGroup group,GroupState expected,GroupState next) {
         requireGroup(registry,group);
@@ -69,6 +73,7 @@ public final class ActorProjectEditing {
     public static void removeMemberAndTimelineTracks(TimelineModel model, ActorRegistry registry, ActorGroup group, UUID actorId) {
         editing(model, registry);
         requireGroup(registry, group);
+        requireGroupUnlocked(model, group, "移出成员");
         if (actorId == null || !group.containsActor(actorId)) return;
 
         var before = GroupState.capture(group);
@@ -143,6 +148,7 @@ public final class ActorProjectEditing {
     }
     public static void addMembers(TimelineModel model, ActorRegistry registry, ActorGroup group, List<UUID> actorIds) {
         editing(model, registry); requireGroup(registry, group);
+        requireGroupUnlocked(model, group, "添加成员");
         var before = GroupState.capture(group);
         var members = new LinkedHashSet<>(before.members());
         List<Actor> newlyAdded = new ArrayList<>();
@@ -180,6 +186,7 @@ public final class ActorProjectEditing {
     }
     public static void moveMember(TimelineModel model, ActorRegistry registry, ActorGroup group, UUID actorId, int offset) {
         editing(model, registry); requireGroup(registry, group);
+        requireGroupUnlocked(model, group, "调整成员顺序");
         if (offset != -1 && offset != 1) throw new IllegalArgumentException("成员只能向前或向后移动一位");
         var before = GroupState.capture(group);
         var members = new ArrayList<>(before.members());
@@ -202,15 +209,41 @@ public final class ActorProjectEditing {
     }
     public static void deleteGroup(TimelineModel model,ActorRegistry registry,ActorGroup group,Runnable clearInspection) {
         editing(model,registry);requireGroup(registry,group);
+        requireGroupUnlocked(model, group, "解组或删除演员组");
         TimelineCommandBridge.execute(new StateChangeCommand(model,"Delete actor group",()->{
             current(registry);if(registry.getGroup(group.getGroupId()).isPresent()) throw new IllegalArgumentException("分组 ID 已占用");
             registry.registerGroup(group);ActorRegistryManager.saveImmediately();
         },()->{
             requireGroup(registry,group);
+            requireGroupUnlocked(model, group, "解组或删除演员组");
             registry.removeGroup(group.getGroupId());
             if (clearInspection != null) clearInspection.run();
             ActorRegistryManager.saveImmediately();
         }));
+    }
+
+    /**
+     * Returns {@code true} if ANY timeline track belonging to any member actor of {@code group}
+     * (exclusive or shared) is currently locked. Muted tracks are NOT considered locked.
+     */
+    public static boolean hasAnyLockedMemberTrack(TimelineModel model, ActorGroup group) {
+        if (model == null || group == null || group.getActorIds().isEmpty()) return false;
+        Set<UUID> memberIds = new HashSet<>(group.getActorIds());
+        for (var track : model.getAllTracks()) {
+            var payload = track != null ? track.getActorTrackPayload() : null;
+            if (payload != null && payload.getActorRef() != null
+                    && memberIds.contains(payload.getActorRef().getActorId())
+                    && track.isLocked()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void requireGroupUnlocked(TimelineModel model, ActorGroup group, String actionLabel) {
+        if (hasAnyLockedMemberTrack(model, group)) {
+            throw new IllegalArgumentException("演员组已锁定（包含已锁定的成员轨道），请先解锁后再" + actionLabel);
+        }
     }
 
     /**
@@ -395,6 +428,7 @@ public final class ActorProjectEditing {
             throw new IllegalArgumentException("批量数量需在 1～32 之间");
         }
         String basePrefix = (group.getName() == null || group.getName().isBlank()) ? "Actor" : group.getName().strip() + "_";
+        requireGroupUnlocked(model, group, "批量新建成员");
         Set<String> reservedNames = new HashSet<>();
         List<Actor> created = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {
@@ -450,6 +484,7 @@ public final class ActorProjectEditing {
                                                  boolean includeTemplateIfAbsent) {
         editing(model, registry);
         requireGroup(registry, group);
+        requireGroupUnlocked(model, group, "克隆成员");
         if (template == null || registry.getActor(template.getActorId()).orElse(null) != template) {
             throw new IllegalArgumentException("模板演员不存在或已变化");
         }

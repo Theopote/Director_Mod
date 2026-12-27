@@ -1982,6 +1982,7 @@
   "gui.director.properties.adapter.actor.group.readonly_no_project": "未加载时间线项目",
   "gui.director.properties.adapter.actor.group.readonly_playing": "时间线正在播放，暂停后可编辑",
   "gui.director.properties.adapter.actor.group.readonly_scrubbing": "正在拖动时间线播放头",
+  "gui.director.properties.adapter.actor.group.readonly_locked": "演员组已锁定（包含已锁定的成员轨道），无法解组、修改编队或增删成员，请先解锁。",
   "gui.director.properties.adapter.actor.group.unknown_actor_fmt": "未知演员 (%s)",
   "gui.director.properties.adapter.actor.group.confirm_delete": "确认删除分组",
   "gui.director.properties.adapter.actor.look_at.title": "注视片段",

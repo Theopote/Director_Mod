@@ -263,12 +263,15 @@ public final class ActorGroupTimelineFolders {
             selectedGroupId = null;
             return false;
         }
-        // Priority 3: Explicit timeline-selected ActorGroup -> open confirmation modal (never silent delete)
+        // Priority 3: Explicit timeline-selected ActorGroup -> open confirmation modal (never silent delete, blocked when locked)
         if (selectedGroupId != null) {
             ActorGroup live = ActorRegistryManager.getInstance().getGroup(selectedGroupId).orElse(null);
             if (live == null) {
                 selectedGroupId = null;
                 return false;
+            }
+            if (com.director.ui.actor.ActorProjectEditing.hasAnyLockedMemberTrack(model, live)) {
+                return true;
             }
             requestDeleteConfirmation(live.getGroupId());
             return true;
@@ -1113,10 +1116,13 @@ public final class ActorGroupTimelineFolders {
                 service.setGroupTracksLocked(model, group, !allLocked);
             }
             ImGui.separator();
-            if (ImGui.menuItem(DirectorI18n.translate("gui.director.timeline.actor_group.menu_place_camera"))) {
+            boolean anyLocked = com.director.ui.actor.ActorProjectEditing.hasAnyLockedMemberTrack(model, group);
+            if (ImGui.menuItem(DirectorI18n.translate("gui.director.timeline.actor_group.menu_place_camera"),
+                    "", false, !anyLocked)) {
                 service.placeGroupAtCamera(group);
             }
-            if (ImGui.menuItem(DirectorI18n.translate("gui.director.timeline.actor_group.menu_bind_leader"))) {
+            if (ImGui.menuItem(DirectorI18n.translate("gui.director.timeline.actor_group.menu_bind_leader"),
+                    "", false, !anyLocked)) {
                 service.bindLeaderRelations(model, group);
             }
             ImGui.separator();
@@ -1124,7 +1130,7 @@ public final class ActorGroupTimelineFolders {
                     && !com.director.export.video.VideoExportManager.getInstance().isExporting();
             if (ImGui.menuItem(
                     DirectorI18n.translate("gui.director.timeline.actor_group.menu_delete"),
-                    "Del", false, canEdit)) {
+                    "Del", false, canEdit && !anyLocked)) {
                 requestDeleteConfirmation(group.getGroupId());
             }
         } finally {
@@ -1152,8 +1158,7 @@ public final class ActorGroupTimelineFolders {
                 ImGui.closeCurrentPopup();
                 return true;
             }
-            boolean hasLocked = com.director.ui.actor.ActorProjectEditing.hasLockedMemberTrack(
-                    model, ActorRegistryManager.getInstance(), group);
+            boolean hasLocked = com.director.ui.actor.ActorProjectEditing.hasAnyLockedMemberTrack(model, group);
             boolean canEdit = !model.isPlaying() && !model.isScrubbing()
                     && !com.director.export.video.VideoExportManager.getInstance().isExporting();
 
@@ -1175,15 +1180,17 @@ public final class ActorGroupTimelineFolders {
             ImGui.separator();
             ImGui.spacing();
 
-            ImGui.beginDisabled(!canEdit);
+            ImGui.beginDisabled(!canEdit || hasLocked);
             if (ImGui.button(DirectorI18n.translate("gui.director.properties.adapter.actor.group.confirm_delete_only"))) {
                 if (executeDeleteGroup(model, group, false)) {
                     cancelDeleteConfirmation();
                     ImGui.closeCurrentPopup();
                 }
             }
-            if (ImGui.isItemHovered()) {
-                ImGui.setTooltip(DirectorI18n.translate("gui.director.properties.adapter.actor.group.confirm_delete_only_tip"));
+            if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                ImGui.setTooltip(DirectorI18n.translate(hasLocked
+                        ? "gui.director.timeline.actor_group.delete_locked_warning"
+                        : "gui.director.properties.adapter.actor.group.confirm_delete_only_tip"));
             }
             ImGui.endDisabled();
 

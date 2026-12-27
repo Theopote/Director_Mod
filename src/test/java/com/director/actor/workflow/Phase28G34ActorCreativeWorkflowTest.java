@@ -526,4 +526,58 @@ class Phase28G34ActorCreativeWorkflowTest {
         // T24: VideoExportManager remains cleanly idle & recoverable
         assertFalse(VideoExportManager.getInstance().isExporting());
     }
+
+    @Test
+    void lockedGroupBlocksUngroupFormationMemberEditsAndDeleteShortcutUntilUnlocked() {
+        Actor a1 = registry.createActor("LockA", ActorType.PLAYER);
+        Actor a2 = registry.createActor("LockB", ActorType.PLAYER);
+        Actor extra = registry.createActor("Extra", ActorType.PLAYER);
+        ActorGroup group = registry.createGroup("LockedSquad");
+        group.addActor(a1.getActorId());
+        group.addActor(a2.getActorId());
+        TimelineTrack t1 = addActorTrack(a1, 0f, 15f, new Vector3f(0, 64, 0));
+        TimelineTrack t2 = addActorTrack(a2, 0f, 15f, new Vector3f(2, 64, 0));
+
+        // Lock group (both tracks, or even a single member track)
+        t1.setLocked(true);
+        assertTrue(ActorProjectEditing.hasAnyLockedMemberTrack(model, group));
+
+        // Ungroup (deleteGroup) and deleteGroupWithMembers are BOTH blocked
+        assertThrows(IllegalArgumentException.class, () ->
+                ActorProjectEditing.deleteGroup(model, registry, group, null));
+        assertThrows(IllegalArgumentException.class, () ->
+                ActorProjectEditing.deleteGroupWithMembers(model, registry, group, null));
+        assertTrue(registry.getGroup(group.getGroupId()).isPresent());
+
+        // Formation/name edit, add/move/remove/clone/batchCreate/setMembership(false) are ALL blocked
+        var before = ActorProjectEditing.GroupState.capture(group);
+        assertThrows(IllegalArgumentException.class, () ->
+                ActorProjectEditing.updateGroup(model, registry, group, before, before.withName("Renamed")));
+        assertThrows(IllegalArgumentException.class, () ->
+                ActorProjectEditing.setMembership(model, registry, group, a2.getActorId(), false));
+        assertThrows(IllegalArgumentException.class, () ->
+                ActorProjectEditing.addMembers(model, registry, group, List.of(extra.getActorId())));
+        assertThrows(IllegalArgumentException.class, () ->
+                ActorProjectEditing.moveMember(model, registry, group, a2.getActorId(), -1));
+        assertThrows(IllegalArgumentException.class, () ->
+                ActorProjectEditing.removeMemberAndTimelineTracks(model, registry, group, a2.getActorId()));
+        assertThrows(IllegalArgumentException.class, () ->
+                ActorProjectEditing.createAndAddMembers(model, registry, group, ActorType.PLAYER, 1));
+        assertThrows(IllegalArgumentException.class, () ->
+                ActorProjectEditing.cloneAndAddMembers(model, registry, group, a1, 1, false));
+
+        // Delete shortcut on locked group does NOT open delete confirmation modal
+        var folders = new com.director.ui.timeline.render.ActorGroupTimelineFolders();
+        folders.prepare(model);
+        folders.selectGroupOnTimeline(group.getGroupId());
+        assertTrue(folders.handleDeleteCommand(model, true, false, false));
+        assertNull(folders.getPendingDeleteGroupId(), "Locked group must not open delete confirmation");
+
+        // Unlocking restores normal editing & ungrouping
+        t1.setLocked(false);
+        assertFalse(ActorProjectEditing.hasAnyLockedMemberTrack(model, group));
+        ActorProjectEditing.deleteGroup(model, registry, group, null);
+        assertTrue(registry.getGroup(group.getGroupId()).isEmpty());
+        assertTrue(model.getAllTracks().contains(t1) && model.getAllTracks().contains(t2));
+    }
 }

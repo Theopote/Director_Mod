@@ -1982,6 +1982,7 @@
   "gui.director.properties.adapter.actor.group.readonly_no_project": "No timeline project loaded",
   "gui.director.properties.adapter.actor.group.readonly_playing": "Timeline is playing; pause to edit",
   "gui.director.properties.adapter.actor.group.readonly_scrubbing": "Scrubbing timeline playhead",
+  "gui.director.properties.adapter.actor.group.readonly_locked": "Actor group is locked (contains locked member tracks). Unlock before ungrouping, editing formation, or modifying members.",
   "gui.director.properties.adapter.actor.group.unknown_actor_fmt": "Unknown actor (%s)",
   "gui.director.properties.adapter.actor.group.confirm_delete": "Confirm Delete Group",
   "gui.director.properties.adapter.actor.look_at.title": "Look At Clip",

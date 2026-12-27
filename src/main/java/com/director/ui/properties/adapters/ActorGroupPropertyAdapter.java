@@ -85,6 +85,7 @@ public final class ActorGroupPropertyAdapter implements IPropertyAdapter<ActorGr
         }
 
         UITheme.title(getAdapterName());
+        boolean groupLocked = model != null && com.director.ui.actor.ActorProjectEditing.hasAnyLockedMemberTrack(model, group);
         if (readOnly) {
             String reasonKey = model == null
                     ? "gui.director.properties.adapter.actor.group.readonly_no_project"
@@ -92,8 +93,21 @@ public final class ActorGroupPropertyAdapter implements IPropertyAdapter<ActorGr
                             ? "gui.director.properties.adapter.actor.group.readonly_playing"
                             : "gui.director.properties.adapter.actor.group.readonly_scrubbing";
             com.director.ui.feedback.InlineNotice.drawReason(ActorPropertyAdapterI18n.tr(reasonKey));
+        } else if (groupLocked) {
+            com.director.ui.feedback.InlineNotice.draw(
+                    com.director.ui.feedback.InlineNotice.Level.WARNING,
+                    ActorPropertyAdapterI18n.tr("gui.director.properties.adapter.actor.group.readonly_locked"));
+            if (ImGui.button(Icons.UNLOCK + " "
+                    + ActorPropertyAdapterI18n.tr("gui.director.timeline.actor_group.menu_unlock") + "##unlockGroupTopBtn",
+                    -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
+                com.director.ui.actor.group.ActorGroupTimelineCommandService.getInstance()
+                        .setGroupTracksLocked(model, group, false);
+                groupLocked = false;
+                changed = true;
+            }
+            ImGui.spacing();
         }
-        ImGui.beginDisabled(readOnly);
+        ImGui.beginDisabled(readOnly || groupLocked);
 
         if (Card.begin("actor_group.section_basic", ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.SECTION_BASIC))) {
             PropertyRow.field(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.NAME));
