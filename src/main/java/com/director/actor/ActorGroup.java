@@ -80,11 +80,15 @@ public final class ActorGroup {
     }
 
     public boolean addActor(UUID actorId) {
-        return actorId != null && actorIds.add(actorId);
+        boolean added = actorId != null && actorIds.add(actorId);
+        if (added) bumpGroupClipsRevision();
+        return added;
     }
 
     public boolean removeActor(UUID actorId) {
-        return actorId != null && actorIds.remove(actorId);
+        boolean removed = actorId != null && actorIds.remove(actorId);
+        if (removed) bumpGroupClipsRevision();
+        return removed;
     }
 
     public boolean containsActor(UUID actorId) {
@@ -92,7 +96,10 @@ public final class ActorGroup {
     }
 
     public void clearActors() {
-        actorIds.clear();
+        if (!actorIds.isEmpty()) {
+            actorIds.clear();
+            bumpGroupClipsRevision();
+        }
     }
 
     public int size() {
@@ -104,7 +111,11 @@ public final class ActorGroup {
     }
 
     public void setFormationType(FormationType formationType) {
-        this.formationType = formationType != null ? formationType : FormationType.FREE;
+        FormationType next = formationType != null ? formationType : FormationType.FREE;
+        if (this.formationType != next) {
+            this.formationType = next;
+            bumpGroupClipsRevision();
+        }
     }
 
     public DelayPolicy getDelayPolicy() {

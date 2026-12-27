@@ -32,7 +32,7 @@ final class ActorTrackSampleCache {
             long assetSig,
             long builtinSig,
             long rigSig,
-            long groupRevision,
+            com.director.actor.group.ActorGroupClipInheritance.GroupCacheKey groupKey,
             int clockStyle) {}
 
     private record PoseEpoch(
@@ -203,7 +203,7 @@ final class ActorTrackSampleCache {
                 ActorCacheDependencies.animationAssetSignature(deps),
                 ActorCacheDependencies.builtinAnimationSignature(deps),
                 ActorCacheDependencies.customRigSignature(track, actorRegistry),
-                com.director.actor.group.ActorGroupClipInheritance.groupRevisionForActor(actorRegistry, track.getActorId()),
+                com.director.actor.group.ActorGroupClipInheritance.cacheKeyForActor(actorRegistry, track.getActorId()),
                 resolveClockStyle());
     }
 

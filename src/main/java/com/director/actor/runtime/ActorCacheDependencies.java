@@ -31,9 +31,10 @@ public final class ActorCacheDependencies {
     private static final long CYCLE_SENTINEL = 0x9E3779B97F4A7C15L;
     private static final int MAX_CACHED_TRACKS = 512;
 
-    /** Immutable dependency IDs extracted from an ActorTrack at a given samplingRevision. */
+    /** Immutable dependency IDs extracted from an ActorTrack (and its owning groups) at a given revision. */
     public record TrackDeps(
             long trackRevision,
+            com.director.actor.group.ActorGroupClipInheritance.GroupCacheKey groupKey,
             List<String> animationIds,
             List<UUID> pathIds,
             boolean usesNonUuidPath,
@@ -55,18 +56,20 @@ public final class ActorCacheDependencies {
         CACHE.get().clear();
     }
 
-    /** Extract (or return cached) dependency IDs for {@code track}. O(1) when track is unchanged. */
+    /** Extract (or return cached) dependency IDs for {@code track}. O(1) when track &amp; owning groups are unchanged. */
     public static TrackDeps of(ActorTrack track) {
         if (track == null) {
-            return new TrackDeps(0L, List.of(), List.of(), false, List.of(), List.of());
+            return new TrackDeps(0L, com.director.actor.group.ActorGroupClipInheritance.GroupCacheKey.NONE,
+                    List.of(), List.of(), false, List.of(), List.of());
         }
         long rev = track.samplingRevision();
+        var groupKey = com.director.actor.group.ActorGroupClipInheritance.cacheKeyForActor(track.getActorId());
         var map = CACHE.get();
         TrackDeps cached = map.get(track);
-        if (cached != null && cached.trackRevision() == rev) {
+        if (cached != null && cached.trackRevision() == rev && Objects.equals(cached.groupKey(), groupKey)) {
             return cached;
         }
-        TrackDeps fresh = scan(track, rev);
+        TrackDeps fresh = scan(track, rev, groupKey);
         if (map.size() >= MAX_CACHED_TRACKS && !map.containsKey(track)) {
             map.remove(map.keySet().iterator().next());
         }
@@ -74,14 +77,24 @@ public final class ActorCacheDependencies {
         return fresh;
     }
 
-    private static TrackDeps scan(ActorTrack track, long rev) {
+    private static TrackDeps scan(
+            ActorTrack track,
+            long rev,
+            com.director.actor.group.ActorGroupClipInheritance.GroupCacheKey groupKey) {
         TreeSet<String> animIds = null;
         TreeSet<UUID> pathIds = null;
         boolean usesNonUuidPath = false;
         TreeSet<String> propIds = null;
         TreeSet<UUID> targetActors = null;
 
-        for (EntityClip clip : track.getClips()) {
+        List<EntityClip> allClips = new ArrayList<>(track.getClips());
+        if (!com.director.actor.group.ActorGroupClipInheritance.GroupCacheKey.NONE.equals(groupKey)) {
+            for (var group : com.director.actor.group.ActorGroupClipInheritance.findOwningGroups(null, track.getActorId())) {
+                allClips.addAll(group.getGroupClips());
+            }
+        }
+
+        for (EntityClip clip : allClips) {
             if (clip == null) continue;
             if (clip instanceof EntityAnimationClip anim) {
                 String id = anim.getAnimationId();
@@ -148,6 +161,7 @@ public final class ActorCacheDependencies {
         }
         return new TrackDeps(
                 rev,
+                groupKey,
                 animIds == null ? List.of() : List.copyOf(animIds),
                 pathIds == null ? List.of() : List.copyOf(pathIds),
                 usesNonUuidPath,

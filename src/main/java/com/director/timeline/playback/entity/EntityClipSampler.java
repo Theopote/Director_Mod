@@ -245,7 +245,16 @@ public class EntityClipSampler {
             applyActorRoute(result, activeRoute, timeSeconds);
             result.rootControl = EntitySample.RootControl.ROUTE;
         } else if (presetOwner != null) {
-            ActorRouteClip completedRoute = track.findLastCompletedRouteClipInSpawn(timeSeconds, presetOwner);
+            ActorRouteClip memberCompleted = track.findLastCompletedRouteClipInSpawn(timeSeconds, presetOwner);
+            ActorRouteClip groupCompleted = com.director.actor.group.ActorGroupClipInheritance
+                    .findLastCompletedGroupRoute(track, timeSeconds, presetOwner);
+            ActorRouteClip completedRoute;
+            if (memberCompleted != null && groupCompleted != null) {
+                completedRoute = memberCompleted.getEndTime() >= groupCompleted.getEndTime()
+                        ? memberCompleted : groupCompleted;
+            } else {
+                completedRoute = memberCompleted != null ? memberCompleted : groupCompleted;
+            }
             if (completedRoute != null) {
                 applyCompletedActorRoute(result, completedRoute);
                 result.rootControl = EntitySample.RootControl.ROUTE;

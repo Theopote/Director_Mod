@@ -43,7 +43,14 @@ public final class ActorPropTimelineSampler {
     public record Snapshot(Map<ActorPropSlot, Attachment> held, List<Flight> flights) {}
 
     private record Event(String id, float time, EntityActionEvent action) {}
-    private record Epoch(long clips, long assets, long builtins, long props, long paths, int style) {}
+    private record Epoch(
+            long clips,
+            com.director.actor.group.ActorGroupClipInheritance.GroupCacheKey groupKey,
+            long assets,
+            long builtins,
+            long props,
+            long paths,
+            int style) {}
     private record Thrown(Event event, ActorPropSlot slot, Attachment attachment) {}
     private record Issue(float time, ActorDiagnosticReason reason) {}
 
@@ -381,7 +388,8 @@ public final class ActorPropTimelineSampler {
         if (track == null || !track.isEnabled()) return null;
         var deps = com.director.actor.runtime.ActorCacheDependencies.of(track);
         var epoch = new Epoch(
-                track.samplingRevision() ^ com.director.actor.group.ActorGroupClipInheritance.groupRevisionForActor(track.getActorId()),
+                track.samplingRevision(),
+                com.director.actor.group.ActorGroupClipInheritance.cacheKeyForActor(track.getActorId()),
                 com.director.actor.runtime.ActorCacheDependencies.animationAssetSignature(deps),
                 com.director.actor.runtime.ActorCacheDependencies.builtinAnimationSignature(deps),
                 com.director.actor.runtime.ActorCacheDependencies.propSignature(deps),
