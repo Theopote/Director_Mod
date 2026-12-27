@@ -3263,7 +3263,7 @@
   "gui.director.actor.group_members.view_list": "List",
   "gui.director.actor.group_members.view_cards": "Cards",
   "gui.director.actor.group_members.leader_badge": "Leader",
-  "gui.director.actor.group_members.remove_tip": "Remove from group (keep actor)",
+  "gui.director.actor.group_members.remove_tip": "Remove from group and timeline track (actor stays in Actors panel)",
   "gui.director.actor.group_members.inspect_tip": "Click to inspect actor",
   "gui.director.actor.group_subclip.title": "Group Performance (Sub-Clips)",
   "gui.director.actor.group_subclip.empty": "No group sub-clips yet. Add a group path, LookAt, action, or prop below.",

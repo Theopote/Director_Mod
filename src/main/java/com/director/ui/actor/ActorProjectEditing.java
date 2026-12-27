@@ -60,7 +60,8 @@ public final class ActorProjectEditing {
     /**
      * Removes {@code actorId} from {@code group} and also removes its timeline track(s) from {@code model}
      * (unless {@code actorId} is still shared with another group), while keeping the {@link Actor} intact in
-     * the project's Actors panel ({@link ActorRegistry}). Atomic and fully undoable/redoable.
+     * the project's Actors panel ({@link ActorRegistry}). Atomic and fully undoable/redoable, restoring
+     * exact original track indices on Undo.
      */
     public static void removeMemberAndTimelineTracks(TimelineModel model, ActorRegistry registry, ActorGroup group, UUID actorId) {
         editing(model, registry);
@@ -72,18 +73,21 @@ public final class ActorProjectEditing {
         nextMembers.remove(actorId);
         var after = before.withMembers(nextMembers);
 
+        record TrackSlot(int index, com.director.timeline.model.TimelineTrack track) {}
         boolean sharedWithOtherGroup = sharedActorIdsOutside(registry, group).contains(actorId);
-        List<com.director.timeline.model.TimelineTrack> tracksToRemove = new ArrayList<>();
+        List<TrackSlot> tracksToRemove = new ArrayList<>();
         Set<com.director.timeline.model.TimelineTrack> removedTrackSet = Collections.newSetFromMap(new IdentityHashMap<>());
         if (model != null && !sharedWithOtherGroup) {
-            for (var track : model.getAllTracks()) {
+            var allTracks = model.getAllTracks();
+            for (int i = 0; i < allTracks.size(); i++) {
+                var track = allTracks.get(i);
                 var payload = track != null ? track.getActorTrackPayload() : null;
                 if (payload != null && payload.getActorRef() != null
                         && actorId.equals(payload.getActorRef().getActorId())) {
                     if (track.isLocked()) {
                         throw new IllegalArgumentException("成员轨道已锁定（" + track.getName() + "），无法从组中移出");
                     }
-                    tracksToRemove.add(track);
+                    tracksToRemove.add(new TrackSlot(i, track));
                     removedTrackSet.add(track);
                 }
             }
@@ -95,20 +99,21 @@ public final class ActorProjectEditing {
         TimelineCommandBridge.execute(new StateChangeCommand(model, "Remove actor from group", () -> {
             applyGroup(registry, group, after, before);
             if (model != null) {
-                for (var track : tracksToRemove) {
-                    if (!model.getAllTracks().contains(track)) {
-                        model.addTrack(track);
+                for (TrackSlot slot : tracksToRemove) {
+                    if (!model.getAllTracks().contains(slot.track())) {
+                        model.insertTrack(Math.min(slot.index(), model.getAllTracks().size()), slot.track());
                     }
                 }
                 model.invalidateActorEditContext();
             }
         }, () -> {
-            for (var track : tracksToRemove) {
-                if (track.isLocked()) {
-                    throw new IllegalArgumentException("成员轨道已锁定（" + track.getName() + "），无法从组中移出");
+            for (TrackSlot slot : tracksToRemove) {
+                if (slot.track().isLocked()) {
+                    throw new IllegalArgumentException("成员轨道已锁定（" + slot.track().getName() + "），无法从组中移出");
                 }
             }
             applyGroup(registry, group, before, after);
+            com.director.actor.runtime.ActorEditorOverrides.get().clearTransientPreviews();
             if (model != null) {
                 var currentSel = model.getSelectedItems();
                 if (!currentSel.isEmpty()) {
@@ -126,8 +131,8 @@ public final class ActorProjectEditing {
                         for (Object item : keep) model.selectItem(item, true);
                     }
                 }
-                for (var track : tracksToRemove) {
-                    model.removeTrack(track);
+                for (TrackSlot slot : tracksToRemove) {
+                    model.removeTrack(slot.track());
                 }
                 model.invalidateActorEditContext();
             }
@@ -289,7 +294,7 @@ public final class ActorProjectEditing {
             if (model != null) {
                 for (TrackSlot slot : tracksToRemove) {
                     if (!model.getAllTracks().contains(slot.track())) {
-                        model.addTrack(slot.track());
+                        model.insertTrack(Math.min(slot.index(), model.getAllTracks().size()), slot.track());
                     }
                 }
                 for (TargetRef ref : danglingRefs) {

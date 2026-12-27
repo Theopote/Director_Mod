@@ -3263,7 +3263,7 @@
   "gui.director.actor.group_members.view_list": "列表",
   "gui.director.actor.group_members.view_cards": "卡片",
   "gui.director.actor.group_members.leader_badge": "领队",
-  "gui.director.actor.group_members.remove_tip": "从演员组移出（保留演员）",
+  "gui.director.actor.group_members.remove_tip": "从演员组移出并移除其时间线轨道（演员仍保留在演员面板中）",
   "gui.director.actor.group_members.inspect_tip": "点击查看该演员属性",
   "gui.director.actor.group_subclip.title": "整组演出内容（组级子片段）",
   "gui.director.actor.group_subclip.empty": "暂无组级子片段。可在下方直接添加整组路径、注视、动作或道具。",
