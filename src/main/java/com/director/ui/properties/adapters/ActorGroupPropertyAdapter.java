@@ -35,6 +35,7 @@ public final class ActorGroupPropertyAdapter implements IPropertyAdapter<ActorGr
     private UUID cloneTemplateActorId;
     private final int[] cloneCount = {3};
     private final imgui.type.ImBoolean cloneIncludeTemplate = new imgui.type.ImBoolean(true);
+    private boolean memberCardView = false;
     private void commit(ActorGroup group, com.director.ui.actor.ActorProjectEditing.GroupState next) {
         try {
             com.director.ui.actor.ActorProjectEditing.updateGroup(
@@ -316,41 +317,46 @@ public final class ActorGroupPropertyAdapter implements IPropertyAdapter<ActorGr
                     ImGui.treePop();
                 }
                 var members = group.getActorIds();
-                boolean scrollableMembers = members.size() > 5;
-                boolean openMembers = !scrollableMembers || ImGui.beginChild("##group_members_list", 0f, UITheme.scaled(180f), true);
-                if (openMembers) {
-                    for (int index = 0; index < members.size(); index++) {
-                        UUID actorId = members.get(index);
-                        String label = registry.getActor(actorId)
-                                .map(Actor::getName)
-                                .orElse(ActorPropertyAdapterI18n.tr("gui.director.properties.adapter.actor.group.unknown_actor_fmt",
-                                        actorId.toString().substring(0, 8)));
-                        ImGui.textWrapped((index + 1) + ". " + label);
-                        ImGui.beginDisabled(index == 0);
-                        boolean up = ImGui.smallButton(memberText("up") + "##memberUp" + actorId);
-                        ImGui.endDisabled(); ImGui.sameLine();
-                        ImGui.beginDisabled(index == members.size() - 1);
-                        boolean down = ImGui.smallButton(memberText("down") + "##memberDown" + actorId);
-                        ImGui.endDisabled();
-                        if (up || down) {
-                            try {
-                                com.director.ui.actor.ActorProjectEditing.moveMember(model, registry, group, actorId, up ? -1 : 1);
-                                error = ""; changed = true;
-                            } catch (IllegalArgumentException failure) { error = failure.getMessage(); }
-                            break;
+                String membersHeader = ActorPropertyAdapterI18n.tr(
+                        "gui.director.actor.group_members.list_header", members.size());
+                int treeFlags = members.size() <= 6 ? imgui.flag.ImGuiTreeNodeFlags.DefaultOpen : 0;
+                if (ImGui.treeNodeEx(membersHeader + "##groupMembersTree_" + group.getGroupId(), treeFlags)) {
+                    // View mode switcher: List | Cards
+                    float[] accent = UITheme.toFloatArrayPublic(UITheme.Semantic.INFO);
+                    if (!memberCardView) {
+                        ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, accent[0], accent[1], accent[2], 0.85f);
+                    }
+                    if (ImGui.smallButton(memberText("view_list") + "##grpViewList")) {
+                        memberCardView = false;
+                    }
+                    if (!memberCardView) ImGui.popStyleColor();
+                    ImGui.sameLine();
+                    if (memberCardView) {
+                        ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, accent[0], accent[1], accent[2], 0.85f);
+                    }
+                    if (ImGui.smallButton(memberText("view_cards") + "##grpViewCards")) {
+                        memberCardView = true;
+                    }
+                    if (memberCardView) ImGui.popStyleColor();
+
+                    if (members.isEmpty()) {
+                        ImGui.textDisabled(memberText("empty"));
+                    } else {
+                        boolean scrollableMembers = members.size() > (memberCardView ? 6 : 5);
+                        float listHeight = UITheme.scaled(memberCardView ? 210f : 180f);
+                        boolean openMembers = !scrollableMembers || ImGui.beginChild("##group_members_list", 0f, listHeight, true);
+                        if (openMembers) {
+                            if (memberCardView) {
+                                changed |= renderMembersCardGrid(model, registry, group, members);
+                            } else {
+                                changed |= renderMembersList(model, registry, group, members);
+                            }
                         }
-                        ImGui.sameLine();
-                        if (ImGui.smallButton(Icons.DELETE + "##removeGroupActor" + actorId)) {
-                            try {
-                                com.director.ui.actor.ActorProjectEditing.setMembership(model, registry, group, actorId, false);
-                                error = ""; changed = true;
-                            } catch (IllegalArgumentException failure) { error = failure.getMessage(); }
-                            break;
+                        if (scrollableMembers) {
+                            ImGui.endChild();
                         }
                     }
-                }
-                if (scrollableMembers) {
-                    ImGui.endChild();
+                    ImGui.treePop();
                 }
             }
         } finally {
@@ -414,6 +420,168 @@ public final class ActorGroupPropertyAdapter implements IPropertyAdapter<ActorGr
         }
         ImGui.endDisabled();
         if (!error.isEmpty()) com.director.ui.feedback.InlineNotice.draw(com.director.ui.feedback.InlineNotice.Level.ERROR, error);
+        return changed;
+    }
+
+    private boolean renderMembersList(
+            com.director.timeline.model.TimelineModel model,
+            com.director.actor.ActorRegistry registry,
+            ActorGroup group,
+            java.util.List<UUID> members) {
+        boolean changed = false;
+        for (int index = 0; index < members.size(); index++) {
+            UUID actorId = members.get(index);
+            Actor actor = registry.getActor(actorId).orElse(null);
+            String label = actor != null ? actor.getName()
+                    : ActorPropertyAdapterI18n.tr("gui.director.properties.adapter.actor.group.unknown_actor_fmt",
+                            actorId.toString().substring(0, 8));
+            String prefix = (index == 0) ? ("#1 [" + memberText("leader_badge") + "] ") : ("#" + (index + 1) + " ");
+
+            ImGui.pushID(actorId.toString());
+            if (ImGui.selectable(prefix + label + "##mListSel", false, 0,
+                    Math.max(UITheme.scaled(80f), ImGui.getContentRegionAvailX() - UITheme.scaled(118f)), 0f)) {
+                if (actor != null) {
+                    com.director.ui.properties.PropertyContextService.get().inspectActorObject(actor);
+                }
+            }
+            if (ImGui.isItemHovered()) {
+                ImGui.setTooltip(label + "\n" + memberText("inspect_tip"));
+            }
+
+            ImGui.sameLine();
+            ImGui.beginDisabled(index == 0);
+            boolean up = ImGui.smallButton(memberText("up") + "##memberUp");
+            ImGui.endDisabled();
+            ImGui.sameLine();
+            ImGui.beginDisabled(index == members.size() - 1);
+            boolean down = ImGui.smallButton(memberText("down") + "##memberDown");
+            ImGui.endDisabled();
+            if (up || down) {
+                try {
+                    com.director.ui.actor.ActorProjectEditing.moveMember(model, registry, group, actorId, up ? -1 : 1);
+                    error = "";
+                    changed = true;
+                } catch (IllegalArgumentException failure) {
+                    error = failure.getMessage();
+                }
+                ImGui.popID();
+                break;
+            }
+            ImGui.sameLine();
+            if (ImGui.smallButton(Icons.DELETE + "##removeGroupActor")) {
+                try {
+                    com.director.ui.actor.ActorProjectEditing.setMembership(model, registry, group, actorId, false);
+                    error = "";
+                    changed = true;
+                } catch (IllegalArgumentException failure) {
+                    error = failure.getMessage();
+                }
+                ImGui.popID();
+                break;
+            }
+            if (ImGui.isItemHovered()) {
+                ImGui.setTooltip(memberText("remove_tip"));
+            }
+            ImGui.popID();
+        }
+        return changed;
+    }
+
+    private boolean renderMembersCardGrid(
+            com.director.timeline.model.TimelineModel model,
+            com.director.actor.ActorRegistry registry,
+            ActorGroup group,
+            java.util.List<UUID> members) {
+        boolean changed = false;
+        float availW = Math.max(UITheme.scaled(120f), ImGui.getContentRegionAvailX());
+        float gap = ImGui.getStyle().getItemSpacingX();
+        float minCardW = UITheme.scaled(118f);
+        int cols = Math.max(2, (int) Math.floor((availW + gap) / (minCardW + gap)));
+        float cardW = Math.max(UITheme.scaled(96f), (availW - gap * (cols - 1)) / cols);
+        float cardH = UITheme.scaled(68f);
+
+        for (int index = 0; index < members.size(); index++) {
+            UUID actorId = members.get(index);
+            Actor actor = registry.getActor(actorId).orElse(null);
+            String name = actor != null ? actor.getName()
+                    : ActorPropertyAdapterI18n.tr("gui.director.properties.adapter.actor.group.unknown_actor_fmt",
+                            actorId.toString().substring(0, 8));
+            String typeLabel = actor != null ? ActorPropertyAdapterI18n.actorTypeLabel(actor.getType()) : "?";
+
+            if (index % cols != 0) {
+                ImGui.sameLine();
+            }
+            ImGui.pushID(actorId.toString());
+            int flags = imgui.flag.ImGuiWindowFlags.NoScrollbar | imgui.flag.ImGuiWindowFlags.NoScrollWithMouse;
+            boolean opened = ImGui.beginChild("##mCard", cardW, cardH, true, flags);
+            if (opened) {
+                // Header: #index (+ Leader tag for slot 0) · Type
+                if (index == 0) {
+                    UITheme.colored(UITheme.Semantic.INFO, "#1 " + memberText("leader_badge"));
+                } else {
+                    ImGui.textDisabled("#" + (index + 1));
+                }
+                ImGui.sameLine();
+                ImGui.textDisabled(typeLabel);
+
+                // Clickable actor name (inspects actor)
+                if (ImGui.selectable(name + "##mCardName", false)) {
+                    if (actor != null) {
+                        com.director.ui.properties.PropertyContextService.get().inspectActorObject(actor);
+                    }
+                }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip(name + " (" + typeLabel + ")\n" + memberText("inspect_tip"));
+                }
+
+                // Compact action row: < | > | Delete
+                ImGui.beginDisabled(index == 0);
+                boolean up = ImGui.smallButton("<##mCardPrev");
+                ImGui.endDisabled();
+                if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                    ImGui.setTooltip(memberText("up"));
+                }
+                ImGui.sameLine();
+                ImGui.beginDisabled(index == members.size() - 1);
+                boolean down = ImGui.smallButton(">##mCardNext");
+                ImGui.endDisabled();
+                if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                    ImGui.setTooltip(memberText("down"));
+                }
+                ImGui.sameLine();
+                boolean remove = ImGui.smallButton(Icons.DELETE + "##mCardDel");
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip(memberText("remove_tip"));
+                }
+
+                if (up || down) {
+                    try {
+                        com.director.ui.actor.ActorProjectEditing.moveMember(model, registry, group, actorId, up ? -1 : 1);
+                        error = "";
+                        changed = true;
+                    } catch (IllegalArgumentException failure) {
+                        error = failure.getMessage();
+                    }
+                    ImGui.endChild();
+                    ImGui.popID();
+                    break;
+                }
+                if (remove) {
+                    try {
+                        com.director.ui.actor.ActorProjectEditing.setMembership(model, registry, group, actorId, false);
+                        error = "";
+                        changed = true;
+                    } catch (IllegalArgumentException failure) {
+                        error = failure.getMessage();
+                    }
+                    ImGui.endChild();
+                    ImGui.popID();
+                    break;
+                }
+            }
+            ImGui.endChild();
+            ImGui.popID();
+        }
         return changed;
     }
 }
