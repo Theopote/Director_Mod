@@ -331,8 +331,8 @@ public final class ActorGroupTimelineFolders {
         if (m == null || !isCompoundGroupAnchor(anchorTrack)) return baseTrackHeight;
         UUID groupId = m.group().getGroupId();
         if (!expandedSubLaneGroups.contains(groupId)) return baseTrackHeight;
-        int subCount = ActorGroupSubClipService.collectGroupSubClips(model, m.group()).size();
-        return baseTrackHeight + subCount * SUB_LANE_HEIGHT;
+        int laneCount = ActorGroupSubClipService.groupSubClipsByKind(model, m.group()).size();
+        return baseTrackHeight + laneCount * SUB_LANE_HEIGHT;
     }
 
     public boolean isDragging() {
@@ -498,8 +498,8 @@ public final class ActorGroupTimelineFolders {
         float separatorX = winX + labelWidth + TimelineTrackRenderer.getNameButtonsSeparatorOffset();
         float chevronX = winX + 8f;
         float chevronX2 = winX + 24f;
-        var subClips = ActorGroupSubClipService.collectGroupSubClips(model, group);
-        boolean subExpanded = !subClips.isEmpty() && expandedSubLaneGroups.contains(group.getGroupId());
+        var subClipsByKind = ActorGroupSubClipService.groupSubClipsByKind(model, group);
+        boolean subExpanded = !subClipsByKind.isEmpty() && expandedSubLaneGroups.contains(group.getGroupId());
         drawList.addText(chevronX, textY, GROUP_ACCENT_COLOR,
                 subExpanded ? Icons.CHEVRON_DOWN : Icons.CHEVRON_RIGHT);
 
@@ -646,88 +646,104 @@ public final class ActorGroupTimelineFolders {
                 chevronX2
         ));
 
-        // 4. Expanded Group Sub-Clip Lanes (below main compound row)
+        // 4. Expanded Group Sub-Clip Lanes (one lane per SubClipKind, matching single-actor behavior rows)
         if (subExpanded) {
             float subY = trackY + rowHeight;
-            for (var sub : subClips) {
-                renderGroupSubClipLane(drawList, math, group, sub, winX, contentX, rightX, subY, SUB_LANE_HEIGHT);
+            var entries = new ArrayList<>(subClipsByKind.entrySet());
+            for (int i = 0; i < entries.size(); i++) {
+                var entry = entries.get(i);
+                boolean isLast = (i == entries.size() - 1);
+                renderGroupSubClipKindLane(drawList, math, group, entry.getKey(), entry.getValue(),
+                        winX, contentX, rightX, subY, SUB_LANE_HEIGHT, isLast);
                 subY += SUB_LANE_HEIGHT;
             }
         }
     }
 
-    private void renderGroupSubClipLane(
+    private void renderGroupSubClipKindLane(
             ImDrawList drawList,
             TimelineRenderMath math,
             ActorGroup group,
-            ActorGroupSubClipService.GroupSubClip sub,
+            ActorGroupSubClipService.SubClipKind kind,
+            List<ActorGroupSubClipService.GroupSubClip> clipsOnLane,
             float winX, float contentX, float rightX,
-            float laneY, float laneH
+            float laneY, float laneH, boolean isLastLane
     ) {
-        boolean selected = group.getGroupId().equals(activeSelectedSubClipGroupId)
-                && sub.batchId().equals(activeSelectedSubClipBatchId);
-        int bgCanvas = TimelineColors.rgba(28, 34, 42, 235);
-        int bgLabel = TimelineColors.rgba(34, 42, 52, 245);
+        int bgCanvas = TimelineColors.rgba(24, 28, 35, 235);
+        int bgLabel = TimelineColors.rgba(30, 36, 44, 245);
         drawList.addRectFilled(contentX, laneY, rightX, laneY + laneH, bgCanvas);
         drawList.addRectFilled(winX, laneY, contentX, laneY + laneH, bgLabel);
-        drawList.addRectFilled(winX + 6f, laneY + 2f, winX + 9f, laneY + laneH - 2f, sub.kind().colorRgba());
         drawList.addLine(winX, laneY + laneH, rightX, laneY + laneH, TimelineColors.COLOR_SEPARATOR_LINE, 0.75f);
 
-        String kindTag = switch (sub.kind()) {
-            case ROUTE -> DirectorI18n.translate("gui.director.actor.group_subclip.kind.route");
-            case ACTION -> DirectorI18n.translate("gui.director.actor.group_subclip.kind.action");
-            case LOOK_AT -> DirectorI18n.translate("gui.director.actor.group_subclip.kind.look_at");
-            case PROP -> DirectorI18n.translate("gui.director.actor.group_subclip.kind.prop");
-            case RELATION -> DirectorI18n.translate("gui.director.actor.group_subclip.kind.relation");
+        // Tree connector matching single-actor behavior rows (├─ • 动作区间 / └─ • 注视区间)
+        float treeX = winX + 12f;
+        float midY = laneY + laneH * 0.5f;
+        int treeCol = TimelineColors.rgba(140, 150, 165, 175);
+        drawList.addLine(treeX, laneY, treeX, isLastLane ? midY : laneY + laneH, treeCol, 1.0f);
+        drawList.addLine(treeX, midY, treeX + 8f, midY, treeCol, 1.0f);
+        drawList.addCircleFilled(treeX + 12f, midY, 2.5f, kind.colorRgba());
+
+        String laneTitle = switch (kind) {
+            case ROUTE -> DirectorI18n.translate("gui.director.actor.group_subclip.lane.route");
+            case ACTION -> DirectorI18n.translate("gui.director.actor.group_subclip.lane.action");
+            case LOOK_AT -> DirectorI18n.translate("gui.director.actor.group_subclip.lane.look_at");
+            case PROP -> DirectorI18n.translate("gui.director.actor.group_subclip.lane.prop");
+            case RELATION -> DirectorI18n.translate("gui.director.actor.group_subclip.lane.relation");
         };
         float textY = laneY + Math.max(0f, (laneH - ImGui.getFontSize()) * 0.5f);
-        drawList.pushClipRect(winX + 14f, laneY, contentX - 6f, laneY + laneH, true);
-        drawList.addText(winX + 14f, textY, TimelineColors.COLOR_TEXT_LIGHT, kindTag + ": " + sub.label());
+        drawList.pushClipRect(treeX + 18f, laneY, contentX - 6f, laneY + laneH, true);
+        drawList.addText(treeX + 18f, textY, TimelineColors.COLOR_TEXT_LIGHT, laneTitle);
         drawList.popClipRect();
 
-        float previewStart = sub.startTime();
-        float previewEnd = sub.endTime();
-        if (activeDrag != null && sub.batchId().equals(activeDrag.subClipBatchId())) {
-            float deltaSec = math.pixelsToTime(ImGui.getMousePosX() - activeDrag.startMouseX());
-            if (activeDrag.mode() == DragMode.SUB_SHIFT) {
-                float clamped = Math.max(-sub.startTime(), deltaSec);
-                previewStart = sub.startTime() + clamped;
-                previewEnd = sub.endTime() + clamped;
-            } else if (activeDrag.mode() == DragMode.SUB_RESIZE_START) {
-                previewStart = Math.clamp(sub.startTime() + deltaSec, 0f, sub.endTime() - ActorGroupSubClipService.MIN_SUB_CLIP_DURATION);
-            } else if (activeDrag.mode() == DragMode.SUB_RESIZE_END) {
-                previewEnd = Math.max(sub.startTime() + ActorGroupSubClipService.MIN_SUB_CLIP_DURATION, sub.endTime() + deltaSec);
+        for (var sub : clipsOnLane) {
+            boolean selected = group.getGroupId().equals(activeSelectedSubClipGroupId)
+                    && sub.batchId().equals(activeSelectedSubClipBatchId);
+            float previewStart = sub.startTime();
+            float previewEnd = sub.endTime();
+            if (activeDrag != null && sub.batchId().equals(activeDrag.subClipBatchId())) {
+                float deltaSec = math.pixelsToTime(ImGui.getMousePosX() - activeDrag.startMouseX());
+                if (activeDrag.mode() == DragMode.SUB_SHIFT) {
+                    float clamped = Math.max(-sub.startTime(), deltaSec);
+                    previewStart = sub.startTime() + clamped;
+                    previewEnd = sub.endTime() + clamped;
+                } else if (activeDrag.mode() == DragMode.SUB_RESIZE_START) {
+                    previewStart = Math.clamp(sub.startTime() + deltaSec, 0f,
+                            sub.endTime() - ActorGroupSubClipService.MIN_SUB_CLIP_DURATION);
+                } else if (activeDrag.mode() == DragMode.SUB_RESIZE_END) {
+                    previewEnd = Math.max(sub.startTime() + ActorGroupSubClipService.MIN_SUB_CLIP_DURATION,
+                            sub.endTime() + deltaSec);
+                }
             }
-        }
 
-        float barLeftX = math.timeToX(previewStart);
-        float barRightX = Math.max(barLeftX + 6f, math.timeToX(previewEnd));
-        float clippedLeft = Math.max(contentX, barLeftX);
-        float clippedRight = Math.min(rightX, barRightX);
-        if (clippedRight > clippedLeft) {
-            drawList.pushClipRect(contentX, laneY, rightX, laneY + laneH, true);
-            try {
-                float barTop = laneY + 3f;
-                float barBottom = laneY + laneH - 3f;
-                int fill = sub.hasLockedTrack() ? GROUP_BAR_FILL_LOCKED : sub.kind().colorRgba();
-                drawList.addRectFilled(clippedLeft, barTop, clippedRight, barBottom, fill, 0.0f);
-                drawList.addRect(clippedLeft, barTop, clippedRight, barBottom,
-                        selected ? TimelineColors.COLOR_KEYFRAME_SELECTED : TimelineColors.rgba(0, 0, 0, 190),
-                        0.0f, 0, selected ? 2.0f : 1.0f);
-                if (clippedRight - clippedLeft > 42f) {
-                    String barLabel = String.format("%s (%d)", sub.label(), sub.memberCount());
-                    float th = ImGui.calcTextSize(barLabel).y;
-                    float ty = barTop + Math.max(0f, (barBottom - barTop - th) * 0.5f);
-                    drawList.pushClipRect(clippedLeft + 4f, barTop, clippedRight - 4f, barBottom, true);
-                    drawList.addText(clippedLeft + 4f, ty, TimelineColors.COLOR_TEXT_LIGHT, barLabel);
+            float barLeftX = math.timeToX(previewStart);
+            float barRightX = Math.max(barLeftX + 6f, math.timeToX(previewEnd));
+            float clippedLeft = Math.max(contentX, barLeftX);
+            float clippedRight = Math.min(rightX, barRightX);
+            if (clippedRight > clippedLeft) {
+                drawList.pushClipRect(contentX, laneY, rightX, laneY + laneH, true);
+                try {
+                    float barTop = laneY + 3f;
+                    float barBottom = laneY + laneH - 3f;
+                    int fill = sub.hasLockedTrack() ? GROUP_BAR_FILL_LOCKED : kind.colorRgba();
+                    drawList.addRectFilled(clippedLeft, barTop, clippedRight, barBottom, fill, 0.0f);
+                    drawList.addRect(clippedLeft, barTop, clippedRight, barBottom,
+                            selected ? TimelineColors.COLOR_KEYFRAME_SELECTED : TimelineColors.rgba(0, 0, 0, 190),
+                            0.0f, 0, selected ? 2.0f : 1.0f);
+                    if (clippedRight - clippedLeft > 42f) {
+                        String barLabel = String.format("%s (%d)", sub.label(), sub.memberCount());
+                        float th = ImGui.calcTextSize(barLabel).y;
+                        float ty = barTop + Math.max(0f, (barBottom - barTop - th) * 0.5f);
+                        drawList.pushClipRect(clippedLeft + 4f, barTop, clippedRight - 4f, barBottom, true);
+                        drawList.addText(clippedLeft + 4f, ty, TimelineColors.COLOR_TEXT_LIGHT, barLabel);
+                        drawList.popClipRect();
+                    }
+                } finally {
                     drawList.popClipRect();
                 }
-            } finally {
-                drawList.popClipRect();
             }
-        }
 
-        subClipHits.add(new SubClipHit(group, sub, winX, contentX, rightX, laneY, laneY + laneH, barLeftX, barRightX));
+            subClipHits.add(new SubClipHit(group, sub, winX, contentX, rightX, laneY, laneY + laneH, barLeftX, barRightX));
+        }
     }
 
     /**
@@ -792,9 +808,9 @@ public final class ActorGroupTimelineFolders {
             }
         }
 
-        // 1.7 Check expanded Group Sub-Clip lanes
+        // 1.7 Check expanded Group Sub-Clip lanes (bar hit first so multiple clips on the same lane pick accurately)
         for (SubClipHit subHit : subClipHits) {
-            if (!subHit.containsRow(mx, my)) continue;
+            if (!subHit.containsBar(mx, my) && !subHit.containsLeftEdge(mx, my) && !subHit.containsRightEdge(mx, my)) continue;
             var sub = subHit.subClip();
             boolean locked = sub.hasLockedTrack();
             if (!locked && (subHit.containsLeftEdge(mx, my) || subHit.containsRightEdge(mx, my))) {
@@ -877,6 +893,7 @@ public final class ActorGroupTimelineFolders {
                 }
                 // Label name area -> inspect group (opens group properties + 3D Group Gizmo)
                 if (mx < hit.contentX()) {
+                    clearSelectedGroupSubClip();
                     selectGroupOnTimeline(hit.group().getGroupId());
                     model.clearSelection();
                     inspectGroup(hit.group());
@@ -884,6 +901,7 @@ public final class ActorGroupTimelineFolders {
                 }
                 // Canvas summary bar -> inspect group + start drag (shift or right-edge resize)
                 if (hit.containsBarRightEdge(mx, my) && !allLocked && !model.isPlaying() && !model.isScrubbing()) {
+                    clearSelectedGroupSubClip();
                     selectGroupOnTimeline(hit.group().getGroupId());
                     model.clearSelection();
                     inspectGroup(hit.group());
@@ -893,6 +911,7 @@ public final class ActorGroupTimelineFolders {
                     return true;
                 }
                 if (hit.containsBar(mx, my)) {
+                    clearSelectedGroupSubClip();
                     selectGroupOnTimeline(hit.group().getGroupId());
                     model.clearSelection();
                     inspectGroup(hit.group());
@@ -904,6 +923,7 @@ public final class ActorGroupTimelineFolders {
                     return true;
                 }
                 // Empty canvas area on a compound group row: inspect group & consume click
+                clearSelectedGroupSubClip();
                 selectGroupOnTimeline(hit.group().getGroupId());
                 model.clearSelection();
                 inspectGroup(hit.group());

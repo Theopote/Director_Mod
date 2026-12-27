@@ -72,6 +72,18 @@ public final class ActorGroupPropertyAdapter implements IPropertyAdapter<ActorGr
         }
         editingDraft = false;
         boolean changed = false;
+
+        // Focused Group Sub-Clip Inspector when a group sub-clip is selected on the timeline
+        UUID selSubGroup = com.director.ui.timeline.render.ActorGroupTimelineFolders.getSelectedSubClipGroupId();
+        UUID selSubBatch = com.director.ui.timeline.render.ActorGroupTimelineFolders.getSelectedSubClipBatchId();
+        if (group.getGroupId().equals(selSubGroup) && selSubBatch != null && model != null) {
+            var subOpt = com.director.ui.actor.group.ActorGroupSubClipService.findSubClip(model, group, selSubBatch);
+            if (subOpt.isPresent()) {
+                return renderFocusedGroupSubClipInspector(model, group, subOpt.get(), readOnly);
+            }
+            com.director.ui.timeline.render.ActorGroupTimelineFolders.clearSelectedGroupSubClip();
+        }
+
         UITheme.title(getAdapterName());
         if (readOnly) {
             String reasonKey = model == null
@@ -584,6 +596,163 @@ public final class ActorGroupPropertyAdapter implements IPropertyAdapter<ActorGr
             ImGui.endChild();
             ImGui.popID();
         }
+        return changed;
+    }
+
+    private UUID focusedLookAtBatchId;
+    private com.director.timeline.model.entity.EntityLookAtClip.TargetMode focusedLookAtMode =
+            com.director.timeline.model.entity.EntityLookAtClip.TargetMode.CAMERA;
+    private UUID focusedLookAtActorId;
+    private final float[] focusedLookAtPoint = {0f, 64f, 0f};
+
+    private static String subClipText(String key, Object... args) {
+        return ActorPropertyAdapterI18n.tr("gui.director.actor.group_subclip." + key, args);
+    }
+
+    private boolean renderFocusedGroupSubClipInspector(
+            com.director.timeline.model.TimelineModel model,
+            ActorGroup group,
+            com.director.ui.actor.group.ActorGroupSubClipService.GroupSubClip sub,
+            boolean readOnly) {
+        boolean changed = false;
+        String kindLabel = switch (sub.kind()) {
+            case ROUTE -> subClipText("kind.route");
+            case ACTION -> subClipText("kind.action");
+            case LOOK_AT -> subClipText("kind.look_at");
+            case PROP -> subClipText("kind.prop");
+            case RELATION -> subClipText("kind.relation");
+        };
+        UITheme.title(Icons.GROUP + " " + kindLabel + " · " + sub.label());
+
+        if (ImGui.button("< " + subClipText("back_to_group", group.getName()) + "##backToGroupBtn",
+                -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
+            com.director.ui.timeline.render.ActorGroupTimelineFolders.clearSelectedGroupSubClip();
+            return false;
+        }
+        ImGui.spacing();
+
+        boolean locked = sub.hasLockedTrack();
+        if (locked) {
+            com.director.ui.feedback.InlineNotice.draw(
+                    com.director.ui.feedback.InlineNotice.Level.WARNING, subClipText("locked_hint"));
+        }
+
+        if (Card.begin("grpSubClipTime_" + sub.batchId(),
+                subClipText("selected_header", sub.label(), sub.memberCount(), sub.startTime(), sub.endTime()), true)) {
+            ImGui.beginDisabled(readOnly || locked);
+            float[] startArr = {sub.startTime()};
+            PropertyRow.field(subClipText("start_time"));
+            if (ImGui.dragFloat("##grpSubStart", startArr, 0.05f, 0f, 3600f, "%.2fs")) {
+                float delta = startArr[0] - sub.startTime();
+                if (Math.abs(delta) >= 0.01f
+                        && com.director.ui.actor.group.ActorGroupSubClipService.shiftGroupSubClip(model, sub, delta)) {
+                    changed = true;
+                }
+            }
+            float[] durArr = {sub.duration()};
+            PropertyRow.field(subClipText("duration"));
+            if (ImGui.dragFloat("##grpSubDur", durArr, 0.05f, 0.1f, 3600f, "%.2fs")) {
+                float deltaEnd = durArr[0] - sub.duration();
+                if (Math.abs(deltaEnd) >= 0.01f
+                        && com.director.ui.actor.group.ActorGroupSubClipService.resizeGroupSubClip(model, sub, 0f, deltaEnd)) {
+                    changed = true;
+                }
+            }
+            if (ImGui.smallButton("-0.5s##fSubL")) {
+                changed |= com.director.ui.actor.group.ActorGroupSubClipService.shiftGroupSubClip(model, sub, -0.5f);
+            }
+            ImGui.sameLine();
+            if (ImGui.smallButton("+0.5s##fSubR")) {
+                changed |= com.director.ui.actor.group.ActorGroupSubClipService.shiftGroupSubClip(model, sub, 0.5f);
+            }
+            ImGui.endDisabled();
+        }
+        Card.end();
+
+        if (sub.kind() == com.director.ui.actor.group.ActorGroupSubClipService.SubClipKind.LOOK_AT) {
+            if (!sub.batchId().equals(focusedLookAtBatchId)) {
+                focusedLookAtBatchId = sub.batchId();
+                for (var lc : sub.clips()) {
+                    if (lc.clip() instanceof com.director.timeline.model.entity.EntityLookAtClip look) {
+                        focusedLookAtMode = look.getMode();
+                        focusedLookAtActorId = look.getTargetEntityUuid();
+                        focusedLookAtPoint[0] = look.getWorldPoint().x;
+                        focusedLookAtPoint[1] = look.getWorldPoint().y;
+                        focusedLookAtPoint[2] = look.getWorldPoint().z;
+                        break;
+                    }
+                }
+            }
+            if (Card.begin("grpSubClipLookAt_" + sub.batchId(), subClipText("lookat_mode"), true)) {
+                ImGui.beginDisabled(readOnly || locked);
+                String modeStr = switch (focusedLookAtMode) {
+                    case CAMERA -> subClipText("lookat_mode.camera");
+                    case ENTITY_UUID -> subClipText("lookat_mode.actor");
+                    case WORLD_POINT -> subClipText("lookat_mode.point");
+                };
+                PropertyRow.field(subClipText("lookat_mode"));
+                if (ImGui.beginCombo("##fSubLookMode", modeStr)) {
+                    if (ImGui.selectable(subClipText("lookat_mode.camera"),
+                            focusedLookAtMode == com.director.timeline.model.entity.EntityLookAtClip.TargetMode.CAMERA)) {
+                        focusedLookAtMode = com.director.timeline.model.entity.EntityLookAtClip.TargetMode.CAMERA;
+                    }
+                    if (ImGui.selectable(subClipText("lookat_mode.actor"),
+                            focusedLookAtMode == com.director.timeline.model.entity.EntityLookAtClip.TargetMode.ENTITY_UUID)) {
+                        focusedLookAtMode = com.director.timeline.model.entity.EntityLookAtClip.TargetMode.ENTITY_UUID;
+                    }
+                    if (ImGui.selectable(subClipText("lookat_mode.point"),
+                            focusedLookAtMode == com.director.timeline.model.entity.EntityLookAtClip.TargetMode.WORLD_POINT)) {
+                        focusedLookAtMode = com.director.timeline.model.entity.EntityLookAtClip.TargetMode.WORLD_POINT;
+                    }
+                    ImGui.endCombo();
+                }
+                if (focusedLookAtMode == com.director.timeline.model.entity.EntityLookAtClip.TargetMode.ENTITY_UUID) {
+                    var actors = ActorRegistryManager.getInstance().getAllActors();
+                    Actor sel = focusedLookAtActorId == null && !actors.isEmpty() ? actors.getFirst()
+                            : actors.stream().filter(a -> a.getActorId().equals(focusedLookAtActorId)).findFirst()
+                            .orElse(actors.isEmpty() ? null : actors.getFirst());
+                    if (sel != null) focusedLookAtActorId = sel.getActorId();
+                    PropertyRow.field(subClipText("lookat_actor"));
+                    if (ImGui.beginCombo("##fSubLookActor", sel != null ? sel.getName() : "-")) {
+                        for (Actor a : actors) {
+                            if (ImGui.selectable(a.getName() + "##fSubLA_" + a.getActorId(),
+                                    a.getActorId().equals(focusedLookAtActorId))) {
+                                focusedLookAtActorId = a.getActorId();
+                            }
+                        }
+                        ImGui.endCombo();
+                    }
+                } else if (focusedLookAtMode == com.director.timeline.model.entity.EntityLookAtClip.TargetMode.WORLD_POINT) {
+                    PropertyRow.field(subClipText("lookat_point"));
+                    ImGui.dragFloat3("##fSubLookPt", focusedLookAtPoint, 0.25f);
+                }
+                if (ImGui.button(subClipText("update_lookat") + "##fSubApplyLook", -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
+                    changed |= com.director.ui.actor.group.ActorGroupSubClipService.updateGroupLookAtTarget(
+                            model, sub, focusedLookAtMode,
+                            new org.joml.Vector3f(focusedLookAtPoint[0], focusedLookAtPoint[1], focusedLookAtPoint[2]),
+                            focusedLookAtActorId);
+                }
+                ImGui.endDisabled();
+            }
+            Card.end();
+        }
+
+        ImGui.spacing();
+        ImGui.beginDisabled(readOnly || locked);
+        float[] danger = UITheme.toFloatArrayPublic(UITheme.Semantic.DANGER);
+        ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, danger[0], danger[1], danger[2], danger[3]);
+        try {
+            if (ImGui.button(Icons.DELETE + " " + subClipText("delete_btn") + "##fSubDelBtn",
+                    -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
+                if (com.director.ui.actor.group.ActorGroupSubClipService.deleteGroupSubClip(model, sub)) {
+                    com.director.ui.timeline.render.ActorGroupTimelineFolders.clearSelectedGroupSubClip();
+                    changed = true;
+                }
+            }
+        } finally {
+            ImGui.popStyleColor();
+        }
+        ImGui.endDisabled();
         return changed;
     }
 }

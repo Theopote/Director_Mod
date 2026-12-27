@@ -43,6 +43,11 @@ public final class ActorGroupSubClipService {
         public int colorRgba() {
             return colorRgba;
         }
+
+        /** Mutually exclusive kinds cannot overlap in time on the same group lane. */
+        public boolean isExclusive() {
+            return this != PROP;
+        }
     }
 
     public enum GroupRouteMode {
@@ -134,6 +139,65 @@ public final class ActorGroupSubClipService {
         return Optional.empty();
     }
 
+    /** Returns {@code true} if {@code [start, end]} overlaps any other sub-clip of the same exclusive kind. */
+    public static boolean overlapsSameKind(
+            TimelineModel model, ActorGroup group, SubClipKind kind,
+            float start, float end, UUID ignoreBatchId) {
+        if (kind == null || !kind.isExclusive()) return false;
+        for (GroupSubClip other : collectGroupSubClips(model, group)) {
+            if (other.kind() != kind) continue;
+            if (ignoreBatchId != null && ignoreBatchId.equals(other.batchId())) continue;
+            if (start < other.endTime() - 1e-4f && end > other.startTime() + 1e-4f) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Resolves a non-overlapping {@code [start, end]} window for a new exclusive sub-clip:
+     * if {@code start} falls inside an existing same-kind sub-clip, advances {@code start} to that
+     * sub-clip's end; if a later sub-clip starts before {@code start + duration}, trims {@code end}.
+     * Returns {@code null} if no valid slot {@code >= MIN_SUB_CLIP_DURATION} is available.
+     */
+    public static float[] resolveNonOverlappingRange(
+            TimelineModel model, ActorGroup group, SubClipKind kind, float start, float duration) {
+        float s = Math.max(0f, start);
+        float d = Math.max(MIN_SUB_CLIP_DURATION, duration);
+        if (kind == null || !kind.isExclusive()) {
+            return new float[]{s, s + d};
+        }
+        List<GroupSubClip> sameKind = collectGroupSubClips(model, group).stream()
+                .filter(c -> c.kind() == kind)
+                .sorted(Comparator.comparingDouble(GroupSubClip::startTime))
+                .toList();
+        for (GroupSubClip other : sameKind) {
+            if (s >= other.startTime() - 1e-4f && s < other.endTime() - 1e-4f) {
+                s = other.endTime();
+            }
+        }
+        float e = s + d;
+        for (GroupSubClip other : sameKind) {
+            if (other.startTime() >= s - 1e-4f && other.startTime() < e - 1e-4f) {
+                e = other.startTime();
+                break;
+            }
+        }
+        if (e - s < MIN_SUB_CLIP_DURATION - 1e-4f) {
+            return null;
+        }
+        return new float[]{s, e};
+    }
+
+    /** Returns the distinct present {@link SubClipKind}s for {@code group} in canonical display order. */
+    public static Map<SubClipKind, List<GroupSubClip>> groupSubClipsByKind(TimelineModel model, ActorGroup group) {
+        Map<SubClipKind, List<GroupSubClip>> grouped = new EnumMap<>(SubClipKind.class);
+        for (GroupSubClip sub : collectGroupSubClips(model, group)) {
+            grouped.computeIfAbsent(sub.kind(), k -> new ArrayList<>()).add(sub);
+        }
+        return grouped;
+    }
+
     /**
      * Applies a path directly from {@link ActorPathLibraryManager} to the whole group in one atomic command.
      *
@@ -152,6 +216,10 @@ public final class ActorGroupSubClipService {
                 || !Float.isFinite(duration) || duration < MIN_SUB_CLIP_DURATION) {
             return null;
         }
+        float[] slot = resolveNonOverlappingRange(model, group, SubClipKind.ROUTE, startTime, duration);
+        if (slot == null) return null;
+        startTime = slot[0];
+        duration = slot[1] - slot[0];
         ActorPathDefinition path = ActorPathLibraryManager.getInstance().getAll().stream()
                 .filter(p -> pathId.equals(p.getId())).findFirst().orElse(null);
         if (path == null || path.getWaypoints().size() < 2) return null;
@@ -263,6 +331,10 @@ public final class ActorGroupSubClipService {
                 || !Float.isFinite(duration) || duration < MIN_SUB_CLIP_DURATION) {
             return null;
         }
+        float[] slot = resolveNonOverlappingRange(model, group, SubClipKind.LOOK_AT, startTime, duration);
+        if (slot == null) return null;
+        startTime = slot[0];
+        duration = slot[1] - slot[0];
         var service = ActorGroupTimelineCommandService.getInstance();
         List<TimelineTrack> tracks = service.resolveGroupTracks(model, group);
         var triggers = GROUP_CONTROLLER.applyDelayPolicy(group, ActorActionType.IDLE, startTime);
@@ -314,6 +386,11 @@ public final class ActorGroupSubClipService {
         if (sub.hasLockedTrack()) return false;
         float clampedDelta = Math.max(-sub.startTime(), deltaTime);
         if (Math.abs(clampedDelta) < 1e-4f) return false;
+        ActorGroup group = com.director.actor.ActorRegistryManager.getInstance().getGroup(sub.groupId()).orElse(null);
+        if (group != null && overlapsSameKind(model, group, sub.kind(),
+                sub.startTime() + clampedDelta, sub.endTime() + clampedDelta, sub.batchId())) {
+            return false;
+        }
 
         List<ActorGroupEditCommand.Change> changes = new ArrayList<>(sub.clips().size());
         List<TimelineTrack> touched = new ArrayList<>(sub.clips().size());
@@ -341,6 +418,12 @@ public final class ActorGroupSubClipService {
             return false;
         }
         if (sub.hasLockedTrack()) return false;
+        ActorGroup group = com.director.actor.ActorRegistryManager.getInstance().getGroup(sub.groupId()).orElse(null);
+        float candidateStart = Math.max(0f, sub.startTime() + deltaStart);
+        float candidateEnd = Math.max(candidateStart + MIN_SUB_CLIP_DURATION, sub.endTime() + deltaEnd);
+        if (group != null && overlapsSameKind(model, group, sub.kind(), candidateStart, candidateEnd, sub.batchId())) {
+            return false;
+        }
 
         List<ActorGroupEditCommand.Change> changes = new ArrayList<>(sub.clips().size());
         List<TimelineTrack> touched = new ArrayList<>(sub.clips().size());

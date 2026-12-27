@@ -215,4 +215,29 @@ class ActorGroupSubClipTest {
         assertNull(folders.getSelectedGroupId(), "Stale selectedGroupId must be pruned on project switch");
         assertNull(ActorGroupTimelineFolders.getSelectedSubClipBatchId(), "Stale sub-clip selection must be pruned");
     }
+
+    @Test
+    void sameKindExclusiveSubClipsShareOneLaneAndNeverOverlap() {
+        UUID b1 = ActorGroupSubClipService.applyGroupLookAt(
+                model, group, EntityLookAtClip.TargetMode.CAMERA, null, null, 1.0f, 3.0f);
+        assertNotNull(b1);
+        // Second LookAt requested inside [1.0, 4.0] is automatically placed non-overlapping at [4.0, 7.0]
+        UUID b2 = ActorGroupSubClipService.applyGroupLookAt(
+                model, group, EntityLookAtClip.TargetMode.WORLD_POINT, new Vector3f(5, 64, 5), null, 2.0f, 3.0f);
+        assertNotNull(b2);
+        var sub1 = ActorGroupSubClipService.findSubClip(model, group, b1).orElseThrow();
+        var sub2 = ActorGroupSubClipService.findSubClip(model, group, b2).orElseThrow();
+        assertTrue(sub2.startTime() >= sub1.endTime() - 1e-4f, "Second LookAt must not overlap first LookAt");
+
+        // Shifting sub2 left into sub1 is rejected
+        assertFalse(ActorGroupSubClipService.shiftGroupSubClip(model, sub2, -1.0f));
+
+        // Both LookAt sub-clips share 1 single lane (height = 32 + 1 * 24, NOT 32 + 2 * 24)
+        ActorGroupTimelineFolders folders = new ActorGroupTimelineFolders();
+        folders.prepare(model);
+        folders.setSubLanesExpanded(group.getGroupId(), true);
+        assertEquals(32.0 + ActorGroupTimelineFolders.SUB_LANE_HEIGHT,
+                folders.compoundRowHeight(model, t1, 32.0f), 1e-4,
+                "Multiple sub-clips of the same kind must share a single lane");
+    }
 }
