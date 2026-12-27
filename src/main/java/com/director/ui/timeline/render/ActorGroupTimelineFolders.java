@@ -39,6 +39,8 @@ public final class ActorGroupTimelineFolders {
 
     private static final String CONTEXT_POPUP_ID = "##ActorGroupTimelineContextMenu";
     private static final String KEYFRAME_POPUP_ID = "##ActorGroupKeyframeContextMenu";
+    private static final String DELETE_CONFIRM_POPUP_ID = "##ActorGroupDeleteConfirmModal";
+    private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger(ActorGroupTimelineFolders.class);
     private static final int GROUP_ACCENT_COLOR = TimelineColors.rgba(56, 189, 248, 255);
     private static final int GROUP_LABEL_BG = TimelineColors.rgba(30, 44, 56, 255);
     private static final int GROUP_CANVAS_BG = TimelineColors.rgba(24, 34, 44, 220);
@@ -104,11 +106,119 @@ public final class ActorGroupTimelineFolders {
     private final List<KeyframeHit> keyframeHits = new ArrayList<>();
 
     private ActiveDrag activeDrag;
+    private UUID selectedGroupId;
     private UUID contextMenuGroupId;
+    private UUID pendingDeleteGroupId;
+    private boolean openDeleteConfirmPopup;
+    private String lastDeleteError = "";
     private UUID selectedKeyframeGroupId;
     private float selectedKeyframeTime = Float.NaN;
     private UUID keyframeMenuGroupId;
     private float keyframeMenuTime = Float.NaN;
+
+    /** Explicit timeline-owned group selection (never inferred solely from PropertyContextService). */
+    public UUID getSelectedGroupId() {
+        return selectedGroupId;
+    }
+
+    public void selectGroupOnTimeline(UUID groupId) {
+        this.selectedGroupId = groupId;
+        this.selectedKeyframeGroupId = null;
+        this.selectedKeyframeTime = Float.NaN;
+    }
+
+    public void selectGroupKeyframeOnTimeline(UUID groupId, float time) {
+        this.selectedGroupId = groupId;
+        this.selectedKeyframeGroupId = groupId;
+        this.selectedKeyframeTime = time;
+    }
+
+    public void clearGroupSelection() {
+        this.selectedGroupId = null;
+        this.selectedKeyframeGroupId = null;
+        this.selectedKeyframeTime = Float.NaN;
+    }
+
+    public UUID getPendingDeleteGroupId() {
+        return pendingDeleteGroupId;
+    }
+
+    public String getLastDeleteError() {
+        return lastDeleteError;
+    }
+
+    public void cancelDeleteConfirmation() {
+        pendingDeleteGroupId = null;
+        openDeleteConfirmPopup = false;
+        lastDeleteError = "";
+    }
+
+    public void requestDeleteConfirmation(UUID groupId) {
+        if (groupId == null) return;
+        pendingDeleteGroupId = groupId;
+        openDeleteConfirmPopup = true;
+        lastDeleteError = "";
+    }
+
+    /**
+     * Authoritative Delete-shortcut entry routed from {@code TimelinePanel.deleteSelected()}
+     * (via {@code TimelineRenderer.handleActorKeyCommand("delete")}).
+     * Never executes destructive group deletion directly without confirmation.
+     */
+    public boolean handleDeleteCommand(TimelineModel model) {
+        boolean wantText = false;
+        boolean modalOpen = false;
+        try {
+            wantText = ImGui.getIO().getWantTextInput();
+            modalOpen = ImGui.isPopupOpen("", imgui.flag.ImGuiPopupFlags.AnyPopupId);
+        } catch (Throwable ignored) {
+            // Headless unit test without active ImGui context.
+        }
+        return handleDeleteCommand(model, true, wantText, modalOpen);
+    }
+
+    /**
+     * Package/public testable Delete command entry validating all Phase 2.8-G.3.1 context guards:
+     * timeline focus, text input, modal popup, playback, scrubbing, and video export.
+     */
+    public boolean handleDeleteCommand(TimelineModel model, boolean timelineFocused,
+                                       boolean wantTextInput, boolean modalOpen) {
+        if (model == null || !timelineFocused || wantTextInput || modalOpen) {
+            return false;
+        }
+        if (model.isPlaying() || model.isScrubbing()
+                || com.director.export.video.VideoExportManager.getInstance().isExporting()) {
+            return false;
+        }
+        // Priority 1: Selected single group keyframe deletes immediately (no confirmation modal)
+        if (selectedKeyframeGroupId != null && Float.isFinite(selectedKeyframeTime)) {
+            ActorGroup g = ActorRegistryManager.getInstance().getGroup(selectedKeyframeGroupId).orElse(null);
+            selectedKeyframeGroupId = null;
+            float kfTime = selectedKeyframeTime;
+            selectedKeyframeTime = Float.NaN;
+            if (g != null) {
+                ActorGroupTimelineCommandService.getInstance().deleteGroupKeyframe(model, g, kfTime);
+                return true;
+            }
+            return false;
+        }
+        // Priority 2: If normal timeline clips/tracks are selected, yield to BatchDeleteSelectionCommand
+        if (!model.getSelectedItems().isEmpty()) {
+            selectedGroupId = null;
+            return false;
+        }
+        // Priority 3: Explicit timeline-selected ActorGroup -> open confirmation modal (never silent delete)
+        if (selectedGroupId != null) {
+            ActorGroup live = ActorRegistryManager.getInstance().getGroup(selectedGroupId).orElse(null);
+            if (live == null) {
+                selectedGroupId = null;
+                return false;
+            }
+            requestDeleteConfirmation(live.getGroupId());
+            return true;
+        }
+        return false;
+    }
 
     public boolean isInGroupIsolation() {
         return isolatedGroupId != null;
@@ -448,30 +558,18 @@ public final class ActorGroupTimelineFolders {
     ) {
         if (model == null) return false;
 
-        boolean popupConsumed = renderContextMenu(model) | renderKeyframeContextMenu(model);
-        if (popupConsumed) return true;
-
-        // Keyboard Delete for selected group keyframe or selected ActorGroup
-        if (!ImGui.getIO().getWantTextInput()
-                && ImGui.isKeyPressed(imgui.flag.ImGuiKey.Delete)
-                && !model.isPlaying() && !model.isScrubbing()) {
-            if (selectedKeyframeGroupId != null && Float.isFinite(selectedKeyframeTime)) {
-                ActorGroup g = ActorRegistryManager.getInstance().getGroup(selectedKeyframeGroupId).orElse(null);
-                if (g != null) {
-                    ActorGroupTimelineCommandService.getInstance().deleteGroupKeyframe(model, g, selectedKeyframeTime);
-                    selectedKeyframeGroupId = null;
-                    selectedKeyframeTime = Float.NaN;
-                    return true;
-                }
-            } else if (model.getSelectedItems().isEmpty()
-                    && PropertyContextService.get().getContextTarget() instanceof ActorGroup inspectedGroup) {
-                ActorGroup live = ActorRegistryManager.getInstance().getGroup(inspectedGroup.getGroupId()).orElse(null);
-                if (live != null) {
-                    deleteGroupFromTimeline(model, live, true);
-                    return true;
-                }
-            }
+        // Keep explicit timeline group selection synchronized: any clip/track selection or missing group clears it.
+        if (!model.getSelectedItems().isEmpty()) {
+            selectedGroupId = null;
+        } else if (selectedGroupId != null
+                && ActorRegistryManager.getInstance().getGroup(selectedGroupId).isEmpty()) {
+            selectedGroupId = null;
         }
+
+        boolean popupConsumed = renderContextMenu(model)
+                | renderKeyframeContextMenu(model)
+                | renderDeleteConfirmModal(model);
+        if (popupConsumed) return true;
 
         // 1. Update ongoing summary bar / keyframe drag
         if (activeDrag != null) {
@@ -558,16 +656,14 @@ public final class ActorGroupTimelineFolders {
                 }
                 // Label name area -> inspect group (opens group properties + 3D Group Gizmo)
                 if (mx < hit.contentX()) {
-                    selectedKeyframeGroupId = null;
-                    selectedKeyframeTime = Float.NaN;
+                    selectGroupOnTimeline(hit.group().getGroupId());
                     model.clearSelection();
                     inspectGroup(hit.group());
                     return true;
                 }
                 // Canvas summary bar -> inspect group + start drag (shift or right-edge resize)
                 if (hit.containsBarRightEdge(mx, my) && !allLocked && !model.isPlaying() && !model.isScrubbing()) {
-                    selectedKeyframeGroupId = null;
-                    selectedKeyframeTime = Float.NaN;
+                    selectGroupOnTimeline(hit.group().getGroupId());
                     model.clearSelection();
                     inspectGroup(hit.group());
                     var range = service.computeGroupTimeRange(model, hit.group());
@@ -576,8 +672,7 @@ public final class ActorGroupTimelineFolders {
                     return true;
                 }
                 if (hit.containsBar(mx, my)) {
-                    selectedKeyframeGroupId = null;
-                    selectedKeyframeTime = Float.NaN;
+                    selectGroupOnTimeline(hit.group().getGroupId());
                     model.clearSelection();
                     inspectGroup(hit.group());
                     if (!allLocked && !model.isPlaying() && !model.isScrubbing()) {
@@ -588,8 +683,7 @@ public final class ActorGroupTimelineFolders {
                     return true;
                 }
                 // Empty canvas area on a compound group row: inspect group & consume click
-                selectedKeyframeGroupId = null;
-                selectedKeyframeTime = Float.NaN;
+                selectGroupOnTimeline(hit.group().getGroupId());
                 model.clearSelection();
                 inspectGroup(hit.group());
                 return true;
@@ -744,22 +838,12 @@ public final class ActorGroupTimelineFolders {
                 service.bindLeaderRelations(model, group);
             }
             ImGui.separator();
-            boolean canEdit = !model.isPlaying() && !model.isScrubbing();
+            boolean canEdit = !model.isPlaying() && !model.isScrubbing()
+                    && !com.director.export.video.VideoExportManager.getInstance().isExporting();
             if (ImGui.menuItem(
-                    DirectorI18n.translate("gui.director.properties.adapter.actor.group.confirm_delete_only"),
-                    "", false, canEdit)) {
-                deleteGroupFromTimeline(model, group, false);
-            }
-            if (ImGui.isItemHovered()) {
-                ImGui.setTooltip(DirectorI18n.translate("gui.director.properties.adapter.actor.group.confirm_delete_only_tip"));
-            }
-            if (ImGui.menuItem(
-                    DirectorI18n.translate("gui.director.properties.adapter.actor.group.confirm_delete_with_members"),
+                    DirectorI18n.translate("gui.director.timeline.actor_group.menu_delete"),
                     "Del", false, canEdit)) {
-                deleteGroupFromTimeline(model, group, true);
-            }
-            if (ImGui.isItemHovered()) {
-                ImGui.setTooltip(DirectorI18n.translate("gui.director.properties.adapter.actor.group.confirm_delete_with_members_tip"));
+                requestDeleteConfirmation(group.getGroupId());
             }
         } finally {
             ImGui.endPopup();
@@ -767,17 +851,116 @@ public final class ActorGroupTimelineFolders {
         return true;
     }
 
-    private void deleteGroupFromTimeline(TimelineModel model, ActorGroup group, boolean withMembers) {
-        if (model == null || group == null) return;
+    private boolean renderDeleteConfirmModal(TimelineModel model) {
+        if (pendingDeleteGroupId == null) return false;
+        String title = DirectorI18n.translate("gui.director.timeline.actor_group.delete_confirm_title")
+                + DELETE_CONFIRM_POPUP_ID;
+        if (openDeleteConfirmPopup) {
+            ImGui.openPopup(title);
+            openDeleteConfirmPopup = false;
+        }
+        if (!ImGui.beginPopupModal(title, imgui.flag.ImGuiWindowFlags.AlwaysAutoResize
+                | imgui.flag.ImGuiWindowFlags.NoSavedSettings)) {
+            return false;
+        }
+        try {
+            ActorGroup group = ActorRegistryManager.getInstance().getGroup(pendingDeleteGroupId).orElse(null);
+            if (group == null) {
+                cancelDeleteConfirmation();
+                ImGui.closeCurrentPopup();
+                return true;
+            }
+            boolean hasLocked = com.director.ui.actor.ActorProjectEditing.hasLockedMemberTrack(
+                    model, ActorRegistryManager.getInstance(), group);
+            boolean canEdit = !model.isPlaying() && !model.isScrubbing()
+                    && !com.director.export.video.VideoExportManager.getInstance().isExporting();
+
+            ImGui.text(DirectorI18n.translate(
+                    "gui.director.timeline.actor_group.delete_confirm_body",
+                    group.getName(), group.getActorIds().size()));
+
+            if (hasLocked) {
+                com.director.ui.feedback.InlineNotice.draw(
+                        com.director.ui.feedback.InlineNotice.Level.WARNING,
+                        DirectorI18n.translate("gui.director.timeline.actor_group.delete_locked_warning"));
+            }
+            if (!lastDeleteError.isEmpty()) {
+                com.director.ui.feedback.InlineNotice.draw(
+                        com.director.ui.feedback.InlineNotice.Level.ERROR, lastDeleteError);
+            }
+
+            ImGui.spacing();
+            ImGui.separator();
+            ImGui.spacing();
+
+            ImGui.beginDisabled(!canEdit);
+            if (ImGui.button(DirectorI18n.translate("gui.director.properties.adapter.actor.group.confirm_delete_only"))) {
+                if (executeDeleteGroup(model, group, false)) {
+                    cancelDeleteConfirmation();
+                    ImGui.closeCurrentPopup();
+                }
+            }
+            if (ImGui.isItemHovered()) {
+                ImGui.setTooltip(DirectorI18n.translate("gui.director.properties.adapter.actor.group.confirm_delete_only_tip"));
+            }
+            ImGui.endDisabled();
+
+            ImGui.sameLine();
+            ImGui.beginDisabled(!canEdit || hasLocked);
+            float[] danger = com.director.ui.theme.UITheme.toFloatArrayPublic(com.director.ui.theme.UITheme.Semantic.DANGER);
+            ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, danger[0], danger[1], danger[2], danger[3]);
+            try {
+                if (ImGui.button(DirectorI18n.translate("gui.director.properties.adapter.actor.group.confirm_delete_with_members"))) {
+                    if (executeDeleteGroup(model, group, true)) {
+                        cancelDeleteConfirmation();
+                        ImGui.closeCurrentPopup();
+                    }
+                }
+            } finally {
+                ImGui.popStyleColor();
+            }
+            if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                ImGui.setTooltip(DirectorI18n.translate(hasLocked
+                        ? "gui.director.timeline.actor_group.delete_locked_warning"
+                        : "gui.director.properties.adapter.actor.group.confirm_delete_with_members_tip"));
+            }
+            ImGui.endDisabled();
+
+            ImGui.sameLine();
+            if (ImGui.button(DirectorI18n.translate("gui.director.properties.adapter.actor.common.cancel"))
+                    || ImGui.isKeyPressed(imgui.flag.ImGuiKey.Escape)) {
+                cancelDeleteConfirmation();
+                ImGui.closeCurrentPopup();
+            }
+            // Default focus on Cancel to prevent accidental destructive confirmation.
+            ImGui.setItemDefaultFocus();
+        } finally {
+            ImGui.endPopup();
+        }
+        return true;
+    }
+
+    /**
+     * Executes group deletion via {@link com.director.ui.actor.ActorProjectEditing}, clearing
+     * selection/gizmo/isolation state ONLY inside the command execute callback (never on rejection).
+     *
+     * @return {@code true} if deletion succeeded; {@code false} if rejected or failed
+     */
+    boolean executeDeleteGroup(TimelineModel model, ActorGroup group, boolean withMembers) {
+        if (model == null || group == null) return false;
         UUID groupId = group.getGroupId();
         Runnable clearSelection = () -> {
             if (groupId.equals(isolatedGroupId)) exitGroup();
+            if (groupId.equals(selectedGroupId)) selectedGroupId = null;
             if (groupId.equals(selectedKeyframeGroupId)) {
                 selectedKeyframeGroupId = null;
                 selectedKeyframeTime = Float.NaN;
             }
             if (groupId.equals(contextMenuGroupId)) contextMenuGroupId = null;
-            DirectorServices.get().uiSelection().clearSelection();
+            if (activeDrag != null && groupId.equals(activeDrag.groupId())) activeDrag = null;
+            if (DirectorServices.isInitialized()) {
+                DirectorServices.get().uiSelection().clearSelection();
+            }
             com.director.ui.actor.gizmo.ActorGizmoController.getInstance().clearTarget();
             PropertyContextService.get().clear();
         };
@@ -789,8 +972,17 @@ public final class ActorGroupTimelineFolders {
                 com.director.ui.actor.ActorProjectEditing.deleteGroup(
                         model, ActorRegistryManager.getInstance(), group, clearSelection);
             }
-        } catch (IllegalArgumentException ignored) {
-            // Group already removed or playback active.
+            lastDeleteError = "";
+            return true;
+        } catch (IllegalArgumentException rejected) {
+            lastDeleteError = rejected.getMessage() != null ? rejected.getMessage() : "无法删除演员组";
+            LOGGER.warn("[ActorGroupTimelineFolders] 拒绝删除演员组 {} (withMembers={}): {}",
+                    groupId, withMembers, lastDeleteError);
+            return false;
+        } catch (RuntimeException unexpected) {
+            lastDeleteError = unexpected.getMessage() != null ? unexpected.getMessage() : unexpected.getClass().getSimpleName();
+            LOGGER.error("[ActorGroupTimelineFolders] 删除演员组 {} 发生未预期异常", groupId, unexpected);
+            return false;
         }
     }
 

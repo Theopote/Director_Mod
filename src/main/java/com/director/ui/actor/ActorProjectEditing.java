@@ -93,24 +93,68 @@ public final class ActorProjectEditing {
         TimelineCommandBridge.execute(new StateChangeCommand(model,"Delete actor group",()->{
             current(registry);if(registry.getGroup(group.getGroupId()).isPresent()) throw new IllegalArgumentException("分组 ID 已占用");
             registry.registerGroup(group);ActorRegistryManager.saveImmediately();
-        },()->{requireGroup(registry,group);registry.removeGroup(group.getGroupId());clearInspection.run();ActorRegistryManager.saveImmediately();}));
+        },()->{
+            requireGroup(registry,group);
+            registry.removeGroup(group.getGroupId());
+            if (clearInspection != null) clearInspection.run();
+            ActorRegistryManager.saveImmediately();
+        }));
     }
 
     /**
-     * Deletes {@code group} AND removes group-exclusive member actors (along with their timeline tracks)
-     * in a single undoable command. Actors that also belong to another group are preserved.
+     * Returns {@code true} if any timeline track belonging to a group-exclusive member actor
+     * of {@code group} is currently locked. Muted tracks are NOT considered locked.
+     */
+    public static boolean hasLockedMemberTrack(TimelineModel model, ActorRegistry registry, ActorGroup group) {
+        if (model == null || registry == null || group == null) return false;
+        Set<UUID> shared = sharedActorIdsOutside(registry, group);
+        Set<UUID> exclusive = new HashSet<>();
+        for (UUID memberId : group.getActorIds()) {
+            if (!shared.contains(memberId) && registry.contains(memberId)) {
+                exclusive.add(memberId);
+            }
+        }
+        if (exclusive.isEmpty()) return false;
+        for (var track : model.getAllTracks()) {
+            var payload = track != null ? track.getActorTrackPayload() : null;
+            if (payload != null && payload.getActorRef() != null
+                    && exclusive.contains(payload.getActorRef().getActorId())
+                    && track.isLocked()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Set<UUID> sharedActorIdsOutside(ActorRegistry registry, ActorGroup group) {
+        Set<UUID> shared = new HashSet<>();
+        for (ActorGroup other : registry.getAllGroups()) {
+            if (other != null && other != group) {
+                shared.addAll(other.getActorIds());
+            }
+        }
+        return shared;
+    }
+
+    /**
+     * Deletes {@code group} AND removes group-exclusive member actors (along with their timeline tracks
+     * and dangling cross-actor relation/look-at references) in a single atomic undoable command.
+     *
+     * <p>Phase 2.8-G.3.1 safety guarantees:
+     * <ul>
+     *   <li>Blocked during playback, scrubbing, or active video export.</li>
+     *   <li>Blocked atomically if any group-exclusive member track is locked (no partial delete, no Undo record).</li>
+     *   <li>Muted tracks are NOT locked and may be deleted normally.</li>
+     *   <li>Actors shared with another group and shared animation/skin/model assets are preserved.</li>
+     *   <li>Surviving tracks' relation/look-at references to deleted members are cleared and restored on Undo.</li>
+     * </ul>
      *
      * @return number of member actors deleted
      */
     public static int deleteGroupWithMembers(TimelineModel model, ActorRegistry registry, ActorGroup group, Runnable clearInspection) {
         editing(model, registry);
         requireGroup(registry, group);
-        Set<UUID> sharedWithOtherGroups = new HashSet<>();
-        for (ActorGroup other : registry.getAllGroups()) {
-            if (other != null && other != group) {
-                sharedWithOtherGroups.addAll(other.getActorIds());
-            }
-        }
+        Set<UUID> sharedWithOtherGroups = sharedActorIdsOutside(registry, group);
         List<Actor> actorsToDelete = new ArrayList<>();
         Set<UUID> actorIdsToDelete = new HashSet<>();
         for (UUID memberId : group.getActorIds()) {
@@ -121,7 +165,9 @@ public final class ActorProjectEditing {
             });
         }
         record TrackSlot(int index, com.director.timeline.model.TimelineTrack track) {}
+        record TargetRef(UUID oldTarget, java.util.function.Consumer<UUID> setter) {}
         List<TrackSlot> tracksToRemove = new ArrayList<>();
+        Set<com.director.timeline.model.TimelineTrack> removedTrackSet = Collections.newSetFromMap(new IdentityHashMap<>());
         if (model != null && !actorIdsToDelete.isEmpty()) {
             var allTracks = model.getAllTracks();
             for (int i = 0; i < allTracks.size(); i++) {
@@ -129,7 +175,29 @@ public final class ActorProjectEditing {
                 var payload = track != null ? track.getActorTrackPayload() : null;
                 if (payload != null && payload.getActorRef() != null
                         && actorIdsToDelete.contains(payload.getActorRef().getActorId())) {
+                    if (track.isLocked()) {
+                        throw new IllegalArgumentException("分组内存在已锁定的成员轨道（" + track.getName() + "），无法连带删除成员");
+                    }
                     tracksToRemove.add(new TrackSlot(i, track));
+                    removedTrackSet.add(track);
+                }
+            }
+        }
+        // Capture cross-actor relation / look-at references on surviving tracks pointing to deleted members.
+        List<TargetRef> danglingRefs = new ArrayList<>();
+        if (model != null && !actorIdsToDelete.isEmpty()) {
+            for (var track : model.getAllTracks()) {
+                if (track == null || removedTrackSet.contains(track)) continue;
+                var payload = track.getActorTrackPayload();
+                if (payload == null) continue;
+                for (var clip : payload.getClips()) {
+                    if (clip instanceof com.director.timeline.model.entity.ActorRelationClip rel
+                            && actorIdsToDelete.contains(rel.getTargetActorId())) {
+                        danglingRefs.add(new TargetRef(rel.getTargetActorId(), rel::setTargetActorId));
+                    } else if (clip instanceof com.director.timeline.model.entity.EntityLookAtClip look
+                            && actorIdsToDelete.contains(look.getTargetEntityUuid())) {
+                        danglingRefs.add(new TargetRef(look.getTargetEntityUuid(), look::setTargetEntityUuid));
+                    }
                 }
             }
         }
@@ -147,21 +215,55 @@ public final class ActorProjectEditing {
                         model.addTrack(slot.track());
                     }
                 }
+                for (TargetRef ref : danglingRefs) {
+                    ref.setter().accept(ref.oldTarget());
+                }
                 model.invalidateActorEditContext();
             }
             registry.registerGroup(group);
             ActorRegistryManager.saveImmediately();
         }, () -> {
             requireGroup(registry, group);
+            // Re-validate lock state on redo as well so locked tracks cannot be bypassed via Redo.
+            for (TrackSlot slot : tracksToRemove) {
+                if (slot.track().isLocked()) {
+                    throw new IllegalArgumentException("分组内存在已锁定的成员轨道（" + slot.track().getName() + "），无法连带删除成员");
+                }
+            }
             registry.removeGroup(group.getGroupId());
             if (model != null) {
+                // Prune selection items belonging to tracks being removed
+                var currentSel = model.getSelectedItems();
+                if (!currentSel.isEmpty()) {
+                    List<Object> keep = new ArrayList<>();
+                    boolean pruned = false;
+                    for (Object item : currentSel) {
+                        boolean owned = removedTrackSet.contains(item)
+                                || (item instanceof com.director.timeline.model.TimelineClip clip
+                                && removedTrackSet.contains(clip.getParentTrack()));
+                        if (owned) pruned = true;
+                        else keep.add(item);
+                    }
+                    if (pruned) {
+                        model.clearSelection();
+                        for (Object item : keep) model.selectItem(item, true);
+                    }
+                }
                 for (int i = tracksToRemove.size() - 1; i >= 0; i--) {
                     model.removeTrack(tracksToRemove.get(i).track());
+                }
+                for (TargetRef ref : danglingRefs) {
+                    ref.setter().accept(null);
                 }
                 model.invalidateActorEditContext();
             }
             for (Actor actor : actorsToDelete) {
-                registry.removeActor(actor.getActorId());
+                UUID id = actor.getActorId();
+                com.director.actor.preview.ActorPreviewManager.getInstance().removePreview(id);
+                com.director.actor.skin.ActorSkinTextureManager.invalidate(id);
+                ActorDeletionService.cancelEditingSideEffectsOwnedBy(id);
+                ActorDeletionService.clearUiStateForDeletedActor(id);
+                registry.removeActor(id);
             }
             if (clearInspection != null) clearInspection.run();
             ActorRegistryManager.saveImmediately();
@@ -403,5 +505,13 @@ public final class ActorProjectEditing {
         current(registry);if(registry.getGroup(group.getGroupId()).orElse(null)!=group) throw new IllegalArgumentException("分组已删除或替换");
     }
     private static void current(ActorRegistry registry){if(ActorRegistryManager.getInstance()!=registry) throw new IllegalArgumentException("工程已切换");}
-    private static void editing(TimelineModel model,ActorRegistry registry){current(registry);if(model==null || model.isPlaying() || model.isScrubbing()) throw new IllegalArgumentException("请先暂停播放或拖动再编辑");}
+    private static void editing(TimelineModel model, ActorRegistry registry) {
+        current(registry);
+        if (com.director.export.video.VideoExportManager.getInstance().isExporting()) {
+            throw new IllegalArgumentException("视频导出期间禁止编辑演员分组");
+        }
+        if (model == null || model.isPlaying() || model.isScrubbing()) {
+            throw new IllegalArgumentException("请先暂停播放或拖动再编辑");
+        }
+    }
 }

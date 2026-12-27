@@ -1098,6 +1098,9 @@ public class TimelineRenderer {
                 return true;
             }
         }
+        if (action.equals("delete") && actorGroupFolders.handleDeleteCommand(model)) {
+            return true;
+        }
         if (action.equals("copy") || action.equals("cut")) actorIntervalClipboard = null;
         if (action.equals("paste") && actorIntervalClipboard != null) {
             if (actorIntervalDrag == null && model.getSelectedClip() instanceof EntityTimelineClip wrapper

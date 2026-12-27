@@ -380,6 +380,9 @@ public final class ActorGroupPropertyAdapter implements IPropertyAdapter<ActorGr
                 ImGui.setTooltip(ActorPropertyAdapterI18n.tr("gui.director.properties.adapter.actor.group.confirm_delete_only_tip"));
             }
             ImGui.sameLine();
+            boolean hasLockedMember = com.director.ui.actor.ActorProjectEditing.hasLockedMemberTrack(
+                    model, ActorRegistryManager.getInstance(), group);
+            ImGui.beginDisabled(hasLockedMember);
             float[] danger = UITheme.toFloatArrayPublic(UITheme.Semantic.DANGER);
             ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, danger[0], danger[1], danger[2], danger[3]);
             try {
@@ -397,8 +400,11 @@ public final class ActorGroupPropertyAdapter implements IPropertyAdapter<ActorGr
             } finally {
                 ImGui.popStyleColor();
             }
-            if (ImGui.isItemHovered()) {
-                ImGui.setTooltip(ActorPropertyAdapterI18n.tr("gui.director.properties.adapter.actor.group.confirm_delete_with_members_tip"));
+            ImGui.endDisabled();
+            if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                ImGui.setTooltip(ActorPropertyAdapterI18n.tr(hasLockedMember
+                        ? "gui.director.timeline.actor_group.delete_locked_warning"
+                        : "gui.director.properties.adapter.actor.group.confirm_delete_with_members_tip"));
             }
             ImGui.sameLine();
             if (ImGui.button(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.CANCEL) + "##cancelDeleteGroup",
