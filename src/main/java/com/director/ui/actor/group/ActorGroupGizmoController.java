@@ -75,11 +75,14 @@ public final class ActorGroupGizmoController {
             float newYaw
     ) {}
 
+    private static final double GROUP_PIVOT_TORSO_OFFSET_Y = 0.9;
+
     private static final class DragMember {
         final UUID actorId;
         final TimelineTrack track;
         final EntitySpawnClip spawn;
         final boolean relationDriven;
+        final boolean locked;
         final Vec3d basePos;
         final float baseYaw;
         final float basePitch;
@@ -89,11 +92,12 @@ public final class ActorGroupGizmoController {
         float currentYaw;
 
         DragMember(UUID actorId, TimelineTrack track, EntitySpawnClip spawn, boolean relationDriven,
-                   Vec3d basePos, float baseYaw, float basePitch, float baseRoll, Vector3f baseScale) {
+                   boolean locked, Vec3d basePos, float baseYaw, float basePitch, float baseRoll, Vector3f baseScale) {
             this.actorId = actorId;
             this.track = track;
             this.spawn = spawn;
             this.relationDriven = relationDriven;
+            this.locked = locked;
             this.basePos = basePos;
             this.baseYaw = baseYaw;
             this.basePitch = basePitch;
@@ -213,7 +217,7 @@ public final class ActorGroupGizmoController {
 
         BoundsAndPivot bp = computeBounds(members, false);
         previewGroundPoints = bp.points();
-        previewCenter = bp.pivot();
+        previewCenter = bp.groundCenter();
 
         GizmoManager gm = GizmoManager.get();
         boolean needsActivate = !gm.isActive() || gm.getType() != GizmoType.TRANSFORM || !ownsGizmo;
@@ -286,7 +290,7 @@ public final class ActorGroupGizmoController {
         if (model == null || model.isPlaying() || model.isScrubbing()) return;
 
         List<DragMember> members = collectEditableMembers(model, group);
-        if (members.isEmpty()) return;
+        if (members.isEmpty() || members.stream().allMatch(m -> m.locked)) return;
 
         dragMembers.clear();
         dragMembers.addAll(members);
@@ -307,7 +311,10 @@ public final class ActorGroupGizmoController {
                 && Math.abs(totalDelta.x) < 1e-4 && Math.abs(totalDelta.z) < 1e-4;
 
         for (DragMember m : dragMembers) {
-            if (m.relationDriven) continue;
+            if (m.locked) continue;
+            // When writing keyframes, ActorRuntimeController.update() is paused during drag;
+            // move relation-driven followers rigidly in preview so the whole formation and Gizmo stay together.
+            if (m.relationDriven && !dragWriteKeyframes) continue;
             Vec3d target = m.basePos.add(totalDelta);
             boolean memberSurfaceFollow = m.track.getActorTrackPayload() != null
                     && m.track.getActorTrackPayload().isSurfaceFollow();
@@ -321,7 +328,7 @@ public final class ActorGroupGizmoController {
                         world, new Vec3d(target.x, refY, target.z));
             }
             m.currentPos = target;
-            if (!dragWriteKeyframes) {
+            if (!dragWriteKeyframes && !m.relationDriven) {
                 m.spawn.setPosition((float) target.x, (float) target.y, (float) target.z);
             }
         }
@@ -330,7 +337,7 @@ public final class ActorGroupGizmoController {
         // Live-update Gizmo pivot & bounding box from actual actor positions so Gizmo never detaches!
         BoundsAndPivot bp = computeBounds(dragMembers, true);
         previewGroundPoints = bp.points();
-        previewCenter = bp.pivot();
+        previewCenter = bp.groundCenter();
         syncLiveGizmoTransform(bp);
     }
 
@@ -339,7 +346,8 @@ public final class ActorGroupGizmoController {
         ClientWorld world = currentClientWorld();
 
         for (DragMember m : dragMembers) {
-            if (m.relationDriven) continue;
+            if (m.locked) continue;
+            if (m.relationDriven && !dragWriteKeyframes) continue;
             Vec3d targetPos = computeRotatedPosition(m.basePos, dragPivot, yawDeltaDegrees, rotatePivotMode);
             boolean memberSurfaceFollow = m.track.getActorTrackPayload() != null
                     && m.track.getActorTrackPayload().isSurfaceFollow();
@@ -352,7 +360,7 @@ public final class ActorGroupGizmoController {
             float targetYaw = computeRotatedYaw(m.baseYaw, yawDeltaDegrees, rotatePivotMode);
             m.currentPos = targetPos;
             m.currentYaw = targetYaw;
-            if (!dragWriteKeyframes) {
+            if (!dragWriteKeyframes && !m.relationDriven) {
                 m.spawn.setPosition((float) targetPos.x, (float) targetPos.y, (float) targetPos.z);
                 m.spawn.setYawDeg(targetYaw);
             }
@@ -361,7 +369,7 @@ public final class ActorGroupGizmoController {
         syncCurrentPositionsFromPreviews();
         BoundsAndPivot bp = computeBounds(dragMembers, true);
         previewGroundPoints = bp.points();
-        previewCenter = bp.pivot();
+        previewCenter = bp.groundCenter();
         syncLiveGizmoTransform(bp);
     }
 
@@ -378,7 +386,7 @@ public final class ActorGroupGizmoController {
         if (dragWriteKeyframes) {
             List<KeyframeCommit> commits = new ArrayList<>(dragMembers.size());
             for (DragMember m : dragMembers) {
-                if (m.relationDriven) continue;
+                if (m.locked || m.relationDriven) continue;
                 if (m.basePos.squaredDistanceTo(m.currentPos) > 1e-6 || Math.abs(m.baseYaw - m.currentYaw) > 1e-4f) {
                     commits.add(new KeyframeCommit(
                             m.track, m.spawn, dragTime,
@@ -394,7 +402,7 @@ public final class ActorGroupGizmoController {
         } else {
             List<MemberTransform> transforms = new ArrayList<>(dragMembers.size());
             for (DragMember m : dragMembers) {
-                if (m.relationDriven) continue;
+                if (m.locked || m.relationDriven) continue;
                 Vector3f oldPos = new Vector3f((float) m.basePos.x, (float) m.basePos.y, (float) m.basePos.z);
                 Vector3f newPos = new Vector3f((float) m.currentPos.x, (float) m.currentPos.y, (float) m.currentPos.z);
                 float oldYaw = m.baseYaw;
@@ -422,7 +430,7 @@ public final class ActorGroupGizmoController {
         dragging = false;
         if (!dragWriteKeyframes) {
             for (DragMember m : dragMembers) {
-                if (m.relationDriven) continue;
+                if (m.locked || m.relationDriven) continue;
                 m.spawn.setPosition((float) m.basePos.x, (float) m.basePos.y, (float) m.basePos.z);
                 m.spawn.setYawDeg(m.baseYaw);
             }
@@ -650,17 +658,35 @@ public final class ActorGroupGizmoController {
 
     // ==================== Internal Lookups ====================
 
-    private record BoundsAndPivot(Box box, Vec3d pivot, List<Vec3d> points) {}
+    private record BoundsAndPivot(Box box, Vec3d pivot, Vec3d groundCenter, List<Vec3d> points) {}
+
+    /**
+     * Computes the 3D torso-center centroid of a group of actor foot positions.
+     * Using the mean Y (+0.9 torso height) instead of {@code minY} keeps the Gizmo centered
+     * on the formation and prevents a single lower actor or ground blocks from burying it.
+     */
+    public static Vec3d computeGroupPivot(List<Vec3d> positions) {
+        if (positions == null || positions.isEmpty()) return Vec3d.ZERO;
+        double sumX = 0, sumY = 0, sumZ = 0;
+        for (Vec3d p : positions) {
+            sumX += p.x;
+            sumY += p.y;
+            sumZ += p.z;
+        }
+        int n = positions.size();
+        return new Vec3d(sumX / n, (sumY / n) + GROUP_PIVOT_TORSO_OFFSET_Y, sumZ / n);
+    }
 
     private static BoundsAndPivot computeBounds(List<DragMember> members, boolean useCurrent) {
         double minX = Double.POSITIVE_INFINITY, minY = Double.POSITIVE_INFINITY, minZ = Double.POSITIVE_INFINITY;
         double maxX = Double.NEGATIVE_INFINITY, maxY = Double.NEGATIVE_INFINITY, maxZ = Double.NEGATIVE_INFINITY;
-        double sumX = 0, sumZ = 0;
+        double sumX = 0, sumY = 0, sumZ = 0;
         List<Vec3d> points = new ArrayList<>(members.size());
         for (DragMember m : members) {
             Vec3d p = useCurrent ? m.currentPos : m.basePos;
             points.add(p);
             sumX += p.x;
+            sumY += p.y;
             sumZ += p.z;
             minX = Math.min(minX, p.x - 0.5);
             minY = Math.min(minY, p.y);
@@ -669,9 +695,11 @@ public final class ActorGroupGizmoController {
             maxY = Math.max(maxY, p.y + 1.8);
             maxZ = Math.max(maxZ, p.z + 0.5);
         }
-        Vec3d pivot = new Vec3d(sumX / members.size(), minY, sumZ / members.size());
+        int n = members.size();
+        Vec3d groundCenter = new Vec3d(sumX / n, sumY / n, sumZ / n);
+        Vec3d pivot = new Vec3d(groundCenter.x, groundCenter.y + GROUP_PIVOT_TORSO_OFFSET_Y, groundCenter.z);
         Box box = new Box(minX, minY, minZ, maxX, maxY, maxZ);
-        return new BoundsAndPivot(box, pivot, List.copyOf(points));
+        return new BoundsAndPivot(box, pivot, groundCenter, List.copyOf(points));
     }
 
     private static List<DragMember> collectEditableMembers(TimelineModel model, ActorGroup group) {
@@ -679,7 +707,7 @@ public final class ActorGroupGizmoController {
         float playhead = model.getCurrentTime();
         List<DragMember> result = new ArrayList<>();
         for (TimelineTrack track : service.resolveGroupTracks(model, group)) {
-            if (track.isLocked() || track.isMuted() || track.getActorTrackPayload() == null) continue;
+            if (track.isMuted() || track.getActorTrackPayload() == null) continue;
             var payload = track.getActorTrackPayload();
             if (payload.getActorRef() == null) continue;
             EntitySpawnClip spawn = payload.findSpawnClipAt(playhead);
@@ -698,7 +726,7 @@ public final class ActorGroupGizmoController {
             } catch (Throwable ignored) {
                 // Safe in headless unit tests.
             }
-            result.add(new DragMember(actorId, track, spawn, sample.relationEnabled, pos,
+            result.add(new DragMember(actorId, track, spawn, sample.relationEnabled, track.isLocked(), pos,
                     yaw, sample.rotation.y, sample.rotation.z,
                     new Vector3f(sample.scale)));
         }
@@ -706,13 +734,14 @@ public final class ActorGroupGizmoController {
     }
 
     private void syncCurrentPositionsFromPreviews() {
+        if (dragWriteKeyframes) return;
         try {
             var previews = ActorPreviewManager.getInstance();
             for (DragMember m : dragMembers) {
                 // Only relation-driven followers read back resolved world position from previews;
                 // direct-dragged members keep their authoritative Gizmo target so terrain constraints
                 // on individual preview entities never block or override the user's drag.
-                if (!m.relationDriven) continue;
+                if (m.locked || !m.relationDriven) continue;
                 var preview = previews.getPreview(m.actorId);
                 if (preview != null) {
                     m.currentPos = new Vec3d(preview.getX(), preview.getY(), preview.getZ());
@@ -729,7 +758,8 @@ public final class ActorGroupGizmoController {
                 ActorRuntimeController.getInstance().update();
             }
             for (DragMember m : dragMembers) {
-                if (m.relationDriven) continue;
+                if (m.locked) continue;
+                if (m.relationDriven && !dragWriteKeyframes) continue;
                 var preview = ActorPreviewManager.getInstance().getPreview(m.actorId);
                 if (preview != null) {
                     preview.refreshPositionAndAngles(m.currentPos.x, m.currentPos.y, m.currentPos.z, m.currentYaw, m.basePitch);

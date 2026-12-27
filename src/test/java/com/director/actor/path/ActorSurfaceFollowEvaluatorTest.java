@@ -133,4 +133,19 @@ class ActorSurfaceFollowEvaluatorTest {
         assertEquals(48.0, ActorSurfaceFollowEvaluator.findSurfaceWithFallback(
                 0, 0, 64.0, 2.5, 8.0, valleyOnly).orElseThrow(), 1e-6);
     }
+
+    @Test
+    void groupPivotUses3DTorsoCentroidInsteadOfLowestOutlierY() {
+        var positions = java.util.List.of(
+                new net.minecraft.util.math.Vec3d(0, 70, 0),
+                new net.minecraft.util.math.Vec3d(4, 70, 0),
+                new net.minecraft.util.math.Vec3d(0, 70, 4),
+                new net.minecraft.util.math.Vec3d(4, 50, 4) // single outlier in a pit
+        );
+        var pivot = com.director.ui.actor.group.ActorGroupGizmoController.computeGroupPivot(positions);
+        assertEquals(2.0, pivot.x, 1e-6);
+        assertEquals(2.0, pivot.z, 1e-6);
+        // Mean Y = (70+70+70+50)/4 = 65.0, torso center = 65.9 (NOT minY = 50.0!)
+        assertEquals(65.9, pivot.y, 1e-6);
+    }
 }
