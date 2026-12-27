@@ -181,6 +181,7 @@ public final class ActorRuntimeController {
     private long lastUpdateSamplingRevision = Long.MIN_VALUE;
     private long lastUpdatePathRevision = Long.MIN_VALUE;
     private long lastUpdateAssetRevision = Long.MIN_VALUE;
+    private long lastUpdateGroupClipsRevision = Long.MIN_VALUE;
     private int lastUpdateAppearanceStamp;
     private boolean hasUpdateSnapshot;
     private long previewWorldRevision=-1;
@@ -607,6 +608,7 @@ public final class ActorRuntimeController {
         long samplingRevision = com.director.timeline.model.entity.ActorTrack.globalSamplingRevision();
         long pathRevision = pathGeometryRevision();
         long assetRevision = com.director.actor.animation.asset.AnimationAssetLibrary.getInstance().revision();
+        long groupClipsRevision = com.director.actor.ActorGroup.globalGroupClipsRevision();
         int appearance = appearanceFingerprint();
         boolean frameDirty = !windows.isEmpty() || !hasUpdateSnapshot
                 || lastUpdateTimeBits != timeBits
@@ -614,6 +616,7 @@ public final class ActorRuntimeController {
                 || lastUpdateSamplingRevision != samplingRevision
                 || lastUpdatePathRevision != pathRevision
                 || lastUpdateAssetRevision != assetRevision
+                || lastUpdateGroupClipsRevision != groupClipsRevision
                 || lastUpdateAppearanceStamp != appearance;
         boolean gazeHot = needsGazeHotPath();
         if (!frameDirty && !gazeHot) return;
@@ -629,6 +632,7 @@ public final class ActorRuntimeController {
         lastUpdateSamplingRevision = samplingRevision;
         lastUpdatePathRevision = pathRevision;
         lastUpdateAssetRevision = assetRevision;
+        lastUpdateGroupClipsRevision = groupClipsRevision;
         lastUpdateAppearanceStamp = appearance;
         hasUpdateSnapshot = true;
         diagnostics.begin(time);

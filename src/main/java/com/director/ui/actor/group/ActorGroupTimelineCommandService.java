@@ -1077,13 +1077,20 @@ public final class ActorGroupTimelineCommandService {
         return List.copyOf(tracks);
     }
 
-    /** Computes the merged [minStart, maxEnd] span across all clips of all member tracks in {@code group}. */
+    /**
+     * Computes the merged [minStart, maxEnd] span across member tracks in {@code group}.
+     * Prioritizes {@link EntitySpawnClip}s so sub-clips never stretch the group's main bar;
+     * falls back to all clips only if no spawn clips exist.
+     */
     public GroupTimeRange computeGroupTimeRange(TimelineModel model, ActorGroup group) {
         List<TimelineTrack> tracks = resolveGroupTracks(model, group);
         if (tracks.isEmpty()) return GroupTimeRange.EMPTY;
-        float minStart = Float.POSITIVE_INFINITY;
-        float maxEnd = Float.NEGATIVE_INFINITY;
-        int clipCount = 0;
+        float spawnMin = Float.POSITIVE_INFINITY;
+        float spawnMax = Float.NEGATIVE_INFINITY;
+        int spawnCount = 0;
+        float allMin = Float.POSITIVE_INFINITY;
+        float allMax = Float.NEGATIVE_INFINITY;
+        int allCount = 0;
         for (TimelineTrack track : tracks) {
             var payload = track.getActorTrackPayload();
             if (payload == null) continue;
@@ -1091,15 +1098,23 @@ public final class ActorGroupTimelineCommandService {
                 float s = clip.getStartTime();
                 float e = clip.getEndTime();
                 if (!Float.isFinite(s) || !Float.isFinite(e)) continue;
-                if (s < minStart) minStart = s;
-                if (e > maxEnd) maxEnd = e;
-                clipCount++;
+                if (s < allMin) allMin = s;
+                if (e > allMax) allMax = e;
+                allCount++;
+                if (clip instanceof EntitySpawnClip) {
+                    if (s < spawnMin) spawnMin = s;
+                    if (e > spawnMax) spawnMax = e;
+                    spawnCount++;
+                }
             }
         }
-        if (clipCount == 0 || !Float.isFinite(minStart) || !Float.isFinite(maxEnd)) {
+        if (spawnCount > 0 && Float.isFinite(spawnMin) && Float.isFinite(spawnMax)) {
+            return new GroupTimeRange(spawnMin, Math.max(spawnMin, spawnMax), allCount, tracks.size());
+        }
+        if (allCount == 0 || !Float.isFinite(allMin) || !Float.isFinite(allMax)) {
             return new GroupTimeRange(0f, 0f, 0, tracks.size());
         }
-        return new GroupTimeRange(minStart, Math.max(minStart, maxEnd), clipCount, tracks.size());
+        return new GroupTimeRange(allMin, Math.max(allMin, allMax), allCount, tracks.size());
     }
 
     /**
@@ -1146,6 +1161,26 @@ public final class ActorGroupTimelineCommandService {
                         () -> clip.setTimeRange(newStart, newEnd)));
             }
         }
+        // Also shift group-owned sub-clips together with the group's main span.
+        if (!group.getGroupClips().isEmpty()) {
+            for (EntityClip gClip : group.getGroupClips()) {
+                float oldStart = gClip.getStartTime();
+                float oldEnd = gClip.getEndTime();
+                float newStart = Math.max(0f, oldStart + effectiveDelta);
+                float newEnd = Math.max(newStart + 0.05f, oldEnd + effectiveDelta);
+                changes.add(new ActorGroupEditCommand.Change(
+                        () -> {
+                            gClip.setTimeRange(oldStart, oldEnd);
+                            group.bumpGroupClipsRevision();
+                            ActorRegistryManager.scheduleSave();
+                        },
+                        () -> {
+                            gClip.setTimeRange(newStart, newEnd);
+                            group.bumpGroupClipsRevision();
+                            ActorRegistryManager.scheduleSave();
+                        }));
+            }
+        }
         if (changes.isEmpty()) return 0;
         ActorGroupEditCommand.execute(model, "Shift actor group time", unlocked, changes);
         return changes.size();
@@ -1167,6 +1202,8 @@ public final class ActorGroupTimelineCommandService {
 
         List<TimelineTrack> touched = new ArrayList<>();
         List<ActorGroupEditCommand.Change> changes = new ArrayList<>();
+        float newMaxSpawnEnd = Float.NEGATIVE_INFINITY;
+        float newMinSpawnStart = Float.POSITIVE_INFINITY;
         for (TimelineTrack track : tracks) {
             if (track.isLocked() || track.getActorTrackPayload() == null) continue;
             EntitySpawnClip target = findLastSpawnClip(track.getActorTrackPayload());
@@ -1174,6 +1211,8 @@ public final class ActorGroupTimelineCommandService {
             float oldStart = target.getStartTime();
             float oldEnd = target.getEndTime();
             float newEnd = Math.max(oldStart + 0.1f, oldEnd + deltaEndSeconds);
+            newMinSpawnStart = Math.min(newMinSpawnStart, oldStart);
+            newMaxSpawnEnd = Math.max(newMaxSpawnEnd, newEnd);
             if (Math.abs(newEnd - oldEnd) < 1e-4f) continue;
             touched.add(track);
             changes.add(new ActorGroupEditCommand.Change(
@@ -1181,8 +1220,11 @@ public final class ActorGroupTimelineCommandService {
                     () -> target.setTimeRange(oldStart, newEnd)));
         }
         if (changes.isEmpty()) return 0;
+        if (Float.isFinite(newMaxSpawnEnd) && Float.isFinite(newMinSpawnStart)) {
+            appendGroupClipTrimChanges(group, newMinSpawnStart, newMaxSpawnEnd, changes);
+        }
         ActorGroupEditCommand.execute(model, "Adjust actor group duration", touched, changes);
-        return changes.size();
+        return touched.size();
     }
 
     /**
@@ -1202,6 +1244,8 @@ public final class ActorGroupTimelineCommandService {
         float playhead = model.getCurrentTime();
         List<TimelineTrack> touched = new ArrayList<>();
         List<ActorGroupEditCommand.Change> changes = new ArrayList<>();
+        float newMaxSpawnEnd = Float.NEGATIVE_INFINITY;
+        float newMinSpawnStart = Float.POSITIVE_INFINITY;
         for (TimelineTrack track : tracks) {
             if (track.isLocked() || track.getActorTrackPayload() == null) continue;
             ActorTrack payload = track.getActorTrackPayload();
@@ -1218,6 +1262,8 @@ public final class ActorGroupTimelineCommandService {
                 }
             }
             newEnd = Math.max(oldStart + 0.1f, newEnd);
+            newMinSpawnStart = Math.min(newMinSpawnStart, oldStart);
+            newMaxSpawnEnd = Math.max(newMaxSpawnEnd, newEnd);
             if (Math.abs(newEnd - oldEnd) < 1e-4f) continue;
             final float committedEnd = newEnd;
             touched.add(track);
@@ -1226,8 +1272,36 @@ public final class ActorGroupTimelineCommandService {
                     () -> target.setTimeRange(oldStart, committedEnd)));
         }
         if (changes.isEmpty()) return 0;
+        if (Float.isFinite(newMaxSpawnEnd) && Float.isFinite(newMinSpawnStart)) {
+            appendGroupClipTrimChanges(group, newMinSpawnStart, newMaxSpawnEnd, changes);
+        }
         ActorGroupEditCommand.execute(model, "Set actor group spawn duration", touched, changes);
-        return changes.size();
+        return touched.size();
+    }
+
+    /** Trims any group-owned sub-clips so they never extend past the shortened group spawn span. */
+    private static void appendGroupClipTrimChanges(
+            ActorGroup group, float minSpawnStart, float maxSpawnEnd,
+            List<ActorGroupEditCommand.Change> changes) {
+        for (EntityClip gClip : group.getGroupClips()) {
+            float oldS = gClip.getStartTime();
+            float oldE = gClip.getEndTime();
+            if (oldE <= maxSpawnEnd + 1e-4f && oldS >= minSpawnStart - 1e-4f) continue;
+            float newE = Math.clamp(oldE, minSpawnStart + 0.1f, Math.max(minSpawnStart + 0.1f, maxSpawnEnd));
+            float newS = Math.clamp(oldS, minSpawnStart, Math.max(minSpawnStart, newE - 0.1f));
+            if (Math.abs(newS - oldS) < 1e-4f && Math.abs(newE - oldE) < 1e-4f) continue;
+            changes.add(new ActorGroupEditCommand.Change(
+                    () -> {
+                        gClip.setTimeRange(oldS, oldE);
+                        group.bumpGroupClipsRevision();
+                        ActorRegistryManager.scheduleSave();
+                    },
+                    () -> {
+                        gClip.setTimeRange(newS, newE);
+                        group.bumpGroupClipsRevision();
+                        ActorRegistryManager.scheduleSave();
+                    }));
+        }
     }
 
     /** Toggles mute state for all member tracks in {@code group} in a single undoable command. */

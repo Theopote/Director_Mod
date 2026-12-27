@@ -381,7 +381,7 @@ public final class ActorPropTimelineSampler {
         if (track == null || !track.isEnabled()) return null;
         var deps = com.director.actor.runtime.ActorCacheDependencies.of(track);
         var epoch = new Epoch(
-                track.samplingRevision(),
+                track.samplingRevision() ^ com.director.actor.group.ActorGroupClipInheritance.groupRevisionForActor(track.getActorId()),
                 com.director.actor.runtime.ActorCacheDependencies.animationAssetSignature(deps),
                 com.director.actor.runtime.ActorCacheDependencies.builtinAnimationSignature(deps),
                 com.director.actor.runtime.ActorCacheDependencies.propSignature(deps),

@@ -73,13 +73,16 @@ public final class ActorEventSources {
             collectPresetMarkerEvents(result, track, spawn, spawn.getPreset(), "primary", from, to, types);
             collectPresetMarkerEvents(result, track, spawn, spawn.getSecondaryPreset(), "secondary", from, to, types);
         }
-        if (includeActions) for (var clip : track.getClips()) {
-            if (clip instanceof EntityActionClip action && !action.isMuted() && types.test(action.getActionType())
-                    && action.getStartTime() >= from && action.getStartTime() <= to
-                    && present(track, action.getStartTime())) {
-                result.add(new Occurrence(action.getId().toString(), action.getStartTime(),
-                        new EntityActionEvent(action.getActionType(), action.getParams())));
+        if (includeActions) {
+            for (var clip : track.getClips()) {
+                if (clip instanceof EntityActionClip action && !action.isMuted() && types.test(action.getActionType())
+                        && action.getStartTime() >= from && action.getStartTime() <= to
+                        && present(track, action.getStartTime())) {
+                    result.add(new Occurrence(action.getId().toString(), action.getStartTime(),
+                            new EntityActionEvent(action.getActionType(), action.getParams())));
+                }
             }
+            com.director.actor.group.ActorGroupClipInheritance.collectInheritedActions(track, from, to, types, result);
         }
         result.sort(Comparator.comparingDouble(Occurrence::time).thenComparing(Occurrence::id));
         return List.copyOf(result);

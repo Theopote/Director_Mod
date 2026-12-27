@@ -117,9 +117,11 @@ class ActorGroupSubClipTest {
         assertEquals(1, subs.size());
         var sub = subs.getFirst();
         assertEquals(ActorGroupSubClipService.SubClipKind.ROUTE, sub.kind());
+        assertTrue(sub.isGroupOwned(), "FORMATION_OFFSET route should be stored as a single group-owned clip");
+        assertEquals(1, group.getGroupClips().size());
         assertEquals(3, sub.memberCount());
         assertEquals(2.0f, sub.startTime(), 1e-4f);
-        assertEquals(9.0f, sub.endTime(), 1e-4f); // 2.0 + 2*0.5 + 6.0
+        assertEquals(8.0f, sub.endTime(), 1e-4f);
 
         assertTrue(history.undo());
         assertTrue(ActorGroupSubClipService.collectGroupSubClips(model, group).isEmpty());
@@ -163,11 +165,10 @@ class ActorGroupSubClipTest {
         // Update LookAt target to WORLD_POINT
         assertTrue(ActorGroupSubClipService.updateGroupLookAtTarget(
                 model, sub, EntityLookAtClip.TargetMode.WORLD_POINT, new Vector3f(12, 65, -8), null));
-        for (var lc : sub.clips()) {
-            var look = (EntityLookAtClip) lc.clip();
-            assertEquals(EntityLookAtClip.TargetMode.WORLD_POINT, look.getMode());
-            assertEquals(12f, look.getWorldPoint().x, 1e-4f);
-        }
+        assertTrue(sub.isGroupOwned());
+        var look = (EntityLookAtClip) sub.groupClip();
+        assertEquals(EntityLookAtClip.TargetMode.WORLD_POINT, look.getMode());
+        assertEquals(12f, look.getWorldPoint().x, 1e-4f);
 
         // Locked member blocks shift/resize/delete
         t2.setLocked(true);

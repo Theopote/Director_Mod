@@ -245,6 +245,15 @@ public class ActorRegistryPersistence {
                 memberArray.add(actorId.toString());
             }
             groupObj.add("actorIds", memberArray);
+            var gClips = group.getGroupClips();
+            if (!gClips.isEmpty()) {
+                JsonArray clipsArray = new JsonArray();
+                for (var gClip : gClips) {
+                    var dto = com.director.timeline.persistence.TimelineModelPersistence.entityClipToDTO(gClip);
+                    clipsArray.add(GSON.toJsonTree(dto));
+                }
+                groupObj.add("groupClips", clipsArray);
+            }
             groupsArray.add(groupObj);
         }
         root.add("groups", groupsArray);
@@ -429,6 +438,14 @@ public class ActorRegistryPersistence {
                         group.addActor(actorId);
                     }
                 }
+                if (groupObj.has("groupClips") && groupObj.get("groupClips").isJsonArray()) {
+                    for (JsonElement clipEl : groupObj.getAsJsonArray("groupClips")) {
+                        if (!clipEl.isJsonObject()) continue;
+                        var dto = GSON.fromJson(clipEl, com.director.timeline.persistence.TimelineModelPersistence.EntityClipDTO.class);
+                        var restored = com.director.timeline.persistence.TimelineModelPersistence.entityClipFromDTO(dto);
+                        if (restored != null) group.addGroupClip(restored);
+                    }
+                }
                 registry.registerGroup(group);
             }
         }
@@ -576,6 +593,17 @@ public class ActorRegistryPersistence {
                                 if (registry.contains(actorId)) {
                                     group.addActor(actorId);
                                 }
+                            } catch (Exception ignored) {
+                            }
+                        }
+                    }
+                    if (groupObj.has("groupClips") && groupObj.get("groupClips").isJsonArray()) {
+                        for (JsonElement clipEl : groupObj.getAsJsonArray("groupClips")) {
+                            try {
+                                if (!clipEl.isJsonObject()) continue;
+                                var dto = GSON.fromJson(clipEl, com.director.timeline.persistence.TimelineModelPersistence.EntityClipDTO.class);
+                                var restored = com.director.timeline.persistence.TimelineModelPersistence.entityClipFromDTO(dto);
+                                if (restored != null) group.addGroupClip(restored);
                             } catch (Exception ignored) {
                             }
                         }

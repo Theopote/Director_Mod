@@ -600,10 +600,25 @@ public final class ActorGroupPropertyAdapter implements IPropertyAdapter<ActorGr
     }
 
     private UUID focusedLookAtBatchId;
+    private UUID focusedTimingBatchId;
+    private final float[] focusedStartDraft = {0f};
+    private final float[] focusedDurDraft = {1f};
     private com.director.timeline.model.entity.EntityLookAtClip.TargetMode focusedLookAtMode =
             com.director.timeline.model.entity.EntityLookAtClip.TargetMode.CAMERA;
     private UUID focusedLookAtActorId;
     private final float[] focusedLookAtPoint = {0f, 64f, 0f};
+
+    private UUID focusedRouteBatchId;
+    private final float[] focusedRouteSpeed = {1.0f};
+    private com.director.timeline.model.entity.ActorRouteClip.LoopMode focusedRouteLoop =
+            com.director.timeline.model.entity.ActorRouteClip.LoopMode.ONCE;
+    private final imgui.type.ImBoolean focusedRouteAlign = new imgui.type.ImBoolean(true);
+
+    private UUID focusedAnimBatchId;
+    private final imgui.type.ImBoolean focusedAnimLoop = new imgui.type.ImBoolean(true);
+
+    private UUID focusedPropBatchId;
+    private String focusedPropSlot = "RIGHT_HAND";
 
     private static String subClipText(String key, Object... args) {
         return ActorPropertyAdapterI18n.tr("gui.director.actor.group_subclip." + key, args);
@@ -637,33 +652,65 @@ public final class ActorGroupPropertyAdapter implements IPropertyAdapter<ActorGr
                     com.director.ui.feedback.InlineNotice.Level.WARNING, subClipText("locked_hint"));
         }
 
+        if (sub.isGroupOwned()) {
+            int total = sub.memberCount();
+            int overridden = com.director.ui.actor.group.ActorGroupSubClipService.countOverriddenMembers(model, group, sub);
+            int following = Math.max(0, total - overridden);
+            if (overridden > 0) {
+                com.director.ui.feedback.InlineNotice.draw(
+                        com.director.ui.feedback.InlineNotice.Level.INFO,
+                        subClipText("override_summary", following, total, overridden));
+            } else {
+                com.director.ui.feedback.InlineNotice.draw(
+                        com.director.ui.feedback.InlineNotice.Level.INFO,
+                        subClipText("inherit_all_summary", total));
+            }
+        }
+
+        if (!sub.batchId().equals(focusedTimingBatchId)) {
+            focusedTimingBatchId = sub.batchId();
+            focusedStartDraft[0] = sub.startTime();
+            focusedDurDraft[0] = sub.duration();
+        }
         if (Card.begin("grpSubClipTime_" + sub.batchId(),
                 subClipText("selected_header", sub.label(), sub.memberCount(), sub.startTime(), sub.endTime()), true)) {
             ImGui.beginDisabled(readOnly || locked);
-            float[] startArr = {sub.startTime()};
             PropertyRow.field(subClipText("start_time"));
-            if (ImGui.dragFloat("##grpSubStart", startArr, 0.05f, 0f, 3600f, "%.2fs")) {
-                float delta = startArr[0] - sub.startTime();
+            ImGui.dragFloat("##grpSubStart", focusedStartDraft, 0.05f, 0f, 3600f, "%.2fs");
+            boolean startActive = ImGui.isItemActive();
+            if (ImGui.isItemDeactivatedAfterEdit()) {
+                float delta = focusedStartDraft[0] - sub.startTime();
                 if (Math.abs(delta) >= 0.01f
                         && com.director.ui.actor.group.ActorGroupSubClipService.shiftGroupSubClip(model, sub, delta)) {
                     changed = true;
                 }
+                focusedTimingBatchId = null;
+            } else if (!startActive) {
+                focusedStartDraft[0] = sub.startTime();
             }
-            float[] durArr = {sub.duration()};
+
             PropertyRow.field(subClipText("duration"));
-            if (ImGui.dragFloat("##grpSubDur", durArr, 0.05f, 0.1f, 3600f, "%.2fs")) {
-                float deltaEnd = durArr[0] - sub.duration();
+            ImGui.dragFloat("##grpSubDur", focusedDurDraft, 0.05f, 0.1f, 3600f, "%.2fs");
+            boolean durActive = ImGui.isItemActive();
+            if (ImGui.isItemDeactivatedAfterEdit()) {
+                float deltaEnd = focusedDurDraft[0] - sub.duration();
                 if (Math.abs(deltaEnd) >= 0.01f
                         && com.director.ui.actor.group.ActorGroupSubClipService.resizeGroupSubClip(model, sub, 0f, deltaEnd)) {
                     changed = true;
                 }
+                focusedTimingBatchId = null;
+            } else if (!durActive) {
+                focusedDurDraft[0] = sub.duration();
             }
+
             if (ImGui.smallButton("-0.5s##fSubL")) {
                 changed |= com.director.ui.actor.group.ActorGroupSubClipService.shiftGroupSubClip(model, sub, -0.5f);
+                focusedTimingBatchId = null;
             }
             ImGui.sameLine();
             if (ImGui.smallButton("+0.5s##fSubR")) {
                 changed |= com.director.ui.actor.group.ActorGroupSubClipService.shiftGroupSubClip(model, sub, 0.5f);
+                focusedTimingBatchId = null;
             }
             ImGui.endDisabled();
         }
@@ -672,15 +719,23 @@ public final class ActorGroupPropertyAdapter implements IPropertyAdapter<ActorGr
         if (sub.kind() == com.director.ui.actor.group.ActorGroupSubClipService.SubClipKind.LOOK_AT) {
             if (!sub.batchId().equals(focusedLookAtBatchId)) {
                 focusedLookAtBatchId = sub.batchId();
-                for (var lc : sub.clips()) {
-                    if (lc.clip() instanceof com.director.timeline.model.entity.EntityLookAtClip look) {
-                        focusedLookAtMode = look.getMode();
-                        focusedLookAtActorId = look.getTargetEntityUuid();
-                        focusedLookAtPoint[0] = look.getWorldPoint().x;
-                        focusedLookAtPoint[1] = look.getWorldPoint().y;
-                        focusedLookAtPoint[2] = look.getWorldPoint().z;
-                        break;
+                com.director.timeline.model.entity.EntityLookAtClip sourceLook = null;
+                if (sub.isGroupOwned() && sub.groupClip() instanceof com.director.timeline.model.entity.EntityLookAtClip gLook) {
+                    sourceLook = gLook;
+                } else {
+                    for (var lc : sub.clips()) {
+                        if (lc.clip() instanceof com.director.timeline.model.entity.EntityLookAtClip look) {
+                            sourceLook = look;
+                            break;
+                        }
                     }
+                }
+                if (sourceLook != null) {
+                    focusedLookAtMode = sourceLook.getMode();
+                    focusedLookAtActorId = sourceLook.getTargetEntityUuid();
+                    focusedLookAtPoint[0] = sourceLook.getWorldPoint().x;
+                    focusedLookAtPoint[1] = sourceLook.getWorldPoint().y;
+                    focusedLookAtPoint[2] = sourceLook.getWorldPoint().z;
                 }
             }
             if (Card.begin("grpSubClipLookAt_" + sub.batchId(), subClipText("lookat_mode"), true)) {
@@ -735,6 +790,115 @@ public final class ActorGroupPropertyAdapter implements IPropertyAdapter<ActorGr
                 ImGui.endDisabled();
             }
             Card.end();
+        } else if (sub.kind() == com.director.ui.actor.group.ActorGroupSubClipService.SubClipKind.ROUTE) {
+            com.director.timeline.model.entity.ActorRouteClip sourceRoute = null;
+            if (sub.isGroupOwned() && sub.groupClip() instanceof com.director.timeline.model.entity.ActorRouteClip gRoute) {
+                sourceRoute = gRoute;
+            } else {
+                for (var lc : sub.clips()) {
+                    if (lc.clip() instanceof com.director.timeline.model.entity.ActorRouteClip r) {
+                        sourceRoute = r;
+                        break;
+                    }
+                }
+            }
+            if (sourceRoute != null) {
+                if (!sub.batchId().equals(focusedRouteBatchId)) {
+                    focusedRouteBatchId = sub.batchId();
+                    focusedRouteSpeed[0] = sourceRoute.getSpeed();
+                    focusedRouteLoop = sourceRoute.getLoopMode();
+                    focusedRouteAlign.set(sourceRoute.isAlignRotationToRoute());
+                }
+                if (Card.begin("grpSubClipRoute_" + sub.batchId(), subClipText("route_settings"), true)) {
+                    ImGui.beginDisabled(readOnly || locked);
+                    PropertyRow.field(subClipText("route_speed"));
+                    ImGui.sliderFloat("##fSubRouteSpd", focusedRouteSpeed, 0.1f, 20.0f, "%.2f");
+                    if (ImGui.isItemDeactivatedAfterEdit()) {
+                        changed |= com.director.ui.actor.group.ActorGroupSubClipService.updateGroupRouteSettings(
+                                model, sub, focusedRouteSpeed[0], focusedRouteLoop, focusedRouteAlign.get());
+                    }
+                    PropertyRow.field(subClipText("route_loop"));
+                    if (ImGui.beginCombo("##fSubRouteLoop", focusedRouteLoop.name())) {
+                        for (var lm : com.director.timeline.model.entity.ActorRouteClip.LoopMode.values()) {
+                            if (ImGui.selectable(lm.name() + "##fSubRL_" + lm.name(), lm == focusedRouteLoop)) {
+                                focusedRouteLoop = lm;
+                                changed |= com.director.ui.actor.group.ActorGroupSubClipService.updateGroupRouteSettings(
+                                        model, sub, focusedRouteSpeed[0], focusedRouteLoop, focusedRouteAlign.get());
+                            }
+                        }
+                        ImGui.endCombo();
+                    }
+                    if (ImGui.checkbox(subClipText("route_align") + "##fSubRouteAlign", focusedRouteAlign)) {
+                        changed |= com.director.ui.actor.group.ActorGroupSubClipService.updateGroupRouteSettings(
+                                model, sub, focusedRouteSpeed[0], focusedRouteLoop, focusedRouteAlign.get());
+                    }
+                    ImGui.endDisabled();
+                }
+                Card.end();
+            }
+        } else if (sub.kind() == com.director.ui.actor.group.ActorGroupSubClipService.SubClipKind.ACTION) {
+            com.director.timeline.model.entity.EntityAnimationClip sourceAnim = null;
+            if (sub.isGroupOwned() && sub.groupClip() instanceof com.director.timeline.model.entity.EntityAnimationClip gAnim) {
+                sourceAnim = gAnim;
+            } else {
+                for (var lc : sub.clips()) {
+                    if (lc.clip() instanceof com.director.timeline.model.entity.EntityAnimationClip a) {
+                        sourceAnim = a;
+                        break;
+                    }
+                }
+            }
+            if (sourceAnim != null) {
+                if (!sub.batchId().equals(focusedAnimBatchId)) {
+                    focusedAnimBatchId = sub.batchId();
+                    focusedAnimLoop.set(sourceAnim.isLoop());
+                }
+                if (Card.begin("grpSubClipAnim_" + sub.batchId(), subClipText("anim_settings"), true)) {
+                    ImGui.beginDisabled(readOnly || locked);
+                    if (ImGui.checkbox(subClipText("anim_loop") + "##fSubAnimLoop", focusedAnimLoop)) {
+                        changed |= com.director.ui.actor.group.ActorGroupSubClipService.updateGroupAnimationSettings(
+                                model, sub, focusedAnimLoop.get());
+                    }
+                    ImGui.endDisabled();
+                }
+                Card.end();
+            }
+        } else if (sub.kind() == com.director.ui.actor.group.ActorGroupSubClipService.SubClipKind.PROP) {
+            com.director.timeline.model.entity.EntityActionClip sourceProp = null;
+            if (sub.isGroupOwned() && sub.groupClip() instanceof com.director.timeline.model.entity.EntityActionClip gProp) {
+                sourceProp = gProp;
+            } else {
+                for (var lc : sub.clips()) {
+                    if (lc.clip() instanceof com.director.timeline.model.entity.EntityActionClip p) {
+                        sourceProp = p;
+                        break;
+                    }
+                }
+            }
+            if (sourceProp != null) {
+                if (!sub.batchId().equals(focusedPropBatchId)) {
+                    focusedPropBatchId = sub.batchId();
+                    Object rawSlot = sourceProp.getParams().get("slot");
+                    focusedPropSlot = rawSlot != null ? String.valueOf(rawSlot) : "MAIN_HAND";
+                }
+                if (Card.begin("grpSubClipProp_" + sub.batchId(), subClipText("prop_settings"), true)) {
+                    ImGui.beginDisabled(readOnly || locked);
+                    PropertyRow.field(subClipText("prop_slot"));
+                    String[] slots = {"MAIN_HAND", "OFF_HAND", "HEAD", "BACK"};
+                    if (ImGui.beginCombo("##fSubPropSlot", focusedPropSlot)) {
+                        for (String s : slots) {
+                            if (ImGui.selectable(s + "##fSubPS_" + s, s.equals(focusedPropSlot))) {
+                                focusedPropSlot = s;
+                                changed |= com.director.ui.actor.group.ActorGroupSubClipService.updateGroupPropSlot(
+                                        model, sub, focusedPropSlot);
+                            }
+                        }
+                        ImGui.endCombo();
+                    }
+                    ImGui.endDisabled();
+                }
+                Card.end();
+            }
         }
 
         ImGui.spacing();

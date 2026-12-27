@@ -149,8 +149,9 @@ public class EntityClipSampler {
             return EntitySample.disabled();
         }
 
-        // 找到覆盖该时间的所有 clips
-        List<EntityClip> clipsAtTime = track.findClipsAt(timeSeconds);
+        // 找到覆盖该时间的所有 clips（并按通道/时间段合并所属演员组的继承片段，成员自身片段优先覆盖）
+        List<EntityClip> clipsAtTime = com.director.actor.group.ActorGroupClipInheritance
+                .withInheritedClipsAt(track, timeSeconds, track.findClipsAt(timeSeconds));
         if (clipsAtTime.isEmpty()) {
             if (emitEvents) actionCache.clear();
             var empty = EntitySample.disabled();
@@ -233,6 +234,13 @@ public class EntityClipSampler {
         // 规则：last-wins（取 startTime 最大的那个），Transform 仍可覆盖它；
         // 若路径已结束但出场片段仍在播放，演员停留在上一条路径的终点与最终朝向（IDLE），不再闪回出生点。
         ActorRouteClip activeRoute = track.findRouteClipAt(timeSeconds);
+        if (activeRoute == null) {
+            for (EntityClip clip : clipsAtTime) {
+                if (clip instanceof ActorRouteClip r && !r.isMuted()) {
+                    activeRoute = r;
+                }
+            }
+        }
         if (activeRoute != null) {
             applyActorRoute(result, activeRoute, timeSeconds);
             result.rootControl = EntitySample.RootControl.ROUTE;
@@ -284,8 +292,16 @@ public class EntityClipSampler {
         applyState(result, stateClips);
 
         // ========== 处理 LookAt Clip（看向目标）==========
-        // 规则：叠加（强度最大）
-        applyLookAt(result, track.findLookAtClipAt(timeSeconds), timeSeconds);
+        // 规则：成员自身 LookAt 优先；若成员在当前时间未定义 LookAt，则继承所属演员组的 LookAt 片段。
+        EntityLookAtClip activeLookAt = track.findLookAtClipAt(timeSeconds);
+        if (activeLookAt == null) {
+            for (EntityClip clip : clipsAtTime) {
+                if (clip instanceof EntityLookAtClip l && !l.isMuted()) {
+                    activeLookAt = l;
+                }
+            }
+        }
+        applyLookAt(result, activeLookAt, timeSeconds);
 
         // ========== 处理 Despawn Clip（离场）==========
         if (presetOwner != null && track.hasCompletedDespawn(timeSeconds, presetOwner, EntityDespawnClip.DespawnMode.HIDE))
