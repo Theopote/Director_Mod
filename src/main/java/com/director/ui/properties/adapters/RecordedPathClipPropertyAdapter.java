@@ -212,6 +212,15 @@ public final class RecordedPathClipPropertyAdapter implements IPropertyAdapter<R
         } else if (editing) {
             TimelineCameraController.getInstance().onKeyframePreviewMoved();
         }
+        if ((committed || editing) && ownerTrack != null) {
+            var model = CameraInspectorSupport.findModel();
+            if (model != null && !model.isPlaying() && !model.isScrubbing()) {
+                float time = model.getCurrentTime();
+                if (time >= take.getStartTime() && time <= take.getEndTime()) {
+                    TimelineCameraController.getInstance().previewTrackAt(ownerTrack, time);
+                }
+            }
+        }
         return committed;
     }
 }

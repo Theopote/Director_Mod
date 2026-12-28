@@ -55,7 +55,8 @@ public final class ProceduralToCustomCameraConverter {
         return clip instanceof DollyPathClip
                 || clip instanceof OrbitPathClip
                 || clip instanceof CranePathClip
-                || clip instanceof FollowPathClip;
+                || clip instanceof FollowPathClip
+                || clip instanceof com.director.timeline.model.camera.path.RecordedPathClip;
     }
 
     public static ConversionResult convert(TimelineTrack track, CameraPathClip sourceClip) {
@@ -74,6 +75,31 @@ public final class ProceduralToCustomCameraConverter {
         float duration = end - start;
         if (!Float.isFinite(start) || !Float.isFinite(end) || duration <= 1e-4f) {
             return ConversionResult.failure("gui.director.camera.convert.err_invalid_duration");
+        }
+
+        // Phase 2.9-C.5 (C5-05): RecordedPathClip 复用 RDP 误差简化路径并统计 41 点验证误差
+        if (sourceClip instanceof com.director.timeline.model.camera.path.RecordedPathClip recorded) {
+            var simplifiedOpt = RecordedPathClipSimplifier.simplify(
+                    recorded,
+                    RecordedPathClipSimplifier.DEFAULT_POSITION_TOLERANCE,
+                    RecordedPathClipSimplifier.DEFAULT_ANGLE_TOLERANCE_DEG,
+                    recorded.getName());
+            if (simplifiedOpt.isEmpty()) {
+                return ConversionResult.failure("gui.director.camera.convert.err_cannot_sample");
+            }
+            CustomPathClip custom = simplifiedOpt.get();
+            double maxPosErr = 0.0;
+            double maxRotErr = 0.0;
+            for (int i = 0; i <= VERIFICATION_PROBES; i++) {
+                float t = (i == VERIFICATION_PROBES) ? end : (start + duration * (i / (float) VERIFICATION_PROBES));
+                CameraSample ref = recorded.sampleCamera(t);
+                CameraSample cand = custom.sampleCamera(t, CameraKeyframe.SegmentPathType.CATMULL_ROM);
+                if (ref != null && cand != null) {
+                    maxPosErr = Math.max(maxPosErr, ref.position().distanceTo(cand.position()));
+                    maxRotErr = Math.max(maxRotErr, rotationErrorDegrees(ref, cand));
+                }
+            }
+            return new ConversionResult(custom, new ConversionMetrics(custom.getKeyframes().size(), maxPosErr, maxRotErr), null);
         }
 
         // 构造隔离采样轨道：保留原轨道中早于源片段的前序片段（以便相对 Orbit/Dolly/Crane 能解析前序入口姿态），

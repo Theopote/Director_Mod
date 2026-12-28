@@ -1143,6 +1143,23 @@ public class TimelineContextMenuFactory {
                 .separator()
                 ;
 
+        builder.item(tr("gui.director.timeline.context.copy_camera_properties"), () ->
+                com.director.ui.properties.adapters.CameraClipPropertyClipboard.copyFrom(clip));
+        builder.item(tr("gui.director.timeline.context.paste_camera_properties"), () -> {
+            if (!com.director.ui.properties.adapters.CameraClipPropertyClipboard.hasData() || track.isLocked()) return;
+            var beforeSnap = com.director.ui.properties.adapters.CameraClipPropertyClipboard.captureSnapshot(clip);
+            if (com.director.ui.properties.adapters.CameraClipPropertyClipboard.pasteTo(clip)) {
+                var afterSnap = com.director.ui.properties.adapters.CameraClipPropertyClipboard.captureSnapshot(clip);
+                commandHistory.executeCommand(new com.director.ui.timeline.commands.StateChangeCommand(
+                        model,
+                        tr("gui.director.camera.undo.paste_properties"),
+                        () -> { beforeSnap.run(); com.director.timeline.playback.camera.TimelineCameraController.getInstance().onKeyframeChanged(); },
+                        () -> { afterSnap.run(); com.director.timeline.playback.camera.TimelineCameraController.getInstance().onKeyframeChanged(); }));
+                com.director.timeline.playback.camera.TimelineCameraController.getInstance().onKeyframeChanged();
+            }
+        }, null, com.director.ui.properties.adapters.CameraClipPropertyClipboard.hasData());
+        builder.separator();
+
         if (com.director.timeline.playback.camera.ProceduralToCustomCameraConverter.isConvertibleType(clip)) {
             builder.item(tr("gui.director.timeline.context.convert_to_custom_camera"), () -> {
                 var cmd = new com.director.ui.timeline.commands.ConvertProceduralCameraToCustomCommand(model, track, clip);

@@ -4253,5 +4253,8 @@
   "gui.director.camera.convert.err_locked": "Cannot convert: camera track is locked.",
   "gui.director.camera.convert.err_unsupported_type": "Cannot convert: this camera clip type is not convertible.",
   "gui.director.camera.convert.err_invalid_duration": "Cannot convert: clip duration must be greater than 0.",
-  "gui.director.camera.convert.err_cannot_sample": "Cannot convert: failed to sample camera path (ensure target or start pose is valid)."
+  "gui.director.camera.convert.err_cannot_sample": "Cannot convert: failed to sample camera path (ensure target or start pose is valid).",
+  "gui.director.timeline.context.copy_camera_properties": "Copy Camera Properties",
+  "gui.director.timeline.context.paste_camera_properties": "Paste Camera Properties",
+  "gui.director.camera.undo.paste_properties": "Paste camera properties"
 }

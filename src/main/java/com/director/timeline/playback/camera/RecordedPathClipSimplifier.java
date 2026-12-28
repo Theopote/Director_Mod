@@ -62,20 +62,34 @@ public final class RecordedPathClipSimplifier {
 
         String clipName = (name != null && !name.isBlank()) ? name : (take.getName() + " (Simplified)");
         CustomPathClip out = new CustomPathClip(clipName, start, end);
+        out.setEnabled(take.isEnabled());
+        out.setSpeedMode(CustomPathClip.SpeedMode.ORIGINAL);
+        out.setOrientationMode(take.hasLookAtTarget()
+                ? CustomPathClip.OrientationMode.LOOK_AT_ACTOR
+                : CustomPathClip.OrientationMode.KEYFRAMED);
+        out.setHorizonMode(take.isKeepLevelHorizon()
+                ? CustomPathClip.HorizonMode.LEVEL_HORIZON
+                : CustomPathClip.HorizonMode.KEYFRAMED_ROLL);
         out.setLookAtActorId(take.getLookAtActorId());
         if (take.getLookAtGroupId() != null) out.setLookAtGroupId(take.getLookAtGroupId());
         out.setFollowActorMovement(take.isFollowActorMovement());
         out.setFovOverride(take.getFovOverride());
+        out.setKeepLevelHorizon(take.isKeepLevelHorizon());
 
         int kfIndex = 1;
+        Float prevUnwrappedYaw = null;
         for (int i = 0; i < dense.size(); i++) {
             if (!keep[i]) continue;
             DenseSample ds = dense.get(i);
             CameraSample c = ds.camera();
+            float yaw = prevUnwrappedYaw == null
+                    ? c.yaw()
+                    : prevUnwrappedYaw + MathHelper.wrapDegrees(c.yaw() - prevUnwrappedYaw);
+            prevUnwrappedYaw = yaw;
             CameraKeyframe kf = new CameraKeyframe(clipName + " #" + kfIndex++, ds.time());
             Vec3d p = c.position();
             kf.setPosition(new Vector3f((float) p.x, (float) p.y, (float) p.z));
-            kf.setRotation(new Vector3f(c.pitch(), c.yaw(), c.roll()));
+            kf.setRotation(new Vector3f(c.pitch(), yaw, c.roll()));
             kf.setFov(c.fov());
             kf.setSegmentType(CameraKeyframe.SegmentPathType.CATMULL_ROM);
             out.addKeyframe(kf);

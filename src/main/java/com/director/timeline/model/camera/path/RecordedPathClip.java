@@ -103,6 +103,8 @@ public final class RecordedPathClip extends CameraPathClip {
         if (getLookAtGroupId() != null) copy.setLookAtGroupId(getLookAtGroupId());
         copy.setFollowActorMovement(isFollowActorMovement());
         copy.setFovOverride(getFovOverride());
+        copy.setMotionEasing(getMotionEasing());
+        copy.setKeepLevelHorizon(isKeepLevelHorizon());
         copy.trim(in, out);
         copy.reverse = reverse;
         copy.dynamicFov = dynamicFov;

@@ -1028,13 +1028,27 @@ public final class CameraPathRenderer {
             } else if (clip instanceof com.director.timeline.model.camera.path.RecordedPathClip take
                     && take.isEnabled() && com.director.core.DirectorServices.get().uiSelection().getCurrentSelection() == take) {
                 var consumer = consumers.getBuffer(RenderLayers.getGizmoLinesVisible());
-                int count = Math.min(160, take.size() - 1);
-                var previous = take.sampleCamera(take.getStartTime()).position();
+                int count = Math.max(1, Math.min(160, take.size() - 1));
+                Vec3d startPos = take.sampleCamera(take.getStartTime()).position();
+                Vec3d previous = startPos;
+                Vec3d firstStep = null;
                 for (int i = 1; i <= count; i++) {
                     var next = take.sampleCamera(take.getStartTime() + take.getDuration() * i / count).position();
-                    if (previous.squaredDistanceTo(next) > 1e-10)
+                    if (previous.squaredDistanceTo(next) > 1e-10) {
+                        if (firstStep == null) firstStep = next;
                         drawWorldLine(consumer, matrix, cameraPos, previous, next, 1f, .43f, .49f, .9f);
+                    }
                     previous = next;
+                }
+                // Phase 2.9-C.5 (C5-03): 起点（亮绿十字）、终点（橙红十字）及起始运动方向标记
+                renderHandleCross(consumer, matrix, cameraPos, startPos, 0.22, 0.25f, 1.0f, 0.45f, 0.95f);
+                renderHandleCross(consumer, matrix, cameraPos, previous, 0.22, 1.0f, 0.42f, 0.20f, 0.95f);
+                if (firstStep != null) {
+                    Vec3d dir = firstStep.subtract(startPos);
+                    if (dir.lengthSquared() > 1e-8) {
+                        lineVertexPair(consumer, matrix, cameraPos, startPos,
+                                startPos.add(dir.normalize().multiply(0.75)), 0.35f, 1.0f, 0.65f, 0.95f);
+                    }
                 }
             } else if (clip instanceof DollyPathClip dollyClip) {
                 dollyCount++;

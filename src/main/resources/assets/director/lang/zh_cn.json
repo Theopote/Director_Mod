@@ -4253,5 +4253,8 @@
   "gui.director.camera.convert.err_locked": "无法转换：摄像机轨道已锁定。",
   "gui.director.camera.convert.err_unsupported_type": "无法转换：当前摄像机片段类型不支持转换。",
   "gui.director.camera.convert.err_invalid_duration": "无法转换：片段时长必须大于 0。",
-  "gui.director.camera.convert.err_cannot_sample": "无法转换：无法采样摄像机路径（请确认目标或起点状态有效）。"
+  "gui.director.camera.convert.err_cannot_sample": "无法转换：无法采样摄像机路径（请确认目标或起点状态有效）。",
+  "gui.director.timeline.context.copy_camera_properties": "复制镜头属性",
+  "gui.director.timeline.context.paste_camera_properties": "粘贴镜头属性",
+  "gui.director.camera.undo.paste_properties": "粘贴镜头属性"
 }

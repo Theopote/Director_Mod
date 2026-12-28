@@ -212,6 +212,7 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         previewSample = null;
         CameraPathRenderer.getInstance().clearOverlayCache();
         com.director.ui.camera.path.CameraLookAtTargetPicker.getInstance().cancel();
+        com.director.client.camera.PlayerCameraRecorder.cancelForProjectSwitch();
     }
 
     @Override

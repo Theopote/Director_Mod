@@ -47,8 +47,79 @@ public final class PlayerCameraRecorder {
     private static Request pending, session;
 
     public static void request(TimelineModel model, TimelineTrack track, TimelineCommandHistory history, boolean sync) {
+        if (active() || model == null || track == null || history == null || track.isLocked()) {
+            return;
+        }
         com.director.timeline.playback.camera.TimelineCameraController.getInstance().exitProgramPreviewForRecording();
         pending = new Request(model, track, history, sync, model.getCurrentTime());
+    }
+
+    /** Phase 2.9-C.5: 主动取消当前录制会话（不保存、不插入片段、清理草稿并释放输入，零 Undo / 零 Dirty）。 */
+    public static void cancel(MinecraftClient client) {
+        pending = null;
+        if (!active()) {
+            return;
+        }
+        var editor = retained;
+        var request = session;
+        boolean sameWorld = client != null && world == client.world;
+        try {
+            if (request != null && sameWorld) {
+                request.model.setPlaying(false);
+                request.model.setCurrentTime(request.start);
+                if (request.sync && PlaybackOrchestrator.get().getBoundModel() == request.model) {
+                    PlaybackOrchestrator.get().tickTake(0);
+                }
+            }
+            if (destination != null) {
+                try { Files.deleteIfExists(draft(destination)); } catch (Exception ignored) {}
+            }
+        } catch (RuntimeException error) {
+            LOG.warn("[RecordedCamera] Error while cancelling recording", error);
+        } finally {
+            LOG.info("[RecordedCamera] Cancelled ({} samples discarded)", frames.size());
+            if (client != null && sameWorld) {
+                try { restorePlayer(client); }
+                catch (RuntimeException error) { LOG.warn("Cannot return to take start on cancel", error); }
+            }
+            frames.clear();
+            session = null;
+            world = null;
+            atEnd = false;
+            frameTime = 0;
+            previousRender = 0;
+            try {
+                if (editor != null && client != null) {
+                    if (sameWorld) client.setScreen(editor);
+                    else editor.closeAfterRecording(false);
+                }
+            } finally {
+                retained = null;
+            }
+        }
+        if (client != null) {
+            message(client, "cancelled");
+        }
+    }
+
+    /** 工程切换或清理时安全终止任何挂起/进行中的录制状态，防止跨工程残留。 */
+    public static void cancelForProjectSwitch() {
+        pending = null;
+        if (!active()) {
+            return;
+        }
+        frames.clear();
+        session = null;
+        world = null;
+        retained = null;
+        atEnd = false;
+        frameTime = 0;
+        previousRender = 0;
+    }
+
+    /** Headless-testable diagnostics: current buffered sample count. */
+    public static int bufferedSampleCount() {
+        return frames.size();
     }
 
     public static boolean retains(DirectorScreen screen) { return retained == screen; }

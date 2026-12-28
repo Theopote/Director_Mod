@@ -535,6 +535,12 @@ final class CameraInspectorSupport {
         return modified;
     }
 
+    /** Public snapshot restore lambda for menu-driven property paste commands. */
+    public static Runnable capturePathClipSnapshot(CameraPathClip clip) {
+        var snap = PathClipSnapshot.capture(clip);
+        return () -> snap.restoreTo(clip);
+    }
+
     static final class PathClipSnapshot {
         private final String name;
         private final boolean enabled;
