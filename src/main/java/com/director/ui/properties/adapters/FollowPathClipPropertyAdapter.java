@@ -346,6 +346,11 @@ public final class FollowPathClipPropertyAdapter implements IPropertyAdapter<Fol
         } else if (editing) {
             TimelineCameraController.getInstance().onKeyframePreviewMoved();
         }
+        // 拖拽偏移 / 平滑 / FOV 等参数时实时刷新镜头预览（与 Dolly/Orbit/Crane 一致，松手后合并为单次 Undo）
+        if ((committed || editing) && ownerTrack != null && !playing && !scrubbing
+                && time >= clip.getStartTime() && time <= clip.getEndTime()) {
+            TimelineCameraController.getInstance().previewTrackAt(ownerTrack, time);
+        }
         return committed;
     }
 }

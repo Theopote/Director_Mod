@@ -331,6 +331,9 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
     public synchronized void onKeyframePreviewMoved() {
         markCustomPathClipsDirty(activeTrack);
         pathManager.markPathDirty();
+        if (previewing && timelineModel != null && !timelineModel.isPlaying() && !timelineModel.isScrubbing()) {
+            setStaticPreviewAt(previewTimeSeconds, null);
+        }
     }
 
     @Override
