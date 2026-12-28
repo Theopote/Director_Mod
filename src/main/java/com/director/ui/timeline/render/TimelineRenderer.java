@@ -1600,9 +1600,11 @@ public class TimelineRenderer {
                 continue;
             }
             
-            // Hover 检测
-            boolean hovering = mouseX >= clipX1 && mouseX <= clipX2 &&
-                              mouseY >= pathClipY && mouseY <= pathClipY + pathClipHeight;
+            boolean isTrackLocked = track.isLocked();
+            // Hover 检测（锁定轨道不显示悬停高亮）
+            boolean hovering = !isTrackLocked
+                    && mouseX >= clipX1 && mouseX <= clipX2
+                    && mouseY >= pathClipY && mouseY <= pathClipY + pathClipHeight;
             
             // 检查是否被选中（isSelected 使用 HashSet.contains，已经是 O(1)）
             boolean isSelected = model != null && model.isSelected(clip);
@@ -1610,6 +1612,9 @@ public class TimelineRenderer {
             // ⭐ 性能优化：只调用一次 getPathType()，避免重复调用
             CameraPathType pathType = clip.getPathType();
             int clipColor = getPathClipColor(pathType, isSelected, hovering);
+            if (isTrackLocked) {
+                clipColor = TimelineColors.grayscale(clipColor);
+            }
             int borderColor = isSelected 
                 ? TimelineColors.COLOR_KEYFRAME_SELECTED 
                 : TimelineColors.rgba(0, 0, 0, 200);
@@ -1684,6 +1689,9 @@ public class TimelineRenderer {
                     float kxAligned = (float) Math.floor(kx) + 0.5f;
                     boolean keySelected = model != null && model.isSelected(keyframe);
                     int kfColor = keySelected ? TimelineColors.COLOR_KEYFRAME_SELECTED : TimelineColors.COLOR_KEYFRAME;
+                    if (isTrackLocked) {
+                        kfColor = TimelineColors.grayscale(kfColor);
+                    }
                     drawList.addRectFilled(kxAligned - 1.5f, pathClipY + 3f, kxAligned + 1.5f,
                             pathClipY + pathClipHeight - 3f, TimelineColors.rgba(0, 0, 0, 80));
                     drawList.addRectFilled(kxAligned - 0.5f, pathClipY + 3f, kxAligned + 0.5f,
@@ -1833,11 +1841,12 @@ public class TimelineRenderer {
             // ✅ 像素对齐：让“竖线”和“形状”使用同一个像素中心，避免看起来左右不对齐
             float kxAligned = snapToPixelCenter(kx);
 
-            // Hover 检测用圆形区域（与 KEYFRAME_HIT_RADIUS 一致）
+            // Hover 检测用圆形区域（与 KEYFRAME_HIT_RADIUS 一致；锁定轨道不显示悬停高亮）
+            boolean isTrackLocked = track.isLocked();
             float dx = mouseX - kx;
             float dy = mouseY - centerY;
             float distSq = dx * dx + dy * dy;
-            boolean hovering = distSq <= KEYFRAME_HIT_RADIUS * KEYFRAME_HIT_RADIUS;
+            boolean hovering = !isTrackLocked && distSq <= KEYFRAME_HIT_RADIUS * KEYFRAME_HIT_RADIUS;
             
             // 检查是否被选中
             boolean isSelected = model != null && model.isSelected(keyframe);
@@ -1877,6 +1886,9 @@ public class TimelineRenderer {
                 } else {
                     kfCol = TimelineColors.COLOR_KEYFRAME;
                 }
+            }
+            if (isTrackLocked) {
+                kfCol = TimelineColors.grayscale(kfCol);
             }
 
             // ⚠️ 标记已移至时间标尺渲染，不再在轨道上渲染
