@@ -60,6 +60,111 @@ public final class CameraPathRenderer {
     /** 是否渲染方向箭头（可扩展 UI 开关） */
     private boolean showDirectionArrow = true;
 
+    /** 是否为选中关键帧及当前播放点渲染 3D 视锥体线框 */
+    private boolean showCameraFrustum = true;
+
+    /** 3D 相机视锥体纯数学几何结果（便于单测校验 FOV/画幅/Roll） */
+    public record FrustumGeometry(
+            Vec3d origin,
+            Vec3d topLeft,
+            Vec3d topRight,
+            Vec3d bottomRight,
+            Vec3d bottomLeft,
+            Vec3d topApex) {}
+
+    public void setShowCameraFrustum(boolean show) {
+        this.showCameraFrustum = show;
+    }
+
+    public boolean isShowCameraFrustum() {
+        return showCameraFrustum;
+    }
+
+    /**
+     * Computes 3D camera frustum wireframe corners in Minecraft world space
+     * (yaw=0 -> +Z South, pitch=+90 -> down -Y, roll=0 -> upright +Y).
+     */
+    public static FrustumGeometry computeFrustumCorners(
+            Vec3d origin, float yawDeg, float pitchDeg, float rollDeg,
+            float fovDeg, float aspect, double depth) {
+        double d = Math.max(0.1, depth);
+        double clampedFov = Math.clamp(Float.isFinite(fovDeg) ? fovDeg : 70f, 10f, 160f);
+        double clampedAspect = Math.clamp(Float.isFinite(aspect) ? aspect : (16f / 9f), 0.25f, 4.0f);
+
+        double yawRad = Math.toRadians(Float.isFinite(yawDeg) ? yawDeg : 0f);
+        double pitchRad = Math.toRadians(Float.isFinite(pitchDeg) ? pitchDeg : 0f);
+        double rollRad = Math.toRadians(Float.isFinite(rollDeg) ? rollDeg : 0f);
+
+        Vec3d forward = new Vec3d(
+                -Math.sin(yawRad) * Math.cos(pitchRad),
+                -Math.sin(pitchRad),
+                Math.cos(yawRad) * Math.cos(pitchRad)).normalize();
+        // Horizontal right vector for Minecraft yaw (yaw=0 South -> right is West -X)
+        Vec3d right0 = new Vec3d(-Math.cos(yawRad), 0.0, -Math.sin(yawRad)).normalize();
+        Vec3d up0 = right0.crossProduct(forward).normalize();
+
+        double cosR = Math.cos(rollRad);
+        double sinR = Math.sin(rollRad);
+        Vec3d right = right0.multiply(cosR).add(up0.multiply(sinR));
+        Vec3d up = up0.multiply(cosR).subtract(right0.multiply(sinR));
+
+        double halfH = d * Math.tan(Math.toRadians(clampedFov) * 0.5);
+        double halfW = halfH * clampedAspect;
+
+        Vec3d center = origin.add(forward.multiply(d));
+        Vec3d tl = center.subtract(right.multiply(halfW)).add(up.multiply(halfH));
+        Vec3d tr = center.add(right.multiply(halfW)).add(up.multiply(halfH));
+        Vec3d br = center.add(right.multiply(halfW)).subtract(up.multiply(halfH));
+        Vec3d bl = center.subtract(right.multiply(halfW)).subtract(up.multiply(halfH));
+        Vec3d apex = center.add(up.multiply(halfH * 1.32));
+        return new FrustumGeometry(origin, tl, tr, br, bl, apex);
+    }
+
+    private float activeTrackAspectRatio() {
+        TimelineTrack active = TimelineCameraController.getInstance().getActiveCameraTrack();
+        if (active != null && active.getCameraViewportProfile() != null) {
+            float r = active.getCameraViewportProfile().getAspectRatio();
+            if (Float.isFinite(r) && r > 0.1f) return r;
+        }
+        return 16.0f / 9.0f;
+    }
+
+    private void renderCameraFrustum(
+            VertexConsumerProvider consumers, Matrix4f matrix, Vec3d cameraPos,
+            Vec3d worldOrigin, float yawDeg, float pitchDeg, float rollDeg,
+            float fovDeg, double depth, float r, float g, float b, float a) {
+        if (!showCameraFrustum) return;
+        // Skip frustum when viewing camera sits on top of the target point (avoids blocking 1st-person view)
+        if (worldOrigin.squaredDistanceTo(cameraPos) < 0.12) return;
+        FrustumGeometry fg = computeFrustumCorners(
+                worldOrigin.subtract(cameraPos), yawDeg, pitchDeg, rollDeg, fovDeg, activeTrackAspectRatio(), depth);
+        VertexConsumer vc = consumers.getBuffer(RenderLayers.getGizmoLinesVisible());
+        emitLine(vc, matrix, fg.origin(), fg.topLeft(), r, g, b, a);
+        emitLine(vc, matrix, fg.origin(), fg.topRight(), r, g, b, a);
+        emitLine(vc, matrix, fg.origin(), fg.bottomRight(), r, g, b, a);
+        emitLine(vc, matrix, fg.origin(), fg.bottomLeft(), r, g, b, a);
+        emitLine(vc, matrix, fg.topLeft(), fg.topRight(), r, g, b, a);
+        emitLine(vc, matrix, fg.topRight(), fg.bottomRight(), r, g, b, a);
+        emitLine(vc, matrix, fg.bottomRight(), fg.bottomLeft(), r, g, b, a);
+        emitLine(vc, matrix, fg.bottomLeft(), fg.topLeft(), r, g, b, a);
+        // Upright orientation chevron on top edge
+        emitLine(vc, matrix, fg.topLeft(), fg.topApex(), r, g, b, a * 0.85f);
+        emitLine(vc, matrix, fg.topRight(), fg.topApex(), r, g, b, a * 0.85f);
+    }
+
+    private static void emitLine(VertexConsumer vc, Matrix4f matrix, Vec3d a, Vec3d b,
+                                 float r, float g, float bl, float alpha) {
+        float dx = (float) (b.x - a.x);
+        float dy = (float) (b.y - a.y);
+        float dz = (float) (b.z - a.z);
+        float len = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+        float nx = len > 1e-6f ? dx / len : 0f;
+        float ny = len > 1e-6f ? dy / len : 1f;
+        float nz = len > 1e-6f ? dz / len : 0f;
+        vc.vertex(matrix, (float) a.x, (float) a.y, (float) a.z).color(r, g, bl, alpha).normal(nx, ny, nz);
+        vc.vertex(matrix, (float) b.x, (float) b.y, (float) b.z).color(r, g, bl, alpha).normal(nx, ny, nz);
+    }
+
     /** 轨迹线宽 */
     private static final float LINE_WIDTH = 2.0f;
 
@@ -276,9 +381,15 @@ public final class CameraPathRenderer {
         double dirLen = 0.5; // 朝向线长度
 
         for (CameraKeyframe kf : keyframes) {
-            boolean selected = CameraPathEditController.getInstance().isKeyframeSelected(kf);
+            boolean selected = CameraPathEditController.getInstance().isKeyframeSelected(kf)
+                    || com.director.ui.properties.PropertyContextService.get().getContextTarget() == kf;
             org.joml.Vector3f pos = kf.getPosition();
             org.joml.Vector3f rot = kf.getRotation();
+            if (selected) {
+                renderCameraFrustum(consumers, matrix, cameraPos,
+                        new Vec3d(pos.x, pos.y, pos.z), rot.y, rot.x, rot.z, kf.getFov(),
+                        0.85, 1.0f, 0.84f, 0.25f, 0.92f);
+            }
             
             double x = pos.x - cameraPos.x;
             double y = pos.y - cameraPos.y;
@@ -426,10 +537,13 @@ public final class CameraPathRenderer {
         renderCrossPoint(consumers, matrix, x, y, z,
                 64 / 255.0f, 64 / 255.0f);
 
-        // 2. 方向箭头
+        // 2. 方向箭头 + 3D 视锥体线框
         if (showDirectionArrow) {
             renderDirectionArrow(consumers, matrix, x, y, z, sample.yaw(), sample.pitch());
         }
+        renderCameraFrustum(consumers, matrix, cameraPos,
+                sample.position(), sample.yaw(), sample.pitch(), sample.roll(), sample.fov(),
+                1.0, 0.25f, 0.95f, 0.80f, 0.90f);
     }
 
     private void renderCrossPoint(VertexConsumerProvider consumers,

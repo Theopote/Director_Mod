@@ -218,9 +218,10 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
         try {
 
 
-            // ---- Capture 按钮 ----
+            // ---- Capture & Preview 快捷操作栏 ----
             if (ImGui.button(Icons.CAMERA + " "
-                    + CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.CAPTURE_FROM_VIEW), -1, 0)) {
+                    + CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.CAPTURE_FROM_VIEW),
+                    -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
                 boolean ok = com.director.ui.camera.path.CameraCaptureFeedback.capture(kf);
                 if (ok) {
                     changed.set(true);
@@ -228,6 +229,27 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
                 }
             }
             tooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.CAPTURE_TOOLTIP));
+
+            float spx = ImGui.getStyle().getItemSpacing().x;
+            float halfW = Math.max(UITheme.scaled(60f), (ImGui.getContentRegionAvailX() - spx) * 0.5f);
+            if (ImGui.button(Icons.PREVIEW + " "
+                    + CameraPropertyAdapterI18n.tr("gui.director.camera.keyframe.preview_shot") + "##kfPreviewShot",
+                    halfW, UITheme.Spacing.BUTTON_HEIGHT)) {
+                TimelineCameraController.getInstance().previewKeyframeDirect(kf);
+            }
+            tooltip(CameraPropertyAdapterI18n.tr("gui.director.camera.keyframe.preview_shot_tooltip"));
+            ImGui.sameLine();
+            boolean isTimelineControlled = !com.director.timeline.playback.camera.CameraRuntime.getInstance().isPlayerOwner();
+            ImGui.beginDisabled(!isTimelineControlled);
+            if (ImGui.button(Icons.UNLOCK + " "
+                    + CameraPropertyAdapterI18n.tr("gui.director.camera.keyframe.release_to_free") + "##kfReleaseFree",
+                    halfW, UITheme.Spacing.BUTTON_HEIGHT)) {
+                com.director.client.camera.CameraRenderOverride.releaseToPlayerOnUserInput();
+            }
+            ImGui.endDisabled();
+            if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                ImGui.setTooltip(CameraPropertyAdapterI18n.tr("gui.director.camera.keyframe.release_to_free_tooltip"));
+            }
 
             ImGui.spacing();
 
