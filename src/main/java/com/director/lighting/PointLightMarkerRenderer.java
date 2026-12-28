@@ -12,10 +12,16 @@ import org.joml.Matrix4f;
 /** Editor-only markers; lighting itself remains active during video capture. */
 public final class PointLightMarkerRenderer {
     private PointLightMarkerRenderer() {}
+    public static boolean shouldRenderMarkers(boolean directorScreenOpen, boolean exporting, boolean programPreview) {
+        return directorScreenOpen && !exporting && !programPreview;
+    }
+
     public static void render(WorldRenderContext context) {
         var client=MinecraftClient.getInstance();
-        if (!(client.currentScreen instanceof com.director.ui.DirectorScreen)
-                || com.director.export.video.VideoExportManager.getInstance().isExporting()
+        if (!shouldRenderMarkers(
+                client.currentScreen instanceof com.director.ui.DirectorScreen,
+                com.director.export.video.VideoExportManager.getInstance().isExporting(),
+                com.director.timeline.playback.camera.TimelineCameraController.getInstance().isProgramPreviewMode())
                 || context.consumers()==null || context.matrices()==null) return;
         var model=PointLightEditor.model();if(model==null) return;
         var matrix=context.matrices().peek().getPositionMatrix();

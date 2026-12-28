@@ -73,7 +73,9 @@ public final class LightTimelineClip extends TimelineClip {
         for(int i=1;i<keys.size();i++) {
             LightKeyframe b=keys.get(i);
             if(time<=b.getTime()) {
-                float t=(time-a.getTime())/(b.getTime()-a.getTime());
+                float span=b.getTime()-a.getTime();
+                if(span<=1e-7f) return b.value();
+                float t=(time-a.getTime())/span;
                 if(a.getInterpolation()==TimelineInterpolation.STEP) return time<b.getTime()?a.value():b.value();
                 if(a.getInterpolation()==TimelineInterpolation.SMOOTH) t=t*t*(3-2*t);
                 return interpolate(a.value(),b.value(),t);
@@ -83,6 +85,7 @@ public final class LightTimelineClip extends TimelineClip {
         return keys.getLast().value();
     }
     public static PointLight interpolate(PointLight a,PointLight b,double t) {
+        if(!Double.isFinite(t)) return b;
         t=Math.max(0,Math.min(1,t));double u=1-t;
         if(a.type()!=b.type()) return t<1?a:b;
         var anchors=a.anchors();

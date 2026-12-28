@@ -137,6 +137,9 @@ public final class PointLightRuntime {
         lightModelDirty = true;
         cachedHasAttachments = false;
         cachedResolvedLights = List.of();
+        sampleNanos = 0L;
+        pendingSince = 0L;
+        rebuiltSections = 0;
         refresh.request(List.of());
         var client = MinecraftClient.getInstance();
         if (client == null || client.world != world || client.world == null) {

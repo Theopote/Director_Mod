@@ -18,7 +18,13 @@ public final class LightAttachments {
         Vec3d position;
         float yaw,pitch;
         if(target.equals(CAMERA)) {
-            var sample=TimelineCameraController.getInstance().sampleSnapshot(model.getCurrentTime()).orElse(null);
+            var cameraController = TimelineCameraController.getInstance();
+            boolean useExportCoverage = com.director.timeline.playback.TimelineSamplingContext.current().mode()
+                    == com.director.timeline.playback.TimelineSamplingContext.Mode.EXPORT
+                    || cameraController.isProgramPreviewMode();
+            var sample = (useExportCoverage
+                    ? cameraController.resolveExportSample(model.getCurrentTime())
+                    : cameraController.sampleSnapshot(model.getCurrentTime())).orElse(null);
             if(sample==null) return null;
             position=sample.position();yaw=-sample.yaw();pitch=sample.pitch();
         } else {
