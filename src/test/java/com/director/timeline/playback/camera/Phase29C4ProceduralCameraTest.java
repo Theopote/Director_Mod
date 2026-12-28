@@ -498,4 +498,41 @@ class Phase29C4ProceduralCameraTest {
         assertEquals(CameraKeyframe.TimeEasing.LINEAR, lDolly.getMotionEasing());
         assertFalse(lDolly.isKeepLevelHorizon());
     }
+
+    // 10. WorldFocusService allows focusing in FREE_EDIT stopped pause-preview and blocks in PROGRAM_PREVIEW / playing
+    @Test
+    void t10_worldFocusAllowsFreeEditStaticPausePreviewAndBlocksProgramPreviewOrPlaying() {
+        TimelineModel model = newModel(10f);
+        TimelineTrack camTrack = new TimelineTrack("Cam", TrackType.CAMERA);
+        model.addTrack(camTrack);
+        var ctrl = TimelineCameraController.getInstance();
+        ctrl.init(model);
+        ctrl.setWorkMode(TimelineCameraController.CameraWorkMode.FREE_EDIT);
+
+        // Simulate stopped state where static pause preview still owns timeline camera
+        model.setPlaying(false);
+        CameraRuntime.getInstance().setOwner(CameraRuntime.Owner.TIMELINE);
+        com.director.client.camera.CameraRenderOverride.publish(true, CameraSample.EMPTY);
+        com.director.client.camera.CameraRenderOverride.publishTimelineActive(false);
+        assertFalse(com.director.client.focus.WorldFocusService.isShootingCameraPreviewBlocked(),
+                "FREE_EDIT stopped static pause preview must NOT block World Focus");
+
+        // While playing + timeline owner -> must block
+        model.setPlaying(true);
+        com.director.client.camera.CameraRenderOverride.publish(true, CameraSample.EMPTY);
+        assertTrue(com.director.client.focus.WorldFocusService.isShootingCameraPreviewBlocked(),
+                "Active playback must block World Focus");
+        model.setPlaying(false);
+
+        // In PROGRAM_PREVIEW -> must block even when stopped
+        ctrl.setWorkMode(TimelineCameraController.CameraWorkMode.PROGRAM_PREVIEW);
+        assertTrue(com.director.client.focus.WorldFocusService.isShootingCameraPreviewBlocked(),
+                "PROGRAM_PREVIEW mode must block World Focus");
+
+        // Cleanup
+        ctrl.setWorkMode(TimelineCameraController.CameraWorkMode.FREE_EDIT);
+        CameraRuntime.getInstance().setOwner(CameraRuntime.Owner.PLAYER);
+        com.director.client.camera.CameraRenderOverride.publish(false, CameraSample.EMPTY);
+        com.director.client.camera.CameraRenderOverride.publishTimelineActive(false);
+    }
 }

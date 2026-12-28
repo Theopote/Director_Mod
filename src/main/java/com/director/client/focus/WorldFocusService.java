@@ -55,6 +55,21 @@ public final class WorldFocusService {
     }
 
     /**
+     * 判断当前是否处于应禁止自由世界定位的拍摄预览态：
+     * 仅在成片预览（Program Preview）或时间线正在播放/拖动且由时间线接管镜头时拦截；
+     * 自由编辑模式停播后的静态暂停画面允许直接定位并自动释放控制权。
+     */
+    public static boolean isShootingCameraPreviewBlocked() {
+        var camCtrl = com.director.timeline.playback.camera.TimelineCameraController.getInstance();
+        if (camCtrl.isProgramPreviewMode()) {
+            return true;
+        }
+        var model = camCtrl.getTimelineModel();
+        boolean playingOrScrubbing = model != null && (model.isPlaying() || model.isScrubbing());
+        return playingOrScrubbing && CameraRenderOverride.get().isTimelineOwner();
+    }
+
+    /**
      * 定位请求状态：明确区分「已提交服务端移动」与「排队中/失败/已取消」。
      */
     public enum FocusStatus {
@@ -124,6 +139,7 @@ public final class WorldFocusService {
         boolean isExporting();
         boolean isDirectorActive();
         boolean isShootingCameraPreviewActive();
+        default void releaseStaticCameraPreview() {}
         boolean isWorldAvailable();
         boolean isPlayerInVehicle();
         boolean canPlayerSafelyHover();
@@ -365,6 +381,9 @@ public final class WorldFocusService {
         final WorldFocusCameraFraming.CameraPose chosenPose = bestSafe;
         final FocusResult[] immediateResult = new FocusResult[1];
 
+        // 自由编辑停止状态下的静态暂停画面：主动定位世界对象时自动释放时间线控制权给玩家
+        environment.releaseStaticCameraPreview();
+
         environment.submitEditorCameraPose(
                 requestId,
                 expectedEpoch,
@@ -476,7 +495,14 @@ public final class WorldFocusService {
 
         @Override
         public boolean isShootingCameraPreviewActive() {
-            return CameraRenderOverride.get().isTimelineOwner();
+            return isShootingCameraPreviewBlocked();
+        }
+
+        @Override
+        public void releaseStaticCameraPreview() {
+            if (CameraRenderOverride.get().isTimelineOwner()) {
+                com.director.timeline.playback.camera.TimelineCameraController.getInstance().releaseCameraToPlayer();
+            }
         }
 
         @Override
