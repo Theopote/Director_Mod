@@ -682,7 +682,14 @@ public final class CameraTrackSampler {
                     return null;
                 }
             }
-            var ctx = new CameraPathEnterContext(seed.position(), seed.yaw(), seed.pitch());
+            Vec3d focusTarget = enteringClip instanceof com.director.timeline.model.camera.path.DollyPathClip dolly
+                    && dolly.getDirectionMode() == com.director.timeline.model.camera.path.DollyPathClip.DirectionMode.TOWARDS_TARGET
+                    && dolly.hasLookAtTarget()
+                    ? resolveTargetEyeAt(dolly, entryTime)
+                    : null;
+            var ctx = focusTarget != null && Double.isFinite(focusTarget.lengthSquared())
+                    ? new CameraPathEnterContext(seed.position(), focusTarget)
+                    : new CameraPathEnterContext(seed.position(), seed.yaw(), seed.pitch());
             entries.put(enteringClip, new EnterCache(ctx, source));
             return ctx;
         } finally { resolving.remove(enteringClip); }

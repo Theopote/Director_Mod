@@ -281,6 +281,16 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
         
         // 中心点微调属低频参数，默认折叠以缩短首屏滚动长度
         if (Card.begin("orbit.center", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Orbit.SECTION_CENTER), false)) {
+            boolean actorCentered = clip.hasLookAtTarget() && clip.centerOnActor;
+            if (actorCentered) {
+                if (pickingClip == clip && currentPickMode != PickMode.NONE) {
+                    currentPickMode = PickMode.NONE;
+                    pickingClip = null;
+                }
+                ImGui.textDisabled(CameraPropertyAdapterI18n.tr("gui.director.camera.orbit.center_overridden_by_actor"));
+            }
+            ImGui.beginDisabled(actorCentered);
+            try {
             // Center
             Vec3d center = clip.getCenter();
             PropertyRow.label(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Orbit.CENTER_LABEL));
@@ -356,6 +366,9 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
                 if (isPickingLookAt) {
                     UITheme.label(Icons.CROSSHAIR + " " + CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Orbit.PICK_HINT), UITheme.Semantic.WARNING);
                 }
+            }
+            } finally {
+                ImGui.endDisabled();
             }
         }
         Card.end();

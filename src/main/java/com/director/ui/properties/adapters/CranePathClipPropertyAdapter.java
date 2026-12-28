@@ -276,12 +276,6 @@ public class CranePathClipPropertyAdapter implements IPropertyAdapter<CranePathC
                 } else {
                     ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.DEBUG_NOT_INITIALIZED));
                 }
-                
-                // 手动对齐按钮
-                if (ImGui.button(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.ALIGN_FROM_CAMERA))) {
-                    alignFromCurrentCamera(clip);
-                    modified = true;
-                }
             }
             Card.end();
         }

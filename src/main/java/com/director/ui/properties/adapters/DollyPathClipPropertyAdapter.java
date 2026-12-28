@@ -286,6 +286,9 @@ public class DollyPathClipPropertyAdapter implements IPropertyAdapter<DollyPathC
             if (ImGui.isItemHovered()) {
                 ImGui.setTooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Dolly.DIRECTION_TOWARDS_FOCUS_TOOLTIP));
             }
+            if (clip.getDirectionMode() == DollyPathClip.DirectionMode.TOWARDS_TARGET && !clip.hasLookAtTarget()) {
+                ImGui.textDisabled(CameraPropertyAdapterI18n.tr("gui.director.camera.dolly.towards_target_no_actor_hint"));
+            }
             
             // ⭐ 语义化选项 3：自定义方向（高级，默认折叠）
             if (ImGui.radioButton(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Dolly.DIRECTION_CUSTOM), mode == DollyPathClip.DirectionMode.FIXED_DIRECTION)) {
@@ -367,12 +370,6 @@ public class DollyPathClipPropertyAdapter implements IPropertyAdapter<DollyPathC
                 } else {
                     ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.DEBUG_NOT_INITIALIZED));
                 }
-                
-                // 手动对齐按钮
-                if (ImGui.button(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.ALIGN_FROM_CAMERA))) {
-                    alignFromCurrentCamera(clip);
-                    modified = true;
-                }
             }
             Card.end();
         }
@@ -413,7 +410,7 @@ public class DollyPathClipPropertyAdapter implements IPropertyAdapter<DollyPathC
                 return;
             }
 
-            CameraPathEnterContext ctx = getCameraPathEnterContext(currentSample);
+            CameraPathEnterContext ctx = getCameraPathEnterContext(clip, currentSample);
 
             clip.alignFromContext(ctx);
             
@@ -426,10 +423,38 @@ public class DollyPathClipPropertyAdapter implements IPropertyAdapter<DollyPathC
         }
     }
 
-    private static @NotNull CameraPathEnterContext getCameraPathEnterContext(CameraSample currentSample) {
+    private static @NotNull CameraPathEnterContext getCameraPathEnterContext(DollyPathClip clip, CameraSample currentSample) {
         Vec3d currentPos = currentSample.position();
+        if (clip != null && clip.getDirectionMode() == DollyPathClip.DirectionMode.TOWARDS_TARGET && clip.hasLookAtTarget()) {
+            Vec3d target = resolveFocusTarget(clip);
+            if (target != null && Double.isFinite(target.lengthSquared())) {
+                return new CameraPathEnterContext(currentPos, target);
+            }
+        }
         // ⭐ 使用 yaw/pitch 构造函数，更精确且支持 CAMERA_FORWARD 模式
         return new CameraPathEnterContext(currentPos, currentSample.yaw(), currentSample.pitch());
+    }
+
+    private static Vec3d resolveFocusTarget(DollyPathClip clip) {
+        var controller = com.director.actor.runtime.ActorRuntimeController.getInstance();
+        float time = clip.getStartTime();
+        if (clip.getLookAtGroupId() != null) {
+            var groupOpt = com.director.actor.ActorRegistryManager.getInstance().getGroup(clip.getLookAtGroupId());
+            if (groupOpt.isEmpty()) return null;
+            double sx = 0, sy = 0, sz = 0;
+            int count = 0;
+            for (var memberId : groupOpt.get().getActorIds()) {
+                Vec3d p = controller.sampleHistoricalActorEye(memberId, time);
+                if (p != null && Double.isFinite(p.lengthSquared())) {
+                    sx += p.x; sy += p.y; sz += p.z; count++;
+                }
+            }
+            return count > 0 ? new Vec3d(sx / count, sy / count, sz / count) : null;
+        }
+        if (clip.getLookAtActorId() != null) {
+            return controller.sampleHistoricalActorEye(clip.getLookAtActorId(), time);
+        }
+        return null;
     }
 
     /**

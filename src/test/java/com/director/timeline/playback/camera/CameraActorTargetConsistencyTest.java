@@ -142,4 +142,33 @@ class CameraActorTargetConsistencyTest {
             controller.bind(null, null);
         }
     }
+
+    @Test
+    void dollyTowardsTargetMovesTowardBoundActorInsteadOfCameraForward() {
+        var actorId = UUID.randomUUID();
+        // Actor sits at +X (20, 2, 0) while camera entry faces +Z (yaw=0, pitch=0) at (0, 2, 0).
+        var sampler = new CameraTrackSampler(() -> 70d, (id, t) ->
+                actorId.equals(id) ? new Vec3d(20, 2, 0) : null);
+        var track = new TimelineTrack("cam", TrackType.CAMERA);
+        var entry = new CameraKeyframe("entry", 0f);
+        entry.setPosition(new Vector3f(0f, 2f, 0f));
+        entry.setRotation(new Vector3f(0f, 0f, 0f)); // facing +Z
+        entry.setFov(70f);
+        track.addAutomationKeyframe(entry);
+
+        var dolly = new com.director.timeline.model.camera.path.DollyPathClip("PushToActor", 0f, 4f);
+        dolly.setDistance(10f);
+        dolly.setDirectionMode(com.director.timeline.model.camera.path.DollyPathClip.DirectionMode.TOWARDS_TARGET);
+        dolly.setLookAtActorId(actorId);
+        track.addCameraPathClip(dolly);
+
+        sampler.setCameraTrack(track);
+        sampler.setKeyframes(java.util.List.of(entry));
+        sampler.setAllowRuntimeSeed(false);
+
+        var midSample = sampler.sample(2f).orElseThrow();
+        // Should move +5 blocks along +X toward actor at t=0.5, NOT along +Z (camera forward).
+        assertEquals(5.0, midSample.position().x, 1e-3);
+        assertEquals(0.0, midSample.position().z, 1e-3);
+    }
 }

@@ -60,11 +60,20 @@ public final class RecordedPathClipPropertyAdapter implements IPropertyAdapter<R
                     committed = true;
                 }
 
-                var fov = new ImBoolean(take.dynamicFov);
-                PropertyRow.label(label("fov"));
-                if (ImGui.checkbox("##take_fov", fov)) {
-                    take.dynamicFov = fov.get();
-                    committed = true;
+                boolean fovOverridden = take.getFovOverride() != null;
+                ImGui.beginDisabled(fovOverridden);
+                try {
+                    var fov = new ImBoolean(take.dynamicFov);
+                    PropertyRow.label(label("fov"));
+                    if (ImGui.checkbox("##take_fov", fov)) {
+                        take.dynamicFov = fov.get();
+                        committed = true;
+                    }
+                } finally {
+                    ImGui.endDisabled();
+                }
+                if (fovOverridden) {
+                    ImGui.textDisabled(CameraPropertyAdapterI18n.tr("gui.director.camera.recorded.dynamic_fov_overridden"));
                 }
 
                 float minSpan = Math.min(0.01f, take.sourceDuration() * 0.5f);
