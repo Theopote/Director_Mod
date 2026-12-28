@@ -90,20 +90,20 @@ public final class PointLightPropertyAdapter implements IPropertyAdapter<PointLi
             ImGui.textWrapped("多选状态下仅提供安全的批量管理操作，避免混合参数误覆盖。");
             ImGui.setNextItemWidth(-1f);
             boolean batchEnter = ImGui.inputTextWithHint(
-                    "##batch_light_group", "输入分组名称后回车或点击按钮...", batchGroupName,
+                    "##batch_light_group", "组名（留空将自动命名为「灯光组 N」）", batchGroupName,
                     imgui.flag.ImGuiInputTextFlags.EnterReturnsTrue);
             float spx = ImGui.getStyle().getItemSpacing().x;
             float halfW = Math.max(UITheme.scaled(60f), (ImGui.getContentRegionAvailX() - spx) * 0.5f);
             float btnH = UITheme.Spacing.BUTTON_HEIGHT;
             String gName = batchGroupName.get().strip();
-            ImGui.beginDisabled(gName.isEmpty());
-            if ((batchEnter && !gName.isEmpty()) || ImGui.button("加入分组##batch_assign_grp", halfW, btnH)) {
+            String batchLabel = gName.isEmpty() ? "成组##batch_assign_grp" : "加入分组##batch_assign_grp";
+            if (batchEnter || ImGui.button(batchLabel, halfW, btnH)) {
                 PointLightController.get().cancelDrag();
-                if (PointLightEditor.assignGroup(model, selectedLights, gName)) {
+                String resolved = gName.isEmpty() ? PointLightEditor.nextDefaultGroupName(model) : gName;
+                if (PointLightEditor.assignGroup(model, selectedLights, resolved)) {
                     batchGroupName.set("");
                 }
             }
-            ImGui.endDisabled();
             ImGui.sameLine();
             if (ImGui.button("移出分组##batch_ungroup", halfW, btnH)) {
                 PointLightController.get().cancelDrag();

@@ -351,6 +351,22 @@ public final class PointLightEditor {
         }
     }
 
+    /** Generates a unique default group name ("灯光组 1", "灯光组 2", ...) when user clicks Group without typing a name. */
+    public static String nextDefaultGroupName(TimelineModel model) {
+        Set<String> existing = new LinkedHashSet<>();
+        if (model != null) {
+            for (PointLight l : model.getPointLights()) {
+                if (!l.group().isEmpty()) existing.add(l.group());
+            }
+            existing.addAll(model.getLightGroups().keySet());
+        }
+        for (int i = 1; i < 10000; i++) {
+            String candidate = "灯光组 " + i;
+            if (!existing.contains(candidate)) return candidate;
+        }
+        return "灯光组";
+    }
+
     /** Assigns lights to {@code group} (empty string removes from group). Respects group lock on source & target. */
     public static boolean assignGroup(TimelineModel model, List<PointLight> lights, String group) {
         if (model == null || lights == null || lights.isEmpty()) return false;

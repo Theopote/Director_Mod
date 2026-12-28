@@ -270,9 +270,9 @@ public final class LightsPanel extends AbstractPanel {
         String offMark = !light.enabled() ? " [关]" : "";
         String rowLabel = Icons.LIGHTBULB + " " + visibleLabel(light.name()) + "  [" + typeTag + "]" + offMark + lockMark;
 
-        float btnSize = UITheme.Spacing.BUTTON_HEIGHT;
+        float locateW = ImGui.calcTextSize("定位").x + ImGui.getStyle().getFramePaddingX() * 2f + UITheme.scaled(8f);
         float avail = ImGui.getContentRegionAvailX();
-        float selWidth = Math.max(UITheme.scaled(80f), avail - btnSize - ImGui.getStyle().getItemSpacing().x);
+        float selWidth = Math.max(UITheme.scaled(64f), avail - locateW - ImGui.getStyle().getItemSpacing().x);
 
         if (ImGui.selectable(rowLabel + "##light_sel", isSelected, 0, selWidth, 0f)) {
             boolean ctrl = ImGui.getIO().getKeyCtrl();
@@ -389,23 +389,26 @@ public final class LightsPanel extends AbstractPanel {
         ImGui.beginDisabled(anySourceLocked);
         ImGui.setNextItemWidth(-1f);
         boolean enterPressed = ImGui.inputTextWithHint(
-                "##group_name", "输入分组名称后回车或点击按钮...", groupName,
+                "##group_name", "组名（留空将自动命名为「灯光组 N」）", groupName,
                 imgui.flag.ImGuiInputTextFlags.EnterReturnsTrue);
         String typedGroup = groupName.get().strip();
         boolean targetLocked = !typedGroup.isEmpty() && LightEditContext.isGroupLocked(model, typedGroup);
         float spx = ImGui.getStyle().getItemSpacing().x;
         float halfW = Math.max(UITheme.scaled(60f), (ImGui.getContentRegionAvailX() - spx) * 0.5f);
         float btnH = UITheme.Spacing.BUTTON_HEIGHT;
-        ImGui.beginDisabled(typedGroup.isEmpty() || targetLocked);
-        if ((enterPressed && !typedGroup.isEmpty() && !targetLocked)
-                || ImGui.button("加入分组 (" + targets.size() + ")##assign_grp_btn", halfW, btnH)) {
+        ImGui.beginDisabled(targetLocked);
+        String groupBtnLabel = typedGroup.isEmpty()
+                ? ("成组 (" + targets.size() + ")##assign_grp_btn")
+                : ("加入分组 (" + targets.size() + ")##assign_grp_btn");
+        if ((enterPressed && !targetLocked) || ImGui.button(groupBtnLabel, halfW, btnH)) {
             PointLightController.get().cancelDrag();
-            if (PointLightEditor.assignGroup(model, targets, typedGroup)) {
+            String resolvedGroup = typedGroup.isEmpty() ? PointLightEditor.nextDefaultGroupName(model) : typedGroup;
+            if (PointLightEditor.assignGroup(model, targets, resolvedGroup)) {
                 groupName.set("");
             }
         }
-        if ((typedGroup.isEmpty() || targetLocked) && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
-            ImGui.setTooltip(targetLocked ? "目标分组已锁定，请先解锁" : "请先在上方输入框填写分组名称");
+        if (targetLocked && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+            ImGui.setTooltip("目标分组已锁定，请先解锁");
         }
         ImGui.endDisabled();
         ImGui.sameLine();
