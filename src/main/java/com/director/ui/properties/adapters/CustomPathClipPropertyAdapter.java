@@ -14,7 +14,6 @@ import com.director.ui.theme.UITheme;
 import imgui.ImGui;
 import imgui.flag.ImGuiCol;
 import imgui.flag.ImGuiSliderFlags;
-import imgui.type.ImBoolean;
 import imgui.type.ImString;
 
 /**
@@ -23,7 +22,6 @@ import imgui.type.ImString;
 public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPathClip> {
 
     private final ImString nameBuffer = new ImString("", 256);
-    private final ImBoolean enabled = new ImBoolean(true);
     private boolean nameInputActive = false;
     private boolean editingThisFrame = false;
     private CameraInspectorSupport.PathClipSnapshot undoBefore = null;
@@ -56,7 +54,6 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
 
         if (clip != lastClip) {
             nameBuffer.set(clip.getName());
-            enabled.set(clip.isEnabled());
             nameInputActive = false;
             undoBefore = null;
             lastClip = clip;
@@ -148,17 +145,6 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
                     modified = true;
                 } else {
                     nameBuffer.set(clip.getName());
-                }
-            }
-            PropertyRow.label(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Custom.ENABLED));
-            if (ImGui.checkbox("##enabled", enabled)) {
-                boolean wantEnable = enabled.get();
-                if (wantEnable && ownerTrack != null
-                        && ownerTrack.hasCameraPathOverlap(clip.getStartTime(), clip.getEndTime(), clip)) {
-                    enabled.set(false);
-                } else {
-                    clip.setEnabled(wantEnable);
-                    modified = true;
                 }
             }
         }
@@ -271,9 +257,6 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
         }
         if (!nameInputActive && !nameBuffer.get().equals(clip.getName())) {
             nameBuffer.set(clip.getName());
-        }
-        if (enabled.get() != clip.isEnabled()) {
-            enabled.set(clip.isEnabled());
         }
     }
 }
