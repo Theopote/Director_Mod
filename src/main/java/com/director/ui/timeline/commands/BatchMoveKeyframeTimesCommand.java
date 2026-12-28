@@ -81,6 +81,7 @@ public final class BatchMoveKeyframeTimesCommand extends BaseTimelineCommand {
     private boolean unique(List<TimelineKeyframeMoves.Move> changed, boolean forward) {
         Set<String> seen = new HashSet<>();
         for (TimelineKeyframeMoves.Move move : changed) {
+            if (move.track() != null && move.track().isLocked()) return false;
             if (!present(move)) return false;
             float time = forward ? move.newTime() : move.oldTime();
             if (!Float.isFinite(time) || !inside(move, time, model == null ? 0f : model.getDuration())) return false;
@@ -115,7 +116,7 @@ public final class BatchMoveKeyframeTimesCommand extends BaseTimelineCommand {
     private static boolean inside(TimelineKeyframeMoves.Move move, float time, float duration) {
         return switch (move.kind()) {
             case CLIP -> move.clip().containsTime(time);
-            case CAMERA_PATH -> time > move.path().getStartTime() && time < move.path().getEndTime();
+            case CAMERA_PATH -> time >= move.path().getStartTime() - 1e-4f && time <= move.path().getEndTime() + 1e-4f;
             case AUTOMATION -> time >= 0f && time <= duration;
         };
     }

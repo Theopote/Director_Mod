@@ -22,12 +22,26 @@ public class RemoveCameraPathKeyframeCommand extends BaseTimelineCommand {
             setResult(TimelineCommand.Result.REJECTED);
             return;
         }
+        if (isOwnerTrackLocked()) {
+            setResult(TimelineCommand.Result.REJECTED);
+            return;
+        }
         removed = clip.removeKeyframe(keyframe.getId());
         if (!removed) {
             setResult(TimelineCommand.Result.NO_CHANGE);
             return;
         }
         TimelineCameraController.getInstance().onKeyframeChanged();
+    }
+
+    private boolean isOwnerTrackLocked() {
+        if (model == null || clip == null) return false;
+        for (var track : model.getTracks()) {
+            if (track != null && track.getCameraPathClips().contains(clip)) {
+                return track.isLocked();
+            }
+        }
+        return false;
     }
 
     @Override

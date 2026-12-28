@@ -19,7 +19,16 @@ public class AddCameraPathKeyframeCommand extends BaseTimelineCommand {
 
     @Override
     protected void doExecute() {
-        if (clip == null || keyframe == null) {
+        if (clip == null || keyframe == null || !Float.isFinite(keyframe.getTime())) {
+            setResult(TimelineCommand.Result.REJECTED);
+            return;
+        }
+        if (isOwnerTrackLocked()) {
+            setResult(TimelineCommand.Result.REJECTED);
+            return;
+        }
+        float t = keyframe.getTime();
+        if (t < clip.getStartTime() - 1e-4f || t > clip.getEndTime() + 1e-4f) {
             setResult(TimelineCommand.Result.REJECTED);
             return;
         }
@@ -33,6 +42,16 @@ public class AddCameraPathKeyframeCommand extends BaseTimelineCommand {
         clip.addKeyframe(keyframe);
         applied = true;
         TimelineCameraController.getInstance().onKeyframeChanged();
+    }
+
+    private boolean isOwnerTrackLocked() {
+        if (model == null || clip == null) return false;
+        for (var track : model.getTracks()) {
+            if (track != null && track.getCameraPathClips().contains(clip)) {
+                return track.isLocked();
+            }
+        }
+        return false;
     }
 
     @Override

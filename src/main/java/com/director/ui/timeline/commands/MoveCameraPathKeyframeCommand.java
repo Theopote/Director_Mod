@@ -38,7 +38,15 @@ public class MoveCameraPathKeyframeCommand extends BaseTimelineCommand {
     }
 
     private boolean apply(float time) {
-        if (clip == null || keyframe == null) {
+        if (clip == null || keyframe == null || !Float.isFinite(time)) {
+            setResult(TimelineCommand.Result.REJECTED);
+            return false;
+        }
+        if (isOwnerTrackLocked()) {
+            setResult(TimelineCommand.Result.REJECTED);
+            return false;
+        }
+        if (time < clip.getStartTime() - 1e-4f || time > clip.getEndTime() + 1e-4f) {
             setResult(TimelineCommand.Result.REJECTED);
             return false;
         }
@@ -59,6 +67,16 @@ public class MoveCameraPathKeyframeCommand extends BaseTimelineCommand {
         clip.onKeyframeChanged();
         TimelineCameraController.getInstance().onKeyframeChanged();
         return true;
+    }
+
+    private boolean isOwnerTrackLocked() {
+        if (model == null || clip == null) return false;
+        for (var track : model.getTracks()) {
+            if (track != null && track.getCameraPathClips().contains(clip)) {
+                return track.isLocked();
+            }
+        }
+        return false;
     }
 
     @Override

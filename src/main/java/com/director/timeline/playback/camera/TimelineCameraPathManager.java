@@ -303,8 +303,10 @@ public final class TimelineCameraPathManager {
         );
 
         boolean dofEnabled = t > 0.5f ? p2.isDepthOfFieldEnabled() : p1.isDepthOfFieldEnabled();
-        float focus = lerpFloat(p1.getFocusDistance(), p2.getFocusDistance(), t);
-        float aperture = lerpFloat(p1.getAperture(), p2.getAperture(), t);
+        float rawFocus = lerpFloat(p1.getFocusDistance(), p2.getFocusDistance(), t);
+        float focus = Float.isFinite(rawFocus) ? Math.max(0f, rawFocus) : 10f;
+        float rawAperture = lerpFloat(p1.getAperture(), p2.getAperture(), t);
+        float aperture = Float.isFinite(rawAperture) ? Math.max(0.01f, rawAperture) : 2.8f;
 
         return new CameraSample(pos, rot.y, rot.x, rot.z, fov, near, far, dofEnabled, focus, aperture);
     }

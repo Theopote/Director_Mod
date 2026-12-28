@@ -47,7 +47,7 @@ public class CustomPathClip extends CameraPathClip {
     }
 
     public void addKeyframe(CameraKeyframe keyframe) {
-        if (keyframe == null) {
+        if (keyframe == null || !Float.isFinite(keyframe.getTime())) {
             return;
         }
         keyframes.removeIf(k -> k != null && keyframe.getId().equals(k.getId()));

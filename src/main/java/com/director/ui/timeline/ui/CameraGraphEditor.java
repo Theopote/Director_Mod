@@ -167,7 +167,7 @@ public final class CameraGraphEditor {
             viewSpan = externalSpan;
         }
 
-        TimelineTrack track = activeTrack(model);
+        TimelineTrack track = resolveTargetTrack(model);
         if (track == null) {
             cancelAllDrags();
             selectedKeys.clear();
@@ -178,6 +178,7 @@ public final class CameraGraphEditor {
         }
 
         List<CameraKeyframe> keys = CameraCurveChannels.collect(track);
+        syncSelectionFromModel(model, keys);
         selectedKeys.retainAll(keys);
         if (selectedKeys.isEmpty()) {
             selectedChannel = null;
@@ -1270,6 +1271,45 @@ public final class CameraGraphEditor {
     }
 
     private static float lerp(float a, float b, float t) { return a + (b - a) * t; }
+
+    private long lastSyncedModelSelectionRev = Long.MIN_VALUE;
+
+    private void syncSelectionFromModel(TimelineModel model, List<CameraKeyframe> trackKeys) {
+        if (model == null) return;
+        long rev = model.getActorEditContextRevision();
+        if (rev == lastSyncedModelSelectionRev) return;
+        lastSyncedModelSelectionRev = rev;
+        List<CameraKeyframe> modelSelected = new ArrayList<>();
+        for (Object item : model.getSelectedItems()) {
+            if (item instanceof CameraKeyframe kf && trackKeys.contains(kf)) {
+                modelSelected.add(kf);
+            }
+        }
+        if (!modelSelected.isEmpty()) {
+            selectedKeys.clear();
+            selectedKeys.addAll(modelSelected);
+        }
+    }
+
+    /**
+     * Phase 2.9-C.1 (C.1.5): 解析曲线编辑器目标摄像机轨道。
+     * 若当前选中了某条摄像机轨道、路径片段或关键帧（即使轨道未激活），优先编辑其所属轨道，
+     * 不改变工程激活输出轨道；未选中时回退到当前激活摄像机轨道。
+     */
+    public static TimelineTrack resolveTargetTrack(TimelineModel model) {
+        if (model == null) return null;
+        for (Object sel : model.getSelectedItems()) {
+            TimelineTrack resolved = com.director.client.renderer.CameraPathRenderer.getInstance()
+                    .resolveOverlayTargetTrack(model, sel);
+            if (resolved != null && resolved.getType() == TrackType.CAMERA && model.getTracks().contains(resolved)) {
+                if (sel instanceof TimelineTrack || sel instanceof com.director.timeline.model.camera.path.CameraPathClip
+                        || sel instanceof CameraKeyframe) {
+                    return resolved;
+                }
+            }
+        }
+        return activeTrack(model);
+    }
 
     private static TimelineTrack activeTrack(TimelineModel model) {
         TimelineTrack active = TimelineCameraController.getInstance().getActiveCameraTrack();
