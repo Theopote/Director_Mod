@@ -37,8 +37,33 @@ public final class TimelineCameraPathManager {
     /** 全局默认轨迹类型 */
     private SegmentInterpolation defaultInterpolation = SegmentInterpolation.CATMULL_ROM;
 
+    /** Phase 2.9-C.2: 是否启用非线性区间等弧长采样（不改变空间几何形状，仅重映射曲线参数） */
+    private boolean uniformArcLength = false;
+
+    public boolean isUniformArcLength() {
+        return uniformArcLength;
+    }
+
+    public void setUniformArcLength(boolean uniformArcLength) {
+        this.uniformArcLength = uniformArcLength;
+    }
+
+    // ======================= 每区间弧长查表缓存（延迟按需构建） =======================
+    private static final int ARC_LENGTH_SAMPLES = 32;
+    private final List<float[]> segmentArcLengths = new ArrayList<>();
+    private boolean arcLengthDirty = true;
+    private int arcLengthBuildCount = 0;
+
+    /** 测试观测接口：弧长表实际构建次数，验证不会每帧重复构建。 */
+    public int getArcLengthBuildCount() {
+        return arcLengthBuildCount;
+    }
+
     public boolean setDefaultInterpolation(CameraKeyframe.SegmentPathType interpolation) {
-        var resolved = switch (interpolation) {
+        CameraKeyframe.SegmentPathType safe = interpolation != null
+                ? interpolation
+                : CameraKeyframe.SegmentPathType.CATMULL_ROM;
+        var resolved = switch (safe) {
             case LINEAR -> SegmentInterpolation.LINEAR;
             case BEZIER -> SegmentInterpolation.BEZIER;
             case STEP, HOLD -> SegmentInterpolation.STEP;
@@ -73,6 +98,12 @@ public final class TimelineCameraPathManager {
             keyframes.sort(Comparator.comparingDouble(CameraKeyframe::getTime));
         }
         pathDirty = true;
+        invalidateArcLengthCache();
+    }
+
+    private void invalidateArcLengthCache() {
+        arcLengthDirty = true;
+        segmentArcLengths.clear();
     }
 
     public List<CameraKeyframe> getKeyframes() {
@@ -129,8 +160,6 @@ public final class TimelineCameraPathManager {
         localT = clamp01(localT);
 
         // ⭐ 每段使用"起始"关键帧（k0）的 SegmentPathType 决定插值方式
-        // 每个关键帧可以独立设置插值类型（LINEAR / CATMULL_ROM / BEZIER / STEP / HOLD）
-        // 如果关键帧的 segmentType 为 DEFAULT，则使用全局 defaultInterpolation（默认为 CATMULL_ROM）
         SegmentInterpolation segmentType = resolveSegmentType(k0, k1);
 
         // HOLD：从当前关键帧起，强制阶梯（保持当前值）
@@ -138,13 +167,133 @@ public final class TimelineCameraPathManager {
             return Optional.of(toSample(k0));
         }
 
-        // ⭐ 根据关键帧的 SegmentPathType 选择不同的插值方法
-        // 这确保了属性面板和右键菜单设置的插值类型会实际生效
+        // Phase 2.9-C.2: 路径、旋转与时间缓动职责分离
+        // 1) 时间缓动（TimeEasing）仅应用一次：localT -> easedT
+        CameraKeyframe.TimeEasing timeEasing = k0.getTimeEasing();
+        float easedT = timeEasing.apply(localT);
+        boolean externalEasingApplied = timeEasing != CameraKeyframe.TimeEasing.LINEAR;
+        // 2) 若启用区间等弧长模式，仅对非线性空间曲线将 easedT 映射为等弧长参数 posU
+        float posU = (uniformArcLength
+                && (segmentType == SegmentInterpolation.CATMULL_ROM || segmentType == SegmentInterpolation.BEZIER))
+                ? mapArcLengthToParam(prevIndex, easedT)
+                : easedT;
+
         return switch (segmentType) {
-            case LINEAR -> Optional.of(sampleLinear(prevIndex, nextIndex, localT));
-            case CATMULL_ROM -> Optional.of(sampleCatmullRom(prevIndex, nextIndex, localT));
-            case BEZIER -> Optional.of(sampleBezier(prevIndex, nextIndex, localT));
+            case LINEAR -> Optional.of(sampleLinear(prevIndex, nextIndex, easedT, externalEasingApplied));
+            case CATMULL_ROM -> Optional.of(sampleCatmullRom(prevIndex, nextIndex, posU, easedT, externalEasingApplied));
+            case BEZIER -> Optional.of(sampleBezier(prevIndex, nextIndex, posU, easedT, externalEasingApplied));
             default -> throw new IllegalStateException("Unexpected value: " + segmentType);
+        };
+    }
+
+    /** 测量第 segIndex 个区间 [k_i, k_{i+1}] 的空间曲线弧长（延迟缓存）。 */
+    public float measureSegmentArcLength(int segIndex) {
+        if (segIndex < 0 || segIndex + 1 >= keyframes.size()) {
+            return 0f;
+        }
+        CameraKeyframe k0 = keyframes.get(segIndex);
+        CameraKeyframe k1 = keyframes.get(segIndex + 1);
+        SegmentInterpolation segType = resolveSegmentType(k0, k1);
+        if (safeKeyType(k0) == CameraKeyframe.KeyType.HOLD || segType == SegmentInterpolation.STEP) {
+            return 0f;
+        }
+        float[] table = ensureArcLengthTable(segIndex);
+        return table != null ? table[ARC_LENGTH_SAMPLES] : 0f;
+    }
+
+    private float mapArcLengthToParam(int segIndex, float s) {
+        if (s <= 0f) return 0f;
+        if (s >= 1f) return 1f;
+        float[] table = ensureArcLengthTable(segIndex);
+        if (table == null) return s;
+        float total = table[ARC_LENGTH_SAMPLES];
+        if (!Float.isFinite(total) || total <= 1e-6f) {
+            return s;
+        }
+        float target = s * total;
+        int lo = 0;
+        int hi = ARC_LENGTH_SAMPLES;
+        while (hi - lo > 1) {
+            int mid = (lo + hi) >>> 1;
+            if (table[mid] <= target) lo = mid;
+            else hi = mid;
+        }
+        float lenLo = table[lo];
+        float lenHi = table[hi];
+        float segLen = lenHi - lenLo;
+        float frac = segLen > 1e-7f ? clamp01((target - lenLo) / segLen) : 0f;
+        return clamp01((lo + frac) / (float) ARC_LENGTH_SAMPLES);
+    }
+
+    private float[] ensureArcLengthTable(int segIndex) {
+        int segCount = Math.max(0, keyframes.size() - 1);
+        if (segIndex < 0 || segIndex >= segCount) {
+            return null;
+        }
+        if (arcLengthDirty) {
+            segmentArcLengths.clear();
+            for (int i = 0; i < segCount; i++) {
+                segmentArcLengths.add(null);
+            }
+            arcLengthDirty = false;
+        }
+        float[] existing = segmentArcLengths.get(segIndex);
+        if (existing != null) {
+            return existing;
+        }
+        float[] table = buildArcLengthTable(segIndex);
+        segmentArcLengths.set(segIndex, table);
+        arcLengthBuildCount++;
+        return table;
+    }
+
+    private float[] buildArcLengthTable(int segIndex) {
+        float[] table = new float[ARC_LENGTH_SAMPLES + 1];
+        table[0] = 0f;
+        Vec3d prev = evaluateSegmentPosition(segIndex, 0f);
+        double accum = 0.0;
+        for (int i = 1; i <= ARC_LENGTH_SAMPLES; i++) {
+            float u = i / (float) ARC_LENGTH_SAMPLES;
+            Vec3d cur = evaluateSegmentPosition(segIndex, u);
+            double step = prev.distanceTo(cur);
+            if (Double.isFinite(step) && step > 0.0) {
+                accum += step;
+            }
+            table[i] = (float) accum;
+            prev = cur;
+        }
+        return table;
+    }
+
+    private Vec3d evaluateSegmentPosition(int prevIndex, float u) {
+        int nextIndex = prevIndex + 1;
+        CameraKeyframe k0 = keyframes.get(prevIndex);
+        CameraKeyframe k1 = keyframes.get(nextIndex);
+        SegmentInterpolation segType = resolveSegmentType(k0, k1);
+        if (safeKeyType(k0) == CameraKeyframe.KeyType.HOLD || segType == SegmentInterpolation.STEP) {
+            return vec(k0.getPosition());
+        }
+        return switch (segType) {
+            case LINEAR -> lerp(vec(k0.getPosition()), vec(k1.getPosition()), u);
+            case CATMULL_ROM -> {
+                CameraKeyframe p0 = resolveTangentPrev(prevIndex);
+                CameraKeyframe p3 = resolveTangentNext(nextIndex);
+                if (safeKeyType(k0) == CameraKeyframe.KeyType.CORNER) p0 = k0;
+                if (safeKeyType(k1) == CameraKeyframe.KeyType.CORNER) p3 = k1;
+                yield catmullRom(vec(p0.getPosition()), vec(k0.getPosition()), vec(k1.getPosition()), vec(p3.getPosition()), u);
+            }
+            case BEZIER -> {
+                CameraKeyframe p0 = resolveTangentPrev(prevIndex);
+                CameraKeyframe p3 = resolveTangentNext(nextIndex);
+                if (safeKeyType(k0) == CameraKeyframe.KeyType.CORNER) p0 = k0;
+                if (safeKeyType(k1) == CameraKeyframe.KeyType.CORNER) p3 = k1;
+                Vec3d P0 = vec(k0.getPosition());
+                Vec3d P3 = vec(k1.getPosition());
+                Vec3d C1 = resolveHandleOut(p0, k0, k1, computeAutoOutHandle(p0, k0, k1));
+                Vec3d C2 = resolveHandleIn(k0, k1, p3, computeAutoInHandle(k0, k1, p3));
+                yield cubicBezier(P0, C1, C2, P3, u);
+            }
+            default -> vec(k0.getPosition());
         };
     }
 
@@ -160,7 +309,7 @@ public final class TimelineCameraPathManager {
         return keyframes.size();
     }
 
-    private CameraSample sampleLinear(int prevIndex, int nextIndex, float t) {
+    private CameraSample sampleLinear(int prevIndex, int nextIndex, float t, boolean externalEasingApplied) {
         CameraKeyframe k0 = keyframes.get(prevIndex);
         CameraKeyframe k1 = keyframes.get(nextIndex);
         Vec3d p0 = vec(k0.getPosition());
@@ -169,7 +318,7 @@ public final class TimelineCameraPathManager {
 
         Vector3f rot = interpolateRotation(k0, k1, t, resolveRotationInterpolation(k0, k1),
                 resolveTangentPrev(prevIndex),
-                resolveTangentNext(nextIndex));
+                resolveTangentNext(nextIndex), externalEasingApplied);
 
         float fov0 = safeFov(k0.getFov());
         float fov1 = safeFov(k1.getFov());
@@ -194,7 +343,7 @@ public final class TimelineCameraPathManager {
      *
      * 使用 prevIndex/nextIndex 作为当前段，自动查找 p0/p3 作为前后控制点。
      */
-    private CameraSample sampleCatmullRom(int prevIndex, int nextIndex, float t) {
+    private CameraSample sampleCatmullRom(int prevIndex, int nextIndex, float posU, float t, boolean externalEasingApplied) {
         CameraKeyframe p0 = resolveTangentPrev(prevIndex);
         CameraKeyframe p1 = keyframes.get(prevIndex);
         CameraKeyframe p2 = keyframes.get(nextIndex);
@@ -212,10 +361,10 @@ public final class TimelineCameraPathManager {
         Vec3d pos1 = vec(p1.getPosition());
         Vec3d pos2 = vec(p2.getPosition());
         Vec3d pos3 = vec(p3.getPosition());
-        Vec3d pos = catmullRom(pos0, pos1, pos2, pos3, t);
+        Vec3d pos = catmullRom(pos0, pos1, pos2, pos3, posU);
 
         // 旋转曲线独立选择，可使用相邻关键帧计算切线
-        Vector3f rot = interpolateRotation(p1, p2, t, resolveRotationInterpolation(p1, p2), p0, p3);
+        Vector3f rot = interpolateRotation(p1, p2, t, resolveRotationInterpolation(p1, p2), p0, p3, externalEasingApplied);
 
         float fov1 = safeFov(p1.getFov());
         float fov2 = safeFov(p2.getFov());
@@ -263,7 +412,7 @@ public final class TimelineCameraPathManager {
      *
      * 仅对位置进行 cubic Bezier 插值；旋转/FOV/DOF 使用线性插值。
      */
-    private CameraSample sampleBezier(int prevIndex, int nextIndex, float t) {
+    private CameraSample sampleBezier(int prevIndex, int nextIndex, float posU, float t, boolean externalEasingApplied) {
         CameraKeyframe p0 = resolveTangentPrev(prevIndex);
         CameraKeyframe p1 = keyframes.get(prevIndex);
         CameraKeyframe p2 = keyframes.get(nextIndex);
@@ -286,10 +435,10 @@ public final class TimelineCameraPathManager {
         Vec3d C1 = resolveHandleOut(p0, p1, p2, autoOut);
         Vec3d C2 = resolveHandleIn(p1, p2, p3, autoIn);
 
-        Vec3d pos = cubicBezier(P0, C1, C2, P3, t);
+        Vec3d pos = cubicBezier(P0, C1, C2, P3, posU);
 
         // 旋转插值（使用四元数）
-        Vector3f rot = interpolateRotation(p1, p2, t, resolveRotationInterpolation(p1, p2), p0, p3);
+        Vector3f rot = interpolateRotation(p1, p2, t, resolveRotationInterpolation(p1, p2), p0, p3, externalEasingApplied);
 
         float fov0 = safeFov(p1.getFov());
         float fov1 = safeFov(p2.getFov());
@@ -330,16 +479,16 @@ public final class TimelineCameraPathManager {
             return Collections.unmodifiableList(cachedPathPoints);
         }
 
-        float start = keyframes.getFirst().getTime();
-        float end   = keyframes.getLast().getTime();
-        float duration = Math.max(0.0001f, end - start);
-
-        int segments = Math.max(MIN_SEGMENT_SAMPLES, (int) (duration * 16)); // 约每 1s 采 16 段
-        segments = Math.min(segments, MAX_TOTAL_SAMPLES);
-
-        for (int i = 0; i <= segments; i++) {
-            float t = start + duration * (i / (float) segments);
-            sample(t).ifPresent(sample -> cachedPathPoints.add(sample.position()));
+        // Phase 2.9-C.2: 调试轨迹按纯空间几何参数 u 均匀采样，完全独立于 TimeEasing 与 SpeedMode，
+        // 确保修改时间缓动或速度模式不会改变空间曲线几何形状。
+        int segCount = keyframes.size() - 1;
+        int samplesPerSeg = Math.max(MIN_SEGMENT_SAMPLES, Math.min(32, MAX_TOTAL_SAMPLES / Math.max(1, segCount)));
+        for (int seg = 0; seg < segCount; seg++) {
+            int startStep = (seg == 0) ? 0 : 1;
+            for (int step = startStep; step <= samplesPerSeg; step++) {
+                float u = step / (float) samplesPerSeg;
+                cachedPathPoints.add(evaluateSegmentPosition(seg, u));
+            }
         }
 
         pathDirty = false;
@@ -348,6 +497,7 @@ public final class TimelineCameraPathManager {
 
     public void markPathDirty() {
         this.pathDirty = true;
+        invalidateArcLengthCache();
     }
 
     /** 调试用：获取所有 Bezier 段的控制点（世界坐标）。 */
@@ -529,7 +679,8 @@ public final class TimelineCameraPathManager {
                                          float t,
                                          CameraKeyframe.RotationInterpolation mode,
                                          CameraKeyframe neighborPrev,
-                                         CameraKeyframe neighborNext) {
+                                         CameraKeyframe neighborNext,
+                                         boolean externalEasingApplied) {
         t = clamp01(t);
 
         if (mode == CameraKeyframe.RotationInterpolation.STEP) {
@@ -538,8 +689,9 @@ public final class TimelineCameraPathManager {
 
         Quaternionf q0 = eulerToQuat(k0.getRotation());
         Quaternionf q1 = eulerToQuat(k1.getRotation());
-        // Repeating each endpoint as its Bezier control gives zero angular speed at both ends.
-        float blend = mode == CameraKeyframe.RotationInterpolation.BEZIER ? t * t * (3f - 2f * t) : t;
+        // 若外层 TimeEasing 已对 t 施加非线性缓动，则不再重复施加 Bezier 三次缓动（防止双重缓动）
+        float blend = (!externalEasingApplied && mode == CameraKeyframe.RotationInterpolation.BEZIER)
+                ? t * t * (3f - 2f * t) : t;
         Quaternionf q = new Quaternionf(q0).slerp(q1, blend);
         if (mode == CameraKeyframe.RotationInterpolation.CATMULL_ROM) {
             Quaternionf before = eulerToQuat(neighborPrev.getRotation());

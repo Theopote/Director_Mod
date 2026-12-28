@@ -302,11 +302,12 @@ public final class CameraTrackSampler {
         if (activeClip instanceof RecordedPathClip recorded)
             return Optional.of(applyActorFraming(recorded, recorded.sampleCamera(time), time));
         if (activeClip instanceof CustomPathClip custom && !custom.getKeyframes().isEmpty()) {
-            return sampleDetachedKeys(custom.getKeyframes(), time, source.getCameraDefaultInterpolation())
+            boolean uniformArc = custom.getSpeedMode() == CustomPathClip.SpeedMode.UNIFORM_ARC_LENGTH;
+            return sampleDetachedKeys(custom.getKeyframes(), time, source.getCameraDefaultInterpolation(), uniformArc)
                     .map(sample -> applyActorFraming(custom, sample, time));
         }
         if (!source.hasCameraPathClips()) {
-            return sampleDetachedKeys(frames, time, source.getCameraDefaultInterpolation());
+            return sampleDetachedKeys(frames, time, source.getCameraDefaultInterpolation(), false);
         }
 
         var track=new TimelineTrack(source.getName(),com.director.timeline.model.TrackType.CAMERA);
@@ -328,10 +329,12 @@ public final class CameraTrackSampler {
     }
 
     private static Optional<CameraSample> sampleDetachedKeys(Collection<CameraKeyframe> frames, float time,
-                                                             CameraKeyframe.SegmentPathType interpolation) {
+                                                             CameraKeyframe.SegmentPathType interpolation,
+                                                             boolean uniformArcLength) {
         if (frames.isEmpty()) return Optional.empty();
         var path = new TimelineCameraPathManager();
         path.setDefaultInterpolation(interpolation);
+        path.setUniformArcLength(uniformArcLength);
         path.setKeyframes(frames.stream().map(CameraKeyframe::copy).toList());
         return path.sample(time);
     }

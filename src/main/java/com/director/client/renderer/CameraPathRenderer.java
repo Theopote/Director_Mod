@@ -393,9 +393,9 @@ public final class CameraPathRenderer {
             renderKeyframePoints(consumers, matrix, cameraPos, keyframes);
         }
 
-        // 3. 渲染 Bezier 控制柄线段（P0-C1-C2-P3）
+        // 3. 渲染 Bezier 控制柄线段（Phase 2.9-C.2: 仅显示与当前选中关键帧相邻的切线控制柄，避免视图杂乱）
         if (!bezierSegments.isEmpty()) {
-            renderBezierHandles(consumers, matrix, cameraPos, bezierSegments);
+            renderBezierHandles(consumers, matrix, cameraPos, bezierSegments, keyframes);
         }
 
         // 4. 渲染当前时间对应的位置 + 方向箭头 + 3D 视锥体（同时覆盖关键帧与全部 6 类 PathClip）
@@ -561,14 +561,32 @@ public final class CameraPathRenderer {
 
     // ============ Bezier 控制柄渲染 ============
 
-    private void renderBezierHandles(VertexConsumerProvider consumers, Matrix4f matrix, Vec3d cameraPos, List<BezierDebugSegment> segments) {
+    private void renderBezierHandles(VertexConsumerProvider consumers, Matrix4f matrix, Vec3d cameraPos,
+                                     List<BezierDebugSegment> segments, List<CameraKeyframe> keyframes) {
+        if (keyframes == null || keyframes.isEmpty()) {
+            return;
+        }
+        List<Vec3d> selectedPositions = new java.util.ArrayList<>();
+        Object contextTarget = com.director.ui.properties.PropertyContextService.get().getContextTarget();
+        for (CameraKeyframe kf : keyframes) {
+            if (kf == null) continue;
+            if (CameraPathEditController.getInstance().isKeyframeSelected(kf) || contextTarget == kf) {
+                org.joml.Vector3f p = kf.getPosition();
+                selectedPositions.add(new Vec3d(p.x, p.y, p.z));
+            }
+        }
+        if (selectedPositions.isEmpty()) {
+            return;
+        }
+
         VertexConsumer consumer = consumers.getBuffer(RenderLayers.getGizmoLinesVisible());
 
-        // 控制柄线颜色：青色
+        // 控制柄线颜色：暖金青色，仅渲染与选中关键帧直接相连的切线手柄（P0-C1 / C2-P3），不画 C1-C2 连线
         float r = 64 / 255.0f;
         float g = 255 / 255.0f;
         float b = 200 / 255.0f;
-        float a = 180 / 255.0f;
+        float a = 210 / 255.0f;
+        double handleMarkerSize = KEYFRAME_POINT_SIZE * 0.75;
 
         for (BezierDebugSegment seg : segments) {
             Vec3d P0 = seg.p0();
@@ -576,13 +594,32 @@ public final class CameraPathRenderer {
             Vec3d C2 = seg.c2();
             Vec3d P3 = seg.p3();
 
-            // P0 - C1
-            lineVertexPair(consumer, matrix, cameraPos, P0, C1, r, g, b, a);
-            // C1 - C2
-            lineVertexPair(consumer, matrix, cameraPos, C1, C2, r, g, b, a);
-            // C2 - P3
-            lineVertexPair(consumer, matrix, cameraPos, C2, P3, r, g, b, a);
+            if (matchesAnySelectedPosition(P0, selectedPositions)) {
+                lineVertexPair(consumer, matrix, cameraPos, P0, C1, r, g, b, a);
+                renderHandleCross(consumer, matrix, cameraPos, C1, handleMarkerSize, r, g, b, a);
+            }
+            if (matchesAnySelectedPosition(P3, selectedPositions)) {
+                lineVertexPair(consumer, matrix, cameraPos, C2, P3, r, g, b, a);
+                renderHandleCross(consumer, matrix, cameraPos, C2, handleMarkerSize, r, g, b, a);
+            }
         }
+    }
+
+    private static boolean matchesAnySelectedPosition(Vec3d pos, List<Vec3d> selectedPositions) {
+        if (pos == null) return false;
+        for (Vec3d sel : selectedPositions) {
+            if (sel.squaredDistanceTo(pos) <= 1e-4) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void renderHandleCross(VertexConsumer consumer, Matrix4f matrix, Vec3d cameraPos,
+                                   Vec3d pt, double s, float r, float g, float b, float a) {
+        lineVertexPair(consumer, matrix, cameraPos, pt.add(-s, 0, 0), pt.add(s, 0, 0), r, g, b, a);
+        lineVertexPair(consumer, matrix, cameraPos, pt.add(0, -s, 0), pt.add(0, s, 0), r, g, b, a);
+        lineVertexPair(consumer, matrix, cameraPos, pt.add(0, 0, -s), pt.add(0, 0, s), r, g, b, a);
     }
 
     private void lineVertexPair(VertexConsumer consumer,

@@ -206,6 +206,24 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
             }
             tooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.ROTATION_CURVE_TOOLTIP));
 
+            ImGui.spacing();
+
+            // --- TimeEasing（独立时间缓动，不改变空间路径几何） ---
+            String[] easingLabels = {
+                    CameraPropertyAdapterI18n.tr("gui.director.camera.keyframe.time_easing.linear"),
+                    CameraPropertyAdapterI18n.tr("gui.director.camera.keyframe.time_easing.ease_in"),
+                    CameraPropertyAdapterI18n.tr("gui.director.camera.keyframe.time_easing.ease_out"),
+                    CameraPropertyAdapterI18n.tr("gui.director.camera.keyframe.time_easing.ease_in_out")
+            };
+            i1.set(kf.getTimeEasing().ordinal());
+            if (enumCombo(CameraPropertyAdapterI18n.tr("gui.director.camera.keyframe.time_easing"),
+                    i1, easingLabels)) {
+                kf.setTimeEasing(CameraKeyframe.TimeEasing.values()[i1.get()]);
+                changed.set(true);
+                editing.set(true);
+            }
+            tooltip(CameraPropertyAdapterI18n.tr("gui.director.camera.keyframe.time_easing_tooltip"));
+
         } finally {
             Card.end();
         }

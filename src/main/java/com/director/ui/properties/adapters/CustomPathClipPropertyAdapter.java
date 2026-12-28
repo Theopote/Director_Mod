@@ -25,6 +25,7 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
     private boolean editingThisFrame = false;
     private CameraInspectorSupport.PathClipSnapshot undoBefore = null;
     private CustomPathClip lastClip = null;
+    private String redistributeErrorKey = null;
 
     @Override
     public Class<CustomPathClip> getTargetType() {
@@ -54,6 +55,7 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
         if (clip != lastClip) {
             basicState.reset();
             undoBefore = null;
+            redistributeErrorKey = null;
             lastClip = clip;
         }
 
@@ -75,6 +77,8 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
                     clip, ownerTrack, "camera.custom.basic_section", basicState);
             editingThisFrame |= basicRes.editing();
             modified |= basicRes.committed();
+
+            modified |= renderMotionControlSection(clip, ownerTrack);
         } finally {
             ImGui.endDisabled();
         }
@@ -127,6 +131,62 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
         CameraInspectorSupport.renderPathClipHeader(clip,
                 CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Custom.TYPE_LABEL),
                 CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Custom.SUBTITLE));
+    }
+
+    private boolean renderMotionControlSection(CustomPathClip clip, com.director.timeline.model.TimelineTrack ownerTrack) {
+        boolean modified = false;
+        if (Card.begin("camera.custom.motion_section",
+                CameraPropertyAdapterI18n.tr("gui.director.camera.custom.motion_section"), true)) {
+            CustomPathClip.SpeedMode curMode = clip.getSpeedMode();
+            String[] modeLabels = {
+                    CameraPropertyAdapterI18n.tr("gui.director.camera.custom.speed_mode_original"),
+                    CameraPropertyAdapterI18n.tr("gui.director.camera.custom.speed_mode_uniform")
+            };
+            PropertyRow.field(CameraPropertyAdapterI18n.tr("gui.director.camera.custom.speed_mode"));
+            if (ImGui.beginCombo("##custom_speed_mode", modeLabels[curMode.ordinal()])) {
+                try {
+                    for (var mode : CustomPathClip.SpeedMode.values()) {
+                        if (ImGui.selectable(modeLabels[mode.ordinal()], curMode == mode) && curMode != mode) {
+                            clip.setSpeedMode(mode);
+                            modified = true;
+                        }
+                    }
+                } finally {
+                    ImGui.endCombo();
+                }
+            }
+            if (ImGui.isItemHovered()) {
+                ImGui.setTooltip(CameraPropertyAdapterI18n.tr("gui.director.camera.custom.speed_mode_tooltip"));
+            }
+
+            UITheme.spacingSmall();
+            boolean canRedistribute = clip.getKeyframes().size() >= 3;
+            ImGui.beginDisabled(!canRedistribute);
+            try {
+                if (ImGui.button(Icons.KEYFRAME + " "
+                        + CameraPropertyAdapterI18n.tr("gui.director.camera.custom.redistribute_btn")
+                        + "##custom_redistribute_by_dist", -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
+                    var model = CameraInspectorSupport.findModel();
+                    if (model != null) {
+                        var cmd = new com.director.ui.timeline.commands.RedistributeCameraKeyframesByDistanceCommand(
+                                model, ownerTrack, clip);
+                        var res = com.director.ui.timeline.commands.TimelineCommandBridge.execute(cmd);
+                        redistributeErrorKey = (res == com.director.ui.timeline.commands.TimelineCommand.Result.REJECTED)
+                                ? cmd.getRejectReason() : null;
+                    }
+                }
+            } finally {
+                ImGui.endDisabled();
+            }
+            if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                ImGui.setTooltip(CameraPropertyAdapterI18n.tr("gui.director.camera.custom.redistribute_tooltip"));
+            }
+            if (redistributeErrorKey != null) {
+                InlineNotice.draw(InlineNotice.Level.WARNING, CameraPropertyAdapterI18n.tr(redistributeErrorKey));
+            }
+        }
+        Card.end();
+        return modified;
     }
 
     private void renderKeyframeSection(CustomPathClip clip) {

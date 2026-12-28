@@ -510,6 +510,7 @@ final class CameraInspectorSupport {
 
         // Custom
         private Map<UUID, Float> customKeyframeTimes;
+        private CustomPathClip.SpeedMode customSpeedMode;
 
         // Orbit
         private Vec3d orbitCenter;
@@ -575,6 +576,7 @@ final class CameraInspectorSupport {
             this.fovOverride = clip.getFovOverride();
 
             if (clip instanceof CustomPathClip custom) {
+                this.customSpeedMode = custom.getSpeedMode();
                 this.customKeyframeTimes = new HashMap<>();
                 for (CameraKeyframe kf : custom.getKeyframes()) {
                     if (kf != null && kf.getId() != null) {
@@ -647,10 +649,15 @@ final class CameraInspectorSupport {
             clip.setFollowActorMovement(followActorMovement);
             clip.setFovOverride(fovOverride);
 
-            if (clip instanceof CustomPathClip custom && customKeyframeTimes != null) {
-                for (CameraKeyframe kf : custom.getKeyframes()) {
-                    if (kf != null && kf.getId() != null && customKeyframeTimes.containsKey(kf.getId())) {
-                        kf.setTime(customKeyframeTimes.get(kf.getId()));
+            if (clip instanceof CustomPathClip custom) {
+                if (customSpeedMode != null) {
+                    custom.setSpeedMode(customSpeedMode);
+                }
+                if (customKeyframeTimes != null) {
+                    for (CameraKeyframe kf : custom.getKeyframes()) {
+                        if (kf != null && kf.getId() != null && customKeyframeTimes.containsKey(kf.getId())) {
+                            kf.setTime(customKeyframeTimes.get(kf.getId()));
+                        }
                     }
                 }
                 custom.onKeyframeChanged();

@@ -61,6 +61,28 @@ public class CameraKeyframe implements TimelineSelectable {
         STEP
     }
 
+    /**
+     * Phase 2.9-C.2: 独立的时间缓动曲线（仅控制“何时到达”，不改变空间路径几何形状）。
+     * 属于区间的起始关键帧 k0，默认 LINEAR 保持旧工程行为不变。
+     */
+    public enum TimeEasing {
+        LINEAR,
+        EASE_IN,
+        EASE_OUT,
+        EASE_IN_OUT;
+
+        public float apply(float t) {
+            if (!Float.isFinite(t)) return 0f;
+            float u = Math.max(0f, Math.min(1f, t));
+            return switch (this) {
+                case LINEAR -> u;
+                case EASE_IN -> u * u;
+                case EASE_OUT -> 1f - (1f - u) * (1f - u);
+                case EASE_IN_OUT -> u * u * (3f - 2f * u);
+            };
+        }
+    }
+
     private final UUID id;
     private String name;
     private float time;
@@ -72,6 +94,7 @@ public class CameraKeyframe implements TimelineSelectable {
     private KeyType keyType = KeyType.STANDARD;
     private SegmentPathType segmentType = SegmentPathType.DEFAULT;
     private RotationInterpolation rotationInterpolation = RotationInterpolation.DEFAULT;
+    private TimeEasing timeEasing = TimeEasing.LINEAR;
     private Vector3f bezierInHandle = new Vector3f(0, 0, 0);
     private Vector3f bezierOutHandle = new Vector3f(0, 0, 0);
     private HandleMode handleMode = HandleMode.AUTO;
@@ -254,6 +277,14 @@ public class CameraKeyframe implements TimelineSelectable {
         return bezierInHandle.lengthSquared() > 1e-6f || bezierOutHandle.lengthSquared() > 1e-6f;
     }
     
+    public TimeEasing getTimeEasing() {
+        return timeEasing != null ? timeEasing : TimeEasing.LINEAR;
+    }
+
+    public void setTimeEasing(TimeEasing timeEasing) {
+        this.timeEasing = timeEasing != null ? timeEasing : TimeEasing.LINEAR;
+    }
+
     public boolean isDepthOfFieldEnabled() { return depthOfFieldEnabled; }
     public void setDepthOfFieldEnabled(boolean enabled) { this.depthOfFieldEnabled = enabled; }
     
@@ -283,6 +314,7 @@ public class CameraKeyframe implements TimelineSelectable {
         this.keyType = other.keyType;
         this.segmentType = other.segmentType;
         this.rotationInterpolation = other.rotationInterpolation;
+        this.timeEasing = other.timeEasing != null ? other.timeEasing : TimeEasing.LINEAR;
         this.bezierInHandle = new Vector3f(other.bezierInHandle);
         this.bezierOutHandle = new Vector3f(other.bezierOutHandle);
         this.handleMode = other.handleMode;
@@ -296,6 +328,7 @@ public class CameraKeyframe implements TimelineSelectable {
         copy.setPosition(new org.joml.Vector3f(getPosition()));copy.setRotation(new org.joml.Vector3f(getRotation()));
         copy.setFov(getFov());copy.setNearPlane(getNearPlane());copy.setFarPlane(getFarPlane());
         copy.setKeyType(getKeyType());copy.setSegmentPathType(getSegmentPathType());copy.setRotationInterpolation(getRotationInterpolation());
+        copy.setTimeEasing(getTimeEasing());
         copy.setBezierInHandle(getBezierInHandle());copy.setBezierOutHandle(getBezierOutHandle());copy.setHandleMode(getHandleMode());
         copy.setDepthOfFieldEnabled(isDepthOfFieldEnabled());copy.setFocusDistance(getFocusDistance());copy.setAperture(getAperture());
         return copy;

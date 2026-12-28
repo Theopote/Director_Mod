@@ -18,8 +18,19 @@ import java.util.UUID;
  */
 public class CustomPathClip extends CameraPathClip {
 
+    /**
+     * Phase 2.9-C.2: 路径运动速度模式。
+     * - ORIGINAL：原始曲线参数采样（默认，100% 兼容旧工程）
+     * - UNIFORM_ARC_LENGTH：区间内近似等弧长采样（消除非线性曲线内部的速度起伏）
+     */
+    public enum SpeedMode {
+        ORIGINAL,
+        UNIFORM_ARC_LENGTH
+    }
+
     private final List<CameraKeyframe> keyframes = new ArrayList<>();
     private final TimelineCameraPathManager pathManager = new TimelineCameraPathManager();
+    private SpeedMode speedMode = SpeedMode.ORIGINAL;
     private boolean dirty = true;
 
     public CustomPathClip(String name, float startTime, float endTime) {
@@ -82,6 +93,24 @@ public class CustomPathClip extends CameraPathClip {
         sortAndMarkDirty();
     }
 
+    public SpeedMode getSpeedMode() {
+        return speedMode != null ? speedMode : SpeedMode.ORIGINAL;
+    }
+
+    public void setSpeedMode(SpeedMode speedMode) {
+        SpeedMode resolved = speedMode != null ? speedMode : SpeedMode.ORIGINAL;
+        if (this.speedMode == resolved) return;
+        this.speedMode = resolved;
+        pathManager.setUniformArcLength(resolved == SpeedMode.UNIFORM_ARC_LENGTH);
+    }
+
+    public float measureSegmentArcLength(int segmentIndex, CameraKeyframe.SegmentPathType defaultInterpolation) {
+        rebuildIfDirty();
+        pathManager.setDefaultInterpolation(defaultInterpolation != null
+                ? defaultInterpolation : CameraKeyframe.SegmentPathType.CATMULL_ROM);
+        return pathManager.measureSegmentArcLength(segmentIndex);
+    }
+
     public CameraSample sampleCamera(float timeSeconds) {
         return sampleCamera(timeSeconds, CameraKeyframe.SegmentPathType.CATMULL_ROM);
     }
@@ -89,6 +118,7 @@ public class CustomPathClip extends CameraPathClip {
     public CameraSample sampleCamera(float timeSeconds, CameraKeyframe.SegmentPathType interpolation) {
         rebuildIfDirty();
         pathManager.setDefaultInterpolation(interpolation);
+        pathManager.setUniformArcLength(getSpeedMode() == SpeedMode.UNIFORM_ARC_LENGTH);
         return pathManager.sample(timeSeconds).orElse(null);
     }
 
@@ -154,6 +184,7 @@ public class CustomPathClip extends CameraPathClip {
             copy.addKeyframe(copyKeyframe(keyframe));
         }
         copy.setEnabled(isEnabled());
+        copy.setSpeedMode(getSpeedMode());
         copy.setLookAtActorId(getLookAtActorId());
         if (getLookAtGroupId() != null) copy.setLookAtGroupId(getLookAtGroupId());
         copy.setFollowActorMovement(isFollowActorMovement());
@@ -184,6 +215,7 @@ public class CustomPathClip extends CameraPathClip {
         copy.setKeyType(source.getKeyType());
         copy.setSegmentPathType(source.getSegmentPathType());
         copy.setRotationInterpolation(source.getRotationInterpolation());
+        copy.setTimeEasing(source.getTimeEasing());
         copy.setBezierInHandle(source.getBezierInHandle());
         copy.setBezierOutHandle(source.getBezierOutHandle());
         copy.setHandleMode(source.getHandleMode());

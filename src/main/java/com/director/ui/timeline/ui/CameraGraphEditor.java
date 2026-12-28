@@ -171,6 +171,7 @@ public final class CameraGraphEditor {
                     if (pathClip instanceof CustomPathClip custom && custom.isEnabled() && custom.hasKeyframes()) {
                         var mgr = new TimelineCameraPathManager();
                         mgr.setDefaultInterpolation(track.getCameraDefaultInterpolation());
+                        mgr.setUniformArcLength(custom.getSpeedMode() == CustomPathClip.SpeedMode.UNIFORM_ARC_LENGTH);
                         List<CameraKeyframe> frames = new ArrayList<>(custom.getKeyframes().size());
                         for (CameraKeyframe k : custom.getKeyframes()) {
                             frames.add(previewOverrides != null && previewOverrides.containsKey(k)

@@ -571,6 +571,7 @@ public class TimelineModelPersistence {
     public record CameraTargetDTO(double x, double y, double z, double eyeX, double eyeY, double eyeZ, float yaw) {}
 
     public static final class PathClipDTO {
+        public String customSpeedMode;
         public String recordedData;
         public Float recordedIn, recordedOut, stabilization;
         public boolean reverseTake, fixedTakeFov;
@@ -667,6 +668,7 @@ public class TimelineModelPersistence {
         public String cameraKeyType;
         public String cameraSegmentType;
         public String cameraRotationInterpolation;
+        public String cameraTimeEasing;
         public Vec3DTO bezierInHandle;
         public Vec3DTO bezierOutHandle;
         public String cameraHandleMode;
@@ -813,6 +815,7 @@ public class TimelineModelPersistence {
                         kdto.cameraKeyType = ck.getKeyType() != null ? ck.getKeyType().name() : null;
                         kdto.cameraSegmentType = ck.getSegmentType() != null ? ck.getSegmentType().name() : null;
                         kdto.cameraRotationInterpolation = ck.getRotationInterpolation() != null ? ck.getRotationInterpolation().name() : null;
+                        kdto.cameraTimeEasing = ck.getTimeEasing() != null ? ck.getTimeEasing().name() : null;
                         kdto.bezierInHandle = Vec3DTO.from(ck.getBezierInHandle());
                         kdto.bezierOutHandle = Vec3DTO.from(ck.getBezierOutHandle());
                         kdto.cameraHandleMode = ck.getHandleMode() != null ? ck.getHandleMode().name() : null;
@@ -1002,6 +1005,7 @@ public class TimelineModelPersistence {
                 // 根据类型保存特定参数
                 switch (pathClip) {
                     case com.director.timeline.model.camera.path.CustomPathClip custom -> {
+                        pathClipDTO.customSpeedMode = custom.getSpeedMode().name();
                         for (CameraKeyframe keyframe : custom.getKeyframes()) {
                             if (keyframe == null) continue;
                             pathClipDTO.cameraKeyframes.add(toCameraKeyframeDTO(keyframe));
@@ -1647,6 +1651,10 @@ public class TimelineModelPersistence {
                                     pathClipDTO.startTime,
                                     pathClipDTO.endTime
                                 );
+                                if (pathClipDTO.customSpeedMode != null) {
+                                    ParseUtils.setEnumIfValid(pathClipDTO.customSpeedMode,
+                                            CustomPathClip.SpeedMode.class, "CustomSpeedMode", custom::setSpeedMode);
+                                }
                                 if (pathClipDTO.cameraKeyframes != null) {
                                     for (AutomationKeyframeDTO keyframeDTO : pathClipDTO.cameraKeyframes) {
                                         if (keyframeDTO != null) {
@@ -2548,6 +2556,7 @@ public class TimelineModelPersistence {
         kdto.cameraKeyType = ck.getKeyType() != null ? ck.getKeyType().name() : null;
         kdto.cameraSegmentType = ck.getSegmentType() != null ? ck.getSegmentType().name() : null;
         kdto.cameraRotationInterpolation = ck.getRotationInterpolation() != null ? ck.getRotationInterpolation().name() : null;
+        kdto.cameraTimeEasing = ck.getTimeEasing() != null ? ck.getTimeEasing().name() : null;
         kdto.bezierInHandle = Vec3DTO.from(ck.getBezierInHandle());
         kdto.bezierOutHandle = Vec3DTO.from(ck.getBezierOutHandle());
         kdto.cameraHandleMode = ck.getHandleMode() != null ? ck.getHandleMode().name() : null;
@@ -2584,6 +2593,9 @@ public class TimelineModelPersistence {
         }
         if (kdto.cameraRotationInterpolation != null) {
             ParseUtils.setEnumIfValid(kdto.cameraRotationInterpolation, CameraKeyframe.RotationInterpolation.class, "RotationInterpolation", ck::setRotationInterpolation);
+        }
+        if (kdto.cameraTimeEasing != null) {
+            ParseUtils.setEnumIfValid(kdto.cameraTimeEasing, CameraKeyframe.TimeEasing.class, "TimeEasing", ck::setTimeEasing);
         }
         if (kdto.bezierInHandle != null) ck.setBezierInHandle(new org.joml.Vector3f(kdto.bezierInHandle.x, kdto.bezierInHandle.y, kdto.bezierInHandle.z));
         if (kdto.bezierOutHandle != null) ck.setBezierOutHandle(new org.joml.Vector3f(kdto.bezierOutHandle.x, kdto.bezierOutHandle.y, kdto.bezierOutHandle.z));
@@ -3082,6 +3094,7 @@ public class TimelineModelPersistence {
                             writeString(out, "cameraKeyType", v.cameraKeyType);
                             writeString(out, "cameraSegmentType", v.cameraSegmentType);
                             writeString(out, "cameraRotationInterpolation", v.cameraRotationInterpolation);
+                            writeString(out, "cameraTimeEasing", v.cameraTimeEasing);
                             writeVec3(out, "bezierInHandle", v.bezierInHandle, vec3Adapter);
                             writeVec3(out, "bezierOutHandle", v.bezierOutHandle, vec3Adapter);
                             writeString(out, "cameraHandleMode", v.cameraHandleMode);

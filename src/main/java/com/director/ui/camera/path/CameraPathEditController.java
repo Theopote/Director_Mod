@@ -88,6 +88,7 @@ public final class CameraPathEditController {
     private boolean boxDragging = false;
     private boolean gizmoMouseCaptured = false;
     private boolean wasGizmoDragging = false;
+    private boolean lastGizmoCommitHadChange = false;
     private Runnable pendingGizmoUndo;
     private Supplier<Runnable> pendingGizmoRedo;
     private BooleanSupplier pendingGizmoChanged;
@@ -253,6 +254,23 @@ public final class CameraPathEditController {
 
         boolean draggingNow = GizmoManager.get().isDraggingHandle();
 
+        // Phase 2.9-C.2: ESC or right-click during an active gizmo drag cancels and restores pre-drag state
+        // with zero Undo entry and zero Dirty flag.
+        if (draggingNow && client.getWindow() != null) {
+            long handle = client.getWindow().getHandle();
+            boolean cancelKey = org.lwjgl.glfw.GLFW.glfwGetKey(handle, org.lwjgl.glfw.GLFW.GLFW_KEY_ESCAPE)
+                    == org.lwjgl.glfw.GLFW.GLFW_PRESS
+                    || org.lwjgl.glfw.GLFW.glfwGetMouseButton(handle, org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_RIGHT)
+                    == org.lwjgl.glfw.GLFW.GLFW_PRESS;
+            if (cancelKey) {
+                discardUncommittedGizmoEdit();
+                pendingWorldMouseDown = false;
+                boxDragging = false;
+                lastLeftMouseDown = isLeftMouseDown(client);
+                return;
+            }
+        }
+
         if (!draggingNow && !GizmoManager.get().isHot()) {
             syncSelectionFromTimeline();
         }
@@ -268,20 +286,19 @@ public final class CameraPathEditController {
         }
 
         if (wasGizmoDragging && !draggingNow) {
-            TimelineModel model = getTimelineModel();
-            if (selectedOrbitClip != null) {
-                if (model != null) {
-                    model.markDirty();
+            if (lastGizmoCommitHadChange) {
+                TimelineModel model = getTimelineModel();
+                if (selectedOrbitClip != null || selectedLinearClip != null) {
+                    if (model != null) {
+                        model.markDirty();
+                    }
+                } else if (selectedKeyframe != null) {
+                    TimelineCameraController.getInstance().onKeyframeChanged();
+                    if (model != null) {
+                        model.markDirty();
+                    }
                 }
-            } else if (selectedLinearClip != null) {
-                if (model != null) {
-                    model.markDirty();
-                }
-            } else if (selectedKeyframe != null) {
-                TimelineCameraController.getInstance().onKeyframeChanged();
-                if (model != null) {
-                    model.markDirty();
-                }
+                lastGizmoCommitHadChange = false;
             }
         }
         wasGizmoDragging = draggingNow;
@@ -426,6 +443,7 @@ public final class CameraPathEditController {
 
     /** Commits the pending gizmo gesture against an explicit model (production uses getTimelineModel()). */
     public void commitGizmoUndoTransaction(TimelineModel model) {
+        lastGizmoCommitHadChange = false;
         if (model != null && pendingGizmoUndo != null && pendingGizmoRedo != null
             && pendingGizmoChanged != null && pendingGizmoChanged.getAsBoolean()) {
             Runnable undo = pendingGizmoUndo;
@@ -433,6 +451,7 @@ public final class CameraPathEditController {
             TimelineCommandBridge.execute(new StateChangeCommand(model, pendingGizmoDescription,
                 () -> { undo.run(); refreshCameraPathAfterUndo(); },
                 () -> { redo.run(); refreshCameraPathAfterUndo(); }));
+            lastGizmoCommitHadChange = true;
         }
         clearPendingGizmoTransaction();
     }
@@ -493,6 +512,7 @@ public final class CameraPathEditController {
         }
         wasGizmoDragging = false;
         gizmoMouseCaptured = false;
+        lastGizmoCommitHadChange = false;
     }
 
     private void setLinearEndpointPosition(CameraPathClip clip, LinearEndpoint endpoint, Vec3d target) {
