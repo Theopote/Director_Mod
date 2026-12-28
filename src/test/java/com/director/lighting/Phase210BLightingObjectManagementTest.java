@@ -70,10 +70,20 @@ class Phase210BLightingObjectManagementTest {
         assertEquals(10.0, atFive.z(), 1e-4);
         assertEquals(9f, atFive.brightness(), 1e-4f);
 
-        // Explicitly selected keyframe k1 overrides current playhead time
-        PointLight atKey1 = LightEditContext.resolveEffectiveLight(model, base.id(), k1, 2f);
+        // Explicitly selected keyframe k1 pins pose when paused at k1's time (10s)
+        PointLight atKey1 = LightEditContext.resolveEffectiveLight(model, base.id(), k1, 10f);
         assertEquals(10.0, atKey1.x(), 1e-4);
         assertEquals(14f, atKey1.brightness(), 1e-4f);
+
+        // When playhead scrubs away from k1 (e.g. t=2s) or during playback, follows live sampled animation pose!
+        PointLight scrubbedAway = LightEditContext.resolveEffectiveLight(model, base.id(), k1, 2f);
+        assertEquals(2.0, scrubbedAway.x(), 1e-4);
+        assertEquals(6f, scrubbedAway.brightness(), 1e-4f);
+
+        model.setPlaying(true);
+        PointLight whilePlaying = LightEditContext.resolveEffectiveLight(model, base.id(), k1, 5f);
+        assertEquals(5.0, whilePlaying.x(), 1e-4);
+        model.setPlaying(false);
 
         // Outside clip interval -> falls back to base pose
         PointLight outside = LightEditContext.resolveEffectiveLight(model, base.id(), base.id(), 12f);

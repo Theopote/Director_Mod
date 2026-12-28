@@ -68,7 +68,12 @@ public final class LightEditContext {
         PointLight base = model.getPointLight(lightId);
         if (base == null) return null;
 
-        if (selectionPayload instanceof LightKeyframe kf && lightId.equals(kf.value().id())) {
+        // Pin to selected LightKeyframe ONLY when paused at that keyframe's timestamp;
+        // when playing or scrubbing away from the keyframe, follow live timeline sampling at `time`
+        // so range rings, markers, and Gizmo always move smoothly with the animated light.
+        if (selectionPayload instanceof LightKeyframe kf && lightId.equals(kf.value().id())
+                && !model.isPlaying()
+                && (!Float.isFinite(time) || Math.abs(time - kf.getTime()) <= 1e-3f)) {
             return kf.value().withRig(base.rig()).inGroup(base.group());
         }
         if (Float.isFinite(time)) {

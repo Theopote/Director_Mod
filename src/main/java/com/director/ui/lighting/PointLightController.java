@@ -94,12 +94,36 @@ public final class PointLightController {
     }
 
     public void update() {
-        if (!active) return;
         var client=MinecraftClient.getInstance();
-        if (owner==null || (owner!=PointLightEditor.model() || owner.getActorEditContextRevision()!=revision) || world!=client.world || client.world==null) { stop(); return; }
+        if (client == null || client.world == null) {
+            if (active) stop();
+            return;
+        }
+        if (!active) {
+            if (com.director.export.video.VideoExportManager.getInstance().isExporting()
+                    || !(client.currentScreen instanceof com.director.ui.DirectorScreen)
+                    || GizmoManager.get().isDraggingHandle()) {
+                return;
+            }
+            PointLight selected = PointLightEditor.selected();
+            if (selected == null) return;
+            enter();
+            placing = false;
+            aimPicking = false;
+            attach(selected);
+            return;
+        }
+        if (owner==null || (owner!=PointLightEditor.model() || owner.getActorEditContextRevision()!=revision) || world!=client.world) { stop(); return; }
         boolean left=down(client,GLFW.GLFW_MOUSE_BUTTON_LEFT), right=down(client,GLFW.GLFW_MOUSE_BUTTON_RIGHT);
         if (!DirectorServices.get().imgui().isPrimaryWindowTextInputActive()
-                && GLFW.glfwGetKey(client.getWindow().getHandle(),GLFW.GLFW_KEY_ESCAPE)==GLFW.GLFW_PRESS) { stop(); return; }
+                && GLFW.glfwGetKey(client.getWindow().getHandle(),GLFW.GLFW_KEY_ESCAPE)==GLFW.GLFW_PRESS) {
+            stop();
+            PointLightEditor.clearMultiSelection();
+            if (DirectorServices.isInitialized() && PointLightEditor.selected() != null) {
+                DirectorServices.get().uiSelection().clearSelection();
+            }
+            return;
+        }
         if (com.director.export.video.VideoExportManager.getInstance().isExporting()) {
             leftDown=left; rightDown=right;
             return;
