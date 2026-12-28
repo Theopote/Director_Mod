@@ -158,12 +158,12 @@ class LightTimelineTest {
         assertEquals(1,copied.getClipKeyframes().size());assertEquals(key.value(),((LightKeyframe)copied.getClipKeyframes().getFirst()).value());
         assertEquals(TimelineInterpolation.SMOOTH,copied.getClipKeyframes().getFirst().getInterpolation());assertEquals(LightTimelineSampler.sample(m,4),LightTimelineSampler.sample(restored,4));
     }
-    @Test void barePointLightsWithoutSchedulesArePreservedOnLoadWithoutEmitting() {
+    @Test void barePointLightsWithoutSchedulesAreClearedOnLoad() {
         var l=point();var g=new Gson();String lightJson=g.toJson(l);var obj=com.google.gson.JsonParser.parseString(lightJson).getAsJsonObject();
         for(String k:List.of("type","anchors","width","height","yaw","pitch")) obj.remove(k);
         var dto=g.fromJson("{\"duration\":12,\"tracks\":[],\"pointLights\":["+obj+"]}",TimelineModelPersistence.TimelineDTO.class);
         var m=model();TimelineModelPersistence.fromDTO(dto,m,null);
-        assertEquals(List.of(l), m.getPointLights());
+        assertTrue(m.getPointLights().isEmpty());
         assertTrue(LightTimelineSampler.sample(m,1).isEmpty());
     }
 

@@ -88,7 +88,10 @@ public class DeleteTrackCommand extends BaseTimelineCommand {
             } else {
                 trackList.remove(removedIndex);
             }
-            // Phase 2.10-B: Removing a light track removes only its schedule, never the project-owned light objects.
+            // Option 1: Removing a light track cleans up lights that have no remaining clip references elsewhere (Undo restores both).
+            removedLights = com.director.lighting.LightLifecycle.removeUnreferenced(model, track.getClips().stream()
+                    .filter(c -> c instanceof com.director.lighting.LightTimelineClip)
+                    .map(c -> ((com.director.lighting.LightTimelineClip) c).lightId()).toList());
             if (track.getType() == com.director.timeline.model.TrackType.LIGHT) {
                 com.director.lighting.PointLightRuntime.invalidateLogicCache();
                 com.director.lighting.PointLightRuntime.update(model);

@@ -66,7 +66,11 @@
 
 ## 6. 数据模型与选择状态说明
 
-- **工程级所有权**：`PointLight` 归属 `TimelineModel`，`LightTimelineClip` 通过 `lightId` 引用之；删除时间线片段/轨道仅移除排程，显式删除灯光对象才一并事务移除关联片段。
+- **时间线联动生命周期（经用户真机体验拍板采用方案 1）**：
+  - `PointLight` 归属 `TimelineModel`，`LightTimelineClip` 通过 `lightId` 引用之；一盏灯支持在时间线上拥有多段片段。
+  - **删除片段/轨道**：若该灯光仍有其他片段引用，保留灯光对象；若删掉的是**最后一个引用片段**，同步原子移除该灯光对象（单次 Undo 完整恢复灯光与片段）。
+  - **复制灯光**：生成新 UUID、独立参数/分组/绑定，并**同步在时间线上创建对应灯光轨道与片段**（继承原片段时段/淡入淡出/效果），复制后立刻发光且支持单次 Undo 同时撤销。
+  - **面板布局持久化**：同步修复 `AbstractPanel.initDefaultVisible(false)`，避免默认隐藏面板（`LightsPanel` 等）在构造时覆盖已保存的 `ui_layout.json` 可见性。
 - **选择隔离与零 Dirty**：多选集合 `PointLightEditor.multiSelection` 仅存内存 UI 状态，随 `model` 实例及 `actorEditContextRevision` 自动失效清理；搜索、单选、Ctrl/Shift 多选、折叠展开、世界定位均不修改 `editRevision`，不产生工程 Dirty。
 
 ---

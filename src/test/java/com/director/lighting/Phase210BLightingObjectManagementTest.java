@@ -153,14 +153,19 @@ class Phase210BLightingObjectManagementTest {
         assertEquals("Renamed", model.getPointLight(light.id()).name());
     }
 
-    // Duplicate creates unique ID, independent copy, NO automatic timeline clip, supports Undo/Redo
+    // Option 1: Duplicate creates unique ID, independent copy, AND a timeline track+clip so copy emits immediately; Undo removes both
     @Test
-    void t04_duplicateLightUniqueIdIndependentNoClipAndUndoRedo() {
+    void t04_duplicateLightUniqueIdIndependentCreatesClipAndUndoRedo() {
         TimelineModel model = newModel(10f);
+        TimelineTrack srcTrack = new TimelineTrack("Arch", TrackType.LIGHT);
+        model.addTrack(srcTrack);
         PointLight src = PointLight.createArea(2, 65, 3, 45f, -15f)
                 .withRig(new LightRig(true, 50f, 0.25f, 1f, null))
                 .inGroup("arch");
         model.replacePointLight(src.id(), src);
+        LightTimelineClip srcClip = new LightTimelineClip("Arch", 1f, 8f, src.id());
+        srcClip.setFadeIn(1f);
+        srcTrack.addClip(srcClip);
 
         int tracksBefore = model.getTracks().size();
         PointLight copy = PointLightEditor.duplicateLight(model, src, "Copy");
@@ -168,15 +173,22 @@ class Phase210BLightingObjectManagementTest {
         assertNotEquals(src.id(), copy.id());
         assertEquals(src.group(), copy.group());
         assertEquals(src.rig(), copy.rig());
-        assertEquals(tracksBefore, model.getTracks().size(), "Duplicate must NOT auto-create timeline tracks or clips");
-        assertNotNull(model.getPointLight(copy.id()));
+        assertEquals(tracksBefore + 1, model.getTracks().size(), "Option 1 duplicate creates a corresponding timeline track & clip");
+        var copyRefs = LightEditContext.findReferencingClips(model, copy.id());
+        assertEquals(1, copyRefs.size());
+        assertEquals(1f, copyRefs.getFirst().clip().getStartTime(), 1e-4f);
+        assertEquals(8f, copyRefs.getFirst().clip().getEndTime(), 1e-4f);
+        assertEquals(1f, copyRefs.getFirst().clip().fadeIn(), 1e-4f);
+        assertEquals(2, LightTimelineSampler.sample(model, 5f).size());
 
-        // Undo removes copy cleanly; Redo restores it
+        // Undo removes both copy track/clip and copy light cleanly; Redo restores both
         assertTrue(history.undo());
         assertNull(model.getPointLight(copy.id()));
+        assertEquals(tracksBefore, model.getTracks().size());
         assertNotNull(model.getPointLight(src.id()));
         assertTrue(history.redo());
         assertEquals(copy, model.getPointLight(copy.id()));
+        assertEquals(tracksBefore + 1, model.getTracks().size());
     }
 
     // Deleting light removes referencing clips atomically, preserves unrelated lights & selections, supports Undo/Redo
@@ -211,20 +223,31 @@ class Phase210BLightingObjectManagementTest {
         assertTrue(t.getClips().contains(ca));
     }
 
-    // Deleting a timeline light clip must NOT implicitly delete the PointLight object
+    // Option 1: Deleting non-last clip keeps light; deleting last clip removes light atomically & Undo restores both
     @Test
-    void t06_deleteTimelineClipPreservesProjectLightObject() {
+    void t06_deleteLastTimelineClipRemovesLightAndUndoRestoresBoth() {
         TimelineModel model = newModel(10f);
         TimelineTrack t = new TimelineTrack("L", TrackType.LIGHT);
         model.addTrack(t);
         PointLight light = PointLight.create(1, 65, 2);
         model.replacePointLight(light.id(), light);
-        LightTimelineClip clip = new LightTimelineClip("C", 0f, 5f, light.id());
-        t.addClip(clip);
+        LightTimelineClip clip1 = new LightTimelineClip("C1", 0f, 4f, light.id());
+        LightTimelineClip clip2 = new LightTimelineClip("C2", 5f, 9f, light.id());
+        t.addClip(clip1);
+        t.addClip(clip2);
 
-        history.executeCommand(new DeleteClipCommand(model, clip, t.getClips()));
+        // Deleting first clip keeps light because clip2 still references it
+        history.executeCommand(new DeleteClipCommand(model, clip1, t.getClips()));
+        assertEquals(light, model.getPointLight(light.id()));
+
+        // Deleting last clip removes light object too; Undo restores both
+        history.executeCommand(new DeleteClipCommand(model, clip2, t.getClips()));
         assertTrue(t.getClips().isEmpty());
-        assertEquals(light, model.getPointLight(light.id()), "Deleting timeline clip must preserve project light object");
+        assertNull(model.getPointLight(light.id()));
+
+        assertTrue(history.undo());
+        assertEquals(light, model.getPointLight(light.id()));
+        assertTrue(t.getClips().contains(clip2));
     }
 
     // Group create, rename, delete (preserving member lights), and Undo/Redo
@@ -286,12 +309,15 @@ class Phase210BLightingObjectManagementTest {
         assertTrue(PointLightEditor.selectedIds(modelB).isEmpty());
     }
 
-    // Persistence round-trip preserves unscheduled duplicated lights and group locked flag
+    // Persistence round-trip preserves scheduled duplicated lights and group locked flag
     @Test
-    void t09_persistenceRoundTripUnscheduledDuplicatedLightsAndLockedGroups() {
+    void t09_persistenceRoundTripDuplicatedLightsAndLockedGroups() {
         TimelineModel model = newModel(10f);
+        TimelineTrack t = new TimelineTrack("L", TrackType.LIGHT);
+        model.addTrack(t);
         PointLight src = PointLight.create(3, 66, 4).inGroup("LockedGrp");
         model.replacePointLight(src.id(), src);
+        t.addClip(new LightTimelineClip("Src", 0f, 10f, src.id()));
         model.setLightGroup("LockedGrp", new LightGroup(true, 1.25f, LightEffect.NONE, true));
         PointLight dup = PointLightEditor.duplicateLight(model, src, "Copy");
         assertNotNull(dup);
@@ -308,27 +334,22 @@ class Phase210BLightingObjectManagementTest {
         assertEquals(1.25f, restored.getLightGroup("LockedGrp").gain(), 1e-4f);
     }
 
-    // Scheduling a duplicated/unscheduled light onto the timeline emits light immediately and supports Undo/Redo
+    // Adding an extra timeline clip for an existing light via scheduleLightOnTimeline supports Undo/Redo
     @Test
-    void t10_scheduleUnscheduledDuplicatedLightToTimelineAndUndoRedo() {
+    void t10_scheduleAdditionalClipForExistingLightAndUndoRedo() {
         TimelineModel model = newModel(20f);
         model.setCurrentTime(4f);
         PointLight src = PointLight.create(1, 66, 2);
         model.replacePointLight(src.id(), src);
 
-        PointLight dup = PointLightEditor.duplicateLight(model, src, "Copy");
-        assertNotNull(dup);
-        assertTrue(LightEditContext.findReferencingClips(model, dup.id()).isEmpty());
-        assertTrue(LightTimelineSampler.sample(model, 4f).isEmpty());
-
-        LightTimelineClip clip = PointLightEditor.scheduleLightOnTimeline(model, dup);
+        LightTimelineClip clip = PointLightEditor.scheduleLightOnTimeline(model, src);
         assertNotNull(clip);
         assertEquals(4f, clip.getStartTime(), 1e-4f);
-        assertEquals(1, LightEditContext.findReferencingClips(model, dup.id()).size());
+        assertEquals(1, LightEditContext.findReferencingClips(model, src.id()).size());
         assertEquals(1, LightTimelineSampler.sample(model, 5f).size());
 
         assertTrue(history.undo());
-        assertTrue(LightEditContext.findReferencingClips(model, dup.id()).isEmpty());
+        assertTrue(LightEditContext.findReferencingClips(model, src.id()).isEmpty());
         assertTrue(LightTimelineSampler.sample(model, 5f).isEmpty());
 
         assertTrue(history.redo());

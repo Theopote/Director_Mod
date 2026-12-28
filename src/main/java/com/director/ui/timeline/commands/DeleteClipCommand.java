@@ -103,8 +103,9 @@ public class DeleteClipCommand extends BaseTimelineCommand {
             } else {
                 clipList.remove(removedIndex);
             }
-            // Phase 2.10-B: Deleting a timeline light clip removes only the schedule, never the project light object.
-            if (clip instanceof com.director.lighting.LightTimelineClip) {
+            // Option 1: Deleting the last timeline clip referencing a light removes the light object atomically (Undo restores both).
+            if (clip instanceof com.director.lighting.LightTimelineClip light) {
+                removedLights = com.director.lighting.LightLifecycle.removeUnreferenced(model, List.of(light.lightId()));
                 com.director.lighting.PointLightRuntime.invalidateLogicCache();
                 com.director.lighting.PointLightRuntime.update(model);
             }

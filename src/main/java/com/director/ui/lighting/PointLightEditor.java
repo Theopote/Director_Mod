@@ -214,8 +214,9 @@ public final class PointLightEditor {
     }
 
     /**
-     * Phase 2.10-B: Duplicates a light object ONLY (new UUID, independent copy, preserves parameters/rig/group,
-     * does NOT auto-create timeline clips). Selects the new light and supports Undo/Redo.
+     * Option 1: Duplicates a light object with a new unique UUID, independent parameters/rig/group,
+     * AND creates a corresponding LIGHT timeline track + clip so the copy emits immediately and appears on the timeline.
+     * Single atomic Undo removes both track/clip and light object.
      */
     public static PointLight duplicateLight(TimelineModel model, PointLight source, String copySuffix) {
         if (model == null || source == null) return null;
@@ -231,8 +232,24 @@ public final class PointLightEditor {
                 current.type(), current.anchors(),
                 current.width(), current.height(), current.yaw(), current.pitch(),
                 current.group(), current.rig());
+
+        // Inherit interval & effect/fade from source's primary clip if present, otherwise use playhead..duration
+        var refs = LightEditContext.findReferencingClips(model, current.id());
+        float start = refs.isEmpty() ? Math.max(0f, model.getCurrentTime()) : refs.getFirst().clip().getStartTime();
+        float end = refs.isEmpty() ? Math.max(start + 5f, model.getDuration()) : refs.getFirst().clip().getEndTime();
+        TimelineTrack newTrack = new TimelineTrack(copy.name(), com.director.timeline.model.TrackType.LIGHT);
+        LightTimelineClip newClip = new LightTimelineClip(copy.name(), start, end, copy.id());
+        if (!refs.isEmpty()) {
+            LightTimelineClip srcClip = refs.getFirst().clip();
+            newClip.setEffect(srcClip.effect());
+            newClip.setFadeIn(srcClip.fadeIn());
+            newClip.setFadeOut(srcClip.fadeOut());
+        }
+
         TimelineCommandBridge.execute(new StateChangeCommand(model, "Duplicate light",
                 () -> {
+                    model.removeTrack(newTrack);
+                    newTrack.removeClip(newClip);
                     model.replacePointLight(copy.id(), null);
                     multiSelection.remove(copy.id());
                     PointLightRuntime.invalidateLogicCache();
@@ -240,6 +257,8 @@ public final class PointLightEditor {
                 },
                 () -> {
                     model.replacePointLight(copy.id(), copy);
+                    if (!newTrack.getClips().contains(newClip)) newTrack.addClip(newClip);
+                    if (!model.getTracks().contains(newTrack)) model.addTrack(newTrack);
                     PointLightRuntime.invalidateLogicCache();
                     PointLightRuntime.update(model);
                 }));

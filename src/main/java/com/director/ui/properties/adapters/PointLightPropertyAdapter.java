@@ -58,15 +58,6 @@ public final class PointLightPropertyAdapter implements IPropertyAdapter<PointLi
                     : groupLocked ? "所属灯光分组已锁定，当前不可编辑"
                     : "正在拖拽场景 Gizmo 手柄");
         }
-        if (LightEditContext.findReferencingClips(model, current.id()).isEmpty()) {
-            com.director.ui.feedback.InlineNotice.drawReason("该灯光尚未添加到时间线，当前仅显示编辑标记而不参与场景发光");
-            ImGui.beginDisabled(exporting);
-            if (ImGui.button("添加到时间线（当前播放头）##prop_add_light_tl", -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
-                PointLightController.get().cancelDrag();
-                PointLightEditor.scheduleLightOnTimeline(model, current);
-            }
-            ImGui.endDisabled();
-        }
         if (Card.begin("light.point.params", LightsPanel.tr("properties"))) {
             controls.render(current, locked, value -> PointLightParameterEditing.preview(model, value), PointLightParameterEditing::finish);
         }

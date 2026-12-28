@@ -265,9 +265,7 @@ public final class LightsPanel extends AbstractPanel {
                 };
         String lockMark = LightEditContext.isLightGroupLocked(model, light) ? " [锁]" : "";
         String offMark = !light.enabled() ? " [关]" : "";
-        boolean unscheduled = LightEditContext.findReferencingClips(model, light.id()).isEmpty();
-        String schedMark = unscheduled ? " [未排程]" : "";
-        String rowLabel = Icons.LIGHTBULB + " " + visibleLabel(light.name()) + "  [" + typeTag + "]" + schedMark + offMark + lockMark;
+        String rowLabel = Icons.LIGHTBULB + " " + visibleLabel(light.name()) + "  [" + typeTag + "]" + offMark + lockMark;
 
         float btnSize = UITheme.Spacing.BUTTON_HEIGHT;
         float avail = ImGui.getContentRegionAvailX();
@@ -293,7 +291,7 @@ public final class LightsPanel extends AbstractPanel {
             if (ImGui.menuItem("在世界中定位")) {
                 locateLight(model, light);
             }
-            if (ImGui.menuItem("添加到时间线（当前播放头）")) {
+            if (ImGui.menuItem("新增时间线片段（当前播放头）")) {
                 controller.cancelDrag();
                 PointLightEditor.scheduleLightOnTimeline(model, light);
             }
@@ -415,19 +413,6 @@ public final class LightsPanel extends AbstractPanel {
         float spx = ImGui.getStyle().getItemSpacing().x;
         float halfW = Math.max(UITheme.scaled(60f), (ImGui.getContentRegionAvailX() - spx) * 0.5f);
         float btnH = UITheme.Spacing.BUTTON_HEIGHT;
-        boolean unscheduled = LightEditContext.findReferencingClips(model, base.id()).isEmpty();
-        if (unscheduled) {
-            float[] accent = UITheme.toFloatArrayPublic(UITheme.DarkTheme.TAB_ACTIVE);
-            ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, accent[0], accent[1], accent[2], accent[3]);
-            try {
-                if (ImGui.button("添加到时间线（启用发光）##light_add_tl", -1f, btnH)) {
-                    controller.cancelDrag();
-                    PointLightEditor.scheduleLightOnTimeline(model, base);
-                }
-            } finally {
-                ImGui.popStyleColor();
-            }
-        }
         boolean deleteBlocked = LightEditContext.isDeletionBlocked(model, base.id());
         if (confirmDeleteLightId == null) {
             if (ImGui.button(tr("duplicate") + "##light_dup", halfW, btnH)) {
