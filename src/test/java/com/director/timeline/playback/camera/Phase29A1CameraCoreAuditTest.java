@@ -111,10 +111,12 @@ class Phase29A1CameraCoreAuditTest {
         assertEquals(25.0, CameraRuntime.getInstance().getCurrentSample().position().x, 1e-2);
         assertEquals(85f, CameraRuntime.getInstance().getCurrentSample().fov(), 1e-3f);
 
-        // Trailing gap (11..15s) -> PLAYER in live play
+        // Trailing gap (11..15s) -> holds Clip B's deterministic end frame (never snaps back to leading player view)
         model.setCurrentTime(12.5f);
         controller.updateOwnerAndSample();
-        assertTrue(CameraRuntime.getInstance().isPlayerOwner(), "Trailing gap in live play releases to PLAYER");
+        assertTrue(CameraRuntime.getInstance().isTimelineOwner(), "Trailing gap holds last clip end frame");
+        assertEquals(30.0, CameraRuntime.getInstance().getCurrentSample().position().x, 1e-2);
+        assertEquals(85f, CameraRuntime.getInstance().getCurrentSample().fov(), 1e-3f);
         model.setPlaying(false);
 
         // Export coverage matrix: leading, mid, trailing gaps ALL hold deterministically
@@ -178,16 +180,19 @@ class Phase29A1CameraCoreAuditTest {
                 "Muted camera track must NOT retain stale fallbackLiveSample");
         cam.setMuted(false);
 
-        // Case 4: Stop far into trailing gap (10.0s) -> MUST NOT retain stale frame (A-02)
+        // Case 4: Stop far into trailing gap (10.0s) -> holds Clip A's deterministic end pose (x=10), not stale mid-clip frame (x=5)
         model.setPlaying(true);
         model.setCurrentTime(2.5f);
         controller.startPlayback();
         assertTrue(CameraRuntime.getInstance().isTimelineOwner());
+        assertEquals(5.0, CameraRuntime.getInstance().getCurrentSample().position().x, 1e-2);
         model.setCurrentTime(10.0f);
         model.setPlaying(false);
         controller.stopPlayback();
-        assertTrue(CameraRuntime.getInstance().isPlayerOwner(),
-                "Stopping far in trailing gap must NOT retain stale fallbackLiveSample");
+        assertTrue(CameraRuntime.getInstance().isTimelineOwner(),
+                "Trailing gap holds deterministic last clip end pose until user takes over");
+        assertEquals(10.0, CameraRuntime.getInstance().getCurrentSample().position().x, 1e-2,
+                "Trailing gap must hold exact clip end (x=10), never stale 2.5s sample (x=5)");
     }
 
     @Test

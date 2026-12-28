@@ -15,8 +15,9 @@
 - 镜头片段统一采用半开区间 `[startTime, endTime)`；相邻片段在切点由后一个片段接管，零时长或禁用片段不接管。
 - 编辑器支持两种摄像机工作模式（`TimelineCameraController.CameraWorkMode`），可在时间线控制栏一键切换；模式切换属于视口预览状态，**不修改 `TimelineModel`、不产生工程 Dirty 标记、不改变工程存档格式**：
   - **`FREE_EDIT`（自由编辑，默认）**：
+    - 首片段之前的**前导空档**：释放控制权回到 `PLAYER` 自由视角，方便自由构图、放置演员与录制；
     - 两个有效片段之间的**夹心空档**：`CameraTrackSampler.sampleGap()` 保持前序片段终点姿态；
-    - 首片段之前的**前导空档**与末片段之后的**尾部空档**：释放控制权回到 `PLAYER` 自由视角，方便自由构图、放置演员与录制。
+    - 末片段之后的**尾部空档**：确定性保持最后一个有效片段的终点画面（不锁定玩家输入，避免播完最后一个镜头后突然跳回首片段前的玩家旧视角；用户按 WASD 或中键拖动即可随时无缝接管）。
   - **`PROGRAM_PREVIEW`（成片预览）**：
     - 播放、暂停、拖动时间线与反向跳转均直接复用 `TimelineCameraController.resolveExportSample(time)`（即 `ExportCameraCoverage.holdSample()`），**与视频导出使用完全一致的确定性覆盖与空档保持规则**：
       - 前导空档 → 保持最早有效片段起点；

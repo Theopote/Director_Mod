@@ -541,6 +541,7 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         CameraSample sampled = null;
         float sampleTime = (playing || scrubbing) ? timelineModel.getCurrentTime() : previewTimeSeconds;
         var cut = resolveCameraCut(sampleTime);
+        boolean holdingTrailingGap = false;
         if (workMode == CameraWorkMode.PROGRAM_PREVIEW) {
             if (playing || scrubbing || previewing) {
                 float modelTime = timelineModel.getCurrentTime();
@@ -591,6 +592,15 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
                             timelineModel, cut.track(), activeClip, cut.time(), sampleTime, sampled);
                 } else {
                     lastLiveProvenance = null;
+                    // 最后一个有效片段结束后保持其最后一帧画面（避免跳回首个片段前的玩家旧视角），
+                    // 同时不锁定玩家输入，用户可随时自由移动接管。
+                    if (com.director.export.video.ExportCameraCoverage
+                            .latestClipEndingOnOrBefore(cut.track(), sampleTime) != null) {
+                        sampled = com.director.export.video.ExportCameraCoverage
+                                .holdSample(sampler, cut.track(), collectTrackCameraKeyframes(cut.track()), sampleTime)
+                                .orElse(null);
+                        holdingTrailingGap = (sampled != null);
+                    }
                 }
             } else {
                 if (previewSample == null) previewSample = sampler.sample(previewTimeSeconds).orElse(null);
@@ -607,12 +617,12 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
             sampled = com.director.actor.runtime.ActorAnimationEventEffects.getInstance()
                     .decorate(sampled, sampleTime);
             runtime.applyTimelineSampleAndTakeOwnership(sampled);
-            setCameraInputHidden(true);
+            setCameraInputHidden(!holdingTrailingGap);
         } else {
             runtime.reset();
             setCameraInputHidden(false);
         }
-        CameraRenderOverride.publishTimelineActive((playing || scrubbing) && sampled != null);
+        CameraRenderOverride.publishTimelineActive((playing || scrubbing) && sampled != null && !holdingTrailingGap);
         commitState();
     }
 
@@ -873,6 +883,15 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
 
         if (previewSample == null && validTrack) {
             this.previewSample = resolveDeterministicClipEndSample(cut, fallbackProvenance, timeSeconds).orElse(null);
+        }
+
+        // 最后一个有效片段之后的尾部空档：确定性保持最后一个片段的终点画面，除非用户主动自由移动接管
+        if (previewSample == null && validTrack
+                && com.director.export.video.ExportCameraCoverage
+                        .latestClipEndingOnOrBefore(cut.track(), timeSeconds) != null) {
+            this.previewSample = com.director.export.video.ExportCameraCoverage
+                    .holdSample(sampler, cut.track(), collectTrackCameraKeyframes(cut.track()), timeSeconds)
+                    .orElse(null);
         }
 
         if (previewSample == null

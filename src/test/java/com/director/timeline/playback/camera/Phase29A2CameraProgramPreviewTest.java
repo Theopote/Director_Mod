@@ -107,14 +107,15 @@ class Phase29A2CameraProgramPreviewTest {
         controller.setActiveCameraTrack(cam);
         assertEquals(CameraWorkMode.FREE_EDIT, controller.getWorkMode());
 
-        // FREE_EDIT: leading & trailing gaps release to PLAYER
+        // FREE_EDIT: leading gap releases to PLAYER; trailing gap holds last clip end frame until user moves
         model.setPlaying(true);
         model.setCurrentTime(1.0f);
         controller.updateOwnerAndSample();
         assertTrue(CameraRuntime.getInstance().isPlayerOwner());
         model.setCurrentTime(13.0f);
         controller.updateOwnerAndSample();
-        assertTrue(CameraRuntime.getInstance().isPlayerOwner());
+        assertTrue(CameraRuntime.getInstance().isTimelineOwner());
+        assertEquals(30.0, CameraRuntime.getInstance().getCurrentSample().position().x, 1e-2);
         model.setPlaying(false);
 
         // PROGRAM_PREVIEW: leading, mid, trailing gaps, scrub, pause & reverse jump match export exactly
@@ -208,15 +209,16 @@ class Phase29A2CameraProgramPreviewTest {
         assertEquals(20f, retained.roll(), 0.1f);
         assertEquals(95f, retained.fov(), 0.1f);
 
-        // Stopping beyond tight boundary (5.2s) -> must release cleanly to PLAYER
+        // Stopping past clip end (5.2s) -> holds deterministic end pose (x=50, fov=95), never stale mid frame
         model.setPlaying(true);
-        model.setCurrentTime(4.98f);
+        model.setCurrentTime(2.5f);
         controller.startPlayback();
         model.setCurrentTime(5.2f);
         model.setPlaying(false);
         controller.stopPlayback();
-        assertTrue(CameraRuntime.getInstance().isPlayerOwner(),
-                "Stopping 0.2s past clip end must not rely on wide tolerance");
+        assertTrue(CameraRuntime.getInstance().isTimelineOwner());
+        assertEquals(50.0, CameraRuntime.getInstance().getCurrentSample().position().x, 0.05);
+        assertEquals(95f, CameraRuntime.getInstance().getCurrentSample().fov(), 0.1f);
     }
 
     @Test
