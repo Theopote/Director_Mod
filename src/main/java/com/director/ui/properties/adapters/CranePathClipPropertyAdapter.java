@@ -165,7 +165,8 @@ public class CranePathClipPropertyAdapter implements IPropertyAdapter<CranePathC
             var before = undoBefore != null ? undoBefore : frameBefore;
             var after = CameraInspectorSupport.PathClipSnapshot.capture(clip);
             undoBefore = null;
-            CameraInspectorSupport.recordStateChange("Edit crane camera clip",
+            CameraInspectorSupport.recordStateChange(
+                    CameraPropertyAdapterI18n.tr("gui.director.camera.undo.edit_crane"),
                     () -> before.restoreTo(clip), () -> after.restoreTo(clip));
             TimelineCameraController.getInstance().onKeyframeChanged();
         }
@@ -180,33 +181,10 @@ public class CranePathClipPropertyAdapter implements IPropertyAdapter<CranePathC
     
     // ========== UI Sections ==========
     
-    /**
-     * Header: Camera Path · CRANE
-     * Vertical Move
-     */
     private void renderHeader(CranePathClip clip) {
-        // 第一行：类型标识（突出显示）
-        ImGui.text(Icons.CAMERA + " " + CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.PATH_HEADER));
-        ImGui.sameLine();
-        ImGui.text("· " + CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Crane.TYPE_LABEL));
-        
-        // 第二行：语义描述（稍小，灰色）
-        ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Crane.SUBTITLE));
-    }
-    
-    /**
-     * Timing: 时间信息（只读）
-     */
-    private boolean renderTiming(CranePathClip clip) {
-        if (Card.begin("camera.crane.timing_section", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.TIMING_SECTION))) {
-            PropertyRow.value(CameraPropertyAdapterI18n.tr("gui.director.camera.timing.range"),
-                    String.format(java.util.Locale.ROOT, "%.2fs → %.2fs", clip.getStartTime(), clip.getEndTime()));
-            PropertyRow.value(CameraPropertyAdapterI18n.tr("gui.director.camera.timing.duration"),
-                    String.format(java.util.Locale.ROOT, "%.2fs", clip.getDuration()));
-            ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.TIMING_HINT));
-        }
-        Card.end();
-        return false;
+        CameraInspectorSupport.renderPathClipHeader(clip,
+                CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Crane.TYPE_LABEL),
+                CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Crane.SUBTITLE));
     }
     
     /**

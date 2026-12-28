@@ -112,7 +112,8 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
             var before = undoBefore != null ? undoBefore : frameBefore;
             var after = CameraInspectorSupport.PathClipSnapshot.capture(clip);
             undoBefore = null;
-            CameraInspectorSupport.recordStateChange("Edit custom camera path",
+            CameraInspectorSupport.recordStateChange(
+                    CameraPropertyAdapterI18n.tr("gui.director.camera.undo.edit_custom"),
                     () -> before.restoreTo(clip), () -> after.restoreTo(clip));
             TimelineCameraController.getInstance().onKeyframeChanged();
         } else if (editingThisFrame) {
@@ -123,10 +124,9 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
     }
 
     private void renderHeader(CustomPathClip clip) {
-        ImGui.text(Icons.CAMERA + " " + CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.PATH_HEADER));
-        ImGui.sameLine();
-        ImGui.text("· " + CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Custom.TYPE_LABEL));
-        ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Custom.SUBTITLE));
+        CameraInspectorSupport.renderPathClipHeader(clip,
+                CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Custom.TYPE_LABEL),
+                CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Custom.SUBTITLE));
     }
 
     private void renderKeyframeSection(CustomPathClip clip) {

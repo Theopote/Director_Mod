@@ -80,9 +80,9 @@ public final class FollowPathClipPropertyAdapter implements IPropertyAdapter<Fol
                 }
             }
         }
-        ImGui.textWrapped(tr("entity") + ": " + entityDisplay + " (" + clip.motion().size() + ")");
+        ImGui.textWrapped(tr("entity") + "：" + entityDisplay + " (" + clip.motion().size() + ")");
         ImGui.textWrapped(tr("recordHelp"));
-        if (ImGui.button(tr("unbind"))) {
+        if (ImGui.button(tr("unbind") + "##follow_unbind", -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
             recording = null;
             clip.bindEntity(null);
             return true;
@@ -93,7 +93,7 @@ public final class FollowPathClipPropertyAdapter implements IPropertyAdapter<Fol
             PropertyRow.label(tr("record"));
             if (ImGui.checkbox("##follow_record", enabled)) recording = enabled.get() ? clip : null;
             if (inside && !com.director.export.video.VideoExportManager.getInstance().isExporting()
-                    && (ImGui.button(tr("sample")) || (recording == clip && playing))) {
+                    && (ImGui.button(tr("sample") + "##follow_sample", -1f, UITheme.Spacing.BUTTON_HEIGHT) || (recording == clip && playing))) {
                 clip.record(t, pose(entity));
                 return true;
             }
@@ -151,10 +151,16 @@ public final class FollowPathClipPropertyAdapter implements IPropertyAdapter<Fol
         boolean nonRecordDisabled = disabled || playing;
         var frameBefore = CameraInspectorSupport.PathClipSnapshot.capture(clip);
 
-        UITheme.title(Icons.CAMERA + " " + clip.getName());
-        ImGui.textDisabled(String.format(java.util.Locale.ROOT, "%.2fs → %.2fs (%.2fs)",
-                clip.getStartTime(), clip.getEndTime(), clip.getDuration()));
-        CameraInspectorSupport.renderDisabledReason(ownerTrack);
+        CameraInspectorSupport.renderPathClipHeader(clip,
+                tr("type_label"),
+                tr("subtitle"));
+        if (playing && !disabled && clip.entityId() != null) {
+            com.director.ui.feedback.InlineNotice.draw(
+                    com.director.ui.feedback.InlineNotice.Level.INFO,
+                    tr("playing_record_only"));
+        } else {
+            CameraInspectorSupport.renderDisabledReason(ownerTrack);
+        }
         CameraInspectorSupport.renderPathClipPreviewBar(clip, ownerTrack, "follow");
 
         boolean editing = false;
@@ -247,9 +253,14 @@ public final class FollowPathClipPropertyAdapter implements IPropertyAdapter<Fol
                     Vec3d next = new Vec3d(values[0], values[1], values[2]);
                     boolean captured = offsetReset;
                     boolean drewCapture = false;
+                    float spx = ImGui.getStyle().getItemSpacing().x;
+                    float btnW = target != null
+                            ? Math.max(UITheme.scaled(60f), (ImGui.getContentRegionAvailX() - spx) * 0.5f)
+                            : -1f;
+                    float btnH = UITheme.Spacing.BUTTON_HEIGHT;
                     if (target != null) {
                         drewCapture = true;
-                        if (ImGui.button(tr("capture"))) {
+                        if (ImGui.button(tr("capture") + "##follow_capture", btnW, btnH)) {
                             var camera = CameraRuntime.getInstance().getCurrentSample();
                             if (camera != null) {
                                 next = clip.relative(camera.position(), target);
@@ -269,7 +280,7 @@ public final class FollowPathClipPropertyAdapter implements IPropertyAdapter<Fol
                     if (drewCapture) {
                         ImGui.sameLine();
                     }
-                    if (ImGui.button(tr("key"))) {
+                    if (ImGui.button(tr("key") + "##follow_key", btnW, btnH)) {
                         clip.put(snapNormalizedKey(clip, t), clip.offsetAt(t));
                         committed = true;
                     }
@@ -327,7 +338,8 @@ public final class FollowPathClipPropertyAdapter implements IPropertyAdapter<Fol
                 var before = undoBefore != null ? undoBefore : frameBefore;
                 var after = CameraInspectorSupport.PathClipSnapshot.capture(clip);
                 undoBefore = null;
-                CameraInspectorSupport.recordStateChange("Edit follow camera clip",
+                CameraInspectorSupport.recordStateChange(
+                        CameraPropertyAdapterI18n.tr("gui.director.camera.undo.edit_follow"),
                         () -> before.restoreTo(clip), () -> after.restoreTo(clip));
             }
             TimelineCameraController.getInstance().onKeyframeChanged();

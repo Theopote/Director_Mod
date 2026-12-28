@@ -211,7 +211,7 @@ final class CameraInspectorSupport {
 
         if (com.director.ui.properties.Card.begin(cardId,
                 com.director.i18n.CameraPropertyAdapterI18n.tr(
-                        com.director.i18n.DirectorLang.Properties.AdapterCamera.Custom.BASIC_SECTION), true)) {
+                        com.director.i18n.DirectorLang.Properties.AdapterCamera.Custom.BASIC_SECTION), false)) {
             // 1. Name
             com.director.ui.properties.PropertyRow.field(
                     com.director.i18n.CameraPropertyAdapterI18n.tr(
@@ -302,6 +302,18 @@ final class CameraInspectorSupport {
     }
 
     /**
+     * Unified 2-line header shared by all 6 {@link CameraPathClip} adapters:
+     * clip title on line 1, type label and concise subtitle on line 2.
+     */
+    static void renderPathClipHeader(CameraPathClip clip, String typeLabel, String subtitle) {
+        if (clip == null) return;
+        String title = (clip.getName() != null && !clip.getName().isBlank()) ? clip.getName() : typeLabel;
+        com.director.ui.theme.UITheme.title(com.director.ui.theme.Icons.CAMERA + " " + title);
+        String line2 = (subtitle != null && !subtitle.isBlank()) ? (typeLabel + " · " + subtitle) : typeLabel;
+        imgui.ImGui.textDisabled(line2);
+    }
+
+    /**
      * Renders a unified 2-column quick action bar for any {@link CameraPathClip}:
      * "Preview Clip" (jumps into the clip and previews its shot without changing active output track)
      * and "Free Look" (seamlessly hands camera control back to the player at the current viewpoint).
@@ -320,23 +332,26 @@ final class CameraInspectorSupport {
                 || (model != null && (model.isPlaying() || model.isScrubbing()))
                 || (ownerTrack != null && ownerTrack.isMuted());
         imgui.ImGui.beginDisabled(previewBlocked);
-        if (imgui.ImGui.button(com.director.ui.theme.Icons.PREVIEW + " "
-                + com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.preview_clip")
-                + "##previewClip_" + idSuffix, halfW, btnH)) {
-            TimelineCameraController controller = TimelineCameraController.getInstance();
-            float previewTime = clip.getStartTime();
-            if (model != null) {
-                float cur = model.getCurrentTime();
-                if (cur >= clip.getStartTime() && cur < clip.getEndTime()) {
-                    previewTime = cur;
-                } else {
-                    model.setCurrentTime(previewTime);
+        try {
+            if (imgui.ImGui.button(com.director.ui.theme.Icons.PREVIEW + " "
+                    + com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.preview_clip")
+                    + "##previewClip_" + idSuffix, halfW, btnH)) {
+                TimelineCameraController controller = TimelineCameraController.getInstance();
+                float previewTime = clip.getStartTime();
+                if (model != null) {
+                    float cur = model.getCurrentTime();
+                    if (cur >= clip.getStartTime() && cur < clip.getEndTime()) {
+                        previewTime = cur;
+                    } else {
+                        model.setCurrentTime(previewTime);
+                    }
                 }
+                // Phase 2.9-B.3 (B.3.4): Temporary preview of an inactive track must NOT switch active output track.
+                controller.previewTrackAt(ownerTrack, previewTime);
             }
-            // Phase 2.9-B.3 (B.3.4): Temporary preview of an inactive track must NOT switch active output track.
-            controller.previewTrackAt(ownerTrack, previewTime);
+        } finally {
+            imgui.ImGui.endDisabled();
         }
-        imgui.ImGui.endDisabled();
         if (imgui.ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
             imgui.ImGui.setTooltip(com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.preview_clip_tooltip"));
         }
@@ -344,12 +359,15 @@ final class CameraInspectorSupport {
         imgui.ImGui.sameLine();
         boolean isTimelineControlled = !com.director.timeline.playback.camera.CameraRuntime.getInstance().isPlayerOwner();
         imgui.ImGui.beginDisabled(!isTimelineControlled);
-        if (imgui.ImGui.button(com.director.ui.theme.Icons.UNLOCK + " "
-                + com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.keyframe.release_to_free")
-                + "##releaseClip_" + idSuffix, halfW, btnH)) {
-            com.director.client.camera.CameraRenderOverride.releaseToPlayerOnUserInput();
+        try {
+            if (imgui.ImGui.button(com.director.ui.theme.Icons.UNLOCK + " "
+                    + com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.keyframe.release_to_free")
+                    + "##releaseClip_" + idSuffix, halfW, btnH)) {
+                com.director.client.camera.CameraRenderOverride.releaseToPlayerOnUserInput();
+            }
+        } finally {
+            imgui.ImGui.endDisabled();
         }
-        imgui.ImGui.endDisabled();
         if (imgui.ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
             imgui.ImGui.setTooltip(com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.keyframe.release_to_free_tooltip"));
         }

@@ -19,6 +19,8 @@ public final class RecordedPathClipPropertyAdapter implements IPropertyAdapter<R
     private CameraInspectorSupport.PathClipSnapshot undoBefore;
     private final CameraInspectorSupport.BasicCardState basicState = new CameraInspectorSupport.BasicCardState();
     private final float[] simplifyTolerance = { (float) com.director.timeline.playback.camera.RecordedPathClipSimplifier.DEFAULT_POSITION_TOLERANCE };
+    private String simplifyNotice;
+    private long simplifyNoticeUntilNanos;
 
     public Class<RecordedPathClip> getTargetType() { return RecordedPathClip.class; }
     public int getPriority() { return 80; }
@@ -31,21 +33,26 @@ public final class RecordedPathClipPropertyAdapter implements IPropertyAdapter<R
                     UITheme.DarkTheme.TEXT_DISABLED);
             undoTarget = null;
             undoBefore = null;
+            simplifyNotice = null;
+            simplifyNoticeUntilNanos = 0L;
             basicState.reset();
             return false;
         }
         if (undoTarget != take) {
             undoTarget = take;
             undoBefore = null;
+            simplifyNotice = null;
+            simplifyNoticeUntilNanos = 0L;
         }
         var ownerTrack = CameraInspectorSupport.findOwnerTrack(take);
         boolean disabled = CameraInspectorSupport.isEditingDisabled(ownerTrack);
         var frameBefore = CameraInspectorSupport.PathClipSnapshot.capture(take);
 
-        UITheme.title(Icons.CAMERA + " " + take.getName());
-        ImGui.textDisabled(String.format(java.util.Locale.ROOT, "%.2fs → %.2fs · %.2f s · %d frames · %.2fx",
-                take.getStartTime(), take.getEndTime(), take.sourceDuration(), take.size(),
-                (take.outPoint() - take.inPoint()) / Math.max(0.001f, take.getDuration())));
+        float speedRatio = (take.outPoint() - take.inPoint()) / Math.max(0.001f, take.getDuration());
+        CameraInspectorSupport.renderPathClipHeader(take,
+                label("name"),
+                CameraPropertyAdapterI18n.tr("gui.director.camera.recorded.summary_fmt",
+                        take.sourceDuration(), take.size(), speedRatio));
         CameraInspectorSupport.renderDisabledReason(ownerTrack);
         CameraInspectorSupport.renderPathClipPreviewBar(take, ownerTrack, "recorded");
 
@@ -173,11 +180,17 @@ public final class RecordedPathClipPropertyAdapter implements IPropertyAdapter<R
                         if (bakedTrack.isPresent()) {
                             com.director.ui.timeline.commands.TimelineCommandBridge.execute(
                                     new com.director.ui.timeline.commands.AddTrackCommand(model, bakedTrack.get()));
+                            simplifyNotice = CameraPropertyAdapterI18n.tr("gui.director.camera.recorded.simplify_created", newName);
+                            simplifyNoticeUntilNanos = System.nanoTime() + 3_500_000_000L;
                         }
                     }
                 }
                 if (ImGui.isItemHovered()) {
                     ImGui.setTooltip(CameraPropertyAdapterI18n.tr("gui.director.camera.recorded.simplify_tooltip"));
+                }
+                if (simplifyNotice != null && System.nanoTime() < simplifyNoticeUntilNanos) {
+                    com.director.ui.feedback.InlineNotice.draw(
+                            com.director.ui.feedback.InlineNotice.Level.INFO, simplifyNotice);
                 }
             }
             Card.end();
@@ -192,7 +205,8 @@ public final class RecordedPathClipPropertyAdapter implements IPropertyAdapter<R
             var before = undoBefore != null ? undoBefore : frameBefore;
             var after = CameraInspectorSupport.PathClipSnapshot.capture(take);
             undoBefore = null;
-            CameraInspectorSupport.recordStateChange("Edit recorded camera clip",
+            CameraInspectorSupport.recordStateChange(
+                    CameraPropertyAdapterI18n.tr("gui.director.camera.undo.edit_recorded"),
                     () -> before.restoreTo(take), () -> after.restoreTo(take));
             TimelineCameraController.getInstance().onKeyframeChanged();
         } else if (editing) {

@@ -147,7 +147,7 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
         ImGui.beginDisabled(disabled);
         try {
             modified |= renderQuickAlignSection(clip);
-            ImGui.separator();
+            UITheme.spacingSmall();
 
             // ========== 1. 基础属性（名称 / 时间 / 持续时间）==========
             var basicRes = CameraInspectorSupport.renderPathClipBasicCard(
@@ -198,7 +198,8 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
             var before = undoBefore != null ? undoBefore : frameBefore;
             var after = CameraInspectorSupport.PathClipSnapshot.capture(clip);
             undoBefore = null;
-            CameraInspectorSupport.recordStateChange("Edit orbit camera clip",
+            CameraInspectorSupport.recordStateChange(
+                    CameraPropertyAdapterI18n.tr("gui.director.camera.undo.edit_orbit"),
                     () -> before.restoreTo(clip), () -> after.restoreTo(clip));
             TimelineCameraController.getInstance().onKeyframeChanged();
         }
@@ -243,9 +244,9 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
     }
 
     private void renderHeader(OrbitPathClip clip) {
-        UITheme.title(Icons.CAMERA + " " + clip.getName());
-        ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Orbit.TITLE));
-        ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Orbit.DURATION_FMT, clip.getDuration()));
+        CameraInspectorSupport.renderPathClipHeader(clip,
+                CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Orbit.TITLE),
+                CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Orbit.DURATION_FMT, clip.getDuration()));
         if (ImGui.isItemHovered()) {
             ImGui.beginTooltip();
             ImGui.textUnformatted(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Orbit.START_FMT, clip.getStartTime()));
@@ -263,7 +264,8 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
         ImGui.pushStyleColor(ImGuiCol.Button, accent[0], accent[1], accent[2], accent[3]);
         boolean capture;
         try {
-            capture = ImGui.button(Icons.CAMERA + " " + CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.CAPTURE_FROM_VIEW));
+            capture = ImGui.button(Icons.CAMERA + " " + CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.CAPTURE_FROM_VIEW) + "##orbit_top_capture",
+                    -1f, UITheme.Spacing.BUTTON_HEIGHT);
         } finally {
             ImGui.popStyleColor();
         }
@@ -489,7 +491,8 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
             }
             
             if (!isKeepCurrent) {
-                // ABSOLUTE 模式：显示高度输入框（使用 dragFloat 便于拖动调整）
+                // ABSOLUTE 模式：显示高度输入框（使用 dragFloat 便于拖动调整，支持右键重置为环绕中心高度）
+                float defaultHeight = (float) clip.getCenter().y;
                 PropertyRow.field(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Orbit.HEIGHT_LABEL));
                 boolean heightChanged = ImGui.dragFloat("##height", heightFloat.getData(), 0.1f, -1000f, 1000f, "%.1f",
                         imgui.flag.ImGuiSliderFlags.AlwaysClamp);
@@ -497,6 +500,11 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
                 if (heightChanged) {
                     clip.setHeight(heightFloat.get());
                 }
+                if (com.director.ui.properties.NumericFieldReset.apply(heightFloat.getData(), defaultHeight)) {
+                    clip.setHeight(defaultHeight);
+                    modified = true;
+                }
+                com.director.ui.properties.NumericFieldReset.tip(String.format(java.util.Locale.ROOT, "%.1f", defaultHeight));
             } else {
                 // KEEP_CURRENT 模式：显示当前缓存的高度（只读）
                 Float cached = clip.getCachedHeight();

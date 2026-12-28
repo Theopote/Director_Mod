@@ -69,7 +69,8 @@ final class CameraLookAtActorProperty {
         PropertyRow.field(CameraPropertyAdapterI18n.tr("gui.director.camera.look_at_actor"));
         boolean changed = false;
         if (missing) {
-            ImGui.pushStyleColor(imgui.flag.ImGuiCol.Text, com.director.ui.theme.UITheme.DarkTheme.TEXT_WARNING);
+            float[] warnCol = com.director.ui.theme.UITheme.toFloatArrayPublic(com.director.ui.theme.UITheme.DarkTheme.TEXT_WARNING);
+            ImGui.pushStyleColor(imgui.flag.ImGuiCol.Text, warnCol[0], warnCol[1], warnCol[2], warnCol[3]);
         }
         try {
             if (ImGui.beginCombo("##cameraLookAtTarget", label)) {
@@ -129,7 +130,8 @@ final class CameraLookAtActorProperty {
         PropertyRow.field(CameraPropertyAdapterI18n.tr(field));
         boolean changed = false;
         if (missing) {
-            ImGui.pushStyleColor(imgui.flag.ImGuiCol.Text, com.director.ui.theme.UITheme.DarkTheme.TEXT_WARNING);
+            float[] warnCol = com.director.ui.theme.UITheme.toFloatArrayPublic(com.director.ui.theme.UITheme.DarkTheme.TEXT_WARNING);
+            ImGui.pushStyleColor(imgui.flag.ImGuiCol.Text, warnCol[0], warnCol[1], warnCol[2], warnCol[3]);
         }
         try {
             if (ImGui.beginCombo("##" + field, label)) try {
