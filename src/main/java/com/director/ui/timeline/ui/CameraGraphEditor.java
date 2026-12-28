@@ -61,12 +61,16 @@ public final class CameraGraphEditor {
 
     // ImGui ABGR 配色
     private static final int COL_BG_PLOT = 0xFF1A1D22;
+    private static final int COL_BG_PLOT_ALT = 0xFF1F232A;
+    private static final int COL_BG_GAP = 0x660B0D11;
     private static final int COL_BG_GUTTER = 0xFF14171C;
+    private static final int COL_BG_GUTTER_ALT = 0xFF181C22;
     private static final int COL_BG_RULER = 0xFF171A20;
     private static final int COL_GRID_MINOR = 0xFF20242C;
     private static final int COL_GRID_MAJOR = 0xFF292F3B;
     private static final int COL_GRID_ZERO = 0xFF3E4759;
     private static final int COL_LANE_SEP = 0xFF2E3543;
+    private static final int COL_LANE_GROUP_SEP = 0xFF3E485B;
     private static final int COL_TEXT_TICK = 0xFF8D96A8;
     private static final int COL_TEXT_LABEL = 0xFFD9DEE8;
     private static final int COL_TEXT_VALUE = 0xFFB4BED0;
@@ -81,6 +85,8 @@ public final class CameraGraphEditor {
     private static final int COL_READOUT_BORDER = 0xFF424B5E;
     private static final int COL_MARQUEE_FILL = 0x30FF8C5B;
     private static final int COL_MARQUEE_BORDER = 0xCCFFA87A;
+    private static final int COL_BTN_ACTIVE = UITheme.imCol32(66, 120, 204, 255);
+    private static final int COL_BTN_ACTIVE_HOVER = UITheme.imCol32(84, 140, 224, 255);
 
     private enum Drag { NONE, VALUE, IN, OUT, MARQUEE, PAN }
 
@@ -103,11 +109,15 @@ public final class CameraGraphEditor {
     private CameraCurveChannels dragChannel;
     private float dragStartValue;
     private float dragValue;
+    private float dragLastMouseY;
+    private Range dragLockedRange;
+    private long gapHintUntilNanos;
 
     private final Set<CameraKeyframe> selectedKeys = new LinkedHashSet<>();
     private CameraCurveChannels selectedChannel;
     private Target hoveredTarget;
     private CameraCurveChannels hoveredChannel;
+    private CameraCurveChannels hoveredLaneChannel;
 
     // 框选状态
     private float marqueeStartX;
@@ -150,6 +160,8 @@ public final class CameraGraphEditor {
     public static final class GraphSampler {
         private record ClipSegment(CustomPathClip clip, TimelineCameraPathManager manager) {}
         private final List<ClipSegment> clipSegments;
+        private final float[] mergedStarts;
+        private final float[] mergedEnds;
         private final TimelineCameraPathManager automationManager;
 
         public GraphSampler(TimelineTrack track, java.util.Map<CameraKeyframe, CameraKeyframe> previewOverrides) {
@@ -169,7 +181,29 @@ public final class CameraGraphEditor {
                     }
                 }
             }
+            segments.sort(java.util.Comparator.comparingDouble(s -> s.clip.getStartTime()));
             this.clipSegments = segments;
+            if (segments.isEmpty()) {
+                this.mergedStarts = new float[0];
+                this.mergedEnds = new float[0];
+            } else {
+                List<float[]> merged = new ArrayList<>(segments.size());
+                for (ClipSegment seg : segments) {
+                    float s = seg.clip.getStartTime();
+                    float e = seg.clip.getEndTime();
+                    if (!merged.isEmpty() && s <= merged.getLast()[1]) {
+                        merged.getLast()[1] = Math.max(merged.getLast()[1], e);
+                    } else {
+                        merged.add(new float[]{s, e});
+                    }
+                }
+                this.mergedStarts = new float[merged.size()];
+                this.mergedEnds = new float[merged.size()];
+                for (int i = 0; i < merged.size(); i++) {
+                    this.mergedStarts[i] = merged.get(i)[0];
+                    this.mergedEnds[i] = merged.get(i)[1];
+                }
+            }
 
             List<CameraKeyframe> autoKeys = new ArrayList<>();
             if (track != null) {
@@ -216,6 +250,22 @@ public final class CameraGraphEditor {
                 }
             }
             return automationManager != null;
+        }
+
+        public boolean hasGapShading() {
+            return !clipSegments.isEmpty() && automationManager == null;
+        }
+
+        public int mergedIntervalCount() {
+            return mergedStarts.length;
+        }
+
+        public float mergedStart(int i) {
+            return mergedStarts[i];
+        }
+
+        public float mergedEnd(int i) {
+            return mergedEnds[i];
         }
     }
 
@@ -284,6 +334,7 @@ public final class CameraGraphEditor {
         }
         dragKey = null;
         dragChannel = null;
+        dragLockedRange = null;
         marqueeActive = false;
     }
 
@@ -291,6 +342,7 @@ public final class CameraGraphEditor {
         drag = Drag.NONE;
         dragKey = null;
         dragChannel = null;
+        dragLockedRange = null;
         marqueeActive = false;
         panChannel = null;
     }
@@ -321,6 +373,7 @@ public final class CameraGraphEditor {
             selectedKeys.clear();
             selectedChannel = null;
             contextMenuKey = null;
+            gapHintUntilNanos = 0L;
             clearSamplerCache();
         }
         if (track == null) {
@@ -342,7 +395,7 @@ public final class CameraGraphEditor {
             contextMenuKey = null;
         }
 
-        renderToolbar(keys, model.getDuration(), track.isLocked(), exporting);
+        renderToolbar(track, keys, model.getDuration(), track.isLocked(), exporting);
         renderChannelToggles();
 
         List<CameraCurveChannels> activeChannels = resolveVisibleChannels();
@@ -375,6 +428,13 @@ public final class CameraGraphEditor {
 
         // 先处理视图快捷键、缩放平移与交互，保证本帧即呈现最新状态
         boolean plotHovered = ImGui.isItemHovered();
+        if (plotHovered) {
+            float my = ImGui.getMousePosY();
+            int hLane = (int) ((my - curveY) / laneH);
+            hoveredLaneChannel = (my >= curveY && hLane >= 0 && hLane < lanes) ? activeChannels.get(hLane) : null;
+        } else {
+            hoveredLaneChannel = null;
+        }
         handleViewNavigation(plotHovered, model, keys, model.getDuration(), sampler, activeChannels, curveX, curveY, curveW, laneH, samples);
         if (!exporting && !track.isLocked() && !selectedKeys.isEmpty()
                 && (plotHovered || ImGui.isWindowFocused()) && !ImGui.getIO().getWantTextInput()
@@ -413,6 +473,24 @@ public final class CameraGraphEditor {
             if (gutterW > 0f) {
                 draw.addRectFilled(plotX, curveY, curveX, plotY + plotH, COL_BG_GUTTER);
             }
+            // 微对比交替泳道底色 + 悬停/拖拽聚焦底光
+            for (int lane = 0; lane < lanes; lane++) {
+                CameraCurveChannels channel = activeChannels.get(lane);
+                float laneTop = curveY + lane * laneH;
+                float laneBottom = laneTop + laneH;
+                if ((lane & 1) == 1) {
+                    draw.addRectFilled(curveX, laneTop, plotX + plotW, laneBottom, COL_BG_PLOT_ALT);
+                    if (gutterW > 0f) {
+                        draw.addRectFilled(plotX, laneTop, curveX, laneBottom, COL_BG_GUTTER_ALT);
+                    }
+                }
+                boolean focusedLane = ((drag == Drag.VALUE || drag == Drag.IN || drag == Drag.OUT) && dragChannel == channel)
+                        || (drag == Drag.NONE && hoveredLaneChannel == channel);
+                if (focusedLane) {
+                    draw.addRectFilled(plotX, laneTop, plotX + plotW, laneBottom, dimAlpha(color(channel), 0.06f));
+                    draw.addRectFilled(plotX, laneTop, plotX + UITheme.scaled(2.5f), laneBottom, dimAlpha(color(channel), 0.85f));
+                }
+            }
             if (rulerH > 0f) {
                 draw.addRectFilled(plotX, plotY, plotX + plotW, curveY, COL_BG_RULER);
                 draw.addLine(plotX, curveY, plotX + plotW, curveY, COL_LANE_SEP, 1f);
@@ -429,9 +507,12 @@ public final class CameraGraphEditor {
                 CameraCurveChannels channel = activeChannels.get(lane);
                 float laneTop = curveY + lane * laneH;
                 if (lane > 0) {
-                    draw.addLine(plotX, laneTop, plotX + plotW, laneTop, COL_LANE_SEP, 1f);
+                    boolean groupBreak = channelGroup(activeChannels.get(lane - 1)) != channelGroup(channel);
+                    draw.addLine(plotX, laneTop, plotX + plotW, laneTop,
+                            groupBreak ? COL_LANE_GROUP_SEP : COL_LANE_SEP,
+                            groupBreak ? UITheme.scaled(2.0f) : 1f);
                 }
-                drawLane(draw, sampler, keys, channel, plotX, gutterW, curveX, laneTop, curveW, laneH, playhead, samples);
+                drawLane(draw, track, sampler, keys, channel, plotX, gutterW, curveX, laneTop, curveW, laneH, playhead, samples);
             }
 
             if (rulerH > 0f && playhead >= viewStart && playhead <= viewStart + viewSpan) {
@@ -480,11 +561,21 @@ public final class CameraGraphEditor {
         }
     }
 
-    private void renderToolbar(List<CameraKeyframe> keys, float duration, boolean trackLocked, boolean exporting) {
+    private void renderToolbar(TimelineTrack track, List<CameraKeyframe> keys, float duration, boolean trackLocked, boolean exporting) {
         channelLabels[0] = DirectorI18n.translate(DirectorLang.Timeline.CAMERA_GRAPH_ALL);
         channelIndex = Math.clamp(channelIndex, 0, channelLabels.length - 1);
 
-        ImGui.setNextItemWidth(UITheme.scaled(110f));
+        // 目标摄像机轨道徽章
+        String trackName = (track.getName() != null && !track.getName().isBlank()) ? track.getName() : "Camera";
+        boolean isActiveTrack = track == TimelineCameraController.getInstance().getActiveCameraTrack();
+        if (isActiveTrack) {
+            UITheme.colored(UITheme.Semantic.INFO, Icons.VIDEO + " " + trackName);
+        } else {
+            ImGui.textDisabled(Icons.VIDEO + " " + trackName + DirectorI18n.translate("gui.director.camera.graph.track_inactive_suffix"));
+        }
+
+        ImGui.sameLine();
+        ImGui.setNextItemWidth(UITheme.scaled(96f));
         if (ImGui.beginCombo("##cameraChannel", channelLabels[channelIndex])) {
             try {
                 for (int i = 0; i < channelLabels.length; i++) {
@@ -500,6 +591,23 @@ public final class CameraGraphEditor {
             }
         }
 
+        // 快捷分组按钮：全部 / 位置 / 旋转 / FOV
+        ImGui.sameLine();
+        renderGroupButton(DirectorI18n.translate("gui.director.camera.graph.group_all") + "##grpAll",
+                channelIndex == 0 && hiddenChannels.isEmpty(), () -> {
+                    channelIndex = 0;
+                    hiddenChannels.clear();
+                });
+        ImGui.sameLine(0f, UITheme.scaled(2f));
+        renderGroupButton(DirectorI18n.translate("gui.director.camera.graph.group_pos") + "##grpPos",
+                isGroupOnlyVisible(0), () -> showOnlyGroup(0));
+        ImGui.sameLine(0f, UITheme.scaled(2f));
+        renderGroupButton(DirectorI18n.translate("gui.director.camera.graph.group_rot") + "##grpRot",
+                isGroupOnlyVisible(1), () -> showOnlyGroup(1));
+        ImGui.sameLine(0f, UITheme.scaled(2f));
+        renderGroupButton(DirectorI18n.translate("gui.director.camera.graph.group_fov") + "##grpFov",
+                isGroupOnlyVisible(2), () -> showOnlyGroup(2));
+
         ImGui.sameLine();
         if (ImGui.smallButton(DirectorI18n.translate("gui.director.camera.graph.fit_btn") + "##graphFit")) {
             fitAllView(keys, duration);
@@ -509,8 +617,19 @@ public final class CameraGraphEditor {
         }
 
         ImGui.sameLine();
-        if (ImGui.smallButton(DirectorI18n.translate("gui.director.camera.graph.reset_btn") + "##graphReset")) {
-            resetView();
+        boolean viewDetached = hasCustomTimeView || !customRanges.isEmpty();
+        if (viewDetached) {
+            ImGui.pushStyleColor(ImGuiCol.Button, COL_BTN_ACTIVE);
+            ImGui.pushStyleColor(ImGuiCol.ButtonHovered, COL_BTN_ACTIVE_HOVER);
+        }
+        try {
+            if (ImGui.smallButton(DirectorI18n.translate("gui.director.camera.graph.reset_btn") + "##graphReset")) {
+                resetView();
+            }
+        } finally {
+            if (viewDetached) {
+                ImGui.popStyleColor(2);
+            }
         }
         if (ImGui.isItemHovered()) {
             ImGui.setTooltip(DirectorI18n.translate("gui.director.camera.graph.reset_tooltip"));
@@ -522,10 +641,61 @@ public final class CameraGraphEditor {
         } else if (trackLocked) {
             ImGui.sameLine();
             ImGui.textDisabled(Icons.LOCK + " " + DirectorI18n.translate("gui.director.camera.graph.track_locked"));
+        } else if (System.nanoTime() < gapHintUntilNanos) {
+            ImGui.sameLine();
+            UITheme.colored(UITheme.Semantic.WARNING, Icons.WARNING + " " + DirectorI18n.translate("gui.director.camera.graph.gap_add_hint"));
         } else if (!selectedKeys.isEmpty()) {
             ImGui.sameLine();
             ImGui.textDisabled(DirectorI18n.translate("gui.director.camera.graph.selected_hint", selectedKeys.size()));
         }
+    }
+
+    private static void renderGroupButton(String label, boolean active, Runnable action) {
+        if (active) {
+            ImGui.pushStyleColor(ImGuiCol.Button, COL_BTN_ACTIVE);
+            ImGui.pushStyleColor(ImGuiCol.ButtonHovered, COL_BTN_ACTIVE_HOVER);
+        }
+        try {
+            if (ImGui.smallButton(label)) {
+                action.run();
+            }
+        } finally {
+            if (active) {
+                ImGui.popStyleColor(2);
+            }
+        }
+    }
+
+    private boolean isGroupOnlyVisible(int group) {
+        List<CameraCurveChannels> visible = resolveVisibleChannels();
+        if (visible.isEmpty()) return false;
+        int expected = 0;
+        for (CameraCurveChannels ch : CHANNELS) {
+            if (channelGroup(ch) == group) expected++;
+        }
+        if (visible.size() != expected) return false;
+        for (CameraCurveChannels ch : visible) {
+            if (channelGroup(ch) != group) return false;
+        }
+        return true;
+    }
+
+    private void showOnlyGroup(int group) {
+        channelIndex = 0;
+        hiddenChannels.clear();
+        for (CameraCurveChannels ch : CHANNELS) {
+            if (channelGroup(ch) != group) {
+                hiddenChannels.add(ch);
+            }
+        }
+    }
+
+    private static int channelGroup(CameraCurveChannels ch) {
+        return switch (ch) {
+            case X, Y, Z -> 0;
+            case YAW, PITCH, ROLL -> 1;
+            case FOV -> 2;
+        };
     }
 
     private void renderChannelToggles() {
@@ -673,7 +843,8 @@ public final class CameraGraphEditor {
             }
             if (panChannel != null && Math.abs(dy) > 1e-3f) {
                 Range cur = resolveRange(sampler, keys, panChannel, Math.min(samples, 128));
-                float usableH = Math.max(1f, laneH - LANE_PAD_Y * 2f);
+                float padY = lanePadY();
+                float usableH = Math.max(1f, laneH - padY * 2f);
                 float dv = (dy / usableH) * (cur.max - cur.min);
                 customRanges.put(panChannel, new Range(cur.min + dv, cur.max + dv));
             }
@@ -695,8 +866,9 @@ public final class CameraGraphEditor {
             CameraCurveChannels ch = activeChannels.get(lane);
             float laneTop = curveY + lane * laneH;
             Range cur = resolveRange(sampler, keys, ch, Math.min(samples, 128));
-            float usableH = Math.max(1f, laneH - LANE_PAD_Y * 2f);
-            float normY = Math.clamp((mouseY - laneTop - LANE_PAD_Y) / usableH, 0f, 1f);
+            float padY = lanePadY();
+            float usableH = Math.max(1f, laneH - padY * 2f);
+            float normY = Math.clamp((mouseY - laneTop - padY) / usableH, 0f, 1f);
             float anchorVal = cur.max - normY * (cur.max - cur.min);
             Range zoomed = zoomRange(cur, anchorVal, zoomFactor);
             customRanges.put(ch, zoomed);
@@ -765,6 +937,14 @@ public final class CameraGraphEditor {
                     history.executeCommand(new ApplyCameraKeyframeEasingCommand(model, keys, targets, preset));
                 }
             }
+            ImGui.separator();
+            if (ImGui.menuItem(Icons.DELETE + " " + DirectorI18n.translate("gui.director.camera.graph.delete_selected_menu", targets.size()) + "##deleteKeys")) {
+                selectedKeys.removeAll(targets);
+                if (selectedKeys.isEmpty()) selectedChannel = null;
+                removeBatch(history, model, track, targets);
+                syncSelectionToModel(model);
+                clearSamplerCache();
+            }
         } finally {
             ImGui.endPopup();
         }
@@ -797,7 +977,7 @@ public final class CameraGraphEditor {
         }
     }
 
-    private void drawLane(ImDrawList draw, GraphSampler sampler, List<CameraKeyframe> keys,
+    private void drawLane(ImDrawList draw, TimelineTrack track, GraphSampler sampler, List<CameraKeyframe> keys,
                           CameraCurveChannels channel, float plotX, float gutterW, float curveX, float y,
                           float w, float h, float playhead, int samples) {
         Range range = resolveRange(sampler, keys, channel, Math.min(samples, 128));
@@ -807,9 +987,13 @@ public final class CameraGraphEditor {
         // 1. 纵向数值网格与左侧纵轴刻度
         drawValueGrid(draw, plotX, gutterW, curveX, y, w, h, range);
 
-        // 2. 自适应采样平滑曲线（按 CustomPathClip 区间分段绘制，片段空档不错误连线）
+        // 2. 自适应采样平滑曲线（按 CustomPathClip 区间分段绘制，片段空档叠加暗色遮罩且不连线）
         draw.pushClipRect(curveX, y, curveX + w, y + h, true);
         try {
+        if (sampler.hasGapShading()) {
+            drawGapShading(draw, sampler, curveX, y, w, h);
+        }
+        float strokeW = UITheme.scaled(locked ? 1.25f : 1.75f);
         boolean prevValid = sampler.hasActiveCurveAt(viewStart);
         float previousX = curveX;
         float previousY = prevValid ? toY(y, h, range, valueAt(sampler, channel, viewStart)) : 0f;
@@ -820,7 +1004,7 @@ public final class CameraGraphEditor {
             if (curValid) {
                 float py = toY(y, h, range, valueAt(sampler, channel, t));
                 if (prevValid) {
-                    draw.addLine(previousX, previousY, px, py, chColor, locked ? 1.25f : 1.75f);
+                    draw.addLine(previousX, previousY, px, py, chColor, strokeW);
                 }
                 previousX = px;
                 previousY = py;
@@ -828,7 +1012,7 @@ public final class CameraGraphEditor {
             prevValid = curValid;
         }
 
-        // 3. 关键帧与按需显示的贝塞尔手柄
+        // 3. 关键帧与按需显示的贝塞尔手柄（与拾取条件一致，且不跨片段连线）
         for (int i = 0; i < keys.size(); i++) {
             CameraKeyframe key = keys.get(i);
             float kx = toX(curveX, w, key.getTime());
@@ -840,10 +1024,10 @@ public final class CameraGraphEditor {
             boolean isHoveredKey = !locked && hoveredTarget != null && hoveredTarget.key == key
                     && hoveredTarget.drag == Drag.VALUE && hoveredChannel == channel;
             boolean showHandles = !locked && position(channel) && manual(key)
-                    && (isSelected || dragKey == key || (hoveredTarget != null && hoveredTarget.key == key && hoveredChannel == channel));
+                    && (isSelected || dragKey == key);
 
             if (showHandles) {
-                if (i > 0) {
+                if (i > 0 && sameSegment(track, keys.get(i - 1), key)) {
                     boolean hHover = hoveredTarget != null && hoveredTarget.key == key
                             && hoveredTarget.drag == Drag.IN && hoveredChannel == channel;
                     boolean hDrag = drag == Drag.IN && dragKey == key && dragChannel == channel;
@@ -851,7 +1035,7 @@ public final class CameraGraphEditor {
                             lerp(keys.get(i - 1).getTime(), key.getTime(), 2f / 3f),
                             handleComponent(key, channel, false), hHover, hDrag);
                 }
-                if (i + 1 < keys.size()) {
+                if (i + 1 < keys.size() && sameSegment(track, key, keys.get(i + 1))) {
                     boolean hHover = hoveredTarget != null && hoveredTarget.key == key
                             && hoveredTarget.drag == Drag.OUT && hoveredChannel == channel;
                     boolean hDrag = drag == Drag.OUT && dragKey == key && dragChannel == channel;
@@ -879,14 +1063,17 @@ public final class CameraGraphEditor {
             }
         }
 
-        // 4. 播放头竖线与曲线交点标记
-        float playValue = valueAt(sampler, channel, playhead);
+        // 4. 播放头竖线与曲线交点标记（空档区不误画 0 点，徽章显示 --）
+        boolean playheadValid = sampler.hasActiveCurveAt(playhead);
+        float playValue = playheadValid ? valueAt(sampler, channel, playhead) : Float.NaN;
         if (playhead >= viewStart && playhead <= viewStart + viewSpan) {
             float playX = toX(curveX, w, playhead);
-            float playY = toY(y, h, range, playValue);
             draw.addLine(playX, y, playX, y + h, COL_PLAYHEAD, 1f);
-            draw.addCircleFilled(playX, playY, UITheme.scaled(3.2f), chColor);
-            draw.addCircle(playX, playY, UITheme.scaled(3.6f), COL_WHITE, 0, UITheme.scaled(1.1f));
+            if (playheadValid) {
+                float playY = toY(y, h, range, playValue);
+                draw.addCircleFilled(playX, playY, UITheme.scaled(3.2f), chColor);
+                draw.addCircle(playX, playY, UITheme.scaled(3.6f), COL_WHITE, 0, UITheme.scaled(1.1f));
+            }
         }
 
         // 5. 通道名与当前播放头数值徽章（锁定时附加锁标识）
@@ -894,6 +1081,33 @@ public final class CameraGraphEditor {
         drawChannelBadge(draw, curveX, y, chColor, badgeLabel, playValue);
         } finally {
             draw.popClipRect();
+        }
+    }
+
+    private void drawGapShading(ImDrawList draw, GraphSampler sampler, float curveX, float y, float w, float h) {
+        float viewEnd = viewStart + viewSpan;
+        float cursorT = viewStart;
+        int count = sampler.mergedIntervalCount();
+        for (int i = 0; i < count; i++) {
+            float segStart = sampler.mergedStart(i);
+            float segEnd = sampler.mergedEnd(i);
+            if (segEnd <= viewStart) continue;
+            if (segStart >= viewEnd) break;
+            if (segStart > cursorT) {
+                float gx1 = toX(curveX, w, cursorT);
+                float gx2 = toX(curveX, w, segStart);
+                if (gx2 > gx1 + 0.5f) {
+                    draw.addRectFilled(gx1, y, gx2, y + h, COL_BG_GAP);
+                }
+            }
+            cursorT = Math.max(cursorT, segEnd);
+        }
+        if (cursorT < viewEnd) {
+            float gx1 = toX(curveX, w, cursorT);
+            float gx2 = curveX + w;
+            if (gx2 > gx1 + 0.5f) {
+                draw.addRectFilled(gx1, y, gx2, y + h, COL_BG_GAP);
+            }
         }
     }
 
@@ -908,7 +1122,7 @@ public final class CameraGraphEditor {
         }
 
         float lineHeight = ImGui.getTextLineHeight();
-        if (h < 46f) {
+        if (h < UITheme.scaled(46f)) {
             float midVal = (range.min + range.max) * 0.5f;
             float midY = toY(y, h, range, midVal);
             draw.addLine(curveX, midY, curveX + w, midY, COL_GRID_MINOR, 1f);
@@ -919,12 +1133,13 @@ public final class CameraGraphEditor {
             return;
         }
 
-        int targetDivisions = h >= 96f ? 4 : 2;
+        int targetDivisions = h >= UITheme.scaled(96f) ? 4 : 2;
         float step = chooseNiceStep(span, targetDivisions);
         if (step <= 0f || !Float.isFinite(step)) return;
 
         float firstTick = (float) Math.ceil(range.min / step) * step;
         float lastLabelBottom = y - 100f;
+        float minGap = UITheme.scaled(2f);
         for (float val = firstTick; val <= range.max + step * 0.01f; val += step) {
             float ty = toY(y, h, range, val);
             if (ty < y + 1f || ty > y + h - 1f) continue;
@@ -935,7 +1150,7 @@ public final class CameraGraphEditor {
             }
             if (gutterW > 0f) {
                 float textY = Math.clamp(ty - lineHeight * 0.5f, y + 1f, y + h - lineHeight - 1f);
-                if (textY >= lastLabelBottom + 2f || Math.abs(textY - lastLabelBottom) > lineHeight) {
+                if (textY >= lastLabelBottom + minGap || Math.abs(textY - lastLabelBottom) > lineHeight) {
                     drawAxisTickText(draw, plotX, gutterW, textY, formatAxisValue(isZero ? 0f : val, step));
                     lastLabelBottom = textY + lineHeight;
                 }
@@ -945,13 +1160,13 @@ public final class CameraGraphEditor {
 
     private static void drawAxisTickText(ImDrawList draw, float plotX, float gutterW, float textY, String text) {
         ImVec2 size = ImGui.calcTextSize(text);
-        float textX = Math.max(plotX + 2f, plotX + gutterW - size.x - 5f);
+        float textX = Math.max(plotX + UITheme.scaled(2f), plotX + gutterW - size.x - UITheme.scaled(5f));
         draw.addText(textX, textY, COL_TEXT_TICK, text);
     }
 
     private static void drawChannelBadge(ImDrawList draw, float curveX, float y,
                                          int chColor, String label, float playValue) {
-        String valueText = formatReadoutValue(playValue);
+        String valueText = Float.isFinite(playValue) ? formatReadoutValue(playValue) : "--";
         String combined = label + "  " + valueText;
         ImVec2 labelSize = ImGui.calcTextSize(label);
         ImVec2 totalSize = ImGui.calcTextSize(combined);
@@ -1004,6 +1219,9 @@ public final class CameraGraphEditor {
         String text = (kind == Drag.VALUE && selectedKeys.size() > 1)
                 ? String.format(Locale.ROOT, "%s  Δ %+.2f", tag, delta)
                 : String.format(Locale.ROOT, "%s  T %.2fs / V %s", tag, key.getTime(), formatReadoutValue(value));
+        if (ImGui.getIO().getKeyAlt()) {
+            text = text + "  [" + DirectorI18n.translate("gui.director.camera.graph.fine_tune_tag") + "]";
+        }
         ImVec2 textSize = ImGui.calcTextSize(text);
 
         float accentW = UITheme.scaled(3f);
@@ -1037,7 +1255,7 @@ public final class CameraGraphEditor {
         if (drag == Drag.MARQUEE && ImGui.isMouseDown(ImGuiMouseButton.Left)) {
             marqueeCurX = mouseX;
             marqueeCurY = mouseY;
-            if (!marqueeActive && Math.hypot(marqueeCurX - marqueeStartX, marqueeCurY - marqueeStartY) >= MARQUEE_THRESHOLD_PX) {
+            if (!marqueeActive && Math.hypot(marqueeCurX - marqueeStartX, marqueeCurY - marqueeStartY) >= UITheme.scaled(MARQUEE_THRESHOLD_PX)) {
                 marqueeActive = true;
             }
             return;
@@ -1047,10 +1265,15 @@ public final class CameraGraphEditor {
                 && dragChannel != null && ImGui.isMouseDown(ImGuiMouseButton.Left)) {
             int dragLane = activeChannels.indexOf(dragChannel);
             if (dragLane < 0) return;
-            float dragTop = y + dragLane * laneH;
             Range dragRange = resolveRange(sampler, keys, dragChannel, Math.min(samples, 128));
-            float usableH = Math.max(1f, laneH - LANE_PAD_Y * 2f);
-            dragValue = dragRange.max - ((mouseY - dragTop - LANE_PAD_Y) / usableH) * (dragRange.max - dragRange.min);
+            float padY = lanePadY();
+            float usableH = Math.max(1f, laneH - padY * 2f);
+            float dy = mouseY - dragLastMouseY;
+            dragLastMouseY = mouseY;
+            if (Math.abs(dy) > 1e-4f) {
+                float scale = ImGui.getIO().getKeyAlt() ? 0.1f : 1.0f;
+                dragValue -= (dy / usableH) * (dragRange.max - dragRange.min) * scale;
+            }
             return;
         }
 
@@ -1072,7 +1295,7 @@ public final class CameraGraphEditor {
         boolean channelLocked = lockedChannels.contains(channel);
         float top = y + lane * laneH;
         Range range = resolveRange(sampler, keys, channel, Math.min(samples, 128));
-        Target target = channelLocked ? null : pick(keys, channel, x, top, w, laneH, range, mouseX, mouseY);
+        Target target = channelLocked ? null : pick(track, keys, channel, x, top, w, laneH, range, mouseX, mouseY);
         hoveredTarget = target;
         hoveredChannel = target != null ? channel : null;
 
@@ -1144,8 +1367,10 @@ public final class CameraGraphEditor {
         drag = target.drag;
         dragKey = target.key;
         dragChannel = channel;
+        dragLockedRange = range;
         dragStartValue = target.value;
         dragValue = target.value;
+        dragLastMouseY = mouseY;
     }
 
     private void finishMarqueeSelection(TimelineModel model, GraphSampler sampler, List<CameraKeyframe> keys,
@@ -1205,6 +1430,7 @@ public final class CameraGraphEditor {
         drag = Drag.NONE;
         dragKey = null;
         dragChannel = null;
+        dragLockedRange = null;
         if (VideoExportManager.getInstance().isExporting()) return;
         if (key == null || channel == null || kind == Drag.NONE || !Float.isFinite(value)) return;
         TimelineTrack track = ownerTrack(model, key);
@@ -1238,7 +1464,7 @@ public final class CameraGraphEditor {
         history.executeCommand(new ChangeBezierHandleCommand(model, track, key, in, out));
     }
 
-    private Target pick(List<CameraKeyframe> keys, CameraCurveChannels channel, float x, float y, float w, float h,
+    private Target pick(TimelineTrack track, List<CameraKeyframe> keys, CameraCurveChannels channel, float x, float y, float w, float h,
                         Range range, float mouseX, float mouseY) {
         Target best = null;
         double bestDistance = UITheme.scaled(9.0f);
@@ -1254,7 +1480,7 @@ public final class CameraGraphEditor {
                     && (selectedKeys.contains(key) || key == dragKey);
             if (!handlesVisible) continue;
 
-            if (i > 0) {
+            if (i > 0 && sameSegment(track, keys.get(i - 1), key)) {
                 float time = lerp(keys.get(i - 1).getTime(), key.getTime(), 2f / 3f);
                 float value = handleComponent(key, channel, false);
                 double handleDistance = Math.hypot(mouseX - toX(x, w, time), mouseY - toY(y, h, range, value));
@@ -1263,7 +1489,7 @@ public final class CameraGraphEditor {
                     bestDistance = handleDistance;
                 }
             }
-            if (i + 1 < keys.size()) {
+            if (i + 1 < keys.size() && sameSegment(track, key, keys.get(i + 1))) {
                 float time = lerp(key.getTime(), keys.get(i + 1).getTime(), 1f / 3f);
                 float value = handleComponent(key, channel, true);
                 double handleDistance = Math.hypot(mouseX - toX(x, w, time), mouseY - toY(y, h, range, value));
@@ -1282,7 +1508,8 @@ public final class CameraGraphEditor {
         CustomPathClip path = track.findCustomPathClipAt(time);
         boolean trackHasCustomClips = track.getCameraPathClips().stream().anyMatch(c -> c instanceof CustomPathClip);
         if (path == null && trackHasCustomClips) {
-            // 现代工作流：轨道已有 Custom 片段时，在空档双击不静默创建孤立的轨道级自动化关键帧
+            // 现代工作流：轨道已有 Custom 片段时，在空档双击不静默创建孤立的轨道级自动化关键帧，并给出提示
+            gapHintUntilNanos = System.nanoTime() + 3_000_000_000L;
             return;
         }
         CameraKeyframe key = new CameraKeyframe(String.format(Locale.ROOT, "KF %.2f", time), time);
@@ -1333,7 +1560,7 @@ public final class CameraGraphEditor {
             }
             @Override
             public String getDescription() {
-                return String.format(Locale.ROOT, "Delete %d camera keyframes", applied.size());
+                return DirectorI18n.translate("gui.director.camera.graph.delete_batch_desc", applied.size());
             }
         });
     }
@@ -1361,7 +1588,19 @@ public final class CameraGraphEditor {
     }
 
     private float handleComponent(CameraKeyframe key, CameraCurveChannels channel, boolean out) {
-        if (dragKey == key && dragChannel == channel && ((out && drag == Drag.OUT) || (!out && drag == Drag.IN))) return dragValue;
+        if (dragKey == key && (drag == Drag.IN || drag == Drag.OUT)) {
+            boolean draggingThisSide = (out && drag == Drag.OUT) || (!out && drag == Drag.IN);
+            if (dragChannel == channel) {
+                if (draggingThisSide) {
+                    return dragValue;
+                }
+                if (key.getHandleMode() == CameraKeyframe.HandleMode.ALIGNED) {
+                    return 2f * channel.read(key) - dragValue;
+                }
+            } else if (!draggingThisSide && key.getHandleMode() == CameraKeyframe.HandleMode.ALIGNED) {
+                return channel.read(key) - component(drag == Drag.OUT ? key.getBezierOutHandle() : key.getBezierInHandle(), channel);
+            }
+        }
         return channel.read(key) + component(out ? key.getBezierOutHandle() : key.getBezierInHandle(), channel);
     }
 
@@ -1370,6 +1609,10 @@ public final class CameraGraphEditor {
 
     private Range resolveRange(GraphSampler sampler, List<CameraKeyframe> keys,
                                CameraCurveChannels channel, int rangeSamples) {
+        if ((drag == Drag.VALUE || drag == Drag.IN || drag == Drag.OUT)
+                && dragChannel == channel && dragLockedRange != null) {
+            return dragLockedRange;
+        }
         Range manual = customRanges.get(channel);
         if (manual != null && Float.isFinite(manual.min) && Float.isFinite(manual.max) && manual.max - manual.min > 1e-5f) {
             return manual;
@@ -1502,9 +1745,19 @@ public final class CameraGraphEditor {
         return x + w * ((time - viewStart) / viewSpan);
     }
 
+    private static float lanePadY() {
+        return UITheme.scaled(LANE_PAD_Y);
+    }
+
+    private static boolean sameSegment(TimelineTrack track, CameraKeyframe a, CameraKeyframe b) {
+        if (track == null || a == null || b == null) return false;
+        return track.findCustomPathClipForKeyframe(a) == track.findCustomPathClipForKeyframe(b);
+    }
+
     private static float toY(float y, float h, Range range, float value) {
-        float usable = Math.max(1f, h - LANE_PAD_Y * 2f);
-        return y + (1f - (value - range.min) / (range.max - range.min)) * usable + LANE_PAD_Y;
+        float padY = lanePadY();
+        float usable = Math.max(1f, h - padY * 2f);
+        return y + (1f - (value - range.min) / (range.max - range.min)) * usable + padY;
     }
 
     private static float lerp(float a, float b, float t) { return a + (b - a) * t; }
