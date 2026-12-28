@@ -407,6 +407,9 @@ public final class CameraPathRenderer {
         // 6. 选中任意 PathClip 且播放头不在其区间内时，在片段起点绘制实时 3D 视锥体（调整 FOV 实时可见）
         renderSelectedPathClipFrustum(consumers, matrix, cameraPos, currentTimeSeconds, overlayTrack);
 
+        // 7. Phase 2.9-C.3: 自定义摄像机观察目标辅助标记、视线与世界拾取悬停预览
+        renderCustomLookAtOverlay(consumers, matrix, cameraPos, currentTimeSeconds, overlayTrack);
+
         matrices.pop();
     }
 
@@ -620,6 +623,93 @@ public final class CameraPathRenderer {
         lineVertexPair(consumer, matrix, cameraPos, pt.add(-s, 0, 0), pt.add(s, 0, 0), r, g, b, a);
         lineVertexPair(consumer, matrix, cameraPos, pt.add(0, -s, 0), pt.add(0, s, 0), r, g, b, a);
         lineVertexPair(consumer, matrix, cameraPos, pt.add(0, 0, -s), pt.add(0, 0, s), r, g, b, a);
+    }
+
+    // ============ Phase 2.9-C.3: 自定义摄像机观察目标与世界拾取辅助 ============
+
+    private void renderCustomLookAtOverlay(VertexConsumerProvider consumers, Matrix4f matrix, Vec3d cameraPos,
+                                           float currentTimeSeconds, TimelineTrack overlayTrack) {
+        VertexConsumer consumer = consumers.getBuffer(RenderLayers.getGizmoLinesVisible());
+
+        // 1. 世界拾取悬停落点预览（高亮橙色十字）
+        var picker = com.director.ui.camera.path.CameraLookAtTargetPicker.getInstance();
+        Vec3d hover = picker.getHoverPreviewPoint();
+        if (hover != null) {
+            renderHandleCross(consumer, matrix, cameraPos, hover, 0.35, 1.0f, 0.62f, 0.12f, 0.95f);
+        }
+
+        if (overlayTrack == null) {
+            return;
+        }
+
+        // 2. 仅针对当前正在编辑的 CustomPathClip 绘制观察目标与视线（不默认显示全部轨道）
+        com.director.timeline.model.camera.path.CustomPathClip selectedCustom = resolveSelectedCustomClip(overlayTrack);
+        if (selectedCustom == null) {
+            return;
+        }
+
+        var mode = selectedCustom.getOrientationMode();
+        Vec3d targetPos = null;
+        if (mode == com.director.timeline.model.camera.path.CustomPathClip.OrientationMode.LOOK_AT_POSITION) {
+            targetPos = selectedCustom.getLookAtPosition();
+        } else if (mode == com.director.timeline.model.camera.path.CustomPathClip.OrientationMode.LOOK_AT_ACTOR
+                && selectedCustom.hasLookAtTarget()) {
+            targetPos = resolveOverlayActorTarget(selectedCustom, currentTimeSeconds);
+        }
+        if (targetPos == null || !Double.isFinite(targetPos.lengthSquared())) {
+            return;
+        }
+
+        // 目标点标记（橙色三维十字）
+        renderHandleCross(consumer, matrix, cameraPos, targetPos, 0.30, 1.0f, 0.60f, 0.15f, 0.95f);
+
+        // 从当前时间对应采样点（或片段起点）连一条观察辅助线至目标点
+        float sampleT = selectedCustom.isActiveAt(currentTimeSeconds)
+                ? currentTimeSeconds
+                : selectedCustom.getStartTime();
+        CameraSample camSample = selectedCustom.sampleCamera(sampleT, overlayTrack.getCameraDefaultInterpolation(), targetPos);
+        if (camSample != null && camSample.position() != null) {
+            lineVertexPair(consumer, matrix, cameraPos, camSample.position(), targetPos,
+                    0.30f, 0.92f, 0.55f, 0.85f);
+        }
+    }
+
+    private static com.director.timeline.model.camera.path.CustomPathClip resolveSelectedCustomClip(TimelineTrack track) {
+        Object sel = com.director.ui.properties.PropertyContextService.get().getContextTarget();
+        if (sel instanceof com.director.timeline.model.camera.path.CustomPathClip custom
+                && track.getCameraPathClips().contains(custom)) {
+            return custom;
+        }
+        if (sel instanceof CameraKeyframe kf) {
+            return track.findCustomPathClipForKeyframe(kf);
+        }
+        return null;
+    }
+
+    private static Vec3d resolveOverlayActorTarget(com.director.timeline.model.camera.path.CustomPathClip clip, float time) {
+        Vec3d base = null;
+        if (clip.getLookAtGroupId() != null) {
+            var grpOpt = com.director.actor.ActorRegistryManager.getInstance().getGroup(clip.getLookAtGroupId());
+            if (grpOpt.isPresent()) {
+                double sx = 0, sy = 0, sz = 0;
+                int count = 0;
+                for (var id : grpOpt.get().getActorIds()) {
+                    var target = com.director.actor.runtime.ActorRuntimeController.getInstance().sampleCameraTarget(id, time);
+                    Vec3d p = target != null ? target.eyes() : null;
+                    if (p != null && Double.isFinite(p.lengthSquared())) {
+                        sx += p.x; sy += p.y; sz += p.z; count++;
+                    }
+                }
+                if (count > 0) base = new Vec3d(sx / count, sy / count, sz / count);
+            }
+        } else if (clip.getLookAtActorId() != null) {
+            var target = com.director.actor.runtime.ActorRuntimeController.getInstance()
+                    .sampleCameraTarget(clip.getLookAtActorId(), time);
+            base = target != null ? target.eyes() : null;
+        }
+        if (base == null) return null;
+        float yOff = clip.getLookAtTargetHeightOffset();
+        return Math.abs(yOff) > 1e-5f ? new Vec3d(base.x, base.y + yOff, base.z) : base;
     }
 
     private void lineVertexPair(VertexConsumer consumer,

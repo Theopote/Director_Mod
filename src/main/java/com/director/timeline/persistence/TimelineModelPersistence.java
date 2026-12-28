@@ -572,6 +572,11 @@ public class TimelineModelPersistence {
 
     public static final class PathClipDTO {
         public String customSpeedMode;
+        public String customOrientationMode;
+        public String customHorizonMode;
+        public Float customPathLookAhead;
+        public Vec3DTO customLookAtPosition;
+        public Float customLookAtTargetHeightOffset;
         public String recordedData;
         public Float recordedIn, recordedOut, stabilization;
         public boolean reverseTake, fixedTakeFov;
@@ -1006,6 +1011,13 @@ public class TimelineModelPersistence {
                 switch (pathClip) {
                     case com.director.timeline.model.camera.path.CustomPathClip custom -> {
                         pathClipDTO.customSpeedMode = custom.getSpeedMode().name();
+                        pathClipDTO.customOrientationMode = custom.getOrientationMode().name();
+                        pathClipDTO.customHorizonMode = custom.getHorizonMode().name();
+                        pathClipDTO.customPathLookAhead = custom.getPathLookAheadSeconds();
+                        if (custom.getLookAtPosition() != null) {
+                            pathClipDTO.customLookAtPosition = Vec3DTO.fromVec3d(custom.getLookAtPosition());
+                        }
+                        pathClipDTO.customLookAtTargetHeightOffset = custom.getLookAtTargetHeightOffset();
                         for (CameraKeyframe keyframe : custom.getKeyframes()) {
                             if (keyframe == null) continue;
                             pathClipDTO.cameraKeyframes.add(toCameraKeyframeDTO(keyframe));
@@ -1654,6 +1666,26 @@ public class TimelineModelPersistence {
                                 if (pathClipDTO.customSpeedMode != null) {
                                     ParseUtils.setEnumIfValid(pathClipDTO.customSpeedMode,
                                             CustomPathClip.SpeedMode.class, "CustomSpeedMode", custom::setSpeedMode);
+                                }
+                                if (pathClipDTO.customOrientationMode != null) {
+                                    ParseUtils.setEnumIfValid(pathClipDTO.customOrientationMode,
+                                            CustomPathClip.OrientationMode.class, "CustomOrientationMode", custom::setOrientationMode);
+                                } else if (pathClipDTO.lookAtActorId != null || pathClipDTO.lookAtGroupId != null) {
+                                    // 旧工程迁移：已绑定演员/组但无 orientationMode 时自动映射为 LOOK_AT_ACTOR
+                                    custom.setOrientationMode(CustomPathClip.OrientationMode.LOOK_AT_ACTOR);
+                                }
+                                if (pathClipDTO.customHorizonMode != null) {
+                                    ParseUtils.setEnumIfValid(pathClipDTO.customHorizonMode,
+                                            CustomPathClip.HorizonMode.class, "CustomHorizonMode", custom::setHorizonMode);
+                                }
+                                if (pathClipDTO.customPathLookAhead != null && Float.isFinite(pathClipDTO.customPathLookAhead)) {
+                                    custom.setPathLookAheadSeconds(pathClipDTO.customPathLookAhead);
+                                }
+                                if (pathClipDTO.customLookAtPosition != null) {
+                                    custom.setLookAtPosition(pathClipDTO.customLookAtPosition.toVec3d());
+                                }
+                                if (pathClipDTO.customLookAtTargetHeightOffset != null && Float.isFinite(pathClipDTO.customLookAtTargetHeightOffset)) {
+                                    custom.setLookAtTargetHeightOffset(pathClipDTO.customLookAtTargetHeightOffset);
                                 }
                                 if (pathClipDTO.cameraKeyframes != null) {
                                     for (AutomationKeyframeDTO keyframeDTO : pathClipDTO.cameraKeyframes) {

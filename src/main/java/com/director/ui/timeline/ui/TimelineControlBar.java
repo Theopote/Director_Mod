@@ -309,6 +309,34 @@ public class TimelineControlBar {
                     ImGui.setTooltip(tip);
                 }
 
+                // Phase 2.9-C.3: 构图辅助线快速切换（编辑器显示偏好，不产生工程 Dirty，绝不进入导出视频）
+                ImGui.sameLine();
+                var guideMode = com.director.client.renderer.CameraHudOverlayRenderer.getCompositionGuideMode();
+                boolean guideActive = guideMode != com.director.client.renderer.CameraHudOverlayRenderer.CompositionGuideMode.OFF;
+                if (guideActive) {
+                    float[] guideCol = UITheme.toFloatArrayPublic(UITheme.DarkTheme.TAB_ACTIVE);
+                    ImGui.pushStyleColor(ImGuiCol.Button, guideCol[0], guideCol[1], guideCol[2], 0.80f);
+                    ImGui.pushStyleColor(ImGuiCol.ButtonHovered, guideCol[0], guideCol[1], guideCol[2], 1.0f);
+                }
+                try {
+                    String guideKey = switch (guideMode) {
+                        case OFF -> "gui.director.timeline.composition_guide.off";
+                        case RULE_OF_THIRDS -> "gui.director.timeline.composition_guide.thirds";
+                        case CENTER_LINES -> "gui.director.timeline.composition_guide.center";
+                        case SAFE_FRAME -> "gui.director.timeline.composition_guide.safe";
+                    };
+                    if (ImGui.button(tr(guideKey) + "##compositionGuideBtn", 0, UITheme.Spacing.BUTTON_HEIGHT)) {
+                        com.director.client.renderer.CameraHudOverlayRenderer.cycleCompositionGuideMode();
+                    }
+                } finally {
+                    if (guideActive) {
+                        ImGui.popStyleColor(2);
+                    }
+                }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip(tr("gui.director.timeline.composition_guide.tooltip"));
+                }
+
                 ImGui.sameLine();
                 ImGui.alignTextToFramePadding();
                 ImGui.text(tr(DirectorLang.Timeline.TIME_LABEL));

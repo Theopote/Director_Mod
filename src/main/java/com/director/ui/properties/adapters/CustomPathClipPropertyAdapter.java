@@ -46,6 +46,7 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
     public boolean renderProperties(CustomPathClip clip) {
         if (clip == null) {
             ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Custom.NO_CLIP));
+            com.director.ui.camera.path.CameraLookAtTargetPicker.getInstance().cancel();
             lastClip = null;
             basicState.reset();
             undoBefore = null;
@@ -53,6 +54,9 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
         }
 
         if (clip != lastClip) {
+            if (com.director.ui.camera.path.CameraLookAtTargetPicker.getInstance().isPicking()) {
+                com.director.ui.camera.path.CameraLookAtTargetPicker.getInstance().cancel();
+            }
             basicState.reset();
             undoBefore = null;
             redistributeErrorKey = null;
@@ -61,6 +65,9 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
 
         var ownerTrack = CameraInspectorSupport.findOwnerTrack(clip);
         boolean disabled = CameraInspectorSupport.isEditingDisabled(ownerTrack);
+        if (disabled && com.director.ui.camera.path.CameraLookAtTargetPicker.getInstance().isPickingFor(clip)) {
+            com.director.ui.camera.path.CameraLookAtTargetPicker.getInstance().cancel();
+        }
         var frameBefore = CameraInspectorSupport.PathClipSnapshot.capture(clip);
 
         editingThisFrame = false;
@@ -79,6 +86,8 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
             modified |= basicRes.committed();
 
             modified |= renderMotionControlSection(clip, ownerTrack);
+            modified |= renderOrientationSection(clip);
+            modified |= renderLookAtTargetSection(clip, ownerTrack);
         } finally {
             ImGui.endDisabled();
         }
@@ -95,12 +104,6 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
 
         ImGui.beginDisabled(disabled);
         try {
-            if (Card.begin("camera.custom.target_section",
-                    CameraPropertyAdapterI18n.tr("gui.director.camera.look_at_actor"), false)) {
-                modified |= CameraLookAtActorProperty.render(clip);
-            }
-            Card.end();
-
             var fovRes = CameraInspectorSupport.renderPathClipFovCard(clip, "camera.custom.fov_section");
             editingThisFrame |= fovRes.editing();
             modified |= fovRes.committed();
@@ -183,6 +186,194 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
             }
             if (redistributeErrorKey != null) {
                 InlineNotice.draw(InlineNotice.Level.WARNING, CameraPropertyAdapterI18n.tr(redistributeErrorKey));
+            }
+        }
+        Card.end();
+        return modified;
+    }
+
+    private boolean renderOrientationSection(CustomPathClip clip) {
+        boolean modified = false;
+        if (Card.begin("camera.custom.orientation_section",
+                CameraPropertyAdapterI18n.tr("gui.director.camera.custom.orientation_section"), true)) {
+            CustomPathClip.OrientationMode curMode = clip.getOrientationMode();
+            String[] modeLabels = {
+                    CameraPropertyAdapterI18n.tr("gui.director.camera.custom.orientation.keyframed"),
+                    CameraPropertyAdapterI18n.tr("gui.director.camera.custom.orientation.along_path"),
+                    CameraPropertyAdapterI18n.tr("gui.director.camera.custom.orientation.look_at_position"),
+                    CameraPropertyAdapterI18n.tr("gui.director.camera.custom.orientation.look_at_actor")
+            };
+            PropertyRow.field(CameraPropertyAdapterI18n.tr("gui.director.camera.custom.orientation_mode"));
+            if (ImGui.beginCombo("##custom_orientation_mode", modeLabels[curMode.ordinal()])) {
+                try {
+                    for (var mode : CustomPathClip.OrientationMode.values()) {
+                        if (ImGui.selectable(modeLabels[mode.ordinal()], curMode == mode) && curMode != mode) {
+                            if (mode != CustomPathClip.OrientationMode.LOOK_AT_POSITION
+                                    && com.director.ui.camera.path.CameraLookAtTargetPicker.getInstance().isPickingFor(clip)) {
+                                com.director.ui.camera.path.CameraLookAtTargetPicker.getInstance().cancel();
+                            }
+                            clip.setOrientationMode(mode);
+                            modified = true;
+                        }
+                    }
+                } finally {
+                    ImGui.endCombo();
+                }
+            }
+            if (ImGui.isItemHovered()) {
+                ImGui.setTooltip(CameraPropertyAdapterI18n.tr("gui.director.camera.custom.orientation_mode_tooltip"));
+            }
+
+            if (curMode == CustomPathClip.OrientationMode.ALONG_PATH) {
+                float[] lookAhead = { clip.getPathLookAheadSeconds() };
+                PropertyRow.field(CameraPropertyAdapterI18n.tr("gui.director.camera.custom.look_ahead"));
+                if (ImGui.sliderFloat("##custom_look_ahead", lookAhead, 0.0f, 3.0f, "%.2f s")) {
+                    clip.setPathLookAheadSeconds(lookAhead[0]);
+                    editingThisFrame = true;
+                }
+                if (ImGui.isItemDeactivatedAfterEdit()) {
+                    modified = true;
+                }
+                if (ImGui.isItemClicked(1)) {
+                    if (Math.abs(clip.getPathLookAheadSeconds()) > 1e-5f) {
+                        clip.setPathLookAheadSeconds(0.0f);
+                        modified = true;
+                    }
+                }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip(CameraPropertyAdapterI18n.tr("gui.director.camera.custom.look_ahead_tooltip"));
+                }
+            }
+
+            CustomPathClip.HorizonMode curHorizon = clip.getHorizonMode();
+            String[] horizonLabels = {
+                    CameraPropertyAdapterI18n.tr("gui.director.camera.custom.horizon.keyframed_roll"),
+                    CameraPropertyAdapterI18n.tr("gui.director.camera.custom.horizon.level")
+            };
+            PropertyRow.field(CameraPropertyAdapterI18n.tr("gui.director.camera.custom.horizon_mode"));
+            if (ImGui.beginCombo("##custom_horizon_mode", horizonLabels[curHorizon.ordinal()])) {
+                try {
+                    for (var h : CustomPathClip.HorizonMode.values()) {
+                        if (ImGui.selectable(horizonLabels[h.ordinal()], curHorizon == h) && curHorizon != h) {
+                            clip.setHorizonMode(h);
+                            modified = true;
+                        }
+                    }
+                } finally {
+                    ImGui.endCombo();
+                }
+            }
+            if (ImGui.isItemHovered()) {
+                ImGui.setTooltip(CameraPropertyAdapterI18n.tr("gui.director.camera.custom.horizon_mode_tooltip"));
+            }
+        }
+        Card.end();
+        return modified;
+    }
+
+    private boolean renderLookAtTargetSection(CustomPathClip clip, com.director.timeline.model.TimelineTrack ownerTrack) {
+        var mode = clip.getOrientationMode();
+        if (mode != CustomPathClip.OrientationMode.LOOK_AT_POSITION
+                && mode != CustomPathClip.OrientationMode.LOOK_AT_ACTOR) {
+            return false;
+        }
+        boolean modified = false;
+        if (Card.begin("camera.custom.target_section",
+                CameraPropertyAdapterI18n.tr("gui.director.camera.custom.target_section"), true)) {
+            if (mode == CustomPathClip.OrientationMode.LOOK_AT_POSITION) {
+                net.minecraft.util.math.Vec3d pos = clip.getLookAtPosition();
+                float[] coords = pos != null
+                        ? new float[]{ (float) pos.x, (float) pos.y, (float) pos.z }
+                        : new float[]{ 0f, 64f, 0f };
+                PropertyRow.field(CameraPropertyAdapterI18n.tr("gui.director.camera.custom.target_position"));
+                if (ImGui.dragFloat3("##custom_look_at_pos", coords, 0.1f, -30000000f, 30000000f, "%.2f")) {
+                    clip.setLookAtPosition(new net.minecraft.util.math.Vec3d(coords[0], coords[1], coords[2]));
+                    editingThisFrame = true;
+                }
+                if (ImGui.isItemDeactivatedAfterEdit()) {
+                    modified = true;
+                }
+
+                var picker = com.director.ui.camera.path.CameraLookAtTargetPicker.getInstance();
+                boolean picking = picker.isPickingFor(clip);
+                UITheme.spacingSmall();
+                float halfW = Math.max(60f, (ImGui.getContentRegionAvailX() - ImGui.getStyle().getItemSpacingX()) * 0.5f);
+                if (picking) {
+                    float[] activeCol = UITheme.toFloatArrayPublic(UITheme.DarkTheme.TAB_ACTIVE);
+                    ImGui.pushStyleColor(ImGuiCol.Button, activeCol[0], activeCol[1], activeCol[2], 0.85f);
+                    ImGui.pushStyleColor(ImGuiCol.ButtonHovered, activeCol[0], activeCol[1], activeCol[2], 1.0f);
+                }
+                try {
+                    String pickLabel = CameraPropertyAdapterI18n.tr(picking
+                            ? "gui.director.camera.custom.pick_target_cancel"
+                            : "gui.director.camera.custom.pick_target_btn") + "##custom_pick_target";
+                    if (ImGui.button(pickLabel, halfW, UITheme.Spacing.BUTTON_HEIGHT)) {
+                        if (picking) {
+                            picker.cancel();
+                        } else {
+                            picker.beginPick(clip, ownerTrack, picked -> {
+                                net.minecraft.util.math.Vec3d prev = clip.getLookAtPosition();
+                                if (prev != null && prev.squaredDistanceTo(picked) < 1e-8) {
+                                    return;
+                                }
+                                var beforeSnap = CameraInspectorSupport.PathClipSnapshot.capture(clip);
+                                clip.setLookAtPosition(picked);
+                                var afterSnap = CameraInspectorSupport.PathClipSnapshot.capture(clip);
+                                CameraInspectorSupport.recordStateChange(
+                                        CameraPropertyAdapterI18n.tr("gui.director.camera.undo.edit_custom"),
+                                        () -> beforeSnap.restoreTo(clip),
+                                        () -> afterSnap.restoreTo(clip));
+                                TimelineCameraController.getInstance().onKeyframeChanged();
+                            });
+                        }
+                    }
+                } finally {
+                    if (picking) {
+                        ImGui.popStyleColor(2);
+                    }
+                }
+
+                ImGui.sameLine();
+                ImGui.beginDisabled(pos == null);
+                try {
+                    if (ImGui.button(CameraPropertyAdapterI18n.tr("gui.director.camera.custom.clear_target_btn")
+                            + "##custom_clear_target", -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
+                        clip.setLookAtPosition(null);
+                        modified = true;
+                    }
+                } finally {
+                    ImGui.endDisabled();
+                }
+
+                if (picking) {
+                    InlineNotice.draw(InlineNotice.Level.INFO,
+                            CameraPropertyAdapterI18n.tr("gui.director.camera.custom.pick_target_hint"));
+                } else if (pos == null) {
+                    InlineNotice.draw(InlineNotice.Level.INFO,
+                            CameraPropertyAdapterI18n.tr("gui.director.camera.custom.target_unset_hint"));
+                }
+            } else {
+                // LOOK_AT_ACTOR: 复用现有稳定 Actor/Group 绑定与缺失提示，不改变摄像机路径
+                modified |= CameraLookAtActorProperty.render(clip);
+
+                float[] yOff = { clip.getLookAtTargetHeightOffset() };
+                PropertyRow.field(CameraPropertyAdapterI18n.tr("gui.director.camera.custom.target_height_offset"));
+                if (ImGui.sliderFloat("##custom_target_y_offset", yOff, -2.0f, 3.0f, "%.2f m")) {
+                    clip.setLookAtTargetHeightOffset(yOff[0]);
+                    editingThisFrame = true;
+                }
+                if (ImGui.isItemDeactivatedAfterEdit()) {
+                    modified = true;
+                }
+                if (ImGui.isItemClicked(1)) {
+                    if (Math.abs(clip.getLookAtTargetHeightOffset()) > 1e-5f) {
+                        clip.setLookAtTargetHeightOffset(0.0f);
+                        modified = true;
+                    }
+                }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip(CameraPropertyAdapterI18n.tr("gui.director.camera.custom.target_height_offset_tooltip"));
+                }
             }
         }
         Card.end();

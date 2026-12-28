@@ -186,6 +186,122 @@ public final class TimelineCameraPathManager {
         };
     }
 
+    /**
+     * Phase 2.9-C.3: 仅采样空间位置（遵循 TimeEasing 与等弧长设置，不分配旋转/FOV 以外的额外状态）。
+     */
+    public Vec3d samplePositionOnly(float timeSeconds) {
+        if (keyframes.isEmpty()) {
+            return null;
+        }
+        if (keyframes.size() == 1) {
+            return vec(keyframes.getFirst().getPosition());
+        }
+        int nextIndex = findNextKeyframeIndex(timeSeconds);
+        int prevIndex = nextIndex - 1;
+        if (prevIndex < 0) {
+            return vec(keyframes.getFirst().getPosition());
+        }
+        if (nextIndex >= keyframes.size()) {
+            return vec(keyframes.getLast().getPosition());
+        }
+        CameraKeyframe k0 = keyframes.get(prevIndex);
+        CameraKeyframe k1 = keyframes.get(nextIndex);
+        float t0 = k0.getTime();
+        float t1 = k1.getTime();
+        if (t1 <= t0 + 1e-6f) {
+            return vec(k0.getPosition());
+        }
+        float localT = clamp01((timeSeconds - t0) / (t1 - t0));
+        SegmentInterpolation segmentType = resolveSegmentType(k0, k1);
+        if (safeKeyType(k0) == CameraKeyframe.KeyType.HOLD || segmentType == SegmentInterpolation.STEP) {
+            return vec(k0.getPosition());
+        }
+        float easedT = k0.getTimeEasing().apply(localT);
+        float posU = (uniformArcLength
+                && (segmentType == SegmentInterpolation.CATMULL_ROM || segmentType == SegmentInterpolation.BEZIER))
+                ? mapArcLengthToParam(prevIndex, easedT)
+                : easedT;
+        return evaluateSegmentPosition(prevIndex, posU);
+    }
+
+    /**
+     * Phase 2.9-C.3: 确定性采样空间路径前向切线（支持前视时间 lookAheadSeconds）。
+     * <ul>
+     *   <li>路径首尾采用单侧差分，中间采用中心差分；</li>
+     *   <li>直接在空间曲线参数 u 上求切线，不因 TimeEasing 在端点导数为 0 而退化，也不因反向拖动时间线翻转方向；</li>
+     *   <li>零长度路径或 HOLD/STEP 段返回 {@code null}，由调用方使用确定性回退姿态。</li>
+     * </ul>
+     */
+    public Vec3d samplePathTangent(float timeSeconds, float lookAheadSeconds) {
+        if (keyframes.size() < 2 || !Float.isFinite(timeSeconds)) {
+            return null;
+        }
+        float tFirst = keyframes.getFirst().getTime();
+        float tLast = keyframes.getLast().getTime();
+        float clampedT = Math.max(tFirst, Math.min(tLast, timeSeconds));
+
+        // 1. 前视目标方向（当 lookAheadSeconds > 0 且前方存在有效位移时）
+        if (Float.isFinite(lookAheadSeconds) && lookAheadSeconds > 1e-4f && clampedT < tLast - 1e-5f) {
+            Vec3d posNow = samplePositionOnly(clampedT);
+            Vec3d posAhead = samplePositionOnly(Math.min(tLast, clampedT + lookAheadSeconds));
+            if (posNow != null && posAhead != null) {
+                Vec3d aheadDir = posAhead.subtract(posNow);
+                if (Double.isFinite(aheadDir.lengthSquared()) && aheadDir.lengthSquared() >= 1e-10) {
+                    return aheadDir;
+                }
+            }
+        }
+
+        // 2. 精确几何切线（按空间参数 u 差分，完全独立于时间推进方向）
+        int segIndex;
+        float posU;
+        if (clampedT <= tFirst + 1e-6f) {
+            segIndex = 0;
+            posU = 0f;
+        } else if (clampedT >= tLast - 1e-6f) {
+            segIndex = keyframes.size() - 2;
+            posU = 1f;
+        } else {
+            int nextIndex = findNextKeyframeIndex(clampedT);
+            segIndex = Math.max(0, Math.min(keyframes.size() - 2, nextIndex - 1));
+            CameraKeyframe k0 = keyframes.get(segIndex);
+            CameraKeyframe k1 = keyframes.get(segIndex + 1);
+            float t0 = k0.getTime();
+            float t1 = k1.getTime();
+            float localT = (t1 > t0 + 1e-6f) ? clamp01((clampedT - t0) / (t1 - t0)) : 0f;
+            SegmentInterpolation segType = resolveSegmentType(k0, k1);
+            if (safeKeyType(k0) == CameraKeyframe.KeyType.HOLD || segType == SegmentInterpolation.STEP) {
+                return null;
+            }
+            float easedT = k0.getTimeEasing().apply(localT);
+            posU = (uniformArcLength
+                    && (segType == SegmentInterpolation.CATMULL_ROM || segType == SegmentInterpolation.BEZIER))
+                    ? mapArcLengthToParam(segIndex, easedT)
+                    : easedT;
+        }
+
+        CameraKeyframe k0 = keyframes.get(segIndex);
+        CameraKeyframe k1 = keyframes.get(segIndex + 1);
+        SegmentInterpolation segType = resolveSegmentType(k0, k1);
+        if (safeKeyType(k0) == CameraKeyframe.KeyType.HOLD || segType == SegmentInterpolation.STEP) {
+            return null;
+        }
+
+        final float eps = 1e-3f;
+        float u0 = Math.max(0f, posU - eps);
+        float u1 = Math.min(1f, posU + eps);
+        if (u1 <= u0 + 1e-6f) {
+            return null;
+        }
+        Vec3d pA = evaluateSegmentPosition(segIndex, u0);
+        Vec3d pB = evaluateSegmentPosition(segIndex, u1);
+        Vec3d tangent = pB.subtract(pA);
+        if (!Double.isFinite(tangent.lengthSquared()) || tangent.lengthSquared() < 1e-10) {
+            return null;
+        }
+        return tangent;
+    }
+
     /** 测量第 segIndex 个区间 [k_i, k_{i+1}] 的空间曲线弧长（延迟缓存）。 */
     public float measureSegmentArcLength(int segIndex) {
         if (segIndex < 0 || segIndex + 1 >= keyframes.size()) {

@@ -302,9 +302,7 @@ public final class CameraTrackSampler {
         if (activeClip instanceof RecordedPathClip recorded)
             return Optional.of(applyActorFraming(recorded, recorded.sampleCamera(time), time));
         if (activeClip instanceof CustomPathClip custom && !custom.getKeyframes().isEmpty()) {
-            boolean uniformArc = custom.getSpeedMode() == CustomPathClip.SpeedMode.UNIFORM_ARC_LENGTH;
-            return sampleDetachedKeys(custom.getKeyframes(), time, source.getCameraDefaultInterpolation(), uniformArc)
-                    .map(sample -> applyActorFraming(custom, sample, time));
+            return Optional.ofNullable(sampleCustomClip(custom, time, source.getCameraDefaultInterpolation(), true));
         }
         if (!source.hasCameraPathClips()) {
             return sampleDetachedKeys(frames, time, source.getCameraDefaultInterpolation(), false);
@@ -432,10 +430,10 @@ public final class CameraTrackSampler {
                 return Optional.of(lastSample);
             }
             if (activePathClip instanceof CustomPathClip customPathClip) {
-                CameraSample customSample = customPathClip.sampleCamera(timeSeconds, trackInterpolation());
+                CameraSample customSample = sampleCustomClip(customPathClip, timeSeconds, trackInterpolation(), false);
                 if (customSample != null) {
                     lastActivePathClip = activePathClip;
-                    lastSample = applyActorFraming(activePathClip, customSample, timeSeconds);
+                    lastSample = customSample;
                     return Optional.of(lastSample);
                 }
             }
@@ -703,6 +701,41 @@ public final class CameraTrackSampler {
      * supports both single-actor targeting ({@link CameraPathClip#getLookAtActorId()})
      * and ActorGroup centroid targeting ({@link CameraPathClip#getLookAtGroupId()}).
      */
+    private CameraSample sampleCustomClip(CustomPathClip custom, float timeSeconds,
+                                          CameraKeyframe.SegmentPathType interpolation, boolean detached) {
+        if (custom == null) return null;
+        Vec3d actorTarget = resolveCustomActorTargetAt(custom, timeSeconds);
+        CameraSample base = detached
+                ? custom.sampleCameraDetached(timeSeconds, interpolation, actorTarget)
+                : custom.sampleCamera(timeSeconds, interpolation, actorTarget);
+        if (base == null) return null;
+        if (custom.isFollowActorMovement() && actorTarget != null && timeSeconds != custom.getStartTime()) {
+            Vec3d anchor = resolveTargetEyeAt(custom, custom.getStartTime());
+            if (anchor != null && Double.isFinite(anchor.lengthSquared())) {
+                Vec3d shiftedPos = base.position().add(actorTarget.subtract(anchor));
+                float yOff = custom.getLookAtTargetHeightOffset();
+                Vec3d aimTarget = Math.abs(yOff) > 1e-5f
+                        ? new Vec3d(actorTarget.x, actorTarget.y + yOff, actorTarget.z)
+                        : actorTarget;
+                float[] yp = CustomPathClip.directionToYawPitch(aimTarget.subtract(shiftedPos), base.yaw(), base.pitch());
+                base = new CameraSample(shiftedPos, yp[0], yp[1], base.roll(), base.fov(),
+                        base.nearPlane(), base.farPlane(),
+                        base.depthOfFieldEnabled(), base.focusDistance(), base.aperture());
+            }
+        }
+        return applyFovOverride(custom, base);
+    }
+
+    private Vec3d resolveCustomActorTargetAt(CustomPathClip custom, float time) {
+        if (custom == null) return null;
+        CustomPathClip.OrientationMode mode = custom.getOrientationMode();
+        if (mode == CustomPathClip.OrientationMode.LOOK_AT_ACTOR
+                || (mode == CustomPathClip.OrientationMode.KEYFRAMED && custom.hasLookAtTarget())) {
+            return resolveTargetEyeAt(custom, time);
+        }
+        return null;
+    }
+
     private Vec3d resolveTargetEyeAt(CameraPathClip clip, float time) {
         if (clip.getLookAtGroupId() != null) {
             var groupOpt = com.director.actor.ActorRegistryManager.getInstance().getGroup(clip.getLookAtGroupId());
@@ -810,9 +843,9 @@ public final class CameraTrackSampler {
         }
 
         if (activePathClip instanceof CustomPathClip customPathClip) {
-            CameraSample customSample = customPathClip.sampleCamera(timeSeconds, trackInterpolation());
+            CameraSample customSample = sampleCustomClip(customPathClip, timeSeconds, trackInterpolation(), false);
             if (customSample != null) {
-                return Optional.of(applyActorFraming(predecessor, customSample, timeSeconds));
+                return Optional.of(customSample);
             }
             return pathManager.sample(timeSeconds);
         }

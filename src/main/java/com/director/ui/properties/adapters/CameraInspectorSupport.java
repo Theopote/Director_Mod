@@ -511,6 +511,11 @@ final class CameraInspectorSupport {
         // Custom
         private Map<UUID, Float> customKeyframeTimes;
         private CustomPathClip.SpeedMode customSpeedMode;
+        private CustomPathClip.OrientationMode customOrientationMode;
+        private CustomPathClip.HorizonMode customHorizonMode;
+        private float customPathLookAhead;
+        private Vec3d customLookAtPosition;
+        private float customLookAtTargetHeightOffset;
 
         // Orbit
         private Vec3d orbitCenter;
@@ -577,6 +582,11 @@ final class CameraInspectorSupport {
 
             if (clip instanceof CustomPathClip custom) {
                 this.customSpeedMode = custom.getSpeedMode();
+                this.customOrientationMode = custom.getOrientationMode();
+                this.customHorizonMode = custom.getHorizonMode();
+                this.customPathLookAhead = custom.getPathLookAheadSeconds();
+                this.customLookAtPosition = custom.getLookAtPosition();
+                this.customLookAtTargetHeightOffset = custom.getLookAtTargetHeightOffset();
                 this.customKeyframeTimes = new HashMap<>();
                 for (CameraKeyframe kf : custom.getKeyframes()) {
                     if (kf != null && kf.getId() != null) {
@@ -653,6 +663,15 @@ final class CameraInspectorSupport {
                 if (customSpeedMode != null) {
                     custom.setSpeedMode(customSpeedMode);
                 }
+                if (customOrientationMode != null) {
+                    custom.setOrientationMode(customOrientationMode);
+                }
+                if (customHorizonMode != null) {
+                    custom.setHorizonMode(customHorizonMode);
+                }
+                custom.setPathLookAheadSeconds(customPathLookAhead);
+                custom.setLookAtPosition(customLookAtPosition);
+                custom.setLookAtTargetHeightOffset(customLookAtTargetHeightOffset);
                 if (customKeyframeTimes != null) {
                     for (CameraKeyframe kf : custom.getKeyframes()) {
                         if (kf != null && kf.getId() != null && customKeyframeTimes.containsKey(kf.getId())) {

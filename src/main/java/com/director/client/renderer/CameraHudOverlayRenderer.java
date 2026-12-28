@@ -14,7 +14,81 @@ import net.minecraft.client.gui.DrawContext;
  */
 public final class CameraHudOverlayRenderer {
 
+    /**
+     * Phase 2.9-C.3: 编辑器级构图辅助偏好（默认关闭；切换不产生工程 Dirty，绝不进入视频导出）。
+     */
+    public enum CompositionGuideMode {
+        OFF,
+        RULE_OF_THIRDS,
+        CENTER_LINES,
+        SAFE_FRAME
+    }
+
+    /** 纯数学构图辅助布局结果（便于跨画幅/缩放/窗口变化单元测试）。 */
+    public record GuideLayout(
+            ViewportMath.ViewportRects viewport,
+            float thirdX1, float thirdX2, float thirdY1, float thirdY2,
+            float centerX, float centerY,
+            float actionX, float actionY, float actionW, float actionH,
+            float titleX, float titleY, float titleW, float titleH
+    ) {}
+
+    private static volatile CompositionGuideMode compositionGuideMode = CompositionGuideMode.OFF;
+
     private CameraHudOverlayRenderer() {
+    }
+
+    public static CompositionGuideMode getCompositionGuideMode() {
+        return compositionGuideMode != null ? compositionGuideMode : CompositionGuideMode.OFF;
+    }
+
+    public static void setCompositionGuideMode(CompositionGuideMode mode) {
+        compositionGuideMode = mode != null ? mode : CompositionGuideMode.OFF;
+    }
+
+    public static CompositionGuideMode cycleCompositionGuideMode() {
+        CompositionGuideMode[] values = CompositionGuideMode.values();
+        CompositionGuideMode next = values[(getCompositionGuideMode().ordinal() + 1) % values.length];
+        compositionGuideMode = next;
+        return next;
+    }
+
+    /**
+     * 基于实际输出画幅计算构图辅助线的精确屏幕坐标（兼容 16:9 / 9:16 / 21:9 / 1:1 及任意窗口尺寸/缩放）。
+     */
+    public static GuideLayout computeGuideLayout(float screenW, float screenH,
+                                                 float targetAspect,
+                                                 CameraViewportProfile.PreviewScalePolicy scalePolicy,
+                                                 float actionSafe, float titleSafe) {
+        float safeW = Float.isFinite(screenW) ? Math.max(1f, screenW) : 1f;
+        float safeH = Float.isFinite(screenH) ? Math.max(1f, screenH) : 1f;
+        float safeAspect = (Float.isFinite(targetAspect) && targetAspect > 1e-4f) ? targetAspect : (16f / 9f);
+        float safeAction = Float.isFinite(actionSafe) ? Math.clamp(actionSafe, 0.1f, 1.0f) : 0.90f;
+        float safeTitle = Float.isFinite(titleSafe) ? Math.clamp(titleSafe, 0.1f, 1.0f) : 0.80f;
+
+        ViewportMath.ViewportRects viewport = (scalePolicy == CameraViewportProfile.PreviewScalePolicy.FILL)
+                ? ViewportMath.computeFill(0, 0, safeW, safeH, safeAspect)
+                : ViewportMath.computeFit(0, 0, safeW, safeH, safeAspect);
+
+        float thirdX1 = viewport.innerX + viewport.innerW / 3.0f;
+        float thirdX2 = viewport.innerX + viewport.innerW * 2.0f / 3.0f;
+        float thirdY1 = viewport.innerY + viewport.innerH / 3.0f;
+        float thirdY2 = viewport.innerY + viewport.innerH * 2.0f / 3.0f;
+        float centerX = viewport.innerX + viewport.innerW * 0.5f;
+        float centerY = viewport.innerY + viewport.innerH * 0.5f;
+
+        float actionW = viewport.innerW * safeAction;
+        float actionH = viewport.innerH * safeAction;
+        float actionX = viewport.innerX + (viewport.innerW - actionW) * 0.5f;
+        float actionY = viewport.innerY + (viewport.innerH - actionH) * 0.5f;
+
+        float titleW = viewport.innerW * safeTitle;
+        float titleH = viewport.innerH * safeTitle;
+        float titleX = viewport.innerX + (viewport.innerW - titleW) * 0.5f;
+        float titleY = viewport.innerY + (viewport.innerH - titleH) * 0.5f;
+
+        return new GuideLayout(viewport, thirdX1, thirdX2, thirdY1, thirdY2,
+                centerX, centerY, actionX, actionY, actionW, actionH, titleX, titleY, titleW, titleH);
     }
 
     public static void render(DrawContext context) {
@@ -68,15 +142,19 @@ public final class CameraHudOverlayRenderer {
             TimelineColors.rgba(255, 255, 255, 128),
             1);
 
-        if (profile.isShowSafeAreas()) {
+        CompositionGuideMode editorGuide = getCompositionGuideMode();
+
+        if (profile.isShowSafeAreas() || editorGuide == CompositionGuideMode.SAFE_FRAME) {
             drawSafeAreas(context, viewport, profile.getActionSafe(), profile.getTitleSafe());
         }
 
-        if (profile.isShowRuleOfThirds()) {
+        if (profile.isShowRuleOfThirds() || editorGuide == CompositionGuideMode.RULE_OF_THIRDS) {
             drawRuleOfThirds(context, viewport);
         }
 
-        if (profile.isShowCenterCross()) {
+        if (editorGuide == CompositionGuideMode.CENTER_LINES) {
+            drawCenterLines(context, viewport);
+        } else if (profile.isShowCenterCross()) {
             drawCenterCross(context, viewport);
         }
     }
@@ -164,6 +242,19 @@ public final class CameraHudOverlayRenderer {
         int halfLen = Math.max(8, Math.round(Math.min(viewport.innerW, viewport.innerH) * 0.04f));
         drawHorizontalLine(context, cx - halfLen, cx + halfLen, cy, color, 1);
         drawVerticalLine(context, cx, cy - halfLen, cy + halfLen, color, 1);
+    }
+
+    private static void drawCenterLines(DrawContext context, ViewportMath.ViewportRects viewport) {
+        int lineColor = TimelineColors.rgba(255, 255, 255, 118);
+        int cx = Math.round(viewport.innerX + viewport.innerW * 0.5f);
+        int cy = Math.round(viewport.innerY + viewport.innerH * 0.5f);
+        int top = Math.round(viewport.innerY);
+        int bottom = Math.round(viewport.innerY2());
+        int left = Math.round(viewport.innerX);
+        int right = Math.round(viewport.innerX2());
+        drawVerticalLine(context, cx, top, bottom, lineColor, 1);
+        drawHorizontalLine(context, left, right, cy, lineColor, 1);
+        drawCenterCross(context, viewport);
     }
 
     private static void drawRectOutline(DrawContext context, int x1, int y1, int x2, int y2, int color, int thickness) {
