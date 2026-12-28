@@ -271,6 +271,7 @@
   "gui.director.timeline.camera_mode.program_preview_unavailable": "No resolvable camera shot on the current track/time.",
   "gui.director.camera.copy_path_clip": "Copy Camera Clip",
   "gui.director.camera.paste_path_clip": "Paste Camera Clip",
+  "gui.director.camera.cross_track_drag_blocked": "Camera clips cannot be dragged across tracks. Use Copy & Paste instead.",
   "gui.director.camera.look_at_group_header": "Actor Groups (Track Centroid)",
   "gui.director.camera.look_at_actor_header": "Single Actors",
   "gui.director.camera.keyframe.pick_focus_distance": "Pick Focus Distance",

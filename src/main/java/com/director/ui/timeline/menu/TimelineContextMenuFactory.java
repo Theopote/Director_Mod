@@ -1144,20 +1144,6 @@ public class TimelineContextMenuFactory {
                     .build();
         }
         
-        if (track.getType() == com.director.timeline.model.TrackType.CAMERA) {
-            com.director.timeline.playback.camera.TimelineCameraController controller =
-                    com.director.timeline.playback.camera.TimelineCameraController.getInstance();
-            com.director.timeline.model.TimelineTrack activeTrack = controller.getActiveCameraTrack();
-            
-            if (activeTrack != track) {
-                return TimelineContextMenuBuilder
-                        .custom(commandHistory, "PathClipMenu")
-                        .disabledItem(tr(DirectorLang.Timeline.ContextMenu.PATH_CLIP_LABEL, clip.getName()))
-                        .disabledItem(tr(DirectorLang.Timeline.ContextMenu.TRACK_INACTIVE))
-                        .build();
-            }
-        }
-        
         TimelineContextMenuBuilder builder = TimelineContextMenuBuilder
                 .custom(commandHistory, "PathClipMenu")
                 .disabledItem(tr(DirectorLang.Timeline.ContextMenu.PATH_CLIP_LABEL, clip.getName()))

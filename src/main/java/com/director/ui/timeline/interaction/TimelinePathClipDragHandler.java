@@ -84,6 +84,12 @@ public final class TimelinePathClipDragHandler {
     }
 
     private MultiPathDragSession multiPathDrag;
+    private boolean crossTrackRejected;
+
+    /** 纯逻辑判定：摄像机路径片段不允许跨轨道拖动（B.1-R1）。 */
+    static boolean isCrossTrackTarget(TimelineTrack sourceTrack, TimelineTrack hoveredTrack) {
+        return sourceTrack != null && hoveredTrack != null && sourceTrack != hoveredTrack;
+    }
 
     private float getDraggedPathClipTime(CameraPathClip clip, boolean start) {
         if (clip == null) {
@@ -130,17 +136,6 @@ public final class TimelinePathClipDragHandler {
             return;
         }
 
-        if (track.getType() == TrackType.CAMERA) {
-            var activeTrack = com.director.timeline.playback.camera.TimelineCameraController.getInstance()
-                    .getActiveCameraTrack();
-            if (activeTrack != track) {
-                if (LOGGER.isDebugEnabled()) {
-                    LOGGER.debug("[Timeline] 摄像机轨道未激活，禁止操作 Path Clip (轨道: {})", track.getName());
-                }
-                return;
-            }
-        }
-
         if (isDoubleClick) {
             model.selectItem(clip, false);
             selectionSync.syncPropertiesSelection(clip);
@@ -169,6 +164,7 @@ public final class TimelinePathClipDragHandler {
         };
 
         multiPathDrag = (mode == InteractionMode.DRAG_PATH_CLIP) ? buildMultiPathDragSession() : null;
+        crossTrackRejected = false;
 
         interactionManager.startInteraction(
                 mode, handle, mouseX, ImGui.getMousePosY(), clip.getStartTime(), clip.getEndTime());
@@ -196,14 +192,6 @@ public final class TimelinePathClipDragHandler {
             return;
         }
 
-        if (track.getType() == TrackType.CAMERA) {
-            var activeTrack = com.director.timeline.playback.camera.TimelineCameraController.getInstance()
-                    .getActiveCameraTrack();
-            if (activeTrack != track) {
-                return;
-            }
-        }
-
         float startX = renderer.timeToX(clip.getStartTime(), contentX);
         float endX = renderer.timeToX(clip.getEndTime(), contentX);
         boolean nearLeft = Math.abs(mouseX - startX) <= TimelineInteractionConstants.CLIP_EDGE_RESIZE_PIXEL;
@@ -219,6 +207,10 @@ public final class TimelinePathClipDragHandler {
     }
 
     public void dragPathClip(float mouseX, float contentX) {
+        dragPathClip(mouseX, contentX, Float.NaN, Float.NaN, 0f);
+    }
+
+    public void dragPathClip(float mouseX, float contentX, float mouseY, float trackAreaTop, float scrollY) {
         Object active = interactionManager.getActiveObject();
         if (!(active instanceof PathClipHandle handle)) {
             return;
@@ -234,6 +226,23 @@ public final class TimelinePathClipDragHandler {
 
         float originalStart = interactionManager.getDragStartValue();
         float originalEnd = interactionManager.getDragStartValue2();
+
+        // B.1-R1: 摄像机片段禁止跨轨道拖动 — 鼠标移入其他轨道时撤销预览并提示使用复制粘贴
+        TimelineTrack hoveredTrack = resolveHoveredTrack(mouseY, trackAreaTop, scrollY);
+        if (isCrossTrackTarget(handle.track, hoveredTrack)) {
+            crossTrackRejected = true;
+            handle.tempStart = originalStart;
+            handle.tempEnd = originalEnd;
+            if (multiPathDrag != null) {
+                multiPathDrag.currentDelta = 0f;
+            }
+            snapGuideState.clear();
+            showCrossTrackBlockedHint();
+            callbacks.onDataChanged();
+            return;
+        }
+        crossTrackRejected = false;
+
         float length = originalEnd - originalStart;
 
         float delta = renderer.xToTime(mouseX, contentX)
@@ -355,8 +364,15 @@ public final class TimelinePathClipDragHandler {
 
         return switch (mode) {
             case DRAG_PATH_CLIP -> {
+                boolean rejected = crossTrackRejected;
+                crossTrackRejected = false;
                 MultiPathDragSession batch = multiPathDrag;
                 multiPathDrag = null;
+                if (rejected) {
+                    cancelSilently(handle);
+                    callbacks.onDataChanged();
+                    yield true;
+                }
                 if (batch != null) {
                     float d = batch.currentDelta;
                     if (Math.abs(d) > 0.001f) {
@@ -420,11 +436,41 @@ public final class TimelinePathClipDragHandler {
 
     public void cancelSilently(PathClipHandle handle) {
         multiPathDrag = null;
+        crossTrackRejected = false;
         handle.clip.setStartTime(interactionManager.getDragStartValue());
         handle.clip.setEndTime(interactionManager.getDragStartValue2());
         handle.tempStart = handle.clip.getStartTime();
         handle.tempEnd = handle.clip.getEndTime();
         model.markDurationDirty();
+    }
+
+    private TimelineTrack resolveHoveredTrack(float mouseY, float trackAreaTop, float scrollY) {
+        if (!Float.isFinite(mouseY) || !Float.isFinite(trackAreaTop) || renderer == null) {
+            return null;
+        }
+        var layout = renderer.getMath().getRowLayout();
+        int idx;
+        if (layout != null && layout.totalHeight() > 0f) {
+            float relY = mouseY - trackAreaTop + scrollY;
+            if (relY < 0f || relY >= layout.totalHeight()) {
+                return null;
+            }
+            idx = layout.ownerAt(relY);
+        } else {
+            idx = renderer.yToTrackIndex(mouseY - trackAreaTop, scrollY);
+        }
+        if (idx < 0 || idx >= model.getTrackCount()) {
+            return null;
+        }
+        return model.getTrackAt(idx);
+    }
+
+    private static void showCrossTrackBlockedHint() {
+        if (!com.director.core.DirectorServices.isInitialized()) return;
+        var imgui = com.director.core.DirectorServices.get().imgui();
+        if (imgui != null && imgui.isInitialized()) {
+            ImGui.setTooltip(com.director.i18n.DirectorI18n.translate("gui.director.camera.cross_track_drag_blocked"));
+        }
     }
 
     private int countSelectedCameraPathClips() {
@@ -482,6 +528,10 @@ public final class TimelinePathClipDragHandler {
     }
 
     private static void showOverlapHint() {
-        ImGui.setTooltip(com.director.i18n.DirectorI18n.translate("gui.director.camera.path_overlap"));
+        if (!com.director.core.DirectorServices.isInitialized()) return;
+        var imgui = com.director.core.DirectorServices.get().imgui();
+        if (imgui != null && imgui.isInitialized()) {
+            ImGui.setTooltip(com.director.i18n.DirectorI18n.translate("gui.director.camera.path_overlap"));
+        }
     }
 }

@@ -81,7 +81,8 @@ public class AddPathClipCommand extends BaseTimelineCommand {
         
         if (entryKey == null && track.getCameraPathClips().isEmpty() && !track.hasAutomationKeyframes()
                 && !(clip instanceof com.director.timeline.model.camera.path.RecordedPathClip)
-                && !(clip instanceof com.director.timeline.model.camera.path.CustomPathClip)) {
+                && !(clip instanceof com.director.timeline.model.camera.path.CustomPathClip)
+                && !(clip instanceof com.director.timeline.model.camera.path.FollowPathClip)) {
             var candidate = new com.director.timeline.model.camera.CameraKeyframe("Camera entry", clip.getStartTime());
             var capture = com.director.timeline.playback.camera.TimelineCameraController.getInstance().captureFromCurrentCamera(candidate);
             if (capture != com.director.timeline.playback.camera.TimelineCameraController.CaptureResult.CAPTURED) {

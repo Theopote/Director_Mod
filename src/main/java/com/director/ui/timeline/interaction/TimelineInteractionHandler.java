@@ -897,7 +897,7 @@ public class TimelineInteractionHandler {
             case DRAG_AUTOMATION_KEYFRAME -> keyframeDragHandler.dragAutomationKeyframe(mouseX, contentX, mouseY, trackAreaTop, scrollY);
             case DRAG_MARKER -> playheadMarkerController.dragMarker(mouseX, contentX);
             case DRAG_PLAYHEAD -> playheadMarkerController.dragPlayhead(mouseX, contentX);
-            case DRAG_PATH_CLIP -> pathClipDragHandler.dragPathClip(mouseX, contentX);
+            case DRAG_PATH_CLIP -> pathClipDragHandler.dragPathClip(mouseX, contentX, mouseY, trackAreaTop, scrollY);
             case RESIZE_PATH_CLIP_LEFT -> pathClipDragHandler.resizePathClipLeft(mouseX, contentX);
             case RESIZE_PATH_CLIP_RIGHT -> pathClipDragHandler.resizePathClipRight(mouseX, contentX);
             case DRAG_TRACK_REORDER -> trackDragHandler.updateDrag(mouseY, trackAreaTop, scrollY);

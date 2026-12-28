@@ -271,6 +271,7 @@
   "gui.director.timeline.camera_mode.program_preview_unavailable": "当前时间/轨道没有可解析的有效摄像机镜头。",
   "gui.director.camera.copy_path_clip": "复制摄像机片段",
   "gui.director.camera.paste_path_clip": "粘贴摄像机片段",
+  "gui.director.camera.cross_track_drag_blocked": "摄像机片段不支持跨轨道拖动，请使用复制粘贴",
   "gui.director.camera.look_at_group_header": "演员组（追踪全组质心）",
   "gui.director.camera.look_at_actor_header": "单个演员",
   "gui.director.camera.keyframe.pick_focus_distance": "准星测距",
