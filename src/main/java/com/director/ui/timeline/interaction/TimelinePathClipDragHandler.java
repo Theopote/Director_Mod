@@ -467,7 +467,7 @@ public final class TimelinePathClipDragHandler {
 
     private static void showCrossTrackBlockedHint() {
         if (!com.director.core.DirectorServices.isInitialized()) return;
-        var imgui = com.director.core.DirectorServices.get().imgui();
+        var imgui = com.director.core.DirectorServices.get().imguiOrNull();
         if (imgui != null && imgui.isInitialized()) {
             ImGui.setTooltip(com.director.i18n.DirectorI18n.translate("gui.director.camera.cross_track_drag_blocked"));
         }
@@ -529,7 +529,7 @@ public final class TimelinePathClipDragHandler {
 
     private static void showOverlapHint() {
         if (!com.director.core.DirectorServices.isInitialized()) return;
-        var imgui = com.director.core.DirectorServices.get().imgui();
+        var imgui = com.director.core.DirectorServices.get().imguiOrNull();
         if (imgui != null && imgui.isInitialized()) {
             ImGui.setTooltip(com.director.i18n.DirectorI18n.translate("gui.director.camera.path_overlap"));
         }

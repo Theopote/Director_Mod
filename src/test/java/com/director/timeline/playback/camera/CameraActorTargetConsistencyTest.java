@@ -101,4 +101,45 @@ class CameraActorTargetConsistencyTest {
         var fieldProbe = ActorRuntimeController.getInstance();
         assertNull(fieldProbe.sampleHistoricalActorEye(UUID.randomUUID(), 1f));
     }
+
+    @Test
+    void humanoidFollowCameraTargetUsesStableRootEyeAnchorWithoutStrideWobble() {
+        var registry = new com.director.actor.ActorRegistry();
+        var actor = new com.director.actor.Actor("Runner", com.director.actor.ActorType.PLAYER);
+        registry.registerActor(actor);
+
+        var model = new com.director.timeline.model.TimelineModel(
+                new com.director.timeline.model.TimelineViewportState(), false);
+        model.setSuppressPersistenceWrites(true);
+        model.setDuration(10f);
+        var track = new TimelineTrack("RunnerTrack", TrackType.ACTOR);
+        var payload = new com.director.timeline.model.entity.ActorTrack("RunnerTrack");
+        payload.setActorRef(com.director.actor.ActorRef.of(actor));
+        var spawn = new com.director.timeline.model.entity.EntitySpawnClip("Spawn", 0f, 10f);
+        spawn.setPosition(0f, 64f, 0f);
+        payload.addClip(spawn);
+        var move = new com.director.timeline.model.entity.EntityTransformClip("RunMove", 0f, 10f);
+        move.setFromPos(0f, 64f, 0f);
+        move.setToPos(0f, 64f, 40f);
+        payload.addClip(move);
+        track.setActorTrackPayload(payload);
+        model.addTrack(track);
+
+        var controller = ActorRuntimeController.getInstance();
+        controller.bind(model, registry);
+        try {
+            float expectedEyeHeight = com.director.actor.ActorEyeHeight.standing(com.director.actor.ActorType.PLAYER);
+            for (float t = 0.25f; t <= 4.0f; t += 0.15f) {
+                var target = controller.sampleCameraTarget(actor.getActorId(), t);
+                assertNotNull(target);
+                assertNotNull(target.world(), "World pose must remain available for explicit bone anchors");
+                // Running along +Z: stable root eye anchor must have zero lateral X wobble and constant eye height.
+                assertEquals(target.feet().x, target.eyes().x, 1e-4, "Lateral X wobble detected at t=" + t);
+                assertEquals(target.feet().z, target.eyes().z, 1e-4, "Longitudinal Z wobble detected at t=" + t);
+                assertEquals(target.feet().y + expectedEyeHeight, target.eyes().y, 1e-4, "Vertical Y bob detected at t=" + t);
+            }
+        } finally {
+            controller.bind(null, null);
+        }
+    }
 }

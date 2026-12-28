@@ -755,15 +755,15 @@ public final class ActorRuntimeController {
 
     /** Committed same-time eye anchor without spawning previews or resolving target gaze. */
     public Vec3d sampleHistoricalActorEye(UUID id,float time) {
-        var target = sampleCameraTarget(id, time, false);
+        var target = sampleCameraTarget(id, time, false, true);
         return target == null ? null : target.eyes();
     }
 
     public Target sampleCameraTarget(UUID id, float time) {
-        return sampleCameraTarget(id, time, true);
+        return sampleCameraTarget(id, time, true, false);
     }
 
-    private Target sampleCameraTarget(UUID id, float time, boolean includeBones) {
+    private Target sampleCameraTarget(UUID id, float time, boolean includeBones, boolean boneEyeAnchor) {
         if(timelineSource==null || actorRegistry==null || id==null || !Float.isFinite(time) || time<0 || actorRegistry.getActor(id).isEmpty()) return null;
         TimelineTrack track = com.director.timeline.actor.ActorTrackOwnership.resolveOwnerTrack(timelineSource.getTracks(), id, time);
         if (track == null) return null;
@@ -775,7 +775,8 @@ public final class ActorRuntimeController {
         var value=sampled.sample();
         var feet = new Vec3d(value.position.x, value.position.y, value.position.z);
         var family=com.director.actor.rig.ActorRigCompatibility.family(sampled.actor().getType());
-        if(family==com.director.actor.rig.ActorRigCompatibility.Family.VILLAGER
+        if(!boneEyeAnchor
+                || family==com.director.actor.rig.ActorRigCompatibility.Family.VILLAGER
                 || family==com.director.actor.rig.ActorRigCompatibility.Family.QUADRUPED) {
             float eye=com.director.actor.ActorEyeHeight.scaled(sampled.actor().getType(),value.scale.y);
             var anchor=ActorRootTransform.basis(value.position,value.rotation.x,value.rotation.y,value.rotation.z)
