@@ -467,11 +467,13 @@ public final class CameraTrackSampler {
 
                 // ⭐ 处理 lookAt 为 null 的情况（Dolly/Crane 保持构图）
                 if (pathSample.hasLookAt()) {
-                    // 有明确的 lookAt，从 lookAt 计算 yaw/pitch
-                    Vec3d direction = pathSample.getDirection();
-                    double clampedY = Math.max(-1.0, Math.min(1.0, -direction.y));
-                    yaw = (float) Math.toDegrees(Math.atan2(-direction.x, direction.z));
-                    pitch = (float) Math.toDegrees(Math.asin(clampedY));
+                    // 有明确的 lookAt，从 lookAt 安全计算 yaw/pitch（含零半径/重合/垂直奇点保护）
+                    Vec3d rawDelta = pathSample.getLookAt().subtract(position);
+                    float fallbackYaw = (activePathClip == entryOrientationClip) ? entryOrientationYaw : 0f;
+                    float fallbackPitch = (activePathClip == entryOrientationClip) ? entryOrientationPitch : 0f;
+                    float[] yp = CustomPathClip.directionToYawPitch(rawDelta, fallbackYaw, fallbackPitch);
+                    yaw = yp[0];
+                    pitch = yp[1];
                 } else {
                     // lookAt 为 null：锁定片段入口朝向，保持 Dolly/Crane 构图。
                     // DIR-032-01: lastSample is preview continuity only — never an unconditional
@@ -762,9 +764,11 @@ public final class CameraTrackSampler {
     private static CameraSample applyFovOverride(CameraPathClip clip, CameraSample sample) {
         if (clip == null || sample == null) return sample;
         Float fovOverride = clip.getFovOverride();
-        if (fovOverride == null || !Float.isFinite(fovOverride)) return sample;
-        return new CameraSample(sample.position(), sample.yaw(), sample.pitch(), sample.roll(),
-                fovOverride, sample.nearPlane(), sample.farPlane(),
+        float fov = (fovOverride != null && Float.isFinite(fovOverride)) ? fovOverride : sample.fov();
+        float roll = clip.isKeepLevelHorizon() ? 0f : sample.roll();
+        if (fov == sample.fov() && roll == sample.roll()) return sample;
+        return new CameraSample(sample.position(), sample.yaw(), sample.pitch(), roll,
+                fov, sample.nearPlane(), sample.farPlane(),
                 sample.depthOfFieldEnabled(), sample.focusDistance(), sample.aperture());
     }
 
@@ -865,10 +869,12 @@ public final class CameraTrackSampler {
         float pitch;
 
         if (pathSample.hasLookAt()) {
-            Vec3d direction = pathSample.getDirection();
-            double clampedY = Math.max(-1.0, Math.min(1.0, -direction.y));
-            yaw = (float) Math.toDegrees(Math.atan2(-direction.x, direction.z));
-            pitch = (float) Math.toDegrees(Math.asin(clampedY));
+            Vec3d rawDelta = pathSample.getLookAt().subtract(position);
+            float fbYaw = context != null ? context.yaw : 0f;
+            float fbPitch = context != null ? context.pitch : 0f;
+            float[] yp = CustomPathClip.directionToYawPitch(rawDelta, fbYaw, fbPitch);
+            yaw = yp[0];
+            pitch = yp[1];
         } else if (context != null) {
             yaw = context.yaw; pitch = context.pitch;
         } else if (!keyframes.isEmpty()) {

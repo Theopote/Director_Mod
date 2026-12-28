@@ -4241,5 +4241,17 @@
   "gui.director.timeline.composition_guide.thirds": "构图: 三分线",
   "gui.director.timeline.composition_guide.center": "构图: 中心线",
   "gui.director.timeline.composition_guide.safe": "构图: 安全框",
-  "gui.director.timeline.composition_guide.tooltip": "切换基于导出画幅的轻量构图辅助线（仅编辑与成片预览可见，绝不进入导出视频，且不产生工程未保存标记）。"
+  "gui.director.timeline.composition_guide.tooltip": "切换基于导出画幅的轻量构图辅助线（仅编辑与成片预览可见，绝不进入导出视频，且不产生工程未保存标记）。",
+  "gui.director.timeline.context.convert_to_custom_camera": "转换为自定义摄像机",
+  "gui.director.camera.procedural.motion_easing": "运动缓动",
+  "gui.director.camera.procedural.pick_start": "拾取起点",
+  "gui.director.camera.procedural.pick_end": "拾取终点",
+  "gui.director.camera.procedural.reverse_motion": "反向运动",
+  "gui.director.camera.procedural.start_pos": "起点坐标",
+  "gui.director.camera.procedural.end_pos": "终点坐标",
+  "gui.director.camera.convert.err_invalid": "无法转换：摄像机片段或轨道无效。",
+  "gui.director.camera.convert.err_locked": "无法转换：摄像机轨道已锁定。",
+  "gui.director.camera.convert.err_unsupported_type": "无法转换：当前摄像机片段类型不支持转换。",
+  "gui.director.camera.convert.err_invalid_duration": "无法转换：片段时长必须大于 0。",
+  "gui.director.camera.convert.err_cannot_sample": "无法转换：无法采样摄像机路径（请确认目标或起点状态有效）。"
 }

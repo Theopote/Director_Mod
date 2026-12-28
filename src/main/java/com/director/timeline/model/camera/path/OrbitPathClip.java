@@ -104,7 +104,7 @@ public class OrbitPathClip extends CameraPathClip {
         super(name, startTime, endTime);
         this.center = center != null ? center : Vec3d.ZERO;
         this.lookAt = this.center;  // 默认注视中心
-        this.radius = Math.max(0.1f, radius);
+        this.radius = Float.isFinite(radius) ? Math.max(0.0f, radius) : 0.0f;
         this.height = height;
         this.startAngle = 0f;
         this.endAngle = 360f;
@@ -132,7 +132,7 @@ public class OrbitPathClip extends CameraPathClip {
             }
         }
         
-        float t = getNormalizedTime(timeSeconds);
+        float t = getEasedNormalizedTime(timeSeconds);
         return sampleAtNormalizedTime(t);
     }
     
@@ -149,8 +149,8 @@ public class OrbitPathClip extends CameraPathClip {
         // 转换为弧度
         double rad = Math.toRadians(angle);
         
-        // 计算位置
-        float resolvedEndRadius = (endRadius != null && Float.isFinite(endRadius)) ? Math.max(0.1f, endRadius) : radius;
+        // 计算位置（Phase 2.9-C.4: 半径允许为 0，保证不产生 NaN 或崩溃）
+        float resolvedEndRadius = (endRadius != null && Float.isFinite(endRadius)) ? Math.max(0.0f, endRadius) : radius;
         float distance = endRadius == null ? radius : lerp(radius, resolvedEndRadius, t);
         double x = center.x + Math.cos(rad) * distance;
         double z = center.z + Math.sin(rad) * distance;
@@ -224,7 +224,7 @@ public class OrbitPathClip extends CameraPathClip {
     }
     
     public void setRadius(float radius) {
-        this.radius = Float.isFinite(radius) ? Math.max(0.1f, radius) : 0.1f;
+        this.radius = Float.isFinite(radius) ? Math.max(0.0f, radius) : 0.0f;
     }
     
     public RadiusMode getRadiusMode() {
@@ -579,6 +579,8 @@ public class OrbitPathClip extends CameraPathClip {
         if (getLookAtGroupId() != null) copy.setLookAtGroupId(getLookAtGroupId());
         copy.setFollowActorMovement(isFollowActorMovement());
         copy.setFovOverride(getFovOverride());
+        copy.setMotionEasing(getMotionEasing());
+        copy.setKeepLevelHorizon(isKeepLevelHorizon());
         return copy;
     }
     

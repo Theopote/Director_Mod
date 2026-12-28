@@ -4,20 +4,21 @@ import com.director.client.input.DirectorInputSystem;
 import com.director.core.DirectorServices;
 import com.director.export.video.VideoExportManager;
 import com.director.timeline.model.TimelineTrack;
-import com.director.timeline.model.camera.path.CustomPathClip;
+import com.director.timeline.model.camera.path.CameraPathClip;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.Vec3d;
 import org.lwjgl.glfw.GLFW;
 
+import java.util.Objects;
 import java.util.function.Consumer;
 
 /**
- * Phase 2.9-C.3: Custom 摄像机固定观察目标的世界空间拾取工具（临时编辑态）。
+ * Phase 2.9-C.3 / C.4: 摄像机世界空间点位拾取工具（统一支持 Custom 观察目标、Dolly/Crane 起终点、Orbit 中心等）。
  * <ul>
  *   <li>鼠标悬停世界时实时更新 {@link #getHoverPreviewPoint()} 供 3D 辅助渲染；</li>
- *   <li>左键确认目标并触发单次 Undo 回调，不修改任何世界方块；</li>
+ *   <li>左键确认点位并触发单次 Undo 回调，不修改任何世界方块；</li>
  *   <li>ESC 或右键立即取消，不产生 Undo 记录与脏标记；</li>
  *   <li>切换片段、关闭 Director 或切换工程时自动清理。</li>
  * </ul>
@@ -27,7 +28,8 @@ public final class CameraLookAtTargetPicker {
     private static final CameraLookAtTargetPicker INSTANCE = new CameraLookAtTargetPicker();
 
     private boolean picking = false;
-    private CustomPathClip targetClip = null;
+    private CameraPathClip targetClip = null;
+    private String pickTag = null;
     private TimelineTrack ownerTrack = null;
     private Consumer<Vec3d> onConfirm = null;
     private Vec3d hoverPreviewPoint = null;
@@ -39,7 +41,11 @@ public final class CameraLookAtTargetPicker {
         return INSTANCE;
     }
 
-    public boolean beginPick(CustomPathClip clip, TimelineTrack track, Consumer<Vec3d> confirmCallback) {
+    public boolean beginPick(CameraPathClip clip, TimelineTrack track, Consumer<Vec3d> confirmCallback) {
+        return beginPick(clip, "default", track, confirmCallback);
+    }
+
+    public boolean beginPick(CameraPathClip clip, String tag, TimelineTrack track, Consumer<Vec3d> confirmCallback) {
         if (clip == null || confirmCallback == null) {
             return false;
         }
@@ -47,6 +53,7 @@ public final class CameraLookAtTargetPicker {
             return false;
         }
         this.targetClip = clip;
+        this.pickTag = tag != null ? tag : "default";
         this.ownerTrack = track;
         this.onConfirm = confirmCallback;
         this.hoverPreviewPoint = null;
@@ -59,11 +66,15 @@ public final class CameraLookAtTargetPicker {
         return picking;
     }
 
-    public boolean isPickingFor(CustomPathClip clip) {
+    public boolean isPickingFor(CameraPathClip clip) {
         return picking && clip != null && targetClip == clip;
     }
 
-    public CustomPathClip getTargetClip() {
+    public boolean isPickingFor(CameraPathClip clip, String tag) {
+        return isPickingFor(clip) && Objects.equals(pickTag, tag != null ? tag : "default");
+    }
+
+    public CameraPathClip getTargetClip() {
         return picking ? targetClip : null;
     }
 
@@ -74,6 +85,7 @@ public final class CameraLookAtTargetPicker {
     public void cancel() {
         picking = false;
         targetClip = null;
+        pickTag = null;
         ownerTrack = null;
         onConfirm = null;
         hoverPreviewPoint = null;

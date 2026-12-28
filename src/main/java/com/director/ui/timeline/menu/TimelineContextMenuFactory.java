@@ -1143,6 +1143,22 @@ public class TimelineContextMenuFactory {
                 .separator()
                 ;
 
+        if (com.director.timeline.playback.camera.ProceduralToCustomCameraConverter.isConvertibleType(clip)) {
+            builder.item(tr("gui.director.timeline.context.convert_to_custom_camera"), () -> {
+                var cmd = new com.director.ui.timeline.commands.ConvertProceduralCameraToCustomCommand(model, track, clip);
+                var res = commandHistory.executeCommand(cmd);
+                if (res == com.director.ui.timeline.commands.TimelineCommand.Result.APPLIED && cmd.getConvertedClip() != null) {
+                    DirectorServices.get().uiSelection().setCurrentSelection(cmd.getConvertedClip());
+                } else if (cmd.getRejectReason() != null) {
+                    var client = net.minecraft.client.MinecraftClient.getInstance();
+                    if (client != null && client.inGameHud != null) {
+                        client.inGameHud.setOverlayMessage(
+                                net.minecraft.text.Text.translatable(cmd.getRejectReason()), false);
+                    }
+                }
+            });
+            builder.separator();
+        }
         if (clip instanceof com.director.timeline.model.camera.path.FollowPathClip
                 || clip instanceof com.director.timeline.model.camera.path.RecordedPathClip) {
             for (int fps : new int[]{30, 60}) {

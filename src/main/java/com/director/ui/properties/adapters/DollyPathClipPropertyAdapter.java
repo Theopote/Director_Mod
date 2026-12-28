@@ -73,6 +73,7 @@ public class DollyPathClipPropertyAdapter implements IPropertyAdapter<DollyPathC
     public boolean renderProperties(DollyPathClip clip) {
         if (clip == null) {
             ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Dolly.NO_CLIP));
+            com.director.ui.camera.path.CameraLookAtTargetPicker.getInstance().cancel();
             lastClip = null;
             basicState.reset();
             return false;
@@ -80,6 +81,9 @@ public class DollyPathClipPropertyAdapter implements IPropertyAdapter<DollyPathC
         
         // ⭐ 性能优化：只在 clip 变化时更新缓存值
         if (clip != lastClip) {
+            if (com.director.ui.camera.path.CameraLookAtTargetPicker.getInstance().isPicking()) {
+                com.director.ui.camera.path.CameraLookAtTargetPicker.getInstance().cancel();
+            }
             distanceFloat.set(clip.getDistance());
             Vec3d fixedDir = clip.getFixedDirection();
             fixedDirectionArr[0].set((float) fixedDir.x);
@@ -138,7 +142,7 @@ public class DollyPathClipPropertyAdapter implements IPropertyAdapter<DollyPathC
             modified |= basicRes.committed();
 
             // ========== 2. Path & Motion ==========
-            modified |= renderMotionSection(clip);
+            modified |= renderMotionSection(clip, ownerTrack);
             modified |= renderDirectionSection(clip);
 
             // ========== 3. Orientation & Target ==========
@@ -198,7 +202,7 @@ public class DollyPathClipPropertyAdapter implements IPropertyAdapter<DollyPathC
      * Motion: 核心语义参数（Distance）
      * 添加方向视觉提示：← Pull Back     Distance (blocks)     Push In →
      */
-    private boolean renderMotionSection(DollyPathClip clip) {
+    private boolean renderMotionSection(DollyPathClip clip, com.director.timeline.model.TimelineTrack ownerTrack) {
         boolean modified = false;
         
         if (Card.begin("camera.dolly.motion_section", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.MOTION_SECTION))) {
@@ -231,7 +235,80 @@ public class DollyPathClipPropertyAdapter implements IPropertyAdapter<DollyPathC
                 modified = true;
             }
             wasDistanceSliderActive = isDistanceSliderActive;
-            
+
+            // Phase 2.9-C.4 (C4-02): 世界空间起终点拾取、坐标联动与反向运动
+            com.director.ui.theme.UITheme.spacingSmall();
+            var picker = com.director.ui.camera.path.CameraLookAtTargetPicker.getInstance();
+            boolean pickStart = picker.isPickingFor(clip, "dolly_start");
+            boolean pickEnd = picker.isPickingFor(clip, "dolly_end");
+            float thirdW = Math.max(50f, (ImGui.getContentRegionAvailX() - ImGui.getStyle().getItemSpacingX() * 2f) / 3f);
+            if (ImGui.button(CameraPropertyAdapterI18n.tr(pickStart
+                    ? "gui.director.camera.custom.pick_target_cancel"
+                    : "gui.director.camera.procedural.pick_start") + "##dolly_pick_start",
+                    thirdW, com.director.ui.theme.UITheme.Spacing.BUTTON_HEIGHT)) {
+                if (pickStart) picker.cancel();
+                else picker.beginPick(clip, "dolly_start", ownerTrack, picked -> {
+                    var b = CameraInspectorSupport.PathClipSnapshot.capture(clip);
+                    clip.setStartPositionExplicit(picked);
+                    var a = CameraInspectorSupport.PathClipSnapshot.capture(clip);
+                    CameraInspectorSupport.recordStateChange(
+                            CameraPropertyAdapterI18n.tr("gui.director.camera.undo.edit_dolly"),
+                            () -> b.restoreTo(clip), () -> a.restoreTo(clip));
+                    TimelineCameraController.getInstance().onKeyframeChanged();
+                });
+            }
+            ImGui.sameLine();
+            if (ImGui.button(CameraPropertyAdapterI18n.tr(pickEnd
+                    ? "gui.director.camera.custom.pick_target_cancel"
+                    : "gui.director.camera.procedural.pick_end") + "##dolly_pick_end",
+                    thirdW, com.director.ui.theme.UITheme.Spacing.BUTTON_HEIGHT)) {
+                if (pickEnd) picker.cancel();
+                else picker.beginPick(clip, "dolly_end", ownerTrack, picked -> {
+                    var b = CameraInspectorSupport.PathClipSnapshot.capture(clip);
+                    clip.setEndPositionExplicit(picked);
+                    var a = CameraInspectorSupport.PathClipSnapshot.capture(clip);
+                    CameraInspectorSupport.recordStateChange(
+                            CameraPropertyAdapterI18n.tr("gui.director.camera.undo.edit_dolly"),
+                            () -> b.restoreTo(clip), () -> a.restoreTo(clip));
+                    TimelineCameraController.getInstance().onKeyframeChanged();
+                });
+            }
+            ImGui.sameLine();
+            if (ImGui.button(CameraPropertyAdapterI18n.tr("gui.director.camera.procedural.reverse_motion")
+                    + "##dolly_reverse", -1f, com.director.ui.theme.UITheme.Spacing.BUTTON_HEIGHT)) {
+                if (clip.reverseMotion()) {
+                    distanceFloat.set(clip.getDistance());
+                    modified = true;
+                }
+            }
+            if (pickStart || pickEnd) {
+                com.director.ui.feedback.InlineNotice.draw(com.director.ui.feedback.InlineNotice.Level.INFO,
+                        CameraPropertyAdapterI18n.tr("gui.director.camera.custom.pick_target_hint"));
+            }
+
+            Vec3d sp = clip.getStartPosition();
+            Vec3d ep = clip.getEndPosition();
+            if (sp != null) {
+                float[] sArr = { (float) sp.x, (float) sp.y, (float) sp.z };
+                PropertyRow.field(CameraPropertyAdapterI18n.tr("gui.director.camera.procedural.start_pos"));
+                if (ImGui.dragFloat3("##dolly_start_xyz", sArr, 0.1f, -30000000f, 30000000f, "%.2f")) {
+                    clip.setStartPositionExplicit(new Vec3d(sArr[0], sArr[1], sArr[2]));
+                    editingThisFrame = true;
+                }
+                if (ImGui.isItemDeactivatedAfterEdit()) modified = true;
+            }
+            if (ep != null) {
+                float[] eArr = { (float) ep.x, (float) ep.y, (float) ep.z };
+                PropertyRow.field(CameraPropertyAdapterI18n.tr("gui.director.camera.procedural.end_pos"));
+                if (ImGui.dragFloat3("##dolly_end_xyz", eArr, 0.1f, -30000000f, 30000000f, "%.2f")) {
+                    clip.setEndPositionExplicit(new Vec3d(eArr[0], eArr[1], eArr[2]));
+                    editingThisFrame = true;
+                }
+                if (ImGui.isItemDeactivatedAfterEdit()) modified = true;
+            }
+
+            modified |= CameraInspectorSupport.renderProceduralMotionOptions(clip, "dolly");
+
             // ⭐ 微调提示：告诉用户如何精确调整
             ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.TIP_CTRL_FINE));
         }

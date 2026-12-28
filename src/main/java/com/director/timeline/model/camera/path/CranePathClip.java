@@ -127,7 +127,7 @@ public class CranePathClip extends CameraPathClip {
             return null;
         }
         
-        float t = getNormalizedTime(timeSeconds);
+        float t = getEasedNormalizedTime(timeSeconds);
         return sampleAtNormalizedTime(t);
     }
     
@@ -205,6 +205,40 @@ public class CranePathClip extends CameraPathClip {
         alignStartToCurrentPosition = false;
     }
 
+    /** Phase 2.9-C.4: 世界拾取或直接设置起点（保持垂直升降模型不变）。 */
+    public void setStartPositionExplicit(Vec3d start) {
+        if (start == null || !Double.isFinite(start.lengthSquared())) return;
+        this.startPosition = start;
+        this.alignStartToCurrentPosition = false;
+    }
+
+    /** Phase 2.9-C.4: 世界拾取或直接设置终点高度（沿用立柱 X/Z，仅更新垂直高度差）。 */
+    public void setEndPositionExplicit(Vec3d end) {
+        if (end == null || !Double.isFinite(end.lengthSquared())) return;
+        ensurePathInitialized();
+        if (startPosition == null) {
+            this.startPosition = end;
+            this.heightDelta = 0f;
+            this.alignStartToCurrentPosition = false;
+            return;
+        }
+        float deltaY = (float) (end.y - startPosition.y);
+        if (Float.isFinite(deltaY)) {
+            this.heightDelta = Math.max(-MAX_HEIGHT_DELTA, Math.min(MAX_HEIGHT_DELTA, deltaY));
+        }
+        this.alignStartToCurrentPosition = false;
+    }
+
+    /** Phase 2.9-C.4: 反向升降（交换起止高度，保留缓动/朝向/FOV 设置）。 */
+    public boolean reverseMotion() {
+        ensurePathInitialized();
+        if (startPosition == null) return false;
+        this.startPosition = new Vec3d(startPosition.x, startPosition.y + heightDelta, startPosition.z);
+        this.heightDelta = -heightDelta;
+        this.alignStartToCurrentPosition = false;
+        return true;
+    }
+
     private void ensurePathInitialized() {
         if (startPosition == null) {
             sample(getStartTime());
@@ -265,6 +299,8 @@ public class CranePathClip extends CameraPathClip {
         if (getLookAtGroupId() != null) copy.setLookAtGroupId(getLookAtGroupId());
         copy.setFollowActorMovement(isFollowActorMovement());
         copy.setFovOverride(getFovOverride());
+        copy.setMotionEasing(getMotionEasing());
+        copy.setKeepLevelHorizon(isKeepLevelHorizon());
         return copy;
     }
 

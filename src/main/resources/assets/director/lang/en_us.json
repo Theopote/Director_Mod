@@ -4241,5 +4241,17 @@
   "gui.director.timeline.composition_guide.thirds": "Guide: Thirds",
   "gui.director.timeline.composition_guide.center": "Guide: Center",
   "gui.director.timeline.composition_guide.safe": "Guide: Safe",
-  "gui.director.timeline.composition_guide.tooltip": "Toggle lightweight composition guides fitted to the export aspect ratio (editor-only; never exported and never marks project dirty)."
+  "gui.director.timeline.composition_guide.tooltip": "Toggle lightweight composition guides fitted to the export aspect ratio (editor-only; never exported and never marks project dirty).",
+  "gui.director.timeline.context.convert_to_custom_camera": "Convert to Custom Camera",
+  "gui.director.camera.procedural.motion_easing": "Motion Easing",
+  "gui.director.camera.procedural.pick_start": "Pick Start",
+  "gui.director.camera.procedural.pick_end": "Pick End",
+  "gui.director.camera.procedural.reverse_motion": "Reverse",
+  "gui.director.camera.procedural.start_pos": "Start Position",
+  "gui.director.camera.procedural.end_pos": "End Position",
+  "gui.director.camera.convert.err_invalid": "Cannot convert: invalid camera clip or track.",
+  "gui.director.camera.convert.err_locked": "Cannot convert: camera track is locked.",
+  "gui.director.camera.convert.err_unsupported_type": "Cannot convert: this camera clip type is not convertible.",
+  "gui.director.camera.convert.err_invalid_duration": "Cannot convert: clip duration must be greater than 0.",
+  "gui.director.camera.convert.err_cannot_sample": "Cannot convert: failed to sample camera path (ensure target or start pose is valid)."
 }

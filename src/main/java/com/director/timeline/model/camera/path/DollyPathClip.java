@@ -187,7 +187,7 @@ public class DollyPathClip extends CameraPathClip {
             return null;
         }
         
-        float t = getNormalizedTime(timeSeconds);
+        float t = getEasedNormalizedTime(timeSeconds);
         return sampleAtNormalizedTime(t);
     }
     
@@ -259,18 +259,83 @@ public class DollyPathClip extends CameraPathClip {
     }
 
     private void setEndpointsFromPositions(Vec3d start, Vec3d end) {
-        Vec3d offset = end.subtract(start);
-        double len = offset.length();
-        if (len < 1e-6) {
+        if (start == null || end == null
+                || !Double.isFinite(start.lengthSquared()) || !Double.isFinite(end.lengthSquared())) {
             return;
         }
+        Vec3d offset = end.subtract(start);
+        double len = offset.length();
         this.startPosition = start;
-        this.dollyDirection = offset.multiply(1.0 / len);
-        this.distance = (float) len;
         this.alignStartToCurrentPosition = false;
+        if (len < 1e-6) {
+            // 零长度路径安全处理：距离置 0，保留确定性单位方向避免 NaN
+            this.distance = 0f;
+            if (this.dollyDirection == null || this.dollyDirection.lengthSquared() < 1e-10) {
+                this.dollyDirection = new Vec3d(0, 0, 1);
+            }
+            return;
+        }
+        this.dollyDirection = offset.multiply(1.0 / len);
+        this.distance = Math.clamp((float) len, -500f, 500f);
         if (directionMode == DirectionMode.FIXED_DIRECTION) {
             this.fixedDirection = this.dollyDirection;
         }
+    }
+
+    /** Phase 2.9-C.4: 直接设置世界空间起点与终点（保留缓动/朝向/FOV 等无关属性）。 */
+    public void setStartAndEnd(Vec3d start, Vec3d end) {
+        setEndpointsFromPositions(start, end);
+    }
+
+    /** Phase 2.9-C.4: 世界拾取或坐标编辑起点（保持终点不动；若尚未初始化则按当前方向/距离建终点）。 */
+    public void setStartPositionExplicit(Vec3d start) {
+        if (start == null || !Double.isFinite(start.lengthSquared())) return;
+        Vec3d end = getEndPosition();
+        if (end == null) {
+            this.startPosition = start;
+            if (this.dollyDirection == null || this.dollyDirection.lengthSquared() < 1e-10) {
+                this.dollyDirection = normalizeSafe(fixedDirection);
+                if (this.dollyDirection == null) this.dollyDirection = new Vec3d(0, 0, 1);
+            }
+            this.alignStartToCurrentPosition = false;
+        } else {
+            setEndpointsFromPositions(start, end);
+        }
+    }
+
+    /** Phase 2.9-C.4: 世界拾取或坐标编辑终点（保持起点不动）。 */
+    public void setEndPositionExplicit(Vec3d end) {
+        if (end == null || !Double.isFinite(end.lengthSquared())) return;
+        ensurePathInitialized();
+        if (startPosition == null) {
+            this.startPosition = end;
+            this.distance = 0f;
+            if (this.dollyDirection == null) this.dollyDirection = new Vec3d(0, 0, 1);
+            this.alignStartToCurrentPosition = false;
+            return;
+        }
+        setEndpointsFromPositions(startPosition, end);
+    }
+
+    /** Phase 2.9-C.4: 反向运动（交换起点与终点，保留速度/缓动/朝向/FOV 设置）。 */
+    public boolean reverseMotion() {
+        ensurePathInitialized();
+        Vec3d end = getEndPosition();
+        if (startPosition == null || end == null) {
+            return false;
+        }
+        Vec3d oldStart = startPosition;
+        if (oldStart.squaredDistanceTo(end) < 1e-12) {
+            if (dollyDirection != null) {
+                dollyDirection = dollyDirection.multiply(-1.0);
+                if (directionMode == DirectionMode.FIXED_DIRECTION) {
+                    fixedDirection = dollyDirection;
+                }
+            }
+            return true;
+        }
+        setEndpointsFromPositions(end, oldStart);
+        return true;
     }
 
     private void ensurePathInitialized() {
@@ -374,6 +439,8 @@ public class DollyPathClip extends CameraPathClip {
         if (getLookAtGroupId() != null) copy.setLookAtGroupId(getLookAtGroupId());
         copy.setFollowActorMovement(isFollowActorMovement());
         copy.setFovOverride(getFovOverride());
+        copy.setMotionEasing(getMotionEasing());
+        copy.setKeepLevelHorizon(isKeepLevelHorizon());
         return copy;
     }
     

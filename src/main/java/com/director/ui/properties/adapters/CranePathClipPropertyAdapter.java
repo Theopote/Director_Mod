@@ -72,6 +72,7 @@ public class CranePathClipPropertyAdapter implements IPropertyAdapter<CranePathC
     public boolean renderProperties(CranePathClip clip) {
         if (clip == null) {
             ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Crane.NO_CLIP));
+            com.director.ui.camera.path.CameraLookAtTargetPicker.getInstance().cancel();
             lastClip = null;
             basicState.reset();
             return false;
@@ -79,6 +80,9 @@ public class CranePathClipPropertyAdapter implements IPropertyAdapter<CranePathC
         
         // ⭐ 性能优化：只在 clip 变化时更新缓存值
         if (clip != lastClip) {
+            if (com.director.ui.camera.path.CameraLookAtTargetPicker.getInstance().isPicking()) {
+                com.director.ui.camera.path.CameraLookAtTargetPicker.getInstance().cancel();
+            }
             heightDeltaFloat.set(clip.getHeightDelta());
             lastClip = clip;
             
@@ -132,7 +136,7 @@ public class CranePathClipPropertyAdapter implements IPropertyAdapter<CranePathC
             modified |= basicRes.committed();
 
             // ========== 2. Path & Motion ==========
-            modified |= renderMotionSection(clip);
+            modified |= renderMotionSection(clip, ownerTrack);
 
             // ========== 3. Orientation & Target ==========
             if (Card.begin("camera.crane.target_section",
@@ -191,7 +195,7 @@ public class CranePathClipPropertyAdapter implements IPropertyAdapter<CranePathC
      * Motion: 核心语义参数（Height Delta）
      * 增强升降语义：↓ Down     Height (blocks)     Up ↑
      */
-    private boolean renderMotionSection(CranePathClip clip) {
+    private boolean renderMotionSection(CranePathClip clip, com.director.timeline.model.TimelineTrack ownerTrack) {
         boolean modified = false;
         
         if (Card.begin("camera.crane.motion_section", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.MOTION_SECTION))) {
@@ -224,7 +228,70 @@ public class CranePathClipPropertyAdapter implements IPropertyAdapter<CranePathC
                 modified = true;
             }
             wasHeightDeltaSliderActive = isHeightDeltaSliderActive;
-            
+
+            // Phase 2.9-C.4 (C4-04): 世界空间起终点拾取、坐标联动与反向升降
+            com.director.ui.theme.UITheme.spacingSmall();
+            var picker = com.director.ui.camera.path.CameraLookAtTargetPicker.getInstance();
+            boolean pickStart = picker.isPickingFor(clip, "crane_start");
+            boolean pickEnd = picker.isPickingFor(clip, "crane_end");
+            float thirdW = Math.max(50f, (ImGui.getContentRegionAvailX() - ImGui.getStyle().getItemSpacingX() * 2f) / 3f);
+            if (ImGui.button(CameraPropertyAdapterI18n.tr(pickStart
+                    ? "gui.director.camera.custom.pick_target_cancel"
+                    : "gui.director.camera.procedural.pick_start") + "##crane_pick_start",
+                    thirdW, com.director.ui.theme.UITheme.Spacing.BUTTON_HEIGHT)) {
+                if (pickStart) picker.cancel();
+                else picker.beginPick(clip, "crane_start", ownerTrack, picked -> {
+                    var b = CameraInspectorSupport.PathClipSnapshot.capture(clip);
+                    clip.setStartPositionExplicit(picked);
+                    var a = CameraInspectorSupport.PathClipSnapshot.capture(clip);
+                    CameraInspectorSupport.recordStateChange(
+                            CameraPropertyAdapterI18n.tr("gui.director.camera.undo.edit_crane"),
+                            () -> b.restoreTo(clip), () -> a.restoreTo(clip));
+                    TimelineCameraController.getInstance().onKeyframeChanged();
+                });
+            }
+            ImGui.sameLine();
+            if (ImGui.button(CameraPropertyAdapterI18n.tr(pickEnd
+                    ? "gui.director.camera.custom.pick_target_cancel"
+                    : "gui.director.camera.procedural.pick_end") + "##crane_pick_end",
+                    thirdW, com.director.ui.theme.UITheme.Spacing.BUTTON_HEIGHT)) {
+                if (pickEnd) picker.cancel();
+                else picker.beginPick(clip, "crane_end", ownerTrack, picked -> {
+                    var b = CameraInspectorSupport.PathClipSnapshot.capture(clip);
+                    clip.setEndPositionExplicit(picked);
+                    var a = CameraInspectorSupport.PathClipSnapshot.capture(clip);
+                    CameraInspectorSupport.recordStateChange(
+                            CameraPropertyAdapterI18n.tr("gui.director.camera.undo.edit_crane"),
+                            () -> b.restoreTo(clip), () -> a.restoreTo(clip));
+                    TimelineCameraController.getInstance().onKeyframeChanged();
+                });
+            }
+            ImGui.sameLine();
+            if (ImGui.button(CameraPropertyAdapterI18n.tr("gui.director.camera.procedural.reverse_motion")
+                    + "##crane_reverse", -1f, com.director.ui.theme.UITheme.Spacing.BUTTON_HEIGHT)) {
+                if (clip.reverseMotion()) {
+                    heightDeltaFloat.set(clip.getHeightDelta());
+                    modified = true;
+                }
+            }
+            if (pickStart || pickEnd) {
+                com.director.ui.feedback.InlineNotice.draw(com.director.ui.feedback.InlineNotice.Level.INFO,
+                        CameraPropertyAdapterI18n.tr("gui.director.camera.custom.pick_target_hint"));
+            }
+
+            Vec3d sp = clip.getStartPosition();
+            if (sp != null) {
+                float[] sArr = { (float) sp.x, (float) sp.y, (float) sp.z };
+                PropertyRow.field(CameraPropertyAdapterI18n.tr("gui.director.camera.procedural.start_pos"));
+                if (ImGui.dragFloat3("##crane_start_xyz", sArr, 0.1f, -30000000f, 30000000f, "%.2f")) {
+                    clip.setStartPositionExplicit(new Vec3d(sArr[0], sArr[1], sArr[2]));
+                    editingThisFrame = true;
+                }
+                if (ImGui.isItemDeactivatedAfterEdit()) modified = true;
+            }
+
+            modified |= CameraInspectorSupport.renderProceduralMotionOptions(clip, "crane");
+
             // ⭐ 解释性文本：强调 Crane 的构图稳定性
             ImGui.spacing();
             ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Crane.FRAMING_STABLE_HINT));

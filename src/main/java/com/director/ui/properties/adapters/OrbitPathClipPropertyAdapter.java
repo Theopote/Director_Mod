@@ -167,6 +167,7 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
             // ========== 分区 4：角度区间 ==========
             modified |= renderAngleSection(clip);
             modified |= renderDriveSection(clip);
+            modified |= CameraInspectorSupport.renderProceduralMotionOptions(clip, "orbit");
             UITheme.spacingSmall();
 
             if (Card.begin("camera.orbit.target_section",

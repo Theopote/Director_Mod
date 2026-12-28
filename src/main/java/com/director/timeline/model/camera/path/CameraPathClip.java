@@ -44,7 +44,31 @@ public abstract class CameraPathClip implements TimelineSelectable {
     private UUID lookAtGroupId;
     private boolean followActorMovement;
     private Float fovOverride;
+    private com.director.timeline.model.camera.CameraKeyframe.TimeEasing motionEasing =
+            com.director.timeline.model.camera.CameraKeyframe.TimeEasing.LINEAR;
+    private boolean keepLevelHorizon = false;
     private transient Runnable timeChangeListener;
+
+    public com.director.timeline.model.camera.CameraKeyframe.TimeEasing getMotionEasing() {
+        return motionEasing != null ? motionEasing : com.director.timeline.model.camera.CameraKeyframe.TimeEasing.LINEAR;
+    }
+
+    public void setMotionEasing(com.director.timeline.model.camera.CameraKeyframe.TimeEasing easing) {
+        this.motionEasing = easing != null ? easing : com.director.timeline.model.camera.CameraKeyframe.TimeEasing.LINEAR;
+    }
+
+    public boolean isKeepLevelHorizon() {
+        return keepLevelHorizon;
+    }
+
+    public void setKeepLevelHorizon(boolean keepLevelHorizon) {
+        this.keepLevelHorizon = keepLevelHorizon;
+    }
+
+    /** Phase 2.9-C.4: 归一化时间叠加可选运动缓动（默认 LINEAR 与原行为完全一致）。 */
+    public float getEasedNormalizedTime(float timeSeconds) {
+        return getMotionEasing().apply(getNormalizedTime(timeSeconds));
+    }
 
     public Float getFovOverride() {
         return fovOverride;

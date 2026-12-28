@@ -592,6 +592,8 @@ public class TimelineModelPersistence {
         public String lookAtGroupId;
         public boolean followActorMovement;
         public Float fovOverride;
+        public String motionEasing;
+        public Boolean keepLevelHorizon;
         public String type; // CameraPathType.name() (ORBIT, DOLLY, CRANE, etc.)
         public String name;
         public float startTime;
@@ -1006,6 +1008,12 @@ public class TimelineModelPersistence {
                 if (pathClip.getLookAtGroupId() != null)
                     pathClipDTO.lookAtGroupId = pathClip.getLookAtGroupId().toString();
                 pathClipDTO.fovOverride = pathClip.getFovOverride();
+                if (pathClip.getMotionEasing() != CameraKeyframe.TimeEasing.LINEAR) {
+                    pathClipDTO.motionEasing = pathClip.getMotionEasing().name();
+                }
+                if (pathClip.isKeepLevelHorizon()) {
+                    pathClipDTO.keepLevelHorizon = true;
+                }
                 
                 // 根据类型保存特定参数
                 switch (pathClip) {
@@ -1818,6 +1826,13 @@ public class TimelineModelPersistence {
                             }
                             if (pathClipDTO.fovOverride != null && Float.isFinite(pathClipDTO.fovOverride)) {
                                 pathClip.setFovOverride(pathClipDTO.fovOverride);
+                            }
+                            if (pathClipDTO.motionEasing != null) {
+                                ParseUtils.setEnumIfValid(pathClipDTO.motionEasing,
+                                        CameraKeyframe.TimeEasing.class, "MotionEasing", pathClip::setMotionEasing);
+                            }
+                            if (Boolean.TRUE.equals(pathClipDTO.keepLevelHorizon)) {
+                                pathClip.setKeepLevelHorizon(true);
                             }
                             restoredTrack.addCameraPathClip(pathClip);
                         }

@@ -130,7 +130,13 @@ public final class FollowPathClip extends CameraPathClip {
     }
 
     public CameraPathSample evaluate(float time, Target target) {
-        if (target == null) return new CameraPathSample(fallback, null);
+        if (target == null) {
+            // Phase 2.9-C.4: 缺失目标时禁止默认跳回世界原点 (0,0,0)；仅在显式配置了非零 fallback 时使用，否则交由采样器确定性回退
+            if (fallback != null && !fallback.equals(Vec3d.ZERO) && Double.isFinite(fallback.lengthSquared())) {
+                return new CameraPathSample(fallback, null);
+            }
+            return null;
+        }
         var value = offsetAt(getNormalizedTime(time));
         if (local) value = value.rotateY((float)Math.toRadians(-target.yaw()));
         return new CameraPathSample(origin(target).add(value), target.anchor(aim, aimBone));
@@ -188,6 +194,8 @@ public final class FollowPathClip extends CameraPathClip {
         if (getLookAtGroupId() != null) copy.setLookAtGroupId(getLookAtGroupId());
         copy.setFollowActorMovement(isFollowActorMovement());
         copy.setFovOverride(getFovOverride());
+        copy.setMotionEasing(getMotionEasing());
+        copy.setKeepLevelHorizon(isKeepLevelHorizon());
         copy.positionBone = positionBone;
         copy.aimBone = aimBone;
         copy.anchor = anchor;

@@ -498,6 +498,43 @@ final class CameraInspectorSupport {
     /**
      * Captures and restores mutable fields of any {@link CameraPathClip} for Undo/Redo.
      */
+    /**
+     * Phase 2.9-C.4: 程序化摄像机共享的运动缓动与水平地平线控制（不重复建设）。
+     */
+    static boolean renderProceduralMotionOptions(CameraPathClip clip, String idPrefix) {
+        if (clip == null) return false;
+        boolean modified = false;
+        CameraKeyframe.TimeEasing curEasing = clip.getMotionEasing();
+        String[] easingLabels = {
+                com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.keyframe.time_easing.linear"),
+                com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.keyframe.time_easing.ease_in"),
+                com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.keyframe.time_easing.ease_out"),
+                com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.keyframe.time_easing.ease_in_out")
+        };
+        com.director.ui.properties.PropertyRow.field(
+                com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.procedural.motion_easing"));
+        if (imgui.ImGui.beginCombo("##" + idPrefix + "_motion_easing", easingLabels[curEasing.ordinal()])) {
+            try {
+                for (var e : CameraKeyframe.TimeEasing.values()) {
+                    if (imgui.ImGui.selectable(easingLabels[e.ordinal()], curEasing == e) && curEasing != e) {
+                        clip.setMotionEasing(e);
+                        modified = true;
+                    }
+                }
+            } finally {
+                imgui.ImGui.endCombo();
+            }
+        }
+        var levelBuf = new imgui.type.ImBoolean(clip.isKeepLevelHorizon());
+        com.director.ui.properties.PropertyRow.label(
+                com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.custom.horizon.level"));
+        if (imgui.ImGui.checkbox("##" + idPrefix + "_level_horizon", levelBuf)) {
+            clip.setKeepLevelHorizon(levelBuf.get());
+            modified = true;
+        }
+        return modified;
+    }
+
     static final class PathClipSnapshot {
         private final String name;
         private final boolean enabled;
@@ -507,6 +544,8 @@ final class CameraInspectorSupport {
         private final UUID lookAtGroupId;
         private final boolean followActorMovement;
         private final Float fovOverride;
+        private final CameraKeyframe.TimeEasing motionEasing;
+        private final boolean keepLevelHorizon;
 
         // Custom
         private Map<UUID, Float> customKeyframeTimes;
@@ -579,6 +618,8 @@ final class CameraInspectorSupport {
             this.lookAtGroupId = clip.getLookAtGroupId();
             this.followActorMovement = clip.isFollowActorMovement();
             this.fovOverride = clip.getFovOverride();
+            this.motionEasing = clip.getMotionEasing();
+            this.keepLevelHorizon = clip.isKeepLevelHorizon();
 
             if (clip instanceof CustomPathClip custom) {
                 this.customSpeedMode = custom.getSpeedMode();
@@ -658,6 +699,8 @@ final class CameraInspectorSupport {
             else if (lookAtActorId == null) clip.setLookAtGroupId(null);
             clip.setFollowActorMovement(followActorMovement);
             clip.setFovOverride(fovOverride);
+            clip.setMotionEasing(motionEasing);
+            clip.setKeepLevelHorizon(keepLevelHorizon);
 
             if (clip instanceof CustomPathClip custom) {
                 if (customSpeedMode != null) {

@@ -1105,6 +1105,21 @@ public final class CameraPathRenderer {
                     .normal(nx, ny, nz);
         }
 
+        // Phase 2.9-C.4 (C4-03 / C4-07): 清晰标记 Orbit 起点（亮绿十字）、终点（橙红十字）及运动方向箭头
+        Vec3d startPt = orbitPoints.getFirst();
+        Vec3d endPt = orbitPoints.getLast();
+        renderHandleCross(consumer, matrix, cameraPos, startPt, 0.22, 0.25f, 1.0f, 0.45f, 0.95f);
+        renderHandleCross(consumer, matrix, cameraPos, endPt, 0.22, 1.0f, 0.42f, 0.20f, 0.95f);
+        if (orbitPoints.size() >= 3) {
+            Vec3d dirA = orbitPoints.get(0);
+            Vec3d dirB = orbitPoints.get(1);
+            Vec3d tangent = dirB.subtract(dirA);
+            if (tangent.lengthSquared() > 1e-8) {
+                Vec3d tip = dirA.add(tangent.normalize().multiply(0.75));
+                lineVertexPair(consumer, matrix, cameraPos, dirA, tip, 0.35f, 1.0f, 0.65f, 0.95f);
+            }
+        }
+
         // 渲染中心点与辅助连线（更易辨认）
         boolean centerSelected = CameraPathEditController.getInstance().isOrbitCenterSelected(clip);
         renderOrbitCenterMarker(consumer, matrix, cameraPos, clip, orbitPoints, centerSelected);
