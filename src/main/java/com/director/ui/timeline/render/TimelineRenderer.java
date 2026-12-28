@@ -1652,12 +1652,23 @@ public class TimelineRenderer {
             if (clip instanceof com.director.timeline.model.camera.path.CustomPathClip customPathClip
                     && customPathClip.hasKeyframes()) {
                 float centerY = pathClipY + pathClipHeight * 0.5f;
+                float origStart = clip.getStartTime();
+                float origEnd = clip.getEndTime();
+                boolean clipTransformed = Math.abs(startTime - origStart) > 1e-5f
+                        || Math.abs(endTime - origEnd) > 1e-5f;
+                float origDuration = origEnd - origStart;
+                float newDuration = Math.max(0f, endTime - startTime);
                 for (com.director.timeline.model.camera.CameraKeyframe keyframe : customPathClip.getKeyframes()) {
                     if (keyframe == null) {
                         continue;
                     }
                     float keyTime = keyframe.getTime();
-                    if (dragStateQuery != null) {
+                    if (clipTransformed) {
+                        float normalized = origDuration > 1e-4f
+                                ? Math.max(0f, Math.min(1f, (keyTime - origStart) / origDuration))
+                                : 0f;
+                        keyTime = startTime + normalized * newDuration;
+                    } else if (dragStateQuery != null) {
                         float draggedTime = dragStateQuery.getDraggedAutomationKeyframeTime(keyframe);
                         if (draggedTime >= 0) {
                             keyTime = draggedTime;
