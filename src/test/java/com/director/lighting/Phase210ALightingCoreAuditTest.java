@@ -325,4 +325,72 @@ class Phase210ALightingCoreAuditTest {
             assertTrue(spatialUsPerProbe < 200.0, "Spatial light probe too slow for " + count + " lights");
         }
     }
+
+    // Regression: replacePointLight / setLightGroup / delete while paused MUST invalidate logic cache (no stale deleted light)
+    @Test
+    void t08_editRevisionInvalidatesLightCacheOnCreateEditDeleteAndGroupChange() {
+        TimelineModel model = newModel(10f);
+        TimelineTrack track = new TimelineTrack("Lights", TrackType.LIGHT);
+        model.addTrack(track);
+        model.setCurrentTime(5f);
+
+        // Prime cache with empty lights at t=5s
+        assertTrue(PointLightRuntime.evaluateLightsIncremental(model, true).isEmpty());
+
+        // Add light + clip at same paused t=5s -> must immediately appear
+        PointLight light = PointLight.create(10, 66, 10).inGroup("stage");
+        model.replacePointLight(light.id(), light);
+        LightTimelineClip clip = new LightTimelineClip("C1", 0f, 10f, light.id());
+        track.addClip(clip);
+        List<PointLight> afterCreate = PointLightRuntime.evaluateLightsIncremental(model, true);
+        assertEquals(1, afterCreate.size());
+        assertEquals(15f, afterCreate.getFirst().brightness(), 1e-4f);
+
+        // Edit brightness via replacePointLight at same paused t=5s -> must immediately update
+        PointLight dimmed = light.settings(6f, 12f, 1f, true);
+        model.replacePointLight(light.id(), dimmed);
+        List<PointLight> afterEdit = PointLightRuntime.evaluateLightsIncremental(model, true);
+        assertEquals(1, afterEdit.size());
+        assertEquals(6f, afterEdit.getFirst().brightness(), 1e-4f);
+
+        // Disable group via setLightGroup at same paused t=5s -> must immediately turn off
+        model.setLightGroup("stage", new LightGroup(false, 1f, LightEffect.NONE));
+        assertTrue(PointLightRuntime.evaluateLightsIncremental(model, true).isEmpty());
+        model.setLightGroup("stage", LightGroup.DEFAULT);
+        assertEquals(1, PointLightRuntime.evaluateLightsIncremental(model, true).size());
+
+        // Delete light via replacePointLight(id, null) at same paused t=5s -> MUST immediately disappear (never linger!)
+        track.removeClip(clip);
+        model.replacePointLight(light.id(), null);
+        assertTrue(PointLightRuntime.evaluateLightsIncremental(model, true).isEmpty(),
+                "Deleted light must never remain in PointLightRuntime logic cache");
+    }
+
+    // Regression: Sodium chunk invalidation path when WorldRenderer.chunks is null
+    @Test
+    void t09_sodiumSectionSchedulingDedupAndViewDistanceClamp() {
+        PointLight a = PointLight.create(8, 64, 8); // range=8 -> bounds [-1..17, 55..73, -1..17]
+        PointLight b = PointLight.create(10, 64, 10);
+        List<PointLightChanges.Bounds> changed = PointLightChanges.affected(List.of(), List.of(a, b));
+        assertEquals(2, changed.size());
+
+        List<String> scheduled = new ArrayList<>();
+        int count = PointLightRuntime.scheduleSodiumSections(
+                changed, 0, 0, 8, -4, 19,
+                (sx, sy, sz) -> scheduled.add(sx + "," + sy + "," + sz));
+        assertTrue(count > 0);
+        assertEquals(count, scheduled.size());
+        // Deduplicated: no duplicate section coordinates even though light a & b overlap
+        assertEquals(scheduled.size(), new java.util.HashSet<>(scheduled).size());
+        // Contains the light's own section (0, 4, 0)
+        assertTrue(scheduled.contains("0,4,0"));
+
+        // Distant light outside view distance is safely clamped to 0 scheduled sections
+        PointLight farLight = PointLight.create(5000, 64, 5000);
+        int farCount = PointLightRuntime.scheduleSodiumSections(
+                PointLightChanges.affected(List.of(), List.of(farLight)),
+                0, 0, 8, -4, 19,
+                (sx, sy, sz) -> fail("Out-of-view-distance section should not be scheduled"));
+        assertEquals(0, farCount);
+    }
 }

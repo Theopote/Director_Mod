@@ -21,6 +21,7 @@ public final class PointLightRuntime {
     private static boolean cachedLogicValid = false;
     private static int cachedTimeBits = 0;
     private static long cachedProjectRevision = Long.MIN_VALUE;
+    private static long cachedEditRevision = Long.MIN_VALUE;
     private static long cachedActorEditRevision = Long.MIN_VALUE;
     private static long cachedWorldSessionGen = Long.MIN_VALUE;
     private static boolean cachedHasAttachments = false;
@@ -73,6 +74,7 @@ public final class PointLightRuntime {
         float time = model.getCurrentTime();
         int timeBits = Float.floatToIntBits(time);
         long projectRev = model.getProjectRevision();
+        long lightRev = model.getLightEditRevision();
         long actorRev = model.getActorEditContextRevision();
         long worldGen = com.director.client.WorldPlaySession.currentGeneration();
         // DIR-072-R02: Attached lights depend on live actor preview entity transforms/async spawns
@@ -81,6 +83,7 @@ public final class PointLightRuntime {
         if (cachedLogicValid && !lightModelDirty && !attachmentMayMove
                 && timeBits == cachedTimeBits
                 && projectRev == cachedProjectRevision
+                && lightRev == cachedEditRevision
                 && actorRev == cachedActorEditRevision
                 && worldGen == cachedWorldSessionGen) {
             logicCacheHitCount++;
@@ -103,6 +106,7 @@ public final class PointLightRuntime {
         }
         cachedTimeBits = timeBits;
         cachedProjectRevision = projectRev;
+        cachedEditRevision = lightRev;
         cachedActorEditRevision = actorRev;
         cachedWorldSessionGen = worldGen;
         cachedHasAttachments = hasAttachments;
@@ -177,21 +181,82 @@ public final class PointLightRuntime {
         var changed = refresh.publish(settled(client));
         if (changed == null || changed.isEmpty()) return;
         rebuiltSections=0;
-        var storage = ((LightWorldRendererAccessor) client.worldRenderer).director$getLightChunkStorage();
-        if (storage == null) return; // New storage builds with the published snapshot when created.
-        // Iterate resident sections once, including sections outside the current camera frustum.
-        // Work stays bounded by render distance even for very long linear emitters.
-        for (var chunk : storage.chunks) {
-            long pos = chunk.getSectionPos();
-            int x = ChunkSectionPos.unpackX(pos), y = ChunkSectionPos.unpackY(pos), z = ChunkSectionPos.unpackZ(pos);
-            for (var bounds : changed) {
-                if (LightSectionBounds.intersects(bounds, x, y, z)) {
-                    chunk.scheduleRebuild(false);
-                    rebuiltSections++;
-                    refresh.requireRender();
-                    break;
+        var accessor = (LightWorldRendererAccessor) client.worldRenderer;
+        var storage = accessor.director$getLightChunkStorage();
+        if (storage != null) {
+            // Vanilla: iterate resident sections once, including sections outside the current camera frustum.
+            // Work stays bounded by render distance even for very long linear emitters.
+            for (var chunk : storage.chunks) {
+                long pos = chunk.getSectionPos();
+                int x = ChunkSectionPos.unpackX(pos), y = ChunkSectionPos.unpackY(pos), z = ChunkSectionPos.unpackZ(pos);
+                for (var bounds : changed) {
+                    if (LightSectionBounds.intersects(bounds, x, y, z)) {
+                        chunk.scheduleRebuild(false);
+                        rebuiltSections++;
+                        refresh.requireRender();
+                        break;
+                    }
+                }
+            }
+        } else {
+            // Sodium / Iris: WorldRenderer.chunks is null; schedule affected sections via
+            // WorldRenderer.scheduleChunkRender which Sodium routes to RenderSectionManager.
+            var camBlock = client.gameRenderer != null && client.gameRenderer.getCamera() != null
+                    ? client.gameRenderer.getCamera().getBlockPos()
+                    : (client.player != null ? client.player.getBlockPos() : net.minecraft.util.math.BlockPos.ORIGIN);
+            int vd = client.options != null ? Math.max(1, client.options.getClampedViewDistance()) : 12;
+            int minSy = world.getBottomSectionCoord();
+            int maxSy = world.getTopSectionCoord();
+            rebuiltSections = scheduleSodiumSections(
+                    changed,
+                    camBlock.getX() >> 4, camBlock.getZ() >> 4, vd,
+                    minSy, maxSy,
+                    (sx, sy, sz) -> {
+                        accessor.director$scheduleLightChunkRender(sx, sy, sz, false);
+                        refresh.requireRender();
+                    });
+        }
+    }
+
+    @FunctionalInterface
+    interface SectionRebuildSink {
+        void schedule(int sectionX, int sectionY, int sectionZ);
+    }
+
+    /**
+     * Computes unique affected section coordinates for Sodium chunk invalidation, clamped to the
+     * active camera view distance and world height so even long line lights stay bounded.
+     */
+    static int scheduleSodiumSections(
+            List<PointLightChanges.Bounds> changed,
+            int camSectionX, int camSectionZ, int viewDistance,
+            int minSectionY, int maxSectionY,
+            SectionRebuildSink sink) {
+        if (changed == null || changed.isEmpty() || sink == null) return 0;
+        int minAllowedX = camSectionX - Math.max(1, viewDistance);
+        int maxAllowedX = camSectionX + Math.max(1, viewDistance);
+        int minAllowedZ = camSectionZ - Math.max(1, viewDistance);
+        int maxAllowedZ = camSectionZ + Math.max(1, viewDistance);
+        var scheduled = new java.util.HashSet<Long>();
+        int count = 0;
+        for (var b : changed) {
+            int x0 = Math.max(minAllowedX, Math.floorDiv(b.minX() - 1, 16));
+            int x1 = Math.min(maxAllowedX, Math.floorDiv(b.maxX() + 1, 16));
+            int y0 = Math.max(minSectionY, Math.floorDiv(b.minY() - 1, 16));
+            int y1 = Math.min(maxSectionY, Math.floorDiv(b.maxY() + 1, 16));
+            int z0 = Math.max(minAllowedZ, Math.floorDiv(b.minZ() - 1, 16));
+            int z1 = Math.min(maxAllowedZ, Math.floorDiv(b.maxZ() + 1, 16));
+            for (int sx = x0; sx <= x1; sx++) {
+                for (int sy = y0; sy <= y1; sy++) {
+                    for (int sz = z0; sz <= z1; sz++) {
+                        if (scheduled.add(ChunkSectionPos.asLong(sx, sy, sz))) {
+                            sink.schedule(sx, sy, sz);
+                            count++;
+                        }
+                    }
                 }
             }
         }
+        return count;
     }
 }

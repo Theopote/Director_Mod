@@ -91,8 +91,8 @@ flowchart TD
 | 渲染后端 | 地形虚拟光照 | 实体/演员虚拟光照 | 容器动画方块光照 | 可见发光体 (`emitterSize`) | 彩色光 / 阴影 | 实测 / 代码结论 |
 | --- | --- | --- | --- | --- | --- | --- |
 | **Vanilla** | 支持 (`PointLightWorldRendererMixin`) | 支持 (`PointLightEntityRendererMixin`) | 支持 (`WholeContainerRenderView`) | 支持 (`LightEmitterRenderer`) | 不支持 | 完整支持当前标量 block-light 能力 |
-| **Sodium** | **当前不支持** | 支持 (`EntityRenderer.getLight`) | 仅容器透光补偿 (`SodiumLightDataAccessMixin`) | 支持 | 不支持 | **关键边界**：Sodium 绕过 `WorldRenderer.getLightmapCoordinates` 与原版 `BuiltChunkStorage`，需在 Phase 2.10-G 专项评估接入 |
-| **Sodium + Iris / 光影包** | 受限于 Sodium 地形通道 | 支持（实体 lightmap 通道，视觉强度因光影包而异） | 随容器渲染通道 | 支持 | 不支持 | 不同光影包对 block-light 曲线与色温映射不同，不能承诺统一视觉 |
+| **Sodium** | **支持（本轮修复 2.10A-F6）** | 支持 (`EntityRenderer.getLight`) | 支持 (`SodiumLightDataAccessMixin` + `WorldRenderer.getLightmapCoordinates`) | 支持 | 不支持 | Sodium 0.7.3 采样经过 `WorldRenderer.getLightmapCoordinates`，本轮在 `WorldRenderer.chunks == null` 时改走 `scheduleChunkRender(sx, sy, sz, false)` 实时触发区块重绘 |
+| **Sodium + Iris / 光影包** | **支持（BSL 等光影实测待复验）** | 支持（实体 lightmap 通道，视觉强度因光影包而异） | 随容器渲染通道 | 支持 | 不支持 | 开关光影触发 `WorldRenderer.reload()` 时同步失效灯光缓存；不同光影包对 block-light 曲线与色温映射不同 |
 | **视频离线导出** | 支持（Vanilla 通道，等待 `awaitTerrain()` 收敛） | 支持 | 支持 | 支持 | 不支持 | 与实时预览共享同一时间轴采样与 `PointLightRuntime.update(model)`；编辑标记被屏蔽 |
 
 ---
@@ -121,6 +121,8 @@ flowchart TD
 | **2.10A-F2** | **P1** | `src/main/java/com/director/lighting/LightAttachments.java` | 附着至 `CAMERA` 的灯光在 `PROGRAM_PREVIEW` 或 `EXPORT` 模式的摄像机空档区间调用 `sampleSnapshot()` 返回空，导致镜头保持静止而机位灯突然熄灭 | 在 `EXPORT` 上下文或 `PROGRAM_PREVIEW` 模式下改用 `TimelineCameraController.resolveExportSample()`，与成片预览/导出摄像机覆盖完全一致 |
 | **2.10A-F3** | **P1** | `src/main/java/com/director/lighting/PointLightMarkerRenderer.java` | 编辑器灯光标记仅检查 `isExporting()`，未检查 `isProgramPreviewMode()`，导致成片预览画面出现黄色十字/范围辅助圈 | 新增 `shouldRenderMarkers(...)` 并在成片预览模式下隐藏所有灯光编辑标记 |
 | **2.10A-F4** | **P2** | `src/main/java/com/director/lighting/PointLightRuntime.java` | `clear()` 清理工程/退出世界时未清零 `sampleNanos`、`pendingSince`、`rebuiltSections`，切换工程后诊断面板短暂显示上一工程残留数值 | 在 `clear()` 中同步清零三项诊断状态字段 |
+| **2.10A-F5** | **P0** | `TimelineModel.java` / `PointLightRuntime.java` / `PointLightParameterEditing.java` / `PointLightController.java` | 真机复现：暂停状态下新增/编辑/删除灯光或修改灯光组时，`replacePointLight` / `setLightGroup` 未触发 `PointLightRuntime` 增量缓存失效，导致新灯光不生效、已删除灯光残留在缓存中（切换光影重载区块时幽灵发光） | 在 `TimelineModel` 新增独立 `lightEditRevision`（不影响无关 `marker_added` 缓存命中），并在关键帧预览/拖拽与 `WorldRenderer.reload()` 时同步失效逻辑缓存 |
+| **2.10A-F6** | **P0** | `PointLightRuntime.java` / `LightWorldRendererAccessor.java` | 真机复现：Sodium + Iris 环境下 `WorldRenderer.chunks`（原版 `BuiltChunkStorage`）为 `null`，`PointLightRuntime.flush()` 直接提前返回，导致放置/移动/删除灯光后不触发区块重绘，必须开关光影包强制全图重载才生效 | 为 `LightWorldRendererAccessor` 增加 `@Invoker("scheduleChunkRender")`，当 `storage == null` 时按受影响包围盒（视距与世界高度裁切并去重）调用 `scheduleChunkRender(sx, sy, sz, false)` 路由至 Sodium `RenderSectionManager` |
 
 ---
 

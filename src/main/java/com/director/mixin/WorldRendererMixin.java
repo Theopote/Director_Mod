@@ -64,6 +64,7 @@ public abstract class WorldRendererMixin {
         com.director.core.animation.WholeContainerRenderSections.getInstance().reset(world);
         com.director.core.container.visibility.ClientSectionInvalidation.getInstance().reset(world);
         com.director.core.animation.IrisTerrainCompat.onRendererLifecycleReset();
+        com.director.lighting.PointLightRuntime.invalidateLogicCache();
     }
 
     @Inject(method = "scheduleChunkRender(IIIZ)V", at = @At("HEAD"))

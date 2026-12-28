@@ -14,10 +14,10 @@ public final class PointLightParameterEditing {
             pending=new PointLightParameterEdit(model,clip,key);
             record=(before,after) -> com.director.ui.timeline.commands.TimelineCommandBridge.execute(
                 new com.director.ui.timeline.commands.StateChangeCommand(model,"Edit light keyframe",
-                    () -> {key.setValue(before);PointLightRuntime.update(model);},
-                    () -> {key.setValue(after);PointLightRuntime.update(model);}));
+                    () -> {key.setValue(before);PointLightRuntime.invalidateLogicCache();PointLightRuntime.update(model);},
+                    () -> {key.setValue(after);PointLightRuntime.invalidateLogicCache();PointLightRuntime.update(model);}));
         }
-        if(pending.preview(value)) PointLightRuntime.update(model);
+        if(pending.preview(value)) { PointLightRuntime.invalidateLogicCache(); PointLightRuntime.update(model); }
     }
     private PointLightParameterEditing() {}
 

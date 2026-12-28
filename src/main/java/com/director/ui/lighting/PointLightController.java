@@ -169,7 +169,7 @@ public final class PointLightController {
         var next=anchorIndex>=0 && current.type()==LightType.LINE
             ? current.withAnchor(anchorIndex,new LightPoint(p.x,p.y,p.z)) : current.at(p.x,p.y,p.z);
         if(dragKey==null) owner.replacePointLight(current.id(),next);
-        else dragKey.setValue(next);
+        else { dragKey.setValue(next); PointLightRuntime.invalidateLogicCache(); }
         PointLightRuntime.update(owner);
         GizmoManager.get().setTargetBox(markerBox(p));
         GizmoManager.get().setPivot(p);
@@ -183,8 +183,8 @@ public final class PointLightController {
                 && clip.getClipKeyframes().contains(key) && !before.equals(key.value())) {
                 var after=key.value();var model=owner;
                 com.director.ui.timeline.commands.TimelineCommandBridge.execute(new com.director.ui.timeline.commands.StateChangeCommand(model,"Move light keyframe",
-                    () -> {key.setValue(before);PointLightRuntime.update(model);},
-                    () -> {key.setValue(after);PointLightRuntime.update(model);}));
+                    () -> {key.setValue(before);PointLightRuntime.invalidateLogicCache();PointLightRuntime.update(model);},
+                    () -> {key.setValue(after);PointLightRuntime.invalidateLogicCache();PointLightRuntime.update(model);}));
             }
             return;
         }
@@ -195,7 +195,10 @@ public final class PointLightController {
         PointLight before=dragBefore;dragBefore=null;
         if(dragKey!=null) {
             if(before!=null && owner==PointLightEditor.model() && owner.getActorEditContextRevision()==revision && dragClip!=null
-                && LightLifecycle.containsClip(owner,dragClip) && dragClip.getClipKeyframes().contains(dragKey)) dragKey.setValue(before);
+                && LightLifecycle.containsClip(owner,dragClip) && dragClip.getClipKeyframes().contains(dragKey)) {
+                dragKey.setValue(before);
+                PointLightRuntime.invalidateLogicCache();
+            }
             dragKey=null;dragClip=null;PointLightParameterEditing.finish();PointLightRuntime.update(owner);return;
         }
         if (before!=null && owner!=null && owner==PointLightEditor.model() && owner.getActorEditContextRevision()==revision && world==MinecraftClient.getInstance().world) {
