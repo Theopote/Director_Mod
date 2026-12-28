@@ -224,10 +224,14 @@ public final class CameraTrackSampler {
             return !value.isAlignStartToCurrentPosition() && value.getStartPosition()!=null && value.getDollyDirection()!=null;
         if(clip instanceof com.director.timeline.model.camera.path.CranePathClip value)
             return !value.isAlignStartToCurrentPosition() && value.getStartPosition()!=null;
-        if(clip instanceof com.director.timeline.model.camera.path.OrbitPathClip value)
-            return value.getHeightMode()==com.director.timeline.model.camera.path.OrbitPathClip.HeightMode.ABSOLUTE
-                    && value.getRadiusMode()==com.director.timeline.model.camera.path.OrbitPathClip.RadiusMode.ABSOLUTE
-                    && value.getStartAngleMode()==com.director.timeline.model.camera.path.OrbitPathClip.StartAngleMode.CUSTOM;
+        if(clip instanceof com.director.timeline.model.camera.path.OrbitPathClip value) {
+            boolean explicitHeight = value.getHeightMode() == com.director.timeline.model.camera.path.OrbitPathClip.HeightMode.ABSOLUTE
+                    || (value.getHeightMode() == com.director.timeline.model.camera.path.OrbitPathClip.HeightMode.KEEP_CURRENT
+                        && value.getCachedHeight() != null && Float.isFinite(value.getCachedHeight()));
+            return explicitHeight
+                    && value.getRadiusMode() == com.director.timeline.model.camera.path.OrbitPathClip.RadiusMode.ABSOLUTE
+                    && value.getStartAngleMode() == com.director.timeline.model.camera.path.OrbitPathClip.StartAngleMode.CUSTOM;
+        }
         return false;
     }
 

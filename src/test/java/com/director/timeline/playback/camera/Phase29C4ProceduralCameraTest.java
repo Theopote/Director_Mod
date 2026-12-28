@@ -386,13 +386,12 @@ class Phase29C4ProceduralCameraTest {
         history.redo();
         assertTrue(track.getCameraPathClips().contains(customDolly));
 
-        // B. Full 360° Orbit -> adaptive bounded keyframes (<= 32), accurate position & rotation
+        // B. Full 360° Orbit created via alignFromCurrentCamera (KEEP_CURRENT + cachedHeight) -> converts cleanly!
         OrbitPathClip orbit = new OrbitPathClip("FullOrbit", 6f, 14f, new Vec3d(0, 64, 0), 12f, 68f);
-        orbit.setRadiusMode(OrbitPathClip.RadiusMode.ABSOLUTE);
-        orbit.setStartAngleMode(OrbitPathClip.StartAngleMode.CUSTOM);
-        orbit.setHeightMode(OrbitPathClip.HeightMode.ABSOLUTE);
-        orbit.setStartAngle(0f);
-        orbit.setEndAngle(360f);
+        orbit.alignFromCurrentCamera(
+                new com.director.timeline.model.camera.path.CameraPathEnterContext(new Vec3d(12, 68, 0), 90f, 0f),
+                new Vec3d(0, 64, 0));
+        orbit.setEndAngle(orbit.getStartAngle() + 360f);
         track.addCameraPathClip(orbit);
 
         var orbitCmd = new ConvertProceduralCameraToCustomCommand(model, track, orbit);

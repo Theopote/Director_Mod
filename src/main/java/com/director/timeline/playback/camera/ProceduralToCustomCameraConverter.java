@@ -76,21 +76,28 @@ public final class ProceduralToCustomCameraConverter {
             return ConversionResult.failure("gui.director.camera.convert.err_invalid_duration");
         }
 
-        // 构造隔离单片段轨道，确保权威采样只针对当前源片段
+        // 构造隔离采样轨道：保留原轨道中早于源片段的前序片段（以便相对 Orbit/Dolly/Crane 能解析前序入口姿态），
+        // 同时保证源片段启用且不修改原轨道数据。
         TimelineTrack isolatedTrack = new TimelineTrack(track.getName(), track.getType());
         isolatedTrack.setCameraDefaultInterpolation(track.getCameraDefaultInterpolation());
-        CameraPathClip clipCopy = sourceClip.copy();
-        clipCopy.setEnabled(true);
-        if (sourceClip instanceof DollyPathClip origDolly && clipCopy instanceof DollyPathClip copyDolly) {
-            copyDolly.setAlignStartToCurrentPosition(origDolly.isAlignStartToCurrentPosition());
-        } else if (sourceClip instanceof CranePathClip origCrane && clipCopy instanceof CranePathClip copyCrane) {
-            copyCrane.setAlignStartToCurrentPosition(origCrane.isAlignStartToCurrentPosition());
+        for (CameraPathClip existing : track.getCameraPathClips()) {
+            if (existing == null || existing == sourceClip) continue;
+            if (!existing.isEnabled() || existing.getEndTime() > start) continue;
+            CameraPathClip prevCopy = copyClipPreservingAlign(existing);
+            isolatedTrack.addCameraPathClip(prevCopy);
         }
+        CameraPathClip clipCopy = copyClipPreservingAlign(sourceClip);
+        clipCopy.setEnabled(true);
         isolatedTrack.addCameraPathClip(clipCopy);
 
+        List<CameraKeyframe> trackKeys = track.getAutomationKeyframes().stream()
+                .filter(CameraKeyframe.class::isInstance)
+                .map(CameraKeyframe.class::cast)
+                .toList();
+
         // 检查端点能否通过权威采样器成功解析（例如未绑定或缺失目标的 Follow 将在此安全拒绝）
-        Optional<CameraSample> startSampleOpt = sampleAuthoritative(sampler, isolatedTrack, start, start, end);
-        Optional<CameraSample> endSampleOpt = sampleAuthoritative(sampler, isolatedTrack, end, start, end);
+        Optional<CameraSample> startSampleOpt = sampleAuthoritative(sampler, isolatedTrack, trackKeys, start, start, end);
+        Optional<CameraSample> endSampleOpt = sampleAuthoritative(sampler, isolatedTrack, trackKeys, end, start, end);
         if (startSampleOpt.isEmpty() || endSampleOpt.isEmpty()) {
             return ConversionResult.failure("gui.director.camera.convert.err_cannot_sample");
         }
@@ -122,7 +129,7 @@ public final class ProceduralToCustomCameraConverter {
         }
 
         // 2. 自适应误差约束细分
-        CustomPathClip candidate = buildCandidate(sourceClip, isolatedTrack, sampler, times, segmentType, start, end);
+        CustomPathClip candidate = buildCandidate(sourceClip, isolatedTrack, trackKeys, sampler, times, segmentType, start, end);
         if (candidate == null) {
             return ConversionResult.failure("gui.director.camera.convert.err_cannot_sample");
         }
@@ -138,7 +145,7 @@ public final class ProceduralToCustomCameraConverter {
                 double segWorst = 0.0;
                 for (float frac : new float[]{0.25f, 0.5f, 0.75f}) {
                     float tProbe = tA + (tB - tA) * frac;
-                    Optional<CameraSample> refOpt = sampleAuthoritative(sampler, isolatedTrack, tProbe, start, end);
+                    Optional<CameraSample> refOpt = sampleAuthoritative(sampler, isolatedTrack, trackKeys, tProbe, start, end);
                     CameraSample cand = candidate.sampleCamera(tProbe, segmentType);
                     if (refOpt.isEmpty() || cand == null) {
                         return ConversionResult.failure("gui.director.camera.convert.err_cannot_sample");
@@ -178,7 +185,7 @@ public final class ProceduralToCustomCameraConverter {
                 break;
             }
             times.sort(Comparator.naturalOrder());
-            candidate = buildCandidate(sourceClip, isolatedTrack, sampler, times, segmentType, start, end);
+            candidate = buildCandidate(sourceClip, isolatedTrack, trackKeys, sampler, times, segmentType, start, end);
             if (candidate == null) {
                 return ConversionResult.failure("gui.director.camera.convert.err_cannot_sample");
             }
@@ -189,7 +196,7 @@ public final class ProceduralToCustomCameraConverter {
         double maxRotErr = 0.0;
         for (int i = 0; i <= VERIFICATION_PROBES; i++) {
             float t = (i == VERIFICATION_PROBES) ? end : (start + duration * (i / (float) VERIFICATION_PROBES));
-            Optional<CameraSample> refOpt = sampleAuthoritative(sampler, isolatedTrack, t, start, end);
+            Optional<CameraSample> refOpt = sampleAuthoritative(sampler, isolatedTrack, trackKeys, t, start, end);
             CameraSample cand = candidate.sampleCamera(t, segmentType);
             if (refOpt.isEmpty() || cand == null) {
                 return ConversionResult.failure("gui.director.camera.convert.err_cannot_sample");
@@ -203,7 +210,18 @@ public final class ProceduralToCustomCameraConverter {
         return new ConversionResult(candidate, metrics, null);
     }
 
+    private static CameraPathClip copyClipPreservingAlign(CameraPathClip source) {
+        CameraPathClip copy = source.copy();
+        if (source instanceof DollyPathClip origDolly && copy instanceof DollyPathClip copyDolly) {
+            copyDolly.setAlignStartToCurrentPosition(origDolly.isAlignStartToCurrentPosition());
+        } else if (source instanceof CranePathClip origCrane && copy instanceof CranePathClip copyCrane) {
+            copyCrane.setAlignStartToCurrentPosition(origCrane.isAlignStartToCurrentPosition());
+        }
+        return copy;
+    }
+
     private static CustomPathClip buildCandidate(CameraPathClip sourceClip, TimelineTrack isolatedTrack,
+                                                 List<CameraKeyframe> trackKeys,
                                                  CameraTrackSampler sampler, List<Float> times,
                                                  CameraKeyframe.SegmentPathType segmentType,
                                                  float start, float end) {
@@ -221,7 +239,7 @@ public final class ProceduralToCustomCameraConverter {
         Float prevUnwrappedYaw = null;
         for (int i = 0; i < times.size(); i++) {
             float t = times.get(i);
-            Optional<CameraSample> sOpt = sampleAuthoritative(sampler, isolatedTrack, t, start, end);
+            Optional<CameraSample> sOpt = sampleAuthoritative(sampler, isolatedTrack, trackKeys, t, start, end);
             if (sOpt.isEmpty()) {
                 return null;
             }
@@ -253,10 +271,11 @@ public final class ProceduralToCustomCameraConverter {
     }
 
     private static Optional<CameraSample> sampleAuthoritative(CameraTrackSampler sampler, TimelineTrack isolatedTrack,
+                                                              List<CameraKeyframe> trackKeys,
                                                               float t, float start, float end) {
         // CameraPathClip.isActiveAt 使用半开区间 [start, end)，末端采样使用 end - 1e-4f
         float queryT = (t >= end - 1e-5f) ? Math.max(start, end - 1e-4f) : Math.max(start, t);
-        return sampler.sampleSnapshot(isolatedTrack, List.of(), queryT);
+        return sampler.sampleSnapshot(isolatedTrack, trackKeys, queryT);
     }
 
     private static double rotationErrorDegrees(CameraSample a, CameraSample b) {
