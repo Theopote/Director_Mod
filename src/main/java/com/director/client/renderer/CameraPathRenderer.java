@@ -104,7 +104,7 @@ public final class CameraPathRenderer {
      * @param context WorldRenderContext，包含所有渲染所需信息
      */
     public void render(WorldRenderContext context) {
-        if (!enabled) {
+        if (!enabled || com.director.export.video.VideoExportManager.getInstance().isExporting()) {
             return;
         }
         if (pathManager == null) {
@@ -140,7 +140,7 @@ public final class CameraPathRenderer {
      * @param currentTimeSeconds 当前时间线时间（秒），用于渲染当前摄像机位置
      */
     public void render(MatrixStack matrices, VertexConsumerProvider consumers, float tickDelta, float currentTimeSeconds) {
-        if (!enabled) {
+        if (!enabled || com.director.export.video.VideoExportManager.getInstance().isExporting()) {
             return;
         }
         
@@ -178,9 +178,8 @@ public final class CameraPathRenderer {
         matrices.push();
         Matrix4f matrix = matrices.peek().getPositionMatrix();
 
-        GlStateManager._enableBlend();
-        GlStateManager._blendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
-        GlStateManager._enableDepthTest();
+        // Use RenderLayers.getGizmoLinesVisible() (Iris-mapped RenderPipeline with managed blend/depth)
+        // instead of raw GlStateManager calls that can fight Iris shaders or FrameGraph state.
         RenderSystem.lineWidth(LINE_WIDTH);
 
         // 1. 渲染轨迹线（整体路径）- 至少需要2个点才能画线
@@ -206,18 +205,13 @@ public final class CameraPathRenderer {
         // 5. ⭐ 渲染路径片段（OrbitPathClip, DollyPathClip, CranePathClip）
         renderPathClips(consumers, matrix, cameraPos);
 
-        // WorldRenderContext.consumers() is shared across the render phase.
-        // Let Fabric/FrameGraph flush it at the phase boundary instead of
-        // forcing an early draw that can invalidate later renderers' buffers.
-        GlStateManager._disableBlend();
-
         matrices.pop();
     }
 
     // ============ 轨迹线渲染 ============
 
     private void renderPathLine(VertexConsumerProvider consumers, Matrix4f matrix, Vec3d cameraPos, List<Vec3d> pathPoints) {
-        VertexConsumer consumer = consumers.getBuffer(RenderLayer.getLines());
+        VertexConsumer consumer = consumers.getBuffer(RenderLayers.getGizmoLinesVisible());
         
         // 淡蓝色线
         float r = 64 / 255.0f;
@@ -258,7 +252,7 @@ public final class CameraPathRenderer {
     // ============ 关键帧点渲染 ============
 
     private void renderKeyframePoints(VertexConsumerProvider consumers, Matrix4f matrix, Vec3d cameraPos, List<CameraKeyframe> keyframes) {
-        VertexConsumer consumer = consumers.getBuffer(RenderLayer.getLines());
+        VertexConsumer consumer = consumers.getBuffer(RenderLayers.getGizmoLinesVisible());
 
         // 关键帧点颜色：黄色
         float pointR = 255 / 255.0f;
@@ -360,7 +354,7 @@ public final class CameraPathRenderer {
     // ============ Bezier 控制柄渲染 ============
 
     private void renderBezierHandles(VertexConsumerProvider consumers, Matrix4f matrix, Vec3d cameraPos, List<BezierDebugSegment> segments) {
-        VertexConsumer consumer = consumers.getBuffer(RenderLayer.getLines());
+        VertexConsumer consumer = consumers.getBuffer(RenderLayers.getGizmoLinesVisible());
 
         // 控制柄线颜色：青色
         float r = 64 / 255.0f;
@@ -442,7 +436,7 @@ public final class CameraPathRenderer {
                                   Matrix4f matrix,
                                   double x, double y, double z,
                                   float g, float b) {
-        VertexConsumer consumer = consumers.getBuffer(RenderLayer.getLines());
+        VertexConsumer consumer = consumers.getBuffer(RenderLayers.getGizmoLinesVisible());
 
         // X 轴
         consumer.vertex(matrix, (float) (x - CameraPathRenderer.CURRENT_POINT_SIZE), (float) y, (float) z).color((float) 1.0, g, b, (float) 1.0).normal(1f, 0f, 0f);
@@ -462,7 +456,7 @@ public final class CameraPathRenderer {
                                       Matrix4f matrix,
                                       double x, double y, double z,
                                       float yawDeg, float pitchDeg) {
-        VertexConsumer consumer = consumers.getBuffer(RenderLayer.getLines());
+        VertexConsumer consumer = consumers.getBuffer(RenderLayers.getGizmoLinesVisible());
 
         // 箭头颜色：青色
         float r = 64 / 255.0f;
@@ -586,7 +580,7 @@ public final class CameraPathRenderer {
             var target = clip.positionTargetAt(Math.min(time, Math.nextDown(clip.getEndTime())));
             followPreview[i] = target == null ? null : clip.evaluate(time, target).getPosition();
         }
-        var consumer = consumers.getBuffer(RenderLayer.getLines());
+        var consumer = consumers.getBuffer(RenderLayers.getGizmoLinesVisible());
         for (int i = 1; i < followPreview.length; i++) {
             var a = followPreview[i - 1];
             var b = followPreview[i];
@@ -629,7 +623,7 @@ public final class CameraPathRenderer {
                 renderFollowPreview(consumers, matrix, cameraPos, follow);
             } else if (clip instanceof com.director.timeline.model.camera.path.RecordedPathClip take
                     && take.isEnabled() && com.director.core.DirectorServices.get().uiSelection().getCurrentSelection() == take) {
-                var consumer = consumers.getBuffer(RenderLayer.getLines());
+                var consumer = consumers.getBuffer(RenderLayers.getGizmoLinesVisible());
                 int count = Math.min(160, take.size() - 1);
                 var previous = take.sampleCamera(take.getStartTime()).position();
                 for (int i = 1; i <= count; i++) {
@@ -670,7 +664,7 @@ public final class CameraPathRenderer {
                     orbitPoints.size(), clip.getCenter().x, clip.getCenter().y, clip.getCenter().z, clip.getRadius());
         }
 
-        VertexConsumer consumer = consumers.getBuffer(RenderLayer.getLines());
+        VertexConsumer consumer = consumers.getBuffer(RenderLayers.getGizmoLinesVisible());
         
         // 围绕轨迹颜色：绿色（与关键帧路径的蓝色区分）
         float r = 64 / 255.0f;
@@ -823,7 +817,7 @@ public final class CameraPathRenderer {
             return;
         }
         
-        VertexConsumer consumer = consumers.getBuffer(RenderLayer.getLines());
+        VertexConsumer consumer = consumers.getBuffer(RenderLayers.getGizmoLinesVisible());
         
         // 推拉轨迹颜色：绿色（与 Orbit 的绿色区分，使用更亮的绿色）
         float r = 100 / 255.0f;
@@ -941,7 +935,7 @@ public final class CameraPathRenderer {
             return;
         }
         
-        VertexConsumer consumer = consumers.getBuffer(RenderLayer.getLines());
+        VertexConsumer consumer = consumers.getBuffer(RenderLayers.getGizmoLinesVisible());
         
         // 升降轨迹颜色：橙色
         float r = 255 / 255.0f;

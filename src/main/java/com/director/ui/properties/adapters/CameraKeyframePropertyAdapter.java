@@ -430,6 +430,12 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
                 return;
             }
 
+            if (com.director.client.camera.CameraDepthOfField.isBlockedByIrisShader()) {
+                com.director.ui.feedback.InlineNotice.draw(
+                        com.director.ui.feedback.InlineNotice.Level.WARNING,
+                        CameraPropertyAdapterI18n.tr("gui.director.camera.dof.iris_paused_notice"));
+            }
+
             // 焦距（对数拖动，兼顾近景与远景，并提供准星测距按钮）
             float minFocus = Math.max(0.1f, kf.getNearPlane());
             float maxFocus = Math.max(minFocus + 1f, Math.min(2000f, kf.getFarPlane()));
@@ -442,7 +448,9 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
             if (ImGui.isItemDeactivatedAfterEdit()) changed.set(true);
             tooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.FOCUS_TOOLTIP));
 
-            if (ImGui.smallButton(Icons.CROSSHAIR + " 准星测距##pick_kf_focus")) {
+            if (ImGui.smallButton(Icons.CROSSHAIR + " "
+                    + CameraPropertyAdapterI18n.tr("gui.director.camera.keyframe.pick_focus_distance")
+                    + "##pick_kf_focus")) {
                 float picked = CameraInspectorSupport.pickFocusDistanceFromCrosshair(minFocus, maxFocus);
                 if (Float.isFinite(picked)) {
                     kf.setFocusDistance(picked);

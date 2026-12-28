@@ -18,7 +18,7 @@ public final class CameraHudOverlayRenderer {
     }
 
     public static void render(DrawContext context) {
-        if (context == null) {
+        if (context == null || com.director.export.video.VideoExportManager.getInstance().isExporting()) {
             return;
         }
 

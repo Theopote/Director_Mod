@@ -76,8 +76,8 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
 
         ImGui.beginDisabled(disabled);
         try {
-            modified |= renderBasicSection(clip);
-            modified |= renderTimingSection(clip);
+            modified |= renderBasicSection(clip, ownerTrack);
+            modified |= renderTimingSection(clip, ownerTrack);
         } finally {
             ImGui.endDisabled();
         }
@@ -130,7 +130,7 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
         ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Custom.SUBTITLE));
     }
 
-    private boolean renderBasicSection(CustomPathClip clip) {
+    private boolean renderBasicSection(CustomPathClip clip, com.director.timeline.model.TimelineTrack ownerTrack) {
         boolean modified = false;
         if (Card.begin("camera.custom.basic_section", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Custom.BASIC_SECTION))) {
             PropertyRow.field(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Custom.NAME));
@@ -147,22 +147,32 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
             }
             PropertyRow.label(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Custom.ENABLED));
             if (ImGui.checkbox("##enabled", enabled)) {
-                clip.setEnabled(enabled.get());
-                modified = true;
+                boolean wantEnable = enabled.get();
+                if (wantEnable && ownerTrack != null
+                        && ownerTrack.hasCameraPathOverlap(clip.getStartTime(), clip.getEndTime(), clip)) {
+                    enabled.set(false);
+                } else {
+                    clip.setEnabled(wantEnable);
+                    modified = true;
+                }
             }
         }
         Card.end();
         return modified;
     }
 
-    private boolean renderTimingSection(CustomPathClip clip) {
+    private boolean renderTimingSection(CustomPathClip clip, com.director.timeline.model.TimelineTrack ownerTrack) {
         boolean modified = false;
         if (Card.begin("camera.custom.timing_section", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.TIMING_SECTION))) {
             float[] startArr = { clip.getStartTime() };
-            PropertyRow.field("开始时间");
+            PropertyRow.field(CameraPropertyAdapterI18n.tr("gui.director.camera.custom.start_time"));
             if (ImGui.dragFloat("##custom_start_time", startArr, 0.05f, 0f, 10000f, "%.2fs", ImGuiSliderFlags.AlwaysClamp)) {
-                float delta = Math.max(0f, startArr[0]) - clip.getStartTime();
-                if (Math.abs(delta) > 1e-4f) {
+                float candidateStart = Math.max(0f, startArr[0]);
+                float delta = candidateStart - clip.getStartTime();
+                float candidateEnd = clip.getEndTime() + delta;
+                if (Math.abs(delta) > 1e-4f
+                        && (ownerTrack == null || !clip.isEnabled()
+                        || !ownerTrack.hasCameraPathOverlap(candidateStart, candidateEnd, clip))) {
                     clip.offsetTime(delta);
                     editingThisFrame = true;
                 }
@@ -171,16 +181,18 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
                 modified = true;
             }
             if (ImGui.isItemHovered()) {
-                ImGui.setTooltip("拖动整体平移片段及内部全部关键帧");
+                ImGui.setTooltip(CameraPropertyAdapterI18n.tr("gui.director.camera.custom.start_time_tooltip"));
             }
 
             float[] durArr = { Math.max(0.1f, clip.getDuration()) };
-            PropertyRow.field("持续时长");
+            PropertyRow.field(CameraPropertyAdapterI18n.tr("gui.director.camera.custom.duration"));
             if (ImGui.dragFloat("##custom_duration", durArr, 0.05f, 0.1f, 10000f, "%.2fs", ImGuiSliderFlags.AlwaysClamp)) {
                 float oldStart = clip.getStartTime();
                 float oldEnd = clip.getEndTime();
                 float newEnd = oldStart + Math.max(0.1f, durArr[0]);
-                if (Math.abs(newEnd - oldEnd) > 1e-4f) {
+                if (Math.abs(newEnd - oldEnd) > 1e-4f
+                        && (ownerTrack == null || !clip.isEnabled()
+                        || !ownerTrack.hasCameraPathOverlap(oldStart, newEnd, clip))) {
                     clip.setEndTime(newEnd);
                     clip.remapKeyframes(oldStart, oldEnd, oldStart, newEnd);
                     editingThisFrame = true;
@@ -190,10 +202,11 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
                 modified = true;
             }
             if (ImGui.isItemHovered()) {
-                ImGui.setTooltip("拖动缩放时长并按比例重映射内部关键帧时间");
+                ImGui.setTooltip(CameraPropertyAdapterI18n.tr("gui.director.camera.custom.duration_tooltip"));
             }
 
-            PropertyRow.value("结束时间", String.format(java.util.Locale.ROOT, "%.2fs", clip.getEndTime()));
+            PropertyRow.value(CameraPropertyAdapterI18n.tr("gui.director.camera.custom.end_time"),
+                    String.format(java.util.Locale.ROOT, "%.2fs", clip.getEndTime()));
         }
         Card.end();
         return modified;

@@ -37,7 +37,16 @@ public final class CameraDepthOfField {
 
     private CameraDepthOfField() {}
 
+    /**
+     * Returns {@code true} when an Iris shader pack is active and owns the G-Buffer/depth
+     * post-processing pipeline, so Director's standalone main-framebuffer DoF pass must yield.
+     */
+    public static boolean isBlockedByIrisShader() {
+        return com.director.core.animation.IrisTerrainCompat.shaderPackInUse();
+    }
+
     public static void render(Framebuffer framebuffer) {
+        if (isBlockedByIrisShader()) return;
         var state = CameraRenderOverride.get();
         if (!state.isTimelineOwner() || !state.sample().hasValidDepthOfField()
                 || framebuffer == null || framebuffer.getDepthAttachmentView() == null) return;
