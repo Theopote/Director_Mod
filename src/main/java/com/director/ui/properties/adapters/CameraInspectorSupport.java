@@ -582,11 +582,15 @@ final class CameraInspectorSupport {
         private boolean dollyAlignStart;
         private Vec3d dollyStartPosition;
         private Vec3d dollyDirection;
+        private Float dollyEntryYaw;
+        private Float dollyEntryPitch;
 
         // Crane
         private float craneHeightDelta;
         private boolean craneAlignStart;
         private Vec3d craneStartPosition;
+        private Float craneEntryYaw;
+        private Float craneEntryPitch;
 
         // Follow
         private FollowPathClip.Anchor followAnchor;
@@ -659,10 +663,14 @@ final class CameraInspectorSupport {
                 this.dollyAlignStart = d.isAlignStartToCurrentPosition();
                 this.dollyStartPosition = d.getStartPosition();
                 this.dollyDirection = d.getDollyDirection();
+                this.dollyEntryYaw = d.getEntryYaw();
+                this.dollyEntryPitch = d.getEntryPitch();
             } else if (clip instanceof CranePathClip c) {
                 this.craneHeightDelta = c.getHeightDelta();
                 this.craneAlignStart = c.isAlignStartToCurrentPosition();
                 this.craneStartPosition = c.getStartPosition();
+                this.craneEntryYaw = c.getEntryYaw();
+                this.craneEntryPitch = c.getEntryPitch();
             } else if (clip instanceof FollowPathClip f) {
                 this.followAnchor = f.anchor;
                 this.followAim = f.aim;
@@ -747,10 +755,14 @@ final class CameraInspectorSupport {
                 d.setFixedDirection(dollyFixedDirection);
                 d.setStartPosition(dollyStartPosition);
                 d.setDollyDirection(dollyDirection);
+                d.setEntryYaw(dollyEntryYaw);
+                d.setEntryPitch(dollyEntryPitch);
                 d.setAlignStartToCurrentPosition(dollyAlignStart);
             } else if (clip instanceof CranePathClip c) {
                 c.setHeightDelta(craneHeightDelta);
                 c.setStartPosition(craneStartPosition);
+                c.setEntryYaw(craneEntryYaw);
+                c.setEntryPitch(craneEntryPitch);
                 c.setAlignStartToCurrentPosition(craneAlignStart);
             } else if (clip instanceof FollowPathClip f) {
                 f.anchor = followAnchor;

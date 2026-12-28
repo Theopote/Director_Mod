@@ -53,6 +53,10 @@ public class CranePathClip extends CameraPathClip {
     // —— 运行期缓存（非常重要）——
     /** 起始位置（进入时捕获，包含完整的 X/Y/Z 坐标） */
     private Vec3d startPosition;
+
+    /** 固化入口朝向（无 LookAt 目标时用于确定性预览与导出，替代旧式轨道级 Camera entry 关键帧） */
+    private Float entryYaw;
+    private Float entryPitch;
     
     /**
      * 构造函数
@@ -106,6 +110,8 @@ public class CranePathClip extends CameraPathClip {
         }
 
         this.startPosition = ctx.position;
+        if (Float.isFinite(ctx.yaw)) this.entryYaw = ctx.yaw;
+        if (Float.isFinite(ctx.pitch)) this.entryPitch = Math.clamp(ctx.pitch, -89.5f, 89.5f);
 
         if (LOGGER.isDebugEnabled()) {
             LOGGER.debug("[CranePathClip] onEnter() 起始位置: {}, 高度变化: {} blocks",
@@ -281,6 +287,26 @@ public class CranePathClip extends CameraPathClip {
     public void setStartPosition(Vec3d startPosition) {
         this.startPosition = startPosition;
     }
+
+    public Float getEntryYaw() {
+        return entryYaw;
+    }
+
+    public void setEntryYaw(Float yaw) {
+        this.entryYaw = (yaw != null && Float.isFinite(yaw)) ? yaw : null;
+    }
+
+    public Float getEntryPitch() {
+        return entryPitch;
+    }
+
+    public void setEntryPitch(Float pitch) {
+        this.entryPitch = (pitch != null && Float.isFinite(pitch)) ? Math.clamp(pitch, -89.5f, 89.5f) : null;
+    }
+
+    public boolean hasEntryOrientation() {
+        return entryYaw != null && entryPitch != null && Float.isFinite(entryYaw) && Float.isFinite(entryPitch);
+    }
     
     @Override
     public CameraPathClip copy() {
@@ -294,6 +320,8 @@ public class CranePathClip extends CameraPathClip {
         if (startPosition != null) {
             copy.setStartPosition(startPosition);
         }
+        copy.setEntryYaw(entryYaw);
+        copy.setEntryPitch(entryPitch);
         copy.setEnabled(isEnabled());
         copy.setLookAtActorId(getLookAtActorId());
         if (getLookAtGroupId() != null) copy.setLookAtGroupId(getLookAtGroupId());

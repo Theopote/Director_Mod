@@ -22,7 +22,6 @@ public class AddPathClipCommand extends BaseTimelineCommand {
     private final CameraPathClip clip;
     private final boolean strictNoOverlap;
     private boolean added;
-    private com.director.timeline.model.camera.CameraKeyframe entryKey;
     
     public AddPathClipCommand(TimelineModel model, TimelineTrack track, CameraPathClip clip) {
         this(model, track, clip, false);
@@ -79,33 +78,49 @@ public class AddPathClipCommand extends BaseTimelineCommand {
             }
         }
         
-        if (entryKey == null && track.getCameraPathClips().isEmpty() && !track.hasAutomationKeyframes()
-                && !(clip instanceof com.director.timeline.model.camera.path.RecordedPathClip)
-                && !(clip instanceof com.director.timeline.model.camera.path.CustomPathClip)
-                && !(clip instanceof com.director.timeline.model.camera.path.FollowPathClip)) {
+        // 空轨道首次添加未固化起点的程序化片段（Dolly/Crane/Orbit）时，直接把当前相机状态固化到片段自身，
+        // 不再向轨道注入孤立的 "Camera entry" 关键帧。
+        if (track.getCameraPathClips().isEmpty() && !track.hasAutomationKeyframes()
+                && com.director.timeline.playback.camera.CameraTrackSampler.needsRelativeDeterministicEntry(clip)) {
             var candidate = new com.director.timeline.model.camera.CameraKeyframe("Camera entry", clip.getStartTime());
             var capture = com.director.timeline.playback.camera.TimelineCameraController.getInstance().captureFromCurrentCamera(candidate);
-            if (capture != com.director.timeline.playback.camera.TimelineCameraController.CaptureResult.CAPTURED) {
+            net.minecraft.util.math.Vec3d seedPos;
+            float seedYaw;
+            float seedPitch;
+            if (capture == com.director.timeline.playback.camera.TimelineCameraController.CaptureResult.CAPTURED) {
+                var p = candidate.getPosition();
+                var r = candidate.getRotation();
+                seedPos = new net.minecraft.util.math.Vec3d(p.x, p.y, p.z);
+                seedPitch = r.x;
+                seedYaw = r.y;
+            } else {
                 var seed = com.director.timeline.playback.camera.CameraRuntime.getInstance().getCurrentSample();
                 if (seed == null || seed == com.director.timeline.playback.camera.CameraSample.EMPTY) {
                     LOGGER.warn("[AddPathClipCommand] Cannot create procedural shot without a camera entry sample ({})", capture);
                     setResult(TimelineCommand.Result.REJECTED);
                     return;
                 }
-                var position = seed.position();
-                candidate.setPosition(new org.joml.Vector3f((float)position.x,(float)position.y,(float)position.z));
-                candidate.setRotation(new org.joml.Vector3f(seed.pitch(),seed.yaw(),seed.roll()));
-                candidate.setFov(seed.fov());candidate.setNearPlane(seed.nearPlane());candidate.setFarPlane(seed.farPlane());
-                candidate.setDepthOfFieldEnabled(seed.depthOfFieldEnabled());candidate.setFocusDistance(seed.focusDistance());candidate.setAperture(seed.aperture());
+                seedPos = seed.position();
+                seedYaw = seed.yaw();
+                seedPitch = seed.pitch();
             }
-            entryKey = candidate;
+            var ctx = new com.director.timeline.model.camera.path.CameraPathEnterContext(seedPos, seedYaw, seedPitch);
+            if (clip instanceof com.director.timeline.model.camera.path.DollyPathClip dolly) {
+                dolly.alignFromContext(ctx);
+                dolly.setAlignStartToCurrentPosition(false);
+            } else if (clip instanceof com.director.timeline.model.camera.path.CranePathClip crane) {
+                crane.alignFromContext(ctx);
+                crane.setAlignStartToCurrentPosition(false);
+            } else if (clip instanceof com.director.timeline.model.camera.path.OrbitPathClip orbit) {
+                orbit.alignFromCurrentCamera(ctx, orbit.getCenter());
+                orbit.setRadiusMode(com.director.timeline.model.camera.path.OrbitPathClip.RadiusMode.ABSOLUTE);
+                orbit.setHeightMode(com.director.timeline.model.camera.path.OrbitPathClip.HeightMode.ABSOLUTE);
+                orbit.setStartAngleMode(com.director.timeline.model.camera.path.OrbitPathClip.StartAngleMode.CUSTOM);
+            }
         }
-        if (entryKey != null && track.getAutomationKeyframes().stream().noneMatch(key -> key.getId().equals(entryKey.getId())))
-            track.addAutomationKeyframe(entryKey);
         track.addCameraPathClip(clip);
         added = track.getCameraPathClips().contains(clip);
         if (!added) {
-            if (entryKey != null) track.removeAutomationKeyframe(entryKey.getId());
             setResult(TimelineCommand.Result.NO_CHANGE);
         } else {
             com.director.timeline.playback.camera.TimelineCameraController.getInstance().onKeyframeChanged();
@@ -123,7 +138,6 @@ public class AddPathClipCommand extends BaseTimelineCommand {
         }
 
         track.removeCameraPathClip(clip);
-        if (entryKey != null) track.removeAutomationKeyframe(entryKey.getId());
         added = false;
         com.director.timeline.playback.camera.TimelineCameraController.getInstance().onKeyframeChanged();
         

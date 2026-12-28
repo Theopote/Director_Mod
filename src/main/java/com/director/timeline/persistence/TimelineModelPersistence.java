@@ -594,6 +594,8 @@ public class TimelineModelPersistence {
         public Float fovOverride;
         public String motionEasing;
         public Boolean keepLevelHorizon;
+        public Float entryYaw;
+        public Float entryPitch;
         public String type; // CameraPathType.name() (ORBIT, DOLLY, CRANE, etc.)
         public String name;
         public float startTime;
@@ -1013,6 +1015,13 @@ public class TimelineModelPersistence {
                 }
                 if (pathClip.isKeepLevelHorizon()) {
                     pathClipDTO.keepLevelHorizon = true;
+                }
+                if (pathClip instanceof com.director.timeline.model.camera.path.DollyPathClip dollyClip) {
+                    pathClipDTO.entryYaw = dollyClip.getEntryYaw();
+                    pathClipDTO.entryPitch = dollyClip.getEntryPitch();
+                } else if (pathClip instanceof CranePathClip craneClip) {
+                    pathClipDTO.entryYaw = craneClip.getEntryYaw();
+                    pathClipDTO.entryPitch = craneClip.getEntryPitch();
                 }
                 
                 // 根据类型保存特定参数
@@ -1833,6 +1842,13 @@ public class TimelineModelPersistence {
                             }
                             if (Boolean.TRUE.equals(pathClipDTO.keepLevelHorizon)) {
                                 pathClip.setKeepLevelHorizon(true);
+                            }
+                            if (pathClip instanceof com.director.timeline.model.camera.path.DollyPathClip dollyRestored) {
+                                dollyRestored.setEntryYaw(pathClipDTO.entryYaw);
+                                dollyRestored.setEntryPitch(pathClipDTO.entryPitch);
+                            } else if (pathClip instanceof CranePathClip craneRestored) {
+                                craneRestored.setEntryYaw(pathClipDTO.entryYaw);
+                                craneRestored.setEntryPitch(pathClipDTO.entryPitch);
                             }
                             restoredTrack.addCameraPathClip(pathClip);
                         }

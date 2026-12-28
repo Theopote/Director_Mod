@@ -475,10 +475,14 @@ public final class CameraTrackSampler {
                     yaw = yp[0];
                     pitch = yp[1];
                 } else {
-                    // lookAt 为 null：锁定片段入口朝向，保持 Dolly/Crane 构图。
-                    // DIR-032-01: lastSample is preview continuity only — never an unconditional
-                    // deterministic/export orientation source (order/history must not change yaw/pitch).
-                    if (activePathClip == entryOrientationClip) {
+                    // lookAt 为 null：优先使用 Dolly/Crane 自身固化的入口朝向，其次使用前序/轨道入口上下文，保持构图稳定。
+                    if (activePathClip instanceof com.director.timeline.model.camera.path.DollyPathClip dolly && dolly.hasEntryOrientation()) {
+                        yaw = dolly.getEntryYaw();
+                        pitch = dolly.getEntryPitch();
+                    } else if (activePathClip instanceof com.director.timeline.model.camera.path.CranePathClip crane && crane.hasEntryOrientation()) {
+                        yaw = crane.getEntryYaw();
+                        pitch = crane.getEntryPitch();
+                    } else if (activePathClip == entryOrientationClip) {
                         yaw = entryOrientationYaw;
                         pitch = entryOrientationPitch;
                     } else {
@@ -875,6 +879,12 @@ public final class CameraTrackSampler {
             float[] yp = CustomPathClip.directionToYawPitch(rawDelta, fbYaw, fbPitch);
             yaw = yp[0];
             pitch = yp[1];
+        } else if (activePathClip instanceof com.director.timeline.model.camera.path.DollyPathClip dolly && dolly.hasEntryOrientation()) {
+            yaw = dolly.getEntryYaw();
+            pitch = dolly.getEntryPitch();
+        } else if (activePathClip instanceof com.director.timeline.model.camera.path.CranePathClip crane && crane.hasEntryOrientation()) {
+            yaw = crane.getEntryYaw();
+            pitch = crane.getEntryPitch();
         } else if (context != null) {
             yaw = context.yaw; pitch = context.pitch;
         } else if (!keyframes.isEmpty()) {

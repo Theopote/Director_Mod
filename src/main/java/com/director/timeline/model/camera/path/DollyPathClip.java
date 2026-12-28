@@ -65,6 +65,10 @@ public class DollyPathClip extends CameraPathClip {
     
     /** 实际使用的方向（单位向量） */
     private Vec3d dollyDirection;
+
+    /** 固化入口朝向（无 LookAt 目标时用于确定性预览与导出，替代旧式轨道级 Camera entry 关键帧） */
+    private Float entryYaw;
+    private Float entryPitch;
     
     /**
      * 构造函数
@@ -123,6 +127,8 @@ public class DollyPathClip extends CameraPathClip {
         }
 
         this.startPosition = ctx.position;
+        if (Float.isFinite(ctx.yaw)) this.entryYaw = ctx.yaw;
+        if (Float.isFinite(ctx.pitch)) this.entryPitch = Math.clamp(ctx.pitch, -89.5f, 89.5f);
         alignDirectionFromContext(ctx);
     }
 
@@ -349,6 +355,26 @@ public class DollyPathClip extends CameraPathClip {
     public float getDistance() {
         return distance;
     }
+
+    public Float getEntryYaw() {
+        return entryYaw;
+    }
+
+    public void setEntryYaw(Float yaw) {
+        this.entryYaw = (yaw != null && Float.isFinite(yaw)) ? yaw : null;
+    }
+
+    public Float getEntryPitch() {
+        return entryPitch;
+    }
+
+    public void setEntryPitch(Float pitch) {
+        this.entryPitch = (pitch != null && Float.isFinite(pitch)) ? Math.clamp(pitch, -89.5f, 89.5f) : null;
+    }
+
+    public boolean hasEntryOrientation() {
+        return entryYaw != null && entryPitch != null && Float.isFinite(entryYaw) && Float.isFinite(entryPitch);
+    }
     
     public void setDistance(float distance) {
         if (!Float.isFinite(distance)) {
@@ -434,6 +460,8 @@ public class DollyPathClip extends CameraPathClip {
             copy.setStartPosition(startPosition);
             copy.setDollyDirection(dollyDirection);
         }
+        copy.setEntryYaw(entryYaw);
+        copy.setEntryPitch(entryPitch);
         copy.setEnabled(isEnabled());
         copy.setLookAtActorId(getLookAtActorId());
         if (getLookAtGroupId() != null) copy.setLookAtGroupId(getLookAtGroupId());
