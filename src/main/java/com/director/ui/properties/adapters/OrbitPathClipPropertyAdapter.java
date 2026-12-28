@@ -76,6 +76,7 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
     private boolean numericChanged;
 
     private boolean suppressPreviewAfterCapture = false;
+    private final CameraInspectorSupport.BasicCardState basicState = new CameraInspectorSupport.BasicCardState();
     private CameraInspectorSupport.PathClipSnapshot undoBefore = null;
     
     @Override
@@ -97,6 +98,7 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
         if (clip == null) {
             ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Orbit.NO_CLIP));
             lastClip = null;
+            basicState.reset();
             currentPickMode = PickMode.NONE;
             pickingClip = null;
             return false;
@@ -146,7 +148,14 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
         try {
             modified |= renderQuickAlignSection(clip);
             ImGui.separator();
-            
+
+            // ========== 1. 基础属性（名称 / 时间 / 持续时间）==========
+            var basicRes = CameraInspectorSupport.renderPathClipBasicCard(
+                    clip, ownerTrack, "camera.orbit.basic_section", basicState);
+            numericChanged |= basicRes.editing();
+            modified |= basicRes.committed();
+            UITheme.spacingSmall();
+
             // ========== 分区 2：围绕中心 ==========
             modified |= renderCenterSection(clip);
             UITheme.spacingSmall();

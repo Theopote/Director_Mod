@@ -123,6 +123,156 @@ final class CameraInspectorSupport {
 
     record FovEditResult(boolean editing, boolean committed) {}
 
+    /** Per-adapter UI buffer for the unified Basic card (Name / Start Time / Duration). */
+    static final class BasicCardState {
+        private CameraPathClip lastClip;
+        private final imgui.type.ImString nameBuffer = new imgui.type.ImString("", 256);
+        private boolean nameInputActive;
+
+        void reset() {
+            lastClip = null;
+            nameInputActive = false;
+        }
+    }
+
+    /**
+     * Moves any {@link CameraPathClip} horizontally to {@code candidateStart} while preserving duration
+     * and rejecting same-track overlaps. Returns {@code true} if the clip was updated.
+     */
+    static boolean applyStartTimeEdit(CameraPathClip clip, TimelineTrack ownerTrack, float candidateStart) {
+        if (clip == null || !Float.isFinite(candidateStart)) {
+            return false;
+        }
+        float clampedStart = Math.max(0f, candidateStart);
+        float delta = clampedStart - clip.getStartTime();
+        if (Math.abs(delta) <= 1e-4f) {
+            return false;
+        }
+        float candidateEnd = clip.getEndTime() + delta;
+        if (ownerTrack != null && clip.isEnabled()
+                && ownerTrack.hasCameraPathOverlap(clampedStart, candidateEnd, clip)) {
+            return false;
+        }
+        if (clip instanceof CustomPathClip custom) {
+            custom.offsetTime(delta);
+        } else {
+            clip.setStartTime(clampedStart);
+            clip.setEndTime(candidateEnd);
+        }
+        return true;
+    }
+
+    /**
+     * Updates the duration of any {@link CameraPathClip} (minimum 0.1s) while rejecting same-track
+     * overlaps and remapping {@link CustomPathClip} keyframes proportionally.
+     */
+    static boolean applyDurationEdit(CameraPathClip clip, TimelineTrack ownerTrack, float candidateDuration) {
+        if (clip == null || !Float.isFinite(candidateDuration)) {
+            return false;
+        }
+        float oldStart = clip.getStartTime();
+        float oldEnd = clip.getEndTime();
+        float newEnd = oldStart + Math.max(0.1f, candidateDuration);
+        if (Math.abs(newEnd - oldEnd) <= 1e-4f) {
+            return false;
+        }
+        if (ownerTrack != null && clip.isEnabled()
+                && ownerTrack.hasCameraPathOverlap(oldStart, newEnd, clip)) {
+            return false;
+        }
+        clip.setEndTime(newEnd);
+        if (clip instanceof CustomPathClip custom) {
+            custom.remapKeyframes(oldStart, oldEnd, oldStart, newEnd);
+        }
+        return true;
+    }
+
+    /**
+     * Unified Basic & Timing card shared by all 6 {@link CameraPathClip} adapters:
+     * editable Name, Start Time, Duration (with same-track overlap protection), and read-only End Time.
+     */
+    static FovEditResult renderPathClipBasicCard(
+            CameraPathClip clip, TimelineTrack ownerTrack, String cardId, BasicCardState state) {
+        if (clip == null || state == null) {
+            return new FovEditResult(false, false);
+        }
+        if (state.lastClip != clip) {
+            state.nameBuffer.set(clip.getName() != null ? clip.getName() : "");
+            state.nameInputActive = false;
+            state.lastClip = clip;
+        } else if (!state.nameInputActive && clip.getName() != null
+                && !state.nameBuffer.get().equals(clip.getName())) {
+            state.nameBuffer.set(clip.getName());
+        }
+
+        boolean editing = false;
+        boolean committed = false;
+        state.nameInputActive = false;
+
+        if (com.director.ui.properties.Card.begin(cardId,
+                com.director.i18n.CameraPropertyAdapterI18n.tr(
+                        com.director.i18n.DirectorLang.Properties.AdapterCamera.Custom.BASIC_SECTION), true)) {
+            // 1. Name
+            com.director.ui.properties.PropertyRow.field(
+                    com.director.i18n.CameraPropertyAdapterI18n.tr(
+                            com.director.i18n.DirectorLang.Properties.AdapterCamera.Custom.NAME));
+            imgui.ImGui.inputText("##basic_name_" + cardId, state.nameBuffer);
+            state.nameInputActive = imgui.ImGui.isItemActive();
+            if (imgui.ImGui.isItemDeactivatedAfterEdit()) {
+                String trimmed = state.nameBuffer.get().trim();
+                if (!trimmed.isEmpty() && !trimmed.equals(clip.getName())) {
+                    clip.setName(trimmed);
+                    committed = true;
+                } else {
+                    state.nameBuffer.set(clip.getName() != null ? clip.getName() : "");
+                }
+            }
+
+            // 2. Start Time
+            float[] startArr = { clip.getStartTime() };
+            com.director.ui.properties.PropertyRow.field(
+                    com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.custom.start_time"));
+            if (imgui.ImGui.dragFloat("##basic_start_" + cardId, startArr, 0.05f, 0f, 10000f, "%.2fs",
+                    imgui.flag.ImGuiSliderFlags.AlwaysClamp)) {
+                if (applyStartTimeEdit(clip, ownerTrack, startArr[0])) {
+                    editing = true;
+                }
+            }
+            if (imgui.ImGui.isItemDeactivatedAfterEdit()) {
+                committed = true;
+            }
+            if (imgui.ImGui.isItemHovered()) {
+                imgui.ImGui.setTooltip(com.director.i18n.CameraPropertyAdapterI18n.tr(
+                        "gui.director.camera.custom.start_time_tooltip"));
+            }
+
+            // 3. Duration
+            float[] durArr = { Math.max(0.1f, clip.getDuration()) };
+            com.director.ui.properties.PropertyRow.field(
+                    com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.custom.duration"));
+            if (imgui.ImGui.dragFloat("##basic_dur_" + cardId, durArr, 0.05f, 0.1f, 10000f, "%.2fs",
+                    imgui.flag.ImGuiSliderFlags.AlwaysClamp)) {
+                if (applyDurationEdit(clip, ownerTrack, durArr[0])) {
+                    editing = true;
+                }
+            }
+            if (imgui.ImGui.isItemDeactivatedAfterEdit()) {
+                committed = true;
+            }
+            if (imgui.ImGui.isItemHovered()) {
+                imgui.ImGui.setTooltip(com.director.i18n.CameraPropertyAdapterI18n.tr(
+                        "gui.director.camera.custom.duration_tooltip"));
+            }
+
+            // 4. End Time (read-only)
+            com.director.ui.properties.PropertyRow.value(
+                    com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.custom.end_time"),
+                    String.format(java.util.Locale.ROOT, "%.2fs", clip.getEndTime()));
+        }
+        com.director.ui.properties.Card.end();
+        return new FovEditResult(editing, committed);
+    }
+
     /**
      * Phase 2.9-B.3 (B.3.2 / B.3.4): Renders a compact, low-saturation track context badge
      * showing owning camera track name, active output vs inactive status, editability, and mute state.

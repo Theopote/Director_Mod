@@ -258,6 +258,45 @@ class Phase29B3CameraInspectorInteractionTest {
         }
     }
 
+    @Test
+    void t10_unifiedBasicCardStartDurationAndOverlapGuard() {
+        TimelineTrack track = new TimelineTrack("CamUnified", TrackType.CAMERA);
+        CustomPathClip custom = new CustomPathClip("C1", 0f, 4f);
+        CameraKeyframe k0 = new CameraKeyframe("k0", 0f);
+        CameraKeyframe k1 = new CameraKeyframe("k1", 4f);
+        custom.addKeyframe(k0);
+        custom.addKeyframe(k1);
+        DollyPathClip dolly = new DollyPathClip("D1", 10f, 14f);
+        track.addCameraPathClip(custom);
+        track.addCameraPathClip(dolly);
+
+        // 1. Move Custom start time: shifts clip and keyframes
+        assertTrue(CameraInspectorSupport.applyStartTimeEdit(custom, track, 2f));
+        assertEquals(2f, custom.getStartTime(), 1e-4f);
+        assertEquals(6f, custom.getEndTime(), 1e-4f);
+        assertEquals(2f, k0.getTime(), 1e-4f);
+        assertEquals(6f, k1.getTime(), 1e-4f);
+
+        // 2. Resize Custom duration: remaps keyframes proportionally
+        assertTrue(CameraInspectorSupport.applyDurationEdit(custom, track, 6f));
+        assertEquals(8f, custom.getEndTime(), 1e-4f);
+        assertEquals(2f, k0.getTime(), 1e-4f);
+        assertEquals(8f, k1.getTime(), 1e-4f);
+
+        // 3. Overlap guard rejects extending Custom into Dolly [10, 14]
+        assertFalse(CameraInspectorSupport.applyDurationEdit(custom, track, 10f));
+        assertEquals(8f, custom.getEndTime(), 1e-4f);
+
+        // 4. Non-Custom (Dolly) start time & duration edit works identically with overlap guard
+        assertFalse(CameraInspectorSupport.applyStartTimeEdit(dolly, track, 6f));
+        assertEquals(10f, dolly.getStartTime(), 1e-4f);
+        assertTrue(CameraInspectorSupport.applyStartTimeEdit(dolly, track, 12f));
+        assertEquals(12f, dolly.getStartTime(), 1e-4f);
+        assertEquals(16f, dolly.getEndTime(), 1e-4f);
+        assertTrue(CameraInspectorSupport.applyDurationEdit(dolly, track, 8f));
+        assertEquals(20f, dolly.getEndTime(), 1e-4f);
+    }
+
     private static JsonObject loadLang(String resourcePath) throws Exception {
         try (var stream = Phase29B3CameraInspectorInteractionTest.class.getResourceAsStream(resourcePath)) {
             assertNotNull(stream, "Missing resource: " + resourcePath);

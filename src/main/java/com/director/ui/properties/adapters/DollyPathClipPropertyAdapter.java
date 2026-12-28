@@ -53,6 +53,7 @@ public class DollyPathClipPropertyAdapter implements IPropertyAdapter<DollyPathC
     private boolean wasDirectionActive = false;
     private boolean editingThisFrame = false;
     private final ImBoolean alignBuffer = new ImBoolean(true);
+    private final CameraInspectorSupport.BasicCardState basicState = new CameraInspectorSupport.BasicCardState();
     private CameraInspectorSupport.PathClipSnapshot undoBefore = null;
     
     @Override
@@ -73,6 +74,7 @@ public class DollyPathClipPropertyAdapter implements IPropertyAdapter<DollyPathC
         if (clip == null) {
             ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Dolly.NO_CLIP));
             lastClip = null;
+            basicState.reset();
             return false;
         }
         
@@ -127,10 +129,14 @@ public class DollyPathClipPropertyAdapter implements IPropertyAdapter<DollyPathC
             ImGui.endDisabled();
         }
 
-        renderTiming(clip);
-        
         ImGui.beginDisabled(disabled);
         try {
+            // ========== 1. Basic & Timing ==========
+            var basicRes = CameraInspectorSupport.renderPathClipBasicCard(
+                    clip, ownerTrack, "camera.dolly.basic_section", basicState);
+            editingThisFrame |= basicRes.editing();
+            modified |= basicRes.committed();
+
             // ========== 2. Path & Motion ==========
             modified |= renderMotionSection(clip);
             modified |= renderDirectionSection(clip);

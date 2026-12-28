@@ -17,6 +17,7 @@ import imgui.type.ImBoolean;
 public final class RecordedPathClipPropertyAdapter implements IPropertyAdapter<RecordedPathClip> {
     private RecordedPathClip undoTarget;
     private CameraInspectorSupport.PathClipSnapshot undoBefore;
+    private final CameraInspectorSupport.BasicCardState basicState = new CameraInspectorSupport.BasicCardState();
     private final float[] simplifyTolerance = { (float) com.director.timeline.playback.camera.RecordedPathClipSimplifier.DEFAULT_POSITION_TOLERANCE };
 
     public Class<RecordedPathClip> getTargetType() { return RecordedPathClip.class; }
@@ -30,6 +31,7 @@ public final class RecordedPathClipPropertyAdapter implements IPropertyAdapter<R
                     UITheme.DarkTheme.TEXT_DISABLED);
             undoTarget = null;
             undoBefore = null;
+            basicState.reset();
             return false;
         }
         if (undoTarget != take) {
@@ -52,6 +54,11 @@ public final class RecordedPathClipPropertyAdapter implements IPropertyAdapter<R
 
         ImGui.beginDisabled(disabled);
         try {
+            var basicRes = CameraInspectorSupport.renderPathClipBasicCard(
+                    take, ownerTrack, "camera.recorded.basic_section", basicState);
+            editing |= basicRes.editing();
+            committed |= basicRes.committed();
+
             if (Card.begin("camera.recorded.playback", label("in") + " / " + label("out"))) {
                 var reverse = new ImBoolean(take.reverse);
                 PropertyRow.label(label("reverse"));

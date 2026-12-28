@@ -52,6 +52,7 @@ public class CranePathClipPropertyAdapter implements IPropertyAdapter<CranePathC
     private boolean wasHeightDeltaSliderActive = false;
     private boolean editingThisFrame = false;
     private final ImBoolean alignBuffer = new ImBoolean(true);
+    private final CameraInspectorSupport.BasicCardState basicState = new CameraInspectorSupport.BasicCardState();
     private CameraInspectorSupport.PathClipSnapshot undoBefore = null;
     
     @Override
@@ -72,6 +73,7 @@ public class CranePathClipPropertyAdapter implements IPropertyAdapter<CranePathC
         if (clip == null) {
             ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Crane.NO_CLIP));
             lastClip = null;
+            basicState.reset();
             return false;
         }
         
@@ -121,10 +123,14 @@ public class CranePathClipPropertyAdapter implements IPropertyAdapter<CranePathC
             ImGui.endDisabled();
         }
 
-        renderTiming(clip);
-        
         ImGui.beginDisabled(disabled);
         try {
+            // ========== 1. Basic & Timing ==========
+            var basicRes = CameraInspectorSupport.renderPathClipBasicCard(
+                    clip, ownerTrack, "camera.crane.basic_section", basicState);
+            editingThisFrame |= basicRes.editing();
+            modified |= basicRes.committed();
+
             // ========== 2. Path & Motion ==========
             modified |= renderMotionSection(clip);
 

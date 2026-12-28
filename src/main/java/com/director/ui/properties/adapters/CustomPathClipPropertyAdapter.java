@@ -21,8 +21,7 @@ import imgui.type.ImString;
  */
 public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPathClip> {
 
-    private final ImString nameBuffer = new ImString("", 256);
-    private boolean nameInputActive = false;
+    private final CameraInspectorSupport.BasicCardState basicState = new CameraInspectorSupport.BasicCardState();
     private boolean editingThisFrame = false;
     private CameraInspectorSupport.PathClipSnapshot undoBefore = null;
     private CustomPathClip lastClip = null;
@@ -47,14 +46,13 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
         if (clip == null) {
             ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Custom.NO_CLIP));
             lastClip = null;
-            nameInputActive = false;
+            basicState.reset();
             undoBefore = null;
             return false;
         }
 
         if (clip != lastClip) {
-            nameBuffer.set(clip.getName());
-            nameInputActive = false;
+            basicState.reset();
             undoBefore = null;
             lastClip = clip;
         }
@@ -63,7 +61,6 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
         boolean disabled = CameraInspectorSupport.isEditingDisabled(ownerTrack);
         var frameBefore = CameraInspectorSupport.PathClipSnapshot.capture(clip);
 
-        nameInputActive = false;
         editingThisFrame = false;
         boolean modified = false;
 
@@ -74,8 +71,10 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
 
         ImGui.beginDisabled(disabled);
         try {
-            modified |= renderBasicSection(clip, ownerTrack);
-            modified |= renderTimingSection(clip, ownerTrack);
+            var basicRes = CameraInspectorSupport.renderPathClipBasicCard(
+                    clip, ownerTrack, "camera.custom.basic_section", basicState);
+            editingThisFrame |= basicRes.editing();
+            modified |= basicRes.committed();
         } finally {
             ImGui.endDisabled();
         }
@@ -118,8 +117,6 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
             TimelineCameraController.getInstance().onKeyframeChanged();
         } else if (editingThisFrame) {
             TimelineCameraController.getInstance().onKeyframePreviewMoved();
-        } else {
-            syncCacheFromClip(clip);
         }
 
         return modified;
@@ -130,77 +127,6 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
         ImGui.sameLine();
         ImGui.text("· " + CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Custom.TYPE_LABEL));
         ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Custom.SUBTITLE));
-    }
-
-    private boolean renderBasicSection(CustomPathClip clip, com.director.timeline.model.TimelineTrack ownerTrack) {
-        boolean modified = false;
-        if (Card.begin("camera.custom.basic_section", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Custom.BASIC_SECTION))) {
-            PropertyRow.field(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Custom.NAME));
-            ImGui.inputText("##name", nameBuffer);
-            nameInputActive = ImGui.isItemActive();
-            if (ImGui.isItemDeactivatedAfterEdit()) {
-                String trimmed = nameBuffer.get().trim();
-                if (!trimmed.isEmpty() && !trimmed.equals(clip.getName())) {
-                    clip.setName(trimmed);
-                    modified = true;
-                } else {
-                    nameBuffer.set(clip.getName());
-                }
-            }
-        }
-        Card.end();
-        return modified;
-    }
-
-    private boolean renderTimingSection(CustomPathClip clip, com.director.timeline.model.TimelineTrack ownerTrack) {
-        boolean modified = false;
-        if (Card.begin("camera.custom.timing_section", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.TIMING_SECTION))) {
-            float[] startArr = { clip.getStartTime() };
-            PropertyRow.field(CameraPropertyAdapterI18n.tr("gui.director.camera.custom.start_time"));
-            if (ImGui.dragFloat("##custom_start_time", startArr, 0.05f, 0f, 10000f, "%.2fs", ImGuiSliderFlags.AlwaysClamp)) {
-                float candidateStart = Math.max(0f, startArr[0]);
-                float delta = candidateStart - clip.getStartTime();
-                float candidateEnd = clip.getEndTime() + delta;
-                if (Math.abs(delta) > 1e-4f
-                        && (ownerTrack == null || !clip.isEnabled()
-                        || !ownerTrack.hasCameraPathOverlap(candidateStart, candidateEnd, clip))) {
-                    clip.offsetTime(delta);
-                    editingThisFrame = true;
-                }
-            }
-            if (ImGui.isItemDeactivatedAfterEdit()) {
-                modified = true;
-            }
-            if (ImGui.isItemHovered()) {
-                ImGui.setTooltip(CameraPropertyAdapterI18n.tr("gui.director.camera.custom.start_time_tooltip"));
-            }
-
-            float[] durArr = { Math.max(0.1f, clip.getDuration()) };
-            PropertyRow.field(CameraPropertyAdapterI18n.tr("gui.director.camera.custom.duration"));
-            if (ImGui.dragFloat("##custom_duration", durArr, 0.05f, 0.1f, 10000f, "%.2fs", ImGuiSliderFlags.AlwaysClamp)) {
-                float oldStart = clip.getStartTime();
-                float oldEnd = clip.getEndTime();
-                float newEnd = oldStart + Math.max(0.1f, durArr[0]);
-                if (Math.abs(newEnd - oldEnd) > 1e-4f
-                        && (ownerTrack == null || !clip.isEnabled()
-                        || !ownerTrack.hasCameraPathOverlap(oldStart, newEnd, clip))) {
-                    clip.setEndTime(newEnd);
-                    clip.remapKeyframes(oldStart, oldEnd, oldStart, newEnd);
-                    editingThisFrame = true;
-                }
-            }
-            if (ImGui.isItemDeactivatedAfterEdit()) {
-                modified = true;
-            }
-            if (ImGui.isItemHovered()) {
-                ImGui.setTooltip(CameraPropertyAdapterI18n.tr("gui.director.camera.custom.duration_tooltip"));
-            }
-
-            PropertyRow.value(CameraPropertyAdapterI18n.tr("gui.director.camera.custom.end_time"),
-                    String.format(java.util.Locale.ROOT, "%.2fs", clip.getEndTime()));
-        }
-        Card.end();
-        return modified;
     }
 
     private void renderKeyframeSection(CustomPathClip clip) {
@@ -249,14 +175,5 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
             }
         }
         Card.end();
-    }
-
-    private void syncCacheFromClip(CustomPathClip clip) {
-        if (clip == null || clip != lastClip) {
-            return;
-        }
-        if (!nameInputActive && !nameBuffer.get().equals(clip.getName())) {
-            nameBuffer.set(clip.getName());
-        }
     }
 }

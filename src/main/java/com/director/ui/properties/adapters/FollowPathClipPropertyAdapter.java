@@ -20,6 +20,7 @@ import net.minecraft.util.math.Vec3d;
 public final class FollowPathClipPropertyAdapter implements IPropertyAdapter<FollowPathClip> {
     private FollowPathClip undoTarget;
     private CameraInspectorSupport.PathClipSnapshot undoBefore;
+    private final CameraInspectorSupport.BasicCardState basicState = new CameraInspectorSupport.BasicCardState();
 
     public Class<FollowPathClip> getTargetType() { return FollowPathClip.class; }
     public int getPriority() { return 80; }
@@ -132,6 +133,7 @@ public final class FollowPathClipPropertyAdapter implements IPropertyAdapter<Fol
                     UITheme.DarkTheme.TEXT_DISABLED);
             undoTarget = null;
             undoBefore = null;
+            basicState.reset();
             return false;
         }
         if (undoTarget != clip) {
@@ -160,6 +162,16 @@ public final class FollowPathClipPropertyAdapter implements IPropertyAdapter<Fol
 
         ImGui.beginDisabled(disabled);
         try {
+            ImGui.beginDisabled(nonRecordDisabled && !disabled);
+            try {
+                var basicRes = CameraInspectorSupport.renderPathClipBasicCard(
+                        clip, ownerTrack, "camera.follow.basic_section", basicState);
+                editing |= basicRes.editing();
+                committed |= basicRes.committed();
+            } finally {
+                ImGui.endDisabled();
+            }
+
             if (Card.begin("camera.follow.target", tr("subject"))) {
                 if (entityControls(clip, time, model != null && model.isPlaying())) {
                     committed = true;
