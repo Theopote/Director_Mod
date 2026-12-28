@@ -306,11 +306,14 @@ public final class PointLightEditor {
                     .toList();
             if (!clips.isEmpty()) schedules.put(track, clips);
         }
+        // Prune LightGroup configs for any group whose last member is being deleted (restored on Undo)
+        Map<String, LightGroup> prunedGroups = findGroupsEmptiedBy(model, deleteIdSet, "");
 
         TimelineCommandBridge.execute(new StateChangeCommand(model,
                 toDelete.size() == 1 ? "Delete light" : "Delete lights (" + toDelete.size() + ")",
                 () -> {
                     for (PointLight l : toDelete) model.replacePointLight(l.id(), l);
+                    prunedGroups.forEach(model::setLightGroup);
                     schedules.forEach((track, clips) -> clips.forEach(track::addClip));
                     PointLightRuntime.invalidateLogicCache();
                     PointLightRuntime.update(model);
@@ -322,6 +325,7 @@ public final class PointLightEditor {
                         multiSelection.remove(l.id());
                         if (l.id().equals(selectionAnchor)) selectionAnchor = null;
                     }
+                    prunedGroups.keySet().forEach(g -> model.setLightGroup(g, null));
                     syncPrimarySelectionAfterDeletion(model, deleteIdSet);
                     PointLightRuntime.invalidateLogicCache();
                     PointLightRuntime.update(model);
@@ -362,13 +366,45 @@ public final class PointLightEditor {
             before.add(cur);
         }
         if (before.isEmpty()) return false;
+        Set<UUID> movedIds = new LinkedHashSet<>();
+        for (PointLight l : before) movedIds.add(l.id());
+        Map<String, LightGroup> prunedGroups = findGroupsEmptiedBy(model, movedIds, targetGroup);
         List<PointLight> after = before.stream().map(light -> light.inGroup(targetGroup)).toList();
         TimelineCommandBridge.execute(new StateChangeCommand(model, "Assign light group",
-                () -> replaceLights(model, before), () -> replaceLights(model, after)));
+                () -> {
+                    replaceLights(model, before);
+                    prunedGroups.forEach(model::setLightGroup);
+                },
+                () -> {
+                    replaceLights(model, after);
+                    prunedGroups.keySet().forEach(g -> model.setLightGroup(g, null));
+                }));
         return true;
     }
 
-    /** Renames a light group (updates all members and migrates LightGroup settings). Blocked if locked or name collides. */
+    private static Map<String, LightGroup> findGroupsEmptiedBy(
+            TimelineModel model, Set<UUID> affectedIds, String targetGroup) {
+        Set<String> touchedGroups = new LinkedHashSet<>();
+        for (PointLight l : model.getPointLights()) {
+            if (affectedIds.contains(l.id()) && !l.group().isEmpty() && !l.group().equals(targetGroup)) {
+                touchedGroups.add(l.group());
+            }
+        }
+        Map<String, LightGroup> emptied = new LinkedHashMap<>();
+        for (String g : touchedGroups) {
+            boolean anyRemaining = model.getPointLights().stream()
+                    .anyMatch(l -> !affectedIds.contains(l.id()) && g.equals(l.group()));
+            if (!anyRemaining) {
+                LightGroup cfg = model.getLightGroup(g);
+                if (!cfg.equals(LightGroup.DEFAULT)) {
+                    emptied.put(g, cfg);
+                }
+            }
+        }
+        return emptied;
+    }
+
+    /** Renames a light group (updates all members and migrates LightGroup settings). Blocked if locked or name already exists. */
     public static boolean renameGroup(TimelineModel model, String oldName, String newName) {
         if (model == null || oldName == null || oldName.isBlank() || newName == null || newName.isBlank()) return false;
         String src = oldName.strip();
@@ -376,6 +412,9 @@ public final class PointLightEditor {
         if (src.equals(dst) || LightEditContext.isGroupLocked(model, src) || LightEditContext.isGroupLocked(model, dst)) {
             return false;
         }
+        // Reject collision with an existing group so we never silently merge or overwrite its config
+        boolean dstExists = model.getPointLights().stream().anyMatch(l -> dst.equals(l.group()));
+        if (dstExists) return false;
         List<PointLight> beforeMembers = model.getPointLights().stream()
                 .filter(l -> src.equals(l.group())).toList();
         if (beforeMembers.isEmpty()) return false;

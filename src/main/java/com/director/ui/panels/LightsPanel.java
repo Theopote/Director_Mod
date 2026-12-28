@@ -57,12 +57,13 @@ public final class LightsPanel extends AbstractPanel {
     private UUID confirmDeleteLightId;
     private boolean confirmBatchDelete;
 
-    // Live group controls state
+    // Live group controls state (separate gain vs effect drag transactions so sliders never spam Undo)
     private final ImBoolean groupEnabled = new ImBoolean(true);
     private final float[] groupGain = {1};
     private LightGroup groupSource;
     private String editedGroup;
-    private LightGroup groupDragBefore;
+    private LightGroup groupGainDragBefore;
+    private LightGroup groupEffectDragBefore;
     private LightEffectControls groupEffects = new LightEffectControls();
 
     public LightsPanel() { initDefaultVisible(false); }
@@ -79,7 +80,8 @@ public final class LightsPanel extends AbstractPanel {
         renamingGroupName = null;
         confirmDeleteLightId = null;
         confirmBatchDelete = false;
-        groupDragBefore = null;
+        groupGainDragBefore = null;
+        groupEffectDragBefore = null;
     }
 
     @Override
@@ -92,7 +94,8 @@ public final class LightsPanel extends AbstractPanel {
             PointLightEditor.clearMultiSelection();
             groupName.set("");
             groupSource = null;
-            groupDragBefore = null;
+            groupGainDragBefore = null;
+            groupEffectDragBefore = null;
             renamingLightId = null;
             renamingGroupName = null;
             confirmDeleteLightId = null;
@@ -379,24 +382,30 @@ public final class LightsPanel extends AbstractPanel {
         }
         if (targets.isEmpty()) return;
         ImGui.separator();
+        boolean anySourceLocked = targets.stream().anyMatch(l -> LightEditContext.isLightGroupLocked(model, l));
+        if (anySourceLocked) {
+            com.director.ui.feedback.InlineNotice.drawReason("选中灯光属于已锁定分组，请先解锁分组后再调整成员");
+        }
+        ImGui.beginDisabled(anySourceLocked);
         ImGui.setNextItemWidth(-1f);
         boolean enterPressed = ImGui.inputTextWithHint(
                 "##group_name", "输入分组名称后回车或点击按钮...", groupName,
                 imgui.flag.ImGuiInputTextFlags.EnterReturnsTrue);
         String typedGroup = groupName.get().strip();
+        boolean targetLocked = !typedGroup.isEmpty() && LightEditContext.isGroupLocked(model, typedGroup);
         float spx = ImGui.getStyle().getItemSpacing().x;
         float halfW = Math.max(UITheme.scaled(60f), (ImGui.getContentRegionAvailX() - spx) * 0.5f);
         float btnH = UITheme.Spacing.BUTTON_HEIGHT;
-        ImGui.beginDisabled(typedGroup.isEmpty());
-        if ((enterPressed && !typedGroup.isEmpty())
+        ImGui.beginDisabled(typedGroup.isEmpty() || targetLocked);
+        if ((enterPressed && !typedGroup.isEmpty() && !targetLocked)
                 || ImGui.button("加入分组 (" + targets.size() + ")##assign_grp_btn", halfW, btnH)) {
             PointLightController.get().cancelDrag();
             if (PointLightEditor.assignGroup(model, targets, typedGroup)) {
                 groupName.set("");
             }
         }
-        if (typedGroup.isEmpty() && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
-            ImGui.setTooltip("请先在上方输入框填写分组名称");
+        if ((typedGroup.isEmpty() || targetLocked) && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+            ImGui.setTooltip(targetLocked ? "目标分组已锁定，请先解锁" : "请先在上方输入框填写分组名称");
         }
         ImGui.endDisabled();
         ImGui.sameLine();
@@ -405,6 +414,31 @@ public final class LightsPanel extends AbstractPanel {
         if (ImGui.button("移出分组##ungroup_btn", halfW, btnH)) {
             PointLightController.get().cancelDrag();
             PointLightEditor.assignGroup(model, targets, "");
+        }
+        ImGui.endDisabled();
+
+        // Quick 1-click chips for existing unlocked groups
+        List<String> existingGroups = new ArrayList<>(new java.util.TreeSet<>(
+                model.getPointLights().stream()
+                        .map(PointLight::group)
+                        .filter(g -> !g.isEmpty() && !LightEditContext.isGroupLocked(model, g))
+                        .toList()));
+        if (!existingGroups.isEmpty()) {
+            ImGui.textDisabled("快速加入已有分组:");
+            float wrapX = ImGui.getWindowPosX() + ImGui.getWindowContentRegionMaxX();
+            for (int i = 0; i < existingGroups.size(); i++) {
+                String g = existingGroups.get(i);
+                ImGui.pushID("qgrp_" + i);
+                if (ImGui.smallButton(visibleLabel(g))) {
+                    PointLightController.get().cancelDrag();
+                    PointLightEditor.assignGroup(model, targets, g);
+                }
+                if (i + 1 < existingGroups.size()) {
+                    float lastX = ImGui.getItemRectMaxX();
+                    if (lastX + UITheme.scaled(60f) < wrapX) ImGui.sameLine();
+                }
+                ImGui.popID();
+            }
         }
         ImGui.endDisabled();
     }
@@ -499,7 +533,8 @@ public final class LightsPanel extends AbstractPanel {
             groupEnabled.set(current.enabled());
             groupGain[0] = current.gain();
             groupEffects = new LightEffectControls();
-            groupDragBefore = null;
+            groupGainDragBefore = null;
+            groupEffectDragBefore = null;
         }
         boolean locked = current.locked();
         if (Card.begin("lights.group_controls", tr("group_controls") + " · " + visibleLabel(group), false)) {
@@ -513,19 +548,19 @@ public final class LightsPanel extends AbstractPanel {
             }
             ImGui.beginDisabled(locked);
             boolean changed = false;
-            boolean active = false;
-            boolean commit = false;
+            boolean gainActive = false;
+            boolean gainCommit = false;
             PropertyRow.label(tr("enabled"));
-            if (ImGui.checkbox("##group_enabled", groupEnabled)) { changed = true; commit = true; }
+            if (ImGui.checkbox("##group_enabled", groupEnabled)) { changed = true; gainCommit = true; }
             PropertyRow.field(tr("group_gain"));
             changed |= ImGui.sliderFloat("##group_gain", groupGain, 0, 2, "%.2f");
-            active |= ImGui.isItemActive();
-            commit |= ImGui.isItemDeactivatedAfterEdit();
+            gainActive |= ImGui.isItemActive();
+            gainCommit |= ImGui.isItemDeactivatedAfterEdit();
             if (!locked && ImGui.isItemHovered() && ImGui.isMouseClicked(imgui.flag.ImGuiMouseButton.Right)) {
-                groupGain[0] = 1f; changed = true; commit = true;
+                groupGain[0] = 1f; changed = true; gainCommit = true;
             }
             if (changed && !locked) {
-                if (groupDragBefore == null) groupDragBefore = current;
+                if (groupGainDragBefore == null) groupGainDragBefore = current;
                 LightGroup next = new LightGroup(groupEnabled.get(), groupGain[0], current.effect(), locked);
                 if (!next.equals(current)) {
                     model.setLightGroup(group, next);
@@ -534,10 +569,10 @@ public final class LightsPanel extends AbstractPanel {
                     groupSource = next;
                 }
             }
-            if ((commit || !active) && groupDragBefore != null) {
-                LightGroup before = groupDragBefore;
+            if ((gainCommit || !gainActive) && groupGainDragBefore != null) {
+                LightGroup before = groupGainDragBefore;
                 LightGroup after = model.getLightGroup(group);
-                groupDragBefore = null;
+                groupGainDragBefore = null;
                 if (!before.equals(after)) {
                     TimelineCommandBridge.execute(new StateChangeCommand(model, "Edit light group",
                             () -> { model.setLightGroup(group, before); PointLightRuntime.invalidateLogicCache(); PointLightRuntime.update(model); },
@@ -547,7 +582,7 @@ public final class LightsPanel extends AbstractPanel {
             groupEffects.renderLive(model.getLightGroup(group).effect(), locked,
                     nextEffect -> {
                         LightGroup cur = model.getLightGroup(group);
-                        if (groupDragBefore == null) groupDragBefore = cur;
+                        if (groupEffectDragBefore == null) groupEffectDragBefore = cur;
                         LightGroup next = new LightGroup(cur.enabled(), cur.gain(), nextEffect, cur.locked());
                         if (!next.equals(cur)) {
                             model.setLightGroup(group, next);
@@ -557,10 +592,10 @@ public final class LightsPanel extends AbstractPanel {
                         }
                     },
                     () -> {
-                        if (groupDragBefore != null) {
-                            LightGroup before = groupDragBefore;
+                        if (groupEffectDragBefore != null) {
+                            LightGroup before = groupEffectDragBefore;
                             LightGroup after = model.getLightGroup(group);
-                            groupDragBefore = null;
+                            groupEffectDragBefore = null;
                             if (!before.equals(after)) {
                                 TimelineCommandBridge.execute(new StateChangeCommand(model, "Edit light group effect",
                                         () -> { model.setLightGroup(group, before); PointLightRuntime.invalidateLogicCache(); PointLightRuntime.update(model); },

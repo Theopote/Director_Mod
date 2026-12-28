@@ -378,4 +378,43 @@ class Phase210BLightingObjectManagementTest {
         assertEquals(Boolean.TRUE, layoutMgr.getStoredPanelVisibility(com.director.ui.PanelId.LIGHTS),
                 "Constructing LightsPanel must not overwrite stored visibility=true");
     }
+
+    // Regression: emptying a group via ungroup or delete prunes stale LightGroup config and Undo restores it
+    @Test
+    void t12_emptyGroupConfigCleanedOnUngroupAndDeleteWithUndoRestore() {
+        TimelineModel model = newModel(10f);
+        PointLight a = PointLight.create(0, 64, 0).inGroup("TempGrp");
+        model.replacePointLight(a.id(), a);
+        LightGroup customCfg = new LightGroup(true, 1.75f, new LightEffect(LightEffect.Mode.BREATH, 0.4f, 1.5f, 3), false);
+        model.setLightGroup("TempGrp", customCfg);
+
+        // Moving last member out of TempGrp prunes TempGrp's config
+        assertTrue(PointLightEditor.assignGroup(model, List.of(a), ""));
+        assertEquals(LightGroup.DEFAULT, model.getLightGroup("TempGrp"));
+        assertTrue(history.undo());
+        assertEquals(customCfg, model.getLightGroup("TempGrp"));
+
+        // Deleting last member of TempGrp also prunes TempGrp's config, and Undo restores it
+        assertTrue(PointLightEditor.deleteLights(model, List.of(a.id())));
+        assertEquals(LightGroup.DEFAULT, model.getLightGroup("TempGrp"));
+        assertTrue(history.undo());
+        assertEquals(customCfg, model.getLightGroup("TempGrp"));
+        assertNotNull(model.getPointLight(a.id()));
+    }
+
+    // Regression: renaming a group to an already-existing group name is rejected (no silent merge/overwrite)
+    @Test
+    void t13_renameGroupRejectsCollisionWithExistingGroup() {
+        TimelineModel model = newModel(10f);
+        PointLight a = PointLight.create(0, 64, 0).inGroup("GroupA");
+        PointLight b = PointLight.create(4, 64, 0).inGroup("GroupB");
+        model.replacePointLight(a.id(), a);
+        model.replacePointLight(b.id(), b);
+        model.setLightGroup("GroupA", new LightGroup(true, 0.5f, LightEffect.NONE, false));
+        model.setLightGroup("GroupB", new LightGroup(true, 1.8f, LightEffect.NONE, false));
+
+        assertFalse(PointLightEditor.renameGroup(model, "GroupA", "GroupB"));
+        assertEquals("GroupA", model.getPointLight(a.id()).group());
+        assertEquals(1.8f, model.getLightGroup("GroupB").gain(), 1e-4f);
+    }
 }
