@@ -45,6 +45,7 @@ public final class RecordedPathClipPropertyAdapter implements IPropertyAdapter<R
                 take.getStartTime(), take.getEndTime(), take.sourceDuration(), take.size(),
                 (take.outPoint() - take.inPoint()) / Math.max(0.001f, take.getDuration())));
         CameraInspectorSupport.renderDisabledReason(ownerTrack);
+        CameraInspectorSupport.renderPathClipPreviewBar(take, ownerTrack, "recorded");
 
         boolean editing = false;
         boolean committed = false;
@@ -76,6 +77,11 @@ public final class RecordedPathClipPropertyAdapter implements IPropertyAdapter<R
                     if (Float.compare(prev, take.inPoint()) != 0) editing = true;
                 }
                 if (ImGui.isItemDeactivatedAfterEdit()) committed = true;
+                if (com.director.ui.properties.NumericFieldReset.apply(start, 0f)) {
+                    take.trim(0f, take.outPoint());
+                    committed = true;
+                }
+                com.director.ui.properties.NumericFieldReset.tip("0.000 s");
 
                 float minOut = Math.min(take.sourceDuration(), take.inPoint() + minSpan);
                 float[] end = {take.outPoint()};
@@ -86,6 +92,12 @@ public final class RecordedPathClipPropertyAdapter implements IPropertyAdapter<R
                     if (Float.compare(prev, take.outPoint()) != 0) editing = true;
                 }
                 if (ImGui.isItemDeactivatedAfterEdit()) committed = true;
+                if (com.director.ui.properties.NumericFieldReset.apply(end, take.sourceDuration())) {
+                    take.trim(take.inPoint(), take.sourceDuration());
+                    committed = true;
+                }
+                com.director.ui.properties.NumericFieldReset.tip(
+                        String.format(java.util.Locale.ROOT, "%.3f s", take.sourceDuration()));
 
                 float[] smooth = {take.smoothing()};
                 PropertyRow.field(label("smooth"));
@@ -95,9 +107,14 @@ public final class RecordedPathClipPropertyAdapter implements IPropertyAdapter<R
                     if (Float.compare(prev, take.smoothing()) != 0) editing = true;
                 }
                 if (ImGui.isItemDeactivatedAfterEdit()) committed = true;
+                if (com.director.ui.properties.NumericFieldReset.apply(smooth, 0f)) {
+                    take.smooth(0f);
+                    committed = true;
+                }
+                com.director.ui.properties.NumericFieldReset.tip("0.00");
 
                 UITheme.spacingSmall();
-                if (ImGui.button(label("reset"), -1f, 0f)) {
+                if (ImGui.button(label("reset"), -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
                     take.trim(0, take.sourceDuration());
                     take.smooth(0);
                     take.dynamicFov = true;
@@ -123,6 +140,9 @@ public final class RecordedPathClipPropertyAdapter implements IPropertyAdapter<R
                     CameraPropertyAdapterI18n.tr("gui.director.camera.recorded.simplify_section"), false)) {
                 PropertyRow.field(CameraPropertyAdapterI18n.tr("gui.director.camera.recorded.simplify_tolerance"));
                 ImGui.sliderFloat("##take_simplify_tol", simplifyTolerance, 0.05f, 1.50f, "%.2f");
+                float defTol = (float) com.director.timeline.playback.camera.RecordedPathClipSimplifier.DEFAULT_POSITION_TOLERANCE;
+                com.director.ui.properties.NumericFieldReset.apply(simplifyTolerance, defTol);
+                com.director.ui.properties.NumericFieldReset.tip(String.format(java.util.Locale.ROOT, "%.2f", defTol));
                 if (ImGui.button(Icons.KEYFRAME + " "
                         + CameraPropertyAdapterI18n.tr("gui.director.camera.recorded.simplify_btn")
                         + "##takeSimplifyBtn", -1f, UITheme.Spacing.BUTTON_HEIGHT)) {

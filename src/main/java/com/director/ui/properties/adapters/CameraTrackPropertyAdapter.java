@@ -342,9 +342,12 @@ public class CameraTrackPropertyAdapter implements IPropertyAdapter<TimelineTrac
             if (ImGui.isItemDeactivatedAfterEdit()) {
                 modifiedRef[0] = true;
             }
-            if (ImGui.isItemHovered()) {
-                ImGui.setTooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.ACTION_SAFE_TOOLTIP));
+            if (com.director.ui.properties.NumericFieldReset.apply(actionSafe, 90.0f)) {
+                profile.setActionSafe(0.90f);
+                modifiedRef[0] = true;
             }
+            com.director.ui.properties.NumericFieldReset.hover(
+                    CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.ACTION_SAFE_TOOLTIP), "90.0%");
 
             UITheme.spacingSmall();
 
@@ -358,9 +361,12 @@ public class CameraTrackPropertyAdapter implements IPropertyAdapter<TimelineTrac
             if (ImGui.isItemDeactivatedAfterEdit()) {
                 modifiedRef[0] = true;
             }
-            if (ImGui.isItemHovered()) {
-                ImGui.setTooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.TITLE_SAFE_TOOLTIP));
+            if (com.director.ui.properties.NumericFieldReset.apply(titleSafe, 80.0f)) {
+                profile.setTitleSafe(0.80f);
+                modifiedRef[0] = true;
             }
+            com.director.ui.properties.NumericFieldReset.hover(
+                    CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.TITLE_SAFE_TOOLTIP), "80.0%");
         }
 
         UITheme.spacingSmall();

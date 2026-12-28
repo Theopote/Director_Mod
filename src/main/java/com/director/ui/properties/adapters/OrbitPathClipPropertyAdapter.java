@@ -141,6 +141,7 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
         // ========== 分区 1：路径类型与时间（只读）==========
         renderHeader(clip);
         CameraInspectorSupport.renderDisabledReason(ownerTrack);
+        CameraInspectorSupport.renderPathClipPreviewBar(clip, ownerTrack, "orbit");
         ImGui.beginDisabled(disabled);
         try {
             modified |= renderQuickAlignSection(clip);
@@ -399,14 +400,20 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
                 if (radiusSliderChanged) {
                     clip.setRadius(radiusFloat.get());
                 }
-                if (ImGui.button("+1##radius")) {
+                if (com.director.ui.properties.NumericFieldReset.apply(radiusFloat.getData(), 5.0f)) {
+                    clip.setRadius(5.0f);
+                    modified = true;
+                }
+                com.director.ui.properties.NumericFieldReset.tip("5.0");
+                float stepBtnW = UITheme.scaled(42f);
+                if (ImGui.button("+1##radius", stepBtnW, UITheme.Spacing.BUTTON_HEIGHT)) {
                     float newRadius = Math.min(500f, radiusFloat.get() + 1f);
                     clip.setRadius(newRadius);
                     radiusFloat.set(newRadius);
                     modified = true;
                 }
                 ImGui.sameLine();
-                if (ImGui.button("-1##radius")) {
+                if (ImGui.button("-1##radius", stepBtnW, UITheme.Spacing.BUTTON_HEIGHT)) {
                     float newRadius = Math.max(0.1f, radiusFloat.get() - 1f);
                     clip.setRadius(newRadius);
                     radiusFloat.set(newRadius);
@@ -601,6 +608,11 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
                 if (startAngleSliderChanged) {
                     clip.setStartAngle(startAngleFloat.get());
                 }
+                if (com.director.ui.properties.NumericFieldReset.apply(startAngleFloat.getData(), 0.0f)) {
+                    clip.setStartAngle(0.0f);
+                    modified = true;
+                }
+                com.director.ui.properties.NumericFieldReset.tip("0.0°");
             }
             
             if (legacyDrive) {
@@ -617,6 +629,11 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
                 if (endAngleSliderChanged) {
                     clip.setEndAngle(endAngleFloat.get());
                 }
+                if (com.director.ui.properties.NumericFieldReset.apply(endAngleFloat.getData(), 360.0f)) {
+                    clip.setEndAngle(360.0f);
+                    modified = true;
+                }
+                com.director.ui.properties.NumericFieldReset.tip("360.0°");
                 
                 // 与 interpolateOrbitAngle 一致的实际扫过角度显示
                 float rawSweep = endAngleFloat.get() - startAngleFloat.get();
@@ -670,6 +687,7 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
             }
             if (clip.endRadius != null) {
                 float[] radius = {clip.endRadius};
+                float defaultEndR = Math.clamp(clip.getRadius(), 0.1f, 500f);
                 PropertyRow.field(followTr("endRadius"));
                 boolean changed = ImGui.dragFloat("##orbit_end_radius", radius, 0.05f, 0.1f, 500f, "%.2f", ImGuiSliderFlags.AlwaysClamp)
                         && Float.isFinite(radius[0]);
@@ -677,6 +695,11 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
                 if (changed) {
                     clip.endRadius = Math.clamp(radius[0], 0.1f, 500f);
                 }
+                if (com.director.ui.properties.NumericFieldReset.apply(radius, defaultEndR)) {
+                    clip.endRadius = defaultEndR;
+                    modified = true;
+                }
+                com.director.ui.properties.NumericFieldReset.tip(String.format(java.util.Locale.ROOT, "%.2f", defaultEndR));
             }
             float[] height = {clip.heightDelta};
             PropertyRow.field(followTr("heightDelta"));
@@ -686,10 +709,16 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
             if (heightChanged) {
                 clip.heightDelta = Math.clamp(height[0], -500f, 500f);
             }
+            if (com.director.ui.properties.NumericFieldReset.apply(height, 0.0f)) {
+                clip.heightDelta = 0.0f;
+                modified = true;
+            }
+            com.director.ui.properties.NumericFieldReset.tip("0.00");
             if (clip.drive != OrbitPathClip.Drive.LEGACY) {
                 boolean turns = clip.drive == OrbitPathClip.Drive.TURNS;
                 float[] value = {turns ? clip.turns : clip.degreesPerSecond};
                 float max = turns ? 100f : 720f;
+                float defVal = turns ? 1.0f : 45.0f;
                 PropertyRow.field(followTr(turns ? "turns" : "speed"));
                 boolean driveValChanged = ImGui.dragFloat("##orbit_drive_val", value, turns ? 0.05f : 1f, 0.01f, max, "%.2f", ImGuiSliderFlags.AlwaysClamp)
                         && Float.isFinite(value[0]);
@@ -698,6 +727,12 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
                     if (turns) clip.turns = Math.clamp(value[0], 0.01f, max);
                     else clip.degreesPerSecond = Math.clamp(value[0], 0.01f, max);
                 }
+                if (com.director.ui.properties.NumericFieldReset.apply(value, defVal)) {
+                    if (turns) clip.turns = defVal;
+                    else clip.degreesPerSecond = defVal;
+                    modified = true;
+                }
+                com.director.ui.properties.NumericFieldReset.tip(turns ? "1.00" : "45.00");
                 ImGui.textDisabled(followTr("ignoreEnd"));
             }
         }

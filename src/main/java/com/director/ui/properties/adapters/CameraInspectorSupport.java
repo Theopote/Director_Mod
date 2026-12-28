@@ -89,17 +89,17 @@ final class CameraInspectorSupport {
 
     static String disabledReason(TimelineTrack track) {
         if (track != null && track.isLocked()) {
-            return "摄像机轨道已锁定，当前不可编辑";
+            return com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.disabled.locked");
         }
         if (VideoExportManager.getInstance().isExporting()) {
-            return "视频导出进行中，当前不可编辑";
+            return com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.disabled.exporting");
         }
         TimelineModel model = findModel();
         if (model != null && model.isPlaying()) {
-            return "时间线正在播放，暂停后可编辑";
+            return com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.disabled.playing");
         }
         if (model != null && model.isScrubbing()) {
-            return "正在拖动时间线播放头";
+            return com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.disabled.scrubbing");
         }
         return null;
     }
@@ -124,10 +124,86 @@ final class CameraInspectorSupport {
     record FovEditResult(boolean editing, boolean committed) {}
 
     /**
+     * Renders a unified 2-column quick action bar for any {@link CameraPathClip}:
+     * "Preview Clip" (jumps into the clip and previews its shot) and "Free Look"
+     * (seamlessly hands camera control back to the player at the current viewpoint).
+     */
+    static void renderPathClipPreviewBar(CameraPathClip clip, TimelineTrack ownerTrack, String idSuffix) {
+        if (clip == null) return;
+        float spx = imgui.ImGui.getStyle().getItemSpacing().x;
+        float halfW = Math.max(com.director.ui.theme.UITheme.scaled(60f),
+                (imgui.ImGui.getContentRegionAvailX() - spx) * 0.5f);
+        float btnH = com.director.ui.theme.UITheme.Spacing.BUTTON_HEIGHT;
+
+        TimelineModel model = findModel();
+        boolean previewBlocked = VideoExportManager.getInstance().isExporting()
+                || (model != null && (model.isPlaying() || model.isScrubbing()));
+        imgui.ImGui.beginDisabled(previewBlocked);
+        if (imgui.ImGui.button(com.director.ui.theme.Icons.PREVIEW + " "
+                + com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.preview_clip")
+                + "##previewClip_" + idSuffix, halfW, btnH)) {
+            TimelineCameraController controller = TimelineCameraController.getInstance();
+            if (ownerTrack != null) {
+                controller.setActiveCameraTrack(ownerTrack);
+            }
+            float previewTime = clip.getStartTime();
+            if (model != null) {
+                float cur = model.getCurrentTime();
+                if (cur >= clip.getStartTime() && cur < clip.getEndTime()) {
+                    previewTime = cur;
+                } else {
+                    model.setCurrentTime(previewTime);
+                }
+            }
+            controller.previewAt(previewTime);
+        }
+        imgui.ImGui.endDisabled();
+        if (imgui.ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+            imgui.ImGui.setTooltip(com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.preview_clip_tooltip"));
+        }
+
+        imgui.ImGui.sameLine();
+        boolean isTimelineControlled = !com.director.timeline.playback.camera.CameraRuntime.getInstance().isPlayerOwner();
+        imgui.ImGui.beginDisabled(!isTimelineControlled);
+        if (imgui.ImGui.button(com.director.ui.theme.Icons.UNLOCK + " "
+                + com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.keyframe.release_to_free")
+                + "##releaseClip_" + idSuffix, halfW, btnH)) {
+            com.director.client.camera.CameraRenderOverride.releaseToPlayerOnUserInput();
+        }
+        imgui.ImGui.endDisabled();
+        if (imgui.ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+            imgui.ImGui.setTooltip(com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.keyframe.release_to_free_tooltip"));
+        }
+        com.director.ui.theme.UITheme.spacingSmall();
+    }
+
+    /**
+     * Renders an equal-width 5-column focal length preset row ({@code 35° 50° 70° 90° 110°})
+     * using standard {@code UITheme.Spacing.BUTTON_HEIGHT}. Returns the chosen FOV or {@code Float.NaN}.
+     */
+    static float renderFovPresetRow(String idPrefix) {
+        float[] presets = {35f, 50f, 70f, 90f, 110f};
+        float spx = imgui.ImGui.getStyle().getItemSpacing().x;
+        float btnW = Math.max(com.director.ui.theme.UITheme.scaled(32f),
+                (imgui.ImGui.getContentRegionAvailX() - spx * (presets.length - 1)) / presets.length);
+        float btnH = com.director.ui.theme.UITheme.Spacing.BUTTON_HEIGHT;
+        float picked = Float.NaN;
+        for (int i = 0; i < presets.length; i++) {
+            if (i > 0) imgui.ImGui.sameLine();
+            if (imgui.ImGui.button(String.format(java.util.Locale.ROOT, "%.0f°##%s_%d",
+                    presets[i], idPrefix, i), btnW, btnH)) {
+                picked = presets[i];
+            }
+        }
+        return picked;
+    }
+
+    /**
      * Renders a unified FOV override card for any {@link CameraPathClip}
      * (Orbit / Dolly / Crane / Follow / Recorded / Custom).
      * Dragging updates {@link CameraPathClip#setFovOverride(Float)} immediately so the
      * 3D camera frustum wireframe and static camera preview respond in real time.
+     * Right-clicking the FOV drag field resets it to 70.0°.
      */
     static FovEditResult renderPathClipFovCard(CameraPathClip clip, String cardId) {
         boolean editing = false;
@@ -168,16 +244,19 @@ final class CameraInspectorSupport {
                 if (imgui.ImGui.isItemDeactivatedAfterEdit()) {
                     committed = true;
                 }
+                if (com.director.ui.properties.NumericFieldReset.apply(fovVal, 70.0f)) {
+                    clip.setFovOverride(fovVal[0]);
+                    editing = true;
+                    committed = true;
+                }
+                com.director.ui.properties.NumericFieldReset.tip("70.0°");
 
-                float[] presets = {35f, 50f, 70f, 90f, 110f};
-                for (int i = 0; i < presets.length; i++) {
-                    if (i > 0) imgui.ImGui.sameLine();
-                    if (imgui.ImGui.smallButton(String.format(java.util.Locale.ROOT, "%.0f°##clip_fov_p_%s_%d",
-                            presets[i], cardId, i))) {
-                        clip.setFovOverride(presets[i]);
-                        editing = true;
-                        committed = true;
-                    }
+                com.director.ui.theme.UITheme.spacingSmall();
+                float pickedPreset = renderFovPresetRow("clip_fov_p_" + cardId);
+                if (Float.isFinite(pickedPreset)) {
+                    clip.setFovOverride(pickedPreset);
+                    editing = true;
+                    committed = true;
                 }
             } else {
                 imgui.ImGui.textDisabled(

@@ -72,6 +72,7 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
 
         renderHeader(clip);
         CameraInspectorSupport.renderDisabledReason(ownerTrack);
+        CameraInspectorSupport.renderPathClipPreviewBar(clip, ownerTrack, "custom");
         UITheme.spacingSmall();
 
         ImGui.beginDisabled(disabled);
@@ -225,7 +226,8 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
                 ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Custom.KEYFRAME_EMPTY_HINT));
             } else {
                 if (count == 1) {
-                    InlineNotice.draw(InlineNotice.Level.INFO, "当前仅有 1 个关键帧，至少需要 2 个关键帧才能形成运镜路径");
+                    InlineNotice.draw(InlineNotice.Level.INFO,
+                            CameraPropertyAdapterI18n.tr("gui.director.camera.custom.single_keyframe_hint"));
                 }
                 ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Custom.KEYFRAME_SELECT_HINT));
                 var model = CameraInspectorSupport.findModel();

@@ -263,16 +263,24 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
             ImGui.spacing();
 
             // ----- Rotation (Pitch clamped to [-90, 90], Yaw, Roll + Reset Roll) -----
-            if (vector3(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.ROTATION),
-                    kf.getRotation(),
-                    v -> kf.setRotation(new Vector3f(Math.clamp(v.x, -90f, 90f), v.y, v.z)),
-                    0.1f,
-                    CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.ROTATION_TOOLTIP), editing)) {
+            float[] rotArr = {kf.getRotation().x, kf.getRotation().y, kf.getRotation().z};
+            PropertyRow.field(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.ROTATION));
+            if (ImGui.dragFloat3("##" + CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.ROTATION), rotArr, 0.1f)) {
+                kf.setRotation(new Vector3f(Math.clamp(rotArr[0], -90f, 90f), rotArr[1], rotArr[2]));
+                editing.set(true);
+            }
+            if (ImGui.isItemDeactivatedAfterEdit()) changed.set(true);
+            if (com.director.ui.properties.NumericFieldReset.applyAll(rotArr, 0f)) {
+                kf.setRotation(new Vector3f(0f, 0f, 0f));
+                editing.set(true);
                 changed.set(true);
             }
+            com.director.ui.properties.NumericFieldReset.hover(
+                    CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.ROTATION_TOOLTIP), "0, 0, 0");
             if (Math.abs(kf.getRotation().z) > 0.01f) {
                 UITheme.spacingSmall();
-                if (ImGui.smallButton("重置翻滚 (0°)##reset_cam_roll")) {
+                if (ImGui.button(CameraPropertyAdapterI18n.tr("gui.director.camera.keyframe.reset_roll") + "##reset_cam_roll",
+                        -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
                     Vector3f r = kf.getRotation();
                     kf.setRotation(new Vector3f(r.x, r.y, 0f));
                     editing.set(true);
@@ -374,7 +382,7 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
         try {
 
 
-            // FOV (安全范围 5°..170° + 常用焦段预设)
+            // FOV (安全范围 5°..170° + 常用焦段预设 + 右键重置 70°)
             f1.set(kf.getFov());
             if (dragFloat(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.FOV),
                     f1, 0.1f, 5f, 170f, "%.1f°")) {
@@ -382,21 +390,25 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
                 editing.set(true);
             }
             if (ImGui.isItemDeactivatedAfterEdit()) changed.set(true);
-            tooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.FOV_TOOLTIP));
+            if (com.director.ui.properties.NumericFieldReset.apply(f1.getData(), 70.0f)) {
+                kf.setFov(70.0f);
+                editing.set(true);
+                changed.set(true);
+            }
+            com.director.ui.properties.NumericFieldReset.hover(
+                    CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.FOV_TOOLTIP), "70.0°");
 
-            float[] fovPresets = {35f, 50f, 70f, 90f, 110f};
-            for (int p = 0; p < fovPresets.length; p++) {
-                if (p > 0) ImGui.sameLine();
-                if (ImGui.smallButton(String.format("%.0f°##kf_fov_%d", fovPresets[p], p))) {
-                    kf.setFov(fovPresets[p]);
-                    editing.set(true);
-                    changed.set(true);
-                }
+            UITheme.spacingSmall();
+            float pickedFov = CameraInspectorSupport.renderFovPresetRow("kf_fov");
+            if (Float.isFinite(pickedFov)) {
+                kf.setFov(pickedFov);
+                editing.set(true);
+                changed.set(true);
             }
 
             ImGui.spacing();
 
-            // near plane (自动推挤 far >= near + 0.1)
+            // near plane (自动推挤 far >= near + 0.1 + 右键重置 0.100)
             f1.set(kf.getNearPlane());
             if (dragFloat(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.NEAR),
                     f1, 0.01f, 0.05f, 10f, "%.3f")) {
@@ -408,11 +420,18 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
                 editing.set(true);
             }
             if (ImGui.isItemDeactivatedAfterEdit()) changed.set(true);
-            tooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.NEAR_TOOLTIP));
+            if (com.director.ui.properties.NumericFieldReset.apply(f1.getData(), 0.1f)) {
+                kf.setNearPlane(0.1f);
+                if (kf.getFarPlane() < 0.2f) kf.setFarPlane(0.2f);
+                editing.set(true);
+                changed.set(true);
+            }
+            com.director.ui.properties.NumericFieldReset.hover(
+                    CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.NEAR_TOOLTIP), "0.100");
 
             ImGui.spacing();
 
-            // far plane (自动保证 far >= near + 0.1)
+            // far plane (自动保证 far >= near + 0.1 + 右键重置 1000.0)
             float minFar = Math.max(1f, kf.getNearPlane() + 0.1f);
             f2.set(kf.getFarPlane());
             if (dragFloat(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.FAR),
@@ -422,7 +441,13 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
                 editing.set(true);
             }
             if (ImGui.isItemDeactivatedAfterEdit()) changed.set(true);
-            tooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.FAR_TOOLTIP));
+            if (com.director.ui.properties.NumericFieldReset.apply(f2.getData(), 1000.0f)) {
+                kf.setFarPlane(Math.max(minFar, 1000.0f));
+                editing.set(true);
+                changed.set(true);
+            }
+            com.director.ui.properties.NumericFieldReset.hover(
+                    CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.FAR_TOOLTIP), "1000.0");
 
         } finally {
             Card.end();
@@ -458,7 +483,7 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
                         CameraPropertyAdapterI18n.tr("gui.director.camera.dof.iris_paused_notice"));
             }
 
-            // 焦距（对数拖动，兼顾近景与远景，并提供准星测距按钮）
+            // 焦距（对数拖动，兼顾近景与远景，并提供准星测距按钮 + 右键重置 10.00）
             float minFocus = Math.max(0.1f, kf.getNearPlane());
             float maxFocus = Math.max(minFocus + 1f, Math.min(2000f, kf.getFarPlane()));
             f1.set(Math.clamp(kf.getFocusDistance(), minFocus, maxFocus));
@@ -468,11 +493,19 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
                 editing.set(true);
             }
             if (ImGui.isItemDeactivatedAfterEdit()) changed.set(true);
-            tooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.FOCUS_TOOLTIP));
+            float defaultFocus = Math.clamp(10.0f, minFocus, maxFocus);
+            if (com.director.ui.properties.NumericFieldReset.apply(f1.getData(), defaultFocus)) {
+                kf.setFocusDistance(defaultFocus);
+                editing.set(true);
+                changed.set(true);
+            }
+            com.director.ui.properties.NumericFieldReset.hover(
+                    CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.FOCUS_TOOLTIP), "10.00");
 
-            if (ImGui.smallButton(Icons.CROSSHAIR + " "
+            UITheme.spacingSmall();
+            if (ImGui.button(Icons.CROSSHAIR + " "
                     + CameraPropertyAdapterI18n.tr("gui.director.camera.keyframe.pick_focus_distance")
-                    + "##pick_kf_focus")) {
+                    + "##pick_kf_focus", -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
                 float picked = CameraInspectorSupport.pickFocusDistanceFromCrosshair(minFocus, maxFocus);
                 if (Float.isFinite(picked)) {
                     kf.setFocusDistance(picked);
@@ -483,7 +516,7 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
 
             ImGui.spacing();
 
-            // 光圈（统一 f-stop 区间 [1.4, 22.0]，匹配 camera_dof.fsh 的 12.0 / Aperture）
+            // 光圈（统一 f-stop 区间 [1.4, 22.0]，右键重置 f/2.8）
             f1.set(Math.clamp(kf.getAperture(), 1.4f, 22.0f));
             if (dragFloat(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.APERTURE),
                     f1, 0.1f, 1.4f, 22.0f, "f/%.1f")) {
@@ -491,7 +524,13 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
                 editing.set(true);
             }
             if (ImGui.isItemDeactivatedAfterEdit()) changed.set(true);
-            tooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.APERTURE_TOOLTIP));
+            if (com.director.ui.properties.NumericFieldReset.apply(f1.getData(), 2.8f)) {
+                kf.setAperture(2.8f);
+                editing.set(true);
+                changed.set(true);
+            }
+            com.director.ui.properties.NumericFieldReset.hover(
+                    CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.APERTURE_TOOLTIP), "f/2.8");
 
 
         } finally {

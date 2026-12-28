@@ -97,6 +97,7 @@ public class CranePathClipPropertyAdapter implements IPropertyAdapter<CranePathC
         // ========== Header ==========
         renderHeader(clip);
         CameraInspectorSupport.renderDisabledReason(ownerTrack);
+        CameraInspectorSupport.renderPathClipPreviewBar(clip, ownerTrack, "crane");
         com.director.ui.theme.UITheme.spacingSmall();
         
         ImGui.beginDisabled(disabled);
@@ -189,8 +190,10 @@ public class CranePathClipPropertyAdapter implements IPropertyAdapter<CranePathC
      */
     private boolean renderTiming(CranePathClip clip) {
         if (Card.begin("camera.crane.timing_section", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.TIMING_SECTION))) {
-            PropertyRow.value("时间范围", String.format(java.util.Locale.ROOT, "%.2fs → %.2fs", clip.getStartTime(), clip.getEndTime()));
-            PropertyRow.value("持续时长", String.format(java.util.Locale.ROOT, "%.2fs", clip.getDuration()));
+            PropertyRow.value(CameraPropertyAdapterI18n.tr("gui.director.camera.timing.range"),
+                    String.format(java.util.Locale.ROOT, "%.2fs → %.2fs", clip.getStartTime(), clip.getEndTime()));
+            PropertyRow.value(CameraPropertyAdapterI18n.tr("gui.director.camera.timing.duration"),
+                    String.format(java.util.Locale.ROOT, "%.2fs", clip.getDuration()));
             ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.TIMING_HINT));
         }
         Card.end();
@@ -215,6 +218,12 @@ public class CranePathClipPropertyAdapter implements IPropertyAdapter<CranePathC
             boolean heightDeltaSliderChanged = ImGui.dragFloat("##heightDelta", heightDeltaFloat.getData(), 0.1f, -500f, 500f, "%.1f",
                     imgui.flag.ImGuiSliderFlags.AlwaysClamp);
             boolean isHeightDeltaSliderActive = ImGui.isItemActive();
+            if (com.director.ui.properties.NumericFieldReset.apply(heightDeltaFloat.getData(), 3.0f)) {
+                clip.setHeightDelta(3.0f);
+                editingThisFrame = true;
+                modified = true;
+            }
+            com.director.ui.properties.NumericFieldReset.tip("3.0");
             
             if (heightDeltaSliderChanged) {
                 clip.setHeightDelta(heightDeltaFloat.get());

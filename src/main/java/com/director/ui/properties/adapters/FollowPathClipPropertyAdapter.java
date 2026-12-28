@@ -153,6 +153,7 @@ public final class FollowPathClipPropertyAdapter implements IPropertyAdapter<Fol
         ImGui.textDisabled(String.format(java.util.Locale.ROOT, "%.2fs → %.2fs (%.2fs)",
                 clip.getStartTime(), clip.getEndTime(), clip.getDuration()));
         CameraInspectorSupport.renderDisabledReason(ownerTrack);
+        CameraInspectorSupport.renderPathClipPreviewBar(clip, ownerTrack, "follow");
 
         boolean editing = false;
         boolean committed = false;
@@ -195,6 +196,11 @@ public final class FollowPathClipPropertyAdapter implements IPropertyAdapter<Fol
                     editing = true;
                 }
                 if (ImGui.isItemDeactivatedAfterEdit()) committed = true;
+                if (com.director.ui.properties.NumericFieldReset.apply(smoothing, 0.25f)) {
+                    clip.setSmoothing(0.25f);
+                    committed = true;
+                }
+                com.director.ui.properties.NumericFieldReset.tip("0.25");
 
                 var easing = choose("easing", clip.easing);
                 if (easing != clip.easing) { clip.easing = easing; committed = true; }
@@ -218,8 +224,16 @@ public final class FollowPathClipPropertyAdapter implements IPropertyAdapter<Fol
                     PropertyRow.field(tr("offset"));
                     boolean dragged = ImGui.dragFloat3("##follow_offset", values, 0.05f);
                     boolean released = ImGui.isItemDeactivatedAfterEdit();
+                    boolean offsetReset = false;
+                    if (com.director.ui.properties.NumericFieldReset.requested()) {
+                        values[0] = 0f;
+                        values[1] = 1.5f;
+                        values[2] = -4f;
+                        offsetReset = true;
+                    }
+                    com.director.ui.properties.NumericFieldReset.tip("0.00, 1.50, -4.00");
                     Vec3d next = new Vec3d(values[0], values[1], values[2]);
-                    boolean captured = false;
+                    boolean captured = offsetReset;
                     boolean drewCapture = false;
                     if (target != null) {
                         drewCapture = true;

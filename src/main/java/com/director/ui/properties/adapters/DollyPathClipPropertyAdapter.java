@@ -103,6 +103,7 @@ public class DollyPathClipPropertyAdapter implements IPropertyAdapter<DollyPathC
         // ========== Header ==========
         renderHeader(clip);
         CameraInspectorSupport.renderDisabledReason(ownerTrack);
+        CameraInspectorSupport.renderPathClipPreviewBar(clip, ownerTrack, "dolly");
         com.director.ui.theme.UITheme.spacingSmall();
         
         ImGui.beginDisabled(disabled);
@@ -198,8 +199,10 @@ public class DollyPathClipPropertyAdapter implements IPropertyAdapter<DollyPathC
      */
     private boolean renderTiming(DollyPathClip clip) {
         if (Card.begin("camera.dolly.timing_section", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.TIMING_SECTION))) {
-            PropertyRow.value("时间范围", String.format(java.util.Locale.ROOT, "%.2fs → %.2fs", clip.getStartTime(), clip.getEndTime()));
-            PropertyRow.value("持续时长", String.format(java.util.Locale.ROOT, "%.2fs", clip.getDuration()));
+            PropertyRow.value(CameraPropertyAdapterI18n.tr("gui.director.camera.timing.range"),
+                    String.format(java.util.Locale.ROOT, "%.2fs → %.2fs", clip.getStartTime(), clip.getEndTime()));
+            PropertyRow.value(CameraPropertyAdapterI18n.tr("gui.director.camera.timing.duration"),
+                    String.format(java.util.Locale.ROOT, "%.2fs", clip.getDuration()));
             ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.TIMING_HINT));
         }
         Card.end();
@@ -224,6 +227,12 @@ public class DollyPathClipPropertyAdapter implements IPropertyAdapter<DollyPathC
             boolean distanceSliderChanged = ImGui.dragFloat("##distance", distanceFloat.getData(), 0.1f, -500f, 500f, "%.1f",
                     imgui.flag.ImGuiSliderFlags.AlwaysClamp);
             boolean isDistanceSliderActive = ImGui.isItemActive();
+            if (com.director.ui.properties.NumericFieldReset.apply(distanceFloat.getData(), 5.0f)) {
+                clip.setDistance(5.0f);
+                editingThisFrame = true;
+                modified = true;
+            }
+            com.director.ui.properties.NumericFieldReset.tip("5.0");
             
             if (distanceSliderChanged) {
                 clip.setDistance(distanceFloat.get());

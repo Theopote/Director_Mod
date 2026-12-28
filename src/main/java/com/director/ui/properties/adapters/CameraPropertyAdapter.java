@@ -81,9 +81,13 @@ public class CameraPropertyAdapter implements IPropertyAdapter<Object> {
                         LOGGER.debug("[CameraPropertyAdapter] FOV已更新: {}", fov[0]);
                     }
                 }
-                if (ImGui.isItemHovered()) {
-                    ImGui.setTooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.FOV_TOOLTIP));
+                if (com.director.ui.properties.NumericFieldReset.apply(fov, 70.0f)) {
+                    if (PropertyReflection.setFloat(camera, "fov", "setFov", 70.0f)) {
+                        modifiedRef[0] = true;
+                    }
                 }
+                com.director.ui.properties.NumericFieldReset.hover(
+                        CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.FOV_TOOLTIP), "70.0°");
 
                 UITheme.spacingSmall();
                 UITheme.label(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.FOV_PRESETS),
