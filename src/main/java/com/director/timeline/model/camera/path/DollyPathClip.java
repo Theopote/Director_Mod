@@ -389,7 +389,26 @@ public class DollyPathClip extends CameraPathClip {
     
     public void setDirectionMode(DirectionMode directionMode) {
         this.directionMode = directionMode != null ? directionMode : DirectionMode.CAMERA_FORWARD;
-        this.dollyDirection = null;
+        if (this.directionMode == DirectionMode.FIXED_DIRECTION) {
+            Vec3d normalized = normalizeSafe(this.fixedDirection);
+            this.dollyDirection = normalized != null ? normalized : new Vec3d(0, 0, 1);
+        } else if (this.directionMode == DirectionMode.CAMERA_FORWARD && hasEntryOrientation()) {
+            this.dollyDirection = forwardFromYawPitch(entryYaw, entryPitch);
+        } else {
+            this.dollyDirection = null;
+        }
+    }
+
+    private Vec3d forwardFromYawPitch(float yaw, float pitch) {
+        double yawRad = Math.toRadians(yaw);
+        double pitchRad = Math.toRadians(pitch);
+        Vec3d raw = new Vec3d(
+                -Math.sin(yawRad) * Math.cos(pitchRad),
+                -Math.sin(pitchRad),
+                Math.cos(yawRad) * Math.cos(pitchRad)
+        );
+        Vec3d norm = normalizeSafe(raw);
+        return norm != null ? norm : new Vec3d(0, 0, 1);
     }
     
     public Vec3d getFixedDirection() {
@@ -475,6 +494,11 @@ public class DollyPathClip extends CameraPathClip {
     // ========== 工具方法 ==========
 
     private void initializeFromCurrentCamera() {
+        if (!alignStartToCurrentPosition && startPosition != null
+                && directionMode == DirectionMode.CAMERA_FORWARD && hasEntryOrientation()) {
+            this.dollyDirection = forwardFromYawPitch(entryYaw, entryPitch);
+            return;
+        }
         try {
             com.director.timeline.playback.camera.CameraSample currentSample =
                     com.director.timeline.playback.camera.CameraRuntime.getInstance().getCurrentSample();

@@ -95,6 +95,22 @@ class Phase29C4ProceduralCameraTest {
         assertNotNull(zeroSample);
         assertEquals(5.0, zeroSample.getPosition().x, 1e-5);
         assertTrue(Double.isFinite(zeroSample.getPosition().lengthSquared()));
+
+        // Switching back to CAMERA_FORWARD uses clip's own entryYaw/entryPitch instead of unrelated live free-edit camera
+        DollyPathClip forwardDolly = new DollyPathClip("FwdDolly", 0f, 4f);
+        forwardDolly.alignFromContext(new com.director.timeline.model.camera.path.CameraPathEnterContext(
+                new Vec3d(0, 64, 0), -90f, 0f)); // facing +X
+        forwardDolly.setAlignStartToCurrentPosition(false);
+        forwardDolly.setDistance(10f);
+        forwardDolly.setDirectionMode(DollyPathClip.DirectionMode.FIXED_DIRECTION);
+        forwardDolly.setFixedDirection(new Vec3d(0, 0, 1));
+        // Mutate live free-edit camera to a completely different direction (+Z)
+        CameraRuntime.getInstance().updateCurrentSample(
+                new CameraSample(new Vec3d(99, 99, 99), 0f, 0f, 0f, 70f, .1f, 1000f, false, 10f, 2.8f));
+        forwardDolly.setDirectionMode(DollyPathClip.DirectionMode.CAMERA_FORWARD);
+        Vec3d endPos = forwardDolly.sample(4f).getPosition();
+        assertEquals(10.0, endPos.x, 1e-3, "CAMERA_FORWARD must follow clip's own entryYaw (+X), not live free-edit camera");
+        assertEquals(0.0, endPos.z, 1e-3);
     }
 
     // 2. Orbit: zero radius safety, partial/full/multi-turn, CW vs CCW, angle boundary
