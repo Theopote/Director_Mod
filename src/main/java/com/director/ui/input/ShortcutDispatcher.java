@@ -152,13 +152,13 @@ public class ShortcutDispatcher {
             shortcut = ShortcutBindings.getAction(key, ctrlPressed, shiftPressed, altPressed);
         }
 
-        boolean viewportHistory = (shortcut == ShortcutAction.TIMELINE_UNDO || shortcut == ShortcutAction.TIMELINE_REDO)
-                && CameraPathEditController.getInstance().isActive()
-                && !com.director.ui.panels.ContainerPanel.isContainerTreeFocused()
-                && !ImGui.isAnyItemActive();
+        boolean globalHistory = allowGlobalHistoryShortcut(
+                shortcut,
+                com.director.ui.panels.ContainerPanel.isContainerTreeFocused(),
+                ImGui.isAnyItemActive());
         if (shortcut != null && requiresTimelineFocus(shortcut)
                 && !com.director.ui.panels.TimelinePanel.isFocused()
-                && !viewportHistory
+                && !globalHistory
                 && !allowUnfocusedTimelineDelete) {
             if (LOGGER.isDebugEnabled()) {
                 LOGGER.debug("[ShortcutDispatcher] 时间线快捷键需要 Timeline 焦点，已忽略: action={}", shortcut);
@@ -179,6 +179,17 @@ public class ShortcutDispatcher {
         
         // 分发到 Facade
         ShortcutActions.dispatch(shortcut, commands);
+    }
+
+    /**
+     * Undo/Redo (Ctrl+Z / Ctrl+Y) operates globally across Properties, Viewport, Actor, Curve, and Timeline panels
+     * whenever no ImGui widget is actively capturing input and the Container tree is not focused.
+     */
+    static boolean allowGlobalHistoryShortcut(
+            ShortcutAction shortcut, boolean containerTreeFocused, boolean anyItemActive) {
+        return (shortcut == ShortcutAction.TIMELINE_UNDO || shortcut == ShortcutAction.TIMELINE_REDO)
+                && !containerTreeFocused
+                && !anyItemActive;
     }
 
     private static boolean requiresTimelineFocus(ShortcutAction action) {
