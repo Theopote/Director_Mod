@@ -64,6 +64,27 @@ public final class TimelinePathClipDragHandler {
         return getDraggedPathClipTime(clip, false);
     }
 
+    private record MultiPathItem(TimelineTrack track, CameraPathClip clip, float oldStart, float oldEnd) {}
+
+    private static final class MultiPathDragSession {
+        final java.util.List<MultiPathItem> items;
+        final java.util.Set<CameraPathClip> itemSet;
+        final float minDelta;
+        float currentDelta;
+
+        MultiPathDragSession(java.util.List<MultiPathItem> items, float minDelta) {
+            this.items = java.util.List.copyOf(items);
+            this.itemSet = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+            for (MultiPathItem item : items) {
+                this.itemSet.add(item.clip());
+            }
+            this.minDelta = minDelta;
+            this.currentDelta = 0f;
+        }
+    }
+
+    private MultiPathDragSession multiPathDrag;
+
     private float getDraggedPathClipTime(CameraPathClip clip, boolean start) {
         if (clip == null) {
             return -1f;
@@ -73,6 +94,14 @@ public final class TimelinePathClipDragHandler {
                 && mode != InteractionMode.RESIZE_PATH_CLIP_LEFT
                 && mode != InteractionMode.RESIZE_PATH_CLIP_RIGHT) {
             return -1f;
+        }
+        if (mode == InteractionMode.DRAG_PATH_CLIP && multiPathDrag != null) {
+            for (MultiPathItem item : multiPathDrag.items) {
+                if (item.clip() == clip || item.clip().getId().equals(clip.getId())) {
+                    return start ? (item.oldStart() + multiPathDrag.currentDelta)
+                            : (item.oldEnd() + multiPathDrag.currentDelta);
+                }
+            }
         }
         Object active = interactionManager.getActiveObject();
         if (active instanceof PathClipHandle handle
@@ -120,10 +149,17 @@ public final class TimelinePathClipDragHandler {
         }
 
         ImGuiIO io = ImGui.getIO();
-        model.selectItem(clip, io.getKeyCtrl());
+        PathClipHit.HitZone zone = pathClipHit.zone();
+        boolean preserveMultiSelection = !io.getKeyCtrl()
+                && zone != PathClipHit.HitZone.RESIZE_L
+                && zone != PathClipHit.HitZone.RESIZE_R
+                && model.isSelected(clip)
+                && countSelectedCameraPathClips() > 1;
+        if (!preserveMultiSelection) {
+            model.selectItem(clip, io.getKeyCtrl());
+        }
         selectionSync.syncPropertiesSelection(clip);
 
-        PathClipHit.HitZone zone = pathClipHit.zone();
         PathClipHandle handle = new PathClipHandle(track, clip);
 
         InteractionMode mode = switch (zone) {
@@ -131,6 +167,8 @@ public final class TimelinePathClipDragHandler {
             case RESIZE_R -> InteractionMode.RESIZE_PATH_CLIP_RIGHT;
             default -> InteractionMode.DRAG_PATH_CLIP;
         };
+
+        multiPathDrag = (mode == InteractionMode.DRAG_PATH_CLIP) ? buildMultiPathDragSession() : null;
 
         interactionManager.startInteraction(
                 mode, handle, mouseX, ImGui.getMousePosY(), clip.getStartTime(), clip.getEndTime());
@@ -200,6 +238,24 @@ public final class TimelinePathClipDragHandler {
 
         float delta = renderer.xToTime(mouseX, contentX)
                 - renderer.xToTime(interactionManager.getDragStartMouseX(), contentX);
+
+        if (multiPathDrag != null) {
+            float candidateStart = Math.max(0f, originalStart + delta);
+            TimelineSnapping.Result snap = TimelineSnapping.snapTime(
+                    model, candidateStart, handle.track, null, 0f, handle.clip);
+            float snappedDelta = Math.max(multiPathDrag.minDelta, snap.snappedTime - originalStart);
+            if (hasMultiPathExternalOverlap(multiPathDrag, snappedDelta)) {
+                showOverlapHint();
+            } else {
+                multiPathDrag.currentDelta = snappedDelta;
+                handle.tempStart = originalStart + snappedDelta;
+                handle.tempEnd = originalEnd + snappedDelta;
+            }
+            snapGuideState.update(snap);
+            callbacks.onDataChanged();
+            return;
+        }
+
         float candidateStart = Math.max(0f, originalStart + delta);
 
         TimelineSnapping.Result snap = TimelineSnapping.snapTime(
@@ -299,6 +355,26 @@ public final class TimelinePathClipDragHandler {
 
         return switch (mode) {
             case DRAG_PATH_CLIP -> {
+                MultiPathDragSession batch = multiPathDrag;
+                multiPathDrag = null;
+                if (batch != null) {
+                    float d = batch.currentDelta;
+                    if (Math.abs(d) > 0.001f) {
+                        java.util.List<com.director.ui.timeline.commands.BatchMoveSelectionCommand.PathClipShift> shifts =
+                                new java.util.ArrayList<>(batch.items.size());
+                        for (MultiPathItem item : batch.items) {
+                            float ns = Math.max(0f, item.oldStart() + d);
+                            float ne = ns + (item.oldEnd() - item.oldStart());
+                            shifts.add(new com.director.ui.timeline.commands.BatchMoveSelectionCommand.PathClipShift(
+                                    item.track(), item.track(), item.clip(), item.oldStart(), item.oldEnd(), ns, ne));
+                        }
+                        commandHistory.executeCommand(
+                                new com.director.ui.timeline.commands.BatchMoveSelectionCommand(
+                                        model, java.util.List.of(), shifts, java.util.List.of(), d));
+                    }
+                    callbacks.onDataChanged();
+                    yield true;
+                }
                 if (Math.abs(finalStart - originalStart) > 0.001f || Math.abs(finalEnd - originalEnd) > 0.001f) {
                     commandHistory.executeCommand(
                             new com.director.ui.timeline.commands.MovePathClipCommand(
@@ -343,11 +419,66 @@ public final class TimelinePathClipDragHandler {
     }
 
     public void cancelSilently(PathClipHandle handle) {
+        multiPathDrag = null;
         handle.clip.setStartTime(interactionManager.getDragStartValue());
         handle.clip.setEndTime(interactionManager.getDragStartValue2());
         handle.tempStart = handle.clip.getStartTime();
         handle.tempEnd = handle.clip.getEndTime();
         model.markDurationDirty();
+    }
+
+    private int countSelectedCameraPathClips() {
+        int count = 0;
+        for (Object item : model.getSelectedItems()) {
+            if (item instanceof CameraPathClip) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private MultiPathDragSession buildMultiPathDragSession() {
+        java.util.List<MultiPathItem> items = new java.util.ArrayList<>();
+        java.util.Set<CameraPathClip> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        float minDelta = Float.NEGATIVE_INFINITY;
+        for (Object obj : model.getSelectedItems()) {
+            if (obj instanceof CameraPathClip c && seen.add(c)) {
+                TimelineTrack owner = findTrackForPathClip(c);
+                if (owner == null || owner.isLocked()) continue;
+                items.add(new MultiPathItem(owner, c, c.getStartTime(), c.getEndTime()));
+                minDelta = Math.max(minDelta, -c.getStartTime());
+            }
+        }
+        if (items.size() < 2) {
+            return null;
+        }
+        if (!Float.isFinite(minDelta)) minDelta = 0f;
+        return new MultiPathDragSession(items, minDelta);
+    }
+
+    private TimelineTrack findTrackForPathClip(CameraPathClip clip) {
+        for (TimelineTrack t : model.getTracks()) {
+            if (t != null && t.getType() == TrackType.CAMERA && t.getCameraPathClips().contains(clip)) {
+                return t;
+            }
+        }
+        return null;
+    }
+
+    private static boolean hasMultiPathExternalOverlap(MultiPathDragSession session, float delta) {
+        for (MultiPathItem item : session.items) {
+            float ns = Math.max(0f, item.oldStart() + delta);
+            float ne = ns + (item.oldEnd() - item.oldStart());
+            for (CameraPathClip other : item.track().getCameraPathClips()) {
+                if (other == null || !other.isEnabled() || session.itemSet.contains(other)) {
+                    continue;
+                }
+                if (ns < other.getEndTime() - 1e-4f && ne > other.getStartTime() + 1e-4f) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static void showOverlapHint() {

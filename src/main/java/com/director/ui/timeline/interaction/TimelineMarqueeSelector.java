@@ -220,6 +220,31 @@ public final class TimelineMarqueeSelector {
                 }
             }
 
+            if (track.getType() == com.director.timeline.model.TrackType.CAMERA && track.hasCameraPathClips()) {
+                float pathTop = trackTop + 4f;
+                float pathBottom = trackTop + headerHeight - 4f;
+                for (com.director.timeline.model.camera.path.CameraPathClip pathClip : track.getCameraPathClips()) {
+                    if (pathClip == null || !pathClip.isEnabled()) {
+                        continue;
+                    }
+                    float clipLeft = contentX + (pathClip.getStartTime() * pps) - scrollX;
+                    float clipRight = contentX + (pathClip.getEndTime() * pps) - scrollX;
+                    if (matchesClip(crossing, clipLeft, clipRight, pathTop, pathBottom, x1, x2, y1, y2)) {
+                        selected.add(pathClip);
+                    } else if (pathClip instanceof com.director.timeline.model.camera.path.CustomPathClip custom
+                            && custom.hasKeyframes()) {
+                        float pathCenterY = (pathTop + pathBottom) * 0.5f;
+                        for (com.director.timeline.model.camera.CameraKeyframe kf : custom.getKeyframes()) {
+                            if (kf == null) continue;
+                            float kx = contentX + (kf.getTime() * pps) - scrollX;
+                            if (matchesKeyframe(crossing, kx, pathCenterY, r, x1, x2, y1, y2)) {
+                                selected.add(kf);
+                            }
+                        }
+                    }
+                }
+            }
+
             if (track.hasAutomationKeyframes()) {
                 for (TimelineSelectable kf : track.getAutomationKeyframes()) {
                     if (kf == null) {
