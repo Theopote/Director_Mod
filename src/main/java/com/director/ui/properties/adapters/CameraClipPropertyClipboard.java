@@ -100,32 +100,77 @@ public final class CameraClipPropertyClipboard {
     public static boolean pasteTo(CameraPathClip target) {
         Entry e = current;
         if (e == null || target == null) return false;
-        var before = CameraInspectorSupport.PathClipSnapshot.capture(target);
 
-        target.setFovOverride(e.fovOverride);
-        target.setLookAtActorId(e.lookAtActorId);
-        if (e.lookAtGroupId != null) target.setLookAtGroupId(e.lookAtGroupId);
-        else if (e.lookAtActorId == null) target.setLookAtGroupId(null);
-        target.setFollowActorMovement(e.followActorMovement);
-        target.setMotionEasing(e.motionEasing);
-        target.setKeepLevelHorizon(e.keepLevelHorizon);
+        boolean changed = false;
 
-        if (target instanceof CustomPathClip custom && e.sourceType == CameraPathType.CUSTOM) {
-            custom.setSpeedMode(e.customSpeedMode);
-            custom.setOrientationMode(e.customOrientationMode);
-            custom.setHorizonMode(e.customHorizonMode);
-            custom.setPathLookAheadSeconds(e.customLookAhead);
-            custom.setLookAtPosition(e.customLookAtPosition != null
-                    ? new Vec3d(e.customLookAtPosition.x, e.customLookAtPosition.y, e.customLookAtPosition.z)
-                    : null);
-            custom.setLookAtTargetHeightOffset(e.customLookAtHeightOffset);
-        } else if (target instanceof RecordedPathClip rec && e.sourceType == CameraPathType.RECORDED) {
-            rec.smooth(e.recordedSmoothing);
-            rec.reverse = e.recordedReverse;
-            rec.dynamicFov = e.recordedDynamicFov;
+        if (!java.util.Objects.equals(target.getFovOverride(), e.fovOverride)) {
+            target.setFovOverride(e.fovOverride);
+            changed = true;
+        }
+        if (!java.util.Objects.equals(target.getLookAtActorId(), e.lookAtActorId)) {
+            target.setLookAtActorId(e.lookAtActorId);
+            changed = true;
+        }
+        UUID desiredGroupId = e.lookAtGroupId != null ? e.lookAtGroupId : (e.lookAtActorId == null ? null : target.getLookAtGroupId());
+        if (!java.util.Objects.equals(target.getLookAtGroupId(), desiredGroupId)) {
+            target.setLookAtGroupId(desiredGroupId);
+            changed = true;
+        }
+        if (target.isFollowActorMovement() != e.followActorMovement) {
+            target.setFollowActorMovement(e.followActorMovement);
+            changed = true;
+        }
+        if (target.getMotionEasing() != e.motionEasing && e.motionEasing != null) {
+            target.setMotionEasing(e.motionEasing);
+            changed = true;
+        }
+        if (target.isKeepLevelHorizon() != e.keepLevelHorizon) {
+            target.setKeepLevelHorizon(e.keepLevelHorizon);
+            changed = true;
         }
 
-        // 仅当存在实际变化时返回 true
-        return before != null;
+        if (target instanceof CustomPathClip custom && e.sourceType == CameraPathType.CUSTOM) {
+            if (e.customSpeedMode != null && custom.getSpeedMode() != e.customSpeedMode) {
+                custom.setSpeedMode(e.customSpeedMode);
+                changed = true;
+            }
+            if (e.customOrientationMode != null && custom.getOrientationMode() != e.customOrientationMode) {
+                custom.setOrientationMode(e.customOrientationMode);
+                changed = true;
+            }
+            if (e.customHorizonMode != null && custom.getHorizonMode() != e.customHorizonMode) {
+                custom.setHorizonMode(e.customHorizonMode);
+                changed = true;
+            }
+            if (Float.compare(custom.getPathLookAheadSeconds(), e.customLookAhead) != 0) {
+                custom.setPathLookAheadSeconds(e.customLookAhead);
+                changed = true;
+            }
+            if (!java.util.Objects.equals(custom.getLookAtPosition(), e.customLookAtPosition)) {
+                custom.setLookAtPosition(e.customLookAtPosition != null
+                        ? new Vec3d(e.customLookAtPosition.x, e.customLookAtPosition.y, e.customLookAtPosition.z)
+                        : null);
+                changed = true;
+            }
+            if (Float.compare(custom.getLookAtTargetHeightOffset(), e.customLookAtHeightOffset) != 0) {
+                custom.setLookAtTargetHeightOffset(e.customLookAtHeightOffset);
+                changed = true;
+            }
+        } else if (target instanceof RecordedPathClip rec && e.sourceType == CameraPathType.RECORDED) {
+            if (Float.compare(rec.smoothing(), e.recordedSmoothing) != 0) {
+                rec.smooth(e.recordedSmoothing);
+                changed = true;
+            }
+            if (rec.reverse != e.recordedReverse) {
+                rec.reverse = e.recordedReverse;
+                changed = true;
+            }
+            if (rec.dynamicFov != e.recordedDynamicFov) {
+                rec.dynamicFov = e.recordedDynamicFov;
+                changed = true;
+            }
+        }
+
+        return changed;
     }
 }

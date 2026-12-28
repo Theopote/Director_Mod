@@ -213,6 +213,7 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         CameraPathRenderer.getInstance().clearOverlayCache();
         com.director.ui.camera.path.CameraLookAtTargetPicker.getInstance().cancel();
         com.director.client.camera.PlayerCameraRecorder.cancelForProjectSwitch();
+        com.director.ui.properties.adapters.CameraClipPropertyClipboard.clear();
     }
 
     @Override
@@ -289,7 +290,13 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
     @Override
     public synchronized void init(TimelineModel model) {
         if (this.timelineModel == model) return;
-        if (this.timelineModel != null) onTimelineUiClosed();
+        if (this.timelineModel != null) {
+            onTimelineUiClosed();
+            CameraPathRenderer.getInstance().clearOverlayCache();
+            com.director.ui.camera.path.CameraLookAtTargetPicker.getInstance().cancel();
+            com.director.client.camera.PlayerCameraRecorder.cancelForProjectSwitch();
+            com.director.ui.properties.adapters.CameraClipPropertyClipboard.clear();
+        }
         sampledTrack = null;
         sampledCut = null;
         scheduledSeed = null;
