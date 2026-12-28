@@ -182,6 +182,104 @@ public final class CameraPathRenderer {
 
     // ============ 外部接口 ============
 
+    /** Phase 2.9-B.3 (B.3.5): 独立缓存未激活轨道的编辑路径，避免每帧重建或污染激活轨道播放缓存 */
+    private final TimelineCameraPathManager inactiveEditPathManager = new TimelineCameraPathManager();
+    private com.director.timeline.model.TimelineModel cachedOverlayModel;
+    private TimelineTrack cachedOverlayTrack;
+    private long cachedOverlayEditRevision = Long.MIN_VALUE;
+
+    /** Phase 2.9-B.3: 判断当前是否允许渲染世界空间编辑辅助图形（导出与成片预览一律隐藏） */
+    public boolean shouldRenderEditingOverlay() {
+        return enabled
+                && !com.director.export.video.VideoExportManager.getInstance().isExporting()
+                && !TimelineCameraController.getInstance().isProgramPreviewMode();
+    }
+
+    /** Phase 2.9-B.3: 清理未激活轨道编辑路径缓存（工程切换/卸载时调用） */
+    public void clearOverlayCache() {
+        cachedOverlayModel = null;
+        cachedOverlayTrack = null;
+        cachedOverlayEditRevision = Long.MIN_VALUE;
+        inactiveEditPathManager.setKeyframes(java.util.List.of());
+    }
+
+    /**
+     * Phase 2.9-B.3 (B.3.5): 解析世界空间编辑辅助图形的目标摄像机轨道：
+     * - 若当前选中了摄像机轨道、路径片段或关键帧，优先显示其所属轨道（即使未激活）；
+     * - 未选中或选中非摄像机对象时，回退显示当前激活摄像机轨道。
+     */
+    public TimelineTrack resolveOverlayTargetTrack(
+            com.director.timeline.model.TimelineModel model, Object selectedItem) {
+        if (model != null && selectedItem != null) {
+            if (selectedItem instanceof TimelineTrack t
+                    && t.getType() == com.director.timeline.model.TrackType.CAMERA
+                    && model.getTracks().contains(t)) {
+                return t;
+            }
+            if (selectedItem instanceof CameraPathClip clip) {
+                for (TimelineTrack t : model.getTracks()) {
+                    if (t != null && t.getType() == com.director.timeline.model.TrackType.CAMERA
+                            && t.getCameraPathClips().contains(clip)) {
+                        return t;
+                    }
+                }
+            }
+            if (selectedItem instanceof CameraKeyframe kf) {
+                for (TimelineTrack t : model.getTracks()) {
+                    if (t != null && t.getType() == com.director.timeline.model.TrackType.CAMERA
+                            && (t.getAutomationKeyframes().contains(kf)
+                            || t.findCustomPathClipForKeyframe(kf) != null)) {
+                        return t;
+                    }
+                }
+            }
+        }
+        return TimelineCameraController.getInstance().getActiveCameraTrack();
+    }
+
+    public TimelineTrack resolveOverlayTargetTrack() {
+        com.director.timeline.model.TimelineModel model = TimelineCameraController.getInstance().getTimelineModel();
+        Object selected = null;
+        try {
+            selected = com.director.ui.properties.PropertyContextService.get().getContextTarget();
+        } catch (Exception ignored) {
+        }
+        if (selected == null && com.director.core.DirectorServices.isInitialized()) {
+            selected = com.director.core.DirectorServices.get().uiSelection().getCurrentSelection();
+        }
+        return resolveOverlayTargetTrack(model, selected);
+    }
+
+    private TimelineCameraPathManager resolveOverlayPathManager(TimelineTrack overlayTrack) {
+        TimelineTrack activeTrack = TimelineCameraController.getInstance().getActiveCameraTrack();
+        if (overlayTrack == null) {
+            return null;
+        }
+        if (overlayTrack == activeTrack) {
+            return pathManager;
+        }
+        com.director.timeline.model.TimelineModel model = TimelineCameraController.getInstance().getTimelineModel();
+        long rev = model != null ? model.getEditRevision() : -1L;
+        if (cachedOverlayModel != model || cachedOverlayTrack != overlayTrack || cachedOverlayEditRevision != rev) {
+            cachedOverlayModel = model;
+            cachedOverlayTrack = overlayTrack;
+            cachedOverlayEditRevision = rev;
+            java.util.List<CameraKeyframe> allKeys = new java.util.ArrayList<>();
+            for (var sel : overlayTrack.getAutomationKeyframes()) {
+                if (sel instanceof CameraKeyframe ck) allKeys.add(ck);
+            }
+            for (var clip : overlayTrack.getCameraPathClips()) {
+                if (clip instanceof com.director.timeline.model.camera.path.CustomPathClip custom) {
+                    allKeys.addAll(custom.getKeyframes());
+                }
+            }
+            allKeys.sort(java.util.Comparator.comparingDouble(CameraKeyframe::getTime));
+            inactiveEditPathManager.setDefaultInterpolation(overlayTrack.getCameraDefaultInterpolation());
+            inactiveEditPathManager.setKeyframes(allKeys);
+        }
+        return inactiveEditPathManager;
+    }
+
     public void setPathManager(TimelineCameraPathManager pathManager) {
         this.pathManager = pathManager;
         LOGGER.debug("[CameraPathRenderer] pathManager 绑定: {}", pathManager != null);
@@ -209,25 +307,23 @@ public final class CameraPathRenderer {
      * @param context WorldRenderContext，包含所有渲染所需信息
      */
     public void render(WorldRenderContext context) {
-        if (!enabled || com.director.export.video.VideoExportManager.getInstance().isExporting()) {
+        if (!shouldRenderEditingOverlay()) {
             return;
         }
-        if (pathManager == null) {
-            LOGGER.warn("[CameraPathRenderer] pathManager 为 null，跳过渲染。请确保 TimelineCameraController 已初始化。");
+        TimelineTrack overlayTrack = resolveOverlayTargetTrack();
+        TimelineCameraPathManager activeOverlayPath = resolveOverlayPathManager(overlayTrack);
+        if (activeOverlayPath == null && overlayTrack == null) {
             return;
         }
         
         // ⭐ 检查是否有可渲染的内容（关键帧或围绕轨迹）
-        boolean hasKeyframes = !pathManager.isEmpty();
-        boolean hasProceduralPaths = hasProceduralPathsToRender();
+        boolean hasKeyframes = activeOverlayPath != null && !activeOverlayPath.isEmpty();
+        boolean hasProceduralPaths = hasProceduralPathsToRender(overlayTrack);
         
         if (!hasKeyframes && !hasProceduralPaths) {
-            LOGGER.debug("[CameraPathRenderer] 没有可渲染的数据（关键帧: {}, 围绕轨迹: {}）", false, false);
             return;
         }
         
-        LOGGER.debug("[CameraPathRenderer] 开始渲染轨迹（关键帧数: {}, 围绕轨迹: {}）", 
-                pathManager.getKeyframes().size(), hasProceduralPaths);
         MinecraftClient client = MinecraftClient.getInstance();
         float tickDelta = client != null && client.getRenderTickCounter() != null
                 ? client.getRenderTickCounter().getTickProgress(false)
@@ -245,13 +341,15 @@ public final class CameraPathRenderer {
      * @param currentTimeSeconds 当前时间线时间（秒），用于渲染当前摄像机位置
      */
     public void render(MatrixStack matrices, VertexConsumerProvider consumers, float tickDelta, float currentTimeSeconds) {
-        if (!enabled || com.director.export.video.VideoExportManager.getInstance().isExporting()) {
+        if (!shouldRenderEditingOverlay()) {
             return;
         }
+        TimelineTrack overlayTrack = resolveOverlayTargetTrack();
+        TimelineCameraPathManager overlayPathMgr = resolveOverlayPathManager(overlayTrack);
         
         // ⭐ 检查是否有可渲染的内容（关键帧或围绕轨迹）
-        boolean hasKeyframes = pathManager != null && !pathManager.isEmpty();
-        boolean hasProceduralPaths = hasProceduralPathsToRender();
+        boolean hasKeyframes = overlayPathMgr != null && !overlayPathMgr.isEmpty();
+        boolean hasProceduralPaths = hasProceduralPathsToRender(overlayTrack);
         
         if (!hasKeyframes && !hasProceduralPaths) {
             return;
@@ -268,15 +366,13 @@ public final class CameraPathRenderer {
         Vec3d cameraPos = client.gameRenderer.getCamera().getPos();
 
         // 采样路径点 / 关键帧点 / Bezier 调试段
-        List<Vec3d> pathPoints = pathManager != null ? pathManager.getPathPointsForDebug() : new java.util.ArrayList<>();
-        List<CameraKeyframe> keyframes = pathManager != null ? pathManager.getKeyframes() : new java.util.ArrayList<>();
-        List<BezierDebugSegment> bezierSegments = pathManager != null ? pathManager.getBezierSegmentsForDebug() : new java.util.ArrayList<>();
+        List<Vec3d> pathPoints = overlayPathMgr != null ? overlayPathMgr.getPathPointsForDebug() : new java.util.ArrayList<>();
+        List<CameraKeyframe> keyframes = overlayPathMgr != null ? overlayPathMgr.getKeyframes() : new java.util.ArrayList<>();
+        List<BezierDebugSegment> bezierSegments = overlayPathMgr != null ? overlayPathMgr.getBezierSegmentsForDebug() : new java.util.ArrayList<>();
 
         // ⭐ 如果既没有路径点也没有关键帧，且没有围绕轨迹，则不渲染
         // 注意：即使没有关键帧，如果有围绕轨迹，也应该继续渲染
         if (pathPoints.size() < 2 && keyframes.isEmpty() && !hasProceduralPaths) {
-            LOGGER.debug("[CameraPathRenderer] 没有可渲染的数据（路径点: {}, 关键帧: {}, 围绕轨迹: {}）",
-                    pathPoints.size(), 0, false);
             return;
         }
 
@@ -303,13 +399,13 @@ public final class CameraPathRenderer {
         }
 
         // 4. 渲染当前时间对应的位置 + 方向箭头 + 3D 视锥体（同时覆盖关键帧与全部 6 类 PathClip）
-        renderCurrentSample(consumers, matrix, cameraPos, currentTimeSeconds);
+        renderCurrentSample(consumers, matrix, cameraPos, currentTimeSeconds, overlayTrack, overlayPathMgr);
 
         // 5. ⭐ 渲染路径片段（OrbitPathClip, DollyPathClip, CranePathClip, FollowPathClip, RecordedPathClip）
-        renderPathClips(consumers, matrix, cameraPos);
+        renderPathClips(consumers, matrix, cameraPos, overlayTrack);
 
         // 6. 选中任意 PathClip 且播放头不在其区间内时，在片段起点绘制实时 3D 视锥体（调整 FOV 实时可见）
-        renderSelectedPathClipFrustum(consumers, matrix, cameraPos, currentTimeSeconds);
+        renderSelectedPathClipFrustum(consumers, matrix, cameraPos, currentTimeSeconds, overlayTrack);
 
         matrices.pop();
     }
@@ -519,8 +615,10 @@ public final class CameraPathRenderer {
 
     // ============ 当前采样点 & 方向箭头 ============
 
-    private void renderCurrentSample(VertexConsumerProvider consumers, Matrix4f matrix, Vec3d cameraPos, float currentTimeSeconds) {
-        Optional<CameraSample> opt = resolveCurrentRenderSample(currentTimeSeconds);
+    private void renderCurrentSample(VertexConsumerProvider consumers, Matrix4f matrix, Vec3d cameraPos,
+                                     float currentTimeSeconds, TimelineTrack overlayTrack,
+                                     TimelineCameraPathManager overlayPathMgr) {
+        Optional<CameraSample> opt = resolveCurrentRenderSample(overlayTrack, overlayPathMgr, currentTimeSeconds);
         if (opt.isEmpty()) {
             return;
         }
@@ -547,24 +645,31 @@ public final class CameraPathRenderer {
                 1.0, 0.25f, 0.95f, 0.80f, 0.90f);
     }
 
-    private Optional<CameraSample> resolveCurrentRenderSample(float currentTimeSeconds) {
+    private Optional<CameraSample> resolveCurrentRenderSample(
+            TimelineTrack overlayTrack, TimelineCameraPathManager overlayPathMgr, float currentTimeSeconds) {
         TimelineCameraController controller = TimelineCameraController.getInstance();
-        Optional<CameraSample> opt = controller.sampleSnapshot(currentTimeSeconds);
+        TimelineTrack activeTrack = controller.getActiveCameraTrack();
+        Optional<CameraSample> opt = overlayTrack != null && overlayTrack != activeTrack
+                ? controller.sampleTrackSnapshot(overlayTrack, currentTimeSeconds)
+                : controller.sampleSnapshot(currentTimeSeconds);
         if (opt.isPresent()) {
             return opt;
         }
-        var runtime = com.director.timeline.playback.camera.CameraRuntime.getInstance();
-        if (runtime.isTimelineOwner()) {
-            CameraSample live = runtime.getCurrentSample();
-            if (live != null && live != CameraSample.EMPTY && live.position() != null) {
-                return Optional.of(live);
+        if (overlayTrack == null || overlayTrack == activeTrack) {
+            var runtime = com.director.timeline.playback.camera.CameraRuntime.getInstance();
+            if (runtime.isTimelineOwner()) {
+                CameraSample live = runtime.getCurrentSample();
+                if (live != null && live != CameraSample.EMPTY && live.position() != null) {
+                    return Optional.of(live);
+                }
             }
         }
-        return pathManager != null ? pathManager.sample(currentTimeSeconds) : Optional.empty();
+        return overlayPathMgr != null ? overlayPathMgr.sample(currentTimeSeconds) : Optional.empty();
     }
 
     private void renderSelectedPathClipFrustum(VertexConsumerProvider consumers, Matrix4f matrix,
-                                               Vec3d cameraPos, float currentTimeSeconds) {
+                                               Vec3d cameraPos, float currentTimeSeconds,
+                                               TimelineTrack overlayTrack) {
         if (!showCameraFrustum) return;
         CameraPathClip selected = null;
         Object ctx = com.director.ui.properties.PropertyContextService.get().getContextTarget();
@@ -583,7 +688,10 @@ public final class CameraPathRenderer {
         }
 
         float previewTime = selected.getStartTime();
-        Optional<CameraSample> opt = TimelineCameraController.getInstance().sampleSnapshot(previewTime);
+        TimelineCameraController controller = TimelineCameraController.getInstance();
+        Optional<CameraSample> opt = overlayTrack != null && overlayTrack != controller.getActiveCameraTrack()
+                ? controller.sampleTrackSnapshot(overlayTrack, previewTime)
+                : controller.sampleSnapshot(previewTime);
         if (opt.isPresent()) {
             CameraSample s = opt.get();
             if (s != null && s != CameraSample.EMPTY && s.position() != null) {
@@ -717,15 +825,12 @@ public final class CameraPathRenderer {
     /**
      * ⭐ 检查是否有围绕轨迹需要渲染
      */
-    private boolean hasProceduralPathsToRender() {
-        TimelineCameraController controller = TimelineCameraController.getInstance();
-
-        TimelineTrack activeTrack = controller.getActiveCameraTrack();
-        if (activeTrack == null || !activeTrack.hasCameraPathClips()) {
+    private boolean hasProceduralPathsToRender(TimelineTrack overlayTrack) {
+        if (overlayTrack == null || !overlayTrack.hasCameraPathClips()) {
             return false;
         }
 
-        List<CameraPathClip> pathClips = activeTrack.getCameraPathClips();
+        List<CameraPathClip> pathClips = overlayTrack.getCameraPathClips();
         for (CameraPathClip clip : pathClips) {
             if (!clip.isEnabled()) {
                 continue;
@@ -769,25 +874,17 @@ public final class CameraPathRenderer {
         }
     }
 
-    private void renderPathClips(VertexConsumerProvider consumers, Matrix4f matrix, Vec3d cameraPos) {
-        TimelineCameraController controller = TimelineCameraController.getInstance();
-
-        TimelineTrack activeTrack = controller.getActiveCameraTrack();
-        if (activeTrack == null) {
-            if (LOGGER.isTraceEnabled()) {
-                LOGGER.trace("[CameraPathRenderer] 没有激活的摄像机轨道，跳过路径片段渲染");
-            }
+    private void renderPathClips(VertexConsumerProvider consumers, Matrix4f matrix, Vec3d cameraPos,
+                                 TimelineTrack overlayTrack) {
+        if (overlayTrack == null) {
             return;
         }
         
-        if (!activeTrack.hasCameraPathClips()) {
-            if (LOGGER.isTraceEnabled()) {
-                LOGGER.trace("[CameraPathRenderer] 轨道 {} 没有 PathClips，跳过路径片段渲染", activeTrack.getName());
-            }
+        if (!overlayTrack.hasCameraPathClips()) {
             return;
         }
 
-        List<CameraPathClip> pathClips = activeTrack.getCameraPathClips();
+        List<CameraPathClip> pathClips = overlayTrack.getCameraPathClips();
         int orbitCount = 0;
         int dollyCount = 0;
         int craneCount = 0;

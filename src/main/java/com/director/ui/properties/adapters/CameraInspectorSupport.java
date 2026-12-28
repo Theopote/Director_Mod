@@ -124,12 +124,42 @@ final class CameraInspectorSupport {
     record FovEditResult(boolean editing, boolean committed) {}
 
     /**
+     * Phase 2.9-B.3 (B.3.2 / B.3.4): Renders a compact, low-saturation track context badge
+     * showing owning camera track name, active output vs inactive status, editability, and mute state.
+     */
+    static void renderTrackContextBadge(TimelineTrack ownerTrack) {
+        if (ownerTrack == null || ownerTrack.getType() != TrackType.CAMERA) {
+            return;
+        }
+        boolean isActive = TimelineCameraController.getInstance().getActiveCameraTrack() == ownerTrack;
+        boolean locked = ownerTrack.isLocked();
+        boolean muted = ownerTrack.isMuted();
+        String trackName = ownerTrack.getName() != null ? ownerTrack.getName() : "Camera";
+        String activeText = com.director.i18n.CameraPropertyAdapterI18n.tr(
+                isActive ? "gui.director.camera.badge.active" : "gui.director.camera.badge.inactive");
+        String editText = com.director.i18n.CameraPropertyAdapterI18n.tr(
+                locked ? "gui.director.camera.badge.locked" : "gui.director.camera.badge.editable");
+        String status = activeText + " · " + editText;
+        if (muted) {
+            status += " · " + com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.badge.muted");
+        }
+        int accentColor = isActive && !muted
+                ? com.director.ui.theme.UITheme.DarkTheme.TAB_ACTIVE
+                : com.director.ui.theme.UITheme.DarkTheme.TEXT_DISABLED;
+        com.director.ui.theme.UITheme.label(
+                com.director.ui.theme.Icons.CAMERA + " " + trackName + "  |  " + status,
+                accentColor);
+    }
+
+    /**
      * Renders a unified 2-column quick action bar for any {@link CameraPathClip}:
-     * "Preview Clip" (jumps into the clip and previews its shot) and "Free Look"
-     * (seamlessly hands camera control back to the player at the current viewpoint).
+     * "Preview Clip" (jumps into the clip and previews its shot without changing active output track)
+     * and "Free Look" (seamlessly hands camera control back to the player at the current viewpoint).
      */
     static void renderPathClipPreviewBar(CameraPathClip clip, TimelineTrack ownerTrack, String idSuffix) {
         if (clip == null) return;
+        renderTrackContextBadge(ownerTrack);
+        com.director.ui.theme.UITheme.spacingSmall();
         float spx = imgui.ImGui.getStyle().getItemSpacing().x;
         float halfW = Math.max(com.director.ui.theme.UITheme.scaled(60f),
                 (imgui.ImGui.getContentRegionAvailX() - spx) * 0.5f);
@@ -137,15 +167,13 @@ final class CameraInspectorSupport {
 
         TimelineModel model = findModel();
         boolean previewBlocked = VideoExportManager.getInstance().isExporting()
-                || (model != null && (model.isPlaying() || model.isScrubbing()));
+                || (model != null && (model.isPlaying() || model.isScrubbing()))
+                || (ownerTrack != null && ownerTrack.isMuted());
         imgui.ImGui.beginDisabled(previewBlocked);
         if (imgui.ImGui.button(com.director.ui.theme.Icons.PREVIEW + " "
                 + com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.preview_clip")
                 + "##previewClip_" + idSuffix, halfW, btnH)) {
             TimelineCameraController controller = TimelineCameraController.getInstance();
-            if (ownerTrack != null) {
-                controller.setActiveCameraTrack(ownerTrack);
-            }
             float previewTime = clip.getStartTime();
             if (model != null) {
                 float cur = model.getCurrentTime();
@@ -155,7 +183,8 @@ final class CameraInspectorSupport {
                     model.setCurrentTime(previewTime);
                 }
             }
-            controller.previewAt(previewTime);
+            // Phase 2.9-B.3 (B.3.4): Temporary preview of an inactive track must NOT switch active output track.
+            controller.previewTrackAt(ownerTrack, previewTime);
         }
         imgui.ImGui.endDisabled();
         if (imgui.ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {

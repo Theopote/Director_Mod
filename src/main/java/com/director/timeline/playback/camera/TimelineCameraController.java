@@ -210,6 +210,7 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         setCameraInputHidden(false);
         previewing = false;
         previewSample = null;
+        CameraPathRenderer.getInstance().clearOverlayCache();
     }
 
     @Override
@@ -769,6 +770,49 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
 
         setStaticPreviewAt(timeSeconds);
         LOGGER.debug("[TimelineCameraController] 预览 @ {}s", String.format("%.2f", timeSeconds));
+    }
+
+    /**
+     * Phase 2.9-B.3 (B.3.4): 临时预览任意摄像机轨道（支持未激活轨道），绝不修改工程的激活输出轨道，
+     * 也不污染当前激活轨道的实时采样缓存。
+     */
+    public synchronized void previewTrackAt(@Nullable TimelineTrack track, float timeSeconds) {
+        if (track == null || track == activeTrack) {
+            previewAt(timeSeconds);
+            return;
+        }
+        if (!isValidTrack(track) || track.isMuted() || !Float.isFinite(timeSeconds)) {
+            return;
+        }
+        Optional<CameraSample> opt = sampleTrackSnapshot(track, timeSeconds);
+        if (opt.isEmpty()) {
+            return;
+        }
+        CameraSample sample = opt.get();
+        this.previewing = true;
+        this.previewTimeSeconds = timeSeconds;
+        this.previewSample = sample;
+        this.lastLiveProvenance = null;
+        CameraRuntime runtime = CameraRuntime.getInstance();
+        runtime.setOwner(CameraRuntime.Owner.TIMELINE);
+        runtime.applyTimelineSample(sample);
+        CameraRenderOverride.publishTimelineActive(true);
+        setCameraInputHidden(true);
+    }
+
+    /**
+     * Phase 2.9-B.3: 对指定摄像机轨道执行无副作用的只读快照采样（支持未激活轨道的辅助显示与临时预览）。
+     */
+    public synchronized Optional<CameraSample> sampleTrackSnapshot(@Nullable TimelineTrack track, float timeSeconds) {
+        if (!isValidTrack(track) || track.isMuted() || !Float.isFinite(timeSeconds)) {
+            return Optional.empty();
+        }
+        List<CameraKeyframe> keyframes = collectTrackCameraKeyframes(track);
+        Optional<CameraSample> direct = sampler.sampleSnapshot(track, keyframes, timeSeconds);
+        if (direct.isPresent()) {
+            return direct;
+        }
+        return com.director.export.video.ExportCameraCoverage.holdSample(sampler, track, keyframes, timeSeconds);
     }
 
     /**

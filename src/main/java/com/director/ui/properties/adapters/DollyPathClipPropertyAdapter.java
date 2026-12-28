@@ -131,23 +131,24 @@ public class DollyPathClipPropertyAdapter implements IPropertyAdapter<DollyPathC
         
         ImGui.beginDisabled(disabled);
         try {
-            // ========== Motion ==========
+            // ========== 2. Path & Motion ==========
             modified |= renderMotionSection(clip);
-            
-            // ========== Direction ==========
             modified |= renderDirectionSection(clip);
-            
-            // ========== Advanced ==========
-            modified |= renderAdvancedSection(clip);
+
+            // ========== 3. Orientation & Target ==========
             if (Card.begin("camera.dolly.target_section",
                     CameraPropertyAdapterI18n.tr("gui.director.camera.look_at_actor"), false)) {
                 modified |= CameraLookAtActorProperty.render(clip);
             }
             Card.end();
 
+            // ========== 4. Lens & Composition ==========
             var fovRes = CameraInspectorSupport.renderPathClipFovCard(clip, "camera.dolly.fov_section");
             editingThisFrame |= fovRes.editing();
             modified |= fovRes.committed();
+
+            // ========== 5. Advanced (collapsed by default) ==========
+            modified |= renderAdvancedSection(clip);
         } finally {
             ImGui.endDisabled();
         }
@@ -301,39 +302,37 @@ public class DollyPathClipPropertyAdapter implements IPropertyAdapter<DollyPathC
                 ImGui.setTooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Dolly.DIRECTION_CUSTOM_TOOLTIP));
             }
             
-            // ⭐ Custom Direction 输入（仅在 FIXED_DIRECTION 模式下显示）
+            // ⭐ Custom Direction 输入（仅在 FIXED_DIRECTION 模式下显示，平铺避免多层嵌套卡片）
             if (clip.getDirectionMode() == DollyPathClip.DirectionMode.FIXED_DIRECTION) {
                 ImGui.spacing();
-                if (Card.begin("camera.dolly.custom_direction_vector", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Dolly.CUSTOM_DIRECTION_VECTOR))) {
-                    float[] dirArr = {fixedDirectionArr[0].get(), fixedDirectionArr[1].get(), fixedDirectionArr[2].get()};
-                    PropertyRow.field(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Dolly.CUSTOM_DIRECTION_VECTOR));
-                    boolean directionChanged = ImGui.dragFloat3("##direction_vector", dirArr, 0.01f);
-                    boolean isDirectionActive = ImGui.isItemActive();
-                    
-                    if (directionChanged) {
-                        Vec3d newDir = new Vec3d(dirArr[0], dirArr[1], dirArr[2]);
-                        clip.setFixedDirection(newDir);
-                        fixedDirectionArr[0].set(dirArr[0]);
-                        fixedDirectionArr[1].set(dirArr[1]);
-                        fixedDirectionArr[2].set(dirArr[2]);
-                        editingThisFrame = true;
-                        if (!isDirectionActive) {
-                            modified = true;
-                        }
-                    }
-                    
-                    if (wasDirectionActive && !isDirectionActive) {
+                float[] dirArr = {fixedDirectionArr[0].get(), fixedDirectionArr[1].get(), fixedDirectionArr[2].get()};
+                PropertyRow.field(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Dolly.CUSTOM_DIRECTION_VECTOR));
+                boolean directionChanged = ImGui.dragFloat3("##direction_vector", dirArr, 0.01f);
+                boolean isDirectionActive = ImGui.isItemActive();
+                
+                if (directionChanged) {
+                    Vec3d newDir = new Vec3d(dirArr[0], dirArr[1], dirArr[2]);
+                    clip.setFixedDirection(newDir);
+                    fixedDirectionArr[0].set(dirArr[0]);
+                    fixedDirectionArr[1].set(dirArr[1]);
+                    fixedDirectionArr[2].set(dirArr[2]);
+                    editingThisFrame = true;
+                    if (!isDirectionActive) {
                         modified = true;
                     }
-                    wasDirectionActive = isDirectionActive;
-                    
-                    if (clip.getFixedDirection().lengthSquared() < 1e-6) {
-                        com.director.ui.theme.UITheme.label("方向向量为零（已回退至 +Z）",
-                                com.director.ui.theme.UITheme.DarkTheme.TEXT_WARNING);
-                    }
-                    ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Dolly.NORMALIZE_HINT));
                 }
-                Card.end();
+                
+                if (wasDirectionActive && !isDirectionActive) {
+                    modified = true;
+                }
+                wasDirectionActive = isDirectionActive;
+                
+                if (clip.getFixedDirection().lengthSquared() < 1e-6) {
+                    com.director.ui.theme.UITheme.label(
+                            CameraPropertyAdapterI18n.tr("gui.director.camera.dolly.zero_direction_warning"),
+                            com.director.ui.theme.UITheme.DarkTheme.TEXT_WARNING);
+                }
+                ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Dolly.NORMALIZE_HINT));
             }
         }
         Card.end();
@@ -358,20 +357,18 @@ public class DollyPathClipPropertyAdapter implements IPropertyAdapter<DollyPathC
                 ImGui.setTooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.ALIGN_START_TOOLTIP));
             }
             
-            // 调试信息（可折叠）
-            if (Card.begin("camera.dolly.debug_info_section", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.DEBUG_INFO_SECTION), false)) {
-                Vec3d startPos = clip.getStartPosition();
-                Vec3d dollyDir = clip.getDollyDirection();
-                if (startPos != null && dollyDir != null) {
-                    ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.START_POSITION_FMT,
-                            startPos.x, startPos.y, startPos.z));
-                    ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.DOLLY_DIRECTION_FMT,
-                            dollyDir.x, dollyDir.y, dollyDir.z));
-                } else {
-                    ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.DEBUG_NOT_INITIALIZED));
-                }
+            // 调试信息（平铺在高级分组内，避免多层嵌套卡片）
+            ImGui.separator();
+            Vec3d startPos = clip.getStartPosition();
+            Vec3d dollyDir = clip.getDollyDirection();
+            if (startPos != null && dollyDir != null) {
+                ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.START_POSITION_FMT,
+                        startPos.x, startPos.y, startPos.z));
+                ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.DOLLY_DIRECTION_FMT,
+                        dollyDir.x, dollyDir.y, dollyDir.z));
+            } else {
+                ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.DEBUG_NOT_INITIALIZED));
             }
-            Card.end();
         }
         Card.end();
         

@@ -83,6 +83,7 @@ public class CameraTrackPropertyAdapter implements IPropertyAdapter<TimelineTrac
 
         UITheme.title(Icons.CAMERA + " "
                 + CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.TITLE));
+        CameraInspectorSupport.renderTrackContextBadge(track);
         CameraInspectorSupport.renderDisabledReason(track);
         UITheme.spacingSmall();
 

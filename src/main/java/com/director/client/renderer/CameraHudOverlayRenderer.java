@@ -31,8 +31,10 @@ public final class CameraHudOverlayRenderer {
         int screenH = Math.max(1, client.getWindow().getScaledHeight());
 
         renderCameraViewportOverlay(context, screenW, screenH);
-        CameraPathEditController.getInstance().renderHudOverlay(context);
-        InteractionHintRenderer.renderDragReadoutHud(context);
+        if (!TimelineCameraController.getInstance().isProgramPreviewMode()) {
+            CameraPathEditController.getInstance().renderHudOverlay(context);
+            InteractionHintRenderer.renderDragReadoutHud(context);
+        }
     }
 
     private static void renderCameraViewportOverlay(DrawContext context, int screenW, int screenH) {

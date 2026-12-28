@@ -125,20 +125,23 @@ public class CranePathClipPropertyAdapter implements IPropertyAdapter<CranePathC
         
         ImGui.beginDisabled(disabled);
         try {
-            // ========== Motion ==========
+            // ========== 2. Path & Motion ==========
             modified |= renderMotionSection(clip);
-            
-            // ========== Advanced ==========
-            modified |= renderAdvancedSection(clip);
+
+            // ========== 3. Orientation & Target ==========
             if (Card.begin("camera.crane.target_section",
                     CameraPropertyAdapterI18n.tr("gui.director.camera.look_at_actor"), false)) {
                 modified |= CameraLookAtActorProperty.render(clip);
             }
             Card.end();
 
+            // ========== 4. Lens & Composition ==========
             var fovRes = CameraInspectorSupport.renderPathClipFovCard(clip, "camera.crane.fov_section");
             editingThisFrame |= fovRes.editing();
             modified |= fovRes.committed();
+
+            // ========== 5. Advanced (collapsed by default) ==========
+            modified |= renderAdvancedSection(clip);
         } finally {
             ImGui.endDisabled();
         }
@@ -267,17 +270,15 @@ public class CranePathClipPropertyAdapter implements IPropertyAdapter<CranePathC
                 ImGui.setTooltip(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.ALIGN_START_TOOLTIP));
             }
             
-            // 调试信息（可折叠）
-            if (Card.begin("camera.crane.debug_info_section", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.DEBUG_INFO_SECTION), false)) {
-                Vec3d startPos = clip.getStartPosition();
-                if (startPos != null) {
-                    ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.START_POSITION_FMT,
-                            startPos.x, startPos.y, startPos.z));
-                } else {
-                    ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.DEBUG_NOT_INITIALIZED));
-                }
+            // 调试信息（平铺在高级分组内，避免多层嵌套卡片）
+            ImGui.separator();
+            Vec3d startPos = clip.getStartPosition();
+            if (startPos != null) {
+                ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.START_POSITION_FMT,
+                        startPos.x, startPos.y, startPos.z));
+            } else {
+                ImGui.textDisabled(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Common.DEBUG_NOT_INITIALIZED));
             }
-            Card.end();
         }
         Card.end();
         
