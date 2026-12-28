@@ -185,6 +185,35 @@ public final class PointLightEditor {
     }
 
     /**
+     * Schedules an existing project light onto a new LIGHT timeline track at the current playhead
+     * (used for duplicated lights or lights whose previous clips were deleted). Single atomic Undo.
+     */
+    public static LightTimelineClip scheduleLightOnTimeline(TimelineModel model, PointLight source) {
+        if (model == null || source == null) return null;
+        PointLight current = model.getPointLight(source.id());
+        if (current == null) return null;
+        PointLightParameterEditing.finish();
+        float start = Math.max(0f, model.getCurrentTime());
+        float end = Math.max(start + 5f, model.getDuration());
+        TimelineTrack track = new TimelineTrack(current.name(), com.director.timeline.model.TrackType.LIGHT);
+        LightTimelineClip clip = new LightTimelineClip(current.name(), start, end, current.id());
+        TimelineCommandBridge.execute(new StateChangeCommand(model, "Add light to timeline",
+                () -> {
+                    model.removeTrack(track);
+                    track.removeClip(clip);
+                    PointLightRuntime.invalidateLogicCache();
+                    PointLightRuntime.update(model);
+                },
+                () -> {
+                    if (!track.getClips().contains(clip)) track.addClip(clip);
+                    if (!model.getTracks().contains(track)) model.addTrack(track);
+                    PointLightRuntime.invalidateLogicCache();
+                    PointLightRuntime.update(model);
+                }));
+        return clip;
+    }
+
+    /**
      * Phase 2.10-B: Duplicates a light object ONLY (new UUID, independent copy, preserves parameters/rig/group,
      * does NOT auto-create timeline clips). Selects the new light and supports Undo/Redo.
      */

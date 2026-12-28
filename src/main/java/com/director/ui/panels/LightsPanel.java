@@ -265,7 +265,9 @@ public final class LightsPanel extends AbstractPanel {
                 };
         String lockMark = LightEditContext.isLightGroupLocked(model, light) ? " [锁]" : "";
         String offMark = !light.enabled() ? " [关]" : "";
-        String rowLabel = Icons.LIGHTBULB + " " + visibleLabel(light.name()) + "  [" + typeTag + "]" + offMark + lockMark;
+        boolean unscheduled = LightEditContext.findReferencingClips(model, light.id()).isEmpty();
+        String schedMark = unscheduled ? " [未排程]" : "";
+        String rowLabel = Icons.LIGHTBULB + " " + visibleLabel(light.name()) + "  [" + typeTag + "]" + schedMark + offMark + lockMark;
 
         float btnSize = UITheme.Spacing.BUTTON_HEIGHT;
         float avail = ImGui.getContentRegionAvailX();
@@ -290,6 +292,10 @@ public final class LightsPanel extends AbstractPanel {
             boolean deleteBlocked = LightEditContext.isDeletionBlocked(model, light.id());
             if (ImGui.menuItem("在世界中定位")) {
                 locateLight(model, light);
+            }
+            if (ImGui.menuItem("添加到时间线（当前播放头）")) {
+                controller.cancelDrag();
+                PointLightEditor.scheduleLightOnTimeline(model, light);
             }
             ImGui.beginDisabled(groupLocked);
             if (ImGui.menuItem("重命名")) {
@@ -376,14 +382,25 @@ public final class LightsPanel extends AbstractPanel {
         if (targets.isEmpty()) return;
         ImGui.separator();
         ImGui.setNextItemWidth(-1f);
-        ImGui.inputTextWithHint("##group_name", tr("group_name_hint"), groupName);
+        boolean enterPressed = ImGui.inputTextWithHint(
+                "##group_name", "输入分组名称后回车或点击按钮...", groupName,
+                imgui.flag.ImGuiInputTextFlags.EnterReturnsTrue);
+        String typedGroup = groupName.get().strip();
         float spx = ImGui.getStyle().getItemSpacing().x;
         float halfW = Math.max(UITheme.scaled(60f), (ImGui.getContentRegionAvailX() - spx) * 0.5f);
         float btnH = UITheme.Spacing.BUTTON_HEIGHT;
-        if (ImGui.button(tr("assign_group", targets.size()) + "##assign_grp_btn", halfW, btnH)) {
+        ImGui.beginDisabled(typedGroup.isEmpty());
+        if ((enterPressed && !typedGroup.isEmpty())
+                || ImGui.button("加入分组 (" + targets.size() + ")##assign_grp_btn", halfW, btnH)) {
             PointLightController.get().cancelDrag();
-            PointLightEditor.assignGroup(model, targets, groupName.get().strip());
+            if (PointLightEditor.assignGroup(model, targets, typedGroup)) {
+                groupName.set("");
+            }
         }
+        if (typedGroup.isEmpty() && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+            ImGui.setTooltip("请先在上方输入框填写分组名称");
+        }
+        ImGui.endDisabled();
         ImGui.sameLine();
         boolean anyGrouped = targets.stream().anyMatch(l -> !l.group().isEmpty());
         ImGui.beginDisabled(!anyGrouped);
@@ -398,6 +415,19 @@ public final class LightsPanel extends AbstractPanel {
         float spx = ImGui.getStyle().getItemSpacing().x;
         float halfW = Math.max(UITheme.scaled(60f), (ImGui.getContentRegionAvailX() - spx) * 0.5f);
         float btnH = UITheme.Spacing.BUTTON_HEIGHT;
+        boolean unscheduled = LightEditContext.findReferencingClips(model, base.id()).isEmpty();
+        if (unscheduled) {
+            float[] accent = UITheme.toFloatArrayPublic(UITheme.DarkTheme.TAB_ACTIVE);
+            ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, accent[0], accent[1], accent[2], accent[3]);
+            try {
+                if (ImGui.button("添加到时间线（启用发光）##light_add_tl", -1f, btnH)) {
+                    controller.cancelDrag();
+                    PointLightEditor.scheduleLightOnTimeline(model, base);
+                }
+            } finally {
+                ImGui.popStyleColor();
+            }
+        }
         boolean deleteBlocked = LightEditContext.isDeletionBlocked(model, base.id());
         if (confirmDeleteLightId == null) {
             if (ImGui.button(tr("duplicate") + "##light_dup", halfW, btnH)) {

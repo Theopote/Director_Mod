@@ -58,6 +58,15 @@ public final class PointLightPropertyAdapter implements IPropertyAdapter<PointLi
                     : groupLocked ? "所属灯光分组已锁定，当前不可编辑"
                     : "正在拖拽场景 Gizmo 手柄");
         }
+        if (LightEditContext.findReferencingClips(model, current.id()).isEmpty()) {
+            com.director.ui.feedback.InlineNotice.drawReason("该灯光尚未添加到时间线，当前仅显示编辑标记而不参与场景发光");
+            ImGui.beginDisabled(exporting);
+            if (ImGui.button("添加到时间线（当前播放头）##prop_add_light_tl", -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
+                PointLightController.get().cancelDrag();
+                PointLightEditor.scheduleLightOnTimeline(model, current);
+            }
+            ImGui.endDisabled();
+        }
         if (Card.begin("light.point.params", LightsPanel.tr("properties"))) {
             controls.render(current, locked, value -> PointLightParameterEditing.preview(model, value), PointLightParameterEditing::finish);
         }
@@ -89,15 +98,19 @@ public final class PointLightPropertyAdapter implements IPropertyAdapter<PointLi
             ImGui.beginDisabled(exporting);
             ImGui.textWrapped("多选状态下仅提供安全的批量管理操作，避免混合参数误覆盖。");
             ImGui.setNextItemWidth(-1f);
-            ImGui.inputTextWithHint("##batch_light_group", "输入分组名称...", batchGroupName);
+            boolean batchEnter = ImGui.inputTextWithHint(
+                    "##batch_light_group", "输入分组名称后回车或点击按钮...", batchGroupName,
+                    imgui.flag.ImGuiInputTextFlags.EnterReturnsTrue);
             float spx = ImGui.getStyle().getItemSpacing().x;
             float halfW = Math.max(UITheme.scaled(60f), (ImGui.getContentRegionAvailX() - spx) * 0.5f);
             float btnH = UITheme.Spacing.BUTTON_HEIGHT;
             String gName = batchGroupName.get().strip();
             ImGui.beginDisabled(gName.isEmpty());
-            if (ImGui.button("加入分组##batch_assign_grp", halfW, btnH)) {
+            if ((batchEnter && !gName.isEmpty()) || ImGui.button("加入分组##batch_assign_grp", halfW, btnH)) {
                 PointLightController.get().cancelDrag();
-                PointLightEditor.assignGroup(model, selectedLights, gName);
+                if (PointLightEditor.assignGroup(model, selectedLights, gName)) {
+                    batchGroupName.set("");
+                }
             }
             ImGui.endDisabled();
             ImGui.sameLine();

@@ -307,4 +307,31 @@ class Phase210BLightingObjectManagementTest {
         assertTrue(restored.getLightGroup("LockedGrp").locked());
         assertEquals(1.25f, restored.getLightGroup("LockedGrp").gain(), 1e-4f);
     }
+
+    // Scheduling a duplicated/unscheduled light onto the timeline emits light immediately and supports Undo/Redo
+    @Test
+    void t10_scheduleUnscheduledDuplicatedLightToTimelineAndUndoRedo() {
+        TimelineModel model = newModel(20f);
+        model.setCurrentTime(4f);
+        PointLight src = PointLight.create(1, 66, 2);
+        model.replacePointLight(src.id(), src);
+
+        PointLight dup = PointLightEditor.duplicateLight(model, src, "Copy");
+        assertNotNull(dup);
+        assertTrue(LightEditContext.findReferencingClips(model, dup.id()).isEmpty());
+        assertTrue(LightTimelineSampler.sample(model, 4f).isEmpty());
+
+        LightTimelineClip clip = PointLightEditor.scheduleLightOnTimeline(model, dup);
+        assertNotNull(clip);
+        assertEquals(4f, clip.getStartTime(), 1e-4f);
+        assertEquals(1, LightEditContext.findReferencingClips(model, dup.id()).size());
+        assertEquals(1, LightTimelineSampler.sample(model, 5f).size());
+
+        assertTrue(history.undo());
+        assertTrue(LightEditContext.findReferencingClips(model, dup.id()).isEmpty());
+        assertTrue(LightTimelineSampler.sample(model, 5f).isEmpty());
+
+        assertTrue(history.redo());
+        assertEquals(1, LightTimelineSampler.sample(model, 5f).size());
+    }
 }
