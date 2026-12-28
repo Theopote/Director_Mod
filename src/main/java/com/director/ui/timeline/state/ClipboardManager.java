@@ -22,6 +22,7 @@ public final class ClipboardManager {
     }
     
     private TimelineClip clip;
+    private java.util.List<com.director.timeline.model.camera.path.CameraPathClip> pathClips = java.util.List.of();
     private ContainerClipPropertiesSnapshot containerClipProperties;
     private TimelineClip cutSource;
     private TimelineModel cutSourceModel;
@@ -178,11 +179,150 @@ public final class ClipboardManager {
         }
     }
 
+    public void copyPathClip(com.director.timeline.model.camera.path.CameraPathClip source) {
+        if (source == null) {
+            return;
+        }
+        copyPathClips(java.util.List.of(source));
+    }
+
+    public void copyPathClips(java.util.List<com.director.timeline.model.camera.path.CameraPathClip> sources) {
+        if (sources == null || sources.isEmpty()) {
+            return;
+        }
+        java.util.List<com.director.timeline.model.camera.path.CameraPathClip> copies = new java.util.ArrayList<>();
+        for (var src : sources) {
+            if (src != null) {
+                copies.add(src.copy());
+            }
+        }
+        if (copies.isEmpty()) {
+            return;
+        }
+        copies.sort(java.util.Comparator.comparingDouble(com.director.timeline.model.camera.path.CameraPathClip::getStartTime));
+        this.clip = null;
+        this.cutSource = null;
+        this.cutSourceModel = null;
+        this.lightAsset = null;
+        this.isCut = false;
+        this.pathClips = java.util.List.copyOf(copies);
+        LOGGER.info("[Timeline] 已复制 {} 个摄像机路径片段", copies.size());
+    }
+
+    public boolean hasPathClips() {
+        return pathClips != null && !pathClips.isEmpty();
+    }
+
+    /**
+     * 将剪贴板中的摄像机路径片段粘贴到指定摄像机轨道的 {@code pasteStartTime} 处。
+     * <p>若目标轨道锁定、非摄像机轨道、或任意副本与目标轨道现有片段/彼此重叠，则拒绝整批粘贴且不修改模型。</p>
+     */
+    public java.util.List<com.director.timeline.model.camera.path.CameraPathClip> pastePathClipsToTrack(
+            TimelineTrack targetTrack, TimelineModel model, TimelineCommandHistory history, float pasteStartTime) {
+        if (!hasPathClips() || targetTrack == null || model == null) {
+            return java.util.List.of();
+        }
+        if (targetTrack.getType() != TrackType.CAMERA || targetTrack.isLocked()) {
+            LOGGER.info("[Timeline] 目标轨道锁定或非摄像机轨道，拒绝粘贴摄像机片段: {}", targetTrack.getName());
+            return java.util.List.of();
+        }
+        float anchorTime = Float.isFinite(pasteStartTime) ? Math.max(0f, pasteStartTime) : Math.max(0f, model.getCurrentTime());
+        float baseStart = pathClips.getFirst().getStartTime();
+        java.util.List<com.director.timeline.model.camera.path.CameraPathClip> prepared = new java.util.ArrayList<>(pathClips.size());
+        for (var template : pathClips) {
+            var copy = template.copy();
+            float offset = template.getStartTime() - baseStart;
+            float newStart = anchorTime + offset;
+            float dur = Math.max(0f, template.getEndTime() - template.getStartTime());
+            float newEnd = newStart + dur;
+            if (!Float.isFinite(newStart) || !Float.isFinite(newEnd) || newStart < 0f || newEnd <= newStart) {
+                return java.util.List.of();
+            }
+            if (copy instanceof com.director.timeline.model.camera.path.CustomPathClip custom) {
+                custom.offsetKeyframes(newStart - copy.getStartTime());
+            }
+            copy.setStartTime(newStart);
+            copy.setEndTime(newEnd);
+            if (targetTrack.hasCameraPathOverlap(newStart, newEnd, null)) {
+                LOGGER.info("[Timeline] 粘贴摄像机片段冲突（与已有片段重叠）: {} @ {}s-{}s",
+                        copy.getName(), newStart, newEnd);
+                return java.util.List.of();
+            }
+            for (var other : prepared) {
+                if (newStart < other.getEndTime() - 1e-4f && newEnd > other.getStartTime() + 1e-4f) {
+                    LOGGER.info("[Timeline] 粘贴摄像机片段内部重叠，拒绝粘贴");
+                    return java.util.List.of();
+                }
+            }
+            prepared.add(copy);
+        }
+
+        com.director.ui.timeline.commands.TimelineCommand cmd;
+        if (prepared.size() == 1) {
+            cmd = new com.director.ui.timeline.commands.AddPathClipCommand(model, targetTrack, prepared.getFirst(), true);
+        } else {
+            java.util.List<com.director.ui.timeline.commands.AddPathClipCommand> subCmds = new java.util.ArrayList<>(prepared.size());
+            for (var p : prepared) {
+                subCmds.add(new com.director.ui.timeline.commands.AddPathClipCommand(model, targetTrack, p, true));
+            }
+            cmd = new com.director.ui.timeline.commands.BaseTimelineCommand(model, "path_clips_pasted_batch") {
+                private final java.util.List<com.director.ui.timeline.commands.AddPathClipCommand> applied = new java.util.ArrayList<>();
+                @Override
+                protected void doExecute() {
+                    applied.clear();
+                    for (var c : subCmds) {
+                        if (c.executeResult() == com.director.ui.timeline.commands.TimelineCommand.Result.APPLIED) {
+                            applied.add(c);
+                        } else {
+                            for (int i = applied.size() - 1; i >= 0; i--) applied.get(i).undoResult();
+                            applied.clear();
+                            setResult(com.director.ui.timeline.commands.TimelineCommand.Result.REJECTED);
+                            return;
+                        }
+                    }
+                }
+                @Override
+                protected void doUndo() {
+                    for (int i = applied.size() - 1; i >= 0; i--) applied.get(i).undoResult();
+                    applied.clear();
+                }
+                @Override
+                public String getDescription() {
+                    return String.format("粘贴 %d 个摄像机路径片段", subCmds.size());
+                }
+            };
+        }
+
+        com.director.ui.timeline.commands.TimelineCommand.Result res = history != null
+                ? history.executeCommand(cmd)
+                : com.director.ui.timeline.commands.TimelineCommandBridge.execute(cmd);
+        if (res != com.director.ui.timeline.commands.TimelineCommand.Result.APPLIED) {
+            return java.util.List.of();
+        }
+        model.clearSelection();
+        for (var pasted : prepared) {
+            model.selectItem(pasted, true);
+        }
+        model.markDurationDirty();
+        return prepared;
+    }
+
     /**
      * 粘贴片段（自动选择目标轨道）
      */
     public void paste(TimelineModel model) {
+        paste(model, null);
+    }
+
+    public void paste(TimelineModel model, TimelineCommandHistory history) {
         if (model == null) {
+            return;
+        }
+        if (hasPathClips()) {
+            TimelineTrack targetCamera = resolveTargetCameraTrackForPaste(model);
+            if (targetCamera != null) {
+                pastePathClipsToTrack(targetCamera, model, history, model.getCurrentTime());
+            }
             return;
         }
         // DIR-053-02: When a container clip is selected and property clipboard is populated,
@@ -240,8 +380,33 @@ public final class ClipboardManager {
         }
     }
 
+    private static TimelineTrack resolveTargetCameraTrackForPaste(TimelineModel model) {
+        for (Object item : model.getSelectedItems()) {
+            if (item instanceof com.director.timeline.model.camera.path.CameraPathClip pathClip) {
+                for (TimelineTrack t : model.getTracks()) {
+                    if (t != null && t.getType() == TrackType.CAMERA && !t.isLocked()
+                            && t.getCameraPathClips().contains(pathClip)) {
+                        return t;
+                    }
+                }
+            }
+        }
+        var active = com.director.timeline.playback.camera.TimelineCameraController.getInstance().getActiveCameraTrack();
+        if (active != null && active.getType() == TrackType.CAMERA && !active.isLocked()
+                && model.getTracks().contains(active)) {
+            return active;
+        }
+        for (TimelineTrack t : model.getTracks()) {
+            if (t != null && t.getType() == TrackType.CAMERA && !t.isLocked()) {
+                return t;
+            }
+        }
+        return null;
+    }
+
     public void clear() {
         clip = null;
+        pathClips = java.util.List.of();
         cutSource = null;
         cutSourceModel = null;
         lightAsset = null;

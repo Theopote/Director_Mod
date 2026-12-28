@@ -554,6 +554,15 @@ public class TimelineContextMenuFactory {
 
         if (track != null && track.getType() == TrackType.CAMERA) {
             addCameraPathSubmenu(builder, track, safeTime);
+            var clipboard = com.director.ui.timeline.state.ClipboardManager.getInstance();
+            if (clipboard.hasPathClips() && !track.isLocked()) {
+                builder.item(tr("gui.director.camera.paste_path_clip"), () -> {
+                    var pasted = clipboard.pastePathClipsToTrack(track, model, commandHistory, safeTime);
+                    if (!pasted.isEmpty()) {
+                        DirectorServices.get().uiSelection().setCurrentSelection(pasted.getFirst());
+                    }
+                }, "Ctrl+V");
+            }
             builder
                     .item(tr("gui.director.camera.cut_at_playhead"), () ->
                             com.director.ui.properties.adapters.CameraTrackPropertyAdapter.addCut(
@@ -1198,6 +1207,18 @@ public class TimelineContextMenuFactory {
             builder.separator();
         }
 
+        builder.item(tr("gui.director.camera.copy_path_clip"), () ->
+                com.director.ui.timeline.state.ClipboardManager.getInstance().copyPathClip(clip), "Ctrl+C");
+        var clipboard = com.director.ui.timeline.state.ClipboardManager.getInstance();
+        if (clipboard.hasPathClips()) {
+            builder.item(tr("gui.director.camera.paste_path_clip"), () -> {
+                var pasted = clipboard.pastePathClipsToTrack(track, model, commandHistory, model.getCurrentTime());
+                if (!pasted.isEmpty()) {
+                    DirectorServices.get().uiSelection().setCurrentSelection(pasted.getFirst());
+                }
+            }, "Ctrl+V");
+        }
+        builder.separator();
         builder.command(tr(DirectorLang.Timeline.ContextMenu.DELETE_PATH_CLIP),
                     new com.director.ui.timeline.commands.DeletePathClipCommand(model, track, clip), 
                     "Del");

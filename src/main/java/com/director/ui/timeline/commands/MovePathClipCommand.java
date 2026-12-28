@@ -2,84 +2,117 @@ package com.director.ui.timeline.commands;
 
 import com.director.timeline.model.TimelineModel;
 import com.director.timeline.model.TimelineTrack;
+import com.director.timeline.model.TrackType;
 import com.director.timeline.model.camera.path.CameraPathClip;
 import com.director.timeline.model.camera.path.CustomPathClip;
+import com.director.timeline.playback.camera.TimelineCameraController;
 
 /**
- * MovePathClipCommand - 移动 Path Clip 的命令
- * 
- * <p>用于支持撤销/重做的 Path Clip 拖动操作。
- * 
- * @author Director Team
- * @version 1.0
+ * MovePathClipCommand - 移动 Path Clip 的命令（支持同轨道与跨摄像机轨道移动及 Undo/Redo）。
  */
 public class MovePathClipCommand extends BaseTimelineCommand {
-    
-    private final TimelineTrack track;
+
+    private final TimelineTrack sourceTrack;
+    private final TimelineTrack targetTrack;
     private final CameraPathClip clip;
     private final float oldStart;
     private final float oldEnd;
     private final float newStart;
     private final float newEnd;
     private boolean moved;
-    
+
     public MovePathClipCommand(TimelineModel model, TimelineTrack track, CameraPathClip clip,
                                float oldStart, float oldEnd, float newStart, float newEnd) {
+        this(model, track, track, clip, oldStart, oldEnd, newStart, newEnd);
+    }
+
+    public MovePathClipCommand(TimelineModel model, TimelineTrack sourceTrack, TimelineTrack targetTrack,
+                               CameraPathClip clip, float oldStart, float oldEnd,
+                               float newStart, float newEnd) {
         super(model, "path_clip_moved");
-        this.track = track;
+        this.sourceTrack = sourceTrack;
+        this.targetTrack = targetTrack;
         this.clip = clip;
         this.oldStart = oldStart;
         this.oldEnd = oldEnd;
         this.newStart = newStart;
         this.newEnd = newEnd;
     }
-    
+
     @Override
     protected void doExecute() {
-        if (track == null || clip == null) {
+        moved = false;
+        if (sourceTrack == null || targetTrack == null || clip == null) {
             setResult(TimelineCommand.Result.REJECTED);
             return;
         }
-        if (!track.getCameraPathClips().contains(clip)) {
+        if (sourceTrack.isLocked() || targetTrack.isLocked()) {
+            setResult(TimelineCommand.Result.REJECTED);
+            return;
+        }
+        if (sourceTrack.getType() != TrackType.CAMERA || targetTrack.getType() != TrackType.CAMERA) {
+            setResult(TimelineCommand.Result.REJECTED);
+            return;
+        }
+        if (!Float.isFinite(newStart) || !Float.isFinite(newEnd) || newStart < 0f || newEnd <= newStart) {
+            setResult(TimelineCommand.Result.REJECTED);
+            return;
+        }
+        if (!sourceTrack.getCameraPathClips().contains(clip)) {
             setResult(TimelineCommand.Result.NO_CHANGE);
             return;
         }
-        if (track.hasCameraPathOverlap(newStart, newEnd, clip)) {
+        boolean crossTrack = sourceTrack != targetTrack;
+        if (crossTrack && targetTrack.getCameraPathClips().contains(clip)) {
             setResult(TimelineCommand.Result.REJECTED);
             return;
         }
-        apply(newStart, newEnd);
+        if (targetTrack.hasCameraPathOverlap(newStart, newEnd, crossTrack ? null : clip)) {
+            setResult(TimelineCommand.Result.REJECTED);
+            return;
+        }
+        if (!crossTrack
+                && Float.compare(clip.getStartTime(), newStart) == 0
+                && Float.compare(clip.getEndTime(), newEnd) == 0) {
+            setResult(TimelineCommand.Result.NO_CHANGE);
+            return;
+        }
+
+        if (crossTrack) {
+            sourceTrack.removeCameraPathClip(clip);
+            targetTrack.addCameraPathClip(clip);
+        }
+        applyTimes(newStart, newEnd);
+        moved = true;
+        TimelineCameraController.getInstance().onKeyframeChanged();
     }
 
-    private void apply(float start, float end) {
-        if (Float.compare(clip.getStartTime(), start) == 0
-                && Float.compare(clip.getEndTime(), end) == 0) {
-            setResult(TimelineCommand.Result.NO_CHANGE);
-            return;
-        }
+    private void applyTimes(float start, float end) {
         if (clip instanceof CustomPathClip customPathClip) {
             customPathClip.offsetKeyframes(start - clip.getStartTime());
         }
         clip.setStartTime(start);
         clip.setEndTime(end);
-        moved = true;
-        
-        // ⭐ 性能优化：BaseTimelineCommand.execute() 已经会调用 notifyModelChanged() → markDirty()
-        // 这里不需要再次调用 markDirty()，避免重复触发模型变更通知
     }
-    
+
     @Override
     protected void doUndo() {
-        if (!track.getCameraPathClips().contains(clip)) {
+        if (!moved) {
+            setResult(TimelineCommand.Result.NO_CHANGE);
+            return;
+        }
+        if (!targetTrack.getCameraPathClips().contains(clip)) {
             throw new IllegalStateException("Path clip is missing from track: " + clip.getName());
         }
-        apply(oldStart, oldEnd);
+        if (sourceTrack != targetTrack) {
+            targetTrack.removeCameraPathClip(clip);
+            sourceTrack.addCameraPathClip(clip);
+        }
+        applyTimes(oldStart, oldEnd);
         moved = false;
-        
-        // ⭐ 性能优化：BaseTimelineCommand.undo() 已经会调用 notifyModelChanged() → markDirty()
-        // 这里不需要再次调用 markDirty()，避免重复触发模型变更通知
+        TimelineCameraController.getInstance().onKeyframeChanged();
     }
-    
+
     @Override
     public String getDescription() {
         return String.format("移动 Path Clip: %s (%.2fs-%.2fs -> %.2fs-%.2fs)",

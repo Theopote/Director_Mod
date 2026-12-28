@@ -2821,7 +2821,7 @@ public class TimelineModelPersistence {
     }
 
     /** 显式文件入口，供持久化回归测试在不依赖当前世界目录的情况下验证加载原子性。 */
-    static Instant loadFromFile(TimelineModel model, TimelineViewportState viewportState, Path timelineFile) {
+    public static Instant loadFromFile(TimelineModel model, TimelineViewportState viewportState, Path timelineFile) {
         if (timelineFile != null && timelineFile.getParent() != null) {
             var txOutcome = com.director.persistence.ProjectLoadTransaction.recoverIncompleteTransaction(timelineFile.getParent());
             if (txOutcome == com.director.persistence.ProjectLoadTransaction.RecoveryOutcome.RECOVERY_FAILED) {

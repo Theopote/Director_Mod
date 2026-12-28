@@ -25,7 +25,7 @@ public class DeletePathClipCommand extends BaseTimelineCommand {
 
     @Override
     protected void doExecute() {
-        if (track == null || clip == null) {
+        if (track == null || clip == null || track.isLocked()) {
             setResult(TimelineCommand.Result.REJECTED);
             return;
         }
@@ -35,6 +35,7 @@ public class DeletePathClipCommand extends BaseTimelineCommand {
         }
         track.removeCameraPathClip(clip);
         removed = true;
+        com.director.timeline.playback.camera.TimelineCameraController.getInstance().onKeyframeChanged();
     }
 
     @Override
@@ -48,6 +49,7 @@ public class DeletePathClipCommand extends BaseTimelineCommand {
         }
         track.addCameraPathClip(clip);
         removed = false;
+        com.director.timeline.playback.camera.TimelineCameraController.getInstance().onKeyframeChanged();
     }
 
     @Override

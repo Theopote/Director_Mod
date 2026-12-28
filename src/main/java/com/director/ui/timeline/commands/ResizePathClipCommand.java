@@ -2,29 +2,34 @@ package com.director.ui.timeline.commands;
 
 import com.director.timeline.model.TimelineModel;
 import com.director.timeline.model.TimelineTrack;
+import com.director.timeline.model.TrackType;
+import com.director.timeline.model.camera.CameraKeyframe;
 import com.director.timeline.model.camera.path.CameraPathClip;
 import com.director.timeline.model.camera.path.CustomPathClip;
+import com.director.timeline.playback.camera.TimelineCameraController;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
 
 /**
- * ResizePathClipCommand - 调整 Path Clip 大小的命令
- * 
- * <p>用于支持撤销/重做的 Path Clip 拉伸操作（左边缘或右边缘）。
- * 
- * @author Director Team
- * @version 1.0
+ * ResizePathClipCommand - 调整 Path Clip 大小的命令（左/右边缘拉伸）。
+ *
+ * <p>对 {@link CustomPathClip} 在首次执行前精确快照每个关键帧时间，确保 Undo 无浮点精度漂移。</p>
  */
 public class ResizePathClipCommand extends BaseTimelineCommand {
-    
+
     private final TimelineTrack track;
     private final CameraPathClip clip;
     private final float oldStart;
     private final float oldEnd;
     private final float newStart;
     private final float newEnd;
+    private Map<UUID, Float> originalKeyframeTimes;
     private boolean resized;
-    
+
     public ResizePathClipCommand(TimelineModel model, TimelineTrack track, CameraPathClip clip,
-                                float oldStart, float oldEnd, float newStart, float newEnd) {
+                                 float oldStart, float oldEnd, float newStart, float newEnd) {
         super(model, "path_clip_resized");
         this.track = track;
         this.clip = clip;
@@ -33,10 +38,19 @@ public class ResizePathClipCommand extends BaseTimelineCommand {
         this.newStart = newStart;
         this.newEnd = newEnd;
     }
-    
+
     @Override
     protected void doExecute() {
+        resized = false;
         if (track == null || clip == null) {
+            setResult(TimelineCommand.Result.REJECTED);
+            return;
+        }
+        if (track.isLocked() || track.getType() != TrackType.CAMERA) {
+            setResult(TimelineCommand.Result.REJECTED);
+            return;
+        }
+        if (!Float.isFinite(newStart) || !Float.isFinite(newEnd) || newStart < 0f || newEnd <= newStart) {
             setResult(TimelineCommand.Result.REJECTED);
             return;
         }
@@ -48,40 +62,54 @@ public class ResizePathClipCommand extends BaseTimelineCommand {
             setResult(TimelineCommand.Result.REJECTED);
             return;
         }
-        apply(newStart, newEnd);
-    }
-
-    private void apply(float start, float end) {
-        if (Float.compare(clip.getStartTime(), start) == 0
-                && Float.compare(clip.getEndTime(), end) == 0) {
+        if (Float.compare(clip.getStartTime(), newStart) == 0
+                && Float.compare(clip.getEndTime(), newEnd) == 0) {
             setResult(TimelineCommand.Result.NO_CHANGE);
             return;
         }
+        if (clip instanceof CustomPathClip custom && originalKeyframeTimes == null) {
+            originalKeyframeTimes = new HashMap<>();
+            for (CameraKeyframe kf : custom.getKeyframes()) {
+                if (kf != null && kf.getId() != null) {
+                    originalKeyframeTimes.put(kf.getId(), kf.getTime());
+                }
+            }
+        }
+
         float previousStart = clip.getStartTime();
         float previousEnd = clip.getEndTime();
         if (clip instanceof CustomPathClip customPathClip) {
-            customPathClip.remapKeyframes(previousStart, previousEnd, start, end);
+            customPathClip.remapKeyframes(previousStart, previousEnd, newStart, newEnd);
         }
-        clip.setStartTime(start);
-        clip.setEndTime(end);
+        clip.setStartTime(newStart);
+        clip.setEndTime(newEnd);
         resized = true;
-        
-        // ⭐ 性能优化：BaseTimelineCommand.execute() 已经会调用 notifyModelChanged() → markDirty()
-        // 这里不需要再次调用 markDirty()，避免重复触发模型变更通知
+        TimelineCameraController.getInstance().onKeyframeChanged();
     }
-    
+
     @Override
     protected void doUndo() {
+        if (!resized) {
+            setResult(TimelineCommand.Result.NO_CHANGE);
+            return;
+        }
         if (!track.getCameraPathClips().contains(clip)) {
             throw new IllegalStateException("Path clip is missing from track: " + clip.getName());
         }
-        apply(oldStart, oldEnd);
+        if (clip instanceof CustomPathClip custom && originalKeyframeTimes != null) {
+            for (CameraKeyframe kf : custom.getKeyframes()) {
+                if (kf != null && kf.getId() != null && originalKeyframeTimes.containsKey(kf.getId())) {
+                    kf.setTime(originalKeyframeTimes.get(kf.getId()));
+                }
+            }
+            custom.onKeyframeChanged();
+        }
+        clip.setStartTime(oldStart);
+        clip.setEndTime(oldEnd);
         resized = false;
-        
-        // ⭐ 性能优化：BaseTimelineCommand.undo() 已经会调用 notifyModelChanged() → markDirty()
-        // 这里不需要再次调用 markDirty()，避免重复触发模型变更通知
+        TimelineCameraController.getInstance().onKeyframeChanged();
     }
-    
+
     @Override
     public String getDescription() {
         return String.format("调整 Path Clip: %s (%.2fs-%.2fs -> %.2fs-%.2fs)",

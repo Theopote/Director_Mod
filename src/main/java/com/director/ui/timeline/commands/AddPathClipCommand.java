@@ -20,13 +20,19 @@ public class AddPathClipCommand extends BaseTimelineCommand {
     
     private final TimelineTrack track;
     private final CameraPathClip clip;
+    private final boolean strictNoOverlap;
     private boolean added;
     private com.director.timeline.model.camera.CameraKeyframe entryKey;
     
     public AddPathClipCommand(TimelineModel model, TimelineTrack track, CameraPathClip clip) {
+        this(model, track, clip, false);
+    }
+
+    public AddPathClipCommand(TimelineModel model, TimelineTrack track, CameraPathClip clip, boolean strictNoOverlap) {
         super(model, "path_clip_added");
         this.track = track;
         this.clip = clip;
+        this.strictNoOverlap = strictNoOverlap;
     }
     
     @Override
@@ -36,16 +42,31 @@ public class AddPathClipCommand extends BaseTimelineCommand {
             setResult(TimelineCommand.Result.REJECTED);
             return;
         }
+        if (track.isLocked() || track.getType() != com.director.timeline.model.TrackType.CAMERA) {
+            setResult(TimelineCommand.Result.REJECTED);
+            return;
+        }
+        float originalStart = clip.getStartTime();
+        float originalEnd = clip.getEndTime();
+        if (!Float.isFinite(originalStart) || !Float.isFinite(originalEnd)
+                || originalStart < 0f || originalEnd <= originalStart) {
+            setResult(TimelineCommand.Result.REJECTED);
+            return;
+        }
         if (track.getCameraPathClips().contains(clip)) {
             setResult(TimelineCommand.Result.NO_CHANGE);
             return;
         }
 
-        float originalStart = clip.getStartTime();
-        float originalEnd = clip.getEndTime();
-        if (track.hasCameraPathOverlap(clip.getStartTime(), clip.getEndTime(), null)) {
-            float length = clip.getEndTime() - clip.getStartTime();
-            float resolved = track.resolvePathClipStartTime(clip.getStartTime(), length, clip);
+        if (track.hasCameraPathOverlap(originalStart, originalEnd, null)) {
+            if (strictNoOverlap) {
+                LOGGER.warn("[AddPathClipCommand] 拒绝重叠 Path Clip: {} @ {}s-{}s",
+                        clip.getName(), originalStart, originalEnd);
+                setResult(TimelineCommand.Result.REJECTED);
+                return;
+            }
+            float length = originalEnd - originalStart;
+            float resolved = track.resolvePathClipStartTime(originalStart, length, clip);
             clip.setStartTime(resolved);
             clip.setEndTime(resolved + length);
             if (track.hasCameraPathOverlap(clip.getStartTime(), clip.getEndTime(), clip)) {
@@ -85,6 +106,8 @@ public class AddPathClipCommand extends BaseTimelineCommand {
         if (!added) {
             if (entryKey != null) track.removeAutomationKeyframe(entryKey.getId());
             setResult(TimelineCommand.Result.NO_CHANGE);
+        } else {
+            com.director.timeline.playback.camera.TimelineCameraController.getInstance().onKeyframeChanged();
         }
         
         // ⭐ 性能优化：BaseTimelineCommand.execute() 已经会调用 notifyModelChanged() → markDirty()
@@ -101,6 +124,7 @@ public class AddPathClipCommand extends BaseTimelineCommand {
         track.removeCameraPathClip(clip);
         if (entryKey != null) track.removeAutomationKeyframe(entryKey.getId());
         added = false;
+        com.director.timeline.playback.camera.TimelineCameraController.getInstance().onKeyframeChanged();
         
         // ⭐ 性能优化：BaseTimelineCommand.undo() 已经会调用 notifyModelChanged() → markDirty()
         // 这里不需要再次调用 markDirty()，避免重复触发模型变更通知

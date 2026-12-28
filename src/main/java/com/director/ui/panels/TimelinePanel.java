@@ -1853,6 +1853,16 @@ public class TimelinePanel extends AbstractPanel
      */
     public void copySelected() {
         if(renderer.handleActorKeyCommand("copy")) return;
+        java.util.List<com.director.timeline.model.camera.path.CameraPathClip> selectedPaths = new java.util.ArrayList<>();
+        for (Object item : model.getSelectedItems()) {
+            if (item instanceof com.director.timeline.model.camera.path.CameraPathClip pathClip) {
+                selectedPaths.add(pathClip);
+            }
+        }
+        if (!selectedPaths.isEmpty()) {
+            clipboard.copyPathClips(selectedPaths);
+            return;
+        }
         TimelineClip selectedClip = model.getSelectedClip();
         if (selectedClip == null) return;
 
@@ -1865,7 +1875,7 @@ public class TimelinePanel extends AbstractPanel
     public void paste() {
         if (isExporting()) return;
         if(renderer.handleActorKeyCommand("paste")) return;
-        clipboard.paste(model);
+        clipboard.paste(model, commandHistory);
         markDataChanged();
     }
 
