@@ -41,6 +41,10 @@ public record TimelineHitResult(
         return new TimelineHitResult(HitType.EMPTY, null, null, null, null, null, time, -1, -1);
     }
 
+    public static TimelineHitResult empty(TimelineTrack track, int trackIndex, float time) {
+        return new TimelineHitResult(HitType.EMPTY, track, null, null, null, null, time, trackIndex, -1);
+    }
+
     public static TimelineHitResult track(TimelineTrack track, int trackIndex) {
         return new TimelineHitResult(HitType.TRACK_HEADER, track, null, null, null, null, -1f, trackIndex, -1);
     }

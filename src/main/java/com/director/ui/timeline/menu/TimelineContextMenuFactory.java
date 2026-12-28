@@ -137,7 +137,7 @@ public class TimelineContextMenuFactory {
             }
             case AUTOMATION_KEYFRAME -> createAutomationKeyframeMenu(hit.automationKeyframe(), hit.track());
             case PATH_CLIP -> createPathClipMenu(hit.pathClipHit()); // ⭐ Path Clip 菜单
-            case EMPTY -> createEmptyAreaMenu(hit.time());
+            case EMPTY -> createEmptyAreaMenu(hit.track(), hit.time());
             default -> null;
         };
     }
@@ -542,10 +542,26 @@ public class TimelineContextMenuFactory {
     // 空白区域菜单
     // =========================================================
     public TimelineContextMenu createEmptyAreaMenu(float time) {
+        return createEmptyAreaMenu(null, time);
+    }
+
+    public TimelineContextMenu createEmptyAreaMenu(TimelineTrack track, float time) {
+        float safeTime = Float.isFinite(time) ? Math.max(0f, time) : Math.max(0f, model.getCurrentTime());
         TimelineContextMenuBuilder builder = TimelineContextMenuBuilder
                 .custom(commandHistory, "TimelineEmptyAreaMenu")
-                .disabledItem(tr(DirectorLang.Timeline.ContextMenu.TIME_AT, time))
+                .disabledItem(tr(DirectorLang.Timeline.ContextMenu.TIME_AT, safeTime))
                 .separator();
+
+        if (track != null && track.getType() == TrackType.CAMERA) {
+            addCameraPathSubmenu(builder, track, safeTime);
+            builder
+                    .item(tr("gui.director.camera.cut_at_playhead"), () ->
+                            com.director.ui.properties.adapters.CameraTrackPropertyAdapter.addCut(
+                                    model, track, safeTime))
+                    .item(tr(DirectorLang.Timeline.ContextMenu.CAMERA_PROPERTIES), () ->
+                            DirectorServices.get().uiSelection().selectTrack(track))
+                    .separator();
+        }
 
         TimelineContextMenuBuilder.SubMenuBuilder addTrackSubmenu = builder.submenu(tr(DirectorLang.Timeline.ContextMenu.NEW_TRACK_SUBMENU));
         for (com.director.timeline.model.TrackType type : com.director.timeline.model.TrackType.values()) {
@@ -558,9 +574,115 @@ public class TimelineContextMenuFactory {
         builder.command(tr(DirectorLang.Timeline.ContextMenu.ADD_MARKER_AT_PLAYHEAD),
                 new com.director.ui.timeline.commands.AddMarkerCommand(
                         model,
-                        new TimelineMarker(tr(DirectorLang.Timeline.DefaultNames.MARKER_AT, formatTime(time)), time)));
+                        new TimelineMarker(tr(DirectorLang.Timeline.DefaultNames.MARKER_AT, formatTime(safeTime)), safeTime)));
 
         return builder.build();  // ⭐⭐ 修复：使用 build() 而不是 open()，由 openContextMenuForHit 统一打开
+    }
+
+    private void addCameraPathSubmenu(TimelineContextMenuBuilder builder, TimelineTrack track, float startTime) {
+        if (track.isLocked()) {
+            builder.submenu(tr(DirectorLang.Timeline.ContextMenu.CAMERA_PATH_SUBMENU))
+                    .disabledItem(tr(DirectorLang.Timeline.ContextMenu.TRACK_LOCKED))
+                    .end();
+            return;
+        }
+        var controller = com.director.timeline.playback.camera.TimelineCameraController.getInstance();
+        Runnable ensureActive = () -> {
+            if (controller.getActiveCameraTrack() != track) {
+                controller.setActiveCameraTrack(track);
+            }
+        };
+        builder
+                .submenu(tr(DirectorLang.Timeline.ContextMenu.CAMERA_PATH_SUBMENU))
+                .item(tr(DirectorLang.Timeline.ContextMenu.CREATE_CUSTOM_PATH), () -> {
+                    ensureActive.run();
+                    CustomPathClip customClip = getCustomPathClip(startTime);
+                    commandHistory.executeCommand(
+                            new com.director.ui.timeline.commands.AddPathClipCommand(model, track, customClip)
+                    );
+                    model.selectItem(customClip, false);
+                    DirectorServices.get().uiSelection().setCurrentSelection(customClip);
+                    LOGGER.info("[TimelineContextMenuFactory] 创建自定义路径: {} @ {}s",
+                            customClip.getName(), startTime);
+                })
+                .item(tr(DirectorLang.Timeline.ContextMenu.CREATE_ORBIT_PATH), () -> {
+                    ensureActive.run();
+                    float duration = 5.0f;
+                    OrbitPathClip orbitClip = getOrbitPathClip(startTime, duration);
+                    commandHistory.executeCommand(
+                            new com.director.ui.timeline.commands.AddPathClipCommand(model, track, orbitClip));
+                    model.selectItem(orbitClip, false);
+                    DirectorServices.get().uiSelection().setCurrentSelection(orbitClip);
+                    LOGGER.info("[TimelineContextMenuFactory] 创建围绕路径: {} @ {}s",
+                            orbitClip.getName(), startTime);
+                })
+                .item(tr("gui.director.camera.follow.create"), () -> {
+                    ensureActive.run();
+                    var follow = new com.director.timeline.model.camera.path.FollowPathClip(
+                            tr("gui.director.camera.follow.name") + " " + formatTime(startTime), startTime, startTime + 5);
+                    var camera = com.director.timeline.playback.camera.CameraRuntime.getInstance().getCurrentSample();
+                    if (camera != null) follow.fallback = camera.position();
+                    commandHistory.executeCommand(new com.director.ui.timeline.commands.AddPathClipCommand(model, track, follow));
+                    model.selectItem(follow, false);
+                    DirectorServices.get().uiSelection().setCurrentSelection(follow);
+                })
+                .item(tr(DirectorLang.Timeline.ContextMenu.CREATE_DOLLY_PATH), () -> {
+                    ensureActive.run();
+                    DollyPathClip dollyClip = getDollyPathClip(startTime);
+                    commandHistory.executeCommand(
+                            new com.director.ui.timeline.commands.AddPathClipCommand(model, track, dollyClip));
+                    model.selectItem(dollyClip, false);
+                    DirectorServices.get().uiSelection().setCurrentSelection(dollyClip);
+                    LOGGER.info("[TimelineContextMenuFactory] 创建推拉路径: {} @ {}s",
+                            dollyClip.getName(), startTime);
+                })
+                .item(tr(DirectorLang.Timeline.ContextMenu.CREATE_CRANE_PATH), () -> {
+                    ensureActive.run();
+                    CranePathClip craneClip = getCranePathClip(startTime);
+                    commandHistory.executeCommand(
+                            new com.director.ui.timeline.commands.AddPathClipCommand(model, track, craneClip));
+                    model.selectItem(craneClip, false);
+                    DirectorServices.get().uiSelection().setCurrentSelection(craneClip);
+                    LOGGER.info("[TimelineContextMenuFactory] 创建升降路径: {} @ {}s",
+                            craneClip.getName(), startTime);
+                })
+                .separator()
+                .submenu(tr("gui.director.take.menu"), sub -> {
+                    var mc = net.minecraft.client.MinecraftClient.getInstance();
+                    String blocked = mc.getServer() == null || mc.player == null || !mc.player.isAlive()
+                            || mc.getCameraEntity() != mc.player ? tr("gui.director.take.unavailable") : null;
+                    String sync = blocked != null || PlayerCameraRecorder.canSync(model, startTime)
+                            ? blocked : tr("gui.director.take.range");
+                    String key = com.director.client.DirectorClient.recordingKeyLabel();
+                    String hint = key.isEmpty() ? "" : tr("gui.director.take.pauseHint") + " " + key;
+                    sub.recordingIndicator()
+                            .item(tr("gui.director.take.start"), () -> {
+                                ensureActive.run();
+                                PlayerCameraRecorder.request(model, track, commandHistory, false);
+                            }, hint, blocked)
+                            .item(tr("gui.director.take.sync"), () -> {
+                                ensureActive.run();
+                                PlayerCameraRecorder.request(model, track, commandHistory, true);
+                            }, hint, sync)
+                            .separator();
+                    for (boolean recovery : new boolean[]{false, true}) {
+                        String missing = tr(recovery ? "gui.director.take.noDraft" : "gui.director.take.empty");
+                        sub.item(tr(recovery ? "gui.director.take.recover" : "gui.director.take.insert"), () -> {
+                            ensureActive.run();
+                            String name = tr("gui.director.take.name");
+                            var take = recovery ? PlayerCameraRecorder.recover(name, startTime)
+                                    : PlayerCameraRecorder.load(name, startTime);
+                            if (take != null) {
+                                commandHistory.executeCommand(new com.director.ui.timeline.commands.AddPathClipCommand(model, track, take));
+                                model.selectItem(take, false);
+                                DirectorServices.get().uiSelection().setCurrentSelection(take);
+                            } else if (mc.player != null) {
+                                mc.player.sendMessage(net.minecraft.text.Text.literal(missing), false);
+                            }
+                        }, null, PlayerCameraRecorder.hasMaterial(recovery) ? null : missing);
+                    }
+                })
+                .end();
     }
     
     /**
@@ -717,12 +839,6 @@ public class TimelineContextMenuFactory {
                 // }
             }
             case CAMERA -> {
-                // ⭐ v5.0：检查是否是激活的摄像机轨道
-                com.director.timeline.playback.camera.TimelineCameraController controller =
-                        com.director.timeline.playback.camera.TimelineCameraController.getInstance();
-                com.director.timeline.model.TimelineTrack activeTrack = controller.getActiveCameraTrack();
-                boolean isActiveTrack = (activeTrack == track);
-                
                 builder
                     .item(tr(DirectorLang.Timeline.ContextMenu.CAMERA_PROPERTIES), () -> {
                         DirectorServices.get().uiSelection().selectTrack(track);
@@ -733,98 +849,7 @@ public class TimelineContextMenuFactory {
                                 model, track, model.getCurrentTime());
                     })
                     .separator();
-                
-                if (isActiveTrack) {
-                    builder
-                        .submenu(tr(DirectorLang.Timeline.ContextMenu.CAMERA_PATH_SUBMENU))
-                            .item(tr(DirectorLang.Timeline.ContextMenu.CREATE_CUSTOM_PATH), () -> {
-                                float currentTime = model.getCurrentTime();
-                                CustomPathClip customClip = getCustomPathClip(currentTime);
-                                commandHistory.executeCommand(
-                                    new com.director.ui.timeline.commands.AddPathClipCommand(model, track, customClip)
-                                );
-                                model.selectItem(customClip, false);
-                                DirectorServices.get().uiSelection().setCurrentSelection(customClip);
-                                LOGGER.info("[TimelineContextMenuFactory] 创建自定义路径: {} @ {}s",
-                                    customClip.getName(), currentTime);
-                            })
-                            .item(tr(DirectorLang.Timeline.ContextMenu.CREATE_ORBIT_PATH), () -> {
-                                float currentTime = model.getCurrentTime();
-                                float duration = 5.0f;
-                                OrbitPathClip orbitClip = getOrbitPathClip(currentTime, duration);
-                                com.director.ui.timeline.commands.AddPathClipCommand cmd = 
-                                    new com.director.ui.timeline.commands.AddPathClipCommand(model, track, orbitClip);
-                                commandHistory.executeCommand(cmd);
-                                DirectorServices.get().uiSelection().selectTrack(track);
-                                LOGGER.info("[TimelineContextMenuFactory] 创建围绕路径: {} @ {}s",
-                                    orbitClip.getName(), currentTime);
-                            })
-                            .item(tr("gui.director.camera.follow.create"), () -> {
-                                float start = model.getCurrentTime();
-                                var follow = new com.director.timeline.model.camera.path.FollowPathClip(
-                                        tr("gui.director.camera.follow.name") + " " + formatTime(start), start, start + 5);
-                                var camera = com.director.timeline.playback.camera.CameraRuntime.getInstance().getCurrentSample();
-                                if (camera != null) follow.fallback = camera.position();
-                                commandHistory.executeCommand(new com.director.ui.timeline.commands.AddPathClipCommand(model, track, follow));
-                                DirectorServices.get().uiSelection().selectTrack(track);
-                            })
-                            .item(tr(DirectorLang.Timeline.ContextMenu.CREATE_DOLLY_PATH), () -> {
-                                float currentTime = model.getCurrentTime();
-                                DollyPathClip dollyClip = getDollyPathClip(currentTime);
-                                com.director.ui.timeline.commands.AddPathClipCommand cmd = 
-                                    new com.director.ui.timeline.commands.AddPathClipCommand(model, track, dollyClip);
-                                commandHistory.executeCommand(cmd);
-                                DirectorServices.get().uiSelection().selectTrack(track);
-                                LOGGER.info("[TimelineContextMenuFactory] 创建推拉路径: {} @ {}s",
-                                    dollyClip.getName(), currentTime);
-                            })
-                            .item(tr(DirectorLang.Timeline.ContextMenu.CREATE_CRANE_PATH), () -> {
-                                float currentTime = model.getCurrentTime();
-                                CranePathClip craneClip = getCranePathClip(currentTime);
-                                com.director.ui.timeline.commands.AddPathClipCommand cmd = 
-                                    new com.director.ui.timeline.commands.AddPathClipCommand(model, track, craneClip);
-                                commandHistory.executeCommand(cmd);
-                                DirectorServices.get().uiSelection().selectTrack(track);
-                                LOGGER.info("[TimelineContextMenuFactory] 创建升降路径: {} @ {}s",
-                                    craneClip.getName(), currentTime);
-                            })
-                            .separator()
-                            .submenu(tr("gui.director.take.menu"), sub -> {
-                                var mc = net.minecraft.client.MinecraftClient.getInstance();
-                                String blocked = mc.getServer() == null || mc.player == null || !mc.player.isAlive()
-                                        || mc.getCameraEntity() != mc.player ? tr("gui.director.take.unavailable") : null;
-                                String sync = blocked != null || PlayerCameraRecorder.canSync(model, model.getCurrentTime())
-                                        ? blocked : tr("gui.director.take.range");
-                                String key = com.director.client.DirectorClient.recordingKeyLabel();
-                                String hint = key.isEmpty() ? "" : tr("gui.director.take.pauseHint") + " " + key;
-                                sub.recordingIndicator()
-                                    .item(tr("gui.director.take.start"), () -> PlayerCameraRecorder.request(
-                                            model, track, commandHistory, false), hint, blocked)
-                                    .item(tr("gui.director.take.sync"), () -> PlayerCameraRecorder.request(
-                                            model, track, commandHistory, true), hint, sync)
-                                    .separator();
-                                for (boolean recovery : new boolean[]{false, true}) {
-                                    String missing = tr(recovery ? "gui.director.take.noDraft" : "gui.director.take.empty");
-                                    sub.item(tr(recovery ? "gui.director.take.recover" : "gui.director.take.insert"), () -> {
-                                        String name = tr("gui.director.take.name");
-                                        var take = recovery ? PlayerCameraRecorder.recover(name, model.getCurrentTime())
-                                                : PlayerCameraRecorder.load(name, model.getCurrentTime());
-                                        if (take != null) {
-                                            commandHistory.executeCommand(new com.director.ui.timeline.commands.AddPathClipCommand(model, track, take));
-                                            DirectorServices.get().uiSelection().selectTrack(track);
-                                        } else if (mc.player != null) {
-                                            mc.player.sendMessage(net.minecraft.text.Text.literal(missing), false);
-                                        }
-                                    }, null, PlayerCameraRecorder.hasMaterial(recovery) ? null : missing);
-                                }
-                            })
-                        .end();
-                } else {
-                    builder
-                        .submenu(tr(DirectorLang.Timeline.ContextMenu.CAMERA_PATH_SUBMENU))
-                            .disabledItem(tr(DirectorLang.Timeline.ContextMenu.CREATE_PATH_INACTIVE_HINT))
-                        .end();
-                }
+                addCameraPathSubmenu(builder, track, model.getCurrentTime());
             }
             case WEATHER -> builder
                 .submenu(tr(DirectorLang.Timeline.ContextMenu.WEATHER_KEYFRAME_SUBMENU))

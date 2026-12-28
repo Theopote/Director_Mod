@@ -177,8 +177,8 @@ public class TimelineRenderHitTest {
             }
         }
 
-        // 轨道正文区域但未命中任何片段 → 空白区域
-        return TimelineHitResult.empty(timeAtMouse);
+        // 轨道正文区域但未命中任何片段 → 空白区域（保留轨道信息供右键菜单使用）
+        return TimelineHitResult.empty(track, trackIndex, timeAtMouse);
     }
 
     /**

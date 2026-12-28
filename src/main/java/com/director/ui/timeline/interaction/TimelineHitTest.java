@@ -164,8 +164,8 @@ public final class TimelineHitTest {
             return clipHit;
         }
 
-        // 空白
-        return TimelineHitResult.empty(timeAtMouse);
+        // 空白（保留命中的轨道与索引，供轨道内容区右键菜单使用）
+        return TimelineHitResult.empty(track, trackIndex, timeAtMouse);
     }
 
     private static TimelineHitResult hitTestClip(
