@@ -64,7 +64,7 @@ public class RenderSettingsPanel extends AbstractPanel {
 
     public RenderSettingsPanel() {
         super();
-        setVisible(false);
+        initDefaultVisible(false);
     }
 
     @Override

@@ -72,7 +72,7 @@ public class SelectionFilterPanel extends AbstractPanel implements ICommandsAwar
 
     public SelectionFilterPanel() {
         super();
-        setVisible(false);  // 默认布局不打开，需从菜单「选择过滤」打开
+        initDefaultVisible(false);  // 默认布局不打开，需从菜单「选择过滤」打开
     }
 
     @Override

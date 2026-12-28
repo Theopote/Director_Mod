@@ -209,6 +209,16 @@ public abstract class AbstractPanel implements IPanel {
      */
     protected abstract void doRender();
     
+    /**
+     * Sets the initial default visibility inside a subclass constructor without writing to
+     * {@link com.director.ui.layout.LayoutPersistenceManager}, so previously saved layout
+     * visibility is never overwritten before {@code applyStoredPanelVisibility()} runs.
+     */
+    protected final void initDefaultVisible(boolean defaultVisible) {
+        this.visible = defaultVisible;
+        this.hidden = !defaultVisible && shouldReserveDockSpaceWhenHidden();
+    }
+
     @Override
     public boolean isVisible() {
         return visible;

@@ -334,4 +334,17 @@ class Phase210BLightingObjectManagementTest {
         assertTrue(history.redo());
         assertEquals(1, LightTimelineSampler.sample(model, 5f).size());
     }
+
+    // Regression: constructing LightsPanel must NOT overwrite persisted visible=true in LayoutPersistenceManager
+    @Test
+    void t11_lightsPanelConstructorDoesNotClobberPersistedVisibility() {
+        var layoutMgr = com.director.ui.layout.LayoutPersistenceManager.getInstance();
+        layoutMgr.updatePanelVisibility(com.director.ui.PanelId.LIGHTS, true);
+        assertEquals(Boolean.TRUE, layoutMgr.getStoredPanelVisibility(com.director.ui.PanelId.LIGHTS));
+
+        var panel = new com.director.ui.panels.LightsPanel();
+        assertFalse(panel.isVisible(), "Default visibility before layout restore remains false");
+        assertEquals(Boolean.TRUE, layoutMgr.getStoredPanelVisibility(com.director.ui.PanelId.LIGHTS),
+                "Constructing LightsPanel must not overwrite stored visibility=true");
+    }
 }

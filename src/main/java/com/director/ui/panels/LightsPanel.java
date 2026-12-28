@@ -65,7 +65,7 @@ public final class LightsPanel extends AbstractPanel {
     private LightGroup groupDragBefore;
     private LightEffectControls groupEffects = new LightEffectControls();
 
-    public LightsPanel() { setVisible(false); }
+    public LightsPanel() { initDefaultVisible(false); }
     @Override public String getPanelName() { return PanelId.LIGHTS; }
     @Override public String getWindowName() { return PanelWindows.lights(); }
     @Override public int getPriority() { return 146; }
