@@ -46,8 +46,12 @@ public final class CameraAccessor {
         }
         client.player.setYaw(sample.yaw());
         client.player.setPitch(sample.pitch());
+        client.player.lastYaw = sample.yaw();
+        client.player.lastPitch = sample.pitch();
         client.player.setHeadYaw(sample.yaw());
+        client.player.lastHeadYaw = sample.yaw();
         client.player.setBodyYaw(sample.yaw());
+        client.player.lastBodyYaw = sample.yaw();
     }
 
     /**

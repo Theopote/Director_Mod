@@ -80,10 +80,12 @@ public abstract class MouseMixin {
         if (!hover && client.player != null) {
             CameraRenderOverride cameraState = CameraRenderOverride.get();
             boolean hasMouseMovement = Math.abs(dx) > 0.001 || Math.abs(dy) > 0.001;
-            if (hasMouseMovement && cameraState.isTimelineOwner()) {
+            // 仅在玩家主动中键拖动旋转视角时才释放静态预览；单纯把鼠标光标移入世界视口不触发释放，
+            // 避免暂停画面因无意切回玩家视角而出现 FOV/Roll/朝向跳动。
+            if (director$isDragging && hasMouseMovement && cameraState.isTimelineOwner()) {
                 if (!cameraState.isTimelineActive()) {
                     CameraRenderOverride.releaseToPlayerOnUserInput();
-                    LOGGER.debug("[MouseMixin] 检测到玩家鼠标输入，自动切换回玩家控制");
+                    LOGGER.debug("[MouseMixin] 检测到玩家中键拖动视角，自动切换回玩家控制");
                 }
             }
             if (director$isDragging && cameraState.isPlayerOwner()) {
