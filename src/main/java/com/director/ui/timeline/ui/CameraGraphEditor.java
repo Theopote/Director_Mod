@@ -133,6 +133,151 @@ public final class CameraGraphEditor {
     private float viewStart;
     private float viewSpan = 1f;
 
+    // 轨道/工程切换追踪与采样缓存（避免每帧重建采样器与跨片段错误连线）
+    private TimelineModel lastRenderedModel;
+    private TimelineTrack lastRenderedTrack;
+    private long cachedSamplerEditRevision = Long.MIN_VALUE;
+    private boolean cachedSamplerWasDragging;
+    private GraphSampler cachedSampler;
+    private final EnumMap<CameraCurveChannels, Range> cachedAutoRanges = new EnumMap<>(CameraCurveChannels.class);
+    private float cachedAutoRangeStart = Float.NaN;
+    private float cachedAutoRangeSpan = Float.NaN;
+
+    /**
+     * 按 CustomPathClip 隔离的曲线采样器：每个 CustomPathClip 独立采样（遵守 fovOverride），
+     * 片段间隙不强行跨片段连线；支持拖拽期间对临时关键帧副本实时变形预览而不污染原数据。
+     */
+    public static final class GraphSampler {
+        private record ClipSegment(CustomPathClip clip, TimelineCameraPathManager manager) {}
+        private final List<ClipSegment> clipSegments;
+        private final TimelineCameraPathManager automationManager;
+
+        public GraphSampler(TimelineTrack track, java.util.Map<CameraKeyframe, CameraKeyframe> previewOverrides) {
+            List<ClipSegment> segments = new ArrayList<>();
+            if (track != null) {
+                for (var pathClip : track.getCameraPathClips()) {
+                    if (pathClip instanceof CustomPathClip custom && custom.isEnabled() && custom.hasKeyframes()) {
+                        var mgr = new TimelineCameraPathManager();
+                        mgr.setDefaultInterpolation(track.getCameraDefaultInterpolation());
+                        List<CameraKeyframe> frames = new ArrayList<>(custom.getKeyframes().size());
+                        for (CameraKeyframe k : custom.getKeyframes()) {
+                            frames.add(previewOverrides != null && previewOverrides.containsKey(k)
+                                    ? previewOverrides.get(k) : k);
+                        }
+                        mgr.setKeyframes(frames);
+                        segments.add(new ClipSegment(custom, mgr));
+                    }
+                }
+            }
+            this.clipSegments = segments;
+
+            List<CameraKeyframe> autoKeys = new ArrayList<>();
+            if (track != null) {
+                for (var sel : track.getAutomationKeyframes()) {
+                    if (sel instanceof CameraKeyframe ck) {
+                        autoKeys.add(previewOverrides != null && previewOverrides.containsKey(ck)
+                                ? previewOverrides.get(ck) : ck);
+                    }
+                }
+            }
+            if (!autoKeys.isEmpty()) {
+                var mgr = new TimelineCameraPathManager();
+                mgr.setDefaultInterpolation(track.getCameraDefaultInterpolation());
+                mgr.setKeyframes(autoKeys);
+                this.automationManager = mgr;
+            } else {
+                this.automationManager = null;
+            }
+        }
+
+        public java.util.Optional<com.director.timeline.playback.camera.CameraSample> sample(float time) {
+            for (ClipSegment seg : clipSegments) {
+                if (time >= seg.clip.getStartTime() - 1e-4f && time <= seg.clip.getEndTime() + 1e-4f) {
+                    var opt = seg.manager.sample(time);
+                    if (opt.isPresent() && seg.clip.hasFovOverride()) {
+                        var s = opt.get();
+                        return java.util.Optional.of(new com.director.timeline.playback.camera.CameraSample(
+                                s.position(), s.yaw(), s.pitch(), s.roll(), seg.clip.getFovOverride(),
+                                s.nearPlane(), s.farPlane(), s.depthOfFieldEnabled(), s.focusDistance(), s.aperture()));
+                    }
+                    return opt;
+                }
+            }
+            if (automationManager != null) {
+                return automationManager.sample(time);
+            }
+            return java.util.Optional.empty();
+        }
+
+        public boolean hasActiveCurveAt(float time) {
+            for (ClipSegment seg : clipSegments) {
+                if (time >= seg.clip.getStartTime() - 1e-4f && time <= seg.clip.getEndTime() + 1e-4f) {
+                    return true;
+                }
+            }
+            return automationManager != null;
+        }
+    }
+
+    private void clearSamplerCache() {
+        cachedSampler = null;
+        cachedSamplerEditRevision = Long.MIN_VALUE;
+        cachedSamplerWasDragging = false;
+        cachedAutoRanges.clear();
+        cachedAutoRangeStart = Float.NaN;
+        cachedAutoRangeSpan = Float.NaN;
+    }
+
+    private GraphSampler resolveSampler(TimelineModel model, TimelineTrack track) {
+        boolean liveDrag = (drag == Drag.VALUE || drag == Drag.IN || drag == Drag.OUT)
+                && dragKey != null && dragChannel != null && Float.isFinite(dragValue);
+        long rev = model.getEditRevision();
+        if (!liveDrag && !cachedSamplerWasDragging && cachedSampler != null
+                && cachedSamplerEditRevision == rev && lastRenderedTrack == track && lastRenderedModel == model) {
+            return cachedSampler;
+        }
+        java.util.Map<CameraKeyframe, CameraKeyframe> overrides = null;
+        if (liveDrag) {
+            overrides = new java.util.IdentityHashMap<>();
+            if (drag == Drag.VALUE) {
+                float delta = dragValue - dragStartValue;
+                if (selectedKeys.size() > 1 && selectedKeys.contains(dragKey)) {
+                    for (CameraKeyframe k : selectedKeys) {
+                        CameraKeyframe copy = k.copy();
+                        dragChannel.write(copy, dragChannel.read(k) + delta);
+                        overrides.put(k, copy);
+                    }
+                } else {
+                    CameraKeyframe copy = dragKey.copy();
+                    dragChannel.write(copy, dragValue);
+                    overrides.put(dragKey, copy);
+                }
+            } else {
+                CameraKeyframe copy = dragKey.copy();
+                Vector3f in = new Vector3f(dragKey.getBezierInHandle());
+                Vector3f out = new Vector3f(dragKey.getBezierOutHandle());
+                float rel = dragValue - dragChannel.read(dragKey);
+                if (drag == Drag.OUT) {
+                    setComponent(out, dragChannel, rel);
+                    if (copy.getHandleMode() == CameraKeyframe.HandleMode.ALIGNED) in.set(out).negate();
+                } else {
+                    setComponent(in, dragChannel, rel);
+                    if (copy.getHandleMode() == CameraKeyframe.HandleMode.ALIGNED) out.set(in).negate();
+                }
+                copy.setBezierInHandle(in);
+                copy.setBezierOutHandle(out);
+                overrides.put(dragKey, copy);
+            }
+        }
+        cachedSampler = new GraphSampler(track, overrides);
+        cachedSamplerEditRevision = rev;
+        cachedSamplerWasDragging = liveDrag;
+        if (liveDrag) {
+            cachedAutoRanges.clear();
+        }
+        return cachedSampler;
+    }
+
     private void cancelEditDrag() {
         if (drag != Drag.PAN) {
             drag = Drag.NONE;
@@ -168,6 +313,16 @@ public final class CameraGraphEditor {
         }
 
         TimelineTrack track = resolveTargetTrack(model);
+        if (track != lastRenderedTrack || model != lastRenderedModel) {
+            lastRenderedModel = model;
+            lastRenderedTrack = track;
+            resetView();
+            cancelAllDrags();
+            selectedKeys.clear();
+            selectedChannel = null;
+            contextMenuKey = null;
+            clearSamplerCache();
+        }
         if (track == null) {
             cancelAllDrags();
             selectedKeys.clear();
@@ -193,13 +348,11 @@ public final class CameraGraphEditor {
         List<CameraCurveChannels> activeChannels = resolveVisibleChannels();
         if (activeChannels.isEmpty()) {
             cancelAllDrags();
-            ImGui.textDisabled("所有通道已隐藏，请点击上方眼睛图标显示通道");
+            ImGui.textDisabled(DirectorI18n.translate("gui.director.camera.graph.all_hidden"));
             return;
         }
 
-        var sampler = new TimelineCameraPathManager();
-        sampler.setDefaultInterpolation(track.getCameraDefaultInterpolation());
-        sampler.setKeyframes(keys);
+        GraphSampler sampler = resolveSampler(model, track);
 
         float plotX = ImGui.getCursorScreenPosX();
         float plotY = ImGui.getCursorScreenPosY();
@@ -222,7 +375,7 @@ public final class CameraGraphEditor {
 
         // 先处理视图快捷键、缩放平移与交互，保证本帧即呈现最新状态
         boolean plotHovered = ImGui.isItemHovered();
-        handleViewNavigation(plotHovered, keys, model.getDuration(), sampler, activeChannels, curveX, curveY, curveW, laneH, samples);
+        handleViewNavigation(plotHovered, model, keys, model.getDuration(), sampler, activeChannels, curveX, curveY, curveW, laneH, samples);
         if (!exporting && !track.isLocked() && !selectedKeys.isEmpty()
                 && (plotHovered || ImGui.isWindowFocused()) && !ImGui.getIO().getWantTextInput()
                 && (selectedChannel == null || !lockedChannels.contains(selectedChannel))
@@ -230,12 +383,15 @@ public final class CameraGraphEditor {
             List<CameraKeyframe> toDelete = new ArrayList<>(selectedKeys);
             selectedKeys.clear();
             selectedChannel = null;
-            for (CameraKeyframe key : toDelete) {
-                remove(history, model, track, key);
-            }
+            removeBatch(history, model, track, toDelete);
+            syncSelectionToModel(model);
+            clearSamplerCache();
         }
         if (!exporting && (plotHovered || drag != Drag.NONE)) {
             interact(history, model, track, sampler, keys, activeChannels, curveX, curveY, curveW, laneH, samples);
+            if ((drag == Drag.VALUE || drag == Drag.IN || drag == Drag.OUT) && dragKey != null) {
+                sampler = resolveSampler(model, track);
+            }
         } else if (exporting || (!plotHovered && drag == Drag.NONE)) {
             hoveredTarget = null;
             hoveredChannel = null;
@@ -312,9 +468,10 @@ public final class CameraGraphEditor {
 
         if (!exporting && drag != Drag.NONE && drag != Drag.PAN && ImGui.isMouseReleased(ImGuiMouseButton.Left)) {
             if (drag == Drag.MARQUEE) {
-                finishMarqueeSelection(sampler, keys, activeChannels, curveX, curveY, curveW, laneH, samples);
+                finishMarqueeSelection(model, sampler, keys, activeChannels, curveX, curveY, curveW, laneH, samples);
             } else {
                 commit(history, model);
+                clearSamplerCache();
             }
         }
         if (drag == Drag.PAN && !ImGui.isMouseDown(ImGuiMouseButton.Middle)) {
@@ -344,30 +501,30 @@ public final class CameraGraphEditor {
         }
 
         ImGui.sameLine();
-        if (ImGui.smallButton("F 适配##graphFit")) {
+        if (ImGui.smallButton(DirectorI18n.translate("gui.director.camera.graph.fit_btn") + "##graphFit")) {
             fitAllView(keys, duration);
         }
         if (ImGui.isItemHovered()) {
-            ImGui.setTooltip("适配全部关键帧 (快捷键 F)");
+            ImGui.setTooltip(DirectorI18n.translate("gui.director.camera.graph.fit_tooltip"));
         }
 
         ImGui.sameLine();
-        if (ImGui.smallButton("Home 复位##graphReset")) {
+        if (ImGui.smallButton(DirectorI18n.translate("gui.director.camera.graph.reset_btn") + "##graphReset")) {
             resetView();
         }
         if (ImGui.isItemHovered()) {
-            ImGui.setTooltip("复位视图并恢复跟随主时间线 (快捷键 Home)\n滚轮缩放时间 | Ctrl+滚轮缩放纵轴 | 中键平移 | Delete 删除选中 | Esc 取消");
+            ImGui.setTooltip(DirectorI18n.translate("gui.director.camera.graph.reset_tooltip"));
         }
 
         if (exporting) {
             ImGui.sameLine();
-            ImGui.textDisabled(Icons.LOCK + " 导出锁定");
+            ImGui.textDisabled(Icons.LOCK + " " + DirectorI18n.translate("gui.director.camera.graph.export_locked"));
         } else if (trackLocked) {
             ImGui.sameLine();
-            ImGui.textDisabled(Icons.LOCK + " 轨道已锁定");
+            ImGui.textDisabled(Icons.LOCK + " " + DirectorI18n.translate("gui.director.camera.graph.track_locked"));
         } else if (!selectedKeys.isEmpty()) {
             ImGui.sameLine();
-            ImGui.textDisabled(String.format(Locale.ROOT, "已选 %d 帧（右键设缓动 / Delete 删除）", selectedKeys.size()));
+            ImGui.textDisabled(DirectorI18n.translate("gui.director.camera.graph.selected_hint", selectedKeys.size()));
         }
     }
 
@@ -421,7 +578,9 @@ public final class CameraGraphEditor {
                 ImGui.popStyleColor();
             }
             if (ImGui.isItemHovered()) {
-                ImGui.setTooltip(visible ? "隐藏 " + ch.label() + " 通道" : "显示 " + ch.label() + " 通道");
+                ImGui.setTooltip(DirectorI18n.translate(
+                        visible ? "gui.director.camera.graph.hide_channel" : "gui.director.camera.graph.show_channel",
+                        ch.label()));
             }
 
             ImGui.sameLine(0f, innerGap);
@@ -438,7 +597,9 @@ public final class CameraGraphEditor {
                 ImGui.popStyleColor();
             }
             if (ImGui.isItemHovered()) {
-                ImGui.setTooltip(locked ? "解锁 " + ch.label() + " 通道" : "锁定 " + ch.label() + " 通道（防止误改）");
+                ImGui.setTooltip(DirectorI18n.translate(
+                        locked ? "gui.director.camera.graph.unlock_channel" : "gui.director.camera.graph.lock_channel",
+                        ch.label()));
             }
         }
     }
@@ -460,8 +621,8 @@ public final class CameraGraphEditor {
         return result;
     }
 
-    private void handleViewNavigation(boolean plotHovered, List<CameraKeyframe> keys, float duration,
-                                      TimelineCameraPathManager sampler, List<CameraCurveChannels> activeChannels,
+    private void handleViewNavigation(boolean plotHovered, TimelineModel model, List<CameraKeyframe> keys, float duration,
+                                      GraphSampler sampler, List<CameraCurveChannels> activeChannels,
                                       float curveX, float curveY, float curveW, float laneH, int samples) {
         ImGuiIO io = ImGui.getIO();
 
@@ -470,9 +631,11 @@ public final class CameraGraphEditor {
             if (ImGui.isKeyPressed(GLFW.GLFW_KEY_ESCAPE)) {
                 if (drag != Drag.NONE) {
                     cancelAllDrags();
+                    clearSamplerCache();
                 } else if (!selectedKeys.isEmpty()) {
                     selectedKeys.clear();
                     selectedChannel = null;
+                    syncSelectionToModel(model);
                 }
             } else if (ImGui.isKeyPressed(GLFW.GLFW_KEY_F)) {
                 fitAllView(keys, duration);
@@ -581,21 +744,21 @@ public final class CameraGraphEditor {
         }
         try {
             if (exporting) {
-                ImGui.textDisabled("视频导出中，曲线编辑已锁定");
+                ImGui.textDisabled(DirectorI18n.translate("gui.director.camera.graph.export_locked_menu"));
                 return;
             }
             if (track.isLocked() || (contextMenuChannel != null && lockedChannels.contains(contextMenuChannel))) {
-                ImGui.textDisabled("通道或轨道已锁定");
+                ImGui.textDisabled(DirectorI18n.translate("gui.director.camera.graph.channel_or_track_locked"));
                 return;
             }
             List<CameraKeyframe> targets = selectedKeys.isEmpty() && contextMenuKey != null
                     ? List.of(contextMenuKey)
                     : new ArrayList<>(selectedKeys);
             if (targets.isEmpty()) {
-                ImGui.textDisabled("无可编辑的关键帧");
+                ImGui.textDisabled(DirectorI18n.translate("gui.director.camera.graph.no_editable_keys"));
                 return;
             }
-            ImGui.textDisabled(String.format(Locale.ROOT, "缓动预设（%d 帧）", targets.size()));
+            ImGui.textDisabled(DirectorI18n.translate("gui.director.camera.graph.easing_header", targets.size()));
             ImGui.separator();
             for (ApplyCameraKeyframeEasingCommand.EasingPreset preset : ApplyCameraKeyframeEasingCommand.EasingPreset.values()) {
                 if (ImGui.menuItem(preset.label() + "##easing_" + preset.name())) {
@@ -634,7 +797,7 @@ public final class CameraGraphEditor {
         }
     }
 
-    private void drawLane(ImDrawList draw, TimelineCameraPathManager sampler, List<CameraKeyframe> keys,
+    private void drawLane(ImDrawList draw, GraphSampler sampler, List<CameraKeyframe> keys,
                           CameraCurveChannels channel, float plotX, float gutterW, float curveX, float y,
                           float w, float h, float playhead, int samples) {
         Range range = resolveRange(sampler, keys, channel, Math.min(samples, 128));
@@ -644,18 +807,25 @@ public final class CameraGraphEditor {
         // 1. 纵向数值网格与左侧纵轴刻度
         drawValueGrid(draw, plotX, gutterW, curveX, y, w, h, range);
 
-        // 2. 自适应采样平滑曲线
+        // 2. 自适应采样平滑曲线（按 CustomPathClip 区间分段绘制，片段空档不错误连线）
         draw.pushClipRect(curveX, y, curveX + w, y + h, true);
         try {
+        boolean prevValid = sampler.hasActiveCurveAt(viewStart);
         float previousX = curveX;
-        float previousY = toY(y, h, range, valueAt(sampler, channel, viewStart));
+        float previousY = prevValid ? toY(y, h, range, valueAt(sampler, channel, viewStart)) : 0f;
         for (int i = 1; i <= samples; i++) {
             float t = viewStart + viewSpan * i / samples;
+            boolean curValid = sampler.hasActiveCurveAt(t);
             float px = toX(curveX, w, t);
-            float py = toY(y, h, range, valueAt(sampler, channel, t));
-            draw.addLine(previousX, previousY, px, py, chColor, locked ? 1.25f : 1.75f);
-            previousX = px;
-            previousY = py;
+            if (curValid) {
+                float py = toY(y, h, range, valueAt(sampler, channel, t));
+                if (prevValid) {
+                    draw.addLine(previousX, previousY, px, py, chColor, locked ? 1.25f : 1.75f);
+                }
+                previousX = px;
+                previousY = py;
+            }
+            prevValid = curValid;
         }
 
         // 3. 关键帧与按需显示的贝塞尔手柄
@@ -827,7 +997,7 @@ public final class CameraGraphEditor {
             case IN -> channel.label() + " In";
             case OUT -> channel.label() + " Out";
             default -> selectedKeys.size() > 1
-                    ? String.format(Locale.ROOT, "%s (%d 帧)", channel.label(), selectedKeys.size())
+                    ? DirectorI18n.translate("gui.director.camera.graph.frames_count", channel.label(), selectedKeys.size())
                     : channel.label();
         };
         float delta = value - dragStartValue;
@@ -854,7 +1024,7 @@ public final class CameraGraphEditor {
     }
 
     private void interact(TimelineCommandHistory history, TimelineModel model, TimelineTrack track,
-                          TimelineCameraPathManager sampler, List<CameraKeyframe> keys,
+                          GraphSampler sampler, List<CameraKeyframe> keys,
                           List<CameraCurveChannels> activeChannels,
                           float x, float y, float w, float laneH, int samples) {
         float mouseX = ImGui.getMousePosX();
@@ -929,8 +1099,12 @@ public final class CameraGraphEditor {
                 selectedKeys.remove(target.key);
                 if (selectedKeys.isEmpty()) selectedChannel = null;
                 remove(history, model, track, target.key);
+                syncSelectionToModel(model);
+                clearSamplerCache();
             } else if (target == null) {
                 add(history, model, track, sampler, viewStart + (mouseX - x) / w * viewSpan);
+                syncSelectionToModel(model);
+                clearSamplerCache();
             }
             return;
         }
@@ -952,6 +1126,7 @@ public final class CameraGraphEditor {
             if (shiftHeld) {
                 if (selectedKeys.contains(target.key)) {
                     selectedKeys.remove(target.key);
+                    syncSelectionToModel(model);
                     return;
                 }
                 selectedKeys.add(target.key);
@@ -963,6 +1138,7 @@ public final class CameraGraphEditor {
             selectedKeys.clear();
             selectedKeys.add(target.key);
         }
+        syncSelectionToModel(model);
 
         selectedChannel = channel;
         drag = target.drag;
@@ -972,7 +1148,7 @@ public final class CameraGraphEditor {
         dragValue = target.value;
     }
 
-    private void finishMarqueeSelection(TimelineCameraPathManager sampler, List<CameraKeyframe> keys,
+    private void finishMarqueeSelection(TimelineModel model, GraphSampler sampler, List<CameraKeyframe> keys,
                                         List<CameraCurveChannels> activeChannels,
                                         float curveX, float curveY, float curveW, float laneH, int samples) {
         drag = Drag.NONE;
@@ -980,6 +1156,7 @@ public final class CameraGraphEditor {
             if (!marqueeAdditive) {
                 selectedKeys.clear();
                 selectedChannel = null;
+                syncSelectionToModel(model);
             }
             return;
         }
@@ -1016,6 +1193,7 @@ public final class CameraGraphEditor {
         if (hitChannel != null && selectedChannel == null) {
             selectedChannel = hitChannel;
         }
+        syncSelectionToModel(model);
     }
 
     private void commit(TimelineCommandHistory history, TimelineModel model) {
@@ -1099,19 +1277,65 @@ public final class CameraGraphEditor {
     }
 
     private void add(TimelineCommandHistory history, TimelineModel model, TimelineTrack track,
-                     TimelineCameraPathManager sampler, float time) {
+                     GraphSampler sampler, float time) {
         time = Math.max(0f, Math.min(model.getDuration(), time));
+        CustomPathClip path = track.findCustomPathClipAt(time);
+        boolean trackHasCustomClips = track.getCameraPathClips().stream().anyMatch(c -> c instanceof CustomPathClip);
+        if (path == null && trackHasCustomClips) {
+            // 现代工作流：轨道已有 Custom 片段时，在空档双击不静默创建孤立的轨道级自动化关键帧
+            return;
+        }
         CameraKeyframe key = new CameraKeyframe(String.format(Locale.ROOT, "KF %.2f", time), time);
         sampler.sample(time).ifPresent(sample -> {
             key.setPosition(new Vector3f((float) sample.position().x, (float) sample.position().y, (float) sample.position().z));
             key.setRotation(new Vector3f(sample.pitch(), sample.yaw(), sample.roll()));
             key.setFov(sample.fov());
         });
-        CustomPathClip path = track.findCustomPathClipAt(time);
         if (path != null) history.executeCommand(new AddCameraPathKeyframeCommand(model, path, key));
         else history.executeCommand(new AddAutomationKeyframeCommand(model, track, key));
         selectedKeys.clear();
         selectedKeys.add(key);
+    }
+
+    public static void removeBatch(TimelineCommandHistory history, TimelineModel model,
+                            TimelineTrack track, List<CameraKeyframe> keys) {
+        if (keys == null || keys.isEmpty()) return;
+        if (keys.size() == 1) {
+            remove(history, model, track, keys.getFirst());
+            return;
+        }
+        List<com.director.ui.timeline.commands.TimelineCommand> subCmds = new ArrayList<>(keys.size());
+        for (CameraKeyframe key : keys) {
+            CustomPathClip path = track.findCustomPathClipForKeyframe(key);
+            if (path != null) subCmds.add(new RemoveCameraPathKeyframeCommand(model, path, key));
+            else subCmds.add(new RemoveAutomationKeyframeCommand(model, track, key));
+        }
+        history.executeCommand(new com.director.ui.timeline.commands.BaseTimelineCommand(model, "camera_keyframes_deleted_batch") {
+            private final List<com.director.ui.timeline.commands.TimelineCommand> applied = new ArrayList<>();
+            @Override
+            protected void doExecute() {
+                applied.clear();
+                for (var cmd : subCmds) {
+                    if (cmd.executeResult() == com.director.ui.timeline.commands.TimelineCommand.Result.APPLIED) {
+                        applied.add(cmd);
+                    }
+                }
+                if (applied.isEmpty()) {
+                    setResult(com.director.ui.timeline.commands.TimelineCommand.Result.NO_CHANGE);
+                }
+            }
+            @Override
+            protected void doUndo() {
+                for (int i = applied.size() - 1; i >= 0; i--) {
+                    applied.get(i).undoResult();
+                }
+                applied.clear();
+            }
+            @Override
+            public String getDescription() {
+                return String.format(Locale.ROOT, "Delete %d camera keyframes", applied.size());
+            }
+        });
     }
 
     private static void remove(TimelineCommandHistory history, TimelineModel model, TimelineTrack track, CameraKeyframe key) {
@@ -1144,23 +1368,36 @@ public final class CameraGraphEditor {
     private record Target(CameraKeyframe key, Drag drag, float value) {}
     record Range(float min, float max) {}
 
-    private Range resolveRange(TimelineCameraPathManager sampler, List<CameraKeyframe> keys,
+    private Range resolveRange(GraphSampler sampler, List<CameraKeyframe> keys,
                                CameraCurveChannels channel, int rangeSamples) {
         Range manual = customRanges.get(channel);
         if (manual != null && Float.isFinite(manual.min) && Float.isFinite(manual.max) && manual.max - manual.min > 1e-5f) {
             return manual;
         }
-        return autoRange(sampler, keys, channel, rangeSamples);
+        if (Float.compare(cachedAutoRangeStart, viewStart) != 0 || Float.compare(cachedAutoRangeSpan, viewSpan) != 0) {
+            cachedAutoRanges.clear();
+            cachedAutoRangeStart = viewStart;
+            cachedAutoRangeSpan = viewSpan;
+        }
+        Range cached = cachedAutoRanges.get(channel);
+        if (cached != null) {
+            return cached;
+        }
+        Range computed = autoRange(sampler, keys, channel, rangeSamples);
+        cachedAutoRanges.put(channel, computed);
+        return computed;
     }
 
-    private Range autoRange(TimelineCameraPathManager sampler, List<CameraKeyframe> keys,
+    private Range autoRange(GraphSampler sampler, List<CameraKeyframe> keys,
                             CameraCurveChannels channel, int rangeSamples) {
         float min = Float.POSITIVE_INFINITY;
         float max = Float.NEGATIVE_INFINITY;
         float viewEnd = viewStart + viewSpan;
         int steps = Math.max(MIN_SAMPLES, rangeSamples);
         for (int i = 0; i <= steps; i++) {
-            float value = valueAt(sampler, channel, viewStart + viewSpan * i / steps);
+            float t = viewStart + viewSpan * i / steps;
+            if (!sampler.hasActiveCurveAt(t)) continue;
+            float value = valueAt(sampler, channel, t);
             min = Math.min(min, value);
             max = Math.max(max, value);
         }
@@ -1257,7 +1494,7 @@ public final class CameraGraphEditor {
         return (scaledA << 24) | (abgr & 0x00FFFFFF);
     }
 
-    private static float valueAt(TimelineCameraPathManager sampler, CameraCurveChannels channel, float time) {
+    private static float valueAt(GraphSampler sampler, CameraCurveChannels channel, float time) {
         return sampler.sample(time).map(channel::read).orElse(0f);
     }
 
@@ -1279,15 +1516,32 @@ public final class CameraGraphEditor {
         long rev = model.getActorEditContextRevision();
         if (rev == lastSyncedModelSelectionRev) return;
         lastSyncedModelSelectionRev = rev;
-        List<CameraKeyframe> modelSelected = new ArrayList<>();
+        selectedKeys.clear();
         for (Object item : model.getSelectedItems()) {
             if (item instanceof CameraKeyframe kf && trackKeys.contains(kf)) {
-                modelSelected.add(kf);
+                selectedKeys.add(kf);
             }
         }
-        if (!modelSelected.isEmpty()) {
-            selectedKeys.clear();
-            selectedKeys.addAll(modelSelected);
+        if (selectedKeys.isEmpty()) {
+            selectedChannel = null;
+        }
+    }
+
+    private void syncSelectionToModel(TimelineModel model) {
+        if (model == null) return;
+        model.clearSelection();
+        boolean first = true;
+        CameraKeyframe primary = null;
+        for (CameraKeyframe kf : selectedKeys) {
+            model.selectItem(kf, !first);
+            if (first) {
+                primary = kf;
+                first = false;
+            }
+        }
+        lastSyncedModelSelectionRev = model.getActorEditContextRevision();
+        if (com.director.core.DirectorServices.isInitialized()) {
+            com.director.core.DirectorServices.get().uiSelection().setCurrentSelection(primary);
         }
     }
 

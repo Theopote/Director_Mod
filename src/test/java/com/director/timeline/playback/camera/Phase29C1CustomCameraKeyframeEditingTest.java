@@ -415,4 +415,66 @@ class Phase29C1CustomCameraKeyframeEditingTest {
         System.out.printf("[Phase29C1] 5-keyframe Custom path 1000-sample avg = %.5f ms/sample%n", avgMs);
         assertTrue(avgMs < 2.0, "Sampling regressed unexpectedly: " + avgMs + " ms");
     }
+
+    @Test
+    void t14_graphSamplerIsolatesClipsRespectsFovOverrideAndLiveDragPreview() {
+        TimelineTrack camA = new TimelineTrack("CamA", TrackType.CAMERA);
+        CustomPathClip clip1 = new CustomPathClip("Shot1", 0f, 4f);
+        CameraKeyframe c1k0 = kf("C1K0", 0f, 0, 5, 0, 0, 0, 0, 70);
+        CameraKeyframe c1k1 = kf("C1K1", 4f, 10, 5, 0, 0, 0, 0, 70);
+        clip1.addKeyframe(c1k0);
+        clip1.addKeyframe(c1k1);
+        clip1.setFovOverride(42f);
+
+        CustomPathClip clip2 = new CustomPathClip("Shot2", 8f, 12f);
+        CameraKeyframe c2k0 = kf("C2K0", 8f, 50, 15, 0, 0, 0, 0, 85);
+        CameraKeyframe c2k1 = kf("C2K1", 12f, 60, 15, 0, 0, 0, 0, 85);
+        clip2.addKeyframe(c2k0);
+        clip2.addKeyframe(c2k1);
+
+        camA.addCameraPathClip(clip1);
+        camA.addCameraPathClip(clip2);
+
+        // No cross-clip curve in the [4, 8] gap; clip1 respects fovOverride=42°
+        var sampler = new com.director.ui.timeline.ui.CameraGraphEditor.GraphSampler(camA, null);
+        assertTrue(sampler.hasActiveCurveAt(2f));
+        assertFalse(sampler.hasActiveCurveAt(6f), "Gap between CustomPathClips must NOT draw a fake curve");
+        assertTrue(sampler.hasActiveCurveAt(10f));
+        assertEquals(42f, sampler.sample(2f).orElseThrow().fov(), 1e-3f);
+        assertEquals(85f, sampler.sample(10f).orElseThrow().fov(), 1e-3f);
+
+        // Live drag preview override deforms curve without mutating original keyframe
+        CameraKeyframe dragged = c1k1.copy();
+        dragged.setPosition(new Vector3f(40, 5, 0));
+        var previewSampler = new com.director.ui.timeline.ui.CameraGraphEditor.GraphSampler(
+                camA, java.util.Map.of(c1k1, dragged));
+        assertEquals(20.0, previewSampler.sample(2f).orElseThrow().position().x, 1e-2);
+        assertEquals(10.0, c1k1.getPosition().x, 1e-4, "Original keyframe must stay untouched during preview drag");
+    }
+
+    @Test
+    void t15_graphEditorBatchDeleteIsSingleAtomicUndoStep() {
+        TimelineModel model = newModel(20f);
+        TimelineTrack camA = new TimelineTrack("CamA", TrackType.CAMERA);
+        CustomPathClip clip = new CustomPathClip("Shot1", 0f, 10f);
+        CameraKeyframe k0 = kf("K0", 1f, 0, 5, 0, 0, 0, 0, 70);
+        CameraKeyframe k1 = kf("K1", 5f, 10, 5, 0, 0, 0, 0, 70);
+        CameraKeyframe k2 = kf("K2", 9f, 20, 5, 0, 0, 0, 0, 70);
+        clip.addKeyframe(k0);
+        clip.addKeyframe(k1);
+        clip.addKeyframe(k2);
+        camA.addCameraPathClip(clip);
+        model.addTrack(camA);
+        controller.init(model);
+
+        TimelineCommandHistory history = new TimelineCommandHistory();
+        com.director.ui.timeline.ui.CameraGraphEditor.removeBatch(history, model, camA, List.of(k0, k1, k2));
+        assertTrue(clip.getKeyframes().isEmpty());
+
+        // Single Undo restores all 3 keyframes atomically
+        assertTrue(history.canUndo());
+        history.undo();
+        assertEquals(3, clip.getKeyframes().size());
+        assertFalse(history.canUndo(), "Batch delete must only create 1 Undo entry");
+    }
 }
