@@ -169,4 +169,46 @@ class Phase29CameraStage1BoundaryTest {
         assertTrue(history.redo());
         assertEquals(java.util.List.of(5f), cam2.getCameraCutTimes());
     }
+
+    @Test
+    void recordedPathSimplifierReducesStraightAndLShapedTakesAndCommitsAtomically() {
+        // 1. Straight 100-frame take along +X -> simplifies down to exactly 2 keyframes
+        var straightFrames = new java.util.ArrayList<com.director.timeline.model.camera.path.RecordedPathClip.Frame>();
+        for (int i = 0; i <= 100; i++) {
+            float t = i * 0.05f;
+            straightFrames.add(new com.director.timeline.model.camera.path.RecordedPathClip.Frame(
+                    t, new net.minecraft.util.math.Vec3d(i * 0.2, 64.0, 0.0), 0f, 0f, 70f));
+        }
+        var straightTake = new com.director.timeline.model.camera.path.RecordedPathClip("Straight", 1f, straightFrames);
+        var simplifiedStraight = RecordedPathClipSimplifier.simplify(straightTake, 0.15, 3.0, "StraightKF").orElseThrow();
+        assertEquals(2, simplifiedStraight.getKeyframes().size(),
+                "Straight recorded take should simplify to 2 endpoint keyframes");
+        assertEquals(1f, simplifiedStraight.getStartTime(), 1e-4f);
+        assertEquals(6f, simplifiedStraight.getEndTime(), 1e-4f);
+
+        // 2. L-shaped 100-frame take (0..50 along +X, 50..100 along +Z) -> preserves corner while heavily reducing count
+        var lFrames = new java.util.ArrayList<com.director.timeline.model.camera.path.RecordedPathClip.Frame>();
+        for (int i = 0; i <= 100; i++) {
+            float t = i * 0.05f;
+            double x = i <= 50 ? i * 0.2 : 10.0;
+            double z = i <= 50 ? 0.0 : (i - 50) * 0.2;
+            lFrames.add(new com.director.timeline.model.camera.path.RecordedPathClip.Frame(
+                    t, new net.minecraft.util.math.Vec3d(x, 64.0, z), 0f, 0f, 70f));
+        }
+        var lTake = new com.director.timeline.model.camera.path.RecordedPathClip("Corner", 0f, lFrames);
+        var trackOpt = RecordedPathClipSimplifier.simplifyToTrack(cameraTrack, lTake, 0.15, 3.0, "CornerKF");
+        assertTrue(trackOpt.isPresent());
+        var simplifiedCorner = (CustomPathClip) trackOpt.get().getCameraPathClips().getFirst();
+        assertTrue(simplifiedCorner.getKeyframes().size() >= 3 && simplifiedCorner.getKeyframes().size() <= 6,
+                "L-shaped take must preserve corner and drop redundant collinear frames, got " + simplifiedCorner.getKeyframes().size());
+
+        // Atomic AddTrackCommand Undo/Redo
+        int tracksBefore = model.getAllTracks().size();
+        TimelineCommandBridge.execute(new com.director.ui.timeline.commands.AddTrackCommand(model, trackOpt.get()));
+        assertEquals(tracksBefore + 1, model.getAllTracks().size());
+        assertTrue(history.undo());
+        assertEquals(tracksBefore, model.getAllTracks().size());
+        assertTrue(history.redo());
+        assertEquals(tracksBefore + 1, model.getAllTracks().size());
+    }
 }

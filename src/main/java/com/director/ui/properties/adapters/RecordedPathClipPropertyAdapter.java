@@ -17,6 +17,7 @@ import imgui.type.ImBoolean;
 public final class RecordedPathClipPropertyAdapter implements IPropertyAdapter<RecordedPathClip> {
     private RecordedPathClip undoTarget;
     private CameraInspectorSupport.PathClipSnapshot undoBefore;
+    private final float[] simplifyTolerance = { (float) com.director.timeline.playback.camera.RecordedPathClipSimplifier.DEFAULT_POSITION_TOLERANCE };
 
     public Class<RecordedPathClip> getTargetType() { return RecordedPathClip.class; }
     public int getPriority() { return 80; }
@@ -110,6 +111,33 @@ public final class RecordedPathClipPropertyAdapter implements IPropertyAdapter<R
                     CameraPropertyAdapterI18n.tr("gui.director.camera.look_at_actor"), false)) {
                 if (CameraLookAtActorProperty.render(take)) {
                     committed = true;
+                }
+            }
+            Card.end();
+
+            if (Card.begin("camera.recorded.simplify",
+                    CameraPropertyAdapterI18n.tr("gui.director.camera.recorded.simplify_section"), false)) {
+                PropertyRow.field(CameraPropertyAdapterI18n.tr("gui.director.camera.recorded.simplify_tolerance"));
+                ImGui.sliderFloat("##take_simplify_tol", simplifyTolerance, 0.05f, 1.50f, "%.2f");
+                if (ImGui.button(Icons.KEYFRAME + " "
+                        + CameraPropertyAdapterI18n.tr("gui.director.camera.recorded.simplify_btn")
+                        + "##takeSimplifyBtn", -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
+                    var model = CameraInspectorSupport.findModel();
+                    if (model != null) {
+                        String newName = take.getName() + " · "
+                                + CameraPropertyAdapterI18n.tr("gui.director.camera.recorded.simplified_suffix");
+                        var bakedTrack = com.director.timeline.playback.camera.RecordedPathClipSimplifier
+                                .simplifyToTrack(ownerTrack, take, simplifyTolerance[0],
+                                        com.director.timeline.playback.camera.RecordedPathClipSimplifier.DEFAULT_ANGLE_TOLERANCE_DEG,
+                                        newName);
+                        if (bakedTrack.isPresent()) {
+                            com.director.ui.timeline.commands.TimelineCommandBridge.execute(
+                                    new com.director.ui.timeline.commands.AddTrackCommand(model, bakedTrack.get()));
+                        }
+                    }
+                }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip(CameraPropertyAdapterI18n.tr("gui.director.camera.recorded.simplify_tooltip"));
                 }
             }
             Card.end();
