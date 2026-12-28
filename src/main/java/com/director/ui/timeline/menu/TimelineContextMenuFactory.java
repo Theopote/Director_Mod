@@ -728,6 +728,10 @@ public class TimelineContextMenuFactory {
                         DirectorServices.get().uiSelection().selectTrack(track);
                         LOGGER.info("[TimelineContextMenuFactory] 打开摄像机属性: {}", track.getName());
                     })
+                    .item(tr("gui.director.camera.cut_at_playhead"), () -> {
+                        com.director.ui.properties.adapters.CameraTrackPropertyAdapter.addCut(
+                                model, track, model.getCurrentTime());
+                    })
                     .separator();
                 
                 if (isActiveTrack) {

@@ -1440,7 +1440,7 @@ public class TimelineRenderer {
                 
                 // ★ 渲染轨道级自动化关键帧（摄像机关键帧、天气关键帧等）
                 renderAutomationKeyframes(drawList, track, contentX, trackY, contentW);
-                if (track.getType() == TrackType.CAMERA && !track.getCameraCutTimes().isEmpty()) {
+                if (track.getType() == TrackType.CAMERA) {
                     renderCameraCuts(drawList, track, contentX, trackY, contentW);
                 }
                 
@@ -1476,19 +1476,48 @@ public class TimelineRenderer {
     private static final float PATH_CLIP_MIN_WIDTH_PX = 10f; // 太窄也要可点中
     
     private void renderCameraCuts(ImDrawList drawList, TimelineTrack track, float contentX, float y, float contentW) {
+        // Collect global cut schedule across all unmuted camera tracks so each track can show
+        // its exact active ownership bands in multi-camera timelines.
+        record CutEntry(float time, TimelineTrack owner) {}
+        java.util.List<CutEntry> allCuts = new java.util.ArrayList<>();
+        for (TimelineTrack t : model.getTracks()) {
+            if (t.getType() != TrackType.CAMERA || t.isMuted()) continue;
+            for (float ct : t.getCameraCutTimes()) {
+                allCuts.add(new CutEntry(ct, t));
+            }
+        }
+        if (allCuts.isEmpty()) return;
+        allCuts.sort(java.util.Comparator.comparingDouble(CutEntry::time));
+
         float right = contentX + contentW;
         float top = y + 2f;
         float bottom = y + TRACK_HEIGHT - 2f;
-        int color = TimelineColors.COLOR_SELECTED_BORDER;
+        int cutColor = TimelineColors.COLOR_SELECTED_BORDER;
+        int spanColor = TimelineColors.rgba(255, 200, 70, 195);
+        float maxTimelineEnd = Math.max(model.getDuration(), math.xToTime(right));
+
         drawList.pushClipRect(contentX, y, right, y + TRACK_HEIGHT, true);
+        // 1. Active ownership top band for segments where this track is the active camera cut
+        for (int i = 0; i < allCuts.size(); i++) {
+            CutEntry entry = allCuts.get(i);
+            if (entry.owner() != track) continue;
+            float segStart = entry.time();
+            float segEnd = (i + 1 < allCuts.size()) ? allCuts.get(i + 1).time() : maxTimelineEnd;
+            if (segEnd <= segStart) continue;
+            float x0 = Math.max(contentX, math.timeToX(segStart));
+            float x1 = Math.min(right, math.timeToX(segEnd));
+            if (x1 > x0) {
+                drawList.addRectFilled(x0, y + 1f, x1, y + 4f, spanColor);
+            }
+        }
+        // 2. Cut vertical marker + flag triangle
         for (float time : track.getCameraCutTimes()) {
             float x = math.timeToX(time);
-            if (x < contentX) continue;
-            if (x > right) break;
-            drawList.addLine(x, top, x, bottom, color);
-            drawList.addTriangleFilled(x - 4f, top, x + 4f, top, x, top + 6f, color);
+            if (x < contentX || x > right) continue;
+            drawList.addLine(x, top, x, bottom, cutColor, 1.5f);
+            drawList.addTriangleFilled(x - 4f, top, x + 4f, top, x, top + 6f, cutColor);
             if (ImGui.isMouseHoveringRect(Math.max(contentX, x - 5f), top,
-                    Math.min(right, x + 5f), top + 8f)) {
+                    Math.min(right, x + 5f), top + 9f)) {
                 String seconds = String.format(java.util.Locale.ROOT, "%.3f", time);
                 ImGui.setTooltip(com.director.i18n.DirectorI18n.translate(
                         "gui.director.camera.cut_marker", track.getName(), seconds));

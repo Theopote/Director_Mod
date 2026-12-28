@@ -100,6 +100,7 @@ public final class RecordedPathClip extends CameraPathClip {
         copy.setEndTime(getEndTime());
         copy.setEnabled(isEnabled());
         copy.setLookAtActorId(getLookAtActorId());
+        if (getLookAtGroupId() != null) copy.setLookAtGroupId(getLookAtGroupId());
         copy.setFollowActorMovement(isFollowActorMovement());
         copy.trim(in, out);
         copy.reverse = reverse;

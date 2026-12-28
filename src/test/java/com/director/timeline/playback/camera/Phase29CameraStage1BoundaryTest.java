@@ -113,4 +113,60 @@ class Phase29CameraStage1BoundaryTest {
         var rolled = CameraPathRenderer.computeFrustumCorners(origin, 0f, 0f, 90f, 90f, 1.0f, 1.0);
         assertEquals(0.0, Math.abs(rolled.topApex().y - 64.0), 1e-4, "90-degree roll tilts up-vector horizontal");
     }
+
+    @Test
+    void cameraPathClipTracksActorGroupCentroidAndSurvivesCopy() {
+        var registry = new com.director.actor.ActorRegistry();
+        com.director.actor.ActorRegistryManager.setRegistry(registry);
+        try {
+            var a1 = registry.createActor("Left", com.director.actor.ActorType.PLAYER);
+            var a2 = registry.createActor("Right", com.director.actor.ActorType.PLAYER);
+            var group = registry.createGroup("Squad");
+            group.addActor(a1.getActorId());
+            group.addActor(a2.getActorId());
+
+            CustomPathClip clip = new CustomPathClip("GroupShot", 0f, 10f);
+            var kf1 = new com.director.timeline.model.camera.CameraKeyframe("K1", 0f);
+            kf1.setPosition(new org.joml.Vector3f(0f, 64f, 0f));
+            kf1.setRotation(new org.joml.Vector3f(0f, 90f, 0f)); // initially looking West
+            var kf2 = new com.director.timeline.model.camera.CameraKeyframe("K2", 10f);
+            kf2.setPosition(new org.joml.Vector3f(0f, 64f, 0f));
+            kf2.setRotation(new org.joml.Vector3f(0f, 90f, 0f));
+            clip.addKeyframe(kf1);
+            clip.addKeyframe(kf2);
+            clip.setLookAtGroupId(group.getGroupId());
+            assertNull(clip.getLookAtActorId());
+            assertEquals(group.getGroupId(), clip.copy().getLookAtGroupId());
+
+            cameraTrack.addCameraPathClip(clip);
+            var positions = java.util.Map.of(
+                    a1.getActorId(), new net.minecraft.util.math.Vec3d(-4.0, 64.0, 10.0),
+                    a2.getActorId(), new net.minecraft.util.math.Vec3d(4.0, 64.0, 10.0)
+            );
+            var sampler = new CameraTrackSampler(() -> 70.0, (id, t) -> positions.get(id));
+            sampler.setCameraTrack(cameraTrack);
+            var sample = sampler.sample(5.0f).orElseThrow();
+            // Centroid is (0, 64, 10), directly South (+Z) from (0, 64, 0) -> yaw=0, pitch=0
+            assertEquals(0f, sample.yaw(), 0.2f, "Camera must aim at group 3D centroid");
+            assertEquals(0f, sample.pitch(), 0.2f);
+        } finally {
+            com.director.actor.ActorRegistryManager.setRegistry(null);
+        }
+    }
+
+    @Test
+    void quickCameraCutHelperIsAtomicAndUndoableAcrossMultipleCameraTracks() {
+        TimelineTrack cam2 = new TimelineTrack("Camera 2", TrackType.CAMERA);
+        model.addTrack(cam2);
+
+        com.director.ui.properties.adapters.CameraTrackPropertyAdapter.addCut(model, cameraTrack, 0f);
+        com.director.ui.properties.adapters.CameraTrackPropertyAdapter.addCut(model, cam2, 5f);
+        assertEquals(java.util.List.of(0f), cameraTrack.getCameraCutTimes());
+        assertEquals(java.util.List.of(5f), cam2.getCameraCutTimes());
+
+        assertTrue(history.undo());
+        assertTrue(cam2.getCameraCutTimes().isEmpty());
+        assertTrue(history.redo());
+        assertEquals(java.util.List.of(5f), cam2.getCameraCutTimes());
+    }
 }

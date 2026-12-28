@@ -185,6 +185,7 @@ public final class FollowPathClip extends CameraPathClip {
         var copy = new FollowPathClip(getName(), getStartTime(), getEndTime());
         copy.setEnabled(isEnabled());
         copy.setLookAtActorId(getLookAtActorId());
+        if (getLookAtGroupId() != null) copy.setLookAtGroupId(getLookAtGroupId());
         copy.setFollowActorMovement(isFollowActorMovement());
         copy.positionBone = positionBone;
         copy.aimBone = aimBone;

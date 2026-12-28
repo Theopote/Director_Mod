@@ -576,6 +576,7 @@ public class OrbitPathClip extends CameraPathClip {
         }
         copy.setEnabled(isEnabled());
         copy.setLookAtActorId(getLookAtActorId());
+        if (getLookAtGroupId() != null) copy.setLookAtGroupId(getLookAtGroupId());
         copy.setFollowActorMovement(isFollowActorMovement());
         return copy;
     }

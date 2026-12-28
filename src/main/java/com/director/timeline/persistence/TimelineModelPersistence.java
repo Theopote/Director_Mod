@@ -581,6 +581,7 @@ public class TimelineModelPersistence {
         public java.util.Map<Float, Vec3DTO> offsetKeys;
         public Float turns, degreesPerSecond, endRadius;
         public String lookAtActorId;
+        public String lookAtGroupId;
         public boolean followActorMovement;
         public String type; // CameraPathType.name() (ORBIT, DOLLY, CRANE, etc.)
         public String name;
@@ -988,6 +989,8 @@ public class TimelineModelPersistence {
                 pathClipDTO.followActorMovement = pathClip.isFollowActorMovement();
                 if (pathClip.getLookAtActorId() != null)
                     pathClipDTO.lookAtActorId = pathClip.getLookAtActorId().toString();
+                if (pathClip.getLookAtGroupId() != null)
+                    pathClipDTO.lookAtGroupId = pathClip.getLookAtGroupId().toString();
                 
                 // 根据类型保存特定参数
                 switch (pathClip) {
@@ -1760,6 +1763,10 @@ public class TimelineModelPersistence {
                             pathClip.setFollowActorMovement(pathClipDTO.followActorMovement);
                             pathClip.setLookAtActorId(ParseUtils.uuidOrNull(pathClipDTO.lookAtActorId,
                                     "CameraPathClip.lookAtActorId"));
+                            if (pathClipDTO.lookAtGroupId != null && !pathClipDTO.lookAtGroupId.isBlank()) {
+                                pathClip.setLookAtGroupId(ParseUtils.uuidOrNull(pathClipDTO.lookAtGroupId,
+                                        "CameraPathClip.lookAtGroupId"));
+                            }
                             restoredTrack.addCameraPathClip(pathClip);
                         }
                     } catch (RuntimeException e) {

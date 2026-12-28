@@ -221,8 +221,10 @@ public class CameraTrackPropertyAdapter implements IPropertyAdapter<TimelineTrac
         Card.end();
     }
 
-    private void addCut(TimelineModel model, TimelineTrack target, float time) {
-        if (!Float.isFinite(time) || time < 0
+    public static void addCut(TimelineModel model, TimelineTrack target, float time) {
+        if (model == null || target == null || target.isLocked()
+                || model.isPlaying() || model.isScrubbing()
+                || !Float.isFinite(time) || time < 0
                 || target.getCameraCutTimes().stream().anyMatch(t -> Math.abs(t - time) < 1e-3f)) return;
         var before = new LinkedHashMap<TimelineTrack, List<Float>>();
         var after = new LinkedHashMap<TimelineTrack, List<Float>>();

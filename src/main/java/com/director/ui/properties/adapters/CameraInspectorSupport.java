@@ -158,6 +158,7 @@ final class CameraInspectorSupport {
         private final float startTime;
         private final float endTime;
         private final UUID lookAtActorId;
+        private final UUID lookAtGroupId;
         private final boolean followActorMovement;
 
         // Custom
@@ -222,6 +223,7 @@ final class CameraInspectorSupport {
             this.startTime = clip.getStartTime();
             this.endTime = clip.getEndTime();
             this.lookAtActorId = clip.getLookAtActorId();
+            this.lookAtGroupId = clip.getLookAtGroupId();
             this.followActorMovement = clip.isFollowActorMovement();
 
             if (clip instanceof CustomPathClip custom) {
@@ -292,6 +294,8 @@ final class CameraInspectorSupport {
             clip.setStartTime(startTime);
             clip.setEndTime(endTime);
             clip.setLookAtActorId(lookAtActorId);
+            if (lookAtGroupId != null) clip.setLookAtGroupId(lookAtGroupId);
+            else if (lookAtActorId == null) clip.setLookAtGroupId(null);
             clip.setFollowActorMovement(followActorMovement);
 
             if (clip instanceof CustomPathClip custom && customKeyframeTimes != null) {

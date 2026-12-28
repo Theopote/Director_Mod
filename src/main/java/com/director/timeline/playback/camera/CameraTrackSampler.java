@@ -688,17 +688,44 @@ public final class CameraTrackSampler {
         } finally { resolving.remove(enteringClip); }
     }
 
+    /**
+     * Resolves the world-space eye target for {@code clip} at {@code time}:
+     * supports both single-actor targeting ({@link CameraPathClip#getLookAtActorId()})
+     * and ActorGroup centroid targeting ({@link CameraPathClip#getLookAtGroupId()}).
+     */
+    private Vec3d resolveTargetEyeAt(CameraPathClip clip, float time) {
+        if (clip.getLookAtGroupId() != null) {
+            var groupOpt = com.director.actor.ActorRegistryManager.getInstance().getGroup(clip.getLookAtGroupId());
+            if (groupOpt.isEmpty()) return null;
+            double sx = 0, sy = 0, sz = 0;
+            int count = 0;
+            for (UUID memberId : groupOpt.get().getActorIds()) {
+                Vec3d p = actorEyeAt.apply(memberId, time);
+                if (p != null && Double.isFinite(p.lengthSquared())) {
+                    sx += p.x;
+                    sy += p.y;
+                    sz += p.z;
+                    count++;
+                }
+            }
+            return count > 0 ? new Vec3d(sx / count, sy / count, sz / count) : null;
+        }
+        if (clip.getLookAtActorId() != null) {
+            return actorEyeAt.apply(clip.getLookAtActorId(), time);
+        }
+        return null;
+    }
+
     private CameraSample applyActorFraming(CameraPathClip clip, CameraSample sample, float time) {
         if (clip == null || clip instanceof com.director.timeline.model.camera.path.FollowPathClip
-                || clip.getLookAtActorId() == null) return sample;
-        var actor = clip.getLookAtActorId();
-        var eye = actorEyeAt.apply(actor, time);
+                || !clip.hasLookAtTarget()) return sample;
+        var eye = resolveTargetEyeAt(clip, time);
         if (eye == null || !Double.isFinite(eye.lengthSquared())) return sample;
         var position = sample.position();
         if (clip instanceof com.director.timeline.model.camera.path.OrbitPathClip orbit && orbit.centerOnActor) {
             position = position.subtract(orbit.getCenter()).add(eye);
         } else if (clip.isFollowActorMovement() && time != clip.getStartTime()) {
-            var anchor = actorEyeAt.apply(actor, clip.getStartTime());
+            var anchor = resolveTargetEyeAt(clip, clip.getStartTime());
             if (anchor != null && Double.isFinite(anchor.lengthSquared())) {
                 position = position.add(eye.subtract(anchor));
             }

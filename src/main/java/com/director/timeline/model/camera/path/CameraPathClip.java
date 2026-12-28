@@ -41,6 +41,7 @@ public abstract class CameraPathClip implements TimelineSelectable {
     private float endTime;
     private boolean enabled = true;
     private UUID lookAtActorId;
+    private UUID lookAtGroupId;
     private boolean followActorMovement;
     private transient Runnable timeChangeListener;
 
@@ -68,7 +69,25 @@ public abstract class CameraPathClip implements TimelineSelectable {
     }
 
     public void setLookAtActorId(UUID actorId) {
-        lookAtActorId = actorId;
+        this.lookAtActorId = actorId;
+        if (actorId != null) {
+            this.lookAtGroupId = null;
+        }
+    }
+
+    public UUID getLookAtGroupId() {
+        return lookAtGroupId;
+    }
+
+    public void setLookAtGroupId(UUID groupId) {
+        this.lookAtGroupId = groupId;
+        if (groupId != null) {
+            this.lookAtActorId = null;
+        }
+    }
+
+    public boolean hasLookAtTarget() {
+        return lookAtActorId != null || lookAtGroupId != null;
     }
     
     public CameraPathClip(String name, float startTime, float endTime) {
