@@ -138,13 +138,20 @@ public final class PointLightController {
             var ray=DirectorInputSystem.computeImGuiRay();
             if (ray==null) return;
             var activeClipIds = new java.util.HashSet<java.util.UUID>();
-            for (var activeClip : LightTimelineSampler.activeClips(owner, owner.getCurrentTime())) {
+            float currentTime = owner.getCurrentTime();
+            for (var activeClip : LightTimelineSampler.activeClips(owner, currentTime)) {
                 activeClipIds.add(activeClip.lightId());
             }
+            Object selPayload = com.director.core.DirectorServices.isInitialized()
+                    ? com.director.core.DirectorServices.get().uiSelection().getSelectionPayload() : null;
+            var selIds = PointLightEditor.selectedIds(owner);
             PointLight nearest=null;int nearestAnchor=-1; double distance=Double.POSITIVE_INFINITY;
             for (PointLight asset:owner.getPointLights()) {
-                if (!PointLightMarkerRenderer.shouldRenderLightMarker(asset, light, activeClipIds)) continue;
-                PointLight candidate=light!=null && light.id().equals(asset.id())?light:asset;
+                boolean isSel = selIds.contains(asset.id()) || (light != null && light.id().equals(asset.id()));
+                if (!isSel && !PointLightMarkerRenderer.shouldRenderLightMarker(asset, light, activeClipIds)) continue;
+                if (asset.rig().actorId() != null) continue;
+                PointLight candidate = LightEditContext.resolveEffectiveLight(owner, asset.id(), selPayload, currentTime);
+                if (candidate == null) continue;
                 var points=candidate.type()==LightType.LINE?LightGeometry.vertices(candidate):List.of(new LightPoint(candidate.x(),candidate.y(),candidate.z()));
                 for(int i=0;i<points.size();i++) {
                     var vertex=points.get(i);Vec3d p=new Vec3d(vertex.x(),vertex.y(),vertex.z());
@@ -160,7 +167,7 @@ public final class PointLightController {
                 if(!(payload instanceof LightKeyframe key && key.value().id().equals(nearest.id()))) select(nearest);
                 anchorIndex=nearestAnchor;attach(nearest);
             }
-            else { stop();com.director.core.DirectorServices.get().uiSelection().clearSelection(); }
+            else { stop(); PointLightEditor.clearMultiSelection(); com.director.core.DirectorServices.get().uiSelection().clearSelection(); }
         }
     }
     private void attach(PointLight light) {
@@ -198,28 +205,32 @@ public final class PointLightController {
         }
         PointLight selected = PointLightEditor.selected();
         if (selected == null) return false;
-        // Auto-keying: if this light has an active animated clip at playhead, drag creates/updates a keyframe at playhead
+        if (LightEditContext.isLightGroupLocked(owner, selected)) return false;
+
+        // LT-02 / LT-03: Unambiguous auto-keying target resolution when animated clips exist
         float time = owner.getCurrentTime();
-        for (var activeClip : LightTimelineSampler.activeClips(owner, time)) {
-            if (activeClip.lightId().equals(selected.id()) && !activeClip.getClipKeyframes().isEmpty()) {
-                var track = owner.findTrackForClip(activeClip);
-                if (track == null || track.isLocked()) return false;
-                var existing = activeClip.findKeyframeAt(time, 1e-4f);
-                if (existing instanceof LightKeyframe lk) {
-                    dragKey = lk;
-                    dragClip = activeClip;
-                    dragBefore = lk.value();
-                } else {
-                    PointLight sampled = activeClip.sample(selected, time).withRig(selected.rig()).inGroup(selected.group());
-                    LightKeyframe created = new LightKeyframe(time, sampled);
-                    activeClip.addKeyframe(created);
-                    dragKey = created;
-                    dragClip = activeClip;
-                    dragCreatedKey = true;
-                    dragBefore = sampled;
-                }
-                return true;
+        var resolution = LightEditContext.resolveAutoKeyTarget(owner, selected.id(), payload, time);
+        if (resolution.status() == LightEditContext.AutoKeyStatus.AMBIGUOUS
+                || resolution.status() == LightEditContext.AutoKeyStatus.LOCKED) {
+            return false;
+        }
+        if (resolution.status() == LightEditContext.AutoKeyStatus.TARGET) {
+            LightTimelineClip activeClip = resolution.clip();
+            var existing = activeClip.findKeyframeAt(time, 1e-4f);
+            if (existing instanceof LightKeyframe lk) {
+                dragKey = lk;
+                dragClip = activeClip;
+                dragBefore = lk.value();
+            } else {
+                PointLight sampled = activeClip.sample(selected, time).withRig(selected.rig()).inGroup(selected.group());
+                LightKeyframe created = new LightKeyframe(time, sampled);
+                activeClip.addKeyframe(created);
+                dragKey = created;
+                dragClip = activeClip;
+                dragCreatedKey = true;
+                dragBefore = sampled;
             }
+            return true;
         }
         dragBefore = selected;
         return true;
@@ -251,8 +262,18 @@ public final class PointLightController {
                     if (!before.equals(after)) {
                         com.director.ui.timeline.commands.TimelineCommandBridge.execute(
                                 new com.director.ui.timeline.commands.StateChangeCommand(model, "Auto-key move light",
-                                        () -> { clip.removeKeyframe(key.getId()); PointLightRuntime.invalidateLogicCache(); PointLightRuntime.update(model); },
-                                        () -> { key.setValue(after); clip.addKeyframe(key); PointLightRuntime.invalidateLogicCache(); PointLightRuntime.update(model); }));
+                                        () -> {
+                                            clip.removeKeyframe(key.getId());
+                                            PointLightParameterEditing.clearStaleKeyframeSelection(key);
+                                            PointLightRuntime.invalidateLogicCache();
+                                            PointLightRuntime.update(model);
+                                        },
+                                        () -> {
+                                            key.setValue(after);
+                                            clip.addKeyframe(key);
+                                            PointLightRuntime.invalidateLogicCache();
+                                            PointLightRuntime.update(model);
+                                        }));
                         model.selectItem(key, false);
                         com.director.core.DirectorServices.get().uiSelection().setSelection(com.director.ui.selection.SelectionType.KEYFRAME, key);
                     } else {
@@ -289,15 +310,11 @@ public final class PointLightController {
         }
     }
     private Vec3d targetPosition(PointLight light) {
-        if (dragBefore == null && owner != null
-                && !(com.director.core.DirectorServices.get().uiSelection().getSelectionPayload() instanceof LightKeyframe)) {
-            float time = owner.getCurrentTime();
-            for (var activeClip : LightTimelineSampler.activeClips(owner, time)) {
-                if (activeClip.lightId().equals(light.id()) && !activeClip.getClipKeyframes().isEmpty()) {
-                    light = activeClip.sample(light, time);
-                    break;
-                }
-            }
+        if (dragBefore == null && owner != null) {
+            Object payload = com.director.core.DirectorServices.isInitialized()
+                    ? com.director.core.DirectorServices.get().uiSelection().getSelectionPayload() : null;
+            PointLight effective = LightEditContext.resolveEffectiveLight(owner, light.id(), payload, owner.getCurrentTime());
+            if (effective != null) light = effective;
         }
         if(anchorIndex>=0 && light.type()==LightType.LINE && anchorIndex<light.anchors().size()) {
             var p=light.anchors().get(anchorIndex);return new Vec3d(light.x()+p.x(),light.y()+p.y(),light.z()+p.z());
@@ -306,14 +323,19 @@ public final class PointLightController {
     }
     private void tryAimAtCursor(PointLight selected) {
         if (selected == null || owner == null) return;
+        if (LightEditContext.isLightGroupLocked(owner, selected)) return;
         var hit = DirectorInputSystem.raycastFromImGui();
         if (hit == null || hit.getType() != HitResult.Type.BLOCK) return;
-        Vec3d lightPos = position(selected);
-        float[] yawPitch = PointLightMarkerRenderer.computeAimYawPitch(lightPos, hit.getPos());
-        if (yawPitch == null) return;
-        PointLight aimed = selected.area(selected.width(), selected.height(), yawPitch[0], yawPitch[1]);
 
         var payload = com.director.core.DirectorServices.get().uiSelection().getSelectionPayload();
+        float time = owner.getCurrentTime();
+        PointLight effective = LightEditContext.resolveEffectiveLight(owner, selected.id(), payload, time);
+        if (effective == null) return;
+        float[] yawPitch = PointLightMarkerRenderer.computeAimYawPitch(position(effective), hit.getPos());
+        if (yawPitch == null) return;
+        PointLight aimed = effective.area(effective.width(), effective.height(), yawPitch[0], yawPitch[1]);
+        if (aimed.equals(effective)) return;
+
         if (payload instanceof LightKeyframe lk) {
             for (var track : owner.getTracks()) for (var clip : track.getClips()) {
                 if (clip instanceof LightTimelineClip lc && lc.getClipKeyframes().contains(lk) && !track.isLocked()) {
@@ -324,22 +346,17 @@ public final class PointLightController {
             }
             return;
         }
-        float time = owner.getCurrentTime();
-        for (var activeClip : LightTimelineSampler.activeClips(owner, time)) {
-            if (activeClip.lightId().equals(selected.id()) && !activeClip.getClipKeyframes().isEmpty()) {
-                var track = owner.findTrackForClip(activeClip);
-                if (track != null && !track.isLocked()) {
-                    PointLight live = activeClip.sample(selected, time).withRig(selected.rig()).inGroup(selected.group());
-                    float[] yp = PointLightMarkerRenderer.computeAimYawPitch(position(live), hit.getPos());
-                    if (yp == null) return;
-                    PointLight next = live.area(live.width(), live.height(), yp[0], yp[1]);
-                    PointLightParameterEditing.previewAutoKey(owner, track, activeClip, time, next);
-                    PointLightParameterEditing.finish();
-                }
-                return;
-            }
+        var resolution = LightEditContext.resolveAutoKeyTarget(owner, selected.id(), payload, time);
+        if (resolution.status() == LightEditContext.AutoKeyStatus.AMBIGUOUS
+                || resolution.status() == LightEditContext.AutoKeyStatus.LOCKED) {
+            return;
         }
-        PointLightEditor.change(owner, selected, aimed);
+        if (resolution.status() == LightEditContext.AutoKeyStatus.TARGET) {
+            PointLightParameterEditing.previewAutoKey(owner, resolution.track(), resolution.clip(), time, aimed);
+            PointLightParameterEditing.finish();
+            return;
+        }
+        PointLightEditor.change(owner, selected, selected.area(selected.width(), selected.height(), yawPitch[0], yawPitch[1]));
     }
 
     private void tryPlaceAtCursor() {

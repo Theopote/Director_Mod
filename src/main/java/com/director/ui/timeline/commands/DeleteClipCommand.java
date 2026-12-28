@@ -103,8 +103,11 @@ public class DeleteClipCommand extends BaseTimelineCommand {
             } else {
                 clipList.remove(removedIndex);
             }
-            if(clip instanceof com.director.lighting.LightTimelineClip light)
-                removedLights=com.director.lighting.LightLifecycle.removeUnreferenced(model,List.of(light.lightId()));
+            // Phase 2.10-B: Deleting a timeline light clip removes only the schedule, never the project light object.
+            if (clip instanceof com.director.lighting.LightTimelineClip) {
+                com.director.lighting.PointLightRuntime.invalidateLogicCache();
+                com.director.lighting.PointLightRuntime.update(model);
+            }
             // Clip deletion removes animation data, not the project actor instance.
             LOGGER.debug("[Timeline] 删除片段，索引: {}", removedIndex);
             applied = true;

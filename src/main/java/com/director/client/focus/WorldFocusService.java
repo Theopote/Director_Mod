@@ -257,6 +257,49 @@ public final class WorldFocusService {
         return focusPath(model, path, null);
     }
 
+    /**
+     * 在世界中定位灯光对象（45° 自动取景，不修改拍摄摄像机与工程状态）。
+     */
+    public FocusResult focusLight(TimelineModel model, com.director.lighting.PointLight light) {
+        if (environment.isExporting()) {
+            return failAndNotify("视频导出中，无法执行世界定位", null);
+        }
+        if (light == null) {
+            return failAndNotify("未选择有效的灯光，无法定位", null);
+        }
+        if (model != null && model.isPlaying()) {
+            return failAndNotify("时间线正在播放，请暂停后再定位", null);
+        }
+        if (environment.isShootingCameraPreviewActive()) {
+            return failAndNotify("当前正在预览拍摄镜头，请切换回编辑视角后再定位", null);
+        }
+        if (!environment.isDirectorActive() || !environment.isWorldAvailable()) {
+            return failAndNotify("当前世界不可用，无法执行定位", null);
+        }
+        if (environment.isPlayerInVehicle()) {
+            return failAndNotify("正在乘坐载具，无法执行世界定位", null);
+        }
+        var verts = com.director.lighting.LightGeometry.vertices(light);
+        double minX = light.x(), minY = light.y(), minZ = light.z();
+        double maxX = light.x(), maxY = light.y(), maxZ = light.z();
+        for (var v : verts) {
+            minX = Math.min(minX, v.x()); minY = Math.min(minY, v.y()); minZ = Math.min(minZ, v.z());
+            maxX = Math.max(maxX, v.x()); maxY = Math.max(maxY, v.y()); maxZ = Math.max(maxZ, v.z());
+        }
+        double pad = 0.75;
+        Box bounds = new Box(minX - pad, minY - pad, minZ - pad, maxX + pad, maxY + pad, maxZ + pad);
+        WorldFocusTarget target = new WorldFocusTarget(
+                WorldFocusTarget.ObjectType.ACTOR,
+                light.id(),
+                light.name(),
+                environment.currentDimension(),
+                bounds.getCenter(),
+                bounds,
+                null,
+                0f);
+        return focusResolvedTarget(model, target, null);
+    }
+
     public FocusResult focusPath(TimelineModel model,
                                  com.director.actor.path.ActorPathDefinition path,
                                  Consumer<FocusResult> completionListener) {

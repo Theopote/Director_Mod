@@ -1,22 +1,23 @@
 package com.director.ui.panels;
 
+import com.director.client.focus.WorldFocusService;
 import com.director.export.video.VideoExportManager;
 import com.director.i18n.DirectorI18n;
-import com.director.lighting.LightType;
-import com.director.lighting.PointLight;
+import com.director.lighting.*;
 import com.director.timeline.model.TimelineModel;
 import com.director.ui.PanelId;
 import com.director.ui.PanelWindows;
+import com.director.ui.lighting.LightEffectControls;
 import com.director.ui.lighting.PointLightController;
 import com.director.ui.lighting.PointLightEditor;
 import com.director.ui.lighting.PointLightParameterEditing;
 import com.director.ui.lighting.StaggerLightCommand;
-import com.director.ui.timeline.commands.TimelineCommandBridge;
-import com.director.ui.timeline.commands.StateChangeCommand;
-import com.director.ui.lighting.LightEffectControls;
 import com.director.ui.properties.Card;
 import com.director.ui.properties.PropertyRow;
-import com.director.lighting.*;
+import com.director.ui.theme.Icons;
+import com.director.ui.theme.UITheme;
+import com.director.ui.timeline.commands.StateChangeCommand;
+import com.director.ui.timeline.commands.TimelineCommandBridge;
 import imgui.ImGui;
 import imgui.flag.ImGuiTreeNodeFlags;
 import imgui.type.ImBoolean;
@@ -24,7 +25,7 @@ import imgui.type.ImInt;
 import imgui.type.ImString;
 
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -32,216 +33,536 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 
+/**
+ * Phase 2.10-B: Compact lighting object & group management panel with
+ * Ctrl/Shift multi-selection, inline rename, world locate, group lock, and context menus.
+ */
 public final class LightsPanel extends AbstractPanel {
-    private final Set<UUID> checked = new HashSet<>();
-    private final ImString groupName = new ImString(256);
+    private final ImString groupName = new ImString(128);
     private final ImInt order = new ImInt();
     private final ImInt seed = new ImInt();
     private final ImBoolean smooth = new ImBoolean(true);
     private final float[] duration = {3};
     private TimelineModel owner;
     private long revision;
-    private final ImString search=new ImString(256);
-    private final ImBoolean groupEnabled=new ImBoolean(true);
-    private final float[] groupGain={1};
+    private final ImString search = new ImString(256);
+
+    // Inline rename state (editor-only, zero Dirty until committed)
+    private UUID renamingLightId;
+    private String renamingGroupName;
+    private final ImString renameBuffer = new ImString(128);
+    private boolean focusRenameInput;
+
+    // Delete confirmation state
+    private UUID confirmDeleteLightId;
+    private boolean confirmBatchDelete;
+
+    // Live group controls state
+    private final ImBoolean groupEnabled = new ImBoolean(true);
+    private final float[] groupGain = {1};
     private LightGroup groupSource;
     private String editedGroup;
-    private UUID confirmDeleteLightId;
-    private LightEffectControls groupEffects=new LightEffectControls();
+    private LightGroup groupDragBefore;
+    private LightEffectControls groupEffects = new LightEffectControls();
 
     public LightsPanel() { setVisible(false); }
     @Override public String getPanelName() { return PanelId.LIGHTS; }
     @Override public String getWindowName() { return PanelWindows.lights(); }
     @Override public int getPriority() { return 146; }
-    @Override protected void onContentUnavailable() {
+
+    @Override
+    protected void onContentUnavailable() {
         PointLightController.get().stop();
+        PointLightEditor.clearMultiSelection();
         owner = null;
-        checked.clear();
+        renamingLightId = null;
+        renamingGroupName = null;
+        confirmDeleteLightId = null;
+        confirmBatchDelete = false;
+        groupDragBefore = null;
     }
 
-    @Override protected void doRender() {
+    @Override
+    protected void doRender() {
         var model = PointLightEditor.model();
         if (model == null) return;
         if (owner != model || revision != model.getActorEditContextRevision()) {
             owner = model;
             revision = model.getActorEditContextRevision();
-            checked.clear();
+            PointLightEditor.clearMultiSelection();
             groupName.set("");
-            groupSource=null;
+            groupSource = null;
+            groupDragBefore = null;
+            renamingLightId = null;
+            renamingGroupName = null;
+            confirmDeleteLightId = null;
+            confirmBatchDelete = false;
         }
-        checked.removeIf(id -> model.getPointLight(id) == null);
+
         var controller = PointLightController.get();
         boolean exporting = VideoExportManager.getInstance().isExporting();
         if (exporting) {
             com.director.ui.feedback.InlineNotice.drawReason("视频导出进行中，当前不可编辑");
         }
         ImGui.beginDisabled(exporting);
+
+        // Top creation toolbar (Point / Line / Area)
         float topSpx = ImGui.getStyle().getItemSpacing().x;
-        float topBtnW = Math.max(com.director.ui.theme.UITheme.scaled(48f), (ImGui.getContentRegionAvailX() - topSpx * 2f) / 3f);
-        float topBtnH = com.director.ui.theme.UITheme.Spacing.BUTTON_HEIGHT;
+        float topBtnW = Math.max(UITheme.scaled(48f), (ImGui.getContentRegionAvailX() - topSpx * 2f) / 3f);
+        float topBtnH = UITheme.Spacing.BUTTON_HEIGHT;
         if (ImGui.button(tr("place") + "##light_place_point", topBtnW, topBtnH)) controller.startPlacement(LightType.POINT);
         ImGui.sameLine();
         if (ImGui.button(tr("place_line") + "##light_place_line", topBtnW, topBtnH)) controller.startPlacement(LightType.LINE);
         ImGui.sameLine();
         if (ImGui.button(tr("place_area") + "##light_place_area", topBtnW, topBtnH)) controller.startPlacement(LightType.AREA);
         if (controller.isActive()) {
-            ImGui.textWrapped(tr(controller.isPlacing()
+            ImGui.textWrapped(controller.isAimPicking()
+                    ? "左键点击世界中的目标方块以瞄准聚光灯，右键或 ESC 取消"
+                    : tr(controller.isPlacing()
                     ? (controller.placementType() == LightType.LINE ? "line_hint" : "placement_hint") : "selection_hint"));
         }
         ImGui.separator();
+
+        // Search bar (zero Dirty)
         boolean hasSearch = !search.get().isEmpty();
-        ImGui.setNextItemWidth(hasSearch ? Math.max(com.director.ui.theme.UITheme.scaled(40f), ImGui.getContentRegionAvailX() - topBtnH - topSpx) : -1f);
-        ImGui.inputTextWithHint("##light_search",tr("search"),search);
+        ImGui.setNextItemWidth(hasSearch ? Math.max(UITheme.scaled(40f), ImGui.getContentRegionAvailX() - topBtnH - topSpx) : -1f);
+        ImGui.inputTextWithHint("##light_search", tr("search"), search);
         if (hasSearch) {
             ImGui.sameLine();
-            if (ImGui.button(com.director.ui.theme.Icons.CLOSE + "##clear_light_search", topBtnH, topBtnH)) {
+            if (ImGui.button(Icons.CLOSE + "##clear_light_search", topBtnH, topBtnH)) {
                 search.set("");
             }
             if (ImGui.isItemHovered()) ImGui.setTooltip("清空搜索");
         }
+
+        // Light list grouped by LightGroup
+        Set<UUID> selectedIds = PointLightEditor.selectedIds(model);
+        int groupCount = countDistinctGroups(model);
         boolean scrollLights = model.getPointLights().size() > 6;
-        if (!scrollLights || ImGui.beginChild("##lights_list_scroll", 0f, com.director.ui.theme.UITheme.scaled(220f), true)) {
-            renderGroups(model, controller);
+        if (!scrollLights || ImGui.beginChild("##lights_list_scroll", 0f, UITheme.scaled(220f), true)) {
+            renderGroups(model, controller, selectedIds);
         }
         if (scrollLights) ImGui.endChild();
+
+        // Inline rename bar (when triggered from context menu)
+        renderInlineRenameBar(model);
+
+        // Quick group assignment & batch/single action bar
+        selectedIds = PointLightEditor.selectedIds(model);
         var selected = PointLightEditor.selected();
         var base = selected == null ? null : model.getPointLight(selected.id());
         if (base == null || !base.id().equals(confirmDeleteLightId)) {
             confirmDeleteLightId = null;
         }
-        renderGroupAssignment(model, base);
-        boolean deleted = false;
-        if (base != null) {
-            float spx = ImGui.getStyle().getItemSpacing().x;
-            float halfW = Math.max(com.director.ui.theme.UITheme.scaled(60f), (ImGui.getContentRegionAvailX() - spx) * 0.5f);
-            float btnH = com.director.ui.theme.UITheme.Spacing.BUTTON_HEIGHT;
-            if (confirmDeleteLightId == null) {
-                if (ImGui.button(tr("duplicate") + "##light_dup", halfW, btnH)) {
-                    controller.cancelDrag();
-                    var copy=new PointLight(UUID.randomUUID(),base.name()+" "+tr("copy"),base.x()+1,base.y(),base.z(),
-                            base.brightness(),base.range(),base.falloff(),base.enabled(),base.type(),base.anchors(),
-                            base.width(),base.height(),base.yaw(),base.pitch(),base.group(),base.rig());
-                    PointLightEditor.change(model,null,copy);
-                    controller.select(copy);
-                }
-                ImGui.sameLine();
-                if (ImGui.button(tr("delete") + "##light_del", halfW, btnH)) {
-                    confirmDeleteLightId = base.id();
-                }
-            } else {
-                float[] danger = com.director.ui.theme.UITheme.toFloatArrayPublic(com.director.ui.theme.UITheme.Semantic.DANGER);
-                ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, danger[0], danger[1], danger[2], danger[3]);
-                try {
-                    if (ImGui.button("确认删除##light_del_confirm", halfW, btnH)) {
-                        confirmDeleteLightId = null;
-                        controller.cancelDrag();
-                        PointLightEditor.change(model, model.getPointLight(base.id()), null);
-                        checked.remove(base.id());
-                        deleted = true;
-                    }
-                } finally {
-                    ImGui.popStyleColor();
-                }
-                ImGui.sameLine();
-                if (ImGui.button("取消##light_del_cancel", halfW, btnH)) {
-                    confirmDeleteLightId = null;
-                }
-            }
+        if (selectedIds.size() <= 1) {
+            confirmBatchDelete = false;
         }
-        if (!deleted && base != null && !base.group().isEmpty()) {
-            renderGroupControls(model,base.group());
+
+        renderGroupAssignment(model, selectedIds);
+
+        boolean deleted = false;
+        if (selectedIds.size() > 1) {
+            deleted = renderBatchDeleteRow(model, controller, selectedIds);
+        } else if (base != null) {
+            deleted = renderSingleActionRow(model, controller, base);
+        }
+
+        if (!deleted && selectedIds.size() <= 1 && base != null && !base.group().isEmpty()) {
+            renderGroupControls(model, base.group());
             renderStagger(model, base);
         }
-        var stats=PointLightRuntime.diagnostics();
+
+        // Compact footer summary + diagnostics
+        ImGui.separator();
+        ImGui.textDisabled(String.format(Locale.ROOT, "%d 个灯光 · %d 个分组 · %d 个选中",
+                model.getPointLights().size(), groupCount, PointLightEditor.selectedIds(model).size()));
+        var stats = PointLightRuntime.diagnostics();
         ImGui.pushTextWrapPos(0f);
-        ImGui.textDisabled(tr("diagnostics",stats.lights(),stats.sections(),stats.sampleMillis(),stats.pendingMillis()));
+        ImGui.textDisabled(tr("diagnostics", stats.lights(), stats.sections(), stats.sampleMillis(), stats.pendingMillis()));
         ImGui.popTextWrapPos();
         ImGui.endDisabled();
     }
 
-    private void renderGroups(TimelineModel model, PointLightController controller) {
-        var selected = PointLightEditor.selected();
+    private static int countDistinctGroups(TimelineModel model) {
+        Set<String> names = new LinkedHashSet<>();
+        for (var l : model.getPointLights()) {
+            if (!l.group().isEmpty()) names.add(l.group());
+        }
+        return names.size();
+    }
+
+    private void renderGroups(TimelineModel model, PointLightController controller, Set<UUID> selectedIds) {
         Map<String, List<PointLight>> groups = new TreeMap<>();
+        String query = search.get().strip().toLowerCase(Locale.ROOT);
+        List<PointLight> orderedVisible = new ArrayList<>();
         for (var light : model.getPointLights()) {
-            String query=search.get().strip().toLowerCase(Locale.ROOT);
-            if(!query.isEmpty() && !(light.name()+" "+light.group()).toLowerCase(Locale.ROOT).contains(query)) continue;
+            if (!query.isEmpty() && !(light.name() + " " + light.group()).toLowerCase(Locale.ROOT).contains(query)) {
+                continue;
+            }
             groups.computeIfAbsent(light.group(), name -> new ArrayList<>()).add(light);
         }
+        for (var list : groups.values()) orderedVisible.addAll(list);
+
+        if (orderedVisible.isEmpty()) {
+            ImGui.textDisabled(model.getPointLights().isEmpty() ? "暂无灯光，点击上方按钮放置" : "无匹配灯光");
+            return;
+        }
+
         for (var entry : groups.entrySet()) {
-            String name = entry.getKey().isEmpty() ? tr("ungrouped") : visibleLabel(entry.getKey());
-            ImGui.pushID(entry.getKey().isEmpty() ? "ungrouped" : "group:" + name);
-            if (ImGui.collapsingHeader(name + " (" + entry.getValue().size() + ")###lights", ImGuiTreeNodeFlags.DefaultOpen)) {
-                if(ImGui.smallButton(tr("check_group"))) entry.getValue().forEach(light -> checked.add(light.id()));
-                for (var light : entry.getValue()) renderLight(light, selected, controller);
+            String rawGroup = entry.getKey();
+            boolean isUngrouped = rawGroup.isEmpty();
+            String label = isUngrouped ? tr("ungrouped") : visibleLabel(rawGroup);
+            boolean locked = !isUngrouped && LightEditContext.isGroupLocked(model, rawGroup);
+            String lockTag = locked ? " [已锁定]" : "";
+
+            ImGui.pushID(isUngrouped ? "ungrouped" : "group:" + rawGroup);
+            boolean open = ImGui.collapsingHeader(
+                    label + " (" + entry.getValue().size() + ")" + lockTag + "###lights",
+                    ImGuiTreeNodeFlags.DefaultOpen);
+
+            // Context menu on group header
+            if (!isUngrouped && ImGui.beginPopupContextItem("##group_ctx")) {
+                if (ImGui.menuItem("全选组成员")) {
+                    PointLightEditor.selectGroup(model, rawGroup);
+                }
+                if (ImGui.menuItem(locked ? "解锁分组" : "锁定分组")) {
+                    PointLightEditor.toggleGroupLock(model, rawGroup);
+                }
+                ImGui.beginDisabled(locked);
+                if (ImGui.menuItem("重命名分组")) {
+                    renamingLightId = null;
+                    renamingGroupName = rawGroup;
+                    renameBuffer.set(rawGroup);
+                    focusRenameInput = true;
+                }
+                if (ImGui.menuItem("解散分组（保留灯光）")) {
+                    PointLightEditor.deleteGroup(model, rawGroup);
+                }
+                ImGui.endDisabled();
+                ImGui.endPopup();
+            }
+
+            if (open) {
+                for (var light : entry.getValue()) {
+                    renderLightRow(model, light, selectedIds, orderedVisible, controller);
+                }
             }
             ImGui.popID();
         }
     }
-    private void renderGroupControls(TimelineModel model,String group) {
-        LightGroup current=model.getLightGroup(group);
-        if(!group.equals(editedGroup) || !current.equals(groupSource)) {
-            editedGroup=group;groupSource=current;groupEnabled.set(current.enabled());groupGain[0]=current.gain();
-            groupEffects=new LightEffectControls();
-        }
-        if (Card.begin("lights.group_controls", tr("group_controls"), false)) {
-            ImGui.pushID("group_controls");
-            PropertyRow.label(tr("enabled"));
-            ImGui.checkbox("##group_enabled",groupEnabled);
-            PropertyRow.field(tr("group_gain"));
-            ImGui.sliderFloat("##group_gain",groupGain,0,2,"%.2f");
-            var effect=groupEffects.render(current.effect());
-            var next=new LightGroup(groupEnabled.get(),groupGain[0],effect);
-            boolean hasPending = !next.equals(current);
-            ImGui.beginDisabled(!hasPending);
-            if (hasPending) {
-                float[] accent = com.director.ui.theme.UITheme.toFloatArrayPublic(com.director.ui.theme.UITheme.DarkTheme.TAB_ACTIVE);
-                ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, accent[0], accent[1], accent[2], accent[3]);
+
+    private void renderLightRow(
+            TimelineModel model, PointLight light, Set<UUID> selectedIds,
+            List<PointLight> orderedVisible, PointLightController controller) {
+        ImGui.pushID(light.id().toString());
+        boolean isSelected = selectedIds.contains(light.id());
+        String typeTag = light.rig().spotlight() && light.type() != LightType.LINE
+                ? "Spot"
+                : switch (light.type()) {
+                    case POINT -> "Point";
+                    case LINE -> "Line";
+                    case AREA -> "Area";
+                };
+        String lockMark = LightEditContext.isLightGroupLocked(model, light) ? " [锁]" : "";
+        String offMark = !light.enabled() ? " [关]" : "";
+        String rowLabel = Icons.LIGHTBULB + " " + visibleLabel(light.name()) + "  [" + typeTag + "]" + offMark + lockMark;
+
+        float btnSize = UITheme.Spacing.BUTTON_HEIGHT;
+        float avail = ImGui.getContentRegionAvailX();
+        float selWidth = Math.max(UITheme.scaled(80f), avail - btnSize - ImGui.getStyle().getItemSpacing().x);
+
+        if (ImGui.selectable(rowLabel + "##light_sel", isSelected, 0, selWidth, 0f)) {
+            boolean ctrl = ImGui.getIO().getKeyCtrl();
+            boolean shift = ImGui.getIO().getKeyShift();
+            if (shift) {
+                PointLightEditor.selectRange(model, orderedVisible, light);
+            } else if (ctrl) {
+                PointLightEditor.toggleMultiSelect(model, light);
+            } else {
+                controller.select(light);
             }
-            try {
-                if(ImGui.button(tr("apply_group"), -1f, com.director.ui.theme.UITheme.Spacing.BUTTON_HEIGHT) && hasPending) {
-                    PointLightParameterEditing.finish();
-                    TimelineCommandBridge.execute(new StateChangeCommand(model,"Edit light group",
-                            () -> {model.setLightGroup(group,current);PointLightRuntime.update(model);},
-                            () -> {model.setLightGroup(group,next);PointLightRuntime.update(model);}));
+        }
+
+        // Context menu for light row
+        if (ImGui.beginPopupContextItem("##light_ctx")) {
+            if (!isSelected) controller.select(light);
+            boolean groupLocked = LightEditContext.isLightGroupLocked(model, light);
+            boolean deleteBlocked = LightEditContext.isDeletionBlocked(model, light.id());
+            if (ImGui.menuItem("在世界中定位")) {
+                locateLight(model, light);
+            }
+            ImGui.beginDisabled(groupLocked);
+            if (ImGui.menuItem("重命名")) {
+                renamingGroupName = null;
+                renamingLightId = light.id();
+                renameBuffer.set(light.name());
+                focusRenameInput = true;
+            }
+            ImGui.endDisabled();
+            if (ImGui.menuItem("复制灯光对象")) {
+                controller.cancelDrag();
+                PointLight copy = PointLightEditor.duplicateLight(model, light, tr("copy"));
+                if (copy != null) controller.select(copy);
+            }
+            if (!light.group().isEmpty()) {
+                ImGui.beginDisabled(groupLocked);
+                if (ImGui.menuItem("移出分组")) {
+                    PointLightEditor.assignGroup(model, List.of(light), "");
                 }
-            } finally {
-                if (hasPending) ImGui.popStyleColor();
                 ImGui.endDisabled();
             }
+            ImGui.separator();
+            ImGui.beginDisabled(deleteBlocked);
+            if (ImGui.menuItem(deleteBlocked ? "删除（已锁定）" : "删除灯光")) {
+                confirmDeleteLightId = light.id();
+            }
+            ImGui.endDisabled();
+            ImGui.endPopup();
+        }
+
+        // Inline compact World Locate button
+        ImGui.sameLine();
+        if (ImGui.smallButton("定位##loc")) {
+            locateLight(model, light);
+        }
+        if (ImGui.isItemHovered()) ImGui.setTooltip("在世界中定位此灯光（不产生工程修改）");
+
+        ImGui.popID();
+    }
+
+    private static void locateLight(TimelineModel model, PointLight light) {
+        Object selPayload = com.director.core.DirectorServices.isInitialized()
+                ? com.director.core.DirectorServices.get().uiSelection().getSelectionPayload() : null;
+        PointLight effective = LightEditContext.resolveEffectiveLight(model, light.id(), selPayload, model.getCurrentTime());
+        WorldFocusService.getInstance().focusLight(model, effective != null ? effective : light);
+    }
+
+    private void renderInlineRenameBar(TimelineModel model) {
+        if (renamingLightId == null && renamingGroupName == null) return;
+        ImGui.separator();
+        ImGui.text(renamingLightId != null ? "重命名灯光:" : "重命名分组:");
+        if (focusRenameInput) {
+            ImGui.setKeyboardFocusHere();
+            focusRenameInput = false;
+        }
+        ImGui.setNextItemWidth(-1f);
+        boolean enter = ImGui.inputText("##light_inline_rename", renameBuffer, imgui.flag.ImGuiInputTextFlags.EnterReturnsTrue);
+        float spx = ImGui.getStyle().getItemSpacing().x;
+        float halfW = Math.max(UITheme.scaled(60f), (ImGui.getContentRegionAvailX() - spx) * 0.5f);
+        float btnH = UITheme.Spacing.BUTTON_HEIGHT;
+        if (enter || ImGui.button("确认##rename_ok", halfW, btnH)) {
+            String nextName = renameBuffer.get().strip();
+            if (!nextName.isEmpty()) {
+                if (renamingLightId != null) PointLightEditor.renameLight(model, renamingLightId, nextName);
+                else PointLightEditor.renameGroup(model, renamingGroupName, nextName);
+            }
+            renamingLightId = null;
+            renamingGroupName = null;
+        }
+        ImGui.sameLine();
+        if (ImGui.button("取消##rename_cancel", halfW, btnH)) {
+            renamingLightId = null;
+            renamingGroupName = null;
+        }
+    }
+
+    private void renderGroupAssignment(TimelineModel model, Set<UUID> selectedIds) {
+        if (selectedIds.isEmpty()) return;
+        List<PointLight> targets = new ArrayList<>();
+        for (UUID id : selectedIds) {
+            PointLight l = model.getPointLight(id);
+            if (l != null) targets.add(l);
+        }
+        if (targets.isEmpty()) return;
+        ImGui.separator();
+        ImGui.setNextItemWidth(-1f);
+        ImGui.inputTextWithHint("##group_name", tr("group_name_hint"), groupName);
+        float spx = ImGui.getStyle().getItemSpacing().x;
+        float halfW = Math.max(UITheme.scaled(60f), (ImGui.getContentRegionAvailX() - spx) * 0.5f);
+        float btnH = UITheme.Spacing.BUTTON_HEIGHT;
+        if (ImGui.button(tr("assign_group", targets.size()) + "##assign_grp_btn", halfW, btnH)) {
+            PointLightController.get().cancelDrag();
+            PointLightEditor.assignGroup(model, targets, groupName.get().strip());
+        }
+        ImGui.sameLine();
+        boolean anyGrouped = targets.stream().anyMatch(l -> !l.group().isEmpty());
+        ImGui.beginDisabled(!anyGrouped);
+        if (ImGui.button("移出分组##ungroup_btn", halfW, btnH)) {
+            PointLightController.get().cancelDrag();
+            PointLightEditor.assignGroup(model, targets, "");
+        }
+        ImGui.endDisabled();
+    }
+
+    private boolean renderSingleActionRow(TimelineModel model, PointLightController controller, PointLight base) {
+        float spx = ImGui.getStyle().getItemSpacing().x;
+        float halfW = Math.max(UITheme.scaled(60f), (ImGui.getContentRegionAvailX() - spx) * 0.5f);
+        float btnH = UITheme.Spacing.BUTTON_HEIGHT;
+        boolean deleteBlocked = LightEditContext.isDeletionBlocked(model, base.id());
+        if (confirmDeleteLightId == null) {
+            if (ImGui.button(tr("duplicate") + "##light_dup", halfW, btnH)) {
+                controller.cancelDrag();
+                PointLight copy = PointLightEditor.duplicateLight(model, base, tr("copy"));
+                if (copy != null) controller.select(copy);
+            }
+            ImGui.sameLine();
+            ImGui.beginDisabled(deleteBlocked);
+            if (ImGui.button(tr("delete") + "##light_del", halfW, btnH)) {
+                confirmDeleteLightId = base.id();
+            }
+            if (deleteBlocked && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                ImGui.setTooltip("存在受锁定轨道或锁定分组保护的引用，无法删除");
+            }
+            ImGui.endDisabled();
+            return false;
+        }
+        int clipCount = LightEditContext.findReferencingClips(model, base.id()).size();
+        if (clipCount > 0) {
+            ImGui.textWrapped("将同时删除 " + clipCount + " 个关联的时间线灯光片段（支持撤销）。");
+        }
+        float[] danger = UITheme.toFloatArrayPublic(UITheme.Semantic.DANGER);
+        ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, danger[0], danger[1], danger[2], danger[3]);
+        try {
+            if (ImGui.button("确认删除##light_del_confirm", halfW, btnH)) {
+                confirmDeleteLightId = null;
+                controller.cancelDrag();
+                return PointLightEditor.deleteLights(model, List.of(base.id()));
+            }
+        } finally {
+            ImGui.popStyleColor();
+        }
+        ImGui.sameLine();
+        if (ImGui.button("取消##light_del_cancel", halfW, btnH)) {
+            confirmDeleteLightId = null;
+        }
+        return false;
+    }
+
+    private boolean renderBatchDeleteRow(TimelineModel model, PointLightController controller, Set<UUID> selectedIds) {
+        float spx = ImGui.getStyle().getItemSpacing().x;
+        float halfW = Math.max(UITheme.scaled(60f), (ImGui.getContentRegionAvailX() - spx) * 0.5f);
+        float btnH = UITheme.Spacing.BUTTON_HEIGHT;
+        boolean anyBlocked = selectedIds.stream().anyMatch(id -> LightEditContext.isDeletionBlocked(model, id));
+        if (!confirmBatchDelete) {
+            ImGui.beginDisabled(anyBlocked);
+            if (ImGui.button("批量删除 (" + selectedIds.size() + ")##lights_batch_del", -1f, btnH)) {
+                confirmBatchDelete = true;
+            }
+            if (anyBlocked && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                ImGui.setTooltip("选中项包含受锁定轨道或锁定分组保护的灯光，无法批量删除");
+            }
+            ImGui.endDisabled();
+            return false;
+        }
+        int totalClips = selectedIds.stream().mapToInt(id -> LightEditContext.findReferencingClips(model, id).size()).sum();
+        if (totalClips > 0) {
+            ImGui.textWrapped("将同时删除 " + totalClips + " 个关联的时间线灯光片段（支持撤销）。");
+        }
+        float[] danger = UITheme.toFloatArrayPublic(UITheme.Semantic.DANGER);
+        ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, danger[0], danger[1], danger[2], danger[3]);
+        try {
+            if (ImGui.button("确认删除##lights_batch_ok", halfW, btnH)) {
+                confirmBatchDelete = false;
+                controller.cancelDrag();
+                return PointLightEditor.deleteLights(model, selectedIds);
+            }
+        } finally {
+            ImGui.popStyleColor();
+        }
+        ImGui.sameLine();
+        if (ImGui.button("取消##lights_batch_cancel", halfW, btnH)) {
+            confirmBatchDelete = false;
+        }
+        return false;
+    }
+
+    private void renderGroupControls(TimelineModel model, String group) {
+        LightGroup current = model.getLightGroup(group);
+        if (!group.equals(editedGroup) || !current.equals(groupSource)) {
+            editedGroup = group;
+            groupSource = current;
+            groupEnabled.set(current.enabled());
+            groupGain[0] = current.gain();
+            groupEffects = new LightEffectControls();
+            groupDragBefore = null;
+        }
+        boolean locked = current.locked();
+        if (Card.begin("lights.group_controls", tr("group_controls") + " · " + visibleLabel(group), false)) {
+            ImGui.pushID("group_controls");
+            if (ImGui.smallButton(locked ? "解锁分组##grp_lock" : "锁定分组##grp_lock")) {
+                PointLightEditor.toggleGroupLock(model, group);
+            }
+            if (locked) {
+                ImGui.sameLine();
+                ImGui.textDisabled("（仅限制编辑，不影响播放）");
+            }
+            ImGui.beginDisabled(locked);
+            boolean changed = false;
+            boolean active = false;
+            boolean commit = false;
+            PropertyRow.label(tr("enabled"));
+            if (ImGui.checkbox("##group_enabled", groupEnabled)) { changed = true; commit = true; }
+            PropertyRow.field(tr("group_gain"));
+            changed |= ImGui.sliderFloat("##group_gain", groupGain, 0, 2, "%.2f");
+            active |= ImGui.isItemActive();
+            commit |= ImGui.isItemDeactivatedAfterEdit();
+            if (!locked && ImGui.isItemHovered() && ImGui.isMouseClicked(imgui.flag.ImGuiMouseButton.Right)) {
+                groupGain[0] = 1f; changed = true; commit = true;
+            }
+            if (changed && !locked) {
+                if (groupDragBefore == null) groupDragBefore = current;
+                LightGroup next = new LightGroup(groupEnabled.get(), groupGain[0], current.effect(), locked);
+                if (!next.equals(current)) {
+                    model.setLightGroup(group, next);
+                    PointLightRuntime.invalidateLogicCache();
+                    PointLightRuntime.update(model);
+                    groupSource = next;
+                }
+            }
+            if ((commit || !active) && groupDragBefore != null) {
+                LightGroup before = groupDragBefore;
+                LightGroup after = model.getLightGroup(group);
+                groupDragBefore = null;
+                if (!before.equals(after)) {
+                    TimelineCommandBridge.execute(new StateChangeCommand(model, "Edit light group",
+                            () -> { model.setLightGroup(group, before); PointLightRuntime.invalidateLogicCache(); PointLightRuntime.update(model); },
+                            () -> { model.setLightGroup(group, after); PointLightRuntime.invalidateLogicCache(); PointLightRuntime.update(model); }));
+                }
+            }
+            groupEffects.renderLive(model.getLightGroup(group).effect(), locked,
+                    nextEffect -> {
+                        LightGroup cur = model.getLightGroup(group);
+                        if (groupDragBefore == null) groupDragBefore = cur;
+                        LightGroup next = new LightGroup(cur.enabled(), cur.gain(), nextEffect, cur.locked());
+                        if (!next.equals(cur)) {
+                            model.setLightGroup(group, next);
+                            PointLightRuntime.invalidateLogicCache();
+                            PointLightRuntime.update(model);
+                            groupSource = next;
+                        }
+                    },
+                    () -> {
+                        if (groupDragBefore != null) {
+                            LightGroup before = groupDragBefore;
+                            LightGroup after = model.getLightGroup(group);
+                            groupDragBefore = null;
+                            if (!before.equals(after)) {
+                                TimelineCommandBridge.execute(new StateChangeCommand(model, "Edit light group effect",
+                                        () -> { model.setLightGroup(group, before); PointLightRuntime.invalidateLogicCache(); PointLightRuntime.update(model); },
+                                        () -> { model.setLightGroup(group, after); PointLightRuntime.invalidateLogicCache(); PointLightRuntime.update(model); }));
+                            }
+                        }
+                    });
+            ImGui.endDisabled();
             ImGui.popID();
         }
         Card.end();
     }
 
-    private void renderLight(PointLight light, PointLight selected, PointLightController controller) {
-        ImGui.pushID(light.id().toString());
-        boolean marked = checked.contains(light.id());
-        if (ImGui.checkbox("##assign_group", marked)) {
-            if (marked) checked.remove(light.id());
-            else checked.add(light.id());
-        }
-        ImGui.sameLine();
-        String label = tr(light.type().name().toLowerCase(Locale.ROOT)) + " · " + visibleLabel(light.name());
-        if (ImGui.selectable(label, selected != null && selected.id().equals(light.id()))) controller.select(light);
-        ImGui.popID();
-    }
-
-    private void renderGroupAssignment(TimelineModel model, PointLight selected) {
-        List<PointLight> targets = checked.isEmpty()
-                ? (selected == null ? List.of() : List.of(selected))
-                : model.getPointLights().stream().filter(light -> checked.contains(light.id())).toList();
-        if (targets.isEmpty()) return;
-        ImGui.separator();
-        ImGui.inputTextWithHint("##group_name", tr("group_name_hint"), groupName);
-        if (ImGui.button(tr("assign_group", targets.size()))) {
-            PointLightController.get().cancelDrag();
-            PointLightEditor.assignGroup(model, targets, groupName.get().strip());
-            checked.clear();
-        }
-    }
-
     private void renderStagger(TimelineModel model, PointLight origin) {
+        boolean groupLocked = LightEditContext.isGroupLocked(model, origin.group());
         if (Card.begin("lights.stagger", tr("stagger_group", origin.group()), false)) {
+            ImGui.beginDisabled(groupLocked);
             var modes = StaggerLightCommand.Order.values();
             PropertyRow.field(tr("stagger_order"));
             ImGui.combo("##stagger_order", order,
@@ -263,7 +584,7 @@ public final class LightsPanel extends AbstractPanel {
             if (enabled.isEmpty()) ImGui.textDisabled(tr("stagger_no_targets"));
             else if (!fits) com.director.ui.feedback.InlineNotice.draw(com.director.ui.feedback.InlineNotice.Level.WARNING, tr("stagger_does_not_fit"));
             ImGui.beginDisabled(!fits);
-            if (ImGui.button(tr("apply_stagger", enabled.size()), -1f, com.director.ui.theme.UITheme.Spacing.BUTTON_HEIGHT)) {
+            if (ImGui.button(tr("apply_stagger", enabled.size()), -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
                 PointLightParameterEditing.finish();
                 model.setPlaying(false);
                 TimelineCommandBridge.execute(StaggerLightCommand.apply(
@@ -271,10 +592,11 @@ public final class LightsPanel extends AbstractPanel {
             }
             ImGui.endDisabled();
             if (targets.stream().anyMatch(target -> target.clip().turnOn() != null)
-                    && ImGui.button(tr("clear_stagger"), -1f, com.director.ui.theme.UITheme.Spacing.BUTTON_HEIGHT)) {
+                    && ImGui.button(tr("clear_stagger"), -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
                 PointLightParameterEditing.finish();
                 TimelineCommandBridge.execute(StaggerLightCommand.clear(model, targets));
             }
+            ImGui.endDisabled();
         }
         Card.end();
     }

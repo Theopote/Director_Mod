@@ -91,19 +91,23 @@ public final class PointLightMarkerRenderer {
         var consumer=context.consumers().getBuffer(RenderLayer.getLines());
         Vec3d camera=client.gameRenderer.getCamera().getPos();
         var selected=PointLightEditor.selected();
+        var selectedIds = PointLightEditor.selectedIds(model);
+        Object selectionPayload = com.director.core.DirectorServices.isInitialized()
+                ? com.director.core.DirectorServices.get().uiSelection().getSelectionPayload() : null;
         float currentTime = model.getCurrentTime();
         var activeClipLightIds = new HashSet<UUID>();
         for (var activeClip : LightTimelineSampler.activeClips(model, currentTime)) {
             activeClipLightIds.add(activeClip.lightId());
         }
-        var sampled=new HashMap<UUID,PointLight>();
-        for(var value:LightTimelineSampler.sample(model, currentTime)) sampled.put(value.id(),value);
         for(var asset:model.getPointLights()) {
-            if (!shouldRenderLightMarker(asset, selected, activeClipLightIds)) continue;
-            var light=selected!=null && selected.id().equals(asset.id())?selected:sampled.getOrDefault(asset.id(),asset);
+            boolean isSelected = selectedIds.contains(asset.id())
+                    || (selected != null && selected.id().equals(asset.id()));
+            if (!isSelected && !shouldRenderLightMarker(asset, selected, activeClipLightIds)) continue;
+            if (asset.rig().actorId() != null) continue;
+            var light = LightEditContext.resolveEffectiveLight(model, asset.id(), selectionPayload, currentTime);
+            if (light == null) continue;
             Vec3d p=PointLightController.position(light).subtract(camera);
             if(p.lengthSquared()>256*256) continue;
-            boolean isSelected=selected!=null && selected.id().equals(light.id());
             float red=light.enabled()?1f:.45f, green=isSelected?1f:.65f, blue=light.enabled()?.2f:.45f;
             var vertices=LightGeometry.vertices(light);
             for(int i=0;i<vertices.size();i++) {

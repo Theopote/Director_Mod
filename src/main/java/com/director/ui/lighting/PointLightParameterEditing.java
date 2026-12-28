@@ -104,8 +104,18 @@ public final class PointLightParameterEditing {
                 c.removeKeyframe(k.getId());
                 com.director.ui.timeline.commands.TimelineCommandBridge.execute(
                         new com.director.ui.timeline.commands.StateChangeCommand(m, "Auto-key light",
-                                () -> { c.removeKeyframe(k.getId()); PointLightRuntime.invalidateLogicCache(); PointLightRuntime.update(m); },
-                                () -> { k.setValue(finalVal); c.addKeyframe(k); PointLightRuntime.invalidateLogicCache(); PointLightRuntime.update(m); }));
+                                () -> {
+                                    c.removeKeyframe(k.getId());
+                                    clearStaleKeyframeSelection(k);
+                                    PointLightRuntime.invalidateLogicCache();
+                                    PointLightRuntime.update(m);
+                                },
+                                () -> {
+                                    k.setValue(finalVal);
+                                    c.addKeyframe(k);
+                                    PointLightRuntime.invalidateLogicCache();
+                                    PointLightRuntime.update(m);
+                                }));
                 m.selectItem(k, false);
                 DirectorServices.get().uiSelection().setSelection(SelectionType.KEYFRAME, k);
             }
@@ -115,5 +125,14 @@ public final class PointLightParameterEditing {
         pending = null; record = null;
         if (edit != null && edit.model() == activeModel)
             edit.commit(recorder);
+    }
+
+    static void clearStaleKeyframeSelection(LightKeyframe removedKey) {
+        if (removedKey != null && DirectorServices.isInitialized()) {
+            var uiSel = DirectorServices.get().uiSelection();
+            if (uiSel.getSelectionPayload() == removedKey) {
+                uiSel.clearSelection();
+            }
+        }
     }
 }

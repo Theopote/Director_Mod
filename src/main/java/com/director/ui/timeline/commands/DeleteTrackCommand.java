@@ -88,9 +88,11 @@ public class DeleteTrackCommand extends BaseTimelineCommand {
             } else {
                 trackList.remove(removedIndex);
             }
-            removedLights=com.director.lighting.LightLifecycle.removeUnreferenced(model,track.getClips().stream()
-                .filter(c -> c instanceof com.director.lighting.LightTimelineClip)
-                .map(c -> ((com.director.lighting.LightTimelineClip)c).lightId()).toList());
+            // Phase 2.10-B: Removing a light track removes only its schedule, never the project-owned light objects.
+            if (track.getType() == com.director.timeline.model.TrackType.LIGHT) {
+                com.director.lighting.PointLightRuntime.invalidateLogicCache();
+                com.director.lighting.PointLightRuntime.update(model);
+            }
             // Removing an animation owner must not delete the project actor instance.
             LOGGER.info("[Timeline] 删除轨道，索引: {}", removedIndex);
         } else {

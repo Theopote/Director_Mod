@@ -1,0 +1,183 @@
+package com.director.lighting;
+
+import com.director.timeline.model.TimelineModel;
+import com.director.timeline.model.TimelineTrack;
+import com.director.timeline.model.TrackType;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * Phase 2.10-B: Single authoritative resolver for lighting edit state (LT-01 .. LT-04).
+ * <p>
+ * Unifies:
+ * <ul>
+ *   <li>Effective light pose across world markers, mouse picking, Gizmo, spotlight aim, and inspector</li>
+ *   <li>Unambiguous auto-keying target resolution when multiple clips reference the same light</li>
+ *   <li>Track lock and group lock protection checks</li>
+ * </ul>
+ */
+public final class LightEditContext {
+
+    public enum AutoKeyStatus {
+        /** Unambiguous unlocked animated clip target found. */
+        TARGET,
+        /** Multiple active animated clips reference this light and none is explicitly selected. */
+        AMBIGUOUS,
+        /** Resolved clip's owning track (or light's group) is locked. */
+        LOCKED,
+        /** No active animated clip for this light at the current playhead time. */
+        NONE
+    }
+
+    public record AutoKeyResolution(
+            AutoKeyStatus status,
+            TimelineTrack track,
+            LightTimelineClip clip,
+            int candidateCount
+    ) {
+        public static AutoKeyResolution none() { return new AutoKeyResolution(AutoKeyStatus.NONE, null, null, 0); }
+        public static AutoKeyResolution locked(TimelineTrack t, LightTimelineClip c) {
+            return new AutoKeyResolution(AutoKeyStatus.LOCKED, t, c, 1);
+        }
+        public static AutoKeyResolution ambiguous(int count) {
+            return new AutoKeyResolution(AutoKeyStatus.AMBIGUOUS, null, null, count);
+        }
+        public static AutoKeyResolution target(TimelineTrack t, LightTimelineClip c) {
+            return new AutoKeyResolution(AutoKeyStatus.TARGET, t, c, 1);
+        }
+    }
+
+    public record ClipRef(TimelineTrack track, LightTimelineClip clip) {}
+
+    private LightEditContext() {}
+
+    /**
+     * Resolves the single authoritative light pose for editing & visualization at {@code time}:
+     * <ol>
+     *   <li>Explicitly selected {@link LightKeyframe} for this light</li>
+     *   <li>Explicitly selected {@link LightTimelineClip} for this light (sampled at {@code time} if inside interval)</li>
+     *   <li>Active timeline clip for this light at {@code time} (sampled)</li>
+     *   <li>Scene default {@link PointLight} asset</li>
+     * </ol>
+     */
+    public static PointLight resolveEffectiveLight(
+            TimelineModel model, UUID lightId, Object selectionPayload, float time) {
+        if (model == null || lightId == null) return null;
+        PointLight base = model.getPointLight(lightId);
+        if (base == null) return null;
+
+        if (selectionPayload instanceof LightKeyframe kf && lightId.equals(kf.value().id())) {
+            return kf.value().withRig(base.rig()).inGroup(base.group());
+        }
+        if (Float.isFinite(time)) {
+            if (selectionPayload instanceof LightTimelineClip selClip
+                    && lightId.equals(selClip.lightId())
+                    && LightLifecycle.containsClip(model, selClip)
+                    && time >= selClip.getStartTime() && time <= selClip.getEndTime()) {
+                return selClip.sample(base, time).withRig(base.rig()).inGroup(base.group());
+            }
+            for (var activeClip : LightTimelineSampler.activeClips(model, time)) {
+                if (lightId.equals(activeClip.lightId())) {
+                    return activeClip.sample(base, time).withRig(base.rig()).inGroup(base.group());
+                }
+            }
+        }
+        return base;
+    }
+
+    /**
+     * Resolves which animated clip should receive an auto-key edit at {@code time} (LT-02 / LT-03).
+     * Never writes to multiple clips and blocks ambiguous edits when >= 2 active animated clips exist
+     * without an explicitly selected clip.
+     */
+    public static AutoKeyResolution resolveAutoKeyTarget(
+            TimelineModel model, UUID lightId, Object selectionPayload, float time) {
+        if (model == null || lightId == null || !Float.isFinite(time)) return AutoKeyResolution.none();
+        PointLight base = model.getPointLight(lightId);
+        if (base == null) return AutoKeyResolution.none();
+        if (isLightGroupLocked(model, base)) {
+            return AutoKeyResolution.locked(null, null);
+        }
+
+        // Collect all visible, non-muted (honoring solo) clips covering `time` that already have keyframes
+        boolean hasSolo = model.getTracks().stream()
+                .anyMatch(t -> t.getType() == TrackType.LIGHT && t.isSolo() && t.isVisible() && !t.isMuted());
+        List<ClipRef> candidates = new ArrayList<>();
+        for (TimelineTrack track : model.getTracks()) {
+            if (track.getType() != TrackType.LIGHT || !track.isVisible() || track.isMuted()
+                    || (hasSolo && !track.isSolo())) {
+                continue;
+            }
+            for (var clip : track.getClips()) {
+                if (clip instanceof LightTimelineClip lc
+                        && lightId.equals(lc.lightId())
+                        && !lc.getClipKeyframes().isEmpty()
+                        && time >= lc.getStartTime() && time <= lc.getEndTime()) {
+                    candidates.add(new ClipRef(track, lc));
+                }
+            }
+        }
+        if (candidates.isEmpty()) {
+            return AutoKeyResolution.none();
+        }
+        if (selectionPayload instanceof LightTimelineClip selectedClip) {
+            for (ClipRef ref : candidates) {
+                if (ref.clip() == selectedClip) {
+                    return ref.track().isLocked()
+                            ? AutoKeyResolution.locked(ref.track(), ref.clip())
+                            : AutoKeyResolution.target(ref.track(), ref.clip());
+                }
+            }
+        }
+        if (candidates.size() == 1) {
+            ClipRef only = candidates.getFirst();
+            return only.track().isLocked()
+                    ? AutoKeyResolution.locked(only.track(), only.clip())
+                    : AutoKeyResolution.target(only.track(), only.clip());
+        }
+        return AutoKeyResolution.ambiguous(candidates.size());
+    }
+
+    public static boolean isLightGroupLocked(TimelineModel model, PointLight light) {
+        if (model == null || light == null || light.group().isEmpty()) return false;
+        return model.getLightGroup(light.group()).locked();
+    }
+
+    public static boolean isGroupLocked(TimelineModel model, String groupName) {
+        if (model == null || groupName == null || groupName.isBlank()) return false;
+        return model.getLightGroup(groupName).locked();
+    }
+
+    /** Returns every timeline clip referencing {@code lightId} across all LIGHT tracks. */
+    public static List<ClipRef> findReferencingClips(TimelineModel model, UUID lightId) {
+        if (model == null || lightId == null) return List.of();
+        List<ClipRef> refs = new ArrayList<>();
+        for (TimelineTrack track : model.getTracks()) {
+            if (track.getType() != TrackType.LIGHT) continue;
+            for (var clip : track.getClips()) {
+                if (clip instanceof LightTimelineClip lc && lightId.equals(lc.lightId())) {
+                    refs.add(new ClipRef(track, lc));
+                }
+            }
+        }
+        return List.copyOf(refs);
+    }
+
+    /** True if any timeline clip referencing {@code lightId} lives on a locked track. */
+    public static boolean hasLockedReference(TimelineModel model, UUID lightId) {
+        for (ClipRef ref : findReferencingClips(model, lightId)) {
+            if (ref.track().isLocked()) return true;
+        }
+        return false;
+    }
+
+    /** True if {@code lightId} cannot be deleted due to a locked referencing track or locked group. */
+    public static boolean isDeletionBlocked(TimelineModel model, UUID lightId) {
+        if (model == null || lightId == null) return false;
+        PointLight light = model.getPointLight(lightId);
+        if (light != null && isLightGroupLocked(model, light)) return true;
+        return hasLockedReference(model, lightId);
+    }
+}

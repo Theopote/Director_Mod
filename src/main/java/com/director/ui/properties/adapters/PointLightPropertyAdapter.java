@@ -1,34 +1,142 @@
 package com.director.ui.properties.adapters;
+
+import com.director.lighting.LightEditContext;
 import com.director.lighting.PointLight;
-import com.director.ui.lighting.*;
+import com.director.timeline.model.TimelineModel;
+import com.director.ui.lighting.PointLightController;
+import com.director.ui.lighting.PointLightEditor;
+import com.director.ui.lighting.PointLightParameterEditing;
 import com.director.ui.panels.LightsPanel;
 import com.director.ui.properties.Card;
 import com.director.ui.properties.IPropertyAdapter;
 import com.director.ui.theme.Icons;
 import com.director.ui.theme.UITheme;
+import imgui.ImGui;
+import imgui.type.ImString;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+
 public final class PointLightPropertyAdapter implements IPropertyAdapter<PointLight> {
-    private final LightParameterControls controls=new LightParameterControls();
-    private final LightRigControls rigControls=new LightRigControls();
+    private final LightParameterControls controls = new LightParameterControls();
+    private final LightRigControls rigControls = new LightRigControls();
+    private final ImString batchGroupName = new ImString(128);
+    private boolean confirmBatchDelete;
+
     @Override public Class<PointLight> getTargetType() { return PointLight.class; }
     @Override public String getAdapterName() { return LightsPanel.tr("properties"); }
-    @Override public boolean renderProperties(PointLight target) {
-        var model=PointLightEditor.model();if(model==null) return false;
-        var current=model.getPointLight(target.id());if(current==null) {PointLightParameterEditing.finish();return false;}
-        boolean gizmoDragging = com.director.client.gizmo.GizmoManager.get().isDraggingHandle();
+
+    @Override
+    public boolean renderProperties(PointLight target) {
+        TimelineModel model = PointLightEditor.model();
+        if (model == null) return false;
         boolean exporting = com.director.export.video.VideoExportManager.getInstance().isExporting();
-        boolean locked = gizmoDragging || exporting;
+
+        // Phase 2.10-B: Multi-selection shows safe batch actions only (never misleading single-light sliders)
+        Set<UUID> selectedIds = PointLightEditor.selectedIds(model);
+        if (selectedIds.size() > 1) {
+            PointLightParameterEditing.finish();
+            renderMultiSelection(model, selectedIds, exporting);
+            return false;
+        }
+        confirmBatchDelete = false;
+
+        PointLight current = model.getPointLight(target.id());
+        if (current == null) {
+            PointLightParameterEditing.finish();
+            return false;
+        }
+        boolean gizmoDragging = com.director.client.gizmo.GizmoManager.get().isDraggingHandle();
+        boolean groupLocked = LightEditContext.isLightGroupLocked(model, current);
+        boolean locked = gizmoDragging || exporting || groupLocked;
+
         UITheme.title(Icons.LIGHTBULB + " " + current.name());
         if (locked) {
-            com.director.ui.feedback.InlineNotice.drawReason(exporting ? "视频导出进行中，当前不可编辑" : "正在拖拽场景 Gizmo 手柄");
+            com.director.ui.feedback.InlineNotice.drawReason(exporting ? "视频导出进行中，当前不可编辑"
+                    : groupLocked ? "所属灯光分组已锁定，当前不可编辑"
+                    : "正在拖拽场景 Gizmo 手柄");
         }
         if (Card.begin("light.point.params", LightsPanel.tr("properties"))) {
-            controls.render(current,locked,value -> PointLightParameterEditing.preview(model,value),PointLightParameterEditing::finish);
+            controls.render(current, locked, value -> PointLightParameterEditing.preview(model, value), PointLightParameterEditing::finish);
         }
         Card.end();
         if (Card.begin("light.point.rig", "装备与绑定", false)) {
-            rigControls.render(model.getPointLight(target.id()),locked);
+            rigControls.render(model.getPointLight(target.id()), locked);
         }
         Card.end();
         return false;
+    }
+
+    private void renderMultiSelection(TimelineModel model, Set<UUID> selectedIds, boolean exporting) {
+        List<PointLight> selectedLights = new ArrayList<>();
+        boolean anyDeleteBlocked = false;
+        int totalClips = 0;
+        for (UUID id : selectedIds) {
+            PointLight l = model.getPointLight(id);
+            if (l != null) {
+                selectedLights.add(l);
+                if (LightEditContext.isDeletionBlocked(model, id)) anyDeleteBlocked = true;
+                totalClips += LightEditContext.findReferencingClips(model, id).size();
+            }
+        }
+        UITheme.title(Icons.LIGHTBULB + " 已选中 " + selectedLights.size() + " 个灯光");
+        if (exporting) {
+            com.director.ui.feedback.InlineNotice.drawReason("视频导出进行中，当前不可编辑");
+        }
+        if (Card.begin("light.multi.batch", "批量操作")) {
+            ImGui.beginDisabled(exporting);
+            ImGui.textWrapped("多选状态下仅提供安全的批量管理操作，避免混合参数误覆盖。");
+            ImGui.setNextItemWidth(-1f);
+            ImGui.inputTextWithHint("##batch_light_group", "输入分组名称...", batchGroupName);
+            float spx = ImGui.getStyle().getItemSpacing().x;
+            float halfW = Math.max(UITheme.scaled(60f), (ImGui.getContentRegionAvailX() - spx) * 0.5f);
+            float btnH = UITheme.Spacing.BUTTON_HEIGHT;
+            String gName = batchGroupName.get().strip();
+            ImGui.beginDisabled(gName.isEmpty());
+            if (ImGui.button("加入分组##batch_assign_grp", halfW, btnH)) {
+                PointLightController.get().cancelDrag();
+                PointLightEditor.assignGroup(model, selectedLights, gName);
+            }
+            ImGui.endDisabled();
+            ImGui.sameLine();
+            if (ImGui.button("移出分组##batch_ungroup", halfW, btnH)) {
+                PointLightController.get().cancelDrag();
+                PointLightEditor.assignGroup(model, selectedLights, "");
+            }
+            ImGui.separator();
+            if (anyDeleteBlocked) {
+                com.director.ui.feedback.InlineNotice.drawReason("选中项包含受锁定轨道或锁定分组保护的灯光，无法批量删除");
+            }
+            ImGui.beginDisabled(anyDeleteBlocked);
+            if (!confirmBatchDelete) {
+                if (ImGui.button("批量删除 (" + selectedLights.size() + ")##batch_del_req", -1f, btnH)) {
+                    confirmBatchDelete = true;
+                }
+            } else {
+                if (totalClips > 0) {
+                    ImGui.textWrapped("将同时删除 " + totalClips + " 个关联的时间线灯光片段（支持撤销）。");
+                }
+                float[] danger = UITheme.toFloatArrayPublic(UITheme.Semantic.DANGER);
+                ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, danger[0], danger[1], danger[2], danger[3]);
+                try {
+                    if (ImGui.button("确认删除##batch_del_ok", halfW, btnH)) {
+                        confirmBatchDelete = false;
+                        PointLightController.get().cancelDrag();
+                        PointLightEditor.deleteLights(model, selectedIds);
+                    }
+                } finally {
+                    ImGui.popStyleColor();
+                }
+                ImGui.sameLine();
+                if (ImGui.button("取消##batch_del_cancel", halfW, btnH)) {
+                    confirmBatchDelete = false;
+                }
+            }
+            ImGui.endDisabled();
+            ImGui.endDisabled();
+        }
+        Card.end();
     }
 }

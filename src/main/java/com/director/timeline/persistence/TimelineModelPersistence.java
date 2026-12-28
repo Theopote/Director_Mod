@@ -1941,7 +1941,7 @@ public class TimelineModelPersistence {
         }
         }
 
-        com.director.lighting.LightLifecycle.cleanLoadedProject(model);
+        // Phase 2.10-B: Lights are project-owned objects (like actors); unscheduled/duplicated lights must survive save/reload.
         model.clearInOut();
         if (dto.inPoint != null) {
             model.setInPoint(dto.inPoint);

@@ -1,72 +1,431 @@
 package com.director.ui.lighting;
 
 import com.director.core.DirectorServices;
+import com.director.lighting.LightEditContext;
+import com.director.lighting.LightGroup;
+import com.director.lighting.LightKeyframe;
+import com.director.lighting.LightLifecycle;
+import com.director.lighting.LightTimelineClip;
 import com.director.lighting.PointLight;
 import com.director.lighting.PointLightRuntime;
+import com.director.timeline.model.TimelineClip;
 import com.director.timeline.model.TimelineModel;
+import com.director.timeline.model.TimelineTrack;
 import com.director.ui.properties.PropertyContextService;
 import com.director.ui.selection.SelectionType;
 import com.director.ui.timeline.commands.StateChangeCommand;
 import com.director.ui.timeline.commands.TimelineCommandBridge;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 /** All edits share the timeline undo stack and the scene persistence transaction. */
 public final class PointLightEditor {
+
+    private static final LinkedHashSet<UUID> multiSelection = new LinkedHashSet<>();
+    private static UUID selectionAnchor;
+    private static TimelineModel selectionOwner;
+    private static long selectionRevision = Long.MIN_VALUE;
+
     private PointLightEditor() {}
-    public static TimelineModel model() { return DirectorServices.get().containerTimeline().getTimelineModel(); }
-    public static PointLight selected() {
-        var selection=DirectorServices.get().uiSelection();
-        if(selection.getSelectionPayload() instanceof com.director.lighting.LightTimelineClip clip)
-            return !com.director.lighting.LightLifecycle.containsClip(model(),clip)?null:model().getPointLight(clip.lightId());
-        if(selection.getSelectionPayload() instanceof com.director.lighting.LightKeyframe key) {
-            if(model()==null || model().getPointLight(key.value().id())==null) return null;
-            return model().getTracks().stream().flatMap(t -> t.getClips().stream())
-                .anyMatch(c -> c instanceof com.director.lighting.LightTimelineClip && c.getClipKeyframes().contains(key))?key.value():null;
+
+    public static TimelineModel model() {
+        return DirectorServices.isInitialized() ? DirectorServices.get().containerTimeline().getTimelineModel() : null;
+    }
+
+    private static void syncSelectionOwner(TimelineModel model) {
+        if (model == null) {
+            multiSelection.clear();
+            selectionAnchor = null;
+            selectionOwner = null;
+            selectionRevision = Long.MIN_VALUE;
+            return;
         }
-        return selection.getSelectionType()==SelectionType.LIGHT && selection.getSelectionPayload() instanceof UUID id
-                && model()!=null ? model().getPointLight(id) : null;
+        long rev = model.getActorEditContextRevision();
+        if (selectionOwner != model || selectionRevision != rev) {
+            multiSelection.clear();
+            selectionAnchor = null;
+            selectionOwner = model;
+            selectionRevision = rev;
+        } else {
+            multiSelection.removeIf(id -> model.getPointLight(id) == null);
+            if (selectionAnchor != null && model.getPointLight(selectionAnchor) == null) {
+                selectionAnchor = null;
+            }
+        }
     }
+
+    public static void clearMultiSelection() {
+        multiSelection.clear();
+        selectionAnchor = null;
+    }
+
+    public static Set<UUID> selectedIds(TimelineModel model) {
+        syncSelectionOwner(model);
+        if (model == null) return Set.of();
+        if (!multiSelection.isEmpty()) {
+            return Collections.unmodifiableSet(new LinkedHashSet<>(multiSelection));
+        }
+        PointLight single = selected();
+        return single != null ? Set.of(single.id()) : Set.of();
+    }
+
+    public static boolean isMultiSelected(TimelineModel model) {
+        return selectedIds(model).size() > 1;
+    }
+
+    public static PointLight selected() {
+        if (!DirectorServices.isInitialized()) return null;
+        var model = model();
+        if (model == null) return null;
+        var selection = DirectorServices.get().uiSelection();
+        Object payload = selection.getSelectionPayload();
+        if (payload instanceof LightTimelineClip clip) {
+            return !LightLifecycle.containsClip(model, clip) ? null : model.getPointLight(clip.lightId());
+        }
+        if (payload instanceof LightKeyframe key) {
+            if (model.getPointLight(key.value().id()) == null) return null;
+            return model.getTracks().stream().flatMap(t -> t.getClips().stream())
+                    .anyMatch(c -> c instanceof LightTimelineClip && c.getClipKeyframes().contains(key)) ? key.value() : null;
+        }
+        return selection.getSelectionType() == SelectionType.LIGHT && payload instanceof UUID id
+                ? model.getPointLight(id) : null;
+    }
+
     public static void select(PointLight light) {
+        if (light == null) return;
         PointLightParameterEditing.finish();
-        DirectorServices.get().uiSelection().setSelection(SelectionType.LIGHT,light.id());
-        PropertyContextService.get().onWorldSelectionChanged(light.id());
+        TimelineModel m = model();
+        syncSelectionOwner(m);
+        multiSelection.clear();
+        multiSelection.add(light.id());
+        selectionAnchor = light.id();
+        if (DirectorServices.isInitialized()) {
+            DirectorServices.get().uiSelection().setSelection(SelectionType.LIGHT, light.id());
+            PropertyContextService.get().onWorldSelectionChanged(light.id());
+        }
     }
-    public static void assignGroup(TimelineModel model, List<PointLight> lights, String group) {
+
+    public static void toggleMultiSelect(TimelineModel model, PointLight light) {
+        if (model == null || light == null) return;
         PointLightParameterEditing.finish();
-        var before = lights.stream().map(light -> model.getPointLight(light.id()))
-                .filter(java.util.Objects::nonNull).filter(light -> !light.group().equals(group)).toList();
-        if (before.isEmpty()) return;
-        var after = before.stream().map(light -> light.inGroup(group)).toList();
+        syncSelectionOwner(model);
+        // Seed from current single selection if multiSelection was empty
+        if (multiSelection.isEmpty()) {
+            PointLight prev = selected();
+            if (prev != null && model.getPointLight(prev.id()) != null) {
+                multiSelection.add(prev.id());
+            }
+        }
+        if (multiSelection.contains(light.id())) {
+            multiSelection.remove(light.id());
+        } else {
+            multiSelection.add(light.id());
+            selectionAnchor = light.id();
+        }
+        syncPrimarySelectionToUi(model);
+    }
+
+    public static void selectRange(TimelineModel model, List<PointLight> orderedVisible, PointLight target) {
+        if (model == null || orderedVisible == null || orderedVisible.isEmpty() || target == null) return;
+        PointLightParameterEditing.finish();
+        syncSelectionOwner(model);
+        int targetIdx = -1;
+        int anchorIdx = -1;
+        for (int i = 0; i < orderedVisible.size(); i++) {
+            UUID id = orderedVisible.get(i).id();
+            if (id.equals(target.id())) targetIdx = i;
+            if (selectionAnchor != null && id.equals(selectionAnchor)) anchorIdx = i;
+        }
+        if (targetIdx < 0) return;
+        if (anchorIdx < 0) anchorIdx = targetIdx;
+        int lo = Math.min(anchorIdx, targetIdx);
+        int hi = Math.max(anchorIdx, targetIdx);
+        multiSelection.clear();
+        for (int i = lo; i <= hi; i++) {
+            multiSelection.add(orderedVisible.get(i).id());
+        }
+        if (selectionAnchor == null) selectionAnchor = target.id();
+        syncPrimarySelectionToUi(model);
+    }
+
+    public static void selectGroup(TimelineModel model, String groupName) {
+        if (model == null || groupName == null) return;
+        PointLightParameterEditing.finish();
+        syncSelectionOwner(model);
+        multiSelection.clear();
+        for (PointLight light : model.getPointLights()) {
+            if (groupName.equals(light.group())) {
+                multiSelection.add(light.id());
+            }
+        }
+        selectionAnchor = multiSelection.isEmpty() ? null : multiSelection.iterator().next();
+        syncPrimarySelectionToUi(model);
+    }
+
+    private static void syncPrimarySelectionToUi(TimelineModel model) {
+        if (!DirectorServices.isInitialized()) return;
+        if (multiSelection.isEmpty()) {
+            DirectorServices.get().uiSelection().clearSelection();
+            return;
+        }
+        UUID primary = multiSelection.iterator().next();
+        if (model.getPointLight(primary) != null) {
+            DirectorServices.get().uiSelection().setSelection(SelectionType.LIGHT, primary);
+            PropertyContextService.get().onWorldSelectionChanged(primary);
+        }
+    }
+
+    /**
+     * Phase 2.10-B: Duplicates a light object ONLY (new UUID, independent copy, preserves parameters/rig/group,
+     * does NOT auto-create timeline clips). Selects the new light and supports Undo/Redo.
+     */
+    public static PointLight duplicateLight(TimelineModel model, PointLight source, String copySuffix) {
+        if (model == null || source == null) return null;
+        PointLight current = model.getPointLight(source.id());
+        if (current == null) return null;
+        PointLightParameterEditing.finish();
+        String suffix = (copySuffix == null || copySuffix.isBlank()) ? "Copy" : copySuffix.strip();
+        PointLight copy = new PointLight(
+                UUID.randomUUID(),
+                current.name() + " " + suffix,
+                current.x() + 1.0, current.y(), current.z(),
+                current.brightness(), current.range(), current.falloff(), current.enabled(),
+                current.type(), current.anchors(),
+                current.width(), current.height(), current.yaw(), current.pitch(),
+                current.group(), current.rig());
+        TimelineCommandBridge.execute(new StateChangeCommand(model, "Duplicate light",
+                () -> {
+                    model.replacePointLight(copy.id(), null);
+                    multiSelection.remove(copy.id());
+                    PointLightRuntime.invalidateLogicCache();
+                    PointLightRuntime.update(model);
+                },
+                () -> {
+                    model.replacePointLight(copy.id(), copy);
+                    PointLightRuntime.invalidateLogicCache();
+                    PointLightRuntime.update(model);
+                }));
+        select(copy);
+        return copy;
+    }
+
+    /** Renames a light without changing its UUID or clip references. Blocked if its group is locked. */
+    public static boolean renameLight(TimelineModel model, UUID lightId, String newName) {
+        if (model == null || lightId == null || newName == null || newName.isBlank()) return false;
+        PointLight before = model.getPointLight(lightId);
+        if (before == null || LightEditContext.isLightGroupLocked(model, before)) return false;
+        String trimmed = newName.strip();
+        if (trimmed.equals(before.name())) return false;
+        PointLight after = before.named(trimmed);
+        change(model, before, after);
+        return true;
+    }
+
+    /**
+     * Atomically deletes one or more light objects and all referencing timeline clips.
+     * Blocked cleanly if any target light is protected by a locked referencing track or locked group.
+     * Preserves unrelated valid selections.
+     */
+    public static boolean deleteLights(TimelineModel model, Collection<UUID> ids) {
+        if (model == null || ids == null || ids.isEmpty()) return false;
+        PointLightParameterEditing.finish();
+        List<PointLight> toDelete = new ArrayList<>();
+        for (UUID id : new LinkedHashSet<>(ids)) {
+            PointLight light = model.getPointLight(id);
+            if (light == null) continue;
+            if (LightEditContext.isDeletionBlocked(model, id)) {
+                return false;
+            }
+            toDelete.add(light);
+        }
+        if (toDelete.isEmpty()) return false;
+
+        Map<TimelineTrack, List<TimelineClip>> schedules = new LinkedHashMap<>();
+        Set<UUID> deleteIdSet = new LinkedHashSet<>();
+        for (PointLight l : toDelete) deleteIdSet.add(l.id());
+        for (TimelineTrack track : model.getTracks()) {
+            List<TimelineClip> clips = track.getClips().stream()
+                    .filter(c -> c instanceof LightTimelineClip lc && deleteIdSet.contains(lc.lightId()))
+                    .toList();
+            if (!clips.isEmpty()) schedules.put(track, clips);
+        }
+
+        TimelineCommandBridge.execute(new StateChangeCommand(model,
+                toDelete.size() == 1 ? "Delete light" : "Delete lights (" + toDelete.size() + ")",
+                () -> {
+                    for (PointLight l : toDelete) model.replacePointLight(l.id(), l);
+                    schedules.forEach((track, clips) -> clips.forEach(track::addClip));
+                    PointLightRuntime.invalidateLogicCache();
+                    PointLightRuntime.update(model);
+                },
+                () -> {
+                    schedules.forEach((track, clips) -> clips.forEach(track::removeClip));
+                    for (PointLight l : toDelete) {
+                        model.replacePointLight(l.id(), null);
+                        multiSelection.remove(l.id());
+                        if (l.id().equals(selectionAnchor)) selectionAnchor = null;
+                    }
+                    syncPrimarySelectionAfterDeletion(model, deleteIdSet);
+                    PointLightRuntime.invalidateLogicCache();
+                    PointLightRuntime.update(model);
+                }));
+        return true;
+    }
+
+    private static void syncPrimarySelectionAfterDeletion(TimelineModel model, Set<UUID> deletedIds) {
+        if (!DirectorServices.isInitialized()) return;
+        var uiSel = DirectorServices.get().uiSelection();
+        Object payload = uiSel.getSelectionPayload();
+        boolean invalidated = false;
+        if (payload instanceof UUID id && deletedIds.contains(id)) invalidated = true;
+        else if (payload instanceof LightTimelineClip clip && deletedIds.contains(clip.lightId())) invalidated = true;
+        else if (payload instanceof LightKeyframe kf && deletedIds.contains(kf.value().id())) invalidated = true;
+
+        if (invalidated) {
+            if (!multiSelection.isEmpty()) {
+                syncPrimarySelectionToUi(model);
+            } else {
+                uiSel.clearSelection();
+            }
+        }
+    }
+
+    /** Assigns lights to {@code group} (empty string removes from group). Respects group lock on source & target. */
+    public static boolean assignGroup(TimelineModel model, List<PointLight> lights, String group) {
+        if (model == null || lights == null || lights.isEmpty()) return false;
+        PointLightParameterEditing.finish();
+        String targetGroup = group == null ? "" : group.strip();
+        if (LightEditContext.isGroupLocked(model, targetGroup)) return false;
+
+        List<PointLight> before = new ArrayList<>();
+        for (PointLight light : lights) {
+            PointLight cur = model.getPointLight(light.id());
+            if (cur == null || cur.group().equals(targetGroup)) continue;
+            if (LightEditContext.isLightGroupLocked(model, cur)) return false;
+            before.add(cur);
+        }
+        if (before.isEmpty()) return false;
+        List<PointLight> after = before.stream().map(light -> light.inGroup(targetGroup)).toList();
         TimelineCommandBridge.execute(new StateChangeCommand(model, "Assign light group",
                 () -> replaceLights(model, before), () -> replaceLights(model, after)));
+        return true;
     }
+
+    /** Renames a light group (updates all members and migrates LightGroup settings). Blocked if locked or name collides. */
+    public static boolean renameGroup(TimelineModel model, String oldName, String newName) {
+        if (model == null || oldName == null || oldName.isBlank() || newName == null || newName.isBlank()) return false;
+        String src = oldName.strip();
+        String dst = newName.strip();
+        if (src.equals(dst) || LightEditContext.isGroupLocked(model, src) || LightEditContext.isGroupLocked(model, dst)) {
+            return false;
+        }
+        List<PointLight> beforeMembers = model.getPointLights().stream()
+                .filter(l -> src.equals(l.group())).toList();
+        if (beforeMembers.isEmpty()) return false;
+        List<PointLight> afterMembers = beforeMembers.stream().map(l -> l.inGroup(dst)).toList();
+        LightGroup oldCfg = model.getLightGroup(src);
+        LightGroup prevDstCfg = model.getLightGroup(dst);
+
+        PointLightParameterEditing.finish();
+        TimelineCommandBridge.execute(new StateChangeCommand(model, "Rename light group",
+                () -> {
+                    replaceLights(model, beforeMembers);
+                    model.setLightGroup(src, oldCfg);
+                    model.setLightGroup(dst, prevDstCfg);
+                    PointLightRuntime.invalidateLogicCache();
+                    PointLightRuntime.update(model);
+                },
+                () -> {
+                    replaceLights(model, afterMembers);
+                    model.setLightGroup(src, null);
+                    model.setLightGroup(dst, oldCfg);
+                    PointLightRuntime.invalidateLogicCache();
+                    PointLightRuntime.update(model);
+                }));
+        return true;
+    }
+
+    /** Deletes (ungroups) a light group while preserving all member light objects intact. Blocked if locked. */
+    public static boolean deleteGroup(TimelineModel model, String groupName) {
+        if (model == null || groupName == null || groupName.isBlank()) return false;
+        String src = groupName.strip();
+        if (LightEditContext.isGroupLocked(model, src)) return false;
+        List<PointLight> beforeMembers = model.getPointLights().stream()
+                .filter(l -> src.equals(l.group())).toList();
+        LightGroup oldCfg = model.getLightGroup(src);
+        if (beforeMembers.isEmpty() && oldCfg.equals(LightGroup.DEFAULT)) return false;
+        List<PointLight> afterMembers = beforeMembers.stream().map(l -> l.inGroup("")).toList();
+
+        PointLightParameterEditing.finish();
+        TimelineCommandBridge.execute(new StateChangeCommand(model, "Delete light group",
+                () -> {
+                    replaceLights(model, beforeMembers);
+                    model.setLightGroup(src, oldCfg);
+                    PointLightRuntime.invalidateLogicCache();
+                    PointLightRuntime.update(model);
+                },
+                () -> {
+                    replaceLights(model, afterMembers);
+                    model.setLightGroup(src, null);
+                    PointLightRuntime.invalidateLogicCache();
+                    PointLightRuntime.update(model);
+                }));
+        return true;
+    }
+
+    /** Toggles group lock (lock restricts editing, never affects playback/export). */
+    public static boolean toggleGroupLock(TimelineModel model, String groupName) {
+        if (model == null || groupName == null || groupName.isBlank()) return false;
+        String g = groupName.strip();
+        LightGroup before = model.getLightGroup(g);
+        LightGroup after = before.withLocked(!before.locked());
+        PointLightParameterEditing.finish();
+        TimelineCommandBridge.execute(new StateChangeCommand(model, "Toggle light group lock",
+                () -> model.setLightGroup(g, before),
+                () -> model.setLightGroup(g, after)));
+        return true;
+    }
+
     private static void replaceLights(TimelineModel model, List<PointLight> lights) {
         lights.forEach(light -> model.replacePointLight(light.id(), light));
-        if (model() == model) PointLightRuntime.update(model);
+        if (model() == model) {
+            PointLightRuntime.invalidateLogicCache();
+            PointLightRuntime.update(model);
+        }
     }
+
     public static void change(TimelineModel model, PointLight before, PointLight after) {
         PointLightParameterEditing.finish();
-        if (model==null || java.util.Objects.equals(before,after)) return;
-        if(before==null && after!=null) {
-            TimelineCommandBridge.execute(new CreateLightCommand(model,after));PointLightRuntime.update(model);return;
+        if (model == null || Objects.equals(before, after)) return;
+        if (before == null && after != null) {
+            TimelineCommandBridge.execute(new CreateLightCommand(model, after));
+            PointLightRuntime.invalidateLogicCache();
+            PointLightRuntime.update(model);
+            return;
         }
-        if(after==null) {
-            var schedules=new java.util.LinkedHashMap<com.director.timeline.model.TimelineTrack,java.util.List<com.director.timeline.model.TimelineClip>>();
-            for(var track:model.getTracks()) {
-                var clips=track.getClips().stream().filter(c -> c instanceof com.director.lighting.LightTimelineClip l && l.lightId().equals(before.id())).toList();
-                if(!clips.isEmpty()) schedules.put(track,clips);
-            }
-            TimelineCommandBridge.execute(new StateChangeCommand(model,"Delete light",
-                () -> { model.replacePointLight(before.id(),before);schedules.forEach((track,clips) -> clips.forEach(track::addClip));PointLightRuntime.update(model); },
-                () -> { schedules.forEach((track,clips) -> clips.forEach(track::removeClip));model.replacePointLight(before.id(),null);PointLightRuntime.update(model); }));return;
+        if (after == null) {
+            deleteLights(model, List.of(before.id()));
+            return;
         }
-        UUID id=after.id();
-        TimelineCommandBridge.execute(new StateChangeCommand(model,"Edit point light",
-                () -> apply(model,id,before), () -> apply(model,id,after)));
+        UUID id = after.id();
+        TimelineCommandBridge.execute(new StateChangeCommand(model, "Edit point light",
+                () -> apply(model, id, before), () -> apply(model, id, after)));
     }
+
     private static void apply(TimelineModel model, UUID id, PointLight light) {
-        model.replacePointLight(id,light);
-        if(model()==model) PointLightRuntime.update(model);
+        model.replacePointLight(id, light);
+        if (model() == model) {
+            PointLightRuntime.invalidateLogicCache();
+            PointLightRuntime.update(model);
+        }
     }
 }
