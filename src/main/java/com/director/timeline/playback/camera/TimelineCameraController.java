@@ -100,6 +100,8 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
     @Override
     protected void onModelDetached() {
         sampledTrack = null;
+        sampledCut = null;
+        scheduledSeed = null;
         sampler.setKeyframes(new ArrayList<>());
         pathManager.setKeyframes(new ArrayList<>());
         cameraDataDirty = false;
@@ -147,6 +149,9 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
     public synchronized void init(TimelineModel model) {
         if (this.timelineModel == model) return;
         if (this.timelineModel != null) onTimelineUiClosed();
+        sampledTrack = null;
+        sampledCut = null;
+        scheduledSeed = null;
         sampler.resetPathState(); previewSample = null;
         cameraDataDirty = true;
         super.init(model);
@@ -378,6 +383,8 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
             timelineModel.setScrubbing(false);
         }
         clearPreviewState();
+        sampledCut = null;
+        scheduledSeed = null;
         sampler.resetPathState();
         CameraRuntime.getInstance().reset();
         CameraRenderOverride.publishTimelineActive(false);
@@ -569,23 +576,45 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         setStaticPreviewAt(timeSeconds, null);
     }
 
+    private static boolean canRetainFallbackLiveSample(TimelineTrack track, float timeSeconds) {
+        if (track == null || track.getType() != TrackType.CAMERA || track.isMuted() || !Float.isFinite(timeSeconds)) {
+            return false;
+        }
+        if (track.findActivePathClip(timeSeconds) != null) {
+            return true;
+        }
+        final float END_TOLERANCE = 0.15f;
+        for (CameraPathClip clip : track.getCameraPathClips()) {
+            if (clip == null || !clip.isEnabled() || clip.getEndTime() <= clip.getStartTime()) {
+                continue;
+            }
+            if (timeSeconds >= clip.getEndTime() - END_TOLERANCE && timeSeconds <= clip.getEndTime() + END_TOLERANCE) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
      * 静止预览只在进入静止状态时采样一次。
      * Dolly/Crane 等路径会沿用上一帧朝向；如果静止状态每帧重采样，朝向会受到采样器内部状态影响。
-     * 当在相对路径或片段右边界 {@code endTime} 停止播放/拖动时，优先保留 {@code fallbackLiveSample}
-     * 停留在最后一帧镜头画面，避免瞬间弹回玩家旧位置。
+     * 当在相对路径或已启用片段右边界 {@code endTime} 停止播放/拖动时，优先保留 {@code fallbackLiveSample}
+     * 停留在最后一帧镜头画面，避免瞬间弹回玩家旧位置；若轨道失效/静音或片段已禁用，绝不沿用旧样本。
      */
     private synchronized void setStaticPreviewAt(float timeSeconds, @Nullable CameraSample fallbackLiveSample) {
         this.previewing = true;
         this.previewTimeSeconds = timeSeconds;
 
         var cut = resolveCameraCut(timeSeconds);
+        boolean validTrack = isValidTrack(cut.track()) && !cut.track().isMuted();
         ensureCameraDataBuilt(cut);
         // Static preview is offline-deterministic; never sticky-alter play permissions alone.
         sampler.setAllowRuntimeSeed(false);
-        this.previewSample = applySampleAtTime(timeSeconds).orElse(null);
+        this.previewSample = validTrack ? applySampleAtTime(timeSeconds).orElse(null) : null;
 
         if (previewSample == null
+                && validTrack
+                && canRetainFallbackLiveSample(cut.track(), timeSeconds)
                 && fallbackLiveSample != null
                 && fallbackLiveSample != CameraSample.EMPTY
                 && fallbackLiveSample.position() != null
@@ -717,23 +746,33 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
     }
 
     /**
-     * Offline query matching {@link #applySampleForExport} coverage rules without taking ownership.
-     * Used by export preflight (DIR-046-02).
+     * Offline query matching {@link #applySampleForExport} coverage rules without taking ownership
+     * or mutating live playback/sampler state. Used by export preflight (DIR-046-02).
      */
     public synchronized Optional<CameraSample> resolveExportSample(float timeSeconds) {
         var cut = resolveCameraCut(timeSeconds);
-        ensureCameraDataBuilt(cut);
-        sampler.setAllowRuntimeSeed(false);
         TimelineTrack track = cut.track();
         if (!isValidTrack(track) || track.isMuted()) {
             return Optional.empty();
         }
         var frames = collectTrackCameraKeyframes(track);
-        var live = sampler.sampleSnapshot(track, frames, timeSeconds);
+        CameraSample seed = cut.scheduled()
+                ? (cut.equals(sampledCut) && !cameraDataDirty ? scheduledSeed : resolveCutSeed(cut))
+                : null;
+        var live = cut.scheduled()
+                ? sampler.sampleSnapshot(track, frames, timeSeconds, seed)
+                : sampler.sampleSnapshot(track, frames, timeSeconds);
         if (live.isPresent()) {
             return live;
         }
-        return com.director.export.video.ExportCameraCoverage.holdSample(sampler, track, frames, timeSeconds);
+        var offlineProbe = new CameraTrackSampler(CameraAccessor::configuredFov,
+                (actorId, t) -> com.director.actor.runtime.ActorRuntimeController.getInstance()
+                        .sampleHistoricalActorEye(actorId, t));
+        offlineProbe.setCameraTrack(track);
+        if (cut.scheduled()) {
+            offlineProbe.setScheduledEntry(true, seed);
+        }
+        return com.director.export.video.ExportCameraCoverage.holdSample(offlineProbe, track, frames, timeSeconds);
     }
 
 
