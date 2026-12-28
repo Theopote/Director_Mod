@@ -248,8 +248,8 @@ class Phase29CameraStage1BoundaryTest {
             // Camera must stay at the stopped frame (NOT snap back to PLAYER owner)
             assertTrue(CameraRuntime.getInstance().isTimelineOwner(),
                     "Stopping at clip end must keep stopped camera frame instead of snapping back");
-            assertEquals(liveBeforeStop.position().x, CameraRuntime.getInstance().getCurrentSample().position().x, 1e-3,
-                    "Stopped camera must retain last live frame position");
+            assertEquals(10.0, CameraRuntime.getInstance().getCurrentSample().position().x, 1e-2,
+                    "Stopped camera at clip end must hold exact deterministic clip-end position");
             assertDoesNotThrow(() -> CameraAccessor.handoffCameraToPlayer(null, liveBeforeStop));
         } finally {
             controller.onTimelineUiClosed();

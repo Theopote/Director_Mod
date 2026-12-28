@@ -69,6 +69,32 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         boolean scheduled() { return time >= 0f; }
     }
 
+    /**
+     * 摄像机工作模式：
+     * <ul>
+     *   <li>{@link #FREE_EDIT}：自由编辑（默认）— 前导/尾部空档释放回玩家视角，方便自由构图。</li>
+     *   <li>{@link #PROGRAM_PREVIEW}：成片预览 — 复用与视频导出完全一致的确定性覆盖与空档保持规则。</li>
+     * </ul>
+     */
+    public enum CameraWorkMode {
+        FREE_EDIT,
+        PROGRAM_PREVIEW
+    }
+
+    /** 记录最近一次有效实时采样样本的完整来源，用于停播静态预览的严格来源验证（A.2.1） */
+    private record LiveSampleProvenance(
+            TimelineModel model,
+            TimelineTrack track,
+            @Nullable CameraPathClip clip,
+            float cutTime,
+            float sampleTime,
+            CameraSample sample
+    ) {}
+
+    private CameraWorkMode workMode = CameraWorkMode.FREE_EDIT;
+    private boolean programPreviewUnavailable = false;
+    private LiveSampleProvenance lastLiveProvenance = null;
+
     /** 是否处于「单帧预览关键帧」的状态 */
     private boolean previewing = false;
     private float previewTimeSeconds = 0f;
@@ -97,11 +123,77 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         return TrackType.CAMERA;
     }
 
+    public synchronized CameraWorkMode getWorkMode() {
+        return workMode;
+    }
+
+    public synchronized boolean isProgramPreviewMode() {
+        return workMode == CameraWorkMode.PROGRAM_PREVIEW;
+    }
+
+    public synchronized boolean isProgramPreviewUnavailable() {
+        return programPreviewUnavailable;
+    }
+
+    /**
+     * 切换摄像机工作模式（不修改 TimelineModel，不产生工程 Dirty 标记）。
+     */
+    public synchronized void setWorkMode(CameraWorkMode mode) {
+        CameraWorkMode target = mode == null ? CameraWorkMode.FREE_EDIT : mode;
+        if (target == CameraWorkMode.PROGRAM_PREVIEW
+                && com.director.client.camera.PlayerCameraRecorder.active()) {
+            target = CameraWorkMode.FREE_EDIT;
+        }
+        if (this.workMode == target) {
+            return;
+        }
+        this.workMode = target;
+        this.programPreviewUnavailable = false;
+        this.lastLiveProvenance = null;
+        this.previewSample = null;
+
+        if (timelineModel == null || com.director.export.video.VideoExportManager.getInstance().isExporting()) {
+            return;
+        }
+        if (target == CameraWorkMode.PROGRAM_PREVIEW) {
+            if (timelineModel.isPlaying() || timelineModel.isScrubbing()) {
+                updateOwnerAndSample();
+            } else {
+                setStaticPreviewAt(timelineModel.getCurrentTime(), null);
+            }
+        } else {
+            // 退出成片预览后恢复正常自由编辑能力
+            if (timelineModel.isPlaying() || timelineModel.isScrubbing()) {
+                updateOwnerAndSample();
+            } else {
+                releaseCameraToPlayer(false);
+            }
+        }
+    }
+
+    public synchronized void toggleProgramPreviewMode() {
+        setWorkMode(workMode == CameraWorkMode.PROGRAM_PREVIEW
+                ? CameraWorkMode.FREE_EDIT : CameraWorkMode.PROGRAM_PREVIEW);
+    }
+
+    /** 摄像机录制启动时调用，自动退出成片预览避免控制权冲突。 */
+    public synchronized void exitProgramPreviewForRecording() {
+        if (workMode == CameraWorkMode.PROGRAM_PREVIEW) {
+            workMode = CameraWorkMode.FREE_EDIT;
+            programPreviewUnavailable = false;
+            lastLiveProvenance = null;
+            releaseCameraToPlayer(false);
+        }
+    }
+
     @Override
     protected void onModelDetached() {
         sampledTrack = null;
         sampledCut = null;
         scheduledSeed = null;
+        lastLiveProvenance = null;
+        workMode = CameraWorkMode.FREE_EDIT;
+        programPreviewUnavailable = false;
         sampler.setKeyframes(new ArrayList<>());
         pathManager.setKeyframes(new ArrayList<>());
         cameraDataDirty = false;
@@ -135,6 +227,7 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
     protected synchronized void activateTrack(TimelineTrack track) {
         if (track == activeTrack) return;
         previewSample = null;
+        lastLiveProvenance = null;
         sampler.resetPathState();
         cameraDataDirty = true;
         super.activateTrack(track);
@@ -152,6 +245,9 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         sampledTrack = null;
         sampledCut = null;
         scheduledSeed = null;
+        lastLiveProvenance = null;
+        workMode = CameraWorkMode.FREE_EDIT;
+        programPreviewUnavailable = false;
         sampler.resetPathState(); previewSample = null;
         cameraDataDirty = true;
         super.init(model);
@@ -172,11 +268,12 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
      */
     public synchronized void onKeyframeChanged() {
         cameraDataDirty = true;
+        lastLiveProvenance = null;
         // Drop PathClip enter caches so predecessor / seed resolution cannot reuse stale clips.
         sampler.resetPathState();
         rebuildFromActiveTrack();
         if (previewing && timelineModel != null && !timelineModel.isPlaying() && !timelineModel.isScrubbing()) {
-            setStaticPreviewAt(previewTimeSeconds);
+            setStaticPreviewAt(previewTimeSeconds, null);
         }
     }
 
@@ -323,9 +420,8 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
      * 注意：scrubbing 状态由 TimelineModel.setScrubbing(false) 设置，这里只负责摄像机状态同步
      */
     public synchronized void endScrubbing(float timeSeconds) {
-        CameraRuntime runtime = CameraRuntime.getInstance();
-        CameraSample lastLive = runtime.isTimelineOwner() ? runtime.getCurrentSample() : null;
-        setStaticPreviewAt(timeSeconds, lastLive);
+        LiveSampleProvenance prov = CameraRuntime.getInstance().isTimelineOwner() ? lastLiveProvenance : null;
+        setStaticPreviewAt(timeSeconds, prov);
 
         LOGGER.debug("[TimelineCameraController] 结束 scrubbing @ {}s", String.format("%.2f", timeSeconds));
     }
@@ -353,11 +449,13 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
      * ⭐ 修复：清空 PathClip 状态，确保下次播放时 onEnter() 能重新触发
      */
     public synchronized void stopPlayback() {
-        if (com.director.client.camera.PlayerCameraRecorder.active()) return;
+        if (com.director.client.camera.PlayerCameraRecorder.active()) {
+            exitProgramPreviewForRecording();
+            return;
+        }
         if (timelineModel != null) {
-            CameraRuntime runtime = CameraRuntime.getInstance();
-            CameraSample lastLive = runtime.isTimelineOwner() ? runtime.getCurrentSample() : null;
-            setStaticPreviewAt(timelineModel.getCurrentTime(), lastLive);
+            LiveSampleProvenance prov = CameraRuntime.getInstance().isTimelineOwner() ? lastLiveProvenance : null;
+            setStaticPreviewAt(timelineModel.getCurrentTime(), prov);
         } else {
             releaseCameraToPlayer(false);
         }
@@ -385,6 +483,9 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         clearPreviewState();
         sampledCut = null;
         scheduledSeed = null;
+        lastLiveProvenance = null;
+        workMode = CameraWorkMode.FREE_EDIT;
+        programPreviewUnavailable = false;
         sampler.resetPathState();
         CameraRuntime.getInstance().reset();
         CameraRenderOverride.publishTimelineActive(false);
@@ -412,8 +513,13 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
      *   避免并发读写 activeCameraTrack / previewing / timelineModel 导致状态撕裂。
      */
     public synchronized void updateOwnerAndSample() {
-        if (com.director.client.camera.PlayerCameraRecorder.active()) return;
+        if (com.director.client.camera.PlayerCameraRecorder.active()) {
+            exitProgramPreviewForRecording();
+            return;
+        }
         if (timelineModel == null) {
+            lastLiveProvenance = null;
+            programPreviewUnavailable = false;
             CameraRuntime.getInstance().reset();
             CameraRenderOverride.publishTimelineActive(false);
             commitState(); return;
@@ -424,7 +530,16 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         CameraSample sampled = null;
         float sampleTime = (playing || scrubbing) ? timelineModel.getCurrentTime() : previewTimeSeconds;
         var cut = resolveCameraCut(sampleTime);
-        if (isValidTrack(cut.track()) && !cut.track().isMuted() && (playing || scrubbing || previewing)) {
+        if (workMode == CameraWorkMode.PROGRAM_PREVIEW) {
+            // 成片预览模式：播放/拖动/暂停均严格复用导出覆盖规则（绝不借用玩家实时姿态）
+            float queryTime = (playing || scrubbing) ? timelineModel.getCurrentTime()
+                    : (previewing ? previewTimeSeconds : timelineModel.getCurrentTime());
+            sampleTime = queryTime;
+            sampled = resolveExportSample(queryTime).orElse(null);
+            programPreviewUnavailable = (sampled == null);
+            lastLiveProvenance = null;
+        } else if (isValidTrack(cut.track()) && !cut.track().isMuted() && (playing || scrubbing || previewing)) {
+            programPreviewUnavailable = false;
             ensureCameraDataBuilt(cut);
             // Derive each frame from mode — do not sticky-close after scrub (DIR-027-R01).
             // Scheduled cuts / static preview / scrub never borrow free-look; live play may.
@@ -432,9 +547,21 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
             sampler.setAllowRuntimeSeed(allowRuntimeSeed);
             if (playing || scrubbing) {
                 sampled = sampler.tick(timelineModel).orElse(null);
+                if (sampled != null) {
+                    CameraPathClip activeClip = cut.track().findActivePathClip(sampleTime);
+                    lastLiveProvenance = new LiveSampleProvenance(
+                            timelineModel, cut.track(), activeClip, cut.time(), sampleTime, sampled);
+                } else {
+                    lastLiveProvenance = null;
+                }
             } else {
                 if (previewSample == null) previewSample = sampler.sample(previewTimeSeconds).orElse(null);
                 sampled = previewSample;
+            }
+        } else {
+            programPreviewUnavailable = false;
+            if (playing || scrubbing) {
+                lastLiveProvenance = null;
             }
         }
         var runtime = CameraRuntime.getInstance();
@@ -529,6 +656,7 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         }
         sampler.onStop();
         sampledCut = null;
+        lastLiveProvenance = null;
         this.previewing = false;
         this.previewSample = null;
         setCameraInputHidden(false);
@@ -576,34 +704,100 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         setStaticPreviewAt(timeSeconds, null);
     }
 
-    private static boolean canRetainFallbackLiveSample(TimelineTrack track, float timeSeconds) {
-        if (track == null || track.getType() != TrackType.CAMERA || track.isMuted() || !Float.isFinite(timeSeconds)) {
+    /**
+     * 优先通过确定性片段终点采样获取停播姿态（A.2.1）：
+     * 当 {@code prov} 证明播放头刚刚结束于同一模型/轨道/切点下的某已启用片段右边界时，
+     * 优先以 {@link com.director.export.video.ExportCameraCoverage#holdInstantForClipEnd} 进行离线采样。
+     */
+    private Optional<CameraSample> resolveDeterministicClipEndSample(
+            CameraCut cut, @Nullable LiveSampleProvenance prov, float timeSeconds) {
+        if (prov == null || prov.model() != timelineModel || cut.track() == null
+                || prov.track() != cut.track() || Float.compare(prov.cutTime(), cut.time()) != 0) {
+            return Optional.empty();
+        }
+        CameraPathClip clip = prov.clip();
+        if (clip == null || !clip.isEnabled() || !cut.track().getCameraPathClips().contains(clip)) {
+            return Optional.empty();
+        }
+        // 仅当停播时刻落在刚结束的片段右边界（>= endTime 且在单拍/停止帧步进范围内，或正好等于 endTime）
+        if (timeSeconds < clip.getEndTime() || timeSeconds > clip.getEndTime() + 0.05f) {
+            return Optional.empty();
+        }
+        float endInstant = com.director.export.video.ExportCameraCoverage.holdInstantForClipEnd(clip);
+        if (!Float.isFinite(endInstant)) {
+            return Optional.empty();
+        }
+        var frames = collectTrackCameraKeyframes(cut.track());
+        CameraSample seed = cut.scheduled()
+                ? (cut.equals(sampledCut) && !cameraDataDirty ? scheduledSeed : resolveCutSeed(cut))
+                : null;
+        return cut.scheduled()
+                ? sampler.sampleSnapshot(cut.track(), frames, endInstant, seed)
+                : sampler.sampleSnapshot(cut.track(), frames, endInstant);
+    }
+
+    /**
+     * 严格验证实时回退样本来源（A.2.1）：
+     * 禁止跨轨道、跨工程、跨切点借用旧样本；禁止已删除/禁用片段或静音轨道沿用旧样本。
+     */
+    private boolean isProvenanceValidForStaticFallback(
+            @Nullable LiveSampleProvenance prov, CameraCut cut, float timeSeconds) {
+        if (prov == null || prov.sample() == null || prov.sample() == CameraSample.EMPTY
+                || prov.sample().position() == null
+                || !Double.isFinite(prov.sample().position().lengthSquared())) {
             return false;
         }
-        if (track.findActivePathClip(timeSeconds) != null) {
-            return true;
+        if (prov.model() != timelineModel || cut.track() == null || prov.track() != cut.track()) {
+            return false;
         }
-        final float END_TOLERANCE = 0.15f;
-        for (CameraPathClip clip : track.getCameraPathClips()) {
-            if (clip == null || !clip.isEnabled() || clip.getEndTime() <= clip.getStartTime()) {
-                continue;
+        if (!isValidTrack(cut.track()) || cut.track().isMuted()) {
+            return false;
+        }
+        if (Float.compare(prov.cutTime(), cut.time()) != 0) {
+            return false;
+        }
+        CameraPathClip clip = prov.clip();
+        if (clip != null) {
+            if (!clip.isEnabled() || !cut.track().getCameraPathClips().contains(clip)) {
+                return false;
             }
-            if (timeSeconds >= clip.getEndTime() - END_TOLERANCE && timeSeconds <= clip.getEndTime() + END_TOLERANCE) {
+            if (cut.track().findActivePathClip(timeSeconds) == clip) {
                 return true;
             }
+            // 仅允许同一已启用片段在右边界 [endTime, endTime + 0.05s] 停住（覆盖 60/20 FPS 停播帧步进）
+            return timeSeconds >= clip.getEndTime() && timeSeconds <= clip.getEndTime() + 0.05f;
         }
-        return false;
+        // 纯关键帧轨道：必须仍有有效关键帧
+        return !collectTrackCameraKeyframes(cut.track()).isEmpty();
     }
 
     /**
      * 静止预览只在进入静止状态时采样一次。
-     * Dolly/Crane 等路径会沿用上一帧朝向；如果静止状态每帧重采样，朝向会受到采样器内部状态影响。
-     * 当在相对路径或已启用片段右边界 {@code endTime} 停止播放/拖动时，优先保留 {@code fallbackLiveSample}
-     * 停留在最后一帧镜头画面，避免瞬间弹回玩家旧位置；若轨道失效/静音或片段已禁用，绝不沿用旧样本。
+     * <ul>
+     *   <li>{@link CameraWorkMode#PROGRAM_PREVIEW}：严格复用 {@link #resolveExportSample(float)}。</li>
+     *   <li>{@link CameraWorkMode#FREE_EDIT}：优先确定性采样 → 确定性片段终点采样 → 严格来源校验后的实时样本回退。</li>
+     * </ul>
      */
-    private synchronized void setStaticPreviewAt(float timeSeconds, @Nullable CameraSample fallbackLiveSample) {
+    private synchronized void setStaticPreviewAt(float timeSeconds, @Nullable LiveSampleProvenance fallbackProvenance) {
         this.previewing = true;
         this.previewTimeSeconds = timeSeconds;
+
+        if (workMode == CameraWorkMode.PROGRAM_PREVIEW) {
+            this.previewSample = resolveExportSample(timeSeconds).orElse(null);
+            this.programPreviewUnavailable = (this.previewSample == null);
+            if (this.previewSample == null) {
+                releaseCameraToPlayer(false);
+                return;
+            }
+            CameraRuntime runtime = CameraRuntime.getInstance();
+            CameraSample decorated = com.director.actor.runtime.ActorAnimationEventEffects.getInstance()
+                    .decorate(previewSample, timeSeconds);
+            runtime.applyTimelineSampleAndTakeOwnership(decorated);
+            CameraRenderOverride.publishTimelineActive(false);
+            setCameraInputHidden(true);
+            commitState();
+            return;
+        }
 
         var cut = resolveCameraCut(timeSeconds);
         boolean validTrack = isValidTrack(cut.track()) && !cut.track().isMuted();
@@ -612,14 +806,14 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         sampler.setAllowRuntimeSeed(false);
         this.previewSample = validTrack ? applySampleAtTime(timeSeconds).orElse(null) : null;
 
+        if (previewSample == null && validTrack) {
+            this.previewSample = resolveDeterministicClipEndSample(cut, fallbackProvenance, timeSeconds).orElse(null);
+        }
+
         if (previewSample == null
                 && validTrack
-                && canRetainFallbackLiveSample(cut.track(), timeSeconds)
-                && fallbackLiveSample != null
-                && fallbackLiveSample != CameraSample.EMPTY
-                && fallbackLiveSample.position() != null
-                && Double.isFinite(fallbackLiveSample.position().lengthSquared())) {
-            this.previewSample = fallbackLiveSample;
+                && isProvenanceValidForStaticFallback(fallbackProvenance, cut, timeSeconds)) {
+            this.previewSample = fallbackProvenance.sample();
         }
 
         if (previewSample == null) {
@@ -675,13 +869,14 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
 
     /** State belongs to the editor session that started the export. */
     public record ExportState(TimelineModel model, double time, boolean playing,
-            TimelineTrack track, boolean previewing, float previewTime, CameraSample previewSample) {}
+            TimelineTrack track, boolean previewing, float previewTime, CameraSample previewSample,
+            CameraWorkMode workMode) {}
 
     public synchronized ExportState saveStateForExport() {
         var state = new ExportState(timelineModel,
                 timelineModel == null ? 0.0 : timelineModel.getCurrentTimePrecise(),
                 timelineModel != null && timelineModel.isPlaying(),
-                activeTrack, previewing, previewTimeSeconds, previewSample);
+                activeTrack, previewing, previewTimeSeconds, previewSample, workMode);
         if (timelineModel != null) timelineModel.setPlaying(false);
         return state;
     }
@@ -693,6 +888,9 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
             cameraDataDirty = true;
             sampledCut = null;
             sampledTrack = null;
+            lastLiveProvenance = null;
+            workMode = state.workMode() == null ? CameraWorkMode.FREE_EDIT : state.workMode();
+            programPreviewUnavailable = false;
             sampler.setScheduledEntry(false, null);
             setActiveCameraTrack(state.track());
             previewing = state.previewing(); previewTimeSeconds = state.previewTime();

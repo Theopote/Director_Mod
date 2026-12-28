@@ -47,6 +47,7 @@ public final class PlayerCameraRecorder {
     private static Request pending, session;
 
     public static void request(TimelineModel model, TimelineTrack track, TimelineCommandHistory history, boolean sync) {
+        com.director.timeline.playback.camera.TimelineCameraController.getInstance().exitProgramPreviewForRecording();
         pending = new Request(model, track, history, sync, model.getCurrentTime());
     }
 

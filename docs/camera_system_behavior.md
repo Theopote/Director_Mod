@@ -1,6 +1,6 @@
 # 摄像机运行规则与验收规范
 
-> 同步基线：Phase 2.9-A.1（`8b9ebf96` 及本阶段提交）
+> 同步基线：Phase 2.9-A.2（`71833ff3` 及本阶段提交）
 
 ## 1. 控制权规则（CameraRuntime.Owner）
 
@@ -10,23 +10,28 @@
 - 释放到玩家控制时（`releaseCameraToPlayer(true)`），若玩家具备飞行权限（创造 / 旁观 / `allowFlying`），将玩家视角与位置无缝同步至停驻镜头位置（含单人集成服务端 `requestTeleport`）；生存无飞行权限时仅同步朝向。关闭编辑器、切换工程或 `clear()` 仅走 `releaseCameraToPlayer(false)`，不传送玩家。
 - 模型解绑（`onModelDetached`）、工程切换（`init`）与界面关闭（`onTimelineUiClosed`）均会彻底清空 `sampledTrack`、`sampledCut`、`scheduledSeed`、路径入口缓存及 `CameraRuntime` 控制权，杜绝跨工程残留。
 
-## 2. 镜头空档策略
+## 2. 摄像机工作模式与镜头空档策略
 
 - 镜头片段统一采用半开区间 `[startTime, endTime)`；相邻片段在切点由后一个片段接管，零时长或禁用片段不接管。
-- **实时播放 / 拖动播放头**：
-  - 两个有效片段之间的**夹心空档**：`CameraTrackSampler.sampleGap()` 自动保持前序片段终点姿态。
-  - 首片段之前的**前导空档**与末片段之后的**尾部空档**：无有效采样时释放控制权回到 `PLAYER` 自由视角。
+- 编辑器支持两种摄像机工作模式（`TimelineCameraController.CameraWorkMode`），可在时间线控制栏一键切换；模式切换属于视口预览状态，**不修改 `TimelineModel`、不产生工程 Dirty 标记、不改变工程存档格式**：
+  - **`FREE_EDIT`（自由编辑，默认）**：
+    - 两个有效片段之间的**夹心空档**：`CameraTrackSampler.sampleGap()` 保持前序片段终点姿态；
+    - 首片段之前的**前导空档**与末片段之后的**尾部空档**：释放控制权回到 `PLAYER` 自由视角，方便自由构图、放置演员与录制。
+  - **`PROGRAM_PREVIEW`（成片预览）**：
+    - 播放、暂停、拖动时间线与反向跳转均直接复用 `TimelineCameraController.resolveExportSample(time)`（即 `ExportCameraCoverage.holdSample()`），**与视频导出使用完全一致的确定性覆盖与空档保持规则**：
+      - 前导空档 → 保持最早有效片段起点；
+      - 夹心空档 / 尾部空档 → 保持最近前序有效片段的最后一个可采样时刻（`Math.nextDown(endTime)`）；
+      - 强制 `allowRuntimeSeed = false`，绝不借用玩家实时姿态作为隐式相对路径起点；
+      - 若当前轨道/时间无法解析任何有效镜头，则释放控制权并置 `programPreviewUnavailable = true` 提示用户，绝不沿用无关旧样本。
+    - 录制摄像机启动时自动退出成片预览切回 `FREE_EDIT`；关闭 Director、切换工程或世界时恢复 `FREE_EDIT`；导出完成或取消后自动恢复导出前的工作模式。
 - **视频导出（轨道摄像机模式）**：
-  - 由 `ExportCameraCoverage.holdSample()` 与 `TimelineCameraController.applySampleForExport()` 统一执行**确定性镜头保持**：
-    - 夹心空档 / 尾部空档 → 保持最近前序有效片段的最后一个可采样时刻（`Math.nextDown(endTime)`）；
-    - 前导空档 → 保持最早有效片段的起始姿态（`first.getStartTime()`）；
-    - 若整条轨道无任何可采样镜头或激活片段自身采样失败，则直接抛出异常（导出预检 `ExportCameraEntryPreflight` 会在开始编码前拦截）。
+  - 与 `PROGRAM_PREVIEW` 共享同一套 `ExportCameraCoverage.holdSample()` 确定性镜头保持规则；若整条轨道无任何可采样镜头或激活片段自身采样失败，则直接抛出异常（导出预检 `ExportCameraEntryPreflight` 会在开始编码前拦截）。
   - 玩家视角导出模式明确释放时间线接管（`preparePlayerCameraForExport`）。
 
-## 3. 镜头终点保持规则
+## 3. 镜头终点保持与样本来源验证规则
 
-- 正常播放到达片段右边界 `endTime` 或相对路径停止时，`stopPlayback()` / `endScrubbing()` 允许将上一帧实时 `CameraSample` 保留为静态预览画面，避免松手/停播瞬间弹回玩家旧位置。
-- **有效范围限制（A-02）**：仅当目标摄像机轨道有效且未静音，且当前时间处于已启用片段内或紧邻某已启用片段右边界（`±0.15s`）时，才允许沿用 `fallbackLiveSample`。轨道已删除、已静音、片段已禁用或停在远离片段的纯空档上，绝不沿用旧样本。
+- 正常播放到达片段右边界 `endTime` 或相对路径停止时，`stopPlayback()` / `endScrubbing()` 优先执行**确定性当前采样** → **确定性片段终点采样（`ExportCameraCoverage.holdInstantForClipEnd`）** → 仅在相对路径无法离线自采样时，才按严格来源验证回退到 `lastLiveProvenance`。
+- **严格来源验证（`LiveSampleProvenance`）**：记录每次实时有效采样所属的 `model`、`track`、`clip`、`cutTime` 与 `sampleTime`。仅当模型、轨道、切点与已启用片段实例完全匹配且轨道未静音、片段未被删除/禁用时才允许保留；彻底杜绝 A 摄像机旧样本被 B 摄像机借用，同时保留无缝停播原地起飞的自由移动交接。
 
 ## 4. 多轨道切换规则（Camera Cuts）
 

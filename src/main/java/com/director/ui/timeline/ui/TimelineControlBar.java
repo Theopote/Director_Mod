@@ -276,6 +276,40 @@ public class TimelineControlBar {
                 }
 
                 ImGui.sameLine();
+                // 成片预览模式切换（A.2.3：与视频导出完全一致的确定性镜头覆盖预览，不产生工程 Dirty）
+                var camCtrl = com.director.timeline.playback.camera.TimelineCameraController.getInstance();
+                boolean programPreview = camCtrl.isProgramPreviewMode();
+                boolean previewUnavailable = programPreview && camCtrl.isProgramPreviewUnavailable();
+                if (programPreview) {
+                    float[] activeCol = previewUnavailable
+                            ? UITheme.toFloatArrayPublic(UITheme.DarkTheme.TEXT_WARNING)
+                            : UITheme.toFloatArrayPublic(UITheme.DarkTheme.TAB_ACTIVE);
+                    ImGui.pushStyleColor(ImGuiCol.Button, activeCol[0], activeCol[1], activeCol[2], 0.85f);
+                    ImGui.pushStyleColor(ImGuiCol.ButtonHovered, activeCol[0], activeCol[1], activeCol[2], 1.0f);
+                }
+                try {
+                    String modeLabel = Icons.PREVIEW + " " + tr(programPreview
+                            ? "gui.director.timeline.camera_mode.program_preview"
+                            : "gui.director.timeline.camera_mode.free_edit") + "##cameraWorkModeBtn";
+                    if (ImGui.button(modeLabel, 0, UITheme.Spacing.BUTTON_HEIGHT)) {
+                        camCtrl.toggleProgramPreviewMode();
+                    }
+                } finally {
+                    if (programPreview) {
+                        ImGui.popStyleColor(2);
+                    }
+                }
+                if (ImGui.isItemHovered()) {
+                    String tip = tr(programPreview
+                            ? "gui.director.timeline.camera_mode.program_preview_tooltip"
+                            : "gui.director.timeline.camera_mode.free_edit_tooltip");
+                    if (previewUnavailable) {
+                        tip += "\n" + tr("gui.director.timeline.camera_mode.program_preview_unavailable");
+                    }
+                    ImGui.setTooltip(tip);
+                }
+
+                ImGui.sameLine();
                 ImGui.alignTextToFramePadding();
                 ImGui.text(tr(DirectorLang.Timeline.TIME_LABEL));
 
