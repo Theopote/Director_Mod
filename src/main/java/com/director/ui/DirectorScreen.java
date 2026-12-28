@@ -284,6 +284,7 @@ public class DirectorScreen extends Screen {
 
             InputFocusManager.getInstance().update();
             com.director.ui.actor.placement.ActorWorldDragPlacer.getInstance().updateFromUi();
+            com.director.ui.actor.placement.ActorPlacementController.getInstance().update();
             com.director.ui.lighting.PointLightController.get().update();
             if (!com.director.export.video.VideoExportManager.getInstance().isExporting()
                     && !com.director.ui.actor.placement.ActorWorldDragPlacer.getInstance().isDragging()) {

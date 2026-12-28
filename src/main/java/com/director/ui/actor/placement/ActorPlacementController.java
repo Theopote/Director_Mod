@@ -264,20 +264,20 @@ public final class ActorPlacementController {
     }
 
     private boolean isMouseOverUi() {
-        return DirectorServices.get().imgui().isPointerOverDirectorUi();
+        var imgui = DirectorServices.get().imgui();
+        if (imgui == null) return false;
+        return imgui.isPointerOverDirectorPanels();
     }
 
     private BlockHitResult resolvePlacementHit(MinecraftClient client) {
-        BlockHitResult hit = DirectorInputSystem.getCurrentRay();
-        if (hit == null) {
-            hit = DirectorInputSystem.raycastFromImGui();
-        }
-        if (hit == null && client.crosshairTarget instanceof BlockHitResult crosshairHit
-                && crosshairHit.getType() == HitResult.Type.BLOCK) {
-            hit = crosshairHit;
-        }
+        // 始终使用当前鼠标坐标的实时射线，避免读取到未刷新的陈旧 cachedRay（例如非选择工具下的 MISS）
+        BlockHitResult hit = DirectorInputSystem.raycastFromImGui();
         if (hit != null && hit.getType() == HitResult.Type.BLOCK) {
             return hit;
+        }
+        if (client.crosshairTarget instanceof BlockHitResult crosshairHit
+                && crosshairHit.getType() == HitResult.Type.BLOCK) {
+            return crosshairHit;
         }
         return null;
     }
