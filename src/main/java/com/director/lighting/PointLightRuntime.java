@@ -168,6 +168,9 @@ public final class PointLightRuntime {
     }
     private static boolean settled(MinecraftClient client) {
         if (builds.activeJobs() != 0 || !client.worldRenderer.isTerrainRenderComplete()) return false;
+        // Sodium replaces vanilla BuiltChunkStorage with a 0-distance dummy (nullifyBuiltChunkStorage)
+        // and routes isTerrainRenderComplete() to SodiumWorldRenderer directly.
+        if (com.director.compat.SodiumRenderCompatState.isSodiumLoaded()) return true;
         // Vanilla's completion predicate omits running workers and unscheduled dirty sections.
         for (var chunk : client.worldRenderer.getBuiltChunks()) {
             if (chunk.needsRebuild()
@@ -183,7 +186,8 @@ public final class PointLightRuntime {
         rebuiltSections=0;
         var accessor = (LightWorldRendererAccessor) client.worldRenderer;
         var storage = accessor.director$getLightChunkStorage();
-        if (storage != null) {
+        boolean useSodiumPath = com.director.compat.SodiumRenderCompatState.isSodiumLoaded() || storage == null;
+        if (!useSodiumPath) {
             // Vanilla: iterate resident sections once, including sections outside the current camera frustum.
             // Work stays bounded by render distance even for very long linear emitters.
             for (var chunk : storage.chunks) {
@@ -199,8 +203,8 @@ public final class PointLightRuntime {
                 }
             }
         } else {
-            // Sodium / Iris: WorldRenderer.chunks is null; schedule affected sections via
-            // WorldRenderer.scheduleChunkRender which Sodium routes to RenderSectionManager.
+            // Sodium / Iris: Sodium keeps a 0-distance dummy BuiltChunkStorage (nullifyBuiltChunkStorage),
+            // so schedule affected sections via WorldRenderer.scheduleChunkRender -> SodiumWorldRenderer.scheduleRebuildForChunk.
             var camBlock = client.gameRenderer != null && client.gameRenderer.getCamera() != null
                     ? client.gameRenderer.getCamera().getBlockPos()
                     : (client.player != null ? client.player.getBlockPos() : net.minecraft.util.math.BlockPos.ORIGIN);
