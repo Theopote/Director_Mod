@@ -91,6 +91,7 @@ public final class StaggerLightCommand extends BaseTimelineCommand {
     private void applyEdits(boolean forward) {
         if (edits.isEmpty()) return;
         edits.forEach(edit -> edit.clip().setTurnOn(forward ? edit.after() : edit.before()));
+        PointLightRuntime.invalidateLogicCache();
         PointLightRuntime.update(model);
     }
 }

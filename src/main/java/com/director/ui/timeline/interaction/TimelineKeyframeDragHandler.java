@@ -322,6 +322,10 @@ public final class TimelineKeyframeDragHandler {
                                     model, handle.track, handle.clip, handle.keyframe, originalTime, finalTime));
                 }
             }
+            if (handle.keyframe instanceof com.director.lighting.LightKeyframe) {
+                com.director.lighting.PointLightRuntime.invalidateLogicCache();
+                com.director.lighting.PointLightRuntime.update(model);
+            }
             callbacks.onDataChanged();
             LOGGER.debug("[Timeline] 关键帧拖动完成 {} -> {}", originalTime, finalTime);
             return true;

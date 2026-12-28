@@ -30,29 +30,36 @@ final class LightParameterControls {
         PropertyRow.field(LightsPanel.tr("brightness"));
         changed |= ImGui.sliderFloat("##light_brightness", brightness, 0, 15);
         active |= ImGui.isItemActive(); finished |= ImGui.isItemDeactivatedAfterEdit();
+        if (resetOnRightClick(brightness, 15f)) { changed = true; finished = true; }
         PropertyRow.field(LightsPanel.tr("range"));
         changed |= ImGui.sliderFloat("##light_range", range, 1, 32);
         active |= ImGui.isItemActive(); finished |= ImGui.isItemDeactivatedAfterEdit();
+        if (resetOnRightClick(range, 8f)) { changed = true; finished = true; }
         PropertyRow.field(LightsPanel.tr("falloff"));
         changed |= ImGui.sliderFloat("##light_falloff", falloff, .25f, 4);
         active |= ImGui.isItemActive(); finished |= ImGui.isItemDeactivatedAfterEdit();
+        if (resetOnRightClick(falloff, 1f)) { changed = true; finished = true; }
         if(current.type()==com.director.lighting.LightType.AREA || current.rig().spotlight()) {
             PropertyRow.field(LightsPanel.tr("width"));
             changed |= ImGui.sliderFloat("##light_width",width,.1f,64);
             active |= ImGui.isItemActive();
             finished |= ImGui.isItemDeactivatedAfterEdit();
+            if (resetOnRightClick(width, 2f)) { changed = true; finished = true; }
             PropertyRow.field(LightsPanel.tr("height"));
             changed |= ImGui.sliderFloat("##light_height",height,.1f,64);
             active |= ImGui.isItemActive();
             finished |= ImGui.isItemDeactivatedAfterEdit();
+            if (resetOnRightClick(height, 2f)) { changed = true; finished = true; }
             PropertyRow.field(LightsPanel.tr("yaw"));
             changed |= ImGui.sliderFloat("##light_yaw",yaw,-180,180);
             active |= ImGui.isItemActive();
             finished |= ImGui.isItemDeactivatedAfterEdit();
+            if (resetOnRightClick(yaw, 0f)) { changed = true; finished = true; }
             PropertyRow.field(LightsPanel.tr("pitch"));
             changed |= ImGui.sliderFloat("##light_pitch",pitch,-90,90);
             active |= ImGui.isItemActive();
             finished |= ImGui.isItemDeactivatedAfterEdit();
+            if (resetOnRightClick(pitch, 0f)) { changed = true; finished = true; }
         }
         ImGui.endDisabled();
         ImGui.textDisabled(LightsPanel.tr("white"));
@@ -78,5 +85,15 @@ final class LightParameterControls {
     }
     private static float bounded(float value, float min, float max, float fallback) {
         return Float.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
+    }
+
+    static boolean resetOnRightClick(float[] arr, float defaultValue) {
+        if (ImGui.isItemHovered() && ImGui.isMouseClicked(imgui.flag.ImGuiMouseButton.Right)) {
+            if (Math.abs(arr[0] - defaultValue) > 1e-5f) {
+                arr[0] = defaultValue;
+                return true;
+            }
+        }
+        return false;
     }
 }

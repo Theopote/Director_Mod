@@ -14,6 +14,7 @@ public final class LightTimelineSampler {
             value=value.inGroup(base.group()).withRig(base.rig());
             if(!value.enabled() || value.brightness()==0) continue;
             float multiplier=clip.turnOn()==null ? 1 : clip.turnOn().multiplierAt(time);
+            multiplier*=clip.fadeMultiplierAt(time);
             double localTime=(double)time-clip.getStartTime();
             multiplier*=clip.effect().multiplier(localTime,base.id())*group.gain()*group.effect().multiplier(time,base.id());
             float brightness=Math.min(15,value.brightness()*multiplier);

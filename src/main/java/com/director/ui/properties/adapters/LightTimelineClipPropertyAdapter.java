@@ -10,14 +10,19 @@ import com.director.ui.theme.UITheme;
 import com.director.ui.timeline.commands.*;
 import com.director.ui.selection.SelectionType;
 import imgui.ImGui;
-/** Clip interval plus scene defaults; keyframes have their own property target. */
+/** Clip interval, fade-in/out, live effect preview, and keyframe controls. */
 public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<LightTimelineClip> {
     private final PointLightPropertyAdapter baseProperties=new PointLightPropertyAdapter();
     private LightEffectControls effects=new LightEffectControls();
     private LightTimelineClip effectOwner;
+    private LightEffect effectDragBefore;
     private LightTimelineClip resizeOwner;
     private LightTimelineClip.State resizeBefore;
+    private LightTimelineClip fadeOwner;
+    private float fadeInBefore = Float.NaN;
+    private float fadeOutBefore = Float.NaN;
     private final LightRigControls rigControls=new LightRigControls();
+
     @Override public String getAdapterName() {return LightsPanel.tr("clip_properties");}
     @Override public Class<LightTimelineClip> getTargetType() {return LightTimelineClip.class;}
     @Override public boolean renderProperties(LightTimelineClip clip) {
@@ -25,6 +30,8 @@ public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<
         var track=model.findTrackForClip(clip);if(track==null || !LightLifecycle.containsClip(model,clip)) return false;
         var base=model.getPointLight(clip.lightId());if(base==null) return false;
         if (resizeOwner != clip) { resizeOwner = clip; resizeBefore = null; }
+        if (fadeOwner != clip) { fadeOwner = clip; fadeInBefore = Float.NaN; fadeOutBefore = Float.NaN; }
+        if (effectOwner != clip) { effectOwner = clip; effects = new LightEffectControls(); effectDragBefore = null; }
         boolean exporting = com.director.export.video.VideoExportManager.getInstance().isExporting();
         boolean locked=track.isLocked() || exporting;
         UITheme.title(Icons.LIGHTBULB + " " + base.name());
@@ -48,6 +55,7 @@ public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<
                     resizeBefore = clip.captureState();
                 }
                 clip.setTimeRange(start[0], end[0]);
+                PointLightRuntime.invalidateLogicCache();
                 PointLightRuntime.update(model);
             }
             if (rangeDeactivated && resizeBefore != null) {
@@ -55,9 +63,46 @@ public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<
                 var after = clip.captureState();
                 resizeBefore = null;
                 TimelineCommandBridge.execute(new StateChangeCommand(model,"Resize light clip",
-                    () -> {clip.restoreState(before);PointLightRuntime.update(model);},
-                    () -> {clip.restoreState(after);PointLightRuntime.update(model);}));
+                    () -> {clip.restoreState(before);PointLightRuntime.invalidateLogicCache();PointLightRuntime.update(model);},
+                    () -> {clip.restoreState(after);PointLightRuntime.invalidateLogicCache();PointLightRuntime.update(model);}));
             }
+
+            // Fade In / Fade Out controls (live preview + single atomic Undo + right-click reset to 0s)
+            float maxFade = Math.max(0.1f, clip.getLength());
+            float[] fadeInArr = { clip.fadeIn() };
+            float[] fadeOutArr = { clip.fadeOut() };
+            boolean fadeChanged = false;
+            boolean fadeCommit = false;
+            PropertyRow.field("淡入时长");
+            fadeChanged |= ImGui.dragFloat("##light_fade_in", fadeInArr, 0.02f, 0f, maxFade, "%.2fs");
+            fadeCommit |= ImGui.isItemDeactivatedAfterEdit();
+            if (!locked && LightParameterControls.resetOnRightClick(fadeInArr, 0f)) { fadeChanged = true; fadeCommit = true; }
+            PropertyRow.field("淡出时长");
+            fadeChanged |= ImGui.dragFloat("##light_fade_out", fadeOutArr, 0.02f, 0f, maxFade, "%.2fs");
+            fadeCommit |= ImGui.isItemDeactivatedAfterEdit();
+            if (!locked && LightParameterControls.resetOnRightClick(fadeOutArr, 0f)) { fadeChanged = true; fadeCommit = true; }
+            if (fadeChanged && !locked && Float.isFinite(fadeInArr[0]) && Float.isFinite(fadeOutArr[0])) {
+                PointLightParameterEditing.finish();
+                if (!Float.isFinite(fadeInBefore)) {
+                    fadeInBefore = clip.fadeIn();
+                    fadeOutBefore = clip.fadeOut();
+                }
+                clip.setFadeIn(Math.max(0f, Math.min(maxFade, fadeInArr[0])));
+                clip.setFadeOut(Math.max(0f, Math.min(maxFade, fadeOutArr[0])));
+                PointLightRuntime.invalidateLogicCache();
+                PointLightRuntime.update(model);
+            }
+            if (fadeCommit && Float.isFinite(fadeInBefore)) {
+                float bIn = fadeInBefore, bOut = fadeOutBefore;
+                float aIn = clip.fadeIn(), aOut = clip.fadeOut();
+                fadeInBefore = Float.NaN; fadeOutBefore = Float.NaN;
+                if (Math.abs(aIn - bIn) > 1e-5f || Math.abs(aOut - bOut) > 1e-5f) {
+                    TimelineCommandBridge.execute(new StateChangeCommand(model, "Edit light fade",
+                            () -> { clip.setFadeIn(bIn); clip.setFadeOut(bOut); PointLightRuntime.invalidateLogicCache(); PointLightRuntime.update(model); },
+                            () -> { clip.setFadeIn(aIn); clip.setFadeOut(aOut); PointLightRuntime.invalidateLogicCache(); PointLightRuntime.update(model); }));
+                }
+            }
+
             if (clip.turnOn() != null) {
                 ImGui.textWrapped(LightsPanel.tr("turn_on_time", clip.turnOn().start(), clip.turnOn().end()));
                 if (ImGui.button(LightsPanel.tr("clear_clip_turn_on"))) {
@@ -69,11 +114,18 @@ public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<
             ImGui.endDisabled();
             float time=model.getCurrentTime();
             boolean outsideClip = time < clip.getStartTime() || time > clip.getEndTime();
+            var existingKey = outsideClip ? null : clip.findKeyframeAt(time, 1e-4f);
             ImGui.beginDisabled(locked || outsideClip);
-            if(ImGui.button(LightsPanel.tr("add_key"), -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
+            String keyBtnLabel = existingKey != null ? "选中当前时间关键帧##light_add_key" : (LightsPanel.tr("add_key") + "##light_add_key");
+            if(ImGui.button(keyBtnLabel, -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
                 PointLightParameterEditing.finish();
-                var key=clip.findKeyframeAt(time,1e-4f);
-                if(key==null) {key=new LightKeyframe(time,clip.sample(base,time));TimelineCommandBridge.execute(new AddClipKeyframeCommand(model,track,clip,key));}
+                var key = existingKey;
+                if(key==null) {
+                    key=new LightKeyframe(time,clip.sample(base,time));
+                    TimelineCommandBridge.execute(new AddClipKeyframeCommand(model,track,clip,key));
+                    PointLightRuntime.invalidateLogicCache();
+                    PointLightRuntime.update(model);
+                }
                 model.setPlaying(false);model.selectItem(key,false);
                 com.director.core.DirectorServices.get().uiSelection().setSelection(SelectionType.KEYFRAME,key);
             }
@@ -87,27 +139,29 @@ public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<
         boolean hasEffect = clip.effect().mode() != LightEffect.Mode.NONE;
         if (Card.begin("light.clip.effect", LightsPanel.tr("effect_mode"), hasEffect)) {
             ImGui.beginDisabled(locked);
-            if(effectOwner!=clip) {effectOwner=clip;effects=new LightEffectControls();}
             ImGui.pushID(System.identityHashCode(clip));
-            var nextEffect=effects.render(clip.effect());
-            boolean hasPendingEffect = !nextEffect.equals(clip.effect());
-            ImGui.beginDisabled(!hasPendingEffect);
-            if (hasPendingEffect) {
-                float[] accent = UITheme.toFloatArrayPublic(UITheme.DarkTheme.TAB_ACTIVE);
-                ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, accent[0], accent[1], accent[2], accent[3]);
-            }
-            try {
-                if(ImGui.button(LightsPanel.tr("apply_effect"), -1f, UITheme.Spacing.BUTTON_HEIGHT) && hasPendingEffect) {
-                    PointLightParameterEditing.finish();
-                    var beforeEffect=clip.effect();
-                    TimelineCommandBridge.execute(new StateChangeCommand(model,"Edit light effect",
-                            () -> {clip.setEffect(beforeEffect);PointLightRuntime.update(model);},
-                            () -> {clip.setEffect(nextEffect);PointLightRuntime.update(model);}));
-                }
-            } finally {
-                if (hasPendingEffect) ImGui.popStyleColor();
-                ImGui.endDisabled();
-            }
+            effects.renderLive(clip.effect(), locked,
+                    nextEffect -> {
+                        PointLightParameterEditing.finish();
+                        if (effectDragBefore == null) effectDragBefore = clip.effect();
+                        if (!nextEffect.equals(clip.effect())) {
+                            clip.setEffect(nextEffect);
+                            PointLightRuntime.invalidateLogicCache();
+                            PointLightRuntime.update(model);
+                        }
+                    },
+                    () -> {
+                        if (effectDragBefore != null) {
+                            var beforeEffect = effectDragBefore;
+                            var afterEffect = clip.effect();
+                            effectDragBefore = null;
+                            if (!beforeEffect.equals(afterEffect)) {
+                                TimelineCommandBridge.execute(new StateChangeCommand(model, "Edit light effect",
+                                        () -> { clip.setEffect(beforeEffect); PointLightRuntime.invalidateLogicCache(); PointLightRuntime.update(model); },
+                                        () -> { clip.setEffect(afterEffect); PointLightRuntime.invalidateLogicCache(); PointLightRuntime.update(model); }));
+                            }
+                        }
+                    });
             ImGui.popID();
             ImGui.endDisabled();
         }

@@ -498,6 +498,8 @@ public class TimelineModelPersistence {
         public String lightId;
         public com.director.lighting.LightTurnOn lightTurnOn;
         public com.director.lighting.LightEffect lightEffect;
+        public float lightFadeIn;
+        public float lightFadeOut;
         public String label;
         public float startTime;
         public float endTime;
@@ -905,6 +907,8 @@ public class TimelineModelPersistence {
                     clipDTO.lightId = light.lightId().toString();
                     clipDTO.lightTurnOn = light.turnOn();
                     clipDTO.lightEffect = light.effect();
+                    clipDTO.lightFadeIn = light.fadeIn();
+                    clipDTO.lightFadeOut = light.fadeOut();
                 }
                 clipDTO.label = clip.getLabel();
                 clipDTO.startTime = clip.getStartTime();
@@ -1480,6 +1484,8 @@ public class TimelineModelPersistence {
                 if (clip instanceof com.director.lighting.LightTimelineClip light) {
                     light.setTurnOn(clipDTO.lightTurnOn);
                     if (clipDTO.lightEffect != null) light.setEffect(clipDTO.lightEffect);
+                    if (Float.isFinite(clipDTO.lightFadeIn) && clipDTO.lightFadeIn >= 0f) light.setFadeIn(clipDTO.lightFadeIn);
+                    if (Float.isFinite(clipDTO.lightFadeOut) && clipDTO.lightFadeOut >= 0f) light.setFadeOut(clipDTO.lightFadeOut);
                 }
                 if (clip instanceof com.director.core.voxel.VoxelClip voxel && clipDTO.voxelEffects != null)
                     voxel.setEffects(clipDTO.voxelEffects);

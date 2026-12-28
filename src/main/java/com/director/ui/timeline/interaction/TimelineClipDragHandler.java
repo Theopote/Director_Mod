@@ -494,7 +494,11 @@ public final class TimelineClipDragHandler {
             model.setSelectedClip(handle.clip);
         }
 
-        if(handle.lightState!=null && handle.clip instanceof com.director.lighting.LightTimelineClip light) light.restoreState(handle.lightState);
+        if(handle.lightState!=null && handle.clip instanceof com.director.lighting.LightTimelineClip light) {
+            light.restoreState(handle.lightState);
+            com.director.lighting.PointLightRuntime.invalidateLogicCache();
+            com.director.lighting.PointLightRuntime.update(model);
+        }
         float originalStart = interactionManager.getDragStartValue();
         float originalEnd = interactionManager.getDragStartValue2();
         float minLength = TimelineInteractionConstants.MIN_CLIP_LENGTH;
@@ -676,7 +680,11 @@ public final class TimelineClipDragHandler {
             }
         }
         com.director.ui.timeline.audio.TimelineAudioService.getInstance().moveLinkedEventsToTrack(handle.clip, handle.track);
-        if(handle.lightState!=null && handle.clip instanceof com.director.lighting.LightTimelineClip light) light.restoreState(handle.lightState);
+        if(handle.lightState!=null && handle.clip instanceof com.director.lighting.LightTimelineClip light) {
+            light.restoreState(handle.lightState);
+            com.director.lighting.PointLightRuntime.invalidateLogicCache();
+            com.director.lighting.PointLightRuntime.update(model);
+        }
         else handle.clip.restoreStateFrom(handle.gestureState);
         model.markDurationDirty();
     }
@@ -695,7 +703,8 @@ public final class TimelineClipDragHandler {
             if(handle.lightState!=null && handle.clip instanceof com.director.lighting.LightTimelineClip light) {
                 var after=light.captureState();
                 commandHistory.executeCommand(new com.director.ui.timeline.commands.StateChangeCommand(model,"Resize light clip",
-                    () -> light.restoreState(handle.lightState), () -> light.restoreState(after)));
+                    () -> { light.restoreState(handle.lightState); com.director.lighting.PointLightRuntime.invalidateLogicCache(); com.director.lighting.PointLightRuntime.update(model); },
+                    () -> { light.restoreState(after); com.director.lighting.PointLightRuntime.invalidateLogicCache(); com.director.lighting.PointLightRuntime.update(model); }));
             } else commandHistory.executeCommand(
                     new ResizeClipCommand(model, handle.clip, originalStart, originalEnd,
                             currentStart, currentEnd, handle.gestureState));

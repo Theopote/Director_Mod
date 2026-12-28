@@ -393,4 +393,73 @@ class Phase210ALightingCoreAuditTest {
                 (sx, sy, sz) -> fail("Out-of-view-distance section should not be scheduled"));
         assertEquals(0, farCount);
     }
+
+    // Light clip Fade In / Fade Out smoothstep sampling, boundaries, and JSON persistence round-trip
+    @Test
+    void t10_fadeInFadeOutSamplingPersistenceAndUndo() {
+        TimelineModel model = newModel(20f);
+        TimelineTrack track = new TimelineTrack("FadeLights", TrackType.LIGHT);
+        model.addTrack(track);
+        PointLight base = PointLight.create(4, 65, 4); // brightness = 15
+        model.replacePointLight(base.id(), base);
+
+        LightTimelineClip clip = new LightTimelineClip("FadeClip", 2f, 12f, base.id());
+        assertThrows(IllegalArgumentException.class, () -> clip.setFadeIn(-0.5f));
+        assertThrows(IllegalArgumentException.class, () -> clip.setFadeOut(Float.NaN));
+
+        var before = clip.captureState();
+        clip.setFadeIn(2f);   // [2..4]
+        clip.setFadeOut(4f);  // [8..12]
+        track.addClip(clip);
+
+        // At start (t=2s): multiplier == 0 -> no light emitted
+        assertTrue(LightTimelineSampler.sample(model, 2f).isEmpty());
+        // Mid fade-in (t=3s): smoothstep(0.5) = 0.5 -> brightness = 7.5
+        assertEquals(7.5f, LightTimelineSampler.sample(model, 3f).getFirst().brightness(), 1e-4f);
+        // Plateau (t=6s): full brightness = 15
+        assertEquals(15f, LightTimelineSampler.sample(model, 6f).getFirst().brightness(), 1e-4f);
+        // Mid fade-out (t=10s): smoothstep(0.5) = 0.5 -> brightness = 7.5
+        assertEquals(7.5f, LightTimelineSampler.sample(model, 10f).getFirst().brightness(), 1e-4f);
+
+        // Persistence round-trip preserves fadeIn/fadeOut identically
+        String json = TimelineModelPersistence.toCompactJson(
+                TimelineModelPersistence.toDTO(model, new TimelineViewportState()));
+        TimelineModel restored = newModel(20f);
+        TimelineModelPersistence.fromDTO(
+                TimelineModelPersistence.fromJson(json), restored, new TimelineViewportState());
+        assertEquals(LightTimelineSampler.sample(model, 3f), LightTimelineSampler.sample(restored, 3f));
+        assertEquals(LightTimelineSampler.sample(model, 10f), LightTimelineSampler.sample(restored, 10f));
+
+        // State undo restores fadeIn/fadeOut back to 0
+        clip.restoreState(before);
+        assertEquals(0f, clip.fadeIn(), 1e-6f);
+        assertEquals(0f, clip.fadeOut(), 1e-6f);
+        assertEquals(15f, LightTimelineSampler.sample(model, 2f).getFirst().brightness(), 1e-4f);
+    }
+
+    // Extending a light clip must NOT inject stray boundary keyframes; trimming inward still preserves slope
+    @Test
+    void t11_extendingClipDoesNotInjectStrayKeyframesWhileTrimmingPreservesSlope() {
+        PointLight base = PointLight.create(0, 64, 0);
+        LightTimelineClip clip = new LightTimelineClip("Ext", 2f, 8f, base.id());
+        clip.addKeyframe(new LightKeyframe(3f, base.settings(4f, 8f, 1f, true)));
+        clip.addKeyframe(new LightKeyframe(7f, base.settings(12f, 8f, 1f, true)));
+        assertEquals(2, clip.getClipKeyframes().size());
+
+        // Extend both ends: [2..8] -> [0..12] must keep exact 2 keyframes
+        clip.setTimeRange(0f, 12f);
+        assertEquals(2, clip.getClipKeyframes().size(), "Extending a clip must not synthesize extra boundary keyframes");
+        assertEquals(4f, clip.sample(base, 0f).brightness(), 1e-4f);
+        assertEquals(12f, clip.sample(base, 12f).brightness(), 1e-4f);
+
+        // Trim inward: [0..12] -> [4..6] captures interpolated boundary values (6 and 10)
+        var beforeTrim = clip.captureState();
+        clip.setTimeRange(4f, 6f);
+        assertEquals(6f, clip.sample(base, 4f).brightness(), 1e-4f);
+        assertEquals(10f, clip.sample(base, 6f).brightness(), 1e-4f);
+
+        // Undo restore recovers original 2 keyframes
+        clip.restoreState(beforeTrim);
+        assertEquals(2, clip.getClipKeyframes().size());
+    }
 }

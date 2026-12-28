@@ -7,8 +7,33 @@ public final class LightTimelineClip extends TimelineClip {
     private final UUID lightId;
     private LightTurnOn turnOn;
     private LightEffect effect = LightEffect.NONE;
+    private float fadeIn = 0f;
+    private float fadeOut = 0f;
     public LightEffect effect() { return effect; }
     public void setEffect(LightEffect effect) { this.effect = Objects.requireNonNull(effect); }
+    public float fadeIn() { return fadeIn; }
+    public float fadeOut() { return fadeOut; }
+    public void setFadeIn(float seconds) {
+        if (!Float.isFinite(seconds) || seconds < 0f) throw new IllegalArgumentException("Invalid fadeIn");
+        this.fadeIn = seconds;
+    }
+    public void setFadeOut(float seconds) {
+        if (!Float.isFinite(seconds) || seconds < 0f) throw new IllegalArgumentException("Invalid fadeOut");
+        this.fadeOut = seconds;
+    }
+    public float fadeMultiplierAt(float time) {
+        if (!Float.isFinite(time)) return 1f;
+        float m = 1f;
+        if (fadeIn > 1e-5f) {
+            float u = Math.max(0f, Math.min(1f, (time - getStartTime()) / fadeIn));
+            m *= u * u * (3f - 2f * u);
+        }
+        if (fadeOut > 1e-5f) {
+            float u = Math.max(0f, Math.min(1f, (getEndTime() - time) / fadeOut));
+            m *= u * u * (3f - 2f * u);
+        }
+        return m;
+    }
     public LightTimelineClip(String label,float start,float end,UUID id) {
         super(label,start,end,TrackType.LIGHT.getClipColor());lightId=Objects.requireNonNull(id);
     }
@@ -17,6 +42,8 @@ public final class LightTimelineClip extends TimelineClip {
         lightId = other.lightId;
         turnOn = other.turnOn;
         effect = other.effect;
+        fadeIn = other.fadeIn;
+        fadeOut = other.fadeOut;
     }
     public LightTurnOn turnOn() { return turnOn; }
     @Override public TimelineClip snapshot() {
@@ -30,11 +57,15 @@ public final class LightTimelineClip extends TimelineClip {
         super.restoreStateFrom(source);
         turnOn=light.turnOn;
         effect=light.effect;
+        fadeIn=light.fadeIn;
+        fadeOut=light.fadeOut;
     }
     public void setTurnOn(LightTurnOn turnOn) { this.turnOn = turnOn; }
     @Override public boolean hasSameStateAs(TimelineClip other) {
         return other instanceof LightTimelineClip light && lightId.equals(light.lightId)
-                && Objects.equals(turnOn, light.turnOn) && effect.equals(light.effect) && super.hasSameStateAs(other);
+                && Objects.equals(turnOn, light.turnOn) && effect.equals(light.effect)
+                && Float.compare(fadeIn, light.fadeIn) == 0 && Float.compare(fadeOut, light.fadeOut) == 0
+                && super.hasSameStateAs(other);
     }
     @Override public void offsetTime(float delta) {
         LightTurnOn shifted = turnOn == null ? null : turnOn.offset(delta);
@@ -42,16 +73,18 @@ public final class LightTimelineClip extends TimelineClip {
         turnOn = shifted;
     }
     public record KeyState(LightKeyframe key,float time,PointLight value,TimelineInterpolation interpolation) {}
-    public record State(float start,float end,java.util.List<KeyState> keys,LightTurnOn turnOn,LightEffect effect) {}
+    public record State(float start,float end,java.util.List<KeyState> keys,LightTurnOn turnOn,LightEffect effect,float fadeIn,float fadeOut) {}
     public State captureState() {
         return new State(getStartTime(),getEndTime(),getClipKeyframes().stream().map(k -> {
             var light=(LightKeyframe)k;return new KeyState(light,light.getTime(),light.value(),light.getInterpolation());
-        }).toList(), turnOn, effect);
+        }).toList(), turnOn, effect, fadeIn, fadeOut);
     }
     public void restoreState(State state) {
         clearKeyframes();super.setTimeRange(state.start(),state.end());
         turnOn = state.turnOn();
         effect = state.effect();
+        fadeIn = state.fadeIn();
+        fadeOut = state.fadeOut();
         for(var item:state.keys()) {
             item.key().setTime(item.time());item.key().setValue(item.value());item.key().setInterpolation(item.interpolation());addKeyframe(item.key());
         }
@@ -103,11 +136,16 @@ public final class LightTimelineClip extends TimelineClip {
     @Override public void setTimeRange(float start,float end) {
         if(!Float.isFinite(start)||!Float.isFinite(end)||start>end) throw new IllegalArgumentException("Invalid clip interval");
         if(Math.abs((end-start)-getLength())<1e-5f) {offsetTime(start-getStartTime());return;}
+        float oldStart = getStartTime(), oldEnd = getEndTime();
+        boolean trimmedLeft = start > oldStart + 1e-5f;
+        boolean trimmedRight = end < oldEnd - 1e-5f;
         var keys=getClipKeyframes();
         var interpolation=TimelineInterpolation.LINEAR;
         for(var key:keys) if(key.getTime()<=start) interpolation=key.getInterpolation();
-        PointLight left=keys.isEmpty()?null:sample(null,start),right=keys.isEmpty()?null:sample(null,end);
+        PointLight left = (!keys.isEmpty() && trimmedLeft) ? sample(null, start) : null;
+        PointLight right = (!keys.isEmpty() && trimmedRight) ? sample(null, end) : null;
         super.setTimeRange(start,end);
+        // Only synthesize boundary keyframes when trimming inward so extending a clip never adds stray keyframes.
         if(left!=null && findKeyframeAt(start,1e-5f)==null) {
             var key=new LightKeyframe(start,left);key.setInterpolation(interpolation);addKeyframe(key);
         }
