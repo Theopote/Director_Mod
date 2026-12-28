@@ -43,7 +43,24 @@ public abstract class CameraPathClip implements TimelineSelectable {
     private UUID lookAtActorId;
     private UUID lookAtGroupId;
     private boolean followActorMovement;
+    private Float fovOverride;
     private transient Runnable timeChangeListener;
+
+    public Float getFovOverride() {
+        return fovOverride;
+    }
+
+    public boolean hasFovOverride() {
+        return fovOverride != null && Float.isFinite(fovOverride);
+    }
+
+    public void setFovOverride(Float fov) {
+        if (fov == null || !Float.isFinite(fov)) {
+            this.fovOverride = null;
+        } else {
+            this.fovOverride = Math.clamp(fov, 5.0f, 170.0f);
+        }
+    }
 
     public void setTimeChangeListener(Runnable listener) {
         this.timeChangeListener = listener;

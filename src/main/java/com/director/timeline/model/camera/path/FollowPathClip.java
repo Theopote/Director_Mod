@@ -187,6 +187,7 @@ public final class FollowPathClip extends CameraPathClip {
         copy.setLookAtActorId(getLookAtActorId());
         if (getLookAtGroupId() != null) copy.setLookAtGroupId(getLookAtGroupId());
         copy.setFollowActorMovement(isFollowActorMovement());
+        copy.setFovOverride(getFovOverride());
         copy.positionBone = positionBone;
         copy.aimBone = aimBone;
         copy.anchor = anchor;

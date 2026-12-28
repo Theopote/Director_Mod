@@ -264,6 +264,7 @@ public class CranePathClip extends CameraPathClip {
         copy.setLookAtActorId(getLookAtActorId());
         if (getLookAtGroupId() != null) copy.setLookAtGroupId(getLookAtGroupId());
         copy.setFollowActorMovement(isFollowActorMovement());
+        copy.setFovOverride(getFovOverride());
         return copy;
     }
 

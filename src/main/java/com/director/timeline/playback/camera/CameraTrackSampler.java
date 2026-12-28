@@ -716,7 +716,17 @@ public final class CameraTrackSampler {
         return null;
     }
 
+    private static CameraSample applyFovOverride(CameraPathClip clip, CameraSample sample) {
+        if (clip == null || sample == null) return sample;
+        Float fovOverride = clip.getFovOverride();
+        if (fovOverride == null || !Float.isFinite(fovOverride)) return sample;
+        return new CameraSample(sample.position(), sample.yaw(), sample.pitch(), sample.roll(),
+                fovOverride, sample.nearPlane(), sample.farPlane(),
+                sample.depthOfFieldEnabled(), sample.focusDistance(), sample.aperture());
+    }
+
     private CameraSample applyActorFraming(CameraPathClip clip, CameraSample sample, float time) {
+        sample = applyFovOverride(clip, sample);
         if (clip == null || clip instanceof com.director.timeline.model.camera.path.FollowPathClip
                 || !clip.hasLookAtTarget()) return sample;
         var eye = resolveTargetEyeAt(clip, time);

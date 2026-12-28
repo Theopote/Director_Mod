@@ -115,6 +115,10 @@ public final class RecordedPathClipPropertyAdapter implements IPropertyAdapter<R
             }
             Card.end();
 
+            var fovRes = CameraInspectorSupport.renderPathClipFovCard(take, "camera.recorded.fov_section");
+            editing |= fovRes.editing();
+            committed |= fovRes.committed();
+
             if (Card.begin("camera.recorded.simplify",
                     CameraPropertyAdapterI18n.tr("gui.director.camera.recorded.simplify_section"), false)) {
                 PropertyRow.field(CameraPropertyAdapterI18n.tr("gui.director.camera.recorded.simplify_tolerance"));

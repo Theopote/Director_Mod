@@ -583,6 +583,7 @@ public class TimelineModelPersistence {
         public String lookAtActorId;
         public String lookAtGroupId;
         public boolean followActorMovement;
+        public Float fovOverride;
         public String type; // CameraPathType.name() (ORBIT, DOLLY, CRANE, etc.)
         public String name;
         public float startTime;
@@ -991,6 +992,7 @@ public class TimelineModelPersistence {
                     pathClipDTO.lookAtActorId = pathClip.getLookAtActorId().toString();
                 if (pathClip.getLookAtGroupId() != null)
                     pathClipDTO.lookAtGroupId = pathClip.getLookAtGroupId().toString();
+                pathClipDTO.fovOverride = pathClip.getFovOverride();
                 
                 // 根据类型保存特定参数
                 switch (pathClip) {
@@ -1766,6 +1768,9 @@ public class TimelineModelPersistence {
                             if (pathClipDTO.lookAtGroupId != null && !pathClipDTO.lookAtGroupId.isBlank()) {
                                 pathClip.setLookAtGroupId(ParseUtils.uuidOrNull(pathClipDTO.lookAtGroupId,
                                         "CameraPathClip.lookAtGroupId"));
+                            }
+                            if (pathClipDTO.fovOverride != null && Float.isFinite(pathClipDTO.fovOverride)) {
+                                pathClip.setFovOverride(pathClipDTO.fovOverride);
                             }
                             restoredTrack.addCameraPathClip(pathClip);
                         }

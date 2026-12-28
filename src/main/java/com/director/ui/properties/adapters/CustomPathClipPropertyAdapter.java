@@ -99,6 +99,10 @@ public class CustomPathClipPropertyAdapter implements IPropertyAdapter<CustomPat
                 modified |= CameraLookAtActorProperty.render(clip);
             }
             Card.end();
+
+            var fovRes = CameraInspectorSupport.renderPathClipFovCard(clip, "camera.custom.fov_section");
+            editingThisFrame |= fovRes.editing();
+            modified |= fovRes.committed();
         } finally {
             ImGui.endDisabled();
         }

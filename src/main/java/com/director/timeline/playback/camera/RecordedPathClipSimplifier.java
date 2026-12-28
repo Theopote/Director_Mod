@@ -65,6 +65,7 @@ public final class RecordedPathClipSimplifier {
         out.setLookAtActorId(take.getLookAtActorId());
         if (take.getLookAtGroupId() != null) out.setLookAtGroupId(take.getLookAtGroupId());
         out.setFollowActorMovement(take.isFollowActorMovement());
+        out.setFovOverride(take.getFovOverride());
 
         int kfIndex = 1;
         for (int i = 0; i < dense.size(); i++) {

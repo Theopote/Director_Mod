@@ -121,6 +121,76 @@ final class CameraInspectorSupport {
         TimelineCameraController.getInstance().onKeyframeChanged();
     }
 
+    record FovEditResult(boolean editing, boolean committed) {}
+
+    /**
+     * Renders a unified FOV override card for any {@link CameraPathClip}
+     * (Orbit / Dolly / Crane / Follow / Recorded / Custom).
+     * Dragging updates {@link CameraPathClip#setFovOverride(Float)} immediately so the
+     * 3D camera frustum wireframe and static camera preview respond in real time.
+     */
+    static FovEditResult renderPathClipFovCard(CameraPathClip clip, String cardId) {
+        boolean editing = false;
+        boolean committed = false;
+        if (clip == null) {
+            return new FovEditResult(false, false);
+        }
+        if (com.director.ui.properties.Card.begin(cardId,
+                com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.fov_section"), true)) {
+            boolean customEnabled = clip.hasFovOverride();
+            var enabledBox = new imgui.type.ImBoolean(customEnabled);
+            com.director.ui.properties.PropertyRow.label(
+                    com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.fov_override"));
+            if (imgui.ImGui.checkbox("##clip_fov_en_" + cardId, enabledBox)) {
+                if (enabledBox.get()) {
+                    float initial = 70.0f;
+                    var cur = TimelineCameraController.getInstance().getCurrentSample();
+                    if (cur != null && cur != com.director.timeline.playback.camera.CameraSample.EMPTY
+                            && Float.isFinite(cur.fov())) {
+                        initial = Math.clamp(cur.fov(), 5.0f, 170.0f);
+                    }
+                    clip.setFovOverride(initial);
+                } else {
+                    clip.setFovOverride(null);
+                }
+                editing = true;
+                committed = true;
+            }
+
+            if (clip.hasFovOverride()) {
+                float[] fovVal = {clip.getFovOverride()};
+                com.director.ui.properties.PropertyRow.field("FOV");
+                if (imgui.ImGui.dragFloat("##clip_fov_val_" + cardId, fovVal, 0.25f, 5.0f, 170.0f,
+                        "%.1f°", imgui.flag.ImGuiSliderFlags.AlwaysClamp)) {
+                    clip.setFovOverride(fovVal[0]);
+                    editing = true;
+                }
+                if (imgui.ImGui.isItemDeactivatedAfterEdit()) {
+                    committed = true;
+                }
+
+                float[] presets = {35f, 50f, 70f, 90f, 110f};
+                for (int i = 0; i < presets.length; i++) {
+                    if (i > 0) imgui.ImGui.sameLine();
+                    if (imgui.ImGui.smallButton(String.format(java.util.Locale.ROOT, "%.0f°##clip_fov_p_%s_%d",
+                            presets[i], cardId, i))) {
+                        clip.setFovOverride(presets[i]);
+                        editing = true;
+                        committed = true;
+                    }
+                }
+            } else {
+                imgui.ImGui.textDisabled(
+                        com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.fov_inherit_hint"));
+            }
+        }
+        com.director.ui.properties.Card.end();
+        if (editing && !committed) {
+            TimelineCameraController.getInstance().onKeyframePreviewMoved();
+        }
+        return new FovEditResult(editing, committed);
+    }
+
     /**
      * Computes focus distance from the active game camera to the crosshair/raycast target.
      * Returns Float.NaN if unavailable.
@@ -160,6 +230,7 @@ final class CameraInspectorSupport {
         private final UUID lookAtActorId;
         private final UUID lookAtGroupId;
         private final boolean followActorMovement;
+        private final Float fovOverride;
 
         // Custom
         private Map<UUID, Float> customKeyframeTimes;
@@ -225,6 +296,7 @@ final class CameraInspectorSupport {
             this.lookAtActorId = clip.getLookAtActorId();
             this.lookAtGroupId = clip.getLookAtGroupId();
             this.followActorMovement = clip.isFollowActorMovement();
+            this.fovOverride = clip.getFovOverride();
 
             if (clip instanceof CustomPathClip custom) {
                 this.customKeyframeTimes = new HashMap<>();
@@ -297,6 +369,7 @@ final class CameraInspectorSupport {
             if (lookAtGroupId != null) clip.setLookAtGroupId(lookAtGroupId);
             else if (lookAtActorId == null) clip.setLookAtGroupId(null);
             clip.setFollowActorMovement(followActorMovement);
+            clip.setFovOverride(fovOverride);
 
             if (clip instanceof CustomPathClip custom && customKeyframeTimes != null) {
                 for (CameraKeyframe kf : custom.getKeyframes()) {

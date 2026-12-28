@@ -7,7 +7,10 @@ import com.director.timeline.model.TimelineModel;
 import com.director.timeline.model.TimelineTrack;
 import com.director.timeline.model.TimelineViewportState;
 import com.director.timeline.model.TrackType;
+import com.director.timeline.model.camera.CameraKeyframe;
 import com.director.timeline.model.camera.path.CustomPathClip;
+import net.minecraft.util.math.Vec3d;
+import java.util.List;
 import com.director.ui.timeline.commands.AddPathClipCommand;
 import com.director.ui.timeline.commands.MovePathClipCommand;
 import com.director.ui.timeline.commands.ResizePathClipCommand;
@@ -252,5 +255,103 @@ class Phase29CameraStage1BoundaryTest {
             controller.onTimelineUiClosed();
             controller.init(null);
         }
+    }
+
+    @Test
+    void allPathClipTypesSupportFovOverrideSamplingCopyAndFrustumUpdates() {
+        var sampler = new CameraTrackSampler(() -> 70.0);
+
+        // 1. OrbitPathClip
+        var orbit = new com.director.timeline.model.camera.path.OrbitPathClip(
+                "OrbitFOV", 0f, 4f, new Vec3d(0, 64, 0), 5f, 66f);
+        orbit.setRadiusMode(com.director.timeline.model.camera.path.OrbitPathClip.RadiusMode.ABSOLUTE);
+        orbit.setHeightMode(com.director.timeline.model.camera.path.OrbitPathClip.HeightMode.ABSOLUTE);
+        orbit.setHeight(66f);
+        orbit.setStartAngleMode(com.director.timeline.model.camera.path.OrbitPathClip.StartAngleMode.CUSTOM);
+        orbit.setFovOverride(42.5f);
+        assertEquals(42.5f, orbit.copy().getFovOverride(), 1e-4f);
+
+        var orbitTrack = new TimelineTrack("OrbitCam", TrackType.CAMERA);
+        orbitTrack.addCameraPathClip(orbit);
+        var orbitSample = sampler.sampleSnapshot(orbitTrack, List.of(), 1.0f).orElseThrow();
+        assertEquals(42.5f, orbitSample.fov(), 1e-4f);
+
+        // 2. DollyPathClip
+        var dolly = new com.director.timeline.model.camera.path.DollyPathClip("DollyFOV", 0f, 4f);
+        dolly.setDistance(6f);
+        dolly.setAlignStartToCurrentPosition(false);
+        dolly.setStartPosition(new Vec3d(0, 64, 0));
+        dolly.setDollyDirection(new Vec3d(0, 0, 1));
+        dolly.setFovOverride(95f);
+        assertEquals(95f, dolly.copy().getFovOverride(), 1e-4f);
+
+        var dollyTrack = new TimelineTrack("DollyCam", TrackType.CAMERA);
+        dollyTrack.addCameraPathClip(dolly);
+        assertEquals(95f, sampler.sampleSnapshot(dollyTrack, List.of(), 1.0f).orElseThrow().fov(), 1e-4f);
+
+        // 3. CranePathClip
+        var crane = new com.director.timeline.model.camera.path.CranePathClip("CraneFOV", 0f, 4f);
+        crane.setHeightDelta(4f);
+        crane.setAlignStartToCurrentPosition(false);
+        crane.setStartPosition(new Vec3d(0, 64, 0));
+        crane.setFovOverride(55f);
+        assertEquals(55f, crane.copy().getFovOverride(), 1e-4f);
+
+        var craneTrack = new TimelineTrack("CraneCam", TrackType.CAMERA);
+        craneTrack.addCameraPathClip(crane);
+        assertEquals(55f, sampler.sampleSnapshot(craneTrack, List.of(), 1.0f).orElseThrow().fov(), 1e-4f);
+
+        // 4. FollowPathClip
+        var follow = new com.director.timeline.model.camera.path.FollowPathClip("FollowFOV", 0f, 4f);
+        follow.fallback = new Vec3d(1, 65, 1);
+        follow.setFovOverride(110f);
+        assertEquals(110f, follow.copy().getFovOverride(), 1e-4f);
+
+        var followTrack = new TimelineTrack("FollowCam", TrackType.CAMERA);
+        followTrack.addCameraPathClip(follow);
+        assertEquals(110f, sampler.sampleSnapshot(followTrack, List.of(), 1.0f).orElseThrow().fov(), 1e-4f);
+
+        // 5. RecordedPathClip
+        var rec = new com.director.timeline.model.camera.path.RecordedPathClip("RecFOV", 0f, List.of(
+                new com.director.timeline.model.camera.path.RecordedPathClip.Frame(0f, new Vec3d(0, 64, 0), 0f, 0f, 70f),
+                new com.director.timeline.model.camera.path.RecordedPathClip.Frame(2f, new Vec3d(4, 64, 0), 0f, 0f, 70f)));
+        rec.setFovOverride(35f);
+        assertEquals(35f, rec.copy().getFovOverride(), 1e-4f);
+
+        var recTrack = new TimelineTrack("RecCam", TrackType.CAMERA);
+        recTrack.addCameraPathClip(rec);
+        assertEquals(35f, sampler.sampleSnapshot(recTrack, List.of(), 1.0f).orElseThrow().fov(), 1e-4f);
+
+        // 6. CustomPathClip (override takes precedence over keyframe FOV, clearing restores keyframe FOV)
+        var custom = new CustomPathClip("CustomFOV", 0f, 4f);
+        var k0 = new CameraKeyframe("K0", 0f);
+        k0.setPosition(new org.joml.Vector3f(0f, 64f, 0f));
+        k0.setFov(70f);
+        var k1 = new CameraKeyframe("K1", 4f);
+        k1.setPosition(new org.joml.Vector3f(4f, 64f, 0f));
+        k1.setFov(70f);
+        custom.addKeyframe(k0);
+        custom.addKeyframe(k1);
+        custom.setFovOverride(120f);
+        assertEquals(120f, custom.copy().getFovOverride(), 1e-4f);
+
+        var customTrack = new TimelineTrack("CustomCam", TrackType.CAMERA);
+        customTrack.addCameraPathClip(custom);
+        assertEquals(120f, sampler.sampleSnapshot(customTrack, List.of(), 1.0f).orElseThrow().fov(), 1e-4f);
+        custom.setFovOverride(null);
+        assertEquals(70f, sampler.sampleSnapshot(customTrack, List.of(), 1.0f).orElseThrow().fov(), 1e-4f);
+
+        // 7. Frustum geometry reflects FOV change immediately
+        var narrowSample = sampler.sampleSnapshot(orbitTrack, List.of(), 1.0f).orElseThrow();
+        var narrowFg = CameraPathRenderer.computeFrustumCorners(
+                narrowSample.position(), narrowSample.yaw(), narrowSample.pitch(), narrowSample.roll(),
+                narrowSample.fov(), 16f / 9f, 1.0);
+        orbit.setFovOverride(115f);
+        var wideSample = sampler.sampleSnapshot(orbitTrack, List.of(), 1.0f).orElseThrow();
+        var wideFg = CameraPathRenderer.computeFrustumCorners(
+                wideSample.position(), wideSample.yaw(), wideSample.pitch(), wideSample.roll(),
+                wideSample.fov(), 16f / 9f, 1.0);
+        assertTrue(wideFg.topRight().distanceTo(wideFg.topLeft()) > narrowFg.topRight().distanceTo(narrowFg.topLeft()) * 2.0,
+                "Increasing clip FOV override must immediately widen the rendered 3D camera frustum");
     }
 }

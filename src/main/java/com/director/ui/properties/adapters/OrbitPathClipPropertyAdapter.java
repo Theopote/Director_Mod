@@ -164,6 +164,10 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
                 modified |= CameraLookAtActorProperty.render(clip);
             }
             Card.end();
+
+            var fovRes = CameraInspectorSupport.renderPathClipFovCard(clip, "camera.orbit.fov_section");
+            numericChanged |= fovRes.editing();
+            modified |= fovRes.committed();
         } finally {
             ImGui.endDisabled();
         }

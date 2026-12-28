@@ -134,6 +134,10 @@ public class CranePathClipPropertyAdapter implements IPropertyAdapter<CranePathC
                 modified |= CameraLookAtActorProperty.render(clip);
             }
             Card.end();
+
+            var fovRes = CameraInspectorSupport.renderPathClipFovCard(clip, "camera.crane.fov_section");
+            editingThisFrame |= fovRes.editing();
+            modified |= fovRes.committed();
         } finally {
             ImGui.endDisabled();
         }

@@ -143,6 +143,10 @@ public class DollyPathClipPropertyAdapter implements IPropertyAdapter<DollyPathC
                 modified |= CameraLookAtActorProperty.render(clip);
             }
             Card.end();
+
+            var fovRes = CameraInspectorSupport.renderPathClipFovCard(clip, "camera.dolly.fov_section");
+            editingThisFrame |= fovRes.editing();
+            modified |= fovRes.committed();
         } finally {
             ImGui.endDisabled();
         }

@@ -302,13 +302,14 @@ public final class CameraPathRenderer {
             renderBezierHandles(consumers, matrix, cameraPos, bezierSegments);
         }
 
-        // 4. 渲染当前时间对应的位置 + 方向箭头
-        if (pathManager != null) {
-            renderCurrentSample(consumers, matrix, cameraPos, currentTimeSeconds);
-        }
+        // 4. 渲染当前时间对应的位置 + 方向箭头 + 3D 视锥体（同时覆盖关键帧与全部 6 类 PathClip）
+        renderCurrentSample(consumers, matrix, cameraPos, currentTimeSeconds);
 
-        // 5. ⭐ 渲染路径片段（OrbitPathClip, DollyPathClip, CranePathClip）
+        // 5. ⭐ 渲染路径片段（OrbitPathClip, DollyPathClip, CranePathClip, FollowPathClip, RecordedPathClip）
         renderPathClips(consumers, matrix, cameraPos);
+
+        // 6. 选中任意 PathClip 且播放头不在其区间内时，在片段起点绘制实时 3D 视锥体（调整 FOV 实时可见）
+        renderSelectedPathClipFrustum(consumers, matrix, cameraPos, currentTimeSeconds);
 
         matrices.pop();
     }
@@ -519,15 +520,15 @@ public final class CameraPathRenderer {
     // ============ 当前采样点 & 方向箭头 ============
 
     private void renderCurrentSample(VertexConsumerProvider consumers, Matrix4f matrix, Vec3d cameraPos, float currentTimeSeconds) {
-        if (pathManager == null) {
-            return;
-        }
-        Optional<CameraSample> opt = pathManager.sample(currentTimeSeconds);
+        Optional<CameraSample> opt = resolveCurrentRenderSample(currentTimeSeconds);
         if (opt.isEmpty()) {
             return;
         }
 
         CameraSample sample = opt.get();
+        if (sample == null || sample == CameraSample.EMPTY || sample.position() == null) {
+            return;
+        }
         Vec3d worldPos = sample.position();
         double x = worldPos.x - cameraPos.x;
         double y = worldPos.y - cameraPos.y;
@@ -544,6 +545,71 @@ public final class CameraPathRenderer {
         renderCameraFrustum(consumers, matrix, cameraPos,
                 sample.position(), sample.yaw(), sample.pitch(), sample.roll(), sample.fov(),
                 1.0, 0.25f, 0.95f, 0.80f, 0.90f);
+    }
+
+    private Optional<CameraSample> resolveCurrentRenderSample(float currentTimeSeconds) {
+        TimelineCameraController controller = TimelineCameraController.getInstance();
+        Optional<CameraSample> opt = controller.sampleSnapshot(currentTimeSeconds);
+        if (opt.isPresent()) {
+            return opt;
+        }
+        var runtime = com.director.timeline.playback.camera.CameraRuntime.getInstance();
+        if (runtime.isTimelineOwner()) {
+            CameraSample live = runtime.getCurrentSample();
+            if (live != null && live != CameraSample.EMPTY && live.position() != null) {
+                return Optional.of(live);
+            }
+        }
+        return pathManager != null ? pathManager.sample(currentTimeSeconds) : Optional.empty();
+    }
+
+    private void renderSelectedPathClipFrustum(VertexConsumerProvider consumers, Matrix4f matrix,
+                                               Vec3d cameraPos, float currentTimeSeconds) {
+        if (!showCameraFrustum) return;
+        CameraPathClip selected = null;
+        Object ctx = com.director.ui.properties.PropertyContextService.get().getContextTarget();
+        if (ctx instanceof CameraPathClip c) {
+            selected = c;
+        } else {
+            Object uiSel = com.director.core.DirectorServices.get().uiSelection().getCurrentSelection();
+            if (uiSel instanceof CameraPathClip c) {
+                selected = c;
+            }
+        }
+        if (selected == null || !selected.isEnabled()) return;
+        // When playhead is already inside the selected clip, renderCurrentSample already draws its live frustum.
+        if (currentTimeSeconds >= selected.getStartTime() && currentTimeSeconds < selected.getEndTime()) {
+            return;
+        }
+
+        float previewTime = selected.getStartTime();
+        Optional<CameraSample> opt = TimelineCameraController.getInstance().sampleSnapshot(previewTime);
+        if (opt.isPresent()) {
+            CameraSample s = opt.get();
+            if (s != null && s != CameraSample.EMPTY && s.position() != null) {
+                renderCameraFrustum(consumers, matrix, cameraPos,
+                        s.position(), s.yaw(), s.pitch(), s.roll(), s.fov(),
+                        0.95, 1.0f, 0.84f, 0.25f, 0.92f);
+                return;
+            }
+        }
+
+        // Direct fallback for relative Orbit/Dolly/Crane clips without a deterministic predecessor
+        var pathSample = selected.sample(previewTime);
+        if (pathSample == null || pathSample.getPosition() == null) return;
+        Vec3d pos = pathSample.getPosition();
+        float yaw = 0f;
+        float pitch = 0f;
+        if (pathSample.hasLookAt()) {
+            Vec3d dir = pathSample.getDirection();
+            double clampedY = Math.max(-1.0, Math.min(1.0, -dir.y));
+            yaw = (float) Math.toDegrees(Math.atan2(-dir.x, dir.z));
+            pitch = (float) Math.toDegrees(Math.asin(clampedY));
+        }
+        float fov = selected.hasFovOverride() ? selected.getFovOverride() : 70.0f;
+        renderCameraFrustum(consumers, matrix, cameraPos,
+                pos, yaw, pitch, 0f, fov,
+                0.95, 1.0f, 0.84f, 0.25f, 0.92f);
     }
 
     private void renderCrossPoint(VertexConsumerProvider consumers,

@@ -283,6 +283,9 @@ public final class FollowPathClipPropertyAdapter implements IPropertyAdapter<Fol
                 }
             }
             Card.end();
+            var fovRes = CameraInspectorSupport.renderPathClipFovCard(clip, "camera.follow.fov_section");
+            editing |= fovRes.editing();
+            committed |= fovRes.committed();
             } finally {
                 ImGui.endDisabled();
             }
