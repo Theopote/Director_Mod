@@ -318,7 +318,9 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
      * 注意：scrubbing 状态由 TimelineModel.setScrubbing(false) 设置，这里只负责摄像机状态同步
      */
     public synchronized void endScrubbing(float timeSeconds) {
-        setStaticPreviewAt(timeSeconds);
+        CameraRuntime runtime = CameraRuntime.getInstance();
+        CameraSample lastLive = runtime.isTimelineOwner() ? runtime.getCurrentSample() : null;
+        setStaticPreviewAt(timeSeconds, lastLive);
 
         LOGGER.debug("[TimelineCameraController] 结束 scrubbing @ {}s", String.format("%.2f", timeSeconds));
     }
@@ -348,9 +350,11 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
     public synchronized void stopPlayback() {
         if (com.director.client.camera.PlayerCameraRecorder.active()) return;
         if (timelineModel != null) {
-            setStaticPreviewAt(timelineModel.getCurrentTime());
+            CameraRuntime runtime = CameraRuntime.getInstance();
+            CameraSample lastLive = runtime.isTimelineOwner() ? runtime.getCurrentSample() : null;
+            setStaticPreviewAt(timelineModel.getCurrentTime(), lastLive);
         } else {
-            releaseCameraToPlayer();
+            releaseCameraToPlayer(false);
         }
         LOGGER.debug("[TimelineCameraController] 停止播放");
     }
@@ -480,7 +484,7 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
 
     @Override
     public synchronized void clear() {
-        releaseCameraToPlayer();
+        releaseCameraToPlayer(false);
     }
 
     public void update() {
@@ -502,9 +506,18 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
     }
 
     public synchronized void releaseCameraToPlayer() {
+        releaseCameraToPlayer(true);
+    }
+
+    private synchronized void releaseCameraToPlayer(boolean syncPlayerPosition) {
         CameraRuntime runtime = CameraRuntime.getInstance();
         if (runtime.isTimelineOwner()) {
-            CameraAccessor.applyOrientationToPlayer(MinecraftClient.getInstance(), runtime.getCurrentSample());
+            CameraSample stoppedSample = runtime.getCurrentSample();
+            if (syncPlayerPosition) {
+                CameraAccessor.handoffCameraToPlayer(MinecraftClient.getInstance(), stoppedSample);
+            } else {
+                CameraAccessor.applyOrientationToPlayer(MinecraftClient.getInstance(), stoppedSample);
+            }
             runtime.setOwner(CameraRuntime.Owner.PLAYER);
         }
         sampler.onStop();
@@ -552,11 +565,17 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         return opt;
     }
 
+    private synchronized void setStaticPreviewAt(float timeSeconds) {
+        setStaticPreviewAt(timeSeconds, null);
+    }
+
     /**
      * 静止预览只在进入静止状态时采样一次。
      * Dolly/Crane 等路径会沿用上一帧朝向；如果静止状态每帧重采样，朝向会受到采样器内部状态影响。
+     * 当在相对路径或片段右边界 {@code endTime} 停止播放/拖动时，优先保留 {@code fallbackLiveSample}
+     * 停留在最后一帧镜头画面，避免瞬间弹回玩家旧位置。
      */
-    private synchronized void setStaticPreviewAt(float timeSeconds) {
+    private synchronized void setStaticPreviewAt(float timeSeconds, @Nullable CameraSample fallbackLiveSample) {
         this.previewing = true;
         this.previewTimeSeconds = timeSeconds;
 
@@ -566,8 +585,16 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         sampler.setAllowRuntimeSeed(false);
         this.previewSample = applySampleAtTime(timeSeconds).orElse(null);
 
+        if (previewSample == null
+                && fallbackLiveSample != null
+                && fallbackLiveSample != CameraSample.EMPTY
+                && fallbackLiveSample.position() != null
+                && Double.isFinite(fallbackLiveSample.position().lengthSquared())) {
+            this.previewSample = fallbackLiveSample;
+        }
+
         if (previewSample == null) {
-            releaseCameraToPlayer();
+            releaseCameraToPlayer(false);
             return;
         }
 

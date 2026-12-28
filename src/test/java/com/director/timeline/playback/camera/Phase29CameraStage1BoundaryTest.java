@@ -211,4 +211,46 @@ class Phase29CameraStage1BoundaryTest {
         assertTrue(history.redo());
         assertEquals(tracksBefore + 1, model.getAllTracks().size());
     }
+
+    @Test
+    void stopPlaybackAtClipEndRetainsLastLiveCameraFrameInsteadOfSnappingBack() {
+        var controller = TimelineCameraController.getInstance();
+        controller.init(model);
+        try {
+            CustomPathClip clip = new CustomPathClip("OrbitLike", 0f, 5f);
+            var k1 = new com.director.timeline.model.camera.CameraKeyframe("Start", 0f);
+            k1.setPosition(new org.joml.Vector3f(0f, 68f, 0f));
+            k1.setRotation(new org.joml.Vector3f(10f, 30f, 0f));
+            var k2 = new com.director.timeline.model.camera.CameraKeyframe("End", 5f);
+            k2.setPosition(new org.joml.Vector3f(10f, 72f, 15f));
+            k2.setRotation(new org.joml.Vector3f(25f, 120f, 0f));
+            clip.addKeyframe(k1);
+            clip.addKeyframe(k2);
+            cameraTrack.addCameraPathClip(clip);
+            controller.setActiveCameraTrack(cameraTrack);
+
+            // Play near the end of the clip so CameraRuntime holds the live timeline sample
+            model.setPlaying(true);
+            model.setCurrentTime(4.95f);
+            controller.startPlayback();
+            var liveBeforeStop = CameraRuntime.getInstance().getCurrentSample();
+            assertTrue(CameraRuntime.getInstance().isTimelineOwner());
+            assertTrue(liveBeforeStop.position().x > 9.0);
+
+            // Stop right at the half-open right boundary (5.0s, where sample(5.0) is empty)
+            model.setCurrentTime(5.0f);
+            model.setPlaying(false);
+            controller.stopPlayback();
+
+            // Camera must stay at the stopped frame (NOT snap back to PLAYER owner)
+            assertTrue(CameraRuntime.getInstance().isTimelineOwner(),
+                    "Stopping at clip end must keep stopped camera frame instead of snapping back");
+            assertEquals(liveBeforeStop.position().x, CameraRuntime.getInstance().getCurrentSample().position().x, 1e-3,
+                    "Stopped camera must retain last live frame position");
+            assertDoesNotThrow(() -> CameraAccessor.handoffCameraToPlayer(null, liveBeforeStop));
+        } finally {
+            controller.onTimelineUiClosed();
+            controller.init(null);
+        }
+    }
 }

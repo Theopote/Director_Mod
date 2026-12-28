@@ -51,6 +51,67 @@ public final class CameraAccessor {
     }
 
     /**
+     * Seamlessly hands camera control back to the player at the stopped camera's exact
+     * world position and orientation (when the player can fly, e.g., Creative/Spectator),
+     * avoiding jarring snap-back to the player's previous standing spot.
+     *
+     * <p>In Survival mode without flight privileges, falls back safely to orientation-only
+     * so the player is never teleported into mid-air.</p>
+     */
+    public static void handoffCameraToPlayer(MinecraftClient client, CameraSample sample) {
+        if (client == null || client.player == null || sample == null || sample == CameraSample.EMPTY) {
+            return;
+        }
+        if (sample.position() == null || !Double.isFinite(sample.position().lengthSquared())
+                || !Float.isFinite(sample.yaw()) || !Float.isFinite(sample.pitch())) {
+            return;
+        }
+        var player = client.player;
+        boolean canFly = player.getAbilities().allowFlying || player.isCreative() || player.isSpectator();
+        if (!canFly) {
+            applyOrientationToPlayer(client, sample);
+            return;
+        }
+
+        double eye = player.getEyeY() - player.getY();
+        double px = sample.position().x;
+        double py = sample.position().y - eye;
+        double pz = sample.position().z;
+        float yaw = sample.yaw();
+        float pitch = sample.pitch();
+
+        if (player.getAbilities().allowFlying && !player.getAbilities().flying) {
+            player.getAbilities().flying = true;
+        }
+        player.setVelocity(net.minecraft.util.math.Vec3d.ZERO);
+        applySampleToPlayerEntity(client, sample);
+
+        // Keep integrated singleplayer server in sync so it never rubber-bands the player back.
+        var server = client.getServer();
+        var playerUuid = player.getUuid();
+        if (server != null && playerUuid != null) {
+            server.execute(() -> {
+                var serverPlayer = server.getPlayerManager().getPlayer(playerUuid);
+                if (serverPlayer == null || serverPlayer.isRemoved()) return;
+                if (!(serverPlayer.getAbilities().allowFlying || serverPlayer.isCreative() || serverPlayer.isSpectator())) {
+                    return;
+                }
+                var level = serverPlayer.getEntityWorld();
+                var blockPos = net.minecraft.util.math.BlockPos.ofFloored(px, py, pz);
+                if (!level.getWorldBorder().contains(blockPos)
+                        || !level.getChunkManager().isChunkLoaded(blockPos.getX() >> 4, blockPos.getZ() >> 4)) {
+                    return;
+                }
+                if (serverPlayer.getAbilities().allowFlying && !serverPlayer.getAbilities().flying) {
+                    serverPlayer.getAbilities().flying = true;
+                    serverPlayer.sendAbilitiesUpdate();
+                }
+                serverPlayer.networkHandler.requestTeleport(px, py, pz, yaw, pitch);
+            });
+        }
+    }
+
+    /**
      * ⭐ 从游戏摄像机直接采样当前状态（用于设置关键帧时立即获取玩家视角）
      * 
      * <p>用途：
