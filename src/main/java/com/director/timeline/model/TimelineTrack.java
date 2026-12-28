@@ -34,8 +34,19 @@ public class TimelineTrack {
         clipSoundCollector = collector != null ? collector : TimelineClipSoundCollector.NOOP;
     }
 
+    private UUID id = UUID.randomUUID();
     private String name;
     private TrackType type;  // 轨道类型
+
+    public UUID getId() {
+        return id;
+    }
+
+    public void setId(UUID id) {
+        if (id != null) {
+            this.id = id;
+        }
+    }
     /** 所属模型；离线轨道在加入模型后也使用模型局部唯一性。 */
     private TimelineModel ownerModel;
     private final List<TimelineClip> clips = new ArrayList<>();

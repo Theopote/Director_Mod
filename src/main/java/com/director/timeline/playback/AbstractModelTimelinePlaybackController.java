@@ -46,7 +46,7 @@ public abstract class AbstractModelTimelinePlaybackController<TSample>
         model.addModelChangeListener(modelChangeListener);
 
         if (!isValidTrack(activeTrack)) {
-            activeTrack = findFirstTrackOfType();
+            activeTrack = findPreferredInitialTrack();
             if (countTracksOfType() == 1 && activeTrack != null) {
                 onSingleTrackAutoActivatedOnInit(activeTrack);
             }
@@ -75,6 +75,10 @@ public abstract class AbstractModelTimelinePlaybackController<TSample>
         if (track != null && track.getType() != expectedTrackType()) {
             logger.warn("[{}] 非 {} 轨道被选中，忽略: {}",
                     logTag(), expectedTrackType(), track != null ? track.getName() : "<null>");
+            return;
+        }
+        if (track != null && timelineModel != null && !isTrackInModel(track)) {
+            logger.warn("[{}] 轨道不属于当前时间线模型，忽略激活: {}", logTag(), track.getName());
             return;
         }
         if (track == activeTrack) {
@@ -124,6 +128,10 @@ public abstract class AbstractModelTimelinePlaybackController<TSample>
      */
     protected boolean isPlaybackTrackLive(TimelineTrack track) {
         return isValidTrack(track) && !track.isMuted();
+    }
+
+    protected TimelineTrack findPreferredInitialTrack() {
+        return findFirstTrackOfType();
     }
 
     protected TimelineTrack findFirstTrackOfType() {

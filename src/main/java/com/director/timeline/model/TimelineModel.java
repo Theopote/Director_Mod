@@ -120,6 +120,16 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
     private final List<TimelineTrack> tracks = new CopyOnWriteArrayList<>();
     /** Stable unmodifiable view — identity-sensitive callers (e.g. DeleteTrackCommand) may compare to this. */
     private final List<TimelineTrack> tracksView = java.util.Collections.unmodifiableList(tracks);
+    /** 持久化记录的激活摄像机轨道稳定 ID（仅用于保存/恢复/快照，运行时权威仍为 TimelineCameraController）。 */
+    private java.util.UUID activeCameraTrackId;
+
+    public java.util.UUID getActiveCameraTrackId() {
+        return activeCameraTrackId;
+    }
+
+    public void setActiveCameraTrackId(java.util.UUID activeCameraTrackId) {
+        this.activeCameraTrackId = activeCameraTrackId;
+    }
     private final List<com.director.lighting.PointLight> pointLights = new ArrayList<>();
     
     // ========== 标记数据（全局标记，不属于任何轨道）==========
@@ -442,6 +452,7 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
 
         tracks.clear();
         tracks.addAll(restoredTracks);
+        this.activeCameraTrackId = restored.activeCameraTrackId;
         for (TimelineTrack track : previousTracks) {
             if (track != null && track.getOwnerModel() == this) {
                 track.setOwnerModel(null);
@@ -601,6 +612,7 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
             }
         }
         tracks.clear();
+        this.activeCameraTrackId = null;
         pointLights.clear();
         lightGroups.clear();
         audioSeekRevision++;

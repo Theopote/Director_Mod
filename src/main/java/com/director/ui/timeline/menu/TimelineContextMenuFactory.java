@@ -595,16 +595,9 @@ public class TimelineContextMenuFactory {
                     .end();
             return;
         }
-        var controller = com.director.timeline.playback.camera.TimelineCameraController.getInstance();
-        Runnable ensureActive = () -> {
-            if (controller.getActiveCameraTrack() != track) {
-                controller.setActiveCameraTrack(track);
-            }
-        };
         builder
                 .submenu(tr(DirectorLang.Timeline.ContextMenu.CAMERA_PATH_SUBMENU))
                 .item(tr(DirectorLang.Timeline.ContextMenu.CREATE_CUSTOM_PATH), () -> {
-                    ensureActive.run();
                     CustomPathClip customClip = getCustomPathClip(startTime);
                     commandHistory.executeCommand(
                             new com.director.ui.timeline.commands.AddPathClipCommand(model, track, customClip)
@@ -615,7 +608,6 @@ public class TimelineContextMenuFactory {
                             customClip.getName(), startTime);
                 })
                 .item(tr(DirectorLang.Timeline.ContextMenu.CREATE_ORBIT_PATH), () -> {
-                    ensureActive.run();
                     float duration = 5.0f;
                     OrbitPathClip orbitClip = getOrbitPathClip(startTime, duration);
                     commandHistory.executeCommand(
@@ -626,7 +618,6 @@ public class TimelineContextMenuFactory {
                             orbitClip.getName(), startTime);
                 })
                 .item(tr("gui.director.camera.follow.create"), () -> {
-                    ensureActive.run();
                     var follow = new com.director.timeline.model.camera.path.FollowPathClip(
                             tr("gui.director.camera.follow.name") + " " + formatTime(startTime), startTime, startTime + 5);
                     var camera = com.director.timeline.playback.camera.CameraRuntime.getInstance().getCurrentSample();
@@ -636,7 +627,6 @@ public class TimelineContextMenuFactory {
                     DirectorServices.get().uiSelection().setCurrentSelection(follow);
                 })
                 .item(tr(DirectorLang.Timeline.ContextMenu.CREATE_DOLLY_PATH), () -> {
-                    ensureActive.run();
                     DollyPathClip dollyClip = getDollyPathClip(startTime);
                     commandHistory.executeCommand(
                             new com.director.ui.timeline.commands.AddPathClipCommand(model, track, dollyClip));
@@ -646,7 +636,6 @@ public class TimelineContextMenuFactory {
                             dollyClip.getName(), startTime);
                 })
                 .item(tr(DirectorLang.Timeline.ContextMenu.CREATE_CRANE_PATH), () -> {
-                    ensureActive.run();
                     CranePathClip craneClip = getCranePathClip(startTime);
                     commandHistory.executeCommand(
                             new com.director.ui.timeline.commands.AddPathClipCommand(model, track, craneClip));
@@ -666,18 +655,15 @@ public class TimelineContextMenuFactory {
                     String hint = key.isEmpty() ? "" : tr("gui.director.take.pauseHint") + " " + key;
                     sub.recordingIndicator()
                             .item(tr("gui.director.take.start"), () -> {
-                                ensureActive.run();
                                 PlayerCameraRecorder.request(model, track, commandHistory, false);
                             }, hint, blocked)
                             .item(tr("gui.director.take.sync"), () -> {
-                                ensureActive.run();
                                 PlayerCameraRecorder.request(model, track, commandHistory, true);
                             }, hint, sync)
                             .separator();
                     for (boolean recovery : new boolean[]{false, true}) {
                         String missing = tr(recovery ? "gui.director.take.noDraft" : "gui.director.take.empty");
                         sub.item(tr(recovery ? "gui.director.take.recover" : "gui.director.take.insert"), () -> {
-                            ensureActive.run();
                             String name = tr("gui.director.take.name");
                             var take = recovery ? PlayerCameraRecorder.recover(name, startTime)
                                     : PlayerCameraRecorder.load(name, startTime);

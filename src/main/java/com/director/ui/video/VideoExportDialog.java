@@ -103,7 +103,28 @@ public final class VideoExportDialog {
         } else {
             outputPathBuffer.set("");
         }
+        // Phase 2.9-B.2: 默认同步当前激活摄像机轨道，确保导出默认方案与预览一致
+        syncDefaultCameraTrackFromActive();
         // Keep the last selected framing; reopening must not overwrite manual resolution.
+    }
+
+    private static void syncDefaultCameraTrackFromActive() {
+        if (!DirectorServices.isInitialized()) return;
+        var model = DirectorServices.get().containerTimeline().getTimelineModel();
+        var active = com.director.timeline.playback.camera.TimelineCameraController.getInstance().getActiveCameraTrack();
+        if (model == null || active == null) return;
+        int camIdx = 0;
+        for (var t : model.getTracks()) {
+            if (t != null && t.getType() == TrackType.CAMERA) {
+                if (t == active) {
+                    settings.cameraTrackIndex = camIdx;
+                    settings.cameraTrackName = t.getName() != null ? t.getName() : "";
+                    cameraTrackIndexInt.set(camIdx);
+                    return;
+                }
+                camIdx++;
+            }
+        }
     }
 
     public static void renderIfNeeded(DirectorUIManager uiManager) {

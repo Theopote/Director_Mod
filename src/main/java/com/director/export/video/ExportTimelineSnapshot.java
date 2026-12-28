@@ -19,6 +19,7 @@ import java.util.List;
 final class ExportTimelineSnapshot implements AutoCloseable {
     private final TimelineModel original;
     private final TimelineModel frozen;
+    private final TimelineTrack cameraTrack;
     private final TimelineTrack timeTrack;
     private final TimelineTrack seasonTrack;
     private final TimelineTrack weatherTrack;
@@ -52,6 +53,7 @@ final class ExportTimelineSnapshot implements AutoCloseable {
         this.original = original;
         this.frozen = copy(original);
         this.resourceSnapshot = ExportActorResources.capture(frozen);
+        cameraTrack = TimelineCameraController.getInstance().getActiveCameraTrack();
         timeTrack = TimelineWorldController.getInstance().getActiveTimeTrack();
         seasonTrack = TimelineSeasonController.getInstance().getActiveSeasonTrack();
         weatherTrack = TimelineWeatherController.getInstance().getActiveWeatherTrack();
@@ -66,6 +68,7 @@ final class ExportTimelineSnapshot implements AutoCloseable {
         for (String key : new String[] {"timestamp", "currentTime", "pixelsPerSecond", "scrollX", "snapEnabled", "snapInterval",
                 "snapToGrid", "snapToClipEdges", "snapToKeyframes", "snapPixelThreshold", "timeUnit", "loopEnabled", "playbackSpeed"}) timeline.remove(key);
         root.add("timeline", timeline);
+        root.addProperty("cameraTrack", original.getTracks().indexOf(cameraTrack));
         root.addProperty("timeTrack", original.getTracks().indexOf(timeTrack));
         root.addProperty("seasonTrack", original.getTracks().indexOf(seasonTrack));
         root.addProperty("weatherTrack", original.getTracks().indexOf(weatherTrack));
@@ -93,7 +96,7 @@ final class ExportTimelineSnapshot implements AutoCloseable {
     void install() {
         try {
             resourceViews = ExportResourceViews.install(resourceSnapshot);
-            bind(frozen, matching(timeTrack), matching(seasonTrack), matching(weatherTrack));
+            bind(frozen, matching(cameraTrack), matching(timeTrack), matching(seasonTrack), matching(weatherTrack));
         } catch (RuntimeException failure) {
             try { close(); } catch (RuntimeException restore) { failure.addSuppressed(restore); }
             throw failure;
@@ -106,13 +109,14 @@ final class ExportTimelineSnapshot implements AutoCloseable {
         return index >= 0 && index < frozen.getTracks().size() ? frozen.getTracks().get(index) : null;
     }
 
-    private static void bind(TimelineModel model, TimelineTrack time, TimelineTrack season, TimelineTrack weather) {
+    private static void bind(TimelineModel model, TimelineTrack camera, TimelineTrack time, TimelineTrack season, TimelineTrack weather) {
         // Execute every restoration step even if one subsystem rejects its state.
         RuntimeException failure = null;
         List<Runnable> steps = List.of(
                 () -> DirectorServices.get().containerTimeline().setTimelineModel(model),
                 () -> TimelineClipBlockController.getInstance().setTimelineModel(model),
                 () -> TimelineCameraController.getInstance().init(model),
+                () -> { if (camera != null) TimelineCameraController.getInstance().setActiveCameraTrack(camera); },
                 () -> TimelineWorldController.getInstance().init(model),
                 () -> TimelineWorldController.getInstance().setActiveTimeTrack(time),
                 () -> TimelineSeasonController.getInstance().init(model),
@@ -150,7 +154,7 @@ final class ExportTimelineSnapshot implements AutoCloseable {
             ActorRuntimeController.getInstance().setExportSessionActive(false, false);
             return;
         }
-        bind(original, timeTrack, seasonTrack, weatherTrack);
+        bind(original, cameraTrack, timeTrack, seasonTrack, weatherTrack);
         // End export ownership; disable only when the editor session is also inactive.
         ActorRuntimeController.getInstance().setExportSessionActive(false, true);
     }

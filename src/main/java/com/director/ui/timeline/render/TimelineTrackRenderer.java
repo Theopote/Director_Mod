@@ -96,9 +96,23 @@ public final class TimelineTrackRenderer {
         int labelBgColor = isEven ? TimelineColors.COLOR_TRACK_LABEL_BG_ALT : TimelineColors.COLOR_TRACK_LABEL_BG;
         drawList.addRectFilled(winX, y, contentX, y + height, labelBgColor);
 
+        boolean isActiveCamera = type == TrackType.CAMERA
+                && com.director.timeline.playback.camera.TimelineCameraController.getInstance().getActiveCameraTrack() == track;
+        if (isActiveCamera) {
+            int activeTint = track.isMuted()
+                    ? TimelineColors.rgba(140, 140, 145, 32)
+                    : TimelineColors.rgba(72, 168, 240, 42);
+            drawList.addRectFilled(winX, y, contentX, y + height, activeTint);
+        }
+
         // 4. 绘制左侧彩色指示条
         int typeIndicatorColor = type != null ? type.getClipColor() : TimelineColors.rgba(100, 100, 100, 255);
-        drawList.addRectFilled(winX, y, winX + 3, y + height, typeIndicatorColor);
+        if (type == TrackType.CAMERA && !isActiveCamera) {
+            typeIndicatorColor = TimelineColors.rgba(110, 120, 135, 160);
+        } else if (isActiveCamera && !track.isMuted()) {
+            typeIndicatorColor = TimelineColors.rgba(100, 200, 255, 255);
+        }
+        drawList.addRectFilled(winX, y, winX + (isActiveCamera ? 4 : 3), y + height, typeIndicatorColor);
 
         // 4.5 绘制低调的拖拽排序把手圆点（仅未锁定轨道显示，位于彩色条与文字之间，不占用名称宽度）
         if (!track.isLocked()) {
@@ -186,13 +200,13 @@ public final class TimelineTrackRenderer {
         
         // ⭐ v5.0：激活摄像机按钮（仅 CAMERA 轨道，放在原来隐藏按钮的位置）
         if (type == TrackType.CAMERA) {
-            boolean isActive = com.director.timeline.playback.camera.TimelineCameraController.getInstance()
-                    .getActiveCameraTrack() == track;
             // 实心圆 = 激活，空心圆 = 未激活（使用 DOT 和 CHECK_CIRCLE）
-            String icon = isActive ? Icons.DOT : Icons.CHECK_CIRCLE;
-            int iconColor = isActive 
-                    ? TimelineColors.rgba(100, 200, 255, 255)  // 激活：亮蓝色
-                    : TimelineColors.rgba(140, 140, 140, 180); // 未激活：灰色
+            String icon = isActiveCamera ? Icons.DOT : Icons.CHECK_CIRCLE;
+            int iconColor = isActiveCamera
+                    ? (track.isMuted()
+                            ? TimelineColors.rgba(165, 145, 110, 190)   // 激活但静音：暗琥珀
+                            : TimelineColors.rgba(100, 200, 255, 255))  // 激活输出：亮蓝色
+                    : TimelineColors.rgba(140, 140, 140, track.isMuted() ? 100 : 180); // 未激活：灰色
             drawList.addText(visibilityX, rowTextY, iconColor, icon);
         }
         

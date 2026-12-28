@@ -157,6 +157,7 @@ public class TimelineModelPersistence {
         public Float currentTime = null;
         public Float inPoint = null;
         public Float outPoint = null;
+        public String activeCameraTrackId;
         public List<MarkerDTO> markers = new ArrayList<>();
         public long timestamp;
         public String worldFingerprint;
@@ -174,6 +175,7 @@ public class TimelineModelPersistence {
      * 轨道数据传输对象
      */
     public static class TrackDTO {
+        public String id;
         public String name;
         public String typeName;  // TrackType 的名称
         public List<ClipDTO> clips = new ArrayList<>();
@@ -754,6 +756,8 @@ public class TimelineModelPersistence {
         dto.outPoint = model.hasOutPoint() ? model.getOutPoint() : null;
         dto.timestamp = System.currentTimeMillis();
         dto.worldFingerprint = getWorldFingerprint();
+        dto.activeCameraTrackId = model.getActiveCameraTrackId() != null
+                ? model.getActiveCameraTrackId().toString() : null;
 
         for (TimelineMarker marker : model.getMarkers()) {
             if (marker == null) continue;
@@ -769,6 +773,7 @@ public class TimelineModelPersistence {
         // 保存所有轨道
         for (TimelineTrack track : model.getTracks()) {
             TrackDTO trackDTO = new TrackDTO();
+            trackDTO.id = track.getId() != null ? track.getId().toString() : null;
             trackDTO.name = track.getName();
             trackDTO.typeName = track.getType() != null ? track.getType().name() : null;
             if (track.getType() == TrackType.CAMERA) {
@@ -1215,6 +1220,8 @@ public class TimelineModelPersistence {
                 model.removeMarker(marker.getId());
             }
         }
+
+        model.setActiveCameraTrackId(ParseUtils.uuidOrNull(dto.activeCameraTrackId, "TimelineModel.activeCameraTrackId"));
 
         if (dto.markers != null) {
             for (MarkerDTO markerDTO : dto.markers) {
@@ -2691,6 +2698,12 @@ public class TimelineModelPersistence {
             track = audioTrack;
         } else {
             track = new TimelineTrack(trackDTO.name, type);
+        }
+        if (trackDTO.id != null) {
+            UUID parsedTrackId = ParseUtils.uuidOrNull(trackDTO.id, "TimelineTrack.id");
+            if (parsedTrackId != null) {
+                track.setId(parsedTrackId);
+            }
         }
         if (type == TrackType.CAMERA) {
             if (trackDTO.cameraViewport != null) trackDTO.cameraViewport.applyTo(track.getCameraViewportProfile());

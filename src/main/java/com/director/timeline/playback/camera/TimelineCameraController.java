@@ -225,18 +225,52 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
     }
 
     @Override
+    protected void onModelAttached(TimelineModel model) {
+        syncActiveTrackIdToModel();
+    }
+
+    @Override
+    protected TimelineTrack findPreferredInitialTrack() {
+        if (timelineModel != null) {
+            java.util.UUID savedId = timelineModel.getActiveCameraTrackId();
+            if (savedId != null) {
+                for (TimelineTrack track : timelineModel.getTracks()) {
+                    if (track != null && track.getType() == TrackType.CAMERA && savedId.equals(track.getId())) {
+                        return track;
+                    }
+                }
+            }
+        }
+        return findFirstTrackOfType();
+    }
+
+    private void syncActiveTrackIdToModel() {
+        if (timelineModel != null) {
+            timelineModel.setActiveCameraTrackId(activeTrack != null ? activeTrack.getId() : null);
+        }
+    }
+
+    @Override
     protected void onModelStructureChangedComplete() {
+        syncActiveTrackIdToModel();
         logger.debug("[TimelineCameraController] 模型变更，刷新摄像机关键帧");
     }
 
     @Override
     protected synchronized void activateTrack(TimelineTrack track) {
         if (track == activeTrack) return;
+        if (track != null && (track.getType() != TrackType.CAMERA || (timelineModel != null && !isTrackInModel(track)))) {
+            return;
+        }
+        sampledTrack = null;
+        sampledCut = null;
+        scheduledSeed = null;
         previewSample = null;
         lastLiveProvenance = null;
         sampler.resetPathState();
         cameraDataDirty = true;
         super.activateTrack(track);
+        syncActiveTrackIdToModel();
         if (workMode == CameraWorkMode.PROGRAM_PREVIEW && previewing
                 && timelineModel != null && !timelineModel.isPlaying() && !timelineModel.isScrubbing()
                 && !com.director.export.video.VideoExportManager.getInstance().isExporting()) {

@@ -26,6 +26,7 @@ public class DeleteTrackCommand extends BaseTimelineCommand {
     private int removedIndex = -1;
     private List<com.director.lighting.PointLight> removedLights=List.of();
     private final List<Runnable> restoreAudio = new java.util.ArrayList<>();
+    private boolean wasActiveCameraTrack = false;
     
     // 记录删除 Track 后，Actor 是否还在其他地方被使用
     private UUID orphanedActorId = null; // 如果删除 Track 后 Actor 未被使用，记录其 ID
@@ -50,6 +51,8 @@ public class DeleteTrackCommand extends BaseTimelineCommand {
         }
         removedLights=List.of();
         orphanedActorId = null;
+        wasActiveCameraTrack = track.getType() == TrackType.CAMERA
+                && com.director.timeline.playback.camera.TimelineCameraController.getInstance().getActiveCameraTrack() == track;
         
         // 如果是 ActorTrack，检查删除后 Actor 是否还在其他地方被使用
         if (track.getType() == TrackType.ACTOR) {
@@ -109,6 +112,9 @@ public class DeleteTrackCommand extends BaseTimelineCommand {
                 trackList.add(removedIndex, track);
             }
             restoreAudio.forEach(Runnable::run);
+            if (wasActiveCameraTrack && track.getType() == TrackType.CAMERA) {
+                com.director.timeline.playback.camera.TimelineCameraController.getInstance().setActiveCameraTrack(track);
+            }
 
             LOGGER.info("[Timeline] 恢复轨道到索引: {}", removedIndex);
         }
