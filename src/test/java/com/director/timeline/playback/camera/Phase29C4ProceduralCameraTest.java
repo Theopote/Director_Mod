@@ -150,6 +150,25 @@ class Phase29C4ProceduralCameraTest {
         Vec3d pCcw = multi.sample(1.25f).getPosition();
         assertEquals(0.0, pCcw.x, 1e-2);
         assertEquals(10.0, pCcw.z, 1e-2);
+
+        // Verify Orbit camera always points directly at center across full 360° and preserves height on align
+        OrbitPathClip aimCheck = new OrbitPathClip("AimCheck", 0f, 8f, new Vec3d(20, 70, -15), 10f, 75f);
+        aimCheck.alignFromCurrentCamera(
+                new com.director.timeline.model.camera.path.CameraPathEnterContext(new Vec3d(30, 82, -15), 90f, 0f),
+                new Vec3d(20, 70, -15));
+        aimCheck.setHeightMode(OrbitPathClip.HeightMode.ABSOLUTE);
+        assertEquals(82f, aimCheck.getHeight(), 1e-3f, "alignFromCurrentCamera must sync absolute height too");
+        TimelineTrack aimTrack = new TimelineTrack("AimOrbit", TrackType.CAMERA);
+        aimTrack.addCameraPathClip(aimCheck);
+        for (float t = 0f; t < 8f; t += 1f) {
+            CameraSample s = sampler.sampleSnapshot(aimTrack, List.of(), t).orElseThrow();
+            Vec3d toCenter = aimCheck.getCenter().subtract(s.position()).normalize();
+            double yawRad = Math.toRadians(s.yaw());
+            double pitchRad = Math.toRadians(s.pitch());
+            Vec3d camFwd = new Vec3d(-Math.sin(yawRad) * Math.cos(pitchRad), -Math.sin(pitchRad), Math.cos(yawRad) * Math.cos(pitchRad));
+            assertTrue(toCenter.dotProduct(camFwd) > 0.9999,
+                    "Orbit camera forward must point directly at center at t=" + t + ", dot=" + toCenter.dotProduct(camFwd));
+        }
     }
 
     // 3. Crane: world endpoints, vertical reverse, ascent & descent, easing

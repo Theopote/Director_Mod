@@ -533,6 +533,7 @@ public class OrbitPathClip extends CameraPathClip {
         setRadiusMode(RadiusMode.ABSOLUTE);
         setStartAngleMode(StartAngleMode.CUSTOM);
         setHeightMode(HeightMode.KEEP_CURRENT);
+        setHeight((float) ctx.position.y);
         setCachedHeight((float) ctx.position.y);
 
         alignRadiusFromCamera(ctx);

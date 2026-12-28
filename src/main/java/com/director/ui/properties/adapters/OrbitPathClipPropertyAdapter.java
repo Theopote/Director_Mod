@@ -305,12 +305,16 @@ public class OrbitPathClipPropertyAdapter implements IPropertyAdapter<OrbitPathC
             try {
             // Center
             Vec3d center = clip.getCenter();
+            boolean lookAtWasSyncedToCenter = clip.getLookAt().equals(center);
             PropertyRow.label(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Orbit.CENTER_LABEL));
             Vec3d editedCenter = Vec3Field.drag("center", center, 0.1f);
             boolean centerChanged = editedCenter != center;
             observeNumericEdit(centerChanged);
             if (centerChanged) {
                 clip.setCenter(editedCenter);
+                if (lookAtWasSyncedToCenter) {
+                    clip.setLookAt(editedCenter);
+                }
             }
             boolean isPickingCenter = currentPickMode == PickMode.PICK_CENTER && pickingClip == clip;
             // ⭐ 改进：按钮显示当前状态
