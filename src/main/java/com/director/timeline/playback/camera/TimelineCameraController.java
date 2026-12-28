@@ -91,6 +91,9 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
             CameraSample sample
     ) {}
 
+    /** 连续播放或正常拖动交接允许的最大时间步长（秒），禁止同片段跨时间沿用旧样本（R1.1） */
+    private static final float MAX_CONTINUOUS_HANDOFF_GAP = 0.10f;
+
     private CameraWorkMode workMode = CameraWorkMode.FREE_EDIT;
     private boolean programPreviewUnavailable = false;
     private LiveSampleProvenance lastLiveProvenance = null;
@@ -139,6 +142,9 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
      * 切换摄像机工作模式（不修改 TimelineModel，不产生工程 Dirty 标记）。
      */
     public synchronized void setWorkMode(CameraWorkMode mode) {
+        if (com.director.export.video.VideoExportManager.getInstance().isExporting()) {
+            return;
+        }
         CameraWorkMode target = mode == null ? CameraWorkMode.FREE_EDIT : mode;
         if (target == CameraWorkMode.PROGRAM_PREVIEW
                 && com.director.client.camera.PlayerCameraRecorder.active()) {
@@ -152,7 +158,7 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         this.lastLiveProvenance = null;
         this.previewSample = null;
 
-        if (timelineModel == null || com.director.export.video.VideoExportManager.getInstance().isExporting()) {
+        if (timelineModel == null) {
             return;
         }
         if (target == CameraWorkMode.PROGRAM_PREVIEW) {
@@ -231,6 +237,11 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         sampler.resetPathState();
         cameraDataDirty = true;
         super.activateTrack(track);
+        if (workMode == CameraWorkMode.PROGRAM_PREVIEW && previewing
+                && timelineModel != null && !timelineModel.isPlaying() && !timelineModel.isScrubbing()
+                && !com.director.export.video.VideoExportManager.getInstance().isExporting()) {
+            setStaticPreviewAt(previewTimeSeconds, null);
+        }
     }
 
     // ================== 生命周期 / 绑定模型 ==================
@@ -531,12 +542,39 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         float sampleTime = (playing || scrubbing) ? timelineModel.getCurrentTime() : previewTimeSeconds;
         var cut = resolveCameraCut(sampleTime);
         if (workMode == CameraWorkMode.PROGRAM_PREVIEW) {
-            // 成片预览模式：播放/拖动/暂停均严格复用导出覆盖规则（绝不借用玩家实时姿态）
-            float queryTime = (playing || scrubbing) ? timelineModel.getCurrentTime()
-                    : (previewing ? previewTimeSeconds : timelineModel.getCurrentTime());
-            sampleTime = queryTime;
-            sampled = resolveExportSample(queryTime).orElse(null);
-            programPreviewUnavailable = (sampled == null);
+            if (playing || scrubbing || previewing) {
+                float modelTime = timelineModel.getCurrentTime();
+                if (!playing && !scrubbing && previewSample != null
+                        && Float.compare(previewTimeSeconds, modelTime) == 0) {
+                    sampleTime = previewTimeSeconds;
+                    sampled = previewSample;
+                } else {
+                    float queryTime = modelTime;
+                    sampleTime = queryTime;
+                    // R1.2: 复用与 applySampleForExport 完全一致的 ensureCameraDataBuilt(cut) + ExportCameraCoverage 路径，
+                    // 避免每帧重复回溯前序切点，同时保证采样结果与视频导出 100% 一致
+                    var pCut = resolveCameraCut(queryTime);
+                    ensureCameraDataBuilt(pCut);
+                    sampler.setAllowRuntimeSeed(false);
+                    TimelineTrack pTrack = pCut.track();
+                    if (isValidTrack(pTrack) && !pTrack.isMuted()) {
+                        sampled = sampler.sample(queryTime).orElse(null);
+                        if (sampled == null) {
+                            sampled = com.director.export.video.ExportCameraCoverage
+                                    .holdSample(sampler, pTrack, collectTrackCameraKeyframes(pTrack), queryTime)
+                                    .orElse(null);
+                        }
+                    }
+                    if (!playing && !scrubbing) {
+                        previewTimeSeconds = queryTime;
+                        previewSample = sampled;
+                    }
+                }
+                programPreviewUnavailable = (sampled == null);
+            } else {
+                // 暂停且用户已手动释放（鼠标/WASD/定位世界对象），不抢回玩家控制权（R1.4）
+                programPreviewUnavailable = false;
+            }
             lastLiveProvenance = null;
         } else if (isValidTrack(cut.track()) && !cut.track().isMuted() && (playing || scrubbing || previewing)) {
             programPreviewUnavailable = false;
@@ -705,8 +743,8 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
     }
 
     /**
-     * 优先通过确定性片段终点采样获取停播姿态（A.2.1）：
-     * 当 {@code prov} 证明播放头刚刚结束于同一模型/轨道/切点下的某已启用片段右边界时，
+     * 优先通过确定性片段终点采样获取停播姿态（A.2.1 / R1.1）：
+     * 当 {@code prov} 证明播放头刚刚在同一模型/轨道/切点下<strong>连续</strong>播放至某已启用片段右边界时，
      * 优先以 {@link com.director.export.video.ExportCameraCoverage#holdInstantForClipEnd} 进行离线采样。
      */
     private Optional<CameraSample> resolveDeterministicClipEndSample(
@@ -715,11 +753,20 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
                 || prov.track() != cut.track() || Float.compare(prov.cutTime(), cut.time()) != 0) {
             return Optional.empty();
         }
+        if (!Float.isFinite(prov.sampleTime()) || !Float.isFinite(timeSeconds)) {
+            return Optional.empty();
+        }
         CameraPathClip clip = prov.clip();
         if (clip == null || !clip.isEnabled() || !cut.track().getCameraPathClips().contains(clip)) {
             return Optional.empty();
         }
-        // 仅当停播时刻落在刚结束的片段右边界（>= endTime 且在单拍/停止帧步进范围内，或正好等于 endTime）
+        // R1.1: 必须来自该片段内部的连续采样，禁止从片段前段非连续跳到终点沿用旧样本
+        if (prov.sampleTime() < clip.getStartTime() || prov.sampleTime() >= clip.getEndTime()) {
+            return Optional.empty();
+        }
+        if (Math.abs(timeSeconds - prov.sampleTime()) > MAX_CONTINUOUS_HANDOFF_GAP) {
+            return Optional.empty();
+        }
         if (timeSeconds < clip.getEndTime() || timeSeconds > clip.getEndTime() + 0.05f) {
             return Optional.empty();
         }
@@ -737,14 +784,22 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
     }
 
     /**
-     * 严格验证实时回退样本来源（A.2.1）：
-     * 禁止跨轨道、跨工程、跨切点借用旧样本；禁止已删除/禁用片段或静音轨道沿用旧样本。
+     * 严格验证实时回退样本来源与时间连续性（A.2.1 / R1.1）：
+     * 禁止跨轨道、跨工程、跨切点、以及同一片段/关键帧轨道内跨较大时间范围沿用旧样本；
+     * 禁止已删除/禁用片段或静音轨道沿用旧样本。
      */
     private boolean isProvenanceValidForStaticFallback(
             @Nullable LiveSampleProvenance prov, CameraCut cut, float timeSeconds) {
         if (prov == null || prov.sample() == null || prov.sample() == CameraSample.EMPTY
                 || prov.sample().position() == null
                 || !Double.isFinite(prov.sample().position().lengthSquared())) {
+            return false;
+        }
+        if (!Float.isFinite(prov.sampleTime()) || !Float.isFinite(timeSeconds)) {
+            return false;
+        }
+        // R1.1: 严格时间连续性验证 — 区分连续播放/拖动结束与非连续跳转
+        if (Math.abs(timeSeconds - prov.sampleTime()) > MAX_CONTINUOUS_HANDOFF_GAP) {
             return false;
         }
         if (prov.model() != timelineModel || cut.track() == null || prov.track() != cut.track()) {
@@ -761,14 +816,24 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
             if (!clip.isEnabled() || !cut.track().getCameraPathClips().contains(clip)) {
                 return false;
             }
+            if (prov.sampleTime() < clip.getStartTime() || prov.sampleTime() >= clip.getEndTime()) {
+                return false;
+            }
             if (cut.track().findActivePathClip(timeSeconds) == clip) {
                 return true;
             }
-            // 仅允许同一已启用片段在右边界 [endTime, endTime + 0.05s] 停住（覆盖 60/20 FPS 停播帧步进）
+            // 仅允许同一已启用片段连续到达右边界 [endTime, endTime + 0.05s] 时停住
             return timeSeconds >= clip.getEndTime() && timeSeconds <= clip.getEndTime() + 0.05f;
         }
-        // 纯关键帧轨道：必须仍有有效关键帧
-        return !collectTrackCameraKeyframes(cut.track()).isEmpty();
+        // 纯关键帧轨道：必须仍有有效关键帧，且采样时间与停播时间均落在关键帧时间覆盖范围内
+        var frames = collectTrackCameraKeyframes(cut.track());
+        if (frames.isEmpty()) {
+            return false;
+        }
+        float firstT = frames.getFirst().getTime();
+        float lastT = frames.getLast().getTime();
+        return prov.sampleTime() >= firstT && prov.sampleTime() <= lastT
+                && timeSeconds >= firstT && timeSeconds <= lastT + 0.05f;
     }
 
     /**

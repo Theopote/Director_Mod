@@ -480,4 +480,394 @@ class Phase29A2CameraProgramPreviewTest {
         assertEquals(30.0, nextFrame.position().x, 1e-2, "Next frame on Track A must stay on Track A");
         assertEquals(65f, nextFrame.fov(), 1e-2f);
     }
+
+    // ==================== R1.1 / R1.3 / R1.4 Expanded Regression Suite ====================
+
+    @Test
+    void t11_sameClipStaleSampleTimeRejectedOnDiscontinuousJump() {
+        TimelineModel model = newModel(15f);
+        TimelineTrack cam = new TimelineTrack("Cam", TrackType.CAMERA);
+        // Relative Dolly without deterministic predecessor (only runtime seed during live play)
+        DollyPathClip relDolly = new DollyPathClip("RelDolly", 0f, 10f);
+        relDolly.setDistance(10f);
+        relDolly.setAlignStartToCurrentPosition(true);
+        cam.addCameraPathClip(relDolly);
+        model.addTrack(cam);
+
+        controller.init(model);
+        controller.setActiveCameraTrack(cam);
+
+        // Seed player view so live play can enter relative Dolly at t=2.0s
+        CameraRuntime.getInstance().updateFromGameCamera(new Vec3d(0, 64, 0), 0f, 0f, 70f);
+        model.setPlaying(true);
+        model.setCurrentTime(2.0f);
+        controller.startPlayback();
+        assertTrue(CameraRuntime.getInstance().isTimelineOwner());
+
+        // Case A: Normal continuous pause right at t=2.0s -> MUST retain live frame (no snap-back)
+        model.setPlaying(false);
+        controller.stopPlayback();
+        assertTrue(CameraRuntime.getInstance().isTimelineOwner(),
+                "Normal pause on unanchored relative Dolly must stay on current frame");
+
+        // Case B: Discontinuous jump from t=2.0s to t=10.0s (clip end) -> MUST reject stale t=2.0s sample!
+        CameraRuntime.getInstance().reset();
+        CameraRuntime.getInstance().updateFromGameCamera(new Vec3d(0, 64, 0), 0f, 0f, 70f);
+        model.setPlaying(true);
+        model.setCurrentTime(2.0f);
+        controller.startPlayback();
+        assertTrue(CameraRuntime.getInstance().isTimelineOwner());
+
+        model.setCurrentTime(10.0f); // Discontinuous 8.0s jump without sampling intermediate frames
+        model.setPlaying(false);
+        controller.stopPlayback();
+        assertTrue(CameraRuntime.getInstance().isPlayerOwner(),
+                "Discontinuous jump from 2.0s to 10.0s must NOT retain stale 2.0s sample");
+    }
+
+    @Test
+    void t12_cutMoveDeleteAndUndoRedoResampleAccurately() {
+        TimelineModel model = newModel(15f);
+        TimelineTrack camA = new TimelineTrack("CamA", TrackType.CAMERA);
+        camA.addCameraPathClip(customClip("A", 0f, 15f,
+                new Vector3f(10f, 64f, 0f), new Vector3f(0f, 0f, 5f), 60f,
+                new Vector3f(10f, 64f, 0f), new Vector3f(0f, 0f, 5f), 60f));
+
+        TimelineTrack camB = new TimelineTrack("CamB", TrackType.CAMERA);
+        camB.addCameraPathClip(customClip("B", 0f, 15f,
+                new Vector3f(50f, 72f, 0f), new Vector3f(0f, 90f, -15f), 100f,
+                new Vector3f(50f, 72f, 0f), new Vector3f(0f, 90f, -15f), 100f));
+
+        camA.setCameraCutTimes(List.of(0f));
+        camB.setCameraCutTimes(List.of(5f));
+        model.addTrack(camA);
+        model.addTrack(camB);
+        controller.init(model);
+        controller.setActiveCameraTrack(camA);
+        controller.setWorkMode(CameraWorkMode.PROGRAM_PREVIEW);
+
+        // Initially at t=6s -> camB (fov 100, roll -15)
+        model.setCurrentTime(6f);
+        controller.updateOwnerAndSample();
+        assertEquals(100f, CameraRuntime.getInstance().getCurrentSample().fov(), 1e-2f);
+        assertEquals(-15f, CameraRuntime.getInstance().getCurrentSample().roll(), 1e-2f);
+
+        TimelineCommandHistory history = new TimelineCommandHistory();
+        // Move cut on camB from 5s -> 8s via StateChangeCommand (Undo/Redo)
+        List<Float> beforeMove = List.copyOf(camB.getCameraCutTimes());
+        List<Float> afterMove = List.of(8f);
+        history.executeCommand(new com.director.ui.timeline.commands.StateChangeCommand(model, "Move cut",
+                () -> { camB.setCameraCutTimes(beforeMove); controller.onKeyframeChanged(); },
+                () -> { camB.setCameraCutTimes(afterMove); controller.onKeyframeChanged(); }));
+
+        // Now at t=6s -> camA (fov 60), at t=9s -> camB (fov 100)
+        assertEquals(60f, controller.resolveExportSample(6f).orElseThrow().fov(), 1e-2f);
+        assertEquals(100f, controller.resolveExportSample(9f).orElseThrow().fov(), 1e-2f);
+
+        // Undo cut move -> t=6s returns to camB (fov 100)
+        history.undo();
+        assertEquals(100f, controller.resolveExportSample(6f).orElseThrow().fov(), 1e-2f);
+        // Redo cut move -> t=6s returns to camA (fov 60)
+        history.redo();
+        assertEquals(60f, controller.resolveExportSample(6f).orElseThrow().fov(), 1e-2f);
+
+        // Delete cut on camB with Undo/Redo
+        List<Float> beforeDel = List.copyOf(camB.getCameraCutTimes());
+        history.executeCommand(new com.director.ui.timeline.commands.StateChangeCommand(model, "Delete cut",
+                () -> { camB.setCameraCutTimes(beforeDel); controller.onKeyframeChanged(); },
+                () -> { camB.setCameraCutTimes(List.of()); controller.onKeyframeChanged(); }));
+        assertEquals(60f, controller.resolveExportSample(9f).orElseThrow().fov(), 1e-2f);
+        history.undo();
+        assertEquals(100f, controller.resolveExportSample(9f).orElseThrow().fov(), 1e-2f);
+        history.redo();
+        assertEquals(60f, controller.resolveExportSample(9f).orElseThrow().fov(), 1e-2f);
+    }
+
+    @Test
+    void t13_dynamicClipDisableDeleteAndTrackMuteInProgramPreview() {
+        TimelineModel model = newModel(12f);
+        TimelineTrack cam = new TimelineTrack("Cam", TrackType.CAMERA);
+        CustomPathClip clipA = customClip("A", 0f, 5f,
+                new Vector3f(10f, 64f, 0f), new Vector3f(0f, 0f, 0f), 60f,
+                new Vector3f(20f, 64f, 0f), new Vector3f(0f, 0f, 0f), 60f);
+        CustomPathClip clipB = customClip("B", 6f, 10f,
+                new Vector3f(40f, 64f, 0f), new Vector3f(0f, 90f, 0f), 90f,
+                new Vector3f(50f, 64f, 0f), new Vector3f(0f, 90f, 0f), 90f);
+        cam.addCameraPathClip(clipA);
+        cam.addCameraPathClip(clipB);
+        model.addTrack(cam);
+
+        controller.init(model);
+        controller.setActiveCameraTrack(cam);
+        controller.setWorkMode(CameraWorkMode.PROGRAM_PREVIEW);
+
+        // Active on clipA at t=2s
+        model.setPlaying(true);
+        model.setCurrentTime(2f);
+        controller.updateOwnerAndSample();
+        assertEquals(60f, CameraRuntime.getInstance().getCurrentSample().fov(), 1e-2f);
+
+        // Disable clipA -> Program Preview falls forward to clipB start (fov 90)
+        clipA.setEnabled(false);
+        controller.onKeyframeChanged();
+        controller.updateOwnerAndSample();
+        assertEquals(90f, CameraRuntime.getInstance().getCurrentSample().fov(), 1e-2f);
+
+        // Restore clipA -> back to clipA (fov 60)
+        clipA.setEnabled(true);
+        controller.onKeyframeChanged();
+        controller.updateOwnerAndSample();
+        assertEquals(60f, CameraRuntime.getInstance().getCurrentSample().fov(), 1e-2f);
+
+        // Delete clipA -> falls forward to clipB start (fov 90)
+        cam.removeCameraPathClip(clipA);
+        controller.onKeyframeChanged();
+        controller.updateOwnerAndSample();
+        assertEquals(90f, CameraRuntime.getInstance().getCurrentSample().fov(), 1e-2f);
+
+        // Mute track in Program Preview -> releases cleanly & marks unavailable
+        cam.setMuted(true);
+        controller.updateOwnerAndSample();
+        assertTrue(CameraRuntime.getInstance().isPlayerOwner());
+        assertTrue(controller.isProgramPreviewUnavailable());
+
+        // Unmute track -> recovers immediately
+        cam.setMuted(false);
+        controller.updateOwnerAndSample();
+        assertTrue(CameraRuntime.getInstance().isTimelineOwner());
+        assertFalse(controller.isProgramPreviewUnavailable());
+        assertEquals(90f, CameraRuntime.getInstance().getCurrentSample().fov(), 1e-2f);
+    }
+
+    @Test
+    void t14_programPreviewLiveRuntimeMatchesMultiTrackExportAndControlConflicts() {
+        TimelineModel model = newModel(16f);
+        TimelineTrack camA = new TimelineTrack("CamA", TrackType.CAMERA);
+        camA.addCameraPathClip(customClip("A", 0f, 4f,
+                new Vector3f(0f, 64f, 0f), new Vector3f(0f, 178f, 12f), 60f,
+                new Vector3f(8f, 64f, 0f), new Vector3f(0f, -178f, 12f), 60f));
+        DollyPathClip dollyA = new DollyPathClip("DollyA", 4f, 8f);
+        dollyA.setDistance(6f);
+        dollyA.setAlignStartToCurrentPosition(true);
+        dollyA.setFovOverride(80f);
+        camA.addCameraPathClip(dollyA);
+
+        TimelineTrack camB = new TimelineTrack("CamB", TrackType.CAMERA);
+        camB.addCameraPathClip(customClip("B", 0f, 8f,
+                new Vector3f(30f, 70f, 0f), new Vector3f(10f, 45f, -8f), 95f,
+                new Vector3f(40f, 70f, 0f), new Vector3f(10f, 45f, -8f), 95f));
+        CranePathClip craneB = new CranePathClip("CraneB", 8f, 14f);
+        craneB.setHeightDelta(5f);
+        craneB.setAlignStartToCurrentPosition(true);
+        craneB.setFovOverride(110f);
+        camB.addCameraPathClip(craneB);
+
+        camA.setCameraCutTimes(List.of(0f));
+        camB.setCameraCutTimes(List.of(9f));
+        model.addTrack(camA);
+        model.addTrack(camB);
+
+        controller.init(model);
+        controller.setActiveCameraTrack(camA);
+        controller.setWorkMode(CameraWorkMode.PROGRAM_PREVIEW);
+
+        // Live runtime samples in PROGRAM_PREVIEW must match applySampleForExport across all params
+        float[] times = {2f, 6f, 11f, 15f};
+        for (float t : times) {
+            model.setPlaying(true);
+            model.setCurrentTime(t);
+            controller.updateOwnerAndSample();
+            CameraSample liveProgram = CameraRuntime.getInstance().getCurrentSample();
+
+            controller.applySampleForExport(t);
+            CameraSample exported = CameraRuntime.getInstance().getCurrentSample();
+            assertSamplesMatch(exported, liveProgram, "programPreview live vs export @" + t);
+        }
+        model.setPlaying(false);
+
+        // R1.4: Pausing in PROGRAM_PREVIEW and manually releasing camera must NOT be stolen back next frame
+        model.setCurrentTime(2f);
+        controller.stopPlayback();
+        assertTrue(CameraRuntime.getInstance().isTimelineOwner());
+        controller.releaseCameraToPlayer();
+        assertTrue(CameraRuntime.getInstance().isPlayerOwner());
+        controller.updateOwnerAndSample();
+        assertTrue(CameraRuntime.getInstance().isPlayerOwner(),
+                "Manual free-look after pausing in PROGRAM_PREVIEW must not be stolen back on next tick");
+
+        // R1.4: PlayerCameraRecorder.request() must automatically exit PROGRAM_PREVIEW
+        controller.setWorkMode(CameraWorkMode.PROGRAM_PREVIEW);
+        assertTrue(controller.isProgramPreviewMode());
+        com.director.client.camera.PlayerCameraRecorder.request(model, camA, new TimelineCommandHistory(), false);
+        assertEquals(CameraWorkMode.FREE_EDIT, controller.getWorkMode(),
+                "Actual PlayerCameraRecorder.request() must exit PROGRAM_PREVIEW");
+        assertTrue(CameraRuntime.getInstance().isPlayerOwner());
+    }
+
+    @Test
+    void t15_relativePathLivePlaybackUnpollutedByOtherTrackOfflineQuery() {
+        TimelineModel model = newModel(16f);
+        TimelineTrack camA = new TimelineTrack("CamA", TrackType.CAMERA);
+        camA.addCameraPathClip(customClip("A0", 0f, 4f,
+                new Vector3f(0f, 64f, 0f), new Vector3f(0f, 0f, 0f), 70f,
+                new Vector3f(4f, 64f, 0f), new Vector3f(0f, 0f, 0f), 70f));
+        DollyPathClip dollyA = new DollyPathClip("DollyA", 4f, 12f);
+        dollyA.setDistance(8f);
+        dollyA.setAlignStartToCurrentPosition(true);
+        dollyA.setFovOverride(72f);
+        camA.addCameraPathClip(dollyA);
+
+        TimelineTrack camB = new TimelineTrack("CamB", TrackType.CAMERA);
+        camB.addCameraPathClip(customClip("B0", 0f, 4f,
+                new Vector3f(200f, 90f, 0f), new Vector3f(0f, 90f, 0f), 105f,
+                new Vector3f(210f, 90f, 0f), new Vector3f(0f, 90f, 0f), 105f));
+        CranePathClip craneB = new CranePathClip("CraneB", 4f, 12f);
+        craneB.setHeightDelta(12f);
+        craneB.setAlignStartToCurrentPosition(true);
+        craneB.setFovOverride(115f);
+        camB.addCameraPathClip(craneB);
+        camB.setCameraCutTimes(List.of(10f));
+
+        model.addTrack(camA);
+        model.addTrack(camB);
+        controller.init(model);
+        controller.setActiveCameraTrack(camA);
+
+        // Play inside relative DollyA at t=6.0s
+        model.setPlaying(true);
+        model.setCurrentTime(6.0f);
+        controller.startPlayback();
+        CameraSample beforeQuery = CameraRuntime.getInstance().getCurrentSample();
+        boolean allowRuntimeBefore = controller.sampler().allowsRuntimeSeed();
+        assertEquals(72f, beforeQuery.fov(), 1e-2f);
+
+        // Offline query into CamB's relative CraneB at t=11.0s
+        CameraSample bExport = controller.resolveExportSample(11.0f).orElseThrow();
+        assertEquals(115f, bExport.fov(), 1e-2f);
+
+        assertEquals(allowRuntimeBefore, controller.sampler().allowsRuntimeSeed());
+        assertSamplesMatch(beforeQuery, CameraRuntime.getInstance().getCurrentSample(), "DollyA live untouched");
+
+        // Advance DollyA to t=8.0s and compare against pure deterministic snapshot of DollyA at t=8.0s
+        model.setCurrentTime(8.0f);
+        controller.updateOwnerAndSample();
+        CameraSample liveNext = CameraRuntime.getInstance().getCurrentSample();
+        CameraSample expectedNext = controller.sampleSnapshot(8.0f).orElseThrow();
+        assertSamplesMatch(expectedNext, liveNext, "DollyA next frame unpolluted after CamB offline query");
+    }
+
+    @Test
+    void t16_programPreviewPerformanceBenchmarksR12() {
+        // 1) 10 / 100 / 500 cuts (Custom control)
+        for (int cuts : new int[]{10, 100, 500}) {
+            float dur = cuts + 2f;
+            TimelineModel m = newModel(dur);
+            TimelineTrack a = new TimelineTrack("CamA", TrackType.CAMERA);
+            TimelineTrack b = new TimelineTrack("CamB", TrackType.CAMERA);
+            a.addCameraPathClip(customClip("A", 0f, dur,
+                    new Vector3f(0f, 64f, 0f), new Vector3f(0f, 0f, 0f), 60f,
+                    new Vector3f(10f, 64f, 0f), new Vector3f(0f, 0f, 0f), 60f));
+            b.addCameraPathClip(customClip("B", 0f, dur,
+                    new Vector3f(20f, 64f, 0f), new Vector3f(0f, 90f, 0f), 90f,
+                    new Vector3f(30f, 64f, 0f), new Vector3f(0f, 90f, 0f), 90f));
+            java.util.List<Float> ca = new java.util.ArrayList<>();
+            java.util.List<Float> cb = new java.util.ArrayList<>();
+            for (int i = 0; i < cuts; i++) {
+                if ((i & 1) == 0) ca.add(i + 0.5f);
+                else cb.add(i + 0.5f);
+            }
+            a.setCameraCutTimes(ca);
+            b.setCameraCutTimes(cb);
+            m.addTrack(a);
+            m.addTrack(b);
+            runProgramPreviewBenchmark("CustomCuts_" + cuts, m, a, cuts - 0.25f, 60);
+        }
+
+        // 2) Mixed Custom + Dolly + Crane + Orbit continuous chain + multi-track relative switching
+        TimelineModel mixed = newModel(24f);
+        TimelineTrack mA = new TimelineTrack("MixA", TrackType.CAMERA);
+        mA.addCameraPathClip(customClip("C0", 0f, 4f,
+                new Vector3f(0f, 64f, 0f), new Vector3f(0f, 0f, 0f), 65f,
+                new Vector3f(4f, 64f, 0f), new Vector3f(0f, 0f, 0f), 65f));
+        DollyPathClip d1 = new DollyPathClip("D1", 4f, 8f);
+        d1.setDistance(6f); d1.setAlignStartToCurrentPosition(true); d1.setFovOverride(75f);
+        mA.addCameraPathClip(d1);
+        CranePathClip c2 = new CranePathClip("Cr2", 8f, 12f);
+        c2.setHeightDelta(5f); c2.setAlignStartToCurrentPosition(true); c2.setFovOverride(85f);
+        mA.addCameraPathClip(c2);
+        OrbitPathClip o3 = new OrbitPathClip("O3", 12f, 18f, new Vec3d(10, 69, 0), 5f, 69f);
+        o3.setRadiusMode(OrbitPathClip.RadiusMode.ABSOLUTE);
+        o3.setHeightMode(OrbitPathClip.HeightMode.ABSOLUTE);
+        o3.setStartAngleMode(OrbitPathClip.StartAngleMode.CUSTOM);
+        o3.setFovOverride(95f);
+        mA.addCameraPathClip(o3);
+
+        TimelineTrack mB = new TimelineTrack("MixB", TrackType.CAMERA);
+        mB.addCameraPathClip(customClip("B0", 0f, 10f,
+                new Vector3f(40f, 70f, 0f), new Vector3f(0f, 90f, 0f), 55f,
+                new Vector3f(50f, 70f, 0f), new Vector3f(0f, 90f, 0f), 55f));
+        DollyPathClip dB = new DollyPathClip("DB", 10f, 22f);
+        dB.setDistance(10f); dB.setAlignStartToCurrentPosition(true); dB.setFovOverride(100f);
+        mB.addCameraPathClip(dB);
+        mA.setCameraCutTimes(List.of(0f, 12f));
+        mB.setCameraCutTimes(List.of(6f, 16f));
+        mixed.addTrack(mA);
+        mixed.addTrack(mB);
+        runProgramPreviewBenchmark("MixedRelativeMultiTrack", mixed, mA, 17f, 60);
+
+        // 3) Follow path with fallback/actor target
+        TimelineModel followModel = newModel(12f);
+        TimelineTrack fTrack = new TimelineTrack("FollowCam", TrackType.CAMERA);
+        var follow = new com.director.timeline.model.camera.path.FollowPathClip("Follow1", 0f, 10f);
+        follow.fallback = new Vec3d(12, 66, 12);
+        follow.setFovOverride(80f);
+        fTrack.addCameraPathClip(follow);
+        followModel.addTrack(fTrack);
+        runProgramPreviewBenchmark("FollowPath", followModel, fTrack, 2f, 60);
+    }
+
+    private void runProgramPreviewBenchmark(String label, TimelineModel model, TimelineTrack active,
+                                            float startTime, int frames) {
+        controller.init(model);
+        controller.setActiveCameraTrack(active);
+        controller.setWorkMode(CameraWorkMode.PROGRAM_PREVIEW);
+
+        long coldStart = System.nanoTime();
+        model.setPlaying(true);
+        model.setCurrentTime(startTime);
+        controller.updateOwnerAndSample();
+        double coldMs = (System.nanoTime() - coldStart) / 1_000_000.0;
+
+        double[] samplesMs = new double[frames];
+        for (int i = 0; i < frames; i++) {
+            float t = Math.min(model.getDuration() - 0.01f, startTime + i * 0.016f);
+            long s = System.nanoTime();
+            model.setCurrentTime(t);
+            controller.updateOwnerAndSample();
+            samplesMs[i] = (System.nanoTime() - s) / 1_000_000.0;
+        }
+        // Reverse jump & random query check
+        Random rng = new Random(20260209L);
+        long rndStart = System.nanoTime();
+        for (int i = 0; i < 20; i++) {
+            float rt = rng.nextFloat() * Math.max(0.5f, model.getDuration() - 0.1f);
+            model.setCurrentTime(rt);
+            controller.updateOwnerAndSample();
+        }
+        double rndAvgMs = ((System.nanoTime() - rndStart) / 20.0) / 1_000_000.0;
+        model.setPlaying(false);
+
+        double sum = 0;
+        for (double v : samplesMs) sum += v;
+        double avgMs = sum / frames;
+        java.util.Arrays.sort(samplesMs);
+        double p95Ms = samplesMs[(int) Math.min(frames - 1, Math.floor(frames * 0.95))];
+        double p99Ms = samplesMs[(int) Math.min(frames - 1, Math.floor(frames * 0.99))];
+
+        System.out.printf(java.util.Locale.ROOT,
+                "[R12Bench] %-24s | cold=%.3f ms | avg=%.4f ms | p95=%.4f ms | p99=%.4f ms | rndAvg=%.4f ms%n",
+                label, coldMs, avgMs, p95Ms, p99Ms, rndAvgMs);
+        assertTrue(CameraRuntime.getInstance().isTimelineOwner());
+    }
 }
+
