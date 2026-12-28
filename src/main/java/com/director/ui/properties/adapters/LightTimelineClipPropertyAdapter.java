@@ -13,6 +13,7 @@ import imgui.ImGui;
 /** Clip interval, fade-in/out, live effect preview, and keyframe controls. */
 public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<LightTimelineClip> {
     private final PointLightPropertyAdapter baseProperties=new PointLightPropertyAdapter();
+    private final LightParameterControls animatedControls=new LightParameterControls();
     private LightEffectControls effects=new LightEffectControls();
     private LightTimelineClip effectOwner;
     private LightEffect effectDragBefore;
@@ -174,6 +175,19 @@ public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<
             baseProperties.renderProperties(base);
             ImGui.endDisabled();
         } else {
+            float curTime = model.getCurrentTime();
+            boolean insideClip = curTime >= clip.getStartTime() && curTime <= clip.getEndTime();
+            if (Card.begin("light.clip.live_params", "当前时间参数（自动打帧）")) {
+                if (insideClip) {
+                    PointLight liveSample = clip.sample(base, curTime).withRig(base.rig()).inGroup(base.group());
+                    animatedControls.render(liveSample, locked,
+                            val -> PointLightParameterEditing.previewAutoKey(model, track, clip, curTime, val),
+                            PointLightParameterEditing::finish);
+                } else {
+                    ImGui.textDisabled("将播放头移入片段范围内即可直接调参并自动打帧");
+                }
+            }
+            Card.end();
             if (Card.begin("light.clip.keys", "关键帧 (" + keys.size() + ")")) {
                 ImGui.textWrapped(LightsPanel.tr("animation_hint"));
                 boolean scrollKeys = keys.size() > 5;

@@ -9,11 +9,74 @@ import net.minecraft.client.render.VertexConsumer;
 import net.minecraft.util.math.Vec3d;
 import org.joml.Matrix4f;
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+
 /** Editor-only markers; lighting itself remains active during video capture. */
 public final class PointLightMarkerRenderer {
     private PointLightMarkerRenderer() {}
+
     public static boolean shouldRenderMarkers(boolean directorScreenOpen, boolean exporting, boolean programPreview) {
         return directorScreenOpen && !exporting && !programPreview;
+    }
+
+    /**
+     * Visibility rule for individual world light markers:
+     * - Attached lights have no standalone world marker.
+     * - Selected lights (asset, clip, or keyframe) are always visible for editing.
+     * - Unselected lights are only visible when the playhead is inside an active clip for that light.
+     */
+    public static boolean shouldRenderLightMarker(PointLight asset, PointLight selected, Set<UUID> activeClipLightIds) {
+        if (asset == null || asset.rig().actorId() != null) return false;
+        if (selected != null && selected.id().equals(asset.id())) return true;
+        return activeClipLightIds != null && activeClipLightIds.contains(asset.id());
+    }
+
+    /** Unit forward vector matching {@link PointLightSampler}'s spotlight cone convention. */
+    public static Vec3d computeSpotlightDirection(float yawDeg, float pitchDeg) {
+        double yaw = Math.toRadians(Float.isFinite(yawDeg) ? yawDeg : 0f);
+        double pitch = Math.toRadians(Float.isFinite(pitchDeg) ? pitchDeg : 0f);
+        return new Vec3d(
+                Math.sin(yaw) * Math.cos(pitch),
+                -Math.sin(pitch),
+                Math.cos(yaw) * Math.cos(pitch)).normalize();
+    }
+
+    /** Computes {yawDeg, pitchDeg} in {@link PointLightSampler} convention so a light aims from {@code from} to {@code to}. */
+    public static float[] computeAimYawPitch(Vec3d from, Vec3d to) {
+        if (from == null || to == null) return null;
+        Vec3d d = to.subtract(from);
+        double len = d.length();
+        if (!Double.isFinite(len) || len < 1e-6) return null;
+        double nx = d.x / len, ny = d.y / len, nz = d.z / len;
+        float yaw = (float) Math.toDegrees(Math.atan2(nx, nz));
+        float pitch = (float) Math.toDegrees(-Math.asin(Math.max(-1.0, Math.min(1.0, ny))));
+        return new float[]{yaw, Math.max(-90f, Math.min(90f, pitch))};
+    }
+
+    /** Computes world-space rim vertices for a spotlight cone wireframe. */
+    public static List<Vec3d> computeSpotlightConeRing(
+            Vec3d origin, float yawDeg, float pitchDeg, float angleDeg, double length, int segments) {
+        int segs = Math.max(8, segments);
+        double halfAngleRad = Math.toRadians(Math.max(1f, Math.min(175f, angleDeg)) * 0.5);
+        double axial = Math.max(0.25, length) * Math.cos(halfAngleRad);
+        double radius = Math.max(0.25, length) * Math.sin(halfAngleRad);
+        Vec3d forward = computeSpotlightDirection(yawDeg, pitchDeg);
+        Vec3d upRef = Math.abs(forward.y) > 0.98 ? new Vec3d(1, 0, 0) : new Vec3d(0, 1, 0);
+        Vec3d right = forward.crossProduct(upRef).normalize();
+        Vec3d up = right.crossProduct(forward).normalize();
+        Vec3d center = origin.add(forward.multiply(axial));
+        List<Vec3d> ring = new ArrayList<>(segs);
+        for (int i = 0; i < segs; i++) {
+            double a = (i * Math.PI * 2.0) / segs;
+            Vec3d offset = right.multiply(Math.cos(a) * radius).add(up.multiply(Math.sin(a) * radius));
+            ring.add(center.add(offset));
+        }
+        return ring;
     }
 
     public static void render(WorldRenderContext context) {
@@ -28,10 +91,15 @@ public final class PointLightMarkerRenderer {
         var consumer=context.consumers().getBuffer(RenderLayer.getLines());
         Vec3d camera=client.gameRenderer.getCamera().getPos();
         var selected=PointLightEditor.selected();
-        var sampled=new java.util.HashMap<java.util.UUID,PointLight>();
-        for(var value:LightTimelineSampler.sample(model,model.getCurrentTime())) sampled.put(value.id(),value);
+        float currentTime = model.getCurrentTime();
+        var activeClipLightIds = new HashSet<UUID>();
+        for (var activeClip : LightTimelineSampler.activeClips(model, currentTime)) {
+            activeClipLightIds.add(activeClip.lightId());
+        }
+        var sampled=new HashMap<UUID,PointLight>();
+        for(var value:LightTimelineSampler.sample(model, currentTime)) sampled.put(value.id(),value);
         for(var asset:model.getPointLights()) {
-            if(asset.rig().actorId()!=null) continue;
+            if (!shouldRenderLightMarker(asset, selected, activeClipLightIds)) continue;
             var light=selected!=null && selected.id().equals(asset.id())?selected:sampled.getOrDefault(asset.id(),asset);
             Vec3d p=PointLightController.position(light).subtract(camera);
             if(p.lengthSquared()>256*256) continue;
@@ -54,9 +122,15 @@ public final class PointLightMarkerRenderer {
             line(consumer,matrix,p.add(-size,0,0),p.add(size,0,0),red,green,blue,1);
             line(consumer,matrix,p.add(0,-size,0),p.add(0,size,0),red,green,blue,1);
             line(consumer,matrix,p.add(0,0,-size),p.add(0,0,size),red,green,blue,1);
-            if(isSelected) for(int plane=0;plane<3;plane++) for(int i=0;i<48;i++) {
-                double a=i*Math.PI*2/48,b=(i+1)*Math.PI*2/48,r=light.range();
-                line(consumer,matrix,p.add(circle(plane,a,r)),p.add(circle(plane,b,r)),1,1,.2f,.35f);
+            if (isSelected) {
+                if (light.rig().spotlight() && light.type() != LightType.LINE) {
+                    renderSpotlightCone(consumer, matrix, p, light);
+                } else {
+                    for (int plane = 0; plane < 3; plane++) for (int i = 0; i < 48; i++) {
+                        double a = i * Math.PI * 2 / 48, b = (i + 1) * Math.PI * 2 / 48, r = light.range();
+                        line(consumer, matrix, p.add(circle(plane, a, r)), p.add(circle(plane, b, r)), 1, 1, .2f, .35f);
+                    }
+                }
             }
         }
         var draft=PointLightController.get().draft();
@@ -66,6 +140,36 @@ public final class PointLightMarkerRenderer {
             if(previous!=null) line(consumer,matrix,previous,p,1,1,.2f,1);previous=p;
         }
     }
+
+    private static void renderSpotlightCone(VertexConsumer consumer, Matrix4f matrix, Vec3d origin, PointLight light) {
+        double coneLen = Math.max(1.0, light.range());
+        Vec3d forward = computeSpotlightDirection(light.yaw(), light.pitch());
+        Vec3d tip = origin.add(forward.multiply(coneLen));
+        // Center aim axis
+        line(consumer, matrix, origin, tip, 1f, 0.95f, 0.25f, 0.95f);
+
+        // Outer cone rim + 8 ribs
+        int segs = 32;
+        List<Vec3d> outerRing = computeSpotlightConeRing(origin, light.yaw(), light.pitch(), light.rig().angle(), coneLen, segs);
+        for (int i = 0; i < segs; i++) {
+            Vec3d a = outerRing.get(i);
+            Vec3d b = outerRing.get((i + 1) % segs);
+            line(consumer, matrix, a, b, 1f, 0.85f, 0.2f, 0.7f);
+            if (i % 4 == 0) {
+                line(consumer, matrix, origin, a, 1f, 0.85f, 0.2f, 0.5f);
+            }
+        }
+
+        // Inner softness cone rim (if softness > 0)
+        float innerAngle = light.rig().angle() * (1f - light.rig().softness());
+        if (light.rig().softness() > 0.01f && innerAngle >= 1f) {
+            List<Vec3d> innerRing = computeSpotlightConeRing(origin, light.yaw(), light.pitch(), innerAngle, coneLen, segs);
+            for (int i = 0; i < segs; i++) {
+                line(consumer, matrix, innerRing.get(i), innerRing.get((i + 1) % segs), 0.4f, 0.95f, 1f, 0.45f);
+            }
+        }
+    }
+
     private static void cross(VertexConsumer c,Matrix4f m,Vec3d p,float r,float g,float b) {
         double s=.25;
         line(c,m,p.add(-s,0,0),p.add(s,0,0),r,g,b,1);

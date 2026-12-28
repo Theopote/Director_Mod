@@ -54,13 +54,20 @@ final class LightRigControls {
             }
         }
 
+        boolean supportsSpotlight = light.type() != LightType.LINE;
+        if (!supportsSpotlight) spot.set(false);
+        ImGui.beginDisabled(!supportsSpotlight);
         PropertyRow.label(LightsPanel.tr("spotlight"));
         if (ImGui.checkbox("##light_rig_spot", spot)) {
             previewChanged = true;
             commitImmediate = true;
         }
+        if (!supportsSpotlight && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+            ImGui.setTooltip("线光源暂不支持聚光模式");
+        }
+        ImGui.endDisabled();
 
-        ImGui.beginDisabled(!spot.get());
+        ImGui.beginDisabled(!supportsSpotlight || !spot.get());
         PropertyRow.field(LightsPanel.tr("cone_angle"));
         previewChanged |= ImGui.sliderFloat("##light_rig_angle", angle, 1, 175, "%.1f");
         sliderActive |= ImGui.isItemActive();

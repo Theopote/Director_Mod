@@ -462,4 +462,79 @@ class Phase210ALightingCoreAuditTest {
         clip.restoreState(beforeTrim);
         assertEquals(2, clip.getClipKeyframes().size());
     }
+
+    // Issue 2: World marker hidden outside active clip range unless selected
+    @Test
+    void t12_markerVisibilityRespectsActiveClipAndSelection() {
+        PointLight a = PointLight.create(0, 64, 0);
+        PointLight b = PointLight.create(10, 64, 0);
+        PointLight attached = PointLight.create(0, 0, 1)
+                .withRig(new LightRig(false, 45f, 0.3f, 0f, LightAttachments.CAMERA));
+
+        var activeIds = java.util.Set.of(a.id());
+        // Active light A is visible even when unselected
+        assertTrue(PointLightMarkerRenderer.shouldRenderLightMarker(a, null, activeIds));
+        // Inactive light B is hidden when unselected
+        assertFalse(PointLightMarkerRenderer.shouldRenderLightMarker(b, null, activeIds));
+        // Inactive light B becomes visible when selected
+        assertTrue(PointLightMarkerRenderer.shouldRenderLightMarker(b, b, activeIds));
+        // Attached light never shows standalone marker
+        assertFalse(PointLightMarkerRenderer.shouldRenderLightMarker(attached, attached, java.util.Set.of(attached.id())));
+    }
+
+    // Issue 4: Spotlight aim math & cone ring match PointLightSampler's exact cone convention
+    @Test
+    void t13_spotlightAimAndConeGeometryMatchSamplerConvention() {
+        Vec3d origin = new Vec3d(10, 70, 10);
+        Vec3d target = new Vec3d(15, 65, 13);
+        float[] yp = PointLightMarkerRenderer.computeAimYawPitch(origin, target);
+        assertNotNull(yp);
+
+        PointLight spot = PointLight.create(origin.x, origin.y, origin.z)
+                .area(2f, 2f, yp[0], yp[1])
+                .withRig(new LightRig(true, 40f, 0.3f, 0f, null));
+
+        // Point directly along target direction (at distance 2) receives full spotlight cone factor (no angular attenuation)
+        Vec3d dir = target.subtract(origin).normalize();
+        Vec3d probeAhead = origin.add(dir.multiply(2.0));
+        Vec3d probeBehind = origin.subtract(dir.multiply(2.0));
+        double aheadLevel = PointLightSampler.level(List.of(spot), probeAhead.x, probeAhead.y, probeAhead.z);
+        double behindLevel = PointLightSampler.level(List.of(spot), probeBehind.x, probeBehind.y, probeBehind.z);
+        assertTrue(aheadLevel > 10.0, "Aimed spotlight should brightly illuminate target direction, got " + aheadLevel);
+        assertEquals(0.0, behindLevel, 1e-6, "Opposite side of spotlight cone must receive 0 light");
+
+        // Cone ring geometry stays finite with requested segment count
+        List<Vec3d> ring = PointLightMarkerRenderer.computeSpotlightConeRing(origin, yp[0], yp[1], 40f, 8.0, 32);
+        assertEquals(32, ring.size());
+        for (Vec3d pt : ring) {
+            assertTrue(Double.isFinite(pt.lengthSquared()));
+            assertEquals(8.0, pt.distanceTo(origin), 1e-3);
+        }
+    }
+
+    // Issue 1: Auto-keying inserts a new keyframe at playhead during drag and updates existing keyframe when on key
+    @Test
+    void t14_autoKeyingPreviewInsertsAndUpdatesKeyframeCleanly() {
+        TimelineModel model = newModel(10f);
+        TimelineTrack track = new TimelineTrack("Lights", TrackType.LIGHT);
+        model.addTrack(track);
+        PointLight base = PointLight.create(0, 64, 0);
+        model.replacePointLight(base.id(), base);
+        LightTimelineClip clip = new LightTimelineClip("Anim", 0f, 10f, base.id());
+        clip.addKeyframe(new LightKeyframe(0f, base.settings(4f, 8f, 1f, true)));
+        clip.addKeyframe(new LightKeyframe(10f, base.settings(12f, 8f, 1f, true)));
+        track.addClip(clip);
+
+        // Playhead at t=5s (no keyframe yet): auto-key creates 1 new keyframe and updates it live
+        PointLight mid1 = base.settings(9f, 10f, 1f, true);
+        PointLight mid2 = base.settings(14f, 12f, 1f, true);
+        com.director.ui.lighting.PointLightParameterEditing.previewAutoKey(model, track, clip, 5f, mid1);
+        assertEquals(3, clip.getClipKeyframes().size());
+        com.director.ui.lighting.PointLightParameterEditing.previewAutoKey(model, track, clip, 5f, mid2);
+        assertEquals(3, clip.getClipKeyframes().size(), "Continued drag at same playhead must update same auto-key, not duplicate");
+        assertEquals(14f, clip.sample(base, 5f).brightness(), 1e-4f);
+
+        // Clean up pending static state
+        com.director.ui.lighting.PointLightParameterEditing.finish();
+    }
 }

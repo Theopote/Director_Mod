@@ -1,15 +1,21 @@
 package com.director.ui.properties.adapters;
+import com.director.lighting.LightType;
 import com.director.lighting.PointLight;
+import com.director.ui.lighting.PointLightController;
 import com.director.ui.panels.LightsPanel;
 import com.director.ui.properties.PropertyRow;
+import com.director.ui.theme.UITheme;
 import imgui.ImGui;
 import imgui.type.ImBoolean;
+import net.minecraft.client.MinecraftClient;
+
 /** Shared controls for scene defaults and animated light values. */
 final class LightParameterControls {
     private PointLight source;
     private final float[] position = new float[3], brightness = new float[1], range = new float[1], falloff = new float[1];
     private final ImBoolean enabled = new ImBoolean();
     private final float[] width=new float[1],height=new float[1],yaw=new float[1],pitch=new float[1];
+
     public void render(PointLight current,boolean locked,java.util.function.Consumer<PointLight> preview,Runnable finish) {
         if (!current.equals(source)) {
             finish.run();
@@ -39,7 +45,12 @@ final class LightParameterControls {
         changed |= ImGui.sliderFloat("##light_falloff", falloff, .25f, 4);
         active |= ImGui.isItemActive(); finished |= ImGui.isItemDeactivatedAfterEdit();
         if (resetOnRightClick(falloff, 1f)) { changed = true; finished = true; }
-        if(current.type()==com.director.lighting.LightType.AREA || current.rig().spotlight()) {
+
+        boolean showAreaSize = current.type() == LightType.AREA;
+        boolean showOrientation = current.type() == LightType.AREA
+                || (current.type() != LightType.LINE && current.rig().spotlight());
+
+        if (showAreaSize) {
             PropertyRow.field(LightsPanel.tr("width"));
             changed |= ImGui.sliderFloat("##light_width",width,.1f,64);
             active |= ImGui.isItemActive();
@@ -50,6 +61,8 @@ final class LightParameterControls {
             active |= ImGui.isItemActive();
             finished |= ImGui.isItemDeactivatedAfterEdit();
             if (resetOnRightClick(height, 2f)) { changed = true; finished = true; }
+        }
+        if (showOrientation) {
             PropertyRow.field(LightsPanel.tr("yaw"));
             changed |= ImGui.sliderFloat("##light_yaw",yaw,-180,180);
             active |= ImGui.isItemActive();
@@ -60,6 +73,30 @@ final class LightParameterControls {
             active |= ImGui.isItemActive();
             finished |= ImGui.isItemDeactivatedAfterEdit();
             if (resetOnRightClick(pitch, 0f)) { changed = true; finished = true; }
+
+            // Aim helpers: Align to current camera view / Pick world aim target
+            float spx = ImGui.getStyle().getItemSpacing().x;
+            float halfW = Math.max(UITheme.scaled(60f), (ImGui.getContentRegionAvailX() - spx) * 0.5f);
+            float btnH = UITheme.Spacing.BUTTON_HEIGHT;
+            if (ImGui.button("对齐当前视角##light_align_cam", halfW, btnH)) {
+                var client = MinecraftClient.getInstance();
+                if (client != null && client.gameRenderer != null && client.gameRenderer.getCamera() != null) {
+                    var cam = client.gameRenderer.getCamera();
+                    yaw[0] = wrapDegrees(-cam.getYaw());
+                    pitch[0] = Math.max(-90f, Math.min(90f, cam.getPitch()));
+                    changed = true;
+                    finished = true;
+                }
+            }
+            ImGui.sameLine();
+            boolean pickingAim = PointLightController.get().isAimPicking();
+            if (ImGui.button((pickingAim ? "取消拾取目标" : "拾取照射目标") + "##light_pick_aim", halfW, btnH)) {
+                if (pickingAim) PointLightController.get().cancelAimPicking();
+                else PointLightController.get().startAimPicking();
+            }
+            if (pickingAim) {
+                ImGui.textDisabled("左键点击世界中的目标方块以瞄准，右键或 ESC 取消");
+            }
         }
         ImGui.endDisabled();
         ImGui.textDisabled(LightsPanel.tr("white"));
@@ -75,14 +112,26 @@ final class LightParameterControls {
             range[0] = bounded(range[0], 1, 32, current.range());
             falloff[0] = bounded(falloff[0], .25f, 4, current.falloff());
             next = next.settings(brightness[0], range[0], falloff[0], enabled.get());
-            if(current.type()==com.director.lighting.LightType.AREA || current.rig().spotlight())
-                next=next.area(bounded(width[0],.1f,64,current.width()),bounded(height[0],.1f,64,current.height()),
-                    bounded(yaw[0],-180,180,current.yaw()),bounded(pitch[0],-90,90,current.pitch()));
+            if (showAreaSize || showOrientation) {
+                float w = showAreaSize ? bounded(width[0], .1f, 64, current.width()) : current.width();
+                float h = showAreaSize ? bounded(height[0], .1f, 64, current.height()) : current.height();
+                float y = showOrientation ? bounded(yaw[0], -180, 180, current.yaw()) : current.yaw();
+                float p = showOrientation ? bounded(pitch[0], -90, 90, current.pitch()) : current.pitch();
+                next = next.area(w, h, y, p);
+            }
             preview.accept(next);
             source = next;
         }
         if (finished || !active) finish.run();
     }
+
+    private static float wrapDegrees(float deg) {
+        float wrapped = deg % 360f;
+        if (wrapped >= 180f) wrapped -= 360f;
+        if (wrapped < -180f) wrapped += 360f;
+        return wrapped;
+    }
+
     private static float bounded(float value, float min, float max, float fallback) {
         return Float.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
     }
