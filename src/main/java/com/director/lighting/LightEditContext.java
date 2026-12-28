@@ -62,6 +62,21 @@ public final class LightEditContext {
      *   <li>Scene default {@link PointLight} asset</li>
      * </ol>
      */
+    /**
+     * Phase 2.10-C (LS-03): True iff {@code selectionPayload} is a {@link LightKeyframe} for {@code lightId}
+     * AND the timeline is paused at that keyframe's timestamp. When playing or when the playhead has moved
+     * away from {@code kf.getTime()}, returns {@code false} so both visualization ({@link #resolveEffectiveLight})
+     * and editing ({@link #resolveAutoKeyTarget}) follow the live sampled state at {@code time}.
+     */
+    public static boolean isPinnedToSelectedKeyframe(
+            TimelineModel model, UUID lightId, Object selectionPayload, float time) {
+        if (model == null || lightId == null || model.isPlaying()) return false;
+        if (!(selectionPayload instanceof LightKeyframe kf) || !lightId.equals(kf.value().id())) {
+            return false;
+        }
+        return !Float.isFinite(time) || Math.abs(time - kf.getTime()) <= 1e-3f;
+    }
+
     public static PointLight resolveEffectiveLight(
             TimelineModel model, UUID lightId, Object selectionPayload, float time) {
         if (model == null || lightId == null) return null;
@@ -71,9 +86,8 @@ public final class LightEditContext {
         // Pin to selected LightKeyframe ONLY when paused at that keyframe's timestamp;
         // when playing or scrubbing away from the keyframe, follow live timeline sampling at `time`
         // so range rings, markers, and Gizmo always move smoothly with the animated light.
-        if (selectionPayload instanceof LightKeyframe kf && lightId.equals(kf.value().id())
-                && !model.isPlaying()
-                && (!Float.isFinite(time) || Math.abs(time - kf.getTime()) <= 1e-3f)) {
+        if (isPinnedToSelectedKeyframe(model, lightId, selectionPayload, time)) {
+            LightKeyframe kf = (LightKeyframe) selectionPayload;
             return kf.value().withRig(base.rig()).inGroup(base.group());
         }
         if (Float.isFinite(time)) {
@@ -130,6 +144,15 @@ public final class LightEditContext {
         if (selectionPayload instanceof LightTimelineClip selectedClip) {
             for (ClipRef ref : candidates) {
                 if (ref.clip() == selectedClip) {
+                    return ref.track().isLocked()
+                            ? AutoKeyResolution.locked(ref.track(), ref.clip())
+                            : AutoKeyResolution.target(ref.track(), ref.clip());
+                }
+            }
+        }
+        if (selectionPayload instanceof LightKeyframe selectedKey) {
+            for (ClipRef ref : candidates) {
+                if (ref.clip().getClipKeyframes().contains(selectedKey)) {
                     return ref.track().isLocked()
                             ? AutoKeyResolution.locked(ref.track(), ref.clip())
                             : AutoKeyResolution.target(ref.track(), ref.clip());

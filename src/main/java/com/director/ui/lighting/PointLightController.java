@@ -28,35 +28,116 @@ public final class PointLightController {
     private LightType placementType=LightType.POINT;
     private final java.util.ArrayList<LightPoint> draft=new java.util.ArrayList<>();
     private int anchorIndex=-1;
+    // Phase 2.10-C (LS-02): Prevent next-frame auto-reactivation after explicit ESC/stop/tool-switch
+    private boolean dismissedUntilSelectionChange;
+    private Object dismissedSelectionPayload;
+    // Phase 2.10-C (LS-05): Skip redundant Gizmo box/pivot updates when target has not moved
+    private Vec3d lastGizmoPos;
+    // Phase 2.10-C: Live world placement drop-point preview
+    private Vec3d placementPreviewPos;
+    private boolean placementPreviewValid;
+
     public LightType placementType() { return placementType; }
     public List<LightPoint> draft() { return List.copyOf(draft); }
+    public int selectedAnchorIndex() { return anchorIndex; }
+    public Vec3d placementPreviewPos() { return active && placing && placementPreviewValid ? placementPreviewPos : null; }
+    public boolean isPlacementPreviewValid() { return active && placing && placementPreviewValid; }
     public static PointLightController get() { return INSTANCE; }
     private PointLightController() {}
     public boolean isActive() { return active; }
     public boolean isPlacing() { return placing; }
     public boolean isAimPicking() { return active && aimPicking; }
+
+    /**
+     * Phase 2.10-C (LS-01 / LS-02 / LS-04): Pure predicate governing whether world light editing
+     * may auto-activate from an existing light selection without stealing another world tool or
+     * re-attaching after explicit dismissal.
+     */
+    public static boolean canAutoActivate(
+            boolean directorScreenOpen,
+            boolean exporting,
+            boolean gizmoDragging,
+            boolean otherToolOwnsGizmo,
+            boolean nonSelectionToolActive,
+            boolean placingActor,
+            boolean draggingActor,
+            boolean pickingCameraTarget,
+            boolean hasSelectedLight,
+            boolean multiSelected,
+            boolean dismissedForCurrentSelection) {
+        return directorScreenOpen
+                && !exporting
+                && !gizmoDragging
+                && !otherToolOwnsGizmo
+                && !nonSelectionToolActive
+                && !placingActor
+                && !draggingActor
+                && !pickingCameraTarget
+                && hasSelectedLight
+                && !multiSelected
+                && !dismissedForCurrentSelection;
+    }
+
+    /** Exact drop-point formula shared by placement preview and commit. */
+    public static Vec3d computePlacementPosition(Vec3d hitPos, Vec3d faceNormal) {
+        if (hitPos == null) return null;
+        Vec3d n = faceNormal != null ? faceNormal : Vec3d.ZERO;
+        return hitPos.add(n.multiply(0.35));
+    }
+
+    private void clearDismissal() {
+        dismissedUntilSelectionChange = false;
+        dismissedSelectionPayload = null;
+    }
+
+    private void clearPlacementPreview() {
+        placementPreviewPos = null;
+        placementPreviewValid = false;
+    }
+
+    private static Object currentSelectionPayload() {
+        return DirectorServices.isInitialized()
+                ? DirectorServices.get().uiSelection().getSelectionPayload() : null;
+    }
+
+    private boolean isOtherWorldToolActive() {
+        if (com.director.ui.tools.ToolRegistry.get().hasNonSelectionActiveTool()) return true;
+        if (com.director.ui.actor.selection.ActorSelectionHub.isPlacingActor()) return true;
+        if (com.director.ui.actor.placement.ActorWorldDragPlacer.getInstance().isDragging()) return true;
+        if (com.director.ui.camera.path.CameraLookAtTargetPicker.getInstance().isPicking()) return true;
+        var gm = GizmoManager.get();
+        return gm.isActive() && !ownsGizmo();
+    }
+
     public void startAimPicking() {
+        clearDismissal();
         PointLightParameterEditing.finish();
         finishDrag();
         enter();
         placing = false;
         aimPicking = true;
         draft.clear();
+        clearPlacementPreview();
     }
     public void cancelAimPicking() {
         aimPicking = false;
     }
     public void startPlacement() { startPlacement(LightType.POINT); }
     public void startPlacement(LightType type) {
+        clearDismissal();
         PointLightParameterEditing.finish();finishDrag();enter();placing=true;aimPicking=false;placementType=type;draft.clear();anchorIndex=-1;
-        if(ownsGizmo()) GizmoManager.get().deactivate();
+        clearPlacementPreview();
+        if(ownsGizmo()) { GizmoManager.get().deactivate(); lastGizmoPos = null; }
     }
     private void enter() {
         if (!active) {
             com.director.ui.actor.pose.ActorAnimationEditingLifecycle.cancelTransientWork();
             var actorGizmo=com.director.ui.actor.gizmo.ActorGizmoController.getInstance();
             if(actorGizmo.isDragging()) actorGizmo.cancelGizmoDrag();
-            GizmoManager.get().deactivate();
+            if (!GizmoManager.get().isActive() || ownsGizmo()) {
+                GizmoManager.get().deactivate();
+            }
+            lastGizmoPos = null;
             active=true;
             owner=PointLightEditor.model(); world=MinecraftClient.getInstance().world;
             revision=owner==null?0:owner.getActorEditContextRevision();
@@ -66,14 +147,50 @@ public final class PointLightController {
         }
     }
     public void select(PointLight light) {
-        finishDrag(); enter(); placing=false; aimPicking=false; draft.clear();anchorIndex=-1;PointLightEditor.select(light); attach(light);
+        clearDismissal();
+        finishDrag(); enter(); placing=false; aimPicking=false; draft.clear(); clearPlacementPreview(); anchorIndex=-1; PointLightEditor.select(light); attach(light);
     }
     public void inspectTimeline() {
-        finishDrag();stop();enter();placing=false;aimPicking=false;draft.clear();anchorIndex=-1;
+        clearDismissal();
+        finishDrag();stop();clearDismissal();enter();placing=false;aimPicking=false;draft.clear();clearPlacementPreview();anchorIndex=-1;
         var light=PointLightEditor.selected();if(light!=null) attach(light);
     }
+
+    /**
+     * Phase 2.10-C (LS-02): Hierarchical ESC handling separating:
+     * 1) cancel aim picking -> 2) cancel placement/draft -> 3) cancel active Gizmo drag -> 4) exit light editing.
+     */
+    public void handleEscape() {
+        if (!active) return;
+        if (aimPicking) {
+            aimPicking = false;
+            return;
+        }
+        if (placing) {
+            placing = false;
+            draft.clear();
+            clearPlacementPreview();
+            PointLight sel = PointLightEditor.selected();
+            if (sel == null) {
+                stop();
+            } else {
+                attach(sel);
+            }
+            return;
+        }
+        if (dragBefore != null) {
+            cancelDrag();
+            return;
+        }
+        stop();
+    }
+
     public void stop() {
-        cancelDrag();PointLightParameterEditing.finish(); active=false; placing=false; aimPicking=false; draft.clear();anchorIndex=-1;owner=null; world=null;
+        cancelDrag();PointLightParameterEditing.finish();
+        active=false; placing=false; aimPicking=false; draft.clear(); clearPlacementPreview();
+        anchorIndex=-1; owner=null; world=null; lastGizmoPos=null;
+        dismissedUntilSelectionChange = true;
+        dismissedSelectionPayload = currentSelectionPayload();
         if (ownsGizmo()) GizmoManager.get().deactivate();
     }
     /**
@@ -97,47 +214,83 @@ public final class PointLightController {
         var client=MinecraftClient.getInstance();
         if (client == null || client.world == null) {
             if (active) stop();
+            clearDismissal();
             return;
         }
+        boolean exporting = com.director.export.video.VideoExportManager.getInstance().isExporting();
         if (!active) {
-            if (com.director.export.video.VideoExportManager.getInstance().isExporting()
-                    || !(client.currentScreen instanceof com.director.ui.DirectorScreen)
-                    || GizmoManager.get().isDraggingHandle()) {
-                return;
+            Object currentPayload = currentSelectionPayload();
+            if (dismissedUntilSelectionChange && !Objects.equals(currentPayload, dismissedSelectionPayload)) {
+                clearDismissal();
             }
+            TimelineModel m = PointLightEditor.model();
             PointLight selected = PointLightEditor.selected();
-            if (selected == null) return;
+            var gm = GizmoManager.get();
+            boolean allow = canAutoActivate(
+                    client.currentScreen instanceof com.director.ui.DirectorScreen,
+                    exporting,
+                    gm.isDraggingHandle(),
+                    gm.isActive() && !ownsGizmo(),
+                    com.director.ui.tools.ToolRegistry.get().hasNonSelectionActiveTool(),
+                    com.director.ui.actor.selection.ActorSelectionHub.isPlacingActor(),
+                    com.director.ui.actor.placement.ActorWorldDragPlacer.getInstance().isDragging(),
+                    com.director.ui.camera.path.CameraLookAtTargetPicker.getInstance().isPicking(),
+                    selected != null,
+                    m != null && PointLightEditor.isMultiSelected(m),
+                    dismissedUntilSelectionChange);
+            if (!allow) return;
             enter();
             placing = false;
             aimPicking = false;
             attach(selected);
             return;
         }
-        if (owner==null || (owner!=PointLightEditor.model() || owner.getActorEditContextRevision()!=revision) || world!=client.world) { stop(); return; }
-        boolean left=down(client,GLFW.GLFW_MOUSE_BUTTON_LEFT), right=down(client,GLFW.GLFW_MOUSE_BUTTON_RIGHT);
-        if (!DirectorServices.get().imgui().isPrimaryWindowTextInputActive()
-                && GLFW.glfwGetKey(client.getWindow().getHandle(),GLFW.GLFW_KEY_ESCAPE)==GLFW.GLFW_PRESS) {
+        if (owner==null || (owner!=PointLightEditor.model() || owner.getActorEditContextRevision()!=revision) || world!=client.world) {
             stop();
-            PointLightEditor.clearMultiSelection();
-            if (DirectorServices.isInitialized() && PointLightEditor.selected() != null) {
-                DirectorServices.get().uiSelection().clearSelection();
-            }
+            clearDismissal();
             return;
         }
-        if (com.director.export.video.VideoExportManager.getInstance().isExporting()) {
+        // Yield immediately if another world tool claimed ownership (LS-01)
+        if (!placing && !aimPicking && dragBefore == null && isOtherWorldToolActive()) {
+            stop();
+            return;
+        }
+        boolean left=down(client,GLFW.GLFW_MOUSE_BUTTON_LEFT), right=down(client,GLFW.GLFW_MOUSE_BUTTON_RIGHT);
+        if (exporting) {
+            if (placing || aimPicking || dragBefore != null) {
+                cancelDrag();
+                placing = false;
+                aimPicking = false;
+                draft.clear();
+                clearPlacementPreview();
+            }
+            if (ownsGizmo()) { GizmoManager.get().deactivate(); lastGizmoPos = null; }
             leftDown=left; rightDown=right;
             return;
         }
         PointLight light=PointLightEditor.selected();
-        if (!placing && light==null) { stop(); return; }
-        if (!placing && dragBefore == null) attach(light);
-        if (light==null && ownsGizmo()) { cancelDrag(); GizmoManager.get().deactivate(); }
+        if (!placing && light==null) { stop(); clearDismissal(); return; }
+        // LS-04: Suppress single-object Gizmo while multiple lights are selected
+        boolean multiSelected = PointLightEditor.isMultiSelected(owner);
+        if (multiSelected) {
+            if (dragBefore != null) cancelDrag();
+            if (ownsGizmo()) { GizmoManager.get().deactivate(); lastGizmoPos = null; }
+        } else if (!placing && dragBefore == null && light != null) {
+            attach(light);
+        }
+        if (light==null && ownsGizmo()) { cancelDrag(); GizmoManager.get().deactivate(); lastGizmoPos = null; }
         // Sync edges while blocked so a sticky WantCapture frame cannot permanently eat the press.
         boolean blockScene = DirectorServices.get().imgui().isPointerOverDirectorUi()
                 || DirectorServices.get().imgui().isPrimaryWindowTextInputActive();
         if (blockScene) {
+            clearPlacementPreview();
             leftDown=left; rightDown=right;
             return;
+        }
+        if (placing) {
+            updatePlacementPreview();
+        } else {
+            clearPlacementPreview();
         }
         boolean leftPressed=left&&!leftDown;
         boolean rightPressed=right&&!rightDown;
@@ -195,19 +348,29 @@ public final class PointLightController {
         }
     }
     private void attach(PointLight light) {
-        var asset=owner==null?null:owner.getPointLight(light.id());
+        if (light == null || owner == null || PointLightEditor.isMultiSelected(owner)) {
+            if (ownsGizmo()) { GizmoManager.get().deactivate(); lastGizmoPos = null; }
+            return;
+        }
+        var asset=owner.getPointLight(light.id());
         if(asset!=null && asset.rig().actorId()!=null) {
-            if(ownsGizmo()) GizmoManager.get().deactivate();
+            if(ownsGizmo()) { GizmoManager.get().deactivate(); lastGizmoPos = null; }
             return;
         }
         var gm=GizmoManager.get();
         if (gm.isDraggingHandle()) return;
+        Vec3d target = targetPosition(light);
         if (!ownsGizmo()) {
-            gm.activate(GizmoType.TRANSFORM,markerBox(targetPosition(light)),targetPosition(light));
+            gm.activate(GizmoType.TRANSFORM,markerBox(target),target);
             gm.getContext().setMode(GizmoMode.TRANSLATE);
             gm.getController().setRotationHandles(List.of());
             gm.getController().setTransformApplier(new PointLightTransformApplier(this));
-        } else { gm.setTargetBox(markerBox(targetPosition(light)));gm.setPivot(targetPosition(light)); }
+            lastGizmoPos = target;
+        } else if (lastGizmoPos == null || lastGizmoPos.squaredDistanceTo(target) > 1e-10) {
+            gm.setTargetBox(markerBox(target));
+            gm.setPivot(target);
+            lastGizmoPos = target;
+        }
     }
     private boolean ownsGizmo() {
         var gm=GizmoManager.get();
@@ -215,10 +378,17 @@ public final class PointLightController {
     }
     boolean beginDrag() {
         PointLightParameterEditing.finish();
-        if (!active || (owner!=PointLightEditor.model() || owner.getActorEditContextRevision()!=revision) || world!=MinecraftClient.getInstance().world) return false;
+        if (!active || owner == null || (owner!=PointLightEditor.model() || owner.getActorEditContextRevision()!=revision) || world!=MinecraftClient.getInstance().world) return false;
+        if (PointLightEditor.isMultiSelected(owner)) return false;
         dragKey=null;dragClip=null;dragCreatedKey=false;
+        PointLight selected = PointLightEditor.selected();
+        if (selected == null) return false;
         var payload=com.director.core.DirectorServices.get().uiSelection().getSelectionPayload();
-        if(payload instanceof LightKeyframe key) {
+        float time = owner.getCurrentTime();
+        // LS-03: Only write directly to a selected LightKeyframe when paused AT that keyframe's timestamp;
+        // otherwise follow live auto-key target resolution so display and write target stay 100% consistent.
+        if (LightEditContext.isPinnedToSelectedKeyframe(owner, selected.id(), payload, time)) {
+            LightKeyframe key = (LightKeyframe) payload;
             for(var track:owner.getTracks()) for(var clip:track.getClips())
                 if(clip instanceof LightTimelineClip light && light.getClipKeyframes().contains(key)) {
                     if(track.isLocked()) return false;dragKey=key;dragClip=light;
@@ -227,12 +397,9 @@ public final class PointLightController {
             dragBefore = key.value();
             return dragBefore != null;
         }
-        PointLight selected = PointLightEditor.selected();
-        if (selected == null) return false;
         if (LightEditContext.isLightGroupLocked(owner, selected)) return false;
 
-        // LT-02 / LT-03: Unambiguous auto-keying target resolution when animated clips exist
-        float time = owner.getCurrentTime();
+        // LT-02 / LT-03 / LS-03: Unambiguous auto-keying target resolution when animated clips exist
         var resolution = LightEditContext.resolveAutoKeyTarget(owner, selected.id(), payload, time);
         if (resolution.status() == LightEditContext.AutoKeyStatus.AMBIGUOUS
                 || resolution.status() == LightEditContext.AutoKeyStatus.LOCKED) {
@@ -271,6 +438,7 @@ public final class PointLightController {
         PointLightRuntime.update(owner);
         GizmoManager.get().setTargetBox(markerBox(p));
         GizmoManager.get().setPivot(p);
+        lastGizmoPos = p;
     }
     void finishDrag() {
         PointLight before=dragBefore;dragBefore=null;
@@ -360,7 +528,8 @@ public final class PointLightController {
         PointLight aimed = effective.area(effective.width(), effective.height(), yawPitch[0], yawPitch[1]);
         if (aimed.equals(effective)) return;
 
-        if (payload instanceof LightKeyframe lk) {
+        if (LightEditContext.isPinnedToSelectedKeyframe(owner, selected.id(), payload, time)) {
+            LightKeyframe lk = (LightKeyframe) payload;
             for (var track : owner.getTracks()) for (var clip : track.getClips()) {
                 if (clip instanceof LightTimelineClip lc && lc.getClipKeyframes().contains(lk) && !track.isLocked()) {
                     PointLightParameterEditing.previewKey(owner, lc, lk, aimed);
@@ -383,10 +552,21 @@ public final class PointLightController {
         PointLightEditor.change(owner, selected, selected.area(selected.width(), selected.height(), yawPitch[0], yawPitch[1]));
     }
 
+    private void updatePlacementPreview() {
+        var hit = DirectorInputSystem.raycastFromImGui();
+        if (hit == null || hit.getType() != HitResult.Type.BLOCK) {
+            clearPlacementPreview();
+            return;
+        }
+        placementPreviewPos = computePlacementPosition(hit.getPos(), Vec3d.of(hit.getSide().getVector()));
+        placementPreviewValid = placementPreviewPos != null;
+    }
+
     private void tryPlaceAtCursor() {
         var hit=DirectorInputSystem.raycastFromImGui();
         if (hit==null || hit.getType()!=HitResult.Type.BLOCK) return;
-        Vec3d p=hit.getPos().add(Vec3d.of(hit.getSide().getVector()).multiply(.35));
+        Vec3d p=computePlacementPosition(hit.getPos(), Vec3d.of(hit.getSide().getVector()));
+        if (p == null) return;
         if(placementType==LightType.LINE) {
             if(draft.size()<128 && (draft.isEmpty() || new Vec3d(draft.getLast().x(),draft.getLast().y(),draft.getLast().z()).squaredDistanceTo(p)>1e-6))
                 draft.add(new LightPoint(p.x,p.y,p.z));

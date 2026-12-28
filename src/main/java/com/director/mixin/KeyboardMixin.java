@@ -62,10 +62,10 @@ public class KeyboardMixin {
         }
 
         if (!com.director.export.video.VideoExportManager.getInstance().isExporting()
-                && !textInputActive && input.key() == GLFW.GLFW_KEY_ESCAPE
+                && !textInputActive && action == GLFW.GLFW_PRESS && input.key() == GLFW.GLFW_KEY_ESCAPE
                 && MinecraftClient.getInstance().currentScreen instanceof DirectorScreen
                 && com.director.ui.lighting.PointLightController.get().isActive()) {
-            com.director.ui.lighting.PointLightController.get().stop();
+            com.director.ui.lighting.PointLightController.get().handleEscape();
             ci.cancel();
             return;
         }

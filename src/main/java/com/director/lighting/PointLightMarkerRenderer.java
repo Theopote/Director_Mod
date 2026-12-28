@@ -92,6 +92,8 @@ public final class PointLightMarkerRenderer {
         Vec3d camera=client.gameRenderer.getCamera().getPos();
         var selected=PointLightEditor.selected();
         var selectedIds = PointLightEditor.selectedIds(model);
+        boolean multiSelected = selectedIds.size() > 1;
+        int selectedAnchor = PointLightController.get().selectedAnchorIndex();
         Object selectionPayload = com.director.core.DirectorServices.isInitialized()
                 ? com.director.core.DirectorServices.get().uiSelection().getSelectionPayload() : null;
         float currentTime = model.getCurrentTime();
@@ -102,8 +104,26 @@ public final class PointLightMarkerRenderer {
         for(var asset:model.getPointLights()) {
             boolean isSelected = selectedIds.contains(asset.id())
                     || (selected != null && selected.id().equals(asset.id()));
+            // Attached lights: render read-only indicator ONLY when explicitly single-selected
+            if (asset.rig().actorId() != null) {
+                if (isSelected && !multiSelected) {
+                    var effective = LightEditContext.resolveEffectiveLight(model, asset.id(), selectionPayload, currentTime);
+                    var attached = effective != null ? LightAttachments.resolve(model, effective) : null;
+                    if (attached != null) {
+                        Vec3d ap = PointLightController.position(attached).subtract(camera);
+                        if (ap.lengthSquared() <= 256 * 256) {
+                            diamond(consumer, matrix, ap, 0.35, 0.35f, 0.95f, 1f, 0.9f);
+                            if (attached.rig().spotlight() && attached.type() != LightType.LINE) {
+                                renderSpotlightCone(consumer, matrix, ap, attached);
+                            } else if (attached.type() == LightType.AREA) {
+                                renderAreaFacingVector(consumer, matrix, ap, attached);
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
             if (!isSelected && !shouldRenderLightMarker(asset, selected, activeClipLightIds)) continue;
-            if (asset.rig().actorId() != null) continue;
             var light = LightEditContext.resolveEffectiveLight(model, asset.id(), selectionPayload, currentTime);
             if (light == null) continue;
             Vec3d p=PointLightController.position(light).subtract(camera);
@@ -113,6 +133,10 @@ public final class PointLightMarkerRenderer {
             for(int i=0;i<vertices.size();i++) {
                 var v=vertices.get(i);Vec3d at=new Vec3d(v.x(),v.y(),v.z()).subtract(camera);
                 cross(consumer,matrix,at,red,green,blue);
+                // LS-06: Distinctly highlight actively selected LINE anchor
+                if (isSelected && !multiSelected && light.type() == LightType.LINE && i == selectedAnchor) {
+                    diamond(consumer, matrix, at, 0.38, 0.35f, 0.95f, 1f, 0.95f);
+                }
                 if(i>0) {
                     var previous=vertices.get(i-1);
                     line(consumer,matrix,new Vec3d(previous.x(),previous.y(),previous.z()).subtract(camera),at,red,green,blue,1);
@@ -122,19 +146,26 @@ public final class PointLightMarkerRenderer {
                 var first=vertices.getFirst();var last=vertices.getLast();
                 line(consumer,matrix,new Vec3d(first.x(),first.y(),first.z()).subtract(camera),new Vec3d(last.x(),last.y(),last.z()).subtract(camera),red,green,blue,1);
             }
-            double size=.25;
+            double size=isSelected ? .30 : .25;
             line(consumer,matrix,p.add(-size,0,0),p.add(size,0,0),red,green,blue,1);
             line(consumer,matrix,p.add(0,-size,0),p.add(0,size,0),red,green,blue,1);
             line(consumer,matrix,p.add(0,0,-size),p.add(0,0,size),red,green,blue,1);
-            if (isSelected) {
+            // LS-04 / LS-05: Detailed range/cone/facing overlays only when single-selected
+            if (isSelected && !multiSelected) {
                 if (light.rig().spotlight() && light.type() != LightType.LINE) {
                     renderSpotlightCone(consumer, matrix, p, light);
                 } else {
+                    if (light.type() == LightType.AREA) {
+                        renderAreaFacingVector(consumer, matrix, p, light);
+                    }
                     for (int plane = 0; plane < 3; plane++) for (int i = 0; i < 48; i++) {
                         double a = i * Math.PI * 2 / 48, b = (i + 1) * Math.PI * 2 / 48, r = light.range();
                         line(consumer, matrix, p.add(circle(plane, a, r)), p.add(circle(plane, b, r)), 1, 1, .2f, .35f);
                     }
                 }
+            } else if (isSelected) {
+                // Multi-selected lightweight highlight diamond (no full range sphere clutter)
+                diamond(consumer, matrix, p, 0.38, 1f, 0.95f, 0.25f, 0.85f);
             }
         }
         var draft=PointLightController.get().draft();
@@ -143,6 +174,42 @@ public final class PointLightMarkerRenderer {
             Vec3d p=new Vec3d(vertex.x(),vertex.y(),vertex.z()).subtract(camera);cross(consumer,matrix,p,1,1,.2f);
             if(previous!=null) line(consumer,matrix,previous,p,1,1,.2f,1);previous=p;
         }
+        // Live world placement drop-point preview
+        Vec3d previewWorld = PointLightController.get().placementPreviewPos();
+        if (previewWorld != null) {
+            Vec3d previewRel = previewWorld.subtract(camera);
+            if (previewRel.lengthSquared() <= 256 * 256) {
+                cross(consumer, matrix, previewRel, 0.35f, 1f, 0.55f);
+                for (int i = 0; i < 24; i++) {
+                    double a = i * Math.PI * 2 / 24, b = (i + 1) * Math.PI * 2 / 24;
+                    line(consumer, matrix, previewRel.add(circle(1, a, 0.4)), previewRel.add(circle(1, b, 0.4)), 0.35f, 1f, 0.55f, 0.75f);
+                }
+                if (previous != null && PointLightController.get().placementType() == LightType.LINE) {
+                    line(consumer, matrix, previous, previewRel, 0.35f, 1f, 0.55f, 0.65f);
+                }
+            }
+        }
+    }
+
+    private static void renderAreaFacingVector(VertexConsumer consumer, Matrix4f matrix, Vec3d origin, PointLight light) {
+        Vec3d normal = computeSpotlightDirection(light.yaw(), light.pitch());
+        double len = Math.max(1.0, Math.min(2.5, light.range() * 0.35));
+        Vec3d tip = origin.add(normal.multiply(len));
+        line(consumer, matrix, origin, tip, 0.35f, 0.95f, 1f, 0.9f);
+        Vec3d upRef = Math.abs(normal.y) > 0.98 ? new Vec3d(1, 0, 0) : new Vec3d(0, 1, 0);
+        Vec3d right = normal.crossProduct(upRef).normalize();
+        Vec3d back = tip.subtract(normal.multiply(0.28));
+        line(consumer, matrix, tip, back.add(right.multiply(0.16)), 0.35f, 0.95f, 1f, 0.9f);
+        line(consumer, matrix, tip, back.subtract(right.multiply(0.16)), 0.35f, 0.95f, 1f, 0.9f);
+    }
+
+    private static void diamond(VertexConsumer c, Matrix4f m, Vec3d p, double r, float cr, float cg, float cb, float alpha) {
+        Vec3d top = p.add(0, r, 0), bot = p.add(0, -r, 0);
+        Vec3d px = p.add(r, 0, 0), nx = p.add(-r, 0, 0), pz = p.add(0, 0, r), nz = p.add(0, 0, -r);
+        line(c, m, top, px, cr, cg, cb, alpha); line(c, m, top, nx, cr, cg, cb, alpha);
+        line(c, m, top, pz, cr, cg, cb, alpha); line(c, m, top, nz, cr, cg, cb, alpha);
+        line(c, m, bot, px, cr, cg, cb, alpha); line(c, m, bot, nx, cr, cg, cb, alpha);
+        line(c, m, bot, pz, cr, cg, cb, alpha); line(c, m, bot, nz, cr, cg, cb, alpha);
     }
 
     private static void renderSpotlightCone(VertexConsumer consumer, Matrix4f matrix, Vec3d origin, PointLight light) {

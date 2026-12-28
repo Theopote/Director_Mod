@@ -80,4 +80,29 @@ public record PointLight(UUID id, String name, double x, double y, double z,
         copy.set(index,new LightPoint(world.x()-x,world.y()-y,world.z()-z));
         return new PointLight(id,name,x,y,z,brightness,range,falloff,enabled,type,copy,width,height,yaw,pitch,group,rig);
     }
+    /** World-space position of line anchor {@code index}. */
+    public LightPoint worldAnchor(int index) {
+        if (type != LightType.LINE || index < 0 || index >= anchors.size()) {
+            throw new IndexOutOfBoundsException("Invalid line anchor index: " + index);
+        }
+        return anchors.get(index).add(x, y, z);
+    }
+    /** Inserts a new world-space anchor into a LINE light (enforcing max 128 anchors). */
+    public PointLight insertAnchor(int index, LightPoint world) {
+        if (type != LightType.LINE) throw new IllegalStateException("Only LINE lights support anchors");
+        if (anchors.size() >= 128) throw new IllegalArgumentException("Line lights support at most 128 anchors");
+        int clamped = Math.max(0, Math.min(index, anchors.size()));
+        var copy = new java.util.ArrayList<>(anchors);
+        copy.add(clamped, new LightPoint(world.x() - x, world.y() - y, world.z() - z));
+        return new PointLight(id, name, x, y, z, brightness, range, falloff, enabled, type, copy, width, height, yaw, pitch, group, rig);
+    }
+    /** Removes anchor {@code index} from a LINE light (enforcing min 2 anchors). */
+    public PointLight removeAnchor(int index) {
+        if (type != LightType.LINE) throw new IllegalStateException("Only LINE lights support anchors");
+        if (anchors.size() <= 2) throw new IllegalArgumentException("Line lights require at least 2 anchors");
+        if (index < 0 || index >= anchors.size()) throw new IndexOutOfBoundsException("Invalid line anchor index: " + index);
+        var copy = new java.util.ArrayList<>(anchors);
+        copy.remove(index);
+        return new PointLight(id, name, x, y, z, brightness, range, falloff, enabled, type, copy, width, height, yaw, pitch, group, rig);
+    }
 }

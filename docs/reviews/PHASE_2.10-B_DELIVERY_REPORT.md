@@ -1,7 +1,7 @@
 # Director_Mod — Phase 2.10-B 交付报告
 
 > **阶段**：Phase 2.10-B — Lighting Object Management & Selection Workflow
-> **状态**：**代码实现、LT-01..LT-06 核实修复、自动化测试与 `remapJar` 构建已完成；Minecraft 真机验收为 Pending（不自行进入 Phase 2.10-C）**
+> **状态**：**PASS / Frozen（真机验收 33/33 全部通过，功能范围已冻结）**
 
 ---
 
