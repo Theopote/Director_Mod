@@ -61,6 +61,14 @@ public final class TimelineSelectionProperties {
             renderCameraFields(model, selected.stream().map(CameraKeyframe.class::cast).toList());
             return true;
         }
+        if (selected.stream().allMatch(com.director.lighting.LightTimelineClip.class::isInstance)) {
+            com.director.ui.properties.adapters.LightClipMultiSelectionPanel.render(
+                    model, selected.stream().map(com.director.lighting.LightTimelineClip.class::cast).toList());
+            if (ImGui.button(DirectorI18n.translate("gui.director.properties.overview.keep_primary"))) {
+                keepPrimary(model, target);
+            }
+            return true;
+        }
         ImGui.textWrapped(DirectorI18n.translate(Properties.Overview.NO_BATCH_FIELDS));
         ImGui.textWrapped(DirectorI18n.translate("gui.director.properties.overview.primary_hint"));
         if (ImGui.button(DirectorI18n.translate("gui.director.properties.overview.keep_primary"))) {

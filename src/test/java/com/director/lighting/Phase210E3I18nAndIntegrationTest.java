@@ -304,4 +304,64 @@ class Phase210E3I18nAndIntegrationTest {
         // Missing actor target safely returns null (no NPE or phantom world light)
         assertNull(LightAttachments.resolve(model, sampledMid));
     }
+
+    // 7. Multi-clip batch operations: linked-light dedup, atomic fade/effect Undo/Redo, lock & export guards
+    @Test
+    void t06_multiSelectedLightClipsBatchFadeClearEffectDedupAndLockProtection() {
+        TimelineTrack track2 = new TimelineTrack("Lights 2", TrackType.LIGHT);
+        model.addTrack(track2);
+
+        PointLight l1 = PointLight.create(0, 5, 0).named("L1").inGroup("G");
+        PointLight l2 = PointLight.create(4, 5, 0).named("L2").inGroup("G");
+        model.replacePointLight(l1.id(), l1);
+        model.replacePointLight(l2.id(), l2);
+
+        // Two clips referencing l1 + one clip referencing l2 -> 3 clips, 2 unique linked lights
+        LightTimelineClip c1 = new LightTimelineClip("C1", 0f, 1.0f, l1.id());
+        LightTimelineClip c2 = new LightTimelineClip("C2", 2f, 8.0f, l1.id());
+        LightTimelineClip c3 = new LightTimelineClip("C3", 0f, 5.0f, l2.id());
+        c2.setEffect(new LightEffect(LightEffect.Mode.BREATH, 0.5f, 1f, 0));
+        lightTrack.addClip(c1);
+        lightTrack.addClip(c2);
+        track2.addClip(c3);
+
+        List<LightTimelineClip> selection = List.of(c1, c2, c3);
+        List<PointLight> linked = LightClipBatchOperations.resolveLinkedLights(model, selection);
+        assertEquals(2, linked.size());
+        assertEquals(LightSelectionScope.GroupSelectionMode.MULTI_SAME_GROUP,
+                LightSelectionScope.resolveGroupSelection(model, linked).mode());
+
+        // Batch fade: clamped per clip length (c1 length=1.0 -> clamped to 1.0; c2/c3 -> 1.5), 1 atomic Undo
+        assertTrue(LightClipBatchOperations.applyBatchFadeInternal(model, selection, 1.5f, 0.5f, false));
+        assertEquals(1.0f, c1.fadeIn(), 1e-4f);
+        assertEquals(1.5f, c2.fadeIn(), 1e-4f);
+        assertEquals(1.5f, c3.fadeIn(), 1e-4f);
+        assertEquals(0.5f, c1.fadeOut(), 1e-4f);
+        assertEquals(1, history.getUndoSize());
+
+        // No-op repeat produces zero Undo
+        assertFalse(LightClipBatchOperations.applyBatchFadeInternal(model, selection, 1.5f, 0.5f, false));
+        assertEquals(1, history.getUndoSize());
+
+        history.undo();
+        assertEquals(0f, c1.fadeIn(), 1e-4f);
+        assertEquals(0f, c2.fadeIn(), 1e-4f);
+        assertEquals(0f, c3.fadeIn(), 1e-4f);
+        history.redo();
+        assertEquals(1.5f, c2.fadeIn(), 1e-4f);
+
+        // Batch clear effects clears c2 cleanly with Undo/Redo
+        assertTrue(LightClipBatchOperations.clearBatchEffectsInternal(model, selection, false));
+        assertEquals(LightEffect.Mode.NONE, c2.effect().mode());
+        assertEquals(2, history.getUndoSize());
+        history.undo();
+        assertEquals(LightEffect.Mode.BREATH, c2.effect().mode());
+
+        // Track lock or exporting blocks batch operations cleanly
+        track2.setLocked(true);
+        assertTrue(LightClipBatchOperations.isAnyClipLocked(model, selection));
+        assertFalse(LightClipBatchOperations.applyBatchFadeInternal(model, selection, 0.2f, 0.2f, false));
+        track2.setLocked(false);
+        assertFalse(LightClipBatchOperations.applyBatchFadeInternal(model, selection, 0.2f, 0.2f, true));
+    }
 }
