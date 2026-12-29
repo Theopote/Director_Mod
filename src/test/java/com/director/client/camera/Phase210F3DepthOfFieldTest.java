@@ -123,19 +123,19 @@ class Phase210F3DepthOfFieldTest {
 
         CameraTrackSampler sampler = new CameraTrackSampler();
 
-        // At t=1.0 (25% of clipA): DoF ON, focus=15, aperture=3.5
+        // At t=1.0 (25% of clipA): DoF ON, logarithmic focus = 10 * (30/10)^0.25, aperture = 2 * (8/2)^0.25
         CameraSample s1 = sampler.sampleSnapshot(track, List.of(), 1.0f).orElseThrow();
         assertTrue(s1.depthOfFieldEnabled());
         assertTrue(s1.hasValidDepthOfField());
-        assertEquals(15.0f, s1.focusDistance(), 1e-3f);
-        assertEquals(3.5f, s1.aperture(), 1e-3f);
+        assertEquals((float) (10.0 * Math.pow(3.0, 0.25)), s1.focusDistance(), 1e-3f);
+        assertEquals((float) (2.0 * Math.pow(4.0, 0.25)), s1.aperture(), 1e-3f);
 
-        // At t=3.0 (75% of clipA): discrete switch -> DoF OFF, focus=25, aperture=6.5
+        // At t=3.0 (75% of clipA): discrete switch -> DoF OFF, logarithmic focus & aperture
         CameraSample s3 = sampler.sampleSnapshot(track, List.of(), 3.0f).orElseThrow();
         assertFalse(s3.depthOfFieldEnabled());
         assertFalse(s3.hasValidDepthOfField());
-        assertEquals(25.0f, s3.focusDistance(), 1e-3f);
-        assertEquals(6.5f, s3.aperture(), 1e-3f);
+        assertEquals((float) (10.0 * Math.pow(3.0, 0.75)), s3.focusDistance(), 1e-3f);
+        assertEquals((float) (2.0 * Math.pow(4.0, 0.75)), s3.aperture(), 1e-3f);
 
         // At t=4.0 (cut into clipB): DoF ON with clipB params
         CameraSample s4 = sampler.sampleSnapshot(track, List.of(), 4.0f).orElseThrow();
@@ -348,6 +348,60 @@ class Phase210F3DepthOfFieldTest {
         assertEquals(1920, lc.stats().allocatedWidth());
     }
 
+    @Test
+    void focusDistanceUsesLogarithmicRackFocusWithoutCatmullRomOvershoot() {
+        TimelineTrack track = new TimelineTrack("RackFocusCam", TrackType.CAMERA);
+        CustomPathClip clip = new CustomPathClip("RackFocus", 0f, 6f);
+
+        // 3 keyframes with a plateau (4 -> 4 -> 64) under default CATMULL_ROM:
+        // Previously Catmull-Rom spline overshot below 4 (down toward 0) in [0, 2] and jumped linearly in [2, 6].
+        CameraKeyframe k0 = new CameraKeyframe("K0", 0f);
+        k0.setPosition(new Vector3f(0f, 64f, 0f));
+        k0.setDepthOfFieldEnabled(true);
+        k0.setFocusDistance(4.0f);
+        k0.setAperture(2.0f);
+
+        CameraKeyframe k1 = new CameraKeyframe("K1", 2f);
+        k1.setPosition(new Vector3f(5f, 64f, 0f));
+        k1.setDepthOfFieldEnabled(true);
+        k1.setFocusDistance(4.0f);
+        k1.setAperture(2.0f);
+
+        CameraKeyframe k2 = new CameraKeyframe("K2", 6f);
+        k2.setPosition(new Vector3f(15f, 64f, 0f));
+        k2.setDepthOfFieldEnabled(true);
+        k2.setFocusDistance(64.0f);
+        k2.setAperture(8.0f);
+
+        clip.addKeyframe(k0);
+        clip.addKeyframe(k1);
+        clip.addKeyframe(k2);
+        track.addCameraPathClip(clip);
+
+        CameraTrackSampler sampler = new CameraTrackSampler();
+
+        // Plateau [0, 2]: must remain flat at 4.0 / f/2.0 with ZERO Catmull-Rom negative overshoot
+        for (float t = 0.0f; t <= 2.0f; t += 0.25f) {
+            CameraSample s = sampler.sampleSnapshot(track, List.of(), t).orElseThrow();
+            assertEquals(4.0f, s.focusDistance(), 1e-3f, "Plateau focusDistance must not overshoot at t=" + t);
+            assertEquals(2.0f, s.aperture(), 1e-3f, "Plateau aperture must not overshoot at t=" + t);
+        }
+
+        // Midpoint of [2, 6] (t=4.0): geometric mean sqrt(4 * 64) = 16.0 (not linear 34.0), sqrt(2 * 8) = 4.0
+        CameraSample mid = sampler.sampleSnapshot(track, List.of(), 4.0f).orElseThrow();
+        assertEquals(16.0f, mid.focusDistance(), 1e-3f, "Rack focus midpoint must follow logarithmic geometric mean");
+        assertEquals(4.0f, mid.aperture(), 1e-3f, "Aperture midpoint must follow geometric f-stop progression");
+
+        // Monotonically increasing across [2, 6]
+        float prevFocus = 0f;
+        for (float t = 2.0f; t <= 6.0f; t += 0.2f) {
+            float f = sampler.sampleSnapshot(track, List.of(), t).orElseThrow().focusDistance();
+            assertTrue(f >= prevFocus - 1e-4f, "Focus distance must be monotonic during rack focus");
+            assertTrue(f >= 4.0f - 1e-4f && f <= 64.0f + 1e-4f, "Focus distance must stay within endpoint bounds");
+            prevFocus = f;
+        }
+    }
+
     // ==================== 8C. Placeholder Cleanup & Shader Guards ====================
 
     @Test
@@ -364,6 +418,7 @@ class Phase210F3DepthOfFieldTest {
 
         String fsh = Files.readString(Path.of("src/main/resources/assets/director/shaders/core/camera_dof.fsh"), StandardCharsets.UTF_8);
         assertTrue(fsh.contains("clamp("), "camera_dof.fsh must clamp sampled UVs/depth to avoid edge wrap artifacts");
+        assertTrue(fsh.contains("smoothstep(0.05, 0.5, radius)"), "camera_dof.fsh must smoothly blend small blur radii");
         assertTrue(fsh.contains("for (int i = 0; i < 12; ++i)"), "Single-pass 12-tap Vogel Disk loop must be preserved");
     }
 }

@@ -448,8 +448,8 @@ public final class TimelineCameraPathManager {
         );
 
         boolean dofEnabled = t > 0.5f ? k1.isDepthOfFieldEnabled() : k0.isDepthOfFieldEnabled();
-        float focus = Math.max(0f, lerpFloat(k0.getFocusDistance(), k1.getFocusDistance(), t));
-        float aperture = Math.max(0.01f, lerpFloat(k0.getAperture(), k1.getAperture(), t));
+        float focus = lerpFocusDistance(k0.getFocusDistance(), k1.getFocusDistance(), t);
+        float aperture = lerpAperture(k0.getAperture(), k1.getAperture(), t);
 
         return new CameraSample(pos, rot.y, rot.x, rot.z, fov, near, far, dofEnabled, focus, aperture);
     }
@@ -503,22 +503,8 @@ public final class TimelineCameraPathManager {
         ));
 
         boolean dofEnabled = t > 0.5f ? p2.isDepthOfFieldEnabled() : p1.isDepthOfFieldEnabled();
-        float rawFocus = catmullRomFloat(
-                p0.getFocusDistance(),
-                p1.getFocusDistance(),
-                p2.getFocusDistance(),
-                p3.getFocusDistance(),
-                t
-        );
-        float focus = Float.isFinite(rawFocus) ? Math.max(0f, rawFocus) : Math.max(0f, lerpFloat(p1.getFocusDistance(), p2.getFocusDistance(), t));
-        float rawAperture = catmullRomFloat(
-                p0.getAperture(),
-                p1.getAperture(),
-                p2.getAperture(),
-                p3.getAperture(),
-                t
-        );
-        float aperture = Float.isFinite(rawAperture) ? Math.max(0.01f, rawAperture) : Math.max(0.01f, lerpFloat(p1.getAperture(), p2.getAperture(), t));
+        float focus = lerpFocusDistance(p1.getFocusDistance(), p2.getFocusDistance(), t);
+        float aperture = lerpAperture(p1.getAperture(), p2.getAperture(), t);
 
         return new CameraSample(pos, rot.y, rot.x, rot.z, fov, near, far, dofEnabled, focus, aperture);
     }
@@ -568,10 +554,8 @@ public final class TimelineCameraPathManager {
         );
 
         boolean dofEnabled = t > 0.5f ? p2.isDepthOfFieldEnabled() : p1.isDepthOfFieldEnabled();
-        float rawFocus = lerpFloat(p1.getFocusDistance(), p2.getFocusDistance(), t);
-        float focus = Float.isFinite(rawFocus) ? Math.max(0f, rawFocus) : 10f;
-        float rawAperture = lerpFloat(p1.getAperture(), p2.getAperture(), t);
-        float aperture = Float.isFinite(rawAperture) ? Math.max(0.01f, rawAperture) : 2.8f;
+        float focus = lerpFocusDistance(p1.getFocusDistance(), p2.getFocusDistance(), t);
+        float aperture = lerpAperture(p1.getAperture(), p2.getAperture(), t);
 
         return new CameraSample(pos, rot.y, rot.x, rot.z, fov, near, far, dofEnabled, focus, aperture);
     }
@@ -776,6 +760,45 @@ public final class TimelineCameraPathManager {
 
     private float lerpFloat(float a, float b, float t) {
         return a + (b - a) * clamp01(t);
+    }
+
+    /**
+     * Optical rack-focus interpolation in logarithmic distance space so near-to-far transitions
+     * move at a uniform perceptual rate without Catmull-Rom overshoot.
+     */
+    private float lerpFocusDistance(float a, float b, float t) {
+        float clampedT = clamp01(t);
+        boolean aFinite = Float.isFinite(a) && a >= 0f;
+        boolean bFinite = Float.isFinite(b) && b >= 0f;
+        if (!aFinite && !bFinite) return 10f;
+        if (!aFinite) return b;
+        if (!bFinite) return a;
+        if (a > 1e-4f && b > 1e-4f) {
+            if (Math.abs(a - b) <= 1e-6f) return a;
+            double logA = Math.log(a);
+            double logB = Math.log(b);
+            float res = (float) Math.exp(logA + (logB - logA) * clampedT);
+            return Float.isFinite(res) ? Math.max(0f, res) : 10f;
+        }
+        float linear = a + (b - a) * clampedT;
+        return Float.isFinite(linear) ? Math.max(0f, linear) : 10f;
+    }
+
+    /**
+     * Geometric/logarithmic f-stop interpolation matching photographic aperture stops.
+     */
+    private float lerpAperture(float a, float b, float t) {
+        float clampedT = clamp01(t);
+        boolean aValid = Float.isFinite(a) && a >= 0.01f;
+        boolean bValid = Float.isFinite(b) && b >= 0.01f;
+        if (!aValid && !bValid) return 2.8f;
+        if (!aValid) return b;
+        if (!bValid) return a;
+        if (Math.abs(a - b) <= 1e-6f) return a;
+        double logA = Math.log(a);
+        double logB = Math.log(b);
+        float res = (float) Math.exp(logA + (logB - logA) * clampedT);
+        return Float.isFinite(res) ? Math.max(0.01f, res) : 2.8f;
     }
 
     private Vec3d lerp(Vec3d a, Vec3d b, float t) {

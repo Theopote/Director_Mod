@@ -24,7 +24,7 @@ void main() {
     float distance = max(viewDepth(texCoord), 1e-5);
     float defocus = abs(distance - FocusDistance) / max(distance, NearPlane);
     float radius = min(defocus * 12.0 / Aperture, 16.0);
-    if (radius < 0.5) {
+    if (radius < 0.05) {
         fragColor = center;
         return;
     }
@@ -45,5 +45,7 @@ void main() {
         sum += texture(ColorSampler, uv).rgb * weight;
         weightSum += weight;
     }
-    fragColor = vec4(sum / weightSum, center.a);
+    vec3 blurred = sum / weightSum;
+    float blend = smoothstep(0.05, 0.5, radius);
+    fragColor = vec4(mix(center.rgb, blurred, blend), center.a);
 }
