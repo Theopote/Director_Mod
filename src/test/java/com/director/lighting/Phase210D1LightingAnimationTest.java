@@ -224,7 +224,7 @@ class Phase210D1LightingAnimationTest {
         assertEquals(4f, k0.getTime(), 1e-5f);
     }
 
-    // 7 & 8. Transaction hook flush/cancel on interruption (D-06)
+    // 7 & 8. Transaction hook flush/cancel on interruption & ESC revert of live parameter/auto-key previews (D-06)
     @Test
     void d06_transactionHooksFlushOnFinishAndRevertOnCancelAll() {
         List<Boolean> calls = new ArrayList<>();
@@ -233,9 +233,36 @@ class Phase210D1LightingAnimationTest {
         PointLightParameterEditing.finish();
         assertTrue(calls.contains(Boolean.FALSE), "finish() must invoke hooks with revertOnly=false");
 
+        // Live parameter preview + auto-key preview must both revert cleanly on cancelAll() with zero Undo entries
+        TimelineModel model = newModel(10f);
+        PointLight light = PointLight.create(0, 64, 0).settings(8f, 8f, 1f, true);
+        model.replacePointLight(light.id(), light);
+        TimelineTrack track = new TimelineTrack("L", TrackType.LIGHT);
+        LightTimelineClip clip = new LightTimelineClip("L", 0f, 10f, light.id());
+        LightKeyframe k0 = new LightKeyframe(0f, light);
+        clip.addKeyframe(k0);
+        track.addClip(clip);
+        model.addTrack(track);
+
+        // Preview keyframe edit -> cancelAll() restores k0 without adding Undo
+        int undoBefore = history.getUndoSize();
+        PointLightParameterEditing.previewKey(model, clip, k0, light.settings(14f, 8f, 1f, true));
+        assertEquals(14f, k0.value().brightness(), 1e-4f);
+        assertTrue(PointLightParameterEditing.hasPendingEdits());
+
         calls.clear();
         PointLightParameterEditing.cancelAll();
         assertTrue(calls.contains(Boolean.TRUE), "cancelAll() must invoke hooks with revertOnly=true");
+        assertEquals(8f, k0.value().brightness(), 1e-4f, "cancelAll() must revert live keyframe edit");
+        assertEquals(undoBefore, history.getUndoSize(), "cancelAll() must not record an Undo entry");
+        assertFalse(PointLightParameterEditing.hasPendingEdits());
+
+        // Preview auto-key at t=5s -> cancelAll() removes transient keyframe with zero Undo
+        PointLightParameterEditing.previewAutoKey(model, track, clip, 5f, light.settings(12f, 8f, 1f, true));
+        assertEquals(2, clip.getClipKeyframes().size());
+        PointLightParameterEditing.cancelAll();
+        assertEquals(1, clip.getClipKeyframes().size(), "cancelAll() must remove transient auto-key");
+        assertEquals(undoBefore, history.getUndoSize());
     }
 
     // 9. Different anchor counts on LINE light switch deterministically (D-07)

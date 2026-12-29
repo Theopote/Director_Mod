@@ -50,4 +50,16 @@ public final class PointLightParameterEdit {
         if (changed) record.accept(before, after);
         return changed;
     }
+
+    /** Reverts any live previewed value back to {@code before} without recording an Undo command. */
+    public boolean revert() {
+        boolean changed = isCurrent() && !before.equals(after);
+        closed = true;
+        if (changed) {
+            if (key == null) model.replacePointLight(before.id(), before);
+            else key.setValue(before);
+            after = before;
+        }
+        return changed;
+    }
 }

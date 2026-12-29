@@ -35,11 +35,37 @@ public final class PointLightParameterEditing {
         }
     }
 
+    public static boolean hasPendingEdits() {
+        return pending != null || autoKey != null;
+    }
+
+    /** D-06: Reverts all in-flight adapter drags, auto-keyed previews, and parameter previews without adding Undo. */
     public static void cancelAll() {
         for (var hook : ADAPTER_TX_HOOKS) {
             try { hook.accept(true); } catch (RuntimeException ignored) {}
         }
-        finish();
+        if (autoKey != null) {
+            TimelineModel m = autoModel;
+            LightTimelineClip c = autoClip;
+            LightKeyframe k = autoKey;
+            autoModel = null; autoTrack = null; autoClip = null; autoKey = null; autoTime = Float.NaN;
+            if (c != null) {
+                c.removeKeyframe(k.getId());
+                clearStaleKeyframeSelection(k);
+            }
+            PointLightRuntime.invalidateLogicCache();
+            if (m != null) PointLightRuntime.update(m);
+        }
+        PointLightParameterEdit edit = pending;
+        pending = null;
+        record = null;
+        if (edit != null) {
+            TimelineModel m = edit.model();
+            if (edit.revert()) {
+                PointLightRuntime.invalidateLogicCache();
+                if (m != null) PointLightRuntime.update(m);
+            }
+        }
     }
 
     public static void previewKey(TimelineModel model, LightTimelineClip clip, LightKeyframe key, PointLight value) {
