@@ -289,8 +289,7 @@ public final class TimelineClipRenderer {
                 float kxAligned = (float) Math.floor(kx) + 0.5f;
 
                 boolean hovering = isMouseHoveringCircle(kxAligned, centerY);
-                boolean selectedKey = keyframe instanceof com.director.lighting.LightKeyframe
-                        && model.getSelectedItems().contains(keyframe);
+                boolean selectedKey = model.isSelected(keyframe);
                 int kfCol = selectedKey ? TimelineColors.COLOR_KEYFRAME_SELECTED
                         : hovering ? TimelineColors.COLOR_KEYFRAME_HOVER
                         : TimelineColors.COLOR_KEYFRAME;
@@ -300,8 +299,14 @@ public final class TimelineClipRenderer {
                 float lineBottom = y + trackH - 4;
                 drawList.addRectFilled(kxAligned - 1.5f, lineTop, kxAligned + 1.5f, lineBottom, TimelineColors.rgba(0, 0, 0, 80));
                 drawList.addRectFilled(kxAligned - 0.5f, lineTop, kxAligned + 0.5f, lineBottom, kfCol);
-                drawList.addCircleFilled(kxAligned, centerY, KEYFRAME_RADIUS + 1.0f, TimelineColors.rgba(0, 0, 0, 180));
-                drawList.addCircleFilled(kxAligned, centerY, KEYFRAME_RADIUS, kfCol);
+                float radius = selectedKey ? KEYFRAME_RADIUS * 1.25f : KEYFRAME_RADIUS;
+                if (selectedKey) {
+                    // 选中外圈（带深色衬边，确保在浅黄/亮色灯光片段上同样清晰可见）
+                    drawList.addCircle(kxAligned, centerY, radius + 3.0f, TimelineColors.rgba(0, 0, 0, 180), 0, 3.2f);
+                    drawList.addCircle(kxAligned, centerY, radius + 3.0f, TimelineColors.COLOR_KEYFRAME_SELECTED_RING, 0, 2.0f);
+                }
+                drawList.addCircleFilled(kxAligned, centerY, radius + 1.0f, TimelineColors.rgba(0, 0, 0, 180));
+                drawList.addCircleFilled(kxAligned, centerY, radius, kfCol);
             }
         }
     }
