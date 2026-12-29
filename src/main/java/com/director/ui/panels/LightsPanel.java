@@ -220,30 +220,60 @@ public final class LightsPanel extends AbstractPanel {
             String lockTag = locked ? " [已锁定]" : "";
 
             ImGui.pushID(isUngrouped ? "ungrouped" : "group:" + rawGroup);
-            boolean open = ImGui.collapsingHeader(
-                    label + " (" + entry.getValue().size() + ")" + lockTag + "###lights",
-                    ImGuiTreeNodeFlags.DefaultOpen);
-
-            // Context menu on group header
-            if (!isUngrouped && ImGui.beginPopupContextItem("##group_ctx")) {
-                if (ImGui.menuItem("全选组成员")) {
-                    PointLightEditor.selectGroup(model, rawGroup);
+            boolean open;
+            if (isUngrouped) {
+                open = ImGui.collapsingHeader(
+                        label + " (" + entry.getValue().size() + ")###lights",
+                        ImGuiTreeNodeFlags.DefaultOpen);
+            } else {
+                float lockBtnW = UITheme.scaled(24f);
+                if (ImGui.beginTable("##grp_hdr_tbl", 2, imgui.flag.ImGuiTableFlags.SizingFixedFit)) {
+                    ImGui.tableSetupColumn("name", imgui.flag.ImGuiTableColumnFlags.WidthStretch);
+                    ImGui.tableSetupColumn("lock", imgui.flag.ImGuiTableColumnFlags.WidthFixed, lockBtnW);
+                    ImGui.tableNextRow();
+                    ImGui.tableSetColumnIndex(0);
+                    open = ImGui.collapsingHeader(
+                            label + " (" + entry.getValue().size() + ")" + lockTag + "###lights",
+                            ImGuiTreeNodeFlags.DefaultOpen);
+                    if (ImGui.beginPopupContextItem("##group_ctx")) {
+                        if (ImGui.menuItem("全选组成员")) {
+                            PointLightEditor.selectGroup(model, rawGroup);
+                        }
+                        if (ImGui.menuItem(locked ? "解锁分组" : "锁定分组")) {
+                            PointLightEditor.toggleGroupLock(model, rawGroup);
+                        }
+                        ImGui.beginDisabled(locked);
+                        if (ImGui.menuItem("重命名分组")) {
+                            renamingLightId = null;
+                            renamingGroupName = rawGroup;
+                            renameBuffer.set(rawGroup);
+                            focusRenameInput = true;
+                        }
+                        if (ImGui.menuItem("解散分组（保留灯光）")) {
+                            PointLightEditor.deleteGroup(model, rawGroup);
+                        }
+                        ImGui.endDisabled();
+                        ImGui.endPopup();
+                    }
+                    ImGui.tableSetColumnIndex(1);
+                    if (locked) {
+                        float[] warn = UITheme.toFloatArrayPublic(UITheme.Semantic.WARNING);
+                        ImGui.pushStyleColor(imgui.flag.ImGuiCol.Text, warn[0], warn[1], warn[2], warn[3]);
+                    }
+                    try {
+                        if (ImGui.smallButton((locked ? Icons.LOCK : Icons.UNLOCK) + "##grp_hdr_lock")) {
+                            PointLightEditor.toggleGroupLock(model, rawGroup);
+                        }
+                    } finally {
+                        if (locked) ImGui.popStyleColor();
+                    }
+                    if (ImGui.isItemHovered()) {
+                        ImGui.setTooltip(locked ? "点击解锁分组" : "点击锁定分组（禁止编辑，不影响播放）");
+                    }
+                    ImGui.endTable();
+                } else {
+                    open = true;
                 }
-                if (ImGui.menuItem(locked ? "解锁分组" : "锁定分组")) {
-                    PointLightEditor.toggleGroupLock(model, rawGroup);
-                }
-                ImGui.beginDisabled(locked);
-                if (ImGui.menuItem("重命名分组")) {
-                    renamingLightId = null;
-                    renamingGroupName = rawGroup;
-                    renameBuffer.set(rawGroup);
-                    focusRenameInput = true;
-                }
-                if (ImGui.menuItem("解散分组（保留灯光）")) {
-                    PointLightEditor.deleteGroup(model, rawGroup);
-                }
-                ImGui.endDisabled();
-                ImGui.endPopup();
             }
 
             if (open) {
