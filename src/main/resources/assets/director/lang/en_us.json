@@ -450,6 +450,7 @@
   "gui.director.light.key_properties": "Light keyframe properties",
   "gui.director.light.place_line": "Draw line light",
   "gui.director.light.place_area": "Place area light",
+  "gui.director.light.place_spotlight": "Place spotlight",
   "gui.director.light.line": "Line light",
   "gui.director.light.area": "Area light",
   "gui.director.light.line_hint": "Right-click to add anchors; left-click to finish (at least two). Esc cancels. Select an anchor to move it with the Gizmo.",

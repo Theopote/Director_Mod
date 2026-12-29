@@ -54,6 +54,12 @@ public record PointLight(UUID id, String name, double x, double y, double z,
     public static PointLight create(double x, double y, double z) {
         return new PointLight(UUID.randomUUID(), "Point light", x, y, z, 15, 8, 1, true);
     }
+    /** Preset factory: standard point-geometry spotlight facing {@code yaw}/{@code pitch}. */
+    public static PointLight createSpotlight(double x, double y, double z, float yaw, float pitch) {
+        return new PointLight(UUID.randomUUID(), "Spotlight", x, y, z, 15, 8, 1, true,
+                LightType.POINT, java.util.List.of(), 2, 2, yaw, pitch, "",
+                new LightRig(true, 45f, 0.3f, 0f, null));
+    }
     public PointLight at(double x, double y, double z) {
         return new PointLight(id, name, x, y, z, brightness, range, falloff, enabled,type,anchors,width,height,yaw,pitch,group,rig);
     }

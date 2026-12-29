@@ -109,12 +109,13 @@ public final class LightsPanel extends AbstractPanel {
         }
         ImGui.beginDisabled(exporting);
 
-        // Top creation toolbar (Point / Line / Area)
+        // Top creation toolbar (2x2: Point / Spotlight, Line / Area)
         float topSpx = ImGui.getStyle().getItemSpacing().x;
-        float topBtnW = Math.max(UITheme.scaled(48f), (ImGui.getContentRegionAvailX() - topSpx * 2f) / 3f);
+        float topBtnW = Math.max(UITheme.scaled(64f), (ImGui.getContentRegionAvailX() - topSpx) * 0.5f);
         float topBtnH = UITheme.Spacing.BUTTON_HEIGHT;
         if (ImGui.button(tr("place") + "##light_place_point", topBtnW, topBtnH)) controller.startPlacement(LightType.POINT);
         ImGui.sameLine();
+        if (ImGui.button(tr("place_spotlight") + "##light_place_spot", topBtnW, topBtnH)) controller.startSpotlightPlacement();
         if (ImGui.button(tr("place_line") + "##light_place_line", topBtnW, topBtnH)) controller.startPlacement(LightType.LINE);
         ImGui.sameLine();
         if (ImGui.button(tr("place_area") + "##light_place_area", topBtnW, topBtnH)) controller.startPlacement(LightType.AREA);

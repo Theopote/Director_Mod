@@ -26,6 +26,7 @@ public final class PointLightController {
     private LightTimelineClip dragClip;
     private boolean dragCreatedKey;
     private LightType placementType=LightType.POINT;
+    private boolean placementSpotlight;
     private final java.util.ArrayList<LightPoint> draft=new java.util.ArrayList<>();
     private int anchorIndex=-1;
     // Phase 2.10-C (LS-02): Prevent next-frame auto-reactivation after explicit ESC/stop/tool-switch
@@ -38,6 +39,7 @@ public final class PointLightController {
     private boolean placementPreviewValid;
 
     public LightType placementType() { return placementType; }
+    public boolean isPlacementSpotlight() { return placing && placementSpotlight; }
     public List<LightPoint> draft() { return List.copyOf(draft); }
     public int selectedAnchorIndex() { return anchorIndex; }
     public Vec3d placementPreviewPos() { return active && placing && placementPreviewValid ? placementPreviewPos : null; }
@@ -123,9 +125,13 @@ public final class PointLightController {
         aimPicking = false;
     }
     public void startPlacement() { startPlacement(LightType.POINT); }
+    public void startSpotlightPlacement() {
+        startPlacement(LightType.POINT);
+        placementSpotlight = true;
+    }
     public void startPlacement(LightType type) {
         clearDismissal();
-        PointLightParameterEditing.finish();finishDrag();enter();placing=true;aimPicking=false;placementType=type;draft.clear();anchorIndex=-1;
+        PointLightParameterEditing.finish();finishDrag();enter();placing=true;aimPicking=false;placementType=type;placementSpotlight=false;draft.clear();anchorIndex=-1;
         clearPlacementPreview();
         if(ownsGizmo()) { GizmoManager.get().deactivate(); lastGizmoPos = null; }
     }
@@ -168,6 +174,7 @@ public final class PointLightController {
         }
         if (placing) {
             placing = false;
+            placementSpotlight = false;
             draft.clear();
             clearPlacementPreview();
             PointLight sel = PointLightEditor.selected();
@@ -187,7 +194,7 @@ public final class PointLightController {
 
     public void stop() {
         cancelDrag();PointLightParameterEditing.finish();
-        active=false; placing=false; aimPicking=false; draft.clear(); clearPlacementPreview();
+        active=false; placing=false; placementSpotlight=false; aimPicking=false; draft.clear(); clearPlacementPreview();
         anchorIndex=-1; owner=null; world=null; lastGizmoPos=null;
         dismissedUntilSelectionChange = true;
         dismissedSelectionPayload = currentSelectionPayload();
@@ -573,9 +580,13 @@ public final class PointLightController {
             return;
         }
         Vec3d n=Vec3d.of(hit.getSide().getVector());
-        PointLight created=placementType==LightType.AREA
-            ? PointLight.createArea(p.x,p.y,p.z,(float)Math.toDegrees(Math.atan2(n.x,n.z)),(float)-Math.toDegrees(Math.asin(n.y)))
-            : PointLight.create(p.x,p.y,p.z);
+        float surfaceYaw = (float) Math.toDegrees(Math.atan2(n.x, n.z));
+        float surfacePitch = (float) -Math.toDegrees(Math.asin(Math.max(-1.0, Math.min(1.0, n.y))));
+        PointLight created = placementType == LightType.AREA
+            ? PointLight.createArea(p.x, p.y, p.z, surfaceYaw, surfacePitch)
+            : placementSpotlight
+            ? PointLight.createSpotlight(p.x, p.y, p.z, surfaceYaw, surfacePitch)
+            : PointLight.create(p.x, p.y, p.z);
         PointLightEditor.change(owner,null,created); select(created);
     }
 

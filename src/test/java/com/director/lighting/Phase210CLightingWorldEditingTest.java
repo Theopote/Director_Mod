@@ -276,4 +276,22 @@ class Phase210CLightingWorldEditingTest {
         assertEquals(1, LightTimelineSampler.sample(model, 2f).size(),
                 "Locked track must still illuminate playback and export");
     }
+
+    @Test
+    void spotlightPresetReusesPointGeometryWithValidDefaultsAndSurfaceDirection() {
+        // Ceiling hit normal (0, -1, 0) -> pitch = +90 deg -> aims straight down (0, -1, 0)
+        PointLight ceilingSpot = PointLight.createSpotlight(10, 70, -5, 0f, 90f);
+        assertEquals(LightType.POINT, ceilingSpot.type());
+        assertTrue(ceilingSpot.rig().spotlight());
+        assertEquals(45f, ceilingSpot.rig().angle(), 1e-4f);
+        assertEquals(0.3f, ceilingSpot.rig().softness(), 1e-4f);
+        Vec3d down = PointLightMarkerRenderer.computeSpotlightDirection(ceilingSpot.yaw(), ceilingSpot.pitch());
+        assertEquals(-1.0, down.y, 1e-5);
+
+        // East wall hit normal (+1, 0, 0) -> yaw = +90 deg, pitch = 0 deg -> aims (+1, 0, 0)
+        PointLight wallSpot = PointLight.createSpotlight(10, 66, -5, 90f, 0f);
+        Vec3d east = PointLightMarkerRenderer.computeSpotlightDirection(wallSpot.yaw(), wallSpot.pitch());
+        assertEquals(1.0, east.x, 1e-5);
+        assertEquals(0.0, east.y, 1e-5);
+    }
 }
