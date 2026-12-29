@@ -380,7 +380,6 @@ public final class DirectorLang {
         public static final String TYPE_PROJECT_ENV = "gui.director.properties.type.project_env";
         public static final String TYPE_MATERIAL_LIBRARY = "gui.director.properties.type.material_library";
         public static final String TYPE_CAMERA = "gui.director.properties.type.camera";
-        public static final String TYPE_POST_PROCESSING = "gui.director.properties.type.post_processing";
         public static final String TYPE_PHYSICS_ENV = "gui.director.properties.type.physics_env";
         public static final String TYPE_VECTOR3F = "gui.director.properties.type.vector3f";
         public static final String TYPE_COLOR = "gui.director.properties.type.color";

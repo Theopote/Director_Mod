@@ -65,7 +65,6 @@ import org.slf4j.LoggerFactory;
  *   <li>  - TimeKeyframePropertyAdapter - 时间关键帧编辑器</li>
  *   <li>  - SeasonKeyframePropertyAdapter - 季节关键帧编辑器</li>
  *   <li>  - WeatherKeyframePropertyAdapter - 天气关键帧编辑器</li>
- *   <li>  - PostProcessingPropertyAdapter - 后处理编辑器</li>
  *   <li>  - PhysicsEnvironmentPropertyAdapter - 物理编辑器</li>
  *   <li><b>扩展类型（3个）</b></li>
  *   <li>  - Vector3fPropertyAdapter - XYZ向量编辑器</li>
@@ -277,10 +276,6 @@ public final class PropertyAdapterBootstrap {
             // ✅ 实体片段关键帧适配器
             registerAdapter(com.director.timeline.model.entity.EntityClipKeyframe.class,
                     new com.director.ui.properties.adapters.EntityClipKeyframePropertyAdapter());
-            registeredCount++;
-            
-            // ✅ 后处理适配器
-            registerAdapter(new PostProcessingPropertyAdapter(), "PostProcessing");
             registeredCount++;
             
             // ✅ 物理环境适配器

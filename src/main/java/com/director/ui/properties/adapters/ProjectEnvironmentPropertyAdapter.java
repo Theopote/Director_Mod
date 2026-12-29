@@ -290,20 +290,6 @@ public class ProjectEnvironmentPropertyAdapter implements IPropertyAdapter<Objec
                 if (ImGui.isItemHovered()) {
                     ImGui.setTooltip("平滑锯齿边缘");
                 }
-                
-                // 后处理
-                boolean currentPostProcess = PropertyReflection.getBoolean(env, "postProcessing", "isPostProcessing", false);
-                ImBoolean enablePostProcess = new ImBoolean(currentPostProcess);
-                PropertyRow.label("后处理效果");
-                if (ImGui.checkbox("##后处理效果", enablePostProcess)) {
-                    if (PropertyReflection.setBoolean(env, "postProcessing", "setPostProcessing", enablePostProcess.get())) {
-                        modifiedRef[0] = true;
-                        LOGGER.debug("[ProjectEnvironmentPropertyAdapter] 后处理已更新: {}", enablePostProcess.get());
-                    }
-                }
-                if (ImGui.isItemHovered()) {
-                    ImGui.setTooltip("启用屏幕空间效果（泛光、景深等）");
-                }
             }
             Card.end();
             

@@ -575,7 +575,7 @@ public class MenuBarPanel extends AbstractPanel implements IPanelRegistryAware, 
                     DirectorLang.Properties.TYPE_CONTAINER);
             propertyTypes(DirectorLang.Properties.GROUP_EXTENDED, DirectorLang.Properties.TYPE_EFFECT,
                     DirectorLang.Properties.TYPE_PROJECT_ENV, DirectorLang.Properties.TYPE_MATERIAL_LIBRARY,
-                    DirectorLang.Properties.TYPE_CAMERA, DirectorLang.Properties.TYPE_POST_PROCESSING,
+                    DirectorLang.Properties.TYPE_CAMERA,
                     DirectorLang.Properties.TYPE_PHYSICS_ENV);
             propertyTypes(DirectorLang.Properties.GROUP_TYPES, DirectorLang.Properties.TYPE_VECTOR3F,
                     DirectorLang.Properties.TYPE_COLOR, DirectorLang.Properties.TYPE_LIST);

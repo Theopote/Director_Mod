@@ -5,6 +5,7 @@ import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.platform.DepthTestFunction;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.VertexFormat;
+import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gl.Framebuffer;
 import net.minecraft.client.gl.SimpleFramebuffer;
 import net.minecraft.client.gl.UniformType;
@@ -27,13 +28,10 @@ public final class CameraDepthOfField {
             .withDepthWrite(false).withoutBlend()
             .build();
 
+    private static final CameraDepthOfFieldLifecycle LIFECYCLE = new CameraDepthOfFieldLifecycle();
+
     private static SimpleFramebuffer colorCopy;
     private static GpuBuffer lensBuffer;
-    private static int cachedNearPlane;
-    private static int cachedFarPlane;
-    private static int cachedFocusDistance;
-    private static int cachedAperture;
-    private static boolean lensUploaded;
 
     private CameraDepthOfField() {}
 
@@ -45,43 +43,77 @@ public final class CameraDepthOfField {
         return com.director.core.animation.IrisTerrainCompat.shaderPackInUse();
     }
 
+    /** Exposes diagnostic lifecycle counters (for tests and diagnostics; zero allocations). */
+    public static CameraDepthOfFieldLifecycle.Stats diagnostics() {
+        return LIFECYCLE.stats();
+    }
+
     public static void render(Framebuffer framebuffer) {
-        if (isBlockedByIrisShader()) return;
+        boolean irisBlocked = isBlockedByIrisShader();
         var state = CameraRenderOverride.get();
-        if (!state.isTimelineOwner() || !state.sample().hasValidDepthOfField()
-                || framebuffer == null || framebuffer.getDepthAttachmentView() == null) return;
         var sample = state.sample();
-        int width = framebuffer.textureWidth;
-        int height = framebuffer.textureHeight;
-        if (width <= 0 || height <= 0) return;
+        boolean hasDepth = framebuffer != null && framebuffer.getDepthAttachmentView() != null;
+        int width = framebuffer != null ? framebuffer.textureWidth : 0;
+        int height = framebuffer != null ? framebuffer.textureHeight : 0;
+        boolean validDoF = hasDepth && sample.hasValidDepthOfField();
+
+        var action = LIFECYCLE.evaluateFrame(new CameraDepthOfFieldLifecycle.FrameContext(
+                irisBlocked,
+                state.isTimelineOwner(),
+                validDoF,
+                false,
+                width,
+                height,
+                System.nanoTime()
+        ));
+
+        switch (action) {
+            case SKIP, KEEP_IDLE_AND_SKIP -> {
+                return;
+            }
+            case RELEASE_AND_SKIP -> {
+                close();
+                return;
+            }
+            case CREATE_AND_RENDER, RESIZE_AND_RENDER, REUSE_AND_RENDER -> {
+                // Proceed below on render thread.
+            }
+        }
 
         var device = RenderSystem.getDevice();
-        if (colorCopy == null) colorCopy = new SimpleFramebuffer("Director DOF source", width, height, false);
-        else if (colorCopy.textureWidth != width || colorCopy.textureHeight != height) colorCopy.resize(width, height);
-        if (lensBuffer == null) {
-            lensBuffer = device.createBuffer(() -> "Director DOF lens",
-                    GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_COPY_DST, 16);
-            lensUploaded = false;
+        try {
+            if (action == CameraDepthOfFieldLifecycle.Action.CREATE_AND_RENDER
+                    || colorCopy == null || lensBuffer == null) {
+                if (colorCopy == null) {
+                    colorCopy = new SimpleFramebuffer("Director DOF source", width, height, false);
+                } else if (colorCopy.textureWidth != width || colorCopy.textureHeight != height) {
+                    colorCopy.resize(width, height);
+                }
+                if (lensBuffer == null) {
+                    lensBuffer = device.createBuffer(() -> "Director DOF lens",
+                            GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_COPY_DST, 16);
+                }
+                LIFECYCLE.onCreated(width, height);
+            } else if (action == CameraDepthOfFieldLifecycle.Action.RESIZE_AND_RENDER) {
+                colorCopy.resize(width, height);
+                LIFECYCLE.onResized(width, height);
+            }
+        } catch (Throwable t) {
+            close();
+            throw t;
         }
 
         var encoder = device.createCommandEncoder();
-        int nearPlane = Float.floatToRawIntBits(sample.nearPlane());
-        int farPlane = Float.floatToRawIntBits(sample.farPlane());
-        int focusDistance = Float.floatToRawIntBits(sample.focusDistance());
-        int aperture = Float.floatToRawIntBits(sample.aperture());
-        if (!lensUploaded || nearPlane != cachedNearPlane || farPlane != cachedFarPlane
-                || focusDistance != cachedFocusDistance || aperture != cachedAperture) {
+        if (LIFECYCLE.needsLensUpload(sample.nearPlane(), sample.farPlane(),
+                sample.focusDistance(), sample.aperture())) {
             try (var memory = MemoryStack.stackPush()) {
                 var lens = memory.malloc(16);
                 lens.putFloat(sample.nearPlane()).putFloat(sample.farPlane())
                         .putFloat(sample.focusDistance()).putFloat(sample.aperture()).flip();
                 encoder.writeToBuffer(lensBuffer.slice(), lens);
             }
-            cachedNearPlane = nearPlane;
-            cachedFarPlane = farPlane;
-            cachedFocusDistance = focusDistance;
-            cachedAperture = aperture;
-            lensUploaded = true;
+            LIFECYCLE.markLensUploaded(sample.nearPlane(), sample.farPlane(),
+                    sample.focusDistance(), sample.aperture());
         }
         encoder.copyTextureToTexture(framebuffer.getColorAttachment(), colorCopy.getColorAttachment(),
                 0, 0, 0, 0, 0, width, height);
@@ -93,17 +125,42 @@ public final class CameraDepthOfField {
             pass.setUniform("Lens", lensBuffer);
             pass.draw(0, 3);
         }
+        LIFECYCLE.onRendered();
+    }
+
+    /**
+     * Releases cached DoF GPU resources on the render thread when a lifecycle event occurs
+     * (e.g. closing Director, disconnecting/switching worlds). Safe to call from any thread
+     * and safe when {@code client} is {@code null} (headless tests).
+     */
+    public static void requestCloseOnRenderThread(MinecraftClient client) {
+        if (client == null) {
+            return;
+        }
+        if (client.isOnThread()) {
+            close();
+        } else {
+            client.execute(CameraDepthOfField::close);
+        }
     }
 
     public static void close() {
-        if (colorCopy != null) {
-            colorCopy.delete();
-            colorCopy = null;
+        SimpleFramebuffer copy = colorCopy;
+        colorCopy = null;
+        GpuBuffer buffer = lensBuffer;
+        lensBuffer = null;
+        try {
+            if (copy != null) {
+                copy.delete();
+            }
+        } finally {
+            try {
+                if (buffer != null) {
+                    buffer.close();
+                }
+            } finally {
+                LIFECYCLE.onReleased();
+            }
         }
-        if (lensBuffer != null) {
-            lensBuffer.close();
-            lensBuffer = null;
-        }
-        lensUploaded = false;
     }
 }

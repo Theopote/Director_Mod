@@ -194,6 +194,11 @@ public class DirectorClient implements ClientModInitializer {
                 } catch (Exception e) {
                     LOGGER.warn("[Director] Season clear on disconnect failed", e);
                 }
+                try {
+                    com.director.client.camera.CameraDepthOfField.close();
+                } catch (Exception e) {
+                    LOGGER.warn("[Director] CameraDepthOfField close on disconnect failed", e);
+                }
             });
         });
 

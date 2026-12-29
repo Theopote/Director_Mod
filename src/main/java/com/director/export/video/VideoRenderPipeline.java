@@ -154,6 +154,7 @@ public final class VideoRenderPipeline {
     public void releaseRenderTargets() {
         playerCamera.clear();
         offscreen.close();
+        com.director.client.camera.CameraDepthOfField.close();
     }
 
     /**
