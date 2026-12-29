@@ -2500,14 +2500,17 @@ public class TimelineClipPropertyUi {
     static String formatEffectTimingSummary(EffectInstance inst, float animLen) {
         float startNorm = inst.getStartOffset();
         float durNorm = inst.getDuration() > 0.0f ? inst.getDuration() : 1.0f;
+        float endNorm = Math.min(1.0f, startNorm + durNorm);
         if (animLen <= 0f) {
             int startPct = Math.round(startNorm * 100f);
-            int endPct = Math.round(Math.min(1.0f, startNorm + durNorm) * 100f);
+            int endPct = Math.round(endNorm * 100f);
             return String.format("%d%%-%d%%", startPct, endPct);
         }
         float startSec = startNorm * animLen;
-        float durSec = durNorm * animLen;
-        return String.format("%.2f-%.2fs", startSec, startSec + durSec);
+        float endSec = endNorm * animLen;
+        return animLen < 0.1f
+                ? String.format("%.3f-%.3fs", startSec, endSec)
+                : String.format("%.2f-%.2fs", startSec, endSec);
     }
 
     boolean renderSingleEffectTimingUI(EffectInstance inst, TimelineClip clip) {
@@ -2587,30 +2590,31 @@ public class TimelineClipPropertyUi {
             float[] startPct = { startNorm * 100f };
             float[] durPct = { (durNorm > 0.0f ? durNorm : 1.0f) * 100f };
 
-            PropertyRow.field(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_START_SECONDS));
+            PropertyRow.field(com.director.i18n.DirectorI18n.translate("gui.director.properties.clip_ui.effects.start_percent"));
             if (ImGui.dragFloat("##clip_effects_start_seconds", startPct, 0.5f, 0.0f, 100.0f, "%.0f%%",
                     imgui.flag.ImGuiSliderFlags.AlwaysClamp)) {
                 inst.setStartOffset(Math.clamp(startPct[0], 0f, 100f) / 100f);
                 modified = true;
             }
             if (ImGui.isItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) {
-                ImGui.setTooltip(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_START_TOOLTIP));
+                ImGui.setTooltip(com.director.i18n.DirectorI18n.translate("gui.director.properties.clip_ui.effects.start_percent_tooltip"));
             }
 
-            PropertyRow.field(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_DURATION_SECONDS));
+            PropertyRow.field(com.director.i18n.DirectorI18n.translate("gui.director.properties.clip_ui.effects.duration_percent"));
             if (ImGui.dragFloat("##clip_effects_duration_seconds", durPct, 0.5f, 0.0f, 100.0f, "%.0f%%",
                     imgui.flag.ImGuiSliderFlags.AlwaysClamp)) {
                 inst.setDuration(Math.clamp(durPct[0], 0f, 100f) / 100f);
                 modified = true;
             }
             if (ImGui.isItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) {
-                ImGui.setTooltip(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_DURATION_TOOLTIP, 1.0f));
+                ImGui.setTooltip(com.director.i18n.DirectorI18n.translate("gui.director.properties.clip_ui.effects.duration_percent_tooltip"));
             }
 
             ImGui.textDisabled(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_WINDOW_HINT));
         } else {
             float startSec = startNorm * animLen;
             float durSec = durNorm > 0.0f ? durNorm * animLen : animLen;
+            float endSec = Math.min(animLen, startSec + durSec);
             float dragSpeed = Math.max(0.002f, animLen * 0.005f);
             String secFmt = animLen < 0.1f ? "%.3fs" : "%.2fs";
 
@@ -2641,7 +2645,7 @@ public class TimelineClipPropertyUi {
 
             ImGui.textDisabled(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_WINDOW_HINT));
             ImGui.textDisabled(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_WINDOW_SUMMARY,
-                    animLen, startSec, startSec + durSec));
+                    animLen, startSec, endSec));
         }
 
         // 简单的时间条预览 [====effect====]
