@@ -168,6 +168,7 @@ public final class PointLightController {
      */
     public void handleEscape() {
         if (!active) return;
+        PointLightParameterEditing.cancelAll();
         if (aimPicking) {
             aimPicking = false;
             return;
@@ -390,6 +391,7 @@ public final class PointLightController {
         dragKey=null;dragClip=null;dragCreatedKey=false;
         PointLight selected = PointLightEditor.selected();
         if (selected == null) return false;
+        if (LightEditContext.isLightGroupLocked(owner, selected)) return false;
         var payload=com.director.core.DirectorServices.get().uiSelection().getSelectionPayload();
         float time = owner.getCurrentTime();
         // LS-03: Only write directly to a selected LightKeyframe when paused AT that keyframe's timestamp;
@@ -404,7 +406,6 @@ public final class PointLightController {
             dragBefore = key.value();
             return dragBefore != null;
         }
-        if (LightEditContext.isLightGroupLocked(owner, selected)) return false;
 
         // LT-02 / LT-03 / LS-03: Unambiguous auto-keying target resolution when animated clips exist
         var resolution = LightEditContext.resolveAutoKeyTarget(owner, selected.id(), payload, time);
@@ -420,7 +421,10 @@ public final class PointLightController {
                 dragClip = activeClip;
                 dragBefore = lk.value();
             } else {
-                PointLight sampled = activeClip.sample(selected, time).withRig(selected.rig()).inGroup(selected.group());
+                PointLight rawSampled = activeClip.sample(selected, time);
+                PointLight sampled = rawSampled
+                        .withRig(selected.rig().withCone(rawSampled.rig().angle(), rawSampled.rig().softness()))
+                        .inGroup(selected.group());
                 LightKeyframe created = new LightKeyframe(time, sampled);
                 activeClip.addKeyframe(created);
                 dragKey = created;

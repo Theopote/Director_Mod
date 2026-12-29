@@ -18,24 +18,64 @@ import java.util.List;
 public final class LightKeyframePropertyAdapter implements IPropertyAdapter<LightKeyframe> {
     private final LightParameterControls controls=new LightParameterControls();
     private LightKeyframe dragKey;
+    private LightTimelineClip dragClip;
+    private com.director.timeline.model.TimelineTrack dragTrack;
+    private com.director.timeline.model.TimelineModel dragModel;
     private float dragStartTime = Float.NaN;
+
+    public LightKeyframePropertyAdapter() {
+        PointLightParameterEditing.registerTransactionHook(this::flushPendingTimeDrag);
+    }
+
+    /** D-06: Deterministically commits or reverts an in-flight keyframe time drag. */
+    public void flushPendingTimeDrag(boolean revertOnly) {
+        if (!Float.isFinite(dragStartTime) || dragKey == null) return;
+        LightKeyframe key = dragKey;
+        LightTimelineClip clip = dragClip;
+        var track = dragTrack;
+        var model = dragModel;
+        float fromTime = dragStartTime;
+        dragStartTime = Float.NaN;
+        dragClip = null; dragTrack = null; dragModel = null;
+        float toTime = key.getTime();
+        boolean valid = !revertOnly && model != null && model == PointLightEditor.model()
+                && clip != null && LightLifecycle.containsClip(model, clip)
+                && clip.getClipKeyframes().contains(key)
+                && !LightEditContext.isClipEditLocked(model, track, clip)
+                && !com.director.export.video.VideoExportManager.getInstance().isExporting();
+        if (valid && Math.abs(toTime - fromTime) > 1e-5f) {
+            key.setTime(fromTime);
+            TimelineCommandBridge.execute(new MoveClipKeyframeCommand(model, track, clip, key, fromTime, toTime));
+            PointLightRuntime.invalidateLogicCache();
+            PointLightRuntime.update(model);
+        } else {
+            key.setTime(fromTime);
+            PointLightRuntime.invalidateLogicCache();
+            if (model != null) PointLightRuntime.update(model);
+        }
+    }
+
     @Override public String getAdapterName() {return LightsPanel.tr("key_properties");}
     @Override public Class<LightKeyframe> getTargetType() {return LightKeyframe.class;}
     @Override public boolean renderProperties(LightKeyframe key) {
-        var model=PointLightEditor.model();if(model==null) return false;
+        var model=PointLightEditor.model();if(model==null) { flushPendingTimeDrag(true); return false; }
         LightTimelineClip owner=null;
         for(var track:model.getTracks()) for(var clip:track.getClips())
             if(clip instanceof LightTimelineClip light && light.getClipKeyframes().contains(key)) owner=light;
-        if(owner==null) {PointLightParameterEditing.finish();dragKey=null;dragStartTime=Float.NaN;return false;}
+        if(owner==null) { PointLightParameterEditing.finish(); flushPendingTimeDrag(true); dragKey=null; return false; }
         var clip=owner;var track=model.findTrackForClip(clip);
-        if (track == null) { PointLightParameterEditing.finish(); return false; }
-        if (dragKey != key) { dragKey = key; dragStartTime = Float.NaN; }
+        if (track == null) { PointLightParameterEditing.finish(); flushPendingTimeDrag(true); return false; }
+        if (dragKey != key) { flushPendingTimeDrag(false); dragKey = key; }
+        var sceneLight = model.getPointLight(key.value().id());
         boolean exporting = com.director.export.video.VideoExportManager.getInstance().isExporting();
         boolean gizmoDragging = com.director.client.gizmo.GizmoManager.get().isDraggingHandle();
-        boolean locked=track.isLocked() || exporting || gizmoDragging;
+        boolean groupLocked = sceneLight != null && LightEditContext.isLightGroupLocked(model, sceneLight);
+        boolean locked = track.isLocked() || groupLocked || exporting || gizmoDragging;
+        if (locked) flushPendingTimeDrag(true);
         UITheme.title(Icons.LIGHTBULB + " " + getAdapterName());
         if (locked) {
             com.director.ui.feedback.InlineNotice.drawReason(track.isLocked() ? "灯光轨道已锁定，当前不可编辑"
+                    : groupLocked ? "所属灯光分组已锁定，当前不可编辑"
                     : exporting ? "视频导出进行中，当前不可编辑" : "正在拖拽场景 Gizmo 手柄");
         }
         if (Card.begin("light.keyframe.timing", LightsPanel.tr("key_properties"))) {
@@ -82,9 +122,12 @@ public final class LightKeyframePropertyAdapter implements IPropertyAdapter<Ligh
             float[] time={key.getTime()};
             PropertyRow.field(LightsPanel.tr("time"));
             if(ImGui.dragFloat("##light_time",time,.01f,clip.getStartTime(),clip.getEndTime(),"%.2fs") && Float.isFinite(time[0])) {
-                PointLightParameterEditing.finish();
+                PointLightParameterEditing.finishParameterEdits();
                 if (!Float.isFinite(dragStartTime)) {
                     dragStartTime = key.getTime();
+                    dragClip = clip;
+                    dragTrack = track;
+                    dragModel = model;
                 }
                 float clamped = Math.max(clip.getStartTime(), Math.min(clip.getEndTime(), time[0]));
                 key.setTime(clamped);
@@ -92,15 +135,7 @@ public final class LightKeyframePropertyAdapter implements IPropertyAdapter<Ligh
                 PointLightRuntime.update(model);
             }
             if (ImGui.isItemDeactivatedAfterEdit() && Float.isFinite(dragStartTime)) {
-                float fromTime = dragStartTime;
-                float toTime = key.getTime();
-                dragStartTime = Float.NaN;
-                if (Math.abs(toTime - fromTime) > 1e-5f) {
-                    key.setTime(fromTime);
-                    TimelineCommandBridge.execute(new MoveClipKeyframeCommand(model, track, clip, key, fromTime, toTime));
-                    PointLightRuntime.invalidateLogicCache();
-                    PointLightRuntime.update(model);
-                }
+                flushPendingTimeDrag(false);
             }
             var modes=TimelineInterpolation.values();String[] labels=java.util.Arrays.stream(modes).map(TimelineInterpolation::getDisplayName).toArray(String[]::new);
             var mode=new ImInt(key.getInterpolation().ordinal());
@@ -115,10 +150,13 @@ public final class LightKeyframePropertyAdapter implements IPropertyAdapter<Ligh
             ImGui.endDisabled();
         }
         Card.end();
-        var sceneLight=model.getPointLight(key.value().id());
-        var editable=sceneLight==null?key.value():key.value().withRig(sceneLight.rig()).inGroup(sceneLight.group());
+        var editable = sceneLight == null
+                ? key.value()
+                : key.value()
+                        .withRig(sceneLight.rig().withCone(key.value().rig().angle(), key.value().rig().softness()))
+                        .inGroup(sceneLight.group());
         if (Card.begin("light.keyframe.params", LightsPanel.tr("properties"))) {
-            controls.render(editable,locked,value -> PointLightParameterEditing.previewKey(model,clip,key,value),PointLightParameterEditing::finish);
+            controls.render(editable,locked,value -> PointLightParameterEditing.previewKey(model,clip,key,value),PointLightParameterEditing::finishParameterEdits);
         }
         Card.end();
         return false;

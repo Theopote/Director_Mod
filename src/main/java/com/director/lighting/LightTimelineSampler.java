@@ -7,11 +7,14 @@ public final class LightTimelineSampler {
         if(model==null || !Float.isFinite(time)) return List.of();
         List<PointLight> result=new ArrayList<>();
         for(var clip:activeClips(model,time)) {
-            var base=model.getPointLight(clip.lightId());if(base==null || !base.enabled()) continue;
+            var base=model.getPointLight(clip.lightId());if(base==null) continue;
             var group=base.group().isEmpty()?LightGroup.DEFAULT:model.getLightGroup(base.group());
             if(!group.enabled()) continue;
+            // D-03: base.enabled() is the default when unkeyed; keyframes own animated enabled state.
             var value=clip.sample(base,time);
-            value=value.inGroup(base.group()).withRig(base.rig());
+            // Phase 2.10-D.1: Inherit object-level rig fields from base while preserving animated cone angle/softness.
+            var resolvedRig = base.rig().withCone(value.rig().angle(), value.rig().softness());
+            value=value.inGroup(base.group()).withRig(resolvedRig);
             if(!value.enabled() || value.brightness()==0) continue;
             float multiplier=clip.turnOn()==null ? 1 : clip.turnOn().multiplierAt(time);
             multiplier*=clip.fadeMultiplierAt(time);

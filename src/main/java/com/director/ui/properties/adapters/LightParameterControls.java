@@ -15,6 +15,7 @@ final class LightParameterControls {
     private final float[] position = new float[3], brightness = new float[1], range = new float[1], falloff = new float[1];
     private final ImBoolean enabled = new ImBoolean();
     private final float[] width=new float[1],height=new float[1],yaw=new float[1],pitch=new float[1];
+    private final float[] coneAngle = new float[1], coneSoftness = new float[1];
 
     public void render(PointLight current,boolean locked,java.util.function.Consumer<PointLight> preview,Runnable finish) {
         if (!current.equals(source)) {
@@ -23,6 +24,7 @@ final class LightParameterControls {
             position[0] = (float) current.x(); position[1] = (float) current.y(); position[2] = (float) current.z();
             brightness[0] = current.brightness(); range[0] = current.range(); falloff[0] = current.falloff();
             enabled.set(current.enabled());width[0]=current.width();height[0]=current.height();yaw[0]=current.yaw();pitch[0]=current.pitch();
+            coneAngle[0] = current.rig().angle(); coneSoftness[0] = current.rig().softness();
         }
         if (locked) finish.run();
         ImGui.beginDisabled(locked);
@@ -47,8 +49,8 @@ final class LightParameterControls {
         if (resetOnRightClick(falloff, 1f)) { changed = true; finished = true; }
 
         boolean showAreaSize = current.type() == LightType.AREA;
-        boolean showOrientation = current.type() == LightType.AREA
-                || (current.type() != LightType.LINE && current.rig().spotlight());
+        boolean showSpotlightCone = current.type() != LightType.LINE && current.rig().spotlight();
+        boolean showOrientation = showAreaSize || showSpotlightCone;
 
         if (showAreaSize) {
             PropertyRow.field(LightsPanel.tr("width"));
@@ -61,6 +63,18 @@ final class LightParameterControls {
             active |= ImGui.isItemActive();
             finished |= ImGui.isItemDeactivatedAfterEdit();
             if (resetOnRightClick(height, 2f)) { changed = true; finished = true; }
+        }
+        if (showSpotlightCone) {
+            PropertyRow.field(LightsPanel.tr("cone_angle"));
+            changed |= ImGui.sliderFloat("##light_cone_angle", coneAngle, 1, 175, "%.1f");
+            active |= ImGui.isItemActive();
+            finished |= ImGui.isItemDeactivatedAfterEdit();
+            if (resetOnRightClick(coneAngle, 45f)) { changed = true; finished = true; }
+            PropertyRow.field(LightsPanel.tr("cone_softness"));
+            changed |= ImGui.sliderFloat("##light_cone_softness", coneSoftness, 0, 1, "%.2f");
+            active |= ImGui.isItemActive();
+            finished |= ImGui.isItemDeactivatedAfterEdit();
+            if (resetOnRightClick(coneSoftness, 0.3f)) { changed = true; finished = true; }
         }
         if (showOrientation) {
             PropertyRow.field(LightsPanel.tr("yaw"));
@@ -118,6 +132,11 @@ final class LightParameterControls {
                 float y = showOrientation ? bounded(yaw[0], -180, 180, current.yaw()) : current.yaw();
                 float p = showOrientation ? bounded(pitch[0], -90, 90, current.pitch()) : current.pitch();
                 next = next.area(w, h, y, p);
+            }
+            if (showSpotlightCone) {
+                float a = bounded(coneAngle[0], 1f, 175f, current.rig().angle());
+                float s = bounded(coneSoftness[0], 0f, 1f, current.rig().softness());
+                next = next.withRig(next.rig().withCone(a, s));
             }
             preview.accept(next);
             source = next;

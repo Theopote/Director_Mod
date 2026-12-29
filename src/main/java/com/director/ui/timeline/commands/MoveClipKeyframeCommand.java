@@ -45,6 +45,11 @@ public class MoveClipKeyframeCommand extends BaseTimelineCommand {
             setResult(TimelineCommand.Result.REJECTED);
             return;
         }
+        if (clip instanceof com.director.lighting.LightTimelineClip lc
+                && com.director.lighting.LightEditContext.isClipEditLocked(model, track, lc)) {
+            setResult(TimelineCommand.Result.NO_CHANGE);
+            return;
+        }
         ClipKeyframe target = findKeyframe();
         if (target == null || Float.compare(target.getTime(), newTime) == 0) {
             setResult(TimelineCommand.Result.NO_CHANGE);

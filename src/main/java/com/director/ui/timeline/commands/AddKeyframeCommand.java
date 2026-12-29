@@ -48,7 +48,8 @@ public class AddKeyframeCommand extends BaseTimelineCommand {
         }
         if(clip instanceof com.director.lighting.LightTimelineClip light) {
             added=false;
-            if(!com.director.lighting.LightLifecycle.containsClip(model,light) || light.getParentTrack().isLocked()
+            if(!com.director.lighting.LightLifecycle.containsClip(model,light)
+                || com.director.lighting.LightEditContext.isClipEditLocked(model, light.getParentTrack(), light)
                 || !Float.isFinite(time) || time<clip.getStartTime() || time>clip.getEndTime()
                 || clip.findKeyframeAt(time,KEYFRAME_TOLERANCE)!=null) return;
             var base=model.getPointLight(light.lightId());if(base==null) return;

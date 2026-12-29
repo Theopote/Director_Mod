@@ -22,9 +22,29 @@ public final class PointLightParameterEditing {
     private static LightKeyframe autoKey;
     private static float autoTime = Float.NaN;
 
+    // D-06: Adapter-level drag transaction flush/cancel hooks (resize, fade, effect, keyframe time)
+    private static final java.util.List<java.util.function.Consumer<Boolean>> ADAPTER_TX_HOOKS =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
+
     private PointLightParameterEditing() {}
 
+    /** Registers a hook invoked with {@code revertOnly=false} on {@link #finish()} and {@code true} on {@link #cancelAll()}. */
+    public static void registerTransactionHook(java.util.function.Consumer<Boolean> hook) {
+        if (hook != null && !ADAPTER_TX_HOOKS.contains(hook)) {
+            ADAPTER_TX_HOOKS.add(hook);
+        }
+    }
+
+    public static void cancelAll() {
+        for (var hook : ADAPTER_TX_HOOKS) {
+            try { hook.accept(true); } catch (RuntimeException ignored) {}
+        }
+        finish();
+    }
+
     public static void previewKey(TimelineModel model, LightTimelineClip clip, LightKeyframe key, PointLight value) {
+        if (model == null || clip == null || key == null || value == null) return;
+        if (com.director.lighting.LightEditContext.isClipEditLocked(model, null, clip)) return;
         if (autoKey != null && autoKey != key) finish();
         if (pending != null && !pending.belongsToKey(model, key)) finish();
         if (pending == null) {
@@ -44,7 +64,8 @@ public final class PointLightParameterEditing {
      */
     public static void previewAutoKey(
             TimelineModel model, TimelineTrack track, LightTimelineClip clip, float time, PointLight value) {
-        if (model == null || track == null || clip == null || value == null || track.isLocked()) return;
+        if (model == null || track == null || clip == null || value == null
+                || com.director.lighting.LightEditContext.isClipEditLocked(model, track, clip)) return;
         if (!Float.isFinite(time) || time < clip.getStartTime() || time > clip.getEndTime()) return;
         if (autoKey != null && autoModel == model && autoClip == clip && Math.abs(autoTime - time) <= 1e-4f
                 && clip.getClipKeyframes().contains(autoKey)) {
@@ -91,6 +112,14 @@ public final class PointLightParameterEditing {
     }
 
     public static void finish() {
+        for (var hook : ADAPTER_TX_HOOKS) {
+            try { hook.accept(false); } catch (RuntimeException ignored) {}
+        }
+        finishParameterEdits();
+    }
+
+    /** Commits only parameter/auto-key edits without flushing adapter-level clip/time drag hooks. */
+    public static void finishParameterEdits() {
         TimelineModel activeModel = safeCurrentModel();
         if (autoKey != null) {
             TimelineModel m = autoModel;

@@ -88,18 +88,23 @@ public final class LightEditContext {
         // so range rings, markers, and Gizmo always move smoothly with the animated light.
         if (isPinnedToSelectedKeyframe(model, lightId, selectionPayload, time)) {
             LightKeyframe kf = (LightKeyframe) selectionPayload;
-            return kf.value().withRig(base.rig()).inGroup(base.group());
+            LightRig rig = base.rig().withCone(kf.value().rig().angle(), kf.value().rig().softness());
+            return kf.value().withRig(rig).inGroup(base.group());
         }
         if (Float.isFinite(time)) {
             if (selectionPayload instanceof LightTimelineClip selClip
                     && lightId.equals(selClip.lightId())
                     && LightLifecycle.containsClip(model, selClip)
                     && time >= selClip.getStartTime() && time <= selClip.getEndTime()) {
-                return selClip.sample(base, time).withRig(base.rig()).inGroup(base.group());
+                PointLight sampled = selClip.sample(base, time);
+                LightRig rig = base.rig().withCone(sampled.rig().angle(), sampled.rig().softness());
+                return sampled.withRig(rig).inGroup(base.group());
             }
             for (var activeClip : LightTimelineSampler.activeClips(model, time)) {
                 if (lightId.equals(activeClip.lightId())) {
-                    return activeClip.sample(base, time).withRig(base.rig()).inGroup(base.group());
+                    PointLight sampled = activeClip.sample(base, time);
+                    LightRig rig = base.rig().withCone(sampled.rig().angle(), sampled.rig().softness());
+                    return sampled.withRig(rig).inGroup(base.group());
                 }
             }
         }
@@ -120,10 +125,13 @@ public final class LightEditContext {
             return AutoKeyResolution.locked(null, null);
         }
 
-        // Collect all visible, non-muted (honoring solo) clips covering `time` that already have keyframes
+        // Collect all visible, non-muted (honoring solo) clips covering `time` that already have keyframes.
+        // D-01: Half-open [start, end) for implicit candidates (matching playback ownership),
+        // while allowing closed [start, end] for an explicitly selected clip or keyframe's owning clip.
         boolean hasSolo = model.getTracks().stream()
                 .anyMatch(t -> t.getType() == TrackType.LIGHT && t.isSolo() && t.isVisible() && !t.isMuted());
         List<ClipRef> candidates = new ArrayList<>();
+        ClipRef explicitMatch = null;
         for (TimelineTrack track : model.getTracks()) {
             if (track.getType() != TrackType.LIGHT || !track.isVisible() || track.isMuted()
                     || (hasSolo && !track.isSolo())) {
@@ -132,32 +140,25 @@ public final class LightEditContext {
             for (var clip : track.getClips()) {
                 if (clip instanceof LightTimelineClip lc
                         && lightId.equals(lc.lightId())
-                        && !lc.getClipKeyframes().isEmpty()
-                        && time >= lc.getStartTime() && time <= lc.getEndTime()) {
-                    candidates.add(new ClipRef(track, lc));
+                        && !lc.getClipKeyframes().isEmpty()) {
+                    boolean isExplicitClip = (selectionPayload instanceof LightTimelineClip selClip && lc == selClip)
+                            || (selectionPayload instanceof LightKeyframe selKey && lc.getClipKeyframes().contains(selKey));
+                    if (isExplicitClip && time >= lc.getStartTime() && time <= lc.getEndTime()) {
+                        explicitMatch = new ClipRef(track, lc);
+                    }
+                    if (time >= lc.getStartTime() && time < lc.getEndTime()) {
+                        candidates.add(new ClipRef(track, lc));
+                    }
                 }
             }
+        }
+        if (explicitMatch != null) {
+            return explicitMatch.track().isLocked()
+                    ? AutoKeyResolution.locked(explicitMatch.track(), explicitMatch.clip())
+                    : AutoKeyResolution.target(explicitMatch.track(), explicitMatch.clip());
         }
         if (candidates.isEmpty()) {
             return AutoKeyResolution.none();
-        }
-        if (selectionPayload instanceof LightTimelineClip selectedClip) {
-            for (ClipRef ref : candidates) {
-                if (ref.clip() == selectedClip) {
-                    return ref.track().isLocked()
-                            ? AutoKeyResolution.locked(ref.track(), ref.clip())
-                            : AutoKeyResolution.target(ref.track(), ref.clip());
-                }
-            }
-        }
-        if (selectionPayload instanceof LightKeyframe selectedKey) {
-            for (ClipRef ref : candidates) {
-                if (ref.clip().getClipKeyframes().contains(selectedKey)) {
-                    return ref.track().isLocked()
-                            ? AutoKeyResolution.locked(ref.track(), ref.clip())
-                            : AutoKeyResolution.target(ref.track(), ref.clip());
-                }
-            }
         }
         if (candidates.size() == 1) {
             ClipRef only = candidates.getFirst();
@@ -166,6 +167,15 @@ public final class LightEditContext {
                     : AutoKeyResolution.target(only.track(), only.clip());
         }
         return AutoKeyResolution.ambiguous(candidates.size());
+    }
+
+    /** D-04: True if editing a clip or its keyframes is blocked by either track lock or light group lock. */
+    public static boolean isClipEditLocked(TimelineModel model, TimelineTrack track, LightTimelineClip clip) {
+        if (model == null || clip == null) return true;
+        TimelineTrack ownerTrack = track != null ? track : model.findTrackForClip(clip);
+        if (ownerTrack != null && ownerTrack.isLocked()) return true;
+        PointLight base = model.getPointLight(clip.lightId());
+        return base != null && isLightGroupLocked(model, base);
     }
 
     public static boolean isLightGroupLocked(TimelineModel model, PointLight light) {

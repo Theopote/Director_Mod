@@ -45,6 +45,11 @@ public class ChangeClipKeyframeInterpolationCommand extends BaseTimelineCommand 
             setResult(TimelineCommand.Result.REJECTED);
             return;
         }
+        if (clip instanceof com.director.lighting.LightTimelineClip lc
+                && com.director.lighting.LightEditContext.isClipEditLocked(model, track, lc)) {
+            setResult(TimelineCommand.Result.NO_CHANGE);
+            return;
+        }
         ClipKeyframe target = findKeyframe();
         if (target == null || target.getInterpolation() == newInterpolation) {
             setResult(TimelineCommand.Result.NO_CHANGE);

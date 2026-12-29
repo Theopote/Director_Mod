@@ -16,28 +16,118 @@ public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<
     private final LightParameterControls animatedControls=new LightParameterControls();
     private LightEffectControls effects=new LightEffectControls();
     private LightTimelineClip effectOwner;
+    private com.director.timeline.model.TimelineModel effectModel;
     private LightEffect effectDragBefore;
     private LightTimelineClip resizeOwner;
+    private com.director.timeline.model.TimelineModel resizeModel;
     private LightTimelineClip.State resizeBefore;
     private LightTimelineClip fadeOwner;
+    private com.director.timeline.model.TimelineModel fadeModel;
     private float fadeInBefore = Float.NaN;
     private float fadeOutBefore = Float.NaN;
     private final LightRigControls rigControls=new LightRigControls();
 
+    public LightTimelineClipPropertyAdapter() {
+        PointLightParameterEditing.registerTransactionHook(this::flushPendingTransactions);
+    }
+
+    /**
+     * D-06: Deterministically commits or reverts any in-flight clip drag transactions
+     * on selection change, panel hide, lock, deletion, project switch, ESC cancel, or export.
+     */
+    public void flushPendingTransactions(boolean revertOnly) {
+        if (resizeBefore != null && resizeOwner != null) {
+            var clip = resizeOwner;
+            var model = resizeModel;
+            var before = resizeBefore;
+            resizeBefore = null;
+            resizeModel = null;
+            boolean valid = !revertOnly && model != null && model == PointLightEditor.model()
+                    && LightLifecycle.containsClip(model, clip)
+                    && !LightEditContext.isClipEditLocked(model, null, clip)
+                    && !com.director.export.video.VideoExportManager.getInstance().isExporting();
+            if (valid) {
+                var after = clip.captureState();
+                if (!before.equals(after)) {
+                    TimelineCommandBridge.execute(new StateChangeCommand(model, "Resize light clip",
+                            () -> { clip.restoreState(before); PointLightRuntime.invalidateLogicCache(); PointLightRuntime.update(model); },
+                            () -> { clip.restoreState(after); PointLightRuntime.invalidateLogicCache(); PointLightRuntime.update(model); }));
+                }
+            } else {
+                clip.restoreState(before);
+                PointLightRuntime.invalidateLogicCache();
+                if (model != null) PointLightRuntime.update(model);
+            }
+        }
+        if (Float.isFinite(fadeInBefore) && fadeOwner != null) {
+            var clip = fadeOwner;
+            var model = fadeModel;
+            float bIn = fadeInBefore, bOut = fadeOutBefore;
+            fadeInBefore = Float.NaN; fadeOutBefore = Float.NaN; fadeModel = null;
+            boolean valid = !revertOnly && model != null && model == PointLightEditor.model()
+                    && LightLifecycle.containsClip(model, clip)
+                    && !LightEditContext.isClipEditLocked(model, null, clip)
+                    && !com.director.export.video.VideoExportManager.getInstance().isExporting();
+            if (valid) {
+                float aIn = clip.fadeIn(), aOut = clip.fadeOut();
+                if (Math.abs(aIn - bIn) > 1e-5f || Math.abs(aOut - bOut) > 1e-5f) {
+                    TimelineCommandBridge.execute(new StateChangeCommand(model, "Edit light fade",
+                            () -> { clip.setFadeIn(bIn); clip.setFadeOut(bOut); PointLightRuntime.invalidateLogicCache(); PointLightRuntime.update(model); },
+                            () -> { clip.setFadeIn(aIn); clip.setFadeOut(aOut); PointLightRuntime.invalidateLogicCache(); PointLightRuntime.update(model); }));
+                }
+            } else {
+                clip.setFadeIn(bIn);
+                clip.setFadeOut(bOut);
+                PointLightRuntime.invalidateLogicCache();
+                if (model != null) PointLightRuntime.update(model);
+            }
+        }
+        if (effectDragBefore != null && effectOwner != null) {
+            var clip = effectOwner;
+            var model = effectModel;
+            var beforeEffect = effectDragBefore;
+            effectDragBefore = null; effectModel = null;
+            boolean valid = !revertOnly && model != null && model == PointLightEditor.model()
+                    && LightLifecycle.containsClip(model, clip)
+                    && !LightEditContext.isClipEditLocked(model, null, clip)
+                    && !com.director.export.video.VideoExportManager.getInstance().isExporting();
+            if (valid) {
+                var afterEffect = clip.effect();
+                if (!beforeEffect.equals(afterEffect)) {
+                    TimelineCommandBridge.execute(new StateChangeCommand(model, "Edit light effect",
+                            () -> { clip.setEffect(beforeEffect); PointLightRuntime.invalidateLogicCache(); PointLightRuntime.update(model); },
+                            () -> { clip.setEffect(afterEffect); PointLightRuntime.invalidateLogicCache(); PointLightRuntime.update(model); }));
+                }
+            } else {
+                clip.setEffect(beforeEffect);
+                PointLightRuntime.invalidateLogicCache();
+                if (model != null) PointLightRuntime.update(model);
+            }
+        }
+    }
+
     @Override public String getAdapterName() {return LightsPanel.tr("clip_properties");}
     @Override public Class<LightTimelineClip> getTargetType() {return LightTimelineClip.class;}
     @Override public boolean renderProperties(LightTimelineClip clip) {
-        var model=PointLightEditor.model();if(model==null) return false;
-        var track=model.findTrackForClip(clip);if(track==null || !LightLifecycle.containsClip(model,clip)) return false;
-        var base=model.getPointLight(clip.lightId());if(base==null) return false;
-        if (resizeOwner != clip) { resizeOwner = clip; resizeBefore = null; }
-        if (fadeOwner != clip) { fadeOwner = clip; fadeInBefore = Float.NaN; fadeOutBefore = Float.NaN; }
-        if (effectOwner != clip) { effectOwner = clip; effects = new LightEffectControls(); effectDragBefore = null; }
+        var model=PointLightEditor.model();if(model==null) { flushPendingTransactions(true); return false; }
+        var track=model.findTrackForClip(clip);if(track==null || !LightLifecycle.containsClip(model,clip)) { flushPendingTransactions(true); return false; }
+        var base=model.getPointLight(clip.lightId());if(base==null) { flushPendingTransactions(true); return false; }
+        if (resizeOwner != clip || fadeOwner != clip || effectOwner != clip) {
+            flushPendingTransactions(false);
+            resizeOwner = clip;
+            fadeOwner = clip;
+            effectOwner = clip;
+            effects = new LightEffectControls();
+        }
         boolean exporting = com.director.export.video.VideoExportManager.getInstance().isExporting();
-        boolean locked=track.isLocked() || exporting;
+        boolean groupLocked = LightEditContext.isLightGroupLocked(model, base);
+        boolean locked = track.isLocked() || groupLocked || exporting;
+        if (locked) flushPendingTransactions(true);
         UITheme.title(Icons.LIGHTBULB + " " + base.name());
         if (locked) {
-            com.director.ui.feedback.InlineNotice.drawReason(track.isLocked() ? "灯光轨道已锁定，当前不可编辑" : "视频导出进行中，当前不可编辑");
+            com.director.ui.feedback.InlineNotice.drawReason(track.isLocked() ? "灯光轨道已锁定，当前不可编辑"
+                    : groupLocked ? "所属灯光分组已锁定，当前不可编辑"
+                    : "视频导出进行中，当前不可编辑");
         }
 
         if (Card.begin("light.clip.timing", LightsPanel.tr("clip_properties"))) {
@@ -51,21 +141,17 @@ public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<
             rangeDeactivated |= ImGui.isItemDeactivatedAfterEdit();
             boolean changed = startChanged || endChanged;
             if(changed && Float.isFinite(start[0]) && Float.isFinite(end[0]) && start[0]>=0 && end[0]>=start[0]+.05f) {
-                PointLightParameterEditing.finish();
+                PointLightParameterEditing.finishParameterEdits();
                 if (resizeBefore == null) {
                     resizeBefore = clip.captureState();
+                    resizeModel = model;
                 }
                 clip.setTimeRange(start[0], end[0]);
                 PointLightRuntime.invalidateLogicCache();
                 PointLightRuntime.update(model);
             }
             if (rangeDeactivated && resizeBefore != null) {
-                var before = resizeBefore;
-                var after = clip.captureState();
-                resizeBefore = null;
-                TimelineCommandBridge.execute(new StateChangeCommand(model,"Resize light clip",
-                    () -> {clip.restoreState(before);PointLightRuntime.invalidateLogicCache();PointLightRuntime.update(model);},
-                    () -> {clip.restoreState(after);PointLightRuntime.invalidateLogicCache();PointLightRuntime.update(model);}));
+                flushPendingTransactions(false);
             }
 
             // Fade In / Fade Out controls (live preview + single atomic Undo + right-click reset to 0s)
@@ -83,10 +169,11 @@ public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<
             fadeCommit |= ImGui.isItemDeactivatedAfterEdit();
             if (!locked && LightParameterControls.resetOnRightClick(fadeOutArr, 0f)) { fadeChanged = true; fadeCommit = true; }
             if (fadeChanged && !locked && Float.isFinite(fadeInArr[0]) && Float.isFinite(fadeOutArr[0])) {
-                PointLightParameterEditing.finish();
+                PointLightParameterEditing.finishParameterEdits();
                 if (!Float.isFinite(fadeInBefore)) {
                     fadeInBefore = clip.fadeIn();
                     fadeOutBefore = clip.fadeOut();
+                    fadeModel = model;
                 }
                 clip.setFadeIn(Math.max(0f, Math.min(maxFade, fadeInArr[0])));
                 clip.setFadeOut(Math.max(0f, Math.min(maxFade, fadeOutArr[0])));
@@ -94,14 +181,10 @@ public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<
                 PointLightRuntime.update(model);
             }
             if (fadeCommit && Float.isFinite(fadeInBefore)) {
-                float bIn = fadeInBefore, bOut = fadeOutBefore;
-                float aIn = clip.fadeIn(), aOut = clip.fadeOut();
-                fadeInBefore = Float.NaN; fadeOutBefore = Float.NaN;
-                if (Math.abs(aIn - bIn) > 1e-5f || Math.abs(aOut - bOut) > 1e-5f) {
-                    TimelineCommandBridge.execute(new StateChangeCommand(model, "Edit light fade",
-                            () -> { clip.setFadeIn(bIn); clip.setFadeOut(bOut); PointLightRuntime.invalidateLogicCache(); PointLightRuntime.update(model); },
-                            () -> { clip.setFadeIn(aIn); clip.setFadeOut(aOut); PointLightRuntime.invalidateLogicCache(); PointLightRuntime.update(model); }));
-                }
+                flushPendingTransactions(false);
+            }
+            if (clip.turnOn() != null && clip.fadeIn() > 1e-5f) {
+                ImGui.textDisabled("提示：当前同时启用了错峰渐亮与淡入，两者亮度会叠加。");
             }
 
             if (clip.turnOn() != null) {
@@ -143,26 +226,18 @@ public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<
             ImGui.pushID(System.identityHashCode(clip));
             effects.renderLive(clip.effect(), locked,
                     nextEffect -> {
-                        PointLightParameterEditing.finish();
-                        if (effectDragBefore == null) effectDragBefore = clip.effect();
+                        PointLightParameterEditing.finishParameterEdits();
+                        if (effectDragBefore == null) {
+                            effectDragBefore = clip.effect();
+                            effectModel = model;
+                        }
                         if (!nextEffect.equals(clip.effect())) {
                             clip.setEffect(nextEffect);
                             PointLightRuntime.invalidateLogicCache();
                             PointLightRuntime.update(model);
                         }
                     },
-                    () -> {
-                        if (effectDragBefore != null) {
-                            var beforeEffect = effectDragBefore;
-                            var afterEffect = clip.effect();
-                            effectDragBefore = null;
-                            if (!beforeEffect.equals(afterEffect)) {
-                                TimelineCommandBridge.execute(new StateChangeCommand(model, "Edit light effect",
-                                        () -> { clip.setEffect(beforeEffect); PointLightRuntime.invalidateLogicCache(); PointLightRuntime.update(model); },
-                                        () -> { clip.setEffect(afterEffect); PointLightRuntime.invalidateLogicCache(); PointLightRuntime.update(model); }));
-                            }
-                        }
-                    });
+                    () -> flushPendingTransactions(false));
             ImGui.popID();
             ImGui.endDisabled();
         }
@@ -179,10 +254,13 @@ public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<
             boolean insideClip = curTime >= clip.getStartTime() && curTime <= clip.getEndTime();
             if (Card.begin("light.clip.live_params", "当前时间参数（自动打帧）")) {
                 if (insideClip) {
-                    PointLight liveSample = clip.sample(base, curTime).withRig(base.rig()).inGroup(base.group());
+                    PointLight sampled = clip.sample(base, curTime);
+                    PointLight liveSample = sampled
+                            .withRig(base.rig().withCone(sampled.rig().angle(), sampled.rig().softness()))
+                            .inGroup(base.group());
                     animatedControls.render(liveSample, locked,
                             val -> PointLightParameterEditing.previewAutoKey(model, track, clip, curTime, val),
-                            PointLightParameterEditing::finish);
+                            PointLightParameterEditing::finishParameterEdits);
                 } else {
                     ImGui.textDisabled("将播放头移入片段范围内即可直接调参并自动打帧");
                 }

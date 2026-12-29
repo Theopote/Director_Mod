@@ -7,8 +7,10 @@ public final class PointLightChanges {
     public record Bounds(int minX,int minY,int minZ,int maxX,int maxY,int maxZ) {}
     public static List<Bounds> affected(List<PointLight> before,List<PointLight> after) {
         List<Bounds> result=new ArrayList<>();
-        for(var light:before) if(!after.contains(light)) add(result,light);
-        for(var light:after) if(!before.contains(light)) add(result,light);
+        java.util.Set<PointLight> afterSet = after.isEmpty() ? java.util.Set.of() : new java.util.HashSet<>(after);
+        java.util.Set<PointLight> beforeSet = before.isEmpty() ? java.util.Set.of() : new java.util.HashSet<>(before);
+        for(var light:before) if(!afterSet.contains(light)) add(result,light);
+        for(var light:after) if(!beforeSet.contains(light)) add(result,light);
         return List.copyOf(result);
     }
     private static void add(List<Bounds> bounds,PointLight light) {

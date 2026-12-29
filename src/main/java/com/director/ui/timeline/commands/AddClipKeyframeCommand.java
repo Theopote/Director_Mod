@@ -39,6 +39,11 @@ public class AddClipKeyframeCommand extends BaseTimelineCommand {
             setResult(TimelineCommand.Result.REJECTED);
             return;
         }
+        if (clip instanceof com.director.lighting.LightTimelineClip lc
+                && com.director.lighting.LightEditContext.isClipEditLocked(model, track, lc)) {
+            setResult(TimelineCommand.Result.NO_CHANGE);
+            return;
+        }
         if (!clip.containsTime(keyframe.getTime())) {
             LOGGER.warn("[Timeline] 关键帧时间超出 Clip 范围: {}s", keyframe.getTime());
             setResult(TimelineCommand.Result.NO_CHANGE);

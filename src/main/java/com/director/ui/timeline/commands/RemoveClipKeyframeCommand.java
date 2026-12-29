@@ -41,6 +41,11 @@ public class RemoveClipKeyframeCommand extends BaseTimelineCommand {
             setResult(TimelineCommand.Result.REJECTED);
             return;
         }
+        if (clip instanceof com.director.lighting.LightTimelineClip lc
+                && com.director.lighting.LightEditContext.isClipEditLocked(model, track, lc)) {
+            setResult(TimelineCommand.Result.NO_CHANGE);
+            return;
+        }
         ClipKeyframe existing = clip.getClipKeyframes().stream()
                 .filter(k -> k != null && keyframeId.equals(k.getId()))
                 .findFirst().orElse(null);

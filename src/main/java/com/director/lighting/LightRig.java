@@ -12,4 +12,14 @@ public record LightRig(boolean spotlight, float angle, float softness, float emi
             throw new IllegalArgumentException("Invalid light rig");
         }
     }
+
+    /** Returns a copy keeping object-level fields (spotlight, emitterSize, actorId) with animated cone angle/softness. */
+    public LightRig withCone(float nextAngle, float nextSoftness) {
+        float safeAngle = Float.isFinite(nextAngle) ? Math.max(1f, Math.min(175f, nextAngle)) : this.angle;
+        float safeSoftness = Float.isFinite(nextSoftness) ? Math.max(0f, Math.min(1f, nextSoftness)) : this.softness;
+        if (Float.compare(safeAngle, this.angle) == 0 && Float.compare(safeSoftness, this.softness) == 0) {
+            return this;
+        }
+        return new LightRig(spotlight, safeAngle, safeSoftness, emitterSize, actorId);
+    }
 }

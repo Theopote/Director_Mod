@@ -21,15 +21,29 @@ public final class LightTimelineClip extends TimelineClip {
         if (!Float.isFinite(seconds) || seconds < 0f) throw new IllegalArgumentException("Invalid fadeOut");
         this.fadeOut = seconds;
     }
+    /**
+     * Phase 2.10-D.1 (D-02): Smoothstep fade-in/out multiplier with proportional normalization when
+     * {@code fadeIn + fadeOut > length}. Preserves the user's configured {@code fadeIn}/{@code fadeOut}
+     * values across clip trims and re-extensions.
+     */
     public float fadeMultiplierAt(float time) {
         if (!Float.isFinite(time)) return 1f;
+        float inDur = Float.isFinite(fadeIn) && fadeIn > 1e-5f ? fadeIn : 0f;
+        float outDur = Float.isFinite(fadeOut) && fadeOut > 1e-5f ? fadeOut : 0f;
+        if (inDur == 0f && outDur == 0f) return 1f;
+        float length = getEndTime() - getStartTime();
+        if (!Float.isFinite(length) || length <= 1e-6f) return 0f;
+        float sum = inDur + outDur;
+        float scale = sum > length ? (length / sum) : 1f;
+        float effIn = inDur * scale;
+        float effOut = outDur * scale;
         float m = 1f;
-        if (fadeIn > 1e-5f) {
-            float u = Math.max(0f, Math.min(1f, (time - getStartTime()) / fadeIn));
+        if (effIn > 1e-6f) {
+            float u = Math.max(0f, Math.min(1f, (time - getStartTime()) / effIn));
             m *= u * u * (3f - 2f * u);
         }
-        if (fadeOut > 1e-5f) {
-            float u = Math.max(0f, Math.min(1f, (getEndTime() - time) / fadeOut));
+        if (effOut > 1e-6f) {
+            float u = Math.max(0f, Math.min(1f, (getEndTime() - time) / effOut));
             m *= u * u * (3f - 2f * u);
         }
         return m;
@@ -97,40 +111,101 @@ public final class LightTimelineClip extends TimelineClip {
             throw new IllegalArgumentException("Light clips only accept matching light keyframes");
         super.addKeyframe(key);
     }
-    public PointLight sample(PointLight base,float time) {
-        var keys=getClipKeyframes().stream().filter(k -> k instanceof LightKeyframe)
-                .map(k -> (LightKeyframe)k).sorted(java.util.Comparator.comparing(LightKeyframe::getTime)).toList();
-        if(keys.isEmpty()) return base;
-        LightKeyframe a=keys.getFirst();
-        if(time<=a.getTime()) return a.value();
-        for(int i=1;i<keys.size();i++) {
-            LightKeyframe b=keys.get(i);
-            if(time<=b.getTime()) {
-                float span=b.getTime()-a.getTime();
-                if(span<=1e-7f) return b.value();
-                float t=(time-a.getTime())/span;
-                if(a.getInterpolation()==TimelineInterpolation.STEP) return time<b.getTime()?a.value():b.value();
-                if(a.getInterpolation()==TimelineInterpolation.SMOOTH) t=t*t*(3-2*t);
-                return interpolate(a.value(),b.value(),t);
+    /**
+     * Phase 2.10-D.1 (P-01): Zero-allocation fast path when {@link #getClipKeyframes()} is already sorted
+     * (the invariant maintained by {@code addKeyframe}/{@code moveKeyframe}), with automatic fallback sort
+     * if any keyframe timestamp was mutated out-of-order mid-drag.
+     */
+    public PointLight sample(PointLight base, float time) {
+        var raw = getClipKeyframes();
+        int n = raw.size();
+        if (n == 0) return base;
+        LightKeyframe first = null;
+        LightKeyframe prev = null;
+        boolean sorted = true;
+        for (int i = 0; i < n; i++) {
+            if (!(raw.get(i) instanceof LightKeyframe cur)) continue;
+            if (first == null) {
+                first = cur;
+            } else if (cur.getTime() < prev.getTime()) {
+                sorted = false;
+                break;
             }
-            a=b;
+            prev = cur;
+        }
+        if (first == null) return base;
+        if (!sorted) {
+            var keys = new java.util.ArrayList<LightKeyframe>(n);
+            for (int i = 0; i < n; i++) {
+                if (raw.get(i) instanceof LightKeyframe lk) keys.add(lk);
+            }
+            keys.sort(java.util.Comparator.comparing(LightKeyframe::getTime));
+            return sampleSorted(keys, time);
+        }
+        if (time <= first.getTime()) return first.value();
+        LightKeyframe a = first;
+        for (int i = 0; i < n; i++) {
+            if (!(raw.get(i) instanceof LightKeyframe b) || b == first) continue;
+            if (time <= b.getTime()) {
+                return evaluateSegment(a, b, time);
+            }
+            a = b;
+        }
+        return a.value();
+    }
+
+    private static PointLight sampleSorted(java.util.List<LightKeyframe> keys, float time) {
+        LightKeyframe a = keys.getFirst();
+        if (time <= a.getTime()) return a.value();
+        for (int i = 1; i < keys.size(); i++) {
+            LightKeyframe b = keys.get(i);
+            if (time <= b.getTime()) {
+                return evaluateSegment(a, b, time);
+            }
+            a = b;
         }
         return keys.getLast().value();
     }
-    public static PointLight interpolate(PointLight a,PointLight b,double t) {
-        if(!Double.isFinite(t)) return b;
-        t=Math.max(0,Math.min(1,t));double u=1-t;
-        if(a.type()!=b.type()) return t<1?a:b;
-        var anchors=a.anchors();
-        if(a.type()==LightType.LINE && anchors.size()==b.anchors().size()) {
-            var list=new java.util.ArrayList<LightPoint>();
-            for(int i=0;i<anchors.size();i++) { var p=anchors.get(i);var q=b.anchors().get(i);list.add(new LightPoint(u*p.x()+t*q.x(),u*p.y()+t*q.y(),u*p.z()+t*q.z())); }
-            anchors=java.util.List.copyOf(list);
+
+    private static PointLight evaluateSegment(LightKeyframe a, LightKeyframe b, float time) {
+        float span = b.getTime() - a.getTime();
+        if (span <= 1e-7f) return b.value();
+        float t = (time - a.getTime()) / span;
+        if (a.getInterpolation() == TimelineInterpolation.STEP) return time < b.getTime() ? a.value() : b.value();
+        if (a.getInterpolation() == TimelineInterpolation.SMOOTH) t = t * t * (3 - 2 * t);
+        return interpolate(a.value(), b.value(), t);
+    }
+
+    public static PointLight interpolate(PointLight a, PointLight b, double t) {
+        if (!Double.isFinite(t)) return b;
+        t = Math.max(0, Math.min(1, t));
+        double u = 1 - t;
+        if (a.type() != b.type()) return t < 1 ? a : b;
+        var anchors = a.anchors();
+        if (a.type() == LightType.LINE) {
+            if (anchors.size() == b.anchors().size()) {
+                var list = new java.util.ArrayList<LightPoint>(anchors.size());
+                for (int i = 0; i < anchors.size(); i++) {
+                    var p = anchors.get(i);
+                    var q = b.anchors().get(i);
+                    list.add(new LightPoint(u * p.x() + t * q.x(), u * p.y() + t * q.y(), u * p.z() + t * q.z()));
+                }
+                anchors = java.util.List.copyOf(list);
+            } else {
+                // D-07: Deterministic discrete switch when anchor counts differ
+                anchors = t < 1.0 ? a.anchors() : b.anchors();
+            }
         }
-        float yaw=a.yaw()+(float)t*angleDelta(a.yaw(),b.yaw());
-        return new PointLight(a.id(),a.name(),u*a.x()+t*b.x(),u*a.y()+t*b.y(),u*a.z()+t*b.z(),
-                (float)(u*a.brightness()+t*b.brightness()),(float)(u*a.range()+t*b.range()),(float)(u*a.falloff()+t*b.falloff()),
-                t<1?a.enabled():b.enabled(),a.type(),anchors,(float)(u*a.width()+t*b.width()),(float)(u*a.height()+t*b.height()),yaw,(float)(u*a.pitch()+t*b.pitch()),a.group(),t<1?a.rig():b.rig());
+        float yaw = a.yaw() + (float) t * angleDelta(a.yaw(), b.yaw());
+        // Phase 2.10-D.1: Interpolate spotlight cone angle & softness while keeping structural rig fields discrete
+        LightRig baseRig = t < 1.0 ? a.rig() : b.rig();
+        float animAngle = (float) (u * a.rig().angle() + t * b.rig().angle());
+        float animSoftness = (float) (u * a.rig().softness() + t * b.rig().softness());
+        LightRig rig = baseRig.withCone(animAngle, animSoftness);
+        return new PointLight(a.id(), a.name(), u * a.x() + t * b.x(), u * a.y() + t * b.y(), u * a.z() + t * b.z(),
+                (float) (u * a.brightness() + t * b.brightness()), (float) (u * a.range() + t * b.range()), (float) (u * a.falloff() + t * b.falloff()),
+                t < 1 ? a.enabled() : b.enabled(), a.type(), anchors, (float) (u * a.width() + t * b.width()), (float) (u * a.height() + t * b.height()),
+                yaw, (float) (u * a.pitch() + t * b.pitch()), a.group(), rig);
     }
     private static float angleDelta(float a,float b) { return (float)(((b-a+180)%360+360)%360-180); }
     @Override public void setTimeRange(float start,float end) {
