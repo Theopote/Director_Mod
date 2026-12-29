@@ -338,6 +338,24 @@ class Phase210F4EffectEditingSafetyTest {
                 "World disconnect / client stop must clear effect clipboard");
     }
 
+    @Test
+    void effectTimingWindowFallsBackToPercentageWhenAnimationIsInstant() {
+        ClipAnimationConfig cfg = clip.getAnimationConfigForEditing();
+        cfg.setMode(com.director.core.container.AnimationMode.INSTANT);
+        assertEquals(0f, TimelineClipPropertyUi.resolveEffectWindowSeconds(cfg, clip.getLength()), 1e-6f);
+
+        EffectInstance inst = new EffectInstance(EffectType.DUST_BURST);
+        inst.setStartOffset(0.8f);
+        inst.setDuration(0.15f);
+        assertEquals("80%-95%", TimelineClipPropertyUi.formatEffectTimingSummary(inst, 0f));
+
+        cfg.setMode(com.director.core.container.AnimationMode.FALL_DOWN);
+        cfg.setDuration(0.5f);
+        float win = TimelineClipPropertyUi.resolveEffectWindowSeconds(cfg, clip.getLength());
+        assertEquals(0.5f, win, 1e-4f);
+        assertEquals("0.40-0.48s", TimelineClipPropertyUi.formatEffectTimingSummary(inst, win));
+    }
+
     // ==================== I18n Parity ====================
 
     @Test

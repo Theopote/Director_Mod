@@ -2253,9 +2253,7 @@ public class TimelineClipPropertyUi {
         } else {
             UITheme.subheading(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_CURRENT));
 
-            float animLen = config.isWholeContainer()
-                    ? Math.max(0.05f, Math.min(config.getDuration(), clip.getLength()))
-                    : Math.max(0.0001f, config.getMode() == AnimationMode.INSTANT ? 0f : config.getDuration());
+            float animLen = resolveEffectWindowSeconds(config, clip.getLength());
             float spx = ImGui.getStyle().getItemSpacing().x;
             float framePadX = ImGui.getStyle().getFramePadding().x;
             float chkBoxW = ImGui.getFrameHeight();
@@ -2273,9 +2271,7 @@ public class TimelineClipPropertyUi {
                 try {
                     float availW = ImGui.getContentRegionAvailX();
                     float rowRightX = ImGui.getCursorPosX() + availW;
-                    float startSec = inst.getStartOffset() * animLen;
-                    float durSec = inst.getDuration() > 0.0f ? inst.getDuration() * animLen : animLen;
-                    String timeSummary = String.format("%.2f-%.2fs", startSec, startSec + durSec);
+                    String timeSummary = formatEffectTimingSummary(inst, animLen);
                     String fullTitle = inst.getType().getDisplayName() + "  [" + timeSummary + "]";
                     float maxHeaderW = Math.max(UITheme.scaled(48f), availW - rightControlsW - spx * 2f - ImGui.getFrameHeight());
                     String displayTitle = ellipsizeHeader(fullTitle, maxHeaderW);
@@ -2481,6 +2477,39 @@ public class TimelineClipPropertyUi {
      * @param clip 时间片段
      * @return 是否修改了参数
      */
+    /**
+     * Resolves the positive per-block animation window in seconds, or {@code 0f} when the clip
+     * has no timed per-block window (e.g. {@link AnimationMode#INSTANT}), in which case the UI
+     * edits normalized {@code 0%..100%} offsets directly instead of collapsing into {@code 0.00s}.
+     */
+    static float resolveEffectWindowSeconds(ClipAnimationConfig cfg, float clipLength) {
+        if (cfg == null) {
+            return 0f;
+        }
+        if (cfg.isWholeContainer()) {
+            float len = Math.min(cfg.getDuration(), Math.max(0f, clipLength));
+            return len > 0.005f ? len : 0f;
+        }
+        if (cfg.getMode() == AnimationMode.INSTANT) {
+            return 0f;
+        }
+        float dur = cfg.getDuration();
+        return Float.isFinite(dur) && dur > 0.005f ? dur : 0f;
+    }
+
+    static String formatEffectTimingSummary(EffectInstance inst, float animLen) {
+        float startNorm = inst.getStartOffset();
+        float durNorm = inst.getDuration() > 0.0f ? inst.getDuration() : 1.0f;
+        if (animLen <= 0f) {
+            int startPct = Math.round(startNorm * 100f);
+            int endPct = Math.round(Math.min(1.0f, startNorm + durNorm) * 100f);
+            return String.format("%d%%-%d%%", startPct, endPct);
+        }
+        float startSec = startNorm * animLen;
+        float durSec = durNorm * animLen;
+        return String.format("%.2f-%.2fs", startSec, startSec + durSec);
+    }
+
     boolean renderSingleEffectTimingUI(EffectInstance inst, TimelineClip clip) {
         boolean modified = false;
 
@@ -2488,11 +2517,7 @@ public class TimelineClipPropertyUi {
 
         // ✅ 特效时间轴是“相对于单块动画窗口”的归一化（0..1），而不是相对于片段长度
         ClipAnimationConfig cfg = clip.getAnimationConfigForEditing();
-        float animLen = 0.0001f;
-        if (cfg != null) {
-            animLen = cfg.isWholeContainer() ? Math.max(0.05f, Math.min(cfg.getDuration(), clip.getLength()))
-                    : Math.max(0.0001f, cfg.getMode() == AnimationMode.INSTANT ? 0 : clip.getAnimationConfigForEditing().getDuration());
-        }
+        float animLen = resolveEffectWindowSeconds(cfg, clip.getLength());
 
         // 作用阶段
         EffectInstance.EffectPhase[] phases = EffectInstance.EffectPhase.values();
@@ -2558,37 +2583,66 @@ public class TimelineClipPropertyUi {
         float startNorm = inst.getStartOffset();
         float durNorm = inst.getDuration();
 
-        // 转换为实际秒数显示（相对于单块动画窗口）
-        float startSec = startNorm * animLen;
-        float durSec = durNorm > 0.0f ? durNorm * animLen : animLen;
+        if (animLen <= 0f) {
+            float[] startPct = { startNorm * 100f };
+            float[] durPct = { (durNorm > 0.0f ? durNorm : 1.0f) * 100f };
 
-        float[] startBuf = { startSec };
-        float[] durBuf = { durSec };
+            PropertyRow.field(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_START_SECONDS));
+            if (ImGui.dragFloat("##clip_effects_start_seconds", startPct, 0.5f, 0.0f, 100.0f, "%.0f%%",
+                    imgui.flag.ImGuiSliderFlags.AlwaysClamp)) {
+                inst.setStartOffset(Math.clamp(startPct[0], 0f, 100f) / 100f);
+                modified = true;
+            }
+            if (ImGui.isItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) {
+                ImGui.setTooltip(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_START_TOOLTIP));
+            }
 
-        PropertyRow.field(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_START_SECONDS));
-        if (ImGui.dragFloat("##clip_effects_start_seconds", startBuf, 0.02f, 0.0f, animLen, "%.2f")) {
-            startBuf[0] = Math.clamp(startBuf[0], 0f, animLen);
-            inst.setStartOffset(startBuf[0] / animLen);
-            modified = true;
-        }
-        if (ImGui.isItemHovered()) {
-            ImGui.setTooltip(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_START_TOOLTIP));
-        }
+            PropertyRow.field(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_DURATION_SECONDS));
+            if (ImGui.dragFloat("##clip_effects_duration_seconds", durPct, 0.5f, 0.0f, 100.0f, "%.0f%%",
+                    imgui.flag.ImGuiSliderFlags.AlwaysClamp)) {
+                inst.setDuration(Math.clamp(durPct[0], 0f, 100f) / 100f);
+                modified = true;
+            }
+            if (ImGui.isItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) {
+                ImGui.setTooltip(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_DURATION_TOOLTIP, 1.0f));
+            }
 
-        PropertyRow.field(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_DURATION_SECONDS));
-        if (ImGui.dragFloat("##clip_effects_duration_seconds", durBuf, 0.02f, 0.0f, animLen, "%.2f")) {
-            durBuf[0] = Math.clamp(durBuf[0], 0.0f, animLen);
-            inst.setDuration(durBuf[0] / animLen);
-            modified = true;
-        }
-        if (ImGui.isItemHovered()) {
-            ImGui.setTooltip(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_DURATION_TOOLTIP, animLen));
-        }
+            ImGui.textDisabled(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_WINDOW_HINT));
+        } else {
+            float startSec = startNorm * animLen;
+            float durSec = durNorm > 0.0f ? durNorm * animLen : animLen;
+            float dragSpeed = Math.max(0.002f, animLen * 0.005f);
+            String secFmt = animLen < 0.1f ? "%.3fs" : "%.2fs";
 
-        // ✅ 添加提示：说明特效时间窗口的概念
-        ImGui.textDisabled(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_WINDOW_HINT));
-        ImGui.textDisabled(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_WINDOW_SUMMARY,
-                animLen, startSec, startSec + durSec));
+            float[] startBuf = { startSec };
+            float[] durBuf = { durSec };
+
+            PropertyRow.field(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_START_SECONDS));
+            if (ImGui.dragFloat("##clip_effects_start_seconds", startBuf, dragSpeed, 0.0f, animLen, secFmt,
+                    imgui.flag.ImGuiSliderFlags.AlwaysClamp)) {
+                startBuf[0] = Math.clamp(startBuf[0], 0f, animLen);
+                inst.setStartOffset(startBuf[0] / animLen);
+                modified = true;
+            }
+            if (ImGui.isItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) {
+                ImGui.setTooltip(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_START_TOOLTIP));
+            }
+
+            PropertyRow.field(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_DURATION_SECONDS));
+            if (ImGui.dragFloat("##clip_effects_duration_seconds", durBuf, dragSpeed, 0.0f, animLen, secFmt,
+                    imgui.flag.ImGuiSliderFlags.AlwaysClamp)) {
+                durBuf[0] = Math.clamp(durBuf[0], 0f, animLen);
+                inst.setDuration(durBuf[0] / animLen);
+                modified = true;
+            }
+            if (ImGui.isItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) {
+                ImGui.setTooltip(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_DURATION_TOOLTIP, animLen));
+            }
+
+            ImGui.textDisabled(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_WINDOW_HINT));
+            ImGui.textDisabled(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_WINDOW_SUMMARY,
+                    animLen, startSec, startSec + durSec));
+        }
 
         // 简单的时间条预览 [====effect====]
         float previewWidth = ImGui.getContentRegionAvailX();
