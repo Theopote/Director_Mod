@@ -190,6 +190,14 @@ public class EntityClipKeyframe extends ClipKeyframe {
                 && entityType == that.entityType;
     }
 
+    void restoreFrom(EntityClipKeyframe source) {
+        if (source == null) return;
+        super.setTime(source.getTime());
+        super.setInterpolation(source.getInterpolation());
+        copyStateFrom(source);
+        touched();
+    }
+
     private void copyStateFrom(EntityClipKeyframe source) {
         channels = source.channels;
         position.set(source.position);

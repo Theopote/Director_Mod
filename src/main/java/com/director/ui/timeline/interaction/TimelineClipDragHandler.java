@@ -498,6 +498,8 @@ public final class TimelineClipDragHandler {
             light.restoreState(handle.lightState);
             com.director.lighting.PointLightRuntime.invalidateLogicCache();
             com.director.lighting.PointLightRuntime.update(model);
+        } else if (handle.gestureState != null && handle.clip instanceof com.director.timeline.model.entity.EntityTimelineClip) {
+            handle.clip.restoreStateFrom(handle.gestureState);
         }
         float originalStart = interactionManager.getDragStartValue();
         float originalEnd = interactionManager.getDragStartValue2();

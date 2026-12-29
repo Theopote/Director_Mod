@@ -193,16 +193,35 @@ public abstract class EntityClip implements TimelineSelectable, Comparable<Entit
         if (!Float.isFinite(startTime) || !Float.isFinite(endTime) || startTime < 0 || startTime > endTime) {
             throw new IllegalArgumentException("Clip time range must be finite, non-negative and ordered");
         }
-        float delta=startTime-this.startTime;
-        boolean translated=Math.abs((endTime-startTime)-(this.endTime-this.startTime))<1e-4f;
-        if(translated && delta!=0f) for(var key:keyframes)key.setTime(key.getTime()+delta);
-        boolean timingChanged=Float.compare(this.startTime,startTime)!=0 || Float.compare(this.endTime,endTime)!=0;
+        float oldStart = this.startTime;
+        float oldEnd = this.endTime;
+        float oldLen = oldEnd - oldStart;
+        float newLen = endTime - startTime;
+        float delta = startTime - oldStart;
+        boolean translated = Math.abs(newLen - oldLen) < 1e-4f;
+        boolean keyframesChanged = false;
+        if (!keyframes.isEmpty()) {
+            if (translated && delta != 0f) {
+                for (var key : keyframes) key.setTime(key.getTime() + delta);
+                keyframesChanged = true;
+            } else if (!translated && oldLen > 1e-6f && newLen > 1e-6f) {
+                // Proportionally rescale clip keyframes to stay inside [startTime, endTime]
+                for (var key : keyframes) {
+                    float ratio = (key.getTime() - oldStart) / oldLen;
+                    float mapped = startTime + ratio * newLen;
+                    key.setTime(Math.max(startTime, Math.min(endTime, mapped)));
+                }
+                keyframes.sort(Comparator.comparing(EntityClipKeyframe::getTime));
+                keyframesChanged = true;
+            }
+        }
+        boolean timingChanged = Float.compare(this.startTime, startTime) != 0 || Float.compare(this.endTime, endTime) != 0;
         this.startTime = startTime;
         this.endTime = endTime;
-        if(timingChanged) for(var track:owningTracks) track.clipTimingChanged(this);
+        if (timingChanged) for (var track : owningTracks) track.clipTimingChanged(this);
         syncTimelineClip();
-        if(translated && delta!=0f)syncKeyframesToTimelineClip();
-        if(timingChanged || (translated && delta!=0f)) samplingChanged();
+        if (keyframesChanged) syncKeyframesToTimelineClip();
+        if (timingChanged || keyframesChanged) samplingChanged();
     }
 
     /**
@@ -315,6 +334,31 @@ public abstract class EntityClip implements TimelineSelectable, Comparable<Entit
         keyframes.sort(Comparator.comparing(EntityClipKeyframe::getTime));
         
         // 同步到 TimelineClip
+        syncKeyframesToTimelineClip();
+        samplingChanged();
+    }
+
+    /** Replaces all keyframes from a snapshot, preserving existing keyframe object identity by UUID. */
+    void replaceKeyframes(List<EntityClipKeyframe> nextKeys) {
+        java.util.Map<UUID, EntityClipKeyframe> existingById = new java.util.HashMap<>();
+        for (var k : keyframes) existingById.put(k.getId(), k);
+        keyframes.clear();
+        if (nextKeys != null) {
+            for (var k : nextKeys) {
+                if (k == null || !Float.isFinite(k.getTime())) continue;
+                EntityClipKeyframe reused = existingById.get(k.getId());
+                if (reused != null) {
+                    reused.restoreFrom(k);
+                    reused.bindSamplingTouch(this::samplingChanged);
+                    keyframes.add(reused);
+                } else {
+                    var copy = (EntityClipKeyframe) k.snapshot();
+                    copy.bindSamplingTouch(this::samplingChanged);
+                    keyframes.add(copy);
+                }
+            }
+            keyframes.sort(Comparator.comparing(EntityClipKeyframe::getTime));
+        }
         syncKeyframesToTimelineClip();
         samplingChanged();
     }

@@ -51,7 +51,11 @@ public class EntityTimelineClip extends TimelineClip {
         if(trim) entityClip.restoreSourceRange(source.getStartTime(),source.getEndTime(),offset,length);
         else entityClip.setTimeRange(source.getStartTime(),source.getEndTime());
         entityClip.setName(source.getLabel());
-        syncKeyframesFromEntityClip(entityClip);
+        if (source instanceof EntityTimelineClip other) {
+            entityClip.replaceKeyframes(other.entityClip.getKeyframes());
+        } else {
+            syncKeyframesFromEntityClip(entityClip);
+        }
     }
 
     public void trimTimeRange(float start,float end) { entityClip.trimTimeRange(start,end); }
@@ -137,6 +141,7 @@ public class EntityTimelineClip extends TimelineClip {
         } finally {
             syncingToEntity = false;
         }
+        syncKeyframesFromEntityClip(entityClip);
     }
 
     @Override public void addKeyframe(float time) {

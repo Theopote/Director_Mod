@@ -36,11 +36,11 @@ class ActorAnimationCapabilitiesTest {
         var look=new EntityLookAtClip("Look",1,3);spawn.addLookTarget(look);
         var key=new EntityClipKeyframe(2);key.setRotation(20,0,0);spawn.addKeyframe(key);
         var command=new ResizeClipCommand(model,spawn.getTimelineClip(),0,4,1,4);
-        command.execute();assertEquals(1,spawn.getSourceOffset());assertEquals(1,look.getStartTime());assertEquals(2,key.getTime());
+        command.execute();assertEquals(1,spawn.getSourceOffset());assertEquals(1,look.getStartTime());assertEquals(2.5f,key.getTime(),1e-4f);
         assertEquals(2,new EntityClipSampler(track).sampleSnapshot(2).animationLocalTime);
         assertEquals(List.of(3f),AnimationEventClock.times(track,spawn.getBoneAnimation(),event,1,4));
-        command.undo();assertEquals(0,spawn.getSourceOffset());assertEquals(0,spawn.getStartTime());assertEquals(1,look.getStartTime());
-        command.execute();assertEquals(1,spawn.getSourceOffset());assertEquals(1,spawn.getStartTime());assertEquals(1,look.getStartTime());
+        command.undo();assertEquals(0,spawn.getSourceOffset());assertEquals(0,spawn.getStartTime());assertEquals(1,look.getStartTime());assertEquals(2f,key.getTime(),1e-4f);
+        command.execute();assertEquals(1,spawn.getSourceOffset());assertEquals(1,spawn.getStartTime());assertEquals(1,look.getStartTime());assertEquals(2.5f,key.getTime(),1e-4f);
         spawn.setTimeRange(3,6);assertEquals(1,spawn.getSourceOffset());assertEquals(2,spawn.sourceTime(4));
         assertEquals(3,look.getStartTime());
     }
