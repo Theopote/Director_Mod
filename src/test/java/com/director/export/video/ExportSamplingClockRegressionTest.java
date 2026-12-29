@@ -90,9 +90,9 @@ class ExportSamplingClockRegressionTest {
         TimelinePlaybackSampler.setBoundPlayheadDriveObserver((ctx, time) -> {
             seenContext.set(ctx);
             seenTime.set(time);
-            assertSame(TimelineSamplingContext.EXPORT, TimelineSamplingContext.current());
+            assertSame(TimelineSamplingContext.EXPORT_SEQUENCE, TimelineSamplingContext.current());
             assertFalse(ctx.allowsLiveAudio());
-            assertFalse(ctx.allowsParticles());
+            assertTrue(ctx.allowsParticles());
             assertFalse(ctx.allowsWorldMutation());
         });
 

@@ -82,6 +82,15 @@ public final class VideoRenderPipeline {
     private final OffscreenVideoRenderer offscreen = new OffscreenVideoRenderer();
     private CaptureRequest activeWorldRequest;
     private final ExportPlayerCamera playerCamera = new ExportPlayerCamera();
+    private long lastExportParticleTick = Long.MIN_VALUE;
+    private float lastExportEffectTime = Float.NaN;
+
+    /** Resets deterministic particle stepping state at export session start/end. */
+    public void resetExportParticleState() {
+        lastExportParticleTick = Long.MIN_VALUE;
+        lastExportEffectTime = Float.NaN;
+        com.director.timeline.playback.block.TimelineClipBlockController.getInstance().resetExportEffectCursors();
+    }
     public void restorePlayerCamera(com.director.timeline.playback.camera.CameraSample sample) { playerCamera.restore(sample); }
     public com.director.timeline.playback.camera.CameraSample savedPlayerCamera() { return playerCamera.sample(); }
 
@@ -240,12 +249,36 @@ public final class VideoRenderPipeline {
      * {@code requestedTime} may be clamped; camera and world both receive the effective clock.
      */
     void prepareExportFrame(float requestedTime, VideoExportSettings settings) {
-        try (var ignored = TimelineSamplingContext.open(TimelineSamplingContext.EXPORT)) {
+        boolean sequence = settings != null && settings.format != VideoExportSettings.FORMAT_PNG_STILL;
+        TimelineSamplingContext ctx = sequence ? TimelineSamplingContext.EXPORT_SEQUENCE : TimelineSamplingContext.EXPORT;
+        try (var ignored = TimelineSamplingContext.open(ctx)) {
             float effectiveTime = TimelinePlaybackSampler.bindPlayheadOrThrow(requestedTime);
             com.director.core.animation.effect.BlockParticleBudget.setExportFrame(effectiveTime, false);
+            if (sequence) {
+                stepExportParticles(effectiveTime);
+            }
             applyCamera(effectiveTime, settings);
             TimelinePlaybackSampler.driveWorldAtBoundPlayhead();
         }
+    }
+
+    private void stepExportParticles(float effectiveTime) {
+        if (!Float.isFinite(effectiveTime)) return;
+        if (!Float.isNaN(lastExportEffectTime) && effectiveTime <= lastExportEffectTime + 1e-5f) {
+            return;
+        }
+        MinecraftClient client = MinecraftClient.getInstance();
+        long simTick = (long) Math.floor((double) effectiveTime * 20.0d);
+        if (lastExportParticleTick != Long.MIN_VALUE && simTick > lastExportParticleTick
+                && client != null && client.world != null && client.particleManager != null) {
+            int deltaTicks = (int) Math.min(20L, simTick - lastExportParticleTick);
+            for (int i = 0; i < deltaTicks; i++) {
+                client.particleManager.tick();
+                com.director.core.animation.WholeContainerImpactRingPlayer.tickForExport(client);
+            }
+        }
+        lastExportParticleTick = simTick;
+        lastExportEffectTime = effectiveTime;
     }
 
     /**

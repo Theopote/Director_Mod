@@ -841,6 +841,8 @@ public class TimelineClipBlockController {
         wholeEffectCursor.reset();
         resetPerBlockEffects();
         com.director.core.animation.WholeContainerImpactRingPlayer.clear();
+        com.director.core.animation.WholeContainerCinematicBurstPlayer.clear();
+        com.director.core.animation.WholeContainerDebrisRenderer.clearAll();
         if (observedModel != null) {
             observedModel.removeModelChangeListener(modelChangeListener);
             observedModel = null;
@@ -890,6 +892,16 @@ public class TimelineClipBlockController {
     }
 
     /** 强制下一帧重算（片段绑定/拖放后调用）。 */
+    public void resetExportEffectCursors() {
+        wholeEffectCursor.reset();
+        resetPerBlockEffects();
+        lastPerBlockEffectTime = Float.NaN;
+        perBlockEffectsPlaying = false;
+        effectsStepFrom = Float.NaN;
+        com.director.core.animation.WholeContainerImpactRingPlayer.clear();
+        com.director.core.animation.WholeContainerCinematicBurstPlayer.clear();
+    }
+
     public void invalidateState() {
         timelineRevision++;
         lastHandledRevision = -1L;
@@ -1099,6 +1111,7 @@ public class TimelineClipBlockController {
             wholeEffectCursor.reset();
             resetPerBlockEffects();
             com.director.core.animation.WholeContainerImpactRingPlayer.clear();
+            com.director.core.animation.WholeContainerCinematicBurstPlayer.clear();
         }
         observedModel = model;
         if (observedModel != null) {
@@ -1137,6 +1150,7 @@ public class TimelineClipBlockController {
                 wholeEffectCursor.reset();
                 resetPerBlockEffects();
                 com.director.core.animation.WholeContainerImpactRingPlayer.clear();
+                com.director.core.animation.WholeContainerCinematicBurstPlayer.clear();
             }
             if (LOGGER.isTraceEnabled()) {
                 LOGGER.trace("[TimelineClipBlockController] timelineModel 为空，跳过更新");
@@ -1150,15 +1164,22 @@ public class TimelineClipBlockController {
         long sectionRevision = sectionChanges.revision();
 
         final boolean preview = TimelineSamplingContext.current().isPreview();
+        final boolean exportSequence = !preview && TimelineSamplingContext.current().allowsParticles();
+        com.director.core.animation.WholeContainerDebrisRenderer.clearAll();
         final boolean forceStructureRefresh = preview && previewResyncPending;
         float currentTime = activeModel.getCurrentTime();
-        boolean playing = preview && activeModel.isPlaying();
+        boolean playing = (preview && activeModel.isPlaying()) || exportSequence;
         boolean scrubbing = preview && activeModel.isScrubbing();
         boolean effectsFrame = false;
-        if (preview) {
+        if (preview || exportSequence) {
             wholeEffectCursor.beginFrame(currentTime, playing, scrubbing, windows);
-            if (wholeEffectCursor.shouldClearEffects(scrubbing))
+            if (wholeEffectCursor.shouldClearEffects(scrubbing)) {
                 com.director.core.animation.WholeContainerImpactRingPlayer.clear();
+                com.director.core.animation.WholeContainerCinematicBurstPlayer.clear();
+            } else {
+                com.director.core.animation.WholeContainerCinematicBurstPlayer.update(
+                        MinecraftClient.getInstance(), currentTime);
+            }
             // Stateless poses can seek freely; particle gates belong to one forward playback run.
             // A pause or loop clears the stored sample. Keep a parked time that is still
             // behind the playhead; after a rewind the anchor is this frame, not the future time.
@@ -2122,10 +2143,28 @@ public class TimelineClipBlockController {
                 || (clip.getParentTrack().isVisible() && !clip.getParentTrack().isMuted());
         var frame = com.director.core.animation.WholeContainerAnimation.sample(
                 config, clip.getStartTime(), clip.getEndTime(), enabled ? time : clip.getStartTime() - 1, exit);
-        if (TimelineSamplingContext.current().isPreview() && enabled && opacity > 0 && config.getWholeContainer().isDustEnabled()
-                && wholeEffectCursor.crosses(com.director.core.animation.WholeContainerDust.eventTime(
-                        config, clip.getStartTime(), clip.getEndTime(), exit))) {
-            emitWholeContainerDust(container, config);
+        float eventTime = com.director.core.animation.WholeContainerDust.eventTime(
+                config, clip.getStartTime(), clip.getEndTime(), exit);
+        if (TimelineSamplingContext.current().allowsParticles() && enabled && opacity > 0 && config.getWholeContainer().isDustEnabled()
+                && wholeEffectCursor.crosses(eventTime)) {
+            emitWholeContainerDust(container, config, time);
+        }
+        if (enabled && opacity > 0 && config.getWholeContainer().isDustEnabled()
+                && config.getWholeContainer().isDebris3dEnabled()) {
+            var shardPoses = com.director.core.animation.WholeContainerVoxelDebris.sample(
+                    getCachedContainerBlocks(container), config.getWholeContainer(),
+                    container.getId().hashCode(), eventTime, time);
+            if (!shardPoses.isEmpty()) {
+                List<com.director.core.animation.WholeContainerDebrisRenderer.RenderShard> renderShards =
+                        new ArrayList<>(shardPoses.size());
+                for (var sp : shardPoses) {
+                    BlockState s = resolveBlockStateForRender(container, sp.sourcePos());
+                    if (s != null && !s.isAir()) {
+                        renderShards.add(new com.director.core.animation.WholeContainerDebrisRenderer.RenderShard(sp, s));
+                    }
+                }
+                com.director.core.animation.WholeContainerDebrisRenderer.addShards(container.getLevelKey(), renderShards);
+            }
         }
         var pivot = com.director.core.animation.WholeContainerAnimation.pivot(
                 container.getBoundingBox(), config.getWholeContainer());
@@ -2219,17 +2258,28 @@ public class TimelineClipBlockController {
         }
     }
 
-    private void emitWholeContainerDust(Container container, ClipAnimationConfig config) {
+    private void emitWholeContainerDust(Container container, ClipAnimationConfig config, float currentTime) {
         MinecraftClient client = MinecraftClient.getInstance();
         if (client == null || client.world == null || client.particleManager == null) return;
-        if (config.getWholeContainer().getDustPreset()
-                == com.director.core.animation.WholeContainerAnimationConfig.DustPreset.SHOCKWAVE) {
+        var dustPreset = config.getWholeContainer().getDustPreset();
+        if (com.director.core.animation.WholeContainerCinematicBurst.isCinematicPreset(dustPreset)) {
+            com.director.core.animation.WholeContainerCinematicBurstPlayer.play(
+                    client,
+                    getCachedContainerBlocks(container),
+                    config.getWholeContainer(),
+                    container.getId().hashCode(),
+                    currentTime,
+                    pos -> resolveBlockStateForRender(container, pos));
+            return;
+        }
+        if (dustPreset == com.director.core.animation.WholeContainerAnimationConfig.DustPreset.SHOCKWAVE) {
             com.director.core.animation.WholeContainerImpactRingPlayer.play(client,
                     getCachedContainerBlocks(container), config.getWholeContainer(), container.getId().hashCode());
             return;
         }
         var particles = com.director.core.animation.WholeContainerDust.sample(
                 getCachedContainerBlocks(container), config.getWholeContainer(), container.getId().hashCode());
+        float durationScale = Math.clamp(config.getWholeContainer().getEffectDuration() / 1.5f, 0.35f, 3.0f);
         int index = 0;
         for (var particle : particles) {
             // Every branch emits one primary particle; impact dust alone adds a second.
@@ -2245,28 +2295,67 @@ public class TimelineClipBlockController {
                             source, particle.source());
                     debris.setVelocity(particle.vx(), particle.vy(), particle.vz());
                     debris.scale(0.45f + (float) variant * 0.55f);
-                    debris.setMaxAge(20 + (int) (variant * 20));
+                    debris.setMaxAge(Math.max(8, Math.round((20 + (int) (variant * 20)) * durationScale)));
                     client.particleManager.addParticle(debris);
                 } else {
                     var smoke = client.particleManager.addParticle(net.minecraft.particle.ParticleTypes.POOF,
                             particle.x(), particle.y(), particle.z(), particle.vx() * 0.4,
                             particle.vy() * 0.4, particle.vz() * 0.4);
-                    if (smoke != null) smoke.scale(0.4f);
+                    if (smoke != null) {
+                        smoke.scale(0.4f);
+                        smoke.setMaxAge(Math.max(8, Math.round(24 * durationScale)));
+                    }
                 }
                 continue;
             }
             BlockState state = resolveBlockStateForRender(container, particle.source());
-            net.minecraft.particle.ParticleEffect effect = state != null && !state.isAir()
-                    ? new net.minecraft.particle.BlockStateParticleEffect(net.minecraft.particle.ParticleTypes.BLOCK, state)
-                    : net.minecraft.particle.ParticleTypes.POOF;
-            // Visible smoke remains readable even with dark block textures.
-            client.particleManager.addParticle(net.minecraft.particle.ParticleTypes.POOF,
-                    particle.x(), particle.y(), particle.z(), particle.vx(), particle.vy(), particle.vz());
-            if (config.getWholeContainer().getDustPreset()
-                    != com.director.core.animation.WholeContainerAnimationConfig.DustPreset.IMPACT_DUST) continue;
+            boolean isImpact = config.getWholeContainer().getDustPreset()
+                    == com.director.core.animation.WholeContainerAnimationConfig.DustPreset.IMPACT_DUST;
+            float intensityBoost = 0.78f + 0.20f * Math.min(5.0f, config.getWholeContainer().getDustIntensity());
+            if (!isImpact) {
+                // SOFT_DUST: gentle, translucent, airy mist
+                var softSmoke = client.particleManager.addParticle(net.minecraft.particle.ParticleTypes.POOF,
+                        particle.x(), particle.y(), particle.z(),
+                        particle.vx() * 0.65, particle.vy() * 0.75, particle.vz() * 0.65);
+                if (softSmoke != null) {
+                    softSmoke.scale(0.80f * intensityBoost);
+                    softSmoke.setMaxAge(Math.max(10, Math.round(24 * durationScale)));
+                    if (softSmoke instanceof com.director.mixin.BillboardParticleAccessor alpha) {
+                        alpha.director$setAlpha(0.65f);
+                    }
+                }
+                continue;
+            }
+            // IMPACT_DUST: heavy outward warm dust plume + high-arcing chunky block debris
+            var heavySmoke = client.particleManager.addParticle(net.minecraft.particle.ParticleTypes.POOF,
+                    particle.x(), particle.y() + 0.1, particle.z(),
+                    particle.vx() * 1.35, particle.vy() * 1.15, particle.vz() * 1.35);
+            if (heavySmoke != null) {
+                heavySmoke.scale(1.65f * intensityBoost);
+                heavySmoke.setMaxAge(Math.max(14, Math.round(34 * durationScale)));
+                if (heavySmoke instanceof net.minecraft.client.particle.BillboardParticle bp) {
+                    bp.setColor(0.82f, 0.78f, 0.72f);
+                }
+            }
             if (!com.director.core.animation.effect.BlockParticleBudget.acquire(client.world)) break;
-            client.particleManager.addParticle(effect, particle.x(), particle.y(), particle.z(),
-                    particle.vx(), particle.vy(), particle.vz());
+            if (state != null && !state.isAir() && state.hasBlockBreakParticles()) {
+                var chunk = new net.minecraft.client.particle.BlockDustParticle(client.world,
+                        particle.x(), particle.y() + 0.15, particle.z(),
+                        particle.vx() * 1.6, 0.20 + particle.vy() * 2.0, particle.vz() * 1.6,
+                        state, particle.source());
+                chunk.setVelocity(particle.vx() * 1.6, 0.20 + particle.vy() * 2.0, particle.vz() * 1.6);
+                chunk.scale(1.25f * intensityBoost);
+                chunk.setMaxAge(Math.max(14, Math.round(32 * durationScale)));
+                client.particleManager.addParticle(chunk);
+            } else {
+                var extra = client.particleManager.addParticle(net.minecraft.particle.ParticleTypes.POOF,
+                        particle.x(), particle.y() + 0.15, particle.z(),
+                        particle.vx() * 1.5, 0.15 + particle.vy() * 1.4, particle.vz() * 1.5);
+                if (extra != null) {
+                    extra.scale(1.35f * intensityBoost);
+                    extra.setMaxAge(Math.max(12, Math.round(30 * durationScale)));
+                }
+            }
         }
     }
 

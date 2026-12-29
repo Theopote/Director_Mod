@@ -8,8 +8,8 @@ import java.util.Random;
 
 /** Sequential, decaying horizontal particle ring outside the bottom footprint, moving radially outwards. */
 public final class WholeContainerImpactRing {
-    public static final int WAVE_INTERVAL_TICKS = 5;
-    public static final int WAVE_LIFETIME_TICKS = 28;
+    public static final int WAVE_INTERVAL_TICKS = 8;
+    public static final int WAVE_LIFETIME_TICKS = 34;
     public record Wave(int delayTicks, float strength, List<WholeContainerDust.Particle> particles) {}
     private WholeContainerImpactRing() {}
 
@@ -53,20 +53,24 @@ public final class WholeContainerImpactRing {
         double centerZ = (minZ + (double) maxZ + 1) / 2;
         double halfWidth = (maxX - (double) minX + 1) / 2;
         double halfDepth = (maxZ - (double) minZ + 1) / 2;
-        // Outside the circumscribed bottom rectangle even for hollow or disconnected shapes.
-        double radius = Math.hypot(halfWidth, halfDepth) + 0.25 + settings.getDustSpread();
+        // Adaptive bounding-box ellipse scaled by shockwaveStartScale (1.0x hugs perimeter walls;
+        // squares stay circular while rectangular buildings avoid huge gaps on their narrow sides).
+        // dustSpread is cleanly decoupled to control outward expansion speed/travel only.
+        double startScale = settings.getShockwaveStartScale();
+        double rx = Math.max(0.15, (halfWidth + 0.25) * startScale);
+        double rz = Math.max(0.15, (halfDepth + 0.25) * startScale);
         int count = requestedCount > 0 ? requestedCount
-                : Math.min(WholeContainerDust.MAX_PARTICLES, Math.max(8,
-                (int) (32 * Math.sqrt(footprint.size()) * settings.getDustIntensity())));
+                : Math.min(WholeContainerDust.MAX_PARTICLES, Math.max(12,
+                (int) Math.round(14.0 * Math.sqrt(footprint.size()) * settings.getDustIntensity())));
         double phase = new Random(seed).nextDouble() * Math.PI * 2;
-        double speed = 0.2 + settings.getDustSpread() * 0.1;
+        double speed = 0.24 + settings.getDustSpread() * 0.16;
         var particles = new ArrayList<WholeContainerDust.Particle>(count);
         for (int i = 0; i < count; i++) {
             double angle = phase + i * Math.PI * 2 / count;
-            double dx = Math.cos(angle), dz = Math.sin(angle);
+            double cos = Math.cos(angle), sin = Math.sin(angle);
             particles.add(new WholeContainerDust.Particle(footprint.getFirst(),
-                    centerX + dx * radius, bottom + 0.15, centerZ + dz * radius,
-                    dx * speed, 0, dz * speed));
+                    centerX + cos * rx, bottom + 0.15, centerZ + sin * rz,
+                    cos * speed, 0, sin * speed));
         }
         return List.copyOf(particles);
     }

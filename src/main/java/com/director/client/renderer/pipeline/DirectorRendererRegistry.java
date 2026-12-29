@@ -673,6 +673,9 @@ public final class DirectorRendererRegistry {
         if (world == null) {
             return;
         }
+        if (filter == BlockAnimationRenderer.RenderPassFilter.OPAQUE_ONLY) {
+            com.director.core.animation.WholeContainerDebrisRenderer.render(world, matrices, consumers);
+        }
         BlockVisualStateManager manager = BlockVisualStateManager.getInstance();
         var entries = manager.getRenderEntries(world.getRegistryKey());
         if (entries == null || entries.isEmpty()) {

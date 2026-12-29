@@ -15,16 +15,20 @@ public final class TimelineSamplingContext {
         HEADLESS
     }
 
-    public static final TimelineSamplingContext PREVIEW = new TimelineSamplingContext(Mode.PREVIEW);
-    public static final TimelineSamplingContext EXPORT = new TimelineSamplingContext(Mode.EXPORT);
-    public static final TimelineSamplingContext HEADLESS = new TimelineSamplingContext(Mode.HEADLESS);
+    public static final TimelineSamplingContext PREVIEW = new TimelineSamplingContext(Mode.PREVIEW, true);
+    public static final TimelineSamplingContext EXPORT = new TimelineSamplingContext(Mode.EXPORT, false);
+    /** Multi-frame video export sequence: strict export semantics with deterministic particle stepping. */
+    public static final TimelineSamplingContext EXPORT_SEQUENCE = new TimelineSamplingContext(Mode.EXPORT, true);
+    public static final TimelineSamplingContext HEADLESS = new TimelineSamplingContext(Mode.HEADLESS, false);
 
     private static final ThreadLocal<TimelineSamplingContext> CURRENT = new ThreadLocal<>();
 
     private final Mode mode;
+    private final boolean particlesAllowed;
 
-    private TimelineSamplingContext(Mode mode) {
+    private TimelineSamplingContext(Mode mode, boolean particlesAllowed) {
         this.mode = Objects.requireNonNull(mode, "mode");
+        this.particlesAllowed = particlesAllowed;
     }
 
     public Mode mode() {
@@ -41,7 +45,7 @@ public final class TimelineSamplingContext {
     }
 
     public boolean allowsParticles() {
-        return isPreview();
+        return particlesAllowed;
     }
 
     public boolean allowsLiveAudio() {

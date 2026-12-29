@@ -19,13 +19,15 @@ class WholeContainerImpactRingTest {
         var s = settings();
         var particles = WholeContainerDust.sample(blocks, s, 42);
         double centerX = 0, centerZ = 0;
-        double radius = Math.hypot(2, 1) + 0.25 + s.getDustSpread();
+        double rx = (2.0 + 0.25) * s.getShockwaveStartScale();
+        double rz = (1.0 + 0.25) * s.getShockwaveStartScale();
         double sumX = 0, sumZ = 0, sumVx = 0, sumVz = 0;
         for (var p : particles) {
             assertEquals(3.15, p.y(), 0.000001);
             assertEquals(0, p.vy());
             double dx = p.x() - centerX, dz = p.z() - centerZ;
-            assertEquals(radius, Math.hypot(dx, dz), 0.000001);
+            // Lies on adaptive bounding-box ellipse (dx/rx)^2 + (dz/rz)^2 == 1
+            assertEquals(1.0, (dx / rx) * (dx / rx) + (dz / rz) * (dz / rz), 0.00001);
             assertTrue(dx * p.vx() + dz * p.vz() > 0);
             sumX += p.x(); sumZ += p.z(); sumVx += p.vx(); sumVz += p.vz();
         }
@@ -33,21 +35,36 @@ class WholeContainerImpactRingTest {
         assertEquals(0, sumZ / particles.size(), 0.000001);
         assertEquals(0, sumVx, 0.000001); assertEquals(0, sumVz, 0.000001);
     }
-    @Test void ringStaysOutsideSolidHollowAndDisconnectedBottomShapes() {
-        var solid = new ArrayList<BlockPos>();
-        for (int x = -3; x < 4; x++) for (int z = -2; z < 3; z++) solid.add(new BlockPos(x, -10, z));
-        var hollow = solid.stream().filter(p -> Math.abs(p.getX()) == 3 || Math.abs(p.getZ()) == 2).toList();
-        for (var shape : List.of(solid, hollow, List.of(new BlockPos(-10, -10, 0), new BlockPos(10, -10, 0)))) {
-            var s = settings(); s.setDustSpread(0);
-            for (var p : WholeContainerDust.sample(shape, s, 42))
-                assertFalse(shape.contains(BlockPos.ofFloored(p.x(), p.y(), p.z())));
-        }
+    @Test void ringAdaptsToRectangularFootprintAndStartScaleControlsInitialRadiusIndependentlyOfSpread() {
+        // 30x6 rectangular building footprint
+        var rect = List.of(new BlockPos(-15, 0, -3), new BlockPos(14, 0, 2));
+        var s = settings();
+        s.setShockwaveStartScale(1.0f);
+        s.setDustSpread(0.5f);
+        var narrowSpread = WholeContainerDust.sample(rect, s, 42);
+        double maxAbsX1 = narrowSpread.stream().mapToDouble(p -> Math.abs(p.x())).max().orElse(0);
+        double maxAbsZ1 = narrowSpread.stream().mapToDouble(p -> Math.abs(p.z())).max().orElse(0);
+        assertTrue(maxAbsX1 > 14.0 && maxAbsX1 < 16.0);
+        assertTrue(maxAbsZ1 > 2.5 && maxAbsZ1 < 4.0, "Short side must hug narrow wall without circular bloat");
+
+        // Changing dustSpread increases expansion speed WITHOUT pushing starting ring away from walls
+        s.setDustSpread(4.0f);
+        var wideSpread = WholeContainerDust.sample(rect, s, 42);
+        assertEquals(narrowSpread.getFirst().x(), wideSpread.getFirst().x(), 1e-6);
+        assertTrue(Math.hypot(wideSpread.getFirst().vx(), wideSpread.getFirst().vz())
+                > Math.hypot(narrowSpread.getFirst().vx(), narrowSpread.getFirst().vz()));
+
+        // Changing shockwaveStartScale scales initial radius proportionally
+        s.setShockwaveStartScale(0.30f);
+        var innerRing = WholeContainerDust.sample(rect, s, 42);
+        double innerMaxX = innerRing.stream().mapToDouble(p -> Math.abs(p.x())).max().orElse(0);
+        assertTrue(innerMaxX < maxAbsX1 * 0.35);
     }
-    @Test void spreadControlsRadiusAndExpansionAndIntensityControlsBoundedCount() {
+    @Test void spreadControlsExpansionAndIntensityControlsBoundedCount() {
         var blocks = List.of(BlockPos.ORIGIN);
-        var s = settings(); s.setDustSpread(0); s.setDustIntensity(0.5f);
+        var s = settings(); s.setDustSpread(0); s.setDustIntensity(0.5f); s.setShockwaveStartScale(0.5f);
         var small = WholeContainerDust.sample(blocks, s, 42);
-        s.setDustSpread(5); s.setDustIntensity(5);
+        s.setDustSpread(5); s.setDustIntensity(5); s.setShockwaveStartScale(2.0f);
         var big = WholeContainerDust.sample(blocks, s, 42);
         assertTrue(big.size() > small.size());
         assertTrue(Math.hypot(big.getFirst().vx(), big.getFirst().vz())
@@ -129,17 +146,22 @@ class WholeContainerImpactRingTest {
         var gson = new Gson();
         var legacy = gson.fromJson("{}", WholeContainerAnimationConfig.class);
         assertEquals(3, legacy.getShockwaveCount()); assertEquals(0.35f, legacy.getShockwaveDecay());
+        assertEquals(1.0f, legacy.getShockwaveStartScale());
         var c = ClipAnimationConfig.defaultConfig(); var s = c.getWholeContainer();
         s.setDustPreset(WholeContainerAnimationConfig.DustPreset.SHOCKWAVE);
-        s.setShockwaveCount(5); s.setShockwaveDecay(0.2f);
+        s.setShockwaveCount(5); s.setShockwaveDecay(0.2f); s.setShockwaveStartScale(1.6f);
         var loaded = gson.fromJson(gson.toJson(c), ClipAnimationConfig.class);
         assertEquals(5, loaded.getWholeContainer().getShockwaveCount());
         assertEquals(0.2f, loaded.getWholeContainer().getShockwaveDecay());
+        assertEquals(1.6f, loaded.getWholeContainer().getShockwaveStartScale());
         assertEquals(5, c.copy().getWholeContainer().getShockwaveCount());
+        assertEquals(1.6f, c.copy().getWholeContainer().getShockwaveStartScale());
         WholeContainerAnimationPresets.apply(c, WholeContainerAnimationPresets.Preset.ELASTIC_GROW, null);
         assertEquals(5, c.getWholeContainer().getShockwaveCount());
         assertEquals(0.2f, c.getWholeContainer().getShockwaveDecay());
-        s.setShockwaveCount(99); s.setShockwaveDecay(Float.NaN);
+        assertEquals(1.6f, c.getWholeContainer().getShockwaveStartScale());
+        s.setShockwaveCount(99); s.setShockwaveDecay(Float.NaN); s.setShockwaveStartScale(99f);
         assertEquals(6, s.getShockwaveCount()); assertEquals(0.35f, s.getShockwaveDecay());
+        assertEquals(2.5f, s.getShockwaveStartScale());
     }
 }

@@ -10,7 +10,17 @@ public final class WholeContainerAnimationConfig implements Serializable {
     public enum Effect { SCALE, FLY, ROTATE, TRANSFORM, FADE, INSTANT }
     public enum FlightPath { STRAIGHT, ARC }
     public enum Pivot { CENTER, BOTTOM_CENTER, CUSTOM }
-    public enum DustPreset { NONE, SOFT_DUST, IMPACT_DUST, SHOCKWAVE, DEBRIS_CLOUD }
+    public enum DustPreset {
+        NONE,
+        SOFT_DUST,
+        IMPACT_DUST,
+        SHOCKWAVE,
+        DEBRIS_CLOUD,
+        ROLLING_SMOKE,
+        COLOSSAL_IMPACT,
+        ENERGY_SURGE
+    }
+    public enum EffectTrigger { AUTO, START, END, CUSTOM }
     public enum Motion { NONE, ELASTIC, BOUNCE }
 
     private FlightPath flightPath;
@@ -28,6 +38,12 @@ public final class WholeContainerAnimationConfig implements Serializable {
     private Float dustSpread;
     private Integer shockwaveCount;
     private Float shockwaveDecay;
+    private Float shockwaveStartScale;
+    private EffectTrigger effectTrigger;
+    private Float effectTriggerProgress;
+    private Float effectTimeOffset;
+    private Float effectDuration;
+    private Boolean debris3dEnabled;
 
     private Effect effect = Effect.SCALE;
     private Pivot pivot = Pivot.BOTTOM_CENTER;
@@ -100,19 +116,52 @@ public final class WholeContainerAnimationConfig implements Serializable {
         dustPreset = value != null ? value : DustPreset.NONE;
         dustEnabled = dustPreset != DustPreset.NONE;
         if (dustEnabled) {
-            setDustIntensity(dustPreset == DustPreset.IMPACT_DUST || dustPreset == DustPreset.DEBRIS_CLOUD ? 2.5f : 1);
-            setDustSpread(dustPreset == DustPreset.IMPACT_DUST || dustPreset == DustPreset.DEBRIS_CLOUD ? 1.2f : dustPreset == DustPreset.SHOCKWAVE ? 0.8f : 0.6f);
+            float defaultIntensity = switch (dustPreset) {
+                case COLOSSAL_IMPACT -> 3.0f;
+                case ROLLING_SMOKE, ENERGY_SURGE, IMPACT_DUST, DEBRIS_CLOUD -> 2.5f;
+                default -> 1.0f;
+            };
+            float defaultSpread = switch (dustPreset) {
+                case COLOSSAL_IMPACT -> 2.2f;
+                case ROLLING_SMOKE -> 1.8f;
+                case ENERGY_SURGE -> 1.6f;
+                case IMPACT_DUST, DEBRIS_CLOUD -> 1.2f;
+                case SHOCKWAVE -> 0.8f;
+                default -> 0.6f;
+            };
+            setDustIntensity(defaultIntensity);
+            setDustSpread(defaultSpread);
         }
     }
     public int getShockwaveCount() { return shockwaveCount != null ? Math.clamp(shockwaveCount, 1, 6) : 3; }
     public void setShockwaveCount(int value) { shockwaveCount = Math.clamp(value, 1, 6); }
     public float getShockwaveDecay() { return finite(shockwaveDecay != null ? shockwaveDecay : 0.35f, 0.35f, 0, 1); }
     public void setShockwaveDecay(float value) { shockwaveDecay = finite(value, 0.35f, 0, 1); }
+    public float getShockwaveStartScale() { return finite(shockwaveStartScale != null ? shockwaveStartScale : 1.0f, 1.0f, 0.10f, 2.50f); }
+    public void setShockwaveStartScale(float value) { shockwaveStartScale = finite(value, 1.0f, 0.10f, 2.50f); }
+    public EffectTrigger getEffectTrigger() { return effectTrigger != null ? effectTrigger : EffectTrigger.AUTO; }
+    public void setEffectTrigger(EffectTrigger value) { effectTrigger = value != null ? value : EffectTrigger.AUTO; }
+    public float getEffectTriggerProgress() { return finite(effectTriggerProgress != null ? effectTriggerProgress : 0.5f, 0.5f, 0.0f, 1.0f); }
+    public void setEffectTriggerProgress(float value) { effectTriggerProgress = finite(value, 0.5f, 0.0f, 1.0f); }
+    public float getEffectTimeOffset() { return finite(effectTimeOffset != null ? effectTimeOffset : 0.0f, 0.0f, -5.0f, 5.0f); }
+    public void setEffectTimeOffset(float value) { effectTimeOffset = finite(value, 0.0f, -5.0f, 5.0f); }
+    public float getEffectDuration() { return finite(effectDuration != null ? effectDuration : 1.5f, 1.5f, 0.3f, 6.0f); }
+    public void setEffectDuration(float value) { effectDuration = finite(value, 1.5f, 0.3f, 6.0f); }
+    public boolean isDebris3dEnabled() {
+        if (debris3dEnabled != null) return debris3dEnabled;
+        DustPreset p = getDustPreset();
+        return p == DustPreset.COLOSSAL_IMPACT || p == DustPreset.DEBRIS_CLOUD;
+    }
+    public void setDebris3dEnabled(boolean value) { debris3dEnabled = value; }
     public void copyDustFrom(WholeContainerAnimationConfig source) {
         dustPreset = source.dustPreset; dustEnabled = source.dustEnabled;
         dustIntensity = source.dustIntensity; dustSpread = source.dustSpread;
         debrisRatio = source.debrisRatio;
         shockwaveCount = source.shockwaveCount; shockwaveDecay = source.shockwaveDecay;
+        shockwaveStartScale = source.shockwaveStartScale;
+        effectTrigger = source.effectTrigger; effectTriggerProgress = source.effectTriggerProgress;
+        effectTimeOffset = source.effectTimeOffset; effectDuration = source.effectDuration;
+        debris3dEnabled = source.debris3dEnabled;
     }
     public boolean isDustEnabled() { return dustEnabled; }
     public void setDustEnabled(boolean value) { dustEnabled = value; }
@@ -167,6 +216,12 @@ public final class WholeContainerAnimationConfig implements Serializable {
         dustSpread = source.dustSpread;
         shockwaveCount = source.shockwaveCount;
         shockwaveDecay = source.shockwaveDecay;
+        shockwaveStartScale = source.shockwaveStartScale;
+        effectTrigger = source.effectTrigger;
+        effectTriggerProgress = source.effectTriggerProgress;
+        effectTimeOffset = source.effectTimeOffset;
+        effectDuration = source.effectDuration;
+        debris3dEnabled = source.debris3dEnabled;
         effect = source.effect;
         pivot = source.pivot;
         scale = source.scale;
@@ -214,6 +269,12 @@ public final class WholeContainerAnimationConfig implements Serializable {
                 && Float.compare(getDustSpread(), other.getDustSpread()) == 0
                 && getShockwaveCount() == other.getShockwaveCount()
                 && Float.compare(getShockwaveDecay(), other.getShockwaveDecay()) == 0
+                && Float.compare(getShockwaveStartScale(), other.getShockwaveStartScale()) == 0
+                && getEffectTrigger() == other.getEffectTrigger()
+                && Float.compare(getEffectTriggerProgress(), other.getEffectTriggerProgress()) == 0
+                && Float.compare(getEffectTimeOffset(), other.getEffectTimeOffset()) == 0
+                && Float.compare(getEffectDuration(), other.getEffectDuration()) == 0
+                && isDebris3dEnabled() == other.isDebris3dEnabled()
                 && Float.compare(getDebrisRatio(), other.getDebrisRatio()) == 0
                 && Float.compare(getPivotX(), other.getPivotX()) == 0
                 && Float.compare(getPivotY(), other.getPivotY()) == 0

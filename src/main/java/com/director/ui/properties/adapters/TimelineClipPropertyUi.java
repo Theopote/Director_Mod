@@ -1763,7 +1763,14 @@ public class TimelineClipPropertyUi {
         boolean modified = false;
         PropertyRow.field(wholeText("visual_preset"));
         if (ImGui.combo("##clip_visual_preset", preset, new String[] {
-                wholeText("visual_none"), wholeText("visual_soft_dust"), wholeText("visual_impact_dust"), wholeText("visual_shockwave"), wholeText("visual_debris")})) {
+                wholeText("visual_none"),
+                wholeText("visual_soft_dust"),
+                wholeText("visual_impact_dust"),
+                wholeText("visual_shockwave"),
+                wholeText("visual_debris"),
+                wholeText("visual_rolling_smoke"),
+                wholeText("visual_colossal_impact"),
+                wholeText("visual_energy_surge")})) {
             settings.setDustPreset(WholeContainerAnimationConfig.DustPreset.values()[preset.get()]);
             modified = true;
         }
@@ -1778,11 +1785,63 @@ public class TimelineClipPropertyUi {
             if (ImGui.dragFloat("##clip_wave_decay", decay, 0.01f, 0, 1, "%.2f")) {
                 settings.setShockwaveDecay(decay[0]); modified = true;
             }
+            float[] startScale = {settings.getShockwaveStartScale()};
+            PropertyRow.field(wholeText("wave_start_scale"));
+            if (ImGui.dragFloat("##clip_wave_start_scale", startScale, 0.02f, 0.10f, 2.50f, "%.2fx")) {
+                settings.setShockwaveStartScale(startScale[0]); modified = true;
+            }
         }
-        ImGui.textWrapped(wholeText(settings.getDustPreset() == WholeContainerAnimationConfig.DustPreset.SHOCKWAVE
-                ? "shockwave_hint" : "dust_hint"));
+        String hintKey = switch (settings.getDustPreset()) {
+            case SHOCKWAVE -> "shockwave_hint";
+            case ROLLING_SMOKE -> "rolling_smoke_hint";
+            case COLOSSAL_IMPACT -> "colossal_impact_hint";
+            case ENERGY_SURGE -> "energy_surge_hint";
+            default -> "dust_hint";
+        };
+        ImGui.textWrapped(wholeText(hintKey));
         if (Card.beginIf(settings.isDustEnabled(), "clip.whole_visual_parameters", wholeText("visual_parameters"), false)) {
-            if (settings.getDustPreset() == WholeContainerAnimationConfig.DustPreset.DEBRIS_CLOUD) {
+            ImInt trigger = new ImInt(settings.getEffectTrigger().ordinal());
+            PropertyRow.field(wholeText("effect_trigger"));
+            if (ImGui.combo("##clip_effect_trigger", trigger, new String[] {
+                    wholeText("trigger_auto"),
+                    wholeText("trigger_start"),
+                    wholeText("trigger_end"),
+                    wholeText("trigger_custom")})) {
+                settings.setEffectTrigger(WholeContainerAnimationConfig.EffectTrigger.values()[trigger.get()]);
+                modified = true;
+            }
+            if (settings.getEffectTrigger() == WholeContainerAnimationConfig.EffectTrigger.CUSTOM) {
+                float[] progressPct = {settings.getEffectTriggerProgress() * 100f};
+                PropertyRow.field(wholeText("effect_trigger_progress"));
+                if (ImGui.sliderFloat("##clip_effect_trigger_progress", progressPct, 0f, 100f, "%.0f%%")) {
+                    settings.setEffectTriggerProgress(progressPct[0] / 100f);
+                    modified = true;
+                }
+            }
+            float[] timeOffset = {settings.getEffectTimeOffset()};
+            PropertyRow.field(wholeText("effect_time_offset"));
+            if (ImGui.dragFloat("##clip_effect_time_offset", timeOffset, 0.02f, -2.0f, 2.0f, "%+.2f s")) {
+                settings.setEffectTimeOffset(timeOffset[0]);
+                modified = true;
+            }
+            float[] duration = {settings.getEffectDuration()};
+            PropertyRow.field(wholeText("effect_duration"));
+            if (ImGui.dragFloat("##clip_effect_duration", duration, 0.05f, 0.3f, 6.0f, "%.2f s")) {
+                settings.setEffectDuration(duration[0]);
+                modified = true;
+            }
+            ImBoolean debris3d = new ImBoolean(settings.isDebris3dEnabled());
+            PropertyRow.field(wholeText("debris_3d_enabled"));
+            if (ImGui.checkbox("##clip_debris_3d_enabled", debris3d)) {
+                settings.setDebris3dEnabled(debris3d.get());
+                modified = true;
+            }
+            if (ImGui.isItemHovered()) {
+                ImGui.setTooltip(wholeText("debris_3d_hint"));
+            }
+            if (settings.getDustPreset() == WholeContainerAnimationConfig.DustPreset.DEBRIS_CLOUD
+                    || settings.getDustPreset() == WholeContainerAnimationConfig.DustPreset.COLOSSAL_IMPACT
+                    || settings.isDebris3dEnabled()) {
                 float[] ratio = {settings.getDebrisRatio()};
                 PropertyRow.field(wholeText("debris_ratio"));
                 if (ImGui.dragFloat("##clip_debris_ratio", ratio, 0.01f, 0, 1, "%.2f")) {
@@ -1900,6 +1959,7 @@ public class TimelineClipPropertyUi {
                 if (count % 2 != 0)
                     ImGui.sameLine();
                 if (ImGui.button(preset.getName() + "##" + count, btnWidth, 0)) {
+                    config.getEffects().clear();
                     preset.applyTo(config);
                     modified = true;
                 }

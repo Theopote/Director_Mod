@@ -336,21 +336,36 @@ public class BlockAnimationRenderer {
             return;
         }
 
-        // 4. 应用世界平移 + 局部动画矩阵并渲染
+        // 4. 应用世界平移 + 动画矩阵并渲染
         matrices.push();
-
-        if (snapshot.getSharedWorldTransform() == null) {
-            // Legacy independent-block path: translate to the block, then apply its local matrix.
-            matrices.translate(pos.getX(), pos.getY(), pos.getZ());
-        }
-        // Whole-container snapshots instead carry one shared world-space pivot transform.
-        applyAnimationTransformFromSnapshot(matrices, snapshot, assemblyView);
+        applyBlockModelTransform(matrices, pos, snapshot, assemblyView);
 
         // 5.3 渲染方块（带 alpha 和深度控制）
         BlockPos lightPos=displayedLightPosition(pos,snapshot);
         renderBlockWithAlphaAndDepth(matrices, provider, world, pos, state, finalAlpha, depthWrite, assemblyView, lightPos);
 
         matrices.pop();
+    }
+
+    /**
+     * Composes the block-model-to-camera-relative transform on {@code matrices} (which already holds
+     * {@code T(-cameraPos)}):
+     * <ul>
+     *   <li>Whole-container path ({@code sharedWorldTransform != null}): {@code shared} maps world coordinates
+     *       to animated world coordinates, while block models are in {@code [0, 1]} local space, so we apply
+     *       {@code shared} first and then {@code T(pos)}: {@code M = T(-cameraPos) * shared * T(pos)}.</li>
+     *   <li>Per-block path ({@code sharedWorldTransform == null}): {@code M = T(-cameraPos) * T(pos) * local}.</li>
+     * </ul>
+     */
+    static void applyBlockModelTransform(MatrixStack matrices, BlockPos pos,
+            BlockAnimationSnapshot snapshot, BlockRenderView assemblyView) {
+        if (snapshot != null && snapshot.getSharedWorldTransform() != null) {
+            applyAnimationTransformFromSnapshot(matrices, snapshot, assemblyView);
+            matrices.translate(pos.getX(), pos.getY(), pos.getZ());
+        } else {
+            matrices.translate(pos.getX(), pos.getY(), pos.getZ());
+            applyAnimationTransformFromSnapshot(matrices, snapshot, assemblyView);
+        }
     }
 
     static BlockPos displayedLightPosition(BlockPos pos, BlockAnimationSnapshot snapshot) {

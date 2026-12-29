@@ -12,12 +12,18 @@ public final class ActorEffectExportDiagnostics {
         float from=still?settings.stillTime:settings.rangeMode==VideoExportSettings.RANGE_CUSTOM?settings.customStartTime:0;
         float to=still?from:settings.rangeMode==VideoExportSettings.RANGE_CUSTOM?settings.customEndTime:
                 source instanceof com.director.timeline.model.TimelineModel model?model.getDuration():from;
-        requireSupported(source,from,to);
+        // Multi-frame video exports (MP4 / PNG sequence) step block & whole-container particles
+        // deterministically via VideoRenderPipeline + BlockParticleBudget; only single-frame PNG stills
+        // lack forward particle history and still diagnose live-only vanilla block particles.
+        requireSupported(source,from,to,still);
     }
     public static void requireSupported(ActorTimelineSource source,float from,float to) {
+        requireSupported(source,from,to,true);
+    }
+    public static void requireSupported(ActorTimelineSource source,float from,float to,boolean rejectBlockParticles) {
         if(source==null) return;
         for(var owner:source.getTracks()) {
-            if (!owner.isMuted() && owner.isVisible()) {
+            if (rejectBlockParticles && !owner.isMuted() && owner.isVisible()) {
                 for (var clip : owner.getClips()) {
                     if (clip.getBoundContainerId() == null) continue;
                     var config = clip.getAnimationConfig();
