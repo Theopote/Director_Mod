@@ -570,6 +570,9 @@ public class TimelineContextMenuFactory {
                     .item(tr(DirectorLang.Timeline.ContextMenu.CAMERA_PROPERTIES), () ->
                             DirectorServices.get().uiSelection().selectTrack(track))
                     .separator();
+        } else if (track != null && track.getType() == TrackType.LIGHT) {
+            addLightClipSubmenu(builder, track, safeTime);
+            builder.separator();
         }
 
         TimelineContextMenuBuilder.SubMenuBuilder addTrackSubmenu = builder.submenu(tr(DirectorLang.Timeline.ContextMenu.NEW_TRACK_SUBMENU));
@@ -586,6 +589,118 @@ public class TimelineContextMenuFactory {
                         new TimelineMarker(tr(DirectorLang.Timeline.DefaultNames.MARKER_AT, formatTime(safeTime)), safeTime)));
 
         return builder.build();  // ⭐⭐ 修复：使用 build() 而不是 open()，由 openContextMenuForHit 统一打开
+    }
+
+    private void addLightClipSubmenu(TimelineContextMenuBuilder builder, TimelineTrack track, float startTime) {
+        if (track.isLocked()) {
+            builder.submenu("添加灯光片段")
+                    .disabledItem(tr(DirectorLang.Timeline.ContextMenu.TRACK_LOCKED))
+                    .end();
+            return;
+        }
+        float safeStart = Float.isFinite(startTime) ? Math.max(0f, startTime) : Math.max(0f, model.getCurrentTime());
+        float maxEnd = safeStart + 5.0f;
+        for (TimelineClip existing : track.getClips()) {
+            if (existing == null) continue;
+            if (safeStart >= existing.getStartTime() && safeStart < existing.getEndTime()) {
+                builder.submenu("添加灯光片段")
+                        .disabledItem("当前时间已有灯光片段")
+                        .end();
+                return;
+            }
+            if (existing.getStartTime() > safeStart && existing.getStartTime() < maxEnd) {
+                maxEnd = existing.getStartTime();
+            }
+        }
+        float endTime = maxEnd;
+        if (endTime - safeStart < 0.05f) {
+            builder.submenu("添加灯光片段")
+                    .disabledItem("当前位置空间不足")
+                    .end();
+            return;
+        }
+
+        var sub = builder.submenu("添加灯光片段");
+        sub.item("新建点光源片段", () -> insertNewLightClip(track, safeStart, endTime, com.director.lighting.LightType.POINT, false));
+        sub.item("新建聚光灯片段", () -> insertNewLightClip(track, safeStart, endTime, com.director.lighting.LightType.POINT, true));
+        sub.item("新建面光源片段", () -> insertNewLightClip(track, safeStart, endTime, com.director.lighting.LightType.AREA, false));
+
+        var allLights = model.getPointLights();
+        if (!allLights.isEmpty()) {
+            sub.separator();
+            // Prioritize the light already used on this track if any
+            java.util.UUID trackLightId = null;
+            for (TimelineClip c : track.getClips()) {
+                if (c instanceof com.director.lighting.LightTimelineClip lc) {
+                    trackLightId = lc.lightId();
+                    break;
+                }
+            }
+            java.util.List<com.director.lighting.PointLight> ordered = new java.util.ArrayList<>(allLights);
+            if (trackLightId != null) {
+                java.util.UUID preferredId = trackLightId;
+                ordered.sort((a, b) -> Boolean.compare(b.id().equals(preferredId), a.id().equals(preferredId)));
+            }
+            for (var light : ordered) {
+                boolean groupLocked = com.director.lighting.LightEditContext.isLightGroupLocked(model, light);
+                String prefix = light.id().equals(trackLightId) ? "当前轨道灯光: " : "已有灯光: ";
+                String label = prefix + light.name() + (groupLocked ? " [分组已锁定]" : "");
+                if (groupLocked) {
+                    sub.disabledItem(label);
+                } else {
+                    sub.item(label, () -> insertExistingLightClip(track, light, safeStart, endTime));
+                }
+            }
+        }
+        sub.end();
+    }
+
+    private void insertExistingLightClip(TimelineTrack track, com.director.lighting.PointLight light, float startTime, float endTime) {
+        if (track.isLocked() || com.director.lighting.LightEditContext.isLightGroupLocked(model, light)) return;
+        com.director.ui.lighting.PointLightParameterEditing.finish();
+        var clip = new com.director.lighting.LightTimelineClip(light.name(), startTime, endTime, light.id());
+        var res = commandHistory.executeCommand(
+                new com.director.ui.timeline.commands.InsertClipCommand(model, track, clip, null, null));
+        if (res == com.director.ui.timeline.commands.TimelineCommand.Result.APPLIED) {
+            model.selectItem(clip, false);
+            DirectorServices.get().uiSelection().setSelection(com.director.ui.selection.SelectionType.CLIP, clip);
+            com.director.lighting.PointLightRuntime.invalidateLogicCache();
+            com.director.lighting.PointLightRuntime.update(model);
+        }
+    }
+
+    private void insertNewLightClip(TimelineTrack track, float startTime, float endTime,
+                                    com.director.lighting.LightType type, boolean spotlight) {
+        if (track.isLocked()) return;
+        com.director.ui.lighting.PointLightParameterEditing.finish();
+        double x = 0, y = 66, z = 0;
+        float yaw = 0f, pitch = 0f;
+        var client = net.minecraft.client.MinecraftClient.getInstance();
+        if (client != null && client.gameRenderer != null && client.gameRenderer.getCamera() != null) {
+            var cam = client.gameRenderer.getCamera();
+            var pos = cam.getPos();
+            yaw = (-cam.getYaw()) % 360f;
+            if (yaw >= 180f) yaw -= 360f;
+            if (yaw < -180f) yaw += 360f;
+            pitch = Math.max(-90f, Math.min(90f, cam.getPitch()));
+            var fwd = com.director.lighting.PointLightMarkerRenderer.computeSpotlightDirection(yaw, pitch);
+            var target = pos.add(fwd.multiply(3.0));
+            x = target.x; y = target.y; z = target.z;
+        }
+        com.director.lighting.PointLight created = type == com.director.lighting.LightType.AREA
+                ? com.director.lighting.PointLight.createArea(x, y, z, yaw, pitch)
+                : spotlight
+                ? com.director.lighting.PointLight.createSpotlight(x, y, z, yaw, pitch)
+                : com.director.lighting.PointLight.create(x, y, z);
+        var clip = new com.director.lighting.LightTimelineClip(created.name(), startTime, endTime, created.id());
+        var res = commandHistory.executeCommand(
+                new com.director.ui.timeline.commands.InsertClipCommand(model, track, clip, null, created));
+        if (res == com.director.ui.timeline.commands.TimelineCommand.Result.APPLIED) {
+            model.selectItem(clip, false);
+            DirectorServices.get().uiSelection().setSelection(com.director.ui.selection.SelectionType.CLIP, clip);
+            com.director.lighting.PointLightRuntime.invalidateLogicCache();
+            com.director.lighting.PointLightRuntime.update(model);
+        }
     }
 
     private void addCameraPathSubmenu(TimelineContextMenuBuilder builder, TimelineTrack track, float startTime) {
@@ -854,6 +969,7 @@ public class TimelineContextMenuFactory {
                             track,
                             new WeatherKeyframe(tr(DirectorLang.Timeline.DefaultNames.WEATHER_AT, formatTime(time)), time)))
                 .end();
+            case LIGHT -> addLightClipSubmenu(builder, track, model.getCurrentTime());
             case ACTOR -> {
                 var authoring = ActorTrackClipAuthoringService.getInstance();
                 String blockKey = authoring.creationBlockReason(model, track);
