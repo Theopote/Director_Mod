@@ -26,6 +26,13 @@ public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<
     private float fadeInBefore = Float.NaN;
     private float fadeOutBefore = Float.NaN;
     private final LightRigControls rigControls=new LightRigControls();
+    // Phase 2.10-D.2: Compact animation presets UI state (editor-only, zero Dirty until applied)
+    private LightTimelineClip presetOwner;
+    private LightAnimationPresets.Preset selectedPreset = LightAnimationPresets.Preset.FADE_IN;
+    private final float[] presetMagnitude = { 60f };
+    private final imgui.type.ImBoolean presetReverse = new imgui.type.ImBoolean(false);
+    private final imgui.type.ImInt presetInterp = new imgui.type.ImInt(com.director.timeline.model.TimelineInterpolation.SMOOTH.ordinal());
+    private boolean confirmPresetReplace;
 
     public LightTimelineClipPropertyAdapter() {
         PointLightParameterEditing.registerTransactionHook(this::flushPendingTransactions);
@@ -119,10 +126,17 @@ public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<
             effectOwner = clip;
             effects = new LightEffectControls();
         }
+        if (presetOwner != clip) {
+            presetOwner = clip;
+            confirmPresetReplace = false;
+        }
         boolean exporting = com.director.export.video.VideoExportManager.getInstance().isExporting();
         boolean groupLocked = LightEditContext.isLightGroupLocked(model, base);
         boolean locked = track.isLocked() || groupLocked || exporting;
-        if (locked) flushPendingTransactions(true);
+        if (locked) {
+            flushPendingTransactions(true);
+            confirmPresetReplace = false;
+        }
         UITheme.title(Icons.LIGHTBULB + " " + base.name());
         if (locked) {
             com.director.ui.feedback.InlineNotice.drawReason(track.isLocked() ? "灯光轨道已锁定，当前不可编辑"
@@ -220,6 +234,8 @@ public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<
         }
         Card.end();
 
+        renderAnimationPresetsCard(model, track, clip, base, locked);
+
         boolean hasEffect = clip.effect().mode() != LightEffect.Mode.NONE;
         if (Card.begin("light.clip.effect", LightsPanel.tr("effect_mode"), hasEffect)) {
             ImGui.beginDisabled(locked);
@@ -291,5 +307,93 @@ public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<
             Card.end();
         }
         return false;
+    }
+
+    private void renderAnimationPresetsCard(
+            com.director.timeline.model.TimelineModel model,
+            com.director.timeline.model.TimelineTrack track,
+            LightTimelineClip clip,
+            PointLight base,
+            boolean locked) {
+        if (!Card.begin("light.clip.presets", LightsPanel.tr("presets"), false)) {
+            Card.end();
+            return;
+        }
+        ImGui.beginDisabled(locked);
+        var applicable = LightAnimationPresets.applicablePresets(base);
+        if (!applicable.contains(selectedPreset)) {
+            selectedPreset = applicable.getFirst();
+            presetMagnitude[0] = selectedPreset.defaultMagnitude();
+            presetReverse.set(false);
+            confirmPresetReplace = false;
+        }
+        String[] presetLabels = applicable.stream()
+                .map(p -> LightsPanel.tr(p.langKey()))
+                .toArray(String[]::new);
+        imgui.type.ImInt presetIdx = new imgui.type.ImInt(Math.max(0, applicable.indexOf(selectedPreset)));
+        PropertyRow.field(LightsPanel.tr("preset_select"));
+        if (ImGui.combo("##light_preset_select", presetIdx, presetLabels)) {
+            int picked = Math.max(0, Math.min(presetIdx.get(), applicable.size() - 1));
+            LightAnimationPresets.Preset nextPreset = applicable.get(picked);
+            if (nextPreset != selectedPreset) {
+                selectedPreset = nextPreset;
+                presetMagnitude[0] = selectedPreset.defaultMagnitude();
+                presetReverse.set(false);
+                confirmPresetReplace = false;
+            }
+        }
+
+        if (selectedPreset.modifiesKeyframes()) {
+            PropertyRow.field(LightsPanel.tr("preset_magnitude"));
+            ImGui.sliderFloat("##light_preset_mag", presetMagnitude,
+                    selectedPreset.minMagnitude(), selectedPreset.maxMagnitude(), "%.0f°");
+            LightParameterControls.resetOnRightClick(presetMagnitude, selectedPreset.defaultMagnitude());
+
+            if (selectedPreset.supportsReverse()) {
+                PropertyRow.label(LightsPanel.tr("preset_reverse"));
+                ImGui.checkbox("##light_preset_rev", presetReverse);
+            }
+
+            var modes = com.director.timeline.model.TimelineInterpolation.values();
+            String[] modeLabels = java.util.Arrays.stream(modes)
+                    .map(com.director.timeline.model.TimelineInterpolation::getDisplayName)
+                    .toArray(String[]::new);
+            PropertyRow.field(LightsPanel.tr("interpolation"));
+            ImGui.combo("##light_preset_interp", presetInterp, modeLabels);
+        }
+
+        float btnH = UITheme.Spacing.BUTTON_HEIGHT;
+        float spx = ImGui.getStyle().getItemSpacing().x;
+        float halfW = Math.max(UITheme.scaled(60f), (ImGui.getContentRegionAvailX() - spx) * 0.5f);
+        var modes = com.director.timeline.model.TimelineInterpolation.values();
+        var interp = modes[Math.max(0, Math.min(presetInterp.get(), modes.length - 1))];
+        var options = new LightAnimationPresets.Options(presetMagnitude[0], presetReverse.get(), interp);
+
+        if (!confirmPresetReplace) {
+            if (ImGui.button(LightsPanel.tr("preset_apply") + "##light_preset_apply", -1f, btnH)) {
+                var res = LightAnimationPresets.apply(model, track, clip, selectedPreset, options, false);
+                if (res == LightAnimationPresets.ApplyResult.REQUIRES_CONFIRMATION) {
+                    confirmPresetReplace = true;
+                }
+            }
+        } else {
+            ImGui.textWrapped(LightsPanel.tr("preset_replace_warning", clip.getClipKeyframes().size()));
+            float[] warn = UITheme.toFloatArrayPublic(UITheme.Semantic.WARNING);
+            ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, warn[0], warn[1], warn[2], warn[3]);
+            try {
+                if (ImGui.button(LightsPanel.tr("preset_confirm_replace") + "##light_preset_ok", halfW, btnH)) {
+                    LightAnimationPresets.apply(model, track, clip, selectedPreset, options, true);
+                    confirmPresetReplace = false;
+                }
+            } finally {
+                ImGui.popStyleColor();
+            }
+            ImGui.sameLine();
+            if (ImGui.button(LightsPanel.tr("preset_cancel") + "##light_preset_cancel", halfW, btnH)) {
+                confirmPresetReplace = false;
+            }
+        }
+        ImGui.endDisabled();
+        Card.end();
     }
 }
