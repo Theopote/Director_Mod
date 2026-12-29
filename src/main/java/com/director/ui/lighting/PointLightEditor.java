@@ -34,6 +34,7 @@ public final class PointLightEditor {
     private static UUID selectionAnchor;
     private static TimelineModel selectionOwner;
     private static long selectionRevision = Long.MIN_VALUE;
+    private static String activeSearchFilter = "";
 
     private PointLightEditor() {}
 
@@ -47,6 +48,7 @@ public final class PointLightEditor {
             selectionAnchor = null;
             selectionOwner = null;
             selectionRevision = Long.MIN_VALUE;
+            activeSearchFilter = "";
             return;
         }
         long rev = model.getActorEditContextRevision();
@@ -55,6 +57,7 @@ public final class PointLightEditor {
             selectionAnchor = null;
             selectionOwner = model;
             selectionRevision = rev;
+            activeSearchFilter = "";
         } else {
             multiSelection.removeIf(id -> model.getPointLight(id) == null);
             if (selectionAnchor != null && model.getPointLight(selectionAnchor) == null) {
@@ -66,6 +69,72 @@ public final class PointLightEditor {
     public static void clearMultiSelection() {
         multiSelection.clear();
         selectionAnchor = null;
+    }
+
+    /** Phase 2.10-E.2 (E2-03): Editor-only active search query shared between LightsPanel and Properties panel. */
+    public static void setSearchFilter(TimelineModel model, String rawQuery) {
+        syncSelectionOwner(model);
+        activeSearchFilter = rawQuery == null ? "" : rawQuery;
+    }
+
+    public static String getSearchFilter(TimelineModel model) {
+        syncSelectionOwner(model);
+        return activeSearchFilter;
+    }
+
+    /**
+     * Phase 2.10-E.2 (E2-03): Narrows the current selection to lights visible under the active search filter.
+     * Pure selection-state operation — never mutates project data, Dirty state, or Undo history.
+     */
+    public static boolean keepOnlyVisibleSelection(TimelineModel model, String rawQuery) {
+        if (model == null) return false;
+        syncSelectionOwner(model);
+        Set<UUID> currentIds = selectedIds(model);
+        var scope = com.director.lighting.LightSelectionScope.resolve(model, currentIds, rawQuery);
+        if (!scope.hasHiddenSelected()) return false;
+        multiSelection.clear();
+        multiSelection.addAll(scope.visibleSelectedIds());
+        selectionAnchor = multiSelection.isEmpty() ? null : multiSelection.iterator().next();
+        syncPrimarySelectionToUi(model);
+        return true;
+    }
+
+    /**
+     * Phase 2.10-E.2 (E2-04): Atomically enables or disables the base {@code enabled} flag on one or more lights.
+     * <p>
+     * Strictly edits base {@link PointLight#enabled()} (never track mute, group enabled, or keyframes).
+     * Blocked cleanly if exporting or if any target light belongs to a locked group.
+     * Produces zero Undo entries and zero Dirty mutations when no light's state actually changes.
+     */
+    public static boolean setLightsEnabled(TimelineModel model, Collection<UUID> ids, boolean enabled) {
+        return setLightsEnabledInternal(model, ids, enabled,
+                com.director.export.video.VideoExportManager.getInstance().isExporting());
+    }
+
+    public static boolean setLightsEnabledInternal(
+            TimelineModel model, Collection<UUID> ids, boolean enabled, boolean exporting) {
+        if (model == null || ids == null || ids.isEmpty() || exporting) return false;
+        PointLightParameterEditing.finish();
+        List<PointLight> before = new ArrayList<>();
+        for (UUID id : new LinkedHashSet<>(ids)) {
+            if (id == null) continue;
+            PointLight cur = model.getPointLight(id);
+            if (cur == null) continue;
+            if (LightEditContext.isLightGroupLocked(model, cur)) return false;
+            if (cur.enabled() != enabled) {
+                before.add(cur);
+            }
+        }
+        if (before.isEmpty()) return false;
+        List<PointLight> after = before.stream()
+                .map(l -> l.settings(l.brightness(), l.range(), l.falloff(), enabled))
+                .toList();
+        String label = (enabled ? "Enable" : "Disable")
+                + (before.size() == 1 ? " light" : " lights (" + before.size() + ")");
+        TimelineCommandBridge.execute(new StateChangeCommand(model, label,
+                () -> replaceLights(model, before),
+                () -> replaceLights(model, after)));
+        return true;
     }
 
     public static Set<UUID> selectedIds(TimelineModel model) {

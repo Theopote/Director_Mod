@@ -443,12 +443,12 @@ public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<
                 var interp = modes[Math.max(0, Math.min(presetInterp.get(), modes.length - 1))];
                 var options = new LightAnimationPresets.Options(presetMagnitude[0], presetReverse.get(), interp);
 
-                boolean confirmValid = presetConfirmation.isValidFor(model, clip, selectedPreset);
+                boolean confirmValid = presetConfirmation.isValidFor(model, clip, selectedPreset, options);
                 if (!confirmValid) {
                     if (ImGui.button(LightsPanel.tr("preset_apply") + "##light_preset_apply", -1f, btnH)) {
                         var res = LightAnimationPresets.apply(model, track, clip, selectedPreset, options, false);
                         if (res == LightAnimationPresets.ApplyResult.REQUIRES_CONFIRMATION) {
-                            presetConfirmation.arm(model, clip, selectedPreset);
+                            presetConfirmation.arm(model, clip, selectedPreset, options);
                         }
                     }
                 } else {
@@ -457,7 +457,7 @@ public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<
                     ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, warn[0], warn[1], warn[2], warn[3]);
                     try {
                         if (ImGui.button(LightsPanel.tr("preset_confirm_replace") + "##light_preset_ok", halfW, btnH)) {
-                            if (presetConfirmation.isValidFor(model, clip, selectedPreset)) {
+                            if (presetConfirmation.isValidFor(model, clip, selectedPreset, options)) {
                                 LightAnimationPresets.apply(model, track, clip, selectedPreset, options, true);
                             }
                             presetConfirmation.clear();

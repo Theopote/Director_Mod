@@ -188,10 +188,20 @@ public final class LightAnimationPresets {
     }
 
     private static boolean isVideoExportActive() {
+        return evaluateExportGuard(() -> com.director.export.video.VideoExportManager.getInstance().isExporting());
+    }
+
+    /**
+     * Phase 2.10-E.2 (E2-06 / DR-R01): Fail-closed export guard.
+     * Directly reads {@code VideoExportManager.getInstance().isExporting()}; if an unexpected exception occurs,
+     * blocks editing ({@code true}) rather than failing open.
+     */
+    static boolean evaluateExportGuard(java.util.function.BooleanSupplier exportCheck) {
+        if (exportCheck == null) return true;
         try {
-            return com.director.export.video.VideoExportManager.getInstance().isExporting();
-        } catch (Throwable ignored) {
-            return false;
+            return exportCheck.getAsBoolean();
+        } catch (RuntimeException | Error ex) {
+            return true;
         }
     }
 
