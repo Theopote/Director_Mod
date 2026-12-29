@@ -99,7 +99,7 @@ public class ToolbarPanel extends AbstractPanel implements IPanelRegistryAware, 
     @Override
     protected void doRender() {
         toolRegistry.initializeIfNeeded();
-        toolRegistry.ensureDefaultTool("click");
+        toolRegistry.ensureDefaultTool(ToolRegistry.SCENE_SELECT_TOOL_ID);
 
         float spacing = elementSpacing();
         ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing, spacing, spacing);

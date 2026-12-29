@@ -1,15 +1,28 @@
 package com.director.ui.tools;
 
 import com.director.client.gizmo.GizmoManager;
+import com.director.client.gizmo.VoxelGizmo;
 import com.director.client.input.DirectorInputSystem;
+import com.director.client.renderer.CameraPathRenderer;
 import com.director.core.DirectorServices;
+import com.director.core.voxel.VoxelClip;
+import com.director.core.voxel.VoxelGraphic;
 import com.director.lighting.PointLight;
+import com.director.timeline.model.TimelineClip;
+import com.director.timeline.model.TimelineModel;
+import com.director.timeline.model.TimelineTrack;
+import com.director.timeline.model.TrackType;
+import com.director.timeline.model.camera.path.CameraPathClip;
+import com.director.timeline.playback.camera.TimelineCameraController;
 import com.director.ui.actor.path.ActorPathController;
 import com.director.ui.actor.pick.ActorPickController;
 import com.director.ui.actor.selection.ActorSelectionHub;
 import com.director.ui.lighting.PointLightController;
 import com.director.ui.lighting.PointLightEditor;
+import com.director.ui.selection.SelectionType;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.util.math.Box;
+import net.minecraft.util.math.Vec3d;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
@@ -19,10 +32,15 @@ import java.util.UUID;
 /**
  * Universal scene object picker for {@link com.director.ui.tools.impl.SceneObjectSelectTool}.
  * <p>
- * Ray-picks Director scene objects in priority order (never selects Minecraft terrain blocks):
- * active Gizmo handles always win; otherwise picks the closest hit among lights / line-light anchors,
- * actor paths, and actor preview entities (with a small tie-breaker favoring smaller control handles:
- * {@code LIGHT_OR_ANCHOR > ACTOR_PATH > ACTOR_ENTITY}).
+ * Ray-picks Director scene objects (never Minecraft terrain blocks) and highlights the corresponding
+ * timeline clip upon selection:
+ * <ul>
+ *   <li>Lights & line-light anchors</li>
+ *   <li>Actor paths</li>
+ *   <li>Visible camera paths (when {@link CameraPathRenderer} is enabled)</li>
+ *   <li>Actor preview entities</li>
+ *   <li>Active voxel graphics ({@link VoxelClip})</li>
+ * </ul>
  */
 public final class SceneObjectPickController {
     private static final SceneObjectPickController INSTANCE = new SceneObjectPickController();
@@ -33,7 +51,9 @@ public final class SceneObjectPickController {
     public enum PickKind {
         LIGHT_OR_ANCHOR(0),
         ACTOR_PATH(1),
-        ACTOR_ENTITY(2);
+        CAMERA_PATH(2),
+        ACTOR_ENTITY(3),
+        VOXEL_GRAPHIC(4);
 
         private final int priority;
 
@@ -51,18 +71,29 @@ public final class SceneObjectPickController {
             double distanceSq,
             PointLight light,
             int anchorIndex,
-            UUID targetId
+            UUID targetId,
+            VoxelClip voxelClip,
+            CameraPathClip cameraPathClip
     ) {
         public static PickCandidate light(PointLight light, int anchorIndex, double distanceSq) {
-            return new PickCandidate(PickKind.LIGHT_OR_ANCHOR, distanceSq, light, anchorIndex, light != null ? light.id() : null);
+            return new PickCandidate(PickKind.LIGHT_OR_ANCHOR, distanceSq, light, anchorIndex,
+                    light != null ? light.id() : null, null, null);
         }
 
         public static PickCandidate actorPath(UUID pathId, double distanceSq) {
-            return new PickCandidate(PickKind.ACTOR_PATH, distanceSq, null, -1, pathId);
+            return new PickCandidate(PickKind.ACTOR_PATH, distanceSq, null, -1, pathId, null, null);
+        }
+
+        public static PickCandidate cameraPath(CameraPathClip clip, double distanceSq) {
+            return new PickCandidate(PickKind.CAMERA_PATH, distanceSq, null, -1, null, null, clip);
         }
 
         public static PickCandidate actor(UUID actorId, double distanceSq) {
-            return new PickCandidate(PickKind.ACTOR_ENTITY, distanceSq, null, -1, actorId);
+            return new PickCandidate(PickKind.ACTOR_ENTITY, distanceSq, null, -1, actorId, null, null);
+        }
+
+        public static PickCandidate voxel(VoxelClip clip, double distanceSq) {
+            return new PickCandidate(PickKind.VOXEL_GRAPHIC, distanceSq, null, -1, null, clip, null);
         }
     }
 
@@ -80,8 +111,8 @@ public final class SceneObjectPickController {
 
     /**
      * Pure deterministic winner selection for unit testing and runtime dispatch.
-     * Picks the closest valid candidate; when two candidates are within {@link #TIE_EPSILON_SQ},
-     * prefers {@code LIGHT_OR_ANCHOR > ACTOR_PATH > ACTOR_ENTITY}.
+     * Picks the closest valid candidate; within {@link #TIE_EPSILON_SQ} prefers
+     * {@code LIGHT_OR_ANCHOR > ACTOR_PATH > CAMERA_PATH > ACTOR_ENTITY > VOXEL_GRAPHIC}.
      */
     public static PickCandidate chooseWinner(List<PickCandidate> candidates) {
         if (candidates == null || candidates.isEmpty()) return null;
@@ -102,6 +133,28 @@ public final class SceneObjectPickController {
             }
         }
         return best;
+    }
+
+    /** Pure bounding box helper for ray-picking an active {@link VoxelClip} at {@code time}. */
+    static Box voxelBoundsAt(VoxelClip clip, float time) {
+        if (clip == null || clip.graphic() == null) return null;
+        VoxelGraphic g = clip.graphic();
+        VoxelGraphic.Pose p = clip.sample(time);
+        if (p == null) return null;
+        double scale = Math.max(0.05, Math.abs(p.scale()));
+        double hx = Math.max(0.5, g.width() * scale * 0.5);
+        double hy = Math.max(0.5, g.height() * scale * 0.5);
+        double hz = Math.max(0.5, g.depth() * scale * 0.5);
+        // Conservative horizontal envelope when rotated so tilted text/graphics remain reliably clickable
+        boolean rotated = Math.abs(p.yaw()) > 1e-3f || Math.abs(p.pitch()) > 1e-3f || Math.abs(p.roll()) > 1e-3f;
+        if (rotated) {
+            double rXZ = Math.hypot(hx, hz);
+            double rY = Math.hypot(hy, Math.min(hx, hz));
+            hx = rXZ;
+            hz = rXZ;
+            hy = Math.max(hy, rY * 0.85);
+        }
+        return new Box(p.x() - hx, p.y() - hy, p.z() - hz, p.x() + hx, p.y() + hy, p.z() + hz);
     }
 
     public void update() {
@@ -148,8 +201,10 @@ public final class SceneObjectPickController {
     private void handleClick() {
         DirectorInputSystem.ImGuiRay ray = DirectorInputSystem.computeImGuiRay();
         if (ray == null) return;
+        TimelineModel model = DirectorServices.isInitialized()
+                ? DirectorServices.get().containerTimeline().getTimelineModel() : null;
 
-        List<PickCandidate> candidates = new ArrayList<>(3);
+        List<PickCandidate> candidates = new ArrayList<>(5);
 
         var lightHit = PointLightController.get().pickLightOrAnchor(ray.origin(), ray.direction());
         if (lightHit != null) {
@@ -161,9 +216,19 @@ public final class SceneObjectPickController {
             candidates.add(PickCandidate.actorPath(pathHit.pathId(), pathHit.distanceSq()));
         }
 
+        PickCandidate cameraHit = pickVisibleCameraPath(model, ray.origin(), ray.direction());
+        if (cameraHit != null) {
+            candidates.add(cameraHit);
+        }
+
         var actorHit = ActorPickController.getInstance().pickActorAtRay(ray.origin(), ray.direction());
         if (actorHit != null) {
             candidates.add(PickCandidate.actor(actorHit.actorId(), actorHit.distanceSq()));
+        }
+
+        PickCandidate voxelHit = pickVisibleVoxelClip(model, ray.origin(), ray.direction());
+        if (voxelHit != null) {
+            candidates.add(voxelHit);
         }
 
         PickCandidate winner = chooseWinner(candidates);
@@ -171,8 +236,10 @@ public final class SceneObjectPickController {
             // Clicked empty space: clear Director object selection without touching Minecraft blocks
             PointLightController.get().stop();
             PointLightEditor.clearMultiSelection();
+            VoxelGizmo.stop();
             com.director.ui.actor.gizmo.ActorGizmoController.getInstance().clearTarget();
             com.director.ui.actor.lookat.ActorLookAtGizmoController.getInstance().clearTarget();
+            if (model != null) model.clearSelection();
             if (DirectorServices.isInitialized()) {
                 DirectorServices.get().uiSelection().clearSelection();
             }
@@ -181,19 +248,124 @@ public final class SceneObjectPickController {
 
         switch (winner.kind()) {
             case LIGHT_OR_ANCHOR -> {
+                VoxelGizmo.stop();
                 com.director.ui.actor.gizmo.ActorGizmoController.getInstance().clearTarget();
                 com.director.ui.actor.lookat.ActorLookAtGizmoController.getInstance().clearTarget();
                 PointLightController.get().selectFromWorld(winner.light(), winner.anchorIndex());
             }
             case ACTOR_PATH -> {
                 PointLightController.get().stop();
+                VoxelGizmo.stop();
                 ActorPathController.getInstance().openLibraryPathForUniversalTool(winner.targetId());
+            }
+            case CAMERA_PATH -> {
+                PointLightController.get().stop();
+                VoxelGizmo.stop();
+                com.director.ui.actor.gizmo.ActorGizmoController.getInstance().clearTarget();
+                com.director.ui.actor.lookat.ActorLookAtGizmoController.getInstance().clearTarget();
+                if (model != null && winner.cameraPathClip() != null) {
+                    model.selectItem(winner.cameraPathClip(), false);
+                }
+                if (DirectorServices.isInitialized() && winner.cameraPathClip() != null) {
+                    DirectorServices.get().uiSelection().setSelection(SelectionType.CLIP, winner.cameraPathClip());
+                }
             }
             case ACTOR_ENTITY -> {
                 PointLightController.get().stop();
+                VoxelGizmo.stop();
                 ActorSelectionHub.selectWholeActorInCurrentTool(winner.targetId());
             }
+            case VOXEL_GRAPHIC -> {
+                PointLightController.get().stop();
+                com.director.ui.actor.gizmo.ActorGizmoController.getInstance().clearTarget();
+                com.director.ui.actor.lookat.ActorLookAtGizmoController.getInstance().clearTarget();
+                if (model != null && winner.voxelClip() != null) {
+                    model.selectItem(winner.voxelClip(), false);
+                }
+                if (DirectorServices.isInitialized() && winner.voxelClip() != null) {
+                    DirectorServices.get().uiSelection().setSelection(SelectionType.CLIP, winner.voxelClip());
+                }
+            }
         }
+    }
+
+    static PickCandidate pickVisibleVoxelClip(TimelineModel model, Vec3d origin, Vec3d dir) {
+        if (model == null || origin == null || dir == null) return null;
+        float now = model.getCurrentTime();
+        boolean hasSolo = model.getTracks().stream()
+                .anyMatch(t -> t.getType() == TrackType.VOXEL && t.isVisible() && !t.isMuted() && t.isSolo());
+        Vec3d rayEnd = origin.add(dir.multiply(256.0));
+        VoxelClip bestClip = null;
+        double bestDistSq = Double.POSITIVE_INFINITY;
+        for (TimelineTrack track : model.getTracks()) {
+            if (track.getType() != TrackType.VOXEL || !track.isVisible() || track.isMuted()
+                    || (hasSolo && !track.isSolo())) {
+                continue;
+            }
+            for (TimelineClip clip : track.getClips()) {
+                if (!(clip instanceof VoxelClip voxel)) continue;
+                if (now < voxel.getStartTime() || now >= voxel.getEndTime()) continue;
+                Box box = voxelBoundsAt(voxel, now);
+                if (box == null) continue;
+                var hit = box.raycast(origin, rayEnd);
+                if (hit.isPresent()) {
+                    double d = hit.get().squaredDistanceTo(origin);
+                    if (d < bestDistSq) {
+                        bestDistSq = d;
+                        bestClip = voxel;
+                    }
+                }
+            }
+        }
+        return bestClip != null ? PickCandidate.voxel(bestClip, bestDistSq) : null;
+    }
+
+    static PickCandidate pickVisibleCameraPath(TimelineModel model, Vec3d origin, Vec3d dir) {
+        if (model == null || origin == null || dir == null) return null;
+        if (!CameraPathRenderer.getInstance().isEnabled()) return null;
+        TimelineCameraController camCtrl = TimelineCameraController.getInstance();
+        if (camCtrl.isProgramPreviewMode()) return null;
+
+        TimelineTrack activeTrack = camCtrl.getActiveCameraTrack();
+        List<TimelineTrack> candidateTracks = new ArrayList<>();
+        if (activeTrack != null && activeTrack.isVisible() && !activeTrack.isMuted()) {
+            candidateTracks.add(activeTrack);
+        } else {
+            for (TimelineTrack track : model.getTracks()) {
+                if (track.getType() == TrackType.CAMERA && track.isVisible() && !track.isMuted()) {
+                    candidateTracks.add(track);
+                }
+            }
+        }
+        if (candidateTracks.isEmpty()) return null;
+
+        CameraPathClip bestClip = null;
+        double nearestT = Double.POSITIVE_INFINITY;
+        final int samples = 24;
+        for (TimelineTrack track : candidateTracks) {
+            for (CameraPathClip clip : track.getCameraPathClips()) {
+                if (clip == null) continue;
+                float start = clip.getStartTime();
+                float end = clip.getEndTime();
+                if (!Float.isFinite(start) || !Float.isFinite(end) || end <= start) continue;
+                for (int i = 0; i <= samples; i++) {
+                    float t = start + (end - start) * (i / (float) samples);
+                    var sampleOpt = camCtrl.resolveExportSample(t);
+                    if (sampleOpt.isEmpty()) continue;
+                    Vec3d point = sampleOpt.get().position();
+                    if (point == null) continue;
+                    double proj = point.subtract(origin).dotProduct(dir);
+                    if (proj < 0) continue;
+                    double dist = origin.add(dir.multiply(proj)).distanceTo(point);
+                    double radius = 0.35 + Math.min(0.6, proj * 0.006);
+                    if (dist <= radius && proj < nearestT) {
+                        nearestT = proj;
+                        bestClip = clip;
+                    }
+                }
+            }
+        }
+        return bestClip != null ? PickCandidate.cameraPath(bestClip, nearestT * nearestT) : null;
     }
 
     private static boolean isLeftMouseDown(MinecraftClient client) {

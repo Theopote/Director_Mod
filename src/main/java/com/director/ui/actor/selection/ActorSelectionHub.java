@@ -149,7 +149,7 @@ public final class ActorSelectionHub {
 
         LOGGER.debug("[ActorSelectionHub] 已选中 Actor: {} (Track: {})", actorId, track==null ? "unbound or ambiguous" : track.getName());
     }
-    /** Selects the whole actor while staying in the active tool (used by SceneObjectSelectTool). */
+    /** Selects the whole actor while staying in the active tool and highlights its active timeline clip. */
     public static void selectWholeActorInCurrentTool(UUID actorId) {
         if (actorId == null) return;
         com.director.ui.actor.pose.ActorAnimationEditingLifecycle.cancelTransientWork();
@@ -158,7 +158,21 @@ public final class ActorSelectionHub {
         com.director.ui.timeline.render.ActorRootKeyPropertyUI.leave();
         var model = DirectorServices.get().containerTimeline().getTimelineModel();
         var track = ActorSelectionTarget.resolve(model, actorId);
-        if (model != null && track != null) model.selectItem(track, false);
+        if (model != null && track != null) {
+            com.director.timeline.model.TimelineClip highlightClip = null;
+            float now = model.getCurrentTime();
+            for (var c : track.getClips()) {
+                if (c instanceof com.director.timeline.model.entity.EntityTimelineClip etc
+                        && etc.getEntityClip() instanceof com.director.timeline.model.entity.EntitySpawnClip) {
+                    if (highlightClip == null) highlightClip = c;
+                    if (now >= c.getStartTime() && now <= c.getEndTime()) {
+                        highlightClip = c;
+                        break;
+                    }
+                }
+            }
+            model.selectItem(highlightClip != null ? highlightClip : track, false);
+        }
         selectActor(actorId);
     }
 

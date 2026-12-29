@@ -52,6 +52,7 @@ public final class ToolRegistry {
      * <p>当该值非空时：Toolbar 高亮该工具，Selection 工具高亮会被抑制，避免“双高亮”。</p>
      */
     private volatile String activeNonSelectionToolId = null;
+    private volatile boolean defaultToolApplied = false;
 
     /**
      * 工具 UI 元数据表（集中管理：分组/排序/教学提示）。
@@ -268,13 +269,11 @@ public final class ToolRegistry {
     }
 
     /**
-     * 确保存在默认工具（仅在当前没有工具时才设置）。
+     * 确保存在默认工具（仅在首次初始化且用户尚未手动切换工具时生效）。
      */
     public void ensureDefaultTool(String toolId) {
-        // 如果用户当前处于非 Selection 工具模式，不要强行切换 Selection 默认工具
-        if (activeNonSelectionToolId != null) return;
-        SelectionManager selectionManager = selectionManager();
-        if (selectionManager.hasCurrentTool()) return;
+        if (defaultToolApplied || activeNonSelectionToolId != null) return;
+        defaultToolApplied = true;
         activate(toolId);
     }
 
@@ -285,6 +284,7 @@ public final class ToolRegistry {
      */
     public boolean activate(String toolId) {
         if (toolId == null || toolId.isBlank()) return false;
+        defaultToolApplied = true;
         com.director.ui.lighting.PointLightController.get().stop();
         SelectionManager selectionManager = selectionManager();
 

@@ -159,7 +159,7 @@ public final class PointLightController {
         return nearest != null ? new LightPickHit(nearest, nearestAnchor, bestDistSq) : null;
     }
 
-    /** Selects a light (or specific line-light anchor) from world picking and attaches its Gizmo. */
+    /** Selects a light (or specific line-light anchor) from world picking, highlights its timeline clip, and attaches its Gizmo. */
     public void selectFromWorld(PointLight target, int anchorIdx) {
         if (target == null) return;
         clearDismissal();
@@ -170,12 +170,33 @@ public final class PointLightController {
         aimPicking = false;
         draft.clear();
         clearPlacementPreview();
+
+        TimelineModel model = PointLightEditor.model();
         Object payload = currentSelectionPayload();
         if (!(payload instanceof LightKeyframe key && key.value().id().equals(target.id()))) {
-            select(target);
+            LightTimelineClip matchingClip = findHighlightClipForLight(model, target.id());
+            if (matchingClip != null && model != null && DirectorServices.isInitialized()) {
+                PointLightEditor.clearMultiSelection();
+                model.selectItem(matchingClip, false);
+                DirectorServices.get().uiSelection().setSelection(com.director.ui.selection.SelectionType.CLIP, matchingClip);
+            } else {
+                select(target);
+            }
         }
         anchorIndex = target.type() == LightType.LINE ? anchorIdx : -1;
         attach(target);
+    }
+
+    private static LightTimelineClip findHighlightClipForLight(TimelineModel model, java.util.UUID lightId) {
+        if (model == null || lightId == null) return null;
+        float now = model.getCurrentTime();
+        for (var activeClip : LightTimelineSampler.activeClips(model, now)) {
+            if (lightId.equals(activeClip.lightId())) {
+                return activeClip;
+            }
+        }
+        var refs = LightEditContext.findReferencingClips(model, lightId);
+        return refs.isEmpty() ? null : refs.getFirst().clip();
     }
 
     public void startAimPicking() {
