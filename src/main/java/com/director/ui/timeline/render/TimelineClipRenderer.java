@@ -2,6 +2,7 @@ package com.director.ui.timeline.render;
 
 import com.director.actor.action.ActorActionType;
 import com.director.timeline.model.TimelineClip;
+import com.director.timeline.model.TimelineInterpolation;
 import com.director.timeline.model.TimelineModel;
 import com.director.timeline.model.TimelineTrack;
 import com.director.timeline.model.entity.ActorActionClip;
@@ -290,23 +291,82 @@ public final class TimelineClipRenderer {
 
                 boolean hovering = isMouseHoveringCircle(kxAligned, centerY);
                 boolean selectedKey = model.isSelected(keyframe);
+                boolean trackLocked = track != null && track.isLocked();
                 int kfCol = selectedKey ? TimelineColors.COLOR_KEYFRAME_SELECTED
                         : hovering ? TimelineColors.COLOR_KEYFRAME_HOVER
                         : TimelineColors.COLOR_KEYFRAME;
+                if (trackLocked) {
+                    kfCol = TimelineColors.grayscale(kfCol);
+                }
 
-                // ✅ 同上：用矩形绘制竖线，保证与圆点严格同心
+                // ✅ 同上：用矩形绘制竖线，保证与关键帧图形严格同心
                 float lineTop = y + 4;
                 float lineBottom = y + trackH - 4;
                 drawList.addRectFilled(kxAligned - 1.5f, lineTop, kxAligned + 1.5f, lineBottom, TimelineColors.rgba(0, 0, 0, 80));
                 drawList.addRectFilled(kxAligned - 0.5f, lineTop, kxAligned + 0.5f, lineBottom, kfCol);
-                float radius = selectedKey ? KEYFRAME_RADIUS * 1.25f : KEYFRAME_RADIUS;
+                float size = selectedKey ? KEYFRAME_RADIUS * 1.25f
+                        : hovering ? KEYFRAME_RADIUS * 1.12f
+                        : KEYFRAME_RADIUS;
                 if (selectedKey) {
                     // 选中外圈（带深色衬边，确保在浅黄/亮色灯光片段上同样清晰可见）
-                    drawList.addCircle(kxAligned, centerY, radius + 3.0f, TimelineColors.rgba(0, 0, 0, 180), 0, 3.2f);
-                    drawList.addCircle(kxAligned, centerY, radius + 3.0f, TimelineColors.COLOR_KEYFRAME_SELECTED_RING, 0, 2.0f);
+                    int ringCol = trackLocked ? TimelineColors.grayscale(TimelineColors.COLOR_KEYFRAME_SELECTED_RING)
+                            : TimelineColors.COLOR_KEYFRAME_SELECTED_RING;
+                    drawList.addCircle(kxAligned, centerY, size + 3.0f, TimelineColors.rgba(0, 0, 0, 180), 0, 3.2f);
+                    drawList.addCircle(kxAligned, centerY, size + 3.0f, ringCol, 0, 1.8f);
                 }
-                drawList.addCircleFilled(kxAligned, centerY, radius + 1.0f, TimelineColors.rgba(0, 0, 0, 180));
-                drawList.addCircleFilled(kxAligned, centerY, radius, kfCol);
+                drawClipKeyframeShape(drawList, kxAligned, centerY, size, kfCol, keyframe.getInterpolation(), selectedKey);
+            }
+        }
+    }
+
+    /**
+     * 统一片段内关键帧形状（与摄像机关键帧视觉语言对齐）：
+     * LINEAR=菱形 ◆、SMOOTH=圆形 ●、STEP=方形 ■；选中态使用深底空心高亮轮廓 + 外圈。
+     */
+    private static void drawClipKeyframeShape(
+            ImDrawList drawList, float x, float y, float size, int color,
+            TimelineInterpolation interpolation, boolean selected) {
+        int outline = TimelineColors.rgba(0, 0, 0, 200);
+        int selectedCore = TimelineColors.rgba(20, 20, 24, 210);
+        TimelineInterpolation mode = interpolation != null ? interpolation : TimelineInterpolation.LINEAR;
+        switch (mode) {
+            case SMOOTH -> {
+                if (selected) {
+                    drawList.addCircleFilled(x, y, size + 1.0f, outline);
+                    drawList.addCircleFilled(x, y, Math.max(1.0f, size - 1.5f), selectedCore);
+                    drawList.addCircle(x, y, size, color, 0, 2.0f);
+                } else {
+                    drawList.addCircleFilled(x, y, size + 1.0f, outline);
+                    drawList.addCircleFilled(x, y, size, color);
+                }
+            }
+            case STEP -> {
+                float half = size * 0.85f;
+                if (selected) {
+                    drawList.addRectFilled(x - half - 1.0f, y - half - 1.0f, x + half + 1.0f, y + half + 1.0f, outline);
+                    drawList.addRectFilled(x - half + 1.0f, y - half + 1.0f, x + half - 1.0f, y + half - 1.0f, selectedCore);
+                    drawList.addRect(x - half, y - half, x + half, y + half, color, 0.0f, 0, 2.0f);
+                } else {
+                    drawList.addRectFilled(x - half - 1.0f, y - half - 1.0f, x + half + 1.0f, y + half + 1.0f, outline);
+                    drawList.addRectFilled(x - half, y - half, x + half, y + half, color);
+                }
+            }
+            case LINEAR -> {
+                float rOut = size + 1.2f;
+                drawList.addTriangleFilled(x, y - rOut, x + rOut, y, x, y + rOut, outline);
+                drawList.addTriangleFilled(x, y - rOut, x - rOut, y, x, y + rOut, outline);
+                if (selected) {
+                    float rIn = Math.max(1.0f, size - 1.4f);
+                    drawList.addTriangleFilled(x, y - rIn, x + rIn, y, x, y + rIn, selectedCore);
+                    drawList.addTriangleFilled(x, y - rIn, x - rIn, y, x, y + rIn, selectedCore);
+                    drawList.addLine(x, y - size, x + size, y, color, 2.0f);
+                    drawList.addLine(x + size, y, x, y + size, color, 2.0f);
+                    drawList.addLine(x, y + size, x - size, y, color, 2.0f);
+                    drawList.addLine(x - size, y, x, y - size, color, 2.0f);
+                } else {
+                    drawList.addTriangleFilled(x, y - size, x + size, y, x, y + size, color);
+                    drawList.addTriangleFilled(x, y - size, x - size, y, x, y + size, color);
+                }
             }
         }
     }
