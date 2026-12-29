@@ -198,6 +198,8 @@ public final class VideoExportManager {
         com.director.season.SeasonBackend.holdForExport();
         // DIR-069-01/02: allocate an isolated chunk-streaming session for this export only.
         final long chunkStreamSessionId = ExportCameraChunkStreamer.getInstance().beginExportSession();
+        // Phase 2.10-F.1 (F0-P1-04): isolate offline export particle budget on simulation-time 50ms windows.
+        final long particleBudgetSessionId = com.director.core.animation.effect.BlockParticleBudget.beginExportSession();
 
         workerThread = new Thread(() -> {
             var savedCameraState = new java.util.concurrent.atomic.AtomicReference<
@@ -311,6 +313,7 @@ public final class VideoExportManager {
                             }
                         } finally {
                             ExportCameraChunkStreamer.getInstance().release(chunkStreamSessionId);
+                            com.director.core.animation.effect.BlockParticleBudget.endExportSession(particleBudgetSessionId);
                             ExportVanillaHudLock.release();
                             com.director.season.SeasonBackend.releaseExportHold();
                         }
@@ -332,6 +335,7 @@ public final class VideoExportManager {
                         exporting.set(false);
                         activeEncoder = null;
                         ExportCameraChunkStreamer.getInstance().release(chunkStreamSessionId);
+                        com.director.core.animation.effect.BlockParticleBudget.endExportSession(particleBudgetSessionId);
                         ExportVanillaHudLock.release();
                         com.director.season.SeasonBackend.releaseExportHold();
                         Outcome result = outcome.get();
@@ -345,6 +349,7 @@ public final class VideoExportManager {
                     exporting.set(false);
                     activeEncoder = null;
                     ExportCameraChunkStreamer.getInstance().release(chunkStreamSessionId);
+                    com.director.core.animation.effect.BlockParticleBudget.endExportSession(particleBudgetSessionId);
                     ExportVanillaHudLock.release();
                     com.director.season.SeasonBackend.releaseExportHold();
                     Outcome result = outcome.get();

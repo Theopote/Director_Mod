@@ -242,6 +242,7 @@ public final class VideoRenderPipeline {
     void prepareExportFrame(float requestedTime, VideoExportSettings settings) {
         try (var ignored = TimelineSamplingContext.open(TimelineSamplingContext.EXPORT)) {
             float effectiveTime = TimelinePlaybackSampler.bindPlayheadOrThrow(requestedTime);
+            com.director.core.animation.effect.BlockParticleBudget.setExportFrame(effectiveTime, false);
             applyCamera(effectiveTime, settings);
             TimelinePlaybackSampler.driveWorldAtBoundPlayhead();
         }

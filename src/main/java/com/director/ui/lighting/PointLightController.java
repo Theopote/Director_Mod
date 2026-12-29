@@ -445,14 +445,58 @@ public final class PointLightController {
             else { stop(); PointLightEditor.clearMultiSelection(); com.director.core.DirectorServices.get().uiSelection().clearSelection(); }
         }
     }
+    /**
+     * Phase 2.10-F.1 (F1-04): Authoritative predicate determining whether a world transform Gizmo may be
+     * attached/dragged for {@code lightId} at {@code time}. Delegates directly to {@link LightEditContext}
+     * so world Gizmo visibility and drag permissions never diverge from the Properties panel.
+     */
+    public static boolean canAttachTransformGizmo(
+            TimelineModel model,
+            java.util.UUID lightId,
+            Object selectionPayload,
+            float time,
+            int selectedCount,
+            boolean exporting) {
+        if (model == null || lightId == null || exporting || selectedCount > 1) return false;
+        PointLight asset = model.getPointLight(lightId);
+        if (asset == null || asset.rig().actorId() != null) return false;
+        if (LightEditContext.isLightGroupLocked(model, asset)) return false;
+
+        var editCtx = LightEditContext.resolveEditContext(model, lightId, selectionPayload, time, selectedCount);
+        if (!editCtx.animatableEditable()) {
+            return false;
+        }
+        if (selectionPayload instanceof LightTimelineClip selClip && lightId.equals(selClip.lightId())) {
+            if (LightEditContext.isClipEditLocked(model, null, selClip)) return false;
+        } else if (selectionPayload instanceof LightKeyframe selKf && lightId.equals(selKf.value().id())) {
+            for (var track : model.getTracks()) {
+                for (var clip : track.getClips()) {
+                    if (clip instanceof LightTimelineClip lc && lc.getClipKeyframes().contains(selKf)) {
+                        if (LightEditContext.isClipEditLocked(model, track, lc)) return false;
+                    }
+                }
+            }
+        }
+        if (!LightEditContext.isPinnedToSelectedKeyframe(model, lightId, selectionPayload, time)) {
+            var autoRes = LightEditContext.resolveAutoKeyTarget(model, lightId, selectionPayload, time);
+            if (autoRes.status() == LightEditContext.AutoKeyStatus.LOCKED
+                    || autoRes.status() == LightEditContext.AutoKeyStatus.AMBIGUOUS) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private void attach(PointLight light) {
-        if (light == null || owner == null || PointLightEditor.isMultiSelected(owner)) {
+        if (light == null || owner == null) {
             if (ownsGizmo()) { GizmoManager.get().deactivate(); lastGizmoPos = null; }
             return;
         }
-        var asset=owner.getPointLight(light.id());
-        if(asset!=null && asset.rig().actorId()!=null) {
-            if(ownsGizmo()) { GizmoManager.get().deactivate(); lastGizmoPos = null; }
+        Object payload = currentSelectionPayload();
+        int selCount = PointLightEditor.selectedIds(owner).size();
+        boolean exporting = com.director.export.video.VideoExportManager.getInstance().isExporting();
+        if (!canAttachTransformGizmo(owner, light.id(), payload, owner.getCurrentTime(), selCount, exporting)) {
+            if (ownsGizmo()) { GizmoManager.get().deactivate(); lastGizmoPos = null; }
             return;
         }
         var gm=GizmoManager.get();
@@ -481,9 +525,12 @@ public final class PointLightController {
         dragKey=null;dragClip=null;dragCreatedKey=false;
         PointLight selected = PointLightEditor.selected();
         if (selected == null) return false;
-        if (LightEditContext.isLightGroupLocked(owner, selected)) return false;
         var payload=com.director.core.DirectorServices.get().uiSelection().getSelectionPayload();
         float time = owner.getCurrentTime();
+        boolean exporting = com.director.export.video.VideoExportManager.getInstance().isExporting();
+        if (!canAttachTransformGizmo(owner, selected.id(), payload, time, PointLightEditor.selectedIds(owner).size(), exporting)) {
+            return false;
+        }
         // LS-03: Only write directly to a selected LightKeyframe when paused AT that keyframe's timestamp;
         // otherwise follow live auto-key target resolution so display and write target stay 100% consistent.
         if (LightEditContext.isPinnedToSelectedKeyframe(owner, selected.id(), payload, time)) {

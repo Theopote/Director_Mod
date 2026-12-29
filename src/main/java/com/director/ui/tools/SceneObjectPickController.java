@@ -326,33 +326,32 @@ public final class SceneObjectPickController {
         TimelineCameraController camCtrl = TimelineCameraController.getInstance();
         if (camCtrl.isProgramPreviewMode()) return null;
 
-        TimelineTrack activeTrack = camCtrl.getActiveCameraTrack();
+        Object selected = null;
+        if (DirectorServices.isInitialized()) {
+            selected = DirectorServices.get().uiSelection().getCurrentSelection();
+        }
+        TimelineTrack overlayTrack = CameraPathRenderer.getInstance().resolveOverlayTargetTrack(model, selected);
         List<TimelineTrack> candidateTracks = new ArrayList<>();
-        if (activeTrack != null && activeTrack.isVisible() && !activeTrack.isMuted()) {
-            candidateTracks.add(activeTrack);
-        } else {
-            for (TimelineTrack track : model.getTracks()) {
-                if (track.getType() == TrackType.CAMERA && track.isVisible() && !track.isMuted()) {
-                    candidateTracks.add(track);
-                }
+        if (overlayTrack != null && overlayTrack.isVisible() && !overlayTrack.isMuted()) {
+            candidateTracks.add(overlayTrack);
+        }
+        for (TimelineTrack track : model.getTracks()) {
+            if (track != null && track.getType() == TrackType.CAMERA
+                    && track.isVisible() && !track.isMuted()
+                    && !candidateTracks.contains(track)) {
+                candidateTracks.add(track);
             }
         }
         if (candidateTracks.isEmpty()) return null;
 
         CameraPathClip bestClip = null;
         double nearestT = Double.POSITIVE_INFINITY;
-        final int samples = 24;
         for (TimelineTrack track : candidateTracks) {
             for (CameraPathClip clip : track.getCameraPathClips()) {
-                if (clip == null) continue;
-                float start = clip.getStartTime();
-                float end = clip.getEndTime();
-                if (!Float.isFinite(start) || !Float.isFinite(end) || end <= start) continue;
-                for (int i = 0; i <= samples; i++) {
-                    float t = start + (end - start) * (i / (float) samples);
-                    var sampleOpt = camCtrl.resolveExportSample(t);
-                    if (sampleOpt.isEmpty()) continue;
-                    Vec3d point = sampleOpt.get().position();
+                if (clip == null || !clip.isEnabled()) continue;
+                List<Vec3d> points = sampleClipSpatialPositions(track, clip);
+                if (points.isEmpty()) continue;
+                for (Vec3d point : points) {
                     if (point == null) continue;
                     double proj = point.subtract(origin).dotProduct(dir);
                     if (proj < 0) continue;
@@ -366,6 +365,56 @@ public final class SceneObjectPickController {
             }
         }
         return bestClip != null ? PickCandidate.cameraPath(bestClip, nearestT * nearestT) : null;
+    }
+
+    /**
+     * Phase 2.10-F.1 (F1-03): Samples a single {@link CameraPathClip}'s own spatial path directly
+     * (matching {@link CameraPathRenderer} for Orbit/Dolly/Crane/Recorded/Custom/Follow) without
+     * calling global cut-redirected {@code resolveExportSample(t)}.
+     */
+    static List<Vec3d> sampleClipSpatialPositions(TimelineTrack track, CameraPathClip clip) {
+        if (clip == null) return List.of();
+        if (clip instanceof com.director.timeline.model.camera.path.OrbitPathClip orbit) {
+            return orbit.samplePathPositions();
+        }
+        if (clip instanceof com.director.timeline.model.camera.path.DollyPathClip dolly) {
+            return dolly.samplePathPositions();
+        }
+        if (clip instanceof com.director.timeline.model.camera.path.CranePathClip crane) {
+            return crane.samplePathPositions();
+        }
+        float start = clip.getStartTime();
+        float end = clip.getEndTime();
+        if (!Float.isFinite(start) || !Float.isFinite(end) || end <= start) {
+            return List.of();
+        }
+        if (clip instanceof com.director.timeline.model.camera.path.RecordedPathClip recorded) {
+            int count = Math.max(1, Math.min(64, recorded.size() - 1));
+            List<Vec3d> pts = new ArrayList<>(count + 1);
+            for (int i = 0; i <= count; i++) {
+                float t = start + (end - start) * (i / (float) count);
+                var sample = recorded.sampleCamera(t);
+                if (sample != null && sample.position() != null) pts.add(sample.position());
+            }
+            return pts;
+        }
+        final int samples = 24;
+        List<Vec3d> pts = new ArrayList<>(samples + 1);
+        TimelineCameraController camCtrl = TimelineCameraController.getInstance();
+        for (int i = 0; i <= samples; i++) {
+            float t = start + (end - start) * (i / (float) samples);
+            var pathSample = clip.sample(t);
+            if (pathSample != null && pathSample.getPosition() != null) {
+                pts.add(pathSample.getPosition());
+            } else if (track != null) {
+                // Fallback for FollowPathClip or relative clips needing same-track context (never cross-track cuts)
+                var trackSample = camCtrl.sampleTrackSnapshot(track, t);
+                if (trackSample.isPresent() && trackSample.get().position() != null) {
+                    pts.add(trackSample.get().position());
+                }
+            }
+        }
+        return pts;
     }
 
     private static boolean isLeftMouseDown(MinecraftClient client) {
