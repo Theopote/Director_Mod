@@ -49,11 +49,10 @@ public class MagicFlareEffect implements IBlockEffect {
 
         BlockPos pos = snapshot.getPos();
 
-        // 🚀 确定性随机种子
-        long seed = pos.asLong() ^ (long) (t * 1000000L);
-        Random deterministicRandom = new Random(seed);
-
         float intensity = EffectUIUtils.getFloat(inst.getParams(), "intensity", DEFAULT_INTENSITY, 0f, 5f);
+        if (intensity <= 0f) {
+            return;
+        }
         float radius = EffectUIUtils.getFloat(inst.getParams(), "radius", DEFAULT_RADIUS, .05f, 2f);
         float height = EffectUIUtils.getFloat(inst.getParams(), "height", DEFAULT_HEIGHT, 0f, 2f);
         float spinSpeed = EffectUIUtils.getFloat(inst.getParams(), "spinSpeed", DEFAULT_SPINSPEED, 0f, 10f);
@@ -61,16 +60,17 @@ public class MagicFlareEffect implements IBlockEffect {
         // 轻量：每帧只刷少量粒子（连续触发也不会炸）
         int count = Math.clamp(Math.max(1, Math.min(3, (int) Math.ceil(1.5f * intensity))), 0, 40);
 
-        // ✅ 修复：使用 if (com.director.core.animation.effect.BlockParticleBudget.acquire(world)) particleManager.addParticle() 而不是 addParticleClient()
         MinecraftClient client = MinecraftClient.getInstance();
         if (client == null || client.particleManager == null) {
             return;
         }
         ParticleManager particleManager = client.particleManager;
 
-        double cx = pos.getX() + 0.5;
-        double cy = pos.getY() + 0.5;
-        double cz = pos.getZ() + 0.5;
+        Random deterministicRandom = EffectPositionResolver.deterministicRandom(pos, t);
+        var center = EffectPositionResolver.resolveBlockCenter(snapshot);
+        double cx = center.x;
+        double cy = center.y;
+        double cz = center.z;
 
         // 使用 t 做相位，让同一个方块在一个动画窗口内呈现“旋转感”
         double baseAngle = (t * (Math.PI * 2.0) * spinSpeed);

@@ -43,6 +43,8 @@ public class ImpactRippleEffect implements IBlockEffect {
 
         float radius = EffectUIUtils.getFloat(inst.getParams(), "radius", 0.8f, .1f, 3f);
         float intensity = EffectUIUtils.getFloat(inst.getParams(), "intensity", 1.0f, 0f, 5f);
+        if (intensity <= 0f)
+            return;
         float heightOffset = EffectUIUtils.getFloat(inst.getParams(), "heightOffset", 0.05f, -.5f, .5f);
 
         // 涟漪半径随时间扩张：0 -> 1.0
@@ -60,15 +62,17 @@ public class ImpactRippleEffect implements IBlockEffect {
             return;
         ParticleManager particleManager = client.particleManager;
 
-        double cx = pos.getX() + 0.5;
-        double cy = pos.getY() + heightOffset; // 贴地高度
-        double cz = pos.getZ() + 0.5;
+        Random deterministicRandom = EffectPositionResolver.deterministicRandom(pos, t);
+        var base = EffectPositionResolver.resolveBlockBase(snapshot, heightOffset);
+        double cx = base.x;
+        double cy = base.y;
+        double cz = base.z;
 
         for (int i = 0; i < count; i++) {
             // 在当前半径圆周上随机分布
-            double angle = random.nextDouble() * Math.PI * 2.0;
+            double angle = deterministicRandom.nextDouble() * Math.PI * 2.0;
             // 增加一点径向抖动，让涟漪看起来不那么单薄
-            double r = currentRadius * (1.0 + (random.nextDouble() - 0.5) * 0.15);
+            double r = currentRadius * (1.0 + (deterministicRandom.nextDouble() - 0.5) * 0.15);
 
             double ox = cx + Math.cos(angle) * r;
             double oz = cz + Math.sin(angle) * r;

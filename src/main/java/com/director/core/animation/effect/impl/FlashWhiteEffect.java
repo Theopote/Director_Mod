@@ -45,32 +45,33 @@ public class FlashWhiteEffect implements IBlockEffect {
             return;
         }
 
-        // 🚀 优化：使用确定性种子，确保在导出或多次渲染时位置完全一致，防止“抖动”
-        // 使用位置和时间作为种子
-        long seed = pos.asLong() ^ (long) (t * 1000000L);
-        Random deterministicRandom = new Random(seed);
-
         float intensity = EffectUIUtils.getFloat(inst.getParams(), "intensity", 1.0f, 0f, 5f);
+        if (intensity <= 0f) {
+            return;
+        }
+
+        // 🚀 统一确定性随机种子
+        Random deterministicRandom = EffectPositionResolver.deterministicRandom(pos, t);
+
         // t 越接近 0，闪得越猛
         float fade = 1.0f - (t / 0.3f);
-        if (fade < 0)
-            fade = 0;
+        if (fade <= 0)
+            return;
 
         int baseCount = Math.clamp(Math.max(1, (int) (4 * intensity * fade)), 0, 40);
 
-        // ✅ 修复：使用 if (com.director.core.animation.effect.BlockParticleBudget.acquire(world)) particleManager.addParticle() 而不是 addParticleClient()
         MinecraftClient client = MinecraftClient.getInstance();
         if (client == null || client.particleManager == null) {
             return;
         }
         ParticleManager particleManager = client.particleManager;
 
+        var center = EffectPositionResolver.resolveBlockCenter(snapshot);
         for (int i = 0; i < baseCount; i++) {
-            double ox = pos.getX() + 0.5 + (deterministicRandom.nextDouble() - 0.5) * 0.6;
-            double oy = pos.getY() + 0.5 + (deterministicRandom.nextDouble() - 0.5) * 0.6;
-            double oz = pos.getZ() + 0.5 + (deterministicRandom.nextDouble() - 0.5) * 0.6;
+            double ox = center.x + (deterministicRandom.nextDouble() - 0.5) * 0.6;
+            double oy = center.y + (deterministicRandom.nextDouble() - 0.5) * 0.6;
+            double oz = center.z + (deterministicRandom.nextDouble() - 0.5) * 0.6;
 
-            // ✅ 修复：使用 CRIT 粒子来模拟闪白光效果（更明显的白色闪光）
             if (com.director.core.animation.effect.BlockParticleBudget.acquire(world)) particleManager.addParticle(
                     ParticleTypes.CRIT,
                     ox, oy, oz,

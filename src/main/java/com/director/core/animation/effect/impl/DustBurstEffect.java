@@ -40,8 +40,6 @@ import java.util.Random;
  */
 public class DustBurstEffect implements IBlockEffect {
 
-    private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger(DustBurstEffect.class);
-
     @Override
     public void render(ClientWorld world,
             BlockAnimationSnapshot snapshot,
@@ -52,42 +50,26 @@ public class DustBurstEffect implements IBlockEffect {
         BlockPos pos = snapshot.getPos();
         BlockState state = snapshot.getBlockState();
 
-        // 🚀 确定性随机种子
-        long seed = pos.asLong() ^ (long) (t * 1000000L);
-        Random deterministicRandom = new Random(seed);
-
-        // ✅ 修复：对于 ONE_SHOT 模式，t 总是 0.0f，应该允许触发
-        // 只在前 40% 的时间里触发爆炸感，避免持续不断地放粒子
-        // 但对于 ONE_SHOT 模式，即使 t=0.0f 也应该触发一次
-        if (inst.getTriggerMode() == EffectInstance.TriggerMode.ONE_SHOT) {
-            // ONE_SHOT 模式：总是触发（t 已经被设置为 0.0f）
-            // 不做任何检查，直接继续
-        } else {
-            // CONTINUOUS 模式：只在前 40% 的时间里触发
-            if (t > 0.4f) {
-                return;
-            }
+        // CONTINUOUS 模式只在前 40% 的时间里触发；ONE_SHOT 模式 t=0 始终触发
+        if (inst.getTriggerMode() != EffectInstance.TriggerMode.ONE_SHOT && t > 0.4f) {
+            return;
         }
 
         float intensity = EffectUIUtils.getFloat(inst.getParams(), "intensity", 1.0f, 0f, 5f);
+        if (intensity <= 0f) {
+            return;
+        }
         float radius = EffectUIUtils.getFloat(inst.getParams(), "radius", 0.6f, .1f, 3f);
 
-        // t 越小爆得越猛
-        // ✅ 修复：对于 ONE_SHOT 模式，t=0.0f，burstPhase=1.0f，应该产生最大粒子数
+        // t 越小爆得越猛；ONE_SHOT 时 t=0.0f，burstPhase=1.0f
         float burstPhase = 1.0f - (t / 0.4f);
-        if (burstPhase < 0)
-            burstPhase = 0;
+        if (burstPhase <= 0f) {
+            return;
+        }
 
         int count = Math.clamp(Math.max(2, (int) (12 * intensity * burstPhase)), 0, 40);
-
-        // ✅ 调试：记录粒子数量和参数
-        if (LOGGER.isDebugEnabled()) {
-            LOGGER.debug("[DustBurstEffect] 渲染: t={} burstPhase={} intensity={} radius={} count={} triggerMode={}", t,
-                    burstPhase, intensity, radius, count, inst.getTriggerMode());
-        }
         if (count <= 0) {
-            LOGGER.warn("[DustBurstEffect] 粒子数量为 0: t={} burstPhase={} intensity={}", t, burstPhase, intensity);
-            return; // 如果没有粒子，直接返回
+            return;
         }
 
         // 使用方块本身材质的粒子效果，如果取不到就退回 POOF
@@ -100,17 +82,17 @@ public class DustBurstEffect implements IBlockEffect {
             effect = ParticleTypes.POOF;
         }
 
-        // ✅ 修复：使用 if (com.director.core.animation.effect.BlockParticleBudget.acquire(world)) particleManager.addParticle() 而不是 addParticleClient()
         MinecraftClient client = MinecraftClient.getInstance();
         if (client == null || client.particleManager == null) {
-            LOGGER.warn("[DustBurstEffect] 无法获取 particleManager");
             return;
         }
         ParticleManager particleManager = client.particleManager;
 
-        double baseX = pos.getX() + 0.5;
-        double baseY = pos.getY() + 0.01; // 靠近地面
-        double baseZ = pos.getZ() + 0.5;
+        Random deterministicRandom = EffectPositionResolver.deterministicRandom(pos, t);
+        var base = EffectPositionResolver.resolveBlockBase(snapshot, 0.01);
+        double baseX = base.x;
+        double baseY = base.y;
+        double baseZ = base.z;
 
         for (int i = 0; i < count; i++) {
             double angle = deterministicRandom.nextDouble() * Math.PI * 2;
@@ -124,7 +106,6 @@ public class DustBurstEffect implements IBlockEffect {
             double vy = 0.1 + deterministicRandom.nextDouble() * 0.1;
             double vz = (oz - baseZ) * 0.15;
 
-            // ✅ 修复：使用 if (com.director.core.animation.effect.BlockParticleBudget.acquire(world)) particleManager.addParticle() 添加粒子
             if (com.director.core.animation.effect.BlockParticleBudget.acquire(world)) particleManager.addParticle(effect, ox, oy, oz, vx, vy, vz);
         }
     }

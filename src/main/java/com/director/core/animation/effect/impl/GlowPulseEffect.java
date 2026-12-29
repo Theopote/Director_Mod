@@ -49,33 +49,33 @@ public class GlowPulseEffect implements IBlockEffect {
 
         BlockPos pos = snapshot.getPos();
 
-        // 🚀 确定性随机种子
-        long seed = pos.asLong() ^ (long) (t * 1000000L);
-        Random deterministicRandom = new Random(seed);
-
         float intensity = EffectUIUtils.getFloat(inst.getParams(), "intensity", DEFAULT_INTENSITY, 0f, 5f);
+        if (intensity <= 0f) {
+            return;
+        }
         float radius = EffectUIUtils.getFloat(inst.getParams(), "radius", DEFAULT_RADIUS, .05f, 2f);
         int pulseCount = Math.clamp(EffectUIUtils.getInt(inst.getParams(), "pulseCount", DEFAULT_PULSECOUNT), 1, 10);
         boolean cloud = EffectUIUtils.getBoolean(inst.getParams(), "cloud", DEFAULT_CLOUD);
 
         // 脉冲：0..1 内做 pulseCount 次 sin 波
         double wave = Math.sin(t * Math.PI * 2.0 * pulseCount);
-        double pulse = inst.getTriggerMode() == EffectInstance.TriggerMode.ONE_SHOT ? 1 : Math.max(0.0, wave); // 只取正半波，让“亮→暗”更明确
+        double pulse = inst.getTriggerMode() == EffectInstance.TriggerMode.ONE_SHOT ? 1 : Math.max(0.0, wave);
 
         // 强度随脉冲衰减：避免持续刷
         int base = (int) Math.round((2.0 + 5.0 * pulse) * intensity);
-        int count = Math.clamp(Math.max(1, Math.min(base, 12)), 0, 40); // 上限更低：默认更克制
+        int count = Math.clamp(Math.max(1, Math.min(base, 12)), 0, 40);
 
-        // ✅ 修复：使用 if (com.director.core.animation.effect.BlockParticleBudget.acquire(world)) particleManager.addParticle() 而不是 addParticleClient()
         MinecraftClient client = MinecraftClient.getInstance();
         if (client == null || client.particleManager == null) {
             return;
         }
         ParticleManager particleManager = client.particleManager;
 
-        double cx = pos.getX() + 0.5;
-        double cy = pos.getY() + 0.5;
-        double cz = pos.getZ() + 0.5;
+        Random deterministicRandom = EffectPositionResolver.deterministicRandom(pos, t);
+        var center = EffectPositionResolver.resolveBlockCenter(snapshot);
+        double cx = center.x;
+        double cy = center.y;
+        double cz = center.z;
 
         for (int i = 0; i < count; i++) {
             double ox = cx + (deterministicRandom.nextDouble() - 0.5) * radius * 2.0;

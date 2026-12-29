@@ -2480,21 +2480,160 @@ public class TimelineClipPropertyUi {
     }
 
     /**
-     * 渲染特效参数 UI（重构后：委托给具体实现类）
+     * 渲染特效参数 UI：6 种内建方块特效直接使用原生 ImGui + PropertyRow 渲染（零反射、统一对齐），
+     * 自定义/扩展特效回退委托给具体实现类的 {@code renderUI} 方法。
      *
      * @param instance 特效实例
      * @param type     特效类型
      * @return 是否修改了参数
      */
     boolean renderEffectParams(EffectInstance instance, EffectType type) {
-        IBlockEffect effectImpl = BlockEffectRegistry.get(type);
-        if (effectImpl != null) {
-            // 直接委托给具体实现类的 renderUI 方法
-            return effectImpl.renderUI(instance.getParams());
-        } else {
-            ImGui.textDisabled(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.ERROR_EFFECT_IMPL, type.name()));
+        if (instance == null || type == null) {
             return false;
         }
+        Map<String, Object> params = instance.getParams();
+        boolean modified = false;
+        switch (type) {
+            case FLASH_WHITE -> {
+                float[] intensity = { com.director.core.animation.effect.ui.EffectUIUtils.getFloat(params, "intensity", 1.0f, 0f, 5f) };
+                PropertyRow.field(com.director.i18n.EffectUiI18n.intensity());
+                if (ImGui.dragFloat("##eff_flash_intensity", intensity, 0.1f, 0.0f, 5.0f, "%.1f")) {
+                    params.put("intensity", Math.clamp(intensity[0], 0.0f, 5.0f));
+                    modified = true;
+                }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip(com.director.i18n.EffectUiI18n.flashIntensityTooltip());
+                }
+                return modified;
+            }
+            case DUST_BURST -> {
+                float[] intensity = { com.director.core.animation.effect.ui.EffectUIUtils.getFloat(params, "intensity", 1.0f, 0f, 5f) };
+                PropertyRow.field(com.director.i18n.EffectUiI18n.intensity());
+                if (ImGui.dragFloat("##eff_dust_intensity", intensity, 0.1f, 0.0f, 5.0f, "%.1f")) {
+                    params.put("intensity", Math.clamp(intensity[0], 0.0f, 5.0f));
+                    modified = true;
+                }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip(com.director.i18n.EffectUiI18n.dustIntensityTooltip());
+                }
+
+                float[] radius = { com.director.core.animation.effect.ui.EffectUIUtils.getFloat(params, "radius", 0.6f, 0.1f, 3.0f) };
+                PropertyRow.field(com.director.i18n.EffectUiI18n.scatterRadius());
+                if (ImGui.dragFloat("##eff_dust_radius", radius, 0.05f, 0.1f, 3.0f, "%.2f")) {
+                    params.put("radius", Math.clamp(radius[0], 0.1f, 3.0f));
+                    modified = true;
+                }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip(com.director.i18n.EffectUiI18n.dustRadiusTooltip());
+                }
+                return modified;
+            }
+            case MAGIC_FLARE -> {
+                float[] intensity = { com.director.core.animation.effect.ui.EffectUIUtils.getFloat(params, "intensity", 0.6f, 0f, 5f) };
+                PropertyRow.field(com.director.i18n.EffectUiI18n.intensity());
+                if (ImGui.dragFloat("##eff_magic_intensity", intensity, 0.1f, 0.0f, 5.0f, "%.1f")) {
+                    params.put("intensity", Math.clamp(intensity[0], 0.0f, 5.0f));
+                    modified = true;
+                }
+
+                float[] radius = { com.director.core.animation.effect.ui.EffectUIUtils.getFloat(params, "radius", 0.5f, 0.05f, 2.0f) };
+                PropertyRow.field(com.director.i18n.EffectUiI18n.radius());
+                if (ImGui.dragFloat("##eff_magic_radius", radius, 0.02f, 0.05f, 2.0f, "%.2f")) {
+                    params.put("radius", Math.clamp(radius[0], 0.05f, 2.0f));
+                    modified = true;
+                }
+
+                float[] height = { com.director.core.animation.effect.ui.EffectUIUtils.getFloat(params, "height", 0.45f, 0f, 2.0f) };
+                PropertyRow.field(com.director.i18n.EffectUiI18n.heightJitter());
+                if (ImGui.dragFloat("##eff_magic_height", height, 0.02f, 0.0f, 2.0f, "%.2f")) {
+                    params.put("height", Math.clamp(height[0], 0.0f, 2.0f));
+                    modified = true;
+                }
+
+                float[] spinSpeed = { com.director.core.animation.effect.ui.EffectUIUtils.getFloat(params, "spinSpeed", 1.2f, 0f, 10.0f) };
+                PropertyRow.field(com.director.i18n.EffectUiI18n.spinSpeed());
+                if (ImGui.dragFloat("##eff_magic_spin", spinSpeed, 0.1f, 0.0f, 10.0f, "%.1f")) {
+                    params.put("spinSpeed", Math.clamp(spinSpeed[0], 0.0f, 10.0f));
+                    modified = true;
+                }
+                return modified;
+            }
+            case GLOW_PULSE -> {
+                float[] intensity = { com.director.core.animation.effect.ui.EffectUIUtils.getFloat(params, "intensity", 0.6f, 0f, 5f) };
+                PropertyRow.field(com.director.i18n.EffectUiI18n.intensity());
+                if (ImGui.dragFloat("##eff_glow_intensity", intensity, 0.1f, 0.0f, 5.0f, "%.1f")) {
+                    params.put("intensity", Math.clamp(intensity[0], 0.0f, 5.0f));
+                    modified = true;
+                }
+
+                float[] radius = { com.director.core.animation.effect.ui.EffectUIUtils.getFloat(params, "radius", 0.45f, 0.05f, 2.0f) };
+                PropertyRow.field(com.director.i18n.EffectUiI18n.radius());
+                if (ImGui.dragFloat("##eff_glow_radius", radius, 0.02f, 0.05f, 2.0f, "%.2f")) {
+                    params.put("radius", Math.clamp(radius[0], 0.05f, 2.0f));
+                    modified = true;
+                }
+
+                int[] pulseCount = { Math.clamp(com.director.core.animation.effect.ui.EffectUIUtils.getInt(params, "pulseCount", 2), 1, 10) };
+                PropertyRow.field(com.director.i18n.EffectUiI18n.pulseCount());
+                if (ImGui.dragInt("##eff_glow_pulse_count", pulseCount, 0.2f, 1, 10)) {
+                    params.put("pulseCount", Math.clamp(pulseCount[0], 1, 10));
+                    modified = true;
+                }
+
+                ImBoolean cloud = new ImBoolean(com.director.core.animation.effect.ui.EffectUIUtils.getBoolean(params, "cloud", false));
+                PropertyRow.field(com.director.i18n.EffectUiI18n.cloud());
+                if (ImGui.checkbox("##eff_glow_cloud", cloud)) {
+                    params.put("cloud", cloud.get());
+                    modified = true;
+                }
+                return modified;
+            }
+            case IMPACT_RIPPLE -> {
+                float[] radius = { com.director.core.animation.effect.ui.EffectUIUtils.getFloat(params, "radius", 0.8f, 0.1f, 3.0f) };
+                PropertyRow.field(com.director.i18n.EffectUiI18n.spreadRadius());
+                if (ImGui.dragFloat("##eff_ripple_radius", radius, 0.05f, 0.1f, 3.0f, "%.2f")) {
+                    params.put("radius", Math.clamp(radius[0], 0.1f, 3.0f));
+                    modified = true;
+                }
+
+                float[] intensity = { com.director.core.animation.effect.ui.EffectUIUtils.getFloat(params, "intensity", 1.0f, 0f, 5f) };
+                PropertyRow.field(com.director.i18n.EffectUiI18n.intensity());
+                if (ImGui.dragFloat("##eff_ripple_intensity", intensity, 0.1f, 0.0f, 5.0f, "%.1f")) {
+                    params.put("intensity", Math.clamp(intensity[0], 0.0f, 5.0f));
+                    modified = true;
+                }
+
+                float[] hOffset = { com.director.core.animation.effect.ui.EffectUIUtils.getFloat(params, "heightOffset", 0.05f, -0.5f, 0.5f) };
+                PropertyRow.field(com.director.i18n.EffectUiI18n.yOffset());
+                if (ImGui.dragFloat("##eff_ripple_yoffset", hOffset, 0.01f, -0.5f, 0.5f, "%.2f")) {
+                    params.put("heightOffset", Math.clamp(hOffset[0], -0.5f, 0.5f));
+                    modified = true;
+                }
+                return modified;
+            }
+            case MOTION_TRAIL -> {
+                float[] intensity = { com.director.core.animation.effect.ui.EffectUIUtils.getFloat(params, "intensity", 1.0f, 0f, 5f) };
+                PropertyRow.field(com.director.i18n.EffectUiI18n.intensity());
+                if (ImGui.dragFloat("##eff_trail_intensity", intensity, 0.1f, 0.0f, 5.0f, "%.1f")) {
+                    params.put("intensity", Math.clamp(intensity[0], 0.0f, 5.0f));
+                    modified = true;
+                }
+
+                float[] density = { com.director.core.animation.effect.ui.EffectUIUtils.getFloat(params, "density", 1.0f, 0f, 5f) };
+                PropertyRow.field(com.director.i18n.EffectUiI18n.density());
+                if (ImGui.dragFloat("##eff_trail_density", density, 0.1f, 0.0f, 5.0f, "%.1f")) {
+                    params.put("density", Math.clamp(density[0], 0.0f, 5.0f));
+                    modified = true;
+                }
+                return modified;
+            }
+        }
+        IBlockEffect effectImpl = BlockEffectRegistry.get(type);
+        if (effectImpl != null) {
+            return effectImpl.renderUI(params);
+        }
+        ImGui.textDisabled(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.ERROR_EFFECT_IMPL, type.name()));
+        return false;
     }
 
     /**

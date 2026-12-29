@@ -1,138 +1,126 @@
 package com.director.core.animation.effect.ui;
 
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 
 /**
  * 特效 UI 渲染辅助类
- * 
+ *
  * <p>提供反射方式访问 UI 框架的方法，避免 core 包直接依赖 UI 包。
  * 如果 UI 类不可用，方法会安全地返回默认值。
- * 
- * <p>参考 {@link com.director.core.animation.transform.ui.UIHelper} 的实现模式。
- * 
- * @author Director Team
- * @version 1.0
+ *
+ * <p>Phase 2.10-F.2 (F0-P1-01): 修复 {@code UITheme$DarkTheme} 嵌套类反射查询，
+ * 并缓存反射方法句柄，避免每帧重复查找。
  */
 public final class EffectUIHelper {
-    
+
     private static Class<?> uiThemeClass;
     private static Class<?> imGuiClass;
-    private static Object darkTheme;
     private static Integer textSelectedColor;
+    private static Method labelMethod;
+    private static Method dragFloatMethod;
+    private static Method checkboxMethod;
+    private static Method setTooltipMethod;
+    private static Method isItemHoveredMethod;
+    private static Constructor<?> imBooleanCtor;
+    private static Method imBooleanGetMethod;
+    private static boolean attempted = false;
     private static boolean initialized = false;
-    
+
+    private EffectUIHelper() {}
+
     private static void initialize() {
-        if (initialized) return;
-        
+        if (attempted) return;
+        attempted = true;
+
         try {
             uiThemeClass = Class.forName("com.director.ui.theme.UITheme");
             imGuiClass = Class.forName("imgui.ImGui");
-            darkTheme = uiThemeClass.getField("DarkTheme").get(null);
-            textSelectedColor = darkTheme.getClass().getField("TEXT_SELECTED").getInt(null);
+            Class<?> darkThemeClass = Class.forName("com.director.ui.theme.UITheme$DarkTheme");
+            textSelectedColor = darkThemeClass.getField("TEXT_SELECTED").getInt(null);
+
+            labelMethod = uiThemeClass.getMethod("label", String.class, int.class);
+            dragFloatMethod = imGuiClass.getMethod(
+                    "dragFloat", String.class, float[].class, float.class, float.class, float.class, String.class);
+            Class<?> imBooleanClass = Class.forName("imgui.type.ImBoolean");
+            imBooleanCtor = imBooleanClass.getConstructor(boolean.class);
+            imBooleanGetMethod = imBooleanClass.getMethod("get");
+            checkboxMethod = imGuiClass.getMethod("checkbox", String.class, imBooleanClass);
+            setTooltipMethod = imGuiClass.getMethod("setTooltip", String.class);
+            isItemHoveredMethod = imGuiClass.getMethod("isItemHovered");
             initialized = true;
         } catch (Exception e) {
-            // UI 类不可用，后续调用会返回 false
+            // UI 类不可用，后续调用安全返回 false
             initialized = false;
         }
     }
-    
-    /**
-     * 渲染标签
-     */
+
+    /** 渲染标签 */
     public static void label(String text, int color) {
         initialize();
-        if (!initialized || uiThemeClass == null) return;
-        
+        if (!initialized || labelMethod == null) return;
         try {
-            Method method = uiThemeClass.getMethod("label", String.class, int.class);
-            method.invoke(null, text, color);
-        } catch (Exception e) {
-            // 忽略错误
+            labelMethod.invoke(null, text, color);
+        } catch (Exception ignored) {
         }
     }
-    
-    /**
-     * 渲染标签（使用默认选中颜色）
-     */
+
+    /** 渲染标签（使用默认选中颜色） */
     public static void label(String text) {
         initialize();
         if (!initialized || textSelectedColor == null) return;
         label(text, textSelectedColor);
     }
-    
-    /**
-     * 渲染浮点数拖拽控件
-     */
+
+    /** 渲染浮点数拖拽控件 */
     public static boolean dragFloat(String label, float[] value, float speed, float min, float max, String format) {
         initialize();
-        if (!initialized || imGuiClass == null) return false;
-        
+        if (!initialized || dragFloatMethod == null) return false;
         try {
-            Method method = imGuiClass.getMethod("dragFloat", String.class, float[].class, 
-                float.class, float.class, float.class, String.class);
-            return (Boolean) method.invoke(null, label, value, speed, min, max, format);
+            return (Boolean) dragFloatMethod.invoke(null, label, value, speed, min, max, format);
         } catch (Exception e) {
             return false;
         }
     }
-    
-    /**
-     * 渲染复选框
-     */
+
+    /** 渲染复选框 */
     public static boolean checkbox(String label, boolean[] value) {
         initialize();
-        if (!initialized || imGuiClass == null) return false;
-        
+        if (!initialized || checkboxMethod == null || imBooleanCtor == null || imBooleanGetMethod == null) return false;
         try {
-            Class<?> imBooleanClass = Class.forName("imgui.type.ImBoolean");
-            Object imBoolean = imBooleanClass.getConstructor(boolean.class).newInstance(value[0]);
-            Method method = imGuiClass.getMethod("checkbox", String.class, imBooleanClass);
-            boolean result = (Boolean) method.invoke(null, label, imBoolean);
-            // 更新值
-            Method getMethod = imBooleanClass.getMethod("get");
-            value[0] = (Boolean) getMethod.invoke(imBoolean);
+            Object imBoolean = imBooleanCtor.newInstance(value[0]);
+            boolean result = (Boolean) checkboxMethod.invoke(null, label, imBoolean);
+            value[0] = (Boolean) imBooleanGetMethod.invoke(imBoolean);
             return result;
         } catch (Exception e) {
             return false;
         }
     }
-    
-    /**
-     * 显示工具提示
-     */
+
+    /** 显示工具提示 */
     public static void setTooltip(String text) {
         initialize();
-        if (!initialized || imGuiClass == null) return;
-        
+        if (!initialized || setTooltipMethod == null) return;
         try {
-            Method method = imGuiClass.getMethod("setTooltip", String.class);
-            method.invoke(null, text);
-        } catch (Exception e) {
-            // 忽略错误
+            setTooltipMethod.invoke(null, text);
+        } catch (Exception ignored) {
         }
     }
-    
-    /**
-     * 检查是否悬停
-     */
+
+    /** 检查是否悬停 */
     public static boolean isItemHovered() {
         initialize();
-        if (!initialized || imGuiClass == null) return false;
-        
+        if (!initialized || isItemHoveredMethod == null) return false;
         try {
-            Method method = imGuiClass.getMethod("isItemHovered");
-            return (Boolean) method.invoke(null);
+            return (Boolean) isItemHoveredMethod.invoke(null);
         } catch (Exception e) {
             return false;
         }
     }
-    
-    /**
-     * 检查 UI 类是否可用
-     */
+
+    /** 检查 UI 类是否可用 */
     public static boolean isUIAvailable() {
         initialize();
         return initialized;
     }
 }
-

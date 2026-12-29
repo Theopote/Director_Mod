@@ -35,37 +35,20 @@ public class MotionTrailEffect implements IBlockEffect {
         if (world == null || snapshot == null || inst == null)
             return;
 
-        // 🚀 确定性随机种子
-        long seed = snapshot.getPos().asLong() ^ (long) (t * 1000000L);
-        Random deterministicRandom = new Random(seed);
-
         float intensity = EffectUIUtils.getFloat(inst.getParams(), "intensity", 1.0f, 0f, 5f);
         float density = EffectUIUtils.getFloat(inst.getParams(), "density", 1.0f, 0f, 5f);
+        if (intensity <= 0f || density <= 0f)
+            return;
 
         // 只有当方块可见且 alpha 足够时才生成
         if (!snapshot.isVisible() || snapshot.getAlpha() < 0.1f)
             return;
 
-        // 计算当前视觉中心的世界坐标
-        double worldX, worldY, worldZ;
-        BlockPos basePos = snapshot.getPos();
-
-        MatrixStack transform = snapshot.getTransform();
-        if (transform != null) {
-            Matrix4f matrix = transform.peek().getPositionMatrix();
-            // 方块中心点 (0.5, 0.5, 0.5)
-            Vector4f center = new Vector4f(0.5f, 0.5f, 0.5f, 1.0f);
-            center.mul(matrix);
-
-            worldX = basePos.getX() + center.x();
-            worldY = basePos.getY() + center.y();
-            worldZ = basePos.getZ() + center.z();
-        } else {
-            // 无变换，直接用 basePos 中心
-            worldX = basePos.getX() + 0.5;
-            worldY = basePos.getY() + 0.5;
-            worldZ = basePos.getZ() + 0.5;
-        }
+        Random deterministicRandom = EffectPositionResolver.deterministicRandom(snapshot.getPos(), t);
+        var center = EffectPositionResolver.resolveBlockCenter(snapshot);
+        double worldX = center.x;
+        double worldY = center.y;
+        double worldZ = center.z;
 
         int count = Math.clamp((int) (3 * intensity * density), 0, 12);
         if (count <= 0)
