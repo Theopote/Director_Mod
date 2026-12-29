@@ -293,4 +293,57 @@ class WholeContainerCinematicBurstTest {
         assertFalse(cfg.isDustEnabled());
         assertFalse(WholeContainerVoxelDebris.sample(blocks, cfg, 123L, 2.0f, 2.35f).isEmpty());
     }
+
+    @Test
+    void wholeContainerCameraShakeIsDeterministicSyncedToBounceAndRespectsMuteAndExport() {
+        var model = new com.director.timeline.model.TimelineModel(
+                new com.director.timeline.model.TimelineViewportState(), false);
+        model.setSuppressPersistenceWrites(true);
+        var track = new com.director.timeline.model.TimelineTrack("Blocks",
+                com.director.timeline.model.TrackType.CONTAINER);
+        model.addTrack(track);
+
+        var clip = new com.director.timeline.model.TimelineClip("Tower", 1.0f, 5.0f, 0);
+        var cfg = clip.getAnimationConfigForEditing();
+        cfg.setScope(ClipAnimationConfig.AnimationScope.WHOLE_CONTAINER);
+        cfg.setDuration(2.0f);
+        var whole = cfg.getWholeContainer();
+        whole.setEffect(WholeContainerAnimationConfig.Effect.FLY);
+        whole.setMotion(WholeContainerAnimationConfig.Motion.BOUNCE);
+        whole.setMotionStrength(1.0f);
+        whole.setDustPreset(DustPreset.COLOSSAL_IMPACT);
+        whole.setCameraShakeIntensity(1.2f);
+        whole.setCameraShakeDuration(0.50f);
+        assertTrue(whole.isCameraShakeEnabled());
+        track.addClip(clip);
+
+        // Bounce first contact is at 1.0 + 0.4 * 2.0 = 1.80s
+        var base = new com.director.timeline.playback.camera.CameraSample(
+                new net.minecraft.util.math.Vec3d(0, 70, 10), 0f, 0f, 0f, 70f, 0.05f, 1000f, false, 10f, 1.4f);
+
+        // Before impact (1.75s) and after duration (2.35s) -> exact base sample untouched
+        assertSame(base, com.director.actor.runtime.ActorCameraShakeSampler.sample(model, base, 1.75f));
+        assertSame(base, com.director.actor.runtime.ActorCameraShakeSampler.sample(model, base, 2.35f));
+
+        // During impact window (1.85s) -> deterministic rotational + positional shake
+        var s1 = com.director.actor.runtime.ActorCameraShakeSampler.sample(model, base, 1.85f);
+        var s2 = com.director.actor.runtime.ActorCameraShakeSampler.sample(model, base, 1.85f);
+        assertEquals(s1, s2);
+        assertNotEquals(base.yaw(), s1.yaw());
+        assertNotEquals(base.pitch(), s1.pitch());
+        assertNotEquals(base.position().y, s1.position().y);
+
+        // Muted or hidden track suppresses camera shake
+        track.setMuted(true);
+        assertSame(base, com.director.actor.runtime.ActorCameraShakeSampler.sample(model, base, 1.85f));
+        track.setMuted(false);
+        track.setVisible(false);
+        assertSame(base, com.director.actor.runtime.ActorCameraShakeSampler.sample(model, base, 1.85f));
+        track.setVisible(true);
+
+        // Works standalone even when DustPreset == NONE
+        whole.setDustPreset(DustPreset.NONE);
+        whole.setCameraShakeEnabled(true);
+        assertNotEquals(base, com.director.actor.runtime.ActorCameraShakeSampler.sample(model, base, 1.85f));
+    }
 }

@@ -35,10 +35,13 @@ public final class ActorCameraShakeSampler {
             pitch+=(float)Math.sin(phase*1.31+.7)*amount*.65f;
             roll+=(float)Math.cos(phase*.83+.2)*amount*.4f;count++;
         }
-        if(count==0) return base;
-        float norm=(float)(1/Math.sqrt(count));
-        return new CameraSample(base.position(),base.yaw()+yaw*norm,Math.clamp(base.pitch()+pitch*norm,-90f,90f),base.roll()+roll*norm,
-                base.fov(),base.nearPlane(),base.farPlane(),base.depthOfFieldEnabled(),base.focusDistance(),base.aperture());
+        CameraSample withActorShake = base;
+        if(count>0) {
+            float norm=(float)(1/Math.sqrt(count));
+            withActorShake = new CameraSample(base.position(),base.yaw()+yaw*norm,Math.clamp(base.pitch()+pitch*norm,-90f,90f),base.roll()+roll*norm,
+                    base.fov(),base.nearPlane(),base.farPlane(),base.depthOfFieldEnabled(),base.focusDistance(),base.aperture());
+        }
+        return com.director.core.animation.WholeContainerCameraShake.apply(source, withActorShake, time);
     }
     private static float number(Map<String,Object> p,String key,float fallback) {
         return p.get(key) instanceof Number n && Float.isFinite(n.floatValue())?n.floatValue():fallback;

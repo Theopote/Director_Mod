@@ -1808,7 +1808,16 @@ public class TimelineClipPropertyUi {
         if (ImGui.isItemHovered()) {
             ImGui.setTooltip(wholeText("debris_3d_hint"));
         }
-        if (Card.beginIf(settings.isDustEnabled() || settings.isDebris3dEnabled(),
+        ImBoolean cameraShake = new ImBoolean(settings.isCameraShakeEnabled());
+        PropertyRow.field(wholeText("camera_shake_enabled"));
+        if (ImGui.checkbox("##clip_camera_shake_enabled", cameraShake)) {
+            settings.setCameraShakeEnabled(cameraShake.get());
+            modified = true;
+        }
+        if (ImGui.isItemHovered()) {
+            ImGui.setTooltip(wholeText("camera_shake_hint"));
+        }
+        if (Card.beginIf(settings.isDustEnabled() || settings.isDebris3dEnabled() || settings.isCameraShakeEnabled(),
                 "clip.whole_visual_parameters", wholeText("visual_parameters"), false)) {
             ImInt trigger = new ImInt(settings.getEffectTrigger().ordinal());
             PropertyRow.field(wholeText("effect_trigger"));
@@ -1833,6 +1842,20 @@ public class TimelineClipPropertyUi {
             if (ImGui.dragFloat("##clip_effect_time_offset", timeOffset, 0.02f, -2.0f, 2.0f, "%+.2f s")) {
                 settings.setEffectTimeOffset(timeOffset[0]);
                 modified = true;
+            }
+            if (settings.isCameraShakeEnabled()) {
+                float[] shakeInt = {settings.getCameraShakeIntensity()};
+                PropertyRow.field(wholeText("camera_shake_intensity"));
+                if (ImGui.dragFloat("##clip_camera_shake_intensity", shakeInt, 0.03f, 0.0f, 3.0f, "%.2f")) {
+                    settings.setCameraShakeIntensity(shakeInt[0]);
+                    modified = true;
+                }
+                float[] shakeDur = {settings.getCameraShakeDuration()};
+                PropertyRow.field(wholeText("camera_shake_duration"));
+                if (ImGui.dragFloat("##clip_camera_shake_duration", shakeDur, 0.02f, 0.10f, 2.50f, "%.2f s")) {
+                    settings.setCameraShakeDuration(shakeDur[0]);
+                    modified = true;
+                }
             }
             float[] duration = {settings.getEffectDuration()};
             PropertyRow.field(wholeText("effect_duration"));

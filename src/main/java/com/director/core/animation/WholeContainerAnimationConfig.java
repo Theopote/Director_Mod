@@ -44,6 +44,9 @@ public final class WholeContainerAnimationConfig implements Serializable {
     private Float effectTimeOffset;
     private Float effectDuration;
     private Boolean debris3dEnabled;
+    private Boolean cameraShakeEnabled;
+    private Float cameraShakeIntensity;
+    private Float cameraShakeDuration;
 
     private Effect effect = Effect.SCALE;
     private Pivot pivot = Pivot.BOTTOM_CENTER;
@@ -153,6 +156,16 @@ public final class WholeContainerAnimationConfig implements Serializable {
         return p == DustPreset.COLOSSAL_IMPACT || p == DustPreset.DEBRIS_CLOUD;
     }
     public void setDebris3dEnabled(boolean value) { debris3dEnabled = value; }
+    public boolean isCameraShakeEnabled() {
+        if (cameraShakeEnabled != null) return cameraShakeEnabled;
+        DustPreset p = getDustPreset();
+        return p == DustPreset.COLOSSAL_IMPACT || p == DustPreset.SHOCKWAVE;
+    }
+    public void setCameraShakeEnabled(boolean value) { cameraShakeEnabled = value; }
+    public float getCameraShakeIntensity() { return finite(cameraShakeIntensity != null ? cameraShakeIntensity : 0.75f, 0.75f, 0.0f, 3.0f); }
+    public void setCameraShakeIntensity(float value) { cameraShakeIntensity = finite(value, 0.75f, 0.0f, 3.0f); }
+    public float getCameraShakeDuration() { return finite(cameraShakeDuration != null ? cameraShakeDuration : 0.45f, 0.45f, 0.10f, 2.50f); }
+    public void setCameraShakeDuration(float value) { cameraShakeDuration = finite(value, 0.45f, 0.10f, 2.50f); }
     public void copyDustFrom(WholeContainerAnimationConfig source) {
         dustPreset = source.dustPreset; dustEnabled = source.dustEnabled;
         dustIntensity = source.dustIntensity; dustSpread = source.dustSpread;
@@ -162,6 +175,9 @@ public final class WholeContainerAnimationConfig implements Serializable {
         effectTrigger = source.effectTrigger; effectTriggerProgress = source.effectTriggerProgress;
         effectTimeOffset = source.effectTimeOffset; effectDuration = source.effectDuration;
         debris3dEnabled = source.debris3dEnabled;
+        cameraShakeEnabled = source.cameraShakeEnabled;
+        cameraShakeIntensity = source.cameraShakeIntensity;
+        cameraShakeDuration = source.cameraShakeDuration;
     }
     public boolean isDustEnabled() { return dustEnabled; }
     public void setDustEnabled(boolean value) { dustEnabled = value; }
@@ -222,6 +238,9 @@ public final class WholeContainerAnimationConfig implements Serializable {
         effectTimeOffset = source.effectTimeOffset;
         effectDuration = source.effectDuration;
         debris3dEnabled = source.debris3dEnabled;
+        cameraShakeEnabled = source.cameraShakeEnabled;
+        cameraShakeIntensity = source.cameraShakeIntensity;
+        cameraShakeDuration = source.cameraShakeDuration;
         effect = source.effect;
         pivot = source.pivot;
         scale = source.scale;
@@ -275,6 +294,9 @@ public final class WholeContainerAnimationConfig implements Serializable {
                 && Float.compare(getEffectTimeOffset(), other.getEffectTimeOffset()) == 0
                 && Float.compare(getEffectDuration(), other.getEffectDuration()) == 0
                 && isDebris3dEnabled() == other.isDebris3dEnabled()
+                && isCameraShakeEnabled() == other.isCameraShakeEnabled()
+                && Float.compare(getCameraShakeIntensity(), other.getCameraShakeIntensity()) == 0
+                && Float.compare(getCameraShakeDuration(), other.getCameraShakeDuration()) == 0
                 && Float.compare(getDebrisRatio(), other.getDebrisRatio()) == 0
                 && Float.compare(getPivotX(), other.getPivotX()) == 0
                 && Float.compare(getPivotY(), other.getPivotY()) == 0
