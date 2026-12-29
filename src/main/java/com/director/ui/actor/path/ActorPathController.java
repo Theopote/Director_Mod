@@ -1332,6 +1332,49 @@ public final class ActorPathController {
         return false;
     }
 
+    /** Result of a world ray-pick against visible unlocked actor library paths. */
+    public record PathPickHit(UUID pathId, double distanceSq) {}
+
+    /** Picks the closest visible unlocked actor path along {@code (origin, direction)} (used by SceneObjectPickController). */
+    public PathPickHit pickLibraryPathForUniversalTool(Vec3d origin, Vec3d direction) {
+        if (origin == null || direction == null) return null;
+        UUID best = null;
+        double nearestT = Double.POSITIVE_INFINITY;
+        for (var path : ActorPathLibraryManager.getAllPaths()) {
+            if (!path.isVisible() || path.isLocked()) continue;
+            var curve = com.director.timeline.playback.entity.ActorRouteSampler.sampleCurvePositions(
+                    path.getWaypoints(), path.getInterpolationMode(), path.isClosed());
+            for (int i = 1; i < curve.size(); i++) {
+                var a = curve.get(i - 1);
+                var b = curve.get(i);
+                double length = a.distanceTo(b);
+                int steps = Math.max(1, Math.min(2048, (int) Math.ceil(length / .15)));
+                for (int n = 0; n <= steps; n++) {
+                    var point = a.lerp(b, (double) n / steps);
+                    double t = point.subtract(origin).dotProduct(direction);
+                    if (t < 0) continue;
+                    double distance = origin.add(direction.multiply(t)).distanceTo(point);
+                    double radius = .2 + Math.min(.6, t * .006);
+                    if (distance <= radius && t < nearestT) {
+                        nearestT = t;
+                        best = path.getId();
+                    }
+                }
+            }
+        }
+        return best != null ? new PathPickHit(best, nearestT * nearestT) : null;
+    }
+
+    /** Activates Actor Path tool and opens the picked library path for waypoint/curve editing. */
+    public void openLibraryPathForUniversalTool(UUID pathId) {
+        if (pathId == null) return;
+        var tools = com.director.ui.tools.ToolRegistry.get();
+        tools.initializeIfNeeded();
+        if (tools.activate(com.director.ui.tools.ToolRegistry.ACTOR_PATH_TOOL_ID)) {
+            loadPathForEditing(pathId);
+        }
+    }
+
     private UUID pickLibraryPath(Vec3d origin, Vec3d direction) {
         UUID best = null; double nearest = Double.POSITIVE_INFINITY;
         for (var path : ActorPathLibraryManager.getAllPaths()) {

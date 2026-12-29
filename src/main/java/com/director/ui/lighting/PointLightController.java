@@ -103,12 +103,79 @@ public final class PointLightController {
     }
 
     private boolean isOtherWorldToolActive() {
-        if (com.director.ui.tools.ToolRegistry.get().hasNonSelectionActiveTool()) return true;
+        String activeNonSel = com.director.ui.tools.ToolRegistry.get().getActiveNonSelectionToolId();
+        if (activeNonSel != null && !com.director.ui.tools.ToolRegistry.SCENE_SELECT_TOOL_ID.equals(activeNonSel)) return true;
         if (com.director.ui.actor.selection.ActorSelectionHub.isPlacingActor()) return true;
         if (com.director.ui.actor.placement.ActorWorldDragPlacer.getInstance().isDragging()) return true;
         if (com.director.ui.camera.path.CameraLookAtTargetPicker.getInstance().isPicking()) return true;
         var gm = GizmoManager.get();
         return gm.isActive() && !ownsGizmo();
+    }
+
+    /** Result of a world ray-pick against visible lights or line-light anchors. */
+    public record LightPickHit(PointLight light, int anchorIndex, double distanceSq) {}
+
+    /** Picks the nearest visible light or line-light anchor along {@code (origin, dir)} (used by SceneObjectPickController). */
+    public LightPickHit pickLightOrAnchor(Vec3d origin, Vec3d dir) {
+        TimelineModel model = PointLightEditor.model();
+        if (model == null || origin == null || dir == null) return null;
+        var activeClipIds = new java.util.HashSet<java.util.UUID>();
+        float currentTime = model.getCurrentTime();
+        for (var activeClip : LightTimelineSampler.activeClips(model, currentTime)) {
+            activeClipIds.add(activeClip.lightId());
+        }
+        Object selPayload = DirectorServices.isInitialized()
+                ? DirectorServices.get().uiSelection().getSelectionPayload() : null;
+        PointLight currentSelected = PointLightEditor.selected();
+        var selIds = PointLightEditor.selectedIds(model);
+
+        PointLight nearest = null;
+        int nearestAnchor = -1;
+        double bestDistSq = Double.POSITIVE_INFINITY;
+        Vec3d rayEnd = origin.add(dir.multiply(256.0));
+        for (PointLight asset : model.getPointLights()) {
+            boolean isSel = selIds.contains(asset.id()) || (currentSelected != null && currentSelected.id().equals(asset.id()));
+            if (!isSel && !PointLightMarkerRenderer.shouldRenderLightMarker(asset, currentSelected, activeClipIds)) continue;
+            if (asset.rig().actorId() != null) continue;
+            PointLight candidate = LightEditContext.resolveEffectiveLight(model, asset.id(), selPayload, currentTime);
+            if (candidate == null) continue;
+            var points = candidate.type() == LightType.LINE
+                    ? LightGeometry.vertices(candidate)
+                    : List.of(new LightPoint(candidate.x(), candidate.y(), candidate.z()));
+            for (int i = 0; i < points.size(); i++) {
+                var vertex = points.get(i);
+                Vec3d p = new Vec3d(vertex.x(), vertex.y(), vertex.z());
+                var hit = markerBox(p).raycast(origin, rayEnd);
+                if (hit.isPresent()) {
+                    double d = hit.get().squaredDistanceTo(origin);
+                    if (d < bestDistSq) {
+                        bestDistSq = d;
+                        nearest = candidate;
+                        nearestAnchor = candidate.type() == LightType.LINE ? i : -1;
+                    }
+                }
+            }
+        }
+        return nearest != null ? new LightPickHit(nearest, nearestAnchor, bestDistSq) : null;
+    }
+
+    /** Selects a light (or specific line-light anchor) from world picking and attaches its Gizmo. */
+    public void selectFromWorld(PointLight target, int anchorIdx) {
+        if (target == null) return;
+        clearDismissal();
+        PointLightParameterEditing.finish();
+        finishDrag();
+        enter();
+        placing = false;
+        aimPicking = false;
+        draft.clear();
+        clearPlacementPreview();
+        Object payload = currentSelectionPayload();
+        if (!(payload instanceof LightKeyframe key && key.value().id().equals(target.id()))) {
+            select(target);
+        }
+        anchorIndex = target.type() == LightType.LINE ? anchorIdx : -1;
+        attach(target);
     }
 
     public void startAimPicking() {
@@ -319,7 +386,9 @@ public final class PointLightController {
             if(draft.size()>=2) { var created=PointLight.createLine(draft);PointLightEditor.change(owner,null,created);select(created); }
             return;
         }
-        if (leftPressed && !GizmoManager.get().isHot() && !GizmoManager.get().isDraggingHandle()) {
+        boolean universalSelectActive = com.director.ui.tools.ToolRegistry.SCENE_SELECT_TOOL_ID.equals(
+                com.director.ui.tools.ToolRegistry.get().getActiveNonSelectionToolId());
+        if (!universalSelectActive && leftPressed && !GizmoManager.get().isHot() && !GizmoManager.get().isDraggingHandle()) {
             var ray=DirectorInputSystem.computeImGuiRay();
             if (ray==null) return;
             var activeClipIds = new java.util.HashSet<java.util.UUID>();

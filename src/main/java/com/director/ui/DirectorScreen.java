@@ -1034,6 +1034,9 @@ public class DirectorScreen extends Screen {
 
         if (com.director.export.video.VideoExportManager.getInstance().isExporting()) return;
 
+        // Universal scene object pointer tool (lights, line anchors, actor paths, actors)
+        com.director.ui.tools.SceneObjectPickController.getInstance().update();
+
         com.director.ui.lighting.PointLightController.get().update();
         if (com.director.ui.lighting.PointLightController.get().isActive()) {
             com.director.client.gizmo.GizmoRenderEvents.tickInteraction();

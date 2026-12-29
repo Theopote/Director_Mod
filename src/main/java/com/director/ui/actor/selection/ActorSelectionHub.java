@@ -134,6 +134,8 @@ public final class ActorSelectionHub {
             gizmoController.clearTarget();
             lookAtController.clearTarget();
         } else if (com.director.ui.tools.ToolRegistry.isActorTransformGizmoToolId(
+                com.director.ui.tools.ToolRegistry.get().getActiveNonSelectionToolId())
+                || com.director.ui.tools.ToolRegistry.SCENE_SELECT_TOOL_ID.equals(
                 com.director.ui.tools.ToolRegistry.get().getActiveNonSelectionToolId())) {
             gizmoController.setTargetActor(actorId);
             lookAtController.setTargetActor(actorId);
@@ -147,6 +149,19 @@ public final class ActorSelectionHub {
 
         LOGGER.debug("[ActorSelectionHub] 已选中 Actor: {} (Track: {})", actorId, track==null ? "unbound or ambiguous" : track.getName());
     }
+    /** Selects the whole actor while staying in the active tool (used by SceneObjectSelectTool). */
+    public static void selectWholeActorInCurrentTool(UUID actorId) {
+        if (actorId == null) return;
+        com.director.ui.actor.pose.ActorAnimationEditingLifecycle.cancelTransientWork();
+        com.director.ui.actor.pose.ActorBoneSelectionController.getInstance().deactivate();
+        com.director.ui.actor.pose.ActorKeyframeSelection.getInstance().clear();
+        com.director.ui.timeline.render.ActorRootKeyPropertyUI.leave();
+        var model = DirectorServices.get().containerTimeline().getTimelineModel();
+        var track = ActorSelectionTarget.resolve(model, actorId);
+        if (model != null && track != null) model.selectItem(track, false);
+        selectActor(actorId);
+    }
+
     /** World clicks select the whole actor; bone selection deliberately uses selectActor instead. */
     public static void selectWholeActor(UUID actorId) {
         com.director.ui.actor.pose.ActorAnimationEditingLifecycle.cancelTransientWork();

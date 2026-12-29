@@ -9,6 +9,7 @@ import com.director.ui.tools.impl.ActorPathTool;
 import com.director.ui.tools.impl.ActorPoseTool;
 import com.director.ui.tools.impl.ActorSelectTool;
 import com.director.ui.tools.impl.CameraPathEditTool;
+import com.director.ui.tools.impl.SceneObjectSelectTool;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.world.World;
 import org.slf4j.Logger;
@@ -37,6 +38,7 @@ public final class ToolRegistry {
     private static final String WORLD_PLACEHOLDER_ID = "__world_placeholder__";
     private static final String TIMELINE_PLACEHOLDER_ID = "__timeline_placeholder__";
 
+    public static final String SCENE_SELECT_TOOL_ID = "scene_select";
     public static final String ACTOR_SELECT_TOOL_ID = "actor_select";
     public static final String ACTOR_POSE_TOOL_ID = ActorPoseTool.ID;
     public static final String ACTOR_PATH_TOOL_ID = "actor_path";
@@ -116,6 +118,13 @@ public final class ToolRegistry {
                 ToolI18n.tipKey(ACTOR_PATH_TOOL_ID, 2)
         ));
 
+        // Universal scene object pointer tool (lights, line anchors, actor paths, actors)
+        META.put(SCENE_SELECT_TOOL_ID, ToolMetadata.of(
+                ToolGroup.WORLD, 10,
+                ToolI18n.tipKey(SCENE_SELECT_TOOL_ID, 1),
+                ToolI18n.tipKey(SCENE_SELECT_TOOL_ID, 2)
+        ));
+
         META.put(WORLD_PLACEHOLDER_ID, ToolMetadata.of(
                 ToolGroup.WORLD, 9999,
                 ToolI18n.tipKey(WORLD_PLACEHOLDER_ID, 1),
@@ -156,7 +165,9 @@ public final class ToolRegistry {
     /** These tools own the world pointer; terrain raycasts remain available for placement. */
     public boolean suppressesBlockInteractionFeedback() {
         String toolId=getActiveNonSelectionToolId();
-        return isActorToolId(toolId) || Objects.equals(toolId,CameraPathEditTool.ID);
+        return isActorToolId(toolId)
+                || Objects.equals(toolId, SCENE_SELECT_TOOL_ID)
+                || Objects.equals(toolId, CameraPathEditTool.ID);
     }
 
     public static boolean isPlaceholderToolId(String toolId) {
@@ -371,6 +382,7 @@ public final class ToolRegistry {
     }
 
     private void registerBuiltInExtraTools() {
+        addExtraToolIfMissing(new SceneObjectSelectTool());
         addExtraToolIfMissing(new ActorSelectTool());
         addExtraToolIfMissing(new ActorPoseTool());
         addExtraToolIfMissing(new ActorPathTool());

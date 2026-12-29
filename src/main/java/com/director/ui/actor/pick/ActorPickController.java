@@ -170,6 +170,38 @@ public final class ActorPickController {
         consumedActorClick=true;
     }
 
+    /** Result of a world ray-pick against visible actor preview entities. */
+    public record ActorPickHit(UUID actorId, double distanceSq) {}
+
+    /** Picks the closest visible actor preview entity along {@code (start, dir)} (used by SceneObjectPickController). */
+    public ActorPickHit pickActorAtRay(Vec3d start, Vec3d dir) {
+        if (start == null || dir == null) return null;
+        Vec3d end = start.add(dir.multiply(128.0));
+        UUID closestActorId = null;
+        var blockHit = ActorViewportRay.blockHit();
+        double closestDist = blockHit != null && blockHit.getType() == HitResult.Type.BLOCK
+                ? start.squaredDistanceTo(blockHit.getPos()) : Double.MAX_VALUE;
+        for (Entity entity : ActorPreviewManager.getInstance().getPreviewEntities().stream()
+                .filter(e -> e != null && ActorPreviewManager.getInstance().getActorId(e) != null)
+                .sorted(java.util.Comparator.comparing(e -> ActorPreviewManager.getInstance().getActorId(e).toString()))
+                .toList()) {
+            if (entity == null || !entity.isAlive() || entity.isInvisible()) continue;
+            Box box = entity.getBoundingBox().expand(0.05);
+            var models = com.director.actor.model.CustomModelPreviewRenderer.getInstance();
+            var actorId = ActorPreviewManager.getInstance().getActorId(entity);
+            Optional<Vec3d> hitPos = models.hasModel(actorId)
+                    ? models.raycast(actorId, start, end) : box.raycast(start, end);
+            if (hitPos.isPresent()) {
+                double dist = start.squaredDistanceTo(hitPos.get());
+                if (dist < closestDist) {
+                    closestActorId = actorId;
+                    closestDist = dist;
+                }
+            }
+        }
+        return closestActorId != null ? new ActorPickHit(closestActorId, closestDist) : null;
+    }
+
     private Entity resolveClickedEntity(MinecraftClient client) {
         DirectorInputSystem.ImGuiRay ray = DirectorInputSystem.computeImGuiRay();
         if (ray == null) {
