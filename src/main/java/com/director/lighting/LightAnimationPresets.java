@@ -105,11 +105,30 @@ public final class LightAnimationPresets {
             Preset preset,
             Options options,
             boolean allowReplaceExistingKeyframes) {
+        return applyInternal(model, track, clip, preset, options, allowReplaceExistingKeyframes, isVideoExportActive());
+    }
+
+    /** Package-private overload enabling deterministic export-state guard tests without launching MinecraftClient. */
+    static ApplyResult applyInternal(
+            TimelineModel model,
+            TimelineTrack track,
+            LightTimelineClip clip,
+            Preset preset,
+            Options options,
+            boolean allowReplaceExistingKeyframes,
+            boolean exporting) {
+        if (exporting) {
+            return ApplyResult.BLOCKED_LOCKED;
+        }
         if (model == null || clip == null || preset == null || !LightLifecycle.containsClip(model, clip)) {
             return ApplyResult.BLOCKED_INVALID;
         }
-        TimelineTrack ownerTrack = track != null ? track : model.findTrackForClip(clip);
-        if (ownerTrack == null || LightEditContext.isClipEditLocked(model, ownerTrack, clip)) {
+        // DR-01: Always resolve the authoritative owning track from model and reject mismatched/foreign tracks.
+        TimelineTrack actualTrack = model.findTrackForClip(clip);
+        if (actualTrack == null || (track != null && track != actualTrack)) {
+            return ApplyResult.BLOCKED_INVALID;
+        }
+        if (LightEditContext.isClipEditLocked(model, actualTrack, clip)) {
             return ApplyResult.BLOCKED_LOCKED;
         }
         PointLight base = model.getPointLight(clip.lightId());
@@ -137,6 +156,13 @@ public final class LightAnimationPresets {
         // Flush any in-flight parameter edits cleanly before creating the atomic preset command
         PointLightParameterEditing.finish();
 
+        // Re-verify clip/track validity after flushing pending edits (guards stale targets mid-confirmation)
+        if (!LightLifecycle.containsClip(model, clip)
+                || model.findTrackForClip(clip) != actualTrack
+                || LightEditContext.isClipEditLocked(model, actualTrack, clip)) {
+            return ApplyResult.BLOCKED_LOCKED;
+        }
+
         LightTimelineClip.State before = clip.captureState();
         LightTimelineClip.State after = buildTargetState(clip, base, preset, opt, before);
         if (after == null) {
@@ -159,6 +185,14 @@ public final class LightAnimationPresets {
                             PointLightRuntime.update(model);
                         }));
         return result == TimelineCommand.Result.APPLIED ? ApplyResult.APPLIED : ApplyResult.NO_CHANGE;
+    }
+
+    private static boolean isVideoExportActive() {
+        try {
+            return com.director.export.video.VideoExportManager.getInstance().isExporting();
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private static LightTimelineClip.State buildTargetState(

@@ -44,7 +44,8 @@ class ActorLifecycleAndTrimTest {
 
         var originalTrack = new ActorTrack();
         originalTrack.addClip(spawn);
-        var original = new EntityClipSampler(originalTrack).sampleSnapshot(4f).position;
+        // Under proportional keyframe scaling ([0,10] -> [0,5]), keys move from [1,8] to [0.5,4.0]
+        var original = new EntityClipSampler(originalTrack).sampleSnapshot(2f).position;
         assertTrue(original.x > 0f && original.x < 7f);
 
         var gson = new Gson();
@@ -55,7 +56,7 @@ class ActorLifecycleAndTrimTest {
         var restoredTrack = new ActorTrack();
         restoredTrack.addClip(restored);
         var sampler = new EntityClipSampler(restoredTrack);
-        assertEquals(original, sampler.sampleSnapshot(4f).position);
+        assertEquals(original, sampler.sampleSnapshot(2f).position);
         assertEquals(2, restored.getKeyframes().size());
         assertEquals(first.getId(), restored.getKeyframes().getFirst().getId());
         assertEquals(second.getId(), restored.getKeyframes().getLast().getId());
