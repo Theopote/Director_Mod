@@ -526,6 +526,8 @@ public class DirectorClient implements ClientModInitializer {
         lockedSyncWorldSavePath = null;
         syncRetryAfterMs = 0L;
         com.director.ui.commands.impl.ProjectCommandsImpl.clearActiveProjectArchive();
+        com.director.ui.util.EffectClipboardManager.clear();
+        com.director.ui.properties.adapters.TimelineClipEditSession.cancelAllPending();
         try {
             com.director.ui.timeline.playback.PlaybackOrchestrator.get().bindModel(null);
         } catch (Exception e) {

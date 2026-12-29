@@ -35,6 +35,8 @@ public class TimelineCommandHistory {
     private final TimelineModel.ModelChangeListener workspaceListener = change -> {
         // timeline_reset: empty workspace; project_restored: same TimelineModel instance reloaded.
         if ("timeline_reset".equals(change) || "project_restored".equals(change)) {
+            com.director.ui.util.EffectClipboardManager.clear();
+            com.director.ui.properties.adapters.TimelineClipEditSession.cancelAllPending();
             if (mutatingHistory) {
                 clearDeferred = true;
             } else {

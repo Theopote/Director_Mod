@@ -68,6 +68,13 @@ public final class TimelineClipEditSession {
     }
 
     public void endFrame(boolean modified, boolean itemActive, String description) {
+        if (modified && frameClip != null && ClipEffectEditOperations.isClipReadOnly(frameModel, frameClip)) {
+            if (frameBefore != null && frameModel != null && frameModel.findTrackForClip(frameClip) != null) {
+                frameBefore.apply(frameModel, frameClip);
+            }
+            cancel();
+            return;
+        }
         if (modified && frameBefore != null && frameModel != null
                 && frameModel.findTrackForClip(frameClip) != null && pendingClip == null) {
             pendingClip = frameClip;
@@ -88,6 +95,10 @@ public final class TimelineClipEditSession {
     }
 
     public void finishIfIdle(boolean itemActive) {
+        if (pendingClip != null && ClipEffectEditOperations.isClipReadOnly(pendingModel, pendingClip)) {
+            cancel();
+            return;
+        }
         if (itemActive || pendingClip == null) return;
         var clip = pendingClip;
         var model = pendingModel;

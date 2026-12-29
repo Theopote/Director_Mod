@@ -93,63 +93,92 @@ public class EraseTimelineClipPropertyAdapter implements IPropertyAdapter<Timeli
                 clip, effects.size(), TimelineClipUiVariant.DEMOLITION);
 
         boolean trackLocked = clip.getParentTrack() != null && clip.getParentTrack().isLocked();
-        if (trackLocked) {
+        boolean exporting = ClipEffectEditOperations.isExporting();
+        boolean readOnly = trackLocked || exporting;
+        if (exporting) {
+            InlineNotice.draw(InlineNotice.Level.WARNING,
+                    com.director.i18n.DirectorI18n.translate("gui.director.properties.clip.exporting_readonly"));
+        } else if (trackLocked) {
             InlineNotice.draw(InlineNotice.Level.INFO,
                     com.director.i18n.DirectorI18n.translate("gui.director.properties.clip.track_locked_readonly"));
-        }
-
-        if (trackLocked) ImGui.beginDisabled(true);
-        try {
-        if (section == TimelineClipPropertyUi.SectionFilter.ALL || section == TimelineClipPropertyUi.SectionFilter.BASIC) {
-            if (Card.begin("erase_timeline_clip.basic", TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineClip.SECTION_BASIC))) {
-                modified |= propertyUi.renderBasicProperties(clip, TimelineClipUiVariant.DEMOLITION);
-            }
-            Card.end();
         }
 
         boolean sequenceModified = false;
         boolean animationModified = false;
 
-        if (section == TimelineClipPropertyUi.SectionFilter.ALL || section == TimelineClipPropertyUi.SectionFilter.ANIMATION) {
-            if (Card.begin("erase_timeline_clip.animation", TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineClip.SECTION_ANIMATION))) {
-                animationModified = propertyUi.renderAnimationSettings(clip, TimelineClipUiVariant.DEMOLITION);
-                modified |= animationModified;
+        if (readOnly) ImGui.beginDisabled(true);
+        try {
+            if (section == TimelineClipPropertyUi.SectionFilter.ALL || section == TimelineClipPropertyUi.SectionFilter.BASIC) {
+                boolean open = Card.begin("erase_timeline_clip.basic", TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineClip.SECTION_BASIC));
+                try {
+                    if (open) {
+                        modified |= propertyUi.renderBasicProperties(clip, TimelineClipUiVariant.DEMOLITION);
+                    }
+                } finally {
+                    Card.end();
+                }
             }
-            Card.end();
+
+            if (section == TimelineClipPropertyUi.SectionFilter.ALL || section == TimelineClipPropertyUi.SectionFilter.ANIMATION) {
+                boolean open = Card.begin("erase_timeline_clip.animation", TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineClip.SECTION_ANIMATION));
+                try {
+                    if (open) {
+                        animationModified = propertyUi.renderAnimationSettings(clip, TimelineClipUiVariant.DEMOLITION);
+                        modified |= animationModified;
+                    }
+                } finally {
+                    Card.end();
+                }
+            }
+
+            if (!wholeContainer
+                    && (section == TimelineClipPropertyUi.SectionFilter.ALL || section == TimelineClipPropertyUi.SectionFilter.SEQUENCE)) {
+                boolean open = Card.begin("erase_timeline_clip.sequence", TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineClip.SECTION_SEQUENCE));
+                try {
+                    if (open) {
+                        sequenceModified = propertyUi.renderSequenceBehavior(clip, TimelineClipUiVariant.DEMOLITION);
+                        modified |= sequenceModified;
+                    }
+                } finally {
+                    Card.end();
+                }
+            }
+
+            if (section == TimelineClipPropertyUi.SectionFilter.ALL || section == TimelineClipPropertyUi.SectionFilter.BASIC) {
+                boolean defaultOpenFade = clip.isAutoFadePreviousClips();
+                boolean open = Card.begin("erase_timeline_clip.fade",
+                        com.director.i18n.DirectorI18n.translate("gui.director.properties.clip.occlusion_fade_subheading"),
+                        defaultOpenFade);
+                try {
+                    if (open) {
+                        modified |= propertyUi.renderFadeAndVisibilitySection(clip, TimelineClipUiVariant.DEMOLITION);
+                    }
+                } finally {
+                    Card.end();
+                }
+            }
+        } finally {
+            if (readOnly) ImGui.endDisabled();
         }
 
-        if (!wholeContainer
-                && (section == TimelineClipPropertyUi.SectionFilter.ALL || section == TimelineClipPropertyUi.SectionFilter.SEQUENCE)) {
-            if (Card.begin("erase_timeline_clip.sequence", TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineClip.SECTION_SEQUENCE))) {
-                sequenceModified = propertyUi.renderSequenceBehavior(clip, TimelineClipUiVariant.DEMOLITION);
-                modified |= sequenceModified;
-            }
-            Card.end();
-        }
-
-        if (section == TimelineClipPropertyUi.SectionFilter.ALL || section == TimelineClipPropertyUi.SectionFilter.BASIC) {
-            boolean defaultOpenFade = clip.isAutoFadePreviousClips();
-            if (Card.begin("erase_timeline_clip.fade",
-                    com.director.i18n.DirectorI18n.translate("gui.director.properties.clip.occlusion_fade_subheading"),
-                    defaultOpenFade)) {
-                modified |= propertyUi.renderFadeAndVisibilitySection(clip, TimelineClipUiVariant.DEMOLITION);
-            }
-            Card.end();
-        }
-
+        // Effects card stays expandable in read-only mode (locked track / exporting) so users can inspect all parameters.
         if (section == TimelineClipPropertyUi.SectionFilter.ALL || section == TimelineClipPropertyUi.SectionFilter.EFFECTS) {
             String effectsHeader = Icons.PARTICLE + " "
                     + (wholeContainer || effects.isEmpty()
                     ? TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineClip.EFFECTS_HEADER)
                     : TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineClip.EFFECTS_HEADER_COUNT, effects.size()));
             boolean defaultOpenEffects = section == TimelineClipPropertyUi.SectionFilter.EFFECTS || !effects.isEmpty();
-            if (Card.begin("erase_timeline_clip.effects", effectsHeader, defaultOpenEffects)) {
-                modified |= propertyUi.renderEffectsSection(clip);
+            boolean open = Card.begin("erase_timeline_clip.effects", effectsHeader, defaultOpenEffects);
+            try {
+                if (open) {
+                    modified |= propertyUi.renderEffectsSection(clip, readOnly);
+                }
+            } finally {
+                Card.end();
             }
-            Card.end();
         }
 
-        if (trackLocked) {
+        if (readOnly) {
             modified = false;
             sequenceModified = false;
             animationModified = false;
@@ -159,7 +188,7 @@ public class EraseTimelineClipPropertyAdapter implements IPropertyAdapter<Timeli
 
         float newStart = clip.getStartTime();
         float newEnd = clip.getEndTime();
-        boolean timeChanged = !trackLocked && (Math.abs(newStart - oldStartTime) > 0.0005f
+        boolean timeChanged = !readOnly && (Math.abs(newStart - oldStartTime) > 0.0005f
                 || Math.abs(newEnd - oldEndTime) > 0.0005f);
         if (timeChanged) {
             com.director.ui.timeline.audio.TimelineAudioService.getInstance()
@@ -173,9 +202,6 @@ public class EraseTimelineClipPropertyAdapter implements IPropertyAdapter<Timeli
                 timelineModel.markDurationDirty();
             }
             com.director.timeline.playback.block.TimelineClipBlockController.getInstance().requestPreviewResync();
-        }
-        } finally {
-            if (trackLocked) ImGui.endDisabled();
         }
 
         propertyUi.endClipEdit(clip, modified);

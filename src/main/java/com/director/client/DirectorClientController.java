@@ -83,6 +83,8 @@ public class DirectorClientController {
     public void forceDeactivateDirectorMode() {
         com.director.client.focus.WorldFocusService.getInstance().onWorldChangedOrDeactivated();
         com.director.client.camera.CameraDepthOfField.requestCloseOnRenderThread(client);
+        com.director.ui.util.EffectClipboardManager.clear();
+        com.director.ui.properties.adapters.TimelineClipEditSession.cancelAllPending();
         DirectorModeSession.CleanupAttempt attempt = session.beginForceDeactivate();
         if (!attempt.shouldRun()) {
             return;
