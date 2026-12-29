@@ -95,6 +95,10 @@ public abstract class AbstractPanel implements IPanel {
             if (windowStarted) {
                 renderWindowContent(renderContent, renderPlaceholder);
             } else notifyContentUnavailable();
+        } catch (Exception e) {
+            // Log BEFORE endWindow() so an ImGui ID/stack assertion inside ImGui.end() never swallows the real Java cause.
+            logger.error("[{}] 窗口内容渲染异常: {}", getPanelName(), e.getMessage(), e);
+            throw e;
         } finally {
             endWindow();
         }

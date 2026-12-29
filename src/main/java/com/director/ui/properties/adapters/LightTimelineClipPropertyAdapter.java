@@ -240,22 +240,25 @@ public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<
         if (Card.begin("light.clip.effect", LightsPanel.tr("effect_mode"), hasEffect)) {
             ImGui.beginDisabled(locked);
             ImGui.pushID(System.identityHashCode(clip));
-            effects.renderLive(clip.effect(), locked,
-                    nextEffect -> {
-                        PointLightParameterEditing.finishParameterEdits();
-                        if (effectDragBefore == null) {
-                            effectDragBefore = clip.effect();
-                            effectModel = model;
-                        }
-                        if (!nextEffect.equals(clip.effect())) {
-                            clip.setEffect(nextEffect);
-                            PointLightRuntime.invalidateLogicCache();
-                            PointLightRuntime.update(model);
-                        }
-                    },
-                    () -> flushPendingTransactions(false));
-            ImGui.popID();
-            ImGui.endDisabled();
+            try {
+                effects.renderLive(clip.effect(), locked,
+                        nextEffect -> {
+                            PointLightParameterEditing.finishParameterEdits();
+                            if (effectDragBefore == null) {
+                                effectDragBefore = clip.effect();
+                                effectModel = model;
+                            }
+                            if (!nextEffect.equals(clip.effect())) {
+                                clip.setEffect(nextEffect);
+                                PointLightRuntime.invalidateLogicCache();
+                                PointLightRuntime.update(model);
+                            }
+                        },
+                        () -> flushPendingTransactions(false));
+            } finally {
+                ImGui.popID();
+                ImGui.endDisabled();
+            }
         }
         Card.end();
 
@@ -284,18 +287,27 @@ public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<
             Card.end();
             if (Card.begin("light.clip.keys", "关键帧 (" + keys.size() + ")")) {
                 ImGui.textWrapped(LightsPanel.tr("animation_hint"));
-                boolean scrollKeys = keys.size() > 5;
+                // Snapshot keys before iterating so PointLightParameterEditing.finish() cannot trigger CME mid-loop
+                var keySnapshot = java.util.List.copyOf(keys);
+                boolean scrollKeys = keySnapshot.size() > 5;
                 if (!scrollKeys || ImGui.beginChild("##light_clip_keys_scroll", 0f, UITheme.scaled(160f), true)) {
-                    for(var item:keys) {
-                        var key=(LightKeyframe)item;
+                    for (var item : keySnapshot) {
+                        if (!(item instanceof LightKeyframe key)) continue;
                         ImGui.pushID(key.getId().toString());
-                        String label=String.format(java.util.Locale.ROOT,"%.3f s · %s %.2f",key.getTime(),LightsPanel.tr("brightness"),key.value().brightness());
-                        if(ImGui.selectable(label, model.isSelected(key))) {
-                            PointLightParameterEditing.finish();model.setPlaying(false);model.setCurrentTime(key.getTime());model.selectItem(key,false);
-                            com.director.core.DirectorServices.get().uiSelection().setSelection(SelectionType.KEYFRAME,key);
-                            PointLightRuntime.update(model);
+                        try {
+                            String label = String.format(java.util.Locale.ROOT, "%.3f s · %s %.2f",
+                                    key.getTime(), LightsPanel.tr("brightness"), key.value().brightness());
+                            if (ImGui.selectable(label, model.isSelected(key))) {
+                                PointLightParameterEditing.finish();
+                                model.setPlaying(false);
+                                model.setCurrentTime(key.getTime());
+                                model.selectItem(key, false);
+                                com.director.core.DirectorServices.get().uiSelection().setSelection(SelectionType.KEYFRAME, key);
+                                PointLightRuntime.update(model);
+                            }
+                        } finally {
+                            ImGui.popID();
                         }
-                        ImGui.popID();
                     }
                 }
                 if (scrollKeys) ImGui.endChild();
