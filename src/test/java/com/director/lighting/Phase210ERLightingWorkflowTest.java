@@ -203,4 +203,26 @@ class Phase210ERLightingWorkflowTest {
         assertTrue(scope.hasHiddenSelected());
         assertEquals(Set.of(shared.id()), scope.effectiveBatchTargetIds(false));
     }
+
+    @Test
+    void clipColorsAvoidYellowHighlightAndDistinguishActorRouteFromActorSpawn() {
+        PointLight l = addLight("WarmLight", "");
+        LightTimelineClip freshLight = new LightTimelineClip("Warm", 0f, 5f, l.id());
+        assertEquals(TrackType.LIGHT.getClipColor(), freshLight.getColor());
+        assertNotEquals(com.director.ui.timeline.render.TimelineColors.COLOR_KEYFRAME_SELECTED, freshLight.getColor());
+        assertNotEquals(com.director.ui.timeline.render.TimelineColors.COLOR_SELECTED_BORDER, freshLight.getColor());
+
+        // Legacy saved yellow light clip renders as the new warm coral-orange color without altering persisted field
+        LightTimelineClip legacyLight = new LightTimelineClip("Legacy", 0f, 5f, l.id());
+        legacyLight.setColor(com.director.ui.timeline.render.TimelineColors.rgba(240, 220, 100, 255));
+        assertEquals(TrackType.LIGHT.getClipColor(),
+                com.director.ui.timeline.render.TimelineClipRenderer.resolveClipColor(legacyLight));
+
+        // ACTOR_ROUTE clip resolves to distinct sky-cyan color rather than duplicating ACTOR spawn color
+        var route = new com.director.timeline.model.entity.ActorRouteClip("Route", 0f, 5f);
+        var routeWrapper = new com.director.timeline.model.entity.EntityTimelineClip(route, TrackType.ACTOR.getClipColor());
+        int resolvedRouteColor = com.director.ui.timeline.render.TimelineClipRenderer.resolveClipColor(routeWrapper);
+        assertEquals(com.director.ui.timeline.render.TimelineClipRenderer.ACTOR_ROUTE_CLIP_COLOR_ABGR, resolvedRouteColor);
+        assertNotEquals(TrackType.ACTOR.getClipColor(), resolvedRouteColor);
+    }
 }

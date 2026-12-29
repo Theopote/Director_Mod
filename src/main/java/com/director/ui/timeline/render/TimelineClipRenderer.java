@@ -81,6 +81,31 @@ public final class TimelineClipRenderer {
      */
     public static final float KEYFRAME_HIT_RADIUS = 6.0f;
 
+    /** Legacy light clip bright yellow (rgba 240,220,100) remapped at render time to avoid yellow selection highlight conflict. */
+    static final int LEGACY_LIGHT_YELLOW_ABGR = TimelineColors.rgba(240, 220, 100, 255);
+
+    /** Distinct sky-cyan color for ACTOR_ROUTE clips, echoing the ACTOR_ROUTE sub-row accent dot. */
+    public static final int ACTOR_ROUTE_CLIP_COLOR_ABGR = TimelineColors.rgba(52, 158, 212, 255);
+
+    /** Resolves effective clip render color without mutating persisted clip color fields. */
+    public static int resolveClipColor(TimelineClip clip) {
+        if (clip == null) return 0;
+        int col = clip.getColor();
+        if (clip instanceof com.director.lighting.LightTimelineClip && col == LEGACY_LIGHT_YELLOW_ABGR) {
+            return com.director.timeline.model.TrackType.LIGHT.getClipColor();
+        }
+        if (clip instanceof EntityTimelineClip entityTimelineClip) {
+            var entityClip = entityTimelineClip.getEntityClip();
+            if (entityClip instanceof com.director.timeline.model.entity.ActorRouteClip) {
+                return ACTOR_ROUTE_CLIP_COLOR_ABGR;
+            }
+            if (col == 0xFF66CCFF) {
+                return com.director.timeline.model.entity.ActorTrack.DEFAULT_CLIP_COLOR_ABGR;
+            }
+        }
+        return col;
+    }
+
     private final TimelineModel model;
     private final TimelineRenderMath math;
     
@@ -201,11 +226,8 @@ public final class TimelineClipRenderer {
         float clampedX1 = Math.max(contentX, x1);
         float clampedX2 = Math.min(maxX, x2);
 
-        // ★ 轨道锁定功能：如果轨道锁定，将片段颜色变灰；同时将旧版橙黄色(0xFF66CCFF ABGR)演员片段统一换为靛紫色以避开选中高亮冲突
-        int col = clip.getColor();
-        if (clip instanceof EntityTimelineClip && col == 0xFF66CCFF) {
-            col = com.director.timeline.model.entity.ActorTrack.DEFAULT_CLIP_COLOR_ABGR;
-        }
+        // ★ 轨道锁定功能：如果轨道锁定，将片段颜色变灰；并统一映射旧版黄色灯光片段与演员路径片段色
+        int col = resolveClipColor(clip);
         boolean isTrackLocked = track != null && track.isLocked();
         if (isTrackLocked) {
             col = TimelineColors.grayscale(col);
@@ -386,8 +408,8 @@ public final class TimelineClipRenderer {
         float clampedX1 = Math.max(contentX, x1);
         float clampedX2 = Math.min(maxX, x2);
 
-        // 获取 ActionType 颜色（如果是 ActorActionClip）
-        int col = clip.getColor();
+        // 获取 ActionType 颜色（如果是 ActorActionClip），否则走统一颜色解析
+        int col = resolveClipColor(clip);
         String actionLabel = clip.getLabel();
         
         if (clip instanceof EntityTimelineClip entityTimelineClip) {
