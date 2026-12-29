@@ -75,6 +75,62 @@ public final class LightSelectionScope {
         public Set<UUID> effectiveBatchTargetIds(boolean includeHiddenConfirmed) {
             return (hasHiddenSelected() && !includeHiddenConfirmed) ? visibleSelectedIds() : allSelectedIds();
         }
+
+        public Set<UUID> hiddenSelectedIds() {
+            Set<UUID> ids = new LinkedHashSet<>();
+            for (PointLight l : hiddenSelected) ids.add(l.id());
+            return ids;
+        }
+    }
+
+    /**
+     * Phase 2.10-E.3 (E2-R01): Scoped authorization for including search-hidden selected lights in a batch operation.
+     * Binds authorization to {@code (TimelineModel, normalizedQuery, allSelectedIds, hiddenSelectedIds)} so any change
+     * in project, search query, selection, deletion, or hidden set automatically invalidates stale authorization.
+     * Clearing or checking authorization never mutates project data, Dirty state, or Undo history.
+     */
+    public static final class HiddenTargetAuthorization {
+        private TimelineModel model;
+        private String query;
+        private Set<UUID> selectedIds;
+        private Set<UUID> hiddenIds;
+        private boolean authorized;
+
+        public boolean isAuthorizedFor(TimelineModel model, SelectionScope scope) {
+            if (!authorized) return false;
+            if (model == null || scope == null || !scope.hasHiddenSelected()) {
+                clear();
+                return false;
+            }
+            if (this.model != model
+                    || !java.util.Objects.equals(this.query, scope.normalizedQuery())
+                    || !java.util.Objects.equals(this.selectedIds, scope.allSelectedIds())
+                    || !java.util.Objects.equals(this.hiddenIds, scope.hiddenSelectedIds())) {
+                clear();
+                return false;
+            }
+            return true;
+        }
+
+        public void setAuthorized(TimelineModel model, SelectionScope scope, boolean enabled) {
+            if (!enabled || model == null || scope == null || !scope.hasHiddenSelected()) {
+                clear();
+                return;
+            }
+            this.model = model;
+            this.query = scope.normalizedQuery();
+            this.selectedIds = Set.copyOf(scope.allSelectedIds());
+            this.hiddenIds = Set.copyOf(scope.hiddenSelectedIds());
+            this.authorized = true;
+        }
+
+        public void clear() {
+            this.model = null;
+            this.query = null;
+            this.selectedIds = null;
+            this.hiddenIds = null;
+            this.authorized = false;
+        }
     }
 
     private LightSelectionScope() {}

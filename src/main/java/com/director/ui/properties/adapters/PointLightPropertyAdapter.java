@@ -23,7 +23,8 @@ public final class PointLightPropertyAdapter implements IPropertyAdapter<PointLi
     private final LightParameterControls controls = new LightParameterControls();
     private final LightRigControls rigControls = new LightRigControls();
     private final LightGroupControls groupControls = new LightGroupControls();
-    private final ImBoolean includeHiddenTargets = new ImBoolean(false);
+    private final LightSelectionScope.HiddenTargetAuthorization hiddenAuth = new LightSelectionScope.HiddenTargetAuthorization();
+    private final ImBoolean includeHiddenCheckbox = new ImBoolean(false);
     private boolean confirmBatchDelete;
     private TimelineModel lastOwner;
 
@@ -33,16 +34,18 @@ public final class PointLightPropertyAdapter implements IPropertyAdapter<PointLi
     @Override
     public boolean renderProperties(PointLight target) {
         TimelineModel model = PointLightEditor.model();
-        if (model == null) return false;
+        if (model == null) {
+            hiddenAuth.clear();
+            return false;
+        }
         if (lastOwner != model) {
             lastOwner = model;
             groupControls.resetForProjectChange();
-            includeHiddenTargets.set(false);
+            hiddenAuth.clear();
             confirmBatchDelete = false;
         }
         boolean exporting = com.director.export.video.VideoExportManager.getInstance().isExporting();
 
-        // Phase 2.10-B / E.2: Multi-selection shows safe batch actions + same-group settings
         Set<UUID> selectedIds = PointLightEditor.selectedIds(model);
         if (selectedIds.size() > 1) {
             PointLightParameterEditing.finish();
@@ -50,7 +53,7 @@ public final class PointLightPropertyAdapter implements IPropertyAdapter<PointLi
             return false;
         }
         confirmBatchDelete = false;
-        includeHiddenTargets.set(false);
+        hiddenAuth.clear();
 
         PointLight current = model.getPointLight(target.id());
         if (current == null) {
@@ -65,16 +68,15 @@ public final class PointLightPropertyAdapter implements IPropertyAdapter<PointLi
         UITheme.title(Icons.LIGHTBULB + " " + current.name());
         LightParameterControls.renderEditContextLine(ctx);
         if (locked) {
-            com.director.ui.feedback.InlineNotice.drawReason(exporting ? "视频导出进行中，当前不可编辑"
-                    : groupLocked ? "所属灯光分组已锁定，当前不可编辑"
-                    : "正在拖拽场景 Gizmo 手柄");
+            com.director.ui.feedback.InlineNotice.drawReason(exporting ? LightsPanel.tr("exporting_locked")
+                    : groupLocked ? LightsPanel.tr("group_locked_reason")
+                    : LightsPanel.tr("gizmo_dragging_reason"));
         }
         renderBaseCards(model, current, locked);
 
-        // Phase 2.10-E.2 (E2-02): Group membership & whole-group settings consolidated in Properties panel
         var groupInfo = LightSelectionScope.resolveGroupSelection(model, List.of(current));
         boolean grpAssignOpen = Card.begin("prop.light.group_membership",
-                current.group().isEmpty() ? "加入分组" : ("分组 · " + current.group()), false);
+                current.group().isEmpty() ? LightsPanel.tr("join_group") : LightsPanel.tr("group_card_title", current.group()), false);
         try {
             if (grpAssignOpen) {
                 groupControls.renderGroupAssignmentInline(model, List.of(current), exporting);
@@ -91,7 +93,6 @@ public final class PointLightPropertyAdapter implements IPropertyAdapter<PointLi
     /**
      * Phase 2.10-E.1 (E1-02): Titleless base light parameter & rig cards reused by
      * {@link LightTimelineClipPropertyAdapter} for unkeyed clips without duplicating title or lock notices.
-     * Caller-supplied {@code locked} enforces track lock, group lock, Gizmo drag, and video export protection.
      */
     void renderBaseCards(TimelineModel model, PointLight current, boolean locked) {
         if (model == null || current == null) return;
@@ -105,7 +106,7 @@ public final class PointLightPropertyAdapter implements IPropertyAdapter<PointLi
         } finally {
             Card.end();
         }
-        boolean rigOpen = Card.begin("light.point.rig", "装备与绑定", false);
+        boolean rigOpen = Card.begin("light.point.rig", LightsPanel.tr("rig_and_binding"), false);
         try {
             if (rigOpen) {
                 rigControls.render(model.getPointLight(current.id()), locked);
@@ -118,20 +119,20 @@ public final class PointLightPropertyAdapter implements IPropertyAdapter<PointLi
     private void renderMultiSelection(TimelineModel model, Set<UUID> selectedIds, boolean exporting) {
         String activeFilter = PointLightEditor.getSearchFilter(model);
         var scope = LightSelectionScope.resolve(model, selectedIds, activeFilter);
-        if (!scope.hasHiddenSelected()) {
-            includeHiddenTargets.set(false);
-        }
-        List<PointLight> effectiveTargets = scope.effectiveBatchTargets(includeHiddenTargets.get());
-        Set<UUID> effectiveIds = scope.effectiveBatchTargetIds(includeHiddenTargets.get());
+        // E2-R01: Scoped authorization auto-invalidates whenever model, query, selection, or hidden set changes
+        boolean includeHidden = hiddenAuth.isAuthorizedFor(model, scope);
+        includeHiddenCheckbox.set(includeHidden);
+
+        List<PointLight> effectiveTargets = scope.effectiveBatchTargets(includeHidden);
+        Set<UUID> effectiveIds = scope.effectiveBatchTargetIds(includeHidden);
 
         var ctx = LightEditContext.resolveEditContext(model, null, null, model.getCurrentTime(), scope.allSelected().size());
-        UITheme.title(Icons.LIGHTBULB + " 已选中 " + scope.allSelected().size() + " 个灯光");
+        UITheme.title(Icons.LIGHTBULB + " " + LightsPanel.tr("multi_selected_title", scope.allSelected().size()));
         LightParameterControls.renderEditContextLine(ctx);
         if (exporting) {
-            com.director.ui.feedback.InlineNotice.drawReason("视频导出进行中，当前不可编辑");
+            com.director.ui.feedback.InlineNotice.drawReason(LightsPanel.tr("exporting_locked"));
         }
 
-        // Phase 2.10-E.2 (E2-03): Search-filter hidden selection safety guard
         if (scope.hasHiddenSelected()) {
             com.director.ui.feedback.InlineNotice.draw(
                     com.director.ui.feedback.InlineNotice.Level.WARNING,
@@ -141,12 +142,18 @@ public final class PointLightPropertyAdapter implements IPropertyAdapter<PointLi
                             scope.hiddenSelected().size()));
             if (ImGui.button(LightsPanel.tr("keep_visible_selection") + "##prop_keep_visible", -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
                 confirmBatchDelete = false;
-                includeHiddenTargets.set(false);
+                hiddenAuth.clear();
                 PointLightEditor.keepOnlyVisibleSelection(model, activeFilter);
                 return;
             }
-            ImGui.checkbox(LightsPanel.tr("include_hidden_targets", scope.hiddenSelected().size()) + "##prop_inc_hidden",
-                    includeHiddenTargets);
+            if (ImGui.checkbox(LightsPanel.tr("include_hidden_targets", scope.hiddenSelected().size()) + "##prop_inc_hidden",
+                    includeHiddenCheckbox)) {
+                hiddenAuth.setAuthorized(model, scope, includeHiddenCheckbox.get());
+                confirmBatchDelete = false;
+                includeHidden = hiddenAuth.isAuthorizedFor(model, scope);
+                effectiveTargets = scope.effectiveBatchTargets(includeHidden);
+                effectiveIds = scope.effectiveBatchTargetIds(includeHidden);
+            }
         }
 
         boolean anyDeleteBlocked = false;
@@ -166,19 +173,18 @@ public final class PointLightPropertyAdapter implements IPropertyAdapter<PointLi
             }
         }
 
-        boolean batchOpen = Card.begin("light.multi.batch", "批量管理 (" + effectiveTargets.size() + ")");
+        boolean batchOpen = Card.begin("light.multi.batch", LightsPanel.tr("batch_management_title", effectiveTargets.size()));
         try {
             if (batchOpen) {
                 ImGui.beginDisabled(exporting);
                 try {
                     if (effectiveTargets.isEmpty()) {
-                        ImGui.textDisabled("当前筛选结果中没有已选灯光。请勾选包含隐藏项或清空搜索。");
+                        ImGui.textDisabled(LightsPanel.tr("batch_no_visible_targets"));
                     } else {
                         float spx = ImGui.getStyle().getItemSpacing().x;
                         float halfW = Math.max(UITheme.scaled(60f), (ImGui.getContentRegionAvailX() - spx) * 0.5f);
                         float btnH = UITheme.Spacing.BUTTON_HEIGHT;
 
-                        // E2-04: Batch quick base enabled toggle
                         ImGui.beginDisabled(anyGroupLocked || !anyDisabled);
                         try {
                             if (ImGui.button(LightsPanel.tr("enable_selected", effectiveTargets.size()) + "##batch_en", halfW, btnH)) {
@@ -207,23 +213,24 @@ public final class PointLightPropertyAdapter implements IPropertyAdapter<PointLi
 
                         ImGui.separator();
                         if (anyDeleteBlocked) {
-                            com.director.ui.feedback.InlineNotice.drawReason("目标包含受锁定轨道或锁定分组保护的灯光，无法批量删除");
+                            com.director.ui.feedback.InlineNotice.drawReason(LightsPanel.tr("batch_delete_blocked"));
                         }
                         ImGui.beginDisabled(anyDeleteBlocked);
                         try {
                             if (!confirmBatchDelete) {
-                                if (ImGui.button("批量删除 (" + effectiveTargets.size() + ")##batch_del_req", -1f, btnH)) {
+                                if (ImGui.button(LightsPanel.tr("batch_delete_btn", effectiveTargets.size()) + "##batch_del_req", -1f, btnH)) {
                                     confirmBatchDelete = true;
                                 }
                             } else {
                                 if (totalClips > 0) {
-                                    ImGui.textWrapped("将同时删除 " + totalClips + " 个关联的时间线灯光片段（支持撤销）。");
+                                    ImGui.textWrapped(LightsPanel.tr("batch_delete_clips_warn", totalClips));
                                 }
                                 float[] danger = UITheme.toFloatArrayPublic(UITheme.Semantic.DANGER);
                                 ImGui.pushStyleColor(imgui.flag.ImGuiCol.Button, danger[0], danger[1], danger[2], danger[3]);
                                 try {
-                                    if (ImGui.button("确认删除 (" + effectiveTargets.size() + ")##batch_del_ok", halfW, btnH)) {
+                                    if (ImGui.button(LightsPanel.tr("confirm_delete_count", effectiveTargets.size()) + "##batch_del_ok", halfW, btnH)) {
                                         confirmBatchDelete = false;
+                                        hiddenAuth.clear();
                                         PointLightController.get().cancelDrag();
                                         PointLightEditor.deleteLights(model, effectiveIds);
                                     }
@@ -231,7 +238,7 @@ public final class PointLightPropertyAdapter implements IPropertyAdapter<PointLi
                                     ImGui.popStyleColor();
                                 }
                                 ImGui.sameLine();
-                                if (ImGui.button("取消##batch_del_cancel", halfW, btnH)) {
+                                if (ImGui.button(LightsPanel.tr("preset_cancel") + "##batch_del_cancel", halfW, btnH)) {
                                     confirmBatchDelete = false;
                                 }
                             }
@@ -247,7 +254,6 @@ public final class PointLightPropertyAdapter implements IPropertyAdapter<PointLi
             Card.end();
         }
 
-        // E2-02: Whole-group settings visible ONLY when all effective targets share a single non-empty group
         var groupInfo = LightSelectionScope.resolveGroupSelection(model, effectiveTargets);
         if (groupInfo.showsGroupSettings()) {
             groupControls.renderGroupSettingsCards(model, groupInfo, effectiveTargets.getFirst(), exporting);

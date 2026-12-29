@@ -70,7 +70,7 @@ final class LightRigControls {
                     commitImmediate = true;
                 }
                 if (!supportsSpotlight && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
-                    ImGui.setTooltip("线光源暂不支持聚光模式");
+                    ImGui.setTooltip(LightsPanel.tr("line_no_spotlight"));
                 }
             } finally {
                 ImGui.endDisabled();

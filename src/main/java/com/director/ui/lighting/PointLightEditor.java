@@ -71,10 +71,14 @@ public final class PointLightEditor {
         selectionAnchor = null;
     }
 
-    /** Phase 2.10-E.2 (E2-03): Editor-only active search query shared between LightsPanel and Properties panel. */
+    /** Phase 2.10-E.2 / E.3 (E2-R02): Editor-only active search query shared between LightsPanel and Properties panel. */
     public static void setSearchFilter(TimelineModel model, String rawQuery) {
         syncSelectionOwner(model);
         activeSearchFilter = rawQuery == null ? "" : rawQuery;
+    }
+
+    public static void clearSearchFilter() {
+        activeSearchFilter = "";
     }
 
     public static String getSearchFilter(TimelineModel model) {

@@ -92,9 +92,10 @@ public final class LightKeyframePropertyAdapter implements IPropertyAdapter<Ligh
         UITheme.title(Icons.LIGHTBULB + " " + getAdapterName());
         LightParameterControls.renderEditContextLine(editCtx);
         if (locked) {
-            com.director.ui.feedback.InlineNotice.drawReason(track.isLocked() ? "灯光轨道已锁定，当前不可编辑"
-                    : groupLocked ? "所属灯光分组已锁定，当前不可编辑"
-                    : exporting ? "视频导出进行中，当前不可编辑" : "正在拖拽场景 Gizmo 手柄");
+            com.director.ui.feedback.InlineNotice.drawReason(track.isLocked() ? LightsPanel.tr("track_locked_reason")
+                    : groupLocked ? LightsPanel.tr("group_locked_reason")
+                    : exporting ? LightsPanel.tr("exporting_locked")
+                    : LightsPanel.tr("gizmo_dragging_reason"));
         }
 
         boolean deleted = false;
@@ -116,7 +117,7 @@ public final class LightKeyframePropertyAdapter implements IPropertyAdapter<Ligh
 
                 ImGui.beginDisabled(curIdx <= 0);
                 try {
-                    if (ImGui.button("上一帧##light_kf_prev", btnW, btnH) && curIdx > 0) {
+                    if (ImGui.button(LightsPanel.tr("prev_keyframe") + "##light_kf_prev", btnW, btnH) && curIdx > 0) {
                         selectKeyframe(model, sortedKeys.get(curIdx - 1));
                     }
                 } finally {
@@ -125,7 +126,7 @@ public final class LightKeyframePropertyAdapter implements IPropertyAdapter<Ligh
                 ImGui.sameLine();
                 ImGui.beginDisabled(curIdx < 0 || curIdx >= sortedKeys.size() - 1);
                 try {
-                    if (ImGui.button("下一帧##light_kf_next", btnW, btnH) && curIdx >= 0 && curIdx < sortedKeys.size() - 1) {
+                    if (ImGui.button(LightsPanel.tr("next_keyframe") + "##light_kf_next", btnW, btnH) && curIdx >= 0 && curIdx < sortedKeys.size() - 1) {
                         selectKeyframe(model, sortedKeys.get(curIdx + 1));
                     }
                 } finally {
@@ -134,7 +135,7 @@ public final class LightKeyframePropertyAdapter implements IPropertyAdapter<Ligh
                 ImGui.sameLine();
                 ImGui.beginDisabled(locked);
                 try {
-                    if (ImGui.button("删除帧##light_kf_del", btnW, btnH)) {
+                    if (ImGui.button(LightsPanel.tr("delete_keyframe") + "##light_kf_del", btnW, btnH)) {
                         PointLightParameterEditing.finish();
                         TimelineCommandBridge.execute(new RemoveClipKeyframeCommand(model, track, clip, key));
                         PointLightRuntime.invalidateLogicCache();

@@ -592,8 +592,9 @@ public class TimelineContextMenuFactory {
     }
 
     private void addLightClipSubmenu(TimelineContextMenuBuilder builder, TimelineTrack track, float startTime) {
+        String menuTitle = com.director.ui.panels.LightsPanel.tr("add_light_clip_menu");
         if (track.isLocked()) {
-            builder.submenu("添加灯光片段")
+            builder.submenu(menuTitle)
                     .disabledItem(tr(DirectorLang.Timeline.ContextMenu.TRACK_LOCKED))
                     .end();
             return;
@@ -603,8 +604,8 @@ public class TimelineContextMenuFactory {
         for (TimelineClip existing : track.getClips()) {
             if (existing == null) continue;
             if (safeStart >= existing.getStartTime() && safeStart < existing.getEndTime()) {
-                builder.submenu("添加灯光片段")
-                        .disabledItem("当前时间已有灯光片段")
+                builder.submenu(menuTitle)
+                        .disabledItem(com.director.ui.panels.LightsPanel.tr("light_clip_exists_here"))
                         .end();
                 return;
             }
@@ -614,16 +615,16 @@ public class TimelineContextMenuFactory {
         }
         float endTime = maxEnd;
         if (endTime - safeStart < 0.05f) {
-            builder.submenu("添加灯光片段")
-                    .disabledItem("当前位置空间不足")
+            builder.submenu(menuTitle)
+                    .disabledItem(com.director.ui.panels.LightsPanel.tr("light_clip_no_space"))
                     .end();
             return;
         }
 
-        var sub = builder.submenu("添加灯光片段");
-        sub.item("新建点光源片段", () -> insertNewLightClip(track, safeStart, endTime, com.director.lighting.LightType.POINT, false));
-        sub.item("新建聚光灯片段", () -> insertNewLightClip(track, safeStart, endTime, com.director.lighting.LightType.POINT, true));
-        sub.item("新建面光源片段", () -> insertNewLightClip(track, safeStart, endTime, com.director.lighting.LightType.AREA, false));
+        var sub = builder.submenu(menuTitle);
+        sub.item(com.director.ui.panels.LightsPanel.tr("new_point_clip"), () -> insertNewLightClip(track, safeStart, endTime, com.director.lighting.LightType.POINT, false));
+        sub.item(com.director.ui.panels.LightsPanel.tr("new_spotlight_clip"), () -> insertNewLightClip(track, safeStart, endTime, com.director.lighting.LightType.POINT, true));
+        sub.item(com.director.ui.panels.LightsPanel.tr("new_area_clip"), () -> insertNewLightClip(track, safeStart, endTime, com.director.lighting.LightType.AREA, false));
 
         var allLights = model.getPointLights();
         if (!allLights.isEmpty()) {
@@ -643,8 +644,12 @@ public class TimelineContextMenuFactory {
             }
             for (var light : ordered) {
                 boolean groupLocked = com.director.lighting.LightEditContext.isLightGroupLocked(model, light);
-                String prefix = light.id().equals(trackLightId) ? "当前轨道灯光: " : "已有灯光: ";
-                String label = prefix + light.name() + (groupLocked ? " [分组已锁定]" : "");
+                String baseLabel = light.id().equals(trackLightId)
+                        ? com.director.ui.panels.LightsPanel.tr("track_existing_light_prefix", light.name())
+                        : com.director.ui.panels.LightsPanel.tr("existing_light_prefix", light.name());
+                String label = groupLocked
+                        ? (baseLabel + " " + com.director.ui.panels.LightsPanel.tr("group_locked_tag"))
+                        : baseLabel;
                 if (groupLocked) {
                     sub.disabledItem(label);
                 } else {

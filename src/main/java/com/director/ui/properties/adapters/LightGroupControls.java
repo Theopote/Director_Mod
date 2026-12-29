@@ -57,13 +57,13 @@ final class LightGroupControls {
         if (model == null || targets == null || targets.isEmpty()) return;
         boolean anySourceLocked = targets.stream().anyMatch(l -> LightEditContext.isLightGroupLocked(model, l));
         if (anySourceLocked) {
-            com.director.ui.feedback.InlineNotice.drawReason("选中灯光属于已锁定分组，请先解锁分组后再调整成员");
+            com.director.ui.feedback.InlineNotice.drawReason(LightsPanel.tr("source_group_locked_reason"));
         }
         ImGui.beginDisabled(exporting || anySourceLocked);
         try {
             ImGui.setNextItemWidth(-1f);
             boolean enterPressed = ImGui.inputTextWithHint(
-                    "##prop_group_name", "组名（留空将自动命名为「灯光组 N」）", groupName,
+                    "##prop_group_name", LightsPanel.tr("group_name_hint"), groupName,
                     imgui.flag.ImGuiInputTextFlags.EnterReturnsTrue);
             String typedGroup = groupName.get().strip();
             boolean targetLocked = !typedGroup.isEmpty() && LightEditContext.isGroupLocked(model, typedGroup);
@@ -74,8 +74,8 @@ final class LightGroupControls {
             ImGui.beginDisabled(targetLocked);
             try {
                 String label = typedGroup.isEmpty()
-                        ? ("成组 (" + targets.size() + ")##prop_assign_grp")
-                        : ("加入分组 (" + targets.size() + ")##prop_assign_grp");
+                        ? (LightsPanel.tr("create_group_count", targets.size()) + "##prop_assign_grp")
+                        : (LightsPanel.tr("join_group_count", targets.size()) + "##prop_assign_grp");
                 if ((enterPressed && !targetLocked) || ImGui.button(label, halfW, btnH)) {
                     PointLightController.get().cancelDrag();
                     String resolved = typedGroup.isEmpty() ? PointLightEditor.nextDefaultGroupName(model) : typedGroup;
@@ -84,7 +84,7 @@ final class LightGroupControls {
                     }
                 }
                 if (targetLocked && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
-                    ImGui.setTooltip("目标分组已锁定，请先解锁");
+                    ImGui.setTooltip(LightsPanel.tr("target_group_locked_tip"));
                 }
             } finally {
                 ImGui.endDisabled();
@@ -94,7 +94,7 @@ final class LightGroupControls {
             boolean anyGrouped = targets.stream().anyMatch(l -> !l.group().isEmpty());
             ImGui.beginDisabled(!anyGrouped);
             try {
-                if (ImGui.button("移出分组##prop_ungroup", halfW, btnH)) {
+                if (ImGui.button(LightsPanel.tr("remove_from_group") + "##prop_ungroup", halfW, btnH)) {
                     PointLightController.get().cancelDrag();
                     PointLightEditor.assignGroup(model, targets, "");
                 }
@@ -108,7 +108,7 @@ final class LightGroupControls {
                             .filter(g -> !g.isEmpty() && !LightEditContext.isGroupLocked(model, g))
                             .toList()));
             if (!existingGroups.isEmpty()) {
-                ImGui.textDisabled("快速加入已有分组:");
+                ImGui.textDisabled(LightsPanel.tr("quick_join_groups"));
                 float wrapX = ImGui.getWindowPosX() + ImGui.getWindowContentRegionMaxX();
                 for (int i = 0; i < existingGroups.size(); i++) {
                     String g = existingGroups.get(i);
@@ -164,7 +164,7 @@ final class LightGroupControls {
                     ImGui.textWrapped(LightsPanel.tr("group_scope_notice", visibleLabel(group), groupInfo.totalGroupMembers()));
                     ImGui.beginDisabled(exporting);
                     try {
-                        if (ImGui.smallButton(current.locked() ? "解锁分组##prop_grp_lock" : "锁定分组##prop_grp_lock")) {
+                        if (ImGui.smallButton((current.locked() ? LightsPanel.tr("unlock_group") : LightsPanel.tr("lock_group")) + "##prop_grp_lock")) {
                             PointLightEditor.toggleGroupLock(model, group);
                         }
                     } finally {
@@ -172,7 +172,7 @@ final class LightGroupControls {
                     }
                     if (current.locked()) {
                         ImGui.sameLine();
-                        ImGui.textDisabled("（仅限制编辑，不影响播放）");
+                        ImGui.textDisabled(LightsPanel.tr("lock_playback_unaffected"));
                     }
 
                     ImGui.beginDisabled(locked);

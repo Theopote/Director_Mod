@@ -100,7 +100,7 @@ final class LightParameterControls {
                 float spx = ImGui.getStyle().getItemSpacing().x;
                 float halfW = Math.max(UITheme.scaled(60f), (ImGui.getContentRegionAvailX() - spx) * 0.5f);
                 float btnH = UITheme.Spacing.BUTTON_HEIGHT;
-                if (ImGui.button("对齐当前视角##light_align_cam", halfW, btnH)) {
+                if (ImGui.button(LightsPanel.tr("align_to_camera") + "##light_align_cam", halfW, btnH)) {
                     var client = MinecraftClient.getInstance();
                     if (client != null && client.gameRenderer != null && client.gameRenderer.getCamera() != null) {
                         PointLightController.get().cancelDrag();
@@ -113,12 +113,12 @@ final class LightParameterControls {
                 }
                 ImGui.sameLine();
                 boolean pickingAim = PointLightController.get().isAimPicking();
-                if (ImGui.button((pickingAim ? "取消拾取目标" : "拾取照射目标") + "##light_pick_aim", halfW, btnH)) {
+                if (ImGui.button((pickingAim ? LightsPanel.tr("cancel_pick_aim") : LightsPanel.tr("pick_aim_target")) + "##light_pick_aim", halfW, btnH)) {
                     if (pickingAim) PointLightController.get().cancelAimPicking();
                     else PointLightController.get().startAimPicking();
                 }
                 if (pickingAim) {
-                    ImGui.textDisabled("左键点击世界中的目标方块以瞄准，右键或 ESC 取消");
+                    ImGui.textDisabled(LightsPanel.tr("aim_pick_hint"));
                 }
             }
         } finally {

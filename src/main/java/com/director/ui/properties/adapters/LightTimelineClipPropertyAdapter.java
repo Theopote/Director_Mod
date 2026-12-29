@@ -155,10 +155,10 @@ public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<
         UITheme.title(Icons.LIGHTBULB + " " + base.name());
         LightParameterControls.renderEditContextLine(editCtx);
         if (locked) {
-            com.director.ui.feedback.InlineNotice.drawReason(track.isLocked() ? "灯光轨道已锁定，当前不可编辑"
-                    : groupLocked ? "所属灯光分组已锁定，当前不可编辑"
-                    : exporting ? "视频导出进行中，当前不可编辑"
-                    : "正在拖拽场景 Gizmo 手柄");
+            com.director.ui.feedback.InlineNotice.drawReason(track.isLocked() ? LightsPanel.tr("track_locked_reason")
+                    : groupLocked ? LightsPanel.tr("group_locked_reason")
+                    : exporting ? LightsPanel.tr("exporting_locked")
+                    : LightsPanel.tr("gizmo_dragging_reason"));
         }
 
         boolean timingOpen = Card.begin("light.clip.timing", LightsPanel.tr("clip_properties"));
@@ -194,11 +194,11 @@ public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<
                     float[] fadeOutArr = { clip.fadeOut() };
                     boolean fadeChanged = false;
                     boolean fadeCommit = false;
-                    PropertyRow.field("淡入时长");
+                    PropertyRow.field(LightsPanel.tr("fade_in"));
                     fadeChanged |= ImGui.dragFloat("##light_fade_in", fadeInArr, 0.02f, 0f, maxFade, "%.2fs");
                     fadeCommit |= ImGui.isItemDeactivatedAfterEdit();
                     if (!locked && LightParameterControls.resetOnRightClick(fadeInArr, 0f)) { fadeChanged = true; fadeCommit = true; }
-                    PropertyRow.field("淡出时长");
+                    PropertyRow.field(LightsPanel.tr("fade_out"));
                     fadeChanged |= ImGui.dragFloat("##light_fade_out", fadeOutArr, 0.02f, 0f, maxFade, "%.2fs");
                     fadeCommit |= ImGui.isItemDeactivatedAfterEdit();
                     if (!locked && LightParameterControls.resetOnRightClick(fadeOutArr, 0f)) { fadeChanged = true; fadeCommit = true; }
@@ -218,7 +218,7 @@ public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<
                         flushPendingTransactions(false);
                     }
                     if (clip.turnOn() != null && clip.fadeIn() > 1e-5f) {
-                        ImGui.textDisabled("提示：当前同时启用了错峰渐亮与淡入，两者亮度会叠加。");
+                        ImGui.textDisabled(LightsPanel.tr("fade_stagger_stack_hint"));
                     }
 
                     if (clip.turnOn() != null) {
@@ -238,7 +238,9 @@ public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<
                 var existingKey = outsideClip ? null : clip.findKeyframeAt(time, 1e-4f);
                 ImGui.beginDisabled(locked || outsideClip);
                 try {
-                    String keyBtnLabel = existingKey != null ? "选中当前时间关键帧##light_add_key" : (LightsPanel.tr("add_key") + "##light_add_key");
+                    String keyBtnLabel = existingKey != null
+                            ? (LightsPanel.tr("select_current_key") + "##light_add_key")
+                            : (LightsPanel.tr("add_key") + "##light_add_key");
                     if (ImGui.button(keyBtnLabel, -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
                         PointLightParameterEditing.finish();
                         var key = existingKey;
@@ -253,7 +255,7 @@ public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<
                         com.director.core.DirectorServices.get().uiSelection().setSelection(SelectionType.KEYFRAME, key);
                     }
                     if (outsideClip && !locked && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
-                        ImGui.setTooltip(String.format(java.util.Locale.ROOT, "请先将播放头移动到片段时间范围内 (%.2fs–%.2fs)", clip.getStartTime(), clip.getEndTime()));
+                        ImGui.setTooltip(LightsPanel.tr("move_playhead_into_clip", clip.getStartTime(), clip.getEndTime()));
                     }
                 } finally {
                     ImGui.endDisabled();
@@ -302,7 +304,7 @@ public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<
             ImGui.textWrapped(LightsPanel.tr("base_hint"));
             baseProperties.renderBaseCards(model, base, locked);
         } else {
-            boolean liveOpen = Card.begin("light.clip.live_params", "当前时间参数（自动打帧）");
+            boolean liveOpen = Card.begin("light.clip.live_params", LightsPanel.tr("live_params_auto_key"));
             try {
                 if (liveOpen) {
                     if (editCtx.context() == LightEditContext.EditContext.ANIMATED_CLIP_AUTO_KEY) {
@@ -314,7 +316,7 @@ public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<
                                 val -> PointLightParameterEditing.previewAutoKey(model, track, clip, curTime, val),
                                 PointLightParameterEditing::finishParameterEdits);
                     } else {
-                        ImGui.textDisabled("将播放头移入片段范围内即可直接调参并自动打帧");
+                        ImGui.textDisabled(LightsPanel.tr("move_playhead_auto_key_hint"));
                     }
                 }
             } finally {
@@ -322,7 +324,7 @@ public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<
             }
 
             var keys = clip.getClipKeyframes();
-            boolean keysOpen = Card.begin("light.clip.keys", "关键帧 (" + keys.size() + ")");
+            boolean keysOpen = Card.begin("light.clip.keys", LightsPanel.tr("keyframes_count", keys.size()));
             try {
                 if (keysOpen) {
                     ImGui.textWrapped(LightsPanel.tr("animation_hint"));
@@ -346,7 +348,7 @@ public final class LightTimelineClipPropertyAdapter implements IPropertyAdapter<
                 Card.end();
             }
 
-            boolean rigOpen = Card.begin("light.clip.rig", "装备与绑定", false);
+            boolean rigOpen = Card.begin("light.clip.rig", LightsPanel.tr("rig_and_binding"), false);
             try {
                 if (rigOpen) {
                     rigControls.render(base, locked);
