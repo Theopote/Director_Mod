@@ -432,63 +432,75 @@ public final class LightsPanel extends AbstractPanel {
             com.director.ui.feedback.InlineNotice.drawReason("选中灯光属于已锁定分组，请先解锁分组后再调整成员");
         }
         ImGui.beginDisabled(anySourceLocked);
-        ImGui.setNextItemWidth(-1f);
-        boolean enterPressed = ImGui.inputTextWithHint(
-                "##group_name", "组名（留空将自动命名为「灯光组 N」）", groupName,
-                imgui.flag.ImGuiInputTextFlags.EnterReturnsTrue);
-        String typedGroup = groupName.get().strip();
-        boolean targetLocked = !typedGroup.isEmpty() && LightEditContext.isGroupLocked(model, typedGroup);
-        float spx = ImGui.getStyle().getItemSpacing().x;
-        float halfW = Math.max(UITheme.scaled(60f), (ImGui.getContentRegionAvailX() - spx) * 0.5f);
-        float btnH = UITheme.Spacing.BUTTON_HEIGHT;
-        ImGui.beginDisabled(targetLocked);
-        String groupBtnLabel = typedGroup.isEmpty()
-                ? ("成组 (" + targets.size() + ")##assign_grp_btn")
-                : ("加入分组 (" + targets.size() + ")##assign_grp_btn");
-        if ((enterPressed && !targetLocked) || ImGui.button(groupBtnLabel, halfW, btnH)) {
-            PointLightController.get().cancelDrag();
-            String resolvedGroup = typedGroup.isEmpty() ? PointLightEditor.nextDefaultGroupName(model) : typedGroup;
-            if (PointLightEditor.assignGroup(model, targets, resolvedGroup)) {
-                groupName.set("");
-            }
-        }
-        if (targetLocked && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
-            ImGui.setTooltip("目标分组已锁定，请先解锁");
-        }
-        ImGui.endDisabled();
-        ImGui.sameLine();
-        boolean anyGrouped = targets.stream().anyMatch(l -> !l.group().isEmpty());
-        ImGui.beginDisabled(!anyGrouped);
-        if (ImGui.button("移出分组##ungroup_btn", halfW, btnH)) {
-            PointLightController.get().cancelDrag();
-            PointLightEditor.assignGroup(model, targets, "");
-        }
-        ImGui.endDisabled();
-
-        // Quick 1-click chips for existing unlocked groups
-        List<String> existingGroups = new ArrayList<>(new java.util.TreeSet<>(
-                model.getPointLights().stream()
-                        .map(PointLight::group)
-                        .filter(g -> !g.isEmpty() && !LightEditContext.isGroupLocked(model, g))
-                        .toList()));
-        if (!existingGroups.isEmpty()) {
-            ImGui.textDisabled("快速加入已有分组:");
-            float wrapX = ImGui.getWindowPosX() + ImGui.getWindowContentRegionMaxX();
-            for (int i = 0; i < existingGroups.size(); i++) {
-                String g = existingGroups.get(i);
-                ImGui.pushID("qgrp_" + i);
-                if (ImGui.smallButton(visibleLabel(g))) {
+        try {
+            ImGui.setNextItemWidth(-1f);
+            boolean enterPressed = ImGui.inputTextWithHint(
+                    "##group_name", "组名（留空将自动命名为「灯光组 N」）", groupName,
+                    imgui.flag.ImGuiInputTextFlags.EnterReturnsTrue);
+            String typedGroup = groupName.get().strip();
+            boolean targetLocked = !typedGroup.isEmpty() && LightEditContext.isGroupLocked(model, typedGroup);
+            float spx = ImGui.getStyle().getItemSpacing().x;
+            float halfW = Math.max(UITheme.scaled(60f), (ImGui.getContentRegionAvailX() - spx) * 0.5f);
+            float btnH = UITheme.Spacing.BUTTON_HEIGHT;
+            ImGui.beginDisabled(targetLocked);
+            try {
+                String groupBtnLabel = typedGroup.isEmpty()
+                        ? ("成组 (" + targets.size() + ")##assign_grp_btn")
+                        : ("加入分组 (" + targets.size() + ")##assign_grp_btn");
+                if ((enterPressed && !targetLocked) || ImGui.button(groupBtnLabel, halfW, btnH)) {
                     PointLightController.get().cancelDrag();
-                    PointLightEditor.assignGroup(model, targets, g);
+                    String resolvedGroup = typedGroup.isEmpty() ? PointLightEditor.nextDefaultGroupName(model) : typedGroup;
+                    if (PointLightEditor.assignGroup(model, targets, resolvedGroup)) {
+                        groupName.set("");
+                    }
                 }
-                if (i + 1 < existingGroups.size()) {
-                    float lastX = ImGui.getItemRectMaxX();
-                    if (lastX + UITheme.scaled(60f) < wrapX) ImGui.sameLine();
+                if (targetLocked && ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                    ImGui.setTooltip("目标分组已锁定，请先解锁");
                 }
-                ImGui.popID();
+            } finally {
+                ImGui.endDisabled();
             }
+            ImGui.sameLine();
+            boolean anyGrouped = targets.stream().anyMatch(l -> !l.group().isEmpty());
+            ImGui.beginDisabled(!anyGrouped);
+            try {
+                if (ImGui.button("移出分组##ungroup_btn", halfW, btnH)) {
+                    PointLightController.get().cancelDrag();
+                    PointLightEditor.assignGroup(model, targets, "");
+                }
+            } finally {
+                ImGui.endDisabled();
+            }
+
+            // Quick 1-click chips for existing unlocked groups
+            List<String> existingGroups = new ArrayList<>(new java.util.TreeSet<>(
+                    model.getPointLights().stream()
+                            .map(PointLight::group)
+                            .filter(g -> !g.isEmpty() && !LightEditContext.isGroupLocked(model, g))
+                            .toList()));
+            if (!existingGroups.isEmpty()) {
+                ImGui.textDisabled("快速加入已有分组:");
+                float wrapX = ImGui.getWindowPosX() + ImGui.getWindowContentRegionMaxX();
+                for (int i = 0; i < existingGroups.size(); i++) {
+                    String g = existingGroups.get(i);
+                    ImGui.pushID("qgrp_" + i);
+                    try {
+                        if (ImGui.smallButton(visibleLabel(g))) {
+                            PointLightController.get().cancelDrag();
+                            PointLightEditor.assignGroup(model, targets, g);
+                        }
+                        if (i + 1 < existingGroups.size()) {
+                            float lastX = ImGui.getItemRectMaxX();
+                            if (lastX + UITheme.scaled(60f) < wrapX) ImGui.sameLine();
+                        }
+                    } finally {
+                        ImGui.popID();
+                    }
+                }
+            }
+        } finally {
+            ImGui.endDisabled();
         }
-        ImGui.endDisabled();
     }
 
     private boolean renderSingleActionRow(TimelineModel model, PointLightController controller, PointLight base) {

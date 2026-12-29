@@ -51,6 +51,93 @@ public final class LightEditContext {
 
     public record ClipRef(TimelineTrack track, LightTimelineClip clip) {}
 
+    /**
+     * Phase 2.10-E.1 (E1-03): Authoritative edit context classification for inspector display & write routing.
+     * Driven directly by {@link LightEditContext} rules so UI never maintains a divergent interval check.
+     */
+    public enum EditContext {
+        /** Editing the scene-level base {@link PointLight} asset directly. */
+        BASE_OBJECT,
+        /** Selected {@link LightTimelineClip} has no keyframes; parameter edits modify the base {@link PointLight}. */
+        UNKEYED_CLIP_BASE,
+        /** Selected keyed {@link LightTimelineClip} with playhead inside {@code [start, end]}; edits auto-key at playhead. */
+        ANIMATED_CLIP_AUTO_KEY,
+        /** Selected keyed {@link LightTimelineClip} with playhead outside {@code [start, end]}; animated params blocked. */
+        ANIMATED_CLIP_OUTSIDE,
+        /** Editing a specific selected {@link LightKeyframe}. */
+        KEYFRAME,
+        /** Multiple lights selected; only safe batch management actions are available. */
+        MULTI_SELECT
+    }
+
+    public record EditContextInfo(
+            EditContext context,
+            float timestamp,
+            int selectionCount,
+            boolean animatableEditable
+    ) {
+        public static EditContextInfo baseObject() {
+            return new EditContextInfo(EditContext.BASE_OBJECT, Float.NaN, 1, true);
+        }
+
+        public static EditContextInfo unkeyedClipBase() {
+            return new EditContextInfo(EditContext.UNKEYED_CLIP_BASE, Float.NaN, 1, true);
+        }
+
+        public static EditContextInfo animatedClipAutoKey(float time) {
+            return new EditContextInfo(EditContext.ANIMATED_CLIP_AUTO_KEY, time, 1, true);
+        }
+
+        public static EditContextInfo animatedClipOutside() {
+            return new EditContextInfo(EditContext.ANIMATED_CLIP_OUTSIDE, Float.NaN, 1, false);
+        }
+
+        public static EditContextInfo keyframe(float keyTime) {
+            return new EditContextInfo(EditContext.KEYFRAME, keyTime, 1, true);
+        }
+
+        public static EditContextInfo multiSelect(int count) {
+            return new EditContextInfo(EditContext.MULTI_SELECT, Float.NaN, Math.max(2, count), false);
+        }
+    }
+
+    /**
+     * Phase 2.10-E.1 (E1-03): Resolves the authoritative {@link EditContextInfo} for the current selection & playhead.
+     * Preserves Phase 2.10-D.1's exact closed {@code [start, end]} interval rule for explicitly selected clips
+     * without epsilon shifting.
+     */
+    public static EditContextInfo resolveEditContext(
+            TimelineModel model, UUID lightId, Object selectionPayload, float time, int selectedCount) {
+        if (selectedCount > 1) {
+            return EditContextInfo.multiSelect(selectedCount);
+        }
+        if (model == null) {
+            return EditContextInfo.baseObject();
+        }
+        if (selectionPayload instanceof LightKeyframe kf) {
+            for (TimelineTrack track : model.getTracks()) {
+                for (var clip : track.getClips()) {
+                    if (clip instanceof LightTimelineClip lc && lc.getClipKeyframes().contains(kf)) {
+                        return EditContextInfo.keyframe(kf.getTime());
+                    }
+                }
+            }
+            return EditContextInfo.baseObject();
+        }
+        if (selectionPayload instanceof LightTimelineClip clip
+                && LightLifecycle.containsClip(model, clip)
+                && (lightId == null || lightId.equals(clip.lightId()))) {
+            if (clip.getClipKeyframes().isEmpty()) {
+                return EditContextInfo.unkeyedClipBase();
+            }
+            if (Float.isFinite(time) && time >= clip.getStartTime() && time <= clip.getEndTime()) {
+                return EditContextInfo.animatedClipAutoKey(time);
+            }
+            return EditContextInfo.animatedClipOutside();
+        }
+        return EditContextInfo.baseObject();
+    }
+
     private LightEditContext() {}
 
     /**
