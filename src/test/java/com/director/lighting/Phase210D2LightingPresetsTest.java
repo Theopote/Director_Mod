@@ -128,6 +128,21 @@ class Phase210D2LightingPresetsTest {
         assertEquals(55f, r0.value().yaw(), 1e-3f);
         assertEquals(-35f, r1.value().yaw(), 1e-3f);
         assertEquals(TimelineInterpolation.LINEAR, r0.getInterpolation());
+
+        // Ceiling spotlight (pitch = +90 deg) must tilt off gimbal lock so horizontal sweep visibly swings beam
+        PointLight ceilingSpot = PointLight.createSpotlight(0, 72, 0, 0f, 90f);
+        LightTimelineClip ceilingClip = addClip(model, ceilingSpot, 0f, 5f);
+        TimelineTrack ceilingTrack = model.findTrackForClip(ceilingClip);
+        assertEquals(LightAnimationPresets.ApplyResult.APPLIED,
+                LightAnimationPresets.apply(model, ceilingTrack, ceilingClip,
+                        LightAnimationPresets.Preset.HORIZONTAL_SWEEP, opts, false));
+        LightKeyframe c0 = (LightKeyframe) ceilingClip.getClipKeyframes().get(0);
+        LightKeyframe c1 = (LightKeyframe) ceilingClip.getClipKeyframes().get(1);
+        assertEquals(45f, c0.value().pitch(), 1e-3f);
+        assertEquals(45f, c1.value().pitch(), 1e-3f);
+        var dir0 = PointLightMarkerRenderer.computeSpotlightDirection(c0.value().yaw(), c0.value().pitch());
+        var dir1 = PointLightMarkerRenderer.computeSpotlightDirection(c1.value().yaw(), c1.value().pitch());
+        assertTrue(dir0.distanceTo(dir1) > 0.5, "Ceiling horizontal sweep must visibly swing the spotlight beam");
     }
 
     // 4. Vertical Sweep respects [-90, 90] pitch bounds even from extreme pitch

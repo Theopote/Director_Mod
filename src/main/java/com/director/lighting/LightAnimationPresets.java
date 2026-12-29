@@ -198,8 +198,13 @@ public final class LightAnimationPresets {
                 if (opt.reverse()) {
                     float tmp = startYaw; startYaw = endYaw; endYaw = tmp;
                 }
-                PointLight startPose = base.area(base.width(), base.height(), startYaw, base.pitch());
-                PointLight endPose = base.area(base.width(), base.height(), endYaw, base.pitch());
+                // Avoid gimbal lock when spotlight points nearly straight down (+90) or straight up (-90):
+                // cos(+-90) == 0 makes pure yaw rotation invisible, so tilt to a +-45 deg sweep pitch.
+                float sweepPitch = Math.abs(base.pitch()) > 75f
+                        ? Math.copySign(45f, base.pitch())
+                        : base.pitch();
+                PointLight startPose = base.area(base.width(), base.height(), startYaw, sweepPitch);
+                PointLight endPose = base.area(base.width(), base.height(), endYaw, sweepPitch);
                 yield twoKeyState(before, startPose, endPose, opt.safeInterpolation());
             }
             case VERTICAL_SWEEP -> {
