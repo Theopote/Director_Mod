@@ -129,5 +129,48 @@ class Phase210F2BlockEffectsTest {
 
         // Edge inputs: null pos / NaN t must not throw
         assertDoesNotThrow(() -> EffectPositionResolver.deterministicRandom(null, Float.NaN).nextDouble());
+
+        // Different effect instances on the SAME block at the SAME t must not correlate identically
+        EffectInstance flash = new EffectInstance(EffectType.FLASH_WHITE);
+        EffectInstance magic = new EffectInstance(EffectType.MAGIC_FLARE);
+        assertNotEquals(
+                EffectPositionResolver.deterministicSeed(a, 0.25f, flash),
+                EffectPositionResolver.deterministicSeed(a, 0.25f, magic));
+        assertEquals(
+                EffectPositionResolver.deterministicSeed(a, 0.25f, flash),
+                EffectPositionResolver.deterministicSeed(a, 0.25f, flash));
+    }
+
+    @Test
+    void combinedTransformMatchesDirectMatrixMultiplicationAndJsonRoundTripsAllSixEffects() {
+        BlockPos pos = new BlockPos(-12, 80, 34);
+        BlockAnimationSnapshot snapshot = new BlockAnimationSnapshot(pos, null);
+        MatrixStack stack = new MatrixStack();
+        stack.translate(2.5f, -4.0f, 1.5f);
+        stack.translate(0.5f, 0.5f, 0.5f);
+        stack.multiply(RotationAxis.POSITIVE_Y.rotationDegrees(90f));
+        stack.scale(0.5f, 0.5f, 0.5f);
+        stack.translate(-0.5f, -0.5f, -0.5f);
+        snapshot.setTransform(stack);
+
+        Vec3d center = EffectPositionResolver.resolveBlockCenter(snapshot);
+        // Rotating and scaling around block center (0.5,0.5,0.5) keeps center at pos + (0.5,0.5,0.5) + translate
+        assertEquals(-9.0, center.x, 1e-4);
+        assertEquals(76.5, center.y, 1e-4);
+        assertEquals(36.0, center.z, 1e-4);
+
+        // JSON round-trip for all 6 EffectTypes preserves params and enabled flags
+        com.google.gson.Gson gson = new com.google.gson.Gson();
+        for (EffectType type : EffectType.values()) {
+            EffectInstance inst = new EffectInstance(type);
+            inst.getParams().putAll(BlockEffectRegistry.get(type).getDefaultParams());
+            inst.setFloat("intensity", 2.75f);
+            inst.setEnabled(false);
+            EffectInstance loaded = gson.fromJson(gson.toJson(inst), EffectInstance.class);
+            assertEquals(type, loaded.getType());
+            assertFalse(loaded.isEnabled());
+            assertEquals(2.75f, com.director.core.animation.effect.ui.EffectUIUtils.getFloat(
+                    loaded.getParams(), "intensity", 1f, 0f, 5f), 1e-4f);
+        }
     }
 }

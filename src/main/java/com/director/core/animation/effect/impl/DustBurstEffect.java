@@ -88,7 +88,7 @@ public class DustBurstEffect implements IBlockEffect {
         }
         ParticleManager particleManager = client.particleManager;
 
-        Random deterministicRandom = EffectPositionResolver.deterministicRandom(pos, t);
+        Random deterministicRandom = EffectPositionResolver.deterministicRandom(pos, t, inst);
         var base = EffectPositionResolver.resolveBlockBase(snapshot, 0.01);
         double baseX = base.x;
         double baseY = base.y;

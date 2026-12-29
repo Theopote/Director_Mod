@@ -134,6 +134,11 @@ public final class WholeContainerAnimationConfig implements Serializable {
             };
             setDustIntensity(defaultIntensity);
             setDustSpread(defaultSpread);
+            debris3dEnabled = (dustPreset == DustPreset.COLOSSAL_IMPACT || dustPreset == DustPreset.DEBRIS_CLOUD);
+            cameraShakeEnabled = (dustPreset == DustPreset.COLOSSAL_IMPACT || dustPreset == DustPreset.SHOCKWAVE);
+        } else {
+            debris3dEnabled = false;
+            cameraShakeEnabled = false;
         }
     }
     public int getShockwaveCount() { return shockwaveCount != null ? Math.clamp(shockwaveCount, 1, 6) : 3; }
@@ -150,16 +155,14 @@ public final class WholeContainerAnimationConfig implements Serializable {
     public void setEffectTimeOffset(float value) { effectTimeOffset = finite(value, 0.0f, -5.0f, 5.0f); }
     public float getEffectDuration() { return finite(effectDuration != null ? effectDuration : 1.5f, 1.5f, 0.3f, 6.0f); }
     public void setEffectDuration(float value) { effectDuration = finite(value, 1.5f, 0.3f, 6.0f); }
+    /** Legacy projects missing {@code debris3dEnabled} default to {@code false} to preserve prior output. */
     public boolean isDebris3dEnabled() {
-        if (debris3dEnabled != null) return debris3dEnabled;
-        DustPreset p = getDustPreset();
-        return p == DustPreset.COLOSSAL_IMPACT || p == DustPreset.DEBRIS_CLOUD;
+        return Boolean.TRUE.equals(debris3dEnabled);
     }
     public void setDebris3dEnabled(boolean value) { debris3dEnabled = value; }
+    /** Legacy projects missing {@code cameraShakeEnabled} default to {@code false} to preserve prior output. */
     public boolean isCameraShakeEnabled() {
-        if (cameraShakeEnabled != null) return cameraShakeEnabled;
-        DustPreset p = getDustPreset();
-        return p == DustPreset.COLOSSAL_IMPACT || p == DustPreset.SHOCKWAVE;
+        return Boolean.TRUE.equals(cameraShakeEnabled);
     }
     public void setCameraShakeEnabled(boolean value) { cameraShakeEnabled = value; }
     public float getCameraShakeIntensity() { return finite(cameraShakeIntensity != null ? cameraShakeIntensity : 0.75f, 0.75f, 0.0f, 3.0f); }

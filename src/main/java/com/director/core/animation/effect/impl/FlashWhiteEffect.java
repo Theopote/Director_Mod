@@ -51,7 +51,7 @@ public class FlashWhiteEffect implements IBlockEffect {
         }
 
         // 🚀 统一确定性随机种子
-        Random deterministicRandom = EffectPositionResolver.deterministicRandom(pos, t);
+        Random deterministicRandom = EffectPositionResolver.deterministicRandom(pos, t, inst);
 
         // t 越接近 0，闪得越猛
         float fade = 1.0f - (t / 0.3f);

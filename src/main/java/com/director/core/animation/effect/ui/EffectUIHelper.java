@@ -14,6 +14,8 @@ import java.lang.reflect.Method;
  */
 public final class EffectUIHelper {
 
+    private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger(EffectUIHelper.class);
+
     private static Class<?> uiThemeClass;
     private static Class<?> imGuiClass;
     private static Integer textSelectedColor;
@@ -50,7 +52,8 @@ public final class EffectUIHelper {
             isItemHoveredMethod = imGuiClass.getMethod("isItemHovered");
             initialized = true;
         } catch (Exception e) {
-            // UI 类不可用，后续调用安全返回 false
+            // Bounded one-time diagnostic (never spams per frame, never silently hides failures)
+            LOGGER.warn("[EffectUIHelper] UI reflection unavailable: {}", e.toString());
             initialized = false;
         }
     }

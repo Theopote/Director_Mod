@@ -44,7 +44,7 @@ public class MotionTrailEffect implements IBlockEffect {
         if (!snapshot.isVisible() || snapshot.getAlpha() < 0.1f)
             return;
 
-        Random deterministicRandom = EffectPositionResolver.deterministicRandom(snapshot.getPos(), t);
+        Random deterministicRandom = EffectPositionResolver.deterministicRandom(snapshot.getPos(), t, inst);
         var center = EffectPositionResolver.resolveBlockCenter(snapshot);
         double worldX = center.x;
         double worldY = center.y;

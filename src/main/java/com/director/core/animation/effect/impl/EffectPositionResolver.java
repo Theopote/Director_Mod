@@ -1,6 +1,7 @@
 package com.director.core.animation.effect.impl;
 
 import com.director.core.animation.BlockAnimationSnapshot;
+import com.director.core.animation.effect.EffectInstance;
 import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
@@ -8,6 +9,7 @@ import org.joml.Matrix4f;
 import org.joml.Vector4f;
 
 import java.util.Random;
+import java.util.UUID;
 
 /**
  * Shared spatial &amp; deterministic-RNG helper for per-block visual effects.
@@ -75,15 +77,37 @@ public final class EffectPositionResolver {
      * Computes the unified deterministic RNG seed for a block effect at normalized effect progress {@code t}.
      */
     public static long deterministicSeed(BlockPos pos, float t) {
+        return deterministicSeed(pos, t, null);
+    }
+
+    /**
+     * Computes a deterministic RNG seed scoped to {@code (pos, t, effectInstance)} so multiple effects
+     * on the same block at the same timestamp do not correlate identically.
+     */
+    public static long deterministicSeed(BlockPos pos, float t, EffectInstance instance) {
         long posBits = pos != null ? pos.asLong() : 0L;
         long timeBits = Float.isFinite(t) ? (long) (t * 1_000_000L) : 0L;
-        return posBits ^ timeBits;
+        long instBits = 0L;
+        if (instance != null) {
+            long typeBits = instance.getType() != null ? (instance.getType().ordinal() + 1L) : 0L;
+            UUID id = instance.getId();
+            long uuidBits = id != null ? (id.getMostSignificantBits() ^ id.getLeastSignificantBits()) : 0L;
+            instBits = (typeBits * 0x9E3779B97F4A7C15L) ^ uuidBits;
+        }
+        return posBits ^ timeBits ^ instBits;
     }
 
     /**
      * Creates a deterministic {@link Random} for the given block position and effect progress {@code t}.
      */
     public static Random deterministicRandom(BlockPos pos, float t) {
-        return new Random(deterministicSeed(pos, t));
+        return new Random(deterministicSeed(pos, t, null));
+    }
+
+    /**
+     * Creates a deterministic {@link Random} decorrelated per effect instance on the same block.
+     */
+    public static Random deterministicRandom(BlockPos pos, float t, EffectInstance instance) {
+        return new Random(deterministicSeed(pos, t, instance));
     }
 }

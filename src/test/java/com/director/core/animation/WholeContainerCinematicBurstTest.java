@@ -304,6 +304,8 @@ class WholeContainerCinematicBurstTest {
         model.addTrack(track);
 
         var clip = new com.director.timeline.model.TimelineClip("Tower", 1.0f, 5.0f, 0);
+        java.util.UUID containerId = java.util.UUID.randomUUID();
+        clip.bindToContainer(containerId, "Tower");
         var cfg = clip.getAnimationConfigForEditing();
         cfg.setScope(ClipAnimationConfig.AnimationScope.WHOLE_CONTAINER);
         cfg.setDuration(2.0f);
@@ -322,28 +324,92 @@ class WholeContainerCinematicBurstTest {
                 new net.minecraft.util.math.Vec3d(0, 70, 10), 0f, 0f, 0f, 70f, 0.05f, 1000f, false, 10f, 1.4f);
 
         // Before impact (1.75s) and after duration (2.35s) -> exact base sample untouched
-        assertSame(base, com.director.actor.runtime.ActorCameraShakeSampler.sample(model, base, 1.75f));
-        assertSame(base, com.director.actor.runtime.ActorCameraShakeSampler.sample(model, base, 2.35f));
+        assertSame(base, WholeContainerCameraShake.apply(model, base, 1.75f, id -> true));
+        assertSame(base, WholeContainerCameraShake.apply(model, base, 2.35f, id -> true));
 
         // During impact window (1.85s) -> deterministic rotational + positional shake
-        var s1 = com.director.actor.runtime.ActorCameraShakeSampler.sample(model, base, 1.85f);
-        var s2 = com.director.actor.runtime.ActorCameraShakeSampler.sample(model, base, 1.85f);
+        var s1 = WholeContainerCameraShake.apply(model, base, 1.85f, id -> true);
+        var s2 = WholeContainerCameraShake.apply(model, base, 1.85f, id -> true);
         assertEquals(s1, s2);
         assertNotEquals(base.yaw(), s1.yaw());
         assertNotEquals(base.pitch(), s1.pitch());
         assertNotEquals(base.position().y, s1.position().y);
+        // Preserves FOV, DOF, clipping planes
+        assertEquals(base.fov(), s1.fov());
+        assertEquals(base.depthOfFieldEnabled(), s1.depthOfFieldEnabled());
+        assertEquals(base.nearPlane(), s1.nearPlane());
+        assertEquals(base.farPlane(), s1.farPlane());
+
+        // Invalid/missing container reference never shakes
+        assertSame(base, WholeContainerCameraShake.apply(model, base, 1.85f, id -> false));
 
         // Muted or hidden track suppresses camera shake
         track.setMuted(true);
-        assertSame(base, com.director.actor.runtime.ActorCameraShakeSampler.sample(model, base, 1.85f));
+        assertSame(base, WholeContainerCameraShake.apply(model, base, 1.85f, id -> true));
         track.setMuted(false);
         track.setVisible(false);
-        assertSame(base, com.director.actor.runtime.ActorCameraShakeSampler.sample(model, base, 1.85f));
+        assertSame(base, WholeContainerCameraShake.apply(model, base, 1.85f, id -> true));
         track.setVisible(true);
 
         // Works standalone even when DustPreset == NONE
         whole.setDustPreset(DustPreset.NONE);
         whole.setCameraShakeEnabled(true);
-        assertNotEquals(base, com.director.actor.runtime.ActorCameraShakeSampler.sample(model, base, 1.85f));
+        assertNotEquals(base, WholeContainerCameraShake.apply(model, base, 1.85f, id -> true));
+
+        // Multi-container simultaneous impact stays bounded via 1/sqrt(N) normalization
+        var clip2 = new com.director.timeline.model.TimelineClip("Tower2", 1.0f, 5.0f, 0);
+        clip2.bindToContainer(java.util.UUID.randomUUID(), "Tower2");
+        clip2.setAnimationConfig(cfg.copy());
+        track.addClip(clip2);
+        var dual = WholeContainerCameraShake.apply(model, base, 1.85f, id -> true);
+        assertTrue(Math.abs(dual.yaw() - base.yaw()) < 5.0f && Math.abs(dual.pitch() - base.pitch()) < 5.0f);
+    }
+
+    @Test
+    void allEightIndependentWholeContainerCombinationsAndLegacyJsonDefaultsWorkCleanly() {
+        List<BlockPos> blocks = cube(4, 4, 4);
+        var base = new com.director.timeline.playback.camera.CameraSample(
+                new net.minecraft.util.math.Vec3d(0, 70, 10), 0f, 0f, 0f, 70f, 0.05f, 1000f, false, 10f, 1.4f);
+
+        for (int mask = 0; mask < 8; mask++) {
+            boolean dustOn = (mask & 1) != 0;
+            boolean debrisOn = (mask & 2) != 0;
+            boolean shakeOn = (mask & 4) != 0;
+
+            var model = new com.director.timeline.model.TimelineModel(
+                    new com.director.timeline.model.TimelineViewportState(), false);
+            var track = new com.director.timeline.model.TimelineTrack("C",
+                    com.director.timeline.model.TrackType.CONTAINER);
+            model.addTrack(track);
+            var clip = new com.director.timeline.model.TimelineClip("Box", 0f, 2f, 0);
+            clip.bindToContainer(java.util.UUID.randomUUID(), "Box");
+            var cfg = clip.getAnimationConfigForEditing();
+            cfg.setScope(ClipAnimationConfig.AnimationScope.WHOLE_CONTAINER);
+            cfg.setDuration(1.0f);
+            var w = cfg.getWholeContainer();
+            w.setDustPreset(dustOn ? DustPreset.ROLLING_SMOKE : DustPreset.NONE);
+            w.setDebris3dEnabled(debrisOn);
+            w.setCameraShakeEnabled(shakeOn);
+            // Explicitly set dustIntensity = 0 when dust is off to prove 3D debris has no implicit dependency
+            if (!dustOn) w.setDustIntensity(0f);
+            track.addClip(clip);
+
+            assertEquals(dustOn, !WholeContainerCinematicBurst.buildWaves(blocks, w, 5L).isEmpty());
+            assertEquals(debrisOn, !WholeContainerVoxelDebris.sample(blocks, w, 5L, 1.0f, 1.2f).isEmpty());
+            var shaken = WholeContainerCameraShake.apply(model, base, 1.05f, id -> true);
+            assertEquals(shakeOn, !shaken.equals(base));
+        }
+
+        // Legacy JSON missing cameraShakeEnabled & debris3dEnabled must default to false (no silent change)
+        Gson gson = new Gson();
+        WholeContainerAnimationConfig legacyShockwave = gson.fromJson(
+                "{\"dustPreset\":\"SHOCKWAVE\",\"dustEnabled\":true}", WholeContainerAnimationConfig.class);
+        assertFalse(legacyShockwave.isCameraShakeEnabled());
+        assertFalse(legacyShockwave.isDebris3dEnabled());
+
+        WholeContainerAnimationConfig legacyDebris = gson.fromJson(
+                "{\"dustPreset\":\"DEBRIS_CLOUD\",\"dustEnabled\":true}", WholeContainerAnimationConfig.class);
+        assertFalse(legacyDebris.isDebris3dEnabled());
+        assertFalse(legacyDebris.isCameraShakeEnabled());
     }
 }

@@ -62,7 +62,7 @@ public class ImpactRippleEffect implements IBlockEffect {
             return;
         ParticleManager particleManager = client.particleManager;
 
-        Random deterministicRandom = EffectPositionResolver.deterministicRandom(pos, t);
+        Random deterministicRandom = EffectPositionResolver.deterministicRandom(pos, t, inst);
         var base = EffectPositionResolver.resolveBlockBase(snapshot, heightOffset);
         double cx = base.x;
         double cy = base.y;

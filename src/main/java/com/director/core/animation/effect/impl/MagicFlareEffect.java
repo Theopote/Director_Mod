@@ -66,7 +66,7 @@ public class MagicFlareEffect implements IBlockEffect {
         }
         ParticleManager particleManager = client.particleManager;
 
-        Random deterministicRandom = EffectPositionResolver.deterministicRandom(pos, t);
+        Random deterministicRandom = EffectPositionResolver.deterministicRandom(pos, t, inst);
         var center = EffectPositionResolver.resolveBlockCenter(snapshot);
         double cx = center.x;
         double cy = center.y;

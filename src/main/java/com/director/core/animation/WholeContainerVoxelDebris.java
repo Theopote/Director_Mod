@@ -47,7 +47,7 @@ public final class WholeContainerVoxelDebris {
             float currentTime) {
         if (blocks == null || blocks.isEmpty() || settings == null
                 || !settings.isDebris3dEnabled()
-                || settings.getDustIntensity() <= 0f
+                || settings.getDebrisRatio() <= 0f
                 || !Float.isFinite(triggerTime) || !Float.isFinite(currentTime)) {
             return List.of();
         }
@@ -82,7 +82,8 @@ public final class WholeContainerVoxelDebris {
         }
 
         float volumeScale = WholeContainerCinematicBurst.computeVolumeScale(sorted.size(), footprintSize);
-        float intensity = settings.getDustIntensity();
+        // Allow standalone 3D debris even when dustIntensity is turned down to 0 to silence vanilla smoke
+        float intensity = settings.getDustIntensity() > 0f ? settings.getDustIntensity() : 1.5f;
         double spread = Math.max(0.35, settings.getDustSpread());
         float debrisWeight = Math.max(0.25f, settings.getDebrisRatio());
 

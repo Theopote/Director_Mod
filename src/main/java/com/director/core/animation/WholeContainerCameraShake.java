@@ -21,6 +21,18 @@ public final class WholeContainerCameraShake {
     private WholeContainerCameraShake() {}
 
     public static CameraSample apply(ActorTimelineSource source, CameraSample base, float time) {
+        return apply(source, base, time, id -> {
+            if (!com.director.core.DirectorServices.isInitialized()) return true;
+            var mgr = com.director.core.DirectorServices.get().containers();
+            return mgr == null || mgr.getContainer(id) != null;
+        });
+    }
+
+    static CameraSample apply(
+            ActorTimelineSource source,
+            CameraSample base,
+            float time,
+            java.util.function.Predicate<java.util.UUID> validContainer) {
         if (source == null || base == null || !Float.isFinite(time)) {
             return base;
         }
@@ -33,7 +45,8 @@ public final class WholeContainerCameraShake {
                 continue;
             }
             for (TimelineClip clip : track.getClips()) {
-                if (clip == null) continue;
+                if (clip == null || clip.getBoundContainerId() == null) continue;
+                if (validContainer != null && !validContainer.test(clip.getBoundContainerId())) continue;
                 ClipAnimationConfig config = clip.getAnimationConfig();
                 if (config == null || !config.isWholeContainer()) continue;
                 WholeContainerAnimationConfig whole = config.getWholeContainer();
