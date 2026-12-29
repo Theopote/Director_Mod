@@ -32,6 +32,7 @@ import com.director.ui.theme.UITheme;
 import com.director.timeline.model.TimelineClip;
 import com.director.ui.theme.Icons;
 import imgui.ImDrawList;
+import com.director.ui.properties.NumericFieldReset;
 import com.director.ui.properties.PropertyRow;
 import com.director.ui.properties.Card;
 
@@ -877,20 +878,24 @@ public class TimelineClipPropertyUi {
             if (settings.getPivot() == WholeContainerAnimationConfig.Pivot.CUSTOM) {
                 float[] pivotOffset = {settings.getPivotX(), settings.getPivotY(), settings.getPivotZ()};
                 PropertyRow.field(wholeText("pivot_offset"));
-                if (ImGui.dragFloat3("##clip_pivot_offset", pivotOffset, 0.1f, -10000, 10000, "%.2f")) {
+                if (ImGui.dragFloat3("##clip_pivot_offset", pivotOffset, 0.1f, -10000, 10000, "%.2f")
+                        | NumericFieldReset.applyVec(pivotOffset, 0f, 0f, 0f)) {
                     settings.setCustomPivot(pivotOffset[0], pivotOffset[1], pivotOffset[2]);
                     modified = true;
                 }
+                NumericFieldReset.tip("0, 0, 0");
                 ImGui.textWrapped(wholeText("pivot_hint"));
             }
         }
         if (settings.usesScale()) {
             float[] scale = {settings.getScale()};
             PropertyRow.field(wholeText(exit ? "end_scale" : "start_scale"));
-            if (ImGui.dragFloat("##clip_end_scale", scale, 0.01f, 0, 10, "%.2f")) {
+            if (ImGui.dragFloat("##clip_end_scale", scale, 0.01f, 0, 10, "%.2f")
+                    | NumericFieldReset.apply(scale, 0.0f)) {
                 settings.setScale(scale[0]);
                 modified = true;
             }
+            NumericFieldReset.tip("0.00");
         }
         if (settings.usesTranslation()) {
             ImInt path = new ImInt(settings.getFlightPath().ordinal());
@@ -903,34 +908,42 @@ public class TimelineClipPropertyUi {
             if (settings.getFlightPath() == WholeContainerAnimationConfig.FlightPath.ARC) {
                 float[] height = {settings.getArcHeight()};
                 PropertyRow.field(wholeText("arc_height"));
-                if (ImGui.dragFloat("##clip_arc_height", height, 0.1f, -1000, 1000, "%.2f")) {
+                if (ImGui.dragFloat("##clip_arc_height", height, 0.1f, -1000, 1000, "%.2f")
+                        | NumericFieldReset.apply(height, 3.0f)) {
                     settings.setArcHeight(height[0]); modified = true;
                 }
+                NumericFieldReset.tip("3.00");
                 ImGui.textWrapped(wholeText("arc_hint"));
             }
             float[] offset = {settings.getOffsetX(), settings.getOffsetY(), settings.getOffsetZ()};
             PropertyRow.field(wholeText(exit ? "end_offset" : "start_offset"));
-            if (ImGui.dragFloat3("##clip_end_offset", offset, 0.1f, -10000, 10000, "%.2f")) {
+            if (ImGui.dragFloat3("##clip_end_offset", offset, 0.1f, -10000, 10000, "%.2f")
+                    | NumericFieldReset.applyVec(offset, 0f, 10f, 0f)) {
                 settings.setOffset(offset[0], offset[1], offset[2]);
                 modified = true;
             }
+            NumericFieldReset.tip("0, 10, 0");
         }
         if (settings.usesRotation()) {
             float[] rotation = {settings.getRotationX(), settings.getRotationY(), settings.getRotationZ()};
             PropertyRow.field(wholeText(exit ? "end_rotation" : "start_rotation"));
-            if (ImGui.dragFloat3("##clip_end_rotation", rotation, 1, -3600, 3600, "%.1f")) {
+            if (ImGui.dragFloat3("##clip_end_rotation", rotation, 1, -3600, 3600, "%.1f")
+                    | NumericFieldReset.applyVec(rotation, 0f, 180f, 0f)) {
                 settings.setRotation(rotation[0], rotation[1], rotation[2]);
                 modified = true;
             }
+            NumericFieldReset.tip("0, 180, 0");
             ImGui.textWrapped(wholeText("rotation_hint"));
         }
         if (settings.usesOpacity()) {
             float[] opacity = {settings.getOpacity()};
             PropertyRow.field(wholeText(exit ? "end_opacity" : "start_opacity"));
-            if (ImGui.dragFloat("##clip_end_opacity", opacity, 0.01f, 0, 1, "%.2f")) {
+            if (ImGui.dragFloat("##clip_end_opacity", opacity, 0.01f, 0, 1, "%.2f")
+                    | NumericFieldReset.apply(opacity, 0.0f)) {
                 settings.setOpacity(opacity[0]);
                 modified = true;
             }
+            NumericFieldReset.tip("0.00");
         }
         if (settings.usesGeometry()) {
             ImInt motion = new ImInt(settings.getMotion().ordinal());
@@ -943,25 +956,33 @@ public class TimelineClipPropertyUi {
             if (settings.getMotion() != WholeContainerAnimationConfig.Motion.NONE) {
                 float[] strength = {settings.getMotionStrength()};
                 PropertyRow.field(wholeText("motion_strength"));
-                if (ImGui.dragFloat("##clip_motion_strength", strength, 0.01f, 0, 1, "%.2f")) {
+                if (ImGui.dragFloat("##clip_motion_strength", strength, 0.01f, 0, 1, "%.2f")
+                        | NumericFieldReset.apply(strength, 1.0f)) {
                     settings.setMotionStrength(strength[0]); modified = true;
                 }
+                NumericFieldReset.tip("1.00");
                 float[] damping = {settings.getMotionDamping()};
                 PropertyRow.field(wholeText("motion_damping"));
-                if (ImGui.dragFloat("##clip_motion_damping", damping, 0.05f, 0.5f, 12, "%.2f")) {
+                if (ImGui.dragFloat("##clip_motion_damping", damping, 0.05f, 0.5f, 12, "%.2f")
+                        | NumericFieldReset.apply(damping, 6.0f)) {
                     settings.setMotionDamping(damping[0]); modified = true;
                 }
+                NumericFieldReset.tip("6.00");
                 int[] cycles = {settings.getMotionCycles()};
                 PropertyRow.field(wholeText("motion_cycles"));
-                if (ImGui.dragInt("##clip_motion_cycles", cycles, 0.1f, 1, 8)) {
+                if (ImGui.dragInt("##clip_motion_cycles", cycles, 0.1f, 1, 8)
+                        | NumericFieldReset.apply(cycles, 3)) {
                     settings.setMotionCycles(cycles[0]); modified = true;
                 }
+                NumericFieldReset.tip("3");
                 if (settings.getMotion() == WholeContainerAnimationConfig.Motion.BOUNCE) {
                     float[] height = {settings.getBounceHeight()};
                     PropertyRow.field(wholeText("bounce_height"));
-                    if (ImGui.dragFloat("##clip_bounce_height", height, 0.05f, 0, 100, "%.2f")) {
+                    if (ImGui.dragFloat("##clip_bounce_height", height, 0.05f, 0, 100, "%.2f")
+                            | NumericFieldReset.apply(height, 1.0f)) {
                         settings.setBounceHeight(height[0]); modified = true;
                     }
+                    NumericFieldReset.tip("1.00");
                 }
                 ImGui.textWrapped(wholeText("motion_hint"));
             }
@@ -971,7 +992,8 @@ public class TimelineClipPropertyUi {
             float[] duration = {config.getDuration()};
             PropertyRow.field(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.ANIMATION_DURATION_SECONDS));
             if (ImGui.dragFloat("##clip_animation_duration_seconds",
-                    duration, 0.05f, 0.05f, Math.max(0.05f, clip.getLength()), "%.2fs")) {
+                    duration, 0.05f, 0.05f, Math.max(0.05f, clip.getLength()), "%.2fs")
+                    | NumericFieldReset.apply(duration, Math.min(2.0f, Math.max(0.05f, clip.getLength())))) {
                 float oldDuration = config.getDuration();
                 config.setDuration(duration[0]);
                 modified = true;
@@ -983,13 +1005,16 @@ public class TimelineClipPropertyUi {
                 }
                 modified = true;
             }
+            NumericFieldReset.tip(String.format("%.2fs", Math.min(2.0f, Math.max(0.05f, clip.getLength()))));
         }
         float[] delay = {config.getDelay()};
         PropertyRow.field(wholeText("delay"));
-        if (ImGui.dragFloat("##clip_delay", delay, 0.05f, 0, clip.getLength(), "%.2fs")) {
+        if (ImGui.dragFloat("##clip_delay", delay, 0.05f, 0, clip.getLength(), "%.2fs")
+                | NumericFieldReset.apply(delay, 0.0f)) {
             config.setDelay(delay[0]);
             modified = true;
         }
+        NumericFieldReset.tip("0.00s");
         if (!instant) {
             EasingFunction easing = EasingFunction.fromString(config.getEasing());
             easingFunctionIndex.set(easing.ordinal());
@@ -1777,19 +1802,25 @@ public class TimelineClipPropertyUi {
         if (settings.getDustPreset() == WholeContainerAnimationConfig.DustPreset.SHOCKWAVE) {
             int[] count = {settings.getShockwaveCount()};
             PropertyRow.field(wholeText("wave_count"));
-            if (ImGui.dragInt("##clip_wave_count", count, 0.1f, 1, 6)) {
+            if (ImGui.dragInt("##clip_wave_count", count, 0.1f, 1, 6)
+                    | NumericFieldReset.apply(count, 3)) {
                 settings.setShockwaveCount(count[0]); modified = true;
             }
+            NumericFieldReset.tip("3");
             float[] decay = {settings.getShockwaveDecay()};
             PropertyRow.field(wholeText("wave_decay"));
-            if (ImGui.dragFloat("##clip_wave_decay", decay, 0.01f, 0, 1, "%.2f")) {
+            if (ImGui.dragFloat("##clip_wave_decay", decay, 0.01f, 0, 1, "%.2f")
+                    | NumericFieldReset.apply(decay, 0.35f)) {
                 settings.setShockwaveDecay(decay[0]); modified = true;
             }
+            NumericFieldReset.tip("0.35");
             float[] startScale = {settings.getShockwaveStartScale()};
             PropertyRow.field(wholeText("wave_start_scale"));
-            if (ImGui.dragFloat("##clip_wave_start_scale", startScale, 0.02f, 0.10f, 2.50f, "%.2fx")) {
+            if (ImGui.dragFloat("##clip_wave_start_scale", startScale, 0.02f, 0.10f, 2.50f, "%.2fx")
+                    | NumericFieldReset.apply(startScale, 1.00f)) {
                 settings.setShockwaveStartScale(startScale[0]); modified = true;
             }
+            NumericFieldReset.tip("1.00x");
         }
         String hintKey = switch (settings.getDustPreset()) {
             case SHOCKWAVE -> "shockwave_hint";
@@ -1832,56 +1863,85 @@ public class TimelineClipPropertyUi {
             if (settings.getEffectTrigger() == WholeContainerAnimationConfig.EffectTrigger.CUSTOM) {
                 float[] progressPct = {settings.getEffectTriggerProgress() * 100f};
                 PropertyRow.field(wholeText("effect_trigger_progress"));
-                if (ImGui.sliderFloat("##clip_effect_trigger_progress", progressPct, 0f, 100f, "%.0f%%")) {
+                if (ImGui.sliderFloat("##clip_effect_trigger_progress", progressPct, 0f, 100f, "%.0f%%")
+                        | NumericFieldReset.apply(progressPct, 50f)) {
                     settings.setEffectTriggerProgress(progressPct[0] / 100f);
                     modified = true;
                 }
+                NumericFieldReset.tip("50%");
             }
             float[] timeOffset = {settings.getEffectTimeOffset()};
             PropertyRow.field(wholeText("effect_time_offset"));
-            if (ImGui.dragFloat("##clip_effect_time_offset", timeOffset, 0.02f, -2.0f, 2.0f, "%+.2f s")) {
+            if (ImGui.dragFloat("##clip_effect_time_offset", timeOffset, 0.02f, -2.0f, 2.0f, "%+.2f s")
+                    | NumericFieldReset.apply(timeOffset, 0.0f)) {
                 settings.setEffectTimeOffset(timeOffset[0]);
                 modified = true;
             }
+            NumericFieldReset.tip("+0.00 s");
             if (settings.isCameraShakeEnabled()) {
                 float[] shakeInt = {settings.getCameraShakeIntensity()};
                 PropertyRow.field(wholeText("camera_shake_intensity"));
-                if (ImGui.dragFloat("##clip_camera_shake_intensity", shakeInt, 0.03f, 0.0f, 3.0f, "%.2f")) {
+                if (ImGui.dragFloat("##clip_camera_shake_intensity", shakeInt, 0.03f, 0.0f, 3.0f, "%.2f")
+                        | NumericFieldReset.apply(shakeInt, 0.75f)) {
                     settings.setCameraShakeIntensity(shakeInt[0]);
                     modified = true;
                 }
+                NumericFieldReset.tip("0.75");
                 float[] shakeDur = {settings.getCameraShakeDuration()};
                 PropertyRow.field(wholeText("camera_shake_duration"));
-                if (ImGui.dragFloat("##clip_camera_shake_duration", shakeDur, 0.02f, 0.10f, 2.50f, "%.2f s")) {
+                if (ImGui.dragFloat("##clip_camera_shake_duration", shakeDur, 0.02f, 0.10f, 2.50f, "%.2f s")
+                        | NumericFieldReset.apply(shakeDur, 0.45f)) {
                     settings.setCameraShakeDuration(shakeDur[0]);
                     modified = true;
                 }
+                NumericFieldReset.tip("0.45 s");
             }
             float[] duration = {settings.getEffectDuration()};
             PropertyRow.field(wholeText("effect_duration"));
-            if (ImGui.dragFloat("##clip_effect_duration", duration, 0.05f, 0.3f, 6.0f, "%.2f s")) {
+            if (ImGui.dragFloat("##clip_effect_duration", duration, 0.05f, 0.3f, 6.0f, "%.2f s")
+                    | NumericFieldReset.apply(duration, 1.50f)) {
                 settings.setEffectDuration(duration[0]);
                 modified = true;
             }
+            NumericFieldReset.tip("1.50 s");
             if (settings.getDustPreset() == WholeContainerAnimationConfig.DustPreset.DEBRIS_CLOUD
                     || settings.getDustPreset() == WholeContainerAnimationConfig.DustPreset.COLOSSAL_IMPACT
                     || settings.isDebris3dEnabled()) {
                 float[] ratio = {settings.getDebrisRatio()};
                 PropertyRow.field(wholeText("debris_ratio"));
-                if (ImGui.dragFloat("##clip_debris_ratio", ratio, 0.01f, 0, 1, "%.2f")) {
+                if (ImGui.dragFloat("##clip_debris_ratio", ratio, 0.01f, 0, 1, "%.2f")
+                        | NumericFieldReset.apply(ratio, 0.80f)) {
                     settings.setDebrisRatio(ratio[0]); modified = true;
                 }
+                NumericFieldReset.tip("0.80");
             }
+            float defaultIntensity = switch (settings.getDustPreset()) {
+                case COLOSSAL_IMPACT -> 3.0f;
+                case ROLLING_SMOKE, ENERGY_SURGE, IMPACT_DUST, DEBRIS_CLOUD -> 2.5f;
+                default -> 1.0f;
+            };
             float[] intensity = {settings.getDustIntensity()};
             PropertyRow.field(wholeText("visual_intensity"));
-            if (ImGui.dragFloat("##clip_visual_intensity", intensity, 0.05f, 0, 5, "%.2f")) {
+            if (ImGui.dragFloat("##clip_visual_intensity", intensity, 0.05f, 0, 5, "%.2f")
+                    | NumericFieldReset.apply(intensity, defaultIntensity)) {
                 settings.setDustIntensity(intensity[0]); modified = true;
             }
+            NumericFieldReset.tip(String.format("%.2f", defaultIntensity));
+            float defaultSpread = switch (settings.getDustPreset()) {
+                case COLOSSAL_IMPACT -> 2.2f;
+                case ROLLING_SMOKE -> 1.8f;
+                case ENERGY_SURGE -> 1.6f;
+                case IMPACT_DUST, DEBRIS_CLOUD -> 1.2f;
+                case SHOCKWAVE -> 0.8f;
+                default -> 0.6f;
+            };
             float[] spread = {settings.getDustSpread()};
             PropertyRow.field(wholeText("visual_spread"));
-            if (ImGui.dragFloat("##clip_visual_spread", spread, 0.05f, 0, 5, "%.2f")) {
+            if (ImGui.dragFloat("##clip_visual_spread", spread, 0.05f, 0, 5, "%.2f")
+                    | NumericFieldReset.apply(spread, defaultSpread)) {
                 settings.setDustSpread(spread[0]); modified = true;
             }
+            NumericFieldReset.tip(String.format("%.2f", defaultSpread));
         }
         Card.end();
         return modified;
@@ -2598,88 +2658,99 @@ public class TimelineClipPropertyUi {
             case FLASH_WHITE -> {
                 float[] intensity = { com.director.core.animation.effect.ui.EffectUIUtils.getFloat(params, "intensity", 1.0f, 0f, 5f) };
                 PropertyRow.field(com.director.i18n.EffectUiI18n.intensity());
-                if (ImGui.dragFloat("##eff_flash_intensity", intensity, 0.1f, 0.0f, 5.0f, "%.1f")) {
+                if (ImGui.dragFloat("##eff_flash_intensity", intensity, 0.1f, 0.0f, 5.0f, "%.1f")
+                        | NumericFieldReset.apply(intensity, 1.0f)) {
                     params.put("intensity", Math.clamp(intensity[0], 0.0f, 5.0f));
                     modified = true;
                 }
-                if (ImGui.isItemHovered()) {
-                    ImGui.setTooltip(com.director.i18n.EffectUiI18n.flashIntensityTooltip());
-                }
+                NumericFieldReset.hover(com.director.i18n.EffectUiI18n.flashIntensityTooltip(), "1.0");
                 return modified;
             }
             case DUST_BURST -> {
                 float[] intensity = { com.director.core.animation.effect.ui.EffectUIUtils.getFloat(params, "intensity", 1.0f, 0f, 5f) };
                 PropertyRow.field(com.director.i18n.EffectUiI18n.intensity());
-                if (ImGui.dragFloat("##eff_dust_intensity", intensity, 0.1f, 0.0f, 5.0f, "%.1f")) {
+                if (ImGui.dragFloat("##eff_dust_intensity", intensity, 0.1f, 0.0f, 5.0f, "%.1f")
+                        | NumericFieldReset.apply(intensity, 1.0f)) {
                     params.put("intensity", Math.clamp(intensity[0], 0.0f, 5.0f));
                     modified = true;
                 }
-                if (ImGui.isItemHovered()) {
-                    ImGui.setTooltip(com.director.i18n.EffectUiI18n.dustIntensityTooltip());
-                }
+                NumericFieldReset.hover(com.director.i18n.EffectUiI18n.dustIntensityTooltip(), "1.0");
 
                 float[] radius = { com.director.core.animation.effect.ui.EffectUIUtils.getFloat(params, "radius", 0.6f, 0.1f, 3.0f) };
                 PropertyRow.field(com.director.i18n.EffectUiI18n.scatterRadius());
-                if (ImGui.dragFloat("##eff_dust_radius", radius, 0.05f, 0.1f, 3.0f, "%.2f")) {
+                if (ImGui.dragFloat("##eff_dust_radius", radius, 0.05f, 0.1f, 3.0f, "%.2f")
+                        | NumericFieldReset.apply(radius, 0.6f)) {
                     params.put("radius", Math.clamp(radius[0], 0.1f, 3.0f));
                     modified = true;
                 }
-                if (ImGui.isItemHovered()) {
-                    ImGui.setTooltip(com.director.i18n.EffectUiI18n.dustRadiusTooltip());
-                }
+                NumericFieldReset.hover(com.director.i18n.EffectUiI18n.dustRadiusTooltip(), "0.60");
                 return modified;
             }
             case MAGIC_FLARE -> {
                 float[] intensity = { com.director.core.animation.effect.ui.EffectUIUtils.getFloat(params, "intensity", 0.6f, 0f, 5f) };
                 PropertyRow.field(com.director.i18n.EffectUiI18n.intensity());
-                if (ImGui.dragFloat("##eff_magic_intensity", intensity, 0.1f, 0.0f, 5.0f, "%.1f")) {
+                if (ImGui.dragFloat("##eff_magic_intensity", intensity, 0.1f, 0.0f, 5.0f, "%.1f")
+                        | NumericFieldReset.apply(intensity, 0.6f)) {
                     params.put("intensity", Math.clamp(intensity[0], 0.0f, 5.0f));
                     modified = true;
                 }
+                NumericFieldReset.tip("0.6");
 
                 float[] radius = { com.director.core.animation.effect.ui.EffectUIUtils.getFloat(params, "radius", 0.5f, 0.05f, 2.0f) };
                 PropertyRow.field(com.director.i18n.EffectUiI18n.radius());
-                if (ImGui.dragFloat("##eff_magic_radius", radius, 0.02f, 0.05f, 2.0f, "%.2f")) {
+                if (ImGui.dragFloat("##eff_magic_radius", radius, 0.02f, 0.05f, 2.0f, "%.2f")
+                        | NumericFieldReset.apply(radius, 0.5f)) {
                     params.put("radius", Math.clamp(radius[0], 0.05f, 2.0f));
                     modified = true;
                 }
+                NumericFieldReset.tip("0.50");
 
                 float[] height = { com.director.core.animation.effect.ui.EffectUIUtils.getFloat(params, "height", 0.45f, 0f, 2.0f) };
                 PropertyRow.field(com.director.i18n.EffectUiI18n.heightJitter());
-                if (ImGui.dragFloat("##eff_magic_height", height, 0.02f, 0.0f, 2.0f, "%.2f")) {
+                if (ImGui.dragFloat("##eff_magic_height", height, 0.02f, 0.0f, 2.0f, "%.2f")
+                        | NumericFieldReset.apply(height, 0.45f)) {
                     params.put("height", Math.clamp(height[0], 0.0f, 2.0f));
                     modified = true;
                 }
+                NumericFieldReset.tip("0.45");
 
                 float[] spinSpeed = { com.director.core.animation.effect.ui.EffectUIUtils.getFloat(params, "spinSpeed", 1.2f, 0f, 10.0f) };
                 PropertyRow.field(com.director.i18n.EffectUiI18n.spinSpeed());
-                if (ImGui.dragFloat("##eff_magic_spin", spinSpeed, 0.1f, 0.0f, 10.0f, "%.1f")) {
+                if (ImGui.dragFloat("##eff_magic_spin", spinSpeed, 0.1f, 0.0f, 10.0f, "%.1f")
+                        | NumericFieldReset.apply(spinSpeed, 1.2f)) {
                     params.put("spinSpeed", Math.clamp(spinSpeed[0], 0.0f, 10.0f));
                     modified = true;
                 }
+                NumericFieldReset.tip("1.2");
                 return modified;
             }
             case GLOW_PULSE -> {
                 float[] intensity = { com.director.core.animation.effect.ui.EffectUIUtils.getFloat(params, "intensity", 0.6f, 0f, 5f) };
                 PropertyRow.field(com.director.i18n.EffectUiI18n.intensity());
-                if (ImGui.dragFloat("##eff_glow_intensity", intensity, 0.1f, 0.0f, 5.0f, "%.1f")) {
+                if (ImGui.dragFloat("##eff_glow_intensity", intensity, 0.1f, 0.0f, 5.0f, "%.1f")
+                        | NumericFieldReset.apply(intensity, 0.6f)) {
                     params.put("intensity", Math.clamp(intensity[0], 0.0f, 5.0f));
                     modified = true;
                 }
+                NumericFieldReset.tip("0.6");
 
                 float[] radius = { com.director.core.animation.effect.ui.EffectUIUtils.getFloat(params, "radius", 0.45f, 0.05f, 2.0f) };
                 PropertyRow.field(com.director.i18n.EffectUiI18n.radius());
-                if (ImGui.dragFloat("##eff_glow_radius", radius, 0.02f, 0.05f, 2.0f, "%.2f")) {
+                if (ImGui.dragFloat("##eff_glow_radius", radius, 0.02f, 0.05f, 2.0f, "%.2f")
+                        | NumericFieldReset.apply(radius, 0.45f)) {
                     params.put("radius", Math.clamp(radius[0], 0.05f, 2.0f));
                     modified = true;
                 }
+                NumericFieldReset.tip("0.45");
 
                 int[] pulseCount = { Math.clamp(com.director.core.animation.effect.ui.EffectUIUtils.getInt(params, "pulseCount", 2), 1, 10) };
                 PropertyRow.field(com.director.i18n.EffectUiI18n.pulseCount());
-                if (ImGui.dragInt("##eff_glow_pulse_count", pulseCount, 0.2f, 1, 10)) {
+                if (ImGui.dragInt("##eff_glow_pulse_count", pulseCount, 0.2f, 1, 10)
+                        | NumericFieldReset.apply(pulseCount, 2)) {
                     params.put("pulseCount", Math.clamp(pulseCount[0], 1, 10));
                     modified = true;
                 }
+                NumericFieldReset.tip("2");
 
                 ImBoolean cloud = new ImBoolean(com.director.core.animation.effect.ui.EffectUIUtils.getBoolean(params, "cloud", false));
                 PropertyRow.field(com.director.i18n.EffectUiI18n.cloud());
@@ -2692,40 +2763,50 @@ public class TimelineClipPropertyUi {
             case IMPACT_RIPPLE -> {
                 float[] radius = { com.director.core.animation.effect.ui.EffectUIUtils.getFloat(params, "radius", 0.8f, 0.1f, 3.0f) };
                 PropertyRow.field(com.director.i18n.EffectUiI18n.spreadRadius());
-                if (ImGui.dragFloat("##eff_ripple_radius", radius, 0.05f, 0.1f, 3.0f, "%.2f")) {
+                if (ImGui.dragFloat("##eff_ripple_radius", radius, 0.05f, 0.1f, 3.0f, "%.2f")
+                        | NumericFieldReset.apply(radius, 0.8f)) {
                     params.put("radius", Math.clamp(radius[0], 0.1f, 3.0f));
                     modified = true;
                 }
+                NumericFieldReset.tip("0.80");
 
                 float[] intensity = { com.director.core.animation.effect.ui.EffectUIUtils.getFloat(params, "intensity", 1.0f, 0f, 5f) };
                 PropertyRow.field(com.director.i18n.EffectUiI18n.intensity());
-                if (ImGui.dragFloat("##eff_ripple_intensity", intensity, 0.1f, 0.0f, 5.0f, "%.1f")) {
+                if (ImGui.dragFloat("##eff_ripple_intensity", intensity, 0.1f, 0.0f, 5.0f, "%.1f")
+                        | NumericFieldReset.apply(intensity, 1.0f)) {
                     params.put("intensity", Math.clamp(intensity[0], 0.0f, 5.0f));
                     modified = true;
                 }
+                NumericFieldReset.tip("1.0");
 
                 float[] hOffset = { com.director.core.animation.effect.ui.EffectUIUtils.getFloat(params, "heightOffset", 0.05f, -0.5f, 0.5f) };
                 PropertyRow.field(com.director.i18n.EffectUiI18n.yOffset());
-                if (ImGui.dragFloat("##eff_ripple_yoffset", hOffset, 0.01f, -0.5f, 0.5f, "%.2f")) {
+                if (ImGui.dragFloat("##eff_ripple_yoffset", hOffset, 0.01f, -0.5f, 0.5f, "%.2f")
+                        | NumericFieldReset.apply(hOffset, 0.05f)) {
                     params.put("heightOffset", Math.clamp(hOffset[0], -0.5f, 0.5f));
                     modified = true;
                 }
+                NumericFieldReset.tip("0.05");
                 return modified;
             }
             case MOTION_TRAIL -> {
                 float[] intensity = { com.director.core.animation.effect.ui.EffectUIUtils.getFloat(params, "intensity", 1.0f, 0f, 5f) };
                 PropertyRow.field(com.director.i18n.EffectUiI18n.intensity());
-                if (ImGui.dragFloat("##eff_trail_intensity", intensity, 0.1f, 0.0f, 5.0f, "%.1f")) {
+                if (ImGui.dragFloat("##eff_trail_intensity", intensity, 0.1f, 0.0f, 5.0f, "%.1f")
+                        | NumericFieldReset.apply(intensity, 1.0f)) {
                     params.put("intensity", Math.clamp(intensity[0], 0.0f, 5.0f));
                     modified = true;
                 }
+                NumericFieldReset.tip("1.0");
 
                 float[] density = { com.director.core.animation.effect.ui.EffectUIUtils.getFloat(params, "density", 1.0f, 0f, 5f) };
                 PropertyRow.field(com.director.i18n.EffectUiI18n.density());
-                if (ImGui.dragFloat("##eff_trail_density", density, 0.1f, 0.0f, 5.0f, "%.1f")) {
+                if (ImGui.dragFloat("##eff_trail_density", density, 0.1f, 0.0f, 5.0f, "%.1f")
+                        | NumericFieldReset.apply(density, 1.0f)) {
                     params.put("density", Math.clamp(density[0], 0.0f, 5.0f));
                     modified = true;
                 }
+                NumericFieldReset.tip("1.0");
                 return modified;
             }
         }

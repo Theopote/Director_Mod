@@ -25,6 +25,24 @@ public final class NumericFieldReset {
         return true;
     }
 
+    public static boolean apply(int[] value, int fallback) {
+        if (value == null || value.length == 0 || value[0] == fallback) return false;
+        if (!requested()) return false;
+        value[0] = fallback;
+        return true;
+    }
+
+    public static boolean applyVec(float[] values, float... fallbacks) {
+        if (values == null || fallbacks == null || values.length != fallbacks.length) return false;
+        boolean needsReset = false;
+        for (int i = 0; i < values.length; i++) {
+            if (values[i] != fallbacks[i]) { needsReset = true; break; }
+        }
+        if (!needsReset || !requested()) return false;
+        System.arraycopy(fallbacks, 0, values, 0, values.length);
+        return true;
+    }
+
     public static boolean applyAll(float[] values, float fallback) {
         if (values == null) return false;
         boolean needsReset = false;
