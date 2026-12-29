@@ -331,9 +331,10 @@ class Phase210E3I18nAndIntegrationTest {
         assertEquals(LightSelectionScope.GroupSelectionMode.MULTI_SAME_GROUP,
                 LightSelectionScope.resolveGroupSelection(model, linked).mode());
 
-        // Batch fade: clamped per clip length (c1 length=1.0 -> clamped to 1.0; c2/c3 -> 1.5), 1 atomic Undo
+        // ER-01: Batch fade preserves user-requested values (1.5s/0.5s) across all clips without truncating short clips,
+        // while D.1 proportional normalization handles sampling cleanly. Single atomic Undo.
         assertTrue(LightClipBatchOperations.applyBatchFadeInternal(model, selection, 1.5f, 0.5f, false));
-        assertEquals(1.0f, c1.fadeIn(), 1e-4f);
+        assertEquals(1.5f, c1.fadeIn(), 1e-4f);
         assertEquals(1.5f, c2.fadeIn(), 1e-4f);
         assertEquals(1.5f, c3.fadeIn(), 1e-4f);
         assertEquals(0.5f, c1.fadeOut(), 1e-4f);

@@ -555,6 +555,8 @@
   "gui.director.light.clip_batch_apply_fade": "Apply Fade to %d Clips",
   "gui.director.light.clip_batch_clear_effects": "Clear Effects on Selected Clips",
   "gui.director.light.clip_batch_linked_lights": "Linked Lights Batch (%d)",
+  "gui.director.light.clip_batch_mixed_fade_hint": "Note: Selected clips have mixed fade durations; clicking Apply overwrites all selected clips.",
+  "gui.director.light.clip_batch_shared_light_hint": "Note: Editing linked base lights (enabled/group) also affects other clips referencing those lights.",
   "gui.director.light.preset_fade_in": "Fade In",
   "gui.director.light.preset_fade_out": "Fade Out",
   "gui.director.light.preset_breath": "Breath",

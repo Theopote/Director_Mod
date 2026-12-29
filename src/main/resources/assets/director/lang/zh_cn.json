@@ -555,6 +555,8 @@
   "gui.director.light.clip_batch_apply_fade": "应用淡入淡出到 %d 个片段",
   "gui.director.light.clip_batch_clear_effects": "清除选中片段亮度效果",
   "gui.director.light.clip_batch_linked_lights": "关联灯光批量管理 (%d)",
+  "gui.director.light.clip_batch_mixed_fade_hint": "提示：选中片段原有淡入/淡出时长不一致，点击应用将统一覆盖为以下数值。",
+  "gui.director.light.clip_batch_shared_light_hint": "提示：修改关联基础灯光（启用/分组）也会影响时间线上其他引用同一灯光的片段。",
   "gui.director.light.preset_fade_in": "渐亮 (Fade In)",
   "gui.director.light.preset_fade_out": "渐暗 (Fade Out)",
   "gui.director.light.preset_breath": "呼吸 (Breath)",
