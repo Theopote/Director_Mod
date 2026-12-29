@@ -1,7 +1,7 @@
 # Director_Mod — Phase 2.10-D.R 交付报告
 
 > **阶段**：Phase 2.10-D.R — 灯光动画综合回归与冻结准备
-> **状态**：**PENDING FINAL MANUAL ACCEPTANCE**（完成后停止，等待综合真机验收后再正式冻结 Phase 2.10-D 并推进 Phase 2.10-E）
+> **状态**：**PASS WITH NOTES / FROZEN**（用户综合真机反馈“基本通过”，现按冻结策略正式冻结 Phase 2.10-D，已锁定提交 `fff30d7`、`6a2365d`、`7a7c000`，并记录 4 项非阻塞遗留备忘 `DR-R01..DR-R04` 至后续专项核实）
 
 ---
 
@@ -11,7 +11,7 @@
 | --- | --- | --- |
 | **Phase 2.10-D.1**（核心修复与编辑一致性） | **21 / 21（100%）** | **PASS / FROZEN**（已更新 `PHASE_2.10-D.1_DELIVERY_REPORT.md`） |
 | **Phase 2.10-D.2**（轻量动画预设与创作效率） | **22 / 22（100%）** | **PASS / FROZEN**（已更新 `PHASE_2.10-D.2_DELIVERY_REPORT.md`） |
-| **Phase 2.10-D 累计专项验收** | **43 / 43（100%）** | 等待本轮 D.R 综合真机验收后整体冻结 |
+| **Phase 2.10-D 累计专项验收** | **43 / 43（100%）** + D.R 综合真机反馈“基本通过” | **PASS WITH NOTES / FROZEN**（D.1 21/21 与 D.2 22/22 全部通过，D.R 综合真机反馈基本通过，不补填未经逐项确认的勾选状态） |
 
 ---
 
@@ -22,7 +22,7 @@
 | 分支 | `main` |
 | D.2 基准提交 | `f20a5b779136d9845feb73eee8b19dc62a8b0623` |
 | 本轮修改前 HEAD | `6a2365d660e1529ef8333fd0954b4883209d39f7`（含垂直聚光灯水平扫动万向锁修复、ImGui 关键帧列表防崩溃加固、演员片段缩放关键帧跟随修复） |
-| 本轮提交 | 见本报告提交对应的最新 HEAD |
+| 本轮提交 | `fff30d70e2c6cea2e257fa5a48d00d60edf83622`（连同 `6a2365d660e1529ef8333fd0954b4883209d39f7`、`7a7c000db5610defa088e91fa7784a68c06b6ad6` 共同构成 Phase 2.10-D 冻结基线） |
 
 ---
 
@@ -68,11 +68,13 @@
 | 灯光专项测试 | `.\gradlew.bat --no-daemon test --tests "com.director.lighting.*"` | **14 套件、155 / 155 通过**（失败 0、错误 0、跳过 0，耗时 7s），含新增 `Phase210DRLightingIntegrationRegressionTest` 5 / 5 |
 | 全量项目测试 + `remapJar` | `.\gradlew.bat --no-daemon test remapJar` | **`BUILD SUCCESSFUL in 2m 19s`**；**600 套件、4,173 总测试、4,169 通过、0 失败、0 错误、4 既有环境依赖跳过**（1 项 Windows 符号链接权限 + 3 项本地 FFmpeg 编码器依赖） |
 | 构建产物 | `build/libs/director-1.0.0.jar` | `22,650,176` 字节（约 `21.60 MiB`） |
-| 综合真机客户端验收 | — | **Pending（等待用户综合真机验收）** |
+| 综合真机客户端验收 | — | **基本通过（PASS WITH NOTES）** — 保留用户原始结论，未逐项勾填细节清单 |
 
 ---
 
-## 7. 灯光动画综合真机验收清单（30 秒建筑夜景演出场景，状态：Pending）
+## 7. 灯光动画综合真机验收清单（30 秒建筑夜景演出场景，状态：基本通过 / PASS WITH NOTES）
+
+> 说明：用户针对 D.R 综合真机场景的反馈为“基本通过”，为保持验收记录真实可追溯，以下逐项复选框不事后补填为全勾，统一以本阶段状态 `PASS WITH NOTES / FROZEN` 归档；D.1（21/21）与 D.2（22/22）的 43 项专项真机验收保持 100% 通过记录。
 
 - [ ] **0–8s 建筑建造 + 摄像机推轨 + 灯光协同**：容器建造过程中动态灯光正常刷新，无阴影/区块闪烁残留。
 - [ ] **5–10s 建筑灯光错峰渐亮 + 分组增益**：多盏建筑灯错峰点亮与分组增益叠加平滑。
@@ -85,7 +87,11 @@
 
 ---
 
-## 8. 冻结建议
+## 8. 冻结结论与非阻塞遗留备忘（Notes）
 
-- **结论**：自动化回归（**155/155 灯光专项、4,169/4,173 全量通过、0 失败**）、DR-01 命令安全防线加固与 `remapJar` 构建均已达到冻结标准。
-- **建议**：在完成上述 30 秒综合场景真机验收且无新增阻塞缺陷后，**建议正式冻结整个 Phase 2.10-D（灯光时间线与动画系统）**，再进入 Phase 2.10-E。
+- **冻结结论**：**`PASS WITH NOTES / FROZEN`**。Phase 2.10-D（含 D.1、D.2、D.R 及基线修复 `7a7c000`、`6a2365d`、`fff30d7`）正式冻结，后续除非发现明确回归缺陷，不再重构已验收的灯光时间线采样与动画核心逻辑。
+- **非阻塞遗留备忘（已登记并在 Phase 2.10-E.0 审查报告中逐项核实）**：
+  - `DR-R01`：`LightAnimationPresets.isVideoExportActive()` 捕获 `Throwable` 后返回 `false`（fail-open），纳入 Phase 2.10-E.2 / E.3 收紧为直接调用或 fail-closed。
+  - `DR-R02`：`Phase210DRLightingIntegrationRegressionTest.dr02` 实测覆盖 6 类组合（未在该方法内显式构造摄像机绑定，尽管 `Phase210ALightingCoreAuditTest` 与 `LightCapabilitiesTest` 已独立覆盖），纳入最终综合回归补齐。
+  - `DR-R03`：`Phase210DRLightingIntegrationRegressionTest.dr06` 的 60 盏灯光基准未包含演员绑定灯，纳入 Phase 2.10-G 性能专项补充。
+  - `DR-R04`：`Phase210DRLightingIntegrationRegressionTest.dr02` 中演员绑定断言重复调用了相同变换结果（动态多姿态跟随已在 `Phase210D1LightingAnimationTest` 覆盖），纳入最终综合回归强化。
