@@ -197,6 +197,92 @@ class ContainerDropCommandTest {
         assertEquals(com.director.core.container.AnimationMode.FADE_OUT,target.getClips().getLast().getAnimationConfig().getMode());
     }
 
+    @Test
+    void createWithNewTrackAddsContainerTrackAndClipAtomicallyWithUndoAndRedo() {
+        clearAllTracks();
+        Container container = container("AutoTrackBox");
+        container.setIntakeEnabled(true);
+        container.setState(ContainerState.VISIBLE, false);
+
+        assertTrue(com.director.ui.timeline.interaction.TimelineDragAndDropHandler.shouldAutoCreateContainerTrack(model));
+
+        ContainerDropCommand command = ContainerDropCommand.createWithNewTrack(model, List.of(container), 2.0f, () -> {});
+        history.executeCommand(command);
+
+        assertEquals(1, model.getTrackCount());
+        TimelineTrack createdTrack = model.getTrackAt(0);
+        assertEquals(TrackType.CONTAINER, createdTrack.getType());
+        assertEquals(1, createdTrack.getClips().size());
+        TimelineClip clip = createdTrack.getClips().getFirst();
+        assertSame(clip, model.getSelectedClip());
+        assertEquals(2.0f, clip.getStartTime(), 0.0001f);
+        assertEquals(ContainerState.HIDDEN, container.getState());
+        assertFalse(com.director.ui.timeline.interaction.TimelineDragAndDropHandler.shouldAutoCreateContainerTrack(model));
+
+        // Atomic Undo removes both clip and auto-created track
+        assertTrue(history.undo());
+        assertEquals(0, model.getTrackCount());
+        assertEquals(ContainerState.VISIBLE, container.getState());
+        assertTrue(container.isIntakeEnabled());
+        assertTrue(com.director.ui.timeline.interaction.TimelineDragAndDropHandler.shouldAutoCreateContainerTrack(model));
+
+        // Redo restores exact same track and clip
+        assertTrue(history.redo());
+        assertEquals(1, model.getTrackCount());
+        assertSame(createdTrack, model.getTrackAt(0));
+        assertSame(clip, createdTrack.getClips().getFirst());
+        assertEquals(ContainerState.HIDDEN, container.getState());
+    }
+
+    @Test
+    void createWithNewTrackWorksWhenOnlyNonContainerTracksExistAndRejectsWhenContainerTrackExists() {
+        clearAllTracks();
+        TimelineTrack camTrack = new TimelineTrack("Camera 1", TrackType.CAMERA);
+        TimelineTrack lightTrack = new TimelineTrack("Light 1", TrackType.LIGHT);
+        model.addTrack(camTrack);
+        model.addTrack(lightTrack);
+
+        assertTrue(com.director.ui.timeline.interaction.TimelineDragAndDropHandler.shouldAutoCreateContainerTrack(model));
+
+        Container c1 = container("Building");
+        ContainerDropCommand cmd = ContainerDropCommand.createWithNewTrack(model, List.of(c1), 1.5f, () -> {});
+        history.executeCommand(cmd);
+
+        assertEquals(3, model.getTrackCount());
+        assertSame(camTrack, model.getTrackAt(0));
+        assertSame(lightTrack, model.getTrackAt(1));
+        assertEquals(TrackType.CONTAINER, model.getTrackAt(2).getType());
+
+        // Now that a container track exists, auto-create must be disabled & rejected
+        assertFalse(com.director.ui.timeline.interaction.TimelineDragAndDropHandler.shouldAutoCreateContainerTrack(model));
+        Container c2 = container("Extra");
+        assertThrows(IllegalStateException.class,
+                () -> ContainerDropCommand.createWithNewTrack(model, List.of(c2), 0f, () -> {}));
+
+        // Undo removes only the auto-created container track, preserving Camera & Light tracks
+        assertTrue(history.undo());
+        assertEquals(2, model.getTrackCount());
+        assertSame(camTrack, model.getTrackAt(0));
+        assertSame(lightTrack, model.getTrackAt(1));
+    }
+
+    @Test
+    void createWithNewTrackDoesNotCreateOrphanTrackWhenContainerIsInvalid() {
+        clearAllTracks();
+        Container locked = container("LockedBox");
+        locked.setLocked(true);
+
+        assertThrows(IllegalStateException.class,
+                () -> ContainerDropCommand.createWithNewTrack(model, List.of(locked), 0f, () -> {}));
+        assertEquals(0, model.getTrackCount());
+    }
+
+    private void clearAllTracks() {
+        for (TimelineTrack t : new ArrayList<>(model.getAllTracks())) {
+            model.removeTrack(t);
+        }
+    }
+
     private Container container(String name) {
         Container container = manager.createContainer(name, ContainerType.GENERAL);
         created.add(container);

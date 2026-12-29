@@ -46,6 +46,7 @@ public final class ContainerDropCommand extends BaseTimelineCommand {
     private static final float EPS = 0.001f;
 
     private final TimelineTrack targetTrack;
+    private final boolean createTrack;
     private final List<Container> containers;
     private final List<TimelineTrack> originalTracks;
     private final Map<TimelineTrack, List<TimelineClip>> originalTrackClips = new HashMap<>();
@@ -63,8 +64,30 @@ public final class ContainerDropCommand extends BaseTimelineCommand {
                                 List<Container> containers,
                                 float dropTime,
                                 Runnable onDataChanged) {
+        this(model, Objects.requireNonNull(targetTrack, "targetTrack"), false, containers, dropTime, onDataChanged);
+    }
+
+    /**
+     * Creates an atomic command that creates a new {@link TrackType#CONTAINER} track and drops
+     * {@code containers} onto it when the timeline currently has no container tracks.
+     */
+    public static ContainerDropCommand createWithNewTrack(TimelineModel model,
+                                                          List<Container> containers,
+                                                          float dropTime,
+                                                          Runnable onDataChanged) {
+        TimelineTrack newTrack = new TimelineTrack(TrackType.CONTAINER.getDisplayName() + " 1", TrackType.CONTAINER);
+        return new ContainerDropCommand(model, newTrack, true, containers, dropTime, onDataChanged);
+    }
+
+    private ContainerDropCommand(TimelineModel model,
+                                 TimelineTrack targetTrack,
+                                 boolean createTrack,
+                                 List<Container> containers,
+                                 float dropTime,
+                                 Runnable onDataChanged) {
         super(model, "container_drop");
         this.targetTrack = Objects.requireNonNull(targetTrack, "targetTrack");
+        this.createTrack = createTrack;
         this.containers = List.copyOf(Objects.requireNonNull(containers, "containers"));
         if (this.containers.isEmpty()) {
             throw new IllegalArgumentException("At least one container is required");
@@ -75,6 +98,10 @@ public final class ContainerDropCommand extends BaseTimelineCommand {
         validateTarget();
         planDrop(dropTime);
         this.finalSelection = dropPlans.isEmpty() ? null : dropPlans.getLast().clip();
+    }
+
+    TimelineTrack getTargetTrack() {
+        return targetTrack;
     }
 
     private record Range(float start, float end) {
@@ -107,7 +134,13 @@ public final class ContainerDropCommand extends BaseTimelineCommand {
         if (model.isPlaying() || model.isScrubbing()) {
             throw new IllegalStateException("Playback or scrubbing is active");
         }
-        if (!originalTracks.contains(targetTrack)) {
+        if (createTrack) {
+            boolean alreadyHasContainerTrack = originalTracks.stream()
+                    .anyMatch(t -> t != null && t.getType() == TrackType.CONTAINER);
+            if (alreadyHasContainerTrack) {
+                throw new IllegalStateException("Timeline already has a container track");
+            }
+        } else if (!originalTracks.contains(targetTrack)) {
             throw new IllegalArgumentException("Target track does not belong to this timeline");
         }
         if (targetTrack.getType() != TrackType.CONTAINER) {
@@ -322,6 +355,9 @@ public final class ContainerDropCommand extends BaseTimelineCommand {
         List<TimelineClip> audioChanged = new ArrayList<>();
         Set<TimelineClip> addedClips = new HashSet<>();
         try {
+            if (createTrack && !model.getAllTracks().contains(targetTrack)) {
+                model.addTrack(targetTrack);
+            }
             TimelineAudioService audioService = TimelineAudioService.getInstance();
             for (Map.Entry<TimelineClip, Range> entry : plannedRanges.entrySet()) {
                 ClipSnapshot snapshot = clipSnapshots.get(entry.getKey());

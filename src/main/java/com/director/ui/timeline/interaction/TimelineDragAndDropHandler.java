@@ -46,6 +46,7 @@ public class TimelineDragAndDropHandler {
                 float mouseX = ImGui.getMousePosX();
                 int targetTrackIndex = math.headerAtContentY(ImGui.getMousePosY() - trackRegionTop + scrollY);
                 boolean isValidTrack = checkTrackValidity(targetTrackIndex);
+                boolean canAutoCreateTrack = !isValidTrack && shouldAutoCreateContainerTrack(model);
                 dropTargetIndex = isValidTrack ? targetTrackIndex : -1;
 
                 Object payload = ImGui.acceptDragDropPayload("DIRECTOR_CONTAINER");
@@ -54,6 +55,8 @@ public class TimelineDragAndDropHandler {
                     dropTargetIndex = -1;
                     if (isValidTrack) {
                         handleContainerDropToTrack(containerId, targetTrackIndex, mouseX, contentX);
+                    } else if (canAutoCreateTrack) {
+                        handleContainerDropWithNewTrack(containerId, mouseX, contentX);
                     } else {
                         LOGGER.warn("[DragDrop] Reject drop: target track is unavailable for containers");
                         notifyRejected();
@@ -69,6 +72,23 @@ public class TimelineDragAndDropHandler {
         return dropTargetIndex;
     }
 
+    public static boolean hasAnyContainerTrack(TimelineModel model) {
+        if (model == null) return false;
+        for (TimelineTrack track : model.getAllTracks()) {
+            if (track != null && track.getType() == TrackType.CONTAINER) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static boolean shouldAutoCreateContainerTrack(TimelineModel model) {
+        return model != null
+                && !model.isPlaying()
+                && !model.isScrubbing()
+                && !hasAnyContainerTrack(model);
+    }
+
     private boolean checkTrackValidity(int index) {
         if (model.isPlaying() || model.isScrubbing() || index < 0 || index >= model.getTrackCount()) {
             return false;
@@ -81,36 +101,16 @@ public class TimelineDragAndDropHandler {
 
     private void handleContainerDropToTrack(String payload, int trackIndex, float mouseX, float contentX) {
         try {
-            List<UUID> ids = parsePayload(payload);
-            if (ids.isEmpty()) {
-                notifyRejected();
-                return;
-            }
             TimelineTrack targetTrack = model.getTrackAt(trackIndex);
             if (targetTrack == null || targetTrack.getType() != TrackType.CONTAINER
                     || targetTrack.isLocked() || model.isPlaying() || model.isScrubbing()) {
                 notifyRejected();
                 return;
             }
-
-            var containerTimeline = DirectorServices.get().containerTimeline();
-            List<Container> containers = new ArrayList<>(ids.size());
-            for (UUID id : ids) {
-                Container container = DirectorServices.get().containers().getContainer(id);
-                if (container == null || container.getType() == ContainerType.GROUP || container.isLocked()) {
-                    LOGGER.warn("[DragDrop] Reject drop: container is missing, grouped or locked: {}", id);
-                    notifyRejected();
-                    return;
-                }
-                if (containerTimeline.isContainerOnTimeline(id)) {
-                    LOGGER.warn("[DragDrop] Reject duplicate drop: container {} ({}) is already on the timeline",
-                            container.getName(), id);
-                    com.director.core.container.ContainerStatusFeedback.show(
-                            "容器「" + container.getName() + "」已在时间线上，请在时间线中直接移动或使用定位功能");
-                    notifyRejected();
-                    return;
-                }
-                containers.add(container);
+            List<Container> containers = resolveDropContainers(payload);
+            if (containers == null) {
+                notifyRejected();
+                return;
             }
 
             float dropTime = model.screenToTime(mouseX, contentX);
@@ -124,6 +124,56 @@ public class TimelineDragAndDropHandler {
             LOGGER.error("[DragDrop] Failed to drop containers", e);
             notifyRejected();
         }
+    }
+
+    private void handleContainerDropWithNewTrack(String payload, float mouseX, float contentX) {
+        try {
+            if (!shouldAutoCreateContainerTrack(model)) {
+                notifyRejected();
+                return;
+            }
+            List<Container> containers = resolveDropContainers(payload);
+            if (containers == null) {
+                notifyRejected();
+                return;
+            }
+
+            float dropTime = model.screenToTime(mouseX, contentX);
+            var result = TimelineCommandBridge.execute(ContainerDropCommand.createWithNewTrack(
+                    model, containers, dropTime, onDataChangedCallback));
+            if (result != com.director.ui.timeline.commands.TimelineCommand.Result.APPLIED) notifyRejected();
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            LOGGER.warn("[DragDrop] Reject container auto-track drop: {}", e.getMessage());
+            notifyRejected();
+        } catch (Exception e) {
+            LOGGER.error("[DragDrop] Failed to drop containers onto auto-created track", e);
+            notifyRejected();
+        }
+    }
+
+    private List<Container> resolveDropContainers(String payload) {
+        List<UUID> ids = parsePayload(payload);
+        if (ids.isEmpty()) {
+            return null;
+        }
+        var containerTimeline = DirectorServices.get().containerTimeline();
+        List<Container> containers = new ArrayList<>(ids.size());
+        for (UUID id : ids) {
+            Container container = DirectorServices.get().containers().getContainer(id);
+            if (container == null || container.getType() == ContainerType.GROUP || container.isLocked()) {
+                LOGGER.warn("[DragDrop] Reject drop: container is missing, grouped or locked: {}", id);
+                return null;
+            }
+            if (containerTimeline.isContainerOnTimeline(id)) {
+                LOGGER.warn("[DragDrop] Reject duplicate drop: container {} ({}) is already on the timeline",
+                        container.getName(), id);
+                com.director.core.container.ContainerStatusFeedback.show(
+                        "容器「" + container.getName() + "」已在时间线上，请在时间线中直接移动或使用定位功能");
+                return null;
+            }
+            containers.add(container);
+        }
+        return containers;
     }
 
     private static void notifyRejected() {
