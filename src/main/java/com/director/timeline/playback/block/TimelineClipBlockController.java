@@ -2149,8 +2149,7 @@ public class TimelineClipBlockController {
                 && wholeEffectCursor.crosses(eventTime)) {
             emitWholeContainerDust(container, config, time);
         }
-        if (enabled && opacity > 0 && config.getWholeContainer().isDustEnabled()
-                && config.getWholeContainer().isDebris3dEnabled()) {
+        if (enabled && opacity > 0 && config.getWholeContainer().isDebris3dEnabled()) {
             var shardPoses = com.director.core.animation.WholeContainerVoxelDebris.sample(
                     getCachedContainerBlocks(container), config.getWholeContainer(),
                     container.getId().hashCode(), eventTime, time);

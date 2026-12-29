@@ -286,5 +286,11 @@ class WholeContainerCinematicBurstTest {
         // Toggling off disables 3D debris cleanly
         cfg.setDebris3dEnabled(false);
         assertTrue(WholeContainerVoxelDebris.sample(blocks, cfg, 123L, 2.0f, 2.35f).isEmpty());
+
+        // Standalone 3D debris works even when DustPreset == NONE (no vanilla smoke particles)
+        cfg.setDustPreset(DustPreset.NONE);
+        cfg.setDebris3dEnabled(true);
+        assertFalse(cfg.isDustEnabled());
+        assertFalse(WholeContainerVoxelDebris.sample(blocks, cfg, 123L, 2.0f, 2.35f).isEmpty());
     }
 }

@@ -46,7 +46,7 @@ public final class WholeContainerVoxelDebris {
             float triggerTime,
             float currentTime) {
         if (blocks == null || blocks.isEmpty() || settings == null
-                || !settings.isDustEnabled() || !settings.isDebris3dEnabled()
+                || !settings.isDebris3dEnabled()
                 || settings.getDustIntensity() <= 0f
                 || !Float.isFinite(triggerTime) || !Float.isFinite(currentTime)) {
             return List.of();

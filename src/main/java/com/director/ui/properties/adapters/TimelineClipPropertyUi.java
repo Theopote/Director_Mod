@@ -1799,7 +1799,17 @@ public class TimelineClipPropertyUi {
             default -> "dust_hint";
         };
         ImGui.textWrapped(wholeText(hintKey));
-        if (Card.beginIf(settings.isDustEnabled(), "clip.whole_visual_parameters", wholeText("visual_parameters"), false)) {
+        ImBoolean debris3d = new ImBoolean(settings.isDebris3dEnabled());
+        PropertyRow.field(wholeText("debris_3d_enabled"));
+        if (ImGui.checkbox("##clip_debris_3d_enabled", debris3d)) {
+            settings.setDebris3dEnabled(debris3d.get());
+            modified = true;
+        }
+        if (ImGui.isItemHovered()) {
+            ImGui.setTooltip(wholeText("debris_3d_hint"));
+        }
+        if (Card.beginIf(settings.isDustEnabled() || settings.isDebris3dEnabled(),
+                "clip.whole_visual_parameters", wholeText("visual_parameters"), false)) {
             ImInt trigger = new ImInt(settings.getEffectTrigger().ordinal());
             PropertyRow.field(wholeText("effect_trigger"));
             if (ImGui.combo("##clip_effect_trigger", trigger, new String[] {
@@ -1829,15 +1839,6 @@ public class TimelineClipPropertyUi {
             if (ImGui.dragFloat("##clip_effect_duration", duration, 0.05f, 0.3f, 6.0f, "%.2f s")) {
                 settings.setEffectDuration(duration[0]);
                 modified = true;
-            }
-            ImBoolean debris3d = new ImBoolean(settings.isDebris3dEnabled());
-            PropertyRow.field(wholeText("debris_3d_enabled"));
-            if (ImGui.checkbox("##clip_debris_3d_enabled", debris3d)) {
-                settings.setDebris3dEnabled(debris3d.get());
-                modified = true;
-            }
-            if (ImGui.isItemHovered()) {
-                ImGui.setTooltip(wholeText("debris_3d_hint"));
             }
             if (settings.getDustPreset() == WholeContainerAnimationConfig.DustPreset.DEBRIS_CLOUD
                     || settings.getDustPreset() == WholeContainerAnimationConfig.DustPreset.COLOSSAL_IMPACT
@@ -1877,44 +1878,51 @@ public class TimelineClipPropertyUi {
         // ========== 1. 快捷添加 (Quick Add / Shortcuts) ==========
         UITheme.subheading(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_QUICK_ADD_HEADER));
 
-        // 2x2 紧凑快捷开关网格
+        // 2x3 紧凑快捷开关网格（覆盖全部 6 种方块特效；取消勾选仅禁用，不删除用户调好的参数）
         if (ImGui.beginTable("##clip_effects_quick_grid", 2, imgui.flag.ImGuiTableFlags.SizingStretchSame)) {
             ImGui.tableNextRow();
             ImGui.tableNextColumn();
             ImBoolean flash = new ImBoolean(hasEffectType(config, EffectType.FLASH_WHITE));
             if (ImGui.checkbox(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_FLASH) + "##clip_effects_flash", flash)) {
-                if (flash.get())
-                    ensureEffect(config, EffectType.FLASH_WHITE, 0.0f, 0.2f);
-                else
-                    removeEffects(config, EffectType.FLASH_WHITE);
+                if (flash.get()) ensureEffect(config, EffectType.FLASH_WHITE, 0.0f, 0.2f);
+                else disableEffects(config, EffectType.FLASH_WHITE);
                 modified = true;
             }
             ImGui.tableNextColumn();
             ImBoolean dust = new ImBoolean(hasEffectType(config, EffectType.DUST_BURST));
             if (ImGui.checkbox(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_DUST) + "##clip_effects_dust", dust)) {
-                if (dust.get())
-                    ensureEffect(config, EffectType.DUST_BURST, 0.8f, 0.25f);
-                else
-                    removeEffects(config, EffectType.DUST_BURST);
+                if (dust.get()) ensureEffect(config, EffectType.DUST_BURST, 0.8f, 0.25f);
+                else disableEffects(config, EffectType.DUST_BURST);
                 modified = true;
             }
             ImGui.tableNextRow();
             ImGui.tableNextColumn();
             ImBoolean ripple = new ImBoolean(hasEffectType(config, EffectType.IMPACT_RIPPLE));
             if (ImGui.checkbox(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_RIPPLE) + "##clip_effects_ripple", ripple)) {
-                if (ripple.get())
-                    ensureEffect(config, EffectType.IMPACT_RIPPLE, 0.85f, 0.3f);
-                else
-                    removeEffects(config, EffectType.IMPACT_RIPPLE);
+                if (ripple.get()) ensureEffect(config, EffectType.IMPACT_RIPPLE, 0.85f, 0.3f);
+                else disableEffects(config, EffectType.IMPACT_RIPPLE);
                 modified = true;
             }
             ImGui.tableNextColumn();
             ImBoolean trail = new ImBoolean(hasEffectType(config, EffectType.MOTION_TRAIL));
             if (ImGui.checkbox(ClipPropertyUiI18n.tr(DirectorLang.Properties.AdapterTimelineClipUi.EFFECTS_TRAIL) + "##clip_effects_trail", trail)) {
-                if (trail.get())
-                    ensureEffect(config, EffectType.MOTION_TRAIL, 0.0f, 1.0f);
-                else
-                    removeEffects(config, EffectType.MOTION_TRAIL);
+                if (trail.get()) ensureEffect(config, EffectType.MOTION_TRAIL, 0.0f, 1.0f);
+                else disableEffects(config, EffectType.MOTION_TRAIL);
+                modified = true;
+            }
+            ImGui.tableNextRow();
+            ImGui.tableNextColumn();
+            ImBoolean magic = new ImBoolean(hasEffectType(config, EffectType.MAGIC_FLARE));
+            if (ImGui.checkbox(EffectType.MAGIC_FLARE.getDisplayName() + "##clip_effects_magic", magic)) {
+                if (magic.get()) ensureEffect(config, EffectType.MAGIC_FLARE, 0.05f, 0.8f);
+                else disableEffects(config, EffectType.MAGIC_FLARE);
+                modified = true;
+            }
+            ImGui.tableNextColumn();
+            ImBoolean glow = new ImBoolean(hasEffectType(config, EffectType.GLOW_PULSE));
+            if (ImGui.checkbox(EffectType.GLOW_PULSE.getDisplayName() + "##clip_effects_glow", glow)) {
+                if (glow.get()) ensureEffect(config, EffectType.GLOW_PULSE, 0.05f, 0.8f);
+                else disableEffects(config, EffectType.GLOW_PULSE);
                 modified = true;
             }
             ImGui.endTable();
@@ -2183,6 +2191,16 @@ public class TimelineClipPropertyUi {
             }
         }
         config.addEffect(inst);
+    }
+
+    static void disableEffects(ClipAnimationConfig config, EffectType type) {
+        if (config == null || type == null)
+            return;
+        for (EffectInstance e : config.getEffects()) {
+            if (e != null && e.getType() == type) {
+                e.setEnabled(false);
+            }
+        }
     }
 
     static void removeEffects(ClipAnimationConfig config, EffectType type) {
