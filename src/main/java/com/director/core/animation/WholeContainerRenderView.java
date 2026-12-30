@@ -54,6 +54,7 @@ public final class WholeContainerRenderView implements BlockRenderView {
     }
     public boolean cullNeighbors() { return cullNeighbors; }
     public Matrix3f getNormalTransform() { return normalTransform; }
+    private boolean isIndependentAnimatedBlock() { return !worldCoordinates && !cullNeighbors && origin != null; }
     public BlockPos displayedPosition(BlockPos pos) {
         if (!worldCoordinates && !cullNeighbors && origin != null) {
             // Independent per-block animation (may include scale/rotation): translate the block center
@@ -81,6 +82,10 @@ public final class WholeContainerRenderView implements BlockRenderView {
     @Override public BlockState getBlockState(BlockPos pos) {
         var state = states.get(pos);
         if (state != null) return state;
+        if (isIndependentAnimatedBlock()) {
+            // Independent flying/rotating blocks must not receive false grid AO from adjacent terrain blocks.
+            return Blocks.AIR.getDefaultState();
+        }
         BlockPos worldPos = displayedPosition(pos);
         // Suppressed real blocks are visually hidden and must not occlude or cast AO onto animated meshes.
         if (isSuppressed(worldPos)) return Blocks.AIR.getDefaultState();
@@ -101,12 +106,25 @@ public final class WholeContainerRenderView implements BlockRenderView {
     }
     @Override public LightingProvider getLightingProvider() { return world.getLightingProvider(); }
     @Override public int getLightLevel(LightType type, BlockPos pos) {
+        if (isIndependentAnimatedBlock()) {
+            BlockPos center = displayedPosition(origin);
+            int light = world.getLightLevel(type, center);
+            if (light == 0 && (isSuppressed(center) || isOpaqueBlock(center))) {
+                return sampleUnsuppressedLight(type, center);
+            }
+            return light;
+        }
         BlockPos worldPos = displayedPosition(pos);
         int light = world.getLightLevel(type, worldPos);
         if (light == 0 && isSuppressed(worldPos)) {
             return sampleUnsuppressedLight(type, worldPos);
         }
         return light;
+    }
+
+    private boolean isOpaqueBlock(BlockPos worldPos) {
+        BlockState worldState = world.getBlockState(worldPos);
+        return worldState != null && worldState.isOpaqueFullCube();
     }
 
     private boolean isSuppressed(BlockPos worldPos) {

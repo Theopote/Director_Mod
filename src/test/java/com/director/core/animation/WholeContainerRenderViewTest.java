@@ -79,4 +79,32 @@ class WholeContainerRenderViewTest {
                 new Matrix4f().rotateZ((float) Math.PI / 4));
         assertEquals(0.9f, halfTurn.getBrightness(Direction.UP, true), 0.000001);
     }
+
+    @Test void independentAnimatedBlockSamplesCenterLightInsteadOfAdjacentDarkWall() {
+        BlockPos origin = new BlockPos(10, 64, 10);
+        BlockPos displayedCenter = new BlockPos(10, 66, 10);
+        BlockPos wallAbove = origin.up();
+        BlockPos wallSide = origin.west();
+        World pitWorld = new World() {
+            @Override public int getLightLevel(LightType t, BlockPos p) {
+                sampled = p;
+                // Only the displayed center is open air (light=15); adjacent solid walls have light=0
+                return p.equals(displayedCenter) ? 15 : 0;
+            }
+        };
+        var transform = new Matrix4f().translation(0f, 2f, 0f).rotateY(0.7f);
+        var independentView = new WholeContainerRenderView(pitWorld, Map.of(), origin, transform, false);
+
+        assertEquals(15, independentView.getLightLevel(LightType.SKY, wallAbove),
+                "Independent animated block must sample center light instead of dark adjacent wall above");
+        assertEquals(displayedCenter, pitWorld.sampled);
+        assertEquals(15, independentView.getLightLevel(LightType.BLOCK, wallSide),
+                "Independent animated block must sample center light instead of dark adjacent wall on side");
+        assertEquals(displayedCenter, pitWorld.sampled);
+
+        // Resting/whole-assembly views (cullNeighbors=true) keep per-neighbor world sampling for native AO
+        var staticView = new WholeContainerRenderView(pitWorld, Map.of(), origin, new Matrix4f().translation(0f, 2f, 0f), true);
+        assertEquals(0, staticView.getLightLevel(LightType.SKY, wallAbove));
+        assertEquals(displayedCenter.up(), pitWorld.sampled);
+    }
 }

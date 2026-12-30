@@ -179,4 +179,19 @@ class WeatherParticleConsistencyTest {
         key.applyWeatherPreset(WeatherKeyframe.WeatherType.HEAVY_RAIN);
         assertEquals(0.0f, key.getSnowStrength(), 1e-5f);
     }
+
+    @Test
+    void exportSequenceAllowsDeterministicWeatherParticlesWhileExportBlocksThem() throws Exception {
+        var blocked = WeatherParticleController.class.getDeclaredMethod("particlesBlocked");
+        blocked.setAccessible(true);
+
+        try (var ignored = TimelineSamplingContext.open(TimelineSamplingContext.EXPORT_SEQUENCE)) {
+            assertFalse((Boolean) blocked.invoke(null),
+                    "EXPORT_SEQUENCE must allow deterministic weather particles so exported snow matches preview");
+        }
+        try (var ignored = TimelineSamplingContext.open(TimelineSamplingContext.EXPORT)) {
+            assertTrue((Boolean) blocked.invoke(null),
+                    "Non-sequence EXPORT context must keep particle pool blocked");
+        }
+    }
 }

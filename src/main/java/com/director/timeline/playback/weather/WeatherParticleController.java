@@ -65,13 +65,24 @@ public final class WeatherParticleController {
     }
 
     private static boolean particlesBlocked() {
-        return !TimelineSamplingContext.current().allowsParticles()
-                || VideoExportManager.getInstance().isExporting();
+        TimelineSamplingContext ctx = TimelineSamplingContext.current();
+        if (!ctx.allowsParticles()) {
+            return true;
+        }
+        if (VideoExportManager.getInstance().isExporting()) {
+            return ctx.mode() != TimelineSamplingContext.Mode.EXPORT;
+        }
+        return false;
     }
 
     public void tick() {
+        if (com.director.export.video.VideoRenderPipeline.getInstance().isRenderingExportFrame()
+                && TimelineSamplingContext.current().mode() != TimelineSamplingContext.Mode.EXPORT) {
+            // Export-sequence weather particles were already prepared & flushed in prepareExportFrame().
+            return;
+        }
         if (particlesBlocked()) {
-            // DIR-035-03: never leave scrub/preview particles in the frame during export.
+            // DIR-035-03: never leave scrub/preview particles in non-particle export/headless contexts.
             clearPool();
             return;
         }

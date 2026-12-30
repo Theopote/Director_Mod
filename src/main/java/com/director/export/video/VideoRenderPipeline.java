@@ -91,12 +91,17 @@ public final class VideoRenderPipeline {
         return steppingExportParticles;
     }
 
+    public boolean isRenderingExportFrame() {
+        return activeWorldRequest != null;
+    }
+
     /** Resets deterministic particle stepping state at export session start/end. */
     public void resetExportParticleState() {
         lastExportParticleTick = Long.MIN_VALUE;
         lastExportEffectTime = Float.NaN;
         steppingExportParticles = false;
         com.director.client.camera.IrisDepthOfFieldCompat.resetExportFallbackNotice();
+        com.director.timeline.playback.weather.WeatherParticleController.getInstance().clear();
         if (com.director.core.DirectorServices.isInitialized()) {
             com.director.timeline.playback.block.TimelineClipBlockController.getInstance().resetExportEffectCursors();
         }
@@ -275,6 +280,7 @@ public final class VideoRenderPipeline {
             applyCamera(effectiveTime, settings);
             TimelinePlaybackSampler.driveWorldAtBoundPlayhead();
             if (sequence) {
+                com.director.timeline.playback.weather.WeatherParticleController.getInstance().tick();
                 flushExportParticles();
             }
         }
