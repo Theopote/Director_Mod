@@ -173,7 +173,7 @@ class WeatherParticleConsistencyTest {
 
         key.setWeatherType(WeatherKeyframe.WeatherType.CUSTOM);
         key.setSnowStrength(0.25f);
-        key.setWeatherType(WeatherKeyframe.WeatherType.SNOW);
+        key.applyWeatherPreset(WeatherKeyframe.WeatherType.SNOW);
         assertEquals(1.0f, key.getSnowStrength(), 1e-5f);
 
         key.applyWeatherPreset(WeatherKeyframe.WeatherType.HEAVY_RAIN);

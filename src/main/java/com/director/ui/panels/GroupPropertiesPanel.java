@@ -51,31 +51,43 @@ public class GroupPropertiesPanel {
             String.format("(ID: %s)", group.getId().toString().substring(0, 8)));
         ImGui.separator();
 
-        ImGui.beginChild("GroupPropertiesContent", 0, 0, false);
-
-        renderBasicInfo(group);
-        ImGui.separator();
-        renderChildrenOverview(group);
-
-        ImGui.endChild();
+        try {
+            if (ImGui.beginChild("GroupPropertiesContent", 0, 0, false)) {
+                renderBasicInfo(group);
+                ImGui.separator();
+                renderChildrenOverview(group);
+            }
+        } finally {
+            ImGui.endChild();
+        }
     }
+
+    private String lastSyncedName = "";
+    private String lastSyncedDesc = "";
 
     private void renderBasicInfo(Container group) {
         UITheme.colored(UITheme.Semantic.INFO, tr(DirectorLang.Properties.EmbeddedGroup.BASIC_INFO));
 
         syncBuffersIfNeeded(group);
 
-        ImGui.inputText(tr(DirectorLang.Properties.EmbeddedGroup.GROUP_NAME), nameBuffer, imgui.flag.ImGuiInputTextFlags.EnterReturnsTrue);
-        boolean nameEditFinished = ImGui.isItemDeactivatedAfterEdit();
-        if (nameEditFinished || ImGui.isKeyPressed(imgui.flag.ImGuiKey.Enter)) {
+        boolean enterPressed = ImGui.inputText(tr(DirectorLang.Properties.EmbeddedGroup.GROUP_NAME), nameBuffer, imgui.flag.ImGuiInputTextFlags.EnterReturnsTrue);
+        if (enterPressed || ImGui.isItemDeactivatedAfterEdit()) {
             String newName = UIUtils.cleanString(nameBuffer.get());
             if (!newName.isEmpty() && !newName.equals(group.getName())) {
                 controller.renameContainer(group.getId(), newName);
+                lastSyncedName = group.getName();
+            } else {
+                nameBuffer.set(group.getName());
             }
         }
 
-        if (ImGui.inputTextMultiline(tr(DirectorLang.Properties.EmbeddedGroup.NOTES), descBuffer, 0, 80)) {
-            controller.setMetadata(group.getId(), "description", UIUtils.cleanString(descBuffer.get()));
+        ImGui.inputTextMultiline(tr(DirectorLang.Properties.EmbeddedGroup.NOTES), descBuffer, 0, 80);
+        if (ImGui.isItemDeactivatedAfterEdit()) {
+            String newDesc = UIUtils.cleanString(descBuffer.get());
+            if (!newDesc.equals(lastSyncedDesc)) {
+                controller.setMetadata(group.getId(), "description", newDesc);
+                lastSyncedDesc = newDesc;
+            }
         }
 
         ImGui.spacing();
@@ -87,17 +99,30 @@ public class GroupPropertiesPanel {
     private void syncBuffersIfNeeded(Container group) {
         if (group == null) {
             currentEditingGroupId = null;
+            lastSyncedName = "";
+            lastSyncedDesc = "";
             return;
         }
-        if (currentEditingGroupId != null && currentEditingGroupId.equals(group.getId())) {
-            return;
-        }
-
-        currentEditingGroupId = group.getId();
-        nameBuffer.set(group.getName());
-
+        String currentName = group.getName() != null ? group.getName() : "";
         Object desc = group.getMetadata("description", "");
-        descBuffer.set(desc != null ? desc.toString() : "");
+        String currentDesc = desc != null ? desc.toString() : "";
+        boolean sameGroup = currentEditingGroupId != null && currentEditingGroupId.equals(group.getId());
+        if (!sameGroup) {
+            currentEditingGroupId = group.getId();
+            nameBuffer.set(currentName);
+            descBuffer.set(currentDesc);
+            lastSyncedName = currentName;
+            lastSyncedDesc = currentDesc;
+            return;
+        }
+        if (!currentName.equals(lastSyncedName)) {
+            nameBuffer.set(currentName);
+            lastSyncedName = currentName;
+        }
+        if (!currentDesc.equals(lastSyncedDesc)) {
+            descBuffer.set(currentDesc);
+            lastSyncedDesc = currentDesc;
+        }
     }
 
     private void renderChildrenOverview(Container group) {

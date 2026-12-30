@@ -84,7 +84,6 @@ public final class ActorGroupPropertyAdapter implements IPropertyAdapter<ActorGr
             com.director.ui.timeline.render.ActorGroupTimelineFolders.clearSelectedGroupSubClip();
         }
 
-        UITheme.title(getAdapterName());
         boolean groupLocked = model != null && com.director.ui.actor.ActorProjectEditing.hasAnyLockedMemberTrack(model, group);
         if (readOnly) {
             String reasonKey = model == null
@@ -108,6 +107,7 @@ public final class ActorGroupPropertyAdapter implements IPropertyAdapter<ActorGr
             ImGui.spacing();
         }
         ImGui.beginDisabled(readOnly || groupLocked);
+        try {
 
         if (Card.begin("actor_group.section_basic", ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.SECTION_BASIC))) {
             PropertyRow.field(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.NAME));
@@ -446,7 +446,9 @@ public final class ActorGroupPropertyAdapter implements IPropertyAdapter<ActorGr
                 confirmDeleteGroup = false;
             }
         }
-        ImGui.endDisabled();
+        } finally {
+            ImGui.endDisabled();
+        }
         if (!error.isEmpty()) com.director.ui.feedback.InlineNotice.draw(com.director.ui.feedback.InlineNotice.Level.ERROR, error);
         return changed;
     }

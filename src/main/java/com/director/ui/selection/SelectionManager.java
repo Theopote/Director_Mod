@@ -264,7 +264,19 @@ public final class SelectionManager {
         
         // 自动推断 SelectionType
         SelectionType inferredType = inferSelectionType(selection);
-        setSelection(inferredType, selection);
+        Object payload = selection;
+        if (inferredType == SelectionType.ACTOR && !(selection instanceof UUID)) {
+            try {
+                java.lang.reflect.Method getIdMethod = selection.getClass().getMethod("getActorId");
+                Object id = getIdMethod.invoke(selection);
+                if (id instanceof UUID actorId) {
+                    payload = actorId;
+                }
+            } catch (Exception e) {
+                LOGGER.warn("[SelectionManager] 无法从 Actor 对象提取 actorId", e);
+            }
+        }
+        setSelection(inferredType, payload);
     }
     
     /**

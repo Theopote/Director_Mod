@@ -94,22 +94,24 @@ public class ContainerPropertiesPanel {
 
         syncBuffersIfNeeded(container);
 
-        ImGui.beginChild("ContainerProperties", 0, 0, false);
+        try {
+            if (ImGui.beginChild("ContainerProperties", 0, 0, false)) {
+                renderContainerInfo(container);
 
-        renderContainerInfo(container);
+                renderBasicProperties(container);
+                ImGui.spacing();
 
-        renderBasicProperties(container);
-        ImGui.spacing();
+                renderAnimationPreset(container);
+                ImGui.spacing();
 
-        renderAnimationPreset(container);
-        ImGui.spacing();
+                renderVisualProperties(container);
+                ImGui.spacing();
 
-        renderVisualProperties(container);
-        ImGui.spacing();
-
-        renderReadonlyInfo(container);
-
-        ImGui.endChild();
+                renderReadonlyInfo(container);
+            }
+        } finally {
+            ImGui.endChild();
+        }
     }
 
     private void syncBuffersIfNeeded(Container container) {

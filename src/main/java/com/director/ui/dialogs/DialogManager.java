@@ -597,8 +597,8 @@ public class DialogManager {
             try {
                 UITheme.title(Icons.KEYBOARD + " " + title);
 
-                if (ImGui.beginChild("##ShortcutsScroll", 0, -ImGui.getFrameHeightWithSpacing() - 10)) {
-                    try {
+                try {
+                    if (ImGui.beginChild("##ShortcutsScroll", 0, -ImGui.getFrameHeightWithSpacing() - 10)) {
                         var shortcutsByCategory = com.director.ui.input.ShortcutBindings.getAllShortcutsByCategory();
 
                         boolean firstCategory = true;
@@ -614,9 +614,9 @@ public class DialogManager {
                                 }
                             });
                         }
-                    } finally {
-                        ImGui.endChild();
                     }
+                } finally {
+                    ImGui.endChild();
                 }
 
                 UITheme.separator();
@@ -1043,8 +1043,8 @@ public class DialogManager {
                     ImGui.spacing();
 
                     float listHeight = ImGui.getContentRegionAvailY() - UITheme.Spacing.BUTTON_HEIGHT - 20;
-                    if (ImGui.beginChild("##LayoutList", 0, listHeight, true)) {
-                        try {
+                    try {
+                        if (ImGui.beginChild("##LayoutList", 0, listHeight, true)) {
                             for (String preset : presets) {
                                 if (ImGui.selectable(preset, false)) {
                                     if (layoutAccessor.loadLayoutPreset(preset)) {
@@ -1063,9 +1063,9 @@ public class DialogManager {
                                     }
                                 }
                             }
-                        } finally {
-                            ImGui.endChild();
                         }
+                    } finally {
+                        ImGui.endChild();
                     }
 
                     ImGui.spacing();

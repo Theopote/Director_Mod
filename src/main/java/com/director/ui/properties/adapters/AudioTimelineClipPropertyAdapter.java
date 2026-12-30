@@ -62,6 +62,11 @@ public class AudioTimelineClipPropertyAdapter implements IPropertyAdapter<AudioT
 
         TimelineModel model = DirectorServices.get().containerTimeline().getTimelineModel();
         TimelineTrack track = model != null ? model.findTrackForClip(clip) : null;
+        if (model != null && track == null) {
+            resetTransientState(null);
+            UITheme.label("该音频片段已不在当前时间线中", UITheme.DarkTheme.TEXT_DISABLED);
+            return false;
+        }
         boolean trackLocked = track != null && track.isLocked();
         boolean playing = model != null && model.isPlaying();
         boolean scrubbing = model != null && model.isScrubbing();

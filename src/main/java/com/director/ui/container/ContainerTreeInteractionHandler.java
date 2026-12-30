@@ -325,7 +325,7 @@ class ContainerTreeInteractionHandler {
                 }
 
                 if (ImGui.menuItem(tr(DirectorLang.ContainerPanel.ContextMenu.CLEAR_ALL))) {
-                    ImGui.openPopup("ConfirmClearAll");
+                    state.setPendingClearAllRequested(true);
                     ImGui.closeCurrentPopup();
                 }
             } finally {
@@ -559,10 +559,15 @@ class ContainerTreeInteractionHandler {
         if (!validGroups.isEmpty()) {
             renderMenu(tr(DirectorLang.ContainerPanel.ContextMenu.MOVE_TO_GROUP), false, () -> {
                 for (Container g : validGroups) {
-                    if (ImGui.menuItem(g.getName())) {
-                        List<UUID> ids = selected.stream().map(Container::getId).toList();
-                        controller.moveContainers(ids, g.getId(), -1);
-                        LOGGER.debug("[ContainerTreeInteractionHandler] 将 {} 个容器移动到组: {}", ids.size(), g.getName());
+                    ImGui.pushID(g.getId().toString());
+                    try {
+                        if (ImGui.menuItem(g.getName())) {
+                            List<UUID> ids = selected.stream().map(Container::getId).toList();
+                            controller.moveContainers(ids, g.getId(), -1);
+                            LOGGER.debug("[ContainerTreeInteractionHandler] 将 {} 个容器移动到组: {}", ids.size(), g.getName());
+                        }
+                    } finally {
+                        ImGui.popID();
                     }
                 }
             });

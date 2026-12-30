@@ -74,6 +74,7 @@ public class ContainerPropertyAdapter implements IPropertyAdapter<Container> {
     // 使用持久缓冲区，避免每帧重建导致 IME 合成中断。
     private final ImString nameBuffer = UIUtils.createInputBuffer(UIUtils.DEFAULT_NAME_MAX_CHARACTERS);
     private java.util.UUID editingContainerId;
+    private String lastSyncedName = "";
 
     @Override
     public boolean renderProperties(Container container) {
@@ -83,18 +84,23 @@ public class ContainerPropertyAdapter implements IPropertyAdapter<Container> {
             return false;
         }
 
+        var timelineModel = DirectorServices.get().containerTimeline().getTimelineModel();
+        boolean playbackLocked = timelineModel != null && (timelineModel.isPlaying() || timelineModel.isScrubbing());
         boolean timelineControlled = isTimelineControlled(container);
+        boolean readOnly = timelineControlled || playbackLocked;
         if (timelineControlled) {
             UITheme.label(tr(DirectorLang.Properties.AdapterContainer.TIMELINE_READONLY), UITheme.DarkTheme.TEXT_DISABLED);
+        }
+        if (readOnly) {
             ImGui.beginDisabled();
         }
         try {
             if (container.getType() == ContainerType.GROUP) {
                 return renderGroupProperties(container);
             }
-            return renderStandardContainerProperties(container, timelineControlled);
+            return renderStandardContainerProperties(container, timelineControlled && !playbackLocked);
         } finally {
-            if (timelineControlled) {
+            if (readOnly) {
                 ImGui.endDisabled();
             }
         }
@@ -203,12 +209,15 @@ public class ContainerPropertyAdapter implements IPropertyAdapter<Container> {
         if (timelineControlled) {
             ImGui.endDisabled();
         }
-        if (Card.begin("container.section_animation", tr(DirectorLang.Properties.AdapterContainer.SECTION_ANIMATION), false)) {
-            modified |= renderAnimationSection(container);
-        }
-        Card.end();
-        if (timelineControlled) {
-            ImGui.beginDisabled();
+        try {
+            if (Card.begin("container.section_animation", tr(DirectorLang.Properties.AdapterContainer.SECTION_ANIMATION), false)) {
+                modified |= renderAnimationSection(container);
+            }
+            Card.end();
+        } finally {
+            if (timelineControlled) {
+                ImGui.beginDisabled();
+            }
         }
 
         if (Card.begin("container.section_bounds", tr(DirectorLang.Properties.AdapterContainer.SECTION_BOUNDS), false)) {
@@ -248,9 +257,13 @@ public class ContainerPropertyAdapter implements IPropertyAdapter<Container> {
             String cleanedName = UIUtils.cleanString(nameBuffer.get());
             if (!cleanedName.isEmpty() && !cleanedName.equals(container.getName())) {
                 container.setName(cleanedName);
+                lastSyncedName = container.getName();
+                modified = true;
+                LOGGER.debug("[ContainerPropertyAdapter] 容器名称已更新: {}", container.getName());
+            } else {
+                nameBuffer.set(container.getName());
+                lastSyncedName = container.getName();
             }
-            modified = true;
-            LOGGER.debug("[ContainerPropertyAdapter] 容器名称已更新: {}", container.getName());
         }
         if (ImGui.isItemHovered()) {
             ImGui.setTooltip(tr(DirectorLang.Properties.AdapterContainer.NAME_TOOLTIP));
@@ -295,13 +308,20 @@ public class ContainerPropertyAdapter implements IPropertyAdapter<Container> {
     private void syncNameBufferIfNeeded(Container container) {
         if (container == null) {
             editingContainerId = null;
+            lastSyncedName = "";
             return;
         }
+        String currentName = container.getName() != null ? container.getName() : "";
         if (editingContainerId != null && editingContainerId.equals(container.getId())) {
+            if (!currentName.equals(lastSyncedName)) {
+                nameBuffer.set(currentName);
+                lastSyncedName = currentName;
+            }
             return;
         }
         editingContainerId = container.getId();
-        nameBuffer.set(container.getName());
+        nameBuffer.set(currentName);
+        lastSyncedName = currentName;
     }
 
     private boolean renderVisibilityAndLockSection(Container container) {

@@ -339,8 +339,8 @@ public class WeatherKeyframe implements TimelineSelectable, Comparable<WeatherKe
         // ⭐ 只有在从非CUSTOM切换到CUSTOM时，不应用预设（保持当前值）
         // 从CUSTOM切换到其他预设时，应用预设值
         // 从其他预设切换到其他预设时，应用新预设值
-        if (weatherType != WeatherType.CUSTOM && oldType != weatherType) {
-            // 切换到新预设（包括从 CUSTOM 切回预设），应用新预设的默认值
+        if (oldType != WeatherType.CUSTOM && weatherType != WeatherType.CUSTOM) {
+            // 切换到新预设，应用新预设的默认值（从 CUSTOM 切回由序列化/快照恢复路径复用，不覆写参数）
             applyWeatherDefaults();
         }
         // 如果切换到CUSTOM，不调用applyWeatherDefaults()，保持当前值

@@ -28,9 +28,13 @@ final class LightRigControls {
         if (light == null) return;
         var model = PointLightEditor.model();
         if (model == null) return;
-        if (!light.equals(source)) {
+        boolean sameLight = source != null && source.id().equals(light.id());
+        if (!sameLight || !light.equals(source)) {
             source = light;
-            if (!nameActive) name.set(light.name());
+            if (!sameLight || !nameActive) {
+                name.set(light.name());
+                if (!sameLight) nameActive = false;
+            }
             spot.set(light.rig().spotlight());
             size[0] = light.rig().emitterSize();
             target = light.rig().actorId();
@@ -45,19 +49,24 @@ final class LightRigControls {
         ImGui.beginDisabled(locked);
         try {
             PropertyRow.field(LightsPanel.tr("name"));
-            ImGui.inputText("##light_rig_name", name);
-            nameActive = ImGui.isItemActive();
-            if (ImGui.isItemDeactivatedAfterEdit() && !locked) {
-                String trimmed = name.get().trim();
-                if (!trimmed.isEmpty() && !trimmed.equals(light.name())) {
-                    PointLightController.get().cancelDrag();
-                    var next = light.named(trimmed);
-                    PointLightEditor.change(model, light, next);
-                    source = next;
-                    light = next;
-                } else {
-                    name.set(light.name());
+            ImGui.pushID(light.id().toString());
+            try {
+                ImGui.inputText("##light_rig_name", name);
+                nameActive = ImGui.isItemActive();
+                if (ImGui.isItemDeactivatedAfterEdit() && !locked) {
+                    String trimmed = name.get().trim();
+                    if (!trimmed.isEmpty() && !trimmed.equals(light.name())) {
+                        PointLightController.get().cancelDrag();
+                        var next = light.named(trimmed);
+                        PointLightEditor.change(model, light, next);
+                        source = next;
+                        light = next;
+                    } else {
+                        name.set(light.name());
+                    }
                 }
+            } finally {
+                ImGui.popID();
             }
 
             boolean supportsSpotlight = light.type() != LightType.LINE;

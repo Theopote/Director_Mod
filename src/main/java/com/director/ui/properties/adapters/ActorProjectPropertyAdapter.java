@@ -411,14 +411,22 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
                             }
                         }
                         if (ImGui.beginPopupContextItem("ActorContextMenu")) {
-                            if (ImGui.menuItem(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.EDIT))) editActor(actor);
-                            if (ImGui.menuItem(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.ADD_APPEARANCE))) ActorSelectionHub.beginPlace(actor);
-                            if (ImGui.menuItem(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.CLONE))) cloneActor(actor);
-                            if (ImGui.menuItem(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.DELETE))) {
-                                deletingActorId = actorId;
-                                deleteConfirmOpen = true;
+                            try {
+                                if (ImGui.menuItem(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.EDIT))) editActor(actor);
+                                ImGui.beginDisabled(placeBlocked != null);
+                                try {
+                                    if (ImGui.menuItem(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.ADD_APPEARANCE))) ActorSelectionHub.beginPlace(actor);
+                                    if (ImGui.menuItem(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.CLONE))) cloneActor(actor);
+                                    if (ImGui.menuItem(ActorPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterActor.Common.DELETE))) {
+                                        deletingActorId = actorId;
+                                        deleteConfirmOpen = true;
+                                    }
+                                } finally {
+                                    ImGui.endDisabled();
+                                }
+                            } finally {
+                                ImGui.endPopup();
                             }
-                            ImGui.endPopup();
                         }
                         ImGui.sameLine();
                         ImGui.beginDisabled(placeBlocked != null);
@@ -1332,6 +1340,8 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
             nameDraftActorId = actor.getActorId();
             nameDraftSource = actor.getName();
             editingActorName.set(nameDraftSource);
+            bbModelRigId.set("");
+            bbModelModelId.set("");
             bbModelImportMessage = "";
             skinStatusMessage = "";
         }
@@ -1419,10 +1429,10 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
                                     }
                                 }
                             });
+                            modified = true;
                         }
                         incompatibleTypeActor = null;
                         incompatibleTypeDetail = "";
-                        modified = true;
                     } else {
                         incompatibleTypeActor = actor.getActorId();
                         incompatibleTypeDetail = typeCheck.reason()

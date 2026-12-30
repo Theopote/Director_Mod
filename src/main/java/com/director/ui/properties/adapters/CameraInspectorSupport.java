@@ -55,7 +55,7 @@ final class CameraInspectorSupport {
             return active;
         }
         TimelineModel model = findModel();
-        if (model == null) return active;
+        if (model == null) return null;
         for (TimelineTrack track : model.getTracks()) {
             if (track == null || track.getType() != TrackType.CAMERA) continue;
             if (track.getAutomationKeyframes().contains(keyframe)
@@ -63,7 +63,7 @@ final class CameraInspectorSupport {
                 return track;
             }
         }
-        return active;
+        return null;
     }
 
     static TimelineTrack findOwnerTrack(CameraPathClip clip) {
@@ -73,14 +73,14 @@ final class CameraInspectorSupport {
             return active;
         }
         TimelineModel model = findModel();
-        if (model == null) return active;
+        if (model == null) return null;
         for (TimelineTrack track : model.getTracks()) {
             if (track == null || track.getType() != TrackType.CAMERA) continue;
             if (track.getCameraPathClips().contains(clip)) {
                 return track;
             }
         }
-        return active;
+        return null;
     }
 
     static boolean isEditingDisabled(TimelineTrack track) {

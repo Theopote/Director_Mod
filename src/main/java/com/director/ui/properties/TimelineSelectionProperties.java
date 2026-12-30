@@ -74,7 +74,7 @@ public final class TimelineSelectionProperties {
         if (ImGui.button(DirectorI18n.translate("gui.director.properties.overview.keep_primary"))) {
             keepPrimary(model, target);
         }
-        return false;
+        return target instanceof com.director.timeline.model.selection.TimelineKeyframeMultiSelection;
     }
 
     private static void keepPrimary(TimelineModel model, Object target) {

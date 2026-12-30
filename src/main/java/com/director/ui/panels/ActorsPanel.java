@@ -180,8 +180,8 @@ public final class ActorsPanel extends AbstractPanel implements ICommandsAware {
 
         String query = diagnosticSearch.get().strip().toLowerCase(java.util.Locale.ROOT);
         // 独立滚动结果区，避免问题较多时把顶部扫描与搜索栏顶出视野
-        if (ImGui.beginChild("actorDiagResults", 0, 0, true)) {
-            try {
+        try {
+            if (ImGui.beginChild("actorDiagResults", 0, 0, true)) {
                 if (projectScanned) {
                     ImGui.textDisabled(diagnosticText("scan_scope"));
                     if (projectIssues.isEmpty()) {
@@ -253,9 +253,9 @@ public final class ActorsPanel extends AbstractPanel implements ICommandsAware {
                     }
                 }
                 if (count == 0) ImGui.textDisabled(diagnosticText("empty"));
-            } finally {
-                ImGui.endChild();
             }
+        } finally {
+            ImGui.endChild();
         }
     }
 

@@ -100,6 +100,10 @@ public class ContainerDialogs {
             LOGGER.debug("[ContainerDialogs] pending deletion detected, opening ConfirmDeletion");
             ImGui.openPopup(tr(DirectorLang.ContainerPanel.ContextMenu.RELEASE_CONTAINER) + "###ConfirmDeletion");
         }
+        if (state.isPendingClearAllRequested() && !ImGui.isPopupOpen("ConfirmClearAll")) {
+            LOGGER.debug("[ContainerDialogs] pending clear-all detected, opening ConfirmClearAll");
+            ImGui.openPopup("ConfirmClearAll");
+        }
         renderDeletionConfirmDialog();
         renderClearAllConfirmDialog();
     }
@@ -108,19 +112,24 @@ public class ContainerDialogs {
         ImVec2 center = ImGui.getMainViewport().getCenter();
         ImGui.setNextWindowPos(center.x, center.y, ImGuiCond.Appearing, 0.5f, 0.5f);
         if (ImGui.beginPopupModal("ConfirmClearAll", ImGuiWindowFlags.AlwaysAutoResize)) {
-            ImGui.text(Icons.WARNING + " " + tr(DirectorLang.ContainerPanel.Dialog.CLEAR_ALL_CONFIRM));
-            ImGui.separator();
-            if (ImGui.button(tr(DirectorLang.Common.OK), com.director.ui.theme.UITheme.scaled(120f), 0)) {
-                if (onConfirm != null) {
-                    onConfirm.run();
+            try {
+                ImGui.text(Icons.WARNING + " " + tr(DirectorLang.ContainerPanel.Dialog.CLEAR_ALL_CONFIRM));
+                ImGui.separator();
+                if (ImGui.button(tr(DirectorLang.Common.OK), com.director.ui.theme.UITheme.scaled(120f), 0)) {
+                    state.setPendingClearAllRequested(false);
+                    if (onConfirm != null) {
+                        onConfirm.run();
+                    }
+                    ImGui.closeCurrentPopup();
                 }
-                ImGui.closeCurrentPopup();
+                ImGui.sameLine();
+                if (ImGui.button(tr(DirectorLang.Common.CANCEL), com.director.ui.theme.UITheme.scaled(120f), 0)) {
+                    state.setPendingClearAllRequested(false);
+                    ImGui.closeCurrentPopup();
+                }
+            } finally {
+                ImGui.endPopup();
             }
-            ImGui.sameLine();
-            if (ImGui.button(tr(DirectorLang.Common.CANCEL), com.director.ui.theme.UITheme.scaled(120f), 0)) {
-                ImGui.closeCurrentPopup();
-            }
-            ImGui.endPopup();
         }
     }
 

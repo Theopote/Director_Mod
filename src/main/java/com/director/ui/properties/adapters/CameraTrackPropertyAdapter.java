@@ -68,6 +68,16 @@ public class CameraTrackPropertyAdapter implements IPropertyAdapter<TimelineTrac
             return false;
         }
 
+        TimelineModel activeModel = CameraInspectorSupport.findModel();
+        if (activeModel != null && !activeModel.getAllTracks().contains(track)) {
+            undoTargetTrack = null;
+            undoBeforeProfile = null;
+            undoBeforeInterpolation = null;
+            UITheme.label(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.NULL_TRACK),
+                    UITheme.DarkTheme.TEXT_DISABLED);
+            return false;
+        }
+
         if (undoTargetTrack != track) {
             undoTargetTrack = track;
             undoBeforeProfile = null;

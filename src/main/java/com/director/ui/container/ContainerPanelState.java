@@ -65,8 +65,11 @@ public final class ContainerPanelState {
 
     // Legacy Del action only releases ownership. World deletion is a separate request.
     private boolean pendingDeletionRequested;
+    private boolean pendingClearAllRequested;
     private boolean eraseRequested;
 
+    public boolean isPendingClearAllRequested() { return pendingClearAllRequested; }
+    public void setPendingClearAllRequested(boolean value) { pendingClearAllRequested = value; }
     public boolean isEraseRequested() { return eraseRequested; }
     public void setEraseRequested(boolean value) { eraseRequested = value; }
 

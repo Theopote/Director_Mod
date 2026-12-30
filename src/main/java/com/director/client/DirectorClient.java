@@ -569,6 +569,15 @@ public class DirectorClient implements ClientModInitializer {
         } catch (Exception e) {
             LOGGER.warn("[Director] Point light runtime clear on disconnect failed", e);
         }
+        try {
+            if (DirectorServices.isInitialized()) {
+                DirectorServices.get().uiSelection().clearSelection();
+            }
+            com.director.ui.properties.PropertyContextService.get().clear();
+            com.director.ui.actor.selection.ActorSelectionHub.clearSelection();
+        } catch (Exception e) {
+            LOGGER.warn("[Director] UI selection clear on disconnect failed", e);
+        }
     }
 
     /**

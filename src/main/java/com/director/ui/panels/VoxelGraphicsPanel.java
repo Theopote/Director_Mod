@@ -49,6 +49,10 @@ public final class VoxelGraphicsPanel extends AbstractPanel {
         selected=null;
         notice="";
         search.set("");
+        type.set(0);
+        kind.set(0);
+        scope.set(0);
+        stars=false;
         revealLibrary=false;
         scroll=false;
     }
@@ -518,7 +522,7 @@ public final class VoxelGraphicsPanel extends AbstractPanel {
         boolean shape=asset.kind()!=VoxelAsset.Kind.STYLE;
         if (shape && menu("insert")) insert(asset,false);
         if (source==0 && shape && menu("insertLink")) insert(asset,true);
-        var targets=selection();
+        var targets=selection().stream().filter(this::included).toList();
         if (!targets.isEmpty() && ImGui.menuItem(tr(shape?"replace":"style")+" ("+targets.size()+")")) {
             ask("replaceHint",null,null,() -> {
                 if (!items(source).contains(asset)) throw new IllegalStateException();
