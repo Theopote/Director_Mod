@@ -315,4 +315,18 @@ class ActorAnimationAssetEditingTest {
         assertTrue(history.undo());
         assertSame(asset, library.find(asset.id()).orElseThrow());
     }
+
+    @Test void savingCustomSequenceIsIndependentAndUndoable() {
+        var recipe=new com.director.actor.animation.ActorPerformance.Recipe(
+                com.director.actor.animation.ActorPerformance.GREETING,1,1,false,0,.2f,.2f,
+                java.util.List.of(new com.director.actor.animation.ActorPerformance.Step("jab")));
+        var asset=recipe.bake("project:sequence","Custom",HumanoidRig.DEFINITION);
+        ActorAnimationAssetEditing.savePerformanceAsset(model,library,asset);
+        assertSame(asset,library.find(asset.id()).orElseThrow());
+        assertThrows(IllegalArgumentException.class,()->ActorAnimationAssetEditing.savePerformanceAsset(model,library,asset));
+        assertTrue(history.undo());
+        assertFalse(library.contains(asset.id()));
+        assertTrue(history.redo());
+        assertEquals(recipe,library.find(asset.id()).orElseThrow().recipe());
+    }
 }

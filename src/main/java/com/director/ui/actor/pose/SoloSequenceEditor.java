@@ -1,0 +1,217 @@
+package com.director.ui.actor.pose;
+
+import com.director.actor.animation.ActorPerformance;
+import com.director.actor.animation.ActorPerformance.Step;
+import com.director.actor.animation.SequenceMotion;
+import com.director.actor.animation.asset.AnimationAssetLibrary;
+import imgui.ImGui;
+import imgui.flag.ImGuiSliderFlags;
+import imgui.type.ImInt;
+import imgui.type.ImString;
+import net.minecraft.client.resource.language.I18n;
+import net.minecraft.util.Language;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+final class SoloSequenceEditor {
+    private final List<Step> steps=new ArrayList<>();
+    private final ImString title=new ImString(256);
+    private static final String DROP="DIRECTOR_SOLO_STEP";
+    private Integer dragging;
+    private int current;
+    private final SequenceHistory history=new SequenceHistory();
+    private String issue="";
+    private boolean sliding;
+
+    static void move(List<Step> steps,int from,int to) {
+        if (from!=to && from>=0 && from<steps.size() && to>=0 && to<steps.size())
+            steps.add(to,steps.remove(from));
+    }
+    private boolean reveal;
+    private ActorPerformance source;
+    private boolean active;
+
+    boolean active() { return active; }
+    List<Step> snapshot() { return List.copyOf(steps); }
+    String name() { return title.get().strip(); }
+    void clear() {
+        dragging=null;
+        history.reset();
+        issue="";
+        steps.clear();
+        current=0;
+        reveal=true;
+        title.set("");
+        active=false;
+        source=null;
+    }
+    void load(ActorPerformance preset,List<Step> sequence,String name) {
+        clear();
+        source=preset;
+        title.set(name);
+        steps.addAll(sequence);
+        active=true;
+    }
+
+    private static String text(String key) {
+        return I18n.translate("gui.director.actor.assets.sequence_"+key);
+    }
+
+    ActorPerformance controls(ActorPerformance preset,AnimationAssetLibrary library) {
+        if (!active) {
+            if (!steps.isEmpty() && ImGui.button(text("resume")+" · "+name()+"###resumeSequence",-1,0))
+                active=true;
+            if (ImGui.button(text(steps.isEmpty()?"start":"replace"),-1,0))
+                load(preset,preset.defaultSteps(),text("title"));
+        } else if (ImGui.smallButton(text("back"))) {
+            active=false;
+        }
+        if (!active) return preset;
+        ImGui.setNextItemWidth(-1);
+        ImGui.inputTextWithHint("##sequenceName",text("title"),title);
+        ImGui.textWrapped(text("hint"));
+        boolean undo=button("undo",!history.canUndo());
+        ImGui.sameLine();
+        boolean redo=button("redo",!history.canRedo());
+        if (undo || redo) {
+            var state=history.restore(new SequenceHistory.State(steps,current),undo);
+            steps.clear();
+            steps.addAll(state.steps());
+            current=state.index();
+            issue="";
+            reveal=true;
+        }
+        var before=new SequenceHistory.State(steps,current);
+        sliding=false;
+        drawSteps(library);
+        history.record(before,steps,sliding);
+        ImGui.separator();
+        return source;
+    }
+
+    private void drawSteps(AnimationAssetLibrary library) {
+        var motions=ActorPerformance.availableMotions();
+        String[] labels=motions.stream().map(m->Language.getInstance().get(
+                "gui.director.actor.motion."+m.getId(),m.getName())).toArray(String[]::new);
+        float height=ImGui.getTextLineHeightWithSpacing()*Math.min(6,steps.size())+6;
+        int previous=current,from=-1,to=-1;
+        boolean visible=ImGui.beginChild("##sequenceSteps",0,height,true);
+        try {
+            if (visible) for (int i=0;i<steps.size();i++) {
+                var step=steps.get(i);
+                String row=String.format(java.util.Locale.ROOT,"%02d  %s   %.2f s",i+1,
+                        step.waiting()?text("wait"):step.embedded()!=null?step.embedded().name():labels[motions.indexOf(step.action())],step.duration()+step.hold());
+                if (ImGui.selectable(row+"###step"+i,i==current)) current=i;
+                if (ImGui.beginDragDropSource()) {
+                    try {
+                        dragging=i;
+                        ImGui.setDragDropPayload(DROP,dragging);
+                        ImGui.textUnformatted(row);
+                    } finally { ImGui.endDragDropSource(); }
+                }
+                if (ImGui.beginDragDropTarget()) {
+                    try {
+                        if (ImGui.acceptDragDropPayload(DROP) instanceof Integer index && index.equals(dragging)) {
+                            from=index;
+                            to=i;
+                        }
+                    } finally { ImGui.endDragDropTarget(); }
+                }
+                if (reveal && i==current) {
+                    ImGui.setScrollHereY(.5f);
+                    reveal=false;
+                }
+            }
+        } finally { ImGui.endChild(); }
+
+        if (from>=0) {
+            move(steps,from,to);
+            current=to;
+            dragging=null;
+            reveal=true;
+        }
+        boolean full=steps.size()>=ActorPerformance.MAX_STEPS;
+        if (button("add",full)) steps.add(++current,new Step("nod"));
+        ImGui.sameLine();
+        if (button("wait",full)) steps.add(++current,Step.pause(1,.2f));
+        ImGui.sameLine();
+        if (button("copy",full)) {
+            steps.add(current+1,steps.get(current));
+            current++;
+        }
+        ImGui.sameLine();
+        boolean lastAction=!steps.get(current).waiting() && steps.stream().filter(s->!s.waiting()).count()==1;
+        if (button("delete",lastAction)) {
+            steps.remove(current);
+            current=Math.min(current,steps.size()-1);
+        }
+        if (button("project",full)) {
+            issue="";
+            ImGui.openPopup("##sequenceAssets");
+        }
+        if (ImGui.beginPopup("##sequenceAssets")) {
+            try {
+                ImGui.textWrapped(text("snapshot"));
+                var assets=library.all();
+                if (assets.isEmpty()) ImGui.textDisabled(text("empty"));
+                for (var asset:assets) {
+                    if (ImGui.selectable(asset.name()+" · "+asset.id()+"###seq"+asset.id(),false)) {
+                        try {
+                            var snapshot=SequenceMotion.capture(asset);
+                            steps.add(current+1,new Step(snapshot));
+                            current++;
+                        } catch (IllegalArgumentException invalid) { issue=invalid.getMessage(); }
+                    }
+                }
+            } finally { ImGui.endPopup(); }
+        }
+        if (!issue.isEmpty()) ImGui.textWrapped(issue);
+        if (button("up",current==0)) {
+            Collections.swap(steps,current,current-1);
+            current--;
+        }
+        ImGui.sameLine();
+        if (button("down",current==steps.size()-1)) {
+            Collections.swap(steps,current,current+1);
+            current++;
+        }
+        ImGui.sameLine();
+        ImGui.textDisabled((current+1)+" / "+steps.size());
+        if (previous!=current) reveal=true;
+        var old=steps.get(current);
+        float transition=current+1==steps.size()?old.transition():
+                slider("blend",old.transition(),.05f,2,"%.2f s");
+        if (old.waiting()) {
+            steps.set(current,Step.pause(slider("wait_time",old.hold(),.05f,10,"%.2f s"),transition));
+            return;
+        }
+        String motion=old.motion();
+        if (old.embedded()!=null) ImGui.textWrapped(text("embedded")+" · "+old.embedded().name());
+        else {
+            var index=new ImInt(motions.indexOf(old.action()));
+            ImGui.setNextItemWidth(-1);
+            ImGui.combo("##sequenceMotion",index,labels);
+            motion=motions.get(index.get()).getId();
+        }
+        float speed=slider("speed",old.speed(),.25f,4,"%.2fx");
+        float scale=slider("scale",old.amplitude(),.1f,1.5f,"%.2fx");
+        float hold=slider("hold",old.hold(),0,10,"%.2f s");
+        steps.set(current,new Step(motion,speed,scale,hold,transition,old.embedded()));
+    }
+
+    private float slider(String key,float value,float min,float max,String format) {
+        float[] v={value};
+        ImGui.sliderFloat(text(key),v,min,max,format,ImGuiSliderFlags.AlwaysClamp);
+        sliding|=ImGui.isItemActive();
+        return Float.isFinite(v[0])?Math.clamp(v[0],min,max):value;
+    }
+
+    private static boolean button(String key,boolean disabled) {
+        ImGui.beginDisabled(disabled);
+        boolean clicked=ImGui.smallButton(text(key));
+        ImGui.endDisabled();
+        return clicked;
+    }
+}

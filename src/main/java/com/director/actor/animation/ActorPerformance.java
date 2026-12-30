@@ -36,27 +36,80 @@ public enum ActorPerformance {
 
     public List<String> motionIds() { return steps; }
 
+    public static final int MAX_STEPS=24;
+    private static final List<AnimationData> AVAILABLE=BUILTINS.getAllAnimations().stream()
+            .filter(m->m.purpose()==AnimationData.Purpose.PERFORMANCE)
+            .filter(m->!Set.of("graze","roar").contains(m.getId()))
+            .filter(m->Collections.disjoint(m.controlledBones(),Set.of(HumanoidRig.LEFT_LEG,HumanoidRig.RIGHT_LEG)))
+            .sorted(Comparator.comparing(AnimationData::getId)).toList();
+
+    public static List<AnimationData> availableMotions() { return AVAILABLE; }
+    public List<Step> defaultSteps() { return steps.stream().map(Step::new).toList(); }
+
+    /** Hold extends the last pose. Transition leads into the following step. */
+    public record Step(String motion,float speed,float amplitude,float hold,float transition,SequenceMotion embedded) {
+        public Step(String motion,float speed,float amplitude,float hold,float transition) {
+            this(motion,speed,amplitude,hold,transition,null);
+        }
+        public Step(SequenceMotion motion) { this("embedded",1,1,0,TRANSITION,Objects.requireNonNull(motion)); }
+        public Step(String motion) { this(motion,1,1,0,TRANSITION); }
+        public Step {
+            boolean validMotion=embedded!=null ? "embedded".equals(motion) : "wait".equals(motion)
+                    ? speed==1 && amplitude==1 && hold>=.05f
+                    : AVAILABLE.stream().anyMatch(m->m.getId().equals(motion));
+            if (!validMotion
+                    || !(speed>=.25f && speed<=4 && amplitude>=.1f && amplitude<=1.5f
+                    && hold>=0 && hold<=10 && transition>=.05f && transition<=2))
+                throw new IllegalArgumentException("无效的表演步骤");
+        }
+        public static Step pause(float seconds,float transition) { return new Step("wait",1,1,seconds,transition); }
+        public boolean waiting() { return motion.equals("wait"); }
+        public float endAt(float start) { return start+duration()+hold; }
+        public AnimationData action() { return BUILTINS.get(motion).orElseThrow(); }
+        public float duration() { return waiting()?0:(embedded!=null?embedded.duration():action().getDuration())/speed; }
+    }
+
     public record Recipe(ActorPerformance preset,float amplitude,int repeats,boolean mirror,int seed,
-                         float fadeIn,float fadeOut) {
+                         float fadeIn,float fadeOut,List<Step> customSteps) {
+        public Recipe(ActorPerformance preset,float amplitude,int repeats,boolean mirror,int seed,
+                      float fadeIn,float fadeOut) {
+            this(preset,amplitude,repeats,mirror,seed,fadeIn,fadeOut,null);
+        }
         public Recipe {
             Objects.requireNonNull(preset);
+            if (customSteps!=null) {
+                if (customSteps.isEmpty() || customSteps.size()>MAX_STEPS)
+                    throw new IllegalArgumentException("表演步骤数量超出范围");
+                customSteps=List.copyOf(customSteps);
+                if (customSteps.stream().allMatch(Step::waiting))
+                    throw new IllegalArgumentException("至少保留一个动作");
+            }
             if (!(amplitude>=.1f && amplitude<=1.5f) || repeats<1 || repeats>8 ||
                     !(fadeIn>=0 && fadeIn<=2 && fadeOut>=0 && fadeOut<=2) || seed<0 || seed>9999)
                 throw new IllegalArgumentException("表演参数超出范围");
         }
 
-        /** Same accumulation order as baking so the preview can check exact clip boundaries. */
-        public float duration() {
+        public List<Step> sequence() { return customSteps==null ? preset.defaultSteps() : customSteps; }
+
+        // One clock for the duration readout and the generated keys.
+        private float schedule(java.util.function.BiConsumer<Step,Float> emit) {
+            var sequence=sequence();
             float time=0;
             for (int cycle=0;cycle<repeats;cycle++) {
-                for (int i=0;i<preset.steps.size();i++) {
-                    time+=i==0 ? fadeIn : TRANSITION;
-                    time+=BUILTINS.get(preset.steps.get(i)).orElseThrow().getDuration();
+                time+=fadeIn;
+                for (int i=0;i<sequence.size();i++) {
+                    var step=sequence.get(i);
+                    if (emit!=null) emit.accept(step,time);
+                    time=step.endAt(time);
+                    if (i+1<sequence.size()) time+=step.transition();
                 }
                 time+=fadeOut;
+                if (emit!=null && (fadeOut>0 || (cycle+1<repeats && fadeIn>0))) emit.accept(null,time);
             }
             return time;
         }
+
+        public float duration() { return schedule(null); }
 
         public AnimationAsset bake(String id,String name,RigDefinition rig) {
             return preset.generate(id,name,rig,this);
@@ -71,33 +124,43 @@ public enum ActorPerformance {
         var random=new Random(recipe.seed());
         if (rig!=HumanoidRig.DEFINITION && rig!=ArticulatedPlayerRig.DEFINITION)
             throw new IllegalArgumentException("表演需要标准人形或关节玩家骨骼");
-        var actions=steps.stream().map(key->BUILTINS.get(key)
-                .orElseThrow(()->new IllegalArgumentException("缺少内置动作 "+key))).toList();
         var bones=new LinkedHashSet<String>();
-        for (var action:actions) bones.addAll(action.controlledBones());
+        for (var step:recipe.sequence()) {
+            if (step.embedded()!=null) bones.addAll(step.embedded().channels().keySet());
+            else if (!step.waiting()) bones.addAll(step.action().controlledBones());
+        }
         var rest=new RigPose(rig);
         var asset=new AnimationAsset(id,name,rig,1,AnimationLoopMode.ONCE);
         asset.setRecipe(recipe);
         asset.setCategory("Performance");
         asset.setPurpose(AnimationData.Purpose.PERFORMANCE);
-        float time=0;
-        write(asset,bones,rest,rest,time,recipe.amplitude(),recipe.mirror());
-        for (int cycle=0;cycle<recipe.repeats();cycle++) {
-            boolean first=true;
-            for (var action:actions) {
-                time+=first ? recipe.fadeIn() : TRANSITION;
-                first=false;
-                float amplitude=recipe.amplitude()*(recipe.seed()==0 ? 1f : .82f+.18f*random.nextFloat());
-                for (var key:action.getKeyframes()) {
-                    var pose=LegacyHumanoidPoseAdapter.rotations(action.sampleAt(key.getTime()),rig,action.controlledBones());
-                    write(asset,bones,rest,pose,time+key.getTime(),amplitude,recipe.mirror());
-                }
-                time+=action.getDuration();
+        write(asset,bones,rest,rest,0,recipe.amplitude(),recipe.mirror());
+        float duration=recipe.schedule((step,time)->{
+            if (step==null) {
+                write(asset,bones,rest,rest,time,recipe.amplitude(),recipe.mirror());
+                return;
             }
-            time+=recipe.fadeOut();
-            if (recipe.fadeOut()>0 || (cycle+1<recipe.repeats() && recipe.fadeIn()>0)) write(asset,bones,rest,rest,time,recipe.amplitude(),recipe.mirror());
-        }
-        asset.setDuration(time);
+            if (step.waiting()) {
+                write(asset,bones,rest,rest,time,1,recipe.mirror());
+                write(asset,bones,rest,rest,time+step.hold(),1,recipe.mirror());
+                return;
+            }
+            float amplitude=Math.min(1.5f,recipe.amplitude()*step.amplitude())
+                    *(recipe.seed()==0 ? 1f : .82f+.18f*random.nextFloat());
+            if (step.embedded()!=null) {
+                step.embedded().append(asset,bones,time,step,amplitude,recipe.mirror());
+                return;
+            }
+            var action=step.action();
+            RigPose pose=rest;
+            for (var key:action.getKeyframes()) {
+                pose=LegacyHumanoidPoseAdapter.rotations(action.sampleAt(key.getTime()),rig,action.controlledBones());
+                write(asset,bones,rest,pose,time+key.getTime()/step.speed(),amplitude,recipe.mirror());
+            }
+            if (step.hold()>0)
+                write(asset,bones,rest,pose,time+step.duration()+step.hold(),amplitude,recipe.mirror());
+        });
+        asset.setDuration(duration);
         return asset;
     }
 

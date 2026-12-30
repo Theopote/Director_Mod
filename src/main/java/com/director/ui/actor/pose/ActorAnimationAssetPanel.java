@@ -36,6 +36,7 @@ public final class ActorAnimationAssetPanel {
     private static final ActorMotionThumbnail thumbnails=new ActorMotionThumbnail();
     private static final imgui.type.ImBoolean detached=new imgui.type.ImBoolean(false);
     private static TimelineModel browserOwner;
+    private static boolean sequenceWindow;
     // The ImGui binding only holds a weak reference, including on the delivery frame.
     private static ActorMotionDrop dragging;
     private record PendingPack(java.nio.file.Path file,long size,java.nio.file.attribute.FileTime modified,
@@ -45,12 +46,14 @@ public final class ActorAnimationAssetPanel {
     private static final ImString packVersion=new ImString("1.0.0",48);
     private static ActorAssetShelf shelf;
 
+    private static final SoloSequenceEditor sequence=new SoloSequenceEditor();
     private static ActorPerformance performanceChoice=ActorPerformance.GREETING;
     private static final ImString performanceSearch=new ImString(128);
     private static final float[] magnitude={1}, tempo={1};
     private static final int[] cycles={1};
     private static ActorPackPreview performancePreview;
-    private static String performanceKey;
+    private record PreviewKey(String rig,ActorPerformance.Recipe recipe,float speed) {}
+    private static PreviewKey performanceKey;
     private static final int[] seed={0};
     private static final float[] fadeIn={.2f},fadeOut={.2f};
     private static final imgui.type.ImBoolean mirror=new imgui.type.ImBoolean(false);
@@ -69,6 +72,8 @@ public final class ActorAnimationAssetPanel {
         var recipe=motion.recipe();
         performanceSearch.set("");
         performanceChoice=recipe.preset();
+        if (recipe.customSteps()!=null) sequence.load(recipe.preset(),recipe.customSteps(),motion.name());
+        else sequence.clear();
         soloCards.clear();
         tempo[0]=Math.clamp(speed,.25f,4);
         magnitude[0]=recipe.amplitude();
@@ -86,26 +91,36 @@ public final class ActorAnimationAssetPanel {
             loadRecipe(library.find(target.getAnimationId()).orElseThrow(),target.getSpeed());
         if (selected!=null && selected.recipe()!=null && ImGui.button(label("load_asset"),-1,0))
             loadRecipe(selected,1);
-        ImGui.setNextItemWidth(-1);
-        if (ImGui.inputTextWithHint("##performanceSearch",label("performance_search"),performanceSearch))
-            soloCards.clear();
-        if (!performanceSearch.get().isEmpty() && ImGui.smallButton(label("performance_clear"))) {
-            performanceSearch.set("");
-            soloCards.clear();
+        if (!sequenceWindow && ImGui.button(label("sequence_window"),-1,0)) {
+            browserOwner=model;
+            detached.set(true);
+            sequenceWindow=true;
         }
-        var presets=PerformanceCards.findSolo(performanceSearch.get(),ActorAnimationAssetPanel::performanceName);
-        if (presets.isEmpty()) {
-            ImGui.textWrapped(label("performance_empty"));
-            return;
+        if (!sequence.active()) {
+            ImGui.setNextItemWidth(-1);
+            if (ImGui.inputTextWithHint("##performanceSearch",label("performance_search"),performanceSearch))
+                soloCards.clear();
+            if (!performanceSearch.get().isEmpty() && ImGui.smallButton(label("performance_clear"))) {
+                performanceSearch.set("");
+                soloCards.clear();
+            }
+            var presets=PerformanceCards.findSolo(performanceSearch.get(),ActorAnimationAssetPanel::performanceName);
+            if (presets.isEmpty()) {
+                ImGui.textWrapped(label("performance_empty"));
+                return;
+            }
+            var names=presets.stream().map(ActorAnimationAssetPanel::performanceName).toArray(String[]::new);
+            var choice=new imgui.type.ImInt(Math.max(0,presets.indexOf(performanceChoice)));
+            soloCards.draw("soloCards",choice,names,index->PerformanceCards.solo(
+                    new ActorPerformance.Recipe(presets.get(index),magnitude[0],cycles[0],
+                            mirror.get(),seed[0],fadeIn[0],fadeOut[0]),tempo[0]));
+            int i=choice.get();
+            performanceChoice=presets.get(i);
         }
-        var names=presets.stream().map(ActorAnimationAssetPanel::performanceName).toArray(String[]::new);
-        var choice=new imgui.type.ImInt(Math.max(0,presets.indexOf(performanceChoice)));
-        soloCards.draw("soloCards",choice,names,index->PerformanceCards.solo(
-                new ActorPerformance.Recipe(presets.get(index),magnitude[0],cycles[0],
-                        mirror.get(),seed[0],fadeIn[0],fadeOut[0]),tempo[0]));
-        int i=choice.get();
-        var preset=presets.get(i);
-        performanceChoice=preset;
+        var preset=sequence.controls(performanceChoice,library);
+        String title=sequence.active()?sequence.name():performanceName(preset);
+        if (title.isBlank()) title=label("sequence_title");
+        final String assetName=title;
         ImGui.sliderFloat(label("rate")+"##performance",tempo,.25f,4,"%.2fx",imgui.flag.ImGuiSliderFlags.AlwaysClamp);
         ImGui.sliderFloat(label("magnitude"),magnitude,.1f,1.5f,"%.2fx",imgui.flag.ImGuiSliderFlags.AlwaysClamp);
         ImGui.sliderInt(label("cycles"),cycles,1,8);
@@ -120,30 +135,34 @@ public final class ActorAnimationAssetPanel {
         if (!Float.isFinite(fadeIn[0])) fadeIn[0]=.2f;
         if (!Float.isFinite(fadeOut[0])) fadeOut[0]=.2f;
         var recipe=new com.director.actor.animation.ActorPerformance.Recipe(preset,magnitude[0],cycles[0],
-                mirror.get(),seed[0],fadeIn[0],fadeOut[0]);
+                mirror.get(),seed[0],fadeIn[0],fadeOut[0],sequence.active()?sequence.snapshot():null);
         if (rig!=com.director.actor.rig.skeleton.ArticulatedPlayerRig.DEFINITION &&
                 rig!=com.director.actor.rig.skeleton.HumanoidRig.DEFINITION) {
             ImGui.textWrapped(label("performance_rig"));
             return;
         }
-        String key=names[i]+":"+rig.id()+":"+recipe+":"+tempo[0];
+        var key=new PreviewKey(rig.id(),recipe,tempo[0]);
         if (!key.equals(performanceKey)) {
-            var demo=recipe.bake("preview:performance",names[i],rig);
+            var demo=recipe.bake("preview:performance",assetName,rig);
             performancePreview=new ActorPackPreview(List.of(demo));
             performanceKey=key;
         }
-        performancePreview.draw(tempo[0],false);
+        performancePreview.draw(tempo[0],false,sequence.active());
         ImGui.beginDisabled(readOnly || library.isReadOnlySnapshot());
+        boolean save=sequence.active() && ImGui.button(label("sequence_save"),-1,0);
         boolean add=ImGui.button(label("performance_add"),-1,0);
         if (target!=null) ImGui.textWrapped(label("update_hint")+" · "+target.getName());
         boolean update=target!=null && ImGui.button(label("update_clip"),-1,0);
         ImGui.endDisabled();
-        if (add || update) run(()->{
-            var track=ActorAnimationAssetEditing.resolveActorTrack(model,actorId);
+        if (save || add || update) run(()->{
             String id=ActorAnimationAssetEditing.uniqueId(library,"project:"+preset.name().toLowerCase(java.util.Locale.ROOT));
-            var motion=recipe.bake(id,names[i],rig);
-            if (update) ActorMotionDrop.savePerformance(model,track,target.getStartTime(),library,motion,tempo[0],target);
-            else ActorMotionDrop.insertPerformance(model,track,model.getCurrentTime(),library,motion,tempo[0]);
+            var motion=recipe.bake(id,assetName,rig);
+            if (save) ActorAnimationAssetEditing.savePerformanceAsset(model,library,motion);
+            else {
+                var track=ActorAnimationAssetEditing.resolveActorTrack(model,actorId);
+                if (update) ActorMotionDrop.savePerformance(model,track,target.getStartTime(),library,motion,tempo[0],target);
+                else ActorMotionDrop.insertPerformance(model,track,model.getCurrentTime(),library,motion,tempo[0]);
+            }
             selectAsset(motion,library);
             remember(id);
         });
@@ -440,7 +459,10 @@ public final class ActorAnimationAssetPanel {
     /** 在演员面板独立“动画”标签页中直接展开渲染，避免二次折叠。 */
     public static void renderInTab(TimelineModel model, UUID actorId) {
         if (detached.get() && browserOwner==model) {
-            if (ImGui.button(label("dock_browser"),-1,0)) detached.set(false);
+            if (ImGui.button(label("dock_browser"),-1,0)) {
+                detached.set(false);
+                sequenceWindow=false;
+            }
             return;
         }
         if (ImGui.button(label("open_browser"),-1,0)) {
@@ -453,22 +475,26 @@ public final class ActorAnimationAssetPanel {
 
     public static void renderDetached() {
         if (dragging!=null && !ImGui.isMouseDown(0)) dragging=null;
-        if (!detached.get()) { browserOwner=null; return; }
+        if (!detached.get()) { browserOwner=null; sequenceWindow=false; return; }
         var model=com.director.core.DirectorServices.get().containerTimeline().getTimelineModel();
         if (model==null || model!=browserOwner) {
             ActorAnimationTryOnSession.getInstance().stop();
             thumbnails.clear();
             detached.set(false);
+            sequenceWindow=false;
             browserOwner=null;
             return;
         }
         ImGui.setNextWindowSize(com.director.ui.theme.UITheme.scaled(720),
                 com.director.ui.theme.UITheme.scaled(610),imgui.flag.ImGuiCond.FirstUseEver);
-        boolean show=ImGui.begin(label("browser_title")+"###directorMotionBrowser",detached);
+        String window=sequenceWindow?label("sequence_window_title")+"###directorSequenceEditor":
+                label("browser_title")+"###directorMotionBrowser";
+        boolean show=ImGui.begin(window,detached);
         try {
             if (show) render(model,com.director.ui.panels.ActorsPanel.animationActorId(),true);
         } finally { ImGui.end(); }
         if (!detached.get()) {
+            sequenceWindow=false;
             browserOwner=null;
             ActorAnimationTryOnSession.getInstance().stop();
         }
@@ -641,6 +667,9 @@ public final class ActorAnimationAssetPanel {
         if (ownerModel != model) {
             ownerModel = model;
             navigation.reset();
+            sequence.clear();
+            performancePreview=null;
+            performanceKey=null;
             performanceSearch.set("");
             soloCards.clear();
             duetCards.clear();
@@ -704,7 +733,10 @@ public final class ActorAnimationAssetPanel {
 
         boolean exporting = com.director.export.video.VideoExportManager.getInstance().isExporting();
         var before=navigation.current();
-        navigation.draw(ActorAnimationAssetPanel::label,PerformancePackPanel.draftSize(),pendingPack!=null);
+        if (sequenceWindow && before!=ActorAssetNavigation.View.SOLO) sequenceWindow=false;
+        if (sequenceWindow) {
+            if (ImGui.smallButton(label("sequence_workspace"))) sequenceWindow=false;
+        } else navigation.draw(ActorAnimationAssetPanel::label,PerformancePackPanel.draftSize(),pendingPack!=null);
         var view=navigation.current();
         if (before!=view) {
             if (before==ActorAssetNavigation.View.LIBRARY) {

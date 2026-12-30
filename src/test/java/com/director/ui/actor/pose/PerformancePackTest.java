@@ -90,4 +90,77 @@ class PerformancePackTest {
             }
         }
     }
+
+    @Test void customSequenceSurvivesLibraryAndPackAndCanBeRebaked() throws Exception {
+        var draft=new java.util.ArrayList<>(List.of(
+                new ActorPerformance.Step("wave",2,.5f,.75f,.35f),
+                new ActorPerformance.Step("nod",.75f,1,0,.2f)));
+        var recipe=new ActorPerformance.Recipe(ActorPerformance.WATCH,1,2,true,0,.2f,.3f,draft);
+        draft.clear();
+        assertEquals(2,recipe.sequence().size());
+        var original=recipe.bake("project:custom","招呼",HumanoidRig.DEFINITION);
+        assertEquals(2*(.2f+.6f+.75f+.35f+1.2f+.3f),recipe.duration(),.00001f);
+        assertEquals(recipe.duration(),original.duration());
+        for (float t:new float[]{.8f,1.15f,1.55f})
+            assertEquals(.6f,original.sample(t).localTransform("left_arm").rotation().angle(),.001f);
+        assertTrue(original.findBoneTrack("right_arm").isEmpty());
+        var library=new AnimationAssetLibrary();
+        assertTrue(library.addIfAbsent(original));
+        var saved=root.resolve("actions.json");
+        AnimationAssetPersistence.save(saved,library);
+        var reopened=new AnimationAssetLibrary();
+        AnimationAssetPersistence.load(saved,reopened);
+        var asset=reopened.find(original.id()).orElseThrow();
+        assertEquals(recipe,asset.recipe());
+        var file=root.resolve("custom.dirpack");
+        write(file,"1",List.of(asset),List.of());
+        var imported=new AnimationAssetLibrary();
+        AnimationPackIO.importPack(file,imported,RENAME);
+        var copy=imported.find(original.id()).orElseThrow();
+        assertEquals(recipe,copy.recipe());
+        var rebuilt=copy.recipe().bake("project:rebuilt","招呼",HumanoidRig.DEFINITION);
+        assertEquals(original.duration(),rebuilt.duration());
+        for (String bone:List.of("left_arm","head","body"))
+            for (float time=0;time<original.duration();time+=.1f)
+                assertEquals(original.sample(time).localTransform(bone).rotation(),
+                        rebuilt.sample(time).localTransform(bone).rotation());
+    }
+
+    @Test void rejectUnsupportedStepsAndUnboundedSequences() {
+        for (String key:List.of("walk","graze","project:custom","missing"))
+            assertThrows(IllegalArgumentException.class,()->new ActorPerformance.Step(key));
+        assertThrows(IllegalArgumentException.class,()->new ActorPerformance.Step("nod",Float.NaN,1,0,.2f));
+        assertThrows(IllegalArgumentException.class,()->new ActorPerformance.Step("nod",1,1,-1,.2f));
+        for (int size:new int[]{0,ActorPerformance.MAX_STEPS+1})
+            assertThrows(IllegalArgumentException.class,()->new ActorPerformance.Recipe(
+                    ActorPerformance.GREETING,1,1,false,0,0,0,
+                    java.util.Collections.nCopies(size,new ActorPerformance.Step("wave"))));
+    }
+
+    @Test void waitReturnsToRestAndMovesWithItsTiming() throws Exception {
+        var wave=new ActorPerformance.Step("wave",1,1,.5f,.25f);
+        var nod=new ActorPerformance.Step("nod");
+        var wait=ActorPerformance.Step.pause(1,.4f);
+        var list=new java.util.ArrayList<>(List.of(wait,wave,nod));
+        SoloSequenceEditor.move(list,0,2);
+        assertEquals(List.of(wave,nod,wait),list);
+        SoloSequenceEditor.move(list,2,1);
+        assertEquals(List.of(wave,wait,nod),list);
+        SoloSequenceEditor.move(list,1,99);
+        assertEquals(List.of(wave,wait,nod),list);
+        var recipe=new ActorPerformance.Recipe(ActorPerformance.GREETING,1,1,false,0,0,0,list);
+        var asset=recipe.bake("project:wait","Wait",HumanoidRig.DEFINITION);
+        assertEquals(1.2f+.5f+.25f+1+.4f+.9f,asset.duration(),.0001f);
+        assertEquals(1.2f,asset.sample(1.6f).localTransform("right_arm").rotation().angle(),.001f);
+        for (float t:new float[]{1.95f,2.45f,2.95f})
+            assertEquals(0,asset.sample(t).localTransform("right_arm").rotation().angle(),.001f);
+        var file=root.resolve("wait.dirpack");
+        write(file,"1",List.of(asset),List.of());
+        var imported=new AnimationAssetLibrary();
+        AnimationPackIO.importPack(file,imported,RENAME);
+        assertEquals(recipe,imported.find(asset.id()).orElseThrow().recipe());
+        assertThrows(IllegalArgumentException.class,()->new ActorPerformance.Recipe(
+                ActorPerformance.WATCH,1,1,false,0,0,0,List.of(wait)));
+        assertThrows(IllegalArgumentException.class,()->ActorPerformance.Step.pause(0,.2f));
+    }
 }

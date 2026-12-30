@@ -13,6 +13,8 @@ final class ActorPackPreview {
     private final ImInt choice=new ImInt();
     private int selected=-1, tick=-1;
     private double start;
+    private boolean paused;
+    private float cursor;
     private ActorMotionThumbnail.Frame frame;
 
     ActorPackPreview(List<AnimationAsset> motions) {
@@ -22,7 +24,9 @@ final class ActorPackPreview {
 
     void draw() { draw(1,true); }
 
-    void draw(float speed,boolean selector) {
+    void draw(float speed,boolean selector) { draw(speed,selector,false); }
+
+    void draw(float speed,boolean selector,boolean controls) {
         if (motions.isEmpty()) return;
         if (selector) {
             ImGui.setNextItemWidth(-1);
@@ -35,15 +39,32 @@ final class ActorPackPreview {
             start=now;
             tick=-1;
         }
+        float length=motion.duration()/speed;
+        if (controls && length>0) {
+            if (!paused) cursor=(float)((now-start)%length);
+            String key=paused?"sequence_play":"sequence_pause";
+            if (ImGui.smallButton(net.minecraft.client.resource.language.I18n.translate("gui.director.actor.assets."+key))) {
+                paused=!paused;
+                start=now-cursor;
+            }
+            ImGui.sameLine();
+            ImGui.setNextItemWidth(-1);
+            float[] position={cursor};
+            if (ImGui.sliderFloat("##sequenceTime",position,0,length,"%.2f s",imgui.flag.ImGuiSliderFlags.AlwaysClamp)
+                    && Float.isFinite(position[0])) {
+                cursor=Math.clamp(position[0],0,length);
+                paused=true;
+            }
+        }
         float size=Math.min(96,Math.max(1,ImGui.getContentRegionAvailX()));
         float x=ImGui.getCursorScreenPosX(), y=ImGui.getCursorScreenPosY();
         ImGui.dummy(size,size);
         if (!ImGui.isItemVisible()) return;
-        int next=(int)((now-start)*12);
+        int next=paused?Float.floatToIntBits(-cursor):(int)((now-start)*12);
         if (tick!=next) {
             tick=next;
             try {
-                frame=ActorMotionThumbnail.project(motion.sampleScaled(tick/12f,speed,AnimationLoopMode.LOOP));
+                frame=ActorMotionThumbnail.project(motion.sampleScaled(paused?cursor:tick/12f,speed,paused?AnimationLoopMode.ONCE:AnimationLoopMode.LOOP));
             } catch (RuntimeException invalid) {
                 frame=ActorMotionThumbnail.project(null);
             }

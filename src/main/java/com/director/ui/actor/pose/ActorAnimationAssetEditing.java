@@ -441,6 +441,13 @@ public final class ActorAnimationAssetEditing {
         return library.find(id).orElseThrow(() -> new IllegalArgumentException("动画资产不存在"));
     }
 
+    static void savePerformanceAsset(TimelineModel model, AnimationAssetLibrary library, AnimationAsset asset) {
+        requireNewId(model,library,asset.id());
+        if (asset.recipe()==null || library.isReadOnlySnapshot())
+            throw new IllegalArgumentException("无法保存表演资产");
+        insert(model,library,asset);
+    }
+
     private static void insert(TimelineModel model, AnimationAssetLibrary library, AnimationAsset asset) {
         TimelineCommandBridge.execute(new StateChangeCommand(model, "Create animation asset",
                 () -> removeOwned(model, library, asset), () -> insertUnique(library, asset)));
